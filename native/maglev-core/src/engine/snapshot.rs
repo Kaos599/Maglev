@@ -128,7 +128,7 @@ impl MaglevEngine {
             all_skipped,
             main_file: main_file(h),
             resolving_secs: None,
-            private_discovery: m.private_discovery || h.with_metadata(|md| md.info.info().private).unwrap_or(true),
+            private_discovery: m.private_discovery || h.maglev_private().unwrap_or(true),
             stalled_secs: m.stalled_since_ms.map(|since| resolving_secs(since, now_ms())),
             allowed_anyway: m.allowed_anyway,
             active_secs: m.timing.active_secs(),

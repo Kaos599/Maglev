@@ -17,6 +17,18 @@ async function main() {
   assert.equal(privateMagnet(base), false);
   assert.equal(privateMagnet('https://example.org/?x.maglev.private=1'), false);
 
+  // A private result with no tracker is a .torrent link that carries the restriction after its "#".
+  const { privateFileHash, privateFileSource } = await import('../utils/search/magnet.ts');
+  const hash = 'a'.repeat(40);
+  const link = privateFileSource('https://example.org/dl?id=1#old', hash);
+  assert.equal(link, 'https://example.org/dl?id=1#x.maglev.private=1&xt=urn:btih:' + hash);
+  assert.equal(privateMagnet(link), true);
+  assert.equal(privateFileHash(' ' + link + ' '), hash);
+  for (const other of [undefined, 'https://example.org/a.torrent', 'https://example.org/?x.maglev.private=1&xt=urn:btih:' + hash,
+    base + '&x.maglev.private=1', 'https://example.org/a#x.maglev.private=1', link.replace('=1&', '=0&'), link.slice(0, -1)]) {
+    assert.equal(privateFileHash(other), null);
+  }
+
   const source = fs.readFileSync(path.join(__dirname, '../app/add-torrent.tsx'), 'utf8');
   const send = source.split('const sendDebrid =')[1].split('const resolve =')[0];
   const check = source.split('const runDebrid =')[1].split('const submit =')[0];
@@ -29,6 +41,9 @@ async function main() {
   assert.match(submit, /const source = infoHashToMagnet\(input\) \?\? input;/);
   assert.match(source, /privateMagnet\(sourceRef\.current\)/);
   assert.match(source, /addTorrent\(sourceRef\.current,/);
+  // The marked link goes straight to the torrent reader: never to a service, never to the file downloader.
+  assert.match(submit, /const fileHash = privateFileHash\(input\);[\s\S]*if \(fileHash\) \{[\s\S]*void resolve\(input\);\s*return;\s*\}[\s\S]*isDownloadLink\(input\)/);
+  assert.match(source, /trackerOnlyHash: privateFileHash\(sourceRef\.current\)/);
   const detail = fs.readFileSync(path.join(__dirname, '../app/debrid/[id].tsx'), 'utf8');
   assert.ok(detail.includes('if (!job || job.privateDiscovery) return;'));
   assert.ok(detail.includes('!job.privateDiscovery && <ListRow title={copy.copyMagnet}'));

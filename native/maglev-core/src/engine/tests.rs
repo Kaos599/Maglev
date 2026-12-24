@@ -286,6 +286,278 @@ fn private_discovery_keeps_the_pending_source_and_refuses_a_duplicate_tracker() 
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// Boost's tests set a mobile network for the whole process, and a session then refuses incoming peers it can't place.
+fn boost_off_for_peers() -> parking_lot::MutexGuard<'static, ()> {
+    let guard = crate::boost::test_lock();
+    crate::boost::set_enabled(false);
+    crate::boost::set_network(0);
+    guard
+}
+
+/// Answers every announce with the peers given and counts the requests.
+fn fake_tracker(peers: Vec<u16>) -> (String, Arc<std::sync::atomic::AtomicUsize>) {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://127.0.0.1:{}/announce", listener.local_addr().unwrap().port());
+    let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = asked.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+            let _ = stream.read(&mut [0u8; 4096]);
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let mut body = format!("d8:intervali60e5:peers{}:", peers.len() * 6).into_bytes();
+            for port in &peers {
+                body.extend_from_slice(&[127, 0, 0, 1]);
+                body.extend_from_slice(&port.to_be_bytes());
+            }
+            body.push(b'e');
+            let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+            let _ = stream.write_all(head.as_bytes());
+            let _ = stream.write_all(&body);
+        }
+    });
+    (url, asked)
+}
+
+fn quiet_session(dir: &Path, trackers: &[&str], keep: bool) -> librqbit::SessionOptions {
+    librqbit::SessionOptions {
+        dht: None,
+        fastresume: false,
+        persistence: keep.then(|| librqbit::SessionPersistenceConfig::Json { folder: Some(dir.join("state")) }),
+        listen: Some(librqbit::ListenerOptions {
+            mode: librqbit::ListenerMode::TcpOnly,
+            listen_addr: "127.0.0.1:0".parse().unwrap(),
+            enable_upnp_port_forwarding: false,
+            ipv4_only: true,
+            ..Default::default()
+        }),
+        disable_local_service_discovery: true,
+        ipv4_only: true,
+        trackers: trackers.iter().map(|t| t.parse().unwrap()).collect(),
+        ..Default::default()
+    }
+}
+
+/// A seeder of a one-file torrent without the private flag, its hash and the port it listens on.
+fn unflagged_seeder(rt: &tokio::runtime::Runtime, base: &Path) -> (Arc<librqbit::Session>, String, u16) {
+    let dir = base.join("seed");
+    std::fs::create_dir_all(&dir).unwrap();
+    let data = vec![9u8; 16_384];
+    std::fs::write(dir.join("u.bin"), &data).unwrap();
+    let mut bytes = b"d4:infod6:lengthi16384e4:name5:u.bin12:piece lengthi16384e6:pieces20:".to_vec();
+    bytes.extend_from_slice(&sha1_of(&data));
+    bytes.extend_from_slice(b"ee");
+    let hash = librqbit::torrent_from_bytes(&bytes).unwrap().info_hash.as_string();
+    let session = rt.block_on(async {
+        let s = librqbit::Session::new_with_opts(dir.clone(), quiet_session(&dir, &[], false)).await.unwrap();
+        let h = s
+            .add_torrent(
+                AddTorrent::from_bytes(bytes),
+                Some(AddTorrentOptions {
+                    overwrite: true,
+                    output_folder: Some(dir.to_string_lossy().into_owned()),
+                    ..Default::default()
+                }),
+            )
+            .await
+            .unwrap()
+            .into_handle()
+            .unwrap();
+        h.wait_until_initialized().await.unwrap();
+        s
+    });
+    let port = session.listen_addr().unwrap().port();
+    (session, hash, port)
+}
+
+fn wait_settled(engine: &Arc<MaglevEngine>, id: &str) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while engine.meta.lock().get(id).is_some_and(|m| m.pending.is_some()) && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(engine.meta.lock().get(id).unwrap().pending.is_none(), "still waiting for its metadata");
+}
+
+fn assert_tracker_only(engine: &Arc<MaglevEngine>, id: &str, when: &str) {
+    let detail = engine.detail(id).unwrap();
+    assert!(detail.snapshot.private_discovery, "{when}: still restricted");
+    let added = engine.add_trackers(id, r#"["https://public.example/announce"]"#);
+    assert!(matches!(added, Err(e) if e.code == ErrorCode::Unsupported), "{when}: a public tracker was accepted");
+    let out = engine.session_dir.join("export.torrent");
+    assert!(engine.export_torrent(id, &out.to_string_lossy()).is_err(), "{when}: it can be exported");
+}
+
+// Many sites that ask for an account never set the private flag. Such a torrent is added, and it stays tracker-only
+// after a recheck and a restart.
+#[test]
+fn a_private_result_without_the_private_flag_is_added_and_stays_tracker_only() {
+    let _wifi_only = boost_off_for_peers();
+    let (engine, base) = debrid_test_engine("private-unflagged");
+    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().worker_threads(2).build().unwrap();
+    let (seeder, hash, port) = unflagged_seeder(&rt, &base);
+    let (tracker, _) = fake_tracker(vec![port]);
+    let tracker = tracker.replace(':', "%3A").replace('/', "%2F");
+    let source = format!("magnet:?xt=urn:btih:{hash}&tr={tracker}&x.maglev.private=1");
+    let added = engine.add_torrent(&source, "{}").unwrap();
+    let (_, id20) = MaglevEngine::parse_id(&added.id).unwrap();
+    let h = wait_added(&engine, id20);
+    let pending = engine.meta.lock().get(&added.id).and_then(|m| m.pending.clone());
+    let h = h.unwrap_or_else(|| panic!("not added: {pending:?}"));
+    wait_settled(&engine, &added.id);
+    assert!(!h.with_metadata(|m| m.info.info().private).unwrap(), "the torrent has no private flag");
+    assert_tracker_only(&engine, &added.id, "after the add");
+    engine.run(Duration::from_secs(20), h.wait_until_initialized()).unwrap().unwrap();
+    engine.run(Duration::from_secs(30), engine.recheck_async(&added.id, id20, &h, None, None, false)).unwrap().unwrap();
+    assert_tracker_only(&engine, &added.id, "after a recheck");
+    let _ = engine.shutdown();
+    drop(engine);
+    let cfg = r#"{"listen_port":0,"enable_upnp":false,"enable_dht":false,"enable_lsd":false}"#;
+    let engine =
+        MaglevEngine::new(cfg, base.join("session").to_str().unwrap(), base.join("dl").to_str().unwrap()).unwrap();
+    assert!(wait_added(&engine, id20).is_some());
+    assert_tracker_only(&engine, &added.id, "after a restart");
+    let _ = engine.shutdown();
+    rt.block_on(seeder.stop());
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// An indexer that says nothing about privacy: every supplied tracker is kept, and once the metadata shows no private flag
+// the torrent has no restriction left.
+#[test]
+fn an_unclassified_result_that_turns_out_public_is_an_ordinary_torrent() {
+    let _wifi_only = boost_off_for_peers();
+    let (engine, base) = debrid_test_engine("unclassified-public");
+    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().worker_threads(2).build().unwrap();
+    let (seeder, hash, port) = unflagged_seeder(&rt, &base);
+    let trackers = [fake_tracker(vec![]).0, fake_tracker(vec![]).0, fake_tracker(vec![port]).0];
+    let fields: String = trackers.iter().map(|t| format!("&tr={}", t.replace(':', "%3A").replace('/', "%2F"))).collect();
+    let source = format!("magnet:?xt=urn:btih:{hash}&dn=Example{fields}&x.maglev.private=unknown");
+    let added = engine.add_torrent(&source, "{}").unwrap();
+    assert!(engine.meta.lock().get(&added.id).unwrap().private_discovery, "not shared before its metadata is known");
+    let (_, id20) = MaglevEngine::parse_id(&added.id).unwrap();
+    let h = wait_added(&engine, id20).expect("the third tracker has the only peer");
+    wait_settled(&engine, &added.id);
+    let detail = engine.detail(&added.id).unwrap();
+    assert!(!detail.snapshot.private_discovery, "no restriction once the metadata shows a public torrent");
+    let mut want: Vec<String> = trackers.to_vec();
+    want.sort();
+    assert_eq!(h.trackers(), want, "every supplied tracker is kept");
+    assert_eq!(engine.add_trackers(&added.id, r#"["https://public.example/announce"]"#).unwrap().added, 1);
+    assert!(engine.export_torrent(&added.id, &base.join("out.torrent").to_string_lossy()).is_ok());
+    // Closed between the add and the save of its record: the old restriction must not come back.
+    engine.meta.lock().update(&added.id, |m| {
+        m.private_discovery = true;
+        m.pending = Some(PendingAdd {
+            source: source.clone(),
+            name: None,
+            only_files: None,
+            output_folder: None,
+            sequential: false,
+            file_priorities: None,
+            error: None,
+            sort: None,
+            category: None,
+            sort_folders: None,
+            folder_exact: false,
+            foreign_left: Vec::new(),
+            total_bytes: 0,
+        });
+    });
+    engine.resume_pending_adds();
+    assert!(!engine.detail(&added.id).unwrap().snapshot.private_discovery);
+    let _ = engine.shutdown();
+    rt.block_on(seeder.stop());
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn an_unclassified_magnet_without_a_tracker_is_accepted() {
+    let (engine, base) = debrid_test_engine("unclassified-bare");
+    let bare = "magnet:?xt=urn:btih:3333333333333333333333333333333333333333&dn=Example&x.maglev.private=unknown";
+    let added = engine.add_torrent(bare, r#"{"paused":true}"#).map_err(|e| e.message);
+    assert_eq!(added.map(|a| a.id), Ok("3".repeat(40)));
+    let _ = engine.shutdown();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// A private result with no tracker opens with its .torrent file. The hash the indexer named has to match, and the
+// restriction lasts through a folder choice.
+#[test]
+fn a_private_file_without_the_flag_is_checked_and_stays_tracker_only() {
+    let (engine, base) = debrid_test_engine("private-file");
+    let tracker = "http://127.0.0.1:1/passkey/announce";
+    let bytes = format!(
+        "d8:announce{}:{tracker}4:infod6:lengthi16384e4:name5:v.bin12:piece lengthi16384e6:pieces20:vvvvvvvvvvvvvvvvvvvvee",
+        tracker.len()
+    );
+    let tpath = base.join("v.torrent");
+    std::fs::write(&tpath, &bytes).unwrap();
+    let hash = librqbit::torrent_from_bytes(bytes.as_bytes()).unwrap().info_hash.as_string();
+    let dl = base.join("dl");
+    let opts = |hash: &str| {
+        serde_json::json!({ "output_folder": dl.to_string_lossy(), "sort": false, "tracker_only_hash": hash }).to_string()
+    };
+    let wrong = engine.add_torrent(&tpath.to_string_lossy(), &opts(&"4".repeat(40)));
+    assert!(matches!(wrong, Err(e) if e.code == ErrorCode::InvalidSource), "a file with another hash was added");
+    std::fs::write(dl.join("v.bin"), vec![7u8; 20_000]).unwrap();
+    let added = engine.add_torrent(&tpath.to_string_lossy(), &opts(&hash)).unwrap();
+    assert_eq!(added.hold_reason.as_deref(), Some(HOLD_LONGER));
+    assert!(engine.detail(&added.id).unwrap().snapshot.private_discovery, "restricted while it waits for a folder");
+    let picked = base.join("picked");
+    std::fs::create_dir_all(&picked).unwrap();
+    engine.resolve_files(&added.id, "folder", "[]", &picked.to_string_lossy()).unwrap();
+    let (_, id20) = MaglevEngine::parse_id(&added.id).unwrap();
+    assert!(wait_added(&engine, id20).is_some());
+    wait_settled(&engine, &added.id);
+    assert_tracker_only(&engine, &added.id, "after the folder choice");
+    let _ = engine.shutdown();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// The session itself must keep a restricted torrent away from its own trackers, now and after a restart: it starts
+// restored torrents before the engine can say anything about them.
+#[test]
+fn the_session_keeps_an_unflagged_torrent_on_its_own_tracker_after_a_restart() {
+    let base = std::env::temp_dir().join(format!("maglev-tracker-only-session-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().worker_threads(2).build().unwrap();
+    for restricted in [true, false] {
+        let dir = base.join(restricted.to_string());
+        let (own, own_asked) = fake_tracker(vec![]);
+        let (public, public_asked) = fake_tracker(vec![]);
+        let read = |c: &std::sync::atomic::AtomicUsize| c.load(std::sync::atomic::Ordering::SeqCst);
+        let bytes = format!(
+            "d8:announce{}:{own}4:infod6:lengthi16384e4:name5:y.bin12:piece lengthi16384e6:pieces20:yyyyyyyyyyyyyyyyyyyyee",
+            own.len()
+        );
+        rt.block_on(async {
+            for first in [true, false] {
+                let before = (read(&own_asked), read(&public_asked));
+                let opts = quiet_session(&dir, &[&public], true);
+                let s = librqbit::Session::new_with_opts(dir.clone(), opts).await.unwrap();
+                if first {
+                    let opts = AddTorrentOptions { private_discovery: restricted, ..Default::default() };
+                    s.add_torrent(AddTorrent::from_bytes(bytes.clone().into_bytes()), Some(opts)).await.unwrap();
+                }
+                let deadline = std::time::Instant::now() + Duration::from_secs(10);
+                while std::time::Instant::now() < deadline
+                    && (read(&own_asked) == before.0 || (!restricted && read(&public_asked) == before.1))
+                {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                assert!(read(&own_asked) > before.0, "its own tracker is asked (first run: {first})");
+                assert_eq!(read(&public_asked) > before.1, !restricted, "session tracker (first run: {first})");
+                s.stop().await;
+            }
+        });
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 #[test]
 fn magnet_pending_captures_sort_setting_at_add_time() {
     let base = std::env::temp_dir().join(format!("maglev-magnet-sort-{}", std::process::id()));

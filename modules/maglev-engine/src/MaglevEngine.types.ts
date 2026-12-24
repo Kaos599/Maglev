@@ -738,6 +738,11 @@ export interface AddTorrentOptions {
   category?: string | null;
   /** Where the add came from, for the Stats screen. Stored with the torrent and echoed on its snapshot. */
   stats?: StatsTag;
+  /**
+   * The source is a private search result's own .torrent file, and this is the hash it must have. The torrent then never
+   * uses DHT, peer exchange or local discovery, even when it has no private flag.
+   */
+  trackerOnlyHash?: string | null;
 }
 
 export interface FreeSpace {

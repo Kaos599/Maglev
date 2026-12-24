@@ -1,5 +1,5 @@
 import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { privateMagnet } from '../utils/search/magnet';
+import { privateFileHash, privateMagnet } from '../utils/search/magnet';
 import { noteMagnetSource } from '../utils/search/addedFrom';
 import { FlatList, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
@@ -364,6 +364,12 @@ export default function AddTorrentScreen() {
       }
       if (mine !== token.current) return;
       if (res.ok) {
+        const fileHash = privateFileHash(source);
+        if (fileHash && res.infoHash.toLowerCase() !== fileHash) {
+          setMessage(notices.addTorrent.otherTorrent);
+          setPhase('error');
+          return;
+        }
         if (telemetry.torrents.some((t) => t.id === res.infoHash)) {
           showDuplicate(res.infoHash);
           return;
@@ -478,7 +484,7 @@ export default function AddTorrentScreen() {
       const input = raw.trim();
       const restricted = privateMagnet(input);
       // A pasted magnet may name its .torrent (xs): remembered so a stuck add can offer it.
-      if (/^magnet:/i.test(input)) noteMagnetSource(input);
+      if (/^magnet:/i.test(input) || restricted) noteMagnetSource(input);
       // Only a service that can take it now. One that can't is not turned into Direct: the magnet asks first (below).
       const service = as && as !== 'maglev' && usable.includes(as) ? as : null;
       // Until the accounts are known the screen can't tell whether this magnet may go to peers: hold it.
@@ -513,6 +519,13 @@ export default function AddTorrentScreen() {
         // A .torrent handed over by another app. The engine reads the path or content URI itself.
         fromFileRef.current = true;
         void resolve(local);
+        return;
+      }
+      // A private search result's own .torrent link, whatever its address looks like. Maglev reads it, never a service.
+      const fileHash = privateFileHash(input);
+      if (fileHash) {
+        if (telemetry.torrents.some((t) => t.id === fileHash)) showDuplicate(fileHash);
+        else void resolve(input);
         return;
       }
       // A plain web link (not a .torrent) is a download from a link: hand it to that flow. The marker lets that
@@ -754,6 +767,8 @@ export default function AddTorrentScreen() {
         paused: queued,
         queued,
         outputFolder: outputFolder ?? null /* null: the default folder; a picked folder is this download only */,
+        // The engine only sees the file, so the restriction on a private result's .torrent link goes with the add.
+        trackerOnlyHash: privateFileHash(sourceRef.current),
         ...place,
         ...shareStats(),
       });

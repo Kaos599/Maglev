@@ -5,7 +5,7 @@
 import { PROVIDERS } from './providers/index.ts';
 import { createTorznabProvider } from './providers/torznab.ts';
 import { ProviderError } from './http.ts';
-import { normalizeInfoHash, withTorrentSource } from './magnet.ts';
+import { normalizeInfoHash, privateFileSource, withTorrentSource } from './magnet.ts';
 import { pausedFor, recordFailure, recordSuccess } from './health.ts';
 import { CATEGORY_ORDER } from './types.ts';
 import { decodeEntities } from './text.ts';
@@ -69,9 +69,12 @@ function isPublicProvider(provider: SearchProvider, mirrorOverride?: string): bo
   return provider.mirrors.every((mirror) => shipped.has(mirror.replace(/\/+$/, '')));
 }
 
+const NO_PRIVATE_SOURCE = "The indexer didn't supply a private tracker or a .torrent link. Try another result.";
+
 function knownResult<T extends SearchResult>(row: T): T {
-  if (row.trackerPolicy === 'private' && !row.magnet) {
-    throw new ProviderError('parse', "The indexer didn't supply a valid private tracker. Try another result.");
+  if (row.trackerPolicy === 'private') {
+    if (!row.magnet && !row.torrentUrl) throw new ProviderError('parse', NO_PRIVATE_SOURCE);
+    return row;
   }
   return row.torrentUrl && row.magnet ? { ...row, magnet: withTorrentSource(row.magnet, row.torrentUrl) } : row;
 }
@@ -85,7 +88,8 @@ function sameResultSource(current: SearchResult, requested: SearchResult): boole
 /** Check the current winner immediately before dispatching Add after an async read. */
 export function selectResolvedResult<T extends SearchResult>(ready: T, current: T | undefined, requested: T): T {
   if (current && restrictedTrackerPolicy(current)) {
-    return { ...current, magnet: privateAddMagnet(current), torrentUrl: undefined };
+    const magnet = current.trackerPolicy === 'private' ? privateAddSource(current) : unknownAddMagnet(current);
+    return { ...current, magnet, torrentUrl: undefined };
   }
   if (restrictedTrackerPolicy(requested)) {
     throw new ProviderError('cancelled', 'The search result changed. Try again.');
@@ -123,12 +127,34 @@ function verifiedMagnetHash(magnet: string): string | null {
   return hash;
 }
 
-function privateAddMagnet(row: SearchResult): string {
+function matchingHash(row: SearchResult): string {
   const hash = verifiedMagnetHash(row.magnet);
-  if (row.magnet && (!hash || hash !== normalizeInfoHash(row.infoHash))) {
+  if (!hash || hash !== normalizeInfoHash(row.infoHash)) {
     throw new ProviderError('parse', 'The indexer supplied a mismatched magnet. Try another result.');
   }
-  if (hash) {
+  return hash;
+}
+
+/**
+ * The indexer said nothing about privacy, so the magnet works like any other and keeps every tracker. The mark holds back
+ * sharing and cloud services until the torrent's own private flag is known. A feed cannot set or clear it.
+ */
+function unknownAddMagnet(row: SearchResult): string {
+  matchingHash(row);
+  const kept = row.magnet.split('#', 1)[0].slice(8).split('&').filter((pair) => {
+    try {
+      return !/^x\.maglev\./i.test(decodeURIComponent(pair.split('=', 1)[0]));
+    } catch {
+      return true;
+    }
+  });
+  return withTorrentSource(`magnet:?${kept.join('&')}&x.maglev.private=unknown`, row.torrentUrl);
+}
+
+/** The result's own tracker, or its own .torrent file when it has none. Never public discovery. */
+function privateAddSource(row: SearchResult): string {
+  if (row.magnet) {
+    const hash = matchingHash(row);
     // The indexer parser normalizes tracker keys to tr. Keep the first valid spelling, including the passkey.
     for (const pair of row.magnet.slice(8).split('#', 1)[0].split('&')) {
       if (!/^tr=/i.test(pair)) continue;
@@ -139,13 +165,14 @@ function privateAddMagnet(row: SearchResult): string {
         continue;
       }
       if (tracker === tracker.trim() && validateTrackerUrl(tracker).ok) {
-        return `magnet:?xt=urn:btih:${hash}&tr=${encodeURIComponent(tracker)}&x.maglev.private=${row.trackerPolicy === 'private' ? '1' : 'unknown'}`;
+        return `magnet:?xt=urn:btih:${hash}&tr=${encodeURIComponent(tracker)}&x.maglev.private=1`;
       }
     }
+  } else if (row.torrentUrl) {
+    const hash = normalizeInfoHash(row.infoHash);
+    if (hash) return privateFileSource(row.torrentUrl, hash);
   }
-  throw new ProviderError('parse', row.trackerPolicy === 'unknown'
-    ? "The indexer didn't supply a tracker or confirm this torrent is public. Try another result."
-    : "The indexer didn't supply a valid private tracker. Try another result.");
+  throw new ProviderError('parse', NO_PRIVATE_SOURCE);
 }
 
 function publicDirectLink(row: SearchResult): string | null {
@@ -266,10 +293,11 @@ function priorityOf(priority: readonly string[]): (id: string) => number {
 }
 
 /** Never splice a tracker or metadata source from another row into an indexer magnet.
- * Choose privacy first, then a tracked magnet, then the usual seed and provider order. */
+ * Choose privacy first, then a tracked magnet, then a private row's own .torrent file, then the usual seed and provider order. */
 function magnetRank(row: SearchResult): number {
   const scope = row.trackerPolicy === 'private' ? 3 : row.trackerPolicy === 'unknown' ? 2 : row.trackerPolicy === 'supplied' ? 1 : 0;
-  return scope * 2 + (/(?:^magnet:\?|&)tr=/i.test(row.magnet) ? 1 : 0);
+  const own = /(?:^magnet:\?|&)tr=/i.test(row.magnet) ? 2 : row.trackerPolicy === 'private' && row.torrentUrl ? 1 : 0;
+  return scope * 3 + own;
 }
 
 function sourceSeeders(row: SearchResult | MergedResult): number | undefined {

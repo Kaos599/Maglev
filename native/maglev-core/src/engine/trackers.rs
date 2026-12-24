@@ -197,9 +197,10 @@ impl MaglevEngine {
         }
     }
 
-    /// Private torrents use only the tracker they came with, and librqbit keeps just one of several.
+    /// Private torrents use only the tracker they came with, and librqbit keeps just one of several. So does a torrent
+    /// from a private indexer whose file has no private flag.
     fn reject_if_private(h: &Handle20) -> Result<(), EngineError> {
-        if h.with_metadata(|m| m.info.info().private).unwrap_or(false) {
+        if h.maglev_private().unwrap_or(false) {
             return Err(EngineError::new(
                 ErrorCode::Unsupported,
                 "Private torrents only use the trackers they came with.",

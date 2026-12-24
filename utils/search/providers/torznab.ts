@@ -1,6 +1,7 @@
 import { validateTrackerUrl } from '../../../modules/maglev-engine/src/trackerUrl.ts';
 import type { Category, ParseContext, SearchProvider, SearchResult } from '../types.ts';
-import { httpText, ProviderError } from '../http.ts';
+import { httpText, onUserHost, ProviderError } from '../http.ts';
+import { isOwnNetworkLink } from '../../guardedFetch.ts';
 import { bareMagnet, buildMagnet, normalizeInfoHash } from '../magnet.ts';
 import { extractBlocks, tagFields, tagText, toInt, toMs, torznabAttrs, xmlForTags } from '../text.ts';
 
@@ -123,6 +124,25 @@ function enclosureSize(rows: Record<string, string>[], source?: string): number 
   return !type || type === 'application/octet-stream' ? toInt(sized[0].length) : undefined;
 }
 
+/** The item's .torrent file: a typed enclosure, a lone untyped one, or a link that ends in .torrent. */
+function torrentLink(rows: Record<string, string>[], link: string | undefined): string | undefined {
+  const type = (row: Record<string, string>) => row.type?.split(';')[0].trim().toLowerCase();
+  const typed = rows.filter(row => type(row) === 'application/x-bittorrent').map(row => row.url);
+  const only = rows.length === 1 && [undefined, '', 'application/octet-stream'].includes(type(rows[0])) ? rows[0].url : undefined;
+  return [...typed, only, link && /^[^?#]+\.torrent(?:[?#]|$)/i.test(link) ? link : undefined]
+    .find(url => !!url && /^https?:\/\/[^\s/?#]\S*$/i.test(url));
+}
+
+/** A feed names this link and Maglev opens it. It may lead to the home network only where the user's own indexer is. */
+function mayOpen(url: string, baseUrl: string | undefined): boolean {
+  if (onUserHost(url, baseUrl)) return true;
+  try {
+    return /^https:/i.test(url) && !isOwnNetworkLink(url);
+  } catch {
+    return false; // the host can be read two ways
+  }
+}
+
 /** Jackett sends item/type, Prowlarr sends prowlarrindexer/@type.
  * Only consistent, explicit public metadata permits adding trackers. */
 function indexerPrivacy(item: string, flags: string[]) {
@@ -176,6 +196,10 @@ export function parse(body: string, ctx: ParseContext, providerId = 'torznab'): 
     const tracked = conflicts ? undefined : magnets.find(value => value?.tracked);
     // Keep private provenance for duplicate selection even when there is no usable source.
     const selected = tracked ?? (privacy === 'private' ? undefined : magnets[0]);
+    const file = torrentLink(enclosures, tagText(item, 'link'));
+    // A private magnet with a tracker opens as it is. An unclassified one reads an https file first when there is one.
+    const torrentUrl = file && (privacy === 'private' ? !tracked && mayOpen(file, ctx.baseUrl)
+      : privacy === 'unknown' && /^https:/i.test(file)) ? file : undefined;
     const seeders = toInt(attrs.seeders?.[0]);
     const peers = toInt(attrs.peers?.[0]);
     const leechers = toInt(attrs.leechers?.[0]) ?? (peers != null && seeders != null ? Math.max(peers - seeders, 0) : peers);
@@ -190,6 +214,7 @@ export function parse(body: string, ctx: ParseContext, providerId = 'torznab'): 
       magnet: selected?.magnet ?? (privacy === 'private' ? '' :
         privacy === 'public' ? buildMagnet(hash, name) : bareMagnet(hash, name)),
       trackerPolicy: privacy === 'public' ? (tracked ? 'supplied' : undefined) : privacy,
+      torrentUrl,
       sizeBytes: toInt(attrs.size?.[0]) ?? toInt(tagText(item, 'size')) ?? enclosureSize(enclosures, selected?.source),
       seeders,
       leechers,

@@ -1,12 +1,18 @@
 # Maglev patch to librqbit 9.1.0
 
-## Restricted metadata discovery
+## Restricted discovery
 
-`src/session.rs`: `AddTorrentOptions.private_discovery` defaults to false. A restricted list-only read requires a usable
+`src/session.rs`: `AddTorrentOptions.private_discovery` defaults to false. A restricted magnet lookup requires a usable
 supplied tracker, removes initial peers, and suppresses DHT, local discovery and session trackers before metadata is
-known. It cannot be used for a managed add: the caller must
-carry the restriction through every metadata retry and pass verified private torrent bytes to the normal add. Known
-private torrents also no longer inherit session trackers when they have zero or one tracker. Ordinary public discovery
+known. The caller must carry the restriction through every metadata retry.
+
+With metadata known, the option makes the torrent private whatever its own flag says, because many private trackers never
+set it. `ManagedTorrentOptions.private_discovery` keeps it, `SerializedTorrent.private_discovery` saves it (missing in
+older state and left out when false), and a restored torrent gets it back before its first announce. Every check of the
+info dictionary's flag now asks `ManagedTorrentShared::is_private`, and `ManagedTorrent::maglev_private` gives the embedder
+the same answer. The Postgres store, which Maglev does not build, does not save it.
+
+Known private torrents also no longer inherit session trackers when they have zero or one tracker. Ordinary public discovery
 keeps its existing sources. The embedder must separately suppress its own DHT activity counter for restricted reads.
 
 The metadata reader in `src/peer_info_reader/mod.rs` does not exchange peers. It now advertises peer exchange as

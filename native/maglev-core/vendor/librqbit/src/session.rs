@@ -275,7 +275,8 @@ pub struct AddTorrentOptions {
     /// Only list the files in the torrent without starting it.
     #[serde(default)]
     pub list_only: bool,
-    /// Restrict a metadata-only magnet lookup to its supplied tracker.
+    /// MAGLEV PATCH: treat the torrent as private even when its metadata has no private flag. A magnet lookup then uses
+    /// only its supplied tracker, and the restriction is saved with the torrent.
     #[serde(default)]
     pub private_discovery: bool,
     /// The output folder for the torrent. If not set, the session's default one will be used.
@@ -1402,11 +1403,12 @@ impl Session {
         let web_seeds =
             merge_web_seed_urls(web_seeds, opts.web_seeds.as_deref(), opts.replace_web_seeds);
 
-        let private = metadata.as_ref().is_some_and(|m| m.info.info().private);
-        if opts.private_discovery {
-            if !opts.list_only {
-                bail!("private discovery is limited to metadata-only reads");
-            }
+        // With metadata known, a restricted torrent follows the rules of any private one. Without it the lookup itself
+        // must stay on a usable supplied tracker, or not start.
+        let restricted_lookup = opts.private_discovery && metadata.is_none();
+        let private = opts.private_discovery
+            || metadata.as_ref().is_some_and(|m| m.info.info().private);
+        if restricted_lookup {
             // Reject before creating any discovery stream, and retain only usable supplied trackers.
             trackers = discovery_policy(true, private, trackers, &[], Vec::new(), self.disable_trackers)?.trackers;
         }
@@ -1419,7 +1421,7 @@ impl Session {
                 opts.force_tracker_interval,
                 opts.initial_peers.clone().unwrap_or_default(),
                 private,
-                opts.private_discovery,
+                restricted_lookup,
             )
         };
 
@@ -1536,6 +1538,7 @@ impl Session {
                     peer_max_request_window: peer_opts.max_request_window,
                     allow_overwrite: opts.overwrite,
                     keep_missing_files: opts.keep_missing_files, // MAGLEV PATCH (hunk 27)
+                    private_discovery: opts.private_discovery, // MAGLEV PATCH
                     output_folder,
                     ratelimits: opts.ratelimits,
                     initial_peers: opts.initial_peers.clone().unwrap_or_default(),
@@ -1704,7 +1707,7 @@ impl Session {
         t: &Arc<ManagedTorrent>,
         announce: bool,
     ) -> Option<PeerStream> {
-        let is_private = t.with_metadata(|m| m.info.info().private).unwrap_or(false);
+        let is_private = t.maglev_private().unwrap_or(false);
         // MAGLEV PATCH (T4): the user-edited list when there is one.
         let trackers: Vec<url::Url> = {
             let edited = t.shared().trackers_override.lock();

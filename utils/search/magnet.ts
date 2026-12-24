@@ -2,9 +2,25 @@
 import { trackerKey } from '../../modules/maglev-engine/src/trackerUrl.ts';
 import { listTrackers } from '../lists/store.ts';
 
-/** Recognize the restriction put on a private or unclassified magnet before it leaves Search. */
+const PRIVATE_FILE = /^https?:\/\/[^\s#]+#x\.maglev\.private=1&xt=urn:btih:([0-9a-f]{40})$/i;
+
+/**
+ * A private result with no tracker opens with its .torrent link. The restriction and the expected hash go after the "#",
+ * which never reaches the server.
+ */
+export function privateFileSource(url: string, infoHash: string): string {
+  return `${url.split('#', 1)[0]}#x.maglev.private=1&xt=urn:btih:${infoHash.toLowerCase()}`;
+}
+
+/** The hash the file behind a marked .torrent link must have, or null for any other source. */
+export function privateFileHash(source: string | undefined): string | null {
+  return PRIVATE_FILE.exec((source ?? '').trim())?.[1].toLowerCase() ?? null;
+}
+
+/** Recognize the restriction put on a private or unclassified source before it leaves Search. */
 export function privateMagnet(source: string | undefined): boolean {
   const input = (source ?? '').trim();
+  if (privateFileHash(input)) return true;
   if (!/^magnet:\?/i.test(input)) return false;
   return input.slice(input.indexOf('?') + 1).split('&').some(
     (pair) => pair === 'x.maglev.private=1' || pair === 'x.maglev.private=unknown',

@@ -203,7 +203,7 @@ impl MaglevEngine {
     ) -> Result<Resolved, EngineError> {
         let opts = AddTorrentOptions {
             list_only: true,
-            private_discovery: discovery != Discovery::Normal,
+            private_discovery: discovery == Discovery::Private,
             ..Default::default()
         };
         let fut = self.session.add_torrent(add, Some(opts));
@@ -218,14 +218,6 @@ impl MaglevEngine {
         };
         match res {
             Ok(AddTorrentResponse::ListOnly(r)) => {
-                // After admission the session uses the torrent’s own info dictionary for peer discovery.
-                // A missing private bit would silently enable public discovery on start or resume.
-                if discovery == Discovery::Private && !r.info.info().private {
-                    return Err(EngineError::new(
-                        ErrorCode::InvalidSource,
-                        "This torrent isn't marked private. Check the file with your indexer.",
-                    ));
-                }
                 let name = r
                     .info
                     .name()
@@ -245,7 +237,8 @@ impl MaglevEngine {
                     });
                 }
                 Ok(Resolved {
-                    private: r.info.info().private,
+                    // Many sites that ask for an account never set the flag, so the indexer's word is enough on its own.
+                    private: discovery == Discovery::Private || r.info.info().private,
                     info_hash: r.info_hash.as_string(),
                     name,
                     file_count: count,
@@ -299,7 +292,7 @@ impl MaglevEngine {
         let limit = Duration::from_millis(timeout_ms.clamp(1_000, 600_000) as u64);
         // Only magnets have activity to report and can be cancelled.
         let guard = match &src {
-            Source::Magnet(m) => Some(self.begin_resolve(&m.info_hash, m.discovery != Discovery::Normal)?),
+            Source::Magnet(m) => Some(self.begin_resolve(&m.info_hash, m.discovery == Discovery::Private)?),
             _ => None,
         };
         let cancel = guard.as_ref().map(|g| g.cancel.clone());
@@ -487,6 +480,8 @@ impl MaglevEngine {
             web_seeds: Some(web_seeds_for(&r.web_seeds, &r.torrent_bytes)),
             replace_web_seeds: true,
             keep_missing_files: opts.keep_missing_files,
+            // The session saves this, so a torrent with no private flag stays off public discovery after a restart too.
+            private_discovery: r.private,
             ..Default::default()
         };
         match self
@@ -565,7 +560,8 @@ impl MaglevEngine {
                 meta.insert(&id, TorrentMeta { added_at: now_secs(), timing: Timing::new(), ..Default::default() });
             }
             meta.update(&id, |m| {
-                m.private_discovery |= r.private;
+                // The metadata is known here, so an unclassified result that turned out public is ordinary now.
+                m.private_discovery = r.private;
                 m.pending = Some(pending);
                 m.health = Some(HEALTH_FILES_FOREIGN.to_string());
                 m.hold_reason = reason.map(str::to_string);
@@ -698,10 +694,19 @@ impl MaglevEngine {
                 })
             }
             Source::Url(_) | Source::File(_) => {
-                let resolved = self.run(
+                let mut resolved = self.run(
                     Duration::from_secs(50),
                     self.resolve_source(&src, source, Some(Duration::from_secs(45))),
                 )??;
+                if let Some(expected) = &opts.tracker_only_hash {
+                    if !expected.eq_ignore_ascii_case(&resolved.info_hash) {
+                        return Err(EngineError::new(
+                            ErrorCode::InvalidSource,
+                            "This file is for a different torrent. Try another result.",
+                        ));
+                    }
+                    resolved.private = true;
+                }
                 let (id, hash) = Self::parse_id(&resolved.info_hash)?;
                 if check_debrid && self.debrid.has_hash(&id) {
                     return Err(EngineError::duplicate_in_debrid(id));
@@ -779,17 +784,23 @@ impl MaglevEngine {
     }
 
     async fn run_pending(self: Arc<Self>, id: String, pending: PendingAdd) {
+        let mut private = None;
         let outcome: Result<AddOutcome, EngineError> = async {
             let src = parse_source(&pending.source)?;
             // Counts the peers the DHT returns, so the pending row can say how many it has found.
             // Dropped when the lookup ends or the task is aborted. Keyed by the pending id (the normalised hex
             // hash), which is what the pending row looks the count up by; a base32 magnet's own hash differs.
             let _lookup = match &src {
-                Source::Magnet(m) => Some(self.begin_resolve(&id, m.discovery != Discovery::Normal)?),
+                Source::Magnet(m) => Some(self.begin_resolve(&id, m.discovery == Discovery::Private)?),
                 _ => None,
             };
             // Pending work uses the original discovery policy even after a restart.
-            let resolved = self.resolve_source(&src, &pending.source, None).await?;
+            let mut resolved = self.resolve_source(&src, &pending.source, None).await?;
+            // A torrent held for a folder choice waits as a plain file, so its restriction is read from its record.
+            if matches!(src, Source::File(_)) && self.meta.lock().get(&id).is_some_and(|m| m.private_discovery) {
+                resolved.private = true;
+            }
+            private = Some(resolved.private);
             let opts = AddOptions {
                 only_files: pending.only_files.clone(),
                 paused: false,
@@ -802,6 +813,7 @@ impl MaglevEngine {
                 sort: pending.sort,
                 category: pending.category.clone(),
                 stats: None,
+                tracker_only_hash: None,
                 sort_folders: pending.sort_folders.clone(),
                 folder_exact: pending.folder_exact,
                 foreign_left: pending.foreign_left.clone(),
@@ -834,6 +846,8 @@ impl MaglevEngine {
                 Ok(AddOutcome::Held) => {}
                 Ok(AddOutcome::Added { sorted_into, sort_fallback }) => {
                     meta.update(&id, |m| {
+                        // An unclassified result is settled by its metadata: private rules, or no restriction left.
+                        m.private_discovery = private.unwrap_or(m.private_discovery);
                         m.pending = None;
                         m.resolving_since_ms = None;
                         // `add_resolved` may just have asked about files a take-over found different (nothing of
@@ -898,12 +912,12 @@ impl MaglevEngine {
                 .collect()
         };
         for (id, mut p) in todo {
-            let in_session = Self::parse_id(&id)
-                .ok()
-                .and_then(|(_, h)| self.find(h))
-                .is_some();
-            if in_session {
+            let in_session = Self::parse_id(&id).ok().and_then(|(_, h)| self.find(h));
+            if let Some(h) = in_session {
+                // Closed after the add and before this record was saved. The session's record has the settled answer.
+                let private = h.maglev_private().unwrap_or(true);
                 self.meta.lock().update(&id, |m| {
+                    m.private_discovery = private;
                     m.pending = None;
                     m.resolving_since_ms = None;
                 });

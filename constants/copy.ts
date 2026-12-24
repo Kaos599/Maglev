@@ -158,6 +158,7 @@ export const notices = {
   },
   addTorrent: {
     addedWaiting: 'Added. You can choose files once its details arrive.',
+    otherTorrent: "The source's file is for a different torrent. Try another result.",
     addFailed: 'Something went wrong. Try again.',
   },
   detail: {

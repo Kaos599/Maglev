@@ -12,7 +12,9 @@ pub enum Source {
     File(String),
 }
 
-/// Unknown sources start tracker-only and let verified metadata determine swarm privacy.
+/// Where a source may look for peers. `Private` keeps to its own tracker, whatever the metadata says. `Unclassified`
+/// comes from an indexer that omits privacy: it is looked up like any magnet, and only sharing and cloud services wait
+/// until the torrent's own private flag is known.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Discovery {
     Normal,
@@ -24,7 +26,7 @@ pub enum Discovery {
 pub struct MagnetInfo {
     /// 40 character lower case hex, whatever form the link used.
     pub info_hash: String,
-    /// A private indexer result must use only its tracker, even before metadata arrives.
+    /// What the indexer said about privacy, if the link came from one.
     pub discovery: Discovery,
     /// The `dn` display name, percent-decoded.
     pub name: Option<String>,
@@ -120,11 +122,13 @@ fn is_hex40(s: &str) -> bool {
     s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-/// Check the local restriction before a service can receive even the info hash.
+/// Check the local restriction before a service can receive even the info hash. A magnet carries it in its query, a
+/// private result's .torrent link after the `#`.
 pub fn restricted_magnet(raw: &str) -> bool {
-    raw.trim().split_once('?').is_some_and(|(scheme, query)| {
-        scheme.eq_ignore_ascii_case("magnet:") && discovery_policy(query) != Discovery::Normal
-    })
+    let raw = raw.trim();
+    let magnet = raw.get(..7).is_some_and(|scheme| scheme.eq_ignore_ascii_case("magnet:"));
+    raw.split_once(if magnet { '?' } else { '#' })
+        .is_some_and(|(_, fields)| discovery_policy(fields) != Discovery::Normal)
 }
 
 fn discovery_policy(query: &str) -> Discovery {
@@ -143,9 +147,9 @@ fn parse_magnet(s: &str) -> Result<MagnetInfo, EngineError> {
         None => return Err(invalid("This magnet link has no info hash")),
     };
     let discovery = discovery_policy(query);
-    // Search constructs exactly these three fields. Reject ambiguous sources before either
+    // Search constructs exactly these three fields for a private result. Reject ambiguous sources before either
     // parser can select a different tracker or fetch metadata from an extra URL.
-    if discovery != Discovery::Normal && (query.contains('#') || query.split('&').count() != 3 ||
+    if discovery == Discovery::Private && (query.contains('#') || query.split('&').count() != 3 ||
         !query.split('&').any(|pair| pair.starts_with("xt=urn:btih:")) ||
         !query.split('&').any(|pair| pair.starts_with("tr="))) {
         return Err(invalid("This private link isn't complete. Try the indexer again."));
@@ -191,7 +195,7 @@ fn parse_magnet(s: &str) -> Result<MagnetInfo, EngineError> {
             }
         }
     }
-    if discovery != Discovery::Normal && !trackers.first().is_some_and(|tr| crate::trackers::validate_tracker_url(tr).is_ok()) {
+    if discovery == Discovery::Private && !trackers.first().is_some_and(|tr| crate::trackers::validate_tracker_url(tr).is_ok()) {
         return Err(invalid("This private link has no valid tracker. Try the indexer again."));
     }
     match info_hash {
@@ -294,6 +298,12 @@ mod tests {
         let unclassified = marked.replace("private=1", "private=unknown");
         let Source::Magnet(unknown) = parse_source(&unclassified).unwrap() else { panic!() };
         assert_eq!(unknown.discovery, Discovery::Unclassified);
+        // An indexer that says nothing about privacy must not lose what it supplied.
+        let several = format!("{base}&dn=Example{tracker}{}&xs=https%3A%2F%2Findexer.example%2Fa&x.maglev.private=unknown", tracker.replace("%2Fa", "%2Fb"));
+        let Source::Magnet(unknown) = parse_source(&several).unwrap() else { panic!() };
+        assert_eq!(unknown.trackers, ["https://tracker.example/a", "https://tracker.example/b"]);
+        assert_eq!(unknown.exact_sources, ["https://indexer.example/a"]);
+        assert!(parse_source(&format!("{base}&dn=Example&x.maglev.private=unknown")).is_ok());
         let Source::Magnet(public) = parse_source(&format!("{base}{tracker}")).unwrap() else { panic!() };
         assert_eq!(public.discovery, Discovery::Normal);
         assert!(parse_source(&format!("{base}&x.maglev.private=1")).is_err());
@@ -302,6 +312,10 @@ mod tests {
         for extra in [tracker, "&xs=https://extra.example/a", "&ws=https://extra.example/b"] {
             assert!(parse_source(&format!("{marked}{extra}")).is_err());
         }
+        // A private result's .torrent link carries the mark after its "#"; a site's own query cannot stand in for it.
+        assert!(restricted_magnet("https://indexer.example/dl?id=1#x.maglev.private=1&xt=urn:btih:1"));
+        assert!(!restricted_magnet("https://indexer.example/dl?x.maglev.private=1"));
+        assert!(restricted_magnet(&unclassified) && !restricted_magnet(base));
     }
 
 

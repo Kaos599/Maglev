@@ -2,8 +2,10 @@
 
 CONSTANT Design
 
-Sources == {"public", "privateMissing", "privateTracked"}
-Actionable == {"public", "privateTracked"}
+\* privateFile has no tracker but has its own .torrent link; privateMissing has neither.
+\* unknownBare comes from an indexer that omits privacy and gives no tracker.
+Sources == {"public", "unknownBare", "privateMissing", "privateFile", "privateTracked"}
+Actionable == Sources \ {"privateMissing"}
 NoSource == "none"
 
 VARIABLES seen, cached, phase, closing, ack, hiddenBeforeRetry, prepared, admission,
@@ -17,7 +19,9 @@ OriginalSnapshot == <<scope, retried, originalAfterRetry, speculative, retired>>
 
 Winner(rows) ==
     IF "privateTracked" \in rows THEN "privateTracked"
+    ELSE IF "privateFile" \in rows THEN "privateFile"
     ELSE IF "privateMissing" \in rows THEN "privateMissing"
+    ELSE IF "unknownBare" \in rows THEN "unknownBare"
     ELSE IF "public" \in rows THEN "public"
     ELSE NoSource
 
@@ -128,7 +132,8 @@ Commit(kind) ==
                         ((Design = "dropHidden" /\ hiddenBeforeRetry) \/
                          (Design = "loseRetry" /\ originalAfterRetry))
                          THEN "public" ELSE winner
-        candidate == IF selected \in Actionable THEN selected
+        candidate == IF Design = "requireTracker" /\ selected \in {"privateFile", "unknownBare"} THEN NoSource
+                     ELSE IF selected \in Actionable THEN selected
                      ELSE IF Design = "fallback" /\ "public" \in seen THEN "public"
                      ELSE NoSource
         source == IF kind = "share" /\ ((Design # "unsafeShare" /\ candidate # "public") \/

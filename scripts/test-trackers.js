@@ -18,13 +18,17 @@ function check(name, cond) {
 async function main() {
   const add = require('node:fs').readFileSync(require.resolve('../native/maglev-core/src/engine/add.rs'), 'utf8');
   check('manual and restored metadata reads apply private discovery to the DHT counter',
-    add.includes('self.begin_resolve(&m.info_hash, m.discovery != Discovery::Normal)') &&
-    add.includes('self.begin_resolve(&id, m.discovery != Discovery::Normal)') &&
+    add.includes('self.begin_resolve(&m.info_hash, m.discovery == Discovery::Private)') &&
+    add.includes('self.begin_resolve(&id, m.discovery == Discovery::Private)') &&
     /let dht_on = !private_discovery && self\.session\.get_dht\(\)\.is_some\(\)/.test(add));
-  check('tracker-only reads keep the native restriction and reject a public metadata response',
+  check('tracker-only reads keep the native restriction, and metadata without the private flag cannot lift it',
     /self\.resolve_add\(add, limit, discovery\)/.test(add) &&
-    /list_only: true,\s*private_discovery: discovery != Discovery::Normal,/.test(add) &&
-    /if discovery == Discovery::Private && !r\.info\.info\(\)\.private \{\s*return Err/.test(add));
+    /list_only: true,\s*private_discovery: discovery == Discovery::Private,/.test(add) &&
+    /private: discovery == Discovery::Private \|\| r\.info\.info\(\)\.private,/.test(add) &&
+    /private_discovery: r\.private,/.test(add));
+  const control = require('node:fs').readFileSync(require.resolve('../native/maglev-core/src/engine/control.rs'), 'utf8');
+  check('a recheck or a move adds the torrent back with its restriction',
+    /private_discovery: self\.meta\.lock\(\)\.get\(id\)\.is_some_and\(\|m\| m\.private_discovery\)/.test(control));
   check('an existing public transfer never inherits a private tracker',
     /if m\.discovery != Discovery::Normal \{\s*return Err\(EngineError::duplicate\(id\)\);\s*\}\s*let merged = self\.merge_duplicate_trackers/.test(add));
 
@@ -33,7 +37,7 @@ async function main() {
   check('the metadata reader does not advertise peer exchange before privacy is known',
     source('peer_info_reader/mod.rs').includes('handshake.m.ut_pex = Some(0)'));
   check('managed private transfers do not advertise peer exchange',
-    /if self.state.metadata.info.info\(\).private \{\s*handshake.m.ut_pex = Some\(0\)/.test(source('torrent_state/live/mod.rs')));
+    /if self.state.shared.is_private\(&self.state.metadata\) \{\s*handshake.m.ut_pex = Some\(0\)/.test(source('torrent_state/live/mod.rs')));
   const detail = require('node:fs').readFileSync(require.resolve('../app/torrent/[id].tsx'), 'utf8');
   const sheet = require('node:fs').readFileSync(require.resolve('../components/detail/TorrentMoreSheet.tsx'), 'utf8');
   check('restricted tracker hostnames are read-only',

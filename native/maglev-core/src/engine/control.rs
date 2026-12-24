@@ -317,6 +317,8 @@ impl MaglevEngine {
             // The file's own `url-list`, filtered like at the first add instead of merged back in as it is.
             web_seeds: Some(super::add::web_seeds_for(&[], &bytes)),
             replace_web_seeds: true,
+            // The file may not say it is private, so the restriction has to come from the torrent's record.
+            private_discovery: self.meta.lock().get(id).is_some_and(|m| m.private_discovery),
             ..Default::default()
         };
         match self

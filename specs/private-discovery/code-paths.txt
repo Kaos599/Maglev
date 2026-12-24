@@ -23,3 +23,7 @@ native/maglev-core/src/engine/storage.rs
 native/maglev-core/src/engine/trackers.rs
 native/maglev-core/src/meta.rs
 utils/backup/migrate.ts
+native/maglev-core/src/engine/control.rs
+native/maglev-core/vendor/librqbit/src/session_persistence/mod.rs
+native/maglev-core/vendor/librqbit/src/session_persistence/json.rs
+native/maglev-core/vendor/librqbit/src/torrent_state/mod.rs

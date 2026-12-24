@@ -151,6 +151,8 @@ const base = (over = {}) => ({ schema: 1, serial: 2026111402, generatedAt: '2026
     check(marker.name + ' public proxy uses applied trackers',
       itemMagnet(marker('public') + proxy + onlyHash) === magnet.buildMagnet(A, 'Example'));
     check(marker.name + ' unknown proxy stays bare', itemMagnet(marker('other') + proxy + onlyHash) === plain);
+    check(marker.name + ' unknown keeps its https .torrent link',
+      indexerItem(marker('other') + proxy + onlyHash)?.torrentUrl === 'https://indexer.example/download/1');
     check(marker.name + ' private enclosure stays intact', itemMagnet(marker('private') + enclosed) === privateMagnet);
     check(marker.name + ' public tracker is preserved', itemMagnet(marker('public') + enclosed) === privateMagnet);
   }
@@ -216,6 +218,7 @@ const base = (over = {}) => ({ schema: 1, serial: 2026111402, generatedAt: '2026
   const late = mixed.reduce((rows, r) => agg.mergeInto(rows, [r], priority), []);
   check('neither unknown nor public trackers override private provenance across merges',
     [agg.mergeResults(mixed, priority)[0], late[0]].every(r => r.trackerPolicy === 'private' && r.magnet === '' && !r.torrentUrl));
+  const restrictedFile = 'https://indexer.example/download/1#x.maglev.private=1&xt=urn:btih:' + A;
   const protectedRows = [
     ['explicit flag', privateFlag],
     ['Jackett private', jackett('private')],
@@ -225,7 +228,7 @@ const base = (over = {}) => ({ schema: 1, serial: 2026111402, generatedAt: '2026
     ['conflicting indexer types', prowlarr('public') + '<type>private</type >'],
   ];
   for (const [label, marker] of protectedRows) {
-    const missing = parsed('bare', marker + proxy + '<link>magnet:?xt=urn:btih:' + A + '&amp;tr=ftp://tracker.example/announce</link>', 0);
+    const missing = parsed('bare', marker + '<link>magnet:?xt=urn:btih:' + A + '&amp;tr=ftp://tracker.example/announce</link>', 0);
     const tracked = parsed('tracked', marker + enclosed, 1);
     const sources = [publicRow, missing].filter(Boolean);
     const batch = agg.mergeResults(sources, priority)[0];
@@ -252,7 +255,46 @@ const base = (over = {}) => ({ schema: 1, serial: 2026111402, generatedAt: '2026
       ready.providerId === 'tracked' && ready.magnet === privateMagnet && !ready.torrentUrl);
     check(label + ': Add dispatches the tracker with the local restriction',
       agg.selectResolvedResult(ready, upgraded, upgraded).magnet === restrictedMagnet);
+    // No tracker, but the indexer's own .torrent file: it holds the tracker, so Add opens the file, still restricted.
+    const fileOnly = parsed('file', marker + proxy, 0);
+    const orders = [[publicRow, fileOnly], [fileOnly, missing], [missing, fileOnly, publicRow]];
+    for (const rows of orders) {
+      const names = rows.map(r => r.providerId).join(' ');
+      for (const [path, row] of [['batch', agg.mergeResults(rows, priority)[0]],
+        ['late', rows.reduce((acc, r) => agg.mergeInto(acc, [r], priority), [])[0]]]) {
+        let source;
+        try {
+          source = agg.selectResolvedResult(await agg.resolveResult(row, new AbortController().signal), row, row);
+        } catch (e) {
+          source = { magnet: String(e) };
+        }
+        check(`${label} ${path} ${names}: Add opens the private .torrent link with its hash and restriction`,
+          row.providerId === 'file' && source.magnet === restrictedFile && !source.torrentUrl);
+      }
+    }
+    check(label + ': a tracker still wins over a .torrent link',
+      agg.mergeInto(agg.mergeResults([fileOnly], priority), [tracked], priority)[0].magnet === privateMagnet);
   }
+  const addedSource = row => {
+    try {
+      return agg.selectResolvedResult(row, row, row).magnet;
+    } catch (e) {
+      return String(e);
+    }
+  };
+  const fileRow = (url, ctx) => torznab.parse(`<rss><channel><item><title>Example</title>${privateFlag}${onlyHash}<enclosure type="application/x-bittorrent" url="${url}"/></item></channel></rss>`, { limit: 1, ...ctx })[0];
+  const home = { baseUrl: 'http://192.168.1.5:9117/api' };
+  check("a private .torrent link on the indexer's own address is used, even on the home network",
+    fileRow('http://192.168.1.5:9117/dl/1?key=x&amp;y=2', home)?.torrentUrl === 'http://192.168.1.5:9117/dl/1?key=x&y=2');
+  for (const url of ['http://192.168.1.5:80/dl/1', 'http://files.example/dl/1', 'https://192.168.1.1/dl/1', 'https://localhost/dl/1',
+    'ftp://files.example/1', 'https://a\\@192.168.1.1/1']) {
+    check('a private result cannot send Add to ' + url, !!fileRow(url, home) && !fileRow(url, home).torrentUrl);
+  }
+  check('a link to a details page is not taken for a .torrent file',
+    !indexerItem(privateFlag + onlyHash + '<link>https://indexer.example/details/1</link>').torrentUrl);
+  check('a fragment in the link cannot replace the restriction',
+    addedSource(fileRow('https://indexer.example/a.torrent#x.maglev.private=0')) ===
+      'https://indexer.example/a.torrent#x.maglev.private=1&xt=urn:btih:' + A);
   const firstPrivateTracker = 'https://private.example/announce?passkey=fixture+A&B=2';
   const mixedMagnet = [
     `xt=urn:btih:${A}`, 'tr=ftp://not-a-tracker.example/a', 'tr=%ZZ',
@@ -291,7 +333,7 @@ const base = (over = {}) => ({ schema: 1, serial: 2026111402, generatedAt: '2026
     refusedPublicReplacement = e instanceof Error && /changed/i.test(e.message);
   }
   check('a private Add tap cannot fall back to a public replacement', refusedPublicReplacement);
-  const zeroSeedPrivate = parsed('bare', privateFlag + proxy, 0);
+  const zeroSeedPrivate = parsed('bare', privateFlag, 0);
   const extraProviders = [['public', publicRow], ['bare', zeroSeedPrivate]].map(([id, result]) => ({
     id, name: id, categories: ['movies'], mirrors: ['https://' + id + '.example'],
     search: async () => result ? [result] : [],
@@ -413,13 +455,25 @@ const base = (over = {}) => ({ schema: 1, serial: 2026111402, generatedAt: '2026
     return { ...parsed('bare', enclosed, 1), trackerPolicy, torrentUrl: undefined };
   }
   const noTracker = { ...trackedWithPolicy('unknown'), magnet: plain };
-  let blockedUnknown = false;
-  try {
-    agg.selectResolvedResult(noTracker, noTracker, noTracker);
-  } catch (e) {
-    blockedUnknown = e instanceof Error && /tracker/i.test(e.message);
+  check('an unclassified source with no tracker is added with normal discovery',
+    addedSource(noTracker) === plain + '&x.maglev.private=unknown');
+  check('an unclassified hash with an https .torrent link reads that file first',
+    addedSource({ ...noTracker, torrentUrl: 'https://indexer.example/a.torrent?key=x' }) ===
+      plain + '&x.maglev.private=unknown&xs=' + encodeURIComponent('https://indexer.example/a.torrent?key=x'));
+  const threeTrackers = ['https://a.example/announce', 'udp://b.example:1/announce', 'https://c.example/x?y=1'];
+  const several = `magnet:?xt=urn:btih:${A}` + threeTrackers.map(t => '&tr=' + encodeURIComponent(t)).join('');
+  check('an unclassified source keeps every supplied tracker',
+    addedSource({ ...noTracker, magnet: several }) === several + '&x.maglev.private=unknown');
+  for (const claim of ['x.maglev.private=0', 'x.maglev.private=1', '%78.maglev.private=0', 'X.Maglev.Private=no']) {
+    check('a feed cannot supply the local restriction itself: ' + claim,
+      addedSource({ ...noTracker, magnet: several + '&' + claim }) === several + '&x.maglev.private=unknown');
   }
-  check('an unclassified source cannot start a public lookup without a tracker', blockedUnknown);
+  for (const [label, bad] of [
+    ['another hash', plain.replace(A, 'b'.repeat(40))],
+    ['conflicting hashes', plain + '&%78t.1=urn:btih:' + 'b'.repeat(40)],
+  ]) {
+    check('an unclassified source is refused for ' + label, /mismatched magnet/.test(addedSource({ ...noTracker, magnet: bad })));
+  }
   const hints = await import('../utils/search/addedFrom.ts');
   hints.noteAddedFrom(A, { pageUrl: 'https://old.example/page', torrentUrl: 'https://old.example/copy.torrent' });
   hints.noteMagnetSource(restrictedMagnet);

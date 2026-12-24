@@ -9,7 +9,10 @@ export interface SearchResult {
   name: string;
   infoHash: string;
   magnet: string;
-  /** Private with an empty magnet preserves duplicate provenance and cannot be opened. */
+  /**
+   * What an indexer said about privacy. A private row with an empty magnet opens with `torrentUrl`. With neither it only
+   * keeps a public duplicate from being opened in its place.
+   */
   trackerPolicy?: 'private' | 'unknown' | 'supplied';
   sizeBytes?: number;
   seeders?: number;
@@ -20,7 +23,8 @@ export interface SearchResult {
   /**
    * An https link to the result's `.torrent` file, set only where the source really gives one. Adding then reads the
    * file first (see withTorrentSource) and falls back to the magnet, because a magnet needs a peer to hand over the
-   * file list and some sources have no peers at all.
+   * file list and some sources have no peers at all. On a private row with no tracker it is the only source, and may be
+   * http when it is on the user's own indexer.
    */
   torrentUrl?: string;
   /**
