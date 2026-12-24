@@ -89,6 +89,7 @@ export function toItems(torrents: readonly Snapshot[], downloads: readonly Downl
  * cd/cw/cm: how many of its downloaded, Wi-Fi and mobile bytes are already in stats_daily. Bytes an item already had when stats
  * first looked are not counted then; they are counted on the day it finishes, so a finished item's bytes are always in the
  * day totals (the Stats page's totals then agree with its records). An entry without them (older app) is fully counted.
+ * a: when it was added. x: the user removed it, but a list sent before the removal still showed it.
  */
 export interface BaselineEntry {
   d: number;
@@ -101,6 +102,8 @@ export interface BaselineEntry {
   cd?: number;
   cw?: number;
   cm?: number;
+  a?: number;
+  x?: 1;
 }
 export type Baseline = Record<string, BaselineEntry>;
 
@@ -137,8 +140,9 @@ export function planWrites(baseline: Baseline | null, items: readonly StatsItem[
   const delta = zeroDay();
   const finished: StatsRecord[] = [];
   let torrentDownloaded = 0;
+  let addedAgain = false;
   const entryOf = (i: StatsItem, r: number, c: { d: number; w: number; m: number }): BaselineEntry => ({
-    d: i.sessionBytes, u: i.uploaded, w: i.bytesWifi, m: i.bytesMobile, fin: i.finishedAt, err: i.errored ? 1 : 0, r, cd: c.d, cw: c.w, cm: c.m,
+    d: i.sessionBytes, u: i.uploaded, w: i.bytesWifi, m: i.bytesMobile, fin: i.finishedAt, err: i.errored ? 1 : 0, r, cd: c.d, cw: c.w, cm: c.m, a: i.addedAt,
   });
 
   if (baseline === null) {
@@ -189,15 +193,21 @@ export function planWrites(baseline: Baseline | null, items: readonly StatsItem[
       });
     }
     next[i.id] = entryOf(i, retries, c);
+    // A torrent added again keeps its id, and only a newer addedAt tells it from a late list. Link ids are never reused.
+    const newAdd = i.kind === 'torrent' && prev?.a !== undefined && i.addedAt > prev.a;
+    if (newAdd) addedAgain = true;
+    // The mark is saved with the entry, so a write or a restart while the item is still listed cannot forget the removal.
+    else if (i.finishedAt === 0 && (prev?.x || ctx.removed?.has(i.id))) next[i.id].x = 1;
   }
   const present = new Set(items.map((i) => i.id));
   for (const id of Object.keys(baseline)) {
     if (present.has(id) || baseline[id].fin !== 0) continue;
-    if (ctx.removed?.has(id)) delta.cancelled += 1;
+    if (baseline[id].x || ctx.removed?.has(id)) delta.cancelled += 1;
     // Missing from this list without a removal (a partial list, a restart): keep it, so it is neither cancelled nor new.
     else next[id] = baseline[id];
   }
-  const hasEvents = finished.length > 0 || delta.failed > 0 || delta.cancelled > 0;
+  // A new add is written at once, so that removing it again is not measured against the old addedAt.
+  const hasEvents = addedAgain || finished.length > 0 || delta.failed > 0 || delta.cancelled > 0;
   return { baseline: next, finished, delta, torrentDownloaded, hasEvents };
 }
 
@@ -284,7 +294,7 @@ export function createRecorder(deps: RecorderDeps) {
     }
     baseline = plan.baseline;
     lastFlushAt = now;
-    // Only the removals the plan knew. One made since is for the next plan; one it knew and still listed was added again.
+    // Only the removals the plan knew; one made since is for the next plan. The written baseline now holds what is still open.
     for (const id of removed) deps.removed?.delete(id);
   }
 
@@ -293,6 +303,7 @@ export function createRecorder(deps: RecorderDeps) {
       // Blocked counts gather in memory whatever the switch says; drop them so they are not written when Keep stats comes back.
       takeBlocked();
       pending.clear();
+      deps.removed?.clear();
       wasOff = true;
       lastTickAt = 0;
       latest = null;
