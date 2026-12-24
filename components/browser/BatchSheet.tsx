@@ -6,9 +6,11 @@ import { useEngineActions, useEngineState } from '../../context/EngineContext';
 import { useSettings } from '../../context/SettingsContext';
 import { ThemeColors, spacing, touch, type } from '../../constants/theme';
 import { formatBytes } from '../../constants/format';
-import { banners, foundTray, mobileDataLine, queueCopy } from '../../constants/copy';
+import { banners, foundTray, mobileDataLine, queueCopy, saveToCard } from '../../constants/copy';
+import { CARD_TOO_BIG_TITLE } from '../../utils/downloadCopy';
+import { noticeLine } from '../../utils/addErrorNotice';
 import { saveOptions } from '../../utils/saveChoice';
-import { SaveToCard } from '../add/SaveToCard';
+import { SaveToCard, blockedFolderName } from '../add/SaveToCard';
 import { useSaveTo } from '../add/useSaveTo';
 import { useDownloadAdmission } from '../../utils/useDownloadAdmission';
 import { useBrowserPrefs } from '../../utils/prefs/browser';
@@ -16,7 +18,7 @@ import { NoSpaceBanner } from '../add/NoSpaceBanner';
 import { PixelIcon } from '../PixelIcon';
 import { Banner, Button, ButtonPair, PressableScale, TextField } from '../ui';
 import { FloatingSheet, NoteRow, afterSheetCloses } from './FloatingSheet';
-import { CHECK_LIMIT_MS, askServer, batchGate, batchTotals, namesToSend, savedBatchName, typeUnknown, type ServerFile } from './foundBatch';
+import { CHECK_LIMIT_MS, askServer, batchGate, batchTotals, namesToSend, pinnedReason, savedBatchName, typeUnknown, type ServerFile } from './foundBatch';
 import { downloadHeaders } from './FoundDownload';
 import { isInstaller, warnsInstaller } from './foundFilter';
 import { knownSizeOf } from './useFoundSize';
@@ -121,8 +123,20 @@ export function BatchSheet({
   const installers = list.some((i) => warnsInstaller(isInstaller(i), [server[i.id]?.name, shown(i)]));
   const mobileNote = mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, totals.unknownCount > 0 ? null : totals.knownBytes);
 
+  const pinned = pinnedReason({ blocked: save.blocked, doesntFit, held: gate.held, installers, unchecked: gate.unchecked, mobile: !!mobileNote });
+  // The banners with buttons (Pick again, Free up space) stay in the list; here they are named in one line.
+  const pinnedText =
+    pinned === 'folder' ? saveToCard.missingTitle(blockedFolderName(save))
+    : pinned === 'space' ? (space.tooBigForCard ? CARD_TOO_BIG_TITLE : banners.addDownload.notEnoughSpace.title)
+    : pinned === 'checking' ? foundTray.checking
+    : pinned === 'installer' ? noticeLine(banners.browser.installer.title, banners.browser.installer.body)
+    : pinned === 'unchecked' ? foundTray.unchecked(gate.unchecked)
+    : pinned === 'mobile' ? mobileNote
+    : null;
+
   const actions = (
     <View style={styles.actions}>
+      {pinnedText ? <NoteRow warn={pinned === 'folder' || pinned === 'space' || pinned === 'installer'} text={pinnedText} /> : null}
       {/* Its own row: three buttons side by side would not fit at large text sizes. It downloads nothing, so a full phone still allows it. */}
       <Button label={queueCopy.addToQueue} variant="secondary" fullWidth disabled={list.length === 0 || gate.held || save.blocked} onPress={() => start(true)} />
       <ButtonPair>
@@ -199,10 +213,10 @@ export function BatchSheet({
         ) : null}
         <SaveToCard save={save} />
         {totals.unknownCount > 0 && totals.knownCount > 0 ? <NoteRow text={foundTray.unknownSizes(totals.unknownCount)} /> : null}
-        {mobileNote ? <NoteRow text={mobileNote} /> : null}
-        {gate.held ? <NoteRow text={foundTray.checking} /> : null}
-        {gate.unchecked > 0 ? <NoteRow text={foundTray.unchecked(gate.unchecked)} /> : null}
-        {installers ? <Banner tone="warning" title={banners.browser.installer.title} body={banners.browser.installer.body} /> : null}
+        {mobileNote && pinned !== 'mobile' ? <NoteRow text={mobileNote} /> : null}
+        {gate.held && pinned !== 'checking' ? <NoteRow text={foundTray.checking} /> : null}
+        {gate.unchecked > 0 && pinned !== 'unchecked' ? <NoteRow text={foundTray.unchecked(gate.unchecked)} /> : null}
+        {installers && pinned !== 'installer' ? <Banner tone="warning" title={banners.browser.installer.title} body={banners.browser.installer.body} /> : null}
         <NoSpaceBanner admission={space} leave={(go) => { onClose(); afterSheetCloses(go); }} />
       </View>
     </FloatingSheet>

@@ -271,6 +271,21 @@ export function noteRefused(
   return { ...next, ...refused };
 }
 
+export type PinnedReason = 'folder' | 'space' | 'checking' | 'installer' | 'unchecked' | 'mobile';
+
+/**
+ * The one thing the batch sheet says next to Start, where it can't scroll away: what blocks it first, then what the
+ * person should know before tapping it. The rest stays in the scrolling list, so the list keeps its room.
+ */
+export function pinnedReason(s: { blocked: boolean; doesntFit: boolean; held: boolean; installers: boolean; unchecked: number; mobile: boolean }): PinnedReason | null {
+  if (s.blocked) return 'folder';
+  if (s.doesntFit) return 'space';
+  if (s.held) return 'checking';
+  if (s.installers) return 'installer';
+  if (s.unchecked > 0) return 'unchecked';
+  return s.mobile ? 'mobile' : null;
+}
+
 /** The longest the whole sheet holds Start for the server's answers, counted from opening. */
 export const CHECK_LIMIT_MS = 4000;
 

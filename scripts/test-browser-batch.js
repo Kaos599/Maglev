@@ -301,7 +301,7 @@ async function main() {
   check('a failed check releases Start and is counted', gate(mixed2, { u: null }).held === false && gate(mixed2, { u: null }).unchecked === 1);
   check('the line for it', copy.foundTray.unchecked(1) === "Couldn't check 1 file. It may be an app." && copy.foundTray.unchecked(2) === "Couldn't check 2 files. They may be apps.");
   const sh = read('components/browser/BatchSheet.tsx');
-  check('the sheet times the limit and shows both lines', /setTimeout\([^;]*CHECK_LIMIT_MS\)/.test(sh) && /gate\.held \? <NoteRow text=\{foundTray\.checking\}/.test(sh) && /foundTray\.unchecked\(gate\.unchecked\)/.test(sh));
+  check('the sheet times the limit and shows both lines', /setTimeout\([^;]*CHECK_LIMIT_MS\)/.test(sh) && /: pinned === 'checking' \? foundTray\.checking/.test(sh) && /gate\.held && pinned !== 'checking' \? <NoteRow text=\{foundTray\.checking\}/.test(sh) && /foundTray\.unchecked\(gate\.unchecked\)/.test(sh));
 
   console.log('a file of unknown type on a slow server');
   {
@@ -392,6 +392,22 @@ async function main() {
   const sh5 = read('components/browser/BatchSheet.tsx');
   check('announced when the hold ends', /wasHeld\.current && !gate\.held && !doesntFit\) AccessibilityInfo\.announceForAccessibility\(foundTray\.startReady\)/.test(sh5));
   check('with its own words', copy.foundTray.startReady === 'Start is ready.');
+
+  console.log('what stays next to Start');
+  const calm = { blocked: false, doesntFit: false, held: false, installers: false, unchecked: 0, mobile: false };
+  const pinned = (over) => b.pinnedReason?.({ ...calm, ...over });
+  check('nothing to say pins nothing', pinned({}) === null);
+  check('a folder that cannot be written comes first', pinned({ blocked: true, doesntFit: true, installers: true }) === 'folder');
+  check('then no space', pinned({ doesntFit: true, held: true, installers: true }) === 'space');
+  check('then why Start waits', pinned({ held: true, installers: true, mobile: true }) === 'checking');
+  check('then the installer warning', pinned({ installers: true, unchecked: 2, mobile: true }) === 'installer');
+  check('then files nobody could check, then mobile data', pinned({ unchecked: 1, mobile: true }) === 'unchecked' && pinned({ mobile: true }) === 'mobile');
+  const src = read('components/browser/BatchSheet.tsx');
+  const footer = src.slice(src.indexOf('const actions = ('), src.indexOf('return (\n    <FloatingSheet'));
+  check('it sits in the pinned part, above the buttons', /<NoteRow[^>]*text=\{pinnedText\}/.test(footer) && footer.indexOf('pinnedText}') < footer.indexOf('<Button'));
+  for (const [kind, what] of [['checking', 'foundTray.checking'], ['unchecked', 'foundTray.unchecked'], ['mobile', 'mobileNote'], ['installer', 'banners.browser.installer']]) {
+    check(`the list does not repeat the pinned ${kind} line`, new RegExp(`pinned !== '${kind}'`).test(src.slice(src.indexOf('<FloatingSheet'))), what);
+  }
 
   console.log('a check that only timed out');
   const slow = { ok: false, code: 'INTERNAL', debugMessage: 'That took too long. Try again.' };
