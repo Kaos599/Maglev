@@ -21,6 +21,7 @@ console.log('overlay');
 check('no full-width footer bar is left', !/styles\.footer\b/.test(scr) && !/\n    footer: \{/.test(scr));
 const overlay = styleBlock(scr, 'overlay');
 check('the overlay fills the page area the Files button moves in', /overlay: \{ \.\.\.StyleSheet\.absoluteFill \}/.test(scr));
+check('the refused-page banner is drawn above the Files button, so its Dismiss can be pressed, and not over a page that covers it', scr.indexOf('<FilesButton') < scr.indexOf('banners.browser.sslRefused.title') && /\{data\.refused && !pageCovered \?/.test(scr));
 check('the overlay lets touches through to the page', /styles\.overlay\} pointerEvents="box-none"/.test(scr));
 check('the overlay sits inside the body, above the web view', scr.indexOf('<TabWebView') < scr.indexOf('styles.overlay}') && scr.indexOf('styles.overlay}') < scr.indexOf('<FoundTray'));
 check('Files label and accessibility label give the one found count', /label=\{`Files · \$\{foundCount\}`\}/.test(scr) && /accessibilityLabel=\{`Files, \$\{foundCount\} found`\}/.test(scr));
@@ -164,7 +165,7 @@ for (const f of ['FoundDownload', 'StreamSheet']) {
   check('in a right-to-left language a chip names the side seen on screen', s.spotForPlace('top-left', true).side === 'right');
   check('a height it was dragged to matches no chip', s.placeOfSpot({ side: 'left', y: 0.37 }, false) === null);
   const more = read('app/settings/browser-more.tsx');
-  check('Settings offers the places while the button is on', /prefs\.showFilesButton \? \(\s*<ChipGroup/.test(more) && /value=\{placeOfSpot\(prefs\.filesButtonSpot, I18nManager\.isRTL\)\}/.test(more) && /spotForPlace\(place, I18nManager\.isRTL\)/.test(more));
+  check('Settings always offers the places: with the button off they still move the downloading chip, and settings search finds them', /<ChipGroup\s+label=\{c\.filesButtonPlace\}/.test(more) && !/prefs\.showFilesButton (\?|&&)/.test(more) && /caption=\{c\.filesButtonPlaceCaption\}/.test(more) && /value=\{placeOfSpot\(prefs\.filesButtonSpot, I18nManager\.isRTL\)\}/.test(more) && /spotForPlace\(place, I18nManager\.isRTL\)/.test(more));
   check('the other side of left is right', s.otherSide('left') === 'right' && s.otherSide('right') === 'left');
   if (failed) { console.error(`\n${failed} failed`); process.exit(1); }
   console.log('\nall ok');

@@ -35,14 +35,13 @@ export default function BrowserMoreSettings() {
             accessory={<Toggle value={prefs.showFilesButton} onValueChange={(showFilesButton) => setPrefs({ showFilesButton })} accessibilityLabel={c.filesButton} />}
           />
         </Card>
-        {prefs.showFilesButton ? (
-          <ChipGroup
-            label={c.filesButtonPlace}
-            options={FILES_BUTTON_PLACES.map((value) => ({ value, label: c.filesButtonPlaces[value] }))}
-            value={placeOfSpot(prefs.filesButtonSpot, I18nManager.isRTL)}
-            onChange={(place) => setPrefs({ filesButtonSpot: spotForPlace(place, I18nManager.isRTL) })}
-          />
-        ) : null}
+        <ChipGroup
+          label={c.filesButtonPlace}
+          caption={c.filesButtonPlaceCaption}
+          options={FILES_BUTTON_PLACES.map((value) => ({ value, label: c.filesButtonPlaces[value] }))}
+          value={placeOfSpot(prefs.filesButtonSpot, I18nManager.isRTL)}
+          onChange={(place) => setPrefs({ filesButtonSpot: spotForPlace(place, I18nManager.isRTL) })}
+        />
       </Section>
 
       <Section title={browserSettingsCopy.headers.security}>
