@@ -825,6 +825,18 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     check('refresh: the warning cancels pending submission even for a change outside Photo mode',
       /if \(postChanged\) \{\s*startAfterReadRef.current = false;\s*setStartAfterRead\(false\);[\s\S]{0,180}setAddError\(photoCopy.changed\)/.test(gridSrc) &&
       gridSrc.includes('if (startNow && !postChanged)'));
+    // One video of the post has no id: it stays disabled, and reading the same post again is not a change.
+    const partly = (clips, off = []) => DO.postItemTiles(six.photos.slice(0, 2), V.videoItemsOf({ video_items: clips }), off);
+    const lost = { position: 7, media_id: 'lost', unavailable: true };
+    const kept = { position: 8, media_id: 'kept' };
+    const before = partly([lost, kept]);
+    check('refresh: an unavailable video that stays unavailable does not cancel the tap',
+      DO.postChangedSince(before, partly([lost, kept])) === false &&
+      DO.postPickKey('all', partly([lost, kept], DO.reconcilePostOff(before, partly([lost, kept]), []))) === DO.postPickKey('all', before));
+    check('refresh: a video that becomes unavailable, comes back or is replaced still asks again',
+      [[lost, { ...kept, unavailable: true }], [{ ...lost, unavailable: false }, kept], [lost, { ...kept, media_id: 'new' }], [kept]]
+        .every(clips => DO.postChangedSince(before, partly(clips))));
+    check('refresh: the screen compares both reads', gridSrc.includes('const postChanged = previous !== null && postChangedSince(previous, next);'));
     for (const shift of [1, 0]) {
       const changed = DO.postItemTiles(six.photos.map((p,i) => ({ ...six.photos[shift ? (i+1)%6 : 1], position:p.position })), [], [1,3,4,6]);
       check('grid: reordered or duplicated originals invalidate picks ' + shift, request !== DO.postPickKey('photo', changed) &&
@@ -840,6 +852,20 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     check('photo refresh: a photo name is told from a video or a sound', RF.isPhotoName('Post 2.jpg') && RF.isPhotoName('a.HEIC') && !RF.isPhotoName('a 1080p.mp4') && !RF.isPhotoName('a.m4a'));
     const hook = read('components/transfers/useVideoSiteRefresh.ts');
     check('photo refresh: a photo is read from its post link, so a mixed post with videos does not refuse its place', /hasPhotoOrigin\(d\.origin\) \|\| isPhotoName\(d\.name\)\) && !d\.stream;[\s\S]{0,60}photoDownload \? postLink\(pageUrl\) : pageUrl[\s\S]{0,120}videoSitesResolve\(readUrl/.test(hook));
+    // A video saved alone from Download options must be the same item to a later save of the whole post.
+    const mixedRead = { id: 'clip', photos: six.photos.slice(0, 1), videoItems: V.videoItemsOf({ video_items: [{ position: 3, media_id: 'clip' }, { position: 4, media_id: 'other' }] }) };
+    const allClip = DO.postEntries(clip('clip'), indexed, 'Garden', true)[0].id;
+    check('download options: a mixed post video carries the mark the whole-post queue looks for',
+      DO.postVideoOrigin(mixedRead, 'https://www.instagram.com/p/example/') === allClip &&
+      DO.postVideoOrigin(mixedRead, 'https://www.instagram.com/p/example/?img_index=3') === allClip, DO.postVideoOrigin(mixedRead, indexed));
+    check('download options: no mark for another place, an unproven or repeated id, or an ordinary video',
+      DO.postVideoOrigin(mixedRead, 'https://www.instagram.com/p/example/?img_index=4') === undefined &&
+      [{ id: '' }, { id: 'gone' }, { photos: [] }, { videoItems: [] },
+        { videoItems: V.videoItemsOf({ video_items: [{ position: 3, media_id: 'clip', unavailable: true }] }) },
+        { videoItems: [3, 4].map(position => ({ ...mixedRead.videoItems[0], position })) }]
+        .every(over => DO.postVideoOrigin({ ...mixedRead, ...over }, 'https://www.instagram.com/p/example/') === undefined));
+    check('download options: the mark goes with every kind of video add, never with sound',
+      /const base = \{[\s\S]{0,500}\.\.\.\(activeMode === 'video' \? \{ origin: postVideoOrigin\(info, url\) \} : \{\}\)[\s\S]*?startVideoSiteStream\([^\n]*\.\.\.base[\s\S]*?startDownload\(picked\.video\.url, \{\s*\.\.\.base/.test(gridSrc));
     const videoMark = 'queue:' + DO.postId(clip('clip')[0]);
     check('marked video: reject a different or unidentified video even at the same quality with zero bytes',
       RF.matchesMarkedVideo(videoMark, 'clip') && !RF.matchesMarkedVideo(videoMark, 'other') &&
@@ -971,7 +997,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       /private fun addPhoto[\s\S]*?PostMediaAdmission\(url, eid\)[\s\S]*?val claimSnap = snapshot\(\)\s*val rows = Json\.list\(claimSnap\["downloads"\]\)\s*if \(!claim\(c, qid, eid, there = \{ selected\.hasCopy\(rows\) \}, snap = claimSnap\)\) return[\s\S]*?EngineHost\.addDownload\(photo\.url/.test(pq));
     check('post admission: a page or an unmarked job cannot prove a video duplicate',
       pq.includes('if (!batch && e.optString("kind") == "video") PostMediaAdmission(url, eid)') &&
-      pq.includes('postVideo.checkedAdd(res, Json.list(duplicateSnap["downloads"]))') && /answer = checked\s*checked/.test(pq) &&
+      pq.includes('postVideo.checkedAdd(res, Json.list(duplicateSnap["downloads"]), option?.video?.url)') && /answer = checked\s*checked/.test(pq) &&
       /full = commit\(c, qid, eid, snap = claimSnap\) \{ fresh ->[\s\S]*?duplicateSnap = snapshot\(\)[\s\S]*?postVideo\.hasCopy/.test(pq));
     check('kotlin card: the switch limits All to mixed posts and Photo to posts with photos',
       /Kind\.ALL\.takeIf \{ isMixed\(\) \},[\s\S]*?Kind\.PHOTO\.takeIf \{ hasPhoto\(\) \}/.test(flow) &&

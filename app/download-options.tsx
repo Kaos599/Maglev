@@ -33,7 +33,7 @@ import { signInCopy } from '../constants/copy';
 import { duplicateNotice } from '../utils/duplicateNotice';
 import { queuedNotice } from '../utils/queueNotice';
 import {
-  OPTIONS_COPY as C, activeModeOf, allQueueQuality, answerIsFresh, clockText, containerName, modeChoices, modeOptions, msLeftOfReadLimit, msUntilStale, mp3RowLabel, optionKey, bulkOff, postEntries, postId, postItemTiles, postPickKey, reconcilePostOff, splitSubtitles,
+  OPTIONS_COPY as C, activeModeOf, allQueueQuality, answerIsFresh, clockText, containerName, modeChoices, modeOptions, msLeftOfReadLimit, msUntilStale, mp3RowLabel, optionKey, bulkOff, postEntries, postId, postItemTiles, postChangedSince, postPickKey, postVideoOrigin, reconcilePostOff, splitSubtitles,
   subtitleSummary, youllGet, type DownloadMode, type PostItemTile,
 } from '../utils/downloadOptions';
 import {
@@ -363,8 +363,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
       }
       const previous = previousTiles.current;
       const next = postItemTiles(built.photos, built.videoItems);
-      const postChanged = previous !== null &&
-        (postPickKey('all', previous) !== postPickKey('all', next) || next.some(t => !t.identity));
+      const postChanged = previous !== null && postChangedSince(previous, next);
       if (previous && (previous.length || next.length)) {
         setItemOff(off => reconcilePostOff(previous, next, off));
         setPreview(null);
@@ -622,6 +621,8 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
           pageUrl: spotlight ?? url,
           ...(spotlight && activeMode === 'audio' ? { sound: true } : {}),
           fromRead: true,
+          // Saving the whole post later finds this video by its mark. Its file link changes on every read.
+          ...(activeMode === 'video' ? { origin: postVideoOrigin(info, url) } : {}),
           // Sound saves say how they were saved; a picture save says its height. Kept for the Stats screen.
           ...statsOption({
             via: 'video',

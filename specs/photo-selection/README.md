@@ -92,6 +92,8 @@ Refresh also replaces the unticked middle item or appends a fourth. PicksOnly
 violates Reconfirm even when both chosen originals still occupy their slots.
 The warning in startRead cancels any deferred submission. postPickKey includes
 unticked identities, order and ticks. test-video-sites checks both transitions.
+postChangedSince compares the two reads. An unavailable video has no identity
+and can never be saved, so one that stays unavailable is not a change.
 
 PreviewWindow models four tiles, three visible slots (eight in PostPreviews)
 and two in-flight loads per share flow. Scroll is PostPicker.loadVisible or
@@ -187,7 +189,9 @@ and VideoSiteInfo.pick. AudioInstead saves sound for a requested picture.
 Claim models the later playable video's admission before the engine add.
 SlotDuplicate trusts a page position or live job. SameMedia requires a
 live picture with the same video mark on the same post, even after a move.
-An unmarked job or download cannot establish that match. Recovery still
+An unmarked job or download cannot establish that match. A video saved
+alone from Download options carries the mark (postVideoOrigin), as Quick
+Share's does. UnmarkedScreen omits it and saves a second copy. Recovery still
 requires the exact queue and entry mark. Cancellation may interrupt any
 step. Settles assumes reads return and excludes the engine's separate URL
 check. BackgroundPostTest and test-video-sites cover these decisions.
@@ -241,6 +245,11 @@ PhotoCollision varies URL equality independently within each rendition.
 A changed rendition or server URL after an error can succeed as a fresh
 add (same_link in the Rust driver). Only an engine collision can lead to
 settlePhotoCollision. RetryChangedUrl wrongly retries the failed owner.
+An unmarked owner is a live download on this post from a version before
+marks. The engine reports the collision and both links agree, so the entry
+is already in Maglev. MarksOnly fails that entry instead. Without a
+collision nothing identifies an unmarked download and the item is added.
+Videos use the same rule in checkedAdd.
 
 ## Mixed posts, old queues and large boards
 

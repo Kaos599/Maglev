@@ -1205,7 +1205,10 @@ export interface DownloadOptions {
    * its query when the query looks like a secret. Also accepted by `refreshDownloadUrl`, to update it.
    */
   pageUrl?: string;
-  /** A mark the engine saves with the download and returns as `origin` in the list. The batch queue sets `<batchId>:<entryId>`. */
+  /**
+   * A mark the engine saves with the download and returns as `origin` in the list. The batch queue sets `<batchId>:<entryId>`.
+   * One photo or video of a post saved alone sets the entry id by itself.
+   */
   origin?: string;
   /**
    * Set by the screens and jobs that add a download from a video-site read, so an expired link can be read again from

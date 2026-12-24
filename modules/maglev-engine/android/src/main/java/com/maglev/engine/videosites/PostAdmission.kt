@@ -1,5 +1,6 @@
 package com.maglev.engine.videosites
 
+import com.maglev.engine.share.QuickShareAdd
 import org.json.JSONObject
 
 private const val POST_VIDEO_ID = "postVideoId"
@@ -90,29 +91,40 @@ internal class PostMediaAdmission(url: String, val entryId: String, val position
     private val post = VideoWork.PageLink(VideoHosts.postLink(url))
     private val media = mediaKey(entryId)
 
-    private fun matches(row: Map<String, Any?>): Boolean {
+    private fun matches(row: Map<String, Any?>): Boolean =
+        media != null && media == mediaKey(row["origin"] as? String) && onThisPost(row)
+
+    private fun onThisPost(row: Map<String, Any?>): Boolean {
         val page = row["page_url"] as? String ?: return false
-        return media != null && media == mediaKey(row["origin"] as? String) &&
-            !VideoJobs.isSound(row) && post.matches(VideoHosts.postLink(page))
+        return !VideoJobs.isSound(row) && post.matches(VideoHosts.postLink(page))
+    }
+
+    /**
+     * Older versions saved post items without a mark. The engine refused [link] because this download already has it, so on
+     * the same post it is the same file. A mark that names another item still wins over the link.
+     */
+    private fun isUnmarkedFile(row: Map<String, Any?>, link: String?): Boolean {
+        val shown = QuickShareAdd.displayUrl(link ?: return false)
+        return shown.isNotEmpty() && row["url_display"] == shown && mediaKey(row["origin"] as? String) == null && onThisPost(row)
     }
 
     fun hasCopy(downloads: List<Map<String, Any?>>): Boolean =
         downloads.any { it["state"] != "error" && it["state"] != "gone" && matches(it) }
 
-    /** A file URL collision must not trigger a retry of the previous occupant's failed download. */
-    fun checkedAdd(result: Map<String, Any?>, downloads: List<Map<String, Any?>>): Map<String, Any?> {
+    /** A file URL collision must not trigger a retry of the previous occupant's failed download. [link] is the file link just added. */
+    fun checkedAdd(result: Map<String, Any?>, downloads: List<Map<String, Any?>>, link: String? = null): Map<String, Any?> {
         if (result["code"] != "DUPLICATE") return result
         val id = result["id"] as? String
-        if (id != null && downloads.any { it["id"] == id && it["state"] != "gone" && matches(it) }) return result
+        if (id != null && downloads.any { it["id"] == id && it["state"] != "gone" && (matches(it) || isUnmarkedFile(it, link)) }) return result
         return mapOf("ok" to false, "code" to VideoSites.VIDEO_UNAVAILABLE)
     }
 
     /** Resolve the engine collision under the queue lock before saving the entry. */
     fun settlePhotoCollision(
         entry: JSONObject, result: Map<String, Any?>, downloads: List<Map<String, Any?>>,
-        paused: Boolean, retry: (String) -> Map<String, Any?>,
+        paused: Boolean, link: String? = null, retry: (String) -> Map<String, Any?>,
     ) {
-        val checked = checkedAdd(result, downloads)
+        val checked = checkedAdd(result, downloads, link)
         val id = checked["id"] as? String
         if (checked["code"] != "DUPLICATE" || id == null) {
             entry.put("result", "failed").put("code", VideoSites.VIDEO_UNAVAILABLE)
