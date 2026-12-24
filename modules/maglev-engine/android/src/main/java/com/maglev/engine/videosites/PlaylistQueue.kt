@@ -1489,7 +1489,7 @@ object PlaylistQueue {
                     if (row.stream != null) VideoStreams.add(info, row, url, folder, add, batch = tag, noSite = hidden) else EngineHost.addDownload(row.video.url, VideoSiteInfo.addOptions(info, row, url, folder, tag, named = named, noSite = hidden) + add)
                 }
                 val checked = if (postVideo != null && res["code"] == "DUPLICATE") {
-                    postVideo.checkedAdd(res, Json.list(duplicateSnap["downloads"]))
+                    postVideo.checkedAdd(res, Json.list(duplicateSnap["downloads"]), option?.video?.url)
                 } else res
                 answer = checked
                 checked
@@ -1697,7 +1697,7 @@ object PlaylistQueue {
             when {
                 res["ok"] == true -> { x.put("result", "added"); (res["id"] as? String)?.let { x.put("downloadId", it) } }
                 res["code"] == "DUPLICATE" -> selected.settlePhotoCollision(
-                    x, res, rows, fresh.optBoolean("paused", false), EngineHost::retryDownload,
+                    x, res, rows, fresh.optBoolean("paused", false), photo.url, EngineHost::retryDownload,
                 )
                 res["code"] == "DISK_FULL" -> { x.put("result", "no_space"); full = true }
                 else -> x.put("result", "failed").put("code", (res["code"] as? String) ?: "SITE_FAILED")

@@ -204,6 +204,39 @@ class BackgroundPostTest {
         assertEquals("SITE_UNAVAILABLE", selected.checkedAdd(duplicate, listOf(old + ("state" to "error")))["code"])
     }
 
+    @Test fun videoSavedAloneIsFoundByTheWholePost() {
+        val page = "https://www.instagram.com/p/example/"
+        // Download options and Quick Share save the entry id alone. The queue looks for it from the item's own link.
+        val saved = mapOf("page_url" to page, "origin" to VideoSiteInfo.postId(3, false, "clip"), "state" to "finished",
+            "url_display" to "https://cdn.test/old.mp4")
+        assertTrue(PostMediaAdmission("$page?img_index=3", VideoSiteInfo.postId(3, false, "clip")).hasCopy(listOf(saved)))
+        assertFalse(PostMediaAdmission("$page?img_index=4", VideoSiteInfo.postId(4, false, "other")).hasCopy(listOf(saved)))
+    }
+
+    @Test fun collisionWithADownloadSavedBeforeMarksIsADuplicate() {
+        val page = "https://www.instagram.com/p/example/"
+        val link = "https://cdn.test/v/clip.mp4?oe=1"
+        val selected = PostMediaAdmission("$page?img_index=3", VideoSiteInfo.postId(3, false, "clip"))
+        val old = mapOf("id" to "d", "page_url" to page, "state" to "paused", "url_display" to "https://cdn.test/v/clip.mp4")
+        val duplicate = mapOf("ok" to false, "code" to "DUPLICATE", "id" to "d")
+        // Without a collision an unmarked download proves nothing, so the video is still added.
+        assertFalse(selected.hasCopy(listOf(old)))
+        for (row in listOf(old, old + ("state" to "error"), old + ("origin" to "queue-1:video-3"))) {
+            assertEquals(duplicate, selected.checkedAdd(duplicate, listOf(row), link))
+        }
+        for (row in listOf(old - "url_display", old + ("url_display" to "https://cdn.test/v/other.mp4"),
+            old + ("page_url" to "https://www.instagram.com/p/another/"), old + ("sound" to true), old + ("state" to "gone"),
+            old + ("id" to "e"), old + ("origin" to VideoSiteInfo.postId(3, false, "other")))) {
+            assertEquals("SITE_UNAVAILABLE", selected.checkedAdd(duplicate, listOf(row), link)["code"])
+        }
+        assertEquals("SITE_UNAVAILABLE", selected.checkedAdd(duplicate, listOf(old))["code"])
+        val photo = PostMediaAdmission("$page?img_index=2", VideoSiteInfo.postId(2, true, "https://cdn.test/v/p.jpg"))
+        val entry = JSONObject()
+        photo.settlePhotoCollision(entry, duplicate, listOf(old + ("url_display" to "https://cdn.test/v/p.jpg")), false,
+            "https://cdn.test/v/p.jpg?oe=1") { error("a download that has not failed is left alone") }
+        assertEquals("duplicate", entry.getString("result"))
+    }
+
     @Test fun backgroundHandoffRetainsOnlySafePositionsAndTheOmissionCount() {
         val videos = listOf(PostVideo(2, null, null), PostVideo(3, null, null, "clip"), PostVideo(4, null, null, " "))
         val tiles = listOf(PostTile(1, true, null, "photo")) + videos.map { PostTile(it.position, false, null, it.mediaId) }

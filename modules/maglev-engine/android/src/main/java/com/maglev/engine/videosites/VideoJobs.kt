@@ -430,6 +430,9 @@ object VideoJobs {
         fun videoReceipt(): Map<String, Any?>? =
             if (mixed) postVideo?.let { mapOf("origin" to it.entryId) } else emptyMap()
 
+        fun checkedAdd(added: Map<String, Any?>, downloads: List<Map<String, Any?>>, link: String): Map<String, Any?> =
+            postVideo?.checkedAdd(added, downloads, link) ?: added
+
         fun matches(row: Map<String, Any?>, audio: Boolean, recovering: Boolean = false): Boolean {
             if (spotlight != null) return SnapchatSpotlight.matches(row, original, spotlight) && isSound(row) == audio
             if (mixed && !audio) return postVideo?.hasCopy(listOf(row)) == true
@@ -535,10 +538,10 @@ object VideoJobs {
                     if (row.stream != null) VideoStreams.add(info, row, transfer.page, null, extra = extra)
                     else EngineHost.addDownload(row.video.url, VideoSiteInfo.addOptions(info, row, transfer.page, null) + extra)
                 }
-                // A CDN collision is not evidence of the item that occupies it.
-                val res = if (added["code"] == DUPLICATE && audio == null && transfer.mixed &&
-                    transfers().none { it["id"] == added["id"] && transfer.matches(it, audio = false) }
-                ) added + ("code" to VideoSites.VIDEO_UNAVAILABLE) else added
+                // A collision proves this item only by its mark, or by the same file link on a download saved before marks.
+                val res = if (added["code"] == DUPLICATE && audio == null && transfer.mixed) {
+                    transfer.checkedAdd(added, transfers(), option!!.video.url)
+                } else added
                 when {
                     res["ok"] == true -> {
                         VideoWork.delete(c, id)

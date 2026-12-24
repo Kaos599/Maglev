@@ -2,7 +2,7 @@ import { sha256Hex } from './search/sha256.ts';
 import { sizeLabel } from '../constants/format.ts';
 import { photoCopy } from '../constants/copy.ts';
 import type { AudioFormatPref } from './audioLadder.ts';
-import { isMusicLink, languageName, photoIdentity, photoPage, type VideoSiteOption, type VideoSitePhoto, type VideoSitePostVideo, type VideoSiteSubtitle } from './videoSites.ts';
+import { isMusicLink, languageName, photoIdentity, photoPage, photoPosition, type VideoSiteInfo, type VideoSiteOption, type VideoSitePhoto, type VideoSitePostVideo, type VideoSiteSubtitle } from './videoSites.ts';
 
 /**
  * What one download is: the picture and sound, the sound alone, a post's photos, or every item of a post with photos
@@ -302,8 +302,26 @@ export function postId(t: PostItemTile): string {
   return t.kind + '-' + t.position + '@' + t.identity;
 }
 
+/**
+ * The mark for a mixed post's video saved on its own, so a later save of the whole post finds it. The read's formats belong
+ * to one item: mark it only when its id and any place in the link point at that item. As `PostMediaAdmission.fromVideoRead` in Kotlin.
+ */
+export function postVideoOrigin(info: Pick<VideoSiteInfo, 'id' | 'photos' | 'videoItems'>, url: string): string | undefined {
+  const id = info.id.trim();
+  const own = info.videoItems.filter((v) => !!id && v.mediaId === id);
+  if (info.photos.length === 0 || own.length !== 1) return undefined;
+  const place = photoPosition(url);
+  if (place !== null && place !== own[0].position) return undefined;
+  return postId(postItemTiles([], own)[0]);
+}
+
 /** A tap confirms the whole post, including the originals the person declined. */
 export function postPickKey(mode: DownloadMode, tiles: readonly PostItemTile[]): string {
   if (mode !== 'photo' && mode !== 'all') return '';
   return [mode, ...tiles.map(t => (t.checked ? '+' : '-') + postId(t))].join(',');
+}
+
+/** Whether a fresh read shows another post than the one on screen. A video that was already unavailable is no change. */
+export function postChangedSince(before: readonly PostItemTile[], after: readonly PostItemTile[]): boolean {
+  return postPickKey('all', before) !== postPickKey('all', after);
 }
