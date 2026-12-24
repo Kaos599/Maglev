@@ -8,6 +8,7 @@ import android.os.Handler
 import android.util.Log
 import com.maglev.engine.CodecProbe
 import com.maglev.engine.browser.LocalHost
+import com.maglev.engine.util.readAtMost
 import com.maglev.engine.videosites.AudioAdd
 import com.maglev.engine.videosites.AudioLadder
 import com.maglev.engine.videosites.PlaylistQueue
@@ -707,15 +708,7 @@ class QuickVideoFlow(
                 try {
                     if (c.responseCode != 200 || c.contentLength > MAX_PICTURE) null
                     else c.inputStream.use { s ->
-                        val out = java.io.ByteArrayOutputStream()
-                        val buffer = ByteArray(8192)
-                        while (true) {
-                            val n = s.read(buffer)
-                            if (n < 0) break
-                            if (out.size() + n > MAX_PICTURE) return@use null
-                            out.write(buffer, 0, n)
-                        }
-                        val bytes = out.toByteArray()
+                        val bytes = readAtMost(s, MAX_PICTURE) ?: return@use null
                         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
                         var sample = 1

@@ -568,6 +568,37 @@ async function main() {
   );
   check('answered: no note when all answered', ans.unansweredNote(ans.tallySources([stt('done'), stt('empty')])) === '');
 
+  // A reply that never ends, with no length stated: each reader stops at its own limit and ends the request.
+  console.log('\n[readers] an endless reply is dropped at the limit');
+  {
+    const { httpText } = await import('../utils/search/http.ts');
+    const { fetchTorrentBytes } = await import('../utils/search/torrentFile.ts');
+    const { httpBytes } = await import('../utils/subtitles/http.ts');
+    const MB = 1024 * 1024;
+    const piece = new Uint8Array(MB);
+    // Ends at 64 MB so a reader with no cap fails the check instead of the machine.
+    let taken = 0;
+    let signal = null;
+    const calls = installFetch({
+      'example.test': (_u, init) => {
+        signal = init.signal;
+        return new Response(new ReadableStream({ pull: (c) => (taken < 64 * MB ? ((taken += MB), c.enqueue(piece)) : c.close()) }));
+      },
+    });
+    const open = () => new AbortController().signal;
+    for (const [name, limit, message, read] of [
+      ['search', 32, 'Unexpected response', () => httpText('https://example.test/a', { signal: open(), accept: '*/*' })],
+      ['torrent', 8, 'Torrent file is too large', () => fetchTorrentBytes('https://example.test/a.torrent', open(), 't')],
+      ['subtitle', 32, 'The file is too large', () => httpBytes('https://example.test/a.srt', { signal: open() })],
+    ]) {
+      taken = 0;
+      const error = await read().then(() => null, (e) => e);
+      check(`readers: ${name} stops at ${limit} MB`, error?.message === message && taken <= (limit + 3) * MB, `${error?.message}, ${taken / MB} MB`);
+      check(`readers: ${name} ends the request`, signal?.aborted === true);
+    }
+    check('readers: one request each', calls.length === 3);
+  }
+
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 }
