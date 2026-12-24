@@ -33,6 +33,17 @@ check('input label is "Link" and the help names videos, pages, files and torrent
 check('placeholder is not a magnet URI', !/placeholder="magnet:/.test(addTorrent) && /placeholder="Paste a link"/.test(addTorrent));
 check('Open .torrent file is kept', addTorrent.includes('Open .torrent file'));
 
+const blocked = addDownload.split("errorView?.primary === 'blocked'")[1]?.split('</Screen>')[0];
+check('blocked link pushes the typed Network route so Back returns to Add a link',
+  blocked?.includes("label: 'Open settings', onPress: () => router.push('/settings/network')")
+  && read('app', 'settings', 'network.tsx').includes('<SettingsPage title="Network">')
+  && read('components', 'settings', 'SettingsParts.tsx').includes('onBack={() => router.back()}'));
+
+check('Add anyway submits the original blocked link without reusing a stale probe name',
+  blocked?.includes("label: 'Add anyway', onPress: () => void start(true)")
+  && addDownload.includes('const renamed = !fromError && probe')
+  && addDownload.includes('await startDownload(urlRef.current, {'));
+
 const saveToCard = read('components', 'add', 'SaveToCard.tsx');
 const useSaveTo = read('components', 'add', 'useSaveTo.ts');
 check('add-download has a Save to card', /<SaveToCard/.test(addDownload) && /title: 'Save to'/.test(read('constants', 'copy.ts')));

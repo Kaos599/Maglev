@@ -64,7 +64,9 @@ async function main() {
   check('Rust: JNI exports nativeSetNetworkMetered', /Java_com_maglev_engine_NativeCore_nativeSetNetworkMetered/.test(read('native/maglev-core/src/jni.rs')));
   check('Kotlin declares nativeSetNetworkMetered', /external fun nativeSetNetworkMetered\(metered: Boolean\): String/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/NativeCore.kt')));
   const host = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/EngineHost.kt');
-  check('Kotlin pushes the metered flag from the governance pass', /nativeSetNetworkMetered\(metered\)/.test(host) && /!n\.unmeteredLink/.test(host));
+  check('Kotlin pushes the metered flag from the governance pass', /nativeSetNetworkMetered\(metered\)/.test(host) &&
+    host.includes('val metered = rules.metered') &&
+    read('modules/maglev-engine/android/src/main/java/com/maglev/engine/network/NetworkRules.kt').includes('val metered = known && !n.unmeteredLink'));
 
   // ---- simulator: torrents ----
   console.log('simulator torrents');

@@ -10,6 +10,15 @@ import { dropPendingShare as dropNativeShare, takePendingShare } from '../module
 // `peerReadAllowed`), and the Kotlin card does the same before it reads anything (`ShareDebrid.routeFor`).
 
 let sharedLaunch = false;
+// Only the native one-shot store can produce these reserved values; ordinary links cannot put them there.
+function handoffRoute(link: string | null): string | null {
+  if (link === 'maglev-internal-repick:queue') return '/add-torrent?repick=queue';
+  if (link === 'maglev-internal-repick:download') return '/add-torrent?repick=download';
+  return link;
+}
+export function isRepickHandoff(link: string): boolean {
+  return link === '/add-torrent?repick=queue' || link === '/add-torrent?repick=download';
+}
 const listeners = new Set<() => void>();
 
 /**
@@ -22,7 +31,7 @@ export function takeStartLink(): string | null {
   sharedLaunch = false;
   const link = takePendingShare(true);
   if (link) sharedLaunch = true;
-  return link;
+  return handoffRoute(link);
 }
 
 /**
@@ -42,7 +51,7 @@ export function clearSharedLaunch(): void {
 export function takeSharedLink(): string | null {
   const link = takePendingShare(false);
   if (link) listeners.forEach((l) => l());
-  return link;
+  return handoffRoute(link);
 }
 
 /** A link arrived another way while the app runs; it is newer than anything waiting, so what waits is dropped. */

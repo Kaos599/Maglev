@@ -56,9 +56,25 @@ PY
 
 `assets/qr-upi.svg` encodes `UPI_URL` and `assets/qr-kofi.svg` encodes `KOFI_URL` from `constants/aboutCopy.ts`, made with the recipe above (same colours, 4-module quiet zone) with the data swapped and one extra attribute, `data-source-sha256`, the SHA-256 of the encoded text. `verify.mjs` recomputes it, so changing a link without regenerating its code fails the check.
 
+## Languages
+
+The English page is the source. Home-page prose and chrome labels live in `i18n/en.json`; the long sections (features, FAQ, How it works, screen alt text) come from `content.json`. Each language is one flat file, `i18n/<code>.json`, with exactly the same keys: `code`, `hreflang`, `dir`, `label`, `title`, `description` and `strings`. `i18n.json` is the language menu order and metadata. A language listed there without a file stops the build.
+
+```bash
+node site/build/check-i18n.mjs [code...]   # key parity, placeholders, links, title/description width, RTL isolation, Persian ZWNJ
+node site/build/audit-seo.mjs              # every built page: lang/dir, one h1, widths, canonical, JSON-LD, hreflang, sitemap
+node site/build/check-lang-menu.mjs        # opens the language menu in a real browser at 390 and 1280 px
+```
+
+Rules for translators are in `i18n/TRANSLATING.md`. `_template.json` (all English strings, generated from the two sources) and `_previous.json` (the earlier compact-page translations) are not committed.
+
+The four intent guide pages (`youtube-downloader-android`, `instagram-reels-downloader`, `twitter-video-downloader`, `torrent-downloader-android`) have their own per-language files in `i18n/pages/<code>.json`, checked with `node site/build/check-i18n-pages.mjs [code...]`. A language without one keeps the English guide pages; `verify.mjs` requires all of them.
+
+The six app pages (`*-alternative`), `privacy`, `sponsor`, `brand` and the download pop-up are translated in `i18n/more/<code>.json`. The English words stay in `compare.json`, `content.json`, `i18n-lib.mjs` (`moreTemplate`) and `assets/download.js`; after changing one, run `node site/build/check-i18n-pages.mjs more --write-template` and update each language. A translated page's links go to the translated page or docs page when there is one.
+
 ## Rules
 
 - Change words in `content.json`, then rebuild. Don't edit `index.html`, `compare/index.html`, `404.html`, `llms.txt`, `sitemap.xml`, `brand.json` or `brand/index.html` by hand.
 - Every claim must be backed by the README or `docs/NATIVE_CONTRACT.md`. Cells about other apps come only from their own pages (`compare.json` lists the sources). Anything a page doesn't list counts as No.
-- `index.html` and `compare/index.html` use relative paths, so the same files work at `kaos599.github.io/Maglev/` and at `SITE_URL`. `404.html` is served at any depth, so it uses absolute `SITE_URL` paths.
+- `index.html` and `compare/index.html` use root-absolute paths under `/maglev`, so the same files work under any host that serves the site at that path. `404.html` is served at any depth, so it uses absolute `SITE_URL` paths.
 - Run `verify.mjs` before committing. CI runs its static checks on every deploy.

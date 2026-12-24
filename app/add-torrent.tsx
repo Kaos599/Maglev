@@ -85,7 +85,8 @@ export default function AddTorrentScreen() {
   const { ref: kbRef, inset: kbInset } = useKeyboardInset();
   const listRef = useRef<FlatList>(null);
   const revealBar = useCallback((y: number) => listRef.current?.scrollToOffset({ offset: y, animated: false }), []);
-  const params = useLocalSearchParams<{ source?: string; uri?: string; magnet?: string; risky?: string; multiple?: string; from?: string }>();
+  const params = useLocalSearchParams<{ source?: string; uri?: string; magnet?: string; risky?: string; multiple?: string; from?: string; repick?: string }>();
+  const repickQueue = params.repick === 'queue';
   const { telemetry, downloads, startDownload, addTorrent, showNotice, onMeteredNetwork, restartEngine } = useMaglevEngine();
   const { settings } = useSettings();
   const risky = useMemo(() => (params.risky ? riskyNotice(params.risky, providerMap(getSearchPrefs())) : null), [params.risky]);
@@ -481,7 +482,7 @@ export default function AddTorrentScreen() {
       // Only a service that can take it now. One that can't is not turned into Direct: the magnet asks first (below).
       const service = as && as !== 'maglev' && usable.includes(as) ? as : null;
       // Until the accounts are known the screen can't tell whether this magnet may go to peers: hold it.
-      if (!choiceReady && defaultWith !== 'maglev') {
+      if (!choiceReady && defaultWith !== 'maglev' && !(fromFile && repickQueue && as === 'maglev')) {
         pendingRef.current = { raw, fromFile };
         return;
       }
@@ -547,7 +548,7 @@ export default function AddTorrentScreen() {
       }
       void resolve(source);
     },
-    [choice, usable, debridEnabled, resolve, runDebrid, router, showDuplicate, telemetry.torrents, choiceReady, defaultWith, blocked],
+    [choice, usable, debridEnabled, resolve, runDebrid, router, showDuplicate, telemetry.torrents, choiceReady, defaultWith, blocked, repickQueue],
   );
 
   // A submit held while the accounts loaded runs now.
@@ -570,6 +571,14 @@ export default function AddTorrentScreen() {
   // The `source` param prefills the input and resolves. A new value (a second intent while this
   // screen is open) discards the old state and starts over.
   const lastIncoming = useRef<string | null>(null);
+  useEffect(() => {
+    if (params.repick !== 'queue' && params.repick !== 'download') return;
+    token.current++;
+    setMessage(null);
+    setAddStopped(false);
+    setFileUnreadable(true);
+    setPhase('error');
+  }, [params.repick]);
   useEffect(() => {
     const raw = params.source || params.uri || params.magnet;
     const incoming = typeof raw === 'string' ? raw.trim() : '';
@@ -699,7 +708,7 @@ export default function AddTorrentScreen() {
         return;
       }
       // The engine reads an absolute path; the picker already copied the file into the cache.
-      submit(decodeURI(asset.uri.replace(/^file:\/\//, '')), true);
+      submit(decodeURI(asset.uri.replace(/^file:\/\//, '')), true, repickQueue ? 'maglev' : choice);
     } catch {
       setMessage(notices.inline.openFileFailed);
       setPhase('invalid');
@@ -1082,26 +1091,31 @@ export default function AddTorrentScreen() {
         />
         <View style={[styles.bar, { paddingBottom: kbInset > 0 ? spacing.md : barPadding }]}>
           {/* Not for a debrid send. It downloads nothing, so it stays allowed when the files do not fit. */}
-          {debridOn ? null : (
+          {debridOn || repickQueue ? null : (
             <Button label={queueCopy.addToQueue} variant="secondary" size="lg" fullWidth loading={queuedAdd && phase === 'adding'} disabled={(adding && !(queuedAdd && phase === 'adding')) || selected.size === 0 || save.blocked} onPress={() => doAdd(false, true)} />
           )}
           <MorphButton
-            morphed={adding && !(queuedAdd && phase === 'adding')}
+            morphed={adding && (repickQueue ? queuedAdd && phase === 'adding' : !(queuedAdd && phase === 'adding'))}
             label={
               selected.size === 0
                 ? 'Select a file to start'
+                : repickQueue && !debridOn
+                  ? queueCopy.addToQueue
                 : debridOn
                   ? sizesKnown
                     ? debridCopy.startDownload(formatBytes(selectedBytes))
                     : debridCopy.download
                   : `Start download · ${formatBytes(selectedBytes)}`
             }
-            disabled={selected.size === 0 || (doesntFit && !debridOn) || save.blocked || (queuedAdd && phase === 'adding')}
-            onPress={() =>
-              debridOn && debridView
-                ? void sendDebrid(sourceRef.current, debridView.service, false, onlyFilesFor(meta, selected))
-                : doAdd(false)
-            }
+            disabled={selected.size === 0 || (doesntFit && !debridOn && !repickQueue) || save.blocked || (queuedAdd && phase === 'adding' && !repickQueue) || (repickQueue && debridOn)}
+            onPress={() => {
+              if (repickQueue) {
+                if (!debridOn) void doAdd(false, true);
+                return;
+              }
+              if (debridOn && debridView) void sendDebrid(sourceRef.current, debridView.service, false, onlyFilesFor(meta, selected));
+              else void doAdd(false);
+            }}
           />
         </View>
         </View>

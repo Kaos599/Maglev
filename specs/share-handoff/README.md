@@ -115,3 +115,28 @@ The shortest `OnceAll` path has Android close Maglev while it is still starting.
 3. Share a link to Maglev and choose Open in Maglev. The Add screen for that link must open, not the notification's page.
 
 The `StoreWins` path needs Android to close Maglev in the moment between the card and the app's first screen. A phone can't do that on cue, which is why the model found it and testing did not.
+
+### Local torrent recovery
+
+LocalTorrent covers a file URI or cached copy and a responsive parser. The
+modes are Download, Add to queue, add without a card and Open in Maglev. It
+includes a missing cache copy, dismissal before the result, a grant-free
+recovery request, a failed store write that leaves the card visible for a
+retry, and the retained queue choice. The replacement cannot be
+added without the explicit choice modelled by ChooseReplacement. Localize
+abstracts the worker's open check and routing; Resolve abstracts parsing.
+AssumeReadable reproduces the old failure. The model assumes access stays
+stable after the final check; duplicate detection and engine availability are
+outside its bounds.
+
+PendingHandoff separates removal of the previous entry, replacement, restart
+and taking. A failed removal leaves the previous durable entry possible; a
+confirmed removal prevents its return after restart even if replacement fails.
+A take returns the entry only after its own removal succeeds; a later take can
+retry a failed removal in the same process. It abstracts
+storage commits as either confirmed or failed without proving disk hardware.
+
+If even the first removal fails, the new share was never accepted. Keep
+the card open for retry and suppress reads in that process. After a restart
+only the last durable, unexpired entry can still be delivered, and only if
+its removal succeeds. Never report the failed replacement as saved.

@@ -96,7 +96,7 @@ const DAY = 24 * 60 * 60 * 1000;
   // The money links live in aboutCopy (and the About screen and support sheet that import it), never in the star prompt or shared copy.
   const moneyLink = /github\.com\/sponsors|upi:\/\/|superyes/i;
   check('the support links appear only in aboutCopy and what imports it', moneyLink.test(read('constants/aboutCopy.ts')) && !moneyLink.test(read('constants/copy.ts') + prompt));
-  check('sheets report to the overlay tracker', /useOverlayTracking/.test(read('components/ui/Sheet.tsx')) && /useOverlayTracking/.test(read('components/browser/FloatingSheet.tsx')));
+  check('sheets report to the overlay tracker', /useOverlayTracking/.test(read('components/ui/Sheet.tsx')) && /<Sheet\b/.test(read('components/browser/FloatingSheet.tsx')));
 
   console.log('[copy]');
   const copy = await import('../constants/copy.ts');
