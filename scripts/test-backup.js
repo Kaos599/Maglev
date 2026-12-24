@@ -467,6 +467,18 @@ async function main() {
     delete noLogin.network.proxy.password;
     p1 = await proxied({ enabled: true, host: 'other.example', port: 1 }, noLogin);
     check('proxy login: with none on this phone there is nothing to say', !p1.username && !p1.password && p1.said === '', JSON.stringify(p1));
+    // The settings store reads its saved copy once, at every app start. A login has no default, and must still be read.
+    const { migrateSettings } = await import('../modules/maglev-engine/src/MaglevSettingsStore.ts');
+    const { toNativeConfig } = await import('../modules/maglev-engine/src/toNativeConfig.ts');
+    const reopened = (s) => migrateSettings(JSON.parse(JSON.stringify({ version: 5, settings: s })));
+    const again = reopened(settings);
+    check('proxy login: still there after the app starts again', again.network.proxy.username === 'bob' && again.network.proxy.password === 'hunter2', JSON.stringify(again.network.proxy));
+    check('proxy login: the engine is started with it', toNativeConfig(again).proxy_url === toNativeConfig(settings).proxy_url && toNativeConfig(again).proxy_url.includes('bob:hunter2@'), toNativeConfig(again).proxy_url);
+    const without = reopened(noLogin).network.proxy;
+    check('proxy login: none stays none', !('username' in without) && !('password' in without), JSON.stringify(without));
+    const odd = JSON.parse(JSON.stringify(settings));
+    Object.assign(odd.network.proxy, { username: 5, password: '' });
+    check('proxy login: a saved value that is not text is dropped', JSON.stringify(reopened(odd).network.proxy) === JSON.stringify(without));
     check('the restore screen names every removed secret', /for \(const kind of r\.secretsRemoved\) lines\.push\(copy\.secretRemoved\[kind\]\)/.test(read('app/settings/backup.tsx')));
   }
 
