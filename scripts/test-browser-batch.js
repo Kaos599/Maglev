@@ -235,14 +235,16 @@ async function main() {
   check('the sheet and the single download share the rule', /warnsInstaller\(/.test(read('components/browser/BatchSheet.tsx')) && /warnsInstaller\(/.test(read('components/browser/FoundDownload.tsx')));
 
   console.log('batch installer warning uses the type the server gave');
-  const line = /const installers = (.*);\n/.exec(read('components/browser/BatchSheet.tsx'))[1];
-  const sheetWarns = new Function('list', 'server', 'shown', 'isInstaller', 'warnsInstaller', `return ${line};`);
-  const bin = item('b', { name: 'payload.bin', ext: 'bin', kind: 'other', mime: '' });
-  const apk = { b: { name: 'payload.bin', contentType: 'application/vnd.android.package-archive' } };
-  const warns = (server, name) => sheetWarns([bin], server, () => name, ff.isInstaller, ff.warnsInstaller);
-  check('payload.bin served as an app warns', warns(apk, 'payload.bin') === true);
-  check('and still warns under a typed name', warns(apk, 'holiday.jpg') === true);
-  check('a plain content type does not', warns({ b: { name: 'payload.bin', contentType: 'application/octet-stream' } }, 'payload.bin') === false);
+  {
+    const line = /const installers = (.*);\n/.exec(read('components/browser/BatchSheet.tsx'))[1];
+    const sheetWarns = new Function('list', 'server', 'shown', 'isInstaller', 'warnsInstaller', `return ${line};`);
+    const bin = item('b', { name: 'payload.bin', ext: 'bin', kind: 'other', mime: '' });
+    const appType = { b: { name: 'payload.bin', contentType: 'application/vnd.android.package-archive' } };
+    const warns = (server, name) => sheetWarns([bin], server, () => name, ff.isInstaller, ff.warnsInstaller);
+    check('payload.bin served as an app warns', warns(appType, 'payload.bin') === true);
+    check('and still warns under a typed name', warns(appType, 'holiday.jpg') === true);
+    check('a plain content type does not', warns({ b: { name: 'payload.bin', contentType: 'application/octet-stream' } }, 'payload.bin') === false);
+  }
 
   console.log('batch rename copy');
   check('rename labels come from the copy file', !/accessibilityLabel=(?:"|\{`)(?:File name|Done renaming|Rename )/.test(read('components/browser/BatchSheet.tsx')));
