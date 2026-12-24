@@ -1,5 +1,29 @@
 # Maglev patch to librqbit 9.1.0
 
+## Restricted discovery
+
+`src/session.rs`: `AddTorrentOptions.private_discovery` defaults to false. A restricted magnet lookup requires a usable
+supplied tracker, removes initial peers, and suppresses DHT, local discovery and session trackers before metadata is
+known. The caller must carry the restriction through every metadata retry.
+
+With metadata known, the option makes the torrent private whatever its own flag says, because many private trackers never
+set it. `ManagedTorrentOptions.private_discovery` keeps it, `SerializedTorrent.private_discovery` saves it (missing in
+older state and left out when false), and a restored torrent gets it back before its first announce. Every check of the
+info dictionary's flag now asks `ManagedTorrentShared::is_private`, and `ManagedTorrent::maglev_private` gives the embedder
+the same answer. The Postgres store, which Maglev does not build, does not save it.
+
+A private torrent uses one tracker. `keep_private_tracker` picks the first usable one, `announce` before `announce-list`
+(`add_torrent` puts `announce` first for a private file only), or the first when none is usable. `add_torrent_internal` does
+this before the list goes into `ManagedTorrentShared.trackers`, a `HashSet` with no order, so that set holds only the chosen
+tracker. The saved .torrent file keeps them all, so every restart and recheck picks the same one again.
+
+Known private torrents also no longer inherit session trackers when they have zero or one tracker. Ordinary public discovery
+keeps its existing sources. The embedder must separately suppress its own DHT activity counter for restricted reads.
+
+The metadata reader in `src/peer_info_reader/mod.rs` does not exchange peers. It now advertises peer exchange as
+disabled until metadata is known. In `src/torrent_state/live/mod.rs` a managed private torrent also sets the extension
+ID to zero, matching the existing check that keeps peer exchange off.
+
 Source: the crates.io package `librqbit 9.1.0` (tag v9.1.0 of github.com/ikatson/rqbit).
 Wired in by `[patch.crates-io] librqbit = { path = "vendor/librqbit" }` in `native/maglev-core/Cargo.toml`.
 
@@ -242,7 +266,7 @@ T4. `src/session.rs:1534-1541` (`make_peer_rx_managed_torrent`)
 Not patched: `session_persistence/json.rs:139` still writes the original set, so after a restart librqbit brings back the original list. Maglev keeps
 its own edits in `<sessionDir>/maglev-trackers.json` (`native/maglev-core/src/trackers.rs`) and applies them again after every restore, recheck and move
 (`engine.rs` `apply_saved_trackers`). The session-wide `SessionOptions.trackers` still apply on top (`make_peer_rx`, `src/session.rs:1588`).
-A private torrent uses only one tracker, picked from the set (`src/session.rs:1581-1586`), so Maglev refuses to edit the list of a private torrent.
+A private torrent uses only one tracker, picked from its file before the set is filled (see "Restricted discovery"), so Maglev refuses to edit the list of a private torrent.
 
 To rebase on a new librqbit version: re-apply the twelve hunks above and T1-T4 (`grep -rn "MAGLEV PATCH" src`), hunk 27 and hunks 28-30 below.
 

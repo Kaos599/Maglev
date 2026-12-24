@@ -1,4 +1,5 @@
 import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { privateFileHash, privateMagnet } from '../utils/search/magnet';
 import { noteMagnetSource } from '../utils/search/addedFrom';
 import { FlatList, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
@@ -28,7 +29,7 @@ import { PrioritySheet } from '../components/detail/PrioritySheet';
 import { admissionFree, admit, pendingNeedOf, pendingOnDrive, type AdmissionOutcome } from '../utils/admission';
 import { useFreeSpace, useSpaceRecheck } from '../utils/useDownloadAdmission';
 import { fitsWithoutFile, roomBytes, untickBiggestUntilFits } from '../utils/addSpace';
-import { takePrefetchedMetadata } from '../components/search/metadataCache';
+import { takePrefetchedMetadata, waitForPrefetchCancellation } from '../components/search/metadataCache';
 import { buildDownloadHeaders } from '../components/browser/downloadHeaders';
 import { pageUrlOption } from '../components/browser/pageUrlOption';
 import { cachedTorrentSource, removeCachedTorrent } from '../components/browser/torrentFile';
@@ -281,6 +282,7 @@ export default function AddTorrentScreen() {
   /** Sends the magnet to the service and closes. A refusal stays on screen with a way out. */
   const sendDebrid = useCallback(
     async (source: string, service: DebridService, approved: boolean, onlyFiles?: string[]) => {
+      if (privateMagnet(source)) return;
       lastAdd.current = () => void sendDebrid(source, service, approved, onlyFiles);
       setAddError(null);
       setAddStopped(false);
@@ -343,8 +345,12 @@ export default function AddTorrentScreen() {
       let res;
       const began = Date.now();
       try {
-        // Search may have read this magnet's file list already (or be reading it): use that read.
         const early = takePrefetchedMetadata(source);
+        if (!early) {
+          const cancellation = waitForPrefetchCancellation(source);
+          if (cancellation) await cancellation;
+          if (mine !== token.current) return;
+        }
         res = early ? await early : await maglevEngine.resolveMetadata(source, RESOLVE_TIMEOUT_MS);
         // The background read gives up sooner than this screen; keep looking for the rest of the wait.
         if (early && !res.ok && res.code === 'METADATA_TIMEOUT' && mine === token.current) {
@@ -358,6 +364,12 @@ export default function AddTorrentScreen() {
       }
       if (mine !== token.current) return;
       if (res.ok) {
+        const fileHash = privateFileHash(source);
+        if (fileHash && res.infoHash.toLowerCase() !== fileHash) {
+          setMessage(notices.addTorrent.otherTorrent);
+          setPhase('error');
+          return;
+        }
         if (telemetry.torrents.some((t) => t.id === res.infoHash)) {
           showDuplicate(res.infoHash);
           return;
@@ -410,6 +422,7 @@ export default function AddTorrentScreen() {
   /** Asks the service about a magnet before anything else: peers are never contacted on this path. */
   const runDebrid = useCallback(
     async (source: string, service: DebridService) => {
+      if (privateMagnet(source)) return;
       const mine = ++token.current;
       sourceRef.current = source;
       fromFileRef.current = false;
@@ -469,8 +482,9 @@ export default function AddTorrentScreen() {
   const submit = useCallback(
     (raw: string, fromFile = false, as: DownloadChoice = choice) => {
       const input = raw.trim();
+      const restricted = privateMagnet(input);
       // A pasted magnet may name its .torrent (xs): remembered so a stuck add can offer it.
-      if (/^magnet:/i.test(input)) noteMagnetSource(input);
+      if (/^magnet:/i.test(input) || restricted) noteMagnetSource(input);
       // Only a service that can take it now. One that can't is not turned into Direct: the magnet asks first (below).
       const service = as && as !== 'maglev' && usable.includes(as) ? as : null;
       // Until the accounts are known the screen can't tell whether this magnet may go to peers: hold it.
@@ -507,6 +521,13 @@ export default function AddTorrentScreen() {
         void resolve(local);
         return;
       }
+      // A private search result's own .torrent link, whatever its address looks like. Maglev reads it, never a service.
+      const fileHash = privateFileHash(input);
+      if (fileHash) {
+        if (telemetry.torrents.some((t) => t.id === fileHash)) showDuplicate(fileHash);
+        else void resolve(input);
+        return;
+      }
       // A plain web link (not a .torrent) is a download from a link: hand it to that flow. The marker lets that
       // screen run Get info at once, so the user doesn't tap it twice (an outside maglev:// link can't send it).
       if (isDownloadLink(input)) {
@@ -526,12 +547,12 @@ export default function AddTorrentScreen() {
       if (parsed.kind !== 'magnet' && fileOnly(input)) return;
       // A bare info hash goes to the engine as the magnet it means.
       const source = infoHashToMagnet(input) ?? input;
-      if (service && parsed.kind === 'magnet') {
+      if (!restricted && service && parsed.kind === 'magnet') {
         void runDebrid(source, service);
         return;
       }
       const ask = magnetWaitsOn(as, usable, debridEnabled, pickedRef.current, blocked);
-      if (parsed.kind === 'magnet' && ask) {
+      if (!restricted && parsed.kind === 'magnet' && ask) {
         sourceRef.current = source;
         setMessage(null);
         setDebridView({ service: ask, state: 'blocked' });
@@ -611,6 +632,7 @@ export default function AddTorrentScreen() {
 
   /** The one-line choice. Picking again on a screen that already has an answer starts over for the new choice. */
   const pickChoice = (next: DownloadChoice) => {
+    if (phase !== 'input' && privateMagnet(sourceRef.current) && next !== 'maglev') return;
     haptic('select');
     pickedRef.current = true;
     setChoice(next);
@@ -745,6 +767,8 @@ export default function AddTorrentScreen() {
         paused: queued,
         queued,
         outputFolder: outputFolder ?? null /* null: the default folder; a picked folder is this download only */,
+        // The engine only sees the file, so the restriction on a private result's .torrent link goes with the add.
+        trackerOnlyHash: privateFileHash(sourceRef.current),
         ...place,
         ...shareStats(),
       });
@@ -922,7 +946,7 @@ export default function AddTorrentScreen() {
     ? { checking: 'checking', ready: 'ready', failed: 'checkFailed', willCheck: 'willCheck', notThere: null, fileOnly: 'fileOnly', blocked: null }[debridView.state] as DebridStatus
     : null;
   const choiceNode =
-    usable.length > 0 ? (
+    usable.length > 0 && (phase === 'input' || !privateMagnet(sourceRef.current)) ? (
       <DebridChoice
         services={usable}
         value={effChoice}

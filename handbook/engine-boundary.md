@@ -59,7 +59,7 @@ These methods resolve plain values, not an `EngineResult`: `getStorageStatus`, `
 | `resolveMetadata(source, timeoutMs)` | `nativeResolveMetadata` | Magnet, `.torrent` URL, path, or a `file://` / `content://` address (Kotlin turns it into a path first; `addTorrent` takes the same). Doesn't add. `INVALID_SOURCE`, `METADATA_TIMEOUT`, `NETWORK`, `CANCELLED`. |
 | `getResolveActivity(infoHash)` | `nativeResolveActivity` | `{peersFound, dht, elapsedMs}` while a magnet resolves; `NOT_FOUND` otherwise. |
 | `cancelResolve(infoHash)` | `nativeCancelResolve` | The pending resolve returns `CANCELLED`. |
-| `addTorrent(source, options)` | `nativeAddTorrent` | `{id, infoHash, needsChoice?}`. `DUPLICATE` carries the existing `id` and changes nothing. `options` accepts `sort` (boolean) and `category` (category id string or null); Kotlin sets `sort` from `sort_by_type.enabled` only when the caller gave no explicit `outputFolder`. When the active download folder is in staging mode (a folder picked in Settings), Kotlin adds the torrent paused with `keep_missing_files: true`, which tells librqbit not to make an empty staging file for a file that isn't there yet (it is made by its first write); Kotlin then reads the folder's files of the same names into staging (`readTreeFilesIn`), rechecks if it read any, and resumes the torrent unless the caller asked for `paused`. `queued: true` is Add to queue: Kotlin takes it out before Rust, adds the torrent paused and marks it **Not started** (below). A .torrent at a web address is fetched by Kotlin before Rust's add and its mark take the Not started lock, so a slow server never holds up a poll, Pause all or Resume all. A Pause all tapped while it was fetched pauses the new torrent once it is added, and Resume all starts it again. `needsChoice: 'files_foreign'` when the torrent's folder already holds its files from an earlier install, or a file of the same name there is bigger than the torrent's file (adding it would cut that file): the torrent waits in Needs your choice (below) and nothing on disk is opened, created or moved. `holdReason: 'longer'` goes with `needsChoice` in the second case only; it is absent for an earlier install's files. |
+| `addTorrent(source, options)` | `nativeAddTorrent` | `{id, infoHash, needsChoice?}`. `DUPLICATE` carries the existing `id` and changes nothing. `options` accepts `sort` (boolean), `category` (category id string or null) and `trackerOnlyHash` (the hash a private result's .torrent file must have; the torrent stays tracker-only); Kotlin sets `sort` from `sort_by_type.enabled` only when the caller gave no explicit `outputFolder`. When the active download folder is in staging mode (a folder picked in Settings), Kotlin adds the torrent paused with `keep_missing_files: true`, which tells librqbit not to make an empty staging file for a file that isn't there yet (it is made by its first write); Kotlin then reads the folder's files of the same names into staging (`readTreeFilesIn`), rechecks if it read any, and resumes the torrent unless the caller asked for `paused`. `queued: true` is Add to queue: Kotlin takes it out before Rust, adds the torrent paused and marks it **Not started** (below). A .torrent at a web address is fetched by Kotlin before Rust's add and its mark take the Not started lock, so a slow server never holds up a poll, Pause all or Resume all. A Pause all tapped while it was fetched pauses the new torrent once it is added, and Resume all starts it again. `needsChoice: 'files_foreign'` when the torrent's folder already holds its files from an earlier install, or a file of the same name there is bigger than the torrent's file (adding it would cut that file): the torrent waits in Needs your choice (below) and nothing on disk is opened, created or moved. `holdReason: 'longer'` goes with `needsChoice` in the second case only; it is absent for an earlier install's files. |
 | `listTorrents()` | `nativeListTorrents` | `{torrents: Snapshot[], downloads?: DownloadSnapshot[]}`. Cheap; the poll loop calls it. |
 | `getDetail(id)` | `nativeGetDetail` | `Detail`. |
 | `pause(id)`, `resume(id)`, `recheck(id)` | `nativePause`, `nativeResume`, `nativeRecheck(id, user)` | User actions. Resume clears a rule's `pausedBy`, unless the room for what is left isn't there: then it answers `{ok: true, held: true}` and the torrent stays paused as `storage_full` (see [Free space and admission](#free-space-and-admission)). `resumeAnyway` answers the same way. `recheck` calls `nativeRecheck(id, true)`; Kotlin's own check after reading a folder's files into staging (`readTreeFilesIn`) passes `false`. Only a Recheck with `user` true answers missing files: on a torrent that `files_missing` holds it clears the tag and the missing count as the torrent is added back (the add makes the deleted files again, and the check decides which pieces are gone), and lifts the pause the tag left and a seed-limit stop, so the missing files download. A seed limit lifted this way is waived only until the torrent is finished again; then the limits apply as before. A pause by the user stays: the torrent waits paused, with the tag gone, until the user resumes it. A rule's pause is left to the planner. |
@@ -89,6 +89,63 @@ These methods resolve plain values, not an `EngineResult`: `getStorageStatus`, `
 | `streamUrl(id, fileIndex)` | `nativeStreamUrl` | `{url, mime}`, a loopback URL with a per-session token. |
 | `version()` | `nativeVersion` | `{engine, version}`. Not an envelope. About shows it. |
 | `sortPreview({name?, contentType?, files?})` | `nativeSortPreview` | `{folder, known}` (`folder` uses configured `sort_by_type.folders` or defaults before init, or `null`). Not an envelope. |
+
+Search passes the selected source to Add and to `resolveMetadata`. An indexer result marked private or semi-private
+opens with its own tracker, or with its own .torrent link when it has no tracker. With neither it could never find peers
+without public discovery, so it cannot supply a source, and it still suppresses a same-hash public duplicate. A later
+private result with a tracker or a .torrent link can supply its own source for manual Add. Search prefetches
+only when every queried provider uses shipped public mirrors, including its fallback endpoints, and the results have
+no unknown or private tracker policy. A custom source or an applied-list mirror outside the shipped endpoints closes
+the gate before its reply. A successful provider retry stays in the current search when a slower original reply arrives.
+
+Add can reuse a running or finished lookup for the same source string in an eligible search. A restricted search retires
+previous public lookups from reuse, including identical magnets. A native cancellation reply can arrive before the old
+lookup registers or finishes. A replacement for the same hash waits for both the old lookup and its cancel request to
+settle. An already issued request can still settle on its original public source.
+
+For an explicitly private or semi-private result with a tracker, Search passes a magnet containing only the selected
+info hash, the first valid supplied tracker and the local restriction `x.maglev.private=1`. This marker can only restrict
+discovery. It stays on the source through Add, pending work, retries and restart. Neither the peer counter nor the metadata
+reader may use DHT for this source. The reader also excludes local discovery, session trackers and unrelated metadata
+sources. A tracker timeout must never turn into public discovery.
+
+A private result with no tracker passes its .torrent link instead, with the same restriction and the expected hash after
+the `#`: `<link>#x.maglev.private=1&xt=urn:btih:<hash>`. That part never reaches the server. The link is used only when it
+is on the indexer's own address or is https. The Add screen sends the hash to `addTorrent` as `trackerOnlyHash`: Rust
+refuses a file with another hash (`INVALID_SOURCE`) and keeps the torrent tracker-only. In a list of links the entry keeps
+the whole link and the batch queue sends the hash the same way. A private torrent uses one tracker: the first usable one of
+its file, `announce` before `announce-list`, the same after every recheck and restart.
+
+Many sites that ask for an account never set the private flag in their torrents. Metadata without the flag therefore does
+not stop a private or semi-private add. The torrent is added and stays tracker-only for good: no DHT, peer exchange, local
+discovery, session trackers or Boost. Maglev's sidecar and the session record both keep the restriction, so it survives a
+folder choice, a recheck, a move and a restart. The user cannot edit its trackers, and it is never exported.
+
+An indexer that omits privacy says nothing about the torrent, so its result works like any other magnet: every supplied
+tracker is kept, and discovery follows the user's settings even when there is no tracker. Its source carries
+`x.maglev.private=unknown`, which restricts sharing, backup and cloud services only until the metadata arrives. Then the
+torrent's own private flag decides. With the flag, the private rules apply. Without it, the torrent is an ordinary public
+one with no restriction left. An indexer that omits privacy can list a private torrent, and its hash can reach the DHT
+before the flag is known, as it does for any pasted magnet.
+
+The snapshot field `privateDiscovery` suppresses magnet sharing and stale recovery links for restricted pending work and
+private transfers.
+Restricted tracker rows expose only hostnames and are read-only. Even after a folder choice, held files recover privacy from matching retained metadata on startup. Missing or inconsistent metadata blocks export.
+Cloud job snapshots also expose `privateDiscovery`. Marked jobs cannot copy their magnet or contact the provider. Cancellation finishes locally with `RemoveSkipped` and records a possible remaining service copy.
+The native file exporter refuses restricted torrents before writing tracker URLs.
+Backup export omits restricted transfers, including when a refreshed detail marks a row private. A backup made by an
+earlier Maglev version may hold private torrents, and nothing in the file says which ones. A tracker address is no proof
+either way, so restore adds them as ordinary magnets: discovery follows the user's settings until the metadata arrives, and
+the private flag applies from then on. A torrent without the flag stays ordinary. Restore skips an entry only when its
+magnet still carries `x.maglev.private`, which Maglev's own export never writes.
+Private and unclassified results open in Maglev only. A saved cloud default cannot send a private tracker to a provider.
+Watch notifications may open Search but must not carry the private magnet. Assistant actions must not rebuild
+a private result as a public magnet or expose its tracker. A prior public metadata link cannot replace this source.
+
+Search preview Copy and Share recheck the winner at dispatch. For a verified public source they export a validated
+hash-only magnet or a verified public file URL. A deferred read checks its provider's effective mirrors again. Private
+and unknown results cannot be exported from the preview. Tracker addresses, exact metadata URLs, and web seeds from Add
+are excluded from Copy and Share.
 
 ### Link downloads
 

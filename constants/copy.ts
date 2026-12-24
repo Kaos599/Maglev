@@ -161,6 +161,7 @@ export const notices = {
   },
   addTorrent: {
     addedWaiting: 'Added. You can choose files once its details arrive.',
+    otherTorrent: "The source's file is for a different torrent. Try another result.",
     addFailed: 'Something went wrong. Try again.',
   },
   detail: {
@@ -1112,7 +1113,7 @@ export const backupCopy = {
   last: (when: string) => `Last backup ${when}`,
   never: 'No backup yet',
   secrets: 'Passwords, API keys and tokens are never saved in a backup.',
-  notIncluded: 'Downloaded files, browsing history, chat history and the crash log are not included.',
+  notIncluded: 'Backups exclude private torrents, torrents with unknown privacy, downloaded files, browsing history, chat history and the crash log.',
   exportDone: 'Backup saved',
   /** The file name goes in the body with break points after each dash and dot, so a narrow screen wraps it between words, not inside one. */
   exportDoneName: (name: string) => name.replace(/([-.])/g, '$1\u{200b}'),
