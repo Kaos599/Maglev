@@ -141,18 +141,51 @@ internal class ArchiveHandoff {
         const val TICKET_MS = 30_000L
         private const val DISMISS_MS = 1000L
         private const val CONFIRM_MS = 1500L
-        private val extensions = setOf("zip", "rar", "7z", "tar", "gz", "bz2", "xz", "bin")
+        /** Pages, and scripts that usually answer with one. */
+        private val pages = setOf(
+            "html", "htm", "xhtml", "shtml", "php", "phtml", "asp", "aspx", "jsp", "jspx", "do", "action", "cgi", "pl", "cfm",
+            // What a page loads or a feed reader opens, and the handlers behind them.
+            "json", "jsonp", "xml", "rss", "atom", "js", "mjs", "css", "ashx", "asmx", "axd", "svc",
+        )
+        /** Common ends of a site's name, for a page about a site ("/site/example.com").
+         *  A few are file types too ("model.pt", "backup.tar.br"), and such a file gets no Retry. */
+        private val domains = setOf(
+            "com", "net", "org", "edu", "gov", "info", "biz", "io", "co", "me", "tv", "gg", "app", "dev", "xyz", "online",
+            "site", "shop", "store", "club", "blog", "cloud", "tech", "live", "news",
+            "uk", "us", "ca", "au", "nz", "eu", "de", "fr", "es", "it", "nl", "be", "ch", "at", "se", "no", "dk", "fi",
+            "ie", "pt", "cz", "gr", "ro", "hu", "ru", "ua", "tr", "in", "cn", "jp", "kr", "tw", "hk", "sg", "id", "br", "mx",
+        )
+        /** WebView leaves these in a link as the page wrote them, but java.net.URI refuses the whole address. */
+        private val refusedByUri = Regex("[\\[\\]\\{\\}|^`]|%(?![0-9A-Fa-f]{2})")
 
+        /**
+         * The file name [url] ends in, or null when it names no file. A cancelled request never shows its headers, so
+         * the name is all there is to tell a file from a page. Any ending counts as a file type unless it belongs to a
+         * page, its data, a site's name or a number, so a page such as "/john.doe" still passes for a file. Retry only
+         * opens the address again, so that page would open as a page.
+         */
         fun fileName(url: String): String? {
             val address = webAddress(url) ?: return null
             val encoded = address.rawPath.substringAfterLast('/')
             val name = URI.create("/$encoded").path.removePrefix("/")
             if (name.any { it == '/' || it == '\\' || it.isISOControl() }) return null
-            return name.takeIf { it.substringAfterLast('.', "").lowercase(Locale.ROOT) in extensions }
+            return name.takeIf { namesFile(it.lowercase(Locale.ROOT)) }
+        }
+
+        private fun namesFile(name: String): Boolean {
+            val ext = name.substringAfterLast('.', "")
+            if (ext.length !in 1..7 || !ext.all { it in 'a'..'z' || it in '0'..'9' }) return false
+            // Digits alone are a version or a page number, except the three that number a split file ("disc.7z.001").
+            // A part whose name before the number has no file type ("archive.001") looks like a page and gets no Retry.
+            if (ext.all { it in '0'..'9' }) return ext.length == 3 && namesFile(name.substringBeforeLast('.'))
+            return ext !in pages && ext !in domains
         }
 
         private fun webAddress(url: String): URI? {
-            val uri = try { URI(url) } catch (_: java.net.URISyntaxException) { return null }
+            val path = url.indexOf('/', url.indexOf("://") + 3)
+            val readable = if (path < 0) url else url.substring(0, path) +
+                refusedByUri.replace(url.substring(path)) { "%%%02X".format(Locale.ROOT, it.value[0].code) }
+            val uri = try { URI(readable) } catch (_: java.net.URISyntaxException) { return null }
             return uri.takeIf {
                 (it.scheme.equals("http", true) || it.scheme.equals("https", true)) &&
                     it.host != null && it.rawUserInfo == null
