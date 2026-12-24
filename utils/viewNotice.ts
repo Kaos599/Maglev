@@ -65,14 +65,15 @@ export function keepSpans(prev: NoticeSpan[], next: NoticeSpan[]): NoticeSpan[] 
 
 /**
  * How far up the notice sits: its usual `bottom`, or `gap` above whatever is at its height, however many are stacked
- * there. Only heights count, so it holds for either side of the screen and both text directions.
+ * there. Only heights count, so it holds for either side of the screen and both text directions. Its top never passes
+ * `top`: in a window too short for both, covering is better than leaving the screen.
  */
-export function noticeBottom(bottom: number, height: number, spans: readonly NoticeSpan[], gap: number): number {
+export function noticeBottom(bottom: number, height: number, spans: readonly NoticeSpan[], gap: number, top = Infinity): number {
   let at = bottom;
   for (const s of [...spans].sort((a, b) => a.low - b.low)) {
     if (at < s.high + gap && at + height + gap > s.low) at = s.high + gap;
   }
-  return at;
+  return Math.min(at, Math.max(0, top - height));
 }
 
 /** How far (dp), or how fast (dp/s), a sideways swipe has to go to dismiss. */
