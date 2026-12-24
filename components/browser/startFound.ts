@@ -22,16 +22,16 @@ export async function startFound(
   t: { url: string; pageUrl: string; userAgent: string; referer?: string | null; noReferer?: boolean },
   extra: Pick<DownloadOptions, 'name' | 'folder' | 'stats' | 'paused' | 'queued' | 'allowLan'> = {},
   suggestName?: (probe: UrlProbe) => string | undefined,
-  /** Set for a file whose type is already known: a check that only timed out adds it under this name. */
-  nameIfSlow?: string,
+  /** Set for a file whose type is already known: a check that only timed out adds it, under this name or the engine's. */
+  ifSlow?: { name?: string },
 ): Promise<{ ok: true; id: string } | { ok: false; code?: string; debugMessage?: string }> {
   const headers = await deps.headersFor(t);
   const probe = await deps.probeUrl(t.url, { headers, ...(extra.allowLan ? { allowLan: true } : {}) });
   // The download waits out a slow server and retries by itself; the check doesn't.
-  const slow = !probe.ok && !!nameIfSlow && probe.code === 'INTERNAL' && probe.debugMessage === CHECK_TIMED_OUT;
+  const slow = !probe.ok && !!ifSlow && probe.code === 'INTERNAL' && probe.debugMessage === CHECK_TIMED_OUT;
   if (!probe.ok && !slow) return { ok: false, code: probe.code, debugMessage: probe.debugMessage };
   // The browser may have found the URL before the server sent a media type.
-  const suggested = extra.name || (probe.ok ? suggestName?.(probe) : nameIfSlow);
+  const suggested = extra.name || (probe.ok ? suggestName?.(probe) : ifSlow?.name);
   const original = suggested || (probe.ok ? probe.name : '');
   const name = original && mediaName(original, probe.ok ? probe.contentType : undefined);
   const res = await deps.startDownload(t.url, {

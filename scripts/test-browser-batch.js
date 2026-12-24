@@ -342,11 +342,43 @@ async function main() {
   const php = item('d', { name: 'export.php', ext: 'php' });
   const real = { name: 'Real Report.pdf', contentType: 'application/pdf' };
   for (const cleared of ['', '  ', cp(0xad)]) {
-    const sentNames = b.renamedRows([php], { d: cleared }, (i) => b.savedBatchName(i, null, { d: cleared }, null, false, clean));
+    const sentNames = b.namesToSend([php], { d: cleared }, (i) => b.savedBatchName(i, null, { d: cleared }, null, false, clean));
     check(`cleared name ${[...cleared].map((c) => c.codePointAt(0)).join()} takes the server name`, b.queuedBatchName(php, real, sentNames, null, false, clean) === 'Real Report.pdf', sentNames);
   }
-  check('a typed name is sent as shown', b.renamedRows([php], { d: 'mine' }, () => 'mine.pdf').d === 'mine.pdf');
-  check('the sheet sends renamed rows only', /onStart\(list,\s*queued,\s*finalNames\)/.test(read('components/browser/BatchSheet.tsx')) && /renamedRows\(list, customNames, /.test(read('components/browser/BatchSheet.tsx')));
+  check('a typed name is sent as shown', b.namesToSend([php], { d: 'mine' }, () => 'mine.pdf').d === 'mine.pdf');
+  check('the sheet sends what every row shows', /onStart\(list,\s*queued,\s*finalNames\)/.test(read('components/browser/BatchSheet.tsx')) && /namesToSend\(list, customNames, /.test(read('components/browser/BatchSheet.tsx')));
+
+  console.log('the file saved has the name on screen');
+  {
+    // The sheet's answers, what the person typed, then what Start's own check says: the name the engine is given.
+    const slowCheck = { ok: false, code: 'INTERNAL', debugMessage: 'That took too long. Try again.' };
+    const save = async (row, answer, typedName, probe) => {
+      const typedNames = typedName === undefined ? {} : { [row.id]: typedName };
+      const shownName = b.savedBatchName(row, answer, typedNames, null, false, clean);
+      const names = b.namesToSend([row], typedNames, () => shownName);
+      const queue = b.queueNaming(row, names, null, false, clean);
+      let given = 'not added';
+      await startFound({ headersFor: async () => ({}), probeUrl: async () => probe, startDownload: async (u, o) => { given = o.name; return { ok: true, id: u }; } }, { url: row.url, pageUrl: '', userAgent: '' }, {}, queue.suggest, queue.ifSlow);
+      return { shownName, given };
+    };
+    const real = { name: 'Report 2024.pdf', contentType: 'application/pdf' };
+    const a = item('a');
+    const pic = item('g', { url: 'https://cdn.test/get?id=1', name: 'get', ext: '', kind: 'image', mime: '' });
+    const eq = async (what, args, want) => { const got = await save(...args); check(what, got.given === want, JSON.stringify(got)); };
+    await eq("the server's name on screen is kept when Start's check times out", [a, real, undefined, slowCheck], 'Report 2024.pdf');
+    await eq("the server's name on screen is kept when the server changes its mind", [a, real, undefined, { ok: true, name: 'other.pdf' }], 'Report 2024.pdf');
+    await eq('the same name is still sent, so the engine cannot pick another', [a, real, undefined, { ok: true, ...real }], 'Report 2024.pdf');
+    await eq('a row the server had not answered keeps the name it showed', [a, undefined, undefined, { ok: true, ...real }], 'a.pdf');
+    await eq('a name with no ending is left to the engine when the check times out', [pic, undefined, undefined, slowCheck], undefined);
+    await eq("a name with no ending takes the server's", [pic, undefined, undefined, { ok: true, name: 'get.jpg', contentType: 'image/jpeg' }], undefined);
+    await eq('a script ending is left to the engine too', [item('p', { name: 'get.php', ext: 'php', kind: 'image' }), undefined, undefined, slowCheck], undefined);
+    await eq('a typed name is final when the check times out', [a, real, 'mine', slowCheck], 'mine.pdf');
+    await eq('a typed name is final when the server changes its mind', [a, real, 'mine.txt', { ok: true, name: 'other.pdf' }], 'mine.txt');
+    await eq('a typed name with no ending still gets one', [pic, undefined, 'mine', { ok: true, name: 'get.jpg', contentType: 'image/jpeg' }], 'mine.jpg');
+    await eq('a file of unknown type is still not added on a timeout', [item('u', { url: 'https://cdn.test/get', name: 'get', ext: '', kind: 'other', mime: '' }), undefined, undefined, slowCheck], 'not added');
+    const odd = await save(item('o', { name: 'a:b.pdf' }), undefined, undefined, slowCheck);
+    check('the row shows a name the phone can store', odd.shownName === 'a_b.pdf' && odd.given === 'a_b.pdf', JSON.stringify(odd));
+  }
 
   console.log('a word after a dot on a media file');
   is('Track.Md', 'a.mp3', 'Track.Md.mp3');
@@ -365,7 +397,7 @@ async function main() {
   const slow = { ok: false, code: 'INTERNAL', debugMessage: 'That took too long. Try again.' };
   const tryStart = async (answer, name) => {
     const calls = [];
-    const res = await startFound({ headersFor: async () => ({}), probeUrl: async () => answer, startDownload: async (u, o) => { calls.push(o); return { ok: true, id: u }; } }, { url: 'https://slow.test/a.jpg', pageUrl: '', userAgent: '' }, {}, undefined, name);
+    const res = await startFound({ headersFor: async () => ({}), probeUrl: async () => answer, startDownload: async (u, o) => { calls.push(o); return { ok: true, id: u }; } }, { url: 'https://slow.test/a.jpg', pageUrl: '', userAgent: '' }, {}, undefined, name && { name });
     return { res, calls };
   };
   const timedOut = await tryStart(slow, 'Holiday.jpg');
@@ -376,7 +408,7 @@ async function main() {
     check(`${code} still stops the download`, !got.res.ok && got.calls.length === 0);
   }
   check('the words are the engine\'s own', read('native/maglev-core/src/engine.rs').includes('"' + slow.debugMessage + '"') && read('components/browser/startFound.ts').includes("'" + slow.debugMessage + "'"));
-  check('the queue passes the name only for a known type', /typeUnknown\(item, item\.name\) \? undefined : savedBatchName\(item, null,/.test(read('app/browser.tsx')));
+  check('the queue names files with the sheet\'s names', /queueNaming\(item, names, /.test(read('app/browser.tsx')) && /naming\.suggest,\s*naming\.ifSlow,/.test(read('app/browser.tsx')));
 
   console.log('a batch from a device on your network');
   const nas = [1, 2, 3].map((n) => item(`n${n}`, { url: `http://192.168.1.5:80${n}0/f${n}.pdf` }));
@@ -398,7 +430,7 @@ async function main() {
   await startFound({ headersFor: async () => ({}), probeUrl: async (u, o) => { probes.push(o); return { ok: true, name: 'f.pdf' }; }, startDownload: async (u, o) => { sends.push(o); return { ok: true, id: u }; } }, { url: nas[0].url, pageUrl: '', userAgent: '' }, { allowLan: true });
   check('the permission goes to the check and the download', probes[0].allowLan === true && sends[0].allowLan === true);
   const scr8 = read('app/browser.tsx');
-  check('the notice gives the reason and the button', /probeErrorView\('LAN_ADDRESS'/.test(scr8) && /actionLabel: ALLOW_DEVICE_LABEL/.test(scr8) && /runBatchFor\(result\.failed, queued, customNames, result\.deviceToAllow\)/.test(scr8));
+  check('the notice gives the reason and the button', /probeErrorView\('LAN_ADDRESS'/.test(scr8) && /actionLabel: ALLOW_DEVICE_LABEL/.test(scr8) && /runBatchFor\(result\.failed, queued, names, result\.deviceToAllow\)/.test(scr8));
 
   console.log('wiring');
   const tray = read('components/browser/FoundTray.tsx');
@@ -418,7 +450,7 @@ async function main() {
   check('the batch sheet bounds the file list in a nested ScrollView', /<ScrollView\b/.test(sheet) && /nestedScrollEnabled/.test(sheet) && /maxHeight:\s*260/.test(sheet));
   check('the batch sheet asks the server for names and sends what it shows', /askServer\(/.test(sheet) && /probeUrl,/.test(sheet) && /savedBatchName\(/.test(sheet) && /onStart\(list,\s*queued,\s*finalNames\)/.test(sheet));
   check('browser forwards page and custom names into runBatchFor', /<BatchSheet\b[^>]*page=/.test(scr) && /onStart=\{\(items,\s*queued,\s*names\)\s*=>\s*void runBatchFor\(items,\s*queued,\s*names\)\}/.test(scr));
-  check('runBatchFor names files with savedBatchName and preserves customNames on Retry', /queuedBatchName\(/.test(scr) && /runBatchFor\(result\.failed,\s*queued,\s*customNames,\s*allowedHost\)/.test(scr));
+  check('Retry keeps the names of the sheet', /runBatchFor\(result\.failed,\s*queued,\s*names,/.test(scr));
 }
 
 main().then(() => {

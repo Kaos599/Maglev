@@ -153,23 +153,30 @@ export function savedBatchName(
   sanitize: (raw: string) => string,
 ): string {
   const fallback = defaultBatchName(item, page, nameFilesAfterPage, sanitize, server);
-  return resolveBatchName(item, customNames, fallback, sanitize) ?? fallback;
+  // Cleaned the way it is stored, so the row shows the name the file will get.
+  return resolveBatchName(item, customNames, fallback, sanitize) ?? sanitize(fallback);
 }
 
-/** What the sheet showed for the rows with a real typed name. A cleared one is left to the server. */
-export function renamedRows<I extends Pick<FoundItem, 'id'>>(
+/**
+ * What the sheet showed for each row, for the queue to save it under. A row nobody named that shows no known ending
+ * ("get") is left out: the engine names it once it knows what the file is.
+ */
+export function namesToSend<I extends Pick<FoundItem, 'id'>>(
   items: readonly I[],
   typed: Record<string, string>,
   shown: (item: I) => string,
 ): Record<string, string> {
   const names: Record<string, string> = {};
-  for (const item of items) if (hasRealFileName(typed[item.id]?.trim() ?? '')) names[item.id] = shown(item);
+  for (const item of items) {
+    const name = shown(item);
+    if (hasRealFileName(typed[item.id]?.trim() ?? '') || hasKnownEnding(name)) names[item.id] = name;
+  }
   return names;
 }
 
 /**
- * The name the queue saves a file under. `names` holds what the sheet showed for the renamed rows: one that already
- * ends in a type is final, whatever the server says now. One with no ending still takes the server's.
+ * The name the queue saves a file under. `names` holds what the sheet showed (`namesToSend`): one that already ends
+ * in a type is final, whatever the server says now. A typed one with no ending still takes the server's.
  */
 export function queuedBatchName(
   item: Parameters<typeof savedBatchName>[0],
@@ -182,6 +189,24 @@ export function queuedBatchName(
   const shown = names?.[item.id];
   if (shown && looksLikeEnding(shown)) return sanitize(shown);
   return savedBatchName(item, server, names, page, nameFilesAfterPage, sanitize);
+}
+
+/** How `startFound` names one file of a batch: after its check, and when that check only times out. */
+export function queueNaming(
+  item: FoundItem,
+  names: Record<string, string>,
+  page: Parameters<typeof defaultBatchName>[1],
+  nameFilesAfterPage: boolean,
+  sanitize: (raw: string) => string,
+): { suggest: (probe: { name: string; contentType?: string | null }) => string | undefined; ifSlow?: { name?: string } } {
+  return {
+    suggest: (probe) => {
+      const name = queuedBatchName(item, probe, names, page, nameFilesAfterPage, sanitize);
+      // The server's own name is sent only when the sheet showed it: the server may give the download another one.
+      return names[item.id] || name !== probe.name ? name : undefined;
+    },
+    ifSlow: typeUnknown(item, item.name) ? undefined : { name: names[item.id] },
+  };
 }
 
 /**
