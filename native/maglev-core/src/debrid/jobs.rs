@@ -1296,7 +1296,15 @@ impl DebridJobs {
             return;
         }
         let _busy = Busy(&self.busy, id.to_string());
-        let Some(job) = self.get(id) else { return };
+        let Some(mut job) = self.get(id) else { return };
+        // Files that are here or on their way need nothing more from the service, so no wait, key, account or plan may
+        // stop the job: it ends when the last one arrives.
+        if job.phase == Phase::Ready {
+            job = self.reap_gone(&job);
+            if self.all_linked(&job) && self.apply(id, Event::LinkGot) {
+                job.phase = Phase::Downloading;
+            }
+        }
         // A removal with nothing Maglev may take off the service needs no key and no connection: the row goes at once.
         if matches!(job.phase, Phase::Cancelling | Phase::Cleaning) && !Self::has_removal_proof(&job) {
             return self.step_remove(&job, now_ms).await;
@@ -1934,20 +1942,23 @@ impl DebridJobs {
 
     /// After one link was got: when every chosen file now runs or is finished, the job moves on at once.
     fn finish_links(&self, id: &str, tok: &Token) {
-        let Some(job) = self.get(id) else { return };
-        if job.phase != Phase::Ready || job.needs_choice() {
-            return;
+        if self.get(id).is_some_and(|job| self.all_linked(&job)) {
+            self.apply_current(id, tok, Event::LinkGot);
         }
-        let linked = job.wanted_files().iter().all(|f| {
+    }
+
+    /// Whether every chosen file of a ready job already runs or is finished.
+    fn all_linked(&self, job: &Job) -> bool {
+        let wanted = job.wanted_files();
+        // Two files under one path or key would count one download twice.
+        let told_apart = distinct_paths(job) && !(job.service == Service::Premiumize && duplicate_keys(job));
+        job.phase == Phase::Ready && told_apart && !wanted.is_empty() && wanted.iter().all(|f| {
             job.children
                 .iter()
                 .find(|c| c.file_key == f.key)
                 .map(|c| matches!(self.host.child_state(&c.download_id), ChildState::Running | ChildState::Finished))
                 .unwrap_or(false)
-        });
-        if linked {
-            self.apply_current(id, tok, Event::LinkGot);
-        }
+        })
     }
 
     /// Whether a link got with `tok` may still start or refresh a download of this job: the job gets or uses links
@@ -6012,6 +6023,31 @@ mod tests {
         r.net.fail("torbox.user_me", DebridError::unreachable(Service::TorBox));
         r.jobs.pick_files(&id, Some(vec![SECOND.into()]), 2).await.unwrap();
         assert_eq!(only_job(&r).phase, Phase::Ready);
+    }
+
+    #[tokio::test]
+    async fn a_job_whose_files_are_all_here_ends_done_on_a_free_plan_or_without_a_key() {
+        for plan in [Some(Plan::Free), None] {
+            let (r, id) = partial("all-here", true);
+            r.jobs.choose_files(&id, Some(vec![SECOND.into()])).unwrap();
+            r.net.on("torbox.requestdl", TB_LINK);
+            ticks(&r, 2).await;
+            assert_eq!(only_job(&r).phase, Phase::Downloading);
+            // The app starts again with the second file still on its way.
+            let r = rig_in(r.dir, Settings { remove_done: false, ..Settings::default() });
+            if let Some(plan) = plan {
+                r.jobs.restore_account(Service::TorBox, KEY, "one").unwrap();
+                r.jobs.note_plan(Service::TorBox, KEY, plan);
+            }
+            r.host.children.lock().insert("dl_1".into(), ChildState::Finished);
+            r.host.children.lock().insert("dl_2".into(), ChildState::Running);
+            ticks(&r, 2).await;
+            assert_eq!(only_job(&r).phase, Phase::Downloading, "{plan:?}");
+            r.host.children.lock().insert("dl_2".into(), ChildState::Finished);
+            ticks(&r, 2).await;
+            assert_eq!(only_job(&r).phase, Phase::Done, "{plan:?}");
+            assert!(r.net.log.lock().is_empty(), "nothing is asked of the service");
+        }
     }
 
     const FIRST: &str = "Show/A/clip.mkv";

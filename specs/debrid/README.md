@@ -221,10 +221,13 @@ Run `node scripts/test-transfer-filters.js` for the picker and mock engine.
 
 `selection/Restricted.cfg` adds the TorBox plan. On Free no app may fetch a file, the plan can change at any time, and
 a restart forgets it. `GuessPlan.cfg` reopens a finished job on what Maglev remembers of the plan, and must fail.
+`PlanFirst.cfg` reads the plan before it looks at which files are here, fails a job that needs nothing more after a
+restart, and must fail.
 
 | Action or rule | Implementation and local regression in debrid/jobs.rs |
 | --- | --- |
 | Choose, KeepsDone | `pick_files` reads the plan again before `choose_files` reopens a finished job, and refuses with `DEBRID_PLAN_NO_APPS`. An unknown plan that can't be read refuses with the service's own error. See `more_files_on_a_free_plan_is_refused_and_the_job_stays_done` and `more_files_waits_for_an_answer_when_the_plan_is_unknown`. The model lets every read succeed. With a plan already known, a read that gets no answer keeps it, so a plan that ended meanwhile is only found by the next link. |
+| Advance, Finish, FailedMissing, AllHereEnds | `advance` moves a ready job on when `all_linked` says every chosen file runs or is finished, before it looks at a wait, a key, the account or the plan. See `a_job_whose_files_are_all_here_ends_done_on_a_free_plan_or_without_a_key`. |
 
 ### Batch ownership and destination
 
