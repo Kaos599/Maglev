@@ -241,6 +241,21 @@ impl Downloads {
         true
     }
 
+    /// The part of a finish that was cut off goes back to its name before anything looks for it there. An error, with
+    /// everything left as it is, while it can't.
+    fn take_back_final_part(&self, id: &str) -> Result<(), Event> {
+        self.update(id, |r, _| {
+            if files::recover_final_part(r) {
+                Ok(())
+            } else if card_is_out(Path::new(&r.folder)) {
+                Err(Event::StorageGone)
+            } else {
+                Err(Event::Eacces)
+            }
+        })
+        .unwrap_or(Ok(()))
+    }
+
     /// The transfer task of one download: prepare the part file, then request, judge, write, retry.
     pub(super) async fn transfer(self: Arc<Self>, id: String) {
         if self.update(&id, |r, _| r.stream.is_some()).unwrap_or(false) {
@@ -333,6 +348,10 @@ impl Downloads {
                     DirectRead::Again => continue,
                     DirectRead::Stop => return,
                 }
+            }
+            if let Err(ev) = tokio::task::block_in_place(|| self.take_back_final_part(&id)) {
+                self.dispatch(&id, ev);
+                return;
             }
             if !tokio::task::block_in_place(|| self.start_kept_copy(&id)) {
                 self.dispatch(&id, Event::ValidatorChanged);

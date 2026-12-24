@@ -298,6 +298,10 @@ impl Downloads {
             if self.update(id, |r, _| card_is_out(Path::new(&r.folder))) == Some(true) {
                 return Err(EngineError::new(ErrorCode::StorageUnavailable, error_message(DlError::StorageUnavailable, None)));
             }
+            // A finish that was cut off left the whole file in a folder of its own: it goes on from there or waits.
+            if self.update(id, |r, _| files::recover_final_part(r)) == Some(false) {
+                return Err(EngineError::new(ErrorCode::Permission, error_message(DlError::Permission, None)));
+            }
             // Before the room is asked for: a part that is gone holds nothing.
             self.update(id, |r, live| Self::restart_if_kept_files_gone(r, live));
             if self.update(id, |r, _| Self::kept_resume_safe(r) && publication::resume_identity_matches(r)) != Some(true) {
@@ -358,6 +362,7 @@ impl Downloads {
         }
         if matches!(e, DlError::FileChanged | DlError::ChangedWhileDownloading | DlError::ChecksumMismatch) {
             let reset = self.update_side(id, |rec, live| {
+                if !files::recover_final_part(rec) { return false; }
                 if !Self::kept_resume_safe(rec) && !Self::kept_files_gone(rec) { return false; }
                 Self::reset_partial(rec);
                 // New file, new totals.
@@ -411,6 +416,8 @@ impl Downloads {
 
     /// A new file can reuse a row and filename, never its old checkpoints.
     pub(super) fn reset_partial(rec: &mut DlRecord) {
+        // A finish that was cut off left the bytes in a folder that only the identity dropped below can name.
+        files::recover_final_part(rec);
         if rec.stream.is_some() {
             delete_partial(rec);
         } else if !rec.keep_pending && !rec.name.is_empty() {

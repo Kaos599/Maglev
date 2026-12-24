@@ -219,6 +219,12 @@ LegacyRecovery checks the durable receipt for a staged migration. On restart,
 the recorded row, directory and file identities must agree before the engine
 can restore a missing part or accept its migrated copy. FinalRecovery covers
 a stop during the rename-only handoff. The engine restores the captured part
-to an empty name before loading progress. For a stream without a recorded
+to an empty name before loading progress. A card that drops out during the handoff (CardOut)
+leaves the whole file captured with Maglev still running, so TryAgain restores it the same way:
+`take_back_final_part` before a transfer goes on, and `resume` and `retry_as` before they decide
+that a part is gone. While the folder still holds the file, no row starts over
+(`restart_if_kept_files_gone`). The folder is named after the part's saved identity, which a new
+part replaces: FinalRecoveryStartOver downloads everything again and breaks NeverTwice.
+TryAgainFinishes assumes that the card comes back and the part's name is free in the end. For a stream without a recorded
 identity it rechecks the opened part before a direct exclusive rename. A
 substitution between that check and rename remains possible on that path.

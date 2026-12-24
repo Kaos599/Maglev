@@ -193,7 +193,7 @@ impl Downloads {
 
     /// Starts such a download over. True when it did.
     pub(super) fn restart_if_kept_files_gone(r: &mut DlRecord, live: &mut Live) -> bool {
-        if !Self::kept_files_gone(r) { return false; }
+        if !Self::kept_files_gone(r) || !files::recover_final_part(r) || !Self::kept_files_gone(r) { return false; }
         live.sidecar_changed();
         live.acct = Some(0);
         Self::reset_partial(r);

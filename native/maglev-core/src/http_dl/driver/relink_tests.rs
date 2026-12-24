@@ -2975,6 +2975,74 @@ async fn a_pause_before_the_part_is_opened_saves_nothing_about_it() {
     }
 }
 
+/// All of `a.bin` is downloaded, and the card dropped out between the two moves that give it its name: the whole file is
+/// in the folder made for that. The card is back.
+fn cut_off_in_its_finish(d: &Arc<Downloads>, dir: &Path, port: u16, kept: bool, state: State) -> (PathBuf, publication::Identity) {
+    put(d, dir, port, state);
+    let part = part_path(dir, "a.bin");
+    std::fs::write(&part, vec![7u8; LEN]).unwrap();
+    let identity = publication::identity(&File::open(&part).unwrap()).unwrap();
+    d.update("dl_a", |r, _| {
+        r.url = format!("http://127.0.0.1:{port}/same.bin");
+        r.held = LEN as u64;
+        r.part_identity = Some(identity);
+        r.part_created = true;
+        r.keep_started = kept;
+    });
+    let r = rec(d);
+    let mut side = Sidecar::new(&r.url, &r.name, r.size, r.validator.clone());
+    side.set_single_pos(LEN as u64);
+    side.origin = Downloads::keep_stamp(&r, &side.segments);
+    side.save(&sidecar_path(dir, "a.bin")).unwrap();
+    let (slot, _) = files::final_recovery_dir(&r).unwrap();
+    std::fs::create_dir(&slot).unwrap();
+    std::fs::rename(&part, slot.join("part")).unwrap();
+    (slot, identity)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_finish_the_card_cut_off_is_finished_and_not_downloaded_again() {
+    for kept in [false, true] {
+        for state in [State::Error(DlError::Permission), State::Paused(PauseReason::User)] {
+            let what = format!("kept={kept} {state:?}");
+            let (dir, port) = (tmp("finish-cut"), serve().await);
+            let d = build(&dir, &[]);
+            let (slot, identity) = cut_off_in_its_finish(&d, &dir, port, kept, state);
+            if matches!(state, State::Error(_)) { d.retry("dl_a").unwrap(); } else { d.resume("dl_a").unwrap(); }
+            let r = ended(&d).await;
+            assert_eq!((r.state, r.name.as_str()), (State::Finished, "a.bin"), "{what} {:?}", r.error);
+            let file = File::open(dir.join("a.bin")).unwrap();
+            assert_eq!(publication::identity(&file).unwrap(), identity, "{what}: the file that was already there");
+            assert!(!slot.exists(), "{what}");
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_finish_that_cannot_be_taken_up_yet_never_starts_over() {
+    for kept in [false, true] {
+        let (dir, port) = (tmp("finish-blocked"), serve().await);
+        let d = build(&dir, &[]);
+        let (slot, identity) = cut_off_in_its_finish(&d, &dir, port, kept, State::Error(DlError::Permission));
+        let part = part_path(&dir, "a.bin");
+        std::fs::write(&part, b"theirs").unwrap();
+        for _ in 0..2 {
+            d.retry("dl_a").unwrap();
+            let r = ended(&d).await;
+            assert_eq!((r.state, r.part_identity), (State::Error(DlError::Permission), Some(identity)), "kept={kept}");
+            assert_eq!(std::fs::read(slot.join("part")).unwrap().len(), LEN);
+            assert_eq!(std::fs::read(&part).unwrap(), b"theirs");
+        }
+        std::fs::remove_file(&part).unwrap();
+        d.retry("dl_a").unwrap();
+        let r = ended(&d).await;
+        assert_eq!(r.state, State::Finished, "kept={kept} {:?}", r.error);
+        assert_eq!(publication::identity(&File::open(dir.join(&r.name)).unwrap()).unwrap(), identity);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
 // "Keep both" went on for a while, then its part or its record was deleted. Resume starts from 0 and writes over nothing.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_kept_copy_without_its_part_or_record_starts_from_zero_under_a_free_name() {
