@@ -362,8 +362,7 @@ impl Downloads {
         }
         if matches!(e, DlError::FileChanged | DlError::ChangedWhileDownloading | DlError::ChecksumMismatch) {
             let reset = self.update_side(id, |rec, live| {
-                if !files::recover_final_part(rec) { return false; }
-                if !Self::kept_resume_safe(rec) && !Self::kept_files_gone(rec) { return false; }
+                if !Self::may_start_over(rec) { return false; }
                 Self::reset_partial(rec);
                 // New file, new totals.
                 if e != DlError::ChecksumMismatch {
@@ -412,6 +411,11 @@ impl Downloads {
         }
         self.dispatch(id, Event::UserRetry);
         Ok(Admitted::GO)
+    }
+
+    /// Not while a finish that was cut off still holds the whole file, nor over files that may be something else's.
+    fn may_start_over(rec: &DlRecord) -> bool {
+        files::recover_final_part(rec) && (Self::kept_resume_safe(rec) || Self::kept_files_gone(rec))
     }
 
     /// A new file can reuse a row and filename, never its old checkpoints.
