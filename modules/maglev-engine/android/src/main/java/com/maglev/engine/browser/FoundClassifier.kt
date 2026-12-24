@@ -191,6 +191,17 @@ object FoundClassifier {
         return null
     }
 
+    /**
+     * An address the page lists as loaded by a [media] element ("video" or "audio"). Only one without an ending the
+     * browser knows: [classifyNetwork] already judged the rest by their request. Once a playlist was seen on the page
+     * ([hlsSeen]) an unnamed load is most likely a piece of it.
+     */
+    fun classifyLoaded(url: String, media: String, hlsSeen: Boolean): Classified? {
+        if (hlsSeen || normalize(url) == null) return null
+        val ext = extensionOf(url)
+        return if (byExtension(ext) == null) Classified(media, ext, null, false) else null
+    }
+
     private val hlsMimes = setOf("application/vnd.apple.mpegurl", "application/x-mpegurl", "audio/mpegurl", "audio/x-mpegurl")
 
     /**
@@ -462,24 +473,39 @@ data class SeenHeaders(val referer: String?, val userAgent: String?)
  * The headers of the last [cap] page requests that weren't classified, by normalized address. A playlist with a fake
  * extension is only recognised after its response arrives (by its type, in the page), and by then the request is
  * gone; this is where its Referer and User-Agent are looked up. Thread-safe: requests arrive on WebView's threads.
+ *
+ * Requests with a Range header are kept a second time, up to [rangedCap]: a media element asks for its file that way
+ * and a poster does not, and the page may list a long song only after hundreds of other requests.
  */
-class RecentRequestHeaders(private val cap: Int = 256) {
-    private val map = object : LinkedHashMap<String, SeenHeaders>(32, 0.75f, true) {
+class RecentRequestHeaders(cap: Int = 256, rangedCap: Int = 64) {
+    private class Recent(private val cap: Int) : LinkedHashMap<String, SeenHeaders>(32, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, SeenHeaders>?) = size > cap
     }
 
+    private val map = Recent(cap)
+    private val ranged = Recent(rangedCap)
+
     /** Kept even with no Referer: a request seen without one must not get one made up later. */
     @Synchronized
-    fun put(url: String, referer: String?, userAgent: String?) {
+    fun put(url: String, referer: String?, userAgent: String?, hasRange: Boolean = false) {
         val key = FoundClassifier.normalize(url) ?: return
-        map[key] = SeenHeaders(referer?.trim()?.takeIf { it.isNotEmpty() }, userAgent?.trim()?.takeIf { it.isNotEmpty() })
+        val headers = SeenHeaders(referer?.trim()?.takeIf { it.isNotEmpty() }, userAgent?.trim()?.takeIf { it.isNotEmpty() })
+        map[key] = headers
+        if (hasRange) ranged[key] = headers
     }
 
     @Synchronized
     fun get(url: String): SeenHeaders? = FoundClassifier.normalize(url)?.let { map[it] }
 
+    /** Null unless this address was requested with a Range header. */
     @Synchronized
-    fun clear() = map.clear()
+    fun getRanged(url: String): SeenHeaders? = FoundClassifier.normalize(url)?.let { ranged[it] }
+
+    @Synchronized
+    fun clear() {
+        map.clear()
+        ranged.clear()
+    }
 }
 
 /**

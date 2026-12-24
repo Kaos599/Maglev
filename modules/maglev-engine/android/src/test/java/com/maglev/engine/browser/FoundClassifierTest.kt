@@ -625,6 +625,64 @@ class FoundClassifierTest {
         assertNotNull(h.get("https://a.test/3"))
     }
 
+    @Test fun loadedMediaNeedsARangedRequestThatOutlivesOtherRequests() {
+        val h = RecentRequestHeaders(cap = 2, rangedCap = 2)
+        h.put("https://cdn.test/stream/77", "https://music.test/", "UA-1", hasRange = true)
+        h.put("https://cdn.test/poster", "https://music.test/", "UA-1")
+        assertNull("a poster asks for no range", h.getRanged("https://cdn.test/poster"))
+        assertNull("never requested", h.getRanged("https://cdn.test/made-up"))
+        for (i in 1..5) h.put("https://api.test/$i", null, null)
+        assertNull(h.get("https://cdn.test/stream/77"))
+        assertEquals(SeenHeaders("https://music.test/", "UA-1"), h.getRanged("https://cdn.test/stream/77#t=3"))
+        h.put("https://cdn.test/stream/78", null, null, hasRange = true)
+        h.put("https://cdn.test/stream/79", null, null, hasRange = true)
+        assertNull("the oldest goes past the cap", h.getRanged("https://cdn.test/stream/77"))
+        h.clear()
+        assertNull(h.getRanged("https://cdn.test/stream/79"))
+    }
+
+    @Test fun loadedMediaTakesItsKindFromTheElement() {
+        val song = FoundClassifier.classifyLoaded("https://cdn.test/stream/77", "audio", hlsSeen = false)!!
+        assertEquals("audio", song.kind)
+        assertNull(song.stream)
+        assertEquals("video", FoundClassifier.classifyLoaded("https://cdn.test/get.php?id=1", "video", hlsSeen = false)!!.kind)
+        assertNull("its request already listed it", FoundClassifier.classifyLoaded("https://cdn.test/a.mp3", "audio", hlsSeen = false))
+        assertNull(FoundClassifier.classifyLoaded("https://cdn.test/cover.jpg", "video", hlsSeen = false))
+        assertNull("a piece of a playlist", FoundClassifier.classifyLoaded("https://cdn.test/seg/1", "video", hlsSeen = true))
+        assertNull(FoundClassifier.classifyLoaded("blob:https://cdn.test/1", "video", hlsSeen = false))
+    }
+
+    @Test fun loadedMediaMessagesAreValidated() {
+        val m = StreamSniff.parse("""{"n":"A","t":"a","u":"https://cdn.test/stream/77"}""", "A")!!
+        assertEquals("audio", m.media)
+        assertNull(m.mime)
+        assertFalse(m.blob)
+        assertEquals("video", StreamSniff.parse("""{"n":"A","t":"v","u":"https://cdn.test/9"}""", "A")!!.media)
+        assertNull(StreamSniff.parse("""{"n":"A","t":"v","u":"https://cdn.test/9"}""", "B"))
+        assertNull(StreamSniff.parse("""{"n":"A","t":"v"}""", "A"))
+        assertNull(StreamSniff.parse("""{"n":"A","t":"v","u":"blob:https://cdn.test/9"}""", "A"))
+        assertNull(StreamSniff.parse("""{"n":"A","t":"v","u":"https://cdn.test/${"x".repeat(2050)}"}""", "A"))
+    }
+
+    @Test fun aPlaylistTypeInPageSettingsMakesAStream() {
+        val page = "https://site.test/w"
+        fun rows(item: String) = PageScan.parse("""{"n":"A","documentUrl":"$page","items":[$item]}""", "A", page)!!
+            .entries.mapNotNull { PageScan.toItem(it, page, "W") }
+        val hls = rows("""{"u":"https://cdn.test/9921","t":"video","m":"application/vnd.apple.mpegurl"}""").single()
+        assertEquals("hls", hls.stream)
+        assertEquals("m3u8", hls.ext)
+        assertEquals("dash", rows("""{"u":"https://cdn.test/9921","t":"video","m":"application/dash+xml"}""").single().stream)
+        val other = rows("""{"u":"https://cdn.test/9921","t":"video","m":"text/html"}""").single()
+        assertNull("only a playlist type counts", other.stream)
+        assertNull(other.mime)
+        val text = rows("""{"u":"https://cdn.test/s/list.txt","t":"video","m":"application/vnd.apple.mpegurl"}""").single()
+        assertEquals("a playlist is often served as text", "hls", text.stream)
+        val file = rows("""{"u":"https://cdn.test/720.mp4","t":"video","m":"application/vnd.apple.mpegurl"}""").single()
+        assertNull("a named file stays that file", file.stream)
+        assertEquals("mp4", file.ext)
+        assertTrue("a link takes no type from the page", rows("""{"u":"https://cdn.test/9921","t":"link","m":"application/dash+xml"}""").isEmpty())
+    }
+
     @Test fun sniffRequiresTheCurrentVisitEvenWhenTheUrlReturns() {
         val playlist = """{"n":"A","t":"m","u":"https://cdn.test/x","m":"application/dash+xml"}"""
         assertNull(StreamSniff.parse("""{"t":"b"}""", "B"))

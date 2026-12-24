@@ -199,6 +199,11 @@ async function main() {
       await new Promise(resolve => setImmediate(resolve));
       return { reads, fields, phases, options, code, details, tryWithAccount };
     };
+    {
+      const other = 'https://www.dailymotion.com/video/x8abcde';
+      const { reads, fields } = await open(pick(other));
+      check('a found player of an unlisted site fills Add a link and waits for Get info', !reads.length && fields.join() === other);
+    }
     for (const url of [video, vimeo]) {
       const route = pick(url), { reads, phases, options } = await open(route);
       check('Files opens qualities once without account or cache bypass', reads.length === 1 &&
