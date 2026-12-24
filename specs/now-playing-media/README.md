@@ -16,8 +16,8 @@ stateDiagram-v2
   state "Marked" as Marked
   state "Plays, but not named" as Unnamed
   [*] --> None
-  None --> Marked: a player starts, and the frame knows its file
-  None --> Unnamed: a player starts, and two players make it a guess
+  None --> Marked: a player starts, and only one file can be its own
+  None --> Unnamed: a player starts, and a second player or playlist makes it a guess
   Unnamed --> None: it stops
   Marked --> None: it pauses, ends or its frame goes
   Marked --> Marked: the player fetches a variant or a segment
@@ -40,10 +40,12 @@ stateDiagram-v2
 
 | Design | What it did | Result |
 |---|---|---|
-| `PlayingMedia.cfg` | Each frame says what plays, on its own channel, and is asked again after an address change. | All rules hold in all 442,361 reachable states. |
+| `PlayingMedia.cfg` | Each frame says what plays, on its own channel, and is asked again after an address change. | All rules hold in all 232,710 reachable states. |
 | `RequestMovesMark.cfg` | A variant or segment request replaced what the frame said. | `OnlyWhatPlays` breaks: the mark moves to a row the tray hides. |
 | `PageFrameOnly.cfg` | Only the main frame was asked again after an address change. | `KeepsMark` breaks: a player in a frame plays on without its mark. |
 | `GoneFrameKept.cfg` | A removed frame kept its entry. | `OnlyWhatPlays` breaks: the mark outlives the player. |
+| `FirstPlaylistNames.cfg` | A lone player was named after the first playlist fetched, before it played. | `OnlyWhatPlays` breaks: the page had fetched another video ahead. |
+| `AnyPlaylistNames.cfg` | A lone player was named at its first play, whatever else had been fetched. | `OnlyWhatPlays` breaks, for the same reason. |
 | `GuessTwoPlayers.cfg` | With two players in one frame, one of their files was named anyway. | `OnlyWhatPlays` breaks: the paused player's file is marked. |
 | `LateReport.cfg` | A report made for the last page was still taken. | `ThisPage` breaks. |
 | `EveryMessage.cfg` | Every message redrew the tray. | `OneRedraw` breaks: a page can force constant redraws. |
@@ -55,8 +57,9 @@ stateDiagram-v2
 
 | Action | Code |
 |---|---|
-| `PlayerLoads` | `PLAYING_JS` `requested` and `heard` keep the frame's playlists, `note` the requests a new player makes, and `listOf` names the player's playlist once |
-| `PlayOrPause` | `PLAYING_JS` `follow` |
+| `PlayerOpens` | `PLAYING_JS` `follow`, on `loadstart` |
+| `PlaylistFetched` | `PLAYING_JS` `requested` and `heard` keep the frame's playlists, and `note` which one had requests below it. No player gets a name here. |
+| `PlayOrPause` | `PLAYING_JS` `follow`, and `listOf` for the name (`Named`). A request handed over late can still settle it in a later report, by the same rule. Once given, a name stays. |
 | `PlayerRequests` | `PLAYING_JS` `requested`. `MaglevBrowserView.kt` `noteNetwork` has no playback code. |
 | `FrameReports` | `PLAYING_JS` `tellPlaying`, on its timer |
 | `InnerFrameGoes` | The script's `pagehide` listener sends `gone`. The page or Android removes the frame. |
@@ -70,4 +73,6 @@ stateDiagram-v2
 - How a file's address finds its row. That is a pure function (`playingIds`), checked by `scripts/test-browser-playing.js`.
 - A WebView without isolated worlds. The playback part is not in the script it gets, so it reports nothing and no row is marked.
 - A frame that stops without `pagehide`, such as a crashed renderer. That tears the whole tab's page down, which clears every entry.
+- A playlist the frame can't see, such as one a worker fetched or one written into the page. A player that holds one gets no name of its own, but a playlist fetched ahead for another video, with requests below it, can then be taken for it.
+- More than 32 players in one frame. Those over the limit wait, and no media source is named while one waits.
 - Timing. Between a pause and the next report the mark can be up to two seconds late. The rules that compare it with what plays wait until nothing is on its way.
