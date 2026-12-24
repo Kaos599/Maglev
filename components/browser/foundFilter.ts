@@ -279,7 +279,8 @@ export function sortFound(items: readonly FoundItem[], filter: FoundFilter): Fou
   return indexed.map((x) => x.item);
 }
 
-export function isInstaller(item: Pick<FoundItem, 'ext' | 'name'>): boolean {
+export function isInstaller(item: Pick<FoundItem, 'ext' | 'name'> & { mime?: string | null }): boolean {
+  if ((item.mime ?? '').split(';')[0].trim().toLowerCase() === 'application/vnd.android.package-archive') return true;
   const ext = (item.ext ?? /\.([A-Za-z0-9]+)$/.exec(item.name)?.[1] ?? '').toLowerCase();
   return INSTALLER_EXT.has(ext);
 }

@@ -316,6 +316,13 @@ async function main() {
   const both = await b.runBatch(two, (i) => startFound(deps, { url: i.url, pageUrl: '', userAgent: '' }, {}, (probe) => b.queuedBatchName(i, probe, { one: 'same', two: 'same' }, null, false, clean)));
   check('both are added under the typed name, for the engine to number', both.added === 2 && added.length === 2 && added[0][0] !== added[1][0] && added.every(([, n]) => n === 'same.pdf'), added);
 
+  console.log('app content type and .bin');
+  const app = item('x', { name: 'get', ext: '', kind: 'other', mime: 'application/vnd.android.package-archive', url: 'https://cdn.test/get' });
+  check("Android's app type is an installer at once", ff.isInstaller(app) === true && !b.typeUnknown(app, 'get') && !b.isBatchable(app));
+  const bin = { ...app, mime: '' };
+  check('a .bin address says nothing', b.typeUnknown({ ...bin, url: 'https://cdn.test/a.bin?x=1' }, 'get'));
+  check('a .bin name says nothing', b.typeUnknown(bin, 'a.bin'));
+
   console.log('wiring');
   const tray = read('components/browser/FoundTray.tsx');
   const scr = read('app/browser.tsx');

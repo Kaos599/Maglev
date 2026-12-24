@@ -180,7 +180,9 @@ export function typeUnknown(item: Pick<FoundItem, 'kind' | 'mime' | 'url' | 'nam
   if (item.kind !== 'other' || isInstaller(item)) return false;
   const type = (item.mime ?? '').split(';')[0].trim().toLowerCase();
   if (type && type !== 'application/octet-stream') return false;
-  return !hasKnownEnding(name) && !hasKnownEnding(item.url.split(/[?#]/)[0]);
+  const names = [name, item.url.split(/[?#]/)[0]];
+  // `.bin` is what a server calls a file it knows nothing about.
+  return names.some((n) => /\.bin$/i.test(n)) || !names.some(hasKnownEnding);
 }
 
 /**
