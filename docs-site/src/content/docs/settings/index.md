@@ -208,8 +208,8 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 |---|---|---|
 | <span id="setting-browser-hide-small">Hide small files in Find videos</span> | Found files | Hides video and audio under 1 MB and images under 50 KB in the list of found files. Default: On. |
 | <span id="setting-browser-name-after-page">Name found files after the page</span> | Found files | Names a found file after the page when the site gives it a meaningless name. Default: On. |
-| <span id="setting-browser-files-button">Show Files button</span> | Found files | Shows a Files button over web pages. Hold and drag it to move it; Files is always in the page's ⋮ menu too. Default: On. |
-| <span id="setting-browser-files-button-place">Files button place</span> | Found files | Puts the Files button at the top, middle or bottom of the left or right side, without dragging it. Default: Bottom right. |
+| <span id="setting-browser-files-button">Show Files button</span> | Found files | Shows a Files button over web pages. Hold and drag it to move it, or choose its place; Files is always in the page's ⋮ menu too. Default: On. |
+| <span id="setting-browser-files-button-place">Files button place</span> | Found files | Puts the Files button at the top, middle or bottom of the left or right side, without dragging it. It also moves the downloading chip, even with the button off. Default: Bottom right. |
 | <span id="setting-browser-https-first">Use https when possible</span> | Security | Tries the secure https address of a page before the plain http one. Default: On. |
 
 ## Browser · General
