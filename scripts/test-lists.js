@@ -378,6 +378,38 @@ const base = (over = {}) => ({ schema: 1, serial: 2026111402, generatedAt: '2026
   };
   check('a changed public winner also supplies its own source after the delayed read',
     agg.selectResolvedResult(ready, otherPublic, delayed).magnet === otherPublic.magnet + '&xs=' + encodeURIComponent(otherPublic.torrentUrl));
+  // Some sites show the magnet only on a detail page: until that is read, the row carries a stand-in key, so it cannot
+  // merge with a private or unclassified row of the same torrent. The real hash decides once the page is read.
+  const standIn = { ...publicRow, providerId: 'detail', infoHash: 'detail:42', magnet: '', torrentUrl: undefined };
+  const page = { magnet: publicRow.magnet, infoHash: A };
+  const trackedPrivate = parsed('tracked', privateFlag + enclosed, 2);
+  const outcome = (fn) => { try { return fn().magnet; } catch (e) { return 'refused: ' + e.message; } };
+  for (const [policy, marker] of [['private', '1'], ['unknown', 'unknown']]) {
+    for (const seeders of [2, 0]) {
+      const where = `${policy}, ${seeders ? 'visible' : 'hidden'}`;
+      const restricted = { ...trackedPrivate, trackerPolicy: policy, seeders };
+      const before = agg.mergeSearchUpdate({ results: [], sources: [], done: false, publicSources: ['detail'] }, [standIn], priority, true);
+      const arrived = agg.mergeSearchUpdate(before, [restricted], priority, true);
+      const row = arrived.results.find((r) => r.infoHash === standIn.infoHash);
+      check(`a stand-in row stays apart from its restricted copy (${where})`, row && !row.trackerPolicy &&
+        (seeders ? arrived.results : arrived.hiddenPrivateResults).some((r) => r.infoHash === A));
+      const read = await agg.resolveResult(row, new AbortController().signal, [{ id: 'detail', resolveMagnet: async () => page }]);
+      const marked = (s) => s === `magnet:?xt=urn:btih:${A}&tr=https%3A%2F%2Fprivate.example%2Fannounce&x.maglev.private=${marker}`;
+      const known = outcome(() => agg.selectResolvedResult(read, row, row, arrived, arrived));
+      check(`Add after a detail page uses the restricted copy of that torrent (${where})`, marked(known), known);
+      const late = outcome(() => agg.selectResolvedResult(read, row, row, before, arrived));
+      check(`Add after a detail page sees a restricted copy that came during the read (${where})`, marked(late), late);
+      const gone = outcome(() => agg.selectResolvedResult(read, row, row, arrived, before));
+      check(`Add after a detail page still knows the restricted copy that was there at the tap (${where})`, marked(gone), gone);
+      const cached = outcome(() => agg.selectResolvedResult({ ...row, magnet: page.magnet }, row, row, arrived, arrived));
+      check(`Add from a page read earlier uses the restricted copy too (${where})`, marked(cached), cached);
+      check(`Share and Copy after a detail page give no link for a restricted torrent (${where})`,
+        agg.selectSearchShareLink(read, row, row, arrived) === null && agg.selectSearchShareLink(read, row, row, before) === 'magnet:?xt=urn:btih:' + A.toLowerCase());
+    }
+  }
+  const lonePublic = agg.mergeSearchUpdate({ results: [], sources: [], done: true }, [standIn, { ...trackedPrivate, infoHash: 'b'.repeat(40), magnet: trackedPrivate.magnet.replace(A, 'b'.repeat(40)) }], priority, true);
+  check('a restricted row of another torrent changes nothing',
+    outcome(() => agg.selectResolvedResult({ ...standIn, ...page }, standIn, standIn, lonePublic, lonePublic)) === page.magnet);
   const { ProviderError } = await import('../utils/search/http.ts');
   let releaseSlow;
   const slow = new Promise(resolve => { releaseSlow = resolve; });

@@ -365,6 +365,7 @@ export default function SearchScreen() {
       opening.current.add(busyKey);
       setBusy(busyKey, true);
       remember(trimmed);
+      const asked = latestUpdate.current;
       const wait = new AbortController();
       const timer = setTimeout(() => wait.abort(), 15000);
       try {
@@ -373,7 +374,7 @@ export default function SearchScreen() {
         const ready = cached ? { ...r, magnet: cached } : await resolveResult(r, wait.signal, undefined, getSearchPrefs().mirrorOverride);
         // Reading the link can take seconds: someone who has moved on doesn't get a screen over the one they are on.
         if (!tabFocusedRef.current || leaving()) return;
-        const selected = selectResolvedResult(ready, currentResult(busyKey), r);
+        const selected = selectResolvedResult(ready, currentResult(busyKey), r, asked, latestUpdate.current);
         const source = selected.magnet;
         if (!source) throw new Error('The search result changed. Tap Add again.');
         if (selected === ready && !r.magnet && !cached) resolvedMagnets.current.set(r.infoHash, source);

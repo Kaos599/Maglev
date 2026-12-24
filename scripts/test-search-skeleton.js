@@ -340,7 +340,8 @@ async function main() {
   check('search: late winners invalidate pending reads at publication before updating React',
     /metadataPrefetch\.cancelIfSourceChanged\([\s\S]{0,170}setUpdate\(next\)/.test(search));
   check('search: Add revalidates the winner after the deferred read before routing',
-    /await resolveResult\(r, wait\.signal[\s\S]{0,450}selectResolvedResult\(ready, currentResult\(busyKey\), r\)/.test(search));
+    /await resolveResult\(r, wait\.signal[\s\S]{0,450}selectResolvedResult\(ready, currentResult\(busyKey\), r, asked, latestUpdate\.current\)/.test(search) &&
+    /const asked = latestUpdate\.current;[\s\S]{0,250}const wait = new AbortController\(\)/.test(search));
   const previewSheet = read('components/search/ResultPreviewSheet.tsx');
   check('search: Share and Copy claim a permitted public link from the latest winner after the deferred read',
     /return \(\) => \{[\s\S]{0,180}return selectSearchShareLink\(ready, currentResult\(r\.infoHash\), r, latestUpdate\.current\)/.test(search) &&

@@ -452,6 +452,7 @@ export default function TorrentDetailScreen() {
           situation,
           peersTotal: detail.snapshot.peersSeen,
           peersConnected: detail.snapshot.peersLive,
+          privateDiscovery: detail.snapshot.privateDiscovery,
           trackers,
           peers: detail.peers,
           quietMs: flow.quietMs,
