@@ -43,6 +43,8 @@ function check(name, cond) {
   check('button label', C.SEARCH_TURN_ON_MORE === 'Turn on more sources');
   const search = read('app/(tabs)/search.tsx');
   check('search screen: count, button opens providers, re-run rides on searchKey', /countOffSources\(/.test(search) && /primary=\{offCount > 0 \? \{ label: SEARCH_TURN_ON_MORE, onPress: openProviders \}/.test(search) && /JSON\.stringify\(\[prefs\.enabled,/.test(search));
+  const keyOf = (prefs) => new Function('prefs', `return ${search.match(/const searchKey = (JSON\.stringify\(\[[^\]]*\]\));/)[1]}`)(prefs);
+  check('turning Trusted uploaders only on or off searches again', keyOf({ enabled: ['tpb'], trustedUploadersOnly: true }) !== keyOf({ enabled: ['tpb'], trustedUploadersOnly: false }));
   check('"no source answered" block is unchanged', /empty\.search\.noAnswer\.title/.test(search));
 
   console.log('[subtitle count]');
