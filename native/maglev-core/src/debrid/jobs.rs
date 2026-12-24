@@ -636,6 +636,9 @@ impl DebridJobs {
         if svc == Service::RealDebrid {
             self.client.rd_forget_except(key);
         }
+        if svc == Service::Premiumize {
+            self.client.forget_direct();
+        }
         self.confirmed.lock().remove(&svc);
         self.checking.lock().remove(&svc);
         if key.is_empty() {
@@ -1132,6 +1135,9 @@ impl DebridJobs {
             }
             if svc == Service::RealDebrid {
                 self.client.rd_forget();
+            }
+            if svc == Service::Premiumize {
+                self.client.forget_direct();
             }
             for j in inner.jobs.values_mut().filter(|j| j.service == svc) {
                 j.apply(Event::BadToken(je.clone()), &pol);
@@ -4231,6 +4237,7 @@ mod tests {
         assert!(r.host.started.lock().is_empty());
         r.jobs.choose_files(&id, Some(vec!["b".into()])).unwrap();
         ticks(&r, 2).await;
+        assert_eq!(r.net.count("premiumize.directdl"), 1, "the first download uses the list already read");
         assert_eq!(r.host.started.lock()[0].0, LINK);
         r.host.children.lock().insert("dl_1".into(), ChildState::NeedsLink);
         ticks(&r, 2).await;

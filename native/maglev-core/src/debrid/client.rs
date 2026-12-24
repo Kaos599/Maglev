@@ -42,6 +42,14 @@ const RD_CONVERT_TRIES: u32 = 10;
 /// Real-Debrid may still be listing the links.
 const RD_MISMATCH_POLLS: u32 = 6;
 
+/// How long the links of a `transfer/directdl` answer may start downloads. The answer lists every file of the torrent, so
+/// asking again for each one would read the whole list once per file.
+const DIRECT_LINKS_MS: u64 = 10 * 60_000;
+
+/// The most answers, and links of each, that are held at a time. A longer list is asked for again on the way.
+const DIRECT_LISTS: usize = 4;
+const DIRECT_LINKS: usize = 2_000;
+
 fn wall_secs() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
 }
@@ -122,6 +130,14 @@ pub enum Link {
     Delayed(String),
 }
 
+/// The links of one torrent that one sign-in read and no download has used yet. Secrets: memory only, and no `Debug`.
+struct DirectLinks {
+    key: Token,
+    magnet: String,
+    read_ms: u64,
+    files: Vec<premiumize::Content>,
+}
+
 pub struct Client {
     transport: Arc<dyn Transport>,
     limiters: Mutex<HashMap<Service, Limiter>>,
@@ -137,6 +153,8 @@ pub struct Client {
     rd_mismatch: Mutex<HashMap<String, u32>>,
     /// The Offcloud server answered 401 to the header and took the key as `?key=`: this client sends it that way.
     oc_query_key: AtomicBool,
+    /// Premiumize links that wait for the first download of their file. A leaf lock.
+    direct: Mutex<Vec<DirectLinks>>,
 }
 
 /// Whether an AllDebrid or Offcloud add made the copy whose ID it returned. Neither service says. Its complete list from
@@ -163,6 +181,7 @@ impl Client {
             rd_refresh: tokio::sync::Mutex::new(()),
             rd_mismatch: Mutex::new(HashMap::new()),
             oc_query_key: AtomicBool::new(false),
+            direct: Mutex::new(Vec::new()),
         }
     }
 
@@ -386,6 +405,36 @@ impl Client {
     /// Cache hits have no transfer record. Renew links from the same hash-only magnet.
     async fn premiumize_direct(&self, key: &Token, magnet: &str) -> Result<Vec<premiumize::Content>, DebridError> {
         premiumize::parse_directdl(&self.call(&premiumize::directdl(key.expose(), magnet)).await?)
+    }
+
+    /// Hold the links of an answer that was asked for at `read_ms`, in place of any older ones for the same torrent.
+    fn keep_direct(&self, key: &Token, magnet: &str, read_ms: u64, mut files: Vec<premiumize::Content>) {
+        files.truncate(DIRECT_LINKS);
+        let mut held = self.direct.lock();
+        held.retain(|d| !(d.magnet == magnet && d.key.same_session(key)));
+        if files.is_empty() {
+            return;
+        }
+        if held.len() >= DIRECT_LISTS {
+            held.remove(0);
+        }
+        held.push(DirectLinks { key: key.clone(), magnet: magnet.to_string(), read_ms, files });
+    }
+
+    /// A held link for the first download of `file`. It is handed out once: a second request means that it stopped
+    /// working, and then the service is asked for a new one.
+    fn take_direct(&self, key: &Token, magnet: &str, file: &ServiceFile) -> Option<String> {
+        let now = self.now_ms();
+        let mut held = self.direct.lock();
+        held.retain(|d| now.saturating_sub(d.read_ms) < DIRECT_LINKS_MS);
+        let list = held.iter_mut().find(|d| d.magnet == magnet && d.key.same_session(key))?;
+        let at = list.files.iter().position(|f| f.path == file.path && f.size == file.size)?;
+        Some(list.files.swap_remove(at).link)
+    }
+
+    /// Forget every held link: the user signed out or in again, or the service refused the key.
+    pub fn forget_direct(&self) {
+        self.direct.lock().clear();
     }
 
     /// One Real-Debrid call. An access token the service refuses is dropped and fetched again once: it may have run out
@@ -817,9 +866,11 @@ impl Client {
                 }
             }
             Service::Premiumize if id.starts_with("magnet:") => {
+                let read_ms = self.now_ms();
                 let content = self.premiumize_direct(key, id).await?;
                 let size = content.iter().map(|f| f.size).sum();
-                let files = content.into_iter().map(|f| ServiceFile { id: f.path.clone(), path: f.path, size: f.size }).collect();
+                let files = content.iter().map(|f| ServiceFile { id: f.path.clone(), path: f.path.clone(), size: f.size }).collect();
+                self.keep_direct(key, id, read_ms, content);
                 Ok(Status::Ready { files, name: String::new(), size, held_back: 0 })
             }
             Service::Premiumize => {
@@ -880,10 +931,17 @@ impl Client {
                 .map(|f| Link::Url(f.url))
                 .ok_or_else(|| DebridError::new(svc, DebridCode::Gone, None, None)),
             Service::Premiumize if copy_id.starts_with("magnet:") => {
-                let files = self.premiumize_direct(key, copy_id).await?;
-                let item = files.into_iter().find(|f| f.path == file.path && f.size == file.size)
+                if let Some(link) = self.take_direct(key, copy_id, file) {
+                    return Ok(Link::Url(link));
+                }
+                let read_ms = self.now_ms();
+                let mut files = self.premiumize_direct(key, copy_id).await?;
+                let at = files.iter().position(|f| f.path == file.path && f.size == file.size)
                     .ok_or_else(|| DebridError::new(svc, DebridCode::Gone, None, None))?;
-                Ok(Link::Url(item.link))
+                // Files start in list order, so the ones after this one are asked for next.
+                let next = files.split_off(at + 1);
+                self.keep_direct(key, copy_id, read_ms, next);
+                Ok(Link::Url(files.swap_remove(at).link))
             }
             // The file list keeps ids, never links: ask for the link when the download needs it, so it is fresh.
             Service::Premiumize => {
@@ -1004,6 +1062,64 @@ mod tests {
         assert_eq!(net.count("premiumize.transfer_list"), 1);
         assert_eq!(net.count("premiumize.transfer_delete"), 0);
         assert_eq!(result.unwrap_err().code, DebridCode::OtherAccount);
+    }
+
+    const PM_HIT: &str = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567";
+
+    fn pm_list(round: u32) -> String {
+        let files: Vec<_> = ["a", "b", "c"].iter().map(|p| serde_json::json!({
+            "path": p, "size": 3, "link": format!("https://cdn.example.test/{p}{round}")
+        })).collect();
+        serde_json::json!({ "status": "success", "content": files }).to_string()
+    }
+
+    async fn pm_link(c: &Client, key: &Token, path: &str) -> String {
+        let file = ServiceFile { id: path.into(), path: path.into(), size: 3 };
+        match c.link(Service::Premiumize, key, PM_HIT, &file).await.unwrap() {
+            Link::Url(u) => u.rsplit('/').next().unwrap().to_string(),
+            Link::Delayed(_) => panic!("Premiumize never delays a link"),
+        }
+    }
+
+    #[tokio::test]
+    async fn premiumize_first_links_come_from_the_list_already_read() {
+        let net = Arc::new(Fake::default());
+        let c = Client::new(net.clone());
+        let key = Token::new("fixture");
+        for round in 1..=4 {
+            net.on("premiumize.directdl", &pm_list(round));
+        }
+        c.status(Service::Premiumize, &key, PM_HIT).await.unwrap();
+        for (path, link) in [("a", "a1"), ("b", "b1"), ("c", "c1")] {
+            assert_eq!(pm_link(&c, &key, path).await, link);
+        }
+        assert_eq!(net.count("premiumize.directdl"), 1);
+        // A second request for a file means its link stopped working, so it gets a new one.
+        assert_eq!(pm_link(&c, &key, "a").await, "a2");
+        assert_eq!(net.count("premiumize.directdl"), 2);
+        // Another sign-in never gets a link that was read with the first one, not even with the same key text.
+        assert_eq!(pm_link(&c, &Token::new("fixture"), "b").await, "b3");
+        // A held link that waited too long is not used.
+        c.direct.lock().iter_mut().for_each(|d| d.read_ms = 0);
+        let c = Client { started: Instant::now() - Duration::from_millis(DIRECT_LINKS_MS), ..c };
+        assert_eq!(pm_link(&c, &key, "b").await, "b4");
+        assert_eq!(c.direct.lock().len(), 1);
+        c.forget_direct();
+        assert!(c.direct.lock().is_empty());
+    }
+
+    #[test]
+    fn premiumize_held_links_are_bounded() {
+        let c = Client::new(Arc::new(Fake::default()));
+        let key = Token::new("fixture");
+        let file = |i: usize| premiumize::Content { path: i.to_string(), size: 1, link: "https://cdn.example.test/x".into() };
+        for torrent in 0..DIRECT_LISTS + 2 {
+            c.keep_direct(&key, &format!("magnet:{torrent}"), 0, (0..DIRECT_LINKS + 5).map(file).collect());
+        }
+        let held = c.direct.lock();
+        assert_eq!(held.len(), DIRECT_LISTS);
+        assert!(held.iter().all(|d| d.files.len() == DIRECT_LINKS));
+        assert_eq!(held[0].magnet, "magnet:2", "the oldest go first");
     }
 
     fn reply(status: u16, body: &str) -> Result<HttpReply, DebridError> {

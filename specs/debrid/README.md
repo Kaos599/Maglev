@@ -147,7 +147,9 @@ Every Rust action is one function on `DebridJobs` (`native/maglev-core/src/debri
 ### Premiumize and the lookup model
 
 A cache hit uses the existing ready-copy path (`CopyFound`). Its reference is the hash-only magnet.
-`GetLink` calls `transfer/directdl` and matches the selected path and size again on refresh.
+`GetLink` calls `transfer/directdl` and matches the selected path and size again on refresh. That answer lists every
+file, so its unused links are held in memory for ten minutes, for the same sign-in and torrent. Each starts one
+download (`premiumize_first_links_come_from_the_list_already_read`).
 No account copy is created or removed. A miss requires approval or the fetch setting before
 `transfer/create`. On reconnect a saved transfer ID is reused. The list has no hash, so a lost
 create reply cannot be reconciled by `LookUpCopy`. The existing `Fail` and `RemoveSkipped` events
