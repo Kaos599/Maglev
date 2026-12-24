@@ -111,6 +111,14 @@ export function isReadableSiteUrl(url: string): boolean {
   return videoSiteName(url) === 'VK' ? isVideoLink(url) : true;
 }
 
+/**
+ * The video page PageScan.embedPage gives a player whose site is not on the list. Never a file: it opens Add a link,
+ * which tries any page.
+ */
+export function isEmbeddedVideoPage(url: string): boolean {
+  return /^https:\/\/www\.dailymotion\.com\/video\/[A-Za-z0-9]+$/.test(url);
+}
+
 /** True for any link on a music site (JioSaavn, YouTube Music, SoundCloud, Bandcamp, Audiomack): it opens on Audio. Mirrors `VideoHosts.isMusic`. */
 export function isMusicLink(url: string): boolean {
   const host = videoSiteHost(url);

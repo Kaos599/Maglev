@@ -96,3 +96,111 @@ HTML
 3. Check the filename in Transfers. Pull this new file to a separate path
    and repeat the frame and audio check above. A correct filename alone
    cannot establish that the saved video decodes.
+
+## Find media other than a plain video element
+
+These pages cover what a page says or loads without a video element Maglev can
+read. Run them on one current WebView and one without isolated script injection.
+The server below answers byte ranges and sends the types the pages need.
+Python's own file server does neither. The files are over 1 MB so that Hide
+small files keeps them. Stop the other server first, keep the port mapping,
+and restore the mapping if you removed it.
+
+```sh
+ffmpeg -v error -f lavfi -i sine=frequency=330:duration=100 -b:a 128k "$work/web/song.mp3"
+ffmpeg -v error -f lavfi -i sine=frequency=550:duration=900 -b:a 128k "$work/web/long.mp3"
+ffmpeg -v error -f lavfi -i testsrc2=size=1280x720:rate=30:duration=6 -c:v libx264 -qp 18 -movflags +faststart "$work/web/clip.mp4"
+ffmpeg -v error -i "$work/source.mp4" -c copy -f dash -single_file 1 "$work/web/list.mpd"
+cat > "$work/serve.py" <<'PY'
+import http.server, os, re, sys
+WEB = sys.argv[1]
+# Addresses with no ending, so only the type or the content can say what they are.
+FILES = {'/song': ('song.mp3', 'audio/mpeg'), '/long': ('long.mp3', 'audio/mpeg'),
+         '/clip': ('clip.mp4', 'video/mp4'), '/list': ('list.mpd', 'application/dash+xml'),
+         '/named': ('index.m3u8', 'application/vnd.apple.mpegurl')}
+FEED = b'<?xml version="1.0"?><rss version="2.0"><channel><title>News</title></channel></rss>'
+TYPES = {'.html': 'text/html', '.m3u8': 'application/vnd.apple.mpegurl', '.ts': 'video/mp2t', '.mp4': 'video/mp4'}
+class Handler(http.server.BaseHTTPRequestHandler):
+    protocol_version = 'HTTP/1.1'
+    def do_HEAD(self): self.do_GET()
+    def do_GET(self):
+        path = self.path.split('?')[0]
+        if path.startswith('/feed'):
+            body, kind = FEED, 'application/rss+xml'
+        else:
+            name, kind = FILES.get(path, (path.lstrip('/'), TYPES.get(os.path.splitext(path)[1], 'application/octet-stream')))
+            try: body = open(os.path.join(WEB, name), 'rb').read()
+            except OSError: return self.send_error(404)
+        asked = re.fullmatch(r'bytes=(\d+)-(\d*)', self.headers.get('Range', ''))
+        start, end = (int(asked[1]), min(int(asked[2] or len(body)), len(body) - 1)) if asked else (0, len(body) - 1)
+        self.send_response(206 if asked else 200)
+        self.send_header('Content-Type', kind)
+        self.send_header('Accept-Ranges', 'bytes')
+        self.send_header('Content-Length', str(end - start + 1))
+        if asked: self.send_header('Content-Range', f'bytes {start}-{end}/{len(body)}')
+        self.end_headers()
+        if self.command == 'GET': self.wfile.write(body[start:end + 1])
+http.server.ThreadingHTTPServer(('127.0.0.1', 18873), Handler).serve_forever()
+PY
+page() { printf '<!doctype html><meta name="viewport" content="width=device-width"><title>%s</title>\n' "$1"; cat; }
+page Song > "$work/web/song.html" <<'HTML'
+<button onclick="window.player = new Audio('/song'); player.play()">Play</button>
+<button onclick="window.player = new Audio('/long'); player.play()">Play long</button>
+<button onclick="player.src = '/song'; player.play()">Next</button>
+HTML
+page Component > "$work/web/component.html" <<'HTML'
+<div id="host"></div>
+<script>host.attachShadow({ mode: 'closed' }).innerHTML = '<video muted controls width="300" src="/clip"></video>'</script>
+HTML
+python3 - > "$work/web/script.html" <<'PY'
+print('<!doctype html><meta name="viewport" content="width=device-width"><title>Script</title>')
+print('<script type="application/json">{"words":"' + 'word ' * 20000
+      + r'","video":"http:\u002F\u002F127.0.0.1:18873\/index.m3u8?a=1\u0026b=2"}</script>')
+PY
+page Settings > "$work/web/settings.html" <<'HTML'
+<video controls width="300" data-setup='{"sources":[{"src":"/named","type":"application/x-mpegURL"}]}'></video>
+<a href="/other"><div data-video-url="/preview.mp4">Another page</div></a>
+HTML
+page Embeds > "$work/web/embeds.html" <<'HTML'
+<iframe width="300" height="170" title="First" src="https://www.dailymotion.com/embed/video/x8j3n0a"></iframe>
+<div title="Second" data-src="https://www.youtube.com/embed/aqz-KE-bpKQ">Tap to load</div>
+HTML
+page Dash > "$work/web/dash.html" <<'HTML'
+<video muted width="300"></video><button onclick="play()">Play</button>
+<script>
+async function play() {
+  if (new URLSearchParams(location.search).has('feeds')) for (let i = 0; i < 20; i++) await fetch('/feed' + i);
+  else await fetch('/list');
+  const video = document.querySelector('video');
+  video.src = URL.createObjectURL(new MediaSource());
+  video.play().catch(() => {});
+}
+</script>
+HTML
+python3 "$work/serve.py" "$work/web"
+```
+
+Scan again after each page. Expect these rows in Files and no others.
+
+| Page and action | Row |
+| --- | --- |
+| `song.html`, tap Play and wait two seconds | One audio row, “song”. Save it and compare it with `song.mp3` using `cmp` |
+| `song.html` reloaded, tap Play long | No row while it streams, which is a known limit. Tap Next: rows for “long” and “song” appear |
+| `component.html` | One video row, “clip”. Save it and compare it with `clip.mp4` |
+| `script.html`, before play | One HLS row. Its address ends in `?a=1&b=2` |
+| `settings.html`, before play | One HLS row that opens the quality sheet and saves. No “preview.mp4” |
+| `embeds.html`, before a tap | Two rows, “First” and “Second”. “First” opens Add a link with the video's page filled in |
+| `embeds.html` after Add list address with an HTTPS list that holds `||dailymotion.com^` | “Second” only. Turn blocking off for this site and reload: both rows are back |
+| `song.html` in a private tab, tap Play | The same audio row, and nothing in History |
+
+If `song.html` lists nothing, this WebView does not show Maglev the Range
+header of a media request. Record its version: no row is the safe result, but
+the audio is not found there.
+
+The DASH check reads only HTTPS addresses on an ordinary host name, so
+`dash.html` cannot pass on 127.0.0.1. Publish the same directory on an HTTPS
+test host you control, then open it from there. With `dash.html` tap Play and
+expect one DASH row, on a WebView from Chrome 159 too, where the page is told
+the type is plain XML. A private tab makes no such check, so there it may stay
+empty. With `dash.html?feeds` tap Play and expect no row, and at
+most two requests in the server log that carry `Range: bytes=0-4095`.

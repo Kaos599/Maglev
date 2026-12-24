@@ -527,6 +527,36 @@ async function main() {
         check(world + ' caps reads and ignores markers outside the prefix', flood.calls.length > 0 && flood.calls.length <= 8 && !flood.hits.length);
         const dash = await masked(world, [txt], [], () => '<?xml version="1.0"?>\n<MPD xmlns="urn:mpeg:dash:schema:mpd:2011"><Period/></MPD>');
         check(world + ' accepts a DASH root and namespace', dash.hits[0]?.m === 'application/dash+xml');
+        // Newer WebViews name every XML answer application/xml, a DASH list included.
+        const xml = (path, type = 'application/xml') => ['https://cdn.test/' + path, type, 'fetch'];
+        const list = '<?xml version="1.0"?><MPD xmlns="urn:mpeg:dash:schema:mpd:2011"><Period/></MPD>';
+        const feed = '<?xml version="1.0"?><rss version="2.0"><channel><item><enclosure url="/a.mp3"/></item></channel></rss>';
+        for (const type of ['application/xml', 'text/xml']) {
+          const found = await masked(world, [xml('manifest', type)], [], () => list);
+          check(world + ' finds a DASH list reported as ' + type, found.hits.length === 1 && found.hits[0].m === 'application/dash+xml');
+        }
+        const feeds = await masked(world, Array.from({ length: 20 }, (_, i) => xml('feed' + i)), [txt], url => url === txt[0] ? master : feed);
+        check(world + ' ordinary XML adds no row, costs two reads at most and leaves room for a playlist',
+          feeds.calls.filter(c => c.url.includes('/feed')).length === 2 && feeds.hits.length === 1 && feeds.hits[0].u === txt[0]);
+        {
+          const page = await run(() => 'text/plain', false, world);
+          const load = entries => page.capture()({ getEntries: () => entries.map(([name, initiatorType, contentType = '']) => ({ name, initiatorType, contentType })) });
+          const sent = () => page.sent.filter(m => m.t === 'a' || m.t === 'v').map(m => m.t + ' ' + m.u);
+          const song = ['https://cdn.test/stream/77', 'audio'], clip = ['https://cdn.test/media/9', 'video'];
+          load([song, clip, song]);
+          check(world + ' reports media an element loaded off the page, once each',
+            sent().join() === 'a https://cdn.test/stream/77,v https://cdn.test/media/9' && page.sent.every(m => m.n === 'A'));
+          load([['https://cdn.test/a.mp3', 'audio'], ['https://cdn.test/poster.jpg', 'video'], ['https://cdn.test/cover', 'video', 'image/webp'],
+            ['https://cdn.test/subs', 'track'], ['https://cdn.test/data', 'fetch'], ['blob:https://cdn.test/1', 'video']]);
+          check(world + ' leaves out posters, captions, script fetches and files the request already named', sent().length === 2);
+          const before = page.started();
+          load(Array.from({ length: 80 }, (_, i) => ['https://cdn.test/s/' + i, 'audio']));
+          check(world + ' reported media has its own cap and reads nothing', sent().length === 50 && page.started() === before);
+          load([['https://cdn.test/late', 'fetch', 'application/dash+xml']]);
+          check(world + ' a page full of media still reports a playlist', page.sent.at(-1).m === 'application/dash+xml');
+          page.bind('B');
+          check(world + ' media reports stay with the page that loaded them', !page.sent.some(m => m.n === 'B'));
+        }
       }
       const one = await run((u) => (u.endsWith('.txt') ? 'application/vnd.apple.mpegurl; charset=utf-8' : 'text/plain'), false);
       one.feed(['https://cdnx.test/s/deeznuts.txt', 'https://cdnx.test/s/other.bin']);
@@ -991,6 +1021,74 @@ async function main() {
     check('a script with a src is not read as the page\'s own words', !got.some((i) => i.u.includes('not-read')));
     check('an ad frame\'s iframe adds nothing', !got.some((i) => i.u.includes('ads.test')));
     check('a playlist embed is not one video', !got.some((i) => i.u.includes('videoseries')));
+
+    {
+      const HLS = 'application/vnd.apple.mpegurl', DASH = 'application/dash+xml';
+      const page = selectors => items(run('maglevFrameScan', { selectors }));
+      const inScript = text => page({ script: [el('script', {}, text)] });
+      const urls = rows => rows.map(i => i.u).join();
+      check('unicode, hex and repeated escapes in page data are read',
+        urls(inScript(String.raw`{"u":"https:\u002F\u002Fcdn.test\u002Fa.m3u8?x=1\u0026y=2"}`)) === 'https://cdn.test/a.m3u8?x=1&y=2'
+        && urls(inScript(String.raw`u='https:\x2F\x2Fcdn.test\x2Fb.mp4'`)) === 'https://cdn.test/b.mp4'
+        && urls(inScript(String.raw`push([1,"{\"hls\":\"https:\\/\\/cdn.test\\/c.m3u8\"}"])`)) === 'https://cdn.test/c.m3u8');
+      check('a WebM address in a script is a video', urls(inScript('u="https://cdn.test/a.webm"')) === 'https://cdn.test/a.webm');
+      check('a template is not an address', inScript('u="{base}/x.mp4",v="/a/{id}.mp4",w="/a/b.mp4?t={token}"').length === 0);
+      for (const [text, mime] of [['{file:"https://cdn.test/9921",type:"hls"}', HLS], ['{"type":"application/x-mpegURL","src":"/9921"}', HLS], ["{src:'/9921',type:'application/dash+xml'}", DASH]]) {
+        const rows = inScript('setup({sources:[' + text + ']})');
+        check('a source with no ending is a playlist when its type says so: ' + mime, rows.length === 1 && rows[0].m === mime && rows[0].u.endsWith('/9921'));
+      }
+      check('a type on another entry says nothing', inScript('[{file:"/a"},{type:"hls"},{src:"/b",type:"image/png"}]').length === 0);
+      check('an ordinary address carries no type', inScript('u="/a.m3u8"')[0].m === undefined);
+
+      const state = 'x '.repeat(200000);
+      check('an address deep in a long page state is found', urls(inScript(state + '{"u":"https://cdn.test/deep.m3u8"}' + state)) === 'https://cdn.test/deep.m3u8');
+      const signed = 'https://cdn.test/' + 'p'.repeat(700) + '/s.mp4?k=' + 'q'.repeat(1200);
+      check('a long signed address survives in a long script', urls(inScript(state + '"' + signed + '"' + state)) === signed);
+      check('looking through long scripts stops at two million characters',
+        page({ script: [el('script', {}, 'x '.repeat(1000000)), el('script', {}, state + '"/late.mp4"')] }).length === 0);
+      const long = Array.from({ length: 11 }, (_, i) => el('script', {}, state.slice(0, 30000) + '"/v' + i + '.mp4"'));
+      check('a long script spends the text budget only on what surrounds an address', page({ script: long }).length === 11);
+      const editing = el('script', {}, state + '"/one.mp4"');
+      const edited = run('maglevFrameScan', { selectors: { script: [editing] } });
+      editing.textContent = state + '"/two.mp4"';
+      edited.rescan();
+      check('an edited long script withdraws its old address', urls(items(edited)).endsWith('/two.mp4') && edited.sent.at(-1).live.length === 1);
+
+      const settings = '[data-setup],[data-config],[data-player],[data-stream],[data-sources],[data-video],[data-video-url],[data-video-src],[data-file],[data-hls],[data-mp4]';
+      const holder = (tag, attrs, over = {}) => ({ ...el(tag, attrs), offsetWidth: 300, offsetHeight: 200, closest: () => null, ...over });
+      const set = list => page({ [settings]: list });
+      check('player settings in data attributes are read',
+        urls(set([holder('video', { 'data-setup': '{"sources":[{"src":"https://cdn.test/vjs.m3u8","type":"application/x-mpegURL"}]}' })])) === 'https://cdn.test/vjs.m3u8'
+        && urls(set([holder('div', { 'data-video-url': ' https://cdn.test/plain.mp4 ' })])) === 'https://cdn.test/plain.mp4');
+      check('a setting that is an id or a bare filename adds nothing', set([holder('div', { 'data-video': 'dQw4w9WgXcQ', 'data-file': 'clip.mp4' })]).length === 0);
+      check('a preview on a link, a blocked element and a hidden ad add nothing', set([
+        holder('div', { 'data-mp4': '/thumb.mp4' }, { closest: s => (s.includes('a[href]') ? {} : null) }),
+        holder('div', { 'data-mp4': '/blocked.mp4', 'data-maglev-hid': '1' }),
+        holder('div', { 'data-mp4': '/promo.mp4', class: 'ad' }, { offsetWidth: 0 }),
+      ]).length === 0);
+      check('at most sixty elements are read for settings', set(Array.from({ length: 90 }, (_, i) => holder('div', { 'data-hls': '/h' + i + '.m3u8' }))).length === 60);
+      const spent = page({ script: Array.from({ length: 10 }, () => el('script', {}, 'x'.repeat(20000))), [settings]: [holder('div', { 'data-hls': '/h.m3u8' })] });
+      check('settings share the text budget of the page', spent.length === 0);
+
+      const frames = list => page({ 'iframe[src],embed[src]': list.map(src => ({ ...el('iframe', { src, title: 'Clip' }), offsetWidth: 300, offsetHeight: 200 })) });
+      const dm = 'https://www.dailymotion.com/video/x8abcde';
+      for (const src of ['https://www.dailymotion.com/embed/video/x8abcde?autoplay=1', 'https://geo.dailymotion.com/player/xk1.html?mute=1&video=x8abcde', '//geo.dailymotion.com/player.html?video=x8abcde']) {
+        const rows = frames([src]);
+        check('a Dailymotion player becomes its video page: ' + src, urls(rows) === dm && rows[0].nm === 'Clip' && rows[0].embed.includes('dailymotion.com/'));
+      }
+      check('a Dailymotion playlist or another site is not one video',
+        frames(['https://geo.dailymotion.com/player.html?playlist=x5abc', 'https://www.dailymotion.com/embed/playlist/x5', 'https://x.test/embed/video/x8']).length === 0);
+      const lazyFrames = 'iframe[data-src],iframe[data-lazy-src],div[data-src]';
+      const waiting = page({ [lazyFrames]: [
+        holder('div', { 'data-src': 'https://www.youtube.com/embed/ccccccccccc', title: 'Later' }, { offsetHeight: 0 }),
+        holder('iframe', { src: 'about:blank', 'data-lazy-src': 'https://www.youtube-nocookie.com/embed/ddddddddddd' }),
+        holder('iframe', { 'data-src': 'https://www.youtube.com/embed/eeeeeeeeeee', 'data-maglev-hid': '1' }),
+        holder('div', { 'data-src': '/photo.jpg' }),
+      ] });
+      check('an embed that waits for a tap or a scroll is listed with its own address for the blocker',
+        urls(waiting) === 'https://www.youtube.com/watch?v=ccccccccccc,https://www.youtube.com/watch?v=ddddddddddd'
+        && waiting[0].nm === 'Later' && waiting[0].embed === 'https://www.youtube.com/embed/ccccccccccc');
+    }
 
     const many = run('maglevFrameScan', { selectors: { 'video,audio': Array.from({ length: 150 }, (_, i) => video({ src: `https://cdn.test/v${i}.mp4` })) } });
     check('one frame reports at most its cap', items(many).length === 100);
