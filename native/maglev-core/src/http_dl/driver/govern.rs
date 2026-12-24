@@ -1,6 +1,34 @@
 //! Governance passes: Wi-Fi only, VPN, offline and storage tags pause and release downloads.
 
+use super::dispatch::block_event;
 use super::*;
+
+/// The steps of one pass, which moves many downloads. Each save writes and flushes the whole list, so the pass saves once
+/// when it is done. Killed before that, Maglev finds the list from before the pass, and the next start applies the rules
+/// to it again under its startup hold. Each step still writes its own sidecar, so no bytes are lost.
+struct Pass<'a> {
+    list: &'a Arc<Downloads>,
+    unsaved: bool,
+}
+
+impl<'a> Pass<'a> {
+    fn new(list: &'a Arc<Downloads>) -> Self {
+        Pass { list, unsaved: false }
+    }
+
+    /// `Downloads::dispatch_if`, saved by `finish`.
+    fn step(&mut self, id: &str, tag: Option<&str>, prepare: impl FnOnce(&mut DlRecord) -> Option<Event>) -> Option<State> {
+        let (state, _, changed) = self.list.step_unsaved(id, tag, None, |rec, _| prepare(rec))?;
+        self.unsaved |= changed;
+        Some(state)
+    }
+
+    fn finish(self) {
+        if self.unsaved {
+            self.list.save();
+        }
+    }
+}
 
 impl Downloads {
     // ---- governance ---------------------------------------------------------------------------------------------------
@@ -18,6 +46,7 @@ impl Downloads {
     /// One governance pass: block or clear by the engine's reasons, restart dead tasks, fill free slots.
     pub fn govern(self: &Arc<Self>) {
         let blocked = self.blocked.lock().clone();
+        let mut pass = Pass::new(self);
 
         // Snapshot the facts, then act without holding the lock.
         struct Fact {
@@ -62,7 +91,7 @@ impl Downloads {
                 State::Downloading => {
                     if f.dead {
                         // The task ended without a state change (a panic). Do not leave the download spinning.
-                        self.dispatch(&f.id, Event::Transient { attempts: MAX_ATTEMPTS });
+                        pass.step(&f.id, None, |_| Some(Event::Transient { attempts: MAX_ATTEMPTS }));
                     }
                 }
                 State::Paused(r) if r != PauseReason::User && r != PauseReason::Storage => {
@@ -121,13 +150,12 @@ impl Downloads {
                 let checked = f.tag.as_deref() != Some(crate::engine::STARTUP_HOLD) && self.gov_allows_for(&f.id);
                 let others = need_on_volume(&writers, folder);
                 if checked && !resume_fits_space(f.size, f.held, others, self.admission_space(folder), tagged) {
-                    self.dispatch_if(&f.id, Some(crate::scheduler::TAG_STORAGE_FULL), None, |rec, _| {
+                    pass.step(&f.id, Some(crate::scheduler::TAG_STORAGE_FULL), |rec| {
                         (rec.state == State::Paused(r)).then_some(Event::UserResumeBlocked(PauseReason::Storage))
                     });
                     continue;
                 }
-                let (next, _) = self.dispatch(&f.id, Event::GovClear(r));
-                if next == State::Queued {
+                if pass.step(&f.id, None, |_| Some(Event::GovClear(r))) == Some(State::Queued) {
                     writers = rows(self);
                 }
             }
@@ -143,7 +171,7 @@ impl Downloads {
                 if self.state_of(&f.id) == Some(State::Paused(PauseReason::Storage))
                     && resume_fits_space(f.size, f.held, others, self.admission_space(folder), false)
                 {
-                    self.dispatch(&f.id, Event::GovClear(PauseReason::Storage));
+                    pass.step(&f.id, None, |_| Some(Event::GovClear(PauseReason::Storage)));
                     writers = rows(self);
                 }
             }
@@ -157,7 +185,7 @@ impl Downloads {
             for id in ids {
                 let Some(state) = self.state_of(&id) else { continue };
                 if let Some((ev, tag)) = gov_event(state, &self.blocked_for(&id)) {
-                    self.dispatch_blocked(&id, ev, Event::UserPause, Some(tag.as_str()));
+                    pass.step(&id, Some(tag.as_str()), |rec| Some(block_event(rec, ev, Event::UserPause)));
                 }
             }
         }
@@ -179,9 +207,11 @@ impl Downloads {
                     break;
                 }
                 if self.state_of(&id) == Some(State::Queued) {
-                    self.dispatch(&id, Event::SlotFree { gov_allows: true });
+                    pass.step(&id, None, |_| Some(Event::SlotFree { gov_allows: true }));
                 }
             }
         }
+        // Last, with the admission lock let go: a flush can take long, and a resume must not wait behind it.
+        pass.finish();
     }
 }

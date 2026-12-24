@@ -2168,3 +2168,100 @@ fn post_photo_preserves_unmarked_names_and_unknown_types() {
     rec.page_url = None;
     assert_eq!(proposed(&rec, Some("image/png")), "Garden.jpeg");
 }
+
+/// Keeps the runtime's one worker busy until the sender is dropped, so a started download never reaches the network.
+fn hold_worker(rt: &tokio::runtime::Runtime) -> std::sync::mpsc::Sender<()> {
+    let (started, waiting) = std::sync::mpsc::channel();
+    let (release, worker) = std::sync::mpsc::channel::<()>();
+    rt.spawn(async move {
+        started.send(()).unwrap();
+        let _ = worker.recv();
+    });
+    waiting.recv_timeout(Duration::from_secs(5)).unwrap();
+    release
+}
+
+/// Two running, eight waiting, one added to wait for you and one you paused.
+fn put_long_list(rt: &tokio::runtime::Runtime, d: &Arc<Downloads>) {
+    for n in 0..10 {
+        let id = format!("dl_{n}");
+        put(d, &id, if n < 2 { State::Downloading } else { State::Queued }, |r| r.added_at = n);
+        if n < 2 {
+            d.inner.lock().live.get_mut(&id).unwrap().task = Some(rt.spawn(std::future::pending()));
+        }
+    }
+    put(d, "dl_later", State::Queued, |r| r.start_paused = true);
+    put(d, "dl_yours", State::Paused(PauseReason::User), |r| r.paused_tag = Some("user".into()));
+    assert!(d.save());
+}
+
+fn states(d: &Arc<Downloads>) -> Vec<(String, State, Option<String>)> {
+    d.inner.lock().records.values().map(|r| (r.id.clone(), r.state, r.paused_tag.clone())).collect()
+}
+
+fn saved_states(dir: &Path) -> Vec<(String, State, Option<String>)> {
+    let list = parse_store(&std::fs::read(dir.join(STORE_FILE)).unwrap()).records;
+    let mut out: Vec<_> = list.into_iter().map(|r| (r.id, r.state, r.paused_tag)).collect();
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
+}
+
+#[test]
+fn a_rule_pass_writes_the_list_once_however_many_downloads_it_moves() {
+    let (rt, dir) = (rt(), tmp("pass-writes-once"));
+    let d = manager(&rt, &dir, &[]);
+    d.set_target_free(TARGET_NOT_STAGING);
+    d.max_active.store(2, Ordering::Relaxed);
+    let worker = hold_worker(&rt);
+    put_long_list(&rt, &d);
+    let writes = |what: &str, want: u32| {
+        assert_eq!(d.list_writes_test.swap(0, Ordering::Relaxed), want, "{what}");
+        assert_eq!(saved_states(&dir), states(&d), "{what}: the list on disk is behind");
+    };
+    writes("the list itself", 1);
+
+    d.set_blocked(&tags(&["wifi_only"]));
+    assert!((0..10).all(|n| d.state_of(&format!("dl_{n}")) == Some(State::Paused(PauseReason::Network))));
+    assert_eq!(d.state_of("dl_later"), Some(State::Paused(PauseReason::User)));
+    writes("Wi-Fi lost", 1);
+    d.set_blocked(&tags(&["wifi_only"]));
+    writes("the same rule again", 0);
+
+    d.set_blocked(&[]);
+    assert_eq!(states(&d).iter().filter(|(_, s, _)| *s == State::Downloading).count(), 2);
+    assert_eq!(states(&d).iter().filter(|(_, s, _)| *s == State::Queued).count(), 8);
+    writes("Wi-Fi back: eight wait and two start", 1);
+    d.shutdown();
+    drop(worker);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_kill_inside_a_rule_pass_ends_where_the_pass_would_have() {
+    // Until a pass ends the disk holds the list from before it, so a copy of that list is what a kill leaves behind.
+    let hold = crate::engine::STARTUP_HOLD;
+    let (rt, dir) = (rt(), tmp("pass-killed"));
+    let d = manager(&rt, &dir, &[]);
+    d.max_active.store(2, Ordering::Relaxed);
+    let worker = hold_worker(&rt);
+    put_long_list(&rt, &d);
+    for (what, rule) in [("rule-on", &["wifi_only"][..]), ("rule-off", &[][..])] {
+        let left = dir.join(what);
+        std::fs::create_dir_all(&left).unwrap();
+        std::fs::copy(dir.join(STORE_FILE), left.join(STORE_FILE)).unwrap();
+        d.set_blocked(&tags(rule));
+
+        let mut held = tags(rule);
+        held.push(hold.into());
+        let next = Downloads::build(rt.handle().clone(), None, &left, &dir, None, held.clone());
+        next.max_active.store(2, Ordering::Relaxed);
+        next.set_blocked(&held);
+        assert!(next.inner.lock().live.values().all(|l| l.task.is_none()), "{what}: started under the startup hold");
+        next.set_blocked(&tags(rule));
+        assert_eq!(states(&next), states(&d), "{what}");
+        next.shutdown();
+    }
+    d.shutdown();
+    drop(worker);
+    let _ = std::fs::remove_dir_all(&dir);
+}

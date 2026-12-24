@@ -91,6 +91,8 @@ impl Downloads {
             space_test: Mutex::new(None),
             #[cfg(test)]
             side_gap_test: Mutex::new(None),
+            #[cfg(test)]
+            list_writes_test: AtomicU32::new(0),
             admission: Mutex::new(()),
             // Unknown until Kotlin's first figure. Unit tests have no Kotlin to send one, so they start as not staging.
             target_free: std::sync::atomic::AtomicI64::new(if cfg!(test) { TARGET_NOT_STAGING } else { TARGET_UNKNOWN }),
@@ -269,6 +271,8 @@ impl Downloads {
         if std::mem::replace(&mut *self.kept_print.lock(), print) != print {
             self.kept_gen.fetch_add(1, Ordering::SeqCst);
         }
+        #[cfg(test)]
+        self.list_writes_test.fetch_add(1, Ordering::Relaxed);
         let file = StoreFile { version: 1, downloads };
         match serde_json::to_vec(&file) {
             Ok(bytes) => match write_atomic(&self.store_path(), &bytes) {

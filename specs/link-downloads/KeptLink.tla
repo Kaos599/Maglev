@@ -88,8 +88,9 @@ YouAdd(l) ==
   /\ UNCHANGED <<up, bytes, diskSt, diskPath, store, snap, snapLost, forget>>
   /\ good' = GoodAfter
 
-\* The state change that starts a transfer is saved before the transfer runs (dispatch saves, then returns the
-\* effect that starts it), so the list names the file before its first byte.
+\* The list names the file before its first byte: the action that gave the download its link saved it. The step that
+\* starts the transfer is saved after the start (by itself, or at the end of a rule pass that starts several), which
+\* SaveList leaves open here: a kill in between finds the older state with the same path.
 Write ==
   /\ up /\ st = "active" /\ link \in Links /\ diskPath = Path(link)
   /\ bytes \in {"none", Path(link)}
