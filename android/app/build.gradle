@@ -22,11 +22,11 @@ react {
 
     /* Folders */
      //   The root of your project, i.e. where "package.json" lives. Default is '../..'
-     // root = file("../../")
-     //   The folder where the react-native NPM package is. Default is ../../node_modules/react-native
-     // reactNativeDir = file("../../node_modules/react-native")
-     //   The folder where the react-native Codegen package is. Default is ../../node_modules/@react-native/codegen
-     // codegenDir = file("../../node_modules/@react-native/codegen")
+    // root = file("../../")
+    //   The folder where the react-native NPM package is. Default is ../../node_modules/react-native
+    // reactNativeDir = file("../../node_modules/react-native")
+    //   The folder where the react-native Codegen package is. Default is ../../node_modules/@react-native/codegen
+    // codegenDir = file("../../node_modules/@react-native/codegen")
 
     /* Variants */
     //   The list of variants to that are debuggable. For those we're going to
@@ -81,53 +81,16 @@ def enableMinifyInReleaseBuilds = (findProperty('android.enableMinifyInReleaseBu
  */
 def jscFlavor = 'io.github.react-native-community:jsc-android:2026004.+'
 
-// The ABIs a release ships. MAGLEV_ABIS (comma list) narrows the build: CI sets arm64-v8a for pull request
-// builds to skip two thirds of the native compile, and leaves it unset for releases, which build all three.
-def maglevAllAbis = ['armeabi-v7a', 'arm64-v8a', 'x86_64']
-def maglevAbis = (System.getenv("MAGLEV_ABIS") ?: '').split(',').collect { it.trim() }.findAll { it }
-if (maglevAbis.isEmpty()) maglevAbis = maglevAllAbis
-def maglevUnknownAbis = maglevAbis - maglevAllAbis
-if (!maglevUnknownAbis.isEmpty()) {
-    throw new GradleException("MAGLEV_ABIS has unknown ABI(s) ${maglevUnknownAbis}; known ABIs are ${maglevAllAbis}")
-}
-
-// Builds that are not a release (pushes to dev, pull requests, the nightly run) carry MAGLEV_BUILD_LABEL, such
-// as "dev.123" or "pr.45": a versionName suffix and a base versionCode one below the release's. A dev build
-// with the release's code would never see that release as newer; one below always does, and still sits above
-// every earlier release (a minor release is x.y.0, so one below is the previous minor's .99).
-def maglevBuildLabel = (System.getenv("MAGLEV_BUILD_LABEL") ?: '').trim()
-if (maglevBuildLabel && !(maglevBuildLabel ==~ /(dev|pr)\.\d+/)) {
-    throw new GradleException("MAGLEV_BUILD_LABEL \"${maglevBuildLabel}\" must look like dev.123 or pr.45")
-}
-
-// "pr" makes a separate installable app called "Maglev PR" (com.maglev.pr) with debugging hooks;
-// every other value is the real app. How many hooks a pull request build carries is
-// MAGLEV_DEBUG_LEVEL: 0/off none, 1/on the state dump and action receivers, 2/trace also the level
-// marker. Only a pull request build reads it: any other build has level 0 whatever the variable says.
-def maglevAppVariant = (System.getenv("MAGLEV_APP_VARIANT") ?: '').trim().toLowerCase()
-def maglevDebugLevel = 0
-if (maglevAppVariant == 'pr') {
-    def debugLevel = (System.getenv("MAGLEV_DEBUG_LEVEL") ?: '').trim().toLowerCase()
-    maglevDebugLevel = (debugLevel == '0' || debugLevel == 'off') ? 0 : ((debugLevel == '2' || debugLevel == 'trace') ? 2 : 1)
-}
-
 android {
-    // Release signing comes from the environment, so no secret is stored in the repository: CI exports the
-    // keystore path and its three credentials. Without a keystore (local builds, forks, pull requests) the
-    // release build keeps the template's debug key, which still installs.
-    def maglevKeystorePath = System.getenv("MAGLEV_KEYSTORE_PATH")
-    def maglevHasReleaseKey = maglevKeystorePath && new File(maglevKeystorePath).exists()
 
-    // Per-ABI APKs plus a universal one, all from one build.
+    // maglev-abi-splits
     splits {
         abi {
             reset()
             // An app bundle refuses ABI splits (issuetracker 402800800); bundleRelease builds the APK set instead.
             enable !gradle.startParameter.taskNames.any { it.toLowerCase().contains("bundle") }
-            // The universal APK holds every ABI built. With only one it would repeat that ABI's APK under
-            // another versionCode, so a one-ABI build makes just the split APK.
-            universalApk maglevAbis.size() > 1
-            include(*maglevAbis)
+            universalApk false
+            include "arm64-v8a"
         }
     }
 
@@ -138,7 +101,7 @@ android {
             fatal "NewApi"
             abortOnError true
             checkDependencies false
-            // The lint config lives in the repository's plugins/ directory, one level above android/.
+            // Resolved from android/, where Gradle runs (prebuild regenerates it, plugins/ stays).
             lintConfig = file("$rootDir/../plugins/newapi-lint.xml")
             // The text report (build/reports/lint-results-release.txt) is printed into the CI log on failure.
             textReport true
@@ -147,8 +110,7 @@ android {
         }
     }
 
-    // commons-codec arrives with expo-file-system (DigestUtils, Hex). Its Beider-Morse phonetic rule tables are
-    // read only by org.apache.commons.codec.language.bm.*, which nothing here or in expo-file-system uses.
+    // maglev-packaging-excludes
     packaging {
         resources {
             excludes += ["org/apache/commons/codec/language/bm/**"]
@@ -168,14 +130,6 @@ android {
         versionName "1.7"
 
         buildConfigField "String", "REACT_NATIVE_RELEASE_LEVEL", "\"${findProperty('reactNativeReleaseLevel') ?: 'stable'}\""
-
-        // The application id is the only part of a pull request build's identity the manifest's package
-        // names need: the namespace stays com.maglev, and every package name read at run time comes from
-        // context.packageName or the ${applicationId} manifest placeholder, so it follows the suffix.
-        // Two apps with different ids keep separate data, settings, notification channels and work.
-        if (maglevAppVariant == 'pr') {
-            applicationIdSuffix ".pr"
-        }
     }
     signingConfigs {
         debug {
@@ -184,36 +138,21 @@ android {
             keyAlias 'androiddebugkey'
             keyPassword 'android'
         }
-        if (maglevHasReleaseKey) {
-            release {
-                storeFile new File(maglevKeystorePath)
-                storePassword System.getenv("MAGLEV_KEYSTORE_PASSWORD")
-                keyAlias System.getenv("MAGLEV_KEY_ALIAS")
-                keyPassword System.getenv("MAGLEV_KEY_PASSWORD")
-                // v1 is off: minSdk is 24 (Android 7.0), the release that introduced v2.
-                enableV1Signing = false
-                enableV2Signing = true
-                enableV3Signing = true
-            }
-        }
     }
     buildTypes {
         debug {
             signingConfig signingConfigs.debug
         }
         release {
-            // Falls back to the debug key when no release keystore is configured, so a local or pull
-            // request build still produces an installable APK.
-            signingConfig maglevHasReleaseKey ? signingConfigs.release : signingConfigs.debug
+            // Caution! In production, you need to generate your own keystore file.
+            // see https://reactnative.dev/docs/signed-apk-android.
+            signingConfig signingConfigs.debug
             def enableShrinkResources = findProperty('android.enableShrinkResourcesInReleaseBuilds') ?: 'false'
             shrinkResources enableShrinkResources.toBoolean()
             minifyEnabled enableMinifyInReleaseBuilds
             proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
             def enablePngCrunchInRelease = findProperty('android.enablePngCrunchInReleaseBuilds') ?: 'true'
             crunchPngs enablePngCrunchInRelease.toBoolean()
-            if (maglevBuildLabel) {
-                versionNameSuffix "-${maglevBuildLabel}"
-            }
         }
     }
     packagingOptions {
@@ -224,69 +163,6 @@ android {
     }
     androidResources {
         ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:!CVS:!thumbs.db:!picasa.ini:!*~'
-    }
-}
-
-/**
- * The manifest a pull request build merges on top of the app's: the marker that turns on WebView
- * inspection and the two receivers only the shell can call (android.permission.DUMP), plus the
- * level marker at trace. It is generated for one build, never checked in, so the real app's manifest
- * has none of these nodes.
- */
-def prDebugManifestXml(int level) {
-    def lines = [
-        '<?xml version="1.0" encoding="utf-8"?>',
-        '<manifest xmlns:android="http://schemas.android.com/apk/res/android">',
-        '    <application>',
-        '        <meta-data android:name="com.maglev.engine.PR_DEBUG_HOOKS" android:value="true" />',
-    ]
-    if (level >= 2) {
-        lines << '        <meta-data android:name="com.maglev.engine.PR_DEBUG_LEVEL" android:value="2" />'
-    }
-    lines.addAll([
-        '        <receiver android:name="com.maglev.engine.debug.DebugDumpReceiver" android:exported="true" android:permission="android.permission.DUMP">',
-        '            <intent-filter>',
-        '                <action android:name="com.maglev.pr.DEBUG_DUMP" />',
-        '            </intent-filter>',
-        '        </receiver>',
-        '        <receiver android:name="com.maglev.engine.debug.DebugActionReceiver" android:exported="true" android:permission="android.permission.DUMP">',
-        '            <intent-filter>',
-        '                <action android:name="com.maglev.pr.DEBUG_ACTION" />',
-        '            </intent-filter>',
-        '        </receiver>',
-        '    </application>',
-        '</manifest>',
-    ])
-    return lines.join('\n') + '\n'
-}
-
-// A pull request build is a separate app: "Maglev PR" as the launcher name and, above level 0, the
-// debug manifest. Both are added only when MAGLEV_APP_VARIANT=pr, so the real app keeps its name and
-// its manifest carries no hook at any level.
-if (maglevAppVariant == 'pr') {
-    def prRes = file('src/pr/res')
-    def prDebugManifest = layout.buildDirectory.file('generated/prDebug/AndroidManifest.xml').get().asFile
-    // The name applies to every build type, so a local debug build is told apart too.
-    ['debug', 'release'].each { type ->
-        android.sourceSets.getByName(type).res.srcDir prRes
-    }
-    if (maglevDebugLevel > 0) {
-        def writePrDebugManifest = tasks.register('writePrDebugManifest') {
-            def out = prDebugManifest
-            def text = prDebugManifestXml(maglevDebugLevel)
-            // The level is the only input: a build with another one rewrites the file instead of
-            // reusing the previous build's manifest.
-            inputs.property('level', maglevDebugLevel)
-            outputs.file(out)
-            doLast {
-                out.parentFile.mkdirs()
-                out.text = text
-            }
-        }
-        // Only the release build gets the hooks: that is the APK CI hands out. The debug source set
-        // keeps its own manifest (cleartext traffic, SYSTEM_ALERT_WINDOW), which srcFile would replace.
-        android.sourceSets.getByName('release').manifest.srcFile prDebugManifest
-        tasks.matching { it.name ==~ /processRelease.*Manifest/ }.configureEach { dependsOn writePrDebugManifest }
     }
 }
 
@@ -339,14 +215,37 @@ dependencies {
     }
 }
 
-// youtubedl-android ships its Python runtime as lib/<abi>/libpython.zip.so (a zip, not a library). Some of what
-// is inside never runs, so scripts/slim-python-runtime.py rewrites the file without it and holds the list of
-// removed entries with the reason each is safe. The hook sits at the end of mergeDebugNativeLibs and
-// mergeReleaseNativeLibs: that task collects the AAR's jniLibs, and the strip and package tasks (APK and
-// bundle) read its output. The rewrite is idempotent, so an up-to-date or cached task is fine. The build stops
-// when no libpython.zip.so is found, when python3 is missing, or when the script refuses: shipping the full
-// runtime without notice would hide a changed layout.
-def maglevSlimPython = file("$rootDir/../scripts/slim-python-runtime.py")
+// maglev-pr-build
+android {
+    defaultConfig {
+        applicationIdSuffix ".pr"
+    }
+}
+
+// maglev-release-signing
+def maglevKeystorePath = System.getenv("MAGLEV_KEYSTORE_PATH")
+if (maglevKeystorePath && new File(maglevKeystorePath).exists()) {
+    android {
+        signingConfigs {
+            release {
+                storeFile new File(maglevKeystorePath)
+                storePassword System.getenv("MAGLEV_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("MAGLEV_KEY_ALIAS")
+                keyPassword System.getenv("MAGLEV_KEY_PASSWORD")
+                enableV1Signing = false
+                enableV2Signing = true
+                enableV3Signing = true
+            }
+        }
+        buildTypes {
+            release {
+                signingConfig signingConfigs.release
+            }
+        }
+    }
+}
+
+// maglev-slim-python
 tasks.matching { it.name ==~ /merge(Debug|Release)NativeLibs/ }.configureEach { mergeTask ->
     mergeTask.doLast {
         def runtimes = []
@@ -354,12 +253,12 @@ tasks.matching { it.name ==~ /merge(Debug|Release)NativeLibs/ }.configureEach { 
             if (root.directory) root.eachFileRecurse { f -> if (f.name == 'libpython.zip.so') runtimes << f }
         }
         if (runtimes.isEmpty()) {
-            throw new GradleException("slim-python: no libpython.zip.so in the output of ${mergeTask.path}; the youtubedl-android layout changed, so update the slim-python hook in android/app/build.gradle")
+            throw new GradleException("slim-python: no libpython.zip.so in the output of ${mergeTask.path}; the youtubedl-android layout changed, so update plugins/withSizeReduction.js")
         }
         runtimes.each { f ->
             def proc
             try {
-                proc = new ProcessBuilder(['python3', '-I', maglevSlimPython.absolutePath, 'rewrite', f.absolutePath]).redirectErrorStream(true).start()
+                proc = new ProcessBuilder(['python3', '-I', "/Users/hd/OS/Maglev/scripts/slim-python-runtime.py", 'rewrite', f.absolutePath]).redirectErrorStream(true).start()
             } catch (IOException e) {
                 throw new GradleException("slim-python: could not start python3: ${e.message}")
             }
@@ -370,16 +269,13 @@ tasks.matching { it.name ==~ /merge(Debug|Release)NativeLibs/ }.configureEach { 
     }
 }
 
-// One scheme for every output: versionCode = base * 10 + ABI digit. Split APKs get their ABI digit; the
-// universal APK and the app bundle (which bundletool turns into the store APK set) get digit 0. Android
-// refuses an install whose versionCode is lower than the installed one, so every channel shares one scheme.
-// See https://developer.android.com/build/configure-apk-splits#version-codes-for-multiple-apks
+// maglev-abi-splits-versioncodes
 def abiCodes = ["armeabi-v7a": 1, "x86_64": 3, "arm64-v8a": 4]
 androidComponents {
     onVariants(selector().all()) { variant ->
         variant.outputs.each { output ->
             def abiFilter = output.filters.find { it.filterType.name() == "ABI" }
-            def base = output.versionCode.getOrElse(1) - (maglevBuildLabel ? 1 : 0)
+            def base = output.versionCode.getOrElse(1)
             output.versionCode.set(base * 10 + abiCodes.get(abiFilter?.identifier, 0))
         }
     }

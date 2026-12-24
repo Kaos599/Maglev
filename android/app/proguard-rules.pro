@@ -13,10 +13,7 @@
 
 # Add any project specific keep options here:
 
-# R8 runs in release builds (android.enableMinifyInReleaseBuilds). Rust looks these classes and methods up
-# by name through JNI, and R8 sees no direct use, so without these rules a release APK loses the bridge.
-# The same entry points are also kept by the engine module's consumer-rules.pro; the wildcard below covers
-# the rest of the engine classes, and androidx.webkit is kept by name because the WebView bridge reflects on it.
+# maglev-size-reduction
 -keep class com.maglev.engine.** { *; }
 -keepnames class androidx.webkit.**
 -keepclassmembers class * {

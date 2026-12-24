@@ -1,5 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- The launcher label; the engine manifest's icon aliases also read it. -->
-    <string name="app_name">Maglev</string>
+  <string name="app_name">Maglev PR</string>
+  <string name="expo_splash_screen_resize_mode" translatable="false">contain</string>
 </resources>

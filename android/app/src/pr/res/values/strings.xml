@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <!-- Only a pull request build reads this res/ dir (android/app/build.gradle): it installs next
-         to the real app, so it needs its own name in the launcher. -->
-    <string name="app_name">Maglev PR</string>
-    <!-- The PR build installs next to the real app, so it listens on its own port (6882) by default.
-         PlatformModulePart.appConfig() exposes it as extra.defaultListenPort, which the settings store reads. -->
-    <integer name="maglev_default_listen_port">6882</integer>
-</resources>

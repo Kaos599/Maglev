@@ -1,6 +1,6 @@
-<?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- The window behind the first React frame. Must stay Void (#05070A), the default mode background
-         in constants/theme.ts: the saved theme lives in SQLite and cannot be read before the window exists. -->
-    <color name="maglev_window_background">#05070A</color>
+  <color name="splashscreen_background">#05070A</color>
+  <color name="iconBackground">#0B2A30</color>
+  <color name="colorPrimary">#023c69</color>
+  <color name="maglev_window_background">#05070A</color>
 </resources>
