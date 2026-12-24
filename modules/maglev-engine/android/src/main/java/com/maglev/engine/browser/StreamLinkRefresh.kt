@@ -188,16 +188,15 @@ object StreamLinkRefresh {
  * The payload is the real script with every word swapped for its index in the word list, written in base [a].
  */
 object PackedScript {
-    // Only the short tail after the payload is matched with a regex. A regex over the quoted payload itself recurses
-    // once per character in java.util.regex and overflows the stack on a real player script (tens of KB).
-    private val argsRe = Regex("""\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*'""")
+    // Read by hand, not with a regex. One over the quoted payload recurses once per character in java.util.regex and
+    // overflows the stack on a real player script (tens of KB); a search for the arguments runs on to the end of the page
+    // for every script that has none; and on Android each new match takes the whole text again.
     private const val SPLIT = ".split('|')"
     /** Characters all scripts of one page may unpack to. A few long words used often grow without end; a player script is far smaller. */
     private const val MAX_UNPACKED = 4_000_000
-    private val wordRe = Regex("""\b\w+\b""")
 
-    /** The packed scripts found in [text], unpacked, up to [MAX_UNPACKED] characters in all. Never throws. */
-    fun unpackAll(text: String): List<String> {
+    /** The packed scripts found in [text], unpacked, up to [MAX_UNPACKED] characters in all. Each part of [text] is read a fixed number of times. Never throws. */
+    fun unpackAll(text: CharSequence): List<String> {
         val out = ArrayList<String>()
         var left = MAX_UNPACKED
         var from = 0
@@ -206,12 +205,9 @@ object PackedScript {
             if (start < 0) break
             from = start + 3
             val payloadEnd = quoteEnd(text, start + 3) ?: continue
-            val args = argsRe.find(text, payloadEnd + 1)?.takeIf { it.range.first == payloadEnd + 1 } ?: continue
-            val wordsStart = args.range.last + 1
+            val (base, count, wordsStart) = argsAt(text, payloadEnd + 1) ?: continue
             val wordsEnd = quoteEnd(text, wordsStart) ?: continue
             if (!text.startsWith(SPLIT, wordsEnd + 1)) continue
-            val base = args.groupValues[1].toIntOrNull() ?: continue
-            val count = args.groupValues[2].toIntOrNull() ?: continue
             if (base !in 2..95 || count !in 0..200_000) continue
             val words = unescapeJs(text.substring(wordsStart, wordsEnd)).split('|')
             // Past the limit the rest of the page's scripts are left packed too, so many such scripts cost no more than one.
@@ -224,7 +220,7 @@ object PackedScript {
     }
 
     /** The index of the `'` that closes a single-quoted JS string whose body starts at [from], skipping `\` escapes. */
-    private fun quoteEnd(s: String, from: Int): Int? {
+    private fun quoteEnd(s: CharSequence, from: Int): Int? {
         var i = from
         while (i < s.length) {
             when (s[i]) {
@@ -235,6 +231,33 @@ object PackedScript {
         }
         return null
     }
+
+    /** The base, the count and where the word list starts, when `, base, count, '` stands at [from]; else null. */
+    private fun argsAt(s: CharSequence, from: Int): Triple<Int, Int, Int>? {
+        var i = from
+        fun skipSpaces() {
+            while (i < s.length && s[i].isWhitespace()) i++
+        }
+        fun take(c: Char): Boolean {
+            skipSpaces()
+            if (i >= s.length || s[i] != c) return false
+            i++
+            return true
+        }
+        fun number(): Int? {
+            skipSpaces()
+            val start = i
+            while (i < s.length && s[i] in '0'..'9') i++
+            return s.substring(start, i).toIntOrNull()
+        }
+        if (!take(',')) return null
+        val base = number() ?: return null
+        if (!take(',')) return null
+        val count = number() ?: return null
+        return if (take(',') && take('\'')) Triple(base, count, i) else null
+    }
+
+    private fun isWordChar(c: Char): Boolean = c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c == '_'
 
     /** Index in the packer's alphabet: digits, then lowercase, then (from 36 up) the characters from code 65 on. */
     private fun encode(n: Int, base: Int): String {
@@ -251,15 +274,17 @@ object PackedScript {
             dict[encode(i, base)] = if (w.isEmpty()) encode(i, base) else w
         }
         val out = StringBuilder()
-        var at = 0
-        for (m in wordRe.findAll(payload)) {
-            val word = dict[m.value] ?: m.value
-            if (out.length + (m.range.first - at) + word.length > max) return null
-            out.append(payload, at, m.range.first).append(word)
-            at = m.range.last + 1
+        var i = 0
+        while (i < payload.length) {
+            val start = i
+            val inWord = isWordChar(payload[i])
+            while (i < payload.length && isWordChar(payload[i]) == inWord) i++
+            val run = payload.substring(start, i)
+            val piece = if (inWord) dict[run] ?: run else run
+            if (out.length + piece.length > max) return null
+            out.append(piece)
         }
-        if (out.length + (payload.length - at) > max) return null
-        return out.append(payload, at, payload.length).toString()
+        return out.toString()
     }
 
     private fun unescapeJs(s: String): String {

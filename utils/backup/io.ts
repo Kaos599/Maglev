@@ -33,7 +33,7 @@ import { buildStatsSection } from '../stats/backup';
 import { backupFileName, buildBackup, serializeBackup } from './export';
 import { parseBackup, type ParseResult } from './migrate';
 import { restoreBackup, restoreVideoQuality, type RemovedSecret, type RestoreResult } from './import';
-import { PREF_KEYS, isPlainObject, type Backup, type BackupPart, type PrefKey, type RestorePart } from './format';
+import { PREF_KEYS, hasUrlSecret, isPlainObject, type Backup, type BackupPart, type PrefKey, type RestorePart } from './format';
 
 const LAST_BACKUP_KEY = 'maglev.backup.lastAt.v1';
 
@@ -138,8 +138,8 @@ export async function pickBackup(): Promise<ReadOutcome> {
 }
 
 /**
- * Hands one pref to the store that owns it, so it is normalised and the screens update. Returns the saved secret it had to
- * remove, if any, so the restore can say so.
+ * Hands one pref to the store that owns it, so it is normalised and the screens update. Returns the secret that had to be
+ * left out, if any, so the restore can say so.
  */
 export function applyPref(key: PrefKey, value: unknown): RemovedSecret | void {
   switch (key) {
@@ -154,8 +154,13 @@ export function applyPref(key: PrefKey, value: unknown): RemovedSecret | void {
     }
     case PREF_KEYS.feeds:
       if (Array.isArray(value)) {
-        saveFeeds(value.filter((f) => isPlainObject(f) && typeof f.id === 'string' && typeof f.url === 'string' && typeof f.name === 'string') as ReturnType<typeof loadFeeds>);
+        const feeds = value.filter((f) => isPlainObject(f) && typeof f.id === 'string' && typeof f.url === 'string' && typeof f.name === 'string') as (ReturnType<typeof loadFeeds>[number] & { needsLink?: unknown })[];
+        // A file from an older release has no mark: there, the feed this phone has shows whether its link held a key.
+        const keyed = new Set(loadFeeds().filter((f) => hasUrlSecret(f.url)).map((f) => f.id));
+        const lost = feeds.some((f) => f.needsLink === true || (keyed.has(f.id) && !hasUrlSecret(f.url)));
+        saveFeeds(feeds.map(({ needsLink: _n, ...f }) => f));
         refreshFeedsNewCountFromStorage();
+        if (lost) return 'feedKey';
       }
       return;
     case PREF_KEYS.feedAutomation:
@@ -223,10 +228,9 @@ export function applyPref(key: PrefKey, value: unknown): RemovedSecret | void {
     case PREF_KEYS.assistant: {
       const { change, keyRemoved } = restoreAssistantPrefs(assistantPrefs.get(), value);
       assistantPrefs.update(change);
-      if (!keyRemoved) return;
-      // No longer in use from here on; the stored copy goes too.
-      void assistantPrefs.removeKey();
-      return 'assistantKey';
+      // Not in use from here on, so nothing may stay stored: also a key the prefs had already stopped naming.
+      if (change.keyRef === null) void assistantPrefs.removeKey();
+      return keyRemoved ? 'assistantKey' : undefined;
     }
   }
 }

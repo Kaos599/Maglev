@@ -147,9 +147,18 @@ export function isSecretField(name: string, value: unknown): boolean {
   return isSecretName(name) && typeof value !== 'boolean' && typeof value !== 'number' && value != null;
 }
 
+const URL_PARTS = /^([a-z][a-z0-9+.-]*:\/\/)([^/?#]*)([^?#]*)(\?[^#]*)?(#.*)?$/i;
+const isSecretPair = (pair: string): boolean => SECRET_PARAM.test(decodeSafe(pair.split('=')[0]));
+
+/** True for a URL that carries something scrubUrl removes. */
+export function hasUrlSecret(url: unknown): boolean {
+  const m = typeof url === 'string' ? URL_PARTS.exec(url.trim()) : null;
+  return !!m && (m[2].includes('@') || (m[4] ?? '').slice(1).split('&').some(isSecretPair));
+}
+
 /** Removes a user name, a password and secret-looking query parameters from a URL. Not a URL: returned as is. */
 export function scrubUrl(url: string): string {
-  const m = /^([a-z][a-z0-9+.-]*:\/\/)([^/?#]*)([^?#]*)(\?[^#]*)?(#.*)?$/i.exec(url.trim());
+  const m = URL_PARTS.exec(url.trim());
   if (!m) return url;
   const host = m[2].includes('@') ? m[2].slice(m[2].lastIndexOf('@') + 1) : m[2];
   let query = '';
@@ -157,7 +166,7 @@ export function scrubUrl(url: string): string {
     const kept = m[4]
       .slice(1)
       .split('&')
-      .filter((pair) => pair && !SECRET_PARAM.test(decodeSafe(pair.split('=')[0])));
+      .filter((pair) => pair && !isSecretPair(pair));
     query = kept.length ? `?${kept.join('&')}` : '';
   }
   return `${m[1]}${host}${m[3]}${query}${m[5] ?? ''}`;
@@ -187,6 +196,16 @@ export function scrubSecrets<T>(value: T, key = ''): T {
   }
   if (typeof value === 'string' && (/^url$/i.test(key) || (LOOKS_LIKE_URL.test(value.trim()) && !/\s/.test(value.trim())))) return scrubUrl(value) as unknown as T;
   return value;
+}
+
+/**
+ * One pref without its secrets. A feed whose link lost its private key is marked `needsLink`, so a restore can say that
+ * the link is needed again.
+ */
+export function scrubPref(key: PrefKey, value: unknown): unknown {
+  const clean = scrubSecrets(value);
+  if (key !== PREF_KEYS.feeds || !Array.isArray(value)) return clean;
+  return (clean as unknown[]).map((f, i) => (isPlainObject(f) && hasUrlSecret(value[i].url) ? { ...f, needsLink: true } : f));
 }
 
 // ---- Device-bound settings -----------------------------------------------------------------
