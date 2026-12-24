@@ -389,6 +389,14 @@ async function main() {
     f.tick(5000);
     assert.deepStrictEqual(f.said.map((m) => [m.u, m.s]), [[[cdn + 'clip.mp4'], []]]);
   });
+  check('a player that fails loses its mark', () => {
+    const f = openFrame(assemble), video = media('VIDEO', cdn + 'clip.mp4');
+    f.play(video);
+    video.error = { code: 2 };
+    f.fire(video, 'error');
+    f.tick(5000);
+    assert.deepStrictEqual(f.last(), [[], []]);
+  });
   check('endless toggling sends at most one message a second', () => {
     const f = openFrame(assemble), video = media('VIDEO', cdn + 'clip.mp4', { readyState: 4 });
     for (let i = 0; i < 1000; i++) { video.paused = i % 2 === 1; f.fire(video, video.paused ? 'pause' : 'play'); f.tick(7); }

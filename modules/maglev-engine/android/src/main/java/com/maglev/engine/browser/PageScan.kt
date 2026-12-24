@@ -565,7 +565,7 @@ object StreamSniff {
     }
     function forget(el){
       players.delete(el);
-      ['pause', 'ended', 'emptied'].forEach(function(k){ el.removeEventListener(k, follow); });
+      ['pause', 'ended', 'emptied', 'error'].forEach(function(k){ el.removeEventListener(k, follow); });
     }
     function follow(ev){
       var el = ev.target;
@@ -576,7 +576,7 @@ object StreamSniff {
         if (players.size >= 32) { crowded = true; return; }
         players.add(el);
         // A player taken off the page still pauses, but the document no longer hears it.
-        ['pause', 'ended', 'emptied'].forEach(function(k){ el.addEventListener(k, follow); });
+        ['pause', 'ended', 'emptied', 'error'].forEach(function(k){ el.addEventListener(k, follow); });
       }
       if (isBlob(u) && !opened.has(u)) {
         if (opened.size >= 50) opened.delete(opened.keys().next().value);
@@ -670,7 +670,7 @@ object StreamSniff {
       told = now;
       send({ t: 'p', n: owner, u: urls, s: streams });
     }
-    ['loadstart', 'playing', 'pause', 'ended', 'emptied'].forEach(function(k){ document.addEventListener(k, follow, true); });
+    ['loadstart', 'playing', 'pause', 'ended', 'emptied', 'error'].forEach(function(k){ document.addEventListener(k, follow, true); });
     return {
       follow: follow,
       heard: heard,
