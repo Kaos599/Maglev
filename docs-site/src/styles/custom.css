@@ -324,6 +324,12 @@ h1#_top {
   max-width: 100%;
 }
 
+/* A wrapper added around an HTML heading keeps a line to itself, even right under another heading. */
+.sl-markdown-content .sl-heading-wrapper.maglev-own-line {
+  display: flex;
+  width: fit-content;
+}
+
 /* A release note's h4 is a label under its version, so it takes its own line. */
 .sl-markdown-content .sl-heading-wrapper.level-h4 {
   display: flex;
@@ -639,6 +645,8 @@ h1#_top {
 }
 
 .maglev-md-copy {
+  /* No paragraph spacing above it when it follows the heading directly. */
+  margin: 0;
   /* Never squeezed by a long heading, and above the anchor's widened tap area. */
   position: relative;
   flex: none;

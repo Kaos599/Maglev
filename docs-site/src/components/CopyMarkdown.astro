@@ -239,7 +239,7 @@ const clientStrings = {
             let wrapper = heading.parentElement;
             if (!wrapper.classList.contains('sl-heading-wrapper')) {
               wrapper = document.createElement('div');
-              wrapper.className = `sl-heading-wrapper level-h${level}`;
+              wrapper.className = `sl-heading-wrapper maglev-own-line level-h${level}`;
               heading.before(wrapper);
               wrapper.append(heading);
             }
