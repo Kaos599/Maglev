@@ -646,6 +646,13 @@ function judgeFooterList(allow, found) {
     ['a red button on the Cancel side', `<Sheet><ButtonPair>${quiet}<Button label="Remove" variant="danger" /></ButtonPair></Sheet>`, 'a button below the main action'],
     ['keepOrder with the main button first', `<Sheet><ButtonPair keepOrder>${primary}${quiet}</ButtonPair></Sheet>`, 'a button below the main action'],
     ['keepOrder with Cancel then the main button', `<Sheet><ButtonPair keepOrder>${quiet}${primary}</ButtonPair></Sheet>`, null],
+    ['a filled variant the check cannot read', `<Sheet>{list.map((b) => <Button variant={b.variant} />)}${quiet}</Sheet>`, 'a button below the main action'],
+    ['a variant held "as const"', `<Sheet><Button variant={'primary' as const} />${quiet}</Sheet>`, 'a button below the main action'],
+    ['a variant held in a variable', `<Sheet><Button variant={kind} />${quiet}</Sheet>`, 'a button below the main action'],
+    ['a button behind ||', `<Sheet>${primary}{busy || ${quiet}}</Sheet>`, 'a button below the main action'],
+    ['a FloatingSheet', `<FloatingSheet><Button variant="danger" />${quiet}</FloatingSheet>`, 'a button below the main action'],
+    ['a state and its opposite', `<Sheet>{s === 'a' && ${primary}}{s !== 'a' && ${primary}}</Sheet>`, null],
+    ['one main button per step number', `<Sheet>{step === 1 && ${primary}}{step === 2 && ${primary}}</Sheet>`, null],
   ];
   const problems = [];
   for (const [name, jsx, want] of samples) {
