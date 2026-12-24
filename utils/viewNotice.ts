@@ -12,6 +12,24 @@ export function viewNoticeMs(recommended: number | null | undefined, screenReade
   return undoWindowMs(recommended, screenReader ? VIEW_NOTICE_READER_MS : VIEW_NOTICE_MS);
 }
 
+/** A part of the screen the notice must not cover, in dp above the bottom of the window. */
+export interface NoticeSpan {
+  low: number;
+  high: number;
+}
+
+/**
+ * How far up the notice sits: its usual `bottom`, or `gap` above whatever is at its height, however many are stacked
+ * there. Only heights count, so it holds for either side of the screen and both text directions.
+ */
+export function noticeBottom(bottom: number, height: number, spans: readonly NoticeSpan[], gap: number): number {
+  let at = bottom;
+  for (const s of [...spans].sort((a, b) => a.low - b.low)) {
+    if (at < s.high + gap && at + height + gap > s.low) at = s.high + gap;
+  }
+  return at;
+}
+
 /** How far (dp), or how fast (dp/s), a sideways swipe has to go to dismiss. */
 const SWIPE_DISTANCE = 60;
 const SWIPE_VELOCITY = 600;

@@ -60,6 +60,18 @@ check(/showNotice\(queuedNotice\(\)\)/.test(read('components/browser/StreamSheet
   check(/mobile data/.test(oneTapAddNote({ sizeBytes: 1.5e9, onMetered: true, wifiOnly: false }) || ''), 'oneTapAddNote: metered shows size line');
   check(oneTapAddNote({ sizeBytes: null, onMetered: true, wifiOnly: false }) === null, 'oneTapAddNote: unknown size gives no note');
   check(read('utils/addChecks.ts').includes('mobileDataLine'), 'oneTapAddNote reuses mobileDataLine');
+  // Where the notice sits: above anything floating at its height. All in dp above the bottom of the window.
+  const lift = v?.noticeBottom ?? (() => NaN);
+  check(lift(80, 44, [], 8) === 80, 'nothing floating: the notice keeps its place');
+  check(lift(80, 44, [{ low: 76, high: 120 }], 8) === 128, 'it goes above the Files button or add button at its height');
+  check(lift(80, 44, [{ low: 300, high: 344 }], 8) === 80, 'a button dragged higher up moves nothing');
+  check(lift(80, 44, [{ low: 0, high: 60 }], 8) === 80, 'something wholly below moves nothing');
+  check(lift(80, 44, [{ low: 128, high: 172 }], 8) === 180, 'a button just above, inside the gap, is cleared too');
+  check(lift(80, 90, [{ low: 160, high: 204 }], 8) === 212, 'a tall notice (large text) is measured, not assumed');
+  check(lift(80, 44, [{ low: 150, high: 200 }, { low: 76, high: 120 }], 8) === 208, 'lifting past one does not land on the next');
+  check(/noticeBottom\(/.test(host) && /readNoticeObstacles\(/.test(host), 'NoticeHost asks what floats at its height');
+  for (const f of ['components/browser/FilesButton.tsx', 'components/FloatingActionButton.tsx', 'components/transfers/BulkBar.tsx'])
+    check(/useNoticeObstacle\(/.test(read(f)), `${f} tells the notice where it is`);
   if (failed) { console.log(`${failed} failed`); process.exit(1); }
   console.log('all ok');
 })();

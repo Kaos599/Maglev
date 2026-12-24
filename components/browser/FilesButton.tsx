@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import { AccessibilityInfo, I18nManager, StyleSheet, Text, View, type AccessibilityActionEvent, type LayoutChangeEvent } from 'react-native';
 import { GestureDetector, useExclusiveGestures, usePanGesture, useTapGesture } from 'react-native-gesture-handler';
 import Animated, { cancelAnimation, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
@@ -9,6 +9,7 @@ import { haptic } from '../../constants/haptics';
 import { foundTray } from '../../constants/copy';
 import { Button } from '../ui';
 import { useMotion } from '../ui/useMotion';
+import { useNoticeObstacle } from '../ui/noticeObstacles';
 import { clampPoint, otherSide, pointToSpot, spotToPoint, type FilesButtonSpot, type Size } from '../../utils/browser/filesButton';
 
 export interface FilesButtonProps {
@@ -71,6 +72,17 @@ export function FilesButton({ label, accessibilityLabel, showButton, spot, onMov
   const still = useSharedValue(disabled);
   const ready = area.w > 0 && area.h > 0 && group.w > 0 && group.h > 0;
   const place = onScreen(spot);
+  // The app's notice stays clear of the button and the chip beside it, wherever they rest.
+  const areaRef = useRef<ComponentRef<typeof View>>(null);
+  useNoticeObstacle(
+    areaRef,
+    (areaY) => {
+      if (!ready) return null;
+      const top = areaY + spotToPoint(place, area, group, EDGE).y;
+      return { top, bottom: top + group.h };
+    },
+    `${ready}:${spot.y}:${area.h}:${group.h}`,
+  );
 
   // Tap and screen reader callbacks run on the JS thread and read the latest values through a ref.
   const live = useRef({ onMove, onOpen, settleTo: null as FilesButtonSpot | null });
@@ -188,6 +200,8 @@ export function FilesButton({ label, accessibilityLabel, showButton, spot, onMov
 
   return (
     <View
+      ref={areaRef}
+      collapsable={false}
       style={styles.area}
       pointerEvents="box-none"
       onLayout={(e: LayoutChangeEvent) => {
