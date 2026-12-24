@@ -72,7 +72,7 @@ function layout({ cache = true, pathname = '/', onboarded = true } = {}) {
     SplashScreen: { preventAutoHideAsync: async () => {}, hideAsync: async () => {} },
     lazyHost: () => 'NewsSync', installGlobalHandler() {}, setCurrentRoute() {}, afterFirstFrame: () => () => {},
     privateSession: { wipe() {} }, endPrivateSiteChoices() {}, watchRollup() {},
-    syncScheduleToNative() {}, syncFeedAutomationToNative() {},
+    syncScheduleToNative() {}, syncFeedAutomationToNative() {}, syncWatchTask() {},
     restartStalledStart: async () => { restarts.push(now); return restartWorks; },
   });
   function find(node, predicate) {
