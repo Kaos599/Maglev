@@ -56,7 +56,7 @@ async function main() {
   assert.match(lookup, /check_debrid_source\(source\)\?;[\s\S]*debrid_token[\s\S]*client\(\)\.look/);
   // The key field sits on a sheet, so it takes the sunken fill every other sheet field uses.
   const keySheet = fs.readFileSync(path.join(__dirname, '../components/settings/DebridAccountSheet.tsx'), 'utf8');
-  assert.match(keySheet.slice(keySheet.indexOf('<TextField')), /^<TextField[\s\S]{0,400}?\bonSurface\b/, 'the debrid key field uses onSurface');
+  assert.match(keySheet.slice(keySheet.indexOf('<TextField'), keySheet.indexOf('returnKeyType="done"')), /\n\s+onSurface\n/, 'the debrid key field uses onSurface');
   console.log('private debrid guards: ok');
 }
 main().catch((error) => { console.error(error); process.exitCode = 1; });

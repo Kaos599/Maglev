@@ -112,7 +112,7 @@ export const notices = {
   },
   /** app/(tabs)/search.tsx */
   search: {
-    noTracker: "The indexer didn't supply a tracker.",
+    noTracker: "The source didn't supply a tracker.",
     insecureLink: "This link isn't secure, so Maglev won't download it.",
     following: (title: string | number) => `Following ${toName(title)}.`,
     alreadyFollowing: (title: string | number) => `Already following ${toName(title)}.`,
