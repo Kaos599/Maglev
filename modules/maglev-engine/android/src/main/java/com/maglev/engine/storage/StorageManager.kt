@@ -38,11 +38,25 @@ object StorageManager {
 
     private fun prefs(c: Context) = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    /** App-private staging root. Seeding continues from here for staging-mode torrents. */
-    fun stagingDir(context: Context): File {
-        val base = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir
-        return File(base, "Staging").also { it.mkdirs() }
+    // The staging root in shared storage. Null until Android first gives that folder.
+    @Volatile private var sharedStaging: String? = null
+
+    private fun locateStaging(context: Context): File {
+        val shared = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)?.let { File(it, "Staging") }
+        // The private stand-in is never remembered: shared storage can come up a moment later. Once a writer had to use
+        // it, what was remembered goes too, or the files written there would not count as staged.
+        sharedStaging = shared?.absolutePath
+        return shared ?: File(context.filesDir, "Staging")
     }
+
+    /** App-private staging root. Seeding continues from here for staging-mode torrents. */
+    fun stagingDir(context: Context): File = locateStaging(context).also { it.mkdirs() }
+
+    /**
+     * The path of [stagingDir], to compare with and never to write in. Android answers the lookup with a call to another
+     * process and a look at the folder, and the poll asks several times for every finished row, so the answer is kept.
+     */
+    fun stagingRoot(context: Context): String = sharedStaging ?: locateStaging(context).absolutePath
 
     fun sessionDir(context: Context): File = File(context.filesDir, "session").also { it.mkdirs() }
 
@@ -289,7 +303,7 @@ object StorageManager {
     /** Keep torrent subdirectories on the same tree. A missing binding must never follow Settings. */
     fun pickedKey(context: Context, folder: String): String? {
         if (!maybeBound(folder)) return null
-        val root = stagingDir(context).absolutePath
+        val root = stagingRoot(context)
         return pickedKey(root, folder) ?: DebridDestination.key(root, folder)
     }
 
@@ -300,7 +314,7 @@ object StorageManager {
 
     fun copyTree(context: Context, folder: String): String? {
         if (!maybeBound(folder)) return customUri(context)
-        return resolveTree(stagingDir(context).absolutePath, folder, debridTree(context, folder, customUri(context))) {
+        return resolveTree(stagingRoot(context), folder, debridTree(context, folder, customUri(context))) {
             prefs(context).getString("picked:$it", null)
         }
     }
@@ -330,7 +344,7 @@ object StorageManager {
     fun customUri(context: Context): String? = prefs(context).getString(KEY_URI, null)
     /** A one-off picker can bind a private subfolder independently of the default. */
     fun selectedDownloadTree(context: Context, folder: String): String? =
-        DownloadTree.selected(stagingDir(context).absolutePath, folder, customUri(context)) {
+        DownloadTree.selected(stagingRoot(context), folder, customUri(context)) {
             prefs(context).getString("picked:$it", null)
         }
 
@@ -352,7 +366,7 @@ object StorageManager {
     fun customName(context: Context): String? = prefs(context).getString(KEY_NAME, null)
 
     fun isStagingPath(context: Context, outputFolder: String): Boolean {
-        val root = stagingDir(context).absolutePath
+        val root = stagingRoot(context)
         return outputFolder == root || outputFolder.startsWith(root + File.separator)
     }
 
@@ -714,7 +728,7 @@ object StorageManager {
     internal fun debridFolder(context: Context, requested: String? = null): String? {
         if (!requested.isNullOrBlank() && !isStagingPath(context, requested)) return requested
         // A folder picked for this add alone: the job keeps its tree, whatever Settings says.
-        val picked = requested?.takeIf { pickedKey(stagingDir(context).absolutePath, it) != null }
+        val picked = requested?.takeIf { pickedKey(stagingRoot(context), it) != null }
         val target = activeTarget(context)
         if (picked == null) {
             if (requested != null && requested != target.path) return null
@@ -729,7 +743,7 @@ object StorageManager {
     }
 
     internal fun debridTree(context: Context, folder: String, fallback: String?): String? =
-        DebridDestination.admittedTree(stagingDir(context).absolutePath, folder, fallback) {
+        DebridDestination.admittedTree(stagingRoot(context), folder, fallback) {
             prefs(context).getString(DebridDestination.TREE + it, null)
         }
 
