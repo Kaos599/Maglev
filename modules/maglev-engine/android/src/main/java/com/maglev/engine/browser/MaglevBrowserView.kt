@@ -2174,6 +2174,10 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             return
         }
         val url = m.url ?: return
+        if (m.media != null) {
+            onMediaLoaded(url, m.media)
+            return
+        }
         val c = FoundClassifier.classifyByMime(url, m.mime) ?: return
         if (!sniffGate.admit(url)) return
         if (c.stream == "hls") hlsSeen = true
@@ -2185,6 +2189,21 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         if (prBuild && active && mediaInspection && !privateMode && !privateDocument) Log.i("MaglevMedia", "stream found by type kind=${c.stream} main=$isMainFrame")
         if (loadFailed) return
         tracker.setPageUserAgents(null, currentUserAgent)
+        synchronized(sniffed) { if (sniffed.size < MAX_SNIFFED) sniffed.add(item) }
+        if (tracker.add(item)) scheduleFlush()
+    }
+
+    /**
+     * A file the page lists as loaded by a video or audio element, which may never have been part of the page. The
+     * request Maglev saw decides: a blocked request, a poster (no Range header) or an address the page made up has none.
+     */
+    private fun onMediaLoaded(url: String, media: String) {
+        val seen = recentHeaders.getRanged(url) ?: return
+        val c = FoundClassifier.classifyLoaded(url, media, hlsSeen) ?: return
+        val ua = seen.userAgent ?: currentUserAgent.takeIf { it.isNotEmpty() }
+        val item = FoundClassifier.item(url, c, "network", curUrl, curTitle, referer = seen.referer, userAgent = ua) ?: return
+        tracker.setPageUserAgents(null, currentUserAgent)
+        // The page lists a load once, so Scan again needs its own copy.
         synchronized(sniffed) { if (sniffed.size < MAX_SNIFFED) sniffed.add(item) }
         if (tracker.add(item)) scheduleFlush()
     }
@@ -3385,7 +3404,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             // Images, styles and documents are never playlists, so they don't push the player's requests out.
             val a = accept?.trim()?.lowercase().orEmpty()
             if (!a.startsWith("image/") && !a.startsWith("text/css") && !a.startsWith("text/html")) {
-                recentHeaders.put(url, referer, ua)
+                recentHeaders.put(url, referer, ua, hasRange)
             }
             return
         }

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import type { DownloadOptions, FoundItem, StreamProbe } from 'maglev-engine';
-import { isVideoSiteUrl } from '../../utils/videoSites';
+import { isEmbeddedVideoPage, isVideoSiteUrl } from '../../utils/videoSites';
 import { createSizeProber, fetchFileInfo, isProbeable, streamEstimate } from '../../utils/foundSize';
 import { downloadHeaders } from './FoundDownload';
 import { listedFound } from './foundFilter';
@@ -38,7 +38,7 @@ export function useFoundSize(item: FoundItem, userAgent: string, probeStream: Pr
 
   useEffect(() => {
     // A video site's page (the tray's own "this page's video" entry) is HTML, never the file: its size would be wrong.
-    if (item.provisional || own != null || !isProbeable(item.url) || isVideoSiteUrl(item.url)) return;
+    if (item.provisional || own != null || !isProbeable(item.url) || isVideoSiteUrl(item.url) || isEmbeddedVideoPage(item.url)) return;
     let live = true;
     void prober
       .run<FoundSize>(key, async () => {

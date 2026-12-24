@@ -13,7 +13,8 @@ remain in force. `explicit` records whether that path reported in this generatio
   by this frame under owner g. This includes an empty or misleading type even
   when the WebView exposes the contentType property. Keep existing address,
   initiator and resource filters. Each approved frame has eight places per
-  binding. CSS and scripts or images each have a two-place limit, HTML one.
+  binding. CSS, XML and scripts or images each have a two-place limit, HTML one.
+  XML is admitted because newer WebViews report a DASH list as `application/xml`, the type of any feed or advert. Only the body tells them apart.
   The shared probe count remains per frame across rebindings. The blob URL itself is never a candidate.
 * Reserve a place when observed. A repeated URL consumes no second place in
   the generation. `VideoBlob(g)` latches a video blob signal. It enables

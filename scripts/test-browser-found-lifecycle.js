@@ -372,7 +372,7 @@ async function provisionalRows(mk) {
         previous = deps;
       },
     },
-    '../../utils/videoSites': { isVideoSiteUrl: () => false },
+    '../../utils/videoSites': { isVideoSiteUrl: () => false, isEmbeddedVideoPage: url => url === 'https://www.dailymotion.com/video/x8' },
     '../../utils/foundSize': {
       ...sizes,
       createSizeProber: () => ({
@@ -417,6 +417,10 @@ async function provisionalRows(mk) {
     hook.useFoundSize(confirmed, 'ua', probe);
     await lookup;
     check(stream + ' confirmation alone enables the normal stream probe', calls.join() === 'queue,headers,stream');
+    calls.length = 0;
+    previous = undefined;
+    hook.useFoundSize(mk('embed', { url: 'https://www.dailymotion.com/video/x8', ext: null }), 'ua', probe);
+    check(stream + ' a player page is never looked up as a file, which would hide its row', calls.length === 0);
   }
 }
 

@@ -5,9 +5,10 @@ import org.json.JSONObject
 
 /**
  * One thing the injected page script found. [type] is `video`, `audio`, `image`, `meta-image`, `meta-video` or `link`.
- * [name] is the row's own name when the page gave one (an embed's title), else null.
+ * [name] is the row's own name when the page gave one (an embed's title), else null. [mime] is the playlist type the
+ * page's own settings name for an address with no ending of its own.
  */
-data class ScanEntry(val url: String, val type: String, val width: Int, val height: Int, val name: String? = null, val embedUrl: String? = null, val slot: Int = 0, val playerTitle: String? = null)
+data class ScanEntry(val url: String, val type: String, val width: Int, val height: Int, val name: String? = null, val embedUrl: String? = null, val slot: Int = 0, val playerTitle: String? = null, val mime: String? = null)
 
 /** What one report from the page holds. */
 data class ScanReport(val entries: List<ScanEntry>, val eme: Boolean, val blob: Boolean, val userAgent: String? = null)
@@ -49,8 +50,8 @@ object PageScan {
 
     /**
      * Installs the scan: finds media, large images, og tags and file links; reads what the page says about its own
-     * video (structured data, player meta tags, lazy media attributes, media addresses in inline scripts, known
-     * video embeds); reports on DOM changes at most once a second; wraps
+     * video (structured data, player meta tags, lazy media attributes, media addresses in inline scripts and in a
+     * player's data- settings, known video embeds); reports on DOM changes at most once a second; wraps
      * `navigator.requestMediaKeySystemAccess` to report DRM once. Placeholder `%NONCE%` is replaced per page load.
      * Running it again with the same nonce only triggers a rescan. Injected into the main frame only
      * (`evaluateJavascript` runs there); [FrameScan] runs the same sources in every other frame.
@@ -75,7 +76,7 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) eme();", after = "    v
     }
   } catch (e) {}
   try { document.addEventListener('encrypted', eme, true); } catch (e) {}
-  window.__maglevScanNow = function(reset){ if (reset) { sent = {}; titled = {}; count = 0; budget = 200000; scriptsSeen = new WeakMap(); } if (timer) { clearTimeout(timer); timer = 0; } scan(); };
+  window.__maglevScanNow = function(reset){ if (reset) { sent = {}; titled = {}; count = 0; budget = 200000; look = 2000000; scriptsSeen = new WeakMap(); longText = new WeakMap(); } if (timer) { clearTimeout(timer); timer = 0; } scan(); };
   scan();
 })();
 """
@@ -90,6 +91,10 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) eme();", after = "    v
         // rescan), where the main frame always has a real window.
         return """
   var sent = {}, known = {}, revisit = false, count = 0, MAX = $max, timer = 0, last = 0, blobSeen = false, blobSent = false;
+  // Where players keep their settings. At most 60 elements are read, and an element inside a link is a preview.
+  var DATA = ['data-setup', 'data-config', 'data-player', 'data-stream', 'data-sources', 'data-video', 'data-video-url', 'data-video-src', 'data-file', 'data-hls', 'data-mp4'];
+  // How far a page's long scripts are searched for an address, over all of them, and what was found in each.
+  var look = 2000000, longText = new WeakMap();
   // Script text rarely changes: one WeakMap keeps a rescan from regexing the same bundles every second.
   var titled = {}, live = {}, forceReport = false, scriptKeys = new WeakMap(), collecting = null;
   var scriptsSeen = new WeakMap(), budget = 200000;
@@ -98,7 +103,7 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) eme();", after = "    v
   function abs(u){ try { return new URL(u, document.baseURI).href; } catch (e) { return ''; } }
   function mediaKey(t, u){ return (t === 'meta-video' ? 'video' : t) + ' ' + u; }
   $PLAYER_TITLE_JS
-  function push(list, u, t, w, h, nm, embed, pt){
+  function push(list, u, t, w, h, nm, embed, pt, mime){
     if (!u || typeof u !== 'string') return;
     if (/^blob:/i.test(u)) { if (t === 'video' || t === 'audio') blobSeen = true; return; }
     if (/^data:/i.test(u)) return;
@@ -125,7 +130,7 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) eme();", after = "    v
     sent[k] = $frame ? (live[k] = known[k]) : 1;
     // Stay below both native report limits, even with long addresses and player titles.
     if (list.length >= 50) post({ items: list.splice(0) });
-    list.push({ u: u, slot: known[k], embed: embed, pt: pt || undefined, t: t, w: w | 0, h: h | 0, nm: typeof nm === 'string' ? nm.slice(0, 120) : '' });
+    list.push({ u: u, slot: known[k], embed: embed, pt: pt || undefined, m: mime, t: t, w: w | 0, h: h | 0, nm: typeof nm === 'string' ? nm.slice(0, 120) : '' });
   }
   function best(s){
     var out = '', bw = 0;
@@ -157,19 +162,88 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) eme();", after = "    v
     var m;
     // videoseries and live_stream are 11 characters too, but they are lists and channels, not one video.
     if ((m = /^https?:\/\/(?:www\.|m\.)?youtube(?:-nocookie)?\.com\/embed\/([A-Za-z0-9_-]{11})(?:[/?#]|${'$'})/i.exec(u)) && m[1] !== 'videoseries' && m[1] !== 'live_stream') return 'https://www.youtube.com/watch?v=' + m[1];
+    if ((m = /^https?:\/\/(?:www\.)?dailymotion\.com\/embed\/video\/([A-Za-z0-9]+)(?:[/?#_]|${'$'})/i.exec(u)) ||
+        (m = /^https?:\/\/geo\.dailymotion\.com\/player(?:\/[^/?#]+)?\.html\?(?:[^#]*&)?video=([A-Za-z0-9]+)(?:[&#]|${'$'})/i.exec(u))) return 'https://www.dailymotion.com/video/' + m[1];
     if ((m = /^https?:\/\/player\.vimeo\.com\/video\/([0-9]+)(?:[/?#]|${'$'})/i.exec(u))) return 'https://vimeo.com/' + m[1];
     return '';
   }
+  // Page data often escapes an address: a slash as \/ or by its character code, a quote as \" inside quoted JSON.
+  function plain(s){
+    return s.replace(/\\+(?:u00|x)([2-7][0-9a-f])/gi, function(_, code){ return String.fromCharCode(parseInt(code, 16)); })
+      .replace(/\\+(["'\/])/g, function(_, c){ return c; });
+  }
+  // A long script is mostly not about the video. Keep the text around each media address or playlist type, so it
+  // costs the text budget no more than a short script does.
+  function around(s){
+    var out = '', end = 0, m, from, to, edge = /["'\s<>]/;
+    var re = /\.(?:m3u8|mpd|mp4|webm)\b|\btype\\*["']?\s*:\s*\\*["'](?:hls|dash|application)/gi;
+    while (out.length < 20000 && (m = re.exec(s))) {
+      if (m.index < end) continue;
+      from = Math.max(end, m.index - 600);
+      to = Math.min(s.length, m.index + 600);
+      // A signed address can be longer than that. Stop on a character no address holds.
+      while (from > end && from > m.index - 2100 && !edge.test(s.charAt(from))) from--;
+      while (to < s.length && to < m.index + 2100 && !edge.test(s.charAt(to))) to++;
+      to = Math.min(s.length, to + 1);
+      // The separator keeps two far apart pieces from reading as one entry.
+      out += (from > end ? '}\n{' : '') + s.slice(from, to);
+      end = to;
+    }
+    return out;
+  }
+  // The text of a script worth reading: all of a short one, the parts about media of a long one.
+  function relevant(el, txt){
+    var saved = longText.get(el);
+    // Once the search limit is used up, a long script is read like any other: its start, out of the text budget.
+    if (txt.length <= 20000 || ((!saved || saved.raw !== txt) && look <= 0)) return txt;
+    if (!saved || saved.raw !== txt) {
+      var part = txt.slice(0, Math.max(20000, look));
+      look -= part.length;
+      saved = { raw: txt, near: around(part) };
+      longText.set(el, saved);
+    }
+    return saved.near;
+  }
+  // Media addresses in text that is not markup: an inline script or a player's settings.
+  function addresses(list, txt){
+    var re, hit, guard = 0, from, to, entry;
+    txt = plain(txt);
+    // An address with no ending counts only when its own entry says it is a playlist.
+    re = /\btype["']?\s*:\s*["'](?:hls|dash|application\/(?:x-mpegurl|vnd\.apple\.mpegurl|dash\+xml))["']/gi;
+    while ((hit = re.exec(txt)) && guard++ < 20) {
+      from = txt.lastIndexOf('{', hit.index);
+      to = txt.indexOf('}', hit.index);
+      if (from < 0 || to < 0 || to - from > 4096) continue;
+      entry = /[{,"'\s](?:file|src|url)["']?\s*:\s*["']((?:https?:)?\/[^"'\s<>{}]{1,2048})["']/i.exec(txt.slice(from, to));
+      if (entry) push(list, entry[1], 'video', 0, 0, null, undefined, undefined, /dash/i.test(hit[0]) ? 'application/dash+xml' : 'application/vnd.apple.mpegurl');
+    }
+    // A quoted address is an address; a bare "video.mp4" in code is not, and neither is a template with {braces}.
+    re = /["']([^"'\s<>{}]{1,2048}?\.(?:m3u8|mpd|mp4|webm)(?:[?#][^"'\s<>{}]*)?)["']/gi;
+    guard = 0;
+    while ((hit = re.exec(txt)) && guard++ < 20) if (hit[1].indexOf('/') >= 0) push(list, hit[1], 'video');
+  }
   // A poster can keep a real video at zero size until Play. Only measure likely ads.
+  function hiddenAd(el, path){
+    var label = (el.getAttribute('id') || '') + ' ' + (el.getAttribute('class') || '');
+    return (/\b(ads?|advertisement|preroll|beacon|pixel)\b/i.test(label) || /(?:^|\/)(?:ads?|advertisement|preroll|beacon|pixel)(?:[./]|${'$'})/i.test(path)) &&
+      (el.hidden || el.offsetWidth < 2 || el.offsetHeight < 2);
+  }
+  // Whether an element that only describes a player may add to the list. A blocked or hidden one says nothing, and one
+  // inside a link previews another page.
+  function describes(el){
+    return el.getAttribute('data-maglev-hid') === null && !hiddenAd(el, '') && !(el.closest && el.closest('a[href],[data-maglev-hid]'));
+  }
+  function settings(el){
+    var out = '', i, v;
+    if (!describes(el)) return out;
+    for (i = 0; i < DATA.length; i++) if ((v = el.getAttribute(DATA[i]))) out += '"' + v.trim() + '"\n';
+    return out;
+  }
   function declared(list, el, url, type){
     if (!url) return;
     var player = el.tagName === 'SOURCE' ? el.parentElement : el;
     if (player && player.tagName === 'VIDEO') {
-      if (player.getAttribute('data-maglev-hid') !== null) return;
-      var label = (player.getAttribute('id') || '') + ' ' + (player.getAttribute('class') || '');
-      var ad = /\b(ads?|advertisement|preroll|beacon|pixel)\b/i.test(label) ||
-        /(?:^|\/)(?:ads?|advertisement|preroll|beacon|pixel)(?:[./]|${'$'})/i.test(abs(url).split(/[?#]/, 1)[0]);
-      if (ad && (player.hidden || player.offsetWidth < 2 || player.offsetHeight < 2)) return;
+      if (player.getAttribute('data-maglev-hid') !== null || hiddenAd(player, abs(url).split(/[?#]/, 1)[0])) return;
     }
     var title = player && (player.tagName === 'VIDEO' || player.tagName === 'AUDIO') ? player.getAttribute('title') : '';
     push(list, url, type, 0, 0, null, undefined, title);
@@ -188,7 +262,7 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) eme();", after = "    v
       live = {};
       if (window.innerWidth < 2 || window.innerHeight < 2) { finishFrame([]); return; }
     }
-    var list = [], i, j, els, m, t, ss, txt, hit, re, guard;
+    var list = [], i, j, els, m, t, ss, txt, scripts;
     els = document.querySelectorAll('video,audio');
     for (i = 0; i < els.length; i++) {
       m = els[i]; t = m.tagName.toLowerCase();
@@ -208,15 +282,18 @@ $scanExtra
       declared(list, els[i], els[i].getAttribute('data-src'), t === 'audio' ? 'audio' : 'video');
       declared(list, els[i], els[i].getAttribute('data-video-src'), 'video');
     }
-    // Structured data and inline scripts share one text budget per document.
-    els = document.querySelectorAll('script');
+    // Structured data, inline scripts and player settings share one text budget per document, in that order.
+    els = Array.prototype.slice.call(document.querySelectorAll('script'));
+    scripts = els.length;
+    els = els.concat(Array.prototype.slice.call(document.querySelectorAll('[' + DATA.join('],[') + ']'), 0, 60));
     for (i = 0; i < els.length && ($frame || budget > 0 || revisit); i++) {
-      if (els[i].getAttribute('src')) continue;
-      txt = els[i].textContent || '';
+      if (i < scripts && els[i].getAttribute('src')) continue;
+      txt = i < scripts ? els[i].textContent || '' : settings(els[i]);
       if (!txt) continue;
-      var ld = (els[i].getAttribute('type') || '').trim().toLowerCase() === 'application/ld+json';
+      var ld = i < scripts && (els[i].getAttribute('type') || '').trim().toLowerCase() === 'application/ld+json';
       // Revisit a matching script even when its first pass used the last of the budget.
       var prior = scriptsSeen.get(els[i]);
+      if (!ld && !(txt = relevant(els[i], txt))) continue;
       if (!ld) txt = txt.slice(0, Math.min(20000, Math.max(budget, prior ? prior.length : 0)));
       if (prior === txt) {
         if (!revisit) {
@@ -237,10 +314,7 @@ $scanExtra
       if (ld) {
         try { structured(JSON.parse(txt), list, 0); } catch (e) {}
       } else {
-        // A quoted address is an address; a bare "video.mp4" in code is not.
-        re = /["']([^"'\s<>]{1,2048}?\.(?:m3u8|mpd|mp4)(?:[?#][^"'\s<>]*)?)["']/gi;
-        guard = 0;
-        while ((hit = re.exec(txt)) && guard++ < 20) if (hit[1].indexOf('/') >= 0) push(list, hit[1].replace(/\\\//g, '/'), 'video');
+        addresses(list, txt);
       }
       if ($frame) { scriptKeys.set(els[i], collecting); collecting = null; }
     }
@@ -250,6 +324,13 @@ $scanExtra
       if (els[i].getAttribute('data-maglev-hid') !== null || els[i].offsetWidth < 2 || els[i].offsetHeight < 2) continue;
       m = embedPage(els[i].getAttribute('src'));
       if (m) push(list, m, 'video', 0, 0, els[i].getAttribute('title'), abs(els[i].getAttribute('src')));
+    }
+    // Some pages load the player only after a tap or a scroll and keep its address until then. It can have no size yet.
+    els = document.querySelectorAll('iframe[data-src],iframe[data-lazy-src],div[data-src]');
+    for (i = 0; i < els.length && i < 50; i++) {
+      t = els[i].getAttribute('data-src') || els[i].getAttribute('data-lazy-src');
+      m = embedPage(t);
+      if (m && !els[i].hidden && describes(els[i])) push(list, m, 'video', 0, 0, els[i].getAttribute('title'), abs(t));
     }
     // Discover declared videos before a gallery or a long file list can exhaust the allowance.
     if (!$frame) {
@@ -277,7 +358,7 @@ $after
   }
   function watch(){
     try {
-      if (document.documentElement) new MutationObserver(schedule).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['src', 'href', 'srcset', 'data-src', 'data-video-src', 'content', 'title', 'hidden', 'data-maglev-hid'] });
+      if (document.documentElement) new MutationObserver(schedule).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['src', 'href', 'srcset', 'data-src', 'data-video-src', 'content', 'title', 'hidden', 'data-maglev-hid', 'data-lazy-src'].concat(DATA) });
     } catch (e) {}
   }
   try {
@@ -326,7 +407,8 @@ $after
             val title = if (type == "video" || type == "audio") {
                 (e.opt("pt") as? String)?.take(120)?.trim()?.replace(Regex("\\s+"), " ")?.takeIf { it.isNotBlank() }
             } else null
-            out.add(ScanEntry(url, type, clamp(e.optInt("w", 0)), clamp(e.optInt("h", 0)), name, embed, e.optInt("slot", 0), title))
+            val mime = (e.opt("m") as? String)?.takeIf { type == "video" && FoundClassifier.classifyByMime(url, it) != null }
+            out.add(ScanEntry(url, type, clamp(e.optInt("w", 0)), clamp(e.optInt("h", 0)), name, embed, e.optInt("slot", 0), title, mime))
         }
         return out
     }
@@ -337,22 +419,25 @@ $after
      */
     fun toItem(e: ScanEntry, pageUrl: String, pageTitle: String, referer: String? = null): FoundItem? {
         val c = when (e.type) {
-            "video", "meta-video" -> FoundClassifier.classifyPage(e.url, "video")
+            "video", "meta-video" -> FoundClassifier.classifyByMime(e.url, e.mime) ?: FoundClassifier.classifyPage(e.url, "video")
             "audio" -> FoundClassifier.classifyPage(e.url, "audio")
             "image" -> if (e.width >= 200 && e.height >= 200) FoundClassifier.classifyPage(e.url, "image") else null
             "meta-image" -> FoundClassifier.classifyPage(e.url, "image")
             else -> FoundClassifier.classifyPage(e.url, null)
         } ?: return null
         return FoundClassifier.item(
-            e.url, c, "page", pageUrl, pageTitle,
+            e.url, c, "page", pageUrl, pageTitle, mime = e.mime,
             width = e.width.takeIf { it > 0 }, height = e.height.takeIf { it > 0 },
             referer = referer, name = e.name, playerTitle = e.playerTitle,
         )
     }
 }
 
-/** One message from [StreamSniff.SCRIPT]: a playlist the frame fetched ([url], [mime]), or a `blob:` video ([blob]). */
-data class SniffMessage(val url: String?, val mime: String?, val blob: Boolean)
+/**
+ * One message from [StreamSniff.SCRIPT]: a playlist the frame fetched ([url], [mime]), a `blob:` video ([blob]), or an
+ * address the page lists as loaded by a video or audio element ([url], [media] says which).
+ */
+data class SniffMessage(val url: String?, val mime: String?, val blob: Boolean, val media: String? = null)
 
 /**
  * Finds the playlists a player fetches in any frame, by the type the server answered with. The WebView only shows
@@ -360,6 +445,8 @@ data class SniffMessage(val url: String?, val mime: String?, val blob: Boolean)
  * `/s/deeznuts.txt` or `/uwu/v1.<opaque>`. The page's own Resource Timing entries carry the response type, so this
  * reads them with a `PerformanceObserver` (`buffered`, so a playlist fetched before the script ran still counts).
  * If the type is misleading, a blob player can trigger bounded prefix checks after native approval.
+ * The same entries name what a video or audio element loaded, wherever the element is. An entry appears only once its
+ * load ends: a long file can play for minutes before it is listed, or until the player moves on.
  * The script leaves the player's fetch and XMLHttpRequest functions intact.
  *
  * It runs at document start in every frame. In Maglev's isolated world the page can neither see [WORLD_OBJECT] nor
@@ -422,7 +509,18 @@ object StreamSniff {
     var candidates = [], reserved = 0, assets = 0, inspect = false, since = 0, reported = {};
     // A history update reaches this frame before Android can return its next binding.
     var visit = 0, pending = '';
-    var routeStart = null, styles = 0, pages = 0;
+    var routeStart = null, styles = 0, pages = 0, xmls = 0;
+    // Media a page plays from an element the scan cannot reach (never added to the page, or inside a web component).
+    var KNOWN = /\.(?:mp4|m4v|webm|mkv|mov|avi|ts|mp3|m4a|aac|flac|ogg|opus|wav|m3u8|mpd|jpe?g|png|gif|webp|avif|svg)$/i;
+    var played = {}, loads = 0;
+    // The browser lists a poster as loaded by the video too, so this is only a hint: the app checks it against the
+    // request it saw. An address with a known ending needs none, its request already said what it is.
+    function loaded(u, by, t, generation){
+      if (played[u] || loads >= $MAX_PER_FRAME || /^(?:image|text)\//.test(t) || KNOWN.test(u.split(/[?#]/)[0])) return;
+      played[u] = true;
+      loads++;
+      send({ t: by === 'audio' ? 'a' : 'v', u: u, n: generation });
+    }
     function route(url){
       var address = new URL(url);
       return address.pathname + address.search;
@@ -441,7 +539,7 @@ object StreamSniff {
           typeof fetch !== 'function' || typeof TextDecoder !== 'function') return;
       if (e.initiatorType !== 'fetch' && e.initiatorType !== 'xmlhttprequest') return;
       if (e.decodedBodySize > 131072 || (e.responseStatus && e.responseStatus !== 200)) return;
-      if (!/^(?:text\/(?:plain|css|html|javascript)|application\/(?:javascript|octet-stream)|image\/(?:jpeg|png))?$/.test(t)) return;
+      if (!/^(?:text\/(?:plain|css|html|javascript|xml)|application\/(?:javascript|octet-stream|xml)|image\/(?:jpeg|png))?$/.test(t)) return;
       var url;
       try { url = new URL(u); } catch (_) { return; }
       if (url.protocol !== 'https:' || url.port || url.username || url.password ||
@@ -458,6 +556,10 @@ object StreamSniff {
       } else if (t === 'text/html' || /\.html?$/i.test(url.pathname)) {
         if (pages >= 1) return;
         pages++;
+      } else if (/xml$/.test(t)) {
+        // Newer WebViews report a DASH list as plain XML, the type of every feed and advert too. The body decides.
+        if (xmls >= 2) return;
+        xmls++;
       }
       seen[u] = 1;
       reserved++;
@@ -635,6 +737,10 @@ object StreamSniff {
           report(u, t, generation);
           continue;
         }
+        if (e.initiatorType === 'video' || e.initiatorType === 'audio') {
+          loaded(u, e.initiatorType, t, generation);
+          continue;
+        }
         if (seen[u] || (e.initiatorType !== 'fetch' && e.initiatorType !== 'xmlhttprequest')) continue;
         if (!HAS_TYPE && !NOT_LIST.test(u.split(/[?#]/)[0])) {
           seen[u] = 1;
@@ -716,13 +822,14 @@ object StreamSniff {
       pendingHeaders = [];
       candidates = [];
       reserved = 0;
-      assets = styles = pages = 0;
+      assets = styles = pages = xmls = 0;
       inspect = false;
       active.forEach(function(finish){ finish(); });
       if (observer && observer.disconnect) observer.disconnect();
       observer = null;
       seen = {};
       reported = {};
+      played = {};
       blobSent = false;
       earlyBlob = false;
     }
@@ -832,6 +939,11 @@ object StreamSniff {
         if (documentId.isEmpty() || o.opt("n") != documentId) return null
         return when (o.optString("t")) {
             "b" -> SniffMessage(null, null, true)
+            "v", "a" -> {
+                val url = o.optString("u", "")
+                if (url.length > PageScan.MAX_URL_CHARS || FoundClassifier.normalize(url) == null) return null
+                SniffMessage(url, null, false, if (o.optString("t") == "a") "audio" else "video")
+            }
             "m" -> {
                 val url = o.optString("u", "")
                 val mime = o.optString("m", "")
