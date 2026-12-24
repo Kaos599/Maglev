@@ -2650,3 +2650,41 @@ fn torrent_snapshots_expose_boost_mobile_bytes_separately_from_regular_mobile() 
     let _ = engine.shutdown();
     let _ = std::fs::remove_dir_all(&base);
 }
+
+// Clearing `no_peers` starts a magnet's lookup again (Keep trying, the hourly retry), but not for a magnet the user
+// paused: a paused one never gives up, so it would look for peers without end. Resume starts its lookup instead.
+#[test]
+fn a_paused_magnet_that_gave_up_looks_again_only_on_resume() {
+    let (engine, base) = debrid_test_engine("paused-lookup");
+    let id = engine.add_torrent("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567", "{}").unwrap().id;
+    // Gave up ten minutes in, with its lookup stopped.
+    let give_up = || {
+        engine.set_health(&id, HEALTH_NO_PEERS).unwrap();
+        std::thread::sleep(Duration::from_millis(50));
+        engine.meta.lock().update(&id, |m| {
+            m.resolving_since_ms = Some(1);
+            m.pending.as_mut().unwrap().error = None;
+        });
+    };
+    let looked_since = || engine.meta.lock().get(&id).unwrap().resolving_since_ms.unwrap();
+
+    give_up();
+    engine.set_health(&id, "").unwrap();
+    assert!(looked_since() > 1, "a magnet nobody paused looks again");
+
+    engine.pause(&id).unwrap();
+    give_up();
+    engine.set_health(&id, "").unwrap();
+    assert_eq!(looked_since(), 1, "a paused magnet does not look again by itself");
+    assert!(!engine.pending_tasks.lock().contains_key(&id));
+    {
+        let meta = engine.meta.lock();
+        let m = meta.get(&id).unwrap();
+        assert_eq!((m.health.as_deref(), m.paused_by.as_deref()), (None, Some(PAUSED_BY_USER)));
+    }
+
+    engine.resume(&id).unwrap();
+    assert!(looked_since() > 1, "Resume starts the lookup, with a fresh clock");
+    let _ = engine.shutdown();
+    let _ = std::fs::remove_dir_all(&base);
+}

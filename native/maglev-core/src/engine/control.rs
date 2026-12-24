@@ -44,17 +44,17 @@ impl MaglevEngine {
         Ok(())
     }
 
-    pub fn resume(&self, id: &str) -> Result<Admitted, EngineError> {
+    pub fn resume(self: &Arc<Self>, id: &str) -> Result<Admitted, EngineError> {
         self.resume_with(id, false)
     }
 
     /// "Resume anyway": resume, and exempt the torrent from the rule tags until it finishes,
     /// is removed or the user pauses it.
-    pub fn resume_anyway(&self, id: &str) -> Result<Admitted, EngineError> {
+    pub fn resume_anyway(self: &Arc<Self>, id: &str) -> Result<Admitted, EngineError> {
         self.resume_with(id, true)
     }
 
-    fn resume_with(&self, id: &str, allow: bool) -> Result<Admitted, EngineError> {
+    fn resume_with(self: &Arc<Self>, id: &str, allow: bool) -> Result<Admitted, EngineError> {
         let (id, hash) = Self::parse_id(id)?;
         self.reject_if_moving(&id)?;
         let h = self.find(hash);
@@ -222,6 +222,14 @@ impl MaglevEngine {
             // tick_soon takes the tick lock itself.
             drop(restart_lock);
             self.run(OP_TIMEOUT, self.tick_soon())?;
+        } else {
+            // A magnet whose lookup stopped while the user had it paused (`restart_lookup`) starts it now. One that still
+            // runs goes on with its clock.
+            let waits = self.meta.lock().get(&id).is_some_and(|m| m.pending.as_ref().is_some_and(|p| p.error.is_none()));
+            if waits && !self.pending_tasks.lock().contains_key(&id) {
+                self.restart_lookup(&id);
+                self.save_meta();
+            }
         }
         Ok(Admitted::GO)
     }
