@@ -177,22 +177,102 @@ async function main() {
     check(`a removed download is cancelled once${flushBetween ? ', also with a write before the next snapshot' : ''}`, cancelled === 1 && gone.size === 0, `${cancelled}, ${gone.size} left`);
   }
 
-  // Removed, added again before the next write, then missing from one list: neither a cancel nor bytes counted twice.
-  {
-    const gone = new Set();
-    let at = T0;
-    const sum = { cancelled: 0, downloaded: 0 };
-    const store = { gen: () => 0, getBaseline: async () => null, setBaseline: async () => {}, commitPlan: async (p) => { for (const d of p.days) for (const k of Object.keys(sum)) sum[k] += d.counts[k] ?? 0; return true; } };
-    const r = Rec.createRecorder({ store, prefs: () => ({ keepStats: true, mobileLimitMb: null }), origin: () => ({ source: null, category: null }), now: () => at, tz: () => 0, removed: gone });
-    const see = async (wait, bytes) => { at += wait; await r.onSnapshot([], bytes === null ? [] : [lsnap({ id: 'd9', sessionBytes: bytes })]); };
-    await see(0, 10);
-    gone.add('d9');
-    await see(1000, 20);
-    await see(60_000, 40);
+  // A recorder over a saved baseline, so a replay can restart it.
+  const replay = () => {
+    const h = { gone: new Set(), at: T0, saved: null, keep: true, sum: { cancelled: 0, downloaded: 0 } };
+    const store = {
+      gen: () => 0, getBaseline: async () => h.saved, setBaseline: async (b) => { h.saved = b; },
+      commitPlan: async (p) => { h.saved = JSON.parse(JSON.stringify(p.baseline)); for (const d of p.days) for (const k of Object.keys(h.sum)) h.sum[k] += d.counts[k] ?? 0; return true; },
+    };
+    h.restart = () => {
+      h.gone = new Set();
+      h.r = Rec.createRecorder({ store, prefs: () => ({ keepStats: h.keep, mobileLimitMb: null }), origin: () => ({ source: null, category: null }), now: () => h.at, tz: () => 0, removed: h.gone });
+    };
+    h.see = async (wait, torrents, downloads = []) => { h.at += wait; await h.r.onSnapshot(torrents, downloads); };
+    h.restart();
+    return h;
+  };
+  const kinds = {
+    link: (h, wait, o, more = []) => h.see(wait, [], [...(o ? [lsnap({ id: 'd9', ...o })] : []), ...more]),
+    torrent: (h, wait, o, more = []) => h.see(wait, o ? [tsnap({ id: 'h9', ...o })] : [], more),
+  };
+  const idOf = { link: 'd9', torrent: 'h9' };
+
+  // A list sent before the removal arrives late and a write lands on it: still cancelled once, and no entry left behind.
+  for (const [kind, see] of Object.entries(kinds)) {
+    for (const write of ['the minute', 'another finish', 'the background']) {
+      for (const restarted of [false, true]) {
+        const h = replay();
+        const other = (o = {}) => [lsnap({ id: 'd2', ...o })];
+        await see(h, 0, { sessionBytes: 10 }, other());
+        h.gone.add(idOf[kind]);
+        if (write === 'the minute') await see(h, 70_000, { sessionBytes: 20 }, other());
+        if (write === 'another finish') await see(h, 1000, { sessionBytes: 20 }, other({ finishedAt: S(T0) }));
+        if (write === 'the background') {
+          await see(h, 1000, { sessionBytes: 20 }, other());
+          await h.r.flush();
+        }
+        if (restarted) h.restart();
+        for (const wait of [1000, 70_000]) await see(h, wait, null, other());
+        check(`a late list at ${write}'s write${restarted ? ', then a restart,' : ''} still counts a removed ${kind} once`, h.sum.cancelled === 1 && !(idOf[kind] in h.saved) && h.gone.size === 0, JSON.stringify({ ...h.sum, left: h.gone.size }));
+      }
+    }
+  }
+
+  // The same torrent added again keeps its id: its newer addedAt ends the removal, so a short list later counts nothing.
+  for (const state of ['the next list', 'a restart']) {
+    const h = replay();
+    const see = (wait, o) => kinds.torrent(h, wait, o);
+    await see(0, { sessionBytes: 10 });
+    h.gone.add('h9');
+    if (state === 'a restart') {
+      await see(70_000, { sessionBytes: 20 });
+      h.restart();
+    }
+    const again = { addedAt: S(T0) + 5 };
+    await see(1000, { ...again, sessionBytes: 30 });
+    await see(70_000, { ...again, sessionBytes: 40 });
     await see(1000, null);
-    await see(1000, 50);
-    await see(60_000, 50);
-    check('a download added again right after its removal is not cancelled by a short list, nor counted twice', sum.cancelled === 0 && sum.downloaded === 40, JSON.stringify(sum));
+    await see(1000, { ...again, sessionBytes: 50 });
+    await see(70_000, { ...again, sessionBytes: 50 });
+    check(`a torrent added again, seen after ${state}, is not cancelled by a short list, nor counted twice`, h.sum.cancelled === 0 && h.sum.downloaded === 40, JSON.stringify(h.sum));
+  }
+
+  // Added again and removed again within the minute: the second removal survives a late list too.
+  {
+    const h = replay();
+    const see = (wait, o) => kinds.torrent(h, wait, o);
+    await see(0, {});
+    h.gone.add('h9');
+    await see(1000, { addedAt: S(T0) + 1 });
+    h.gone.add('h9');
+    await see(70_000, { addedAt: S(T0) + 1 });
+    await see(1000, null);
+    check('a torrent added and removed again is cancelled once', h.sum.cancelled === 1, JSON.stringify(h.sum));
+  }
+
+  // A link added again has a new id: the removed one is cancelled once, the new one never.
+  {
+    const h = replay();
+    const fresh = [lsnap({ id: 'd10' })];
+    await kinds.link(h, 0, {});
+    h.gone.add('d9');
+    await kinds.link(h, 1000, {}, fresh);
+    await h.r.flush();
+    await kinds.link(h, 1000, null, fresh);
+    await kinds.link(h, 1000, null, []);
+    await kinds.link(h, 70_000, null, fresh);
+    check('a link added again is not cancelled; the removed one is, once', h.sum.cancelled === 1 && eq(Object.keys(h.saved), ['d10']), JSON.stringify(h.sum));
+  }
+
+  // Removal marks don't pile up: none are held while Keep stats is off.
+  {
+    const h = replay();
+    await kinds.link(h, 0, {});
+    h.keep = false;
+    h.gone.add('d9');
+    await kinds.link(h, 1000, null);
+    check('no removal mark is held with Keep stats off', h.gone.size === 0, `${h.gone.size} left`);
   }
 
   // recorder wiring: keepStats off writes nothing, baseline cleared
