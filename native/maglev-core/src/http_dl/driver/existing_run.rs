@@ -509,8 +509,9 @@ impl Downloads {
     }
 
     /// Before a stream track continues from an adopted record: segment `done - 1` is fetched again and must equal the
-    /// last `last_len` bytes of the part. A track that is one finished file is checked by its length and its end instead, so
-    /// it isn't fetched twice. False means this track starts over, also when it couldn't be checked.
+    /// last `last_len` bytes of the part. A track that is one finished file is checked by its length, its middle and its end
+    /// instead, so it isn't fetched twice; the end alone is the same silence in many sound tracks.
+    /// False means this track starts over, also when it couldn't be checked.
     pub(super) async fn last_segment_holds(
         &self,
         ctx: &stream::fetch::ReqCtx,
@@ -525,22 +526,27 @@ impl Downloads {
         if !file.metadata().is_ok_and(|m| m.len() >= bytes) {
             return false;
         }
-        let on_disk = |len: u64| {
+        let at = |from: u64, len: u64| {
             use std::os::unix::fs::FileExt;
-            let mut tail = vec![0u8; len as usize];
-            file.read_exact_at(&mut tail, bytes - len).ok().map(|_| tail)
+            let mut slice = vec![0u8; len as usize];
+            file.read_exact_at(&mut slice, from).ok().map(|_| slice)
         };
+        let on_disk = |len: u64| at(bytes - len, len);
         if item.whole_file {
-            let len = n.min(existing::SAMPLE_LEN);
-            return match stream::fetch::fetch_end(ctx, &item.url, n, len).await {
-                Ok(end) => on_disk(len).is_some_and(|tail| tail == end),
-                // Only whole, or with no length: small enough to compare it all, or not checked.
-                Err(stream::fetch::FetchFail::RangeIgnored) if n <= stream::MAX_SEGMENT_BYTES => {
-                    let Ok(whole) = stream::fetch::fetch_vec(ctx, &item.url, None, n).await else { return false };
-                    whole.len() as u64 == n && on_disk(n).is_some_and(|tail| tail == whole)
+            // The end first: it is where two files of one length differ most often. The start is left out, since it is mostly
+            // the format's own header.
+            for (from, len) in existing::sample_slices(n).into_iter().rev().take(2) {
+                match stream::fetch::fetch_slice(ctx, &item.url, n, from, len).await {
+                    Ok(theirs) if at(bytes - n + from, len).is_some_and(|ours| ours == theirs) => {}
+                    // Only whole, or with no length: small enough to compare it all, or not checked.
+                    Err(stream::fetch::FetchFail::RangeIgnored) if n <= stream::MAX_SEGMENT_BYTES => {
+                        let Ok(whole) = stream::fetch::fetch_vec(ctx, &item.url, None, n).await else { return false };
+                        return whole.len() as u64 == n && on_disk(n).is_some_and(|tail| tail == whole);
+                    }
+                    _ => return false,
                 }
-                Err(_) => false,
-            };
+            }
+            return true;
         }
         let Ok(raw) = stream::fetch::fetch_vec(ctx, &item.url, item.range, stream::MAX_SEGMENT_BYTES).await else { return false };
         let data = match &item.key {

@@ -406,6 +406,7 @@ impl Downloads {
     /// lock, so the handle is stored before the new task can change anything. Neither waits here for the old task: the
     /// new one does (`Live::turn`).
     pub(super) fn start_task(self: &Arc<Self>, live: &mut Live, id: &str, probe: bool) {
+        live.opening = !probe;
         let (me, id, turn) = (self.clone(), id.to_string(), live.turn.clone());
         let jh = self.handle.spawn(async move {
             let _turn = turn.lock().await;
@@ -676,21 +677,29 @@ impl Downloads {
     /// sidecar, a removal has deleted it, and neither may be undone by an older snapshot. A write that loses is dropped
     /// with its temp file; the next one comes 2 s later. Blocking file IO.
     pub(super) fn save_side(&self, id: &str, ticket: u64, side: &Sidecar, path: &Path) -> bool {
+        matches!(self.put_side(id, ticket, side, path), Some(Ok(())))
+    }
+
+    /// `save_side` for a caller that has to know why nothing was saved: None when the write lost, else what storage said.
+    pub(super) fn put_side(&self, id: &str, ticket: u64, side: &Sidecar, path: &Path) -> Option<io::Result<()>> {
         // Both periodic writers and split fallback publish their final offsets here.
-        let Some((epoch, stamp)) = self.side_ticket(id, |r| Self::keep_stamp(r, &side.segments)) else { return false };
-        if epoch != ticket { return false; }
+        let (epoch, stamp) = self.side_ticket(id, |r| Self::keep_stamp(r, &side.segments))?;
+        if epoch != ticket { return None; }
         let mut kept;
         let side = if let Some(stamp) = stamp {
             kept = side.clone();
             kept.origin = Some(stamp);
             &kept
         } else { side };
-        let Ok(staged) = side.stage(path) else { return false };
+        let staged = match side.stage(path) {
+            Ok(staged) => staged,
+            Err(e) => return Some(Err(e)),
+        };
         #[cfg(test)]
         self.restart_gap();
         let guard = self.inner.lock();
         let current = guard.records.contains_key(id) && guard.live.get(id).map_or(0, |l| l.side_epoch) == ticket;
-        current && staged.commit().is_ok()
+        current.then(|| staged.commit())
     }
 }
 

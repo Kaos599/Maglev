@@ -124,11 +124,55 @@ WholeNext == ((Zero \/ SaveList \/ Cut \/ Delayed) /\ UNCHANGED candidate)
              \/ Crash \/ (step = "restart" /\ UNCHANGED whole)
 Reconciled == /\ (candidate = "zero" => listed = 0 /\ restored = 0)
               /\ (candidate \in Candidates \ {"zero"} => listed = 1000 /\ restored = 1000)
-allVars == <<vars, whole>>
-Spec == /\ Init /\ WholeInit /\ [][Next /\ UNCHANGED whole]_allVars
+
+\* A transfer starts while memory and the record name 1000 bytes the part may not hold. "gone": the part was deleted.
+\* "split": the parts hold 1000 in all, 400 from the start on, and one connection goes on. "changed": the server has a
+\* new version since the record was saved. "unrecorded": split bytes whose record was deleted.
+\* Lower and Collapse map to choose_parts, Empty to start_from_zero (the record and rec.held in one lock), Fill to
+\* set_len, Opened to the end of prepare_part. Note maps to write_record_sidecar: a pause, a rule or the shutdown can
+\* run it at any step, and the blocking calls go on after it. It writes nothing until this transfer has opened its part
+\* (Live::opening). again is a transfer that opened it before and goes round once more, for a new address.
+\* Stopped is the next start, which trusts one position of its own version when the part is that long.
+VARIABLES start, again, at, saved, mem, holds, long, went
+fresh == <<start, again, at, saved, mem, holds, long, went>>
+Rec(shape, pos) == [shape |-> shape, pos |-> pos]
+FreshInit == /\ start \in {"gone","split","changed","unrecorded"} /\ at = "open"
+             /\ again \in (IF start \in {"gone","split"} THEN BOOLEAN ELSE {FALSE})
+             /\ saved = CASE start = "gone" -> Rec("single", 1000) [] start = "split" -> Rec("split", 1000)
+                          [] start = "changed" -> Rec("old", 1000) [] OTHER -> Rec("none", 0)
+             /\ mem = 1000 /\ holds = (IF start \in {"split","unrecorded"} THEN 400 ELSE 0)
+             /\ long = (start # "gone") /\ went = 0
+Lower == /\ at = "open" /\ start = "split" /\ at' = "lowered"
+         /\ mem' = IF Design = "keepSum" THEN mem ELSE 400
+         /\ UNCHANGED <<start, again, saved, holds, long, went>>
+Collapse == /\ at = "lowered" /\ at' = "ready" /\ saved' = Rec("single", 400)
+            /\ UNCHANGED <<start, again, mem, holds, long, went>>
+Empty == /\ at = "open" /\ start # "split" /\ at' = "emptied" /\ saved' = Rec("single", 0)
+         /\ mem' = IF Design = "keepHeld" THEN mem ELSE 0
+         /\ UNCHANGED <<start, again, holds, long, went>>
+Fill == /\ at = "emptied" /\ at' = "ready" /\ holds' = 0 /\ long' = TRUE
+        /\ UNCHANGED <<start, again, saved, mem, went>>
+Opened == /\ at = "ready" /\ at' = "running" /\ mem' = saved.pos
+          /\ UNCHANGED <<start, again, saved, holds, long, went>>
+Note == /\ at # "stopped"
+        /\ saved' = IF saved.shape # "split" /\ (at = "running" \/ again \/ Design = "beforeOpened")
+                    THEN Rec("single", mem) ELSE saved
+        /\ UNCHANGED <<start, again, at, mem, holds, long, went>>
+Stopped == /\ at # "stopped" /\ at' = "stopped"
+           /\ went' = IF saved.shape = "single" /\ long THEN saved.pos ELSE 0
+           /\ UNCHANGED <<start, again, saved, mem, holds, long>>
+FreshNext == Lower \/ Collapse \/ Empty \/ Fill \/ Opened \/ Note \/ Stopped \/ (at = "stopped" /\ UNCHANGED fresh)
+allVars == <<vars, whole, fresh>>
+Spec == /\ Init /\ WholeInit /\ FreshInit /\ start = "gone" /\ ~again /\ [][Next /\ UNCHANGED <<whole, fresh>>]_allVars
         /\ WF_vars(Inspect) /\ WF_vars(Write)
-WholeSpec == /\ WholeInit /\ action = "single" /\ phase = "paused" /\ side = "own" /\ outcome = "pending"
-             /\ [][WholeNext /\ UNCHANGED vars]_allVars /\ WF_whole(Crash)
+Still == action = "single" /\ phase = "paused" /\ side = "own" /\ outcome = "pending"
+WholeSpec == /\ WholeInit /\ Still /\ FreshInit /\ start = "gone" /\ ~again
+             /\ [][WholeNext /\ UNCHANGED <<vars, fresh>>]_allVars /\ WF_whole(Crash)
+FreshSpec == /\ FreshInit /\ Still /\ WholeInit /\ [][FreshNext /\ UNCHANGED <<vars, whole>>]_allVars
+             /\ WF_fresh(Stopped)
+\* Nothing is ever continued behind bytes the part doesn't hold.
+OnlyHeld == went <= holds
+FreshEnds == <>(at = "stopped")
 SafeOffset == /\ restored <= prefix
               /\ (step = "blocked" => prefix = 1000)
               /\ (step = "cut" => checkpoint = 0 /\ listed = 0)

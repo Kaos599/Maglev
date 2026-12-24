@@ -1018,8 +1018,11 @@ impl MaglevEngine {
         // Boost's mobile data count lives next to the session; read before any download may spend from it.
         crate::boost::init(&session_dir);
         let mut meta = MetaStore::load(&session_dir);
-        // The record of a torrent that was removed just before Android closed Maglev: no run will ever come for it.
-        crate::takeover::forget_removed(&session_dir, |id| meta.contains(id));
+        // The record of a torrent that was removed just before Android closed Maglev: no run will ever come for it. With the
+        // list unreadable every torrent looks removed, so the records wait for a start that can read it.
+        if meta.was_read {
+            crate::takeover::forget_removed(&session_dir, |id| meta.contains(id));
+        }
         let priorities = PriorityStore::load(&session_dir);
         let limits = LimitsStore::load(&session_dir);
         let trackers = TrackerStore::load(&session_dir);

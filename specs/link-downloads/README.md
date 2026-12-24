@@ -114,7 +114,7 @@ A download writes to a part file and takes its final name at the end. Two things
 | `StartOver` | `driver/actions.rs` `reset_partial` |
 | `Reserve`, `Check`, `Move` | `native/maglev-core/src/moves.rs` `reserve_and_rename` |
 | `Numbered` | `driver/files.rs` `finish_files_with` |
-| `Die` | `driver/files.rs` `recover_final_part` at the next start |
+| `Die` | `driver/files.rs` `recover_final_part` at the next start, and before a transfer goes on (`take_back_final_part` in `driver/transfer.rs`) |
 
 ## States
 

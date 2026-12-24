@@ -188,6 +188,8 @@ pub struct MetaStore {
     pub(crate) news: std::sync::Arc<crate::news::Torrents>,
     path: PathBuf,
     pub data: MetaFile,
+    /// False when the file was there and couldn't be read: an id missing from `data` then says nothing about its torrent.
+    pub(crate) was_read: bool,
     dirty: bool,
 }
 
@@ -201,12 +203,14 @@ impl MetaStore {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(MetaFile::default()),
             Err(_) => None,
         };
-        let news = crate::news::Torrents::open(session_dir, loaded.is_some());
+        let was_read = loaded.is_some();
+        let news = crate::news::Torrents::open(session_dir, was_read);
         let data = loaded.unwrap_or_default();
         Self {
             news,
             path,
             data,
+            was_read,
             dirty: false,
         }
     }

@@ -303,6 +303,10 @@ impl Downloads {
             if self.update(id, |r, _| card_is_out(Path::new(&r.folder))) == Some(true) {
                 return Err(EngineError::new(ErrorCode::StorageUnavailable, error_message(DlError::StorageUnavailable, None)));
             }
+            // A finish that was cut off left the whole file in a folder of its own: it goes on from there or waits.
+            if self.update(id, |r, _| files::recover_final_part(r)) == Some(false) {
+                return Err(EngineError::new(ErrorCode::Permission, error_message(DlError::Permission, None)));
+            }
             // Before the room is asked for: a part that is gone holds nothing.
             self.update(id, |r, live| Self::restart_if_kept_files_gone(r, live));
             if self.update(id, |r, _| Self::kept_resume_safe(r) && publication::resume_identity_matches(r)) != Some(true) {
@@ -363,7 +367,7 @@ impl Downloads {
         }
         if matches!(e, DlError::FileChanged | DlError::ChangedWhileDownloading | DlError::ChecksumMismatch) {
             let reset = self.update_side(id, |rec, live| {
-                if !Self::kept_resume_safe(rec) && !Self::kept_files_gone(rec) { return false; }
+                if !Self::may_start_over(rec) { return false; }
                 Self::reset_partial(rec);
                 // New file, new totals.
                 if e != DlError::ChecksumMismatch {
@@ -414,18 +418,26 @@ impl Downloads {
         Ok(Admitted::GO)
     }
 
+    /// Not while a finish that was cut off still holds the whole file, nor over files that may be something else's.
+    fn may_start_over(rec: &DlRecord) -> bool {
+        files::recover_final_part(rec) && (Self::kept_resume_safe(rec) || Self::kept_files_gone(rec))
+    }
+
     /// A new file can reuse a row and filename, never its old checkpoints.
     pub(super) fn reset_partial(rec: &mut DlRecord) {
+        // A finish that was cut off left the bytes in a folder that only the identity dropped below can name.
+        files::recover_final_part(rec);
         if rec.stream.is_some() {
             delete_partial(rec);
         } else if !rec.keep_pending && !rec.name.is_empty() {
             let folder = Path::new(&rec.folder);
             let part = part_path(folder, &rec.name);
             // A legacy checkpoint can describe a substituted file. Only an
-            // identity recorded before this reset authorizes deletion.
+            // identity recorded before this reset, beside this row's own
+            // record, authorizes deletion.
             let side = sidecar_path(folder, &rec.name);
             let retired = match rec.part_identity {
-                Some(expected) if rec.part_created => publication::retire_path(&part, Some(expected)),
+                Some(expected) if rec.part_created && publication::has_record(rec) => publication::retire_path(&part, Some(expected)),
                 Some(_) => false,
                 None if side.symlink_metadata().is_err() && rec.held > 0 => {
                     // Retain unidentified legacy bytes in recovery.
