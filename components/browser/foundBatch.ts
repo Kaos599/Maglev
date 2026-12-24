@@ -312,7 +312,10 @@ export function resolveBatchName(
     const cleaned = sanitize(raw).replace(EDGES, '');
     if (cleaned && cleaned !== '.' && cleaned !== '..') {
       const fallbackExt = fileExtension(defaultName) || fileExtension(item.name);
-      if (!fallbackExt || cleaned.toLowerCase().endsWith(fallbackExt.toLowerCase()) || hasKnownEnding(cleaned)) return cleaned;
+      // "Track.Md" over a song is a title with a word after a dot, not a wish for a Markdown file.
+      const media = ['video', 'audio', 'image'].includes(fileKind(fallbackExt));
+      const word = media && /\.[A-Z][a-z]+$/.test(cleaned) && fileKind(cleaned) !== fileKind(fallbackExt) && !isInstaller({ ext: null, name: cleaned });
+      if (!fallbackExt || cleaned.toLowerCase().endsWith(fallbackExt.toLowerCase()) || (!word && hasKnownEnding(cleaned))) return cleaned;
       // A script's ending is never the file's type, so it is never added.
       const script = SCRIPT_EXTS.has(fallbackExt.slice(1).toLowerCase());
       if (script || (fallbackExt.toLowerCase() === '.bin' && looksLikeEnding(cleaned))) return cleaned;

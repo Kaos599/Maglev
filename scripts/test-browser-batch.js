@@ -333,6 +333,14 @@ async function main() {
   check('a typed name is sent as shown', b.renamedRows([php], { d: 'mine' }, () => 'mine.pdf').d === 'mine.pdf');
   check('the sheet sends renamed rows only', /onStart\(list,\s*queued,\s*finalNames\)/.test(read('components/browser/BatchSheet.tsx')) && /renamedRows\(list, customNames, /.test(read('components/browser/BatchSheet.tsx')));
 
+  console.log('a word after a dot on a media file');
+  is('Track.Md', 'a.mp3', 'Track.Md.mp3');
+  is('Notes.Doc', 'a.mp4', 'Notes.Doc.mp4');
+  is('track.md', 'a.mp3', 'track.md');
+  is('Cover.Png', 'a.jpg', 'Cover.Png');
+  is('Game.Apk', 'a.mp4', 'Game.Apk');
+  is('Track.Md', 'a.pdf', 'Track.Md');
+
   console.log('wiring');
   const tray = read('components/browser/FoundTray.tsx');
   const scr = read('app/browser.tsx');
