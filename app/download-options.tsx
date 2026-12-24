@@ -1,16 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Image, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { FlatList, Image, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { consumeTrustedShare, maglevEngine, sanitizeFileName, type SignInMode, type SignInUse } from 'maglev-engine';
 import { useTheme } from '../context/ThemeContext';
-import { useEngineActions, useEngineState } from '../context/EngineContext';
+import { findFinishedSpotlight, spotlightPage } from '../utils/alreadyDownloaded';
+import { useEngineActions, useEngineState, useEngineTelemetry } from '../context/EngineContext';
 import { useSettings } from '../context/SettingsContext';
-import { ThemeColors, radius, spacing, type } from '../constants/theme';
+import { ThemeColors, alpha, radius, spacing, type } from '../constants/theme';
 import { haptic } from '../constants/haptics';
 import { audioCopy, empty, mobileDataLine, notices, photoCopy, queueCopy, videoReadErrorTitle } from '../constants/copy';
 import { hostOf } from '../utils/browserUrl';
 import { ArrivalSlide, useArrival } from '../components/ui/ArrivalSlide';
-import { Banner, Button, EmptyBlock, ListRow, MorphButton, ProgressBar, RadioCard, Screen, SegmentedControl, SelectionRow, Sheet, TextField, Toggle, useMorphSettle } from '../components/ui';
+import { Banner, Button, EmptyBlock, ListRow, MorphButton, PressableScale, ProgressBar, RadioCard, Screen, SegmentedControl, SelectionRow, Sheet, TextField, Toggle, useMorphSettle, useNarrowText } from '../components/ui';
+import { PixelIcon } from '../components/PixelIcon';
 import { useKeyboardInset } from '../components/assistant/useKeyboardInset';
 import { ChipGroup } from '../components/settings/SettingsParts';
 import { saveOptions } from '../utils/saveChoice';
@@ -31,8 +33,8 @@ import { signInCopy } from '../constants/copy';
 import { duplicateNotice } from '../utils/duplicateNotice';
 import { queuedNotice } from '../utils/queueNotice';
 import {
-  OPTIONS_COPY as C, activeModeOf, allQueueQuality, answerIsFresh, containerName, modeChoices, modeOptions, msLeftOfReadLimit, msUntilStale, mp3RowLabel, optionKey, splitSubtitles,
-  subtitleSummary, youllGet, type DownloadMode,
+  OPTIONS_COPY as C, activeModeOf, allQueueQuality, answerIsFresh, clockText, containerName, modeChoices, modeOptions, msLeftOfReadLimit, msUntilStale, mp3RowLabel, optionKey, bulkOff, postEntries, postId, postItemTiles, postPickKey, reconcilePostOff, splitSubtitles,
+  subtitleSummary, youllGet, type DownloadMode, type PostItemTile,
 } from '../utils/downloadOptions';
 import {
   MP3_BITRATES, OPUS_NOTE, audioLadder, audioOptionFor, audioSaveOf, effectiveFormat, fallbackNote, formatsOffered, mp3AboveSource, mp3Kbps,
@@ -43,7 +45,7 @@ import {
   applySoundQuality, baseNameProblem, buildVideoSiteInfo, defaultSoundQuality, defaultVideoOption, defaultSubtitlePicks, engineHeaders, errorEndsHere,
   languageName, partsOption, phoneTrackKey, soundAfterLanguageChange, soundLanguageLabel, soundLanguageName, soundLanguageTag, suggestedBaseName,
   videoSiteErrorAction, videoSiteErrorMessage, isMusicLink, isPostLink, siteDisplayName, photoBaseName, photoPage, postLink, videoTagsOf, type SoundQuality, type VideoSiteErrorDetails,
-  type VideoSiteOption, type VideoSitePhoto, type VideoSitePostVideo,
+  type VideoSiteOption, type VideoSitePhoto,
 } from '../utils/videoSites';
 import { startVideoSiteStream } from '../utils/videoSiteStream';
 import { loadPlaybackSupport, usePlaybackSupport } from '../utils/playbackSupport';
@@ -51,15 +53,6 @@ import { partsSegments } from '../utils/prefs/linkDownloads';
 
 /** `ask`: a link nothing vouched for waits for a tap. `reading`: a read is running. `open`: the choices. `error`: the read failed. */
 type Phase = 'ask' | 'reading' | 'open' | 'error';
-
-/** The text of a duration in seconds, "4:12" or "1:02:03". */
-function clock(sec: number): string {
-  const h = Math.floor(sec / 3600);
-  const m = Math.floor((sec % 3600) / 60);
-  const s = Math.floor(sec % 60);
-  const two = (n: number) => String(n).padStart(2, '0');
-  return h > 0 ? `${h}:${two(m)}:${two(s)}` : `${m}:${two(s)}`;
-}
 
 /** The switch's words for each kind. */
 const MODE_LABEL: Record<DownloadMode, string> = { all: photoCopy.allLabel, video: C.video, audio: C.audio, photo: photoCopy.label };
@@ -118,6 +111,13 @@ export default function DownloadOptionsScreen() {
   );
 }
 
+/** Subscribe only this notice to transfer updates while a public Spotlight clip is open. */
+function SpotlightNotice({ url, page, sound }: { url: string; page: string; sound: boolean }) {
+  const { downloads } = useEngineTelemetry();
+  const saved = findFinishedSpotlight(url, page, downloads, sound);
+  return saved ? <Banner tone="info" title={notices.addDownload.alreadyDownloaded} body={saved.name} /> : null;
+}
+
 function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fresh, privateOpen }: { url: string; holder: string | null; since: number | null; handoff: boolean; ticketSite: { current: string | null }; account: SignInMode | null; fresh: boolean; privateOpen: boolean }) {
   const { colors } = useTheme();
   // Edge-to-edge Android does not resize for the keyboard, so lift the list and the Download button by what it covers.
@@ -148,6 +148,14 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
   const [rungPick, setRungPick] = useState<{ kbps: number | null; lossless: boolean } | null>(null);
   const [mp3Pick, setMp3Pick] = useState<Mp3BitratePref | null>(null);
   // Photo and All: the places in the post you unticked (every photo and video starts ticked).
+  const previousTiles = useRef<PostItemTile[] | null>(null);
+  const requestedPost = useRef('');
+  const [visibleItems, setVisibleItems] = useState<Set<number>>(() => new Set());
+  const showItems = useCallback(({ viewableItems }: { viewableItems: { item: PostItemTile }[] }) => {
+    setVisibleItems(new Set(viewableItems.map(({ item }) => item.position)));
+  }, []);
+  const [preview, setPreview] = useState<PostItemTile | null>(null);
+  const [reviewSingle, setReviewSingle] = useState(false);
   const [itemOff, setItemOff] = useState<number[]>([]);
   // The switch was tapped on this screen: until then a post with photos and videos stays on All, whatever Save as says.
   const [modeTouched, setModeTouched] = useState(false);
@@ -216,6 +224,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
 
   const support = usePlaybackSupport();
   const info = useMemo(() => (raw ? buildVideoSiteInfo(raw, { track: trackKey }, support) : null), [raw, trackKey, support]);
+  const spotlight = spotlightPage(url, info);
   const displayed = useMemo(() => (info ? (tier ? applySoundQuality(info, tier) : info.options) : []), [info, tier]);
   const photos: VideoSitePhoto[] = info?.photos ?? [];
   const videoItems = info?.videoItems ?? [];
@@ -224,11 +233,15 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
   const activeMode: DownloadMode = activeModeOf(mode, choices, modeTouched);
   // Photo and All save items of the post (through the queue when there are several), not one row of the list below.
   const itemMode = activeMode === 'photo' || activeMode === 'all';
-  // The item rows slide in as the list arrives, like the files of a torrent.
+  // Two tiles a row, or one when large text leaves too little room for two.
+  const narrow = useNarrowText();
+  // The tiles slide in as the list arrives, like the files of a torrent.
   const itemsArriving = useArrival(itemMode);
-  // A single photo has no tick to untick: entering Photo from All, where it was unticked, still saves it.
-  const photoPicks = photos.length === 1 && activeMode === 'photo' ? photos : photos.filter((p) => !itemOff.includes(p.position));
-  const videoPicks = activeMode === 'all' ? videoItems.filter((v) => !itemOff.includes(v.position)) : [];
+  // The preview grid's tiles, kept while nothing they show changes: typing a file name does not rebuild them.
+  const itemTiles = useMemo(() => postItemTiles(photos, activeMode === 'all' ? videoItems : [], itemOff), [photos, videoItems, itemOff, activeMode]);
+  // Explicitly switching to Photo picks the sole image unless a refreshed set needs review.
+  const photoPicks = !reviewSingle && photos.length === 1 && activeMode === 'photo' ? photos : photos.filter((p) => !itemOff.includes(p.position));
+  const videoPicks = itemTiles.filter(t => t.kind === 'video' && t.checked);
   const itemCount = photoPicks.length + videoPicks.length;
   // Where this download goes. A single file sends sort, type and folder; several photos or videos go through a queue,
   // which can only name a folder (`save.queue()`).
@@ -318,7 +331,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
         }
         setRefresh(null);
         setErrorCode(code);
-        setErrorText(videoSiteErrorMessage(code, details, isPostLink(url)));
+        setErrorText(videoSiteErrorMessage(code, details, isPostLink(url), isMusicLink(url)));
         setErrorDetails(details ?? null);
         setPhase('error');
       };
@@ -348,6 +361,22 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
         fail(none ? 'SITE_NO_VIDEO' : 'SITE_NO_FORMAT');
         return;
       }
+      const previous = previousTiles.current;
+      const next = postItemTiles(built.photos, built.videoItems);
+      const postChanged = previous !== null &&
+        (postPickKey('all', previous) !== postPickKey('all', next) || next.some(t => !t.identity));
+      if (previous && (previous.length || next.length)) {
+        setItemOff(off => reconcilePostOff(previous, next, off));
+        setPreview(null);
+        if (postChanged) {
+          startAfterReadRef.current = false;
+          setStartAfterRead(false);
+          setReviewSingle(true);
+          setAddStopped(false);
+          setAddError(photoCopy.changed);
+        }
+      }
+      previousTiles.current = next;
       setRaw(parsed);
       setReadAt(res.readAt);
       // A read again after the answer went stale keeps what you chose, where the new read still offers it.
@@ -366,7 +395,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
       // The person already tapped Download for this check, so it starts now instead of asking for a second tap.
       const startNow = startAfterReadRef.current || (quiet && fromDownload && !mode);
       setRefresh(null);
-      if (startNow) {
+      if (startNow && !postChanged) {
         startAfterReadRef.current = true;
         setStartAfterRead(true);
         setStartTick((n) => n + 1);
@@ -403,6 +432,10 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
   // card's read; any other link waits for a tap, so a web page can't make the phone fetch a link by opening this route.
   useEffect(() => {
     if (!url) return;
+    previousTiles.current = null;
+    setReviewSingle(false);
+    setItemOff([]);
+    setPreview(null);
     if (isPlaylistUrl(url)) {
       router.replace({ pathname: '/choose-videos', params: { url } });
       return;
@@ -425,12 +458,12 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
   // An answer 10 minutes old is no longer used for a download: read again before Download is on (`HandoffGoesStale`).
   // It reads behind the form and waits while a name is being saved or a sheet is open, so nothing you are doing is lost.
   useEffect(() => {
-    if (phase !== 'open' || !readAt || adding || langOpen || subsOpen) return;
+    if (phase !== 'open' || !readAt || adding || langOpen || subsOpen || preview) return;
     const t = setTimeout(() => {
       if (!refreshingRef.current && !addingRef.current) void startRead(true, null, true);
     }, msUntilStale(readAt, Date.now()));
     return () => clearTimeout(t);
-  }, [phase, readAt, adding, langOpen, subsOpen, startRead]);
+  }, [phase, readAt, adding, langOpen, subsOpen, preview, startRead]);
 
   // Set once the person leaves, so a finished button settle does not send them to Transfers afterwards.
   const leftRef = useRef(false);
@@ -494,7 +527,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
     const all = activeMode === 'all';
     if (!all && photos.length === 1) {
       const p = photoPicks[0];
-      const res = await startDownload(p.url, { pageUrl: photoPage(url, p.position, photos.length), fromRead: true, name: `${base}.${p.ext}`, ...saveOptions(save.target), ...statsOption({ via: 'video', format: photoFormatOf(`x.${p.ext}`) ?? undefined, ...(privateOpen ? { noSite: true } : {}) }) });
+      const res = await startDownload(p.url, { pageUrl: photoPage(url, p.position, photos.length), fromRead: true, origin: postId(itemTiles[0]), name: `${base}.${p.ext}`, ...saveOptions(save.target), ...statsOption({ via: 'video', format: photoFormatOf(`x.${p.ext}`) ?? undefined, ...(privateOpen ? { noSite: true } : {}) }) });
       if (res.ok) {
         haptic('commit');
         save.remember();
@@ -513,11 +546,6 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
       setAddError(stopped ? engineStoppedBody(res) : startFailureText(res));
       return;
     }
-    const total = photos.length + (all ? videoItems.length : 0);
-    const items = [
-      ...photoPicks.map((p) => ({ position: p.position, photo: true })),
-      ...videoPicks.map((v) => ({ position: v.position, photo: false })),
-    ].sort((a, b) => a.position - b.position);
     const res = await maglevEngine.videoQueueStart({
       title: info.title || base,
       pageUrl: postLink(url),
@@ -529,12 +557,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
       ...(accountSite && accountOn ? { usedSite: accountSite, useAccount: true } : {}),
       // Private browsing: the queue's adds (photos and videos) ask Stats to store no host.
       ...(privateOpen ? { noSite: true } : {}),
-      entries: items.map((it) => ({
-        id: `${it.photo ? 'photo' : 'video'}-${it.position}`,
-        title: `${base} ${it.position}`,
-        url: photoPage(url, it.position, total),
-        ...(all ? { kind: it.photo ? ('photo' as const) : ('video' as const) } : {}),
-      })),
+      entries: postEntries(itemTiles, url, base, all),
     });
     if (res.ok) {
       haptic('commit');
@@ -551,6 +574,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
   const download = async (queued = false) => {
     if (!info || (!picked && !itemMode) || addingRef.current || needsLanguage) return;
     if (itemMode && itemCount === 0) return;
+    requestedPost.current = postPickKey(activeMode, itemTiles);
     setQueuedAdd(queued);
     if (refreshingRef.current) {
       // The answer is being checked again: wait for it, then start (see the effect below).
@@ -595,7 +619,8 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
       try {
         const base = {
           headers: engineHeaders(picked.video),
-          pageUrl: url,
+          pageUrl: spotlight ?? url,
+          ...(spotlight && activeMode === 'audio' ? { sound: true } : {}),
           fromRead: true,
           // Sound saves say how they were saved; a picture save says its height. Kept for the Stats screen.
           ...statsOption({
@@ -672,6 +697,13 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
   // The check a tap waited for is in: start the download it asked for, on the new answer.
   useEffect(() => {
     if (startTick === 0 || !startAfterReadRef.current || refreshingRef.current || addingRef.current || !info || (!picked && !itemMode)) return;
+    if (requestedPost.current !== postPickKey(activeMode, itemTiles) || (itemMode && itemTiles.some(t => t.checked && !t.identity))) {
+      startAfterReadRef.current = false;
+      setStartAfterRead(false);
+      setAddStopped(false);
+      setAddError(photoCopy.changed);
+      return;
+    }
     void download(queuedAfterReadRef.current);
     // Runs once per finished check.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -679,9 +711,10 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
 
   // ---------- Waiting for a tap ----------
   if (phase === 'ask') {
+    const prompt = C.readPrompt(url, hostOf(url) || url);
     return (
       <Screen title={C.title} onBack={close}>
-        <EmptyBlock icon="file-video" title={C.readThisFrom(hostOf(url) || url)} body={C.readThisBody} primary={{ label: C.readThis, onPress: () => void startRead(false, null) }} />
+        <EmptyBlock icon={prompt.icon} title={prompt.title} body={C.readThisBody} primary={{ label: prompt.label, onPress: () => void startRead(false, null) }} />
       </Screen>
     );
   }
@@ -691,7 +724,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
     return (
       <Screen title={C.title} onBack={close}>
         <View style={styles.centered}>
-          <Text style={styles.heading} accessibilityLiveRegion="polite">{raw ? C.readAgain : C.reading}</Text>
+          <Text style={styles.heading} accessibilityLiveRegion="polite">{C.readingFor(url, fresh || !!errorCode || !!raw)}</Text>
           <View style={styles.loadingBar}>
             <ProgressBar indeterminate decorative />
           </View>
@@ -726,8 +759,8 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
         <EmptyBlock
           icon="warning"
           error
-          title={url ? videoReadErrorTitle(errorCode, isPostLink(url)) : empty.addDownload.badLink.title}
-          body={errorText ?? videoSiteErrorMessage(errorCode ?? undefined, null, isPostLink(url))}
+          title={url ? videoReadErrorTitle(errorCode, isPostLink(url), isMusicLink(url)) : empty.addDownload.badLink.title}
+          body={errorText ?? videoSiteErrorMessage(errorCode ?? undefined, null, isPostLink(url), isMusicLink(url))}
           primary={
             canRetry
               ? { label: C.tryAgain, onPress: () => void startRead(true, null) }
@@ -753,7 +786,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
       />
     ) : null;
   const siteName = siteDisplayName(url, info);
-  const thumbUri = info.thumbnail && /^https:\/\//i.test(info.thumbnail) ? info.thumbnail : null;
+  const thumbUri = photos.length ? (itemTiles.length === 1 ? itemTiles[0].preview : null) : info.thumbnail && /^https:\/\//i.test(info.thumbnail) ? info.thumbnail : null;
   const headImage =
     thumbUri && failedThumb !== thumbUri ? (
       <Image source={{ uri: thumbUri }} style={styles.thumb} resizeMode="cover" onError={() => setFailedThumb(thumbUri)} accessibilityIgnoresInvertColors />
@@ -798,17 +831,16 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
     </>
   );
 
-  // A post with photos (and maybe videos) has its own screen: it lists items to tick, not qualities to pick.
+  // A post with photos (and maybe videos) has its own screen: a preview grid you tick, not qualities to pick.
   if (itemMode) {
     const all = activeMode === 'all';
-    const single = !all && photos.length === 1;
+    const single = !all && photos.length === 1 && itemCount === 1;
     const firstExt = (photoPicks[0] ?? photos[0])?.ext ?? 'jpg';
-    // The rows: every photo, and on All every video too, in their order in the post.
-    const rows = [
-      ...photos.map((p) => ({ position: p.position, photo: p as VideoSitePhoto | null, video: null as VideoSitePostVideo | null })),
-      ...(all ? videoItems.map((v) => ({ position: v.position, photo: null as VideoSitePhoto | null, video: v as VideoSitePostVideo | null })) : []),
-    ].sort((a, b) => a.position - b.position);
-    const allOn = itemCount === rows.length;
+    // The tiles: every photo, and on All every video too, in their order in the post. Each one names its place
+    // among its kind and carries its tick state in its screen-reader label.
+    const tiles = itemTiles;
+    const available = tiles.filter(t => t.selectable).length;
+    const allOn = itemCount === available;
     const summary = single
       ? photoCopy.youllGetOne(photos[0].width, photos[0].height)
       : all ? photoCopy.youllGetItems(photoPicks.length, videoPicks.length) : photoCopy.youllGetSome(photoPicks.length);
@@ -817,107 +849,116 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
       videoItems.length > 0 ? `${videoItems.length} ${videoItems.length === 1 ? 'video' : 'videos'}` : null,
     ];
     const meta = [siteName, single ? null : counted.filter(Boolean).join(', ')].filter(Boolean).join(' · ');
+    // Two tiles a row, one when large text leaves no room for two. A change of columns needs a new list.
+    const columns = narrow ? 1 : 2;
+    const listHeader = (
+      <View style={styles.headerBlock}>
+        <View style={styles.head}>
+          {headImage}
+          <View style={styles.headText}>
+            <Text style={styles.title} numberOfLines={3}>{info.title || photoCopy.label}</Text>
+            {meta ? <Text style={styles.meta}>{meta}</Text> : null}
+          </View>
+        </View>
+        {switchControl}
+        {accountControls}
+        <View style={styles.labelRow}>
+          <Text style={styles.label}>{single ? photoCopy.label : all ? photoCopy.itemsLabel : photoCopy.listLabel}</Text>
+        </View>
+        {single ? (
+          <View style={styles.cards} accessibilityRole="radiogroup">
+            <RadioCard title={photoCopy.one(photos[0].width, photos[0].height)} description="" icon="file-image" selected onPress={() => haptic('select')} />
+          </View>
+        ) : (
+          <View style={styles.countRow}>
+            <Text style={styles.meta} accessibilityLiveRegion="polite">{photoCopy.picked(itemCount, available)}</Text>
+            <Button
+              label={allOn ? photoCopy.clearAll : photoCopy.pickAll}
+              variant="ghost"
+              disabled={adding}
+              onPress={() => {
+                haptic('select');
+                setItemOff((off) => bulkOff(off, tiles, allOn));
+              }}
+            />
+          </View>
+        )}
+      </View>
+    );
+    const listFooter = (
+      <View style={styles.footerBlock}>
+        {single || itemCount > 0 ? null : <Text style={styles.meta} accessibilityLiveRegion="polite">{all ? photoCopy.pickOneItem : photoCopy.pickOne}</Text>}
+        <TextField
+          label="File name"
+          value={baseName}
+          onChangeText={(t) => {
+            setNameTouched(true);
+            setBaseName(t);
+          }}
+          editable={!adding}
+          mono
+          multiline
+          minLines={1}
+          // Only the extension: the numbered names are explained under the field, and a longer suffix got cut off beside a wrapped name.
+          trailing={<Text style={styles.ext}>{dotExt(firstExt)}</Text>}
+          error={nameError ?? undefined}
+          accessibilityLabel="File name"
+        />
+        {single ? null : <Text style={styles.meta}>{all ? photoCopy.itemNamesHint : photoCopy.namesHint(firstExt)}</Text>}
+        {all ? <Text style={styles.meta}>{photoCopy.allOneByOne(allQueueQuality(videoPrefs.streamQuality))}</Text> : null}
+        {destBlock}
+        {addErrorBlock}
+      </View>
+    );
     return (
       <Screen title={C.title} onBack={close} edges={['top', 'left', 'right', 'bottom']}>
         <View ref={kbRef} style={[styles.fill, { paddingBottom: kbInset }]}>
-        <ScrollView style={styles.fill} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-          <View style={styles.head}>
-            {headImage}
-            <View style={styles.headText}>
-              <Text style={styles.title} numberOfLines={3}>{info.title || photoCopy.label}</Text>
-              {meta ? <Text style={styles.meta}>{meta}</Text> : null}
-            </View>
-          </View>
-          {switchControl}
-          {accountControls}
-          <View style={styles.labelRow}>
-            <Text style={styles.label}>{single ? photoCopy.label : all ? photoCopy.itemsLabel : photoCopy.listLabel}</Text>
-          </View>
-          {single ? (
-            <View style={styles.cards} accessibilityRole="radiogroup">
-              <RadioCard title={photoCopy.one(photos[0].width, photos[0].height)} description="" icon="file-image" selected onPress={() => haptic('select')} />
-            </View>
-          ) : (
-            <>
-              <View style={styles.labelRow}>
-                <Text style={styles.meta} accessibilityLiveRegion="polite">{photoCopy.picked(itemCount, rows.length)}</Text>
-                <Button
-                  label={allOn ? photoCopy.clearAll : photoCopy.pickAll}
-                  variant="ghost"
-                  disabled={adding}
-                  onPress={() => {
-                    haptic('select');
-                    setItemOff(allOn ? rows.map((r) => r.position) : []);
-                  }}
-                />
+          <FlatList
+            key={`items-${columns}`}
+            data={single ? [] : tiles}
+            keyExtractor={(t) => `${t.kind}-${t.position}`}
+            numColumns={columns}
+            columnWrapperStyle={columns > 1 ? styles.gridRow : undefined}
+            contentContainerStyle={styles.gridContent}
+            ListHeaderComponent={listHeader}
+            ListFooterComponent={listFooter}
+            extraData={adding}
+            keyboardShouldPersistTaps="handled"
+            // FlatList prepares rows ahead of the viewport. Only visible rows request images.
+            onViewableItemsChanged={showItems}
+            viewabilityConfig={{ itemVisiblePercentThreshold: 1 }}
+            initialNumToRender={4}
+            maxToRenderPerBatch={4}
+            windowSize={5}
+            renderItem={({ item, index }) => (
+              <View style={[styles.tileCell, columns > 1 && styles.tileCellHalf]}>
+                <ArrivalSlide index={itemsArriving ? index : undefined}>
+                  <PostTile
+                    tile={item}
+                    visible={visibleItems.has(item.position)}
+                    onPreview={() => setPreview(item)}
+                    disabled={adding}
+                    onToggle={(next) => setItemOff((off) => (next ? off.filter((x) => x !== item.position) : [...off, item.position]))}
+                  />
+                </ArrivalSlide>
               </View>
-              <View style={styles.photoList}>
-                {rows.map((r, i) => {
-                  const on = !itemOff.includes(r.position);
-                  const name = r.photo ? photoCopy.row(r.position) : photoCopy.videoRow(r.position);
-                  const preview = r.photo ? r.photo.preview : r.video?.thumbnail ?? null;
-                  const detail = r.photo ? photoCopy.size(r.photo.width, r.photo.height) : r.video?.durationSec ? `${C.video} · ${clock(r.video.durationSec)}` : C.video;
-                  return (
-                    <ArrivalSlide key={r.position} index={itemsArriving ? i : undefined}>
-                      <SelectionRow
-                        checked={on}
-                        disabled={adding}
-                        checkboxPosition="trailing"
-                        onChange={(next) => setItemOff((off) => (next ? off.filter((x) => x !== r.position) : [...off, r.position]))}
-                        accessibilityLabel={`${name}, ${detail}`}
-                        leading={
-                          preview ? (
-                            <Image source={{ uri: preview }} style={styles.photoThumb} resizeMode="cover" accessibilityIgnoresInvertColors />
-                          ) : (
-                            <View style={styles.photoThumb} />
-                          )
-                        }
-                        title={name}
-                        subtitle={detail}
-                        style={[styles.photoRow, i > 0 && styles.photoRowLine]}
-                        contentStyle={styles.photoRowContent}
-                      />
-                    </ArrivalSlide>
-                  );
-                })}
-              </View>
-              {itemCount === 0 ? <Text style={styles.meta} accessibilityLiveRegion="polite">{all ? photoCopy.pickOneItem : photoCopy.pickOne}</Text> : null}
-            </>
-          )}
-
-          <TextField
-            label="File name"
-            value={baseName}
-            onChangeText={(t) => {
-              setNameTouched(true);
-              setBaseName(t);
-            }}
-            editable={!adding}
-            mono
-            multiline
-            minLines={1}
-            // Only the extension: the numbered names are explained under the field, and a longer suffix got cut off beside a wrapped name.
-            trailing={<Text style={styles.ext}>{dotExt(firstExt)}</Text>}
-            error={nameError ?? undefined}
-            accessibilityLabel="File name"
+            )}
           />
-          {single ? null : <Text style={styles.meta}>{all ? photoCopy.itemNamesHint : photoCopy.namesHint(firstExt)}</Text>}
-          {all ? <Text style={styles.meta}>{photoCopy.allOneByOne(allQueueQuality(videoPrefs.streamQuality))}</Text> : null}
-          {destBlock}
-          {addErrorBlock}
-        </ScrollView>
 
-        <View style={styles.footer}>
-          <Text style={styles.footerSize} accessibilityLiveRegion="polite">{summary}</Text>
-          <Button
-            label={C.download}
-            size="lg"
-            fullWidth
-            loading={adding || startAfterRead}
-            disabled={adding || nameProblem !== null || itemCount === 0 || save.blocked}
-            onPress={() => void download()}
-          />
-        </View>
+          <Sheet visible={!!preview} title={preview?.name ?? ''} onClose={() => setPreview(null)}>
+            {preview?.preview ? <Image source={{ uri: preview.preview }} style={styles.enlarged} resizeMode="contain" accessible={false} /> : null}
+          </Sheet>
+          <View style={styles.footer}>
+            <Text style={styles.footerSize} accessibilityLiveRegion="polite">{summary}</Text>
+            <Button
+              label={C.download}
+              size="lg"
+              fullWidth
+              loading={adding || startAfterRead}
+              disabled={adding || nameProblem !== null || itemCount === 0 || save.blocked}
+              onPress={() => void download()}
+            />
+          </View>
         </View>
       </Screen>
     );
@@ -950,7 +991,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
     audio: audioMode ? { format: shownFormat, rate: audioRate, container: shownFormat === 'original' ? containerName(outExtShown) : null } : undefined,
     subtitleCount: subsOn && info.subtitles.length > 0 ? subLangs.length : 0,
   });
-  const meta = [siteName, info.durationSec ? clock(info.durationSec) : null].filter(Boolean).join(' · ');
+  const meta = [siteName, info.durationSec ? clockText(info.durationSec) : null].filter(Boolean).join(' · ');
   const blocked = adding || doesntFit || nameProblem !== null || needsLanguage || save.blocked;
   return (
     <Screen title={C.title} onBack={close} edges={['top', 'left', 'right', 'bottom']}>
@@ -964,8 +1005,9 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
           </View>
         </View>
 
+        {spotlight && !privateOpen ? <SpotlightNotice url={url} page={spotlight} sound={audioMode} /> : null}
         {accountControls}
-        {refresh === 'checking' ? <Banner tone="info" title={signInCopy.checkingAgain} /> : null}
+        {refresh === 'checking' ? <Banner tone="info" title={C.readingFor(url, true)} /> : null}
 
         {switchControl}
 
@@ -1115,6 +1157,66 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
   );
 }
 
+/** Keep inspection separate from the checkbox so opening a picture never changes the queue. */
+function PostTile({ tile, visible, disabled, onToggle, onPreview }: {
+  visible: boolean;
+  tile: PostItemTile;
+  disabled: boolean;
+  onToggle: (next: boolean) => void;
+  onPreview: () => void;
+}) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
+  const [failed, setFailed] = useState<string | null>(null);
+  const uri = tile.preview === failed ? null : tile.preview;
+  return (
+    <View style={[styles.tile, tile.checked && styles.tileOn]}>
+      <PressableScale
+        style={styles.tilePicture}
+        disabled={disabled || !uri}
+        accessibilityRole="button"
+        accessibilityLabel={uri ? photoCopy.enlarge(tile.name) : photoCopy.noPreview}
+        onPress={onPreview}
+      >
+        {visible && uri ? (
+          <Image
+            source={{ uri }}
+            style={styles.tileImage}
+            resizeMode="cover"
+            resizeMethod="resize"
+            onError={() => setFailed(uri)}
+            accessibilityIgnoresInvertColors
+            accessible={false}
+          />
+        ) : null}
+        {!uri && tile.kind === 'photo' ? <Text style={styles.tileDetail}>{photoCopy.noPreview}</Text> : null}
+        {tile.kind === 'video' ? (
+          <View style={styles.tilePlay} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+            <View style={styles.tilePlayBadge}>
+              <PixelIcon name="play" size={24} color={colors.onAccent} />
+            </View>
+          </View>
+        ) : null}
+      </PressableScale>
+      <PressableScale
+        onPress={() => onToggle(!tile.checked)}
+        disabled={disabled || !tile.selectable}
+        haptic="select"
+        accessibilityRole="checkbox"
+        accessibilityLabel={tile.label}
+        accessibilityState={{ checked: tile.checked, disabled: disabled || !tile.selectable }}
+        style={styles.tileText}
+      >
+        <View style={[styles.tileTick, tile.checked ? styles.tileTickOn : styles.tileTickOff]} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+          {tile.checked ? <PixelIcon name="check" size={16} color={colors.onAccent} /> : null}
+        </View>
+        <Text style={styles.tileName}>{tile.name}</Text>
+        <Text style={styles.tileDetail}>{tile.detail}</Text>
+      </PressableScale>
+    </View>
+  );
+}
+
 function SubtitleRow({ language, note, checked, onChange, styles }: {
   language: string;
   note?: string;
@@ -1149,6 +1251,7 @@ const makeStyles = (c: ThemeColors) =>
     title: { ...type.bodyStrong, fontSize: type.size.md, color: c.text },
     meta: { ...type.body, fontSize: type.size.sm, color: c.textMuted },
     labelRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+    countRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: spacing.sm },
     label: { ...type.bodyStrong, fontSize: type.size.sm, color: c.textMuted, marginTop: spacing.sm },
     cards: { gap: spacing.sm },
     ext: { ...type.mono, fontSize: type.size.lg, color: c.textMuted },
@@ -1156,9 +1259,30 @@ const makeStyles = (c: ThemeColors) =>
     footerSize: { ...type.body, fontSize: type.size.sm, color: c.textMuted, textAlign: 'center' },
     subRow: { borderRadius: radius.md, overflow: 'hidden' },
     subRowContent: { paddingHorizontal: spacing.md },
-    photoList: { borderWidth: 1, borderColor: c.border, borderRadius: radius.md, backgroundColor: c.surface, overflow: 'hidden' },
-    photoRow: { minHeight: 64 },
-    photoRowContent: { paddingHorizontal: spacing.md },
-    photoRowLine: { borderTopWidth: 1, borderTopColor: c.border },
-    photoThumb: { width: 48, height: 48, borderRadius: radius.sm, backgroundColor: c.bg },
+    // The post's preview grid.
+    gridContent: { padding: spacing.lg },
+    gridRow: { gap: spacing.md },
+    headerBlock: { gap: spacing.md, marginBottom: spacing.md },
+    footerBlock: { gap: spacing.md, marginTop: spacing.md },
+    tileCell: { flex: 1, marginBottom: spacing.md },
+    tileCellHalf: { maxWidth: '50%' },
+    tile: {
+      backgroundColor: c.surface,
+      borderWidth: 1,
+      borderColor: c.border,
+      borderRadius: radius.lg,
+      overflow: 'hidden',
+    },
+    tileOn: { borderColor: c.accent, backgroundColor: alpha(c.accent, 0.08) },
+    tilePicture: { alignItems: 'center', justifyContent: 'center', width: '100%', aspectRatio: 4 / 3, backgroundColor: c.bg },
+    tileImage: { width: '100%', height: '100%' },
+    enlarged: { width: '100%', aspectRatio: 1 },
+    tileTick: { width: 24, height: 24, borderRadius: radius.sm, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+    tileTickOn: { backgroundColor: c.accent, borderColor: c.accent },
+    tileTickOff: { backgroundColor: c.overlay, borderColor: c.borderStrong },
+    tilePlay: { position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, alignItems: 'center', justifyContent: 'center' },
+    tilePlayBadge: { width: 40, height: 40, borderRadius: radius.pill, backgroundColor: c.accent, alignItems: 'center', justifyContent: 'center' },
+    tileText: { padding: spacing.md, gap: spacing.xs },
+    tileName: { ...type.bodyStrong, fontSize: type.size.md, color: c.text },
+    tileDetail: { ...type.mono, fontSize: type.size.sm, color: c.textMuted },
   });

@@ -13,6 +13,7 @@ import com.maglev.engine.share.QuickSharePrefs
 import com.maglev.engine.share.QuickVideoFlow
 import com.maglev.engine.share.QuickShareText
 import com.maglev.engine.share.VideoErrorSteps
+import com.maglev.engine.share.backgroundPostSpec
 import com.maglev.engine.util.Json
 import org.json.JSONObject
 import java.util.Collections
@@ -34,7 +35,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * - A job is `added` by deleting its file; `failed` keeps a line on Transfers and posts a notification with the reason
  *   and one action, so a muted channel can't hide it.
  * - After Android closed Maglev, a job saved by another process ([PROC]) at `reading` reads again, and one at `adding`
- *   looks in Transfers by its page link first, compared the way the engine saves it, so the video is never added twice.
+ *   looks in Transfers before a single add. A whole-post job resumes handing off to its queue, which replaces the job.
  */
 object VideoJobs {
     private const val TAG = "MaglevVideoJob"
@@ -61,7 +62,7 @@ object VideoJobs {
      */
     fun create(
         c: Context, url: String, title: String?, quality: String, cardHolder: String?, answer: String?, readAt: Long?,
-        signIn: String? = null, anyway: Boolean = false, queued: Boolean = false,
+        signIn: String? = null, anyway: Boolean = false, queued: Boolean = false, videoOnly: Boolean = false, audioOnly: Boolean = false,
     ): String? {
         val id = VideoWork.newId("job")
         val now = System.currentTimeMillis()
@@ -85,6 +86,10 @@ object VideoJobs {
         // Add to queue: the video is added paused, so it waits on Transfers under Not started. Saved with the job, so a
         // retry or a restart still adds it paused.
         if (queued) j.put("queued", true)
+        // Quality alone cannot distinguish Video from a share submitted before the post was read.
+        if (videoOnly) j.put("videoOnly", true)
+        if (audioOnly) j.put("audioOnly", true)
+        capturePostVideo(j, answer)
         if (state == "adding") j.put("answer", answer).put("readAt", readAt)
         // A stale answer is read again past the 10-minute read cache.
         if (state == "waiting") j.put("fresh", true)
@@ -151,10 +156,10 @@ object VideoJobs {
     const val RECENT_ADD_MS = 30_000L
 
     /**
-     * What each job added, by job id, kept in memory for [RECENT_ADD_MS] so Undo can remove it: one download, or for a
-     * post's photos the queue that saves them ([queueId]; the job itself is gone once that queue is on disk).
+     * The download each single-download job added, kept in memory for [RECENT_ADD_MS] so Undo can remove it.
+     * A post's queue carries its own receipt under the original job id.
      */
-    private class RecentAdd(val downloadId: String?, val at: Long, val queueId: String? = null)
+    private class RecentAdd(val downloadId: String, val at: Long)
     private val recentAdds = java.util.concurrent.ConcurrentHashMap<String, RecentAdd>()
 
     /**
@@ -172,16 +177,18 @@ object VideoJobs {
         val tapped = System.currentTimeMillis()
         synchronized(VideoWork.lock) {
             val j = VideoWork.load(c, id)
-            if (j != null) {
+            if (j == null) {
+                added = recentAdds.remove(id)?.takeIf { tapped - it.at < RECENT_ADD_MS }?.downloadId
+            } else if (PlaylistQueue.isJobReceipt(j, id)) {
+                if (tapped - j.getLong("createdAt") >= RECENT_ADD_MS) return mapOf("ok" to true)
+                addedQueue = id
+            } else {
                 if (j.optString("kind") != "job") return mapOf("ok" to false, "code" to "INVALID_STATE", "message" to "Not a video job.")
                 wasReading = j.optString("state") == "reading"
                 VideoWork.delete(c, id)
-            } else {
-                val recent = recentAdds.remove(id)?.takeIf { tapped - it.at < RECENT_ADD_MS }
-                added = recent?.downloadId
-                addedQueue = recent?.queueId
             }
         }
+        addedQueue?.let { return PlaylistQueue.takeBack(c, it) }
         // A killed read ends on CANCELLED; its `fail` finds no file and posts nothing.
         if (wasReading) VideoSites.cancel(holderOf(id))
         VideoNotices.cancel(c, id)
@@ -190,14 +197,6 @@ object VideoJobs {
                 EngineHost.removeDownload(dl, deleteFiles = true)
             } catch (t: Throwable) {
                 Log.w(TAG, "couldn't remove the added download: ${t.javaClass.simpleName}")
-            }
-        }
-        // A post's photos went to a queue of their own: Undo stops it and removes what it added.
-        addedQueue?.let { q ->
-            try {
-                PlaylistQueue.takeBack(c, q)
-            } catch (t: Throwable) {
-                Log.w(TAG, "couldn't take back the photo list: ${t.javaClass.simpleName}")
             }
         }
         return mapOf("ok" to true)
@@ -217,6 +216,7 @@ object VideoJobs {
         val ok = synchronized(VideoWork.lock) {
             val j = VideoWork.load(c, id) ?: return@synchronized false
             if (j.optString("state") != "failed") return@synchronized false
+            preservePostVideo(j)
             j.put("state", "waiting").put("fresh", true).put("proc", PROC)
             j.remove("code"); j.remove("message"); j.remove("action"); j.remove("site"); j.remove("source")
             VideoWork.save(c, j)
@@ -276,7 +276,7 @@ object VideoJobs {
                 "waiting" -> if (!awaitReadSlot(c, id) || !startRead(c, id)) return
                 // A read cut off by Android closing Maglev died with it: read again.
                 "reading" -> if (!read(c, j, fresh = cutOff || j.optBoolean("fresh"))) return
-                "adding" -> if (cutOff) { if (!lookUp(c, j)) return } else if (!add(c, id)) return
+                "adding" -> if (cutOff) { if (!lookUp(c, id)) return } else if (!add(c, id)) return
                 else -> return
             }
         }
@@ -336,6 +336,11 @@ object VideoJobs {
         val id = j.getString("id")
         val url = j.getString("url")
         if (VideoHosts.isPlaylist(c, url)) { playlist(c, id); return false }
+        preservePostVideo(j)
+        if (postVideoId(j) == "") {
+            fail(c, id, VideoSites.VIDEO_UNAVAILABLE, readChoice = j)
+            return false
+        }
         val holder = holderOf(id)
         synchronized(readSlots) { readSlots.add(id) }
         // Cancel deletes the job under this lock and then kills the read by its holder. Checking the job and reserving
@@ -352,29 +357,83 @@ object VideoJobs {
         }
         val timedOut = AtomicBoolean(false)
         val limit = timer.schedule({ timedOut.set(true); VideoSites.cancel(holder) }, READ_LIMIT_MS, TimeUnit.MILLISECONDS)
-        val json = try {
+        val trimmed = try {
             // `auto`: the read starts without your account and uses it only when the site asks and is listed (re-checked
             // where its cookies file is written); `off` never does.
-            VideoSites.read(c, url, holder, fresh, null, j.optString("signIn", VideoSites.SIGN_IN_AUTO)).json
+            val signIn = j.optString("signIn", VideoSites.SIGN_IN_AUTO)
+            val readUrl = if (!postVideoId(j).isNullOrBlank()) VideoHosts.postLink(url) else url
+            val first = JSONObject(VideoSites.read(c, readUrl, holder, fresh, null, signIn).json)
+            if (first.optString("_type") == "playlist") first else resolvePostVideo(j, first) { position ->
+                // The first read released its reservation. Cancel either finds this one or removes the job before we reserve.
+                val reserved = synchronized(VideoWork.lock) {
+                    if (timedOut.get() || VideoWork.load(c, id)?.optString("state") != "reading" || EngineHost.videoHeld(c, id)) {
+                        false
+                    } else {
+                        VideoSites.reserve(holder)
+                        true
+                    }
+                }
+                if (!reserved || timedOut.get()) {
+                    if (reserved) VideoSites.cancel(holder)
+                    throw VideoSites.VideoSitesException(VideoSites.CANCELLED, "Stopped.")
+                }
+                JSONObject(VideoSites.read(c, VideoHosts.photoLink(url, position), holder, fresh = true, signIn = signIn).json)
+            } ?: throw VideoSites.VideoSitesException(VideoSites.VIDEO_UNAVAILABLE, "Couldn't verify the selected video. Open the post and pick it again.")
         } catch (e: VideoSites.VideoSitesException) {
             when {
+                e.code == VideoSites.CANCELLED && EngineHost.videoHeld(c, id) -> Unit
                 timedOut.get() -> fail(c, id, VideoSites.READ_TIMEOUT)
                 // Nothing else kills a job's read, so a kill here is a read that went wrong: it still ends visibly.
                 e.code == VideoSites.CANCELLED -> fail(c, id, VideoSites.FAILED)
-                else -> fail(c, id, e.code, site = e.site, source = e.source)
+                else -> fail(c, id, e.code, site = e.site, source = e.source, readChoice = j)
             }
             return false
         } finally {
             limit.cancel(false)
             synchronized(readSlots) { readSlots.remove(id) }
         }
-        val trimmed = try { JSONObject(json) } catch (t: Throwable) { fail(c, id, VideoSites.FAILED); return false }
-        if (trimmed.optString("_type") == "playlist") { playlist(c, id); return false }
+        if (trimmed.optString("_type") == "playlist") {
+            if (postVideoId(j) != null) fail(c, id, VideoSites.VIDEO_UNAVAILABLE) else playlist(c, id)
+            return false
+        }
         val title = trimmed.optString("title").trim()
         return step(c, id, "reading") {
-            it.put("state", "adding").put("answer", json).put("readAt", System.currentTimeMillis())
+            savePostVideoChoice(j, it)
+            it.put("state", "adding").put("answer", trimmed.toString()).put("readAt", System.currentTimeMillis())
             it.remove("fresh")
             if (title.isNotEmpty()) it.put("title", title)
+        }
+    }
+
+    /** Rebuild the same choices for both the original add and recovery after a process restart. */
+    private fun savedInfo(c: Context, raw: JSONObject): VideoSiteInfo.Info? = try {
+        VideoSiteInfo.build(raw, QuickSharePrefs.soundLanguage(c), CodecProbe.get(c)) { VideoHosts.siteOf(VideoHosts.all(c), it) != null }
+    } catch (_: Exception) { null }
+
+    /** Save a legacy clip choice before consulting or changing Transfers, even when the saved read is still fresh. */
+    private fun loadAddingJob(c: Context, id: String): JSONObject? = synchronized(VideoWork.lock) {
+        val j = VideoWork.load(c, id) ?: return null
+        if (j.optString("state") != "adding") return null
+        if (preservePostVideo(j)) VideoWork.save(c, j)
+        j
+    }
+
+    private class TransferPage(
+        private val original: String, result: JSONObject?, info: VideoSiteInfo.Info,
+        private val postVideo: PostMediaAdmission?, pinned: Boolean,
+    ) {
+        val spotlight = result?.let { SnapchatSpotlight.verifiedPage(original, it) }
+        val page = spotlight ?: postVideo?.position?.let { VideoHosts.photoLink(original, it) } ?: original
+        val mixed = info.mixed || pinned
+        val ordinaryVideo = !mixed && info.photos.isEmpty() && info.videoItems.isEmpty()
+
+        fun videoReceipt(): Map<String, Any?>? =
+            if (mixed) postVideo?.let { mapOf("origin" to it.entryId) } else emptyMap()
+
+        fun matches(row: Map<String, Any?>, audio: Boolean, recovering: Boolean = false): Boolean {
+            if (spotlight != null) return SnapchatSpotlight.matches(row, original, spotlight) && isSound(row) == audio
+            if (mixed && !audio) return postVideo?.hasCopy(listOf(row)) == true
+            return VideoWork.pageLinkMatches(row["page_url"] as? String, original) && ((!mixed && recovering) || isSound(row) == audio)
         }
     }
 
@@ -382,15 +441,32 @@ object VideoJobs {
      * `JobLooksUp`: a job at `adding` when Android closed Maglev may have reached the engine just before. Found in
      * Transfers by its page link, it's added; otherwise this process adds it now.
      */
-    private fun lookUp(c: Context, j: JSONObject): Boolean {
-        val id = j.getString("id")
+    private fun lookUp(c: Context, id: String): Boolean {
+        val j = loadAddingJob(c, id) ?: return false
         val url = j.getString("url")
+        val result = runCatching { JSONObject(j.getString("answer")) }.getOrNull()
+        val quality = j.optString("quality", "best")
+        val videoOnly = j.optBoolean("videoOnly")
+        val audioOnly = j.optBoolean("audioOnly")
+        val info = result?.let { savedInfo(c, it) }
+        // A single transfer from this page cannot finish a whole post. If the answer cannot be rebuilt, let add
+        // reread or report the missing format instead of guessing what the job was trying to save.
+        if (info == null || queuePost(info, quality, videoOnly, audioOnly)) return step(c, id, "adding") { }
+        val transfer = TransferPage(url, result, info, postVideoAdmission(j, info), postVideoId(j) != null)
+        val strict = videoOnly || audioOnly
+        val audio = if (strict || transfer.spotlight != null || transfer.mixed) {
+            val (sound, picture) = kindFor(info, quality, QuickSharePrefs.audio(c), QuickSharePrefs.videoQuality(c), videoOnly, audioOnly)
+            if (sound == null && picture == null) return step(c, id, "adding") { }
+            sound != null
+        } else quality == "audio"
+        if (!audio && transfer.videoReceipt() == null) return step(c, id, "adding") { }
         val list = EngineHost.call { NativeCore.nativeListTorrents() }
         val downloads = if (list["ok"] == true) Json.list(list["downloads"]) else emptyList()
-        if (downloads.any { VideoWork.pageLinkMatches(it["page_url"] as? String, url) }) {
+        if (downloads.any { transfer.matches(it, audio, recovering = !strict) }) {
             synchronized(VideoWork.lock) {
+                if (VideoWork.load(c, id)?.optString("state") != "adding") return false
                 VideoWork.delete(c, id)
-                clearFailedFor(c, url, id, j.optString("quality") == "audio")
+                clearFailedFor(c, j, audio, transfer.ordinaryVideo)
             }
             return false
         }
@@ -403,33 +479,43 @@ object VideoJobs {
      * have expired.
      */
     private fun add(c: Context, id: String): Boolean {
-        val j = synchronized(VideoWork.lock) { VideoWork.load(c, id) } ?: return false
+        val j = loadAddingJob(c, id) ?: return false
         val url = j.getString("url")
         val readAt = j.optLong("readAt", 0L)
         val answer = j.optString("answer").ifEmpty { null }
         if (answer == null || System.currentTimeMillis() - readAt !in 0 until VideoSites.FRESH_MS) {
-            return step(c, id, "adding") { it.put("state", "waiting").put("fresh", true); it.remove("answer"); it.remove("readAt") }
+            return step(c, id, "adding") {
+                preservePostVideo(it)
+                it.put("state", "waiting").put("fresh", true)
+                it.remove("answer")
+                it.remove("readAt")
+            }
         }
-        val info = try { VideoSiteInfo.build(JSONObject(answer), QuickSharePrefs.soundLanguage(c), CodecProbe.get(c)) { VideoHosts.siteOf(VideoHosts.all(c), it) != null } } catch (t: Throwable) { null }
+        val result = runCatching { JSONObject(answer) }.getOrNull()
+        val info = result?.let { savedInfo(c, it) }
         val quality = j.optString("quality", "best")
-        // A post with photos: a photo-only post has no video row to pick, and a mixed one is saved the way the card's All is
-        // (every photo and video), so both go to the playlist queue instead of one video. Audio was asked for: one sound stays.
-        val hasVideo = info?.options?.any { !it.audioOnly } == true
-        if (info != null && info.photos.isNotEmpty() && (!hasVideo || (info.mixed && quality != "audio"))) {
+        val videoOnly = j.optBoolean("videoOnly")
+        val audioOnly = j.optBoolean("audioOnly")
+        // The default for a mixed post submitted without the chooser is to save all identifiable items.
+        if (info != null && queuePost(info, quality, videoOnly, audioOnly)) {
             // A Stop Maglev since the read holds the job here, as at the add below: its photos aren't handed on.
             if (synchronized(VideoWork.lock) { EngineHost.videoAddHeld(c, id) }) return false
-            return addPhotos(c, id, url, info, withVideos = info.mixed && hasVideo, queued = j.optBoolean("queued"))
+            return addPhotos(c, id, url, info, withVideos = info.mixed, queued = j.optBoolean("queued"))
         }
         val hold: Map<String, Any?> = if (j.optBoolean("queued")) mapOf("paused" to true, "queued" to true) else emptyMap()
-        val (audio, option) = if (info == null) null to null else kindFor(info, quality, QuickSharePrefs.audio(c), QuickSharePrefs.videoQuality(c))
+        val (audio, option) = if (info == null) null to null
+        else kindFor(info, quality, QuickSharePrefs.audio(c), QuickSharePrefs.videoQuality(c), videoOnly, audioOnly)
         if (info == null || (audio == null && option == null)) { fail(c, id, "SITE_NO_FORMAT"); return false }
+        val transfer = TransferPage(url, result, info, postVideoAdmission(j, info), postVideoId(j) != null)
+        val videoReceipt = if (audio != null) emptyMap() else transfer.videoReceipt()
+        if (videoReceipt == null) { fail(c, id, VideoSites.VIDEO_UNAVAILABLE); return false }
         // A queued video writes nothing until it is started, and starting it checks the room.
         if (!j.optBoolean("anyway") && !j.optBoolean("queued")) (audio?.needBytes ?: option?.estBytes)?.let { need ->
             QuickShareAdd.lowSpace(need)?.let { low -> fail(c, id, NO_SPACE, VideoSiteInfo.bytes(low.shortfallBytes)); return false }
         }
         // The engine's own duplicate check compares file links, and a video site's file links change on every read, so a
         // video already in Transfers is found by its page link and kind instead.
-        if (inTransfers(url, audio != null)) { alreadyIn(c, id, audio != null); return false }
+        if (inTransfers(transfer, audio != null)) { alreadyIn(c, id, audio != null, transfer.ordinaryVideo); return false }
         // The picture is fetched before the lock, so a slow thumbnail never holds what the lock protects.
         val cover = if (audio?.wantsCover == true) CoverFetch.fetch(c, info.thumbnail) else null
         try {
@@ -440,20 +526,26 @@ object VideoJobs {
                 if (EngineHost.videoAddHeld(c, id)) return false
                 // Another job for this page link may have added it since the check above: one live job at a time is not
                 // enough when a failed job is retried beside a new share, so look again right before the add.
-                if (inTransfers(url, audio != null)) { alreadyIn(c, id, audio != null); return false }
-                val res = if (audio != null) {
-                    AudioAdd.add(info, audio, url, null, cover, extra = hold)
+                if (inTransfers(transfer, audio != null)) { alreadyIn(c, id, audio != null, transfer.ordinaryVideo); return false }
+                val added = if (audio != null) {
+                    AudioAdd.add(info, audio, transfer.page, null, cover, extra = hold)
                 } else {
                     val row = option!!
-                    if (row.stream != null) VideoStreams.add(info, row, url, null, extra = hold) else EngineHost.addDownload(row.video.url, VideoSiteInfo.addOptions(info, row, url, null) + hold)
+                    val extra = hold + videoReceipt
+                    if (row.stream != null) VideoStreams.add(info, row, transfer.page, null, extra = extra)
+                    else EngineHost.addDownload(row.video.url, VideoSiteInfo.addOptions(info, row, transfer.page, null) + extra)
                 }
+                // A CDN collision is not evidence of the item that occupies it.
+                val res = if (added["code"] == DUPLICATE && audio == null && transfer.mixed &&
+                    transfers().none { it["id"] == added["id"] && transfer.matches(it, audio = false) }
+                ) added + ("code" to VideoSites.VIDEO_UNAVAILABLE) else added
                 when {
                     res["ok"] == true -> {
                         VideoWork.delete(c, id)
-                        clearFailedFor(c, url, id, audio != null)
-                        (res["id"] as? String)?.let { remember(id, it) }
+                        clearFailedFor(c, fresh, audio != null, transfer.ordinaryVideo)
+                        newDownloadId(res)?.let { remember(id, it) }
                     }
-                    res["code"] == DUPLICATE -> alreadyIn(c, id, audio != null)
+                    res["code"] == DUPLICATE -> alreadyIn(c, id, audio != null, transfer.ordinaryVideo)
                     else -> {
                         val ended = (res["code"] as? String) ?: VideoSites.FAILED
                         markFailed(fresh, ended)
@@ -470,31 +562,22 @@ object VideoJobs {
     }
 
     /**
-     * The photos of a post, through the playlist queue the card's Photo and All use. The job ends once the queue is on disk;
-     * if the app dies between the two, the job runs again and the queue's own duplicate check skips what already saved.
+     * The photos of a post, through the playlist queue the card's Photo and All use. The first queue write replaces
+     * this job under the same id, so a restart before it can retry and a restart after it just sees the queue.
      */
     private fun addPhotos(c: Context, id: String, url: String, info: VideoSiteInfo.Info, withVideos: Boolean, queued: Boolean = false): Boolean {
         // A queued post waits as the playlist queue's own paused list ("Start all" on its bar). Only `paused` goes along, not
         // `queued`: its rows must not also show under Not started, with a second Start all.
-        val spec = QuickVideoFlow.itemsSpec(info, url, withVideos, QuickSharePrefs.videoQuality(c)).let { if (queued) it + ("paused" to true) else it }
-        // The job is the queue's parent: a Stop Maglev since the check before this call holds the queue as it is written.
+        val items = QuickVideoFlow.itemsSpec(info, url, withVideos, QuickSharePrefs.videoQuality(c))
+        val spec = backgroundPostSpec(items, info.videoItems, queued)
         val res = try { PlaylistQueue.start(c, spec, parentJob = id) } catch (t: Throwable) { mapOf("ok" to false) }
-        val queue = (res["id"] as? String)?.takeIf { res["ok"] == true }
-        val cancelled = synchronized(VideoWork.lock) {
-            val fresh = VideoWork.load(c, id) ?: return@synchronized true
-            if (queue != null) {
-                VideoWork.delete(c, id)
-                // Remembered under the lock Undo takes, so Undo finds either the job or this queue, never neither.
-                rememberQueue(id, queue)
-            } else {
-                markFailed(fresh, VideoSites.FAILED)
-                VideoWork.save(c, fresh)
-                notify(c, fresh, VideoSites.FAILED, null)
+        if (res["ok"] != true) {
+            synchronized(VideoWork.lock) {
+                if (VideoWork.load(c, id)?.optString("state") == "adding" && !EngineHost.videoAddHeld(c, id)) {
+                    fail(c, id, VideoSites.FAILED, wholePost = true)
+                }
             }
-            false
         }
-        // Undo landed while the queue was being written (the job file was already gone): the queue must not run on.
-        if (cancelled && queue != null) PlaylistQueue.takeBack(c, queue)
         return false
     }
 
@@ -502,36 +585,47 @@ object VideoJobs {
      * The video is already in Transfers: that is an answer, not a failure. The job ends with the "Already in Maglev"
      * notice and leaves no failed line behind (a red "Couldn't add the video" that no later download would clear).
      */
-    private fun alreadyIn(c: Context, id: String, audio: Boolean) {
+    private fun alreadyIn(c: Context, id: String, audio: Boolean, ordinaryVideo: Boolean) {
         synchronized(VideoWork.lock) {
             val j = VideoWork.load(c, id) ?: return
-            val url = j.optString("url")
             // Posted before the delete, under the lock Cancel deletes under, so a cancelled job gets no notice.
             notify(c, j, DUPLICATE, null)
             VideoWork.delete(c, id)
-            clearFailedFor(c, url, id, audio)
+            clearFailedFor(c, j, audio, ordinaryVideo)
         }
     }
 
     /**
-     * A download that went in settles every earlier failed job for the same page link and kind (sound or picture): its
-     * line and notice are stale. A failed picture job stays when only the sound went in, since that failure is still true.
+     * Keep failed jobs whose media request is still unresolved, including a whole post after saving only Video.
      */
-    private fun clearFailedFor(c: Context, url: String, exceptId: String, audio: Boolean) {
+    private fun clearFailedFor(c: Context, completed: JSONObject, audio: Boolean, ordinaryVideo: Boolean) {
         synchronized(VideoWork.lock) {
-            VideoWork.all(c).filter {
-                it.optString("kind") == "job" && it.optString("state") == "failed" && it.optString("id") != exceptId &&
-                    (it.optString("quality") == "audio") == audio && VideoWork.pageLinkMatches(it.optString("url"), url)
-            }.forEach {
-                VideoWork.delete(c, it.optString("id"))
-                VideoNotices.cancel(c, it.optString("id"))
+            for (id in settledFailedJobs(VideoWork.all(c), completed, audio, ordinaryVideo)) {
+                VideoWork.delete(c, id)
+                VideoNotices.cancel(c, id)
             }
         }
     }
 
-    private fun remember(jobId: String, downloadId: String) = keep(jobId, RecentAdd(downloadId, System.currentTimeMillis()))
+    internal fun settledFailedJobs(
+        jobs: List<JSONObject>, completed: JSONObject, audio: Boolean, ordinaryVideo: Boolean = false,
+    ): List<String> {
+        val page = VideoWork.PageLink(completed.optString("url"))
+        val completedId = completed.optString("id")
+        return jobs.filter {
+            it.optString("kind") == "job" && it.optString("state") == "failed" && it.optString("id") != completedId &&
+                (it.optString("quality") == "audio") == audio &&
+                !it.optBoolean("wholePost") &&
+                postVideoId(it) == postVideoId(completed) &&
+                (ordinaryVideo && !audio || it.optBoolean("videoOnly") == completed.optBoolean("videoOnly")) &&
+                page.matches(it.optString("url"))
+        }.map { it.getString("id") }
+    }
 
-    private fun rememberQueue(jobId: String, queueId: String) = keep(jobId, RecentAdd(null, System.currentTimeMillis(), queueId))
+    internal fun newDownloadId(result: Map<String, Any?>): String? =
+        (result["id"] as? String)?.takeIf { result["ok"] == true && result["refreshed"] != true }
+
+    private fun remember(jobId: String, downloadId: String) = keep(jobId, RecentAdd(downloadId, System.currentTimeMillis()))
 
     private fun keep(jobId: String, add: RecentAdd) {
         // Kept well past the Undo window: a tap that waited for the lock behind this add is still measured to the tap, so a
@@ -551,13 +645,13 @@ object VideoJobs {
         it.optString("kind") == "job" && it.optString("state") in BUSY && (it.optString("quality") == "audio") == sound && link.matches(it.optString("url"))
     }
 
-    /** True when Transfers already has a download of [url] of the same kind (sound or picture). */
-    private fun inTransfers(url: String, audio: Boolean): Boolean {
-        val list = try { EngineHost.call { NativeCore.nativeListTorrents() } } catch (t: Throwable) { return false }
-        if (list["ok"] != true) return false
-        return Json.list(list["downloads"]).any {
-            VideoWork.pageLinkMatches(it["page_url"] as? String, url) && isSound(it) == audio
-        }
+    /** True when Transfers already has a download of [transfer] of the same kind (sound or picture). */
+    private fun inTransfers(transfer: TransferPage, audio: Boolean): Boolean =
+        transfers().any { transfer.matches(it, audio) }
+
+    private fun transfers(): List<Map<String, Any?>> {
+        val list = try { EngineHost.call { NativeCore.nativeListTorrents() } } catch (t: Throwable) { return emptyList() }
+        return if (list["ok"] == true) Json.list(list["downloads"]) else emptyList()
     }
 
     /** True when a Transfers download is sound. The saved kind decides; a download from before it was recorded falls back to its extension. */
@@ -574,8 +668,11 @@ object VideoJobs {
      */
     internal fun kindFor(
         info: VideoSiteInfo.Info, quality: String, prefs: QuickSharePrefs.AudioPrefs, videoQuality: String,
+        videoOnly: Boolean = false, audioOnly: Boolean = false,
     ): Pair<AudioAdd.Choice?, VideoSiteInfo.Option?> {
+        if (videoOnly) return null to VideoSiteInfo.pick(info, quality)?.takeUnless { it.audioOnly }
         val sound = AudioAdd.choose(info, prefs)
+        if (audioOnly) return sound to null
         val pictures = info.options.any { !it.audioOnly }
         val asAudio = when {
             !pictures -> true
@@ -631,18 +728,24 @@ object VideoJobs {
         if (site != null) j.put("site", site) else j.remove("site")
         if (source != null) j.put("source", source) else j.remove("source")
         j.put("action", actionOf(code))
+        preservePostVideo(j)
         j.remove("answer")
         j.remove("readAt")
     }
 
     /** Ends the job on a notification and a Transfers line. Nothing more happens to it until Try again or Dismiss. */
-    private fun fail(c: Context, id: String, code: String, extra: String? = null, site: String? = null, source: String? = null) {
+    private fun fail(
+        c: Context, id: String, code: String, extra: String? = null, site: String? = null, source: String? = null, wholePost: Boolean = false,
+        readChoice: JSONObject? = null,
+    ) {
         // The post is made under the lock Cancel deletes under: a job Cancel took back between the save and the post
         // would otherwise get its alert (and a Try again that does nothing) back.
         synchronized(VideoWork.lock) {
             val j = VideoWork.load(c, id) ?: return
-            if (j.optString("state") == "failed") return
+            if (j.optString("kind") != "job" || j.optString("state") == "failed") return
+            if (readChoice != null) savePostVideoChoice(readChoice, j)
             markFailed(j, code, extra, site, source)
+            if (wholePost) j.put("wholePost", true)
             VideoWork.save(c, j)
             notify(c, j, code, extra)
         }

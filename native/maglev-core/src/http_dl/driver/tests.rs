@@ -730,6 +730,24 @@ fn the_typed_host_is_a_lan_address_and_a_redirect_is_a_redirect() {
 }
 
 #[test]
+fn failed_photo_collides_only_with_the_same_rendition_url_in_its_folder() {
+    let cdn = "https://cdn.bsky.app/img/feed_fullsize/plain/did:plc:abc/A";
+    let blob = "https://pds.example/xrpc/com.atproto.sync.getBlob?did=did%3Aplc%3Aabc&cid=A";
+    for (prior, changed) in [(cdn, blob), (blob, cdn)] {
+        let failed = DlRecord {
+            state: State::Error(DlError::Network),
+            folder: "/photos".into(),
+            url: prior.into(),
+            from_read: true,
+            ..DlRecord::default()
+        };
+        assert!(same_link(&failed, prior, "/photos"));
+        assert!(!same_link(&failed, changed, "/photos"));
+        assert!(!same_link(&failed, prior, "/other"));
+    }
+}
+
+#[test]
 fn a_pasted_signed_link_matches_the_download_that_lost_its_query() {
     let rec = DlRecord {
         id: "dl_a".into(),
@@ -2127,4 +2145,26 @@ fn the_start_sweeps_stale_sidecar_temp_files_from_download_folders() {
     assert!(young.exists(), "a young temp file may be a write still running");
     assert!(users.exists(), "only staged sidecars are Maglev's to delete");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn post_photo_preserves_unmarked_names_and_unknown_types() {
+    let mut rec: DlRecord = serde_json::from_value(json!({
+        "id":"dl_original", "requested_name":"My.photo 3.png", "from_read":true, "page_url":"https://site.test/post"
+    })).unwrap();
+    let proposed = |r: &DlRecord, mime| transfer::proposed_name(r, "server.png", mime);
+    assert!(!rec.photo_suffix);
+    assert_eq!(proposed(&rec, Some("image/jpeg")), "My.photo 3.png");
+    rec.photo_suffix = true;
+    for mime in [None, Some("image/png"), Some("application/octet-stream"), Some("application/pdf")] {
+        assert_eq!(proposed(&rec, mime), "My.photo 3.png");
+    }
+    assert_eq!(proposed(&rec, Some("IMAGE/JPEG; charset=binary")), "My.photo 3.jpg");
+    rec.requested_name = Some("Garden.jpeg".to_string());
+    assert_eq!(proposed(&rec, Some("image/png")), "Garden.png");
+    rec.from_read = false;
+    assert_eq!(proposed(&rec, Some("image/png")), "Garden.jpeg");
+    rec.from_read = true;
+    rec.page_url = None;
+    assert_eq!(proposed(&rec, Some("image/png")), "Garden.jpeg");
 }
