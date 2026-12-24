@@ -298,6 +298,7 @@ export function DebridAccountSheet({
                   if (problem) setProblem(null);
                 }}
                 mono
+                onSurface
                 secureTextEntry
                 onSubmitEditing={() => void saveKey()}
                 returnKeyType="done"
