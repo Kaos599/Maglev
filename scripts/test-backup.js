@@ -486,6 +486,41 @@ async function main() {
     check('the restore screen names every removed secret', /for \(const kind of r\.secretsRemoved\) lines\.push\(copy\.secretRemoved\[kind\]\)/.test(read('app/settings/backup.tsx')));
   }
 
+  // ---- A feed that lost the private key in its link: the restore says so, and only then -------
+  {
+    const ts = require('typescript');
+    let phone = [];
+    const real = {
+      '../feeds': { loadFeeds: () => phone, saveFeeds: (v) => { phone = v; }, refreshFeedsNewCountFromStorage() {} },
+      './format': F, './migrate': M, './export': E, './import': I,
+    };
+    const js = ts.transpileModule(read('utils/backup/io.ts'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+    const io = {};
+    new Function('require', 'exports', js)((id) => real[id] ?? {}, io);
+    const FEEDS = 'maglev.feeds.list.v1';
+    const saved = async (feeds) => E.serializeBackup(await E.buildBackup({ ...deps, readPref: (k) => (k === FEEDS ? feeds : undefined) }));
+    /** Restores the feeds of a file on a phone that has [here]; gives what the result says. */
+    const said = async (file, here, parts = ['feeds']) => {
+      phone = here;
+      const res = await I.restoreBackup(M.parseBackup(file).backup, new Set(parts), mk({ applyPref: io.applyPref }));
+      return res.secretsRemoved.join();
+    };
+    const open = { id: 'o', name: 'Open', url: 'https://open.example/rss?&cat=1' };
+    const keyed = { id: 'k', name: 'Private', url: 'https://t.example/rss?passkey=FAKE&cat=1' };
+    const file = await saved([open, keyed]);
+    check('feed key: never in the file', !file.includes('FAKE'));
+    check('feed key: restoring on a new phone says a link is needed again', (await said(file, [])) === 'feedKey');
+    check('feed key: the feeds are saved as plain feeds, the open one untouched', phone.length === 2 && phone.every((f) => Object.keys(f).sort().join() === 'id,name,url') && phone[1].url === 'https://t.example/rss?cat=1', JSON.stringify(phone));
+    check('feed key: a login in the link counts too', (await said(await saved([{ ...open, url: 'https://me:FAKE@t.example/rss' }]), [])) === 'feedKey');
+    check('feed key: nothing is said for feeds without one', (await said(await saved([open]), [open])) === '');
+    check('feed key: nothing is said when the feeds are not restored', (await said(file, [], ['schedule'])) === '');
+    const bare = (feeds) => JSON.stringify({ format: 'maglev-backup', v: 2, prefs: { [FEEDS]: feeds } });
+    check('feed key: a file from an older release says it when this phone had the full link', (await said(bare([{ ...keyed, url: 'https://t.example/rss?cat=1' }]), [keyed])) === 'feedKey');
+    check('feed key: a file that still holds one says it too', (await said(bare([keyed]), [])) === 'feedKey' && !JSON.stringify(phone).includes('FAKE'));
+    const { backupCopy } = await import('../constants/copy.ts');
+    check('feed key: the result screen has words for it', /private key/.test(backupCopy.secretRemoved.feedKey ?? ''));
+  }
+
   // ---- Feed and source addresses: cleaned under any field name ------------------------------
   const cleaned = F.scrubSecrets({ feeds: [{ link: 'https://t.example/rss?rsskey=AAA&torrent_pass=BBB&uid=7', href: 'https://t.example/r?authkey=CCC&cat=1', nested: { endpoint: 'https://t.example/x?passkey=DDD' } }], note: 'see https://x.example?token=EEE for details' });
   const cText = JSON.stringify(cleaned);
