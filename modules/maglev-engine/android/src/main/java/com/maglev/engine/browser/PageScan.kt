@@ -243,7 +243,10 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) eme();", after = "    v
           // A url beside a file or src is usually the video's page.
           add(o.key.file || o.key.src || (o.kids.length ? '' : o.key.url), t);
           for (hit = 0; hit < o.kids.length; hit++) add(o.kids[hit], t);
-        } else if (!t && o.up) o.up.kids.push(o.key.file || o.key.src || o.key.url);
+        } else if (!t && o.up && /^(?:https?:)?\//i.test(t = o.key.file || o.key.src || '')) {
+          // Not a url: a source can also name who published the video.
+          o.up.kids.push(t);
+        }
       }
     }
     // A quoted address is an address; a bare "video.mp4" in code is not, and neither is a template with {braces}.

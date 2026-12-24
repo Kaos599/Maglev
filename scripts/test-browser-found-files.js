@@ -1064,6 +1064,11 @@ async function main() {
         && typed('{"sources":[{"file":"/play/6"},{"file":"/play/7","label":"SD"}],"type":"dash"}') === '/play/6 dash,/play/7 dash'
         && typed('{"type":"hls","url":"/watch/1","sources":[{"src":"/play/8"}]}') === '/play/8 hls'
         && typed('{"type":"hls","sources":[{"src":"/a.mp4"},{"src":"/play/9","type":"video/mp4"},{"src":"/t.jpg"}],"tracks":[{"src":"/subs/1"}]}') === '/a.mp4');
+      check('a source that only names who published it leaves the address of the player alone',
+        typed('{"type":"hls","url":"/play/1","source":{"name":"cdn1"}}') === '/play/1 hls'
+        && typed('{"type":"hls","url":"/play/1","source":{"url":"https://news.test/about"}}') === '/play/1 hls'
+        && typed('{"type":"hls","src":"/play/1","source":{"url":"https://news.test/"}}') === '/play/1 hls'
+        && typed('{"type":"hls","url":"/play/1","source":{"src":"cdn1"}}') === '/play/1 hls');
       check('a brace in a comment does not end an entry',
         typed('{type:"hls", // the player } here\n src:"/play/1"}') === '/play/1 hls'
         && typed('{type:"hls", /* } */ src:"/play/2"}') === '/play/2 hls'
