@@ -123,10 +123,11 @@ const cleanExtensionlessUrls = {
           // Name each language so a screen reader pronounces the label in the right voice.
           // Every locale stays listed even when its page is an English fallback: those pages
           // are noindex, and the translations below them must stay reachable from the menu.
-          out = out.replace(/<option value="(\/maglev\/docs[^"]*)"[^>]*>([\s\S]*?)<\/option>/g, (m, href, label) => {
+          out = out.replace(/<option value="(\/maglev\/docs[^"]*)"([^>]*)>([\s\S]*?)<\/option>/g, (m, href, attrs, label) => {
             const url = href.replace(/\/$/, '') || '/maglev/docs';
             const first = url.replace(/^\/maglev\/docs\/?/, '').split('/')[0];
-            return `<option value="${href}" lang="${LOCALES[first] ? LOCALES[first].lang : 'en'}">${label}</option>`;
+            // Keep what Starlight put on it: `selected` marks this page's own language.
+            return `<option value="${href}"${attrs} lang="${LOCALES[first] ? LOCALES[first].lang : 'en'}">${label}</option>`;
           });
           const lang = langOfRel(rel);
           if (lang !== 'en') out = rewriteLocaleLinks(out, lang);
