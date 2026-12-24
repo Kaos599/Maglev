@@ -1,7 +1,7 @@
 import React, { useMemo } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
-import { ThemeColors, radius, spacing, touch, type } from '../../constants/theme';
+import { ThemeColors, alpha, radius, spacing, touch, type } from '../../constants/theme';
 import { browserTabs } from '../../constants/copy';
 import { haptic } from '../../constants/haptics';
 import { hostOf } from '../../utils/browserUrl';
@@ -102,6 +102,7 @@ const makeStyles = (c: ThemeColors) =>
     chips: { alignItems: 'center', gap: spacing.xs, paddingHorizontal: spacing.xs },
     chipTarget: { minWidth: touch.min, minHeight: touch.min, alignItems: 'center', justifyContent: 'center' },
     chip: { paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, borderRadius: radius.sm, borderWidth: 1, borderColor: c.borderStrong },
-    chipActive: { borderColor: c.accent },
+    // As a selected Chip: a quiet tint and a thicker border, with the padding giving the extra width back.
+    chipActive: { backgroundColor: alpha(c.accent, 0.15), borderColor: c.accent, borderWidth: 2, paddingHorizontal: spacing.sm - 1, paddingVertical: spacing.xs - 1 },
     chipText: { ...type.mono, fontSize: type.size.sm, color: c.textMuted },
   });

@@ -65,7 +65,8 @@ const makeStyles = (c: ThemeColors) =>
     },
     idle: { backgroundColor: c.surface, borderColor: c.borderStrong },
     pressed: { backgroundColor: c.surfaceRaised, borderColor: c.borderStrong },
-    selected: { backgroundColor: alpha(c.accent, 0.15), borderColor: c.accent },
+    // Thicker, because the accent can be as bright as the idle outline; the padding gives the extra width back.
+    selected: { backgroundColor: alpha(c.accent, 0.15), borderColor: c.accent, borderWidth: 2, paddingHorizontal: spacing.lg - 1, paddingVertical: spacing.xs - 1 },
     disabled: { opacity: 0.4 },
     label: { ...type.bodyStrong, fontSize: type.size.md, flexShrink: 1 },
     count: {

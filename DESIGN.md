@@ -13,7 +13,7 @@ Maglev is an Android app that downloads almost any link: video pages, files, mag
 3. **Retro, but readable.** The look comes from pixel icons and, optionally, the Retro font style. Reading text is always Inter or Space Mono at normal sizes. The MAGLEV wordmark is the only place Silkscreen is fixed (`type.brand`, used by `HeaderBar`). Do: `...type.heading` for a title. Don't: name a font file or set `fontFamily: 'monospace'`.
 4. **Plain words.** Say "Add torrent", "Resume", "Waiting for Wi-Fi", "Storage full". Raw info-hashes appear only under Detail, "Copy magnet". Do: "Couldn't pause this torrent. Try again." Don't: "Network policy gate engaged."
 5. **One primary action.** Each screen or sheet has one `Button variant="primary"`. Everything else is `secondary`, `ghost` or an `IconButton`. Do: one lime button at the bottom of a sheet. Don't: two lime buttons side by side.
-6. **State is never colour alone.** Pair every colour with text or an icon. A failed transfer has danger-coloured text and the word that says what failed. A selected chip has a different fill and `accessibilityState`. Do: `Banner` draws an icon per tone. Don't: mark an error with a red dot.
+6. **State is never colour alone.** Pair every colour with text or an icon. A failed transfer has danger-coloured text and the word that says what failed. A selected chip has an accent tint, a thicker accent border (2 dp) and `accessibilityState`. Do: `Banner` draws an icon per tone. Don't: mark an error with a red dot.
 7. **No fake status.** Unknown is shown as unknown ("—"). No `● CORE OK` badges, no version strings in headers, no simulated values. Do: show "—" for an unknown ETA. Don't: show "0 B/s" for a speed the engine has not reported.
 
 ## Tokens

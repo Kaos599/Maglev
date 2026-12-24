@@ -40,7 +40,7 @@ export const Questionnaire = memo(function Questionnaire({ id, question, options
               accessibilityState={{ disabled: locked, selected: chosen }}
               style={(pressed) => [styles.chip, chosen ? styles.chosen : pressed ? styles.pressed : styles.idle, locked && !chosen && styles.dim]}
             >
-              <Text style={[styles.chipText, { color: chosen ? colors.accentText : colors.text }]}>{o}</Text>
+              <Text style={styles.chipText}>{o}</Text>
             </PressableScale>
           );
         })}
@@ -57,7 +57,8 @@ const makeStyles = (c: ThemeColors) =>
     chip: { minHeight: touch.min, maxWidth: '100%', justifyContent: 'center', paddingHorizontal: spacing.lg, paddingVertical: spacing.xs, borderRadius: radius.pill, borderWidth: 1 },
     idle: { backgroundColor: c.bg, borderColor: c.borderStrong },
     pressed: { backgroundColor: c.surfaceRaised, borderColor: c.borderStrong },
-    chosen: { backgroundColor: alpha(c.accent, 0.15), borderColor: c.accent },
+    // As a selected Chip: a thicker border, with the padding giving the extra width back.
+    chosen: { backgroundColor: alpha(c.accent, 0.15), borderColor: c.accent, borderWidth: 2, paddingHorizontal: spacing.lg - 1, paddingVertical: spacing.xs - 1 },
     dim: { opacity: 0.4 },
-    chipText: { ...type.bodyStrong, fontSize: type.size.md },
+    chipText: { ...type.bodyStrong, fontSize: type.size.md, color: c.text },
   });
