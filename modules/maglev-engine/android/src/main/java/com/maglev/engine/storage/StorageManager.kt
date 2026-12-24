@@ -36,11 +36,25 @@ object StorageManager {
 
     private fun prefs(c: Context) = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    /** App-private staging root. Seeding continues from here for staging-mode torrents. */
-    fun stagingDir(context: Context): File {
-        val base = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir
-        return File(base, "Staging").also { it.mkdirs() }
+    // The staging root in shared storage. Null until Android first gives that folder.
+    @Volatile private var sharedStaging: String? = null
+
+    private fun locateStaging(context: Context): File {
+        val shared = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)?.let { File(it, "Staging") }
+        // The private stand-in is never remembered: shared storage can come up a moment later. Once a writer had to use
+        // it, what was remembered goes too, or the files written there would not count as staged.
+        sharedStaging = shared?.absolutePath
+        return shared ?: File(context.filesDir, "Staging")
     }
+
+    /** App-private staging root. Seeding continues from here for staging-mode torrents. */
+    fun stagingDir(context: Context): File = locateStaging(context).also { it.mkdirs() }
+
+    /**
+     * The path of [stagingDir], to compare with and never to write in. Android answers the lookup with a call to another
+     * process and a look at the folder, and the poll asks several times for every finished row, so the answer is kept.
+     */
+    fun stagingRoot(context: Context): String = sharedStaging ?: locateStaging(context).absolutePath
 
     fun sessionDir(context: Context): File = File(context.filesDir, "session").also { it.mkdirs() }
 
@@ -139,7 +153,7 @@ object StorageManager {
     fun customName(context: Context): String? = prefs(context).getString(KEY_NAME, null)
 
     fun isStagingPath(context: Context, outputFolder: String): Boolean {
-        val root = stagingDir(context).absolutePath
+        val root = stagingRoot(context)
         return outputFolder == root || outputFolder.startsWith(root + File.separator)
     }
 
