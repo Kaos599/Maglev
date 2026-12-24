@@ -97,6 +97,8 @@ export interface EngineNotice {
    * without its action; one that waited less keeps only what is left. A notice without it gets its whole time.
    */
   expiresAt?: number;
+  /** Says the downloader is stopped: an add that works (a brief notice) replaces it at once. */
+  stopped?: boolean;
 }
 
 /** A notice waiting in line, its time on screen, and when it was raised. */
@@ -613,6 +615,7 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const now = Date.now();
     const cur = noticeShown.current;
     const left = cur ? cur.ms - (now - cur.at) : 0;
+    if (next.brief && cur?.next.stopped) return putNotice(next, autoDismissMs);
     // Holds on screen: a kept notice (a swipe's Undo) and an error still in its time. A plain timed notice waits in
     // line behind them, and behind anything already waiting, so a stream of toasts cannot starve the line or push an
     // error off before it is read. An error, a kept notice and a removal's Undo (no timeout, it clears itself by id)

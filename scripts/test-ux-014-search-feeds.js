@@ -98,5 +98,84 @@ check('Feeds says an add with the small notice and View', /showNotice\(\{ messag
   check('every add notice ends its sentences', ['DUPLICATE', 'INVALID_SOURCE', 'INTERNAL'].every((code) => /[.!?]$/.test(say({ code })[0].message)));
 }
 
+// --- The app's one notice, run for real: what Feeds raises, what replaces it and what waits.
+function noticeApp() {
+  const { transpileModule, ScriptTarget } = require('typescript');
+  const js = (src) => transpileModule(src, { compilerOptions: { target: ScriptTarget.ES2022 } }).outputText;
+  const ctx = read('context/EngineContext.tsx');
+  const cut = (src, from, to) => src.slice(src.indexOf(from), src.indexOf(to));
+  const helpers = cut(ctx, '/** A notice with an action shows', 'type TapKind').replace(/^export /gm, '');
+  // The effect reads the notice from state: here it asks for it.
+  const body = cut(ctx, '  const putNotice = useCallback(', '  /** Every change to the pending map')
+    .replace('if (notice) return;', 'if (current()) return;').replace('[notice, putNotice]', '[]');
+  const { viewNoticeMs } = require('../utils/viewNotice.ts');
+  const make = new Function('viewNoticeMs', 'setTimeout', 'clearTimeout', 'setNotice', 'useEffect', 'current',
+    js(`const ERROR_NOTICE_MS = 4000; const useCallback = (f) => f;
+      const ref = (current) => ({ current });
+      const noticeSeq = ref(0), noticeTimer = ref(null), noticeHold = ref(null), noticeQueue = ref([]), noticeShown = ref(null), noticeAction = ref(null);
+      const briefTimeout = ref(3000), screenReader = ref(false);
+      ${helpers}
+      ${body}`) + '\nreturn { showNotice, dismissNotice };');
+  let notice = null;
+  let effect;
+  const set = (v) => {
+    const next = typeof v === 'function' ? v(notice) : v;
+    if (next === notice) return;
+    notice = next;
+    queueMicrotask(effect);
+  };
+  const api = make(viewNoticeMs, () => 0, () => {}, set, (f) => { effect = f; }, () => notice);
+  const flush = () => new Promise((r) => setImmediate(r));
+
+  // Feeds' own add, with the downloader stopped until `app.up`.
+  const { addErrorNotice, addErrorSnackbar } = require('../utils/addErrorNotice.ts');
+  const { notices } = require('../constants/copy.ts');
+  const app = { ...api, flush, up: false, restarts: 0, startsOk: true, get notice() { return notice; }, remove: () => set(null) };
+  const deps = {
+    useCallback: (f) => f, peersFirst: true, oneTapAddNote: () => null, onMeteredNetwork: false, settings: { network: { wifiOnly: false } },
+    setMobileAsk() {}, setBusyId() {}, setSessionAdded() {}, markSeen() {}, router: { push() {} }, notices, addErrorNotice, addErrorSnackbar,
+    showNotice: api.showNotice, dismissNotice: api.dismissNotice,
+    startTorrent: async () => { if (!app.up) throw Object.assign(new Error('boom'), { code: 'NOT_INITIALIZED' }); },
+    restartEngine: async () => { app.restarts++; app.up = app.startsOk; return app.startsOk; },
+  };
+  const add = new Function(...Object.keys(deps), js(cut(read('app/(tabs)/feeds.tsx'), '  const handleAdd = useCallback(', '  const renderItem')) + '\nreturn handleAdd;')(...Object.values(deps));
+  app.add = async (id = 'a') => { await add({ id, feedId: 'f', source: 'magnet:' }); await flush(); };
+  return app;
+}
+
+async function notices() {
+  const added = (a) => /Added to Transfers/.test(a.notice?.message ?? '');
+  const stopped = (a) => a.notice?.actionLabel === 'Start the downloader';
+  let a = noticeApp();
+  await a.add();
+  check('a stopped downloader offers Start', stopped(a), a.notice?.message);
+  const start = a.notice.onAction;
+  start();
+  start();
+  check('the tap takes the notice down', !stopped(a), a.notice?.message);
+  await a.flush();
+  await a.flush();
+  check('a second tap does not restart again', a.restarts === 1, String(a.restarts));
+  check('the add that follows is said at once', added(a), a.notice?.message);
+
+  a = noticeApp();
+  a.startsOk = false;
+  await a.add();
+  a.notice.onAction();
+  await a.flush();
+  check('a failed start says so again, with its button', stopped(a), a.notice?.message);
+  a.notice.onAction();
+  await a.flush();
+  check('and the button works again', a.restarts === 2, String(a.restarts));
+
+  a = noticeApp();
+  await a.add();
+  a.up = true;
+  await a.add('b');
+  check('an add that works replaces the stopped notice', added(a), a.notice?.message);
+}
+
+notices().then(() => {
 console.log(failed ? `\nux-014 search/feeds: ${failed} failed` : '\nux-014 search/feeds: all passed');
 process.exit(failed ? 1 : 0);
+});
