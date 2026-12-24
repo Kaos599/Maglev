@@ -1124,6 +1124,19 @@ async function main() {
       check('preview clips on cards that hold a link add nothing',
         set(Array.from({ length: 80 }, (_, i) => holder('div', { 'data-video': '/preview' + i + '.mp4' }, card(true)))).length === 0
         && set([holder('div', { 'data-video': '/main.mp4' }, card(false))]).length === 1);
+      const lazyVideo = 'video[data-src],audio[data-src],source[data-src],video[data-video-src],source[data-video-src]';
+      const setup = '{"src":"/play/1","type":"hls"}';
+      const both = holder('video', { 'data-video-src': '/play/1', 'data-setup': setup });
+      const enriched = run('maglevFrameScan', { selectors: { [lazyVideo]: [both], [settings]: [both, holder('div', { 'data-config': setup })] } });
+      const sentAs = () => items(enriched).map(i => i.m || 'video').join();
+      check('a playlist type found after the plain address reaches the same row, once',
+        sentAs() === 'video,' + HLS && new Set(items(enriched).map(i => i.slot)).size === 1);
+      enriched.rescan();
+      check('a rescan does not send that row again', sentAs() === 'video,' + HLS);
+      enriched.bind('next');
+      enriched.bind('rescan:next');
+      check('a reset sends the plain row and its type again', sentAs().endsWith(',video,' + HLS + ',video,' + HLS));
+
       const spent = page({ script: Array.from({ length: 10 }, () => el('script', {}, 'x'.repeat(20000))), [settings]: [holder('div', { 'data-hls': '/h.m3u8' })] });
       check('settings share the text budget of the page', spent.length === 0);
 
