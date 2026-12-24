@@ -2769,6 +2769,14 @@ const ALL_SETTINGS: SettingEntry[] = [
     "Found files",
   ),
   e(
+    "browser-files-button-place",
+    "Files button place",
+    "browser-more",
+    "Browser · Found files and security",
+    ["files button", "floating button", "position", "corner", "side", "left", "right", "top", "bottom", "move button"],
+    "Found files",
+  ),
+  e(
     "video-sites-share-action",
     "When you share a link",
     "video-sites",
