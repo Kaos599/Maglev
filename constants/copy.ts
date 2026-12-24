@@ -118,6 +118,8 @@ export const notices = {
     blob: "This player streams in a way Maglev can't save.",
     /** Copying a file the page built itself (a Download or Export button). */
     fileBusy: 'Getting the file from the page.',
+    interruptedDownload: 'The page interrupted the download.',
+    retryExpired: 'Tap the file on the page again.',
     fileFailed: "Couldn't save this file from this page.",
     fileTooBig: 'This file is too big to save from a page.',
     fileNoSpace: "There isn't enough space to save this file.",
@@ -514,6 +516,7 @@ export const noWebView = {
 };
 
 export const browserTabs = {
+  retryDownload: 'Retry',
   tabButtonLabel: (count: number | string) => `Tabs, ${count} open`,
   /** Shown in the tab button above 99. */
   tabButtonMany: ':D',

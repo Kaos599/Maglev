@@ -47,6 +47,22 @@ enum DirectRead {
     Stop,
 }
 
+/// A replacement can deliver real bytes without getting any further than a previous attempt.
+#[derive(Default)]
+struct BodyProgress {
+    /// Furthest committed position before this response, across all reconnects of the transfer.
+    peak: u64,
+    /// The current address delivered body bytes, even if they repeated an earlier prefix.
+    delivered: bool,
+    /// The saved position remains valid until the replacement is admitted.
+    restart_from: Option<u64>,
+}
+
+/// A rapid pause and resume can put the same record back in Downloading under a new task.
+fn owns_task(rec: &DlRecord, live: &Live, owner: tokio::task::Id) -> bool {
+    rec.state == State::Downloading && live.task.as_ref().is_some_and(|task| task.id() == owner)
+}
+
 impl Downloads {
     // ---- tasks --------------------------------------------------------------------------------------------------------
 
@@ -332,6 +348,7 @@ impl Downloads {
         let mut clock = StallClock::new(Instant::now());
         // The next chunk of a chunked transfer follows its own previous one in the same breath: no new look at the file.
         let mut skip_recheck = false;
+        let mut peak = held;
         loop {
             if self.state_of(&id) != Some(State::Downloading) {
                 return;
@@ -461,18 +478,22 @@ impl Downloads {
             } else {
                 judge_get(status, &headers, held, total, validator.as_deref(), judged_ranged)
             };
+            // Both open-ended and bounded ranges can be answered with the whole file.
+            // Until the first chunk passes admission the only safe retry point is the old one.
+            let restart = status == 200 && ranged && held > 0
+                && matches!(reply, Reply::Event(Event::Got200OnResume) | Reply::Body { offset: 0, .. });
+            let reply = if restart {
+                Reply::Body { offset: 0, total: headers.content_length }
+            } else {
+                reply
+            };
             match reply {
                 Reply::Body { offset, total: learned } => {
-                    if offset == 0 {
-                        held = 0;
+                    if !restart && learned.is_some() {
+                        self.update(&id, |rec, _| rec.size = learned);
                     }
-                    self.update(&id, |rec, _| {
-                        if learned.is_some() && rec.size != learned {
-                            rec.size = learned;
-                        }
-                    });
                     let size = learned.or(total);
-                    if let Some(sz) = size {
+                    if let Some(sz) = size.filter(|_| !restart) {
                         // The size is known now: stop before allocating more than the storage can hold.
                         let free = tokio::task::block_in_place(|| free_space(&folder));
                         if !fits(Some(sz), offset, free) {
@@ -495,9 +516,14 @@ impl Downloads {
                             }
                         }
                     }
-                    let streamed = self.stream_body(&id, resp, &file, offset, size, &mut clock).await;
+                    let mut progress = BodyProgress { peak, delivered: false, restart_from: restart.then_some(held) };
+                    let streamed = self.stream_response(&id, resp, &file, offset, size, &mut clock, 0, &mut progress).await;
+                    if restart && !self.owns_transfer(&id, tokio::task::id()) {
+                        return;
+                    }
                     if let Streamed::Done(pos) | Streamed::Broken(pos) | Streamed::Stalled(pos) = &streamed {
-                        if *pos > offset {
+                        peak = peak.max(*pos);
+                        if progress.delivered && *pos > offset {
                             // Bytes moved on this address: a later refusal is it running out again, worth a read.
                             read_again = false;
                         }
@@ -515,7 +541,7 @@ impl Downloads {
                                 self.finish_checked(&id, &client, &file, offset > 0).await;
                                 return;
                             }
-                            if chunked && pos > offset {
+                            if chunked && status == 206 && pos > offset {
                                 // One range arrived whole: ask for the next one on a fresh request.
                                 held = pos;
                                 self.update(&id, |rec, _| rec.held = pos);
@@ -549,7 +575,7 @@ impl Downloads {
                     continue;
                 }
                 Reply::Event(ev) => {
-                    let (state, effects) = self.dispatch(&id, ev);
+                    let (state, _) = self.dispatch(&id, ev);
                     if ev == Event::NotAFile {
                         // A page is never saved: drop the part file. Bytes of the file written before the page came
                         // stay, so a new link can go on from them, unless the record has no ETag, date or size to
@@ -559,22 +585,6 @@ impl Downloads {
                                 delete_partial(rec);
                             }
                         });
-                    }
-                    if effects.contains(&Effect::TruncatePart) {
-                        // The server sent the whole file again: write it from the start.
-                        held = 0;
-                        let size = self.update(&id, |rec, _| {
-                            rec.held = 0;
-                            rec.size
-                        });
-                        let _ = tokio::task::block_in_place(|| {
-                            file.set_len(0)?;
-                            if let Some(Some(sz)) = size {
-                                file.set_len(sz)?;
-                            }
-                            Ok::<(), io::Error>(())
-                        });
-                        continue;
                     }
                     if state == State::Verifying {
                         self.finish(&id, &file);
@@ -697,6 +707,113 @@ impl Downloads {
         self.state_of(id) == Some(State::Downloading)
     }
 
+    /// A pause followed immediately by resume has the same state and a different task.
+    fn owns_transfer(&self, id: &str, owner: tokio::task::Id) -> bool {
+        self.update(id, |rec, live| owns_task(rec, live, owner)) == Some(true)
+    }
+
+    /// Publish the synchronized prefix to a racing pause as well as to the next process.
+    /// The slow flush runs outside the list lock. A newer sidecar always wins the rename.
+    fn checkpoint_replacement(
+        &self, id: &str, owner: tokio::task::Id, file: &File, side: &mut Sidecar, path: &Path, pos: u64,
+    ) -> io::Result<()> {
+        file.sync_data()?;
+        let ticket = self.update(id, |rec, live| {
+            if !owns_task(rec, live, owner) {
+                return None;
+            }
+            rec.held = pos;
+            live.sidecar_changed();
+            Some(live.side_epoch)
+        });
+        let Some(Some(ticket)) = ticket else { return Ok(()) };
+        side.set_single_pos(pos);
+        let staged = side.stage(path)?;
+        #[cfg(test)]
+        self.restart_gap();
+        self.update(id, |rec, live| {
+            if live.side_epoch == ticket && owns_task(rec, live, owner) {
+                staged.commit()?;
+            }
+            Ok(())
+        }).unwrap_or(Ok(()))
+    }
+
+    /// Stage both offsets outside the list lock. Publish only for the task that checked the
+    /// response, with a rollback ready if resizing the part fails after the first rename.
+    fn restart_whole(
+        self: &Arc<Self>,
+        id: &str,
+        owner: tokio::task::Id,
+        file: &File,
+        size: Option<u64>,
+        len: u64,
+    ) -> io::Result<bool> {
+        let Some((ticket, (folder, held, mut previous))) = self.side_ticket(id, |r| {
+            let side = Sidecar::new(&sidecar_url(r), &r.name, r.size, r.validator.clone()).with_origin(sidecar_origin(r));
+            (PathBuf::from(&r.folder), r.held, side)
+        }) else { return Ok(false) };
+        let current = |rec: &DlRecord, live: &Live| {
+            live.side_epoch == ticket && owns_task(rec, live, owner)
+        };
+        // Known-size files are overwritten in place. Credit only the committed prefix,
+        // since the rest of a preallocated file can still be sparse.
+        let reusable = if size.is_some() { held } else { 0 };
+        let rejection = if overruns(0, len, size) {
+            Some(Event::ValidatorChanged)
+        } else if !fits(Some(size.unwrap_or(len)), reusable, self.space_of(&folder).map(|s| s.free)) {
+            Some(Event::Enospc)
+        } else {
+            None
+        };
+        if let Some(event) = rejection {
+            self.dispatch_if(id, None, None, |rec, live| current(rec, live).then_some(event));
+            return Ok(false);
+        }
+        let path = sidecar_path(&folder, &previous.name);
+        let zero = Sidecar::new(&previous.url, &previous.name, size, previous.validator.clone())
+            .with_origin(previous.origin.clone()).stage(&path)?;
+        previous.set_single_pos(held);
+        let rollback = previous.stage(&path)?;
+        #[cfg(test)]
+        self.restart_gap();
+        let mut result = Ok(false);
+        self.dispatch_if(id, None, None, |rec, live| {
+            if !current(rec, live) {
+                return None;
+            }
+            if let Err(error) = zero.commit() {
+                result = Err(error);
+                return None;
+            }
+            if let Err(error) = file.set_len(size.unwrap_or(0)) {
+                if rollback.commit().is_err() {
+                    // The zero sidecar won. Keep memory in step with it on a second disk failure.
+                    rec.held = 0;
+                    rec.size = size;
+                    return Some(Event::StorageGone);
+                }
+                result = Err(error);
+                return None;
+            }
+            rec.held = 0;
+            rec.size = size;
+            result = Ok(true);
+            Some(Event::Got200OnResume)
+        });
+        #[cfg(test)]
+        self.restart_gap();
+        result
+    }
+
+    #[cfg(test)]
+    fn restart_gap(&self) {
+        let gap = self.side_gap_test.lock().take();
+        if let Some(gap) = gap {
+            gap();
+        }
+    }
+
     /// Where to ask the server to continue after a broken connection.
     fn resume_point(&self, id: &str, pos: u64) -> u64 {
         self.update(id, |rec, _| {
@@ -803,9 +920,7 @@ impl Downloads {
         })
     }
 
-    /// Writes the body at `offset`. Reports progress every 250 ms, flushes the sidecar every 2 s, honours the
-    /// global and per-download limits. Errors are fed to the machine here.
-    async fn stream_body(
+    pub(super) async fn stream_body_with_base(
         self: &Arc<Self>,
         id: &str,
         resp: reqwest::Response,
@@ -813,11 +928,15 @@ impl Downloads {
         offset: u64,
         total: Option<u64>,
         clock: &mut StallClock,
+        base_held: u64,
     ) -> Streamed {
-        self.stream_body_with_base(id, resp, file, offset, total, clock, 0).await
+        self.stream_response(id, resp, file, offset, total, clock, base_held, &mut BodyProgress::default()).await
     }
 
-    pub(super) async fn stream_body_with_base(
+    /// Writes the body at `offset`. Reports progress every 250 ms, flushes the sidecar every 2 s, honours the
+    /// global and per-download limits. Errors are fed to the machine here.
+    #[allow(clippy::too_many_arguments)]
+    async fn stream_response(
         self: &Arc<Self>,
         id: &str,
         mut resp: reqwest::Response,
@@ -826,12 +945,22 @@ impl Downloads {
         total: Option<u64>,
         clock: &mut StallClock,
         base_held: u64,
+        progress: &mut BodyProgress,
     ) -> Streamed {
         // `wb.received()` is what came off the wire (speed, limits, overrun). `wb.written()` is what is on disk, and
         // it is the only position that is ever persisted or returned: the sidecar, `rec.held` and every `Streamed`
         // value use it, so a resume point can never be ahead of the part file.
+        let owner = progress.restart_from.map(|_| tokio::task::id());
+        let stopped = || owner.is_some_and(|task| !self.owns_transfer(id, task));
         let mut wb = WriteBuf::new(offset);
-        let mut write = |b: &[u8], off: u64| tokio::task::block_in_place(|| write_all_at(file, b, off));
+        // Live::turn serializes file access. Recheck ownership for each buffered write,
+        // including a flush after the limiter or a slow sidecar operation.
+        let mut write = |b: &[u8], off: u64| tokio::task::block_in_place(|| {
+            if stopped() {
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            write_all_at(file, b, off)
+        });
         let mut pacer = Pacer::default();
         let mut paced = offset;
         let mut last_report = Instant::now();
@@ -852,21 +981,57 @@ impl Downloads {
         // every 40 s hold a slot forever, so the clock is read here too. `clock` lives across reconnects.
         loop {
             // SPEED_QUIET, not STALL_TICK: a body that goes quiet must stop showing its last speed.
-            let chunk = match tokio::time::timeout(SPEED_QUIET, resp.chunk()).await {
+            let next = tokio::time::timeout(SPEED_QUIET, resp.chunk()).await;
+            if stopped() {
+                return Streamed::Stopped;
+            }
+            if let Some(held) = progress.restart_from {
+                match &next {
+                    Ok(Ok(None) | Err(_)) => return Streamed::Broken(held),
+                    Ok(Ok(Some(c))) if c.is_empty() => {
+                        if self.check_body_stall(id, limit, clock, wb.written() > progress.peak) {
+                            return Streamed::Stalled(held);
+                        }
+                        continue;
+                    }
+                    _ => {}
+                }
+            }
+            let chunk = match next {
                 Ok(Ok(Some(c))) => {
                     clock.on_bytes(Instant::now(), c.len() as u64);
                     c
                 }
                 Ok(Ok(None)) => {
                     // The end of the body: everything held is written before the caller verifies or renames.
-                    return match wb.flush(&mut write) {
-                        Ok(()) => Streamed::Done(wb.written()),
-                        Err(e) => self.write_failed(id, &e, &mut side, &side_path, file, wb.written(), resumable),
-                    };
+                    if let Err(e) = wb.flush(&mut write) {
+                        return self.write_failed(id, &e, &mut side, &side_path, file, wb.written(), resumable);
+                    }
+                    let pos = wb.written();
+                    // A lengthless whole response can end cleanly before the known total.
+                    // Checkpoint its replacement prefix before the retry sleeps.
+                    if let Some(task) = owner.filter(|_| total.is_some_and(|size| pos < size)) {
+                        let saved = tokio::task::block_in_place(|| {
+                            self.checkpoint_replacement(id, task, file, &mut side, &side_path, pos)
+                        });
+                        if let Err(error) = saved {
+                            let event = io_event(&error, 0);
+                            if !matches!(event, Event::Transient { .. }) {
+                                self.dispatch_if(id, None, None, |rec, live| {
+                                    owns_task(rec, live, task).then_some(event)
+                                });
+                                return Streamed::Stopped;
+                            }
+                        }
+                    }
+                    return Streamed::Done(pos);
                 }
                 Ok(Err(_)) => {
                     // Broken: keep what already arrived if the disk takes it; a failure here only costs a re-download.
                     let _ = wb.flush(&mut write);
+                    if stopped() {
+                        return Streamed::Stopped;
+                    }
                     let pos = wb.written();
                     self.flush_side(id, &mut side, &side_path, file, pos, resumable);
                     return Streamed::Broken(pos);
@@ -880,7 +1045,10 @@ impl Downloads {
                     let pos = wb.written();
                     bps_smooth = 0.0;
                     self.update(id, |_, l| l.bps = 0);
-                    if self.stall_step(id, limit, clock) {
+                    if self.check_body_stall(id, limit, clock, wb.written() > progress.peak) {
+                        if let Some(held) = progress.restart_from {
+                            return Streamed::Stalled(held);
+                        }
                         self.flush_side(id, &mut side, &side_path, file, pos, resumable);
                         self.update(id, |rec, _| rec.held = base_held.saturating_add(pos));
                         return Streamed::Stalled(pos);
@@ -907,8 +1075,25 @@ impl Downloads {
                 // Our own limiter's queue is not the server's stall.
                 clock.excuse(waiting_since.elapsed(), Instant::now());
             }
-            // More bytes than the probe promised: the file changed. Nothing is finished from this.
-            if overruns(wb.received(), chunk.len() as u64, total) {
+            if let Some(held) = progress.restart_from.take() {
+                let task = tokio::task::id();
+                let reset = tokio::task::block_in_place(|| self.restart_whole(id, task, file, total, chunk.len() as u64));
+                if stopped() {
+                    return Streamed::Stopped;
+                }
+                match reset {
+                    Ok(true) => {}
+                    Ok(false) => return Streamed::Stopped,
+                    Err(e) => {
+                        let event = io_event(&e, 0);
+                        if matches!(event, Event::Transient { .. }) {
+                            return Streamed::Broken(held);
+                        }
+                        self.dispatch(id, event);
+                        return Streamed::Stopped;
+                    }
+                }
+            } else if overruns(wb.received(), chunk.len() as u64, total) {
                 // The held bytes are from the file that changed: they are dropped, not written.
                 self.flush_side(id, &mut side, &side_path, file, wb.written(), resumable);
                 self.dispatch(id, Event::ValidatorChanged);
@@ -917,7 +1102,11 @@ impl Downloads {
             if let Err(e) = wb.push(&chunk, Instant::now(), &mut write) {
                 return self.write_failed(id, &e, &mut side, &side_path, file, wb.written(), resumable);
             }
-            if self.stall_step(id, limit, clock) {
+            progress.delivered |= !chunk.is_empty();
+            if stopped() {
+                return Streamed::Stopped;
+            }
+            if self.check_body_stall(id, limit, clock, wb.written() > progress.peak) {
                 if let Err(e) = wb.flush(&mut write) {
                     return self.write_failed(id, &e, &mut side, &side_path, file, wb.written(), resumable);
                 }
@@ -934,6 +1123,9 @@ impl Downloads {
                 if !fits(None, 0, free) {
                     // Storage is full: try to keep the held bytes, but a failed write only loses them.
                     let _ = wb.flush(&mut write);
+                    if stopped() {
+                        return Streamed::Stopped;
+                    }
                     let pos = wb.written();
                     self.flush_side(id, &mut side, &side_path, file, pos, resumable);
                     self.update(id, |rec, _| rec.held = base_held.saturating_add(pos));
@@ -958,7 +1150,9 @@ impl Downloads {
                     rec.held = base_held.saturating_add(pos);
                     live.bps = bps_smooth as u64;
                     live.stalled = false;
-                    live.attempts = 0;
+                    if pos > progress.peak {
+                        live.attempts = 0;
+                    }
                     live.denied = 0;
                     limit = rec.down_limit_bps;
                     rec.state == State::Downloading
@@ -999,6 +1193,9 @@ impl Downloads {
         written: u64,
         resumable: bool,
     ) -> Streamed {
+        if e.kind() == io::ErrorKind::Interrupted && !self.owns_transfer(id, tokio::task::id()) {
+            return Streamed::Stopped;
+        }
         let n = self.update(id, |_, l| l.attempts).unwrap_or(0);
         self.flush_side(id, side, side_path, file, written, resumable);
         let ev = io_event(e, n);
@@ -1029,11 +1226,19 @@ impl Downloads {
     /// Applies the stall rule once. Keeps the "waiting for the server" flag up to date, starts a new window after a
     /// healthy one (and forgives earlier stalls), and says whether the transfer must be cut.
     pub(super) fn stall_step(&self, id: &str, per_download_limit: u64, clock: &mut StallClock) -> bool {
+        self.check_body_stall(id, per_download_limit, clock, true)
+    }
+
+    /// A healthy window advances the clock even on a replay, but only new committed bytes
+    /// can forgive past stalls. Otherwise replaying a fast prefix buys unlimited retries.
+    fn check_body_stall(&self, id: &str, limit: u64, clock: &mut StallClock, advanced: bool) -> bool {
         let now = Instant::now();
-        match clock.check(now, self.floor_for_limit(per_download_limit)) {
+        match clock.check(now, self.floor_for_limit(limit)) {
             StallCheck::Stalled => true,
             StallCheck::Healthy => {
-                self.update(id, |_, l| l.stalls = 0);
+                if advanced {
+                    self.update(id, |_, l| l.stalls = 0);
+                }
                 false
             }
             StallCheck::Fine => {
@@ -1263,3 +1468,7 @@ impl Downloads {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "resume_body_tests.rs"]
+mod resume_body_tests;
