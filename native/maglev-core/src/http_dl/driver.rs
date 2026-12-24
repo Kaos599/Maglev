@@ -221,6 +221,10 @@ struct Live {
     stalls: u32,
     /// Active, but no byte for 30 s.
     stalled: bool,
+    /// A transfer has started and not yet opened its part file, so `held` is only what an earlier run or the saved list
+    /// said. The record on disk stays as it is until then (`write_record_sidecar`): the part may be gone, or the server
+    /// may have a new version by now.
+    opening: bool,
     /// The positions of a download that runs over several connections right now.
     parts: Option<Arc<PartsShared>>,
     /// The last `held` the timing pass saw; bytes between two readings are what was downloaded.
@@ -873,6 +877,7 @@ fn persisted_page_url(url: &str) -> Option<String> {
 /// Writes the resume record of a download that stops now: one offset, or the offsets of every segment when it runs
 /// over several connections.
 fn write_record_sidecar(rec: &DlRecord, live: &Live) {
+    if live.opening { return; }
     if rec.keep_pending || (rec.keep_started && Downloads::owned_checkpoint(rec).is_err()) { return; }
     if !(can_resume(rec.resumable, rec.validator.as_deref(), rec.size) && !rec.name.is_empty()) {
         return;

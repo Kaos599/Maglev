@@ -40,6 +40,21 @@ is there and belongs to something else is still refused.
 A new part gets its full size only after a record at 0 is on disk (`start_from_zero`), as for the whole
 restart that cutFirst rejects: with Maglev closed in between, an older record would count the zeros.
 
+FreshSpec in SidecarWrite follows that start step by step, with the count in memory (`rec.held`) and a pause, a rule
+or the shutdown writing it into the record at any point.
+
+| Action | Code |
+| --- | --- |
+| Lower, Collapse | `choose_parts`: the count goes down to the bytes that are there from the start on, then the record |
+| Empty | `start_from_zero`: record and count go to 0 in one lock |
+| Fill | `set_len` in `prepare_part` and `open_parts_file` |
+| Opened | the end of `prepare_part`, or `run_parts` publishing its parts: `Live::opening` ends |
+| Note | `write_record_sidecar` |
+| Stopped | the next start, which trusts one position of its own version |
+
+Rejected: only the record goes to 0 (FreshPartKeepHeld), only the record is cut back (FreshPartKeepSum), and a pause
+that writes before the part was opened (FreshPartBeforeOpened): the server may have a new version by then.
+
 Run `node scripts/check-models.js specs/download-duplicates` and `node scripts/test-download-duplicates.js`.
 Rust duplicate tests exercise real records and files. The model abstracts file I/O, native UI, network
 proof and numbering. It does not guarantee a successful replacement download or protect against

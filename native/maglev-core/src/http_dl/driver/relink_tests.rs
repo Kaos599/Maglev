@@ -2898,6 +2898,83 @@ async fn a_new_split_part_is_sized_only_after_the_old_position_is_gone() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+// A pause, a rule or the shutdown can come while a new part gets its size, which takes a while on slow storage. What is
+// saved then must not be the position the deleted part had.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_pause_while_a_new_part_is_sized_never_saves_the_old_position() {
+    for split in [false, true] {
+        let (dir, port) = (tmp("sized-pause"), serve().await);
+        let d = build(&dir, &["wifi_only"]);
+        put(&d, &dir, port, State::Downloading);
+        d.update("dl_a", |r, _| r.url = format!("http://127.0.0.1:{port}/same.bin"));
+        checkpoint(&d, &dir);
+        renumber(&d, &dir);
+        std::fs::remove_file(part_path(&dir, "a.bin")).unwrap();
+        let d2 = d.clone();
+        crate::moves::refusing::once_sized(&dir, move || d2.pause("dl_a").unwrap());
+        if split {
+            let client = d.client_for_id("dl_a").unwrap();
+            d.run_parts("dl_a", &client, segments::plan_split(LEN as u64, 2), true, "127.0.0.1", false).await;
+        } else {
+            tokio::task::block_in_place(|| d.prepare_part("dl_a")).unwrap();
+        }
+        assert_eq!(rec(&d).state, State::Paused(PauseReason::User));
+        assert_eq!(Sidecar::load(&sidecar_path(&dir, "a.bin")).unwrap().held(), 0, "split={split}");
+        d.set_blocked(&[]);
+        d.resume("dl_a").unwrap();
+        let r = ended(&d).await;
+        assert_eq!(r.state, State::Finished, "split={split} {:?}", r.error);
+        assert!(std::fs::read(dir.join(&r.name)).unwrap() == vec![7; LEN], "split={split}: every byte came from the server");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+// Parts that go on over one connection are cut back to the bytes that are there from the start on. The sum of all the
+// parts is more than that, and saved as one position it would skip the holes between them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_pause_after_parts_become_one_never_saves_their_sum() {
+    let dir = tmp("collapse-pause");
+    let d = build(&dir, &["wifi_only"]);
+    put(&d, &dir, 1234, State::Downloading);
+    std::fs::write(part_path(&dir, "a.bin"), vec![7u8; LEN]).unwrap();
+    let r = rec(&d);
+    let mut side = Sidecar::new(&r.url, &r.name, r.size, r.validator.clone());
+    side.segments = segments::plan_split(LEN as u64, 2);
+    side.segments[0].pos = 400;
+    side.segments[1].pos += 600;
+    side.save(&sidecar_path(&dir, "a.bin")).unwrap();
+    assert!(matches!(tokio::task::block_in_place(|| d.choose_parts("dl_a")), Parts::Single));
+    d.pause("dl_a").unwrap();
+    let now = Sidecar::load(&sidecar_path(&dir, "a.bin")).unwrap();
+    assert_eq!((now.resume_offset(), rec(&d).held), (400, 400));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+// The probe found a new version of the file, or the saved record is gone. A pause before the transfer has looked at its
+// part must not vouch for the old bytes under the new version.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_pause_before_the_part_is_opened_saves_nothing_about_it() {
+    for changed in [false, true] {
+        let dir = tmp("unopened-pause");
+        let d = build(&dir, &[]);
+        put(&d, &dir, 1234, State::Queued);
+        let side = sidecar_path(&dir, "a.bin");
+        if changed {
+            checkpoint(&d, &dir);
+            d.update("dl_a", |r, _| r.validator = Some("\"v2\"".into()));
+        }
+        let before = std::fs::read(&side).ok();
+        // An older task still at work: the new one waits for it and has opened nothing yet.
+        let turn = d.update("dl_a", |_, l| l.turn.clone()).unwrap();
+        let _turn = turn.lock_owned().await;
+        d.dispatch("dl_a", Event::SlotFree { gov_allows: true });
+        assert_eq!(rec(&d).state, State::Downloading);
+        d.pause("dl_a").unwrap();
+        assert_eq!(std::fs::read(&side).ok(), before, "changed={changed}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
 // "Keep both" went on for a while, then its part or its record was deleted. Resume starts from 0 and writes over nothing.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_kept_copy_without_its_part_or_record_starts_from_zero_under_a_free_name() {

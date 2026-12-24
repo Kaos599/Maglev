@@ -467,6 +467,8 @@ impl Downloads {
                 }
                 // Not splitting (any more): one connection continues from the bytes that are all there.
                 s.collapse_to_prefix();
+                // Before the record: a pause writes this count as one position once the record no longer lists parts.
+                self.update(id, |r, _| r.held = s.held());
                 if let Some((ticket, ())) = self.side_ticket(id, |_| ()) {
                     self.save_side(id, ticket, &s, &side_path);
                 }
@@ -575,6 +577,7 @@ impl Downloads {
         let shared = Arc::new(parts);
         self.update(id, |r, live| {
             live.parts = Some(shared.clone());
+            live.opening = false;
             r.held = held_of(&shared.snapshot());
         });
         let _guard = PartsGuard { dl: self.clone(), id: id.to_string(), shared: shared.clone() };

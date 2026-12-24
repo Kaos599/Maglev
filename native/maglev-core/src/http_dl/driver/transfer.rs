@@ -833,12 +833,14 @@ impl Downloads {
 
     /// Puts a record at 0 in place of whatever is there, before a new part gets its size: a sized part is full of zeros,
     /// and an older record would take them for bytes it holds once Android has closed Maglev in between. A record that
-    /// holds a position and can't be replaced stops the start, with the part not yet touched.
+    /// holds a position and can't be replaced stops the start, with the part not yet touched. The count in memory goes to 0
+    /// in the same lock: a pause writes it over the record while the part gets its size.
     pub(super) fn start_from_zero(&self, id: &str, mut zero: Sidecar, path: &Path, resumes: bool) -> Result<(), Event> {
         let stale = Sidecar::load(path).is_some_and(|s| s.held() > 0);
-        if !resumes && !stale { return Ok(()); }
         // Skipped when the download was removed meanwhile (see `flush_side`).
         let saved = self.update_side(id, |r, _| {
+            r.held = 0;
+            if !resumes && !stale { return Ok(()); }
             if r.keep_started { zero.origin = Self::keep_stamp(r, &zero.segments); }
             zero.save(path)
         });
@@ -922,7 +924,10 @@ impl Downloads {
                 let _ = sc.save(&side_path);
             });
         }
-        self.update(id, |r, _| r.held = held);
+        self.update(id, |r, live| {
+            r.held = held;
+            live.opening = false;
+        });
         Ok((file, held))
     }
 

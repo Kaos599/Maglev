@@ -778,6 +778,16 @@ impl Downloads {
             self.dispatch(&id, Event::StorageGone);
             return;
         }
+        let held0: u64 = runs.iter().map(|r| r.bytes).sum();
+        let done0: usize = runs.iter().map(|r| r.done).sum();
+        self.update(&id, |r, l| {
+            r.held = held0;
+            // Bytes already on disk at a start are not this run's, so the stats baseline follows them.
+            l.acct = Some(held0);
+            if let Some(s) = r.stream.as_mut() {
+                s.segments_done = done0;
+            }
+        });
         for r in &runs {
             if let Err(e) = r.file.set_len(r.bytes) {
                 self.dispatch(&id, io_event(&e, 0));
@@ -787,21 +797,11 @@ impl Downloads {
         #[cfg(test)]
         if crate::moves::refusing::stops_once_sized(&folder) { return; }
         self.update(&id, |r, _| r.adopted = false);
-        let held0: u64 = runs.iter().map(|r| r.bytes).sum();
-        let done0: usize = runs.iter().map(|r| r.done).sum();
         let free = tokio::task::block_in_place(|| free_space(&folder));
         if !fits(est, held0, free) {
             self.dispatch(&id, Event::Enospc);
             return;
         }
-        self.update(&id, |r, l| {
-            r.held = held0;
-            // Bytes already on disk at a start are not this run's, so the stats baseline follows them.
-            l.acct = Some(held0);
-            if let Some(s) = r.stream.as_mut() {
-                s.segments_done = done0;
-            }
-        });
 
         // Boost, decided once for the whole download: its fetches may also go over mobile data.
         let mut boost = self.boost_client(&id).map(|client| {
@@ -2136,7 +2136,7 @@ mod tests {
         let url = format!("http://127.0.0.1:{port}/index.m3u8");
         {
             let mut inner = m.inner.lock();
-            let mut r = DlRecord { url: url.clone(), state: State::Downloading, mux_needed: false, adopted: true, ..waiting_record("dl_s", &d) };
+            let mut r = DlRecord { url: url.clone(), state: State::Downloading, mux_needed: false, adopted: true, held: PIECE_LEN as u64, ..waiting_record("dl_s", &d) };
             r.stream.as_mut().unwrap().variant_id = "v0".into();
             inner.live.insert("dl_s".into(), Live::default());
             inner.records.insert("dl_s".into(), r);
@@ -2153,6 +2153,7 @@ mod tests {
         assert_eq!(std::fs::metadata(&part).unwrap().len(), 0, "emptied");
         let now = Sidecar::load(&sidecar_path(&d, name)).and_then(|s| s.stream).unwrap();
         assert_eq!((now.tracks[0].done, now.tracks[0].bytes), (0, 0));
+        assert_eq!(m.update("dl_s", |r, _| r.held), Some(0), "the row counts what the parts hold now");
         let _ = std::fs::remove_dir_all(&d);
     }
 }

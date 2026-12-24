@@ -403,6 +403,7 @@ impl Downloads {
     /// lock, so the handle is stored before the new task can change anything. Neither waits here for the old task: the
     /// new one does (`Live::turn`).
     pub(super) fn start_task(self: &Arc<Self>, live: &mut Live, id: &str, probe: bool) {
+        live.opening = !probe;
         let (me, id, turn) = (self.clone(), id.to_string(), live.turn.clone());
         let jh = self.handle.spawn(async move {
             let _turn = turn.lock().await;

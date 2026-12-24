@@ -242,7 +242,20 @@ pub(crate) mod refusing {
         }
     }
 
+    type Call = Box<dyn FnOnce() + Send>;
+    static WHILE_SIZED: std::sync::Mutex<Vec<(PathBuf, Call)>> = std::sync::Mutex::new(Vec::new());
+
+    /// Runs `f` once, right after a new part in the folder was given its full size.
+    pub(crate) fn once_sized(folder: &Path, f: impl FnOnce() + Send + 'static) {
+        WHILE_SIZED.lock().unwrap().push((folder.to_owned(), Box::new(f)));
+    }
+
     pub(crate) fn stops_once_sized(folder: &Path) -> bool {
+        let call = {
+            let mut calls = WHILE_SIZED.lock().unwrap();
+            calls.iter().position(|(f, _)| f == folder).map(|i| calls.remove(i).1)
+        };
+        if let Some(call) = call { call(); }
         SIZED.lock().unwrap().iter().any(|f| f == folder)
     }
 
