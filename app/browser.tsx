@@ -59,13 +59,13 @@ import { randomUUID } from 'expo-crypto';
 import { earlyCandidate, scheduleEarlyRead, videoPick } from '../utils/browser/earlyRead';
 import { useSiteIcons } from '../utils/browser/siteIcons';
 import { StreamSheet } from '../components/browser/StreamSheet';
-import { foundMediaType, isSameUrl, playlistKind, preferredFoundFileName } from '../components/browser/defaultName';
+import { isSameUrl, playlistKind } from '../components/browser/defaultName';
 import { isTorrentDownload } from '../components/browser/torrentLink';
 import { fetchTorrentToCache, removeCachedTorrent } from '../components/browser/torrentFile';
 import { FoundDownloadSheet, downloadHeaders, type DownloadTarget } from '../components/browser/FoundDownload';
 import { RelinkDownloadsWatcher, useRelinkHandOff } from '../components/browser/useRelinkHandOff';
 import { BatchSheet } from '../components/browser/BatchSheet';
-import { defaultBatchName, resolveBatchName, runBatch } from '../components/browser/foundBatch';
+import { runBatch, savedBatchName } from '../components/browser/foundBatch';
 import { startFound } from '../components/browser/startFound';
 import { noteBlockedTotal } from '../utils/stats/blocker';
 import { browserTag, statsOption } from '../utils/stats/tag';
@@ -1312,19 +1312,11 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     async (items: FoundItem[], queued: boolean, customNames?: Record<string, string>) => {
       // A file of "Download all" is named after its page like a single one, unless renamed in the sheet. Files of one
       // page share the title, and the engine numbers a name that is already taken, so they stay apart.
+      const batchPage = { url: page?.url, title: page?.title };
       const batchName = (item: FoundItem, probe: { name: string; contentType?: string | null }) => {
-        let fromServer: string | undefined;
-        if (getBrowserPrefs().nameFilesAfterPage && !item.stream) {
-          const pageUrl = item.pageUrl || page?.url || '';
-          const name = preferredFoundFileName({
-            pageTitle: item.pageTitle || (item.pageUrl && isSameUrl(item.pageUrl, page?.url) ? page?.title ?? '' : ''),
-            itemName: item.name, probeName: probe.name, pageUrl,
-            mime: foundMediaType(probe.contentType, item.mime), video: item.kind === 'video', titleFirst: true,
-          });
-          if (name && name !== (probe.name || item.name)) fromServer = sanitizeFileName(name);
-        }
-        if (!customNames?.[item.id]) return fromServer;
-        return resolveBatchName(item, customNames, fromServer || probe.name || item.name, sanitizeFileName) ?? fromServer;
+        const name = savedBatchName(item, probe, customNames, batchPage, getBrowserPrefs().nameFilesAfterPage, sanitizeFileName);
+        // The server's own name needs no name of ours.
+        return name === probe.name ? undefined : name;
       };
       const deps = { headersFor: downloadHeaders, probeUrl, startDownload };
       const userAgent = page?.userAgent ?? '';
@@ -1943,7 +1935,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       </View>
 
       <FoundTray key={page?.documentId ?? activeId} visible={trayOpen} items={found} userAgent={page?.userAgent ?? ''} onRemove={removeOne} onClear={clearAll} onOpenTransfer={openTransfer} onScanAgain={scanAgain} onDownloadSelected={(items) => { setTrayOpen(false); setBatchItems(items); }} undo={undo} onUndo={undoDismiss} onClose={() => setTrayOpen(false)} onPick={pickFile} onPickStream={(item) => { setTrayOpen(false); pickTrayStream(item); }} />
-      <BatchSheet items={batchItems} page={page ? { url: page.url, title: page.title } : null} onClose={() => setBatchItems(null)} onStart={(items, queued, names) => void runBatchFor(items, queued, names)} />
+      <BatchSheet items={batchItems} page={page ? { url: page.url, title: page.title, userAgent: page.userAgent } : null} onClose={() => setBatchItems(null)} onStart={(items, queued, names) => void runBatchFor(items, queued, names)} />
       <FoundDownloadSheet target={target} onClose={() => setTarget(null)} onStream={(t, kind, allowLan) => { setTarget(null); openStreamFor(t.url, kind, { pageUrl: t.pageUrl, pageTitle: t.pageTitle ?? '', referer: t.referer, noReferer: t.noReferer, userAgent: t.userAgent, allowLan }); }} onView={openTransfer} relink={relink.target} onRelinkDone={relink.end} />
 
       <StreamSheet

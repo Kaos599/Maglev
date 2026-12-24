@@ -6,7 +6,7 @@
 import type { FoundItem } from '../../modules/maglev-engine/src/MaglevBrowser';
 import { fileKind } from '../../utils/fileKind.ts';
 import { KNOWN_EXT } from '../../utils/assistant/releaseName.ts';
-import { isSameUrl, preferredFoundFileName } from './defaultName.ts';
+import { foundMediaType, isSameUrl, mediaName, preferredFoundFileName } from './defaultName.ts';
 import { isInstaller } from './foundFilter.ts';
 
 /** The most files one batch starts. Keeps the admission check and the notifications sane. */
@@ -108,28 +108,51 @@ export async function runBatch(items: readonly FoundItem[], startOne: (item: Fou
   };
 }
 
+/** What the check before saving says about a file. */
+export interface ServerFile {
+  name?: string | null;
+  contentType?: string | null;
+}
+
 /**
- * Default filename for a file in a batch download. Mirrors the naming rule used when starting a batch: when
- * `nameFilesAfterPage` is on for a plain file, prefers the page title (for meaningless names) via
- * `preferredFoundFileName`, then sanitizes the result when it differs from `item.name`.
+ * The name a file of a batch gets when it was not renamed: the server's, or the page's title when
+ * `nameFilesAfterPage` is on and the server's name says nothing. Before the server has answered (`server` null) the
+ * name the browser found stands in for it.
  */
 export function defaultBatchName(
   item: Pick<FoundItem, 'name' | 'stream' | 'pageUrl' | 'pageTitle' | 'mime' | 'kind'>,
   page: { url?: string; title?: string } | null | undefined,
   nameFilesAfterPage: boolean,
   sanitize: (raw: string) => string,
+  server?: ServerFile | null,
 ): string {
-  if (!nameFilesAfterPage || item.stream) return item.name;
+  const original = server?.name || item.name;
+  const found = mediaName(original, server?.contentType);
+  if (!nameFilesAfterPage || item.stream) return found;
   const pageUrl = item.pageUrl || page?.url || '';
   const name = preferredFoundFileName({
     pageTitle: item.pageTitle || (item.pageUrl && isSameUrl(item.pageUrl, page?.url) ? page?.title ?? '' : ''),
     itemName: item.name,
+    probeName: server?.name,
     pageUrl,
-    mime: item.mime,
+    mime: foundMediaType(server?.contentType, item.mime),
     video: item.kind === 'video',
     titleFirst: true,
   });
-  return name && name !== item.name ? sanitize(name) : item.name;
+  return name && name !== original ? mediaName(sanitize(name), server?.contentType) : found;
+}
+
+/** The name one row is saved under, for the sheet to show and the queue to send: a rename wins over the default. */
+export function savedBatchName(
+  item: Parameters<typeof defaultBatchName>[0] & Pick<FoundItem, 'id'>,
+  server: ServerFile | null | undefined,
+  customNames: Record<string, string> | undefined,
+  page: Parameters<typeof defaultBatchName>[1],
+  nameFilesAfterPage: boolean,
+  sanitize: (raw: string) => string,
+): string {
+  const fallback = defaultBatchName(item, page, nameFilesAfterPage, sanitize, server);
+  return resolveBatchName(item, customNames, fallback, sanitize) ?? fallback;
 }
 
 const RESERVED_OR_INVISIBLE = /[\u0000-\u001f\u007f:*?"<>|\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g;

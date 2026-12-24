@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { sanitizeFileName, type FoundItem } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
-import { useEngineState } from '../../context/EngineContext';
+import { useEngineActions, useEngineState } from '../../context/EngineContext';
 import { useSettings } from '../../context/SettingsContext';
 import { ThemeColors, spacing, touch, type } from '../../constants/theme';
 import { formatBytes } from '../../constants/format';
@@ -14,7 +14,8 @@ import { friendlySavePath, rootFolderLeaf } from '../../utils/sortDestination';
 import { PixelIcon } from '../PixelIcon';
 import { Banner, Button, ButtonPair, PressableScale, TextField } from '../ui';
 import { FloatingSheet, NoteRow, afterSheetCloses } from './FloatingSheet';
-import { batchTotals, defaultBatchName, resolveBatchName } from './foundBatch';
+import { batchTotals, runBatch, savedBatchName, type ServerFile } from './foundBatch';
+import { downloadHeaders } from './FoundDownload';
 import { isInstaller } from './foundFilter';
 import { knownSizeOf } from './useFoundSize';
 
@@ -29,7 +30,7 @@ export function BatchSheet({
   onStart,
 }: {
   items: FoundItem[] | null;
-  page?: { url?: string; title?: string } | null;
+  page?: { url?: string; title?: string; userAgent?: string } | null;
   onClose: () => void;
   onStart: (items: FoundItem[], queued: boolean, names: Record<string, string>) => void;
 }) {
@@ -46,34 +47,38 @@ export function BatchSheet({
   const startedRef = useRef(false);
   const [customNames, setCustomNames] = useState<Record<string, string>>({});
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [server, setServer] = useState<Record<string, ServerFile>>({});
+  const { probeUrl } = useEngineActions();
   useEffect(() => {
-    if (items) {
-      startedRef.current = false;
-      setCustomNames({});
-    }
     setEditingId(null);
-  }, [items]);
-  const defaults = useMemo(() => {
-    const map: Record<string, string> = {};
-    for (const item of list) {
-      map[item.id] = defaultBatchName(item, page, browserPrefs.nameFilesAfterPage, sanitizeFileName);
-    }
-    return map;
-  }, [list, page, browserPrefs.nameFilesAfterPage]);
+    if (!items) return;
+    startedRef.current = false;
+    setCustomNames({});
+    setServer({});
+    // The queue names each file from what the server says, so the rows ask the same question, a few at a time.
+    let live = true;
+    void runBatch(items, async (item) => {
+      if (!live) return { ok: true };
+      const headers = await downloadHeaders({ url: item.url, pageUrl: item.pageUrl || page?.url || '', referer: item.referer, noReferer: item.noReferer, userAgent: item.userAgent || page?.userAgent || '' });
+      const res = await probeUrl(item.url, { headers });
+      if (live && res.ok) setServer((prev) => ({ ...prev, [item.id]: { name: res.name, contentType: res.contentType } }));
+      return { ok: true };
+    });
+    return () => {
+      live = false;
+    };
+    // The page is read once, when the sheet opens: it must not ask again each time the page reports something new.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items, probeUrl]);
+  const shown = (item: FoundItem, names: Record<string, string> = customNames) =>
+    savedBatchName(item, server[item.id], names, page, browserPrefs.nameFilesAfterPage, sanitizeFileName);
   // `queued` adds every file paused: they wait on Transfers under Not started.
   const start = (queued: boolean) => {
     if (startedRef.current) return;
     startedRef.current = true;
-    const finalNames: Record<string, string> = {};
-    for (const item of list) {
-      const raw = customNames[item.id]?.trim();
-      if (!raw) continue;
-      const defaultName = defaults[item.id] ?? item.name;
-      const resolved = resolveBatchName(item, customNames, defaultName, sanitizeFileName);
-      if (resolved && resolved !== defaultName) finalNames[item.id] = resolved;
-    }
     try {
-      onStart(list, queued, finalNames);
+      // What was typed, not what is shown: the queue adds the ending from the server's answer it gets itself.
+      onStart(list, queued, customNames);
       onClose();
     } catch (e) {
       // A throw from the caller must not leave the buttons dead.
@@ -99,9 +104,8 @@ export function BatchSheet({
             showsVerticalScrollIndicator={list.length > 4}
           >
             {list.map((item, idx) => {
-              const defaultName = defaults[item.id] ?? item.name;
               const rawCustom = customNames[item.id];
-              const shownName = resolveBatchName(item, customNames, defaultName, sanitizeFileName) ?? defaultName;
+              const shownName = shown(item);
               const size = knownSizeOf(item);
               const editing = editingId === item.id;
               return (
@@ -111,7 +115,7 @@ export function BatchSheet({
                       <View style={styles.editField}>
                         <TextField
                           onSurface
-                          value={rawCustom ?? defaultName}
+                          value={rawCustom ?? shown(item, {})}
                           onChangeText={(text) => setCustomNames((prev) => ({ ...prev, [item.id]: text }))}
                           mono
                           size="md"

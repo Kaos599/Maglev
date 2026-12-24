@@ -213,6 +213,17 @@ async function main() {
   check('invisible characters around a name are trimmed off', b.resolveBatchName(item('a'), { a: shy + 'report' + shy }, 'a.pdf', clean) === 'report.pdf');
   check('a joined emoji stays whole', b.resolveBatchName(item('a'), { a: '👨‍👩‍👧' }, 'a.pdf', clean) !== undefined);
 
+  console.log('batch naming: the name shown is the name saved');
+  const dl = item('d', { name: 'download', ext: '', mime: '' });
+  const server = { name: 'Report 2026.pdf', contentType: 'application/pdf' };
+  const at = { url: 'https://site.test/', title: 'Site' };
+  check('an unedited row takes the name the server gives', b.savedBatchName(dl, server, undefined, at, false, clean) === 'Report 2026.pdf');
+  check('the same with names taken after the page', b.savedBatchName(dl, server, undefined, at, true, clean) === 'Report 2026.pdf');
+  check('before the server answers the row keeps the found name', b.savedBatchName(dl, null, undefined, at, false, clean) === 'download');
+  check('an edited row wins, with the ending of the server name', b.savedBatchName(dl, server, { d: 'mine' }, at, false, clean) === 'mine.pdf');
+  check('a .php address does not give the edited name its ending', b.savedBatchName(item('d', { name: 'get.php' }), server, { d: 'mine' }, at, false, clean) === 'mine.pdf');
+  check('an invisible edit leaves the server name', b.savedBatchName(dl, server, { d: cp(0xad) }, at, false, clean) === 'Report 2026.pdf');
+
   console.log('wiring');
   const tray = read('components/browser/FoundTray.tsx');
   const scr = read('app/browser.tsx');
@@ -229,9 +240,9 @@ async function main() {
   check('the summary notice offers Retry for failures', /batchDone\(/.test(scr) && /actionLabel:\s*['"]Retry['"]/.test(scr));
   check('the batch sheet has a pencil rename button and inline TextField', /name="pencil"/.test(sheet) && /<TextField\b/.test(sheet) && /name="check"/.test(sheet));
   check('the batch sheet bounds the file list in a nested ScrollView', /<ScrollView\b/.test(sheet) && /nestedScrollEnabled/.test(sheet) && /maxHeight:\s*260/.test(sheet));
-  check('the batch sheet reuses resolveBatchName and passes custom names to onStart', /resolveBatchName\(/.test(sheet) && /onStart\(list,\s*queued,\s*finalNames\)/.test(sheet));
+  check('the batch sheet asks the server for names and shows what the queue will save', /probeUrl\(/.test(sheet) && /savedBatchName\(/.test(sheet) && /onStart\(list,\s*queued,\s*customNames\)/.test(sheet));
   check('browser forwards page and custom names into runBatchFor', /<BatchSheet\b[^>]*page=/.test(scr) && /onStart=\{\(items,\s*queued,\s*names\)\s*=>\s*void runBatchFor\(items,\s*queued,\s*names\)\}/.test(scr));
-  check('runBatchFor resolves names with resolveBatchName and preserves customNames on Retry', /resolveBatchName\(/.test(scr) && /runBatchFor\(result\.failed,\s*queued,\s*customNames\)/.test(scr));
+  check('runBatchFor names files with savedBatchName and preserves customNames on Retry', /savedBatchName\(/.test(scr) && /runBatchFor\(result\.failed,\s*queued,\s*customNames\)/.test(scr));
 }
 
 main().then(() => {
