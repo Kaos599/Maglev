@@ -185,7 +185,13 @@ object VideoHosts {
         return h == "x.com" || h.endsWith(".x.com") || h == "twitter.com" || h.endsWith(".twitter.com")
     }
 
-    private val IMG_INDEX = Regex("([?&])img_index=([^&#]*)&?")
+    /** Decode only keys so the page keeps the exact values of unrelated fields. */
+    private fun isImageIndex(field: String): Boolean = try {
+        java.net.URLDecoder.decode(field.substringBefore('='), "UTF-8") == "img_index"
+    } catch (_: IllegalArgumentException) {
+        false
+    }
+
     /** X's own link to one item of a post: `/status/<id>/photo/N` (or `/video/N`), N counting photos and videos alike. */
     private val X_ITEM = Regex("(/status(?:es)?/\\d+)/(?:photo|video)/(\\d+)/?(?=$|[?#])")
 
@@ -197,8 +203,9 @@ object VideoHosts {
     fun photoPosition(url: String?): Int? {
         val u = url ?: return null
         val v = (if (isX(u)) X_ITEM.find(u.substringBefore('#').substringBefore('?'))?.groupValues?.get(2) else null)
-            ?: IMG_INDEX.find(u.substringBefore('#'))?.groupValues?.get(2) ?: return null
-        return v.toIntOrNull()?.takeIf { it in 1..99 }
+            ?: u.substringBefore('#').substringAfter('?', "").split('&').firstOrNull(::isImageIndex)?.substringAfter('=') ?: return null
+        if (v.any { it !in '0'..'9' }) return null
+        return v.toIntOrNull()?.takeIf { it in 1..500 }
     }
 
     /** The post link without its `img_index`: what a photo's read is (the read cache then answers every photo of one post). */
@@ -206,7 +213,8 @@ object VideoHosts {
         val hash = url.indexOf('#')
         val body = if (hash >= 0) url.substring(0, hash) else url
         val tail = if (hash >= 0) url.substring(hash) else ""
-        val cut0 = IMG_INDEX.replace(body) { m -> if (m.value.endsWith("&")) m.groupValues[1] else "" }
+        val query = body.substringAfter('?', "").split('&').filterNot(::isImageIndex).joinToString("&")
+        val cut0 = body.substringBefore('?') + if (query.isEmpty()) "" else "?$query"
         val cut = if (isX(url)) X_ITEM.replace(cut0) { m -> m.groupValues[1] } else cut0
         return cut.removeSuffix("?").removeSuffix("&") + tail
     }
@@ -250,8 +258,8 @@ object VideoHosts {
         return h == "snapchat.com" || h.endsWith(".snapchat.com")
     }
 
-    private val SNAP_SPOTLIGHT = Regex("^/(?:@[^/]+/)?spotlight/([\\w-]+)")
-    private val SNAP_SHORT = Regex("^/t/[\\w-]+")
+    private val SNAP_SPOTLIGHT = Regex("^/(?:@[^/]+/)?spotlight/([\\w-]+)/?$")
+    private val SNAP_SHORT = Regex("^/t/[\\w-]+/?$")
 
     /** A `snapchat.com/t/…` share link, which only redirects to the real page. */
     fun isSnapchatShort(url: String?): Boolean = isSnapchat(url) && hostOf(url) != "story.snapchat.com" && SNAP_SHORT.containsMatchIn(pathOf(url!!))

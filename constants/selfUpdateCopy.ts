@@ -9,7 +9,10 @@ export const videoSitesCopy = {
   builtIn: 'Still the version that came with the app, which sites refuse. It updates on Wi-Fi, or tap Check now.',
   results: {
     blocked: 'Your network settings block this download right now.',
-    rolledBack: "The newest version didn't run on this phone, so Maglev kept the one that works. Tap Check now to try again.",
+    rolledBack: 'The last recorded check restored the previous video reader. Tap Check now to try again.',
+    unavailable: "The video reader failed its startup check. Go to Android Settings → Apps → Maglev → Storage. If Maglev is on an SD card, tap Change → Internal storage. Leave your download folder as it is. Then try again.",
+    slowStart: 'The video reader took too long to start. Tap Check now to try again.',
+    waiting: 'The check is taking too long. It may still finish. Tap Check now to check again.',
     /** Under the rolled-back line: which kind of failure it was. The run's own text stays in the debug log. */
     rolledBackError: 'It stopped with an error.',
     rolledBackTimeout: 'It took too long.',
@@ -18,13 +21,21 @@ export const videoSitesCopy = {
   notices: {
     updated: (version: string | null) => `Updated the video reader to ${version ?? 'the newest version'}`,
     current: (version: string | null) => `The video reader is up to date${version ? ` (${version})` : ''}`,
-    rolledBack: "The newest video reader didn't run on this phone, so Maglev kept the one that works.",
     blocked: 'Your network settings block this download right now.',
-    failed: "Couldn't update the video reader. Check your connection.",
+    unavailable: "The video reader failed its startup check. Check where Maglev is installed.",
+    failed: "Couldn't check the video reader. Try again.",
   },
   /** The add screen, after a read failed on the copy that came with the app. */
   add: {
     updateNow: 'Update now',
-    updateFailed: "Couldn't update video support. Check your connection and try again.",
+    updateFailed: "Couldn't update video support. Try again or check the video reader in Settings.",
   },
 } as const;
+
+/** Only this check can explain its own failure. */
+export function readerStartHelp(failure: string | null | undefined): string | null {
+  if (failure === 'error') return videoSitesCopy.results.unavailable;
+  if (failure === 'timeout') return `The video reader took too long to start. Tap ${videoSitesCopy.add.updateNow} to try again.`;
+  if (failure === 'blocked') return videoSitesCopy.notices.blocked;
+  return null;
+}

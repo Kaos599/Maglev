@@ -21,6 +21,220 @@ async function main() {
   const prefs = await import('../utils/prefs/browser.ts');
   const f = await import('../components/browser/foundFilter.ts');
 
+  console.log('early read cap');
+  const er = await import('../utils/browser/earlyRead.ts');
+  // Exercise Files -> Expo params -> Add's incoming effect -> submit -> readSite, without a device.
+  {
+    const ts = require('typescript'), vm = require('node:vm');
+    const compile = code => ts.transpileModule(code, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+    const br = read('app/browser.tsx'), add = read('app/add-download.tsx');
+    const pickCode = compile(br.slice(br.indexOf('  const pickFile ='), br.indexOf('  const copy = async', br.indexOf('  const pickFile ='))) + '\npickFile(item)');
+    const addCode = compile(add.slice(add.indexOf('  const readSite ='), add.indexOf('  const updateReaderAndRetry =')) +
+      add.slice(add.indexOf('  const lastIncoming ='), add.indexOf('  // Free space refreshes')));
+    const link = await import('../modules/maglev-engine/src/downloadLink.ts');
+    const shared = { ...er, ...link, ...await import('../utils/videoSites.ts'), ...await import('../utils/videoPlaylist.ts'),
+      ...await import('../utils/linkRecognised.ts') };
+    const video = 'https://www.youtube.com/watch?v=abcdefghijk';
+    const vimeo = 'https://vimeo.com/123456';
+    const pick = (url, flags = {}, expectAdd = true) => {
+      let route;
+      vm.runInNewContext(pickCode, { ...shared, item: { kind: 'video', url }, page: { url: 'https://blog.test/' },
+        earlyVisit: { visible: true, privateTab: false, privateMode: false, signingIn: false, ...flags },
+        openTarget() {}, isInstaller: () => false, randomUUID: require('node:crypto').randomUUID, privateParam: () => ({}), setTrayOpen() {},
+        router: { push: target => { route = target; } } });
+      if (expectAdd) check('Files goes to Add', route?.pathname === '/add-download');
+      return route?.params ?? {};
+    };
+    const signIn = await import('../utils/signIn.ts');
+    const retry = /onTryWithAccount=\{([^}]+)\}/.exec(add)[1];
+    const open = async (params, needsLogin = false) => {
+      const reads = [], fields = [], phases = [], options = [];
+      let code, details;
+      const tryWithAccount = vm.runInNewContext(addCode + '\n;(' + retry + ')', { ...shared, params,
+        setSiteCode: v => { code = v; }, setSiteDetails: v => { details = v; },
+        setNoVideo() {}, setNotAFile() {}, setReaderOld() {}, setErrorView() {}, privateOpen: params.private === '1',
+        useCallback: f => f, useEffect: f => f(), useRef: current => ({ current }),
+        token: { current: 0 }, urlRef: {}, linkHeadersRef: {}, allowLanRef: {},
+        setStreamAllowLan() {}, resetState() {}, probeUrl() {}, probeStream() {}, router: {},
+        infoHashToMagnet: () => null, consumeTrustedShare: async () => false,
+        setText: field => fields.push(field), setPhase: phase => phases.push(phase), setSite: site => options.push(...site.options),
+        setPageRead() {}, setPeek() {}, setSignInUse() {}, setOptionId() {}, setSoundOverride() {}, setBaseName() {},
+        loadPlaybackSupport: async () => null, readIdRef: {}, streamQualityRef: { current: '720p' },
+        maglevEngine: { videoSitesPeek: async () => null, videoSitesResolve: async (...args) => {
+          reads.push(args);
+          if (needsLogin && reads.length === 1) return { ok: false, code: 'SITE_NEEDS_LOGIN', details: { site: 'youtube.com' } };
+          return { ok: true, json: read('scripts/fixtures/video-sites/youtube.json') };
+        } } });
+      await new Promise(resolve => setImmediate(resolve));
+      return { reads, fields, phases, options, code, details, tryWithAccount };
+    };
+    for (const url of [video, vimeo]) {
+      const route = pick(url), { reads, phases, options } = await open(route);
+      check('Files opens qualities once without account or cache bypass', reads.length === 1 &&
+        reads[0][0] === url && reads[0][2] === false && reads[0][3] === 'off' && phases.at(-1) === 'ready' && options.length > 0);
+      check('replaying Files params only fills the field', !(await open(route)).reads.length);
+    }
+    const gated = await open(pick(video), true);
+    check('a login challenge never upgrades a Files tap to account use',
+      gated.reads.length === 1 && gated.reads[0][3] === 'off' && gated.phases.at(-1) === 'error' && signIn.isSignInCode(gated.code));
+    const block = signIn.signInBlock({ code: gated.code, details: gated.details,
+      status: { known: true, browser: { available: true }, file: { covers: false } } });
+    check('a sign-in challenge offers an explicit account retry', block.buttons.some(b => b.id === 'tryWithAccount'));
+    gated.tryWithAccount();
+    await new Promise(resolve => setImmediate(resolve));
+    check('the account retry starts one fresh read of the same video and reaches qualities',
+      gated.reads.length === 2 && gated.reads[1][0] === video && gated.reads[1][2] === true &&
+      gated.reads[1][3] === 'on' && gated.phases.at(-1) === 'ready' && gated.options.length > 0);
+    const expired = pick(video), now = Date.now;
+    try {
+      Date.now = () => now() + 31000;
+      check('an undelivered Files ticket expires', !(await open(expired)).reads.length);
+    } finally { Date.now = now; }
+
+    for (const params of [{ url: video }, { url: video, from: 'files' }, { url: video, from: 'files-forged' },
+      { url: vimeo, change: true }, { url: 'https://youtube.com.example.test/watch?v=abcdefghijk', change: true },
+      { url: video, private: '1', change: true }, { source: video, change: true }]) {
+      const result = await open(params.change ? { ...params, from: pick(video).from } : params);
+      check('untrusted or changed route remains manual', !result.reads.length && result.fields.length === 1);
+    }
+    for (const bad of ['https://youtube.com.example.test/watch?v=abcdefghijk', 'https://example.test@youtube.com/watch?v=abcdefghijk',
+      'https://www.youtube.com/playlist?list=test', 'https://www.youtube.com/watch?v=abcdefghijk&list=test'])
+      check('a hostile or playlist entry gets no ticket', !pick(bad, {}, false).from);
+    for (const flags of [{ privateTab: true }, { privateMode: true }, { signingIn: true }, { visible: false }])
+      check('ineligible browser cannot authorize a lookup', !(await open(pick(video, flags))).reads.length);
+    const intent = read('app/+native-intent.tsx');
+    const redirect = vm.runInNewContext(compile(intent.slice(intent.indexOf('export function redirectSystemPath')).replace('export ', '')) +
+      '\nredirectSystemPath', { ...u, ...link, ...await import('../utils/signIn.ts'), parsePackedShare: () => null });
+    const live = pick(video);
+    const raw = 'maglev://add-download?url=' + encodeURIComponent(video) + '&from=share&%66rom=' + live.from + '&from=add-torrent';
+    const external = Object.fromEntries(new URL(redirect({ path: raw, initial: false })).searchParams);
+    check('external link strips even a live Files marker and duplicated share markers',
+      !external.from && external.url === video && !(await open(external)).reads.length);
+    check('genuine share and Add torrent still submit', (await open({ url: video, from: 'share' })).reads.length === 1 &&
+      (await open({ url: video, from: 'add-torrent' })).reads.length === 1);
+  }
+  const base = 1_000_000;
+  check('early reads are capped per site in a sliding window',
+    er.earlyStart([base, base + 1000], base + 2000)?.length === 3
+      && er.earlyStart(Array.from({ length: 5 }, (_, i) => base + i), base + 10) === null
+      && er.earlyStart([base], base + er.EARLY_WINDOW_MS + 1)?.length === 1);
+
+  const page = 'https://www.youtube.com/watch?v=abcdefghijk';
+  const visit = { url: page, allowed: 'YouTube', visible: true, privateTab: false, privateMode: false, signingIn: false };
+  check('basic discovery needs no early read, and privacy always wins', er.earlySite?.(visit) === 'YouTube' &&
+    [{ allowed: null }, { privateTab: true }, { privateMode: true }, { signingIn: true }, { visible: false },
+      { url: 'https://www.youtube.com/watch' }, { url: 'https://www.youtube.com/playlist?list=abc' },
+      { url: 'https://www.youtube.com/@channel' }, { url: 'https://blog.test/watch?v=abcdefghijk' }]
+      .every(change => er.earlySite({ ...visit, ...change }) === null));
+  for (const address of [
+    'www.snapchat.com/@example', 'www.snapchat.com/add/example', 'www.snapchat.com/t/AbCd1234',
+    'story.snapchat.com/p/abc', 'www.instagram.com/stories/example/', 'www.instagram.com/share/reel/123',
+    'www.facebook.com/video.php', 'www.facebook.com/watch?v=x', 'fb.watch/redirect',
+    'www.youtube.com/watch?v=x', 'www.youtube.com/watch?v=abcdefghijk&v=12345678901',
+    'www.youtube.com/watch?v=abcdefghijk&list=xyz', 'www.youtube.com/shorts/x',
+    'youtu.be/short', 'pin.it/abc', 'on.soundcloud.com/abcdef', 'b23.tv/abcd', 'sub.youtube.com/watch?v=abcdefghijk',
+  ]) check('no speculative read for ' + address, er.earlyCandidate({ ...visit, url: 'https://' + address }) === null);
+  check('direct individual videos remain eligible', [
+    'www.youtube.com/shorts/abcdefghijk', 'www.snapchat.com/@example/spotlight/W7_abc',
+    'www.facebook.com/video.php?v=123456', 'www.instagram.com/reel/Example123/',
+    'www.tiktok.com/@example/video/123456789', 'vimeo.com/123456',
+  ].every(address => er.earlyCandidate({ ...visit, url: 'https://' + address })));
+  check('permission is tied to the current provider', !er.earlySite({ ...visit, allowed: 'Vimeo' }));
+  if (er.scheduleEarlyRead) {
+    const calls = [], cancelled = [], timers = new Map();
+    const original = [global.setTimeout, global.clearTimeout];
+    let current = true;
+    try {
+      global.setTimeout = (fn, ms) => { timers.set(fn, ms); return fn; };
+      global.clearTimeout = fn => timers.delete(fn);
+      const fire = () => { for (const fn of timers.keys()) { timers.delete(fn); fn(); } };
+      const enter = (v = visit) => er.scheduleEarlyRead(v, () => current,
+        (url, id, fresh, mode) => { calls.push({ url, id, fresh, mode }); return new Promise(() => {}); },
+        async id => { cancelled.push(id); });
+      enter({ ...visit, allowed: null });
+      enter({ ...visit, privateTab: true });
+      check('the menu can offer consent without starting a timer', !timers.size &&
+        er.earlyCandidate?.({ ...visit, allowed: null }) === 'YouTube' && !er.earlyCandidate({ ...visit, signingIn: true }));
+      const leave = enter();
+      check('nothing runs until the two-second delay', !calls.length && [...timers.values()][0] === 2000);
+      leave(); fire();
+      check('leaving before the timer removes the pending read', !timers.size && !calls.length && !cancelled.length);
+      enter(); current = false; fire();
+      check('a stale timer cannot start a read', !calls.length);
+      current = true;
+      for (let i = 0; i < 6; i++) {
+        const stop = enter(); fire(); stop(); stop();
+      }
+      check('fresh holders cancel exactly once and obey a shared cap', calls.length === 5 &&
+        new Set(cancelled).size === 5 && cancelled.length === 5 &&
+        calls.every((c,i) => c.id === cancelled[i] && c.url === page && c.mode === 'off' && c.fresh === false));
+      enter({ ...visit, url: 'https://www.snapchat.com/t/AbCd1234', allowed: 'Snapchat' });
+      enter({ ...visit, url: 'https://vimeo.com/123456' });
+      check('short links and foreign consent never arm a timer', timers.size === 0);
+      enter({ ...visit, allowed: 'Vimeo', url: 'https://vimeo.com/123456' }); fire();
+      check('another site has an independent allowance', calls.length === 6);
+
+      // Run the screen's real memo and effect. Native page updates can beat React's cleanup.
+      const vm = require('node:vm');
+      const br = read('app/browser.tsx');
+      const code = br.match(/const earlyVisit = [\s\S]*?useEffect\(\(\) => scheduleEarlyRead\([\s\S]*?^  \), \[.*?\]\);/m)[0];
+      const url = 'https://vimeo.com/123456';
+      const data = { page: { url, committed: true } };
+      let memo, memoDeps, effectDeps, cleanup;
+      const changed = (before, after) => !before || after.length !== before.length ||
+        after.some((value, i) => !Object.is(value, before[i]));
+      const started = [], stopped = [];
+      const render = () => vm.runInNewContext(code, {
+        ...er, page: data.page, data, earlySites: new Set(['Vimeo']),
+        activeId: 'tab', activeIdRef: { current: 'tab' }, getTabData: () => data,
+        showPages: true, isOwner: true, hasPage: true, instanceId: 1, getViewOwner: () => 1,
+        AppState: { currentState: 'active' }, prefs: {}, getBrowserPrefs: () => ({}),
+        activeSignInSite: null, signInForTab: () => false, tab: { private: false },
+        useMemo(fn, deps) {
+          if (changed(memoDeps, deps)) memo = fn();
+          memoDeps = deps;
+          return memo;
+        },
+        useEffect(fn, deps) {
+          if (changed(effectDeps, deps)) { cleanup?.(); cleanup = fn(); }
+          effectDeps = deps;
+        },
+        maglevEngine: {
+          videoSitesResolve: (_, id) => { started.push(id); return new Promise(() => {}); },
+          videoSitesCancel: async id => { stopped.push(id); },
+        },
+      });
+      render();
+      check('an unidentified page cannot arm an automatic lookup', !timers.size);
+      data.page = { url, committed: true, documentId: 'A' };
+      render();
+      const oldTimer = [...timers.keys()][0];
+      data.page = { url, documentId: 'A', committed: false };
+      fire();
+      check('commitment is rechecked even before the generation changes', !!oldTimer && !started.length);
+      data.page = { url, documentId: 'B', committed: true };
+      render();
+      check('batched same-address replacement arms a fresh delay', timers.size === 1 &&
+        !timers.has(oldTimer) && [...timers.values()][0] === 2000);
+      data.page = { url, documentId: 'C', committed: false };
+      fire();
+      check('an uncommitted same-address replacement cannot inherit the timer', !started.length);
+      data.page = { ...data.page, committed: true };
+      render();
+      data.page = { ...data.page, documentId: 'C2' };
+      fire();
+      check('a committed same-address replacement rejects the old timer before render', !started.length);
+      render(); fire();
+      data.page = { ...data.page, documentId: 'D' };
+      render();
+      check('only the current document starts and replacement cancels its holder',
+        started.length === 1 && stopped.length === 1 && stopped[0] === started[0] && timers.size === 1);
+      cleanup();
+    } finally {
+      [global.setTimeout, global.clearTimeout] = original;
+    }
+  } else check('the early read owns a cancellable timer', false);
+
   console.log('toBrowserUrl');
   const t = (s, e) => u.toBrowserUrl(s, e);
   check('empty', t('  ').kind === 'empty');
@@ -313,6 +527,19 @@ async function main() {
   const sc = await import('../components/browser/streamChoice.ts');
   const V = (id, height, bandwidth, estBytes, audio = 'muxed') => ({ id, height, width: null, bandwidth, codecs: null, estBytes, audio });
   const vs = [V('a', 720, 2e6, 1.5e9), V('b', 1080, 4e6, 1.2 * 1024 ** 3), V('c', 480, 1e6, null)];
+  const plain = V('single', null, 0, null);
+  check('a playlist with no height or bandwidth has no invented quality tier', sc.qualityLabel(plain, [plain]) === 'Stream');
+  const other = { ...plain, id: 'another' };
+  check('unknown alternatives are numbered rather than ranked', sc.qualityLabel(other, [plain, other]) === 'Stream 2');
+  const { streamBitrate } = await import('../constants/format.ts');
+  check('invalid heights are unknown for labels and selection', [0, -1, NaN, Infinity].every(height => {
+    const bad = V('bad', height, 0, null);
+    return sc.qualityName(bad, [bad]) === 'Stream' && sc.defaultVariant([bad, vs[1]]) === vs[1]
+      && sc.pickStreamVariant([bad, vs[1]], '360') === vs[1] && sc.isAudioOnly({ ...bad, codecs: 'mp4a.40.2' });
+  }));
+  check('unreported stream rates are unknown', [0, -1, NaN, Infinity].every(n => streamBitrate?.(n) === 'Bitrate unknown'));
+  check('small positive stream rates never round to zero', streamBitrate?.(32000) === '32 kbps' && streamBitrate?.(512000) === '0.5 Mbps');
+  check('the stream sheet formats the advertised bitrate', read('components/browser/StreamSheet.tsx').includes('streamBitrate(v.bandwidth)'));
   check('default is the tallest', sc.defaultVariant(vs).id === 'b' && sc.defaultVariant([]) === null);
   check('default without heights is the biggest bandwidth', sc.defaultVariant([V('x', null, 1e6, null), V('y', null, 3e6, null)]).id === 'y');
   check('label has height and size', sc.qualityLabel(vs[1], vs) === '1080p · ~1.2 GB');
@@ -339,12 +566,62 @@ async function main() {
   check('default audio is first, a valid pick is kept', sc.defaultAudio(tr) === 't1' && sc.defaultAudio(tr, 't2') === 't2' && sc.defaultAudio(tr, 'gone') === 't1' && sc.defaultAudio([]) === null);
   const sel = sc.buildSelection('hls', { audioTracks: tr }, V('s', 1, 1, 1, 'separate'), 't2');
   check('selection carries audio only when separate', sel.audioId === 't2' && sel.variantId === 's' && sel.kind === 'hls' && !('audioId' in sc.buildSelection('dash', { audioTracks: tr }, V('m', 1, 1, 1, 'muxed'), 't2')));
+  {
+    const shared = V('v2', 480, 1e6, null, 'separate');
+    const low = { ...shared, audioTrackIds: ['t2', 't3'] };
+    const high = { ...shared, id: 'v5', height: 1080, audioTrackIds: ['t1', 't2'] };
+    const one = { ...shared, audioTrackIds: ['t3'] };
+    const tracks = (v) => sc.audioTracksFor(v, tr);
+    const select = (v, id) => sc.buildSelection('hls', { audioTracks: tr }, v, id);
+    check('scoped audio shows only compatible choices', tracks(low).map(t => t.id).join() === 't2,t3' &&
+      sc.needsAudioPicker(low, tr) && !sc.needsAudioPicker(one, tr));
+    check('quality changes keep a shared choice or select the new first track',
+      sc.defaultAudio(tracks(low)) === 't2' && sc.defaultAudio(tracks(high), 't2') === 't2' &&
+      sc.defaultAudio(tracks(high), 't3') === 't1' && sc.defaultAudio(tracks(one), 't1') === 't3');
+    check('scoped selection preserves original quality and track IDs',
+      select(low)?.audioId === 't2' && select(high, 't2')?.variantId === 'v5' && select(high, 't2')?.audioId === 't2');
+    check('scoped submission rejects stale or missing tracks without substituting audio',
+      select(low, 't1') === null && select(low, 'gone') === null &&
+      select({ ...low, audioTrackIds: [] }) === null && select({ ...low, audioTrackIds: ['gone'] }) === null);
+    const muxed = { ...low, audio: 'muxed', audioTrackIds: [] };
+    check('a scoped muxed quality clears separate audio and rejects a stale explicit ID',
+      sc.defaultAudio(tracks(muxed), 't2') === null && !('audioId' in select(muxed)) && select(muxed, 't2') === null);
+    check('ask waits for a quality and a saved cap selects the surviving original ID',
+      sc.pickStreamVariant([high, low], 'ask') === null && sc.pickStreamVariant([high, low], '720')?.id === 'v2');
+    check('legacy HLS and DASH retain shared audio', tracks(shared).length === 3 &&
+      select(shared, 't1').audioId === 't1' && sc.buildSelection('dash', { audioTracks: tr }, shared, 't3').audioId === 't3');
+  }
   // MP4 is not a choice: the engine rewraps a single MPEG-TS stream by itself, so the selection never asks for it.
   const combined = V('combined', 480, 640, 700000, 'muxed');
   check('the selection has no MP4 switch', !('remuxToMp4' in sc.buildSelection('hls', { audioTracks: [] }, combined)) && !('canSaveAsMp4' in sc));
   const sheetSrc = fs.readFileSync(path.join(root, 'components/browser/StreamSheet.tsx'), 'utf8');
+  check('typed stream preflight can open the picker without enabling fallback on automatic downloads',
+    /probeStream\(input, \{ listStreamQualities: true,/.test(read('app/add-download.tsx')) &&
+    !read('utils/videoSiteStream.ts').includes('listStreamQualities') &&
+    !read('components/browser/useFoundSize.ts').includes('listStreamQualities'));
+  check('only the interactive probe opts into quality listing',
+    /probeStream\(link, \{ \.\.\.options, mediaDiagnostics, listStreamQualities: true \}\)/.test(sheetSrc) &&
+    sheetSrc.split('listStreamQualities').length === 2);
+  check('the sheet filters audio on initial pick, quality change and display',
+    /defaultAudio\(audioTracksFor\(.*res\.audioTracks/.test(sheetSrc) &&
+    /setAudioId\(\(current\) => defaultAudio\(audioTracksFor\(v, probe\.audioTracks\), current\)/.test(sheetSrc) &&
+    /audioTracksFor\(variant, probe\.audioTracks\)/.test(sheetSrc) && /\{tracks\.map\(/.test(sheetSrc));
+  check('start and queue both require a valid selection', /if \(!selection\) return;/.test(sheetSrc) &&
+    /stream: selection,/.test(sheetSrc) && (sheetSrc.match(/disabled=\{[^}]*!selection/g) ?? []).length === 2);
   check('the quality sheet shows no MP4 switch', !/Toggle/.test(sheetSrc) && !/saveAsMp4/i.test(sheetSrc));
   check('the quality sheet adds once, even on a double tap', /if \(phase !== 'ready' \|\| !probe \|\| !variant\) return;/.test(sheetSrc));
+  check('Start and Add to queue stop reading cookies when the sheet closes',
+    /await streamHeaders\([^;]+, \(\) => mine !== token.current\);\s*if \(!headers \|\| mine !== token.current\) return;/.test(sheetSrc));
+  check('quality and audio choices lock while the selection is submitted',
+    (sheetSrc.match(/<RadioCard\s+[^>]*?disabled=\{adding\}/g) ?? []).length === 2 &&
+    /<PressableScale\s+[^>]*?disabled=\{disabled\}/.test(read('components/ui/RadioCard.tsx')));
+  check('closing the sheet retires its requests before the parent renders',
+    /const closeSheet = \(\) => \{\s*token\.current\+\+;\s*onClose\(\);/.test(sheetSrc) &&
+    /<FloatingSheet[^>]+onClose=\{closeSheet\}/.test(sheetSrc));
+  check('a replacement retires the previous probe at commit time',
+    /useLayoutEffect\(\(\) => \{\s*if \(!url \|\| !item\)/.test(sheetSrc));
+  check('unmounting invalidates pending stream work without waiting for a null item',
+    /return \(\) => \{\s*token\.current\+\+;\s*\};/.test(sheetSrc.slice(sheetSrc.indexOf('await probeStreamWithAgents'), sheetSrc.indexOf('}, [url, referer, tries'))));
 
   console.log('wiring');
   const exists = (p) => fs.existsSync(path.join(root, p));
