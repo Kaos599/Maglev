@@ -116,6 +116,9 @@ check('the manager no longer reads the Wi-Fi name (it needs the location permiss
 const again = read(A + 'ResolveRetryWorker.kt');
 check('a torrent that found no one is tried again on a gained network, not on the one it gave up on',
   /val current = try \{\s*cm\.activeNetwork[\s\S]*var validated: Network\? = current[\s\S]*val gained = ok && validated != network[\s\S]*registerDefaultNetworkCallback\(cb\)/.test(again));
+check('the hourly try waits its first hour, and a second request never moves it',
+  /PeriodicWorkRequest\.Builder\(ResolveRetryWorker::class\.java, 1, TimeUnit\.HOURS\)\s*\.setInitialDelay\(1, TimeUnit\.HOURS\)/.test(again)
+    && /enqueueUniquePeriodicWork\(UNIQUE, ExistingPeriodicWorkPolicy\.KEEP, req\)/.test(again));
 
 if (failed) {
   console.log(`\n${failed} check(s) failed`);

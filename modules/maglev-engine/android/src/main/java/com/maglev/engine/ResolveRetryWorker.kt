@@ -44,10 +44,14 @@ object ResolveRetry {
         try {
             val wm = WorkManager.getInstance(c)
             if (anyNoPeers) {
-                // Periodic work has a 15 minute minimum interval, 1 hour is above it.
+                // Periodic work has a 15 minute minimum interval, 1 hour is above it. Without the delay WorkManager runs it
+                // as soon as it is set, so a torrent that had just given up was cleared at once, looked for ten minutes
+                // more, gave up again, and never stopped.
                 val req = PeriodicWorkRequest.Builder(ResolveRetryWorker::class.java, 1, TimeUnit.HOURS)
+                    .setInitialDelay(1, TimeUnit.HOURS)
                     .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
                     .build()
+                // KEEP: a new process that finds it already set leaves its time alone.
                 wm.enqueueUniquePeriodicWork(UNIQUE, ExistingPeriodicWorkPolicy.KEEP, req)
             } else {
                 wm.cancelUniqueWork(UNIQUE)
