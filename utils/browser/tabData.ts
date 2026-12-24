@@ -17,6 +17,8 @@ export type TabData = {
   playing: BrowserPlayingMediaEvent | null;
   // Remove and Clear only hide ids: the view keeps its tracker, so a re-requested file stays hidden.
   dismissed: ReadonlySet<string>;
+  /** Files a batch could not add because their device is not allowed yet: link to the device's name. */
+  refusedDevices?: Readonly<Record<string, string>>;
   blocked: number;
   crashed: boolean;
   refused: 'ssl' | 'local' | null;

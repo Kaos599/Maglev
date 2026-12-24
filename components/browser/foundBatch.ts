@@ -8,7 +8,6 @@ import { fileKind } from '../../utils/fileKind.ts';
 import { KNOWN_EXT } from '../../utils/assistant/releaseName.ts';
 import { foundMediaType, isSameUrl, mediaName, preferredFoundFileName, SCRIPT_EXTS } from './defaultName.ts';
 import { isInstaller } from './foundFilter.ts';
-import { hostOf } from '../../utils/browserUrl.ts';
 
 /** The most files one batch starts. Keeps the admission check and the notifications sane. */
 export const BATCH_CAP = 25;
@@ -153,23 +152,30 @@ export function savedBatchName(
   sanitize: (raw: string) => string,
 ): string {
   const fallback = defaultBatchName(item, page, nameFilesAfterPage, sanitize, server);
-  return resolveBatchName(item, customNames, fallback, sanitize) ?? fallback;
+  // Cleaned the way it is stored, so the row shows the name the file will get.
+  return resolveBatchName(item, customNames, fallback, sanitize) ?? sanitize(fallback);
 }
 
-/** What the sheet showed for the rows with a real typed name. A cleared one is left to the server. */
-export function renamedRows<I extends Pick<FoundItem, 'id'>>(
+/**
+ * What the sheet showed for each row, for the queue to save it under. A row nobody named that shows no known ending
+ * ("get") is left out: the engine names it once it knows what the file is.
+ */
+export function namesToSend<I extends Pick<FoundItem, 'id'>>(
   items: readonly I[],
   typed: Record<string, string>,
   shown: (item: I) => string,
 ): Record<string, string> {
   const names: Record<string, string> = {};
-  for (const item of items) if (hasRealFileName(typed[item.id]?.trim() ?? '')) names[item.id] = shown(item);
+  for (const item of items) {
+    const name = shown(item);
+    if (hasRealFileName(typed[item.id]?.trim() ?? '') || hasKnownEnding(name)) names[item.id] = name;
+  }
   return names;
 }
 
 /**
- * The name the queue saves a file under. `names` holds what the sheet showed for the renamed rows: one that already
- * ends in a type is final, whatever the server says now. One with no ending still takes the server's.
+ * The name the queue saves a file under. `names` holds what the sheet showed (`namesToSend`): one that already ends
+ * in a type is final, whatever the server says now. A typed one with no ending still takes the server's.
  */
 export function queuedBatchName(
   item: Parameters<typeof savedBatchName>[0],
@@ -184,24 +190,85 @@ export function queuedBatchName(
   return savedBatchName(item, server, names, page, nameFilesAfterPage, sanitize);
 }
 
+/** How `startFound` names one file of a batch: after its check, and when that check only times out. */
+export function queueNaming(
+  item: FoundItem,
+  names: Record<string, string>,
+  page: Parameters<typeof defaultBatchName>[1],
+  nameFilesAfterPage: boolean,
+  sanitize: (raw: string) => string,
+): { suggest: (probe: { name: string; contentType?: string | null }) => string | undefined; ifSlow?: { name?: string } } {
+  return {
+    suggest: (probe) => {
+      const name = queuedBatchName(item, probe, names, page, nameFilesAfterPage, sanitize);
+      // The server's own name is sent only when the sheet showed it: the server may give the download another one.
+      return names[item.id] || name !== probe.name ? name : undefined;
+    },
+    ifSlow: typeUnknown(item, item.name) ? undefined : { name: names[item.id] },
+  };
+}
+
+/** One address on the network: `address` is its host and port, `name` what the person is shown for it. */
+export interface LocalDevice {
+  address: string;
+  name: string;
+}
+
+/** The host and port a link leads to. The port is part of the name unless it is the usual one for the link. */
+function deviceOf(url: string): LocalDevice | null {
+  // Read the way the engine's URL parser does: tabs and line breaks are dropped, a backslash ends the host, and
+  // everything up to the last @ is a sign-in name, so the host shown is the one that would be contacted.
+  const link = /^(https?):\/\/([^/?#\\]+)/i.exec(url.replace(/[\t\n\r]/g, '').trim());
+  const host = /^(\[[^\]]+\]|[^:]+)(?::(\d*))?$/.exec(link ? link[2].slice(link[2].lastIndexOf('@') + 1).toLowerCase() : '');
+  if (!link || !host) return null;
+  const usual = link[1].toLowerCase() === 'https' ? 443 : 80;
+  const port = Number(host[2] || usual);
+  const address = `${host[1]}:${port}`;
+  return { address, name: port === usual ? host[1] : address };
+}
+
 /**
- * runBatch for files that may sit on a device on the user's network. Only files on `allowedHost`, the one the user
- * tapped to allow, are started with that permission. `deviceToAllow` is the device to ask about: the first one that
- * refused, and only while none has been allowed yet.
+ * runBatch for files that may sit on devices on the user's network. Only files on an address in `allowed`, the ones the
+ * user tapped to allow for this batch, are started with that permission. `deviceToAllow` is the one to ask about next.
+ * `refused` is each refused file's link with its device, for the Files list.
  */
 export async function runAllowingDevice(
   items: readonly FoundItem[],
-  allowedHost: string | null,
+  allowed: readonly string[],
   start: (item: FoundItem, allowLan: boolean) => Promise<StartOutcome>,
-): Promise<BatchResult & { deviceToAllow: string | null }> {
-  const refused = new Set<string>();
+): Promise<BatchResult & { deviceToAllow: LocalDevice | null; refused: Record<string, string> }> {
+  const lan = new Set<string>();
   const result = await runBatch(items, async (item) => {
-    const res = await start(item, !!allowedHost && hostOf(item.url) === allowedHost);
-    if (!res.ok && res.code === 'LAN_ADDRESS') refused.add(item.id);
+    const device = deviceOf(item.url);
+    const res = await start(item, !!device && allowed.includes(device.address));
+    if (!res.ok && res.code === 'LAN_ADDRESS') lan.add(item.id);
     return res;
   });
-  const first = result.failed.find((i) => refused.has(i.id));
-  return { ...result, deviceToAllow: !allowedHost && first ? hostOf(first.url) || null : null };
+  const refused: Record<string, string> = {};
+  const devices: LocalDevice[] = [];
+  for (const item of result.failed) {
+    const device = lan.has(item.id) ? deviceOf(item.url) : null;
+    if (!device) continue;
+    refused[item.url] = device.name;
+    devices.push(device);
+  }
+  // An allowed device can be refused again when its name now leads to another address. It is asked about last.
+  const next = devices.find((d) => !allowed.includes(d.address)) ?? devices[0] ?? null;
+  // A second port of a device already allowed is shown with its port, or the same question would seem to come twice.
+  const hostPart = (address: string) => address.slice(0, address.lastIndexOf(':'));
+  const again = !!next && allowed.some((a) => a !== next.address && hostPart(a) === hostPart(next.address));
+  return { ...result, refused, deviceToAllow: next && again ? { ...next, name: next.address } : next };
+}
+
+/** The refused files the Files list explains, after a batch tried `items`: what was noted for those is replaced. */
+export function noteRefused(
+  before: Readonly<Record<string, string>> | undefined,
+  items: readonly Pick<FoundItem, 'url'>[],
+  refused: Readonly<Record<string, string>>,
+): Record<string, string> {
+  const next = { ...before };
+  for (const item of items) delete next[item.url];
+  return { ...next, ...refused };
 }
 
 /** The longest the whole sheet holds Start for the server's answers, counted from opening. */

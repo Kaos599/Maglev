@@ -14,7 +14,7 @@ import { friendlySavePath, rootFolderLeaf } from '../../utils/sortDestination';
 import { PixelIcon } from '../PixelIcon';
 import { Banner, Button, ButtonPair, PressableScale, TextField } from '../ui';
 import { FloatingSheet, NoteRow, afterSheetCloses } from './FloatingSheet';
-import { CHECK_LIMIT_MS, askServer, batchGate, batchTotals, renamedRows, savedBatchName, typeUnknown, type ServerFile } from './foundBatch';
+import { CHECK_LIMIT_MS, askServer, batchGate, batchTotals, namesToSend, savedBatchName, typeUnknown, type ServerFile } from './foundBatch';
 import { downloadHeaders } from './FoundDownload';
 import { isInstaller, warnsInstaller } from './foundFilter';
 import { knownSizeOf } from './useFoundSize';
@@ -84,8 +84,8 @@ export function BatchSheet({
     if (startedRef.current) return;
     startedRef.current = true;
     open.current = false;
-    // A renamed row is sent as it reads on screen.
-    const finalNames = renamedRows(list, customNames, (item) => shown(item));
+    // Each row is sent as it reads on screen.
+    const finalNames = namesToSend(list, customNames, (item) => shown(item));
     try {
       onStart(list, queued, finalNames);
       onClose();
