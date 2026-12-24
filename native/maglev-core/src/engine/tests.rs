@@ -2073,6 +2073,34 @@ fn a_start_leaves_nothing_owed_by_a_removed_torrent() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+// A saved list that can't be read says nothing about which torrents are in it. The records of files being taken over then
+// wait: clearing them up as if every torrent had been removed would delete copies that are still needed.
+#[test]
+fn a_start_that_cannot_read_its_list_clears_nothing_up() {
+    use crate::takeover::{journal_path, run_tag, temp_path, Entry, Journal, Stamp, Step};
+    let (engine, base) = debrid_test_engine("take-over-unread");
+    let (session, dl) = (engine.session_dir.clone(), base.join("dl"));
+    let _ = engine.shutdown();
+    drop(engine);
+    let id = "cd".repeat(20);
+    std::fs::create_dir_all(&dl).unwrap();
+    let real = dl.join("a.bin");
+    let temp = temp_path(&real, &run_tag(&id));
+    std::fs::write(&real, b"theirs, whole").unwrap();
+    std::fs::write(&temp, b"theirs, whole").unwrap();
+    let mut j = Journal::default();
+    let stamp = Stamp { size: 13, mtime_s: 1, mtime_ns: 0 };
+    j.files.insert(0, Entry { path: real.to_string_lossy().into_owned(), step: Step::Copied, stamp });
+    j.save(&journal_path(&session, &id)).unwrap();
+    std::fs::write(session.join("maglev_meta.json"), b"{ cut short").unwrap();
+    let cfg = r#"{"listen_port":0,"enable_upnp":false,"enable_dht":false,"enable_lsd":false}"#;
+    let engine = MaglevEngine::new(cfg, session.to_str().unwrap(), dl.to_str().unwrap()).unwrap();
+    assert_eq!(std::fs::read(&temp).unwrap(), b"theirs, whole");
+    assert!(journal_path(&session, &id).exists());
+    let _ = engine.shutdown();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 // Android closed Maglev after the copy got the real name and before the record was saved: the file is Maglev's own and
 // finished, and Continue must not call it different.
 #[test]
