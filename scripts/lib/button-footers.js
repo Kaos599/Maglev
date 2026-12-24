@@ -170,7 +170,7 @@ function findFooterProblems(source, fileName = 'x.tsx') {
     for (const { items } of paths) {
       const flat = items.flatMap((i) => (i.kind === 'pair' ? i.buttons : [i]));
       const filled = flat.filter((b) => b.filled);
-      if (filled.length > 1) report(filled[1].line, 'two filled buttons');
+      for (const extra of filled.slice(1)) report(extra.line, 'two filled buttons');
       // The main action is the filled button; with none, the first button of a pair (a delete confirm in danger).
       let main = items.findIndex((i) => (i.kind === 'pair' ? i.buttons.some((b) => b.filled) : i.filled));
       if (main < 0) main = items.findIndex((i) => i.kind === 'pair' && !i.keepOrder);
@@ -179,7 +179,7 @@ function findFooterProblems(source, fileName = 'x.tsx') {
       if (main < 0 && surface) main = items.findIndex((i) => (i.kind === 'pair' ? i.buttons.some((b) => b.danger) : i.danger));
       if (main < 0) continue;
       const row = items[main];
-      if (items[main + 1]) report(items[main + 1].line, 'a button below the main action');
+      for (const under of items.slice(main + 1)) report(under.line, 'a button below the main action');
       // A pair puts its first child lowest when it stacks, so a filled or destructive button anywhere else in it is
       // not where the main action goes.
       if (row.kind === 'pair') {

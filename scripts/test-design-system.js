@@ -544,61 +544,89 @@ function findStackedSheetButtons(text) {
 // 3. The main action is the lowest button and the only filled one. The JSX is parsed (scripts/lib/button-footers.js).
 const { findFooterProblems } = require('./lib/button-footers');
 
-// Files that still break the rule, each with why. Only remove entries: a file that no longer needs one fails the check.
+// Files that still break the rule: [buttons below the main one, extra filled buttons, why]. A listed file may only get
+// better: one fault more fails, and so does one fewer until its numbers here are lowered or the entry is deleted.
 const FOOTER_ORDER_ALLOW = {
   // step 2
-  'app/add-download.tsx': 'Add to queue, Start, Cancel stacked',
-  'app/add-torrent.tsx': 'debrid cards and send button stack the main action above the others',
-  'app/onboarding.tsx': 'Skip under the main button on each step',
-  'components/HighlightSheet.tsx': 'Try it, Not now, All notes stacked',
+  'app/add-download.tsx': [2, 0, 'Add to queue, Start, Cancel stacked'],
+  'app/add-torrent.tsx': [4, 0, 'debrid cards and send button stack the main action above the others'],
+  'app/onboarding.tsx': [5, 0, 'Skip under the main button on each step'],
+  'components/HighlightSheet.tsx': [2, 0, 'Try it, Not now, All notes stacked'],
   // step 3
-  'app/(tabs)/assistant.tsx': 'Not now under I understand',
-  'app/choose-videos.tsx': 'two filled buttons once the list is done',
-  'app/download/[id].tsx': 'Cancel under Delete in the remove sheet',
-  'app/settings/backup.tsx': 'Cancel or Done under the main button of a restore',
-  'app/settings/updates.tsx': 'several filled buttons above Later',
-  'components/StarPrompt.tsx': 'Not now and Never under Star',
-  'components/assistant/ProposalCard.tsx': 'dismiss under confirm',
-  'components/assistant/provider/OpenRouterSignIn.tsx': 'Cancel under Continue',
-  'components/browser/ConnectionTestPanel.tsx': 'Back under the Copy and Test again pair',
-  'components/detail/sheets.tsx': 'Cancel under the two delete actions',
-  'components/search/ResultPreviewSheet.tsx': 'Share, Copy and Open page under Add',
-  'components/settings/DebridAccountSheet.tsx': 'sign-in choices and code steps under the main button',
-  'components/settings/SignInSiteSheet.tsx': 'Stop using under Sign in; Cancel under the sign-out pair',
-  'components/stats/YearTicket.tsx': 'Try again and Share image are both filled',
-  'components/subtitles/MultiSubtitleSheet.tsx': 'a filled Search above the filled main button',
-  'components/subtitles/SubtitleSheet.tsx': 'Cancel under the name-taken pair',
-  'components/transfers/DeleteSheet.tsx': 'Cancel under the keep or delete pair',
-  'components/transfers/LinkFields.tsx': 'Get from the page under Use this link',
+  'app/(tabs)/assistant.tsx': [1, 0, 'Not now under I understand'],
+  'app/choose-videos.tsx': [2, 1, 'two filled buttons once the list is done'],
+  'app/download/[id].tsx': [3, 0, 'Cancel under Delete in the remove sheet'],
+  'app/settings/backup.tsx': [2, 0, 'Cancel or Done under the main button of a restore'],
+  'app/settings/updates.tsx': [8, 3, 'several filled buttons above Later'],
+  'components/StarPrompt.tsx': [1, 0, 'Not now and Never under Star'],
+  'components/assistant/ProposalCard.tsx': [1, 0, 'dismiss under confirm'],
+  'components/assistant/provider/OpenRouterSignIn.tsx': [1, 0, 'Cancel under Continue'],
+  'components/browser/ConnectionTestPanel.tsx': [1, 0, 'Back under the Copy and Test again pair'],
+  'components/detail/sheets.tsx': [1, 0, 'Cancel under the two delete actions'],
+  'components/search/ResultPreviewSheet.tsx': [3, 0, 'Share, Copy and Open page under Add'],
+  'components/settings/DebridAccountSheet.tsx': [4, 0, 'sign-in choices and code steps under the main button'],
+  'components/settings/SignInSiteSheet.tsx': [2, 0, 'Stop using under Sign in; Cancel under the sign-out pair'],
+  'components/stats/YearTicket.tsx': [1, 1, 'Try again and Share image are both filled'],
+  'components/subtitles/MultiSubtitleSheet.tsx': [1, 1, 'a filled Search above the filled main button'],
+  'components/subtitles/SubtitleSheet.tsx': [1, 0, 'Cancel under the name-taken pair'],
+  'components/transfers/DeleteSheet.tsx': [1, 0, 'Cancel under the keep or delete pair'],
+  'components/transfers/LinkFields.tsx': [1, 0, 'Get from the page under Use this link'],
   // page or card, stays
-  'app/debrid/[id].tsx': 'in-page action block',
-  'app/settings/storage.tsx': 'Use default folder under Change folder',
-  'components/ErrorScreen.tsx': 'crash screen: Copy details under Reload',
-  'components/browser/BlockedPage.tsx': 'full-page block',
-  'components/browser/LoadErrorPage.tsx': 'full-page error: Go back under Try again',
-  'components/detail/DoneActions.tsx': 'Share and Open folder under Open',
-  'components/tips/TipCard.tsx': 'end of a topic: the other choice under Next',
-  'components/transfers/TeachingEmptyState.tsx': 'empty state mid-screen',
+  'app/debrid/[id].tsx': [1, 0, 'in-page action block'],
+  'app/settings/storage.tsx': [1, 0, 'Use default folder under Change folder'],
+  'components/ErrorScreen.tsx': [1, 0, 'crash screen: Copy details under Reload'],
+  'components/browser/BlockedPage.tsx': [2, 0, 'full-page block'],
+  'components/browser/LoadErrorPage.tsx': [1, 0, 'full-page error: Go back under Try again'],
+  'components/detail/DoneActions.tsx': [1, 0, 'Share and Open folder under Open'],
+  'components/tips/TipCard.tsx': [1, 0, 'end of a topic: the other choice under Next'],
+  'components/transfers/TeachingEmptyState.tsx': [1, 0, 'empty state mid-screen'],
 };
 
+/** Holds what a file has against what the list expects of it: faults the list does not cover, and entries to shrink. */
+function judgeFooterList(allow, found) {
+  const fresh = [];
+  const stale = [];
+  for (const r of new Set([...Object.keys(found), ...Object.keys(allow)])) {
+    const faults = found[r] || [];
+    const [below, two] = allow[r] || [0, 0];
+    const two_ = faults.filter((p) => p.what === 'two filled buttons').length;
+    const below_ = faults.length - two_;
+    if (below_ > below || two_ > two) {
+      const listed = allow[r] ? ` (listed: ${below} below, ${two} filled; now ${below_} and ${two_})` : '';
+      fresh.push(...faults.map((p) => `${r}:${p.line}  ${p.what}${listed}`));
+    } else if (below_ < below || two_ < two) {
+      stale.push(faults.length ? `${r}  now has ${below_} below and ${two_} filled: lower its numbers` : `${r}  no longer breaks the rule`);
+    }
+  }
+  return { fresh, stale };
+}
+
 {
-  const problems = [];
-  const needed = new Set();
+  const found = {};
   for (const d of ['app', 'components']) {
     for (const f of walk(path.join(root, d))) {
       const r = rel(f);
       if (isGenerated(r) || !r.endsWith('.tsx') || r.startsWith('components/ui/')) continue;
-      const found = findFooterProblems(read(f), r);
-      if (!found.length) continue;
-      needed.add(r);
-      if (!FOOTER_ORDER_ALLOW[r]) for (const p of found) problems.push(`${r}:${p.line}  ${p.what}`);
+      const faults = findFooterProblems(read(f), r);
+      if (faults.length) found[r] = faults;
     }
   }
-  check('sheets, dialogs and footers keep the main action lowest, with one filled button', problems);
-  check(
-    'every footer-order exception is still needed (delete the ones that are not)',
-    Object.keys(FOOTER_ORDER_ALLOW).filter((r) => !needed.has(r)).map((r) => `${r}  no longer breaks the rule`),
-  );
+  const { fresh, stale } = judgeFooterList(FOOTER_ORDER_ALLOW, found);
+  check('sheets, dialogs and footers keep the main action lowest, with one filled button', fresh);
+  check('every footer-order exception is still needed, at its listed numbers', stale);
+
+  const below = { line: 1, what: 'a button below the main action' };
+  const listed = { 'a.tsx': [1, 0, 'why'] };
+  const problems = [];
+  const expect = (name, faults, fresh_, stale_) => {
+    const got = judgeFooterList(listed, { 'a.tsx': faults });
+    if (!!got.fresh.length !== fresh_ || !!got.stale.length !== stale_) problems.push(name);
+  };
+  expect('a listed file at its numbers passes', [below], false, false);
+  expect('a new fault in a listed file fails', [below, below], true, false);
+  expect('another kind of fault in a listed file fails', [{ line: 2, what: 'two filled buttons' }], true, false);
+  expect('a fixed file must leave the list', [], false, true);
+  check('the footer list fails on a new fault and on a fixed one', problems);
 }
 
 // The footer check must catch broken footers and pass good ones, or a silent parser change would turn it off.
