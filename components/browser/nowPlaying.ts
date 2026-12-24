@@ -26,6 +26,12 @@ export function playingIds(found: readonly FoundItem[], listed: readonly FoundIt
   return out;
 }
 
+/** The playing rows that are on screen. Gives `last` back when nothing changed, so a scroll does not redraw the list. */
+export function movingIds(playing: ReadonlySet<string>, onScreen: ReadonlySet<string>, last: ReadonlySet<string>): ReadonlySet<string> {
+  const now = [...playing].filter((id) => onScreen.has(id));
+  return now.length === last.size && now.every((id) => last.has(id)) ? last : new Set(now);
+}
+
 /**
  * The row for a playlist the tray does not list by its own address: the master above it, or, when only a variant was
  * listed (a page that changed its address keeps its player), the one playlist below it.

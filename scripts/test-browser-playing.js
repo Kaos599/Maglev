@@ -451,6 +451,18 @@ async function main() {
     });
   }
 
+  console.log('animation');
+  const nowPlaying = await import('../components/browser/nowPlaying.ts');
+  check('only playing rows on screen move, and a scroll that changes none of them redraws nothing', () => {
+    const { movingIds, NONE_PLAYING } = nowPlaying;
+    const first = movingIds(new Set(['a', 'b']), new Set(['b', 'c']), NONE_PLAYING);
+    assert.deepStrictEqual([...first], ['b']);
+    assert.strictEqual(movingIds(new Set(['b', 'a']), new Set(['b', 'd']), first), first);
+    assert.deepStrictEqual([...movingIds(new Set(['a', 'b']), new Set(['a', 'b']), first)].sort(), ['a', 'b']);
+    assert.strictEqual(movingIds(new Set(['a']), new Set(), NONE_PLAYING), NONE_PLAYING);
+    assert.strictEqual(movingIds(new Set(), new Set(['a']), first).size, 0);
+  });
+
   console.log('contracts');
   const mod = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/MaglevEngineModule.kt');
   const view = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/MaglevBrowserView.kt');
@@ -523,6 +535,12 @@ async function main() {
     assert.ok(/for \(\(reply, main\) in sniffers\) bindSniffer\(reply, main\)/.test(body('bindSniffers')));
     assert.ok(/resetPageState\(\)\s*emitPage\(\)[\s\S]*?bindSniffers\(\)/.test(view));
     assert.ok(/"gone":true[\s\S]{0,140}?playing\.gone\(reply\)\s*schedulePlaying\(\)\s*return/.test(body('onSniffMessage')));
+  });
+
+  check('bars move only in a playing row on screen, any other playing row has a still icon', () => {
+    assert.ok(/playing \? \(\s*moving \? <PlayingBars[^>]*\/> : <PixelIcon name="play"/.test(tray));
+    assert.ok(/moving=\{moving\.has\(item\.id\)\}/.test(tray) && /onViewableItemsChanged=\{onViewable\}/.test(tray));
+    assert.ok(/const onViewable = useCallback\([\s\S]*?\[sync\]\)/.test(tray), 'a FlatList refuses a handler that changes');
   });
 
   if (failed) {

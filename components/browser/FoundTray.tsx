@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, Image, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import Animated, { Easing, cancelAnimation, useAnimatedStyle, useSharedValue, withRepeat, withSequence, withTiming } from 'react-native-reanimated';
 import * as Clipboard from 'expo-clipboard';
@@ -17,7 +17,7 @@ import { isMeaninglessFileName, preferredFoundFileName, stripSiteSuffix, usableP
 import { BATCH_CAP, allSelected, canSelect, selectAllIds, toggleSelected } from './foundBatch';
 import { FILTER_LABEL, chosenFilter, countByKind, defaultFilter, effectiveFilter, foundDetail, foundSizeLabel, isInstaller, pageKeyOf, sortFound, sourceLabel, splitSmall, streamHostLabel, visibleFilters, type FoundFilter } from './foundFilter';
 import { matchTransfers } from './foundTransfers';
-import { NONE_PLAYING } from './nowPlaying';
+import { NONE_PLAYING, movingIds } from './nowPlaying';
 import { connectionTest } from '../../constants/copy';
 import { debugActionsOn } from '../../utils/debug/uiTrace';
 import { ConnectionTestPanel } from './ConnectionTestPanel';
@@ -106,6 +106,7 @@ function Row({
   onTest,
   inTransfers = false,
   playing = false,
+  moving = false,
   selecting = false,
   checked = false,
   small = false,
@@ -114,6 +115,8 @@ function Row({
   small?: boolean;
   /** True while this file or stream is actively playing on the page. */
   playing?: boolean;
+  /** True while a playing row is on screen, so its bars may move. */
+  moving?: boolean;
   /** Selection mode: the row shows a box instead of Remove, and a tap ticks it. */
   selecting?: boolean;
   checked?: boolean;
@@ -174,7 +177,7 @@ function Row({
           {selecting && !unavailable ? (
             <PixelIcon name={checked ? 'check' : 'checkbox-empty'} size={20} color={checked ? colors.accentText : colors.textMuted} />
           ) : playing ? (
-            <PlayingBars color={colors.accentText} />
+            moving ? <PlayingBars color={colors.accentText} /> : <PixelIcon name="play" size={20} color={colors.accentText} />
           ) : item.kind === 'image' && !thumbFailed ? (
             <Image source={{ uri: item.url }} style={styles.thumbImage} resizeMode="cover" onError={() => setThumbFailed(true)} />
           ) : (
@@ -291,7 +294,20 @@ function FoundList({
 }: FoundListProps) {
   const { downloads } = useEngineTelemetry();
   const transfers = useMemo(() => matchTransfers(items, downloads), [items, downloads]);
-  const extraData = useMemo(() => ({ picked, transfers, smallIds, playingIds }), [picked, transfers, smallIds, playingIds]);
+  // Rows are drawn a few screens ahead. Only the ones that can be seen may animate.
+  const [moving, setMoving] = useState(NONE_PLAYING);
+  const onScreen = useRef(NONE_PLAYING);
+  const latest = useRef(playingIds);
+  const sync = useCallback(() => setMoving((last) => movingIds(latest.current, onScreen.current, last)), []);
+  useEffect(() => {
+    latest.current = playingIds;
+    sync();
+  }, [playingIds, sync]);
+  const onViewable = useCallback(({ viewableItems }: { viewableItems: { key: string }[] }) => {
+    onScreen.current = new Set(viewableItems.map((v) => v.key));
+    sync();
+  }, [sync]);
+  const extraData = useMemo(() => ({ picked, transfers, smallIds, playingIds, moving }), [picked, transfers, smallIds, playingIds, moving]);
   return (
     <FlatList
       data={shown}
@@ -302,12 +318,14 @@ function FoundList({
       initialNumToRender={10}
       maxToRenderPerBatch={6}
       windowSize={5}
+      onViewableItemsChanged={onViewable}
       renderItem={({ item }) => (
         <Row
           item={item}
           userAgent={userAgent}
           inTransfers={transfers.has(item.id)}
           playing={playingIds.has(item.id)}
+          moving={moving.has(item.id)}
           selecting={selecting}
           checked={picked?.has(item.id) ?? false}
           small={smallIds.has(item.id)}
