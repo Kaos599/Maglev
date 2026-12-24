@@ -6,17 +6,19 @@ import { questionLabel } from '../../utils/assistant/chatView';
 import { PressableScale } from '../ui/PressableScale';
 
 export interface QuestionnaireProps {
+  /** The chat item, handed back with the answer. */
+  id: string;
   question: string;
   options: string[];
   answered?: string;
-  onAnswer: (option: string) => void;
+  onAnswer?: (id: string, option: string) => void;
 }
 
 /**
  * A question with tappable answers, after AI Elements' Questionnaire. Once answered the chips lock, the
  * chosen one stays lit and the rest dim.
  */
-export const Questionnaire = memo(function Questionnaire({ question, options, answered, onAnswer }: QuestionnaireProps) {
+export const Questionnaire = memo(function Questionnaire({ id, question, options, answered, onAnswer }: QuestionnaireProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const locked = answered !== undefined;
@@ -32,7 +34,7 @@ export const Questionnaire = memo(function Questionnaire({ question, options, an
             <PressableScale
               key={o}
               disabled={locked}
-              onPress={() => onAnswer(o)}
+              onPress={() => onAnswer?.(id, o)}
               accessibilityRole="button"
               accessibilityLabel={o}
               accessibilityState={{ disabled: locked, selected: chosen }}
