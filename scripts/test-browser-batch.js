@@ -234,6 +234,10 @@ async function main() {
   check('a renamed installer still warns', ff.warnsInstaller(true, ['notes.txt']) === true);
   check('the sheet and the single download share the rule', /warnsInstaller\(/.test(read('components/browser/BatchSheet.tsx')) && /warnsInstaller\(/.test(read('components/browser/FoundDownload.tsx')));
 
+  console.log('batch rename copy');
+  check('rename labels come from the copy file', !/accessibilityLabel=(?:"|\{`)(?:File name|Done renaming|Rename )/.test(read('components/browser/BatchSheet.tsx')));
+  check('each name field says which file it renames', copy.foundTray.nameField('a.pdf') === 'File name for a.pdf');
+
   console.log('wiring');
   const tray = read('components/browser/FoundTray.tsx');
   const scr = read('app/browser.tsx');

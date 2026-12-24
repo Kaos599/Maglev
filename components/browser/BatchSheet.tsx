@@ -122,14 +122,14 @@ export function BatchSheet({
                           autoFocus
                           returnKeyType="done"
                           onSubmitEditing={() => setEditingId(null)}
-                          accessibilityLabel="File name"
+                          accessibilityLabel={foundTray.nameField(item.name)}
                         />
                       </View>
                       <PressableScale
                         style={styles.iconBtn}
                         feedback="sink"
                         accessibilityRole="button"
-                        accessibilityLabel="Done renaming"
+                        accessibilityLabel={foundTray.doneRenaming}
                         onPress={() => setEditingId(null)}
                       >
                         <PixelIcon name="check" size={20} color={colors.accentText} />
@@ -145,7 +145,7 @@ export function BatchSheet({
                         style={styles.iconBtn}
                         feedback="sink"
                         accessibilityRole="button"
-                        accessibilityLabel={`Rename ${shownName}`}
+                        accessibilityLabel={foundTray.renameFile(shownName)}
                         onPress={() => setEditingId(item.id)}
                       >
                         <PixelIcon name="pencil" size={20} color={colors.textMuted} />
