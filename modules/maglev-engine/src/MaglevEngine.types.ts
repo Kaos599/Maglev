@@ -1019,6 +1019,11 @@ export interface DebridAccount {
   service: DebridService;
   connected: boolean;
   state: DebridAccountStatus;
+  /**
+   * While `checking`: the error code of an answer that settled nothing, such as `DEBRID_CONFIRM` or
+   * `DEBRID_NETWORK_REFUSED`. Waiting alone may not end such a check. Null or absent while the service has not answered.
+   */
+  checkError?: string | null;
   /** The account's user name, or null when not connected or the service did not say. */
   name: string | null;
   plan: 'free' | 'paid' | 'unknown';

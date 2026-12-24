@@ -185,6 +185,55 @@ mod tests {
         assert_eq!(DebridCode::NetworkRefused.title(Service::AllDebrid), "AllDebrid doesn't allow this network");
     }
 
+    fn reply(status: u16, body: &str) -> super::super::http::HttpReply {
+        super::super::http::HttpReply { status, retry_after: None, body: body.to_string() }
+    }
+
+    const PAGE: &str = "<!doctype html><title>Checking your browser</title>";
+
+    // A firewall, a captcha page or a network's sign-in page answers in the service's place. It knows nothing about the
+    // key, so the key stays and the call is made again later.
+    #[test]
+    fn a_page_in_the_services_place_says_nothing_about_the_key() {
+        use super::super::{alldebrid, offcloud, premiumize, realdebrid, torbox};
+        type Read = fn(&super::super::http::HttpReply) -> DebridError;
+        let services: [(&str, Read); 5] = [
+            ("torbox", |r| torbox::parse_account(r).unwrap_err()),
+            ("alldebrid", |r| alldebrid::parse_account(r).unwrap_err()),
+            ("realdebrid", |r| realdebrid::parse_account(r).unwrap_err()),
+            ("offcloud", |r| offcloud::parse_account(r).unwrap_err()),
+            ("premiumize", |r| premiumize::parse_account(r, 0).unwrap_err()),
+        ];
+        for (name, read) in services {
+            for status in [200, 302, 400, 401, 403, 404, 503] {
+                assert_eq!(read(&reply(status, PAGE)).code, DebridCode::Unavailable, "{name} {status}");
+            }
+            // The service's own bare 401 is still a refused key.
+            assert_eq!(read(&reply(401, "")).code, DebridCode::SignIn, "{name}");
+        }
+        assert_eq!(offcloud::parse_account(&reply(403, "")).unwrap_err().code, DebridCode::Unavailable);
+    }
+
+    // The same page while the user signs in: the code has not expired and nothing was refused, so the sheet says it
+    // can't reach the service and asks again.
+    #[test]
+    fn a_page_in_the_services_place_does_not_end_a_sign_in() {
+        use super::super::{alldebrid, realdebrid, torbox};
+        for status in [200, 401, 403, 404] {
+            let r = reply(status, PAGE);
+            let codes = [
+                torbox::parse_device_start(&r).unwrap_err().code,
+                torbox::parse_device_token(&r).unwrap_err().code,
+                alldebrid::parse_pin_get(&r).unwrap_err().code,
+                alldebrid::parse_pin_check(&r).unwrap_err().code,
+                realdebrid::parse_device_code(&r).unwrap_err().code,
+                realdebrid::parse_credentials(&r).map(|c| format!("{c:?}")).unwrap_err().code,
+                realdebrid::parse_token(&r).unwrap_err().code,
+            ];
+            assert_eq!(codes, [DebridCode::Unavailable; 7], "{status}");
+        }
+    }
+
     #[test]
     fn steering_kinds_have_no_wire_code() {
         assert!(DebridCode::AlreadyOnService.as_str().is_none());

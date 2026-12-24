@@ -13,7 +13,7 @@ use std::collections::VecDeque;
 use std::fmt;
 use std::time::Duration;
 
-use super::errors::DebridError;
+use super::errors::{DebridCode, DebridError};
 use super::Service;
 use crate::http_dl::rules::parse_retry_after;
 
@@ -196,6 +196,21 @@ pub struct HttpReply {
     pub status: u16,
     pub retry_after: Option<Duration>,
     pub body: String,
+}
+
+impl HttpReply {
+    /// True for a body that is not JSON. Every service answers its API in JSON, so this came from something in between: a
+    /// firewall, a captcha page, a network's own sign-in page.
+    pub fn is_page(&self) -> bool {
+        !self.body.trim().is_empty() && serde_json::from_str::<serde::de::IgnoredAny>(&self.body).is_err()
+    }
+
+    /// The error for a reply with no JSON to read. A page says nothing about the key, the plan or the torrent, whatever
+    /// its status, so the call is made again later. Only a bare 401 with no body still means the key was refused.
+    pub fn not_json(&self, service: Service) -> DebridError {
+        let code = if self.status == 401 && !self.is_page() { DebridCode::SignIn } else { DebridCode::Unavailable };
+        DebridError::new(service, code, Some(self.status), None).with_retry_after(self.retry_after)
+    }
 }
 
 /// The client every debrid call uses: no redirects (the APIs never redirect), short connect timeout, a plain

@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -24,10 +24,15 @@ pub type BoxFut<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 /// covers a busy burst; past it the call backs off like a busy service.
 const MAX_PACE_WAIT_MS: u64 = 30_000;
 
-/// How old an account's list may be when the create leaves and still say what was there just before it. Maglev spaces
-/// out its calls, so a create can wait up to `MAX_PACE_WAIT_MS` after the list was read, long enough for another app to
-/// add the same torrent.
+/// How old an account's list may be when the create leaves and still say what was there just before it. Its age counts
+/// from when the request for it left: the service may have read it then, however long the reply took. Maglev spaces out
+/// its calls too, so a create can wait up to `MAX_PACE_WAIT_MS` after the list, long enough for another app to add the
+/// same torrent.
 pub(super) const LISTING_FRESH_MS: u64 = 3_000;
+
+/// How much older than the add an Offcloud request must say it is to count as an earlier one. The two times come from
+/// two clocks, and a phone's clock may be off by some seconds.
+const EARLIER_REQUEST_SECS: i64 = 60;
 
 /// Real-Debrid reads a magnet's file list (`magnet_conversion`) before it can say whether it has the torrent. For a
 /// cached torrent that takes a moment, so the add asks again this many times, a second apart, before deciding.
@@ -36,6 +41,10 @@ const RD_CONVERT_TRIES: u32 = 10;
 /// Polls of a `downloaded` torrent whose links neither match its files nor make one archive, before the job fails.
 /// Real-Debrid may still be listing the links.
 const RD_MISMATCH_POLLS: u32 = 6;
+
+fn wall_secs() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
+}
 
 fn rd_gap() -> Duration {
     Duration::from_millis(if cfg!(test) { 1 } else { 1000 })
@@ -131,7 +140,8 @@ pub struct Client {
 }
 
 /// Whether an AllDebrid or Offcloud add made the copy whose ID it returned. Neither service says. Its complete list from
-/// just before (`listed_ms`) must not hold the torrent, and the create must have left (`left_ms`) while that list was fresh.
+/// just before (asked for at `listed_ms`) must not hold the torrent, and the create must have left (`left_ms`) while that
+/// list was fresh.
 fn made_by_this_add(was_listed: bool, listed_ms: u64, left_ms: u64) -> bool {
     !was_listed && left_ms.saturating_sub(listed_ms) <= LISTING_FRESH_MS
 }
@@ -285,11 +295,13 @@ impl Client {
             return self.call_if(&offcloud::with_query_key(spec, key.expose()), current).await;
         }
         let r = self.call_if(&spec, current).await?;
-        if r.status != 401 {
+        // A page in the service's place says nothing about the header: the key stays out of the address, and a create
+        // is not sent a second time.
+        if r.status != 401 || r.is_page() {
             return Ok(r);
         }
         let again = self.call_if(&offcloud::with_query_key(spec, key.expose()), current).await?;
-        if again.status != 401 {
+        if again.status != 401 && !again.is_page() {
             self.oc_query_key.store(true, Ordering::Relaxed);
         }
         Ok(again)
@@ -568,10 +580,18 @@ impl Client {
         reserve: impl Fn() -> bool + Sync,
     ) -> Result<AddOutcome, DebridError> {
         let left_ms = AtomicU64::new(u64::MAX);
+        let left_at = AtomicI64::new(0);
         let leaves = || {
             let ok = reserve();
             left_ms.store(self.now_ms(), Ordering::Relaxed);
+            left_at.store(wall_secs(), Ordering::Relaxed);
             ok
+        };
+        // The last wait for a turn is over when this runs, so the request leaves right after it.
+        let listed_ms = AtomicU64::new(0);
+        let list_leaves = || {
+            listed_ms.store(self.now_ms(), Ordering::Relaxed);
+            current()
         };
         match svc {
             Service::TorBox => {
@@ -597,16 +617,16 @@ impl Client {
             Service::AllDebrid => {
                 // The ids on the account before the upload: AllDebrid answers an upload of a magnet it already holds
                 // with that magnet's id, and its list may not show hashes, so the id is what proves the copy was there.
-                let reply = self.call_if(&alldebrid::status_all(key.expose()), current).await?;
+                let reply = self.call_if(&alldebrid::status_all(key.expose()), &list_leaves).await?;
                 let (before, same) = alldebrid::inventory(&reply, hash)?;
-                let listed_ms = self.now_ms();
                 let spec = match source {
                     Source::Magnet(m) => alldebrid::upload_magnet(key.expose(), m),
                     Source::File { name, bytes } => alldebrid::upload_torrent_file(key.expose(), name, bytes),
                 };
                 let up = alldebrid::parse_upload(&self.call_if(&spec, &leaves).await?)?;
                 let copy = Copy { id: up.id.to_string(), ready: up.ready, name: up.name, size: up.size };
-                let ours = made_by_this_add(same.is_some() || before.contains(&up.id), listed_ms, left_ms.load(Ordering::Relaxed));
+                let was_listed = same.is_some() || before.contains(&up.id);
+                let ours = made_by_this_add(was_listed, listed_ms.load(Ordering::Relaxed), left_ms.load(Ordering::Relaxed));
                 Ok(if ours { AddOutcome::Added(copy) } else { AddOutcome::Existing(copy) })
             }
             Service::RealDebrid => {
@@ -661,12 +681,13 @@ impl Client {
                 };
                 // Offcloud may answer a repeat add with the request it already has, so the ids before the add tell a new
                 // copy from one the user had.
-                let before = offcloud::parse_history(&self.oc_call_if(offcloud::history(key.expose()), key, current).await?)?;
-                let listed_ms = self.now_ms();
+                let before = offcloud::parse_history(&self.oc_call_if(offcloud::history(key.expose()), key, &list_leaves).await?)?;
                 let r = offcloud::parse_added(&self.oc_call_if(offcloud::add(key.expose(), &magnet), key, &leaves).await?)?;
                 let copy = Copy { id: r.id.clone(), ready: offcloud::phase_of(&r.status) == offcloud::Phase::Ready, name: r.name, size: 0 };
                 let was_listed = offcloud::find_by_id(&before, &r.id).or_else(|| offcloud::find_by_hash(&before, hash)).is_some();
-                let ours = made_by_this_add(was_listed, listed_ms, left_ms.load(Ordering::Relaxed));
+                // The answer may be a request that was there all along and that the list left out.
+                let earlier = r.created.is_some_and(|t| t + EARLIER_REQUEST_SECS < left_at.load(Ordering::Relaxed));
+                let ours = !earlier && made_by_this_add(was_listed, listed_ms.load(Ordering::Relaxed), left_ms.load(Ordering::Relaxed));
                 Ok(if ours { AddOutcome::Added(copy) } else { AddOutcome::Existing(copy) })
             }
             Service::Premiumize => {
@@ -1011,6 +1032,33 @@ mod tests {
         assert_eq!(c.account(Service::Offcloud, &key).await.unwrap_err().code, DebridCode::SignIn);
         let _ = c.account(Service::Offcloud, &key).await;
         assert_eq!(net.key_in_url.lock()[..3], [false, true, false]);
+    }
+
+    // A firewall's 401 page is not Offcloud refusing the header: the key must not follow in the address, and a create
+    // must not go out a second time.
+    #[tokio::test]
+    async fn offcloud_does_not_put_the_key_in_the_address_after_a_firewall_page() {
+        let net = Arc::new(Fake::default());
+        let c = Client::new(net.clone());
+        let key = Token::new("KEY-FIXTURE");
+        net.script.lock().entry("offcloud.account").or_default().extend([
+            reply(401, "<html>Checking your browser</html>"),
+            reply(200, r#"{"user_id":"u1","is_premium":true}"#),
+            reply(200, r#"{"user_id":"u1","is_premium":true}"#),
+        ]);
+        assert_eq!(c.account(Service::Offcloud, &key).await.unwrap_err().code, DebridCode::Unavailable);
+        assert_eq!(*net.key_in_url.lock(), vec![false]);
+        // A page in answer to the second form proves nothing about it either.
+        let net = Arc::new(Fake::default());
+        let c = Client::new(net.clone());
+        net.script.lock().entry("offcloud.account").or_default().extend([
+            reply(401, r#"{"error":"NOAUTH"}"#),
+            reply(403, "<html>Checking your browser</html>"),
+            reply(200, r#"{"user_id":"u1","is_premium":true}"#),
+        ]);
+        assert_eq!(c.account(Service::Offcloud, &key).await.unwrap_err().code, DebridCode::Unavailable);
+        assert!(c.account(Service::Offcloud, &key).await.is_ok());
+        assert_eq!(*net.key_in_url.lock(), vec![false, true, false]);
     }
 
     // Two calls that both need a fresh Real-Debrid token share one refresh.

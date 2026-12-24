@@ -57,6 +57,20 @@ export function debridErrorCopy(code: string, service: DebridService, opts: { vp
   return { ...copy, actions };
 }
 
+/**
+ * What a service said about a saved key when its answer did not settle whose key it is. The screens show it with
+ * "Check again" and a new sign-in. The words for a torrent don't fit here, so only the two answers the user can act on
+ * keep their own.
+ */
+export function accountCheckCopy(code: string, service: DebridService): { title: string; body: string } {
+  if (code === 'DEBRID_CONFIRM' || code === 'DEBRID_NETWORK_REFUSED') {
+    const { title, body } = serviceErrorCopy(code, service, {});
+    return { title, body };
+  }
+  const n = DEBRID_NAMES[service];
+  return { title: `Couldn't check your ${n} account`, body: `${n} answered, but Maglev can't use the answer. Check again, or sign in again.` };
+}
+
 function serviceErrorCopy(code: string, service: DebridService, opts: { vpnOnly?: boolean; freePlan?: boolean; allowDirect?: boolean }): DebridErrorCopy {
   const direct = opts.allowDirect !== false;
   const keep = 'Your earlier downloads are still in Transfers.';

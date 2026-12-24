@@ -560,8 +560,19 @@ apart. trustSavedText hands over the ID in the saved text, which may come from
 an earlier sign-in. askAtOnce is what a missing proof did before this check: it
 signs every existing user out. offlineIsRefusal and graceRunsOut ask for a
 sign-in nobody needs. lateAnswer overwrites a key you just changed. The model
-assumes one key text names one account and that you act at most once during the
-check. Settles assumes the phone comes online and the service answers.
+assumes one key text names one account and that you change the account at most
+once during the check. Settles assumes the phone comes online, the service
+answers, and you act on an answer that needs you.
+
+A service can answer without settling it: AllDebrid wants an email confirmed or
+doesn't allow this network, Offcloud wants the IP address registered, or the
+answer can't be used. `said` is `SavedKeyCheck.problem`, which the accounts list
+reports as `check_error`. The key stays and the screens say what the service
+said. YouAct is "Check again", and MaySignIn is "Sign in again" on the account
+sheet. disconnectOnly treated such an answer like being offline: the sheet had
+only Disconnect. unclearIsRefusal reads it as a refusal, which is what a firewall
+or captcha page with status 401 or 403 used to be. Such a page is not JSON, so
+`HttpReply::not_json` now makes it "isn't answering" on every service.
 
 [CreateOwner](device/CreateOwner.tla) follows one outstanding service
 request. The job can be cancelled or transferred to another account.
@@ -601,7 +612,7 @@ target from the marked services.
 | Confirmation.Exclusive, two presses and one retry | DebridAccountSheet claims disconnectInFlight before calling the engine | test-quick-share.js delays the reply while pressing Disconnect twice and dismissing |
 | Publication.Owned, one candidate and one running transfer | poll_candidate and check_candidate return data. nativeCommitDebridAccount calls the save callback before DebridJobs installs the winning account | rejected_debrid_candidate_device_reply_leaves_the_winner_and_its_job_untouched and debrid_commit_requires_save_and_keeps_the_same_account_jobs |
 | RestoreOwner.Owned and Resumed, one B-owned job and two possible account IDs | restorePair and isCurrentRestore check the credential before handTokensToEngine calls nativeRestoreDebridAccount. Rust resumes matching jobs. | aLegacyKeyAndNonemptyAccountIdNeverAuthorizeRestore, independentRewritesCannotReuseAnEarlierProof, sameOwnerDisplayRefreshPreservesPairingAndIdentityChangeInvalidatesIt, debrid_restore_cold_crash_does_not_dispatch_b_job_with_saved_a_key and debrid_restore_warm_waits_for_handover_before_polling_or_cleaning |
-| SavedKey, one key and one user action | DebridTokenStore.unprovenKey, proveKey and refuseUnproven; SavedKeyCheck.check and CheckPacer; DebridJobs::hold_account; the accounts list reports `checking` | SavedKeyCheckTest, DebridTokenStoreTest.aKeySavedWithoutAProofWaitsForTheServiceToNameItsAccount, onlyAKeyWithNoProofAndNoRefusalIsChecked, aLateAnswerAboutAnOldKeyCannotTouchTheKeyThatReplacedIt and anInterruptedProofLeavesTheOldKeyToCheckAgain; a_saved_key_being_checked_holds_its_jobs, a_hold_ends_with_a_refusal_a_disconnect_or_a_sign_in and a_tap_while_the_account_is_checked_does_not_say_signed_out |
+| SavedKey, one key and one user action | DebridTokenStore.unprovenKey, proveKey and refuseUnproven; SavedKeyCheck.check and CheckPacer; DebridJobs::hold_account; the accounts list reports `checking` | SavedKeyCheckTest (anAnswerTheUserCanActOnIsToldApartFromBeingOffline for `said`), a_page_in_the_services_place_says_nothing_about_the_key, the account sheet checks in scripts/test-quick-share.js for WayOn, DebridTokenStoreTest.aKeySavedWithoutAProofWaitsForTheServiceToNameItsAccount, onlyAKeyWithNoProofAndNoRefusalIsChecked, aLateAnswerAboutAnOldKeyCannotTouchTheKeyThatReplacedIt and anInterruptedProofLeavesTheOldKeyToCheckAgain; a_saved_key_being_checked_holds_its_jobs, a_hold_ends_with_a_refusal_a_disconnect_or_a_sign_in and a_tap_while_the_account_is_checked_does_not_say_signed_out |
 | ReceiptHistory.Confirmed, Visible and Pending | Job deserialization, snapshots and prune preserve ownership and visibility across restarts. | create_owner_disconnect_waits_for_reply_before_forget, create_owner_restart_only_removes_a_confirmed_copy and create_owner_resend_waits_for_the_first_reply_and_retains_its_owner |
 | CreateOwner.NoForeignDelete and NoLostReply | on_added records late replies. step_remove requires a positive receipt. resend rejects a pending create and preserves earlier receipts. | create_owner_cancelled_existing_is_never_deleted, create_owner_unanswered_add_never_authorizes_delete_after_restart and create_owner_resend_waits_for_the_first_reply_and_retains_its_owner |
 | ResetLive.Suspended and Settled | DebridTokenStore suspends sessions before marking the old keys. DebridAccounts serializes restore and commit. Tokens.suspend_all clears active credentials. | suspensionPrecedesResetAndFailurePreservesTheAlias and reset_suspends_every_session_and_keeps_refusals |
@@ -719,12 +730,15 @@ hash. WaitOver is `LOST_ADD_WAIT_MS` in `DebridJobs::step_add`. Look is
 still makes the copy, and adds a second one. skipRow treats a row it can't read
 as proof of absence. savedLate saved the end of the wait only when the request
 ended, so a restart during the request lost it. clearedBySignIn dropped it when
-you signed in again. `DebridJobs::begin_add` now saves it in the same write as
+you signed in again. clearedByRemove dropped it when you removed the row and
+added the torrent again; `DebridJobs::forget` now keeps it as a `LostAdd` until
+the minute is over. `DebridJobs::begin_add` now saves it in the same write as
 `sent`, and Transfers says when Maglev will look. Restart is `DebridJobs::load`
 and NewSession is `DebridJobs::commit_account`. See
 an_unanswered_create_gets_a_minute_to_appear_before_the_lookup,
 a_restart_or_a_new_session_keeps_the_minute_after_a_create,
 adding_the_torrent_again_waits_for_the_create_the_same_account_lost,
+a_removed_row_keeps_the_minute_of_its_lost_create,
 a_clock_set_back_cannot_stretch_the_minute,
 the_row_says_when_a_lost_create_is_checked_and_what_a_cancel_waits_for and
 realdebrid_an_unreadable_row_cannot_prove_a_lost_add_absent. The model assumes an
@@ -737,8 +751,11 @@ create that can be repeated safely, so no client can prove it.
 whether the add made that copy. ReadList is the list `Client::add` reads before the
 create. Record is the `AddOutcome` it returns: `Added` permits removal and is saved
 as `creation_confirmed`; `Existing` never does. `made_by_this_add` asks for a
-complete list without the torrent, read at most `LISTING_FRESH_MS` (three seconds)
-before the create left, and only the create's own answer counts. Clean is
+complete list without the torrent, asked for at most `LISTING_FRESH_MS` (three
+seconds) before the create left, and only the create's own answer counts. The age
+counts from when the list request left, so a slow reply makes a list old. An
+Offcloud answer whose `createdOn` is over a minute older than the add is a copy
+that was already there, whatever the list showed. Clean is
 `DebridJobs::step_remove`, which also checks that the account and session are the
 same.
 
@@ -746,11 +763,14 @@ Another app can still add the torrent between that list and the create.
 AbsentBefore-gap shows this one accepted case. OnlyTheGap is the rule that holds:
 nothing else leads to removing another app's copy. partialList trusts a list that
 failed or had an unreadable row, lookedUp trusts an ID found after a create with
-no answer, and oldList trusts a list read before a long wait for a turn. Ownership
+no answer, and oldList trusts a list read before a long wait for a turn or whose
+reply took long to arrive. Ownership
 flags saved by released versions have no such receipt and permit nothing. See
 a_copy_missing_just_before_the_add_is_removed_afterwards,
 a_copy_without_that_proof_is_never_removed,
 a_list_that_got_old_before_the_create_proves_nothing,
+a_list_that_was_slow_to_arrive_proves_nothing,
+offcloud_does_not_claim_a_request_that_is_older_than_the_add,
 alldebrid_look_only_copy_is_deleted_before_asking and
 offcloud_look_only_copy_is_deleted_before_asking. The model assumes the service's
 list is complete when every row can be read. CreationReceiptInventory covers

@@ -93,6 +93,8 @@ export const debridSheetCopy = {
   back: 'Back',
   connected: (service: string) => `Connected to ${service}.`,
   checkingBody: (service: string) => `Maglev is checking your ${service} account. Your transfers wait until it answers.`,
+  checkAgain: 'Check again',
+  signInAgain: 'Sign in again',
   linesName: (name: string) => `Connected as ${name}`,
   linesPlan: (plan: string) => `Plan: ${plan}`,
   disconnect: 'Disconnect',

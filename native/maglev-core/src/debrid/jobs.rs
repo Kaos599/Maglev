@@ -139,6 +139,8 @@ struct Inner {
     jobs: BTreeMap<String, Job>,
     /// Job entries of the file this version could not read, written back unchanged on every save.
     kept: Vec<Value>,
+    /// Creates with no answer whose row was removed, until each one's minute is over.
+    lost_adds: Vec<store::LostAdd>,
 }
 
 /// A call to a service may not start for this long after a tick began without any key: Kotlin hands the keys over just
@@ -409,7 +411,7 @@ impl DebridJobs {
         tokens.begin_engine();
         let pol = settings.policy();
         let mut jobs = BTreeMap::new();
-        let (loaded, kept) = store::load(dir, now_secs);
+        let (loaded, kept, lost_adds) = store::load(dir, now_secs);
         for mut j in loaded {
             // Older jobs still have the original listing until the first remote lookup.
             j.batch_root = batch_root(&j);
@@ -436,7 +438,7 @@ impl DebridJobs {
         let me = Arc::new(DebridJobs {
             dir: dir.to_path_buf(),
             default_folder: default_folder.to_path_buf(),
-            inner: Mutex::new(Inner { jobs, kept }),
+            inner: Mutex::new(Inner { jobs, kept, lost_adds }),
             client,
             host,
             tokens,
@@ -470,7 +472,7 @@ impl DebridJobs {
 
     fn try_save(&self, inner: &Inner) -> std::io::Result<()> {
         let jobs: Vec<&Job> = inner.jobs.values().collect();
-        store::save(&self.dir, &jobs, &inner.kept)
+        store::save(&self.dir, &jobs, &inner.kept, &inner.lost_adds)
     }
 
     fn save_locked(&self, inner: &Inner) {
@@ -693,6 +695,9 @@ impl DebridJobs {
         job.settle_at_ms = inner.jobs.values()
             .filter(|j| j.sent && j.service == svc && j.infohash == job.infohash && Self::job_owner(j) == Some(account.id.as_str()))
             .filter_map(|j| j.settle_at_ms)
+            .chain(inner.lost_adds.iter()
+                .filter(|l| l.service == svc && l.infohash == job.infohash && l.account_id == account.id)
+                .map(|l| l.until_ms))
             .max();
         job.account_id = Some(account.id);
         job.only_files = opts.only_files;
@@ -819,7 +824,15 @@ impl DebridJobs {
                 Some(j) if !j.phase.is_over() => {
                     return Err(EngineError::new(ErrorCode::InvalidState, "This transfer can't do that right now"))
                 }
-                Some(_) => {
+                Some(j) => {
+                    // The row goes, the minute of a create that got no answer does not.
+                    let lost = j.settle_at_ms.filter(|_| j.sent).zip(Self::job_owner(j)).map(|(until_ms, owner)| store::LostAdd {
+                        service: j.service,
+                        account_id: owner.to_string(),
+                        infohash: j.infohash.clone(),
+                        until_ms,
+                    });
+                    inner.lost_adds.extend(lost);
                     inner.jobs.remove(id);
                     self.save_locked(&inner);
                 }
@@ -1214,6 +1227,13 @@ impl DebridJobs {
             .filter(|d| !matches!(self.host.child_state(d), ChildState::Finished | ChildState::Gone))
             .collect();
         let mut inner = self.inner.lock();
+        let now_ms = now_secs * 1000;
+        let records = inner.lost_adds.clone();
+        inner.lost_adds.retain(|l| l.until_ms > now_ms);
+        // A time far ahead was written before the phone's clock was set back. Count a new minute from here.
+        for l in inner.lost_adds.iter_mut().filter(|l| l.until_ms - now_ms > 2 * LOST_ADD_WAIT_MS) {
+            l.until_ms = now_ms + LOST_ADD_WAIT_MS;
+        }
         let before = inner.jobs.len();
         inner.jobs.retain(|_, j| {
             if !j.phase.is_over() || j.still_on_service || j.has_remaining() || !j.retained_copies.is_empty() {
@@ -1223,7 +1243,7 @@ impl DebridJobs {
             let ended = if j.finished_at > 0 { j.finished_at } else { j.added_at.max(now_secs) };
             open_file || now_secs - ended <= 7 * 86_400
         });
-        let changed = inner.jobs.len() != before;
+        let changed = inner.jobs.len() != before || inner.lost_adds != records;
         for j in inner.jobs.values_mut() {
             if j.phase.is_over() && j.finished_at == 0 {
                 j.finished_at = now_secs;
@@ -1250,6 +1270,10 @@ impl DebridJobs {
         }
         let _busy = Busy(&self.busy, id.to_string());
         let Some(job) = self.get(id) else { return };
+        // A removal with nothing Maglev may take off the service needs no key and no connection: the row goes at once.
+        if matches!(job.phase, Phase::Cancelling | Phase::Cleaning) && !Self::has_removal_proof(&job) {
+            return self.step_remove(&job, now_ms).await;
+        }
         if job.retry_at_ms.map(|t| t > now_ms).unwrap_or(false) {
             return;
         }
@@ -2265,6 +2289,8 @@ impl DebridJobs {
             .map(|j| {
                 let phase = if j.phase == Phase::Cancelled { "cancelled" } else { j.phase_name() };
                 let in_flight = j.sent && self.busy.lock().contains(&j.id);
+                // Its copy can come off only once the service has said whose key this is.
+                let removal_held = j.phase.is_removing() && self.is_checking(j.service);
                 // A create with no answer, waiting for its lookup. Premiumize has none.
                 let check_at = j.settle_at_ms
                     .filter(|at| j.phase == Phase::Adding && !in_flight && j.service != Service::Premiumize && *at > now_ms);
@@ -2292,7 +2318,7 @@ impl DebridJobs {
                     "error": j.error.as_ref().map(|e| json!({ "code": e.code, "message": e.message })),
                     "retry_at_ms": j.retry_at_ms,
                     "add_check_at_ms": check_at,
-                    "waiting_for_answer": j.phase != Phase::Adding && in_flight,
+                    "waiting_for_answer": (j.phase != Phase::Adding && in_flight) || removal_held,
                     "on_service": j.may_have_copy(),
                     "still_on_service": j.still_on_service || !j.retained_copies.is_empty(),
                     "added_by_maglev": j.added_by_maglev,
@@ -5038,6 +5064,44 @@ mod tests {
         }
     }
 
+    // The service read its list as the request arrived. A reply that takes seconds to come back shows an old list, however
+    // soon the create follows it.
+    #[tokio::test]
+    async fn a_list_that_was_slow_to_arrive_proves_nothing() {
+        for svc in [Service::AllDebrid, Service::Offcloud] {
+            let (list, add, _, empty, created) = add_calls(svc);
+            let r = rig("slow-list");
+            r.net.on(list, empty);
+            r.net.on(add, created);
+            r.net.during.lock().insert(list, Box::new(|| {
+                std::thread::sleep(Duration::from_millis(super::super::client::LISTING_FRESH_MS + 100));
+            }));
+            let out = r.jobs.client.add(svc, &Token::new(KEY), &Source::Magnet(MAGNET.into()), HASH, false, &|| true, || true).await.unwrap();
+            assert!(matches!(out, AddOutcome::Existing(_)), "{svc:?}");
+        }
+    }
+
+    // Offcloud says when a request was made. One made long before this add was already there, whatever its list showed.
+    #[tokio::test]
+    async fn offcloud_does_not_claim_a_request_that_is_older_than_the_add() {
+        let day = |ago: i64| {
+            // A date in the future can't be older than the add. The past one is far beyond any wrong phone clock.
+            if ago > 0 { "2020-01-01T00:00:00.000Z" } else { "2999-01-01T00:00:00.000Z" }
+        };
+        for (created_on, ours) in [(Some(day(1)), false), (Some(day(0)), true), (Some("not a date"), true), (None, true)] {
+            let r = rig("offcloud-created-on");
+            r.net.on("offcloud.history", "[]");
+            let mut body: Value = serde_json::from_str(OC_CREATED).unwrap();
+            if let Some(c) = created_on {
+                body["createdOn"] = json!(c);
+            }
+            r.net.on("offcloud.cloud", &body.to_string());
+            let out = r.jobs.client
+                .add(Service::Offcloud, &Token::new(KEY), &Source::Magnet(MAGNET.into()), HASH, false, &|| true, || true).await.unwrap();
+            assert_eq!(matches!(out, AddOutcome::Added(_)), ours, "{created_on:?}");
+        }
+    }
+
     // OneCopy: a lost answer is looked up by hash and never added a second time.
     #[tokio::test]
     async fn a_lost_add_answer_never_adds_twice() {
@@ -6967,6 +7031,25 @@ mod tests {
         }
     }
 
+    // With the phone offline the check can take hours. A row with nothing to take off the service goes at once, and one
+    // with a copy there says what it waits for.
+    #[tokio::test]
+    async fn a_removal_waits_for_the_check_only_when_there_is_a_copy_to_remove() {
+        for (has_copy, phase, waits) in [(false, Phase::Cancelled, false), (true, Phase::Cancelling, true)] {
+            let old = saved_restore_job("held-remove", Some("u1"), Phase::Adding);
+            old.jobs.with("persisted-job", |j, _| if !has_copy { j.retire_copy() });
+            let r = rig_in(old.dir, Settings::default());
+            r.jobs.hold_account(Service::TorBox, true);
+            assert_eq!(r.jobs.snapshots(1_000_000)[0]["waiting_for_answer"], false);
+            r.jobs.cancel("persisted-job").unwrap();
+            r.jobs.tick(1_000_000).await;
+            assert_eq!(only_job(&r).phase, phase);
+            assert_eq!(r.jobs.snapshots(1_000_000)[0]["waiting_for_answer"], waits);
+            assert_eq!(r.jobs.snapshots(1_000_000)[0]["still_on_service"], false);
+            assert!(r.net.log.lock().is_empty());
+        }
+    }
+
     #[tokio::test]
     async fn a_hold_ends_with_a_refusal_a_disconnect_or_a_sign_in() {
         // The service refused the key: now the job asks for the sign-in.
@@ -7089,6 +7172,51 @@ mod tests {
             r.jobs.tick(1_030_000).await;
             assert_eq!(r.net.count("alldebrid.magnet_status"), looks, "{owner}");
         }
+    }
+
+    // Removing the row does not end the minute: the service may still be making the copy of the create that was lost.
+    #[tokio::test]
+    async fn a_removed_row_keeps_the_minute_of_its_lost_create() {
+        for (owner, restart, looks) in [("owner", false, 0), ("owner", true, 0), ("someone-else", false, 1)] {
+            let svc = Service::AllDebrid;
+            let mut r = rig("lost-add-dismissed");
+            r.jobs.restore_account(svc, KEY, "owner").unwrap();
+            let tok = r.jobs.token(svc).unwrap();
+            let id = r.jobs.add(MAGNET, svc, AddOptions { approved: true, ..Default::default() }, 100).unwrap();
+            r.jobs.with(&id, |j, _| j.looked_up = true);
+            assert!(r.jobs.begin_add(&id, &tok, 1_060_000).is_some());
+            r.jobs.with(&id, |j, _| j.phase = Phase::Cancelled);
+            r.jobs.forget(&id).unwrap();
+            assert!(r.jobs.snapshots(1_000_000).is_empty());
+            if restart {
+                r = rig_in(r.dir, Settings::default());
+            }
+            r.jobs.restore_account(svc, "new-key", owner).unwrap();
+            r.jobs.add(MAGNET, svc, AddOptions { approved: true, ..Default::default() }, 100).unwrap();
+            r.net.on("alldebrid.magnet_status", AD_EMPTY);
+            r.jobs.tick(1_030_000).await;
+            assert_eq!(r.net.count("alldebrid.magnet_status"), looks, "{owner} restart {restart}");
+        }
+    }
+
+    // The record is only good for its minute, and it holds no link, name or key.
+    #[tokio::test]
+    async fn the_record_of_a_lost_create_goes_after_its_minute() {
+        let svc = Service::AllDebrid;
+        let r = rig("lost-add-record");
+        r.jobs.restore_account(svc, KEY, "owner").unwrap();
+        let tok = r.jobs.token(svc).unwrap();
+        let id = r.jobs.add(MAGNET, svc, AddOptions { approved: true, ..Default::default() }, 100).unwrap();
+        r.jobs.with(&id, |j, _| j.looked_up = true);
+        assert!(r.jobs.begin_add(&id, &tok, 1_060_000).is_some());
+        r.jobs.with(&id, |j, _| j.phase = Phase::Cancelled);
+        r.jobs.forget(&id).unwrap();
+        let saved = || serde_json::from_slice::<Value>(&std::fs::read(store::path_in(&r.dir)).unwrap()).unwrap()["lost_adds"].clone();
+        assert_eq!(saved(), json!([{ "service": "alldebrid", "account_id": "owner", "infohash": HASH, "until_ms": 1_060_000 }]));
+        r.jobs.tick(1_030_000).await;
+        assert_eq!(saved().as_array().map(Vec::len), Some(1));
+        r.jobs.tick(1_070_000).await;
+        assert_eq!(saved().as_array().map(Vec::len), Some(0));
     }
 
     // A phone clock set back must not turn the minute into days.

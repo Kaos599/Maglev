@@ -1051,7 +1051,7 @@ object EngineHost {
         val c = ctx ?: return
         // Opening Maglev starts the closed-app debrid checks again after they gave up on a job that made no progress.
         DebridWait.onAppOpened(c)
-        SavedKeyCheck.runDue(c, now = true)
+        SavedKeyCheck.runDue(c, opened = true)
         onForegroundHealth()
         startForegroundScans()
         val p = prefs(c)

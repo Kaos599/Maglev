@@ -238,11 +238,7 @@ pub fn map_error(status: u16, error: Option<&str>, not_available: Option<&str>) 
 pub fn read(reply: &HttpReply) -> Result<Value, DebridError> {
     let v: Value = match serde_json::from_str(&reply.body) {
         Ok(v) => v,
-        Err(_) => {
-            let code = if (200..300).contains(&reply.status) { DebridCode::Unknown } else { code_from_status(reply.status) };
-            let code = if matches!(reply.status, 401 | 403) { DebridCode::SignIn } else { code };
-            return Err(DebridError::new(S, code, Some(reply.status), None).with_retry_after(reply.retry_after));
-        }
+        Err(_) => return Err(reply.not_json(S)),
     };
     if let Value::Object(o) = &v {
         let na = o.get("not_available").and_then(Value::as_str);
@@ -292,6 +288,8 @@ pub struct Request {
     pub original: String,
     /// A direct link Offcloud may give for a single file. Secret: memory only.
     pub url: Option<String>,
+    /// When Offcloud made it, in seconds since the epoch, when it says.
+    pub created: Option<i64>,
     /// The download server, when listed. With the id and name it makes the single-file link.
     pub server: Option<String>,
 }
@@ -313,6 +311,7 @@ fn parse_request(v: &Value) -> Option<Request> {
         status: s("status").unwrap_or_default().to_ascii_lowercase(),
         original: s("originalLink").unwrap_or_default(),
         url: s("url"),
+        created: s("createdOn").and_then(|d| parse_iso8601(&d)),
         server: s("server"),
     })
 }
@@ -528,7 +527,10 @@ mod tests {
     fn maps_errors_and_plan_limits() {
         let e = |status: u16, body: &str| read(&reply(status, body)).unwrap_err().code;
         assert_eq!(e(200, r#"{"error":"User not authorized"}"#), DebridCode::SignIn);
-        assert_eq!(e(401, "<html>"), DebridCode::SignIn);
+        assert_eq!(e(401, "<html>"), DebridCode::Unavailable);
+        assert_eq!(e(403, "<html>"), DebridCode::Unavailable);
+        assert_eq!(e(401, "{}"), DebridCode::SignIn);
+        assert_eq!(e(403, "{}"), DebridCode::SignIn);
         assert_eq!(e(200, r#"{"not_available":"premium"}"#), DebridCode::Plan);
         assert_eq!(e(200, r#"{"not_available":"links"}"#), DebridCode::Limit);
         assert_eq!(e(200, r#"{"not_available":"cloud"}"#), DebridCode::Limit);
@@ -578,7 +580,7 @@ mod tests {
         let detailed = r#"{"files":[{"path":"/Show/e1.mkv","size":100,"url":"https://fx1.offcloud.com/cloud/download/5f1a2b/Show/e1.mkv"}]}"#;
         let f = parse_explore(&reply(200, detailed), "5f1a2b").unwrap();
         assert_eq!((f[0].path.as_str(), f[0].size), ("Show/e1.mkv", 100));
-        let r = Request { id: "5f1a2b".into(), name: "ubuntu.iso".into(), status: "downloaded".into(), original: String::new(), url: None, server: Some("fx1".into()) };
+        let r = Request { id: "5f1a2b".into(), name: "ubuntu.iso".into(), status: "downloaded".into(), original: String::new(), created: None, url: None, server: Some("fx1".into()) };
         assert_eq!(single_file(&r).unwrap().url, "https://fx1.offcloud.com/cloud/download/5f1a2b/ubuntu.iso");
     }
 
@@ -591,6 +593,7 @@ mod tests {
             status: String::new(),
             original: "magnet:?xt=urn:btih:AERUKZ4JVPG66AJDIVTYTK6N54ASGRLH&dn=x".into(),
             url: None,
+            created: None,
             server: None,
         };
         assert_eq!(r.hash().as_deref(), Some(HASH));

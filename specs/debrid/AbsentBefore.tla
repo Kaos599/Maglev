@@ -12,7 +12,7 @@ VARIABLES
   other,    \* when another app added the torrent: "none", "before", "slow", "gap" or "later"
   mine,     \* TRUE once Maglev's create made a copy
   listing,  \* "unread", "absent", "present" or "partial" (it failed or has a row that can't be read)
-  old,      \* TRUE when the list was several seconds old as the create left
+  old,      \* TRUE when the list was several seconds old as the create left, counted from when it was asked for
   via,      \* where the ID came from: "none", "answer" or "lookup"
   holds,    \* who made the copy with that ID: "none", "maglev" or "other"
   receipt,  \* disk: the copy may be removed

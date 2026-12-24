@@ -17,6 +17,10 @@ import java.util.function.BooleanSupplier
  * internet, the service is down, the Keystore is not ready) the key stays, the account reads as "checking", and Rust
  * holds the service's jobs. Only the service's own refusal asks for a new sign-in.
  *
+ * A service can also answer without settling it: it wants the user to confirm by email, it doesn't allow this network,
+ * or its answer names no account. The key stays then too, but waiting alone may never end it, so [problem] tells the
+ * screens what the service said. The user can act on it and check again, or sign in again.
+ *
  * The check is not a sign-in attempt. It takes the account session's revision before asking and publishes only while that
  * revision stands, so a sign-in, a new key or a disconnect during the check wins.
  */
@@ -25,6 +29,8 @@ internal object SavedKeyCheck {
     private val pacers = DebridService.values().associateWith { CheckPacer() }
     /** Services with a key to check, so the poll does not read the store every second. */
     private val waiting: MutableSet<DebridService> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    /** What a service said when it answered but the check could not end. A service that did not answer has no entry. */
+    private val problems: MutableMap<DebridService, String> = java.util.concurrent.ConcurrentHashMap()
 
     /** At the engine's start, before its first round: true when this service's key has to be checked first. */
     fun hold(c: Context, service: DebridService, session: AccountSession): Boolean {
@@ -33,18 +39,27 @@ internal object SavedKeyCheck {
             if (DebridTokenStore.isUnproven(c, service)) {
                 held = true
                 waiting += service
+                problems -= service
                 call { NativeCore.nativeHoldDebridAccount(service.wire, true) }
             }
         }
         return held
     }
 
-    fun pending(): Boolean = waiting.isNotEmpty()
+    /** A check that may end by itself. One that needs the user first is not worth keeping a background round open for. */
+    fun pending(): Boolean = waiting.any { it !in problems }
 
-    /** Starts the checks that are due, off this thread. [now] skips the wait after a failed one. */
-    fun runDue(c: Context, now: Boolean = false) {
+    /** The error code of a check the service answered but that could not end, or null. */
+    fun problem(service: DebridService): String? = problems[service]
+
+    /**
+     * Starts the checks that are due, off this thread. [now] skips the wait after a check that got no answer. A service
+     * that did answer is asked again early only when the user [opened] Maglev: they may just have done what it asked for,
+     * and every try on their behalf may send them another email.
+     */
+    fun runDue(c: Context, now: Boolean = false, opened: Boolean = false) {
         for (s in waiting) {
-            if (pacers.getValue(s).due(SystemClock.elapsedRealtime(), now)) {
+            if (pacers.getValue(s).due(SystemClock.elapsedRealtime(), opened || (now && s !in problems))) {
                 EngineHost.ioScope.launch { DebridAccounts.checkSavedKey(c, s) }
             }
         }
@@ -52,7 +67,7 @@ internal object SavedKeyCheck {
 
     /** Runs one check, or waits for the one that is running. True when there is nothing left to check. */
     fun run(c: Context, service: DebridService, session: AccountSession, publication: Any): Boolean =
-        pacers.getValue(service).run(SystemClock::elapsedRealtime) {
+        pacers.getValue(service).run(SystemClock::elapsedRealtime, answered = { service in problems }) {
             val settled = check(
                 session,
                 read = { DebridTokenStore.readUnproven(c, service) },
@@ -74,9 +89,11 @@ internal object SavedKeyCheck {
                     }
                 },
                 refuse = { saved -> DebridTokenStore.refuseUnproven(c, service, saved) },
+                answered = { code -> if (code == null) problems -= service else problems[service] = code },
             ) || !DebridTokenStore.isUnproven(c, service)
             if (settled) {
                 waiting -= service
+                problems -= service
                 // A commit or a disconnect ended the hold already. After a refusal the jobs ask for the sign-in.
                 call { NativeCore.nativeHoldDebridAccount(service.wire, false) }
                 EngineHost.pollNow()
@@ -84,13 +101,17 @@ internal object SavedKeyCheck {
             settled
         }
 
-    /** One check, with the store and the service passed in. True when the store holds no unproven key to begin with. */
+    /**
+     * One check, with the store and the service passed in. True when the store holds no unproven key to begin with.
+     * [answered] gets the code of an answer that settles nothing, or null when no answer came.
+     */
     fun check(
         session: AccountSession,
         read: () -> DebridTokenStore.UnprovenRead?,
         ask: (String) -> Map<String, Any?>,
         commit: (sealed: String, key: String, account: Map<String, Any?>) -> Unit,
         refuse: (sealed: String) -> Unit,
+        answered: (code: String?) -> Unit = {},
     ): Boolean {
         val started = session.capture()
         val saved = read() ?: return true
@@ -101,8 +122,9 @@ internal object SavedKeyCheck {
             is DebridTokenStore.Read.Key -> session.publish(started, ask(key.plain)) { reply ->
                 val account = reply["account_id"] as? String
                 when {
-                    reply["ok"] == true -> if (!account.isNullOrBlank()) commit(saved.sealed, key.plain, reply)
+                    reply["ok"] == true && !account.isNullOrBlank() -> commit(saved.sealed, key.plain, reply)
                     reply["code"] in REFUSALS -> refuse(saved.sealed)
+                    else -> answered(answerOf(reply))
                 }
             }
         }
@@ -112,6 +134,13 @@ internal object SavedKeyCheck {
     /** The service knows the key and turns it down. Everything else (offline, busy, a page it can't read) may pass. */
     private val REFUSALS = setOf("DEBRID_SIGN_IN", "DEBRID_ACCOUNT_CLOSED")
 
+    /** The service's own word for why the check did not end. Null when it was never reached or was busy. */
+    private fun answerOf(reply: Map<String, Any?>): String? {
+        // It knows the key but did not say whose it is.
+        if (reply["ok"] == true) return "DEBRID_UNKNOWN"
+        return (reply["code"] as? String)?.takeIf { it.startsWith("DEBRID_") && it != "DEBRID_UNAVAILABLE" }
+    }
+
     private fun call(block: () -> String): Map<String, Any?> = try {
         Json.parseObject(block())
     } catch (t: Throwable) {
@@ -120,7 +149,10 @@ internal object SavedKeyCheck {
     }
 }
 
-/** When to ask again: at once the first time, then after 30 seconds, doubling up to 5 minutes. One check at a time. */
+/**
+ * When to ask again: at once the first time, then after 30 seconds, doubling up to 5 minutes. A service that answered but
+ * needs the user first gets the 5 minutes at once. One check at a time.
+ */
 internal class CheckPacer {
     private val running = Any()
     private var failures = 0
@@ -135,21 +167,25 @@ internal class CheckPacer {
         return true
     }
 
-    fun run(clock: () -> Long, check: () -> Boolean): Boolean = synchronized(running) {
+    fun run(clock: () -> Long, answered: () -> Boolean = { false }, check: () -> Boolean): Boolean = synchronized(running) {
         var settled = false
         try {
             settled = check()
             settled
         } finally {
-            finished(clock(), settled)
+            finished(clock(), settled, answered())
         }
     }
 
     @Synchronized
-    private fun finished(now: Long, settled: Boolean) {
+    private fun finished(now: Long, settled: Boolean, answered: Boolean) {
         claimed = false
         failures = if (settled) 0 else failures + 1
-        next = if (settled) 0 else now + (FIRST_WAIT_MS shl (failures - 1).coerceAtMost(4)).coerceAtMost(LONGEST_WAIT_MS)
+        next = when {
+            settled -> 0
+            answered -> now + LONGEST_WAIT_MS
+            else -> now + (FIRST_WAIT_MS shl (failures - 1).coerceAtMost(4)).coerceAtMost(LONGEST_WAIT_MS)
+        }
     }
 
     companion object {

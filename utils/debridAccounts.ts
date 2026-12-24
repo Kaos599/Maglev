@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { maglevEngine } from 'maglev-engine';
 import type { DebridAccount, DebridPhase, DebridService } from 'maglev-engine';
 import { debridSettingsCopy as copy } from '../constants/debridSettingsCopy';
-import { DEBRID_NAMES } from './debridCopy';
+import { accountCheckCopy, DEBRID_NAMES } from './debridCopy';
 
 /** The services the UI offers, in this order. All are marked Experimental (`DEBRID_EXPERIMENTAL`). */
 export const DEBRID_SERVICES: readonly DebridService[] = ['torbox', 'alldebrid', 'realdebrid', 'offcloud', 'premiumize'];
@@ -40,8 +40,15 @@ export function planText(a: Pick<DebridAccount, 'plan' | 'premiumUntil' | 'isTri
   return null;
 }
 
+/** What the service said about a saved key when its answer did not settle the check, or null. */
+export function accountCheckProblem(a: DebridAccount | null | undefined): { title: string; body: string } | null {
+  return a?.connected && a.state === 'checking' && a.checkError ? accountCheckCopy(a.checkError, a.service) : null;
+}
+
 /** A service's line in the picker sheet: "Connected · Free plan". */
 export function sheetSubtitle(a: DebridAccount): string {
+  const problem = accountCheckProblem(a);
+  if (problem) return problem.title;
   if (a.state === 'checking') return copy.checkingAccount;
   return ['Connected', planText(a)].filter(Boolean).join(' · ');
 }
@@ -49,6 +56,8 @@ export function sheetSubtitle(a: DebridAccount): string {
 /** The subtitle of a service's row. */
 export function serviceSubtitle(a: DebridAccount): { text: string; danger: boolean } {
   if (!a.connected) return { text: copy.notConnected, danger: false };
+  const problem = accountCheckProblem(a);
+  if (problem) return { text: problem.title, danger: true };
   if (a.state === 'checking') return { text: copy.checkingAccount, danger: false };
   if (a.state === 'sign_in') return { text: copy.signedOut, danger: true };
   return { text: copy.connectedAs(a.name, planText(a)), danger: false };

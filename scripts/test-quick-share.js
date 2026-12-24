@@ -486,6 +486,61 @@ async function main() {
     await settle();
     render(false);
 
+    // The service may have answered without settling whose key it is, and may never settle it by itself.
+    const refreshes = [];
+    modules['maglev-engine'].maglevEngine.debridRefreshAccount = service => new Promise(resolve => refreshes.push({ service, resolve }));
+    modules['../../utils/debridCopy'].accountCheckCopy = code => ({ title: `title ${code}`, body: `body ${code}` });
+    const button = label => nodes.find(n => label && n.label === label);
+    const says = text => nodes.some(n => n.children === text);
+    const checkingAccount = { service: 'premiumize', connected: true, state: 'checking', checkError: null };
+    for (const checkError of [null, 'DEBRID_CONFIRM', 'DEBRID_UNKNOWN']) {
+      render(true, { ...checkingAccount, checkError });
+      render(true, { ...checkingAccount, checkError });
+      check(`a check that ended with ${checkError ?? 'no answer'} offers another check, a new sign-in and Disconnect`,
+        !!button(copy.checkAgain) && !!button(copy.signInAgain) && !!button(copy.disconnect));
+      check(`a check that ended with ${checkError ?? 'no answer'} says what it waits for`,
+        checkError ? says(`title ${checkError}`) && says(`body ${checkError}`) : says(copy.checkingBody('Premiumize')));
+      render(false);
+    }
+    const stuck = { ...checkingAccount, checkError: 'DEBRID_CONFIRM' };
+    const openStuck = () => { render(true, stuck); render(true, stuck); };
+    openStuck();
+    events.length = 0;
+    button(copy.checkAgain)?.onPress();
+    button(copy.checkAgain)?.onPress();
+    render(true, stuck);
+    check('Check again asks the service once and shows that it is asking',
+      refreshes.length === 1 && refreshes[0].service === 'premiumize' && button(copy.checkAgain)?.loading === true);
+    refreshes.splice(0).forEach(call => call.resolve({ ok: true }));
+    await settle();
+    render(true, stuck);
+    check('the page reads the account again after the check', events.includes('changed') && button(copy.checkAgain)?.loading === false);
+    button(copy.signInAgain)?.onPress();
+    render(true, stuck);
+    render(true, stuck);
+    button(copy.pasteKeyButton)?.onPress();
+    render(true, stuck);
+    nodes.find(n => n.type === 'Input')?.onChangeText('second key');
+    render(true, stuck);
+    nodes.find(n => n.type === 'Input')?.onSubmitEditing();
+    check('a new key can be used while the old one is still being checked', submissions.at(-1)?.key === 'second key');
+    const secondReply = replies.get('second key');
+    modules['../../utils/debridCopy'].debridErrorCopy = code => ({ title: `title ${code}`, body: 'what to do' });
+    secondReply?.({ ok: false, code: 'DEBRID_CONFIRM' });
+    await settle();
+    render(true, stuck);
+    check('a new key the service wants confirmed says so, not that the service was out of reach',
+      nodes.find(n => n.type === 'Input')?.error === 'title DEBRID_CONFIRM. what to do');
+    nodes.find(n => n.type === 'Input')?.onSubmitEditing();
+    if (replies.has('second key')) await answer('second key', true);
+    render(true, connectedAccount);
+    render(true, connectedAccount);
+    check('the sheet shows the account once the new key works', !button(copy.pasteKeyButton) && !!button(copy.disconnect) && !button(copy.checkAgain));
+    render(false);
+    openStuck();
+    check('a sheet opened again starts on the check, not on the last sign-in', !!button(copy.checkAgain));
+    render(false);
+
     // An earlier list request may also be queued behind a completed disconnect.
     const reads = [], accountHooks = {};
     modules['maglev-engine'].maglevEngine.debridAccounts = () => new Promise(resolve => reads.push(resolve));
@@ -537,6 +592,9 @@ async function main() {
     /saved\.checking -> "checking"[\s\S]*"sign_in"/.test(cachedAccounts) &&
     /a\.state === 'checking'\) return \{ text: copy\.checkingAccount, danger: false \}/.test(read('utils/debridAccounts.ts')) &&
     /checkingAccount \? null : <Button label=\{debridCopy\.signIn\}/.test(read('app/add-torrent.tsx')));
+  check('what a service said about a saved key reaches the screens',
+    /"check_error" to \(if \(connected && saved\.checking\) SavedKeyCheck\.problem\(s\) else null\)/.test(cachedAccounts) &&
+    /checkProblem \? checkProblem\.title/.test(read('app/add-torrent.tsx')));
   check('only a winning sign-in commits its key, account and plan together with the Keystore save',
     cachedAccounts.split('nativeCommitDebridAccount(').length === 2 &&
     /nativeCommitDebridAccount\(\s*service\.wire,\s*token\.trim\(\),\s*account\["account_id"\][^,]*,\s*account\["plan"\][^,]*,\s*BooleanSupplier \{ session\.replace \{ DebridTokenStore\.save\(c, service, token, cached\)/.test(connectAccount) &&

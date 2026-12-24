@@ -143,10 +143,7 @@ pub fn map_error(status: u16, code: Option<&str>) -> DebridError {
 pub fn envelope(reply: &HttpReply) -> Result<Value, DebridError> {
     let v: Value = match serde_json::from_str(&reply.body) {
         Ok(v) => v,
-        Err(_) => {
-            let code = code_from_status(reply.status);
-            return Err(DebridError::new(S, code, Some(reply.status), None).with_retry_after(reply.retry_after));
-        }
+        Err(_) => return Err(reply.not_json(S)),
     };
     if v.get("status").and_then(Value::as_str) == Some("success") {
         return Ok(v.get("data").cloned().unwrap_or(Value::Null));

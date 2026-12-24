@@ -155,11 +155,7 @@ pub fn map_error(status: u16, error: Option<&str>) -> DebridError {
 pub fn envelope(reply: &HttpReply) -> Result<Value, DebridError> {
     let v: Value = match serde_json::from_str(&reply.body) {
         Ok(v) => v,
-        Err(_) => {
-            // Not JSON: a gateway page, most often. Say "unavailable" for 5xx and 429, otherwise "not understood".
-            let code = code_from_status(reply.status);
-            return Err(DebridError::new(S, code, Some(reply.status), None).with_retry_after(reply.retry_after));
-        }
+        Err(_) => return Err(reply.not_json(S)),
     };
     if v.get("success").and_then(Value::as_bool) == Some(true) {
         return Ok(v.get("data").cloned().unwrap_or(Value::Null));
@@ -219,7 +215,7 @@ pub fn parse_device_token(reply: &HttpReply) -> Result<SignInPoll, DebridError> 
         Err(e) if e.code == DebridCode::AuthPending => Ok(SignInPoll::Waiting),
         Err(e) => match e.service_code.as_deref() {
             Some("DEVICE_CODE_USED") => Ok(SignInPoll::Expired),
-            _ if e.http_status == Some(404) => Ok(SignInPoll::Expired),
+            _ if e.http_status == Some(404) && !reply.is_page() => Ok(SignInPoll::Expired),
             _ => Err(e),
         },
     }

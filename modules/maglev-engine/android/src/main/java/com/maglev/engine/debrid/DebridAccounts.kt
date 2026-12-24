@@ -156,6 +156,8 @@ object DebridAccounts {
                 !saved.canRestore || s.wire in unopened -> "sign_in"
                 else -> "ok"
             },
+            // Why a check that the service answered could not end: the screen says so and offers a way on.
+            "check_error" to (if (connected && saved.checking) SavedKeyCheck.problem(s) else null),
             "name" to (if (connected) cached["name"] else null),
             "plan" to when {
                 !connected -> "unknown"
@@ -225,7 +227,7 @@ object DebridAccounts {
             checkSavedKey(c, service)
             return linkedMapOf("ok" to true)
         }
-        return sessions.getValue(service).refresh({
+        val res = sessions.getValue(service).refresh({
             if (!DebridTokenStore.hasKey(c, service)) linkedMapOf("ok" to true)
             // A key the Keystore could not open at the start is not in Rust either. It stays for the next start.
             else if (service.wire in unopened) linkedMapOf("ok" to true)
@@ -236,6 +238,10 @@ object DebridAccounts {
                 res["code"] == "DEBRID_SIGN_IN" -> DebridTokenStore.setBad(c, service)
             }
         } ?: linkedMapOf("ok" to true) // The bridge reads the current account from the store.
+        // The service named another account than the one saved beside this key. The check asks once more and hands the
+        // key and that account to Rust together.
+        if (SavedKeyCheck.hold(c, service, sessions.getValue(service))) checkSavedKey(c, service)
+        return res
     }
 
     /** Capture before asking Rust. A replacement invalidates only its own service's snapshot. */

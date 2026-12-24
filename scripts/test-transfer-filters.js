@@ -215,6 +215,14 @@ async function main() {
     debridSheetCopy.limits?.(0, null) === 'Fair use 0% used' &&
     debridSheetCopy.limits?.(undefined, 1) === '1 booster point' &&
     debridSheetCopy.limits?.(null, null) === '');
+  {
+    const say = (code, service = 'alldebrid') => dc.accountCheckCopy?.(code, service) ?? { title: '', body: '' };
+    check('a saved key the service wants confirmed says to open the email', /confirm this sign-in/.test(say('DEBRID_CONFIRM').title) && /email/.test(say('DEBRID_CONFIRM').body));
+    check('a saved key on a refused network says which network to leave', /doesn't allow this network/.test(say('DEBRID_NETWORK_REFUSED').title) && /VPN/.test(say('DEBRID_NETWORK_REFUSED').body));
+    // The words for a torrent ("remove it here and add it again") make no sense for an account.
+    check('any other answer about a saved key offers another check and a new sign-in', ['torbox', 'alldebrid', 'realdebrid', 'offcloud', 'premiumize'].every((s) =>
+      ['DEBRID_UNKNOWN', 'DEBRID_PLAN', 'SOMETHING_NEW'].every((code) => /account/.test(say(code, s).title) && /check again/i.test(say(code, s).body) && /sign in again/i.test(say(code, s).body) && !/torrent/i.test(say(code, s).body))));
+  }
   check('Premiumize limits do not assume a full download queue', /fair-use/.test(dc.debridErrorCopy('DEBRID_LIMIT', 'premiumize').body));
   check('an unclear Premiumize response asks to check the account before resending',
     !dc.debridErrorCopy('DEBRID_UNKNOWN', 'premiumize').actions.includes('tryAgain') &&

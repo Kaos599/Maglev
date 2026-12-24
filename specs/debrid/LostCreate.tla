@@ -5,7 +5,8 @@ EXTENDS Naturals
 \* Maglev waits a minute, then looks the hash up before it sends another create.
 \* The end of that minute is on disk from the moment the create leaves, because
 \* Android can close Maglev while the create is in flight, and because you can
-\* sign out and in again. Neither changes what the service is still doing.
+\* sign out and in again, or remove the row and add the torrent again. None of
+\* these changes what the service is still doing.
 \* Assumption: a create the service accepted is listed within the wait. No
 \* client can prove this for a service without idempotent creates.
 CONSTANT Design
@@ -40,6 +41,13 @@ NewSession ==
   /\ deadline' = (deadline /\ Design # "clearedBySignIn")
   /\ UNCHANGED <<remote, readable, copies, sent>>
 
+\* You remove the row and add the same torrent on the same account. A row whose
+\* create is still in flight can't be removed.
+RemoveAndAdd ==
+  /\ step = "waiting" /\ step' = "waiting"
+  /\ deadline' = (deadline /\ Design # "clearedByRemove")
+  /\ UNCHANGED <<remote, readable, copies, sent>>
+
 \* With no saved deadline the job goes straight on.
 WaitOver ==
   /\ step = "waiting" /\ (remote # "landing" \/ ~deadline \/ Design = "rush")
@@ -58,7 +66,7 @@ AddAgain ==
   /\ step = "adding" /\ step' = "done" /\ copies' = copies + 1
   /\ UNCHANGED <<remote, readable, sent, deadline>>
 
-Next == Lands \/ NoAnswer \/ Restart \/ NewSession \/ WaitOver \/ Look \/ AddAgain
+Next == Lands \/ NoAnswer \/ Restart \/ NewSession \/ RemoveAndAdd \/ WaitOver \/ Look \/ AddAgain
         \/ (step = "done" /\ UNCHANGED vars)
 Spec == Init /\ [][Next]_vars /\ WF_vars(Lands) /\ WF_vars(NoAnswer) /\ WF_vars(WaitOver)
         /\ WF_vars(Look) /\ WF_vars(AddAgain)

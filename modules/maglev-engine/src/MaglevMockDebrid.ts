@@ -112,6 +112,7 @@ export class MockDebrid {
       service,
       connected: a.connected,
       state: a.connected ? a.state : 'ok',
+      checkError: null,
       name: a.connected ? 'mock-user' : null,
       plan: a.connected ? 'paid' : 'unknown',
       premiumUntil: a.connected && service === 'alldebrid' ? Math.floor(Date.now() / 1000) + 30 * 86_400 : null,

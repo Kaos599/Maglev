@@ -9,7 +9,7 @@ import { useEngineActions } from '../../context/EngineContext';
 import { ThemeColors, radius, spacing, touch, type } from '../../constants/theme';
 import { haptic } from '../../constants/haptics';
 import { debridSettingsCopy as settingsCopy, debridSheetCopy as copy } from '../../constants/debridSettingsCopy';
-import { DEBRID_NAMES, debridErrorCopy, isExperimentalService } from '../../utils/debridCopy';
+import { accountCheckCopy, DEBRID_NAMES, debridErrorCopy, isExperimentalService } from '../../utils/debridCopy';
 import { activeJobCount, isFreeTorBox, planText } from '../../utils/debridAccounts';
 import { Button, ButtonPair, Sheet, TextField } from '../ui';
 import { useCopied } from '../motion';
@@ -57,8 +57,16 @@ export function DebridAccountSheet({
   const word = copy.codeWord[service];
 
   const limits = service === 'premiumize' ? copy.limits(account?.limitUsed, account?.boosterPoints) : '';
+  const checking = !!account?.connected && account.state === 'checking';
+  // The user chose to sign in again instead of waiting for the check of the saved key.
+  const [replacing, setReplacing] = useState(false);
+  // Every open starts on the check again, not on a sign-in left behind.
+  useEffect(() => setReplacing(false), [visible]);
+  const [asking, setAsking] = useState(false);
+  const askInFlight = useRef(false);
   // An account Maglev is still checking is not signed out: the sheet shows it, and Disconnect works.
-  const connected = !!account?.connected && account.state !== 'sign_in';
+  const connected = !!account?.connected && account.state !== 'sign_in' && !(checking && replacing);
+  const checkProblem = checking && account.checkError ? accountCheckCopy(account.checkError, service) : null;
   const [view, setView] = useState<View_>('start');
   const [session, setSession] = useState<(DebridConnectStart & { attempt: SignInAttempt }) | null>(null);
   const [attempt, setAttempt] = useState<SignInAttempt | null>(null);
@@ -143,7 +151,7 @@ export function DebridAccountSheet({
 
   const fail = useCallback(
     (code: EngineErrorCode | string) => {
-      if (code === 'DEBRID_NETWORK_REFUSED' || code === 'DEBRID_ACCOUNT_CLOSED') {
+      if (code === 'DEBRID_CONFIRM' || code === 'DEBRID_NETWORK_REFUSED' || code === 'DEBRID_ACCOUNT_CLOSED') {
         const c = debridErrorCopy(code, service);
         setProblem('refused');
         setProblemText(`${c.title}. ${c.body}`);
@@ -256,6 +264,22 @@ export function DebridAccountSheet({
     setKey('');
     showNotice({ message: copy.connected(name) }, 3000);
     onChanged();
+  };
+
+  const checkAgain = async () => {
+    if (!ownsOpening() || confirm || askInFlight.current) return;
+    haptic('tap');
+    askInFlight.current = true;
+    setAsking(true);
+    await maglevEngine.debridRefreshAccount(service);
+    askInFlight.current = false;
+    setAsking(false);
+    onChanged();
+  };
+  const signInAgain = () => {
+    if (!ownsOpening() || confirm) return;
+    haptic('tap');
+    setReplacing(true);
   };
 
   const askDisconnect = async () => {
@@ -402,7 +426,14 @@ export function DebridAccountSheet({
 
           {view === 'connected' && account ? (
             <>
-              {account.state === 'checking' ? <Text style={s.text}>{copy.checkingBody(name)}</Text> : null}
+              {checkProblem ? (
+                <>
+                  <Text style={s.problem} accessibilityLiveRegion="polite">{checkProblem.title}</Text>
+                  <Text style={s.text}>{checkProblem.body}</Text>
+                </>
+              ) : checking ? (
+                <Text style={s.text}>{copy.checkingBody(name)}</Text>
+              ) : null}
               <View style={s.lines}>
                 {account.name ? <Text style={s.text}>{copy.linesName(account.name)}</Text> : null}
                 {limits ? <Text style={s.text}>{limits}</Text> : null}
@@ -410,6 +441,13 @@ export function DebridAccountSheet({
               </View>
               {isFreeTorBox(account) ? <Text style={s.text}>{settingsCopy.torboxFreeNote}</Text> : null}
               {isExperimentalService(service) ? <Text style={s.muted}>{copy.experimental(name)}</Text> : null}
+              {checking ? (
+                <>
+                  {/* design-exception: two ways on from a check that has not ended, not a confirm/cancel footer */}
+                  <Button label={copy.checkAgain} onPress={() => void checkAgain()} loading={asking} />
+                  <Button label={copy.signInAgain} variant="secondary" onPress={signInAgain} />
+                </>
+              ) : null}
               <Button label={copy.disconnect} variant="danger" onPress={() => void askDisconnect()} />
             </>
           ) : null}

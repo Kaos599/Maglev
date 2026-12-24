@@ -21,6 +21,7 @@ class SavedKeyCheckTest {
         val session = AccountSession()
         val asked = mutableListOf<String>()
         val installed = mutableListOf<Pair<String, String>>()
+        val answers = mutableListOf<String?>()
 
         fun check(answer: () -> Map<String, Any?>): Boolean = SavedKeyCheck.check(
             session,
@@ -32,6 +33,7 @@ class SavedKeyCheckTest {
                 }
             },
             refuse = { DebridTokenStore.refuseUnproven(prefs, service, it) },
+            answered = { answers += it },
         )
 
         fun owner() = DebridTokenStore.restorePair(prefs, service)?.accountId
@@ -63,6 +65,58 @@ class SavedKeyCheckTest {
             r.check { approved }
             assertEquals("A", r.owner())
         }
+    }
+
+    @Test fun anAnswerTheUserCanActOnIsToldApartFromBeingOffline() {
+        for (code in listOf("DEBRID_CONFIRM", "DEBRID_NETWORK_REFUSED", "DEBRID_PLAN", "DEBRID_UNKNOWN")) {
+            val r = Rig(service, legacy)
+            r.check { failure(code) }
+            assertEquals(listOf<String?>(code), r.answers)
+            assertTrue("the key stays: $code", r.waits())
+            // Offline the next time: the old answer is no longer the reason the check waits.
+            r.check { failure("DEBRID_UNAVAILABLE") }
+            assertEquals(listOf(code, null), r.answers)
+        }
+        for (code in listOf("DEBRID_UNAVAILABLE", "NETWORK", "INTERNAL", "ENGINE_UNAVAILABLE")) {
+            val r = Rig(service, legacy)
+            r.check { failure(code) }
+            assertEquals(code, listOf<String?>(null), r.answers)
+        }
+        // The service said yes but named no account, so nothing can be saved.
+        val r = Rig(service, legacy)
+        r.check { mapOf("ok" to true, "account_id" to " ") }
+        assertEquals(listOf<String?>("DEBRID_UNKNOWN"), r.answers)
+    }
+
+    @Test fun anAnswerThatCameTooLateIsNotShown() {
+        val r = Rig(service, legacy)
+        r.check {
+            r.session.replace { DebridTokenStore.saveSealed(r.prefs, service, "sealed-new", """{"account_id":"B"}""") }
+            failure("DEBRID_CONFIRM")
+        }
+        assertTrue(r.answers.isEmpty())
+    }
+
+    @Test fun aServiceThatAnsweredIsNotAskedAgainEveryFewSeconds() {
+        val p = CheckPacer()
+        // Each new try may send the user another email, so Maglev leaves time to act on the first one.
+        p.run({ 0 }, answered = { true }) { false }
+        assertFalse(p.due(CheckPacer.LONGEST_WAIT_MS - 1))
+        assertTrue("opening the app or a tap does not wait", p.due(1, skipWait = true))
+        p.run({ 0 }) { true }
+        assertTrue(p.due(0))
+    }
+
+    // The service can name another account for a saved key than the one beside it. The saved proof is dropped, and the
+    // same check settles whose key it is.
+    @Test fun aRefreshThatNamesAnotherAccountLeavesAKeyToCheck() {
+        val r = Rig(service, emptyMap())
+        assertTrue(DebridTokenStore.saveSealed(r.prefs, service, "sealed-old", """{"account_id":"A"}"""))
+        DebridTokenStore.saveAccount(r.prefs, service, """{"account_id":"B"}""")
+        assertTrue(r.waits())
+        r.check { approved + ("account_id" to "B") }
+        assertEquals("B", r.owner())
+        assertEquals(listOf("plain-old" to "B"), r.installed)
     }
 
     @Test fun onlyTheServicesRefusalAsksForASignIn() {
