@@ -22,3 +22,4 @@ plugins/withShareIntents.js
 utils/browser/mediaHit.ts
 utils/browser/earlyRead.ts
 modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/ProbeStart.kt
+modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/JsEngine.kt
