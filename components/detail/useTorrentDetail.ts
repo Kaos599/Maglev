@@ -3,7 +3,7 @@ import { useIsFocused } from 'expo-router';
 import { maglevEngine, type Detail } from 'maglev-engine';
 import { notices } from '../../constants/copy';
 import { useForegroundPoll } from '../../utils/useForegroundPoll';
-import { shareInPlace } from '../transfers/snapshots';
+import { sameCells, shareInPlace } from '../transfers/snapshots';
 
 export type DetailStatus = 'loading' | 'ready' | 'missing' | 'error';
 
@@ -61,7 +61,7 @@ export function useTorrentDetail(id: string | undefined, wantPieces: boolean) {
         if (wantRef.current) {
           try {
             const cells = await maglevEngine.getPieceBitfield(sampleId);
-            if (alive()) setPieces(cells);
+            if (alive()) setPieces((prev) => (sameCells(prev, cells) ? prev : cells));
           } catch {
             // pieces are optional; keep the last grid
           }

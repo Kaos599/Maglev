@@ -77,6 +77,11 @@ export function shareInPlace<T extends object>(prev: T[] | undefined, next: T[])
   return changed ? out : prev;
 }
 
+/** True when the pieces grid shows the same picture, so it is not drawn again. */
+export function sameCells(a: readonly number[] | null, b: readonly number[]): boolean {
+  return !!a && a.length === b.length && a.every((v, i) => v === b[i]);
+}
+
 /**
  * Seconds a magnet has looked for peers, in steps for the Transfers list: 5 s for the first minute,
  * 15 s up to ten minutes, then whole minutes. Rounded down, so the shown time is never more than the
