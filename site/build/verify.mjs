@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import vm from 'node:vm';
 import http from 'node:http';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -240,7 +241,27 @@ function checkSponsor() {
   if (country) fail(`${name}: names a country or currency: ${country[0]}`);
 }
 
+/**
+ * site.js answers a Copy button in English on every page, so it marks those words as English, and afterwards puts the
+ * page's own (translated) label back. Run against a stand-in page with one Copy button labelled in Japanese.
+ */
+function checkCopyButton() {
+  const made = [];
+  const timers = [];
+  let click;
+  const label = { textContent: 'コピー', lang: '' };
+  const btn = { dataset: { copy: 'x' }, hidden: true, querySelector: () => label, addEventListener: (_, f) => { click = f; }, parentNode: { appendChild: (e) => made.push(e) } };
+  const document = { querySelectorAll: (s) => (s === '[data-copy]' ? [btn] : []), querySelector: () => null, getElementById: (id) => (id === 'x' ? { textContent: 'id' } : null), createElement: () => ({ setAttribute() {}, textContent: '', lang: '' }), addEventListener() {} };
+  const now = { then: (ok) => ok() };
+  vm.runInNewContext(fs.readFileSync(path.join(SITE, 'assets/site.js'), 'utf8'), { document, navigator: { userAgent: '', clipboard: { writeText: () => now } }, window: { addEventListener() {} }, location: { hash: '' }, setTimeout: (f) => timers.push(f) });
+  click();
+  if (label.lang !== 'en' || made[0]?.lang !== 'en') fail('site.js: the English words after Copy are not marked lang="en"');
+  timers.forEach((f) => f());
+  if (label.textContent !== 'コピー' || label.lang) fail(`site.js: after Copy the button reads "${label.textContent}" instead of the page's own label`);
+}
+
 function staticChecks() {
+  checkCopyButton();
   const pages = ['index.html', 'compare/index.html', 'privacy/index.html', 'sponsor/index.html', 'brand/index.html', ...altSlugs().map((s) => `${s}/index.html`), ...guideList().map((g) => `${g.slug}/index.html`), ...i18nList().map((l) => `${l.code}/index.html`), ...i18nList().flatMap((l) => ['compare', ...guideList().map((g) => g.slug), ...moreSlugs()].map((slug) => `${l.code}/${slug}/index.html`))].filter((p) => fs.existsSync(path.join(SITE, p)));
   if (!pages.includes('compare/index.html')) fail('compare/index.html missing (is site/build/compare.json there?)');
   if (!pages.includes('privacy/index.html')) fail('privacy/index.html missing (content.json needs a privacy section)');
