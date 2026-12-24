@@ -25,6 +25,8 @@ export interface ButtonProps {
   compact?: boolean;
   onLabelWrap?: () => void;
   accessibilityLabel?: string;
+  /** False for a button that is only the picture of a control around it, so a keyboard does not stop at it. */
+  focusable?: boolean;
   testID?: string;
   /** Ref to the button, e.g. to return screen reader focus to it. */
   buttonRef?: React.Ref<any>;
@@ -76,6 +78,7 @@ export function Button({
   compact = false,
   onLabelWrap,
   accessibilityLabel,
+  focusable,
   testID,
   buttonRef,
 }: ButtonProps) {
@@ -98,6 +101,7 @@ export function Button({
     <PressableScale
       onPress={inactive ? undefined : onPress}
       disabled={inactive}
+      focusable={focusable}
       testID={testID}
       pressableRef={buttonRef}
       accessibilityRole="button"

@@ -8,6 +8,7 @@ import { ThemeColors, alpha, radius, spacing, touch, type } from '../../constant
 import { haptic } from '../../constants/haptics';
 import { foundTray } from '../../constants/copy';
 import { Button } from '../ui';
+import { useFocusRing } from '../ui/useFocusRing';
 import { useMotion } from '../ui/useMotion';
 import { clampPoint, otherSide, pointToSpot, spotToPoint, type FilesButtonSpot, type Size } from '../../utils/browser/filesButton';
 
@@ -48,7 +49,7 @@ const onScreen = (s: FilesButtonSpot): FilesButtonSpot => (RTL ? { side: otherSi
  * as the area ends at all three). A quick swipe or scroll over it never moves it: moving before the hold ends cancels the
  * pick-up. On release it settles on the nearer side and
  * the spot is kept for every page. Screen readers get Open and "Move to the other side", and the page menu always has
- * Files too, so nothing needs a drag. Reduce Motion: the button jumps to its side with no slide.
+ * Files too, so nothing needs a drag. A keyboard stops at it once and Enter opens the list. Reduce Motion: the button jumps to its side with no slide.
  * Gesture API: react-native-gesture-handler 3.3 usePanGesture, useTapGesture and useExclusiveGestures. The drag runs as a
  * worklet on the UI thread (react-native-worklets scheduleOnRN for the haptic, the state and the stored spot), so the
  * button follows the finger even while the JS thread is busy with the page.
@@ -57,6 +58,7 @@ export function FilesButton({ label, accessibilityLabel, showButton, spot, onMov
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { disabled, base, easing } = useMotion();
+  const ring = useFocusRing({ borderRadius: radius.md });
   const [area, setArea] = useState<Size>(NONE);
   const [group, setGroup] = useState<Size>(NONE);
   const [dragging, setDragging] = useState(false);
@@ -218,6 +220,11 @@ export function FilesButton({ label, accessibilityLabel, showButton, spot, onMov
               collapsable={false}
               pointerEvents="box-only"
               accessible
+              // A keyboard's Enter arrives as a click. A touch never does: it goes to the gestures above.
+              focusable
+              onClick={onOpen}
+              onFocus={ring.onFocus}
+              onBlur={ring.onBlur}
               accessibilityRole="button"
               accessibilityLabel={accessibilityLabel}
               accessibilityHint={foundTray.buttonHint}
@@ -228,10 +235,10 @@ export function FilesButton({ label, accessibilityLabel, showButton, spot, onMov
                 { name: 'moveDown', label: foundTray.buttonMoveDown },
               ]}
               onAccessibilityAction={onAction}
-              style={styles.holder}
+              style={[styles.holder, ring.focusStyle]}
             >
               <View importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
-                <Button label={label} icon="file" variant="secondary" />
+                <Button label={label} icon="file" variant="secondary" focusable={false} />
               </View>
               {dragging ? <View pointerEvents="none" style={styles.lifted} /> : null}
             </View>
