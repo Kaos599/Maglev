@@ -10,6 +10,7 @@ import { useCopied } from '../motion';
 import { probeErrorView } from '../../utils/downloadCopy';
 import { useDownloadAdmission } from '../../utils/useDownloadAdmission';
 import { duplicateNotice } from '../../utils/duplicateNotice';
+import { queuedNotice, toTransfers } from '../../utils/queueNotice';
 import { NoSpaceBanner } from '../add/NoSpaceBanner';
 import { hostOf } from '../../utils/browserUrl';
 import { Banner, Button, LoadingDots, MorphButton, RadioCard, TextField, useMorphSettle } from '../ui';
@@ -219,8 +220,8 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
         if (!queued) await settleMorph();
         if (mine !== token.current) return;
         (onStarted ?? onClose)();
-        if (queued) afterSheetCloses(() => showNotice({ message: queueCopy.added }, 3000));
-        else afterSheetCloses(() => showNotice({ message: notices.browser.addedToTransfers }, 3000));
+        if (queued) afterSheetCloses(() => showNotice(queuedNotice()));
+        else afterSheetCloses(() => showNotice({ message: notices.browser.addedToTransfers, ...toTransfers }));
         return;
       }
       if (res.code === 'DUPLICATE') {
