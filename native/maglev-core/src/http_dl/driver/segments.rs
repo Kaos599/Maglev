@@ -554,15 +554,16 @@ impl Downloads {
             segs = plan_split(total, planned as u32);
         }
         let validator_key = validator.clone().unwrap_or_default();
-        let file = match tokio::task::block_in_place(|| self.open_parts_file(id, &folder, &name, total, held_of(&segs), fresh)) {
+        let side_path = sidecar_path(&folder, &name);
+        let mut side = Sidecar::new(&url, &name, Some(total), validator).with_origin(origin);
+        let zero = fresh.then(|| side.clone());
+        let file = match tokio::task::block_in_place(|| self.open_parts_file(id, &folder, &name, total, held_of(&segs), zero)) {
             Ok(f) => f,
             Err(ev) => {
                 self.dispatch(id, ev);
                 return PartsEnd::Stop;
             }
         };
-        let side_path = sidecar_path(&folder, &name);
-        let mut side = Sidecar::new(&url, &name, Some(total), validator).with_origin(origin);
         let mobile_bytes = self
             .update(id, |_, live| {
                 live.mobile_bytes.store(0, Ordering::Relaxed);
@@ -1222,18 +1223,24 @@ fn publish(shared: &PartsShared, idx: usize, wb: &WriteBuf, pos: &mut u64, mobil
     }
 }
 
-/// Opens the part file. A fresh one is emptied and pre-allocated to the full size after the free-space check; a
-/// resumed one keeps its bytes (the check counts only what is still missing).
+/// Opens the part file. A fresh one, with `zero` as its record, is emptied and pre-allocated to the full size after the
+/// free-space check and only once that record is saved; a resumed one keeps its bytes (the check counts only what is still missing).
 impl Downloads {
-    fn open_parts_file(&self, id: &str, folder: &Path, name: &str, total: u64, held: u64, fresh: bool) -> Result<File, Event> {
+    fn open_parts_file(&self, id: &str, folder: &Path, name: &str, total: u64, held: u64, zero: Option<Sidecar>) -> Result<File, Event> {
+        let fresh = zero.is_some();
         std::fs::create_dir_all(folder).map_err(|e| io_event(&e, 0))?;
         let file = self.open_download_part(id, &part_path(folder, name), fresh)?;
         let held = if fresh { 0 } else { held };
         if !fits(Some(total), held, free_space(folder)) { return Err(Event::Enospc); }
-        if fresh { file.set_len(0).map_err(|e| io_event(&e, 0))?; }
+        if let Some(zero) = zero {
+            self.start_from_zero(id, zero, &sidecar_path(folder, name), true)?;
+            file.set_len(0).map_err(|e| io_event(&e, 0))?;
+        }
         if file.metadata().map(|m| m.len()).unwrap_or(0) != total && !on_removable_card(folder) {
             file.set_len(total).map_err(|e| io_event(&e, 0))?;
         }
+        #[cfg(test)]
+        if crate::moves::refusing::stops_once_sized(folder) { return Err(Event::StorageGone); }
         Ok(file)
     }
 }

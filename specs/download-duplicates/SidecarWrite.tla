@@ -18,6 +18,7 @@ Resumes == {"single", "split"}
 \* Same URL/name/length/validator throughout. A is the durable generation.
 \* Ahead is A's last flush before a crash with only 900 bytes in the list.
 \* Twin is B's complete receipt. Edited keeps A's receipt but changes offsets.
+\* Gone is a part or a record that was deleted: nothing is left to go on from and nothing is written over.
 \* No forged receipts or changes to private state. Bounds are one or two ranges.
 Saved == IF action = "split" THEN <<400,600>> ELSE <<1000>>
 Offsets == IF side \in {"twin","edited"}
@@ -29,10 +30,11 @@ Stamp == IF side = "edited" THEN Saved ELSE Offsets
 Generation == CASE side = "twin" -> <<"B",1>>
                 [] side = "retired" -> <<"A",0>>
                 [] OTHER -> <<"A",1>>
-Owned == side # "foreign" /\ Generation = <<"A",1>> /\ Stamp = Offsets
-Accept == CASE Design = "identity" -> side # "foreign"
-            [] Design = "sum" /\ action = "split" -> side # "foreign" /\ Offsets[1]+Offsets[2] = 1000
-            [] Design = "generation" -> side # "foreign" /\ Generation = <<"A",1>>
+Present == side \notin {"foreign","gone"}
+Owned == Present /\ Generation = <<"A",1>> /\ Stamp = Offsets
+Accept == CASE Design = "identity" -> Present
+            [] Design = "sum" /\ action = "split" -> Present /\ Offsets[1]+Offsets[2] = 1000
+            [] Design = "generation" -> Present /\ Generation = <<"A",1>>
             [] Design = "idOnly" -> Owned \/ side = "retired"
             [] Design = "list" -> Owned /\ side # "ahead"
             [] OTHER -> Owned
@@ -42,21 +44,23 @@ Init == /\ action \in {"keep", "refresh"} \cup Resumes
         /\ outcome = "pending"
 \* A file can appear before probe or after it, including during overlap checks.
 Substitute == /\ phase # "done" /\ side \in {"own","free","ahead"}
-              /\ side' \in IF action \in Resumes THEN {"foreign","twin","edited","retired"} ELSE {"foreign"}
+              /\ side' \in IF action \in Resumes THEN {"foreign","twin","edited","retired","gone"} ELSE {"foreign"}
               /\ UNCHANGED <<action, phase, outcome>>
+\* A new name, taken only while free, with the download at 0 (start_kept_copy, restart_if_kept_files_gone).
+Numbers == action = "keep" \/ side = "gone"
 Restart == /\ phase = "paused" /\ phase' = "restored"
            /\ outcome' = IF ~Owned /\ (Design = "adopt" \/ Accept) THEN "adopted" ELSE outcome
            /\ UNCHANGED <<side, action>>
 Inspect == /\ phase \in {"reserved","paused","restored"}
            /\ IF ~Accept /\ Design # "blind"
               THEN /\ phase' = "done"
-                   /\ outcome' = IF action = "keep" THEN "numbered" ELSE "refused"
+                   /\ outcome' = IF Numbers THEN "numbered" ELSE "refused"
               ELSE /\ phase' = "inspected" /\ UNCHANGED outcome
            /\ UNCHANGED <<side, action>>
 Write == /\ phase = "inspected" /\ phase' = "done"
          /\ outcome' = CASE Accept -> "write"
                          [] Design = action \/ Design = "blind" -> "write"
-                         [] action = "keep" -> "numbered"
+                         [] Numbers -> "numbered"
                          [] OTHER -> "refused"
          /\ UNCHANGED <<side, action>>
 Retry == /\ phase = "done" /\ action \in Resumes /\ outcome = "refused"
@@ -66,7 +70,7 @@ Next == Retry \/ Restart \/ Substitute \/ Inspect \/ Write \/ (phase = "done" /\
 Preserve == /\ outcome \notin {"adopted","deleted"}
             /\ (outcome = "write" => Owned)
 Useful == phase = "done" => IF Owned THEN outcome = "write"
-                           ELSE outcome = IF action = "keep" THEN "numbered" ELSE "refused"
+                           ELSE outcome = IF Numbers THEN "numbered" ELSE "refused"
 Settles == <>(phase = "done")
 
 \* A matching HTTP 200 interrupts a single-file resume at 1000 bytes.

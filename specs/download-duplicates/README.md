@@ -33,6 +33,13 @@ under a free name. Replacement is disabled for staged storage. When the probe fa
 error screen can still open a local match. A network hold allows a separate add using
 the name from the URL.
 
+A kept copy whose part or saved record was deleted (`gone` in SidecarWrite) has nothing left to
+go on from. Resume starts it from 0 under a free name and writes over nothing. A part or record that
+is there and belongs to something else is still refused.
+
+A new part gets its full size only after a record at 0 is on disk (`start_from_zero`), as for the whole
+restart that cutFirst rejects: with Maglev closed in between, an older record would count the zeros.
+
 Run `node scripts/check-models.js specs/download-duplicates` and `node scripts/test-download-duplicates.js`.
 Rust duplicate tests exercise real records and files. The model abstracts file I/O, native UI, network
 proof and numbering. It does not guarantee a successful replacement download or protect against

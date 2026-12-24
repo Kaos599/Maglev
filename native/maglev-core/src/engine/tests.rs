@@ -2534,6 +2534,54 @@ fn removing_a_torrent_clears_its_take_over() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+// Android closed Maglev between a removal and the end of its cleaning up. No run comes for that torrent any more, so the
+// next start is what gives the copy its name.
+#[test]
+fn a_start_leaves_nothing_owed_by_a_removed_torrent() {
+    use crate::takeover::{journal_path, run_tag, temp_path, Entry, Journal, Stamp, Step};
+    let (engine, base) = debrid_test_engine("take-over-removed");
+    let (session, dl) = (engine.session_dir.clone(), base.join("dl"));
+    let _ = engine.shutdown();
+    drop(engine);
+    let id = "ab".repeat(20);
+    std::fs::create_dir_all(&dl).unwrap();
+    let real = dl.join("a.bin");
+    std::fs::write(temp_path(&real, &run_tag(&id)), b"the only copy").unwrap();
+    let mut j = Journal::default();
+    let stamp = Stamp { size: 13, mtime_s: 1, mtime_ns: 0 };
+    j.files.insert(0, Entry { path: real.to_string_lossy().into_owned(), step: Step::Copied, stamp });
+    j.save(&journal_path(&session, &id)).unwrap();
+    let cfg = r#"{"listen_port":0,"enable_upnp":false,"enable_dht":false,"enable_lsd":false}"#;
+    let engine = MaglevEngine::new(cfg, session.to_str().unwrap(), dl.to_str().unwrap()).unwrap();
+    assert_eq!(std::fs::read(&real).unwrap(), b"the only copy");
+    assert!(!journal_path(&session, &id).exists());
+    let _ = engine.shutdown();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// Android closed Maglev after the copy got the real name and before the record was saved: the file is Maglev's own and
+// finished, and Continue must not call it different.
+#[test]
+fn a_continue_after_a_stop_past_the_rename_finds_the_file_finished() {
+    use crate::takeover::{journal_path, Entry, Journal, Stamp, Step};
+    for step in [Step::Deleting, Step::Gone] {
+        let bytes = vec![1u8; 16_384];
+        let (engine, base, id, dir) = add_over_foreign("take-over-renamed", &[("a.bin", bytes.clone())]);
+        let real = dir.join("a.bin");
+        std::fs::remove_file(&real).unwrap();
+        std::fs::write(&real, &bytes).unwrap();
+        let mut j = Journal::default();
+        let stamp = Stamp { size: bytes.len() as u64, mtime_s: 1, mtime_ns: 0 };
+        j.files.insert(0, Entry { path: real.to_string_lossy().into_owned(), step, stamp });
+        j.save(&journal_path(&engine.session_dir, &id)).unwrap();
+        assert_eq!(engine.take_over(&id, &mut PathIo).unwrap(), TakeoverEnd::Done { taken: 0, different: 0 }, "{step:?}");
+        assert!(!journal_path(&engine.session_dir, &id).exists(), "{step:?}");
+        assert!(std::fs::read(&real).unwrap() == bytes, "{step:?}");
+        let _ = engine.shutdown();
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
 // No access through the provider: nothing changes and the sheet can say why.
 #[test]
 fn continue_without_access_changes_nothing() {

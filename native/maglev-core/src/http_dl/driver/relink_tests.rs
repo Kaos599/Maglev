@@ -2847,3 +2847,111 @@ async fn a_continue_cut_short_on_a_reserved_name_can_be_tried_again() {
     assert_eq!(std::fs::read(part_path(&dir, "same.bin")).unwrap(), vec![7u8; 1000]);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// The part was deleted while its record still names a position. Android closes Maglev right after the new part got its
+// full size: the zeros in it must never be read as the bytes the record stood for.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stop_after_a_new_part_is_sized_never_resumes_over_zeros() {
+    for split in [false, true] {
+        let (dir, port) = (tmp("sized-stop"), serve().await);
+        let d = build(&dir, &["wifi_only"]);
+        put(&d, &dir, port, State::Downloading);
+        d.update("dl_a", |r, _| r.url = format!("http://127.0.0.1:{port}/same.bin"));
+        let r = rec(&d);
+        let mut old = Sidecar::new(&r.url, &r.name, r.size, r.validator.clone());
+        if split {
+            old.segments = segments::plan_split(LEN as u64, 2);
+            old.segments[0].pos = 1000;
+            old.segments[1].pos += 500;
+        } else {
+            old.set_single_pos(1000);
+        }
+        old.save(&sidecar_path(&dir, "a.bin")).unwrap();
+        renumber(&d, &dir);
+        std::fs::remove_file(part_path(&dir, "a.bin")).unwrap();
+        {
+            let _stop = crate::moves::refusing::stop_after_sizing(&dir);
+            assert!(matches!(d.choose_parts("dl_a"), Parts::Single));
+            assert!(d.prepare_part("dl_a").is_err());
+            assert_eq!(std::fs::metadata(part_path(&dir, "a.bin")).unwrap().len(), LEN as u64);
+        }
+        d.update("dl_a", |r, _| { r.state = State::Paused(PauseReason::User); r.paused_tag = Some("user".into()); });
+        assert!(d.save());
+        drop(d);
+        let d = build(&dir, &[]);
+        d.resume("dl_a").unwrap();
+        let r = ended(&d).await;
+        assert_eq!(r.state, State::Finished, "split={split} {:?}", r.error);
+        assert!(std::fs::read(dir.join(&r.name)).unwrap() == vec![7; LEN], "split={split}: every byte came from the server");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_new_split_part_is_sized_only_after_the_old_position_is_gone() {
+    let dir = tmp("sized-stop-split");
+    let d = build(&dir, &["wifi_only"]);
+    put(&d, &dir, 1234, State::Downloading);
+    std::fs::remove_file(part_path(&dir, "a.bin")).unwrap();
+    let r = rec(&d);
+    let side = sidecar_path(&dir, "a.bin");
+    // The record of an earlier version of the file, which the saved list may still name.
+    let mut old = Sidecar::new(&r.url, &r.name, r.size, Some("\"v0\"".into()));
+    old.set_single_pos(1000);
+    old.save(&side).unwrap();
+    let client = d.client_for_id("dl_a").unwrap();
+    let _stop = crate::moves::refusing::stop_after_sizing(&dir);
+    let end = d.run_parts("dl_a", &client, segments::plan_split(LEN as u64, 2), true, "127.0.0.1", false).await;
+    assert!(matches!(end, segments::PartsEnd::Stop));
+    assert_eq!(std::fs::metadata(part_path(&dir, "a.bin")).unwrap().len(), LEN as u64);
+    let now = Sidecar::load(&side).unwrap();
+    assert_eq!((now.held(), now.validator), (0, r.validator));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+// "Keep both" went on for a while, then its part or its record was deleted. Resume starts from 0 and writes over nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_kept_copy_without_its_part_or_record_starts_from_zero_under_a_free_name() {
+    for ours in [false, true] {
+        for lost in ["part", "record", "both"] {
+            for restart in [false, true] {
+                let what = format!("{lost} ours={ours} restart={restart}");
+                let (dir, port) = (tmp("kept-gone"), serve().await);
+                let mut d = build(&dir, &["wifi_only"]);
+                put(&d, &dir, port, State::Paused(PauseReason::User));
+                let (part, side) = (part_path(&dir, "a.bin"), sidecar_path(&dir, "a.bin"));
+                let identity = publication::identity(&File::open(&part).unwrap()).unwrap();
+                d.update("dl_a", |r, _| {
+                    r.url = format!("http://127.0.0.1:{port}/same.bin");
+                    r.keep_started = true;
+                    r.part_identity = Some(identity);
+                    r.part_created = ours;
+                    r.part_migrated = !ours;
+                });
+                let r = rec(&d);
+                let mut own = Sidecar::new(&r.url, &r.name, r.size, r.validator.clone());
+                own.set_single_pos(1000);
+                own.origin = Downloads::keep_stamp(&r, &own.segments);
+                own.save(&side).unwrap();
+                assert!(Downloads::kept_resume_safe(&r), "{what}");
+                let saved = std::fs::read(&side).unwrap();
+                if lost != "record" { std::fs::remove_file(&part).unwrap(); }
+                if lost != "part" { std::fs::remove_file(&side).unwrap(); }
+                assert!(d.save());
+                if restart {
+                    drop(d);
+                    d = build(&dir, &["wifi_only"]);
+                }
+                d.set_blocked(&[]);
+                d.resume("dl_a").unwrap_or_else(|e| panic!("{what}: {}", e.message));
+                let r = ended(&d).await;
+                assert_eq!(r.state, State::Finished, "{what} {:?}", r.error);
+                assert!(std::fs::read(dir.join(&r.name)).unwrap() == vec![7; LEN], "{what}");
+                if lost == "part" { assert_eq!(std::fs::read(&side).unwrap(), saved, "{what}"); }
+                if lost == "record" && !ours { assert_eq!(std::fs::read(&part).unwrap(), vec![7; 1000], "{what}"); }
+                assert_eq!(r.name == "a.bin", lost == "both" || (lost == "record" && ours), "{what}: {}", r.name);
+                let _ = std::fs::remove_dir_all(dir);
+            }
+        }
+    }
+}

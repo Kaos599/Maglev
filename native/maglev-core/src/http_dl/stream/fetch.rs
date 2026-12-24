@@ -252,6 +252,27 @@ async fn fetch_vec_in(
     Ok(out)
 }
 
+/// The last `len` bytes of a file that must be exactly `total` long. `RangeIgnored` when the server can't send a range or
+/// doesn't say how long the file is; `Short` when it is another length.
+pub async fn fetch_end(ctx: &ReqCtx, url: &str, total: u64, len: u64) -> Result<Vec<u8>, FetchFail> {
+    let from = total.saturating_sub(len);
+    let mut resp = open(ctx, url, Some((from, len))).await?;
+    let cr = resp.headers().get(CONTENT_RANGE).and_then(|v| v.to_str().ok());
+    match cr.and_then(super::super::rules::parse_content_range) {
+        Some((_, _, Some(t))) if t == total => {}
+        Some((_, _, Some(_))) => return Err(FetchFail::Short),
+        _ => return Err(FetchFail::RangeIgnored),
+    }
+    let mut out: Vec<u8> = Vec::with_capacity(len as usize);
+    while let Some(chunk) = resp.chunk().await.map_err(FetchFail::Body)? {
+        if (out.len() + chunk.len()) as u64 > len {
+            return Err(FetchFail::TooBig);
+        }
+        out.extend_from_slice(&chunk);
+    }
+    if out.len() as u64 == len { Ok(out) } else { Err(FetchFail::Short) }
+}
+
 /// A playlist as text (at most 2 MB) and the link it ended up at after redirects.
 pub async fn fetch_text(ctx: &ReqCtx, url: &str) -> Result<(String, String), FetchFail> {
     let mut resp = open(ctx, url, None).await?;

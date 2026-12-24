@@ -303,6 +303,8 @@ impl Downloads {
             if self.update(id, |r, _| card_is_out(Path::new(&r.folder))) == Some(true) {
                 return Err(EngineError::new(ErrorCode::StorageUnavailable, error_message(DlError::StorageUnavailable, None)));
             }
+            // Before the room is asked for: a part that is gone holds nothing.
+            self.update(id, |r, live| Self::restart_if_kept_files_gone(r, live));
             if self.update(id, |r, _| Self::kept_resume_safe(r) && publication::resume_identity_matches(r)) != Some(true) {
                 return Err(EngineError::new(ErrorCode::InvalidState, "The saved download files changed or storage was remounted. Remove the download without deleting its files and add it again"));
             }
@@ -361,7 +363,7 @@ impl Downloads {
         }
         if matches!(e, DlError::FileChanged | DlError::ChangedWhileDownloading | DlError::ChecksumMismatch) {
             let reset = self.update_side(id, |rec, live| {
-                if !Self::kept_resume_safe(rec) { return false; }
+                if !Self::kept_resume_safe(rec) && !Self::kept_files_gone(rec) { return false; }
                 Self::reset_partial(rec);
                 // New file, new totals.
                 if e != DlError::ChecksumMismatch {
