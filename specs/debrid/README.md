@@ -572,7 +572,15 @@ said. YouAct is "Check again", and MaySignIn is "Sign in again" on the account
 sheet. disconnectOnly treated such an answer like being offline: the sheet had
 only Disconnect. unclearIsRefusal reads it as a refusal, which is what a firewall
 or captcha page with status 401 or 403 used to be. Such a page is not JSON, so
-`HttpReply::not_json` now makes it "isn't answering" on every service.
+`HttpReply::not_json` now makes it "isn't answering" on every service. Offcloud's
+403 with JSON that does not name the key is an answer that can't be used.
+
+The model has no clock. After such an answer the next automatic check waits 5
+minutes, or 6 hours when the service asked for a confirmation, because each try
+may send you another email. DebridTokenStore.saveCheck keeps the answer and its
+time with a proof of the key, so a restart goes on with the same wait
+(SavedKeyCheckTest.anAnswerIsRememberedAcrossARestart). Opening Maglev and "Check
+again" ask at once.
 
 [CreateOwner](device/CreateOwner.tla) follows one outstanding service
 request. The job can be cancelled or transferred to another account.
@@ -669,7 +677,7 @@ are fair. The model assumes that the request returns and that saving succeeds.
 |---|---|
 | SessionOnly and CurrentHandled | DebridJobs.with_current and apply_current compare token instances under the job lock. Lookup, add preflight, cloud and file listings use that check. LateRead accepts an obsolete answer. premiumize_late_cache_answer_leaves_lookup_pending exercises a same-key installation. |
 | Refresh and NoStaleDelay | get_link reconciles a restarted child even on disconnect. It commits the result, refusal count and cooldown under the lock. finish_links checks again. LateChild and LateCooldown break these rules. premiumize_child_refresh_rechecks_session_at_completion checks successful and refused refreshes and a changed file. premiumize_child_start_ignores_late_error covers start failure. |
-| Removal | on_remove_error, step_remove and gave_up_waiting guard retries, skipped deletion and stall failure. LateRemoval consumes an old result. premiumize_late_removal_error_cannot_exhaust_attempts covers cleanup, cancellation, dropping and a stalled cloud transfer. |
+| Removal | on_remove_error, step_remove and gave_up_waiting guard retries, skipped deletion and stall failure. LateRemoval consumes an old result. premiumize_late_removal_error_cannot_exhaust_attempts covers cleanup, cancellation, dropping and a stalled cloud transfer. Pages from something in between have their own, longer count (a_removal_answered_only_by_pages_ends_with_the_copy_recorded). |
 | KeepReceipt | Confirmed writes are facts about the original transfer. on_added retains creator proof for an accepted create and checks the session before publishing metadata. A disconnected job retains its uncertain submission. step_remove and gave_up_waiting record confirmed deletes to avoid repeating them. LostReceipt and LateName separate those cases. premiumize_late_create_keeps_proof_without_publishing_metadata and premiumize_late_delete_success_is_not_repeated exercise both paths. |
 
 The cooldown flag represents the ten-minute child retry limit. A receipt

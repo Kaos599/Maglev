@@ -41,8 +41,8 @@ export function planText(a: Pick<DebridAccount, 'plan' | 'premiumUntil' | 'isTri
 }
 
 /** What the service said about a saved key when its answer did not settle the check, or null. */
-export function accountCheckProblem(a: DebridAccount | null | undefined): { title: string; body: string } | null {
-  return a?.connected && a.state === 'checking' && a.checkError ? accountCheckCopy(a.checkError, a.service) : null;
+export function accountCheckProblem(a: DebridAccount | null | undefined, vpnOnly = false): { title: string; body: string } | null {
+  return a?.connected && a.state === 'checking' && a.checkError ? accountCheckCopy(a.checkError, a.service, { vpnOnly }) : null;
 }
 
 /** A service's line in the picker sheet: "Connected · Free plan". */

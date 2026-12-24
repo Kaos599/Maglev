@@ -25,6 +25,33 @@ internal object DebridDestination {
         return path.takeIf { valid(it) && folder.endsWith("/$it") }
     }
 
+    /** The preference names a debrid destination is saved under: the picked folder, and the folders made in it. */
+    const val TREE = "debrid_tree:"
+    const val BATCH_TREE = "batch_tree:"
+    const val BATCH_ROOT = "batch_root:"
+    const val BATCH_DOCUMENT = "batch_doc:"
+
+    /**
+     * The receipts among [saved] that nothing in the engine's list can ask for any more. A job may still start a file
+     * while it is in the list, ended or not. [rows] are the downloads and torrents: a download outlives its job and keeps
+     * the job's ID, and its copy can still be tried again. Nothing is unused while a job does not say where it saves.
+     */
+    fun unusedReceipts(saved: Collection<String>, jobs: List<Map<String, Any?>>, rows: List<Map<String, Any?>>): Set<String> {
+        if (jobs.any { it["folder"] !is String }) return emptySet()
+        val trees = (jobs + rows).flatMap { listOf(it["folder"], it["output_folder"]) }.filterIsInstance<String>()
+            .filter { "/.debrid/" in it }.map { it.substringAfter("/.debrid/").substringBefore('/') }.toSet()
+        val batches = (jobs.map { it["id"] } + rows.flatMap { listOf(it["debrid_job_id"], it["debrid_batch_id"]) }).toSet()
+        return saved.filterTo(HashSet()) { name ->
+            when {
+                name.startsWith(TREE) -> name.removePrefix(TREE) !in trees
+                // A folder below the torrent's own is saved as the job's ID and the path to it.
+                listOf(BATCH_TREE, BATCH_ROOT, BATCH_DOCUMENT).any(name::startsWith) ->
+                    name.substringAfter(':').substringBefore('/') !in batches
+                else -> false
+            }
+        }
+    }
+
     /** Resolve from the full listing's root, even when the user picked a single nested file. */
     fun root(folder: String, relative: String): String =
         folder.removeSuffix(relative) + relative.substringBefore('/')

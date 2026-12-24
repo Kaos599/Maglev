@@ -223,8 +223,7 @@ pub fn map_error(status: u16, error: Option<&str>, not_available: Option<&str>) 
             DebridCode::Failed
         } else {
             match status {
-                // Current clients read 401 and 403 as a refused key.
-                401 | 403 => DebridCode::SignIn,
+                // 401 is a refused key. A 403 that does not name the key can come from a proxy, so it is no refusal.
                 404 => DebridCode::Gone,
                 s => code_from_status(s),
             }
@@ -530,7 +529,10 @@ mod tests {
         assert_eq!(e(401, "<html>"), DebridCode::Unavailable);
         assert_eq!(e(403, "<html>"), DebridCode::Unavailable);
         assert_eq!(e(401, "{}"), DebridCode::SignIn);
-        assert_eq!(e(403, "{}"), DebridCode::SignIn);
+        // A 403 with no word about the key can come from something in between, so it says nothing about the key.
+        assert_eq!(e(403, "{}"), DebridCode::Unknown);
+        assert_eq!(e(403, r#"{"message":"Forbidden"}"#), DebridCode::Unknown);
+        assert_eq!(e(403, r#"{"error":"NOAUTH"}"#), DebridCode::SignIn);
         assert_eq!(e(200, r#"{"not_available":"premium"}"#), DebridCode::Plan);
         assert_eq!(e(200, r#"{"not_available":"links"}"#), DebridCode::Limit);
         assert_eq!(e(200, r#"{"not_available":"cloud"}"#), DebridCode::Limit);

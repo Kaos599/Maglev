@@ -111,6 +111,6 @@ Something went wrong. Try again, or download it directly.
 
 <h3 id="debrid-unknown-premiumize">Couldn't confirm the Premiumize response</h3>
 
-Check your Premiumize account before sending this torrent again. It may already be there.
+Check your Premiumize account. If the torrent isn't there, remove it here and add it again.
 
 <p class="maglev-err-code">Code: <code>DEBRID_UNKNOWN</code></p>

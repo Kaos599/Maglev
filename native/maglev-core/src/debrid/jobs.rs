@@ -148,6 +148,8 @@ struct Inner {
 const NO_KEY_GRACE_MS: i64 = 20_000;
 /// Removal answers that are not a "no": the copy comes off after this many tries, or the job says it stays.
 const REMOVE_TRIES: u32 = 5;
+/// Pages from something between Maglev and the service before a removal is given up: about two hours of trying.
+const REMOVE_PAGE_TRIES: u32 = 24;
 /// A job waiting on the service with no progress for this long fails, and a copy Maglev added comes off. A status
 /// word Maglev doesn't know, a magnet nobody shares or a finished torrent the service never lists links for would
 /// otherwise be polled forever. Two days matches how long the closed-app checks keep going without progress.
@@ -2198,19 +2200,34 @@ impl DebridJobs {
         }
     }
 
-    /// A removal that failed. A rejected key or a busy service is handled like any other call. Anything else (an email
-    /// confirmation, a refused network, a page that is not the service's) is tried again with a growing wait: a copy
-    /// taken only to look is never asked about while it is still on the service, and a copy that stays after
-    /// `REMOVE_TRIES` is recorded so the app can say so.
+    /// A removal that failed. A rejected key and a service that is away are handled like any other call, for as long as
+    /// it takes. Any other answer is tried again with a growing wait, and a copy that is still there at the end is
+    /// recorded so the app can say so: after `REMOVE_TRIES` answers of the service itself (an email confirmation, a
+    /// refused network), or after `REMOVE_PAGE_TRIES` pages from something in between, which say nothing about the
+    /// copy. A copy taken only to look has no such end: it is never asked about while it is still on the service.
     fn on_remove_error(&self, job: &Job, e: DebridError, now: i64, tok: &Token) {
+        let give_up = |j: &mut Job, pol: &Policy| {
+            Self::clear_backoff(j);
+            j.apply(Event::Removed, pol);
+            j.still_on_service = true;
+        };
         match e.code {
+            DebridCode::Unavailable if e.is_from_between() => {
+                self.with_current(&job.id, Some(tok), |j, pol| {
+                    j.remove_pages += 1;
+                    if j.remove_pages >= REMOVE_PAGE_TRIES && j.phase != Phase::Dropping {
+                        give_up(j, pol);
+                    } else {
+                        self.transient(j, &e, now);
+                    }
+                });
+            }
             DebridCode::SignIn | DebridCode::Unavailable => self.on_error(&job.id, e, now, Some(tok)),
             _ => {
                 self.with_current(&job.id, Some(tok), |j, pol| {
                     j.failures += 1;
                     if j.failures >= REMOVE_TRIES && j.phase != Phase::Dropping {
-                        j.apply(Event::Removed, pol);
-                        j.still_on_service = true;
+                        give_up(j, pol);
                     } else {
                         j.retry_at_ms = Some(now + i64::from(j.failures.min(5)) * 60_000);
                     }
@@ -2325,9 +2342,15 @@ impl DebridJobs {
                     "can_add_files": self.can_extend(j, &pol) && (!j.phase.is_over() || !active.contains(&j.infohash)),
                     "retained_selection": j.retained_selection,
                     "added_at": j.added_at,
+                    "folder": j.folder,
                 })
             })
             .collect()
+    }
+
+    /// Entries of the job file this version can't read. They may hold a job of a newer version, folder included.
+    pub fn unread(&self) -> usize {
+        self.inner.lock().kept.len()
     }
 
     /// `debridAccounts` of the snapshot: Kotlin learns about a bad key here and saves the mark. `unfinished` counts the
@@ -6509,6 +6532,37 @@ mod tests {
         assert!(j.still_on_service);
     }
 
+    // A page from something in between says nothing about the copy, so it gets more time than a refusal. It still ends.
+    #[tokio::test]
+    async fn a_removal_answered_only_by_pages_ends_with_the_copy_recorded() {
+        let r = rig("remove-pages");
+        r.jobs.set_token(Service::AllDebrid, KEY);
+        r.jobs.note_account(Service::AllDebrid, "owner");
+        let id = r.jobs.add(MAGNET, Service::AllDebrid, AddOptions::default(), 100).unwrap();
+        r.jobs.with(&id, |j, _| {
+            j.phase = Phase::Cleaning;
+            j.service_id = Some("77".into());
+            j.added_by_maglev = true;
+        });
+        // No connection for a long time, then a service that is down. Neither counts against the removal.
+        for _ in 0..REMOVE_PAGE_TRIES {
+            r.net.fail("alldebrid.magnet_delete", DebridError::unreachable(Service::AllDebrid));
+            rd_reply(&r, "alldebrid.magnet_delete", 503, "<html>down</html>");
+        }
+        ticks(&r, 2 * REMOVE_PAGE_TRIES as usize).await;
+        assert_eq!(only_job(&r).phase, Phase::Cleaning);
+        for status in [200, 403, 404].into_iter().cycle().take(REMOVE_PAGE_TRIES as usize) {
+            rd_reply(&r, "alldebrid.magnet_delete", status, "<html>Checking your browser</html>");
+        }
+        ticks(&r, REMOVE_PAGE_TRIES as usize - 1).await;
+        assert_eq!(only_job(&r).phase, Phase::Cleaning);
+        ticks(&r, 1).await;
+        let j = only_job(&r);
+        assert_eq!(j.phase, Phase::Done);
+        assert!(j.still_on_service && j.error.is_none() && j.remove_pages == 0);
+        assert_eq!(r.net.count("alldebrid.magnet_delete"), 3 * REMOVE_PAGE_TRIES as usize);
+    }
+
     #[tokio::test]
     async fn a_look_only_copy_that_cannot_be_removed_never_asks() {
         let r = rig("m1-dropping");
@@ -6782,6 +6836,21 @@ mod tests {
         r.jobs.set_token(Service::TorBox, KEY);
         r.jobs.add(MAGNET, Service::TorBox, AddOptions::default(), 100).unwrap();
         assert!(std::fs::read_to_string(store::path_in(&r.dir)).unwrap().contains("dj_new"));
+    }
+
+    // Android drops the folder receipts no job can use any more. It needs every job's folder for that, and has to know
+    // when an entry of a newer version may hold one it can't see.
+    #[tokio::test]
+    async fn the_snapshot_says_where_each_job_saves_and_what_could_not_be_read() {
+        let d = tmp("folder-view");
+        std::fs::write(store::path_in(&d), r#"{"version":1,"jobs":[{"id":"dj_new","service":"somewhere-else"}]}"#).unwrap();
+        let r = rig_in(d, Settings::default());
+        r.jobs.set_token(Service::TorBox, KEY);
+        let opts = AddOptions { folder: Some("/stage/.debrid/receipt".into()), ..AddOptions::default() };
+        r.jobs.add(MAGNET, Service::TorBox, opts, 100).unwrap();
+        assert_eq!(r.jobs.snapshots(1)[0]["folder"], "/stage/.debrid/receipt");
+        assert_eq!(r.jobs.unread(), 1);
+        assert_eq!(rig("folder-view-clean").jobs.unread(), 0);
     }
 
     fn file(path: &str) -> JobFile {

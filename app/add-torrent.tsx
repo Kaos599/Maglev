@@ -1130,7 +1130,7 @@ export default function AddTorrentScreen() {
     // Signing in again does not help a plan the service refuses to apps: say that instead.
     const waitingAccount = accounts.find((a) => a.service === view.service);
     const freePlan = view.state === 'blocked' && waitingAccount && isFreeTorBox(waitingAccount) ? debridErrorCopy('DEBRID_PLAN_NO_APPS', view.service) : null;
-    const checkProblem = !accountsFailed && !freePlan ? accountCheckProblem(waitingAccount) : null;
+    const checkProblem = !accountsFailed && !freePlan ? accountCheckProblem(waitingAccount, settings.network.vpnOnly) : null;
     const checkingAccount = !accountsFailed && !freePlan && !checkProblem && waitingAccount?.state === 'checking';
     return (
       <Screen title="Add torrent" onBack={close} scroll contentStyle={styles.inputContent}>

@@ -58,6 +58,7 @@ object DebridTokenStore {
     private const val BAD_PREFIX = "bad_"
     private const val ACCOUNT_PREFIX = "acct_"
     private const val PAIR_PREFIX = "pair_v1_"
+    private const val CHECK_PREFIX = "check_v1_"
 
     private val lock = Any()
 
@@ -237,6 +238,40 @@ object DebridTokenStore {
 
     internal data class UnprovenRead(val sealed: String, val key: Read)
 
+    /** What the service last said about an unproven key without settling whose it is, and when (wall clock, ms). */
+    internal data class LastCheck(val code: String, val at: Long)
+
+    /**
+     * Keeps the service's last answer about the unproven key, so a new process does not ask again too soon. Null when
+     * the service was not reached. It is saved with a proof of the key it is about, so it never counts for another.
+     */
+    internal fun saveCheck(p: SharedPreferences, service: DebridService, code: String?, now: Long) {
+        val name = CHECK_PREFIX + service.wire
+        val sealed = unprovenKey(p, service)
+        if (code == null || sealed == null) {
+            if (p.contains(name)) p.edit().remove(name).apply()
+        } else {
+            p.edit().putString(name, "$now $code ${pairProof(service, sealed, code)}").apply()
+        }
+    }
+
+    internal fun lastCheck(p: SharedPreferences, service: DebridService, now: Long): LastCheck? {
+        val sealed = unprovenKey(p, service) ?: return null
+        val (at, code, proof) = p.getString(CHECK_PREFIX + service.wire, null)?.split(' ')?.takeIf { it.size == 3 } ?: return null
+        val time = at.toLongOrNull() ?: return null
+        if (proof != pairProof(service, sealed, code)) return null
+        if (time <= now) return LastCheck(code, time)
+        // The clock was set back. Counted from now on, or the wait would last until the old date comes round.
+        saveCheck(p, service, code, now)
+        return LastCheck(code, now)
+    }
+
+    internal fun saveCheck(c: Context, service: DebridService, code: String?) =
+        synchronized(lock) { saveCheck(prefs(c), service, code, System.currentTimeMillis()) }
+
+    internal fun lastCheck(c: Context, service: DebridService): LastCheck? =
+        synchronized(lock) { lastCheck(prefs(c), service, System.currentTimeMillis()) }
+
     internal fun isUnproven(c: Context, service: DebridService): Boolean = synchronized(lock) {
         unprovenKey(prefs(c), service) != null
     }
@@ -265,7 +300,8 @@ object DebridTokenStore {
 
     private fun forgetLocked(c: Context, service: DebridService) {
         prefs(c).edit().remove(KEY_PREFIX + service.wire).remove(BAD_PREFIX + service.wire)
-            .remove(ACCOUNT_PREFIX + service.wire).remove(PAIR_PREFIX + service.wire).apply()
+            .remove(ACCOUNT_PREFIX + service.wire).remove(PAIR_PREFIX + service.wire)
+            .remove(CHECK_PREFIX + service.wire).apply()
     }
 
     /** What the service last said about the account (name, plan, end date): never the key. JSON text. */

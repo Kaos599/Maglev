@@ -203,7 +203,7 @@ globalThis.__fake = { Platform: { OS: 'android' }, native };
       clearTimeout() {}, // A timer already queued can still run.
       randomUUID: () => String(++ids),
       haptic() {}, showNotice() {}, onChanged() {}, onClose: () => { closed++; },
-      connected: false, name: 'TorBox', service: 'torbox', DEFAULT_POLL_SEC: 5,
+      connected: false, name: 'TorBox', service: 'torbox', vpnOnly: false, DEFAULT_POLL_SEC: 5,
       maglevEngine: {
         debridConnectStart: async (_, id) => {
           starts.push(id);

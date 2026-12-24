@@ -131,6 +131,10 @@ pub(super) struct RetainedCopy {
     pub service_id: Option<String>,
 }
 
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
 /// One torrent sent to one service. Never holds a token, a direct link or a `requestdl` URL.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -175,6 +179,9 @@ pub struct Job {
     pub error: Option<JobError>,
     pub retry_at_ms: Option<i64>,
     pub failures: u32,
+    /// Answers to this copy's removal that came from something between Maglev and the service.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub remove_pages: u32,
     pub added_at: i64,
     pub cloud_progress: Option<f64>,
     pub no_peers: bool,
@@ -222,6 +229,7 @@ impl Default for Job {
             error: None,
             retry_at_ms: None,
             failures: 0,
+            remove_pages: 0,
             added_at: 0,
             cloud_progress: None,
             no_peers: false,
@@ -340,6 +348,7 @@ impl Job {
         self.premiumize_account = None;
         self.create_settled();
         self.still_on_service = false;
+        self.remove_pages = 0;
     }
 
     /// Apply one event. `true` when it fit the phase and the record changed.
@@ -562,6 +571,7 @@ impl Job {
             }
             // No usable token: a look-only copy waits for "Sign in again"; the others end and leave the copy.
             Event::RemoveSkipped if p.is_removing() => {
+                self.remove_pages = 0;
                 if p == Dropping {
                     self.phase = SignIn;
                 } else {

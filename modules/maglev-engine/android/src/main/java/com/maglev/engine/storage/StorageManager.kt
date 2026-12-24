@@ -247,6 +247,24 @@ object StorageManager {
         copiedCache = next
     }
 
+    /** Receipts saved by this process. Their job may not be in the engine's list yet. */
+    private val newReceipts: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+    /**
+     * Forgets the folder receipts of debrid jobs that are gone: once per process, with the engine's whole list. A receipt
+     * is noted in [newReceipts] before it is saved, so one that is on file and not noted is from an earlier run.
+     */
+    @Synchronized
+    internal fun forgetUnusedReceipts(context: Context, jobs: List<Map<String, Any?>>, rows: List<Map<String, Any?>>): Int {
+        val p = prefs(context)
+        val unused = DebridDestination.unusedReceipts(p.all.keys.toList(), jobs, rows) - newReceipts
+        if (unused.isEmpty()) return 0
+        val ed = p.edit()
+        unused.forEach { ed.remove(it) }
+        ed.apply()
+        return unused.size
+    }
+
     /** Commit the grant before native admission. The job and every child persist this private path. */
     internal fun debridFolder(context: Context, requested: String? = null): String? {
         if (!requested.isNullOrBlank() && !isStagingPath(context, requested)) return requested
@@ -256,21 +274,24 @@ object StorageManager {
         val tree = target.treeUri ?: return null
         if (!SafStorageManager.hasPersistedPermission(context, android.net.Uri.parse(tree))) return null
         val key = java.util.UUID.randomUUID().toString()
-        if (!prefs(context).edit().putString("debrid_tree:$key", tree).commit()) return null
+        newReceipts += DebridDestination.TREE + key
+        if (!prefs(context).edit().putString(DebridDestination.TREE + key, tree).commit()) return null
         return File(target.path, ".debrid/$key").absolutePath
     }
 
     internal fun debridTree(context: Context, folder: String, fallback: String?): String? =
         DebridDestination.admittedTree(stagingDir(context).absolutePath, folder, fallback) {
-            prefs(context).getString("debrid_tree:$it", null)
+            prefs(context).getString(DebridDestination.TREE + it, null)
         }
+
+    private fun batchNames(job: String) =
+        listOf(DebridDestination.BATCH_TREE + job, DebridDestination.BATCH_ROOT + job, DebridDestination.BATCH_DOCUMENT + job)
 
     /** Bound before writing the first child. Only the job ID is shared by all its receipts. */
     internal fun batchBinding(context: Context, job: String): DebridDestination.Binding? {
         val p = prefs(context)
-        val tree = p.getString("batch_tree:$job", null) ?: return null
-        return DebridDestination.Binding(tree, p.getString("batch_root:$job", null).orEmpty(),
-            p.getString("batch_doc:$job", null).orEmpty())
+        val (tree, root, document) = batchNames(job).map { p.getString(it, null) }
+        return DebridDestination.Binding(tree ?: return null, root.orEmpty(), document.orEmpty())
     }
 
     /** Called on IO. A competing worker may already have bound this job to a different tree. */
@@ -278,10 +299,11 @@ object StorageManager {
     internal fun bindBatch(context: Context, job: String, binding: DebridDestination.Binding): Boolean {
         batchBinding(context, job)?.let { return it == binding }
         val p = prefs(context)
-        if (p.edit().putString("batch_tree:$job", binding.tree).putString("batch_root:$job", binding.root)
-                .putString("batch_doc:$job", binding.document).commit()) return true
+        val (tree, root, document) = batchNames(job)
+        newReceipts += listOf(tree, root, document)
+        if (p.edit().putString(tree, binding.tree).putString(root, binding.root).putString(document, binding.document).commit()) return true
         // A failed commit can still update the in-memory preferences.
-        p.edit().remove("batch_tree:$job").remove("batch_root:$job").remove("batch_doc:$job").commit()
+        p.edit().remove(tree).remove(root).remove(document).commit()
         return false
     }
 

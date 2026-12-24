@@ -60,11 +60,14 @@ export function debridErrorCopy(code: string, service: DebridService, opts: { vp
 /**
  * What a service said about a saved key when its answer did not settle whose key it is. The screens show it with
  * "Check again" and a new sign-in. The words for a torrent don't fit here, so only the two answers the user can act on
- * keep their own.
+ * keep their own. `vpnOnly`: Maglev's own setting is what keeps the phone on a VPN, so that is what to change.
  */
-export function accountCheckCopy(code: string, service: DebridService): { title: string; body: string } {
+export function accountCheckCopy(code: string, service: DebridService, opts: { vpnOnly?: boolean } = {}): { title: string; body: string } {
   if (code === 'DEBRID_CONFIRM' || code === 'DEBRID_NETWORK_REFUSED') {
     const { title, body } = serviceErrorCopy(code, service, {});
+    if (code === 'DEBRID_NETWORK_REFUSED' && opts.vpnOnly) {
+      return { title, body: 'Try another VPN server, or turn off "Only download over a VPN" in Settings and leave your VPN.' };
+    }
     return { title, body };
   }
   const n = DEBRID_NAMES[service];

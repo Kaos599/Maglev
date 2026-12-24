@@ -1250,6 +1250,12 @@ object EngineHost {
         // An answer without the key, or an empty list (the engine may answer before its saved downloads are loaded), says
         // nothing about where songs are: the sweep waits for a list with downloads in it.
         if (!lyricsTempSwept && res.containsKey("downloads") && downloads.isNotEmpty()) ctx?.let { c -> sweepLyricsTemp(c, downloads) }
+        // The engine reads its saved downloads and jobs before it answers, so this list is whole. An answer without the
+        // keys, or with jobs it could not read, says nothing about which folders are still needed.
+        if (!receiptsSwept && res.containsKey("downloads") && res.containsKey("debrid_jobs") && (res["debrid_jobs_unread"] as? Number)?.toInt() == 0) {
+            receiptsSwept = true
+            ctx?.let { StorageManager.forgetUnusedReceipts(it, Json.list(res["debrid_jobs"]), downloads + torrents) }
+        }
         ctx?.let { c -> com.maglev.engine.videosites.LyricsStaging.place(c, downloads) { StorageManager.copiedUri(c, DL_PREFIX + it) } }
         freeStagedAtSeedLimit(torrents)
         checkAutoExit(transfers)
@@ -3643,6 +3649,9 @@ object EngineHost {
 
     /** The lyrics copies an earlier run left are cleared once per process (see [sweepLyricsTemp]). Under the poll lock. */
     private var lyricsTempSwept = false
+
+    /** The folder receipts of debrid jobs that are gone are cleared once per process. Under the poll lock. */
+    private var receiptsSwept = false
 
     /**
      * Deletes the `.<id>.lyrics.tmp` copies an app that died mid-way left beside songs: in every listed download's folder,

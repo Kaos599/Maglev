@@ -106,6 +106,6 @@ Code: DEBRID_UNKNOWN
 
 ### Couldn't confirm the Premiumize response
 
-Check your Premiumize account before sending this torrent again. It may already be there.
+Check your Premiumize account. If the torrent isn't there, remove it here and add it again.
 
 Code: DEBRID_UNKNOWN

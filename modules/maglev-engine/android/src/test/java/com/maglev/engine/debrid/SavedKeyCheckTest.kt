@@ -107,6 +107,43 @@ class SavedKeyCheckTest {
         assertTrue(p.due(0))
     }
 
+    // The background work starts a new process every 15 minutes. Asking in each one would send the user an email each time.
+    @Test fun anAnswerIsRememberedAcrossARestart() {
+        val disk = DebridPreferenceDisk(legacy)
+        val hour = 60 * 60_000L
+        disk.open().let { DebridTokenStore.saveCheck(it, service, "DEBRID_CONFIRM", 10 * hour); it.edit().commit() }
+        val p = disk.open()
+        assertEquals(DebridTokenStore.LastCheck("DEBRID_CONFIRM", 10 * hour), DebridTokenStore.lastCheck(p, service, 11 * hour))
+        assertEquals(5 * hour, SavedKeyCheck.waitLeft("DEBRID_CONFIRM", 10 * hour, 11 * hour))
+        assertEquals(0L, SavedKeyCheck.waitLeft("DEBRID_CONFIRM", 10 * hour, 17 * hour))
+        // Nothing is emailed for these, so they are asked again as often as before.
+        assertEquals(CheckPacer.LONGEST_WAIT_MS, SavedKeyCheck.waitLeft("DEBRID_UNKNOWN", hour, hour))
+        assertEquals(0L, SavedKeyCheck.waitLeft("DEBRID_UNKNOWN", hour, 2 * hour))
+
+        val pacer = CheckPacer()
+        pacer.resume(1_000, 5 * hour)
+        assertFalse(pacer.due(1_000 + 5 * hour - 1))
+        assertTrue("opening the app does not wait", pacer.due(1_001, skipWait = true))
+    }
+
+    @Test fun aRememberedAnswerBelongsToThatKeyOnly() {
+        fun saved() = DebridPreferenceDisk(legacy).open().also { DebridTokenStore.saveCheck(it, service, "DEBRID_CONFIRM", 100) }
+        assertEquals("DEBRID_CONFIRM", DebridTokenStore.lastCheck(saved(), service, 200)?.code)
+        // The service could not be reached the next time: the old answer is no longer why it waits.
+        assertEquals(null, saved().also { DebridTokenStore.saveCheck(it, service, null, 150) }.let { DebridTokenStore.lastCheck(it, service, 200) })
+        // A new sign-in, a proven key, a refused key and another key all end it.
+        for (end in listOf<(android.content.SharedPreferences) -> Unit>(
+            { DebridTokenStore.saveSealed(it, service, "sealed-new", """{"account_id":"B"}""") },
+            { DebridTokenStore.proveKey(it, service, "sealed-old", """{"account_id":"A"}""") },
+            { DebridTokenStore.refuseUnproven(it, service, "sealed-old") },
+            { it.edit().putString("key_torbox", "sealed-other").commit() },
+        )) assertEquals(null, saved().also(end).let { DebridTokenStore.lastCheck(it, service, 200) })
+        // The clock was set back since: the wait starts again from now and can't last until the old date.
+        val p = saved()
+        assertEquals(50L, DebridTokenStore.lastCheck(p, service, 50)?.at)
+        assertEquals(50L, DebridTokenStore.lastCheck(p, service, 90)?.at)
+    }
+
     // The service can name another account for a saved key than the one beside it. The saved proof is dropped, and the
     // same check settles whose key it is.
     @Test fun aRefreshThatNamesAnotherAccountLeavesAKeyToCheck() {

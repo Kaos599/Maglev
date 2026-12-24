@@ -462,7 +462,7 @@ One token bucket per service in `client.rs`:
 | Offcloud | 10 a second, 60 a minute | none published |
 | Premiumize | 10 a second, 60 a minute | none published (`rate_limit_reached` when too fast) **[V]** |
 
-A 429, 503 or 5xx: wait `Retry-After` (seconds; capped at 10 minutes, as `rules::parse_retry_after` does), else 5 s, 15 s, 60 s, 5 min, then every 5 min, with jitter. The job keeps its phase and shows "TorBox isn't answering. Trying again in 2 min." after the second failure. `MAINTENANCE` and `AUTH_UNAVAILABLE` are treated the same way; they say nothing about the token. So is any reply that isn't JSON, whatever its status: a firewall, a captcha page or a network's sign-in page answered in the service's place. Only a 401 with an empty body still means a refused key.
+A 429, 503 or 5xx: wait `Retry-After` (seconds; capped at 10 minutes, as `rules::parse_retry_after` does), else 5 s, 15 s, 60 s, 5 min, then every 5 min, with jitter. The job keeps its phase and shows "TorBox isn't answering. Trying again in 2 min." after the second failure. `MAINTENANCE` and `AUTH_UNAVAILABLE` are treated the same way; they say nothing about the token. So is any reply that isn't JSON, whatever its status: a firewall, a captcha page or a network's sign-in page answered in the service's place. Only a 401 with an empty body still means a refused key. A removal that gets nothing but such pages is given up after 24 of them, about two hours, and the job says its copy is still on the service.
 
 Timeouts: connect 10 s, a whole call 30 s, a .torrent upload 60 s.
 

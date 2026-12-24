@@ -157,6 +157,7 @@ export default function DebridSettings() {
           visible={open === service}
           service={service}
           account={by(service)}
+          vpnOnly={settings.network.vpnOnly}
           onClose={() => setOpen(null)}
           onChanged={() => void reload()}
         />

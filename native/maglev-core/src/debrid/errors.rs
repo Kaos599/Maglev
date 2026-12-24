@@ -146,6 +146,12 @@ impl DebridError {
         DebridError::new(service, DebridCode::Unavailable, None, None)
     }
 
+    /// The answer came from something between Maglev and the service (a firewall's page, a network's own sign-in page),
+    /// see `HttpReply::not_json`. No answer at all, a rate limit or a 5xx is the service being away instead.
+    pub fn is_from_between(&self) -> bool {
+        self.code == DebridCode::Unavailable && self.service_code.is_none() && self.http_status.is_some_and(|s| s < 500 && s != 429)
+    }
+
     /// The service looked at the request and said no for good: trying the same thing again will not change the answer.
     /// A rejected key, a busy service and an answer Maglev could not read are not refusals.
     pub fn refuses_add(&self) -> bool {

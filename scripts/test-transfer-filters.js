@@ -219,6 +219,12 @@ async function main() {
     const say = (code, service = 'alldebrid') => dc.accountCheckCopy?.(code, service) ?? { title: '', body: '' };
     check('a saved key the service wants confirmed says to open the email', /confirm this sign-in/.test(say('DEBRID_CONFIRM').title) && /email/.test(say('DEBRID_CONFIRM').body));
     check('a saved key on a refused network says which network to leave', /doesn't allow this network/.test(say('DEBRID_NETWORK_REFUSED').title) && /VPN/.test(say('DEBRID_NETWORK_REFUSED').body));
+    {
+      const vpn = ['alldebrid', 'realdebrid'].map((s) => dc.accountCheckCopy?.('DEBRID_NETWORK_REFUSED', s, { vpnOnly: true })?.body ?? '');
+      check('with VPN only on, a refused network does not ask for the VPN to be turned off', vpn.every((b) => /Only download over a VPN/.test(b) && !/turn off your VPN/i.test(b)));
+      // A sign-in has nothing to download.
+      check('the VPN only words for an account do not offer a download', vpn.every((b) => b && !/download it|directly/i.test(b)));
+    }
     // The words for a torrent ("remove it here and add it again") make no sense for an account.
     check('any other answer about a saved key offers another check and a new sign-in', ['torbox', 'alldebrid', 'realdebrid', 'offcloud', 'premiumize'].every((s) =>
       ['DEBRID_UNKNOWN', 'DEBRID_PLAN', 'SOMETHING_NEW'].every((code) => /account/.test(say(code, s).title) && /check again/i.test(say(code, s).body) && /sign in again/i.test(say(code, s).body) && !/torrent/i.test(say(code, s).body))));

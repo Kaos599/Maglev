@@ -38,6 +38,7 @@ export function DebridAccountSheet({
   visible,
   service,
   account,
+  vpnOnly,
   onClose,
   onChanged,
 }: {
@@ -45,6 +46,8 @@ export function DebridAccountSheet({
   service: DebridService;
   /** What the page knows about this service; `null` before it has loaded. */
   account: DebridAccount | null;
+  /** "Only download over a VPN" is on: a service that refuses this network needs other words. */
+  vpnOnly: boolean;
   onClose: () => void;
   /** The account changed (connected or disconnected): the page reloads. */
   onChanged: () => void;
@@ -66,7 +69,7 @@ export function DebridAccountSheet({
   const askInFlight = useRef(false);
   // An account Maglev is still checking is not signed out: the sheet shows it, and Disconnect works.
   const connected = !!account?.connected && account.state !== 'sign_in' && !(checking && replacing);
-  const checkProblem = checking && account.checkError ? accountCheckCopy(account.checkError, service) : null;
+  const checkProblem = checking && account.checkError ? accountCheckCopy(account.checkError, service, { vpnOnly }) : null;
   const [view, setView] = useState<View_>('start');
   const [session, setSession] = useState<(DebridConnectStart & { attempt: SignInAttempt }) | null>(null);
   const [attempt, setAttempt] = useState<SignInAttempt | null>(null);
@@ -152,7 +155,7 @@ export function DebridAccountSheet({
   const fail = useCallback(
     (code: EngineErrorCode | string) => {
       if (code === 'DEBRID_CONFIRM' || code === 'DEBRID_NETWORK_REFUSED' || code === 'DEBRID_ACCOUNT_CLOSED') {
-        const c = debridErrorCopy(code, service);
+        const c = code === 'DEBRID_NETWORK_REFUSED' ? accountCheckCopy(code, service, { vpnOnly }) : debridErrorCopy(code, service);
         setProblem('refused');
         setProblemText(`${c.title}. ${c.body}`);
       } else {
@@ -160,7 +163,7 @@ export function DebridAccountSheet({
         setProblemText(null);
       }
     },
-    [service],
+    [service, vpnOnly],
   );
 
   const start = async () => {

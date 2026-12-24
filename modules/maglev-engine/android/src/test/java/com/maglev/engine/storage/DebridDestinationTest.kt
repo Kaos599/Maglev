@@ -106,6 +106,29 @@ class DebridDestinationTest {
         assertNull(DebridDestination.relative(mapOf("folder" to "/stage/.debrid/batch", "debrid_job_id" to "j"), "/stage"))
     }
 
+    // A receipt goes only when no job and no download could still ask for it. A detached download keeps the batch.
+    @Test fun receiptsNobodyCanUseAnyMoreAreFound() {
+        fun batch(job: String) = listOf("batch_tree:$job", "batch_root:$job", "batch_doc:$job")
+        val kept = listOf("debrid_tree:waiting", "debrid_tree:child", "debrid_tree:torrent") +
+            batch("dj_waiting") + batch("dj_waiting/Season") + batch("dj_gone_job") + batch("dj_linked/Show/Season")
+        val ended = listOf("debrid_tree:ended", "debrid_tree:wait") + batch("dj_ended") + batch("dj_ended/Season") + batch("dj_wait")
+        val others = listOf("copied", "copied_uri:dl_1", "tree_uri")
+        val jobs = listOf(
+            mapOf("id" to "dj_waiting", "folder" to "/stage/.debrid/waiting"),
+            mapOf("id" to "dj_plain", "folder" to "/storage/emulated/0/Download/Maglev"),
+        )
+        val rows = listOf(
+            mapOf("debrid_batch_id" to "dj_gone_job", "folder" to "/stage/.debrid/child/Show/Season"),
+            mapOf("debrid_job_id" to "dj_linked", "folder" to "/stage/Show"),
+            mapOf("output_folder" to "/stage/.debrid/torrent"),
+        )
+        fun unused(jobs: List<Map<String, Any?>>) = DebridDestination.unusedReceipts(kept + ended + others, jobs, rows)
+        assertEquals(ended.toSet(), unused(jobs))
+        // A job that does not say where it saves could need any of them.
+        assertEquals(emptySet<String>(), unused(jobs + mapOf("id" to "dj_new")))
+        assertEquals((kept + ended).toSet(), DebridDestination.unusedReceipts(kept + ended + others, emptyList(), emptyList()))
+    }
+
     @Test fun eachNestedIdentitySurvivesRestartAndAReplacedFolderIsRejected() {
         val receipts = mutableMapOf<String, DebridDestination.Binding>()
         var creates = 0
