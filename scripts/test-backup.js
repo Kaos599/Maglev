@@ -147,6 +147,12 @@ async function main() {
   check('Boost settings survive the backup round trip', JSON.stringify(b.settings.network.boost) === JSON.stringify(settings.network.boost));
   const noBoost = M.parseBackup(JSON.stringify({ format: 'maglev-backup', v: 1, settings: { version: 4, settings: { network: { wifiOnly: true } } } }));
   check('a backup without Boost reads as off, 1 GB, per day, day 1', noBoost.ok && JSON.stringify(noBoost.backup.settings.network.boost) === JSON.stringify(DEFAULT_SETTINGS.network.boost) && noBoost.backup.settings.network.boost.limitMb === 1000);
+  // The file keeps settings in a { version, settings } envelope, so the check for unusable sort folders must look inside it.
+  const clash = JSON.parse(E.serializeBackup(backup));
+  clash.settings.settings.storage.sortByType.folders = { ...clash.settings.settings.storage.sortByType.folders, videos: 'Same', music: 'Same' };
+  const clashed = M.parseBackup(JSON.stringify(clash));
+  check('a restored backup says which sort folders went back to their default', clashed.ok && (clashed.backup.resetSortFolders ?? []).length > 0, JSON.stringify(clashed.backup?.resetSortFolders));
+  check('a backup with usable sort folders reports none', parsed.ok && parsed.backup.resetSortFolders === undefined);
   const { toGovernance } = await import('../modules/maglev-engine/src/toNativeConfig.ts');
   const gb = toGovernance(settings).boost;
   check('governance carries Boost and whether a proxy is set', gb && gb.enabled === true && gb.limitMb === 2000 && gb.period === 'month' && gb.monthStartDay === 15 && gb.chargingOnly === true && gb.proxySet === true);
