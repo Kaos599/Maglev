@@ -64,9 +64,12 @@ Close == /\ selected # 0
          /\ frozen' = "off"
          /\ UNCHANGED <<seen, firstUsable, hint>>
 
+\* Another document replaces the page. A sheet that is open keeps its stream and the text it showed.
 Reset == /\ seen' = {} /\ firstUsable' = Empty /\ hint' = Empty
-         /\ selected' = 0 /\ edited' = FALSE /\ shown' = "closed"
-         /\ frozen' = "off"
+         /\ frozen' = IF selected # 0 /\ frozen = "off" THEN shown ELSE frozen
+         /\ shown' = IF Design = "departed" /\ selected # 0 /\ ~edited
+                     THEN "newPage" ELSE shown
+         /\ UNCHANGED <<selected, edited>>
 
 Next == \/ \E origin \in Origins, i \in Items, t \in Reports : Batch(origin, i, t, FALSE)
         \/ \E i \in seen, t \in (Reports \cup {"absent"}) : Batch("current", i, t, TRUE)

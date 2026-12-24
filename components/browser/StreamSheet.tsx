@@ -46,6 +46,8 @@ interface Props {
   /** The user approved this local-network address in Add a link. The probe and the download both need it. */
   allowLan?: boolean;
   mediaDiagnostics?: boolean;
+  /** Another page replaced the one the stream came from. The sheet stays, but nothing more is tried on its own. */
+  pageLeft?: boolean;
   onClose: () => void;
   /** Called instead of onClose after a download started (or was a duplicate). Defaults to onClose. */
   onStarted?: () => void;
@@ -54,7 +56,7 @@ interface Props {
 }
 
 /** Pick a quality (and audio language) of an HLS or DASH stream, then Start. */
-export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', allowLan = false, mediaDiagnostics = false, onClose, onStarted, onCopyLink }: Props) {
+export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', allowLan = false, mediaDiagnostics: diagnosticsAllowed = false, pageLeft = false, onClose, onStarted, onCopyLink }: Props) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { onMeteredNetwork } = useEngineState();
@@ -83,6 +85,12 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
   const editedRef = useRef(false);
   // The link and User-Agent the probe was answered with. The download must use the same pair.
   const accepted = useRef<{ url: string; userAgent: string } | null>(null);
+
+  // Read when each request goes out. A change to either must not start another read or clear the quality that was picked.
+  const diagnosticsNow = useRef(diagnosticsAllowed);
+  diagnosticsNow.current = diagnosticsAllowed;
+  const pageLeftNow = useRef(pageLeft);
+  pageLeftNow.current = pageLeft;
 
   const url = item?.url ?? null;
   const referer = item?.referer ?? null;
@@ -113,16 +121,22 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
     });
     setName(initial ? sanitizeFileName(initial) : '');
     accepted.current = null;
+    // Try again after the page has gone is a request of its own, so it gets a full round.
+    const alreadyLeft = pageLeftNow.current;
     void (async () => {
       const outcome = await probeStreamWithAgents(
         {
           headersFor: streamHeaders,
-          probeStream: (link, options) => probeStream(link, { ...options, mediaDiagnostics, listStreamQualities: true }),
+          probeStream: (link, options) => {
+            const mediaDiagnostics = diagnosticsNow.current;
+            return probeStream(link, { ...options, mediaDiagnostics, listStreamQualities: true });
+          },
           resolveFreshStreamLink,
           cookieFor: getCookies,
         },
         { url, pageUrl: item.pageUrl || pageUrl, referer, noReferer: item.noReferer, userAgents: userAgentCandidates(item, userAgent), settingsUa: userAgent, allowLan },
         () => mine !== token.current,
+        () => pageLeftNow.current && !alreadyLeft,
       );
       if (!outcome || mine !== token.current) return;
       const res = outcome.res;
@@ -165,7 +179,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
     };
     // The item object changes with every render of the parent; the link, a later-arriving referer, and a retry decide a new probe.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [url, referer, tries, probeStream, resolveFreshStreamLink, mediaDiagnostics]);
+  }, [url, referer, tries, probeStream, resolveFreshStreamLink]);
 
   useEffect(() => {
     if (!item || editedRef.current) return;

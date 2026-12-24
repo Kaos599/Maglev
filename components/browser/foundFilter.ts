@@ -36,7 +36,41 @@ export function mergeUserAgents(incoming: readonly string[] | undefined, previou
   return out.slice(0, MAX_USER_AGENTS);
 }
 
-export type SelectedStream = FoundItem & { selectedTab?: string; selectedDocument?: string; diagnosticTab?: string };
+/** What the quality sheet needs from the page its stream came from. */
+type StreamPage = { url: string; title: string; userAgent: string };
+type LivePage = { documentId?: string; url: string; title?: string; userAgent?: string };
+export type SelectedStream = FoundItem & {
+  selectedTab?: string;
+  selectedDocument?: string;
+  diagnosticTab?: string;
+  page?: StreamPage;
+  /** Another page replaced the one this stream came from while the sheet was open. */
+  pageLeft?: boolean;
+};
+
+/**
+ * Opens the quality sheet on a stream with its own copy of the page's details: an advert or a timed refresh can replace
+ * the page while the sheet is open. A stream handed over after its page was replaced takes no title from the new one.
+ */
+export function selectStream(item: FoundItem, tab: string, page: LivePage | null | undefined, diagnosticTab?: string): SelectedStream {
+  const showing = !!page && !isNewDocument(item.pageUrl, page.url);
+  return {
+    ...item,
+    selectedTab: tab,
+    selectedDocument: showing ? page.documentId : undefined,
+    diagnosticTab,
+    page: { url: page?.url ?? '', title: (showing && page.title) || '', userAgent: page?.userAgent ?? '' },
+  };
+}
+
+/** Follows the page a selected stream came from: its title can still arrive, and once it is replaced nothing else changes. */
+export function followStreamPage(selected: SelectedStream | null, tab: string, page: LivePage, replaced: boolean): SelectedStream | null {
+  if (!selected || selected.selectedTab !== tab || selected.pageLeft) return selected;
+  if (replaced) return { ...selected, pageLeft: true };
+  if (!selected.page || !page.documentId || selected.selectedDocument !== page.documentId) return selected;
+  const title = page.title ?? '';
+  return title === selected.page.title ? selected : { ...selected, page: { ...selected.page, title } };
+}
 
 /** A title can arrive after the sheet opened. Keep its original request and diagnostic consent intact. */
 export function withPlayerTitle(
