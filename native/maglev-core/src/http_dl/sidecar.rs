@@ -153,6 +153,10 @@ impl Sidecar {
 
     /// `save` up to the rename: written and flushed under a temp name, put in place by `Staged::commit`.
     pub fn stage(&self, path: &Path) -> std::io::Result<Staged> {
+        #[cfg(test)]
+        if path.parent().is_some_and(crate::moves::refusing::is_full) {
+            return Err(std::io::Error::from_raw_os_error(libc::ENOSPC));
+        }
         let bytes = serde_json::to_vec(self).map_err(std::io::Error::other)?;
         stage_atomic(path, &bytes)
     }
