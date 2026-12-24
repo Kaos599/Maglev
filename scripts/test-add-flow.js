@@ -186,6 +186,9 @@ async function recognised() {
   check('recognised: empty, text and magnets say nothing', recognisedLink('') === null && recognisedLink('hello world') === null && recognisedLink('magnet:?xt=urn:btih:abc') === null && recognisedLink('foo') === null);
   check('recognised: Add a link shows it as the field help', /help=\{recognised \? recognisedCopy\.line\(recognised\) : undefined\}/.test(fs.readFileSync('app/add-download.tsx', 'utf8')));
   check('recognised: Type a link (add-torrent) shows it too, with the kinds list when nothing is recognised', /: recognised \? recognisedCopy\.line\(recognised\) : '/.test(read('app/add-torrent.tsx')) && /help=\{params\.multiple \? 'One link on each line/.test(read('app/add-torrent.tsx')));
+  const addLink = read('app/add-download.tsx');
+  const toPhotos = addLink.slice(addLink.indexOf('if (info && info.photos.length > 0) {'), addLink.indexOf('if (info && info.options.length > 0) {'));
+  check('Back from a photo post finds the link field, not a read that ended', /setPhase\('input'\);[\s\S]*router\.push\(/.test(toPhotos));
   check('Back during the button settle is not followed by a jump to Transfers', /await settleMorph\(\);\s*if \(leftRef\.current\) return;/.test(read('app/add-download.tsx')) && /await settleMorph\(\);\s*if \(leftRef\.current\) return;/.test(read('app/download-options.tsx')));
 }
 
