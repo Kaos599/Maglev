@@ -1829,17 +1829,6 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
           ) : null}
         </PageSlot>
         </View>
-        {data.refused ? (
-          <View style={styles.floating}>
-            <Banner
-              tone="warning"
-              title={data.refused === 'ssl' ? banners.browser.sslRefused.title : banners.browser.localRefused.title}
-              body={data.refused === 'ssl' ? banners.browser.sslRefused.body : banners.browser.localRefused.body}
-              onDismiss={() => patch(activeId, (d) => void (d.refused = null))}
-              floating
-            />
-          </View>
-        ) : null}
         {blockedPage && hasPage ? (
           <BlockedPage
             url={blockedPage.url}
@@ -1887,6 +1876,18 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
               onOpen={() => setTrayOpen(true)}
               hint={hintShown ? foundHintText(foundCount) : null}
               beside={<ActiveDownloadChip onPress={openTransfers} />}
+            />
+          </View>
+        ) : null}
+        {/* After the Files button, which can sit in the same corner, so Dismiss is always on top. */}
+        {data.refused && !pageCovered ? (
+          <View style={styles.floating}>
+            <Banner
+              tone="warning"
+              title={data.refused === 'ssl' ? banners.browser.sslRefused.title : banners.browser.localRefused.title}
+              body={data.refused === 'ssl' ? banners.browser.sslRefused.body : banners.browser.localRefused.body}
+              onDismiss={() => patch(activeId, (d) => void (d.refused = null))}
+              floating
             />
           </View>
         ) : null}
