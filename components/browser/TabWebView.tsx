@@ -68,6 +68,7 @@ export interface TabWebViewProps {
   textZoom: number;
   /** Private browsing: the view bypasses the page cache. */
   privateMode: boolean;
+  mediaInspection: boolean;
   popupPolicy: PopupPolicy;
   popupAllowHosts: string[];
   /** Sites whose pop-ups are always refused. */
@@ -162,7 +163,7 @@ export function PageSlot({ slot, offset, pageWidth, pointerEvents, children }: P
  * ignores touches but stays mounted, so switching back is instant. A neighbour of the active tab is shown beside it
  * during a swipe, still paused (native `active` false) and without touches.
  */
-export const TabWebView = React.memo(function TabWebView({ id, url, urlSource, referrer, active, slot, offset, pageWidth, adBlock, allowAdsHosts, desktopMode, textZoom, privateMode, popupPolicy, popupAllowHosts, popupBlockHosts, redirectBlockHosts, redirectAllowPairs, pullToRefresh, blockThirdPartyCookies = true, httpsFirst = true, globalPrivacyControl = true, refreshColor, refreshBackground, appDark, darkPages, handlers: h, register }: TabWebViewProps) {
+export const TabWebView = React.memo(function TabWebView({ id, url, urlSource, referrer, active, slot, offset, pageWidth, adBlock, allowAdsHosts, desktopMode, textZoom, privateMode, mediaInspection, popupPolicy, popupAllowHosts, popupBlockHosts, redirectBlockHosts, redirectAllowPairs, pullToRefresh, blockThirdPartyCookies = true, httpsFirst = true, globalPrivacyControl = true, refreshColor, refreshBackground, appDark, darkPages, handlers: h, register }: TabWebViewProps) {
   const ref = useRef<MaglevBrowserRef>(null);
   useEffect(() => {
     register(id, ref);
@@ -204,6 +205,7 @@ export const TabWebView = React.memo(function TabWebView({ id, url, urlSource, r
       desktopMode={desktopMode}
       textZoom={textZoom}
       privateMode={privateMode}
+      mediaInspection={mediaInspection}
       popupPolicy={popupPolicy}
       popupAllowHosts={popupAllowHosts}
       popupBlockHosts={popupBlockHosts}

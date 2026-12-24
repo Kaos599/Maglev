@@ -31,12 +31,15 @@ data class FoundItem(
     val installer: Boolean = false,
     /** A typed file address: the download sends no Referer, even though another page was showing. */
     val noReferer: Boolean = false,
+    val playerTitle: String? = null,
+    /** An idle child declared this playlist. Wait for selection or independent evidence before probing. */
+    val provisional: Boolean = false,
 ) {
     fun toMap(): Map<String, Any?> = linkedMapOf(
         "id" to id, "url" to url, "kind" to kind, "mime" to mime, "ext" to ext, "name" to name,
         "size" to size?.toDouble(), "width" to width, "height" to height, "source" to source, "stream" to stream,
         "pageUrl" to pageUrl, "pageTitle" to pageTitle, "referer" to referer, "userAgent" to userAgent, "userAgents" to userAgents,
-        "noReferer" to noReferer,
+        "noReferer" to noReferer, "playerTitle" to playerTitle, "provisional" to provisional,
     )
 }
 
@@ -71,8 +74,14 @@ object FoundClassifier {
      * parameters (other query parameters stay, in order). Null for anything that isn't http or https
      * (so `blob:` and `data:` are skipped).
      */
-    fun normalize(url: String?): String? {
-        val m = urlRe.matchEntire(url?.trim() ?: return null) ?: return null
+    fun normalize(url: String?): String? = address(url?.trim(), navigation = false)
+
+    /** WebView can rewrite the authority. Navigation still needs the exact path and query. */
+    internal fun navigationAddress(url: String): String =
+        address(url, navigation = true) ?: url.substringBefore('#')
+
+    private fun address(url: String?, navigation: Boolean): String? {
+        val m = urlRe.matchEntire(url ?: return null) ?: return null
         val scheme = m.groupValues[1].lowercase()
         val authority = m.groupValues[2]
         if (authority.isEmpty()) return null
@@ -81,6 +90,10 @@ object FoundClassifier {
         val hostPort = authority.substring(at + 1).lowercase()
         if (hostPort.isEmpty()) return null
         val path = m.groupValues[3].ifEmpty { "/" }
+        if (navigation) {
+            val host = hostPort.removeSuffix(if (scheme == "https") ":443" else ":80")
+            return "$scheme://$userinfo$host$path${m.groupValues[4]}"
+        }
         val query = m.groupValues[4].removePrefix("?")
         val kept = if (query.isEmpty()) emptyList() else query.split('&').filter { part ->
             part.isNotEmpty() && part.substringBefore('=').lowercase() !in dropParams
@@ -240,12 +253,14 @@ object FoundClassifier {
         referer: String? = null,
         userAgent: String? = null,
         noReferer: Boolean = false,
+        name: String? = null,
+        playerTitle: String? = null,
     ): FoundItem? {
         val n = normalize(url) ?: return null
         return FoundItem(
-            id = idOf(n), url = n, kind = c.kind, mime = mime, ext = c.ext, name = nameOf(n),
+            id = idOf(n), url = n, kind = c.kind, mime = mime, ext = c.ext, name = name?.takeIf { it.isNotBlank() } ?: nameOf(n),
             size = size, width = width, height = height, source = source, stream = c.stream,
-            pageUrl = pageUrl, pageTitle = pageTitle,
+            pageUrl = pageUrl, pageTitle = pageTitle, playerTitle = playerTitle,
             referer = httpHeaderUrl(referer),
             userAgent = userAgent?.trim()?.takeIf { it.isNotEmpty() },
             userAgents = listOfNotNull(userAgent?.trim()?.takeIf { it.isNotEmpty() }),
@@ -272,6 +287,12 @@ object FoundClassifier {
 class FoundTracker(private val cap: Int = FoundClassifier.MAX_ITEMS) {
     private val items = LinkedHashMap<String, FoundItem>()
     private val pending = ArrayList<FoundItem>()
+    // An id has owners here only while frames are its sole evidence. A network or main page hit is durable.
+    private val frameOwners = mutableMapOf<String, MutableMap<Pair<Any, Int>, String?>>()
+    // The first hit may have been a DOM declaration. Remember independent network
+    // evidence even when a later request adds no headers and needs no new row.
+    private val requestedStreams = mutableSetOf<String>()
+    private val removed = mutableSetOf<String>()
     // UAs seen on each item's own requests, in arrival order. The item's candidate list is built from these.
     private val requestUas = HashMap<String, List<String>>()
     private var frameUa: String? = null
@@ -305,21 +326,40 @@ class FoundTracker(private val cap: Int = FoundClassifier.MAX_ITEMS) {
      * an earlier page scan) and the new hit brings them, merges them into the stored entry and queues it for flush.
      */
     @Synchronized
-    fun add(item: FoundItem): Boolean {
+    fun add(item: FoundItem, frame: Any? = null, slot: Int = 0): Boolean {
+        if (item.source == "network" && item.stream != null) requestedStreams.add(item.id)
         val prev = items[item.id]
+        val owners = frameOwners[item.id]
+        if (frame == null) frameOwners.remove(item.id)
+        else if (prev == null || owners != null) {
+            frameOwners.getOrPut(item.id) { linkedMapOf() }[frame to slot] = item.referer
+        }
         if (prev != null) {
             // A response that proved this address is a playlist (an earlier hit took it for a file by its address)
             // turns the entry into a stream, so it lands under Video and opens the stream sheet.
             val promote = item.stream != null && prev.stream == null
-            val nextReferer = prev.referer ?: item.referer
+            // A real request or the main document supersedes provisional frame evidence, even without a Referer.
+            val nextReferer = when {
+                frame != null -> if (owners == null) prev.referer else owners.values.first()
+                owners != null -> item.referer
+                else -> prev.referer ?: item.referer
+            }
             val seen = requestUas[item.id].orEmpty()
             requestUas[item.id] = (seen + item.userAgents).distinct().take(FoundClassifier.MAX_USER_AGENTS)
             val list = candidates(item.id)
             val nextUserAgent = list.firstOrNull() ?: prev.userAgent ?: item.userAgent
             val nextNoReferer = prev.noReferer || item.noReferer
-            if (!promote && nextNoReferer == prev.noReferer && nextReferer == prev.referer && list == prev.userAgents && nextUserAgent == prev.userAgent) return false
+            val playerTitle = prev.playerTitle ?: item.playerTitle
+            // A later idle declaration cannot undo independent confirmation of this URL.
+            val provisional = prev.provisional && item.provisional
+            if (!promote && provisional == prev.provisional && playerTitle == prev.playerTitle &&
+                nextNoReferer == prev.noReferer && nextReferer == prev.referer &&
+                list == prev.userAgents && nextUserAgent == prev.userAgent) return false
             val base = if (promote) prev.copy(kind = item.kind, ext = item.ext, stream = item.stream, mime = item.mime ?: prev.mime, source = item.source) else prev
-            val merged = base.copy(noReferer = nextNoReferer, referer = nextReferer, userAgent = nextUserAgent, userAgents = list)
+            val merged = base.copy(
+                provisional = provisional, playerTitle = playerTitle, noReferer = nextNoReferer,
+                referer = nextReferer, userAgent = nextUserAgent, userAgents = list,
+            )
             items[item.id] = merged
             pending.removeAll { it.id == item.id }
             pending.add(merged)
@@ -333,11 +373,48 @@ class FoundTracker(private val cap: Int = FoundClassifier.MAX_ITEMS) {
         while (items.size > cap) {
             val oldest = items.keys.iterator().next()
             items.remove(oldest)
+            requestedStreams.remove(oldest)
+            frameOwners.remove(oldest)
             requestUas.remove(oldest)
             pending.removeAll { it.id == oldest }
         }
         return true
     }
+
+    /** Withdraw a row only after the last frame and slot that declared it have gone. */
+    @Synchronized
+    fun reconcile(frame: Any, live: Set<Int>): Boolean {
+        val gone = mutableSetOf<String>()
+        var updated = false
+        val owners = frameOwners.iterator()
+        while (owners.hasNext()) {
+            val (id, slots) = owners.next()
+            if (!slots.keys.removeAll { (owner, slot) -> owner == frame && slot !in live }) continue
+            if (slots.isEmpty()) {
+                owners.remove()
+                items.remove(id)
+                requestUas.remove(id)
+                gone.add(id)
+            } else {
+                val current = items.getValue(id)
+                val referer = slots.values.first()
+                if (current.referer == referer) continue
+                val replacement = current.copy(referer = referer)
+                items[id] = replacement
+                pending.removeAll { it.id == id }
+                pending.add(replacement)
+                updated = true
+            }
+        }
+        if (gone.isEmpty()) return updated
+        pending.removeAll { it.id in gone }
+        removed.addAll(gone)
+        return true
+    }
+
+    /** Apply removals before additions, including when an id returned before the flush. */
+    @Synchronized
+    fun drainRemoved(): List<String> = removed.toList().also { removed.clear() }
 
     /** The items added since the last call, oldest first. */
     @Synchronized
@@ -355,11 +432,26 @@ class FoundTracker(private val cap: Int = FoundClassifier.MAX_ITEMS) {
     @Synchronized
     fun snapshot(): List<FoundItem> = items.values.toList()
 
+    /** Return true when Scan again needs a flush even if no script reports anything. */
     @Synchronized
-    fun clear() {
-        items.clear()
+    fun clear(forRescan: Boolean = false): Boolean {
+        if (forRescan) {
+            // Players need not fetch their playlists twice. Keep only requests
+            // still in this document's bounded tracker, with their original UAs.
+            items.keys.retainAll(requestedStreams)
+            requestUas.keys.retainAll(requestedStreams)
+        } else {
+            items.clear()
+            requestUas.clear()
+            requestedStreams.clear()
+            frameUa = null
+            settingsUa = null
+        }
+        frameOwners.clear()
+        removed.clear()
         pending.clear()
-        requestUas.clear()
+        pending.addAll(items.values)
+        return pending.isNotEmpty()
     }
 }
 
@@ -419,5 +511,236 @@ class StreamSniffGate(private val perHost: Int = MAX_PER_HOST) {
 
     companion object {
         const val MAX_PER_HOST = 8
+    }
+}
+
+/** One approved main navigation. The view holds its tracker lock for every operation. */
+internal class MainRequests {
+    class Navigation(val address: String) {
+        var started = false
+        var early: Hit? = null
+        var approvedReload = false
+    }
+
+    data class Hit(val url: String, val headers: Map<String, String>)
+
+    var current: Navigation? = null
+        private set
+
+    /** Even two consecutive loads of the same address have different owners. */
+    fun expect(url: String?) {
+        current = url?.let { Navigation(FoundClassifier.navigationAddress(it)) }
+    }
+
+    /** The view calls both methods under its tracker lock. A new visit has no permission. */
+    fun allowReload(url: String) {
+        current?.takeIf { it.address == FoundClassifier.navigationAddress(url) }?.approvedReload = true
+    }
+
+    fun consumeReload(owner: Navigation?, url: String): Boolean {
+        if (owner == null || owner !== current || !owner.approvedReload) return false
+        if (owner.address != FoundClassifier.navigationAddress(url)) return false
+        owner.approvedReload = false
+        return true
+    }
+
+    /** A main request may finish filtering before its page starts, or during the reset. */
+    fun filtered(owner: Navigation?, url: String, headers: Map<String, String>?, samePage: Boolean, failed: Boolean): Boolean {
+        if (owner !== current) return false
+        if (owner == null || owner.address != FoundClassifier.navigationAddress(url)) return samePage && !failed
+        if (owner.started) return !failed
+        // A direct download may never start a page. Publish normally on a healthy
+        // document, and retain only discovery headers for the matching start.
+        owner.early = Hit(url, headers.orEmpty().filterKeys {
+            it.equals("Referer", true) || it.equals("User-Agent", true) || it.equals("Accept", true) || it.equals("Range", true)
+        })
+        return samePage && !failed
+    }
+
+    /** Return a filtered request once, after the old document and headers are gone. */
+    fun start(url: String?): Hit? {
+        val owner = current ?: return null
+        if (owner.started || url == null || owner.address != FoundClassifier.navigationAddress(url)) {
+            current = null
+            return null
+        }
+        owner.started = true
+        return owner.early.also { owner.early = null }
+    }
+}
+
+/** Main-thread callbacks can outlive their document even when the WebView is reused. */
+internal class PageCallbacks {
+    private var target: String? = null
+    private var route: String? = null
+    private var committed = false
+    private var started = false
+    private var outgoing = emptySet<String>()
+    class FilterVisit(val generation: Long, val address: String) {
+        @Volatile var replaced = false
+    }
+    // Only the interceptor and queued callbacks keep requests alive. Do not retain browsing history.
+    private val filtering = java.util.WeakHashMap<FilterVisit, Unit>()
+    private val pendingForms = mutableMapOf<String, () -> Unit>()
+    private var refusedAddress: String? = null
+    private var archiveReturned = false
+    private var implicitFrom: Long? = null
+    private var archiveSource: String? = null
+    private var archiveIndex = -1
+    // Request interception snapshots this on the IO thread. Only the main thread advances it.
+    @Volatile var generation = 0L
+        private set
+
+    /** A redirect replaces the target. A view replacement retires it. */
+    fun begin(url: String?) {
+        pendingForms.clear()
+        refusedAddress = null
+        implicitFrom = null
+        archiveReturned = false
+        archiveSource = null
+        generation++
+        val next = url?.let(FoundClassifier::navigationAddress)
+        // Posting a rewrite and dispatching it approve the same target twice.
+        if (next != target || committed) outgoing = setOfNotNull(target, route)
+        target = next
+        started = false
+        route = null
+        committed = false
+    }
+
+    /** An outgoing start cannot replace an approved rewrite still waiting on the main queue. */
+    fun start(url: String?): Boolean {
+        val address = url?.let(FoundClassifier::navigationAddress) ?: return false
+        if (!committed && address != target && address in outgoing) return false
+        val pending = pendingForms[address]
+        pendingForms.clear()
+        if (address != target || committed) {
+            val previous = generation
+            begin(url)
+            implicitFrom = previous
+        }
+        started = true
+        pending?.invoke()
+        return true
+    }
+
+    /** Called after a matching commit or successful finish on providers without a commit callback. */
+    fun commit() {
+        committed = true
+    }
+
+    /** Stopping the network load does not disable the visible page's history API. */
+    fun stop() {
+        pendingForms.clear()
+        refusedAddress = null
+        implicitFrom = null
+        archiveReturned = false
+        archiveSource = null
+        generation++
+        outgoing = setOfNotNull(target, route)
+        target = null
+        started = false
+        route = null
+    }
+
+    /** A document may finish under its original address after pushState changed the visible URL. */
+    fun owns(url: String?): Boolean {
+        val address = url?.let(FoundClassifier::navigationAddress) ?: return false
+        return address == target || address == route
+    }
+
+    /** Keep the history position even if filtering has already disposed of the retry ticket. */
+    fun armArchive(source: String, index: Int) {
+        archiveSource = source
+        archiveIndex = index
+    }
+
+    /** Even two main requests intercepted before the same start have distinct identities. */
+    @Synchronized
+    fun captureFilter(url: String): FilterVisit {
+        val address = FoundClassifier.navigationAddress(url)
+        for (prior in filtering.keys) {
+            if (prior.address == address) prior.replaced = true
+        }
+        return FilterVisit(generation, address).also { filtering[it] = Unit }
+    }
+
+    /** Back retires the overlay permanently for this visit, even if Forward follows. */
+    fun archiveHistory(visible: String?, index: Int) {
+        if (archiveSource != null && visible == archiveSource && index in 0 until archiveIndex) archiveReturned = true
+    }
+
+    /** A POST may reach the filter before its first WebView start. Wait for a matching start. */
+    fun deferForm(visit: FilterVisit, url: String, publish: () -> Unit): Boolean {
+        if (visit.replaced || visit.generation != generation) return false
+        if (started && !committed && owns(url)) return false
+        pendingForms[visit.address] = {
+            if (!visit.replaced && owns(url) && !archiveReturned &&
+                (visit.generation == generation || visit.generation == implicitFrom)) publish()
+        }
+        return true
+    }
+
+    /** Check on the main queue, where the displayed document may have changed during filtering. */
+    fun acceptsRefusal(
+        visit: FilterVisit, url: String, visible: String?, original: String?, redirected: Boolean,
+        form: Boolean = false, index: Int = -1
+    ): Boolean {
+        if (visit.replaced) return false
+        archiveHistory(visible, index)
+        if (archiveReturned) return false
+        if (visit.generation != generation) return form && visit.generation == implicitFrom && owns(url)
+        return owns(url) || matchesRedirect(url, visible, original, redirected)
+    }
+
+    /** A progress event may still report the outgoing URL after a refusal was published. */
+    fun refused(url: String) {
+        refusedAddress = FoundClassifier.navigationAddress(url)
+    }
+
+    /** Only the visible blocked document can request a one-time reload. */
+    fun canReopen(url: String, visible: String?): Boolean {
+        val refused = refusedAddress ?: return false
+        return !archiveReturned && visible != null && FoundClassifier.navigationAddress(visible) == refused &&
+            FoundClassifier.navigationAddress(url) == refused
+    }
+
+    fun canReportPage(url: String): Boolean {
+        val refused = refusedAddress ?: return true
+        return FoundClassifier.navigationAddress(url) == refused || (committed && owns(url))
+    }
+
+    /** WebView may follow a redirect without an override callback, for instance after POST.
+     * Require both the visible destination and the original request for this page.
+     * https://developer.android.com/reference/android/webkit/WebView#getOriginalUrl()
+     */
+    fun matchesRedirect(url: String?, visible: String?, original: String?, redirectedFailure: Boolean = false): Boolean {
+        if (committed || target == null || url == null || visible == null || original == null) return false
+        val address = FoundClassifier.navigationAddress(url)
+        if (address == target || target != FoundClassifier.navigationAddress(original)) return false
+        val shown = FoundClassifier.navigationAddress(visible)
+        // A redirected request may fail while the initial address is still visible.
+        return address == shown || (redirectedFailure && started && shown == target && address !in outgoing)
+    }
+
+    /** Only a successful document replaces the original target. History may change again before finish. */
+    fun confirmRedirect(url: String?, visible: String?, original: String?): Boolean {
+        if (!matchesRedirect(url, visible, original)) return false
+        target = url?.let(FoundClassifier::navigationAddress)
+        route = null
+        return true
+    }
+
+    /** A late history callback cannot make an old address current again. */
+    fun history(url: String?, visible: String?): Boolean {
+        if (url == null || visible == null) return false
+        val address = FoundClassifier.navigationAddress(url)
+        if (address != FoundClassifier.navigationAddress(visible)) return false
+        // The outgoing page can still be visible while a different document is pending.
+        if (!committed && address != target && (!started || address in outgoing)) return false
+        // Back and Forward may deliver only this event for an already displayed document.
+        if (!started && address == target) committed = true
+        if (target != null) route = address
+        return true
     }
 }

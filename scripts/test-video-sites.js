@@ -330,6 +330,10 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
 
   // ---- wiring (source checks)
   const kt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoSites.kt');
+  const launch = kt.slice(kt.indexOf('private fun <T> runRequest'), kt.indexOf('YoutubeDL.execute(request, read.processId'));
+  check('a stop during the swap lock wait prevents launch', launch.lastIndexOf('if (read.killing)') > launch.indexOf('YtDlpInstall.reading(context) {') &&
+    launch.indexOf('YtDlpInstall.reading(context) {') >= 0 && launch.indexOf('onRunning?.invoke()') >= 0 && launch.lastIndexOf('if (read.killing)') > launch.indexOf('onRunning?.invoke()'));
+
   const ktAll = ktUnder('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites');
   const quickText = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickShareText.kt');
   // SITE_NO_FORMAT comes from TS; READ_TIMEOUT from the card and its job, which kill a read at the hard limit.
@@ -1189,7 +1193,9 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       ['HtTpS://Snapchat.COM/t/AbC/?x=1', 'https://www.snapchat.com/@user/spotlight/W7_a-b/'].every((u) => V.isVideoLink(u))
       && ['t/id/more', 'spotlight/id/more', '@user/spotlight/id/more', 'spotlight/id.jpg', 't/id.jpg'].every((p) => !V.isVideoLink('https://snapchat.com/' + p)));
     // Preserve the response code. A successful page with no clip is a different failure.
-    const spotlightRead = /private fun fetchSpotlight\([\s\S]*?\r?\n    \}/.exec(kt)?.[0] ?? '';
+    const spotlightRead = /internal fun fetchSpotlight\([\s\S]*?\r?\n    \}/.exec(kt)?.[0] ?? '';
+    check('snapchat: validate the address before account handoff or opening a public request',
+      /SnapchatSpotlight\.allowed\(at, expected\)[\s\S]*?if \(local\(url\)\)[\s\S]*?checkStop\(\)[\s\S]*?account\(target\)[\s\S]*?open\(url\)/.test(spotlightRead));
     check('snapchat: only HTTP responses can report a removed clip',
       !kt.includes('snapchatFailure(404)') && !kt.includes('snapchatFailure(410)')
       && spotlightRead.includes('val status = conn.responseCode')
@@ -1199,7 +1205,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     check('snapchat: public reads use the matching Spotlight page, with guarded redirects and cancellation',
       kt.includes('SnapchatSpotlight.parse(') && kt.includes('VideoHosts.isSnapchatStory(')
       && kt.includes('instanceFollowRedirects = false') && kt.includes('OwnNetwork.isOwn(')
-      && kt.includes('read.photoStop.track(') && !kt.includes('snapchatError(e)'));
+      && spotlightRead.includes('stop.track(conn)') && spotlightRead.includes('stop.untrack(conn)') && kt.includes('fetchSpotlight(read.url, read.photoStop, account, ::checkStop)') && !kt.includes('snapchatError(e)'));
     const snapUrl = 'https://cf-st.sc-cdn.net/d/example.27.IRZXSOY';
     const snap = V.buildVideoSiteInfo({ extractor_key: 'SnapchatSpotlight', duration: 14, formats: [
       { format_id: 'spotlight', url: snapUrl, protocol: 'https', ext: 'mp4', width: 540, height: 960 },
@@ -1233,6 +1239,13 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   const otherMenu = mh.buildMediaMenu({ ...ytHit, pageUrl: 'https://example.com/v' });
   check('other blob videos keep the files-found note', otherMenu.note === mh.mediaMenuCopy.videoBlob && !otherMenu.items.some((i) => i.id === 'download-page-video'));
   check('browser sends the page to the add sheet', /onDownloadPage=\{\(u\) => router\.push\(\{ pathname: '\/add-download', params: \{ url: u, \.\.\.privateParam\(\) \} \}\)\}/.test(read('app/browser.tsx')));
+  {
+    const br = read('app/browser.tsx');
+    check('browser warms one video page\'s read after 2 s, plain, capped per site, and leaves with the page',
+      /scheduleEarlyRead\(/.test(br) && /privateTab: tab\??\.private/.test(br) && /signInForTab\(activeId\)/.test(br)
+        && /earlySites\.has\(/.test(br) && /getBrowserPrefs\(\)\.privateBrowsing/.test(br)
+        && /maglevEngine\.videoSitesResolve\(url, id, fresh, mode\)/.test(br) && /maglevEngine\.videoSitesCancel\(id\)/.test(br));
+  }
   const share = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickShareActivity.kt');
   // 1.3: a shared video page gets the Quick card at once; its More options opens Download options with the link and the read it holds.
   check('shared video-site page opens the Quick card', /WEB_PAGE && VideoHosts\.videoPage\(applicationContext, cls\.source\) != null\)[\s\S]{0,600}startVideo\(link, viaPage = false, fromPage = fromBrowser, viaAlias = aliasLink != null\)/.test(share));
