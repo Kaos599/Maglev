@@ -274,7 +274,34 @@ async function main() {
   const answered = [];
   await b.askServer(two, async () => ({}), async () => { throw new Error('offline'); }, () => true, (id, file) => answered.push([id, file]));
   check('a check that fails still counts as answered', answered.length === 2 && answered.every(([, f]) => f === null));
-  check('Start and Add to queue wait for every check', (read('components/browser/BatchSheet.tsx').match(/disabled=\{[^}]*checking/g) ?? []).length === 2);
+  check('Start and Add to queue are held by the gate only', (read('components/browser/BatchSheet.tsx').match(/disabled=\{[^}]*gate\.held/g) ?? []).length === 2);
+
+  console.log('how long Start waits');
+  let now = 0; // fake clock: ms since the sheet opened
+  const gate = (rows, answers) => b.batchGate(rows, (i) => i.name, answers, now);
+  const images = Array.from({ length: 25 }, (_, n) => item(`i${n}`, { name: `p${n}.jpg`, ext: 'jpg', kind: 'image', mime: '', url: 'https://cdn.test/x' }));
+  check('25 known images start at once with no answers', gate(images, {}).held === false && gate(images, {}).unchecked === 0);
+  const blind = item('u', { name: 'get', ext: '', kind: 'other', mime: '', url: 'https://cdn.test/get?f=a.jpg' });
+  const known = [
+    { name: 'get', kind: 'video' }, { name: 'get', kind: 'audio' }, { name: 'get', kind: 'document' },
+    { name: 'a.zip' }, { url: 'https://cdn.test/a.zip?sig=1' }, { mime: 'application/zip' },
+  ].map((extra) => ({ ...blind, ...extra }));
+  check('a kind, an ending or a content type is enough', known.every((i) => !gate([i], {}).held));
+  check('a generic content type is not', gate([{ ...blind, mime: 'application/octet-stream' }], {}).held);
+  const mixed2 = [...images, blind];
+  check('one unknown file holds Start', gate(mixed2, {}).held === true);
+  check('its answer releases it', gate(mixed2, { u: { name: 'a.pdf' } }).held === false && gate(mixed2, { u: { name: 'a.pdf' } }).unchecked === 0);
+  now = 3999;
+  check('still held just before the limit', gate(mixed2, {}).held === true);
+  const exe = { u: { name: 'setup.apk' } };
+  check('an installer answer before the limit warns', !gate(mixed2, exe).held && ff.warnsInstaller(false, [exe.u.name, blind.name]));
+  now = 4000;
+  check('the limit releases Start', gate(mixed2, {}).held === false && gate(mixed2, {}).unchecked === 1);
+  now = 0;
+  check('a failed check releases Start and is counted', gate(mixed2, { u: null }).held === false && gate(mixed2, { u: null }).unchecked === 1);
+  check('the line for it', copy.foundTray.unchecked(1) === "Couldn't check 1 file. It may be an app." && copy.foundTray.unchecked(2) === "Couldn't check 2 files. They may be apps.");
+  const sh = read('components/browser/BatchSheet.tsx');
+  check('the sheet times the limit and shows both lines', /setTimeout\([^;]*CHECK_LIMIT_MS\)/.test(sh) && /gate\.held \? <NoteRow text=\{foundTray\.checking\}/.test(sh) && /foundTray\.unchecked\(gate\.unchecked\)/.test(sh));
 
   console.log('two files with one name');
   // startFound pulls in browser prefs, which Node can't load: its two imports are handed to it.

@@ -14,7 +14,7 @@ import { friendlySavePath, rootFolderLeaf } from '../../utils/sortDestination';
 import { PixelIcon } from '../PixelIcon';
 import { Banner, Button, ButtonPair, PressableScale, TextField } from '../ui';
 import { FloatingSheet, NoteRow, afterSheetCloses } from './FloatingSheet';
-import { askServer, batchTotals, savedBatchName, type ServerFile } from './foundBatch';
+import { CHECK_LIMIT_MS, askServer, batchGate, batchTotals, savedBatchName, typeUnknown, type ServerFile } from './foundBatch';
 import { downloadHeaders } from './FoundDownload';
 import { isInstaller, warnsInstaller } from './foundFilter';
 import { knownSizeOf } from './useFoundSize';
@@ -49,6 +49,7 @@ export function BatchSheet({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [server, setServer] = useState<Record<string, ServerFile | null>>({});
   const open = useRef(false);
+  const [waitedMs, setWaitedMs] = useState(0);
   const { probeUrl } = useEngineActions();
   useEffect(() => {
     setEditingId(null);
@@ -56,11 +57,14 @@ export function BatchSheet({
     startedRef.current = false;
     setCustomNames({});
     setServer({});
+    setWaitedMs(0);
+    const limit = setTimeout(() => setWaitedMs(CHECK_LIMIT_MS), CHECK_LIMIT_MS);
     // The queue names each file from what the server says, so the rows ask the same question, a few at a time.
     let live = true;
     open.current = true;
     void askServer(
-      items,
+      // The files Start waits for are asked about first.
+      [...items].sort((a, b) => Number(typeUnknown(b, b.name)) - Number(typeUnknown(a, a.name))),
       (item) => downloadHeaders({ url: item.url, pageUrl: item.pageUrl || page?.url || '', referer: item.referer, noReferer: item.noReferer, userAgent: item.userAgent || page?.userAgent || '' }),
       probeUrl,
       () => live && open.current,
@@ -68,6 +72,7 @@ export function BatchSheet({
     );
     return () => {
       live = false;
+      clearTimeout(limit);
     };
     // The page is read once, when the sheet opens: it must not ask again each time the page reports something new.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -94,8 +99,9 @@ export function BatchSheet({
   const totals = useMemo(() => batchTotals(list, knownSizeOf), [list]);
   const space = useDownloadAdmission(totals.knownBytes, items != null);
   const { doesntFit } = space;
-  // Only the server may know that a file is an installer, so nothing is added before every check has answered.
-  const checking = list.some((i) => server[i.id] === undefined);
+  // Only the server may know that a file of unknown type is an installer, so Start waits a short while for those.
+  // A typed name doesn't say what the file is, so the row's own name is judged.
+  const gate = batchGate(list, (i) => shown(i, {}), server, waitedMs);
   const installers = list.some((i) => warnsInstaller(isInstaller(i), [server[i.id]?.name, shown(i)]));
   const mobileNote = mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, totals.unknownCount > 0 ? null : totals.knownBytes);
 
@@ -167,14 +173,15 @@ export function BatchSheet({
         {settings.storage.sortByType.enabled ? <NoteRow text={sortByTypeCopy.preview.batchSaveTo(rootLeaf)} /> : null}
         {totals.unknownCount > 0 && totals.knownCount > 0 ? <NoteRow text={foundTray.unknownSizes(totals.unknownCount)} /> : null}
         {mobileNote ? <NoteRow text={mobileNote} /> : null}
-        {checking ? <NoteRow text={foundTray.checking} /> : null}
+        {gate.held ? <NoteRow text={foundTray.checking} /> : null}
+        {gate.unchecked > 0 ? <NoteRow text={foundTray.unchecked(gate.unchecked)} /> : null}
         {installers ? <Banner tone="warning" title={banners.browser.installer.title} body={banners.browser.installer.body} /> : null}
         <NoSpaceBanner admission={space} leave={(go) => { onClose(); afterSheetCloses(go); }} />
         <View style={styles.actions}>
           {/* Its own row: three buttons side by side would not fit at large text sizes. It downloads nothing, so a full phone still allows it. */}
-          <Button label={queueCopy.addToQueue} variant="secondary" fullWidth disabled={list.length === 0 || checking} onPress={() => start(true)} />
+          <Button label={queueCopy.addToQueue} variant="secondary" fullWidth disabled={list.length === 0 || gate.held} onPress={() => start(true)} />
           <ButtonPair>
-            <Button label="Start" fullWidth disabled={doesntFit || list.length === 0 || checking} onPress={() => start(false)} />
+            <Button label="Start" fullWidth disabled={doesntFit || list.length === 0 || gate.held} onPress={() => start(false)} />
             <Button label="Cancel" variant="ghost" fullWidth onPress={onClose} />
           </ButtonPair>
         </View>

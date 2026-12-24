@@ -673,6 +673,7 @@ export const foundTray = {
   renameFile: (name: string | number) => `Rename ${name}`,
   doneRenaming: 'Done renaming',
   checking: 'Checking the files…',
+  unchecked: (n: string | number) => (Number(n) === 1 ? "Couldn't check 1 file. It may be an app." : `Couldn't check ${n} files. They may be apps.`),
   scanAgain: 'Scan again',
   scanAgainLabel: 'Forget this list and scan the page again',
   undo: 'Undo',

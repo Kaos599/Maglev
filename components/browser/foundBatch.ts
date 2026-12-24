@@ -172,6 +172,34 @@ export function queuedBatchName(
   return savedBatchName(item, server, names, page, nameFilesAfterPage, sanitize);
 }
 
+/** The longest the whole sheet holds Start for the server's answers, counted from opening. */
+export const CHECK_LIMIT_MS = 4000;
+
+/** True when nothing the page scan saw says what a file is, so only the server can tell whether it is an app. */
+export function typeUnknown(item: Pick<FoundItem, 'kind' | 'mime' | 'url' | 'name' | 'ext'>, name: string): boolean {
+  if (item.kind !== 'other' || isInstaller(item)) return false;
+  const type = (item.mime ?? '').split(';')[0].trim().toLowerCase();
+  if (type && type !== 'application/octet-stream') return false;
+  return !hasKnownEnding(name) && !hasKnownEnding(item.url.split(/[?#]/)[0]);
+}
+
+/**
+ * Whether Start waits, and how many files of unknown type got no answer. A failed check counts at once, a slow one once
+ * the limit has passed.
+ */
+export function batchGate<I extends Parameters<typeof typeUnknown>[0] & Pick<FoundItem, 'id'>>(
+  items: readonly I[],
+  nameOf: (item: I) => string,
+  answers: Record<string, ServerFile | null>,
+  waitedMs: number,
+): { held: boolean; unchecked: number } {
+  const unknown = items.filter((i) => typeUnknown(i, nameOf(i)));
+  const waiting = unknown.filter((i) => answers[i.id] === undefined).length;
+  const failed = unknown.filter((i) => answers[i.id] === null).length;
+  const over = waitedMs >= CHECK_LIMIT_MS;
+  return { held: !over && waiting > 0, unchecked: failed + (over ? waiting : 0) };
+}
+
 /**
  * Asks the server about each file of the batch sheet, a few at a time. Each file is answered once, with null when the
  * check failed. Nothing more is requested or answered once `live` turns false (the sheet closed or the batch started).
