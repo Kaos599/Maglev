@@ -144,6 +144,16 @@ check('staged links preserve receipts and one-off picks, and never fall back fro
   /StorageManager\.publishedTree\(c, key, folder\) \?: StorageManager\.downloadTree\(c, d\)/.test(downloadTree) &&
   publication.includes('stagedDownloadTree(c, d, id, it, downloads)') &&
   downloadCopies.includes('stagedDownloadTree(c, d, id, folder, downloads) ?: continue'));
+check('a debrid file goes to the folder its job was given, or beside the files its job already saved',
+  /if \(d\["delivery_tree"\] == null && batch != null\) \{\s+StorageManager\.publishedTree\(c, key, folder\)\?\.let \{ return it \}\s+val saved = StorageManager\.batchBinding\(c, batch\)\s+val previous = if \(saved == null\) priorBatchRoots\([^\n]+\)\[batch\] else null\s+val fallback = DebridDestination\.tree\(saved, StorageManager\.customUri\(c\), previous\?\.first\)\s+return StorageManager\.debridTree\(c, folder, fallback\)/.test(downloadTree) &&
+  downloadTree.indexOf('batch != null') < downloadTree.indexOf('StorageManager.deliveryTree('));
+const openDownload = host.split('fun openDownloadFolder(')[1]?.split('\n    }')[0] ?? '';
+const debridFolder = host.split('private fun debridFolder(')[1]?.split('\n    }')[0] ?? '';
+check('Open folder on a staged debrid file opens the folder it was saved in or none, never another one',
+  /relative != null -> debridFolder\(c, d, DL_PREFIX \+ id\) \?: return Json\.failure\("NOT_FOUND", "Folder not found"\)/.test(openDownload) &&
+  /copiedRoot\([^\n]+\) \?: return null\s+val uri = StorageManager\.copiedUri\(c, key\)\?\.let \{ Uri\.parse\(it\) \} \?: return null/.test(debridFolder) &&
+  debridFolder.includes('if (!SafStorageManager.hasPersistedPermission(c, tree)) return null') &&
+  debridFolder.includes('if (saved != null && (saved.tree != tree.toString() || saved.document.isBlank())) return null'));
 const downloadAdd = host.split('fun addDownload(')[1].split('\n    }')[0];
 const downloadDestination = host.split('private fun downloadDestination(')[1].split('\n    }')[0];
 check('a noninteractive link add binds its staged target before native admission',
