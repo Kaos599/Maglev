@@ -129,6 +129,10 @@ pub struct JobError {
 pub(super) struct RetainedCopy {
     pub account_id: Option<String>,
     pub service_id: Option<String>,
+    /// The service refused a file of it as gone, but never said that the transfer itself is. It stays on show and is
+    /// not picked up again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub spent: bool,
 }
 
 fn is_zero(n: &u32) -> bool {

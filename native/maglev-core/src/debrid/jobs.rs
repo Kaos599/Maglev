@@ -878,15 +878,23 @@ impl DebridJobs {
                     let receipt = super::machine::RetainedCopy {
                         account_id: Self::job_owner(j).map(str::to_owned),
                         service_id: j.service_id.clone(),
+                        spent: false,
                     };
                     if !retained.contains(&receipt) {
                         retained.push(receipt);
                     }
                 }
-                // The service said this transfer is gone, so an older record of it must not be picked up again.
+                // The service said this transfer is gone, so an older record of it must not be picked up again. With no
+                // files read yet its own list said so, and the record goes. A file it no longer hands out says nothing
+                // about the rest, so then the record stays on show.
                 if !j.still_on_service && j.service_id.is_some() && j.error.as_ref().is_some_and(|e| e.code == "DEBRID_GONE") {
                     let owner = Self::job_owner(j);
-                    retained.retain(|c| c.service_id != j.service_id || c.account_id.as_deref() != owner);
+                    let listed = j.files.is_empty();
+                    retained.retain_mut(|c| {
+                        let same = c.service_id == j.service_id && c.account_id.as_deref() == owner;
+                        c.spent |= same;
+                        !(same && listed)
+                    });
                 }
                 // A create that may still land on this account keeps its minute.
                 let settles = j.settle_at_ms.filter(|_| j.sent && Self::job_owner(j).is_none_or(|owner| owner == account.id));
@@ -1616,7 +1624,7 @@ impl DebridJobs {
     /// that was never answered, so the job stops instead of sending a second one.
     fn reuse_earlier_transfer(&self, job: &Job, tok: &Token, customer: &Option<String>, now: i64) -> bool {
         let earlier: Vec<_> = job.retained_copies.iter()
-            .filter(|c| c.account_id == *customer && !c.service_id.as_deref().is_some_and(|id| id.starts_with("magnet:")))
+            .filter(|c| c.account_id == *customer && !c.spent && !c.service_id.as_deref().is_some_and(|id| id.starts_with("magnet:")))
             .collect();
         if let Some(service_id) = earlier.iter().rev().find_map(|c| c.service_id.clone()) {
             self.with_current(&job.id, Some(tok), |j, pol| {
@@ -3365,9 +3373,9 @@ mod tests {
             j.still_on_service = true;
             j.service_id = Some("active-id".into());
             j.retained_copies = vec![
-                super::super::machine::RetainedCopy { account_id: Some("old-owner".into()), service_id: Some("old-id".into()) },
-                super::super::machine::RetainedCopy { account_id: Some("new-owner".into()), service_id: Some("new-id".into()) },
-                super::super::machine::RetainedCopy { account_id: None, service_id: None },
+                super::super::machine::RetainedCopy { account_id: Some("old-owner".into()), service_id: Some("old-id".into()), spent: false },
+                super::super::machine::RetainedCopy { account_id: Some("new-owner".into()), service_id: Some("new-id".into()), spent: false },
+                super::super::machine::RetainedCopy { account_id: None, service_id: None, spent: false },
             ];
         });
         let states = r.jobs.account_states();
@@ -3468,7 +3476,7 @@ mod tests {
                 r.jobs.with(&id, |j, _| {
                     j.waiting_since_ms = 1;
                     // A different account's copy with the same number is another transfer.
-                    j.retained_copies = vec![super::super::machine::RetainedCopy { account_id: Some("303".into()), service_id: Some("42".into()) }];
+                    j.retained_copies = vec![super::super::machine::RetainedCopy { account_id: Some("303".into()), service_id: Some("42".into()), spent: false }];
                 });
                 let endpoint = match svc {
                     Service::TorBox => "torbox.controltorrent",
@@ -3517,8 +3525,8 @@ mod tests {
             j.still_on_service = true;
             j.service_id = Some("42".into());
             j.retained_copies = vec![
-                super::super::machine::RetainedCopy { account_id: Some("A".into()), service_id: Some("42".into()) },
-                super::super::machine::RetainedCopy { account_id: Some("B".into()), service_id: Some("42".into()) },
+                super::super::machine::RetainedCopy { account_id: Some("A".into()), service_id: Some("42".into()), spent: false },
+                super::super::machine::RetainedCopy { account_id: Some("B".into()), service_id: Some("42".into()), spent: false },
             ];
         });
         // The same torrent, added again, found the copy the first job left behind.
@@ -3582,6 +3590,44 @@ mod tests {
             assert_eq!(r.net.count("premiumize.transfer_create"), 1);
             assert_eq!(only_job(&r).service_id.as_deref(), Some("second"));
         }
+    }
+
+    #[tokio::test]
+    async fn send_again_after_a_refused_link_still_shows_what_is_left_on_the_account() {
+        let svc = Service::Premiumize;
+        let r = rig("pm-link-gone");
+        r.jobs.restore_account(svc, KEY, "101").unwrap();
+        let id = r.jobs.add(MAGNET, svc, AddOptions { approved: true, ..Default::default() }, 100).unwrap();
+        // An earlier Send again kept the first transfer's receipt, and the job uses that transfer again.
+        r.jobs.with(&id, |j, _| {
+            j.phase = Phase::Ready;
+            j.service_id = Some("t".into());
+            j.premiumize_account = Some("101".into());
+            j.retained_copies = vec![super::super::machine::RetainedCopy { account_id: Some("101".into()), service_id: Some("t".into()), spent: false }];
+            j.files = vec![file("x")];
+        });
+        let shown = || r.jobs.snapshots(1)[0]["still_on_service"] == true;
+        assert!(shown());
+        // The file is gone. Nothing says that the transfer is.
+        r.net.on("premiumize.account", PM_A);
+        r.net.on("premiumize.item_details", r#"{"status":"error","code":"not_found"}"#);
+        ticks(&r, 1).await;
+        assert_eq!(only_job(&r).error.unwrap().code, "DEBRID_GONE");
+        r.jobs.resend(&id).unwrap();
+        assert!(shown());
+        assert_eq!(r.jobs.account_states().iter().find(|a| a["service"] == "premiumize").unwrap()["still_on_service"], 1);
+        // The old transfer has no file to give, so this one starts a new one. The notice outlives a restart.
+        let r = rig_in(r.dir, Settings::default());
+        r.jobs.restore_account(svc, KEY, "101").unwrap();
+        r.net.on("premiumize.cache_check", PM_MISS);
+        ticks(&r, 1).await;
+        r.jobs.approve(&id).unwrap();
+        r.net.on("premiumize.account", PM_A);
+        r.net.on("premiumize.transfer_list", PM_EMPTY);
+        r.net.on("premiumize.transfer_create", r#"{"status":"success","id":"second"}"#);
+        ticks(&r, 2).await;
+        assert_eq!(only_job(&r).service_id.as_deref(), Some("second"));
+        assert_eq!(r.jobs.snapshots(1)[0]["still_on_service"], true);
     }
 
     #[tokio::test]

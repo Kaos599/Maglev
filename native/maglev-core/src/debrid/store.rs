@@ -66,6 +66,7 @@ pub fn parse(bytes: &[u8]) -> Loaded {
                     let receipt = super::machine::RetainedCopy {
                         account_id: j.premiumize_account.clone().or_else(|| j.account_id.clone()),
                         service_id: j.service_id.clone(),
+                        spent: false,
                     };
                     if !j.retained_copies.contains(&receipt) {
                         j.retained_copies.push(receipt);

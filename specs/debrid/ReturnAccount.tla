@@ -3,47 +3,65 @@ EXTENDS Naturals
 \* Premiumize has no lookup by hash. A job sent on one account was stopped by a
 \* sign-in to another. The user signs back in to the first account and taps
 \* Send again. The kept receipt names the first transfer, or records a create
-\* with no answer. The transfer can also be deleted on the website.
+\* with no answer. The transfer, or only its file, can also be deleted on the
+\* website. A link that is refused as gone does not say that the transfer is.
 CONSTANT Design
-VARIABLES step, receipt, copies, seenGone
-vars == <<step, receipt, copies, seenGone>>
+VARIABLES step, receipt, first, second, seenGone
+vars == <<step, receipt, first, second, seenGone>>
 
 Init ==
   /\ step = "otherAccount" /\ receipt \in {"id", "unanswered"}
-  /\ copies \in (IF receipt = "id" THEN {1} ELSE {0, 1}) /\ seenGone = FALSE
+  /\ first \in (IF receipt = "id" THEN {"whole"} ELSE {"none", "whole"})
+  /\ second = 0 /\ seenGone = FALSE
 
 SignBackIn ==
   /\ step = "otherAccount" /\ step' = "firstAccount"
-  /\ UNCHANGED <<receipt, copies, seenGone>>
+  /\ UNCHANGED <<receipt, first, second, seenGone>>
 SendAgain ==
   /\ step = "firstAccount" /\ step' = "adding"
-  /\ UNCHANGED <<receipt, copies, seenGone>>
+  /\ UNCHANGED <<receipt, first, second, seenGone>>
 DeletedOnWebsite ==
-  /\ copies = 1 /\ step # "done" /\ copies' = 0
-  /\ UNCHANGED <<step, receipt, seenGone>>
+  /\ first # "none" /\ step # "done" /\ first' = "none"
+  /\ UNCHANGED <<step, receipt, second, seenGone>>
+FileDeletedOnWebsite ==
+  /\ first = "whole" /\ step # "done" /\ first' = "noFile"
+  /\ UNCHANGED <<step, receipt, second, seenGone>>
 
 \* Resume a named transfer. Stop on an unanswered create. Otherwise create.
+\* A spent receipt is only there to show what is left on the account.
 Add ==
   /\ step = "adding"
-  /\ IF receipt = "none" \/ Design = "forget"
-       THEN step' = "done" /\ copies' = copies + 1
+  /\ IF receipt \in {"none", "spent"} \/ Design = "forget"
+       THEN step' = "done" /\ second' = second + 1
        ELSE /\ step' = (IF receipt = "id" THEN "using" ELSE "stopped")
-            /\ UNCHANGED copies
-  /\ UNCHANGED <<receipt, seenGone>>
+            /\ UNCHANGED second
+  /\ UNCHANGED <<receipt, first, seenGone>>
 Poll ==
   /\ step = "using"
-  /\ step' = (IF copies = 0 THEN "gone" ELSE "done") /\ seenGone' = (copies = 0)
-  /\ UNCHANGED <<receipt, copies>>
+  /\ step' = (IF first = "none" THEN "gone" ELSE "linking") /\ seenGone' = (first = "none")
+  /\ UNCHANGED <<receipt, first, second>>
+GetLink ==
+  /\ step = "linking" /\ step' = (IF first = "whole" THEN "done" ELSE "linkGone")
+  /\ UNCHANGED <<receipt, first, second, seenGone>>
 SendAgainAfterGone ==
   /\ step = "gone" /\ step' = "adding"
   /\ receipt' = (IF Design = "keepGone" THEN receipt ELSE "none")
-  /\ UNCHANGED <<copies, seenGone>>
+  /\ UNCHANGED <<first, second, seenGone>>
+SendAgainAfterLinkGone ==
+  /\ step = "linkGone" /\ step' = "adding"
+  /\ receipt' = (IF Design = "dropOnLink" THEN "none" ELSE "spent")
+  /\ UNCHANGED <<first, second, seenGone>>
 
-Next == SignBackIn \/ SendAgain \/ DeletedOnWebsite \/ Add \/ Poll \/ SendAgainAfterGone
+Next == SignBackIn \/ SendAgain \/ DeletedOnWebsite \/ FileDeletedOnWebsite \/ Add \/ Poll
+        \/ GetLink \/ SendAgainAfterGone \/ SendAgainAfterLinkGone
         \/ (step \in {"done", "stopped"} /\ UNCHANGED vars)
 Spec == Init /\ [][Next]_vars /\ WF_vars(SignBackIn) /\ WF_vars(SendAgain)
-        /\ WF_vars(Add) /\ WF_vars(Poll) /\ WF_vars(SendAgainAfterGone)
-OneCopy == copies <= 1
+        /\ WF_vars(Add) /\ WF_vars(Poll) /\ WF_vars(GetLink)
+        /\ WF_vars(SendAgainAfterGone) /\ WF_vars(SendAgainAfterLinkGone)
+\* A second transfer never joins one that still has the file.
+OneCopy == second = 0 \/ first # "whole"
+\* What is left on the account stays on show.
+LeftoverShown == first = "none" \/ receipt # "none"
 FreshAfterGone == step = "adding" /\ seenGone => receipt = "none"
 Settles == <>(step \in {"done", "stopped"})
 =============================================================================
