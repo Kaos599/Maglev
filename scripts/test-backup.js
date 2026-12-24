@@ -515,7 +515,7 @@ async function main() {
     check('feed key: nothing is said for feeds without one', (await said(await saved([open]), [open])) === '');
     check('feed key: nothing is said when the feeds are not restored', (await said(file, [], ['schedule'])) === '');
     const bare = (feeds) => JSON.stringify({ format: 'maglev-backup', v: 2, prefs: { [FEEDS]: feeds } });
-    check('feed key: a file from an older release says it when this phone had the full link', (await said(bare([{ ...keyed, url: 'https://t.example/rss?cat=1' }]), [keyed])) === 'feedKey');
+    check('feed key: a file from an older release says it when this phone had the key for another address', (await said(bare([{ ...keyed, url: 'https://t.example/rss?cat=2' }]), [keyed])) === 'feedKey');
     check('feed key: a file that still holds one says it too', (await said(bare([keyed]), [])) === 'feedKey' && !JSON.stringify(phone).includes('FAKE'));
     // The same phone still has the full link, so nothing is lost and nothing is said.
     const same = await said(file, [open, keyed]);
