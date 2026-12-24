@@ -282,6 +282,32 @@ export function selectPreset(prefs: AssistantPrefs, presetId: PresetId): Assista
   return { ...prefs, presetId, baseUrl: p.baseUrl, model: p.defaultModel, modelName: null, keyRef: null };
 }
 
+/**
+ * What a restore does to the prefs on this phone. A key never travels in a backup, and the one saved here belongs to the
+ * provider and address it was saved for: it stays only when both are the same, or the next message would carry it to
+ * wherever the file points. A file that names no address for the same provider leaves this phone's in place.
+ */
+export function restoreAssistantPrefs(cur: AssistantPrefs, saved: unknown): { change: Partial<AssistantPrefs>; keyRemoved: boolean } {
+  const n = normalizeAssistantPrefs(saved);
+  const sameProvider = cur.presetId === n.presetId;
+  const baseUrl = sameProvider && !n.baseUrl ? cur.baseUrl : n.baseUrl;
+  const bare = (url: string) => url.replace(/\/+$/, '');
+  const keepKey = sameProvider && bare(baseUrl) === bare(cur.baseUrl);
+  return {
+    change: {
+      presetId: n.presetId,
+      baseUrl,
+      model: n.model,
+      modelName: n.modelName,
+      enabled: n.enabled,
+      warningAcceptedAt: n.warningAcceptedAt,
+      capabilitiesSeenAt: n.capabilitiesSeenAt,
+      keyRef: keepKey ? cur.keyRef : null,
+    },
+    keyRemoved: !keepKey && cur.keyRef !== null,
+  };
+}
+
 export function addTokensUsed(prefs: AssistantPrefs, usage: { input?: number; output?: number }): AssistantPrefs {
   return {
     ...prefs,

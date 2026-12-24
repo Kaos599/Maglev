@@ -25,14 +25,14 @@ import { saveTransferSort, setFileNameLines, setTransferNameLines, normalizeName
 import { openSubtitlesPrefs } from '../subtitles/opensubtitlesApp';
 import { importWatches } from '../watch/store';
 import { assistantPrefs } from '../prefs/assistantApp';
-import { normalizeAssistantPrefs } from '../prefs/assistant';
+import { restoreAssistantPrefs } from '../prefs/assistant';
 import { loadFeeds, refreshFeedsNewCountFromStorage, saveFeeds } from '../feeds';
 import { setTabPrefs } from '../../components/tabs/tabPrefsStore';
 import { getStatsStore } from '../stats';
 import { buildStatsSection } from '../stats/backup';
 import { backupFileName, buildBackup, serializeBackup } from './export';
 import { parseBackup, type ParseResult } from './migrate';
-import { restoreBackup, restoreVideoQuality, type RestoreResult } from './import';
+import { restoreBackup, restoreVideoQuality, type RemovedSecret, type RestoreResult } from './import';
 import { PREF_KEYS, isPlainObject, type Backup, type BackupPart, type PrefKey, type RestorePart } from './format';
 
 const LAST_BACKUP_KEY = 'maglev.backup.lastAt.v1';
@@ -137,8 +137,11 @@ export async function pickBackup(): Promise<ReadOutcome> {
   }
 }
 
-/** Hands one pref to the store that owns it, so it is normalised and the screens update. */
-export function applyPref(key: PrefKey, value: unknown): void {
+/**
+ * Hands one pref to the store that owns it, so it is normalised and the screens update. Returns the saved secret it had to
+ * remove, if any, so the restore can say so.
+ */
+export function applyPref(key: PrefKey, value: unknown): RemovedSecret | void {
   switch (key) {
     case PREF_KEYS.search: {
       const { clearances: _c, needsCheck: _n, recents: _r, fixHintDismissedAt: _f, ...rest } = normalizeSearchPrefs(value, []);
@@ -218,19 +221,12 @@ export function applyPref(key: PrefKey, value: unknown): void {
       importWatches(value);
       return;
     case PREF_KEYS.assistant: {
-      const n = normalizeAssistantPrefs(value);
-      // The key never travels in a backup: keep this phone's key only while the provider is the same.
-      assistantPrefs.update((cur) => ({
-        presetId: n.presetId,
-        baseUrl: n.baseUrl,
-        model: n.model,
-        modelName: n.modelName,
-        enabled: n.enabled,
-        warningAcceptedAt: n.warningAcceptedAt,
-        capabilitiesSeenAt: n.capabilitiesSeenAt,
-        keyRef: cur.presetId === n.presetId ? cur.keyRef : null,
-      }));
-      return;
+      const { change, keyRemoved } = restoreAssistantPrefs(assistantPrefs.get(), value);
+      assistantPrefs.update(change);
+      if (!keyRemoved) return;
+      // No longer in use from here on; the stored copy goes too.
+      void assistantPrefs.removeKey();
+      return 'assistantKey';
     }
   }
 }
