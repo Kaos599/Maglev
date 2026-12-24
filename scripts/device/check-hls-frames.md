@@ -126,7 +126,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         path = self.path.split('?')[0]
         if path.startswith('/feed'):
-            body, kind = FEED, 'application/rss+xml'
+            body, kind = FEED, 'application/xml'
         else:
             name, kind = FILES.get(path, (path.lstrip('/'), TYPES.get(os.path.splitext(path)[1], 'application/octet-stream')))
             try: body = open(os.path.join(WEB, name), 'rb').read()
@@ -198,9 +198,10 @@ header of a media request. Record its version: no row is the safe result, but
 the audio is not found there.
 
 The DASH check reads only HTTPS addresses on an ordinary host name, so
-`dash.html` cannot pass on 127.0.0.1. Publish the same directory on an HTTPS
-test host you control, then open it from there. With `dash.html` tap Play and
+`dash.html` cannot pass on 127.0.0.1. Run `serve.py` behind HTTPS on a
+test host you control, so the types above still apply, and open the page there. With `dash.html` tap Play and
 expect one DASH row, on a WebView from Chrome 159 too, where the page is told
 the type is plain XML. A private tab makes no such check, so there it may stay
-empty. With `dash.html?feeds` tap Play and expect no row, and at
-most two requests in the server log that carry `Range: bytes=0-4095`.
+empty. With `dash.html?feeds` tap Play and expect no row, and exactly
+two requests that carry `Range: bytes=0-4095`, on a WebView that reports
+response types to the page. No such request means no feed was read.
