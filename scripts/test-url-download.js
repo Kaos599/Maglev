@@ -289,6 +289,9 @@ async function main() {
   check('a file already there says so and offers Choose, never Resume', copy.downloadStatus(held).text.startsWith('Already here · choose') && kinds(held) === 'chooseExisting' && copy.downloadAction(held).label === 'Choose');
   check('without a file already there a user pause still offers Resume', kinds(d({ state: 'paused', pausedBy: 'user' })) === 'resume');
 
+  const relinkSheet = require('fs').readFileSync(require('path').join(__dirname, '../components/transfers/ChangeLinkSheet.tsx'), 'utf8');
+  check('Change link: with large text on a narrow phone the host gets the full width, with Copy link under it', /styles\.current, narrow && styles\.currentStacked/.test(relinkSheet) && /currentStacked: \{[^}]*flexDirection: 'column'/.test(relinkSheet));
+
   await require('./test-download-duplicates.js')();
   if (failed) {
     console.error(`\n${failed} failed`);
