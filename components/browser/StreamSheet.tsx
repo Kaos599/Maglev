@@ -399,7 +399,8 @@ const makeStyles = (c: ThemeColors) =>
     cards: { gap: spacing.sm },
     label: { ...type.bodyStrong, fontSize: type.size.md, color: c.textMuted },
     meta: { ...type.mono, fontSize: type.size.sm, color: c.textMuted },
-    actions: { flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: spacing.sm },
+    // Wraps: on a 320 dp screen Copy link and Start are wider than the sheet, more so with large text.
+    actions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', alignItems: 'center', gap: spacing.sm },
     footer: { marginTop: spacing.md, gap: spacing.sm },
     startCell: { flex: 1, minWidth: 120 },
   });
