@@ -177,6 +177,24 @@ async function main() {
     check(`a removed download is cancelled once${flushBetween ? ', also with a write before the next snapshot' : ''}`, cancelled === 1 && gone.size === 0, `${cancelled}, ${gone.size} left`);
   }
 
+  // Removed, added again before the next write, then missing from one list: neither a cancel nor bytes counted twice.
+  {
+    const gone = new Set();
+    let at = T0;
+    const sum = { cancelled: 0, downloaded: 0 };
+    const store = { gen: () => 0, getBaseline: async () => null, setBaseline: async () => {}, commitPlan: async (p) => { for (const d of p.days) for (const k of Object.keys(sum)) sum[k] += d.counts[k] ?? 0; return true; } };
+    const r = Rec.createRecorder({ store, prefs: () => ({ keepStats: true, mobileLimitMb: null }), origin: () => ({ source: null, category: null }), now: () => at, tz: () => 0, removed: gone });
+    const see = async (wait, bytes) => { at += wait; await r.onSnapshot([], bytes === null ? [] : [lsnap({ id: 'd9', sessionBytes: bytes })]); };
+    await see(0, 10);
+    gone.add('d9');
+    await see(1000, 20);
+    await see(60_000, 40);
+    await see(1000, null);
+    await see(1000, 50);
+    await see(60_000, 50);
+    check('a download added again right after its removal is not cancelled by a short list, nor counted twice', sum.cancelled === 0 && sum.downloaded === 40, JSON.stringify(sum));
+  }
+
   // recorder wiring: keepStats off writes nothing, baseline cleared
   const mkRecorder = async (keep) => {
     const dbx = fakeDb();
