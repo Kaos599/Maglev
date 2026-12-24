@@ -68,7 +68,7 @@ import { runBatch } from '../components/browser/foundBatch';
 import { startFound } from '../components/browser/startFound';
 import { noteBlockedTotal } from '../utils/stats/blocker';
 import { browserTag, statsOption } from '../utils/stats/tag';
-import { fillPageTitle, isInstaller, isNewDocument, mergeFound, navigationAddress, pruneToPage, withPlayerTitle, type SelectedStream } from '../components/browser/foundFilter';
+import { fillPageTitle, isInstaller, followStreamPage, isNewDocument, mergeFound, navigationAddress, pruneToPage, selectStream, withPlayerTitle, type SelectedStream } from '../components/browser/foundFilter';
 import { useListedCount } from '../components/browser/useFoundSize';
 import { dismissAllVisible, dismissIds, restoreIds, visibleFound } from '../components/browser/foundDismiss';
 import { getBrowserPrefs, updateBrowserPrefs, useBrowserPrefs } from '../utils/prefs/browser';
@@ -955,6 +955,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     onPage: (id, e) => {
       let skipRecord = false;
       let newDocument = false;
+      let pageReplaced = false;
       patch(id, (d) => {
         const previousId = d.page?.documentId;
         const replaced = !!previousId && !!e.documentId && previousId !== e.documentId;
@@ -962,6 +963,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         const committedNow = e.committed && (replaced || d.page?.committed === false);
         const wasLoading = d.page?.loading === true;
         d.page = e;
+        pageReplaced = replaced;
         if (e.loading) {
           d.crashed = false;
           // A reload is a new document: let the once-per-tab player notes show again.
@@ -1002,6 +1004,8 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         // A title that arrives after a file was found names that file's page, never another one.
         if (e.loading === false && e.title) d.found = fillPageTitle(d.found, e.url, e.title);
       });
+      // An open quality sheet stays: the stream was picked on purpose, and the page may have been replaced by an advert.
+      setStreamItem(selected => followStreamPage(selected, id, e, pageReplaced));
       // A new document drops the highlights with it, so the find bar closes.
       if (newDocument && id === findTab.current) closeFind();
       if (newDocument && id === activeIdRef.current) setUndo(null);
@@ -1070,7 +1074,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       // A playlist is a video, not a text file: it goes to the stream sheet.
       const streamKind = e.handed ? null : playlistKind(e.mime, e.url);
       if (streamKind) {
-        openStreamFor(e.url, streamKind, { pageUrl: e.referer || d.page?.url || '', pageTitle: d.page?.title ?? '', referer: e.referer, noReferer: e.noReferer, userAgent: e.userAgent || d.page?.userAgent || '' });
+        openStreamFor(e.url, streamKind, { pageUrl: e.referer || d.page?.url || '', pageTitle: d.page?.title ?? '', referer: e.referer, noReferer: e.noReferer, userAgent: e.userAgent || d.page?.userAgent || '' }, id);
         return;
       }
       openTarget({
@@ -1246,16 +1250,17 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const notify = useCallback((message: string) => showNotice({ message }, 2500), [showNotice]);
   // A video manifest from the media menu goes through the same stream sheet as a found one.
   // The request's referer (an iframe player) and user agent go with it: the host may check them, as the first probe did.
-  const openStreamFor = useCallback((url: string, kind: 'hls' | 'dash', from: { pageUrl: string; pageTitle: string; referer?: string | null; noReferer?: boolean; userAgent?: string }) => {
-    setStreamItem({
+  const openStreamFor = useCallback((url: string, kind: 'hls' | 'dash', from: { pageUrl: string; pageTitle: string; referer?: string | null; noReferer?: boolean; userAgent?: string }, tab = activeIdRef.current) => {
+    setStreamItem(selectStream({
       id: `media:${url}`, url, kind: 'video', mime: null, ext: kind === 'hls' ? 'm3u8' : 'mpd', name: nameFromUrl(url), size: null,
       width: null, height: null, source: 'page', stream: kind, pageUrl: from.pageUrl, pageTitle: from.pageTitle,
       ...(from.referer ? { referer: from.referer } : {}), ...(from.noReferer ? { noReferer: true } : {}), ...(from.userAgent ? { userAgent: from.userAgent } : {}),
-    });
+    }, tab, getData(tab).page));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const streamFromHit = useCallback((hit: MediaHit, url: string, kind: 'hls' | 'dash') => {
     const d = getData(activeIdRef.current);
-    setStreamItem({
+    setStreamItem(selectStream({
       id: `media:${url}`,
       url,
       kind: 'video',
@@ -1269,7 +1274,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       stream: kind,
       pageUrl: hit.pageUrl || d.page?.url || '',
       pageTitle: d.page?.title ?? '',
-    });
+    }, activeIdRef.current, d.page));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -1334,10 +1339,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
 
   // Only a deliberate tray selection can enable probe diagnostics. A delayed handoff has no tab consent.
   const pickTrayStream = (item: FoundItem) => {
-    setStreamItem({
-      ...item, selectedTab: activeId, selectedDocument: page?.documentId,
-      diagnosticTab: !prefs.privateBrowsing && !activeSignInSite ? activeId : undefined,
-    });
+    setStreamItem(selectStream(item, activeId, page, !prefs.privateBrowsing && !activeSignInSite ? activeId : undefined));
   };
 
   const pickFile = (item: FoundItem) => {
@@ -1936,9 +1938,10 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       <StreamSheet
         mediaDiagnostics={streamItem?.diagnosticTab === activeId && !prefs.privateBrowsing && !activeSignInSite}
         item={streamItem}
-        pageTitle={page?.title}
-        pageUrl={page?.url}
-        userAgent={page?.userAgent}
+        pageTitle={streamItem?.page?.title}
+        pageUrl={streamItem?.page?.url}
+        userAgent={streamItem?.page?.userAgent}
+        pageLeft={streamItem?.pageLeft}
         onClose={() => setStreamItem(null)}
         onCopyLink={copyQuiet}
       />

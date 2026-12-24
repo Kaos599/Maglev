@@ -108,6 +108,34 @@ async function probeOwnership() {
     }
   }
 
+  // The page can be replaced (an advert, a timed refresh) while its stream is being read. The answer that was asked
+  // for still arrives, but nothing more is tried or read for the page that has gone.
+  for (const [pause, last] of [['headers first', 'probe first'], ['probe first', 'probe first'], ['headers retry', 'headers retry'],
+    ['probe retry', 'probe retry'], ['cookie', 'cookie'], ['refresh', 'refresh'], ['headers new', 'headers new'], ['probe new', 'probe new'],
+    ['first accepted', 'probe first']]) {
+    let left = false;
+    const calls = [];
+    const step = (name, result) => {
+      calls.push(name);
+      if (name === pause) left = true;
+      return Promise.resolve(result);
+    };
+    const accepted = pause === 'first accepted';
+    if (accepted) left = true;
+    const result = await probeStreamWithAgents({
+      headersFor: async ({ userAgent }, stop) => {
+        await step('headers ' + userAgent);
+        return stop() ? null : { 'User-Agent': userAgent };
+      },
+      probeStream: (url, { headers }) => step('probe ' + headers['User-Agent'], accepted || url === fresh ? success : refused),
+      cookieFor: () => step('cookie', null),
+      resolveFreshStreamLink: () => step('refresh', { ok: true, url: fresh, userAgent: 'new' }),
+    }, target, () => false, () => left);
+    check('a page replaced at ' + pause + ' gets no further automatic request', calls.join() === order.slice(0, order.indexOf(last) + 1).join());
+    check('a page replaced at ' + pause + ' still ends on the last answer',
+      result?.res === (accepted || pause === 'probe new' ? success : refused));
+  }
+
   const firstHeaders = Promise.withResolvers();
   const sent = [];
   let generation = 1;
@@ -473,6 +501,54 @@ async function screen() {
       sequence.join() === 'true,true,false');
     check('another path or query clears the refusal', !!clear &&
       !kept('https://example.org/blocked?part=1') && !kept('https://example.org/Blocked?part=2'));
+  }
+  {
+    // Run the screen's own page handler against an open quality sheet.
+    const f = await import('../components/browser/foundFilter.ts');
+    const vm = require('node:vm');
+    const handler = block(scr, /onPage: \(id, e\) =>/);
+    const item = { id: 'v', url: 'https://cdn.test/v/master.m3u8', kind: 'video', stream: 'hls', name: 'master.m3u8',
+      pageUrl: 'https://site.test/watch?v=1', pageTitle: '', referer: 'https://player.test/', userAgents: ['frame agent'] };
+    const first = { documentId: 'A', url: item.pageUrl, title: '', loading: true, committed: true, userAgent: 'mobile' };
+    const open = () => {
+      const tab = { page: first, found: [item], dismissed: new Set(), notes: new Set(), lastUrl: first.url, hint: 'idle' };
+      let selected = f.selectStream?.(item, 'one', first, 'one') ?? null;
+      const page = (id, e) => vm.runInNewContext('(() => ' + handler + ')()', {
+        ...f, id, e, patch: (_, update) => update(tab), initialReferrers: new Map(), findTab: {}, activeIdRef: { current: 'one' },
+        closeFind() {}, setUndo() {}, getBrowserPrefs: () => ({}), signInForTab: () => false, privateSession: { note() {} },
+        pendingBegin: { current: new Set() }, recordVisit: async () => {}, tabs: { ref: {} }, Set,
+        setStreamItem: update => { selected = update(selected); },
+      });
+      return { page, selected: () => selected };
+    };
+    const sheet = open();
+    sheet.page('one', { ...first, title: 'Orchard walk' });
+    const named = sheet.selected();
+    check('a late page title still names the open sheet', named?.page?.title === 'Orchard walk' && !named.pageLeft);
+    sheet.page('two', { ...first, documentId: 'Z', title: 'Another tab' });
+    check('another tab cannot change the open sheet', !!named && sheet.selected() === named);
+    sheet.page('one', { documentId: 'B', url: 'https://site.test/watch?v=2', title: 'Advert', loading: false, committed: true, userAgent: 'desktop' });
+    const kept = sheet.selected();
+    check('replacing the page keeps the stream that was picked', kept?.id === 'v' && kept.referer === item.referer && kept.pageUrl === item.pageUrl);
+    check('the sheet keeps the title, address and user agent of the page the stream came from',
+      kept?.page?.title === 'Orchard walk' && kept.page.url === item.pageUrl && kept.page.userAgent === 'mobile' && kept.diagnosticTab === 'one');
+    check('the sheet knows its page has gone', kept?.pageLeft === true);
+    sheet.page('one', { documentId: 'C', url: item.pageUrl, title: 'Same address, new visit', loading: false, committed: true, userAgent: 'mobile' });
+    check('a later visit to the same address is not the same page', !!kept && sheet.selected() === kept);
+    const closed = f.selectStream?.(item, 'one', { ...first, url: 'https://site.test/watch?v=2', title: 'Advert' });
+    check('a stream handed over after its page left never takes the new page title', !!closed && !closed.page.title && !closed.selectedDocument);
+  }
+  {
+    const use = scr.match(/<StreamSheet[\s\S]*?\/>/)?.[0] ?? '';
+    check('the sheet reads page details from the selection, never from the page now showing', !/page\?\./.test(use.replace(/streamItem\?\.page\?\./g, '')) &&
+      /pageLeft=\{streamItem\?\.pageLeft\}/.test(use));
+    // Run the sheet's own probe effect: which changes start another round, and what each round may still do.
+    const sheet = read('components/browser/StreamSheet.tsx');
+    const effect = sheet.match(/useLayoutEffect\(\(\) => \{[\s\S]*?\n  \}, \[(.*?)\]\);/);
+    check('a tab or privacy change does not start another read of an open stream', !!effect && !effect[1].includes('iagnostic'));
+    check('an automatic round stops with its page, and Try again starts a full one',
+      /const alreadyLeft = pageLeftNow\.current;/.test(effect?.[0]) && /\(\) => pageLeftNow\.current && !alreadyLeft/.test(effect?.[0]) &&
+      /pageLeftNow\.current = pageLeft;/.test(sheet));
   }
   check('screen keeps a dismissed set', /useState<ReadonlySet<string>>|useState<Set<string>>|dismissed: ReadonlySet<string>/.test(scr + read('utils/browser/tabData.ts')) && /dismissed/.test(scr));
   check('the tray list hides dismissed ids', /visibleFound\(/.test(scr));

@@ -57,20 +57,26 @@ export async function probeStreamWithAgents(
   t: { url: string; pageUrl: string; referer?: string | null; noReferer?: boolean; userAgents: string[]; settingsUa: string; allowLan?: boolean },
   /** True once the caller no longer wants the answer: no further request is made. */
   isStale: () => boolean = () => false,
+  /** True once another page replaced the one the stream came from: the attempt under way finishes and nothing more is tried. */
+  pageLeft: () => boolean = () => false,
 ): Promise<StreamProbeOutcome | null> {
   const agents = t.userAgents.slice(0, MAX_STREAM_UAS);
   const base = { pageUrl: t.pageUrl, referer: t.referer, ...(t.noReferer ? { noReferer: true } : {}) };
-  const probeWith = async (url: string, userAgent: string): Promise<StreamProbeOutcome | null> => {
-    if (isStale()) return null;
-    const headers = await deps.headersFor({ url, userAgent, ...base }, isStale);
-    if (!headers || isStale()) return null;
+  const stopped = () => isStale() || pageLeft();
+  const probeWith = async (url: string, userAgent: string, stop: () => boolean): Promise<StreamProbeOutcome | null> => {
+    if (stop()) return null;
+    const headers = await deps.headersFor({ url, userAgent, ...base }, stop);
+    if (!headers || stop()) return null;
     // A local-network link the user already approved must be approved again for every probe, or the engine refuses it.
     return { res: await deps.probeStream(url, { headers, ...(t.allowLan ? { allowLan: true } : {}) }), url, userAgent };
   };
   let last: StreamProbeOutcome | null = null;
   for (const ua of agents.length ? agents : [t.settingsUa]) {
-    last = await probeWith(t.url, ua);
-    if (!last || isStale()) return null;
+    // The first attempt is the one that was asked for, so it goes ahead even if the page has just been replaced.
+    const next = await probeWith(t.url, ua, last ? stopped : isStale);
+    if (isStale()) return null;
+    if (!next) return last;
+    last = next;
     if (last.res.ok || !isRefused(last.res)) return last;
   }
   const failed = last as StreamProbeOutcome;
@@ -78,16 +84,18 @@ export async function probeStreamWithAgents(
   // The referer is the player frame, or only its origin when the playlist is on another site; then the native read
   // goes to the tab's page (passed as `referer`) and its iframes instead of the origin's home page.
   // A typed playlist has no page behind it: the tab's page is an unrelated earlier one, so there is nothing to read.
-  if (t.noReferer) return failed;
+  if (t.noReferer || pageLeft()) return failed;
   const frameUrl = t.referer || t.pageUrl;
   const ua = t.settingsUa || agents[agents.length - 1] || '';
   if (!frameUrl || !ua) return failed;
   const cookie = await deps.cookieFor(frameUrl);
   if (isStale()) return null;
+  if (pageLeft()) return failed;
   const fresh = await deps.resolveFreshStreamLink(frameUrl, t.url, ua, { cookie: cookie || null, referer: frameUrl === t.pageUrl ? null : t.pageUrl });
   if (isStale()) return null;
   if (!fresh.ok) return failed;
-  const second = await probeWith(fresh.url, fresh.userAgent || ua);
-  if (!second || isStale()) return null;
+  const second = await probeWith(fresh.url, fresh.userAgent || ua, stopped);
+  if (isStale()) return null;
+  if (!second) return failed;
   return second.res.ok || isRefused(second.res) ? second : failed;
 }

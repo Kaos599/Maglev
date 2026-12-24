@@ -42,6 +42,12 @@ independent network evidence for the same item. Withdrawal of the last
 declaring owner removes a provisional row but preserves an observed one.
 History replacement and full navigation clear both kinds of ownership.
 FoundOwnership covers multiple frame owners. PlayerTitle covers naming.
+In PlayerTitle, Reset is another document replacing the page. It empties Files
+but leaves an open quality sheet alone: someone picked that stream on purpose,
+and an advert or a timed refresh may be what replaced the page. selectStream
+copies the page's title, address and user agent when the sheet opens, and
+followStreamPage accepts a late title from that document only. TitleDeparted
+reads the page now showing instead, so the sheet takes the new page's title.
 
 [LegacyDeclarationBudget](LegacyDeclarationBudget.tla) scales the limits
 down to one distinct address per frame and two frame/address pairs per
