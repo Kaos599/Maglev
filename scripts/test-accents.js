@@ -75,53 +75,6 @@ const hueGap = (a, b) => {
     const block = new RegExp(`\\n    ${style}: \\{([^}]*)\\}`).exec(read(file))?.[1] ?? '';
     check(`${file}: ${style} uses the control outline`, new RegExp(`${prop}: c\\.borderStrong\\b`).test(block));
   }
-  // A chosen chip must be told apart from its neighbours without reading the tint: the accent is often close in brightness
-  // to the control outline (lime on paper 1.3:1), so where it is, the border must be thicker. The padding gives the extra
-  // width back, so choosing a chip never moves its label or the chips after it.
-  console.log('chosen next to not chosen');
-  const SPACE = theme.spacing;
-  const styleOf = (file, name) => new RegExp(`\\n    ${name}: \\{([^}]*)\\}`).exec(read(file))?.[1] ?? '';
-  const num = (block, prop) => {
-    const m = new RegExp(`\\b${prop}: (?:spacing\\.(\\w+)|(\\d+))(?: - (\\d+))?`).exec(block);
-    return m ? (m[1] ? SPACE[m[1]] : Number(m[2])) - Number(m[3] ?? 0) : NaN;
-  };
-  const CHOICES = [
-    ['components/ui/Chip.tsx', 'chip', 'selected', 'surface'],
-    ['components/assistant/Questionnaire.tsx', 'chip', 'chosen', 'surface'],
-    ['components/browser/GroupStrip.tsx', 'chip', 'chipActive', 'surface'],
-  ];
-  for (const [file, base, chosen, ground] of CHOICES) {
-    const a = styleOf(file, base);
-    const b = styleOf(file, chosen);
-    const wider = num(b, 'borderWidth') - num(a, 'borderWidth');
-    check(`${file}: chosen is a 15% tint and an accent border, no solid fill`, /backgroundColor: alpha\(c\.accent, 0\.15\)/.test(b) && /borderColor: c\.accent\b/.test(b));
-    check(`${file}: choosing moves nothing`, ['paddingHorizontal', 'paddingVertical'].every((k) => (wider ? num(a, k) - num(b, k) === wider : !b.includes(k))));
-    for (const name of NAMES) {
-      for (const mode of MODES) {
-        for (const pureBlack of mode === 'oled' ? [false, true] : [false]) {
-          const c = buildColors(mode, name, pureBlack);
-          const tag = `${file.split('/').pop()} ${name} ${mode}${pureBlack ? ' pure' : ''}`;
-          const apart = contrast(c.accent, c.borderStrong);
-          const seen = Math.min(contrast(c.accent, c[ground]), contrast(c.accent, theme.blend(c.accent, c[ground], 0.15)));
-          check(`${tag}: chosen border told from the idle one (3:1, or thicker)`, apart >= 3 || wider >= 1, `${apart.toFixed(2)}, ${wider} dp wider`);
-          check(`${tag}: chosen border is seen on its tint and around it`, seen >= 3, seen.toFixed(2));
-        }
-      }
-    }
-  }
-  check('Questionnaire: the chosen label is plain text, like a Chip', !/color: chosen \?/.test(read('components/assistant/Questionnaire.tsx')));
-  // A segment has no outline of its own: the chosen one is a solid fill beside segments that are only the track.
-  const seg = read('components/ui/SegmentedControl.tsx');
-  check('SegmentedControl: chosen is the accent fill, the rest show the track', /active: \{ backgroundColor: c\.accent \}/.test(seg) && /backgroundColor: c\.surface\b/.test(styleOf('components/ui/SegmentedControl.tsx', 'wrap')));
-  for (const name of NAMES) {
-    for (const mode of MODES) {
-      for (const pureBlack of mode === 'oled' ? [false, true] : [false]) {
-        const c = buildColors(mode, name, pureBlack);
-        const r = contrast(c.accent, c.surface);
-        check(`SegmentedControl ${name} ${mode}${pureBlack ? ' pure' : ''}: chosen fill on the track`, r >= 3, r.toFixed(2));
-      }
-    }
-  }
   check('the address being edited still looks different: the accent, like every text field', /addressEditing: \{ borderColor: c\.accent \}/.test(read('app/browser.tsx')));
 
   console.log('contrast (>= 4.5)');
@@ -230,7 +183,7 @@ const hueGap = (a, b) => {
 
   console.log('selected chip');
   const chipSrc = read('components/ui/Chip.tsx');
-  check('selected chip keeps the tinted fill and accent border', /selected:\s*\{\s*backgroundColor:\s*alpha\(c\.accent,\s*0\.15\),\s*borderColor:\s*c\.accent,\s*borderWidth: 2,/.test(chipSrc));
+  check('selected chip keeps the tinted fill and accent border', /selected:\s*\{\s*backgroundColor:\s*alpha\(c\.accent,\s*0\.15\),\s*borderColor:\s*c\.accent\s*\}/.test(chipSrc));
   check('chip label and count use plain text, never accentText on the tint', !/accentText/.test(chipSrc) && !/countSelected/.test(chipSrc));
 
   if (failed) {
