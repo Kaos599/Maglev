@@ -106,7 +106,7 @@ export function BatchSheet({
     if (items && wasHeld.current && !gate.held && !doesntFit) AccessibilityInfo.announceForAccessibility(foundTray.startReady);
     wasHeld.current = !!items && gate.held;
   }, [items, gate.held, doesntFit]);
-  const installers = list.some((i) => warnsInstaller(isInstaller(i), [server[i.id]?.name, shown(i)]));
+  const installers = list.some((i) => warnsInstaller(isInstaller(i) || isInstaller({ ext: null, name: '', mime: server[i.id]?.contentType }), [server[i.id]?.name, shown(i)]));
   const mobileNote = mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, totals.unknownCount > 0 ? null : totals.knownBytes);
 
   return (
