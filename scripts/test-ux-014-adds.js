@@ -35,7 +35,25 @@ check(!/title="Add download"/.test(add) && /title="Add a link"/.test(add), 'add-
 check(/: 'Add a link'/.test(read('app/add-torrent.tsx')), 'add-torrent entry title is "Add a link"');
 
 
+// The "added" notice: a small pill that is tapped or swiped away, for about 3 seconds (longer with a screen reader).
+const src = (p) => (fs.existsSync(path.join(root, p)) ? read(p) : '');
+const pill = src('components/ui/ViewNotice.tsx');
+const ctx = read('context/EngineContext.tsx');
+check(/notice\.brief && notice\.onAction/.test(host) && /<ViewNotice\s+key=\{notice\.id\}/.test(host), 'NoticeHost draws a brief notice as a ViewNotice, one per notice');
+check(/accessibilityActions=/.test(pill) && /usePanGesture/.test(pill) && /useMotion\(\)/.test(pill) && /minHeight: touch\.min/.test(pill), 'ViewNotice: swipe, TalkBack dismiss, reduced motion, 44 pt target');
+check(/next\.brief/.test(ctx) && /viewNoticeMs\(/.test(ctx) && /screenReaderChanged/.test(ctx), 'EngineContext times a brief notice and follows the screen reader');
+check((src('utils/queueNotice.ts').match(/brief: true/g) || []).length === 2, 'the shared added and queued notices are brief');
+check((read('components/browser/FoundDownload.tsx').match(/brief: true/g) || []).length === 3, 'FoundDownload: its 3 success notices are brief');
+check(/showNotice\(queuedNotice\(\)\)/.test(read('components/browser/StreamSheet.tsx')) && /addedToTransfers, \.\.\.toTransfers/.test(read('components/browser/StreamSheet.tsx')), 'StreamSheet raises the shared brief notices');
+
 (async () => {
+  const v = await import('../utils/viewNotice.ts').catch(() => null);
+  check(!!v && v.viewNoticeMs(3000, false) === 3000, 'a brief notice stays 3 s');
+  check(!!v && v.viewNoticeMs(3000, true) === 10000, 'with a screen reader it stays 10 s');
+  check(!!v && v.viewNoticeMs(30000, false) === 30000 && v.viewNoticeMs(30000, true) === 30000, "Android's own longer timeout wins");
+  check(!!v && v.viewNoticeMs(undefined, false) === 3000 && v.viewNoticeMs(NaN, false) === 3000, 'an unreadable timeout gives 3 s');
+  check(!!v && v.swipeDismisses(80, 0) && v.swipeDismisses(-80, 0) && v.swipeDismisses(20, 900), 'a long or quick swipe either way dismisses');
+  check(!!v && !v.swipeDismisses(20, 100) && !v.swipeDismisses(20, -900), 'a short slow drag, or a flick back, stays');
   const { oneTapAddNote } = await import('../utils/addChecks.ts');
   check(oneTapAddNote({ sizeBytes: 5e9, onMetered: false, wifiOnly: false }) === null, 'oneTapAddNote: on Wi-Fi gives no note');
   check(oneTapAddNote({ sizeBytes: 5e9, onMetered: true, wifiOnly: true }) === 'This waits for Wi-Fi.', 'oneTapAddNote: metered + Wi-Fi only waits');
