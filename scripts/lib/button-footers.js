@@ -3,7 +3,7 @@
 const ts = require('typescript');
 
 const MAX_PATHS = 512;
-const SURFACES = new Set(['Sheet', 'Dialog']);
+const SURFACES = new Set(['Sheet', 'Dialog', 'FloatingSheet']);
 const SLOTS = ['footer', 'actions'];
 // A view styled as a footer or a row of actions, e.g. style={styles.footer}.
 const FOOTER_STYLE = /\.\w*(footer|actions|buttons|bottom)\w*\b/i;
@@ -18,8 +18,7 @@ function then(a, b) {
       const shared = Object.keys(y.when).filter((k) => k in x.when);
       if (shared.some((k) => clash(x.when[k], y.when[k]))) continue;
       const when = { ...x.when, ...y.when };
-      // Both hold, so only the values they share are left.
-      for (const k of shared) if (Array.isArray(when[k])) when[k] = when[k].filter((v) => x.when[k].includes(v));
+      for (const k of shared) when[k] = both(x.when[k], y.when[k]);
       out.push({ items: [...x.items, ...y.items], when });
       if (out.length >= MAX_PATHS) return out;
     }
@@ -27,41 +26,53 @@ function then(a, b) {
   return out;
 }
 
-/** `x === 'a'`, or several of them for one x joined by `||`: which x, and the values it may hold. */
+/**
+ * `x === 'a'`, `x !== 2`, or several equalities for one x joined by `||`: which x, and the values it may hold (or,
+ * with `not`, may not hold).
+ */
 function values(node) {
   if (ts.isParenthesizedExpression(node)) return values(node.expression);
   if (!ts.isBinaryExpression(node)) return null;
-  if (node.operatorToken.kind === ts.SyntaxKind.BarBarToken) {
+  const op = node.operatorToken.kind;
+  if (op === ts.SyntaxKind.BarBarToken) {
     const a = values(node.left);
     const b = values(node.right);
-    return a && b && a.of === b.of ? { of: a.of, in: [...a.in, ...b.in] } : null;
+    return a && b && !a.not && !b.not && a.of === b.of ? { of: a.of, not: false, set: [...a.set, ...b.set] } : null;
   }
-  if (node.operatorToken.kind !== ts.SyntaxKind.EqualsEqualsEqualsToken || !ts.isStringLiteralLike(node.right)) return null;
-  return { of: node.left.getText(), in: [node.right.text] };
+  const not = op === ts.SyntaxKind.ExclamationEqualsEqualsToken;
+  if (!not && op !== ts.SyntaxKind.EqualsEqualsEqualsToken) return null;
+  const to = node.right;
+  if (!ts.isStringLiteralLike(to) && !ts.isNumericLiteral(to)) return null;
+  return { of: node.left.getText(), not, set: [(ts.isNumericLiteral(to) ? '#' : '') + to.text] };
 }
 
 /** True when two things known about the same condition cannot both hold. */
-const clash = (a, b) => (Array.isArray(a) ? !a.some((v) => b.includes(v)) : a !== b);
+function clash(a, b) {
+  if (typeof a !== 'object') return a !== b;
+  if (a.not && b.not) return false;
+  if (a.not) return clash(b, a);
+  return !a.set.some((v) => (b.not ? !b.set.includes(v) : b.set.includes(v)));
+}
 
-/** What is known when `node` is true or false: `a && b`, `!a` and `x === 'lit'` (two values of x never meet). */
+/** What is left when both hold. */
+function both(a, b) {
+  if (typeof a !== 'object') return a;
+  if (a.not && b.not) return { not: true, set: [...a.set, ...b.set] };
+  if (a.not) return both(b, a);
+  return { not: false, set: a.set.filter((v) => (b.not ? !b.set.includes(v) : b.set.includes(v))) };
+}
+
+/** What is known when `node` is true or false: `a && b`, `!a` and comparisons of x with a string or a number. */
 function facts(node, truth, out = {}) {
   if (ts.isParenthesizedExpression(node)) return facts(node.expression, truth, out);
   if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken) return facts(node.operand, !truth, out);
-  if (ts.isBinaryExpression(node)) {
-    const op = node.operatorToken.kind;
-    if (op === ts.SyntaxKind.AmpersandAmpersandToken) {
-      if (truth) facts(node.right, true, facts(node.left, true, out));
-      return out;
-    }
-    if (op === ts.SyntaxKind.EqualsEqualsEqualsToken || op === ts.SyntaxKind.BarBarToken) {
-      const v = values(node);
-      if (v) {
-        if (truth) out['=' + v.of] = v.in;
-        return out;
-      }
-    }
+  if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) {
+    if (truth) facts(node.right, true, facts(node.left, true, out));
+    return out;
   }
-  out[node.getText()] = truth;
+  const v = values(node);
+  if (v) out['=' + v.of] = { not: v.not === truth, set: v.set };
+  else out[node.getText()] = truth;
   return out;
 }
 
@@ -110,13 +121,19 @@ function findFooterProblems(source, fileName = 'x.tsx') {
     const item = (filled, danger = false) => ({ kind: 'button', filled, danger, line: line(node) });
     // A file with its own `Button` (the crash screen) marks the filled one with `primary`.
     if (ownButton) return [{ items: [item(!!attr(el, 'primary'))], when: {} }];
-    const variant = (v) => {
+    const variant = (v, seen = new Set()) => {
       if (!v) return [{ items: [item(true)], when: {} }];
+      if (ts.isAsExpression(v) || ts.isParenthesizedExpression(v) || ts.isNonNullExpression(v)) return variant(v.expression, seen);
+      if (ts.isIdentifier(v)) {
+        const value = declared(v);
+        if (value && !seen.has(value) && !ts.isFunctionLike(value)) return variant(value, new Set(seen).add(value));
+      }
       if (ts.isStringLiteralLike(v)) return [{ items: [item(v.text === 'primary' || v.text === 'dangerFilled', v.text === 'danger')], when: {} }];
       if (ts.isConditionalExpression(v)) {
-        return [...given(facts(v.condition, true), variant(v.whenTrue)), ...given(facts(v.condition, false), variant(v.whenFalse))];
+        return [...given(facts(v.condition, true), variant(v.whenTrue, seen)), ...given(facts(v.condition, false), variant(v.whenFalse, seen))];
       }
-      return [{ items: [item(false)], when: {} }];
+      // Decided at run time (`b.variant`, a prop): it may be the filled one.
+      return [{ items: [{ ...item(false), maybe: true }], when: {} }];
     };
 
     return variant(attrExpr(el, 'variant'));
@@ -145,6 +162,9 @@ function findFooterProblems(source, fileName = 'x.tsx') {
     if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) {
       return [...given(facts(node.left, true), walk(node.right, seen)), ...EMPTY];
     }
+    if (ts.isBinaryExpression(node) && (node.operatorToken.kind === ts.SyntaxKind.BarBarToken || node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken)) {
+      return [...walk(node.left, seen), ...given(facts(node.left, false), walk(node.right, seen))];
+    }
     if (ts.isCallExpression(node)) {
       const callback = node.arguments.find((a) => ts.isArrowFunction(a) || ts.isFunctionExpression(a));
       if (callback) return returns(callback).flatMap((r) => walk(r, seen));
@@ -170,18 +190,25 @@ function findFooterProblems(source, fileName = 'x.tsx') {
     for (const { items } of paths) {
       const flat = items.flatMap((i) => (i.kind === 'pair' ? i.buttons : [i]));
       const filled = flat.filter((b) => b.filled);
-      if (filled.length > 1) report(filled[1].line, 'two filled buttons');
+      for (const extra of filled.slice(1)) report(extra.line, 'two filled buttons');
       // The main action is the filled button; with none, the first button of a pair (a delete confirm in danger).
       let main = items.findIndex((i) => (i.kind === 'pair' ? i.buttons.some((b) => b.filled) : i.filled));
       if (main < 0) main = items.findIndex((i) => i.kind === 'pair' && !i.keepOrder);
+      // Then one that may be filled, so nothing is put under it unseen.
+      if (main < 0) main = items.findIndex((i) => i.maybe);
       // In a sheet or dialog a destructive action with no filled rival keeps the main place too. Elsewhere a red
       // button is often a settings action beside others, with no main one.
-      if (main < 0 && surface) main = items.findIndex((i) => i.danger);
+      if (main < 0 && surface) main = items.findIndex((i) => (i.kind === 'pair' ? i.buttons.some((b) => b.danger) : i.danger));
       if (main < 0) continue;
       const row = items[main];
-      if (items[main + 1]) report(items[main + 1].line, 'a button below the main action');
-      // A pair puts its first child lowest when it stacks, so a filled button anywhere else in it is not the main one.
-      if (row.kind === 'pair' && row.buttons.findIndex((b) => b.filled) > 0) report(row.line, 'a button below the main action');
+      for (const under of items.slice(main + 1)) report(under.line, 'a button below the main action');
+      // A pair puts its first child lowest when it stacks, so a filled or destructive button anywhere else in it is
+      // not where the main action goes.
+      if (row.kind === 'pair') {
+        // `keepOrder` draws the children as written, so there the main action is the last one.
+        const own = row.keepOrder ? row.buttons[row.buttons.length - 1] : row.buttons[0];
+        if (row.buttons.some((b) => b !== own && (b.filled || (b.danger && !own.danger)))) report(row.line, 'a button below the main action');
+      }
     }
   }
 
@@ -211,7 +238,7 @@ function findFooterProblems(source, fileName = 'x.tsx') {
         if (style && FOOTER_STYLE.test(style.getText())) judge(walk(node, new Set()));
       }
     }
-    if ((ts.isJsxElement(node) || ts.isJsxFragment(node)) && !(el && /^(ButtonPair|Sheet|Dialog)$/.test(tagName(el))) && stack(node)) judge(walk(node, new Set()));
+    if ((ts.isJsxElement(node) || ts.isJsxFragment(node)) && !(el && (tagName(el) === 'ButtonPair' || SURFACES.has(tagName(el)))) && stack(node)) judge(walk(node, new Set()));
     ts.forEachChild(node, visit);
   })(file);
 
