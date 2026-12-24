@@ -134,7 +134,9 @@ async function main() {
     check('the sniff caps what one frame sends', /n >= \$MAX_PER_FRAME/.test(sniffJs));
     {
       const pageObject = /const val PAGE_OBJECT = "([^"]+)"/.exec(scanKt)[1];
-      const assembleSniff = (objName) => sniffJs.replace(/\$INSPECTION_ACCEPT/g, /const val INSPECTION_ACCEPT = "([^"]+)"/.exec(scanKt)[1])
+      const playingJs = /private const val PLAYING_JS = """([\s\S]*?)"""/.exec(scanKt)?.[1] ?? '';
+      const assembleSniff = (objName) => sniffJs.replace('${playing(obj)}', () => (objName === 'maglevSniff' ? playingJs : ''))
+        .replace(/\$MAX_PLAYING_URLS/g, '10').replace(/\$PLAYING_WAIT_MS/g, '1000').replace(/\$INSPECTION_ACCEPT/g, /const val INSPECTION_ACCEPT = "([^"]+)"/.exec(scanKt)[1])
         .replace(/\$PAGE_OBJECT/g, pageObject).replace(/\$obj/g, objName).replace(/\$MAX_PER_FRAME/g, '50').replace(/\$MAX_PROBES/g, '40')
         .replace(/\$PROBE_CONCURRENCY/g, '3').replace(/\$PROBE_TIMEOUT_MS/g, '4000');
       {

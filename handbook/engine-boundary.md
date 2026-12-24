@@ -767,7 +767,9 @@ The optional browser prop `mediaInspection` defaults to false. Only ordinary bro
 
 ### Playing media (`MaglevBrowserView` `onPlayingMedia` event)
 
-`{ urls: string[] }`. Normalized `http(s)` addresses of currently playing `<video>` and `<audio>` elements across the main frame and child frames, plus normalized stream playlist addresses sniffed by `StreamSniff` in frames that currently have a playing `blob:` media element. `StreamSniff` reports per-frame changes (`{ t: 'p', u, b }`, capped at 10 URLs per frame) through capture-phase listeners on `play`, `playing`, `pause`, `ended`, and `emptied`. Emitted only when the union of active URLs changes, and reset to `[]` on document navigation, failed load, or page reset.
+`{ documentId, urls: string[], streams: string[] }`: everything that plays on the page now, in every frame. `urls` are normalized `http(s)` addresses that a `<video>` or `<audio>` element opened itself, or the DASH manifest behind a media-source (`blob:`) player. `streams` are the HLS playlists behind such players: the first playlist the frame fetched above the player's variants and segments. The app folds it into the row the tray lists (`components/browser/nowPlaying.ts`). `documentId` is the one `onPage` carries, and the app ignores a report for another document.
+
+Each frame reports for itself through `StreamSniff`, as `{t: 'p', n: documentId, u, s}` with at most 10 addresses, after a player starts, pauses, ends or changes its source. A request is never a report. Two media-source players in one frame can't be told apart by their requests, so a player that was not named before the second one joined is left out. A WebView without isolated worlds sends no report, and the tray shows no mark there: the page's own world would let the page notice the listeners.
 
 ### Detail
 

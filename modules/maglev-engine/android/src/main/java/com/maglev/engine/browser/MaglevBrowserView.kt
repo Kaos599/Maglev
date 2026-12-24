@@ -125,19 +125,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     @Volatile private var streamFound = false
     // Per page load: the items StreamSniff added. A frame reports a playlist once, so Scan again puts these back.
     private val sniffed = ArrayList<FoundItem>()
-    private data class FramePlayback(
-        val originKey: String,
-        val instanceKey: String,
-        val urls: List<String>,
-        val blobPlaying: Boolean,
-    )
-    // Per page load: active playback per frame instance, sniffed/network streams per origin and instance,
-    // and the most recently active stream URL per origin (disambiguating multi-stream frames). Main thread.
-    private val playingByFrame = HashMap<String, FramePlayback>()
-    private val frameStreams = HashMap<String, LinkedHashSet<String>>()
-    private val instanceStreams = HashMap<String, LinkedHashSet<String>>()
-    private val activeStreamByOrigin = HashMap<String, String>()
-    private var lastPlayingUrls: List<String> = emptyList()
+    private val playing = PlayingFrames<JavaScriptReplyProxy>()
     private val blockedPage = AtomicInteger(0)
     private val blockedTotal = AtomicInteger(0)
     // Per page load: blocked requests by host (hosts only, never a path or query), so the debug log can show whether
@@ -1680,6 +1668,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         frameScanners.clear()
         sniffers.clear()
         declarations.clear()
+        playing.clear()
         legacySniff = false
         try {
             w.stopLoading()
@@ -1839,6 +1828,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     private fun newNonce(): String {
         inspections.clear()
         declarations.clear()
+        playing.clear()
         documentId = java.util.UUID.randomUUID().toString()
         val n = java.util.UUID.randomUUID().toString().replace("-", "")
         nonce = n
@@ -1868,15 +1858,6 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         tallyHost = null
     }
 
-    private fun clearPlayingMedia() {
-        playingByFrame.clear()
-        frameStreams.clear()
-        instanceStreams.clear()
-        activeStreamByOrigin.clear()
-        lastPlayingUrls = emptyList()
-        onPlayingMedia(mapOf("urls" to emptyList<String>()))
-    }
-
     private fun resetPageState(startingUrl: String? = null, freshLoad: Boolean = false) {
         // A private tally is cleared, never logged.
         if (tallyPrivate) clearBlockedTally() else logBlockedHosts()
@@ -1893,7 +1874,6 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         }
         sniffGate.clear()
         synchronized(sniffed) { sniffed.clear() }
-        clearPlayingMedia()
         sniffBlobNoted = false
         blockedPage.set(0)
         blockedHosts.clear()
@@ -2018,112 +1998,9 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         }
     }
 
-    private fun parseOrigin(raw: String?): String? {
-        val text = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-        return try {
-            val u = Uri.parse(text)
-            val scheme = u.scheme?.lowercase()
-            val host = u.host?.lowercase()
-            if ((scheme == "http" || scheme == "https") && !host.isNullOrEmpty()) {
-                val port = if (u.port != -1 && !((scheme == "http" && u.port == 80) || (scheme == "https" && u.port == 443))) ":${u.port}" else ""
-                "$scheme://$host$port"
-            } else {
-                null
-            }
-        } catch (_: Throwable) {
-            null
-        }
-    }
-
-    private fun normalizedOrigin(rawUrlOrOrigin: String?): String =
-        parseOrigin(rawUrlOrOrigin)
-            ?: parseOrigin(curUrl)
-            ?: pageHost?.let { "https://$it" }
-            ?: "main"
-
-    private fun pickStreamForBlob(streams: Set<String>?, originKey: String): String? {
-        if (streams.isNullOrEmpty()) return null
-        if (streams.size == 1) return streams.first()
-        val active = activeStreamByOrigin[originKey]
-        return if (active != null && active in streams) active else null
-    }
-
-    private fun computePlayingUrls(): List<String> {
-        if (playingByFrame.isEmpty()) return emptyList()
-        val out = LinkedHashSet<String>()
-        for (state in playingByFrame.values) {
-            out.addAll(state.urls)
-            if (state.blobPlaying) {
-                val byInstance = instanceStreams[state.instanceKey]
-                val picked = if (!byInstance.isNullOrEmpty()) {
-                    pickStreamForBlob(byInstance, state.originKey)
-                } else {
-                    pickStreamForBlob(frameStreams[state.originKey], state.originKey)
-                }
-                if (picked != null) out.add(picked)
-            }
-        }
-        return out.toList()
-    }
-
-    private fun emitPlayingMedia(forceClear: Boolean = false) {
-        val next = if (forceClear) emptyList() else computePlayingUrls()
-        if (!forceClear && next == lastPlayingUrls) return
-        lastPlayingUrls = next
-        onPlayingMedia(mapOf("urls" to next))
-    }
-
-    private fun hasBlobPlayingForOrigin(originKey: String): Boolean =
-        playingByFrame.values.any { it.originKey == originKey && it.blobPlaying }
-
-    private fun streamDirPrefix(url: String): String? {
-        val noQuery = url.substringBefore('#').substringBefore('?')
-        val schemeEnd = noQuery.indexOf("://")
-        val slash = noQuery.lastIndexOf('/')
-        if (schemeEnd < 0 || slash <= schemeEnd + 2) return null
-        return noQuery.substring(0, slash + 1)
-    }
-
-    private fun noteActiveStreamFromRequest(originKey: String, requestUrl: String, isStream: Boolean, normStream: String?) {
-        if (isStream && normStream != null) {
-            val prev = activeStreamByOrigin.put(originKey, normStream)
-            if (prev != normStream && hasBlobPlayingForOrigin(originKey)) emitPlayingMedia()
-            return
-        }
-        val streams = frameStreams[originKey] ?: return
-        if (streams.size <= 1) return
-        val cleanUrl = requestUrl.substringBefore('#').substringBefore('?')
-        var matched: String? = null
-        for (s in streams) {
-            val prefix = streamDirPrefix(s) ?: continue
-            if (cleanUrl.startsWith(prefix)) {
-                matched = s
-                break
-            }
-        }
-        if (matched != null) {
-            val prev = activeStreamByOrigin.put(originKey, matched)
-            if (prev != matched && hasBlobPlayingForOrigin(originKey)) emitPlayingMedia()
-        }
-    }
-
-    private fun recordFrameStream(originKey: String, instanceKey: String?, normStream: String) {
-        val addedOrigin = frameStreams.getOrPut(originKey) { LinkedHashSet() }.add(normStream)
-        val addedInstance = instanceKey != null && instanceStreams.getOrPut(instanceKey) { LinkedHashSet() }.add(normStream)
-        val prevActive = activeStreamByOrigin.put(originKey, normStream)
-        if ((addedOrigin || addedInstance || prevActive != normStream) && hasBlobPlayingForOrigin(originKey)) {
-            emitPlayingMedia()
-        }
-    }
-
-    private fun postMainIfCurrent(mainFrame: Boolean, page: String, block: () -> Unit) {
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            if (!destroyed && !(loadFailed && !mainFrame) && (mainFrame || page == nonce)) block()
-        } else {
-            mainHandler.post {
-                if (!destroyed && !(loadFailed && !mainFrame) && (mainFrame || page == nonce)) block()
-            }
-        }
+    private fun tellPlaying() {
+        val now = playing.change() ?: return
+        onPlayingMedia(mapOf("urls" to now.urls.toList(), "streams" to now.streams.toList(), "documentId" to documentId))
     }
 
     private fun bindFrameScanners(rescan: Boolean = false) {
@@ -2288,16 +2165,9 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             return
         }
         val m = StreamSniff.parse(data, documentId) ?: return
-        val originKey = normalizedOrigin(origin?.toString())
-        val instanceKey = if (m.frameId != null) "$originKey#${m.frameId}" else originKey
-        if (m.playing) {
-            if (loadFailed) return
-            if (m.playingUrls.isEmpty() && !m.blobPlaying) {
-                playingByFrame.remove(instanceKey)
-            } else {
-                playingByFrame[instanceKey] = FramePlayback(originKey, instanceKey, m.playingUrls, m.blobPlaying)
-            }
-            emitPlayingMedia()
+        if (m.playing != null) {
+            playing.report(reply, m.playing)
+            tellPlaying()
             return
         }
         if (m.blob) {
@@ -2332,7 +2202,6 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         val item = FoundClassifier.item(url, c, "stream-sniff", curUrl, curTitle, mime = m.mime, referer = referer, userAgent = ua, noReferer = seen != null && referer == null) ?: return
         if (prBuild && active && mediaInspection && !privateMode && !privateDocument) Log.i("MaglevMedia", "stream found by type kind=${c.stream} main=$isMainFrame")
         if (loadFailed) return
-        recordFrameStream(originKey, if (m.frameId != null) instanceKey else null, item.url)
         tracker.setPageUserAgents(null, currentUserAgent)
         synchronized(sniffed) { if (sniffed.size < MAX_SNIFFED) sniffed.add(item) }
         if (tracker.add(item)) scheduleFlush()
@@ -3205,7 +3074,6 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 progress = 100
             }
             synchronized(sniffed) { sniffed.clear() }
-            clearPlayingMedia()
             mainHandler.removeCallbacks(scanRunnable)
             scanAfterLoad = false
             navigationPending = false
@@ -3555,17 +3423,6 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             if (!a.startsWith("image/") && !a.startsWith("text/css") && !a.startsWith("text/html")) {
                 recentHeaders.put(url, referer, ua, hasRange)
             }
-            val segLike = hasRange || url.substringBefore('#').substringBefore('?').let { p ->
-                p.endsWith(".ts", ignoreCase = true) || p.endsWith(".m4s", ignoreCase = true) ||
-                    p.endsWith(".aac", ignoreCase = true) || p.endsWith(".mp4", ignoreCase = true)
-            }
-            if (segLike && streamFound && !loadFailed) {
-                val originKey = normalizedOrigin(if (mainFrame) url else referer)
-                val page = nonce
-                postMainIfCurrent(mainFrame, page) {
-                    noteActiveStreamFromRequest(originKey, url, isStream = false, normStream = null)
-                }
-            }
             return
         }
         if (c.stream == "hls") hlsSeen = true
@@ -3582,15 +3439,6 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         // Every distinct UA a request carried is kept (the playlist's may differ from the one the player page was served to).
         tracker.setPageUserAgents(null, currentUserAgent)
         if (tracker.add(item)) scheduleFlush()
-        if (c.stream != null) {
-            val normStream = item.url
-            val streamKey = normalizedOrigin(if (mainFrame) url else referer)
-            val page = nonce
-            postMainIfCurrent(mainFrame, page) {
-                recordFrameStream(streamKey, null, normStream)
-                noteActiveStreamFromRequest(streamKey, url, isStream = true, normStream = normStream)
-            }
-        }
     }
 
     // endregion

@@ -288,7 +288,7 @@ export function streamTag(item: Pick<FoundItem, 'stream'>): 'HLS' | 'DASH' | nul
   return item.stream === 'hls' ? 'HLS' : item.stream === 'dash' ? 'DASH' : null;
 }
 
-function hlsParts(url: string): { origin: string; dir: string; path: string } | null {
+export function hlsParts(url: string): HlsParts | null {
   const m = /^(https?:\/\/[^/?#]+)(\/[^?#]*)?/i.exec(url);
   if (!m) return null;
   const path = m[2] ?? '/';
@@ -317,28 +317,49 @@ function renewalShape(path: string): string {
  * hides nothing (it would otherwise cover every stream on that host).
  */
 export function hideVariantPlaylists(items: readonly FoundItem[]): FoundItem[] {
+  return foldVariants(items).rows;
+}
+
+type HlsParts = { origin: string; dir: string; path: string };
+
+/** True when the tray folds the playlist at `below` into the one at `above`. */
+export function coversPlaylist(above: HlsParts, below: HlsParts): boolean {
+  return above.dir !== '/' && above.origin === below.origin && above.path !== below.path && below.dir.startsWith(above.dir);
+}
+
+/** The rows of {@link hideVariantPlaylists}, and for every item the row that stands for it. */
+export function foldVariants(items: readonly FoundItem[]): { rows: FoundItem[]; rowOf: Map<string, FoundItem> } {
   const keep: FoundItem[] = [];
-  const masters: { pageUrl: string; origin: string; dir: string; path: string }[] = [];
+  const at = new Map<string, number>();
+  const masters: (HlsParts & { pageUrl: string; row: number })[] = [];
   const renewed = new Map<string, number>();
+  const add = (item: FoundItem) => {
+    at.set(item.id, keep.length);
+    keep.push(item);
+  };
   for (const item of items) {
     const hls = item.stream === 'hls' ? hlsParts(item.url) : null;
     if (!hls) {
-      keep.push(item);
+      add(item);
       continue;
     }
     const key = /\.(?:m3u8|mpd)$/i.test(item.name) ? null : `${item.pageUrl}\n${hls.origin}\n${renewalShape(hls.path)}`;
-    const at = key === null ? undefined : renewed.get(key);
-    if (key !== null && at !== undefined) {
-      keep[at] = item;
+    const same = key === null ? undefined : renewed.get(key);
+    if (same !== undefined) {
+      at.set(item.id, same);
+      keep[same] = item;
       continue;
     }
-    const covered = masters.some((m) => m.dir !== '/' && m.pageUrl === item.pageUrl && m.origin === hls.origin && m.path !== hls.path && hls.dir.startsWith(m.dir));
-    if (covered) continue;
-    masters.push({ pageUrl: item.pageUrl, ...hls });
+    const master = masters.find((m) => m.pageUrl === item.pageUrl && coversPlaylist(m, hls));
+    if (master) {
+      at.set(item.id, master.row);
+      continue;
+    }
+    masters.push({ pageUrl: item.pageUrl, row: keep.length, ...hls });
     if (key !== null) renewed.set(key, keep.length);
-    keep.push(item);
+    add(item);
   }
-  return keep;
+  return { rows: keep, rowOf: new Map([...at].map(([id, row]) => [id, keep[row]])) };
 }
 
 /** The list after Clear. */

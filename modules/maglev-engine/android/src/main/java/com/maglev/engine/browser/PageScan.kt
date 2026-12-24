@@ -1,6 +1,7 @@
 package com.maglev.engine.browser
 
 import android.webkit.JavascriptInterface
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -483,18 +484,15 @@ $after
 
 /**
  * One message from [StreamSniff.SCRIPT]: a playlist the frame fetched ([url], [mime]), a `blob:` video ([blob]), an
- * address the page lists as loaded by a video or audio element ([url], [media] says which), or the frame's currently
- * playing media ([playing] = true, with normalized [playingUrls] and [blobPlaying]).
+ * address the page lists as loaded by a video or audio element ([url], [media] says which), or what the
+ * frame's players play now ([playing]).
  */
 data class SniffMessage(
     val url: String?,
     val mime: String?,
     val blob: Boolean,
     val media: String? = null,
-    val playing: Boolean = false,
-    val playingUrls: List<String> = emptyList(),
-    val blobPlaying: Boolean = false,
-    val frameId: String? = null,
+    val playing: Playing? = null,
 )
 
 /**
@@ -540,6 +538,140 @@ object StreamSniff {
     /** The same script for a WebView that has no isolated worlds. */
     val PAGE_SCRIPT = script(PAGE_OBJECT)
 
+    /**
+     * Which of the frame's players play, and the file or playlist each one holds. It reports after a player's event,
+     * never after a request: a request only helps to name what a new player holds, and that name then stays with the
+     * player's address. With a second media-source player in the frame it can't tell whose request it saw, so it says
+     * nothing for a player it has not named yet. It polls nothing and searches nothing.
+     */
+    private const val PLAYING_JS = """
+    playing = (function(){
+    var players = new Set(), started = new WeakMap(), told = '', waiting = false;
+    var lists = [], crowded = false;
+    // One entry per media-source address: when it was first seen, the playlist it was named after, and the evidence.
+    var opened = new Map(), opens = 0;
+    function addressOf(el){
+      var raw = el.currentSrc || (el.getAttribute && el.getAttribute('src')) || el.src || '';
+      var sources = !raw && el.querySelectorAll ? el.querySelectorAll('source') : [];
+      for (var i = 0; i < sources.length && !raw; i++) raw = sources[i].getAttribute('src');
+      try { return raw ? new URL(raw, document.baseURI).href : ''; } catch (e) { return ''; }
+    }
+    function isBlob(u){ return u.slice(0, 5) === 'blob:'; }
+    function plays(el, u){
+      return !el.paused && !el.ended && !el.error && (el.readyState >= 3 || started.get(el) === u);
+    }
+    function forget(el){
+      players.delete(el);
+      ['pause', 'ended', 'emptied'].forEach(function(k){ el.removeEventListener(k, follow); });
+    }
+    function follow(ev){
+      var el = ev.target;
+      if (!ev.isTrusted || !el || (el.tagName !== 'VIDEO' && el.tagName !== 'AUDIO')) return;
+      var u = addressOf(el);
+      if (!players.has(el)) {
+        if (players.size >= 32) players.forEach(function(p){ if (p.paused && p.isConnected === false) forget(p); });
+        if (players.size >= 32) { crowded = true; return; }
+        players.add(el);
+        // A player taken off the page still pauses, but the document no longer hears it.
+        ['pause', 'ended', 'emptied'].forEach(function(k){ el.addEventListener(k, follow); });
+      }
+      if (isBlob(u) && !opened.has(u)) {
+        if (opened.size >= 50) opened.delete(opened.keys().next().value);
+        opened.set(u, { since: performance.now(), list: null, proof: null, mixed: false });
+        opens++;
+      }
+      if (ev.type === 'playing') started.set(el, u);
+      if (ev.type !== 'loadstart' && ev.type !== 'loadedmetadata') tellPlaying();
+    }
+    function blobPlayers(){
+      var count = 0;
+      players.forEach(function(el){
+        var u = addressOf(el);
+        if (isBlob(u) && (el.isConnected !== false || plays(el, u))) count++;
+      });
+      return count;
+    }
+    function heard(u, t, start){
+      var p;
+      try { p = new URL(u); } catch (e) { return; }
+      var dash = t === 'application/dash+xml' || /\.mpd$/i.test(p.pathname);
+      var list = dash || !!TYPES[t] || /\.m3u8$/i.test(p.pathname);
+      if (!list && !lists.length) return;
+      var at = p.origin + p.pathname, full = at + p.search;
+      var above = lists.filter(function(l){ return l.dir && l.at !== at && at.indexOf(l.dir) === 0; });
+      // The tray folds an HLS playlist into the first one above it. A segment counts only when one playlist can own it.
+      var owned = list ? (dash ? null : above.filter(function(l){ return !l.dash; })[0]) : (above.length === 1 ? above[0] : null);
+      if (list && !owned) {
+        if (lists.some(function(l){ return l.u === full; })) return;
+        if (lists.length >= 50) { crowded = true; return; }
+        lists.push({ u: full, at: at, dash: dash, dir: p.pathname.lastIndexOf('/') > 0 ? at.slice(0, at.lastIndexOf('/') + 1) : '' });
+      } else if (!owned || start === undefined || !note(owned, start)) return;
+      if (waiting) tellPlaying();
+    }
+    /** A request made after a player opened, under one playlist, says that player holds it. Two players make it a guess. */
+    function note(l, start){
+      var open = [];
+      opened.forEach(function(o){ if (!o.list && !o.mixed && start >= o.since) open.push(o); });
+      if (!open.length) return false;
+      var many = blobPlayers() > 1;
+      open.forEach(function(o){
+        if (many || (o.proof && o.proof !== l)) o.mixed = true;
+        else o.proof = l;
+      });
+      return true;
+    }
+    function requested(e){
+      var u = e.name;
+      if (typeof u !== 'string' || u.length > 2048 || !/^https?:/i.test(u) || e.responseStatus >= 400) return;
+      // The script's own look at a playlist is no sign of a player. It marks the address first.
+      if (seen[u] || (e.initiatorType !== 'fetch' && e.initiatorType !== 'xmlhttprequest')) return;
+      heard(u, String(e.contentType || '').split(';')[0].trim().toLowerCase(), e.startTime);
+    }
+    function listOf(u, alone){
+      var o = opened.get(u);
+      if (!o) return null;
+      if (!o.list && alone && !crowded && !o.mixed) o.list = o.proof || (opens === 1 && lists.length === 1 ? lists[0] : null);
+      return o.list;
+    }
+    function tellPlaying(){
+      if (!owner || detached) return;
+      waiting = false;
+      // Requests that ended just before the player's event may not have been handed over yet.
+      if (observer && observer.takeRecords) check(observer.takeRecords(), owner);
+      var urls = [], streams = [], alone = blobPlayers() === 1;
+      players.forEach(function(el){
+        var u = addressOf(el), into = urls;
+        if (!plays(el, u)) return;
+        if (isBlob(u)) {
+          var l = listOf(u, alone);
+          if (!l) { waiting = true; return; }
+          u = l.u;
+          if (!l.dash) into = streams;
+        }
+        if (!/^https?:/i.test(u) || u.length > 2048 || into.indexOf(u) >= 0) return;
+        if (urls.length + streams.length < $MAX_PLAYING_URLS) into.push(u);
+      });
+      var now = stringify.call(J, [urls, streams]);
+      if (now === told) return;
+      told = now;
+      send({ t: 'p', n: owner, u: urls, s: streams });
+    }
+    ['loadstart', 'playing', 'pause', 'ended', 'emptied'].forEach(function(k){ document.addEventListener(k, follow, true); });
+    document.addEventListener('__maglev_recheck_playing', function(){ playing.again(); }, true);
+    return {
+      follow: follow,
+      heard: heard,
+      requested: requested,
+      again: function(){
+        told = '[[],[]]';
+        tellPlaying();
+      }
+    };
+    })();
+"""
+
+    private fun playing(obj: String) = if (obj == WORLD_OBJECT) PLAYING_JS else ""
+
     private fun script(obj: String) = """
 (function(){
   try {
@@ -552,7 +684,8 @@ object StreamSniff {
     try { delete window.$obj; } catch (e) {}
     try { if (window.$obj) window.$obj = undefined; } catch (e) {}
     var TYPES = { 'application/vnd.apple.mpegurl': 1, 'application/x-mpegurl': 1, 'audio/mpegurl': 1, 'audio/x-mpegurl': 1, 'application/dash+xml': 1 };
-    var FID = Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+    // Filled in by [PLAYING_JS], which only Maglev's own world gets.
+    var playing = null;
     var seen = {}, n = 0, probes = 0, blobSent = false;
     // Older WebViews (before Chrome 145) leave contentType off resource timing, so there the type is read from a
     // header-only fetch of the few requests that could be playlists (a script's own data fetches, not files with a known kind).
@@ -562,10 +695,11 @@ object StreamSniff {
     var owner = '', observer = null, detached = false, first = true, earlyBlob = false;
     function report(u, t, generation){
       if (!generation || generation !== owner) return;
+      if (playing && TYPES[t]) playing.heard(u, t);
       if (!TYPES[t] || reported[u] || n >= $MAX_PER_FRAME) return;
       reported[u] = true;
       n++;
-      send({ t: 'm', f: FID, u: u, m: t, n: generation });
+      send({ t: 'm', u: u, m: t, n: generation });
     }
     var queue = [], pendingHeaders = [], inFlight = 0, active = new Set();
     // A blob player can fetch a playlist whose address and response type both look like page assets.
@@ -793,6 +927,7 @@ object StreamSniff {
       if (owner !== generation) return;
       for (var i = 0; i < list.length; i++) {
         var e = list[i], u = e.name;
+        if (playing) playing.requested(e);
         if (typeof u !== 'string' || u.length > 2048 || !/^https?:/i.test(u) || reported[u]) continue;
         // A previous route's request can finish after the new observer starts.
         if (since && typeof e.startTime === 'number' && e.startTime < since) continue;
@@ -956,7 +1091,7 @@ object StreamSniff {
         observer = new PerformanceObserver(function(l){ check(l.getEntries(), generation); });
         observer.observe({ type: 'resource', buffered: first });
       }
-      if (first && document.readyState && document.readyState !== 'loading') updatePlaying();
+      if (first && playing) playing.again();
       first = false;
       // Only the top frame knows the route boundary. Recover loads completed before the new binding.
       if (recover && window.performance && window.performance.getEntriesByType) {
@@ -971,7 +1106,6 @@ object StreamSniff {
       detached = true;
       visit++;
       routeStart = null;
-      stopPlaying();
       release();
       send({ gone: true });
     }, true);
@@ -986,7 +1120,7 @@ object StreamSniff {
       send({ t: 'b', n: owner });
     }
     function media(ev){
-      if (ev.type === 'play') updatePlaying(ev);
+      if (playing) playing.follow(ev);
       var v = ev.target;
       if (detached || blobSent || !v || v.tagName !== 'VIDEO') return;
       if (!/^blob:/i.test(String(v.currentSrc || v.src || ''))) return;
@@ -995,104 +1129,7 @@ object StreamSniff {
     }
     document.addEventListener('loadedmetadata', media, true);
     document.addEventListener('play', media, true);
-    var lastPlayKey = '0|';
-    function absPlay(u){
-      if (!u || typeof u !== 'string') return '';
-      try { return new URL(u, document.baseURI).href; } catch (e) { return u; }
-    }
-    function updatePlaying(ev){
-      // Not in the page's world: a page there could watch these reads.
-      if ('$obj' === '$PAGE_OBJECT' || !owner || typeof document.querySelectorAll !== 'function') return;
-      var tgt = ev && ev.target;
-      var tag = tgt && tgt.tagName;
-      if (ev && tag !== 'VIDEO' && tag !== 'AUDIO') return;
-      var els = document.querySelectorAll('video,audio');
-      var urls = [], seenU = {}, blobNow = false, MAX_PLAYING = 10;
-      for (var i = 0; i < els.length; i++) {
-        var el = els[i];
-        if (!el || el.paused || el.ended) continue;
-        if (el.isConnected !== false) {
-          if (ev && (ev.type === 'ended' || ev.type === 'emptied') && el === tgt) continue;
-          var cur = String(el.currentSrc || '');
-          if (/^blob:/i.test(cur)) {
-            blobNow = true;
-            continue;
-          }
-          if (cur) {
-            if (!/^data:/i.test(cur)) {
-              var curFull = absPlay(cur);
-              if (/^https?:/i.test(curFull) && curFull.length <= 2048 && !seenU[curFull]) {
-                seenU[curFull] = 1;
-                if (urls.length < MAX_PLAYING) urls.push(curFull);
-              }
-            }
-            continue;
-          }
-          var attrSrc = el.getAttribute ? el.getAttribute('src') : '';
-          var fallback = String(attrSrc || el.src || '');
-          if (fallback) {
-            if (/^blob:/i.test(fallback)) {
-              blobNow = true;
-            } else if (!/^data:/i.test(fallback)) {
-              var fbFull = absPlay(fallback);
-              if (/^https?:/i.test(fbFull) && fbFull.length <= 2048 && !seenU[fbFull]) {
-                seenU[fbFull] = 1;
-                if (urls.length < MAX_PLAYING) urls.push(fbFull);
-              }
-            }
-            continue;
-          }
-          if (typeof el.querySelectorAll === 'function') {
-            var ss = el.querySelectorAll('source');
-            for (var j = 0; j < ss.length; j++) {
-              var s = ss[j] && ss[j].getAttribute ? ss[j].getAttribute('src') : '';
-              if (!s) continue;
-              if (/^blob:/i.test(s)) { blobNow = true; continue; }
-              if (/^data:/i.test(s)) continue;
-              var sFull = absPlay(s);
-              if (!/^https?:/i.test(sFull) || sFull.length > 2048 || seenU[sFull]) continue;
-              seenU[sFull] = 1;
-              if (urls.length < MAX_PLAYING) urls.push(sFull);
-            }
-          }
-        }
-      }
-      var key = (blobNow ? '1|' : '0|') + urls.join('|');
-      if (key === lastPlayKey) return;
-      lastPlayKey = key;
-      send({ t: 'p', n: owner, f: FID, u: urls, b: blobNow });
-    }
-    var playEvents = ['playing', 'pause', 'ended', 'emptied'];
-    for (var pe = 0; pe < playEvents.length; pe++) {
-      document.addEventListener(playEvents[pe], updatePlaying, true);
-    }
-    document.addEventListener('__maglev_recheck_playing', function(){
-      lastPlayKey = '';
-      updatePlaying();
-    }, true);
-    var playTimer = 0;
-    function stopPlaying(){
-      if (playTimer) { clearTimeout(playTimer); playTimer = 0; }
-      if (lastPlayKey === '0|') return;
-      lastPlayKey = '0|';
-      send({ t: 'p', n: owner, f: FID, u: [], b: false });
-    }
-    if ('$obj' !== '$PAGE_OBJECT' && typeof MutationObserver === 'function' && document.documentElement) {
-      new MutationObserver(function(muts){
-        if (lastPlayKey === '0|' || playTimer) return;
-        for (var i = 0; i < muts.length; i++) {
-          if (muts[i].removedNodes && muts[i].removedNodes.length > 0) {
-            playTimer = setTimeout(function(){ playTimer = 0; updatePlaying(); }, 100);
-            return;
-          }
-        }
-      }).observe(document.documentElement, { childList: true, subtree: true });
-    }
-    if (document.readyState === 'loading') {
-      document.addEventListener('DOMContentLoaded', function(){ updatePlaying(); }, true);
-    } else {
-      updatePlaying();
-    }
+    ${playing(obj)}
   } catch (e) {}
 })();
 """
@@ -1102,7 +1139,6 @@ object StreamSniff {
         if (data == null || data.length > MAX_MESSAGE_CHARS) return null
         val o = try { JSONObject(data) } catch (_: Exception) { return null }
         if (documentId.isEmpty() || o.opt("n") != documentId) return null
-        val frameId = o.optString("f", "").trim().takeIf { it.isNotEmpty() && it.length <= 32 }
         return when (o.optString("t")) {
             "b" -> SniffMessage(null, null, true)
             "v", "a" -> {
@@ -1110,30 +1146,25 @@ object StreamSniff {
                 if (url.length > PageScan.MAX_URL_CHARS || FoundClassifier.normalize(url) == null) return null
                 SniffMessage(url, null, false, if (o.optString("t") == "a") "audio" else "video")
             }
-            "p" -> {
-                val out = ArrayList<String>()
-                val seen = HashSet<String>()
-                val arr = o.optJSONArray("u")
-                if (arr != null) {
-                    var i = 0
-                    while (i < arr.length() && out.size < MAX_PLAYING_URLS) {
-                        val raw = arr.optString(i++, "")
-                        if (raw.isEmpty() || raw.length > PageScan.MAX_URL_CHARS) continue
-                        val norm = FoundClassifier.normalize(raw) ?: continue
-                        if (seen.add(norm)) out.add(norm)
-                    }
-                }
-                SniffMessage(null, null, false, playing = true, playingUrls = out, blobPlaying = o.optBoolean("b", false), frameId = frameId)
-            }
+            "p" -> SniffMessage(null, null, false, playing = Playing(addresses(o.optJSONArray("u")), addresses(o.optJSONArray("s"))))
             "m" -> {
                 val url = o.optString("u", "")
                 val mime = o.optString("m", "")
                 if (url.isEmpty() || url.length > PageScan.MAX_URL_CHARS || mime.isEmpty() || mime.length > 100) return null
                 if (FoundClassifier.classifyByMime(url, mime) == null) return null
-                SniffMessage(url, mime, false, frameId = frameId)
+                SniffMessage(url, mime, false)
             }
             else -> null
         }
+    }
+
+    private fun addresses(list: JSONArray?): Set<String> {
+        val out = LinkedHashSet<String>()
+        for (i in 0 until minOf(list?.length() ?: 0, MAX_PLAYING_URLS)) {
+            val raw = list!!.optString(i, "")
+            if (raw.length <= PageScan.MAX_URL_CHARS) FoundClassifier.normalize(raw)?.let { out.add(it) }
+        }
+        return out
     }
 
     /**

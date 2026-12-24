@@ -72,6 +72,7 @@ import { browserTag, statsOption } from '../utils/stats/tag';
 import { fillPageTitle, isInstaller, followStreamPage, isNewDocument, mergeFound, navigationAddress, pruneToPage, selectStream, withPlayerTitle, type SelectedStream } from '../components/browser/foundFilter';
 import { useListedCount } from '../components/browser/useFoundSize';
 import { dismissAllVisible, dismissIds, restoreIds, visibleFound } from '../components/browser/foundDismiss';
+import { playingIds } from '../components/browser/nowPlaying';
 import { getBrowserPrefs, updateBrowserPrefs, useBrowserPrefs } from '../utils/prefs/browser';
 import { tabStore } from '../utils/browser/tabStore';
 import { beforeSiteChoice, endPrivateSiteChoices, keepHosts, privateSession } from '../utils/browser/privateSession';
@@ -390,6 +391,9 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   // looked up). The button, the found note and the list's title all give this number.
   const foundCount = useListedCount(found, prefs.hideSmallFiles);
   const [trayOpen, setTrayOpen] = useState(false);
+  // A report made for the page before this one marks nothing.
+  const nowPlaying = trayOpen && data.playing?.documentId === page?.documentId ? data.playing : null;
+  const playing = useMemo(() => playingIds(foundAll, found, nowPlaying), [foundAll, found, nowPlaying]);
   const [menuOpen, setMenuOpen] = useState(false);
   const bookmarks = useBookmarks();
   const [bookmarkEditOpen, setBookmarkEditOpen] = useState(false);
@@ -1005,7 +1009,6 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
           d.found = pruneToPage(d.found, e.url, previousId, e.documentId);
           // Only a real move forgets what was cleared. A #fragment change (a player that rewrites it) is the same page.
           if (movedDocument) d.dismissed = new Set();
-          if (movedDocument) d.playingUrls = [];
         }
         // A title that arrives after a file was found names that file's page, never another one.
         if (e.loading === false && e.title) d.found = fillPageTitle(d.found, e.url, e.title);
@@ -1042,7 +1045,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       }
     },
     onPlayingMedia: (id, e) => {
-      patch(id, (d) => void (d.playingUrls = e.urls));
+      patch(id, (d) => void (d.playing = e));
     },
     onBlockedCount: (id, e) => {
       // Private browsing is checked on the pref, not per tab: a block made while it was on is never counted later.
@@ -1057,7 +1060,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         // The page that failed has no files, and the view forgot the last page's when this load started: neither the
         // Files button nor the found note may keep counting them over the error page.
         d.found = [];
-        d.playingUrls = [];
+        d.playing = null;
         d.dismissed = new Set();
         d.hint = 'idle';
       }),
@@ -1943,7 +1946,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       {isOwner && activeSignInSite ? <SignInBar privateOn={prefs.privateBrowsing} busy={signInBusy} onDone={() => void finishSignIn(activeSignInSite)} /> : null}
       </View>
 
-      <FoundTray key={page?.documentId ?? activeId} visible={trayOpen} items={found} playingUrls={data.playingUrls} userAgent={page?.userAgent ?? ''} onRemove={removeOne} onClear={clearAll} onOpenTransfer={openTransfer} onScanAgain={scanAgain} onDownloadSelected={(items) => { setTrayOpen(false); setBatchItems(items); }} undo={undo} onUndo={undoDismiss} onClose={() => setTrayOpen(false)} onPick={pickFile} onPickStream={(item) => { setTrayOpen(false); pickTrayStream(item); }} />
+      <FoundTray key={page?.documentId ?? activeId} visible={trayOpen} items={found} playingIds={playing} userAgent={page?.userAgent ?? ''} onRemove={removeOne} onClear={clearAll} onOpenTransfer={openTransfer} onScanAgain={scanAgain} onDownloadSelected={(items) => { setTrayOpen(false); setBatchItems(items); }} undo={undo} onUndo={undoDismiss} onClose={() => setTrayOpen(false)} onPick={pickFile} onPickStream={(item) => { setTrayOpen(false); pickTrayStream(item); }} />
       <BatchSheet items={batchItems} onClose={() => setBatchItems(null)} onStart={(items, queued) => void runBatchFor(items, queued)} />
       <FoundDownloadSheet target={target} onClose={() => setTarget(null)} onStream={(t, kind, allowLan) => { setTarget(null); openStreamFor(t.url, kind, { pageUrl: t.pageUrl, pageTitle: t.pageTitle ?? '', referer: t.referer, noReferer: t.noReferer, userAgent: t.userAgent, allowLan }); }} onView={openTransfer} relink={relink.target} onRelinkDone={relink.end} />
 

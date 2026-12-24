@@ -20,67 +20,77 @@ function check(name, fn) {
   }
 }
 
-function runSniffScript(sniffJs, els, readyState = 'complete', opts = {}) {
-  const sent = [];
-  const listeners = {};
-  const winListeners = {};
-  const observers = [];
-  const timers = [];
-  // Ready and gone are the frame's own channel messages. The checks below read playback reports.
-  const channel = { postMessage: (m) => { const o = JSON.parse(m); if (o.t) sent.push(o); } };
-  const win = {
-    maglevSniff: channel,
-    addEventListener(type, fn, capture) {
-      assert.strictEqual(capture, true, `window listener for ${type} must use capture phase`);
-      (winListeners[type] = winListeners[type] || []).push(fn);
-    },
+/** One video or audio element, with the few parts of it the script reads. */
+function media(tag, src, more = {}) {
+  const on = {};
+  return {
+    tagName: tag, currentSrc: src, src: '', paused: true, ended: false, readyState: 0, isConnected: true, sources: [],
+    getAttribute: () => null,
+    querySelectorAll(sel) { return sel === 'source' ? this.sources.map((s) => ({ getAttribute: (a) => (a === 'src' ? s : null) })) : []; },
+    addEventListener(type, fn) { (on[type] = on[type] || new Set()).add(fn); },
+    removeEventListener(type, fn) { on[type]?.delete(fn); },
+    on,
+    ...more,
   };
+}
+
+/**
+ * Runs the real script in a fake frame. `load` lists requests the frame's own scripts made, as Resource Timing does,
+ * `tick` lets time pass, and `said` holds the playback messages the app would get.
+ */
+function openFrame(assemble, world = 'maglevSniff', bind = 'A') {
+  const said = [], other = [], docOn = {}, winOn = {}, timers = [];
+  let now = 1000, feed = null, id = 0;
+  const channel = { postMessage: (m) => { const o = JSON.parse(m); (o.t === 'p' ? said : other).push(o); } };
+  const add = (into) => (type, fn, capture) => {
+    assert.strictEqual(capture, true, 'listener for ' + type + ' must use capture phase');
+    (into[type] = into[type] || []).push(fn);
+  };
+  const win = { [world]: channel, addEventListener: add(winOn) };
+  win.top = {};
   const doc = {
-    baseURI: 'https://site.test/watch/1',
-    readyState,
-    documentElement: opts.documentElement || {},
-    addEventListener(type, fn, capture) {
-      assert.strictEqual(capture, true, `listener for ${type} must use capture phase`);
-      (listeners[type] = listeners[type] || []).push(fn);
-    },
-    querySelectorAll(sel) {
-      assert.strictEqual(sel, 'video,audio');
-      return els;
-    },
+    baseURI: 'https://site.test/watch/1', addEventListener: add(docOn),
+    querySelectorAll() { throw new Error('the script searched the page'); },
+    dispatchEvent() { throw new Error('the script sent the page an event'); },
   };
-  class FakeMutationObserver {
-    constructor(cb) {
-      this.cb = cb;
-      observers.push(this);
-    }
-    observe() {}
-  }
-  const fakeSetTimeout = (fn) => {
-    timers.push(fn);
-    return timers.length;
-  };
-  const body = sniffJs
-    .replace(/\$obj/g, 'maglevSniff')
-    .replace(/\$MAX_PER_FRAME/g, '50')
-    .replace(/\$MAX_PROBES/g, '40')
-    .replace(/\$PROBE_CONCURRENCY/g, '3')
-    .replace(/\$PROBE_TIMEOUT_MS/g, '4000');
-  new Function('window', 'document', 'URL', 'MutationObserver', 'PerformanceObserver', 'PerformanceResourceTiming', 'fetch', 'AbortController', 'setTimeout', 'clearTimeout', body)(
-    win, doc, URL, FakeMutationObserver, undefined, undefined, undefined, undefined, fakeSetTimeout, () => {},
+  class Observer { constructor(cb) { this.cb = cb; feed = cb; } observe() {} disconnect() { if (feed === this.cb) feed = null; } }
+  class Timing { get contentType() { return ''; } }
+  const names = ['window', 'document', 'PerformanceObserver', 'PerformanceResourceTiming', 'performance', 'fetch', 'MutationObserver', 'setTimeout', 'clearTimeout'];
+  new Function(...names, assemble(world))(
+    win, doc, Observer, Timing, { now: () => now }, undefined,
+    class { constructor() { throw new Error('the script watched the whole page'); } },
+    (fn, ms) => { timers.push({ id: ++id, at: now + (ms || 0), fn }); return id; },
+    (key) => { const at = timers.findIndex((t) => t.id === key); if (at >= 0) timers.splice(at, 1); },
   );
-  // The app binds each frame to its page before the frame may report.
-  channel.onmessage?.({ data: 'A' });
-  const fire = (type, target) => {
-    for (const fn of listeners[type] || []) fn({ type, target });
+  const tick = (ms) => {
+    const end = now + ms;
+    for (;;) {
+      const next = timers.filter((t) => t.at <= end).sort((a, b) => a.at - b.at)[0];
+      if (!next) break;
+      timers.splice(timers.indexOf(next), 1);
+      now = Math.max(now, next.at);
+      next.fn();
+    }
+    now = end;
   };
-  const fireWindow = (type) => {
-    for (const fn of winListeners[type] || []) fn({ type, isTrusted: true });
+  const tell = (data) => channel.onmessage?.({ data });
+  const fire = (el, type, isTrusted = true) => {
+    const ev = { type, target: el, isTrusted };
+    for (const fn of el.on[type] || []) fn(ev);
+    if (el.isConnected) for (const fn of docOn[type] || []) fn(ev);
   };
-  const flushTimers = () => {
-    while (timers.length) timers.shift()();
+  const frame = {
+    said, other, docOn, winOn, timers, tick, tell, fire,
+    window: (type) => { for (const fn of winOn[type] || []) fn({ type, isTrusted: true, persisted: true }); },
+    load: (...list) => { now += 5; feed?.({ getEntries: () => list.map(([name, contentType = '', initiatorType = 'fetch']) => ({ name, contentType, initiatorType, startTime: now })) }); now += 5; },
+    play: (el) => { el.paused = false; el.ended = false; fire(el, 'play'); el.readyState = 4; fire(el, 'playing'); tick(5000); },
+    pause: (el) => { el.paused = true; fire(el, 'pause'); tick(5000); },
+    // A media-source player is given a new blob: address, then fills it.
+    open: (el, src) => { el.currentSrc = src; el.readyState = 0; fire(el, 'loadstart'); now += 5; },
+    last: () => { const m = said.at(-1); return m ? [m.u, m.s] : null; },
   };
-  const stripF = (m) => ({ t: m.t, u: m.u, b: m.b });
-  return { sent, sentNoF: () => sent.map(stripF), listeners, winListeners, observers, fire, fireWindow, flushTimers };
+  if (bind) tell(bind);
+  return frame;
 }
 
 async function main() {
@@ -126,169 +136,231 @@ async function main() {
   console.log('StreamSniff.SCRIPT playback tracking');
   const pageScan = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/PageScan.kt');
   const sniffJs = /private fun script\(obj: String\) = """([\s\S]*?)"""/.exec(pageScan)?.[1] ?? '';
+  const playingJs = /private const val PLAYING_JS = """([\s\S]*?)"""/.exec(pageScan)?.[1] ?? '';
+  const pageObject = /const val PAGE_OBJECT = "([^"]+)"/.exec(pageScan)[1];
+  const assemble = (obj) => sniffJs
+    .replace('${playing(obj)}', () => (obj === 'maglevSniff' ? playingJs : ''))
+    .replace(/\$PAGE_OBJECT/g, pageObject).replace(/\$obj/g, obj)
+    .replace(/\$MAX_PER_FRAME/g, '50').replace(/\$MAX_PROBES/g, '40').replace(/\$PROBE_CONCURRENCY/g, '3')
+    .replace(/\$PROBE_TIMEOUT_MS/g, '4000')
+    .replace(/\$MAX_PLAYING_URLS/g, '10').replace(/\$PLAYING_WAIT_MS/g, '1000');
+  const HLS = 'application/vnd.apple.mpegurl';
+  const cdn = 'https://cdn.test/';
+
   check('tracks play, playing, pause, ended, emptied and deduplicates state', () => {
-    const video = {
-      tagName: 'VIDEO',
-      paused: false,
-      ended: false,
-      currentSrc: 'https://cdn.test/clip.mp4',
-      src: '',
-      getAttribute: () => null,
-      querySelectorAll: () => [],
-    };
-    const fake = runSniffScript(sniffJs, [video]);
-    for (const ev of ['play', 'playing', 'pause', 'ended', 'emptied']) {
-      assert.ok((fake.listeners[ev] || []).length > 0, `missing listener for ${ev}`);
-    }
-    fake.fire('play', video);
-    fake.fire('playing', video);
-    assert.deepStrictEqual(fake.sentNoF(), [{ t: 'p', u: ['https://cdn.test/clip.mp4'], b: false }]);
-    assert.ok(typeof fake.sent[0].f === 'string' && fake.sent[0].f.length > 0, 'missing frame id f');
-    video.paused = true;
-    fake.fire('pause', video);
-    assert.deepStrictEqual(fake.sentNoF(), [
-      { t: 'p', u: ['https://cdn.test/clip.mp4'], b: false },
-      { t: 'p', u: [], b: false },
-    ]);
-    assert.strictEqual(fake.sent[0].f, fake.sent[1].f, 'frame id must stay stable within a document');
+    const video = media('VIDEO', cdn + 'clip.mp4');
+    const f = openFrame(assemble);
+    for (const ev of ['play', 'playing', 'pause', 'ended', 'emptied']) assert.ok((f.docOn[ev] || []).length > 0, 'missing listener for ' + ev);
+    f.play(video);
+    f.fire(video, 'playing');
+    f.tick(5000);
+    assert.deepStrictEqual(f.said, [{ t: 'p', n: 'A', u: [cdn + 'clip.mp4'], s: [] }]);
+    f.pause(video);
+    assert.deepStrictEqual(f.said.slice(1), [{ t: 'p', n: 'A', u: [], s: [] }]);
+    f.play(video);
+    video.ended = true;
+    f.fire(video, 'ended');
+    f.tick(5000);
+    assert.deepStrictEqual(f.last(), [[], []]);
+    f.play(video);
+    Object.assign(video, { paused: true, readyState: 0, currentSrc: '' });
+    f.fire(video, 'emptied');
+    f.tick(5000);
+    assert.deepStrictEqual(f.last(), [[], []]);
+  });
+  check('a player that waits for its first data is not playing, one that buffers later still is', () => {
+    const video = media('VIDEO', cdn + 'clip.mp4', { paused: false, readyState: 1 });
+    const f = openFrame(assemble);
+    f.fire(video, 'play');
+    f.tick(5000);
+    assert.deepStrictEqual(f.said, []);
+    f.play(video);
+    video.readyState = 2;
+    f.fire(video, 'play');
+    f.tick(5000);
+    assert.deepStrictEqual(f.last(), [[cdn + 'clip.mp4'], []]);
+    assert.strictEqual(f.said.length, 1);
+  });
+  check('events a page makes up are ignored', () => {
+    const f = openFrame(assemble);
+    f.fire(media('VIDEO', cdn + 'fake.mp4', { paused: false, readyState: 4 }), 'playing', false);
+    f.tick(5000);
+    assert.deepStrictEqual(f.said, []);
   });
   check('currentSrc takes priority over attr src and fallback <source> children', () => {
-    const chosen = {
-      tagName: 'VIDEO',
-      paused: false,
-      ended: false,
-      currentSrc: 'https://cdn.test/chosen.mp4',
-      src: 'https://cdn.test/attr-fallback.mp4',
-      getAttribute: (a) => (a === 'src' ? 'https://cdn.test/attr-fallback.mp4' : null),
-      querySelectorAll: (sel) => (sel === 'source'
-        ? [
-          { getAttribute: (a) => (a === 'src' ? 'https://cdn.test/chosen.mp4' : null) },
-          { getAttribute: (a) => (a === 'src' ? 'https://cdn.test/unused.webm' : null) },
-        ]
-        : []),
-    };
-    const fake = runSniffScript(sniffJs, [chosen]);
-    assert.deepStrictEqual(fake.sentNoF(), [{ t: 'p', u: ['https://cdn.test/chosen.mp4'], b: false }]);
+    const chosen = media('VIDEO', cdn + 'chosen.mp4', {
+      src: cdn + 'attr-fallback.mp4', getAttribute: (a) => (a === 'src' ? cdn + 'attr-fallback.mp4' : null),
+      sources: [cdn + 'chosen.mp4', cdn + 'unused.webm'],
+    });
+    const f = openFrame(assemble);
+    f.play(chosen);
+    assert.deepStrictEqual(f.last(), [[cdn + 'chosen.mp4'], []]);
   });
-  check('resolves relative <source src> and detects blob playback', () => {
-    const audio = {
-      tagName: 'AUDIO',
-      paused: false,
-      ended: false,
-      currentSrc: '',
-      src: '',
-      getAttribute: () => null,
-      querySelectorAll: (sel) => (sel === 'source' ? [{ getAttribute: (a) => (a === 'src' ? '/audio/track.mp3' : null) }] : []),
-    };
-    const blobVideo = {
-      tagName: 'VIDEO',
-      paused: false,
-      ended: false,
-      currentSrc: 'blob:https://site.test/abc',
-      src: '',
-      getAttribute: () => null,
-      querySelectorAll: () => [],
-    };
-    const fake = runSniffScript(sniffJs, [audio, blobVideo]);
-    fake.fire('playing', audio);
-    assert.deepStrictEqual(fake.sentNoF(), [{ t: 'p', u: ['https://site.test/audio/track.mp3'], b: true }]);
-    fake.fire('ended', audio);
-    assert.deepStrictEqual(fake.sentNoF()[1], { t: 'p', u: [], b: true });
+  check('resolves relative <source src> and never names a blob: address', () => {
+    const f = openFrame(assemble);
+    f.play(media('AUDIO', '', { sources: ['/audio/track.mp3'] }));
+    f.play(media('VIDEO', 'blob:https://site.test/abc'));
+    assert.deepStrictEqual(f.last(), [['https://site.test/audio/track.mp3'], []]);
   });
-  check('pagehide and DOM removal clear active playback', () => {
-    const video = {
-      tagName: 'VIDEO',
-      isConnected: true,
-      paused: false,
-      ended: false,
-      currentSrc: 'https://cdn.test/live.mp4',
-      src: '',
-      getAttribute: () => null,
-      querySelectorAll: () => [],
-    };
-    const fakeHide = runSniffScript(sniffJs, [video]);
-    assert.deepStrictEqual(fakeHide.sentNoF(), [{ t: 'p', u: ['https://cdn.test/live.mp4'], b: false }]);
-    fakeHide.fireWindow('pagehide');
-    assert.deepStrictEqual(fakeHide.sentNoF(), [
-      { t: 'p', u: ['https://cdn.test/live.mp4'], b: false },
-      { t: 'p', u: [], b: false },
-    ]);
-    // Second pagehide while idle sends nothing extra.
-    fakeHide.fireWindow('pagehide');
-    assert.strictEqual(fakeHide.sent.length, 2);
-
-    const els = [video];
-    const fakeRemove = runSniffScript(sniffJs, els);
-    assert.strictEqual(fakeRemove.sent.length, 1);
-    els.length = 0;
-    fakeRemove.observers[0].cb([{ removedNodes: [video] }]);
-    fakeRemove.flushTimers();
-    assert.deepStrictEqual(fakeRemove.sentNoF()[1], { t: 'p', u: [], b: false });
-  });
-  check('__maglev_recheck_playing forces a fresh report even when state is unchanged', () => {
-    const video = {
-      tagName: 'VIDEO',
-      isConnected: true,
-      paused: false,
-      ended: false,
-      currentSrc: 'https://cdn.test/spa.mp4',
-      src: '',
-      getAttribute: () => null,
-      querySelectorAll: () => [],
-    };
-    const fake = runSniffScript(sniffJs, [video]);
-    assert.strictEqual(fake.sent.length, 1);
-    fake.fire('play', video);
-    assert.strictEqual(fake.sent.length, 1, 'duplicate play should be suppressed');
-    fake.fire('__maglev_recheck_playing');
-    assert.strictEqual(fake.sent.length, 2, 'recheck event must force resend');
-    assert.deepStrictEqual(fake.sentNoF()[1], { t: 'p', u: ['https://cdn.test/spa.mp4'], b: false });
+  check('a player taken off the page stops being marked', () => {
+    const video = media('VIDEO', cdn + 'live.mp4');
+    const f = openFrame(assemble);
+    f.play(video);
+    video.isConnected = false;
+    f.pause(video);
+    assert.deepStrictEqual(f.last(), [[], []]);
   });
   check('caps reported URLs at 10 per frame', () => {
-    const many = Array.from({ length: 14 }, (_, i) => ({
-      tagName: 'VIDEO',
-      paused: false,
-      ended: false,
-      currentSrc: `https://cdn.test/v${i}.mp4`,
-      src: '',
-      getAttribute: () => null,
-      querySelectorAll: () => [],
-    }));
-    const fake = runSniffScript(sniffJs, many);
-    fake.fire('play', many[0]);
-    assert.strictEqual(fake.sent.length, 1);
-    assert.strictEqual(fake.sent[0].u.length, 10);
+    const f = openFrame(assemble);
+    for (let i = 0; i < 14; i++) f.play(media('VIDEO', cdn + 'v' + i + '.mp4'));
+    assert.strictEqual(f.last()[0].length, 10);
   });
-  check('ignores detached elements and detects already-autoplaying media', () => {
-    const detached = {
-      tagName: 'VIDEO',
-      isConnected: false,
-      paused: false,
-      ended: false,
-      currentSrc: 'https://cdn.test/detached.mp4',
-      src: '',
-      getAttribute: () => null,
-      querySelectorAll: () => [],
-    };
-    const active = {
-      tagName: 'VIDEO',
-      isConnected: true,
-      paused: false,
-      ended: false,
-      currentSrc: 'https://cdn.test/auto.mp4',
-      src: '',
-      getAttribute: () => null,
-      querySelectorAll: () => [],
-    };
-    const none = runSniffScript(sniffJs, [detached], 'complete');
-    assert.deepStrictEqual(none.sent, []);
-    const immediate = runSniffScript(sniffJs, [detached, active], 'complete');
-    assert.deepStrictEqual(immediate.sentNoF(), [{ t: 'p', u: ['https://cdn.test/auto.mp4'], b: false }]);
-    const deferred = runSniffScript(sniffJs, [detached, active], 'loading');
-    assert.deepStrictEqual(deferred.sent, []);
-    deferred.fire('DOMContentLoaded');
-    assert.deepStrictEqual(deferred.sentNoF(), [{ t: 'p', u: ['https://cdn.test/auto.mp4'], b: false }]);
+  check('media that played before the app answered is reported once it does', () => {
+    const f = openFrame(assemble, 'maglevSniff', '');
+    f.play(media('VIDEO', cdn + 'detached.mp4', { paused: true, isConnected: false }));
+    f.play(media('VIDEO', cdn + 'auto.mp4'));
+    assert.deepStrictEqual(f.said, []);
+    f.tell('A');
+    f.tick(5000);
+    assert.deepStrictEqual(f.last()[0].includes(cdn + 'auto.mp4'), true);
   });
+
+  console.log('streams');
+  const hls = (f, name, video, blob = 'blob:https://site.test/' + name) => {
+    f.open(video, blob);
+    f.load([cdn + name + '/master.m3u8', HLS]);
+    f.load([cdn + name + '/720/index.m3u8', HLS], [cdn + name + '/720/seg1.ts']);
+  };
+  check('HLS: the master is named, never its variant or a segment', () => {
+    const f = openFrame(assemble), video = media('VIDEO', '');
+    hls(f, 'a', video);
+    f.play(video);
+    assert.deepStrictEqual(f.last(), [[], [cdn + 'a/master.m3u8']]);
+  });
+  check('live HLS: requests while it plays send nothing and move nothing', () => {
+    const f = openFrame(assemble), video = media('VIDEO', '');
+    hls(f, 'a', video);
+    f.play(video);
+    for (let i = 0; i < 30; i++) {
+      f.load([cdn + 'a/1080/index.m3u8?t=' + i, HLS], [cdn + 'a/1080/seg' + i + '.ts']);
+      f.tick(4000);
+    }
+    assert.strictEqual(f.said.length, 1);
+    assert.deepStrictEqual(f.timers, []);
+  });
+  check('another playlist fetched ahead does not move or clear the mark', () => {
+    const f = openFrame(assemble), video = media('VIDEO', '');
+    hls(f, 'a', video);
+    f.play(video);
+    f.load([cdn + 'next/master.m3u8', HLS], [cdn + 'next/720/index.m3u8', HLS], [cdn + 'next/720/seg1.ts']);
+    f.pause(video);
+    f.play(video);
+    assert.deepStrictEqual(f.last(), [[], [cdn + 'a/master.m3u8']]);
+  });
+  check('DASH: the manifest is named', () => {
+    const f = openFrame(assemble), video = media('VIDEO', '');
+    f.open(video, 'blob:https://site.test/d');
+    f.load([cdn + 'd/manifest.mpd', 'application/dash+xml'], [cdn + 'd/v/1.m4s']);
+    f.play(video);
+    assert.deepStrictEqual(f.last(), [[cdn + 'd/manifest.mpd'], []]);
+  });
+  check('one player that moves on to another stream takes the mark with it', () => {
+    const f = openFrame(assemble), video = media('VIDEO', '');
+    hls(f, 'a', video);
+    f.play(video);
+    video.paused = true;
+    f.fire(video, 'emptied');
+    hls(f, 'b', video);
+    f.play(video);
+    assert.deepStrictEqual(f.last(), [[], [cdn + 'b/master.m3u8']]);
+  });
+  check('a second stream with no request of its own is not guessed', () => {
+    const f = openFrame(assemble), video = media('VIDEO', '');
+    hls(f, 'a', video);
+    f.play(video);
+    f.open(video, 'blob:https://site.test/worker-made');
+    f.play(video);
+    assert.deepStrictEqual(f.last(), [[], []]);
+  });
+
+  console.log('two players');
+  check('two files: only the one that plays', () => {
+    const f = openFrame(assemble), one = media('VIDEO', cdn + 'one.mp4'), two = media('VIDEO', cdn + 'two.mp4');
+    f.fire(one, 'loadedmetadata');
+    f.fire(two, 'loadedmetadata');
+    f.play(two);
+    assert.deepStrictEqual(f.last(), [[cdn + 'two.mp4'], []]);
+    f.play(one);
+    f.pause(two);
+    assert.deepStrictEqual(f.last(), [[cdn + 'one.mp4'], []]);
+  });
+  check('two streams loaded together: neither is named', () => {
+    const f = openFrame(assemble), one = media('VIDEO', ''), two = media('VIDEO', '');
+    hls(f, 'a', one);
+    hls(f, 'b', two);
+    f.fire(one, 'loadedmetadata');
+    f.fire(two, 'loadedmetadata');
+    f.play(two);
+    assert.deepStrictEqual(f.last() ?? [[], []], [[], []]);
+  });
+  check('a stream named while alone keeps its name when a second player joins', () => {
+    const f = openFrame(assemble), one = media('VIDEO', ''), two = media('VIDEO', '');
+    hls(f, 'a', one);
+    f.play(one);
+    hls(f, 'b', two);
+    f.play(two);
+    assert.deepStrictEqual(f.last(), [[], [cdn + 'a/master.m3u8']]);
+    f.pause(one);
+    assert.deepStrictEqual(f.last(), [[], []]);
+  });
+
+  console.log('old WebViews');
+  check('the script for the page\'s own world has no playback code', () => {
+    assert.ok(/private fun playing\(obj: String\) = if \(obj == WORLD_OBJECT\) PLAYING_JS else ""/.test(pageScan));
+    const video = media('VIDEO', cdn + 'clip.mp4');
+    const f = openFrame(assemble, pageObject);
+    f.play(video);
+    assert.deepStrictEqual(f.said, []);
+    assert.deepStrictEqual(Object.keys(f.docOn).sort(), ['loadedmetadata', 'play']);
+    assert.deepStrictEqual(Object.keys(video.on), []);
+  });
+
+  console.log('the row the tray marks');
+  {
+    const { playingIds } = await import('../components/browser/nowPlaying.ts');
+    const { visibleFound } = await import('../components/browser/foundDismiss.ts');
+    const page = 'https://site.test/watch/1';
+    const row = (id, url, stream = 'hls', name = url.split('/').pop()) => ({ id, url, stream, name, kind: 'video', mime: null, ext: null, size: null, width: null, height: null, source: 'network', pageUrl: page, pageTitle: '' });
+    const ids = (found, playing, dismissed = new Set()) => [...playingIds(found, visibleFound(found, dismissed), { urls: [], streams: [], ...playing })];
+    const master = row('m', cdn + 'v/master.m3u8'), low = row('l', cdn + 'v/360/index.m3u8'), high = row('h', cdn + 'v/1080/index.m3u8');
+    const clip = row('c', cdn + 'clip.mp4', null), song = row('s', cdn + 'song.mp3', null);
+    check('a master, and any variant of it, marks the one visible row', () => {
+      for (const url of [master.url, low.url, high.url, cdn + 'v/480/index.m3u8']) assert.deepStrictEqual(ids([master, low, high, clip], { streams: [url] }), ['m']);
+      assert.deepStrictEqual(ids([master, low, high], { urls: [low.url] }), ['m']);
+    });
+    check('a listed variant is marked when its master was not listed again', () => {
+      assert.deepStrictEqual(ids([low], { streams: [master.url] }), ['l']);
+      const apart = [row('x', cdn + 'v/one/a.m3u8'), row('y', cdn + 'v/two/b.m3u8')];
+      assert.deepStrictEqual(ids(apart, { streams: [master.url] }), []);
+    });
+    check('a renewed playlist address marks the row it folds into', () => {
+      const old = row('o', cdn + 'uwu/v1.abcdefgh', 'hls', 'Episode 1'), fresh = row('n', cdn + 'uwu/v1.ijklmnop', 'hls', 'Episode 1');
+      assert.deepStrictEqual(ids([old, fresh], { streams: [old.url] }), ['n']);
+    });
+    check('a file marks its own row only, however the address was shared', () => {
+      assert.deepStrictEqual(ids([clip, song, master], { urls: [clip.url + '?range=0-99#t=3'] }), ['c']);
+      const shared = row('u', clip.url + '?utm_source=x', null);
+      assert.deepStrictEqual(ids([clip, shared], { urls: [shared.url] }), ['c']);
+      assert.deepStrictEqual(ids([master], { urls: [cdn + 'v/clip.mp4'] }), []);
+    });
+    check('a removed row is not marked, and its mark does not move to another', () => {
+      assert.deepStrictEqual(ids([master, low, clip], { streams: [low.url] }, new Set(['m'])), []);
+    });
+    check('nothing playing marks nothing', () => {
+      assert.deepStrictEqual(ids([master, clip], {}), []);
+      assert.strictEqual(playingIds([master], [master], null).size, 0);
+    });
+  }
 
   console.log('contracts');
   const mod = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/MaglevEngineModule.kt');
@@ -300,56 +372,47 @@ async function main() {
   const tray = read('components/browser/FoundTray.tsx');
   const doc = read('handbook/engine-boundary.md');
   const copy = read('constants/copy.ts');
+  const body = (name) => view.match(new RegExp('^    private fun ' + name + '\\([\\s\\S]*?^    }', 'm'))?.[0] ?? '';
 
   check('handbook/engine-boundary.md documents onPlayingMedia', () => {
     assert.ok(doc.includes('onPlayingMedia'), 'missing onPlayingMedia');
-    assert.ok(doc.includes('`{ urls: string[] }`'), 'missing payload shape');
+    assert.ok(doc.includes('`{ documentId, urls: string[], streams: string[] }`'), 'missing payload shape');
   });
-  check('PageScan.kt parses type "p" messages safely with cap and normalization', () => {
+  check('a playback report is read with a cap and normalized addresses', () => {
     assert.ok(/MAX_PLAYING_URLS\s*=\s*10/.test(pageScan), 'MAX_PLAYING_URLS missing');
     assert.ok(/"p"\s*->/.test(pageScan), '"p" branch missing in parse');
-    assert.ok(/FoundClassifier\.normalize\(raw\)/.test(pageScan), 'normalize missing');
-    assert.ok(/PageScan\.MAX_URL_CHARS/.test(pageScan), 'URL length guard missing');
-    assert.ok(/val playing: Boolean = false/.test(pageScan), 'SniffMessage.playing missing');
-    assert.ok(/val frameId: String\? = null/.test(pageScan), 'SniffMessage.frameId missing');
-    assert.ok(/const val RECHECK_PLAYING_JS/.test(pageScan), 'RECHECK_PLAYING_JS missing');
-    assert.ok(/el\.isConnected !== false/.test(pageScan), 'el.isConnected !== false check missing');
-    assert.ok(/DOMContentLoaded/.test(pageScan) && /document\.readyState === 'loading'/.test(pageScan), 'initial updatePlaying() missing');
+    assert.ok(/raw\.length <= PageScan\.MAX_URL_CHARS/.test(pageScan) && /FoundClassifier\.normalize\(raw\)/.test(pageScan), 'address checks missing');
   });
-  check('MaglevEngineModule.kt and MaglevBrowserView.kt wire onPlayingMedia and reset state', () => {
-    assert.ok(/"onPlayingMedia"/.test(mod), 'onPlayingMedia missing in Events(...)');
-    assert.ok(/private val onPlayingMedia by EventDispatcher/.test(view), 'EventDispatcher missing');
-    assert.ok(/playingByFrame/.test(view) && /frameStreams/.test(view), 'frame maps missing');
-    assert.ok(/instanceStreams/.test(view) && /activeStreamByOrigin/.test(view), 'instanceStreams / activeStreamByOrigin missing');
-    assert.ok(/private fun normalizedOrigin\(/.test(view), 'unified normalizedOrigin missing');
-    assert.ok(/playingByFrame\.clear\(\)/.test(view) && /frameStreams\.clear\(\)/.test(view), 'reset clears maps');
-    assert.ok(/instanceStreams\.clear\(\)/.test(view) && /activeStreamByOrigin\.clear\(\)/.test(view), 'reset clears instanceStreams/activeStreamByOrigin');
-    assert.ok(/onPlayingMedia\(mapOf\("urls" to emptyList<String>\(\)\)\)/.test(view), 'reset emits empty list');
-    assert.ok(/if \(c\.stream != null\)[\s\S]*?recordFrameStream\(streamKey, null, normStream\)/.test(view), 'noteNetwork must record intercepted streams into frameStreams');
-    assert.ok(/mainHandler\.post/.test(view), 'noteNetwork must post frameStreams updates to mainHandler');
-    assert.ok(/doUpdateVisitedHistory[\s\S]*?RECHECK_PLAYING_JS/.test(view), 'doUpdateVisitedHistory must dispatch RECHECK_PLAYING_JS');
-    assert.ok(/private fun pickStreamForBlob\(/.test(view), 'multi-stream disambiguation helper missing');
+  check('a request never touches what plays', () => {
+    assert.ok(body('noteNetwork').length > 500 && body('onSniffMessage').length > 500);
+    assert.ok(!/playing/i.test(body('noteNetwork')), 'noteNetwork changes playback');
+    assert.strictEqual((view.match(/playing\.report\(/g) || []).length, 1);
+    assert.ok(/playing\.report\(reply, m\.playing\)/.test(body('onSniffMessage')), 'a report must belong to its own frame channel');
+  });
+  check('a new document drops every report and the event names its document', () => {
+    assert.ok(/"onPlayingMedia"/.test(mod) && /private val onPlayingMedia by EventDispatcher/.test(view));
+    assert.ok(/playing\.clear\(\)/.test(body('newNonce')) && /playing\.clear\(\)/.test(body('tearDown')));
+    assert.ok(/"documentId" to documentId/.test(body('tellPlaying')));
+    assert.ok(/data\.playing\?\.documentId === page\?\.documentId/.test(browser));
   });
   check('test-browser-playing.js is registered in package.json and scripts/run-checks.js', () => {
     const pkg = JSON.parse(read('package.json'));
     assert.ok(pkg.scripts.test.includes('node scripts/test-browser-playing.js'), 'missing from package.json test script');
-    const runner = read('scripts/run-checks.js');
-    assert.ok(/^test-browser-playing\|browser\|/m.test(runner), 'missing from scripts/run-checks.js DESCRIPTIONS');
+    assert.ok(/^test-browser-playing\|browser\|/m.test(read('scripts/run-checks.js')), 'missing from scripts/run-checks.js DESCRIPTIONS');
   });
   check('PlayingMediaTest.kt exists', () => {
     assert.ok(fs.existsSync(path.join(root, 'modules/maglev-engine/android/src/test/java/com/maglev/engine/browser/PlayingMediaTest.kt')));
   });
   check('MaglevBrowser.tsx, TabWebView.tsx, tabData.ts and browser.tsx wire onPlayingMedia', () => {
-    assert.ok(/export type BrowserPlayingMediaEvent = \{ urls: string\[\] \}/.test(binding));
+    assert.ok(/export type BrowserPlayingMediaEvent = \{ documentId\?: string; urls: string\[\]; streams: string\[\] \}/.test(binding));
     assert.ok(/onPlayingMedia\?:/.test(binding));
     assert.ok(/onPlayingMedia\(id: string, e: BrowserPlayingMediaEvent\): void/.test(tabView));
-    assert.ok(/playingUrls: string\[\]/.test(tabData));
+    assert.ok(/playing: BrowserPlayingMediaEvent \| null/.test(tabData));
     assert.ok(/onPlayingMedia:\s*\(id, e\)/.test(browser));
-    assert.ok(/playingUrls=\{data\.playingUrls\}/.test(browser));
+    assert.ok(/playingIds=\{playing\}/.test(browser));
   });
   check('FoundTray.tsx renders PlayingBars, respects reduce motion, highlights icon and announces Playing', () => {
-    assert.ok(/playingUrls\?:/.test(tray));
-    assert.ok(/isItemPlaying\(item, playingUrls\)/.test(tray));
+    assert.ok(/playingIds\?:/.test(tray) && /playing=\{playingIds\.has\(item\.id\)\}/.test(tray));
     assert.ok(/function PlayingBars/.test(tray));
     assert.ok(/useMotion\(\)/.test(tray) && /m\.disabled/.test(tray));
     assert.ok(/name="play"/.test(tray));
@@ -359,7 +422,7 @@ async function main() {
   });
 
   if (failed) {
-    console.error(`\n${failed} failed`);
+    console.error('\n' + failed + ' failed');
     process.exit(1);
   }
   console.log('\nall ok');

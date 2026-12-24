@@ -89,8 +89,8 @@ export type BrowserLoadErrorKind = 'notFound' | 'redirectNotFound' | 'offline' |
 export type BrowserLoadErrorEvent = { url: string; kind: BrowserLoadErrorKind };
 
 export type BrowserFoundEvent = { documentId?: string; items: FoundItem[]; removedIds?: string[] };
-/** Normalized URLs of currently playing `<video>`/`<audio>` elements (and sniffed streams for playing `blob:` frames). */
-export type BrowserPlayingMediaEvent = { urls: string[] };
+/** What plays on the page: files players opened by address, and the HLS playlists behind media-source players. */
+export type BrowserPlayingMediaEvent = { documentId?: string; urls: string[]; streams: string[] };
 /** `page` is the count for this page load; `total` is the count since the browser opened. */
 export type BrowserBlockedCountEvent = { page: number; total: number; view: string };
 /** `tapped`: the user typed or tapped to get this file. A download the page starts on its own has `tapped: false` and only joins the Files list. */

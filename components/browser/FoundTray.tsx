@@ -15,8 +15,9 @@ import { useMotion } from '../ui/useMotion';
 import { useFoundSize, useKnownFiles } from './useFoundSize';
 import { isMeaninglessFileName, preferredFoundFileName, stripSiteSuffix, usablePageTitle, usablePlayerTitle } from './defaultName';
 import { BATCH_CAP, allSelected, canSelect, selectAllIds, toggleSelected } from './foundBatch';
-import { FILTER_LABEL, chosenFilter, countByKind, defaultFilter, effectiveFilter, foundDetail, foundSizeLabel, isInstaller, isItemPlaying, pageKeyOf, sortFound, sourceLabel, splitSmall, streamHostLabel, visibleFilters, type FoundFilter } from './foundFilter';
+import { FILTER_LABEL, chosenFilter, countByKind, defaultFilter, effectiveFilter, foundDetail, foundSizeLabel, isInstaller, pageKeyOf, sortFound, sourceLabel, splitSmall, streamHostLabel, visibleFilters, type FoundFilter } from './foundFilter';
 import { matchTransfers } from './foundTransfers';
+import { NONE_PLAYING } from './nowPlaying';
 import { connectionTest } from '../../constants/copy';
 import { debugActionsOn } from '../../utils/debug/uiTrace';
 import { ConnectionTestPanel } from './ConnectionTestPanel';
@@ -249,14 +250,14 @@ export interface FoundTrayProps {
   onUndo?: () => void;
   /** The user agent the page used. Sent with size requests, like a download. */
   userAgent?: string;
-  /** Normalized URLs of media currently playing on the page. */
-  playingUrls?: readonly string[];
+  /** Ids of the rows whose file plays on the page now. */
+  playingIds?: ReadonlySet<string>;
 }
 
 interface FoundListProps {
   items: readonly FoundItem[];
   shown: readonly FoundItem[];
-  playingUrls: readonly string[];
+  playingIds: ReadonlySet<string>;
   picked: ReadonlySet<string> | null;
   setPicked: React.Dispatch<React.SetStateAction<ReadonlySet<string> | null>>;
   selecting: boolean;
@@ -275,7 +276,7 @@ interface FoundListProps {
 function FoundList({
   items,
   shown,
-  playingUrls,
+  playingIds,
   picked,
   setPicked,
   selecting,
@@ -290,7 +291,7 @@ function FoundList({
 }: FoundListProps) {
   const { downloads } = useEngineTelemetry();
   const transfers = useMemo(() => matchTransfers(items, downloads), [items, downloads]);
-  const extraData = useMemo(() => ({ picked, transfers, smallIds, playingUrls }), [picked, transfers, smallIds, playingUrls]);
+  const extraData = useMemo(() => ({ picked, transfers, smallIds, playingIds }), [picked, transfers, smallIds, playingIds]);
   return (
     <FlatList
       data={shown}
@@ -306,7 +307,7 @@ function FoundList({
           item={item}
           userAgent={userAgent}
           inTransfers={transfers.has(item.id)}
-          playing={isItemPlaying(item, playingUrls)}
+          playing={playingIds.has(item.id)}
           selecting={selecting}
           checked={picked?.has(item.id) ?? false}
           small={smallIds.has(item.id)}
@@ -331,10 +332,8 @@ function FoundList({
   );
 }
 
-const EMPTY_PLAYING: readonly string[] = [];
-
 /** The files the page loaded or links to, filtered by kind. Tap a row to download it. */
-export function FoundTray({ visible, items, playingUrls = EMPTY_PLAYING, onClose, onPick, onPickStream, onRemove, onClear, onScanAgain, onDownloadSelected, undo = null, onUndo, onOpenTransfer, userAgent = '' }: FoundTrayProps) {
+export function FoundTray({ visible, items, playingIds = NONE_PLAYING, onClose, onPick, onPickStream, onRemove, onClear, onScanAgain, onDownloadSelected, undo = null, onUndo, onOpenTransfer, userAgent = '' }: FoundTrayProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { showNotice } = useEngineActions();
@@ -510,7 +509,7 @@ export function FoundTray({ visible, items, playingUrls = EMPTY_PLAYING, onClose
               <FoundList
                 items={items}
                 shown={shown}
-                playingUrls={playingUrls}
+                playingIds={playingIds}
                 picked={picked}
                 setPicked={setPicked}
                 selecting={selecting}
