@@ -904,8 +904,33 @@ impl DebridJobs {
             .ok_or_else(EngineError::not_found)?
     }
 
+    /// A file choice from the app. Adding files reopens a finished TorBox job, so its plan is read first: a restart
+    /// forgets it, and a plan that lets no app fetch a file would only turn the finished job into a failed one.
+    pub async fn pick_files(&self, id: &str, keys: Option<Vec<String>>, now_ms: i64) -> Result<(), EngineError> {
+        let svc = Service::TorBox;
+        let adds = self.get(id).filter(|j| j.service == svc && j.has_remaining());
+        if let Some(tok) = adds.and_then(|j| self.token_for_job(&j)) {
+            match self.client.account(svc, &tok).await {
+                Ok(a) => self.note_plan_for(svc, &tok, a.plan),
+                Err(e) => {
+                    if e.code == DebridCode::SignIn {
+                        self.on_error("", e.clone(), now_ms, Some(&tok));
+                    }
+                    // With a plan already known the job can wait for the service. Without one nothing says it may start.
+                    if self.plan_of(svc).is_none() {
+                        return Err(engine_error(&e));
+                    }
+                }
+            }
+            if self.no_apps(svc) {
+                return Err(engine_error(&DebridError::new(svc, DebridCode::PlanNoApps, None, None)));
+            }
+        }
+        self.choose_files(id, keys)
+    }
+
     /// Initial choices and additional picks share the bridge. A stale picker cannot replace an active selection.
-    pub fn choose_files(&self, id: &str, keys: Option<Vec<String>>) -> Result<(), EngineError> {
+    fn choose_files(&self, id: &str, keys: Option<Vec<String>>) -> Result<(), EngineError> {
         let mut inner = self.inner.lock();
         let job = inner.jobs.get(id).ok_or_else(EngineError::not_found)?;
         let mut next = job.clone();
@@ -5947,6 +5972,46 @@ mod tests {
         ticks(&r, 3).await;
         assert_eq!(r.net.count("torbox.controltorrent"), 0);
         assert_eq!(only_job(&r).phase, Phase::Done);
+    }
+
+    /// `partial` after the app started again: the key is back, and what the plan was is forgotten.
+    fn partial_restarted(name: &str) -> (Rig, String) {
+        let (r, id) = partial(name, true);
+        let r = rig_in(r.dir, Settings { remove_done: false, ..Settings::default() });
+        r.jobs.restore_account(Service::TorBox, KEY, "one").unwrap();
+        r.host.children.lock().insert("dl_1".into(), ChildState::Finished);
+        (r, id)
+    }
+
+    #[tokio::test]
+    async fn more_files_on_a_free_plan_is_refused_and_the_job_stays_done() {
+        let (r, id) = partial_restarted("more-free");
+        r.net.on("torbox.user_me", TB_ME_FREE);
+        r.net.on("torbox.requestdl", TB_NO_APPS);
+        let refused = r.jobs.pick_files(&id, Some(vec![SECOND.into()]), 1).await;
+        ticks(&r, 2).await;
+        assert_eq!(only_job(&r).phase, Phase::Done);
+        assert_eq!(refused.unwrap_err().code, ErrorCode::Debrid(DebridCode::PlanNoApps));
+        assert_eq!(only_job(&r).chosen, Some(vec![FIRST.to_string()]));
+        assert_eq!(r.net.count("torbox.requestdl"), 0);
+        // The plan is known now. An upgrade is seen on the next try.
+        r.net.on("torbox.user_me", TB_ME_PAID);
+        r.jobs.pick_files(&id, Some(vec![SECOND.into()]), 2).await.unwrap();
+        assert_eq!(only_job(&r).phase, Phase::Ready);
+    }
+
+    #[tokio::test]
+    async fn more_files_waits_for_an_answer_when_the_plan_is_unknown() {
+        let (r, id) = partial_restarted("more-unreachable");
+        r.net.fail("torbox.user_me", DebridError::unreachable(Service::TorBox));
+        let refused = r.jobs.pick_files(&id, Some(vec![SECOND.into()]), 1).await;
+        assert_eq!(refused.unwrap_err().code, ErrorCode::Debrid(DebridCode::Unavailable));
+        assert_eq!(only_job(&r).phase, Phase::Done);
+        // With a plan that is known to work, a missed answer stops nothing: the job waits for the service as always.
+        r.jobs.note_plan(Service::TorBox, KEY, Plan::Paid);
+        r.net.fail("torbox.user_me", DebridError::unreachable(Service::TorBox));
+        r.jobs.pick_files(&id, Some(vec![SECOND.into()]), 2).await.unwrap();
+        assert_eq!(only_job(&r).phase, Phase::Ready);
     }
 
     const FIRST: &str = "Show/A/clip.mkv";

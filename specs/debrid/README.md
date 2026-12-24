@@ -219,6 +219,13 @@ availability, path normalization or the timing of Android callbacks. The
 parent model covers the original add, download and cleanup lifecycle.
 Run `node scripts/test-transfer-filters.js` for the picker and mock engine.
 
+`selection/Restricted.cfg` adds the TorBox plan. On Free no app may fetch a file, the plan can change at any time, and
+a restart forgets it. `GuessPlan.cfg` reopens a finished job on what Maglev remembers of the plan, and must fail.
+
+| Action or rule | Implementation and local regression in debrid/jobs.rs |
+| --- | --- |
+| Choose, KeepsDone | `pick_files` reads the plan again before `choose_files` reopens a finished job, and refuses with `DEBRID_PLAN_NO_APPS`. An unknown plan that can't be read refuses with the service's own error. See `more_files_on_a_free_plan_is_refused_and_the_job_stays_done` and `more_files_waits_for_an_answer_when_the_plan_is_unknown`. The model lets every read succeed. With a plan already known, a read that gets no answer keeps it, so a plan that ended meanwhile is only found by the next link. |
+
 ### Batch ownership and destination
 
 Batch models one original owner A, two children, two trees and two possible
