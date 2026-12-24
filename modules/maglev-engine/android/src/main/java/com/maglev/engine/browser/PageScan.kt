@@ -482,7 +482,6 @@ $after
 }
 
 /**
-/**
  * One message from [StreamSniff.SCRIPT]: a playlist the frame fetched ([url], [mime]), a `blob:` video ([blob]), an
  * address the page lists as loaded by a video or audio element ([url], [media] says which), or the frame's currently
  * playing media ([playing] = true, with normalized [playingUrls] and [blobPlaying]).
