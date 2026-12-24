@@ -502,10 +502,13 @@ async function main() {
   check('each item goes through probeUrl then addDownload', /startFound\(/.test(scr) && /probeUrl/.test(read('components/browser/startFound.ts')) && /startDownload/.test(read('components/browser/startFound.ts')));
   check('the summary notice offers Retry for failures', /batchDone\(/.test(scr) && /actionLabel:\s*['"]Retry['"]/.test(scr));
   check('the batch sheet has a pencil rename button and inline TextField', /name="pencil"/.test(sheet) && /<TextField\b/.test(sheet) && /name="check"/.test(sheet));
-  check('the batch sheet bounds the file list in a nested ScrollView', /<ScrollView\b/.test(sheet) && /nestedScrollEnabled/.test(sheet) && /maxHeight:\s*260/.test(sheet));
+  check('the sheet is the only scroller: no list scrolls inside it', !/ScrollView|FlatList/.test(sheet));
   check('the batch sheet asks the server for names and sends what it shows', /askServer\(/.test(sheet) && /probeUrl,/.test(sheet) && /savedBatchName\(/.test(sheet) && /onStart\(list,\s*queued,\s*finalNames\)/.test(sheet));
   check('browser forwards page and custom names into runBatchFor', /<BatchSheet\b[^>]*page=/.test(scr) && /onStart=\{\(items,\s*queued,\s*names\)\s*=>\s*void runBatchFor\(items,\s*queued,\s*names\)\}/.test(scr));
   check('Retry keeps the names of the sheet', /runBatchFor\(result\.failed,\s*queued,\s*names,\s*allowed\)/.test(scr));
+  check('Start stays pinned under the card, reachable with large text', /<FloatingSheet[^\n]*footer=\{/.test(sheet));
+  check('the card hands its pinned part to the sheet', /footer=\{footer\}/.test(read('components/browser/FloatingSheet.tsx')));
+  check('the installer warning comes before the list, not below it where Start would hide it', sheet.indexOf('banners.browser.installer') > 0 && sheet.indexOf('banners.browser.installer') < sheet.indexOf('list.map((item, idx)'));
 }
 
 main().then(() => {

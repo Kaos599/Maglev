@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { AccessibilityInfo, StyleSheet, Text, View } from 'react-native';
 import { sanitizeFileName, type FoundItem } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { useEngineActions, useEngineState } from '../../context/EngineContext';
@@ -109,17 +109,24 @@ export function BatchSheet({
   const installers = list.some((i) => warnsInstaller(isInstaller(i) || isInstaller({ ext: null, name: '', mime: server[i.id]?.contentType }), [server[i.id]?.name, shown(i)]));
   const mobileNote = mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, totals.unknownCount > 0 ? null : totals.knownBytes);
 
+  const actions = (
+    <View style={styles.actions}>
+      {/* Its own row: three buttons side by side would not fit at large text sizes. It downloads nothing, so a full phone still allows it. */}
+      <Button label={queueCopy.addToQueue} variant="secondary" fullWidth disabled={list.length === 0 || gate.held} onPress={() => start(true)} />
+      <ButtonPair>
+        <Button label="Start" fullWidth disabled={doesntFit || list.length === 0 || gate.held} onPress={() => start(false)} />
+        <Button label="Cancel" variant="ghost" fullWidth onPress={onClose} />
+      </ButtonPair>
+    </View>
+  );
+
   return (
-    <FloatingSheet visible={items != null} onClose={onClose} title={foundTray.batchTitle(list.length)}>
+    <FloatingSheet visible={items != null} onClose={onClose} title={foundTray.batchTitle(list.length)} footer={actions}>
       <View style={styles.body}>
         <Text style={styles.meta}>{totals.knownCount > 0 ? foundTray.batchKnown(formatBytes(totals.knownBytes)) : 'Size unknown'}</Text>
+        {installers ? <Banner tone="warning" title={banners.browser.installer.title} body={banners.browser.installer.body} /> : null}
         {list.length > 0 ? (
-          <ScrollView
-            style={[styles.list, list.length > 4 && styles.listBounded]}
-            nestedScrollEnabled
-            keyboardShouldPersistTaps="handled"
-            showsVerticalScrollIndicator={list.length > 4}
-          >
+          <View style={styles.list}>
             {list.map((item, idx) => {
               const rawCustom = customNames[item.id];
               const shownName = shown(item);
@@ -172,23 +179,14 @@ export function BatchSheet({
                 </View>
               );
             })}
-          </ScrollView>
+          </View>
         ) : null}
         {settings.storage.sortByType.enabled ? <NoteRow text={sortByTypeCopy.preview.batchSaveTo(rootLeaf)} /> : null}
         {totals.unknownCount > 0 && totals.knownCount > 0 ? <NoteRow text={foundTray.unknownSizes(totals.unknownCount)} /> : null}
         {mobileNote ? <NoteRow text={mobileNote} /> : null}
         {gate.held ? <NoteRow text={foundTray.checking} /> : null}
         {gate.unchecked > 0 ? <NoteRow text={foundTray.unchecked(gate.unchecked)} /> : null}
-        {installers ? <Banner tone="warning" title={banners.browser.installer.title} body={banners.browser.installer.body} /> : null}
         <NoSpaceBanner admission={space} leave={(go) => { onClose(); afterSheetCloses(go); }} />
-        <View style={styles.actions}>
-          {/* Its own row: three buttons side by side would not fit at large text sizes. It downloads nothing, so a full phone still allows it. */}
-          <Button label={queueCopy.addToQueue} variant="secondary" fullWidth disabled={list.length === 0 || gate.held} onPress={() => start(true)} />
-          <ButtonPair>
-            <Button label="Start" fullWidth disabled={doesntFit || list.length === 0 || gate.held} onPress={() => start(false)} />
-            <Button label="Cancel" variant="ghost" fullWidth onPress={onClose} />
-          </ButtonPair>
-        </View>
       </View>
     </FloatingSheet>
   );
@@ -199,7 +197,6 @@ const makeStyles = (c: ThemeColors) =>
     body: { gap: spacing.sm },
     meta: { ...type.mono, fontSize: type.size.sm, color: c.textMuted },
     list: { marginTop: spacing.xs },
-    listBounded: { maxHeight: 260 },
     row: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.xs, minHeight: touch.min },
     rowBorder: { borderTopWidth: 1, borderTopColor: c.border },
     rowText: { flex: 1, minWidth: 0, gap: 2 },
@@ -207,5 +204,5 @@ const makeStyles = (c: ThemeColors) =>
     fileSize: { ...type.mono, fontSize: type.size.xs, color: c.textMuted },
     editField: { flex: 1, minWidth: 0 },
     iconBtn: { width: touch.min, height: touch.min, alignItems: 'center', justifyContent: 'center' },
-    actions: { marginTop: spacing.md, gap: spacing.sm },
+    actions: { gap: spacing.sm },
   });
