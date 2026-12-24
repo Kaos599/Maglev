@@ -1123,7 +1123,6 @@ export const sortByTypeCopy = {
     sortedCopiedWhenDone: 'Sorted by type. Copied here when the download finishes.',
     torrentLargestDecides: (fileName: string) => `Sorted by type. The largest file you ticked decides: ${fileName}.`,
     pickedWhenItStarts: 'Folder: picked when it starts',
-    batchSaveTo: (root: string) => `Save to ${root}, each file in its type folder.`,
     unwritableFallback: (folderName: string, rootName: string) =>
       `The ${folderName} folder can't be used, so this goes to ${rootName}.`,
   },

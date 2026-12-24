@@ -24,6 +24,7 @@ import {
   maglevEngine,
   type MaglevBrowserRef,
   useWebViewAvailable,
+  type DownloadOptions,
 } from 'maglev-engine';
 import { useTheme } from '../context/ThemeContext';
 import { useEngineActions } from '../context/EngineContext';
@@ -1350,7 +1351,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
 
   // Each file goes through the single-download path. One failure never stops the rest; Retry runs the failed ones.
   const runBatchFor = useCallback(
-    async (items: FoundItem[], queued: boolean, names: Record<string, string>, allowed: readonly string[] = []) => {
+    async (items: FoundItem[], queued: boolean, names: Record<string, string>, to: Pick<DownloadOptions, 'sort' | 'category' | 'folder'>, allowed: readonly string[] = []) => {
       // `names` is what the sheet showed. A file it had no full name for is named after its page like a single one.
       // Files of one page share the title, and the engine numbers a name that is already taken, so they stay apart.
       const batchPage = { url: page?.url, title: page?.title };
@@ -1361,7 +1362,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         return startFound(
           deps,
           { url: item.url, pageUrl: item.pageUrl || page?.url || '', userAgent: item.userAgent || userAgent, referer: item.referer, noReferer: item.noReferer },
-          { ...statsOption(browserTag(getBrowserPrefs().privateBrowsing)), ...(queued ? { paused: true, queued: true } : {}), ...(allowLan ? { allowLan: true } : {}) },
+          { ...to, ...statsOption(browserTag(getBrowserPrefs().privateBrowsing)), ...(queued ? { paused: true, queued: true } : {}), ...(allowLan ? { allowLan: true } : {}) },
           naming.suggest,
           naming.ifSlow,
         );
@@ -1379,11 +1380,11 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
           ? {
               message: question,
               actionLabel: ALLOW_DEVICE_LABEL,
-              onAction: () => void runBatchFor(result.failed, queued, names, [...allowed, ask.address]),
+              onAction: () => void runBatchFor(result.failed, queued, names, to, [...allowed, ask.address]),
             }
           : {
               message: done,
-              ...(result.failed.length > 0 ? { actionLabel: 'Retry', onAction: () => void runBatchFor(result.failed, queued, names, allowed) } : {}),
+              ...(result.failed.length > 0 ? { actionLabel: 'Retry', onAction: () => void runBatchFor(result.failed, queued, names, to, allowed) } : {}),
             },
         ask ? 12000 : result.failed.length > 0 ? 8000 : 5000,
       );
@@ -1975,7 +1976,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       </View>
 
       <FoundTray key={page?.documentId ?? activeId} visible={trayOpen} items={found} playingIds={playing} refused={data.refusedDevices} userAgent={page?.userAgent ?? ''} onRemove={removeOne} onClear={clearAll} onOpenTransfer={openTransfer} onScanAgain={scanAgain} onDownloadSelected={(items) => { setTrayOpen(false); setBatchItems(items); }} undo={undo} onUndo={undoDismiss} onClose={() => setTrayOpen(false)} onPick={pickFile} onPickStream={(item) => { setTrayOpen(false); pickTrayStream(item); }} />
-      <BatchSheet items={batchItems} page={page ? { url: page.url, title: page.title, userAgent: page.userAgent } : null} onClose={() => setBatchItems(null)} onStart={(items, queued, names) => void runBatchFor(items, queued, names)} />
+      <BatchSheet items={batchItems} page={page ? { url: page.url, title: page.title, userAgent: page.userAgent } : null} onClose={() => setBatchItems(null)} onStart={(items, queued, names, to) => void runBatchFor(items, queued, names, to)} />
       <FoundDownloadSheet target={target} onClose={() => setTarget(null)} onStream={(t, kind, allowLan) => { setTarget(null); openStreamFor(t.url, kind, { pageUrl: t.pageUrl, pageTitle: t.pageTitle ?? '', referer: t.referer, noReferer: t.noReferer, userAgent: t.userAgent, allowLan }); }} onView={openTransfer} relink={relink.target} onRelinkDone={relink.end} />
 
       <StreamSheet

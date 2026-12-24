@@ -6,11 +6,13 @@ import { useEngineActions, useEngineState } from '../../context/EngineContext';
 import { useSettings } from '../../context/SettingsContext';
 import { ThemeColors, spacing, touch, type } from '../../constants/theme';
 import { formatBytes } from '../../constants/format';
-import { banners, foundTray, mobileDataLine, queueCopy, sortByTypeCopy } from '../../constants/copy';
+import { banners, foundTray, mobileDataLine, queueCopy } from '../../constants/copy';
+import { saveOptions } from '../../utils/saveChoice';
+import { SaveToCard } from '../add/SaveToCard';
+import { useSaveTo } from '../add/useSaveTo';
 import { useDownloadAdmission } from '../../utils/useDownloadAdmission';
 import { useBrowserPrefs } from '../../utils/prefs/browser';
 import { NoSpaceBanner } from '../add/NoSpaceBanner';
-import { friendlySavePath, rootFolderLeaf } from '../../utils/sortDestination';
 import { PixelIcon } from '../PixelIcon';
 import { Banner, Button, ButtonPair, PressableScale, TextField } from '../ui';
 import { FloatingSheet, NoteRow, afterSheetCloses } from './FloatingSheet';
@@ -32,14 +34,17 @@ export function BatchSheet({
   items: FoundItem[] | null;
   page?: { url?: string; title?: string; userAgent?: string } | null;
   onClose: () => void;
-  onStart: (items: FoundItem[], queued: boolean, names: Record<string, string>) => void;
+  onStart: (items: FoundItem[], queued: boolean, names: Record<string, string>, to: ReturnType<typeof saveOptions>) => void;
 }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const { onMeteredNetwork, defaultStoragePath, storageStatus } = useEngineState();
+  const { onMeteredNetwork } = useEngineState();
   const { settings } = useSettings();
   const [browserPrefs] = useBrowserPrefs();
-  const rootLeaf = rootFolderLeaf(friendlySavePath(settings.downloadFolder?.displayName ?? storageStatus?.path ?? defaultStoragePath));
+  // Where the whole batch goes. A pick is for this batch only.
+  const save = useSaveTo({ batch: true });
+  const saveRef = useRef(save);
+  saveRef.current = save;
   const last = useRef<FoundItem[]>([]);
   if (items) last.current = items;
   const list = items ?? last.current;
@@ -55,6 +60,7 @@ export function BatchSheet({
     setEditingId(null);
     if (!items) return;
     startedRef.current = false;
+    saveRef.current.select(null);
     setCustomNames({});
     setServer({});
     setWaitedMs(0);
@@ -87,7 +93,8 @@ export function BatchSheet({
     // Each row is sent as it reads on screen.
     const finalNames = namesToSend(list, customNames, (item) => shown(item));
     try {
-      onStart(list, queued, finalNames);
+      onStart(list, queued, finalNames, saveOptions(save.target));
+      save.remember();
       onClose();
     } catch (e) {
       // A throw from the caller must not leave the buttons dead.
@@ -101,7 +108,7 @@ export function BatchSheet({
     const s = knownSizeOf(i);
     return typeof s === 'number' && (m === null || s > m) ? s : m;
   }, null), [list]);
-  const space = useDownloadAdmission(totals.knownBytes, items != null, { largestFile });
+  const space = useDownloadAdmission(totals.knownBytes, items != null, { largestFile, folder: save.target.folder });
   const { doesntFit } = space;
   // Only the server may know that a file of unknown type is an installer, so Start waits a short while for those.
   // A typed name doesn't say what the file is, so the row's own name is judged.
@@ -114,8 +121,19 @@ export function BatchSheet({
   const installers = list.some((i) => warnsInstaller(isInstaller(i), [server[i.id]?.name, shown(i)]));
   const mobileNote = mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, totals.unknownCount > 0 ? null : totals.knownBytes);
 
+  const actions = (
+    <View style={styles.actions}>
+      {/* Its own row: three buttons side by side would not fit at large text sizes. It downloads nothing, so a full phone still allows it. */}
+      <Button label={queueCopy.addToQueue} variant="secondary" fullWidth disabled={list.length === 0 || gate.held || save.blocked} onPress={() => start(true)} />
+      <ButtonPair>
+        <Button label="Start" fullWidth disabled={doesntFit || list.length === 0 || gate.held || save.blocked} onPress={() => start(false)} />
+        <Button label="Cancel" variant="ghost" fullWidth onPress={onClose} />
+      </ButtonPair>
+    </View>
+  );
+
   return (
-    <FloatingSheet visible={items != null} onClose={onClose} title={foundTray.batchTitle(list.length)}>
+    <FloatingSheet visible={items != null} onClose={onClose} title={foundTray.batchTitle(list.length)} footer={actions}>
       <View style={styles.body}>
         <Text style={styles.meta}>{totals.knownCount > 0 ? foundTray.batchKnown(formatBytes(totals.knownBytes)) : 'Size unknown'}</Text>
         {list.length > 0 ? (
@@ -179,21 +197,13 @@ export function BatchSheet({
             })}
           </ScrollView>
         ) : null}
-        {settings.storage.sortByType.enabled ? <NoteRow text={sortByTypeCopy.preview.batchSaveTo(rootLeaf)} /> : null}
+        <SaveToCard save={save} />
         {totals.unknownCount > 0 && totals.knownCount > 0 ? <NoteRow text={foundTray.unknownSizes(totals.unknownCount)} /> : null}
         {mobileNote ? <NoteRow text={mobileNote} /> : null}
         {gate.held ? <NoteRow text={foundTray.checking} /> : null}
         {gate.unchecked > 0 ? <NoteRow text={foundTray.unchecked(gate.unchecked)} /> : null}
         {installers ? <Banner tone="warning" title={banners.browser.installer.title} body={banners.browser.installer.body} /> : null}
         <NoSpaceBanner admission={space} leave={(go) => { onClose(); afterSheetCloses(go); }} />
-        <View style={styles.actions}>
-          {/* Its own row: three buttons side by side would not fit at large text sizes. It downloads nothing, so a full phone still allows it. */}
-          <Button label={queueCopy.addToQueue} variant="secondary" fullWidth disabled={list.length === 0 || gate.held} onPress={() => start(true)} />
-          <ButtonPair>
-            <Button label="Start" fullWidth disabled={doesntFit || list.length === 0 || gate.held} onPress={() => start(false)} />
-            <Button label="Cancel" variant="ghost" fullWidth onPress={onClose} />
-          </ButtonPair>
-        </View>
       </View>
     </FloatingSheet>
   );
@@ -212,5 +222,5 @@ const makeStyles = (c: ThemeColors) =>
     fileSize: { ...type.mono, fontSize: type.size.xs, color: c.textMuted },
     editField: { flex: 1, minWidth: 0 },
     iconBtn: { width: touch.min, height: touch.min, alignItems: 'center', justifyContent: 'center' },
-    actions: { marginTop: spacing.md, gap: spacing.sm },
+    actions: { gap: spacing.sm },
   });

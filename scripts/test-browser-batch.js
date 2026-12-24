@@ -346,7 +346,7 @@ async function main() {
     check(`cleared name ${[...cleared].map((c) => c.codePointAt(0)).join()} takes the server name`, b.queuedBatchName(php, real, sentNames, null, false, clean) === 'Real Report.pdf', sentNames);
   }
   check('a typed name is sent as shown', b.namesToSend([php], { d: 'mine' }, () => 'mine.pdf').d === 'mine.pdf');
-  check('the sheet sends what every row shows', /onStart\(list,\s*queued,\s*finalNames\)/.test(read('components/browser/BatchSheet.tsx')) && /namesToSend\(list, customNames, /.test(read('components/browser/BatchSheet.tsx')));
+  check('the sheet sends what every row shows', /onStart\(list,\s*queued,\s*finalNames,\s*saveOptions\(save\.target\)\)/.test(read('components/browser/BatchSheet.tsx')) && /namesToSend\(list, customNames, /.test(read('components/browser/BatchSheet.tsx')));
 
   console.log('the file saved has the name on screen');
   {
@@ -464,8 +464,8 @@ async function main() {
   check('the question names the device', dc.allowDeviceText('nas.test:8080') === "nas.test:8080 is a device on your network. If it's your own server, allow this device. Only do this for devices you trust.");
   const scr8 = read('app/browser.tsx');
   check('one notice: the summary, the reason and the button', /\[done, allowDeviceText\(ask\.name\)\]/.test(scr8) && /message: question,/.test(scr8) && /actionLabel: ALLOW_DEVICE_LABEL/.test(scr8));
-  check('the tap adds that device to the ones allowed for the batch', /runBatchFor\(result\.failed, queued, names, \[\.\.\.allowed, ask\.address\]\)/.test(scr8));
-  check('a new batch starts with nothing allowed', /onStart=\{\(items, queued, names\) => void runBatchFor\(items, queued, names\)\}/.test(scr8) && /allowed: readonly string\[\] = \[\]/.test(scr8));
+  check('the tap adds that device to the ones allowed for the batch', /runBatchFor\(result\.failed, queued, names, to, \[\.\.\.allowed, ask\.address\]\)/.test(scr8));
+  check('a new batch starts with nothing allowed', /onStart=\{\(items, queued, names, to\) => void runBatchFor\(items, queued, names, to\)\}/.test(scr8) && /allowed: readonly string\[\] = \[\]/.test(scr8));
 
   console.log('the reason once the question is gone');
   check('each refused file comes back with its device', first.refused[nas[0].url] === 'nas.test:8080' && first.refused[other.url] === 'box.test' && !(web.url in first.refused) && !(down.url in first.refused), JSON.stringify(first.refused));
@@ -491,9 +491,14 @@ async function main() {
   check('the summary notice offers Retry for failures', /batchDone\(/.test(scr) && /actionLabel:\s*['"]Retry['"]/.test(scr));
   check('the batch sheet has a pencil rename button and inline TextField', /name="pencil"/.test(sheet) && /<TextField\b/.test(sheet) && /name="check"/.test(sheet));
   check('the batch sheet bounds the file list in a nested ScrollView', /<ScrollView\b/.test(sheet) && /nestedScrollEnabled/.test(sheet) && /maxHeight:\s*260/.test(sheet));
-  check('the batch sheet asks the server for names and sends what it shows', /askServer\(/.test(sheet) && /probeUrl,/.test(sheet) && /savedBatchName\(/.test(sheet) && /onStart\(list,\s*queued,\s*finalNames\)/.test(sheet));
-  check('browser forwards page and custom names into runBatchFor', /<BatchSheet\b[^>]*page=/.test(scr) && /onStart=\{\(items,\s*queued,\s*names\)\s*=>\s*void runBatchFor\(items,\s*queued,\s*names\)\}/.test(scr));
-  check('Retry keeps the names of the sheet', /runBatchFor\(result\.failed,\s*queued,\s*names,\s*allowed\)/.test(scr));
+  check('the batch sheet asks the server for names and sends what it shows', /askServer\(/.test(sheet) && /probeUrl,/.test(sheet) && /savedBatchName\(/.test(sheet) && /onStart\(list,\s*queued,\s*finalNames,\s*saveOptions\(save\.target\)\)/.test(sheet));
+  check('browser forwards page and custom names into runBatchFor', /<BatchSheet\b[^>]*page=/.test(scr) && /onStart=\{\(items,\s*queued,\s*names,\s*to\)\s*=>\s*void runBatchFor\(items,\s*queued,\s*names,\s*to\)\}/.test(scr));
+  check('the batch sheet shows the one Save to card', /useSaveTo\(\{ batch: true \}\)/.test(sheet) && /<SaveToCard save=\{save\}/.test(sheet));
+  check('a pick is for one batch only', /saveRef\.current\.select\(null\)/.test(sheet));
+  check('a folder that can\'t be written holds Start and Add to queue', (sheet.match(/disabled=\{[^}]*save\.blocked/g) ?? []).length === 2);
+  check('Start stays pinned under the card, reachable with large text', /<FloatingSheet[^\n]*footer=\{/.test(sheet));
+  check('each file of the batch goes where the card said', /\{ \.\.\.to, \.\.\.statsOption\(/.test(scr));
+  check('Retry keeps the names of the sheet', /runBatchFor\(result\.failed,\s*queued,\s*names,\s*to,\s*allowed\)/.test(scr));
 }
 
 main().then(() => {
