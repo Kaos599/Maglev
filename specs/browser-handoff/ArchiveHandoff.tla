@@ -4,7 +4,9 @@ CONSTANT Design
 VARIABLES phase, kind, allowed, owner, history, actions, retries, success
 vars == <<phase, kind, allowed, owner, history, actions, retries, success>>
 
-\* What the tapped address names. Only its last path segment is known before the server answers.
+\* What the tapped address appears to name, judged by its last path segment, which is all that is known
+\* before the server answers. "page" covers page types, page data, site names and numbered titles.
+\* A page whose name still looks like a file ("/john.doe") counts as "otherFile": Retry opens it as a page.
 IsFile == kind # "page"
 Eligible == CASE Design = "archivesOnly" -> kind = "archive"
               [] Design = "anyAddress" -> TRUE

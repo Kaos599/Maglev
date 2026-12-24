@@ -1,8 +1,11 @@
 # Retrying an interrupted download
 
 A trusted tap can start a main-frame HTTP(S) GET whose last path segment names
-a file: any file type except a page's (`.html`, `.php` and the like). If the
-menu immediately goes back one history entry to the exact same visible URL
+a file. Any ending counts except a page's (`.html`, `.php`), page data
+(`.json`, `.xml`, `.ashx`), a common site name's (`/site/example.com`) and
+digits (`/title.123`), unless the digits number a split file (`disc.7z.001`).
+A page such as `/john.doe` still passes for a file. Its Retry opens the page
+and downloads nothing. If the menu immediately goes back one history entry to the exact same visible URL
 before a response arrives, the active browser view can offer a retry. The
 cancelled request never shows its headers, so the name is the only sign that a
 file was meant and the content type is unverified. That is why Maglev asks

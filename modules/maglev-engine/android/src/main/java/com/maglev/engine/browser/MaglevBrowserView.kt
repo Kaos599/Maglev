@@ -2301,7 +2301,9 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         }
         val norm = FoundClassifier.normalize(url) ?: return
         val cleanMime = mime?.takeIf { it.isNotBlank() && it != "application/octet-stream" }
-        val name = URLUtil.guessFileName(norm, disposition, mime)
+        // Without the type when it says nothing: Android gives a name whose ending disagrees with the type a new one,
+        // so app.apk sent as application/octet-stream would become app.bin, even when the server named it.
+        val name = URLUtil.guessFileName(norm, disposition, cleanMime)
         val size = if (length > 0) length else null
         // A navigation that became a download never reaches onPageFinished.
         if (loading) {

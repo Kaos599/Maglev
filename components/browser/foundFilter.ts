@@ -46,6 +46,8 @@ export type SelectedStream = FoundItem & {
   page?: StreamPage;
   /** Another page replaced the one this stream came from while the sheet was open. */
   pageLeft?: boolean;
+  /** The user allowed this address on the save sheet, though it is a device on their own network. */
+  allowLan?: boolean;
 };
 
 /**
