@@ -388,6 +388,7 @@ Words to avoid on screen: pipeline jargon, "Save configuration" buttons (setting
 - an animation `duration:` is a bare number in `app/` or `components/` (no `// design-exception:`), or a file animates without reading reduce motion,
 - a module-level `StyleSheet.create` or object in `app/` or `components/` reads `type.*` (it would freeze the font style from app start),
 - a sheet or dialog ends in two `Button`s stacked, or in a hand-rolled right-aligned row, instead of a `ButtonPair` (a real exception says `// design-exception:`),
+- a sheet, dialog, footer or stack of buttons puts a button below the main action or has two filled buttons, or `ButtonPair` draws the main action anywhere but right or bottom (today's exceptions are listed by file in the script), and an entry that is no longer needed fails too),
 - a raw `<TextInput` appears in `app/` or `components/` outside `components/ui/` (use `TextField`),
 - a raw `<Pressable` appears in `components/` outside `components/ui/`, `components/brand/` or `components/ErrorScreen.tsx` without a `// design-exception:` comment on the line (use `PressableScale`),
 - a numeric `fontSize: <number>` appears in `app/` or `components/` without a `// design-exception:` comment on the same line (use `type.size.*`),
