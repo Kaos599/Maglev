@@ -2688,3 +2688,47 @@ fn a_paused_magnet_that_gave_up_looks_again_only_on_resume() {
     let _ = engine.shutdown();
     let _ = std::fs::remove_dir_all(&base);
 }
+
+// Resume starts the ten minutes over: the clock kept running while the magnet was paused, and the next pass would
+// say `no_peers` at once. A lookup still running goes on, and one that failed (Retry) starts again.
+#[test]
+fn resume_gives_a_pending_magnet_a_fresh_clock_and_retries_a_failed_one() {
+    let (engine, base) = debrid_test_engine("pending-resume");
+    // A tracker that takes the connection and never answers keeps the lookup running.
+    let tracker = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = tracker.local_addr().unwrap().port();
+    let magnet = format!(
+        "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&tr=http%3A%2F%2F127.0.0.1%3A{port}%2Fannounce"
+    );
+    let id = engine.add_torrent(&magnet, "{}").unwrap().id;
+    let task = || engine.pending_tasks.lock().get(&id).map(|t| t.id());
+    let first = task().expect("the lookup runs");
+
+    engine.pause(&id).unwrap();
+    engine.meta.lock().update(&id, |m| m.resolving_since_ms = Some(1));
+    engine.resume(&id).unwrap();
+    engine.run(OP_TIMEOUT, engine.tick_soon()).unwrap();
+    {
+        let meta = engine.meta.lock();
+        let m = meta.get(&id).unwrap();
+        assert_eq!(m.health, None, "the pass after Resume does not give up");
+        assert!(m.resolving_since_ms.unwrap() > 1, "a fresh clock");
+    }
+    assert_eq!(task(), Some(first), "no second lookup beside the one that runs");
+
+    // The lookup failed and its task is just ending: it has written its error and is still registered.
+    engine.meta.lock().update(&id, |m| {
+        m.pending.as_mut().unwrap().error = Some(ErrorInfo { code: ErrorCode::Network, message: "x".into() });
+        m.resolving_since_ms = Some(1);
+    });
+    engine.resume(&id).unwrap();
+    {
+        let meta = engine.meta.lock();
+        let m = meta.get(&id).unwrap();
+        assert!(m.pending.as_ref().unwrap().error.is_none(), "Retry clears the error");
+        assert!(m.resolving_since_ms.unwrap() > 1);
+    }
+    assert!(task().is_some_and(|t| t != first), "Retry starts a new lookup");
+    let _ = engine.shutdown();
+    let _ = std::fs::remove_dir_all(&base);
+}
