@@ -121,6 +121,8 @@ async function main() {
   check('retryable give-back codes are exactly the passing ones', JSON.stringify(codes) === JSON.stringify(['BLOCKED', 'ENGINE_UNAVAILABLE', 'INTERNAL', 'NETWORK', 'NOT_INITIALIZED', 'TIMEOUT']), codes.join(','));
   check('only a busy server (429, 503) retries an HTTP status', /RETRYABLE_HTTP = setOf\(429, 503\)/.test(kept) && /code == "HTTP_STATUS" && httpStatus in RETRYABLE_HTTP/.test(kept));
   check('anything else is settled', /if \(code != null && retryable\(code, httpStatus\)\)[\s\S]{0,200}\} else \{\s*retry -= id/.test(kept));
+  check('a new link is saved with the spare key while the first one can not be read, and the first is never replaced',
+    /catch \(_: KeyStoreException\) \{\s*true to secretKey\(c, spare = true\)/.test(kept) && !/obtainForSave|deleteEntry/.test(kept));
   check('the give-back reports its code and status', /KeptLinkStore\.afterGiveBack\(id, code, status\?\.toInt\(\)\)/.test(read(KT + 'EngineHost.kt')));
 
   if (failed) {

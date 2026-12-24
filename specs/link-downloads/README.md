@@ -56,13 +56,27 @@ The model is a helper module in this folder; it has its own rules and rejected d
 | `KeptPrunesUnopened.cfg` | A link the Keystore failed to open at the start is deleted at the next sync like any other (the first version). | `GoodLinkKept` breaks in 8 steps: the link is stored, Android closes Maglev, the Keystore fails for a moment at the start, the download waits, and the next sync deletes the good link for good. |
 | `KeptNoSyncAtStart.cfg` | The first poll after a start copies only a change. | `StoreMatchesWhenSettled` breaks in 5 steps: the link is stored, you remove the download, Maglev closes before the copy, and after the start nothing changes, so the link stays. |
 
+Which key seals a link is a model of its own, `KeptKey.tla`. A Keystore key that is gone for good and a Keystore that fails for a while look the same to Kotlin: no key, while a waiting download's link is still sealed with it. A new link is then sealed with a second key, and the first one is left alone.
+
+| Rule | In plain words |
+|---|---|
+| `OldLinkKept` | Maglev never makes a waiting download's link unreadable: only the phone can lose its key. |
+| `NewLinkSaved` | With a working Keystore a copy saves the new link, whatever became of the first key. |
+
+| Design | What it did | Result |
+|---|---|---|
+| `KeptKey.cfg` | The design above. | All rules hold. |
+| `KeptKeyOneKey.cfg` | One key: with it unreadable, a new link waits until nothing is sealed under it (the first version). | `NewLinkSaved` breaks in 3 steps: the phone loses the key while a download waits, and the new link is never saved. |
+| `KeptKeyReplaced.cfg` | A save that can't read the key deletes it and the links sealed with it, and makes a new one. | `OldLinkKept` breaks in 4 steps: the Keystore fails while the copy asks for the key, works again, and the copy deletes a good key. |
+
 | Action | Code |
 |---|---|
 | `YouAdd`, `YouGiveLink` (the `keep_link` mark) | `native/maglev-core/src/http_dl/driver/actions.rs` `add`, `driver.rs` `NewLinkBind::apply` (`keeps_whole_link`) |
 | `SaveList` | `driver/manager.rs` `save` (`persisted` cuts the query; the set's fingerprint moves `kept_gen`) |
 | `SyncRead`, `SyncWrite` | `EngineHost.kt` `pollLocked` → `links/KeptLinkStore.kt` `sync` (`nativeKeptLinks`, `kept_links_since`: `links` and `waiting`) and `replaceAll` (keeps what it holds for `waiting`; a failed copy is tried again at the next poll) |
 | `Start` | `EngineHost.kt` `startEngine`: `KeptLinkStore.handToEngine` (`nativeSetKeptLinks`) before `nativeInit`; `driver/manager.rs` `restore` takes the link only when `safe_url` of it equals the saved link, else `SecretsLost` with `not_kept_info` |
-| `KeyLost` | `KeptLinkStore` `readAllLocked`: a ciphertext the Keystore can never open is left out (and deleted at the next copy, or by `giveBackWaiting`) |
+| `KeyLost` | `KeptLinkStore` `readAllLocked`: a ciphertext the Keystore can never open is left out (and deleted at the next copy, or by `giveBackWaiting`). A missing key looks like a Keystore that fails for now, so its link stays stored while the download waits |
+| `CopyAsks`, `CopyWrites` (`KeptKey`) | `KeptLinkStore.sealingKey`, and the rest of `replaceAll` |
 | `KotlinGivesBack` | `KeptLinkStore.giveBackWaiting` → `EngineHost.giveKeptLink` → `refreshDownloadUrl` with `kept_link`; `driver/actions.rs` `refresh_url` refuses it unless `lost_kept_link` and the saved path, probes it like a pasted link to the same file, and checks both again inside the `dispatch_if` step that takes it (the model's one step). A refresh that fails for now (no network yet, Wi-Fi only on mobile data, a busy server) is given again after that download's backoff (`afterGiveBack`); any other answer settles it; the model's step is the one that succeeds |
 | `Write` | the transfer, started after `dispatch` saved the state change that starts it |
 
