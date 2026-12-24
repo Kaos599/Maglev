@@ -414,7 +414,7 @@ It never fails or loses a download: with the setting off, nothing staged, no roo
 
 ### Interrupted browser downloads
 
-A page can close its menu by going back one history entry before a file responds. For a permitted, tapped request on the same site whose address ends in a file name (any type except a web page's, such as `.html` or `.php`) interrupted this way, the active view can emit `onPageNote({note: 'interruptedDownload', ticket: string, expiresAt: number})`. The ticket is opaque. Its deadline is in milliseconds since the Unix epoch. The native view enforces its own elapsed time limit. The address and request metadata stay in the view. The screen offers a retry only in the originating tab.
+A page can close its menu by going back one history entry before a file responds. For a permitted, tapped request on the same site whose address ends in a file name (any type except a web page's or its data's, such as `.html`, `.php` or `.json`, a common domain ending, or a plain number that isn't a split file's) interrupted this way, the active view can emit `onPageNote({note: 'interruptedDownload', ticket: string, expiresAt: number})`. The ticket is opaque. Its deadline is in milliseconds since the Unix epoch. The native view enforces its own elapsed time limit. The address and request metadata stay in the view. The screen offers a retry only in the originating tab.
 
 If WebView aborts the request and no offer is confirmed by the original deadline, the same active document can emit `onPageNote({note: 'archiveStopped'})`. This asks the user to tap the file again. It carries no ticket or address. A listener, refusal, new request or document change cancels the notice.
 

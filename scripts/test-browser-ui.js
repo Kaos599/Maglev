@@ -21,6 +21,33 @@ async function main() {
   const prefs = await import('../utils/prefs/browser.ts');
   const f = await import('../components/browser/foundFilter.ts');
 
+  console.log('installer warning on the save sheet');
+  {
+    const ts = require('typescript'), vm = require('node:vm');
+    const br = read('app/browser.tsx');
+    const from = br.indexOf('    onDownloadRequest: (id, e) => {');
+    const handler = br.slice(from, br.indexOf('    onMagnet: (_id, e)', from));
+    const code = ts.transpileModule('({' + handler + '}).onDownloadRequest', { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+    const sheet = (event) => {
+      let target;
+      vm.runInNewContext(code, {
+        ...f, ...u, getBrowserPrefs: () => ({ privateBrowsing: false, nameFilesAfterPage: false }), signInForTab: () => null,
+        getData: () => ({ page: null }), patch() {}, opensSaveSheet: (tapped) => tapped, activeIdRef: { current: 't' },
+        showNotice() {}, playlistKind: () => null, isSameUrl: () => false,
+        nameFromUrl: (url) => url.split('/').pop(), openTarget: (t) => { target = t; },
+      })('t', { tapped: true, referer: null, ...event });
+      return target;
+    };
+    for (const name of ['app.apk', 'Setup.EXE']) {
+      check('a tapped ' + name + ' warns', sheet({ url: 'https://a.test/get/1', name })?.installer === true);
+    }
+    check('an installer named only by its address warns', sheet({ url: 'https://a.test/app.apk', name: '' })?.installer === true);
+    check('a tapped video does not warn', sheet({ url: 'https://a.test/film.mp4', name: 'film.mp4' })?.installer === false);
+    check('a file the page built keeps the answer the view gave',
+      sheet({ url: 'http://127.0.0.1/1', name: 'x.bin', handed: true, installer: true })?.installer === true &&
+      sheet({ url: 'http://127.0.0.1/1', name: 'x.bin', handed: true })?.installer === false);
+  }
+
   console.log('early read cap');
   const er = await import('../utils/browser/earlyRead.ts');
   // Exercise Files -> Expo params -> Add's incoming effect -> submit -> readSite, without a device.

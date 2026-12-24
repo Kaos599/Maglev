@@ -222,7 +222,7 @@ class ArchiveHandoffTest {
     @Test fun onlyPlainHttpPathsNamingAFileQualify() {
         for (name in listOf(
             "archive.zip", "bundle.tar.gz", "data.bin", "ARCHIVE.RAR",
-            "film.mp4", "Show%20-%2001.MKV", "song.flac", "installer.apk", "disc.iso", "paper.pdf", "split.7z.001",
+            "film.mp4", "Show%20-%2001.MKV", "song.flac", "installer.apk", "disc.iso", "paper.pdf", "split.7z.001", "film.mkv.012",
             // The last extension decides, so this is a program and not an archive. It is still a file.
             "file.zip.exe",
         )) {
@@ -233,6 +233,8 @@ class ArchiveHandoffTest {
             "https://example.com/file.zip.html", "https://example.com/film.mp4.php",
             "https://example.com/watch.aspx?file=film.mp4", "https://example.com/film.mp4/",
             "https://example.com/item", "https://example.com/item.", "https://example.com/release-1.2",
+            "https://example.com/title.123", "https://example.com/site/example.com", "https://example.com/whois/example.co.uk",
+            "https://example.com/list.json", "https://example.com/feed.xml", "https://example.com/get.ashx",
             "https://example.com/a%2fb.bin", "https://example.com/%00file.bin",
             "https://example.com/page?name=file.zip", "https:///file.bin",
         )) {

@@ -1077,9 +1077,10 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         openStreamFor(e.url, streamKind, { pageUrl: e.referer || d.page?.url || '', pageTitle: d.page?.title ?? '', referer: e.referer, noReferer: e.noReferer, userAgent: e.userAgent || d.page?.userAgent || '' }, id);
         return;
       }
+      const name = e.name || nameFromUrl(e.url);
       openTarget({
         url: e.url,
-        name: e.name || nameFromUrl(e.url),
+        name,
         size: e.size,
         mime: e.mime,
         pageUrl: e.referer || d.page?.url || '',
@@ -1089,7 +1090,8 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         // no referer we cannot tell which tab started it, so the server's name stays.
         pageTitle: isSameUrl(e.url, d.page?.url) || (getBrowserPrefs().nameFilesAfterPage && !!e.referer && isSameUrl(e.referer, d.page?.url)) ? d.page?.title ?? '' : '',
         userAgent: e.userAgent || d.page?.userAgent || '',
-        ...(e.handed ? { fromPage: true, installer: e.installer === true } : {}),
+        installer: e.handed ? e.installer === true : isInstaller({ ext: null, name }),
+        ...(e.handed ? { fromPage: true } : {}),
       });
     },
     onMagnet: (_id, e) => toAddTorrent(e.uri),
