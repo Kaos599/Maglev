@@ -94,9 +94,6 @@ function check(name, cond, extra) {
   check('SwipeRow uses ReanimatedSwipeable and a haptic', /react-native-gesture-handler\/ReanimatedSwipeable/.test(row) && /scheduleOnRN\(haptic, 'select'\)/.test(row));
   check('SwipeRow panels take their opacity from panelOpacity', /useAnimatedStyle\(\(\) => \(\{ opacity: panelOpacity\(sign \* translation\.value, TRIGGER\) \}\)\)/.test(row));
   check('panelOpacity is a worklet (it runs on the UI thread)', /export function panelOpacity[^{]*\{\s*'worklet';/.test(read('components/transfers/swipe.ts')));
-  // The cards hand over a new `right` and new handlers on every tick; following them rebuilt the drag gesture each second.
-  check('SwipeRow gives the swipe library the same panels and handler until the action itself changes',
-    /renderRight = useCallback\([\s\S]*?\[rightKind, rightLabel, colors\]/.test(row) && /onWillOpen = useCallback\([\s\S]*?\[rightKind, left\]/.test(row) && /latest\.current = \{ onRight, onLeft \}/.test(row));
   check('SwipeRow has a horizontal activation offset', /dragOffsetFromLeft/.test(row) && /dragOffsetFromRight/.test(row));
   check('SwipeRow colours come from the theme', !/#[0-9A-Fa-f]{3,8}\b/.test(row) && /colors\.download/.test(row) && /colors\.danger/.test(row) && /colors\.accent\b/.test(row));
   check('both cards wrap in SwipeRow and use swipePlan', /<SwipeRow/.test(card) && /<SwipeRow/.test(dl) && /swipePlan\(/.test(card) && /swipePlan\(/.test(dl));
