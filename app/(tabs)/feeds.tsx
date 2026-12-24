@@ -96,7 +96,9 @@ export default function FeedsScreen() {
       setStates((p) => ({ ...p, [feed.id]: { status: 'ok', items } }));
       // First successful load of a feed seeds "seen" so a new feed does not report everything as new.
       if (!seenRef.current[feed.id]) {
-        updateSeen({ ...seenRef.current, [feed.id]: items.map((i) => i.id) });
+        const ids = items.map((i) => i.id);
+        saveFeedItemIds({ ...loadFeedItemIds(), [feed.id]: ids });
+        updateSeen({ ...seenRef.current, [feed.id]: ids });
       }
     } catch (e) {
       setStates((p) => ({
@@ -170,7 +172,9 @@ export default function FeedsScreen() {
         saveFeeds(nextFeeds);
         void syncFeedAutomationToNative();
         setStates((p) => ({ ...p, [feed.id]: { status: 'ok', items } }));
-        updateSeen({ ...seenRef.current, [feed.id]: items.map((i) => i.id) });
+        const ids = items.map((i) => i.id);
+        saveFeedItemIds({ ...loadFeedItemIds(), [feed.id]: ids });
+        updateSeen({ ...seenRef.current, [feed.id]: ids });
         setSelected(feed.id);
         setSheetOpen(false);
         return null;

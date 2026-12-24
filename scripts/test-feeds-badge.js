@@ -63,13 +63,17 @@ async function firstLoads() {
   const part = src.slice(src.indexOf('const seenRef = useRef(seen);'), src.indexOf('const refreshAll = useCallback('));
   const js = ts.transpileModule(`${part}\nreturn loadOne;`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   let saved = {};
+  let inFeeds = {};
+  let known = true;
   const env = {
     seen: { old: ['o1'] }, states: {}, useRef: (v) => ({ current: v }), useCallback: (f) => f, setStates: () => {}, setSeen: () => {},
-    saveSeen: (s) => { saved = s; }, fetchFeed: async (url) => ({ items: [{ id: `${url}-1` }] }),
+    saveSeen: (s) => { saved = s; known &&= Object.keys(s).every((k) => k === 'old' || inFeeds[k]); },
+    loadFeedItemIds: () => inFeeds, saveFeedItemIds: (s) => { inFeeds = s; }, fetchFeed: async (url) => ({ items: [{ id: `${url}-1` }] }),
   };
   const loadOne = new Function(...Object.keys(env), js)(...Object.values(env));
   await Promise.all([loadOne({ id: 'a', url: 'a' }), loadOne({ id: 'b', url: 'b' })]);
   check('two new feeds that load together both start with nothing new', JSON.stringify(saved) === JSON.stringify({ old: ['o1'], a: ['a-1'], b: ['b-1'] }), JSON.stringify(saved));
+  check('a feed\'s item ids are stored before its seen list, which keeps every id still in the feed', known, JSON.stringify(inFeeds));
 }
 
 firstLoads().catch((e) => check('first loads ran', false, String(e))).finally(() => {
