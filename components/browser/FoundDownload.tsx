@@ -88,8 +88,8 @@ export function FoundDownloadSheet({
 }: {
   target: DownloadTarget | null;
   onClose: () => void;
-  /** The link turned out to be a video playlist: the caller opens the stream sheet for it. */
-  onStream?: (target: DownloadTarget, kind: 'hls' | 'dash') => void;
+  /** The link turned out to be a video playlist: the caller opens the stream sheet for it. `allowLan`: the user allowed its device here. */
+  onStream?: (target: DownloadTarget, kind: 'hls' | 'dash', allowLan: boolean) => void;
   /** Opens the new download in Transfers (the View action on the notice). */
   onView?: (id: string) => void;
   relink?: RelinkTarget | null;
@@ -113,6 +113,8 @@ export function FoundDownloadSheet({
   const [name, setName] = useState('');
   const [probe, setProbe] = useState<UrlProbe | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  /** The address is a device on the user's network: the error's button allows it instead of trying again. */
+  const [needsAllow, setNeedsAllow] = useState(false);
   const [tries, setTries] = useState(0);
   const [previewFolder, setPreviewFolder] = useState<string | null>(null);
   // The engine refused the link for the paused download: Keep the old link or Start over.
@@ -120,6 +122,9 @@ export function FoundDownloadSheet({
   const [relinking, setRelinking] = useState(false);
   const token = useRef(0);
   const editedRef = useRef(false);
+  /** The address the user allowed with "Allow this device". Another file, or closing the sheet, asks again. */
+  const allowedUrl = useRef<string | null>(null);
+  const lanOption = (u: string) => (allowedUrl.current === u ? { allowLan: true } : {});
 
   const url = target?.url ?? null;
   useEffect(() => {
@@ -127,20 +132,23 @@ export function FoundDownloadSheet({
     const mine = ++token.current;
     if (!url || !target) {
       // Closed: nothing is ready any more, so the space check stops reading until a file is tapped again.
+      allowedUrl.current = null;
       setPhase('probing');
       return;
     }
+    if (allowedUrl.current !== url) allowedUrl.current = null;
     editedRef.current = false;
     startedRef.current = false;
     setPhase('probing');
     setProbe(null);
     setMessage(null);
+    setNeedsAllow(false);
     setName(preferredFoundFileName({ pageTitle: target.pageTitle, itemName: target.name, pageUrl: target.pageUrl, mime: target.mime, video: target.video, titleFirst: getBrowserPrefs().nameFilesAfterPage }));
     resetSave.current();
     setChoice(null);
     void (async () => {
       const headers = await downloadHeaders(target);
-      const res = await probeUrl(url, { headers });
+      const res = await probeUrl(url, { headers, ...lanOption(url) });
       if (mine !== token.current) return;
       if (res.ok) {
         setProbe(res);
@@ -160,10 +168,12 @@ export function FoundDownloadSheet({
         return;
       }
       if ((res.code ?? '').toUpperCase() === 'IS_STREAM' && onStream) {
-        onStream(target, playlistKind(target.mime, url) ?? 'hls');
+        onStream(target, playlistKind(target.mime, url) ?? 'hls', allowedUrl.current === url);
         return;
       }
-      setMessage(probeErrorView(res.code, res.debugMessage, res.httpStatus, 'file').body);
+      const view = probeErrorView(res.code, res.debugMessage, res.httpStatus, 'file');
+      setMessage(view.body);
+      setNeedsAllow(view.primary === 'allowDevice');
       setPhase('error');
     })();
     // The target object changes with every render of the parent; the link and a retry decide a new probe.
@@ -213,7 +223,7 @@ export function FoundDownloadSheet({
     setRelinking(true);
     setMessage(null);
     const headers = await downloadHeaders(t);
-    const res = await refreshDownloadUrl(d.id, t.url, { headers, ...pageUrlOption(t.pageUrl), ...(restart ? { restart: true } : {}) });
+    const res = await refreshDownloadUrl(d.id, t.url, { headers, ...lanOption(t.url), ...pageUrlOption(t.pageUrl), ...(restart ? { restart: true } : {}) });
     setRelinking(false);
     const out = relinkOutcome(res, d.state);
     if (out.kind === 'updated') {
@@ -261,6 +271,7 @@ export function FoundDownloadSheet({
       if (mine !== token.current) return;
       const res = await startDownload(t.url, {
         headers,
+        ...lanOption(t.url),
         ...partsSegments(),
         ...pageUrlOption(t.pageUrl),
         ...statsOption(browserTag(getBrowserPrefs().privateBrowsing)),
@@ -355,7 +366,9 @@ export function FoundDownloadSheet({
             />
           )}
           <ButtonPair>
-            {phase === 'error' ? (
+            {phase === 'error' && needsAllow ? (
+              <Button label="Allow this device" fullWidth onPress={() => { allowedUrl.current = t.url; setTries((n) => n + 1); }} />
+            ) : phase === 'error' ? (
               <Button label="Try again" fullWidth onPress={() => setTries((n) => n + 1)} />
             ) : (
               <Button

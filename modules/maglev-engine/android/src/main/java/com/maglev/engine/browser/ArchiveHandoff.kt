@@ -147,7 +147,8 @@ internal class ArchiveHandoff {
             // What a page loads or a feed reader opens, and the handlers behind them.
             "json", "jsonp", "xml", "rss", "atom", "js", "mjs", "css", "ashx", "asmx", "axd", "svc",
         )
-        /** Common ends of a site's name, for a page about a site ("/site/example.com"). None is a usual file type. */
+        /** Common ends of a site's name, for a page about a site ("/site/example.com").
+         *  A few are file types too ("model.pt", "backup.tar.br"), and such a file gets no Retry. */
         private val domains = setOf(
             "com", "net", "org", "edu", "gov", "info", "biz", "io", "co", "me", "tv", "gg", "app", "dev", "xyz", "online",
             "site", "shop", "store", "club", "blog", "cloud", "tech", "live", "news",
@@ -175,6 +176,7 @@ internal class ArchiveHandoff {
             val ext = name.substringAfterLast('.', "")
             if (ext.length !in 1..7 || !ext.all { it in 'a'..'z' || it in '0'..'9' }) return false
             // Digits alone are a version or a page number, except the three that number a split file ("disc.7z.001").
+            // A part whose name before the number has no file type ("archive.001") looks like a page and gets no Retry.
             if (ext.all { it in '0'..'9' }) return ext.length == 3 && namesFile(name.substringBeforeLast('.'))
             return ext !in pages && ext !in domains
         }

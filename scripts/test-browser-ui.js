@@ -48,6 +48,100 @@ async function main() {
       sheet({ url: 'http://127.0.0.1/1', name: 'x.bin', handed: true })?.installer === false);
   }
 
+  console.log('a file on the network the phone is on');
+  {
+    // The sheet itself, with just enough of React to run its hooks and read its buttons.
+    const ts = require('typescript');
+    const slots = [];
+    let at = 0, dirty = false, effects = [];
+    const changed = (a, b) => !a || !b || a.length !== b.length || a.some((x, i) => !Object.is(x, b[i]));
+    const slot = (make) => slots[at++] ?? (slots[at - 1] = make());
+    const React = {
+      createElement: (tag, props, ...children) => ({ tag, props: props ?? {}, children }),
+      useState: (first) => { const s = slot(() => ({ v: first })); return [s.v, (n) => { const v = typeof n === 'function' ? n(s.v) : n; if (!Object.is(v, s.v)) { s.v = v; dirty = true; } }]; },
+      useRef: (first) => slot(() => ({ current: first })),
+      useMemo: (make) => make(),
+      useEffect: (run, deps) => { const s = slot(() => ({})); if (changed(s.deps, deps)) { s.deps = deps; effects.push(() => { s.stop?.(); s.stop = run() || undefined; }); } },
+    };
+    const any = () => new Proxy(() => '', { get: (_t, k) => (typeof k === 'symbol' || k === 'then' ? undefined : any()) });
+    const probes = [], starts = [], streams = [];
+    let answer;
+    const actions = { showNotice() {},
+      probeUrl: async (url, options) => { probes.push({ url, ...options }); return answer(options); },
+      startDownload: async (url, options) => { starts.push({ url, ...options }); return { ok: true, id: '1' }; } };
+    const modules = {
+      react: { __esModule: true, default: React, ...React },
+      'react-native': { StyleSheet: { create: (s) => s }, Text: 'Text', View: 'View' },
+      'maglev-engine': { sanitizeFileName: (n) => n, maglevEngine: { sortPreview: async () => ({ known: false }) } },
+      '../ui': { Banner: 'Banner', Button: 'Button', ButtonPair: 'ButtonPair', TextField: 'TextField' },
+      '../../context/ThemeContext': { useTheme: () => ({ colors: {} }) },
+      '../../context/SettingsContext': { useSettings: () => ({ settings: { storage: { sortByType: { enabled: false } }, network: {} } }) },
+      '../../context/EngineContext': {
+        useEngineState: () => ({}),
+        useEngineActions: () => actions,
+      },
+      '../../utils/useDownloadAdmission': { useDownloadAdmission: () => ({ doesntFit: false }) },
+      '../../utils/downloadCopy': await import('../utils/downloadCopy.ts'),
+      '../../utils/prefs/browser': { getBrowserPrefs: () => ({}) },
+      '../../utils/prefs/linkDownloads': { partsSegments: () => ({}) },
+      '../../utils/saveChoice': { saveOptions: () => ({}) },
+      '../../utils/stats/tag': { statsOption: () => ({}), browserTag: () => '' },
+      '../add/useSaveTo': { useSaveTo: () => ({ target: {}, select() {}, remember() {}, blocked: false }) },
+      '../transfers/relink': { RELINK: {}, looksLikeSameFile: () => false },
+      './downloadHeaders': { buildDownloadHeaders: async () => ({}) },
+      './pageUrlOption': { pageUrlOption: () => ({}) },
+      './defaultName': await import('../components/browser/defaultName.ts'),
+    };
+    const code = ts.transpileModule(read('components/browser/FoundDownload.tsx'),
+      { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React, esModuleInterop: true } }).outputText;
+    const out = {};
+    new Function('require', 'exports', code)((name) => modules[name] ?? any(), out);
+    const show = async (target) => {
+      let tree;
+      for (let i = 0; i < 20; i++) {
+        at = 0; dirty = false; effects = [];
+        tree = out.FoundDownloadSheet({ target, onClose() {}, onStream: (...args) => streams.push(args) });
+        for (const run of effects) run();
+        await new Promise((done) => setImmediate(done));
+        if (!dirty && !effects.length) break;
+      }
+      const buttons = {};
+      const walk = (n) => { if (Array.isArray(n)) n.forEach(walk); else if (n?.props) { if (n.tag === 'Button') buttons[n.props.label] = n.props.onPress; walk(n.children); } };
+      walk(tree);
+      return buttons;
+    };
+    const target = { url: 'http://nas.test/film.mp4', name: 'film.mp4', size: 1, pageUrl: '', userAgent: '' };
+    const refuse = (o) => (o.allowLan ? { ok: true, name: 'film.mp4', size: 1 } : { ok: false, code: 'LAN_ADDRESS' });
+    answer = refuse;
+    let sheet = await show(target);
+    check('it is asked about first, with the button to allow it', probes.length === 1 && !probes[0].allowLan &&
+      !!sheet['Allow this device'] && !!sheet.Cancel && !sheet['Try again']);
+    sheet['Allow this device']?.();
+    sheet = await show(target);
+    check('allowing it checks the same file again', probes.length === 2 && probes[1].url === target.url && probes[1].allowLan === true && !!sheet.Start);
+    sheet.Start?.();
+    await show(target);
+    check('Start carries the permission', starts.length === 1 && starts[0].allowLan === true);
+    probes.length = 0;
+    await show({ ...target, url: 'http://other.test/a.mp4' });
+    await show(target);
+    await show(null);
+    await show(target);
+    check('the permission is for that file while its sheet is open', probes.length === 3 && probes.every((p) => !p.allowLan));
+    await show(null);
+    answer = () => ({ ok: false, code: 'NETWORK' });
+    sheet = await show(target);
+    check('any other failure still offers Try again', !!sheet['Try again'] && !sheet['Allow this device']);
+    await show(null);
+    answer = (o) => (o.allowLan ? { ok: false, code: 'IS_STREAM' } : refuse(o));
+    sheet = await show(target);
+    sheet['Allow this device']?.();
+    await show(target);
+    check('a playlist takes the permission to the stream sheet', streams.length === 1 && streams[0][2] === true &&
+      /onStream=\{\(t, kind, allowLan\)[\s\S]*?openStreamFor\([^\n]*allowLan/.test(read('app/browser.tsx')) &&
+      /<StreamSheet\s[^>]*allowLan=\{streamItem\?\.allowLan\}/.test(read('app/browser.tsx')));
+  }
+
   console.log('early read cap');
   const er = await import('../utils/browser/earlyRead.ts');
   // Exercise Files -> Expo params -> Add's incoming effect -> submit -> readSite, without a device.

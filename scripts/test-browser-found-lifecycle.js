@@ -208,6 +208,9 @@ check('forward, reload and clear history revoke recovery before WebView can act'
 check('a download listener passes the current request owner and response address to recovery',
   /val owner = synchronized\(tracker\) \{ mainRequests.current \}\s*archiveHandoff.listener\(owner, url\)/.test(
     block(view, /private fun onDownload\(/)));
+check('a download with no real type keeps the ending of its name: Android would turn app.apk into app.bin',
+  /URLUtil\.guessFileName\(norm, disposition, cleanMime\)/.test(block(view, /private fun onDownload\(/)) &&
+  /val cleanMime = mime\?\.takeIf \{ it\.isNotBlank\(\) && it != "application\/octet-stream" \}/.test(block(view, /private fun onDownload\(/)));
 check('compares with the document comparison helper', /sameDocument\(/.test(dh));
 check('a changed route invalidates buffered discoveries even before the first visible commit',
   dh.indexOf('historyChanged = true') > dh.indexOf('!sameDocument(prev, url)') &&
