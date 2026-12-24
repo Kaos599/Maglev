@@ -2201,7 +2201,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         val seen = recentHeaders.getRanged(url) ?: return
         val c = FoundClassifier.classifyLoaded(url, media, hlsSeen) ?: return
         val ua = seen.userAgent ?: currentUserAgent.takeIf { it.isNotEmpty() }
-        val item = FoundClassifier.item(url, c, "network", curUrl, curTitle, referer = seen.referer, userAgent = ua) ?: return
+        val item = FoundClassifier.item(url, c, "network", curUrl, curTitle, referer = seen.referer, userAgent = ua, noReferer = seen.referer == null) ?: return
         tracker.setPageUserAgents(null, currentUserAgent)
         // The page lists a load once, so Scan again needs its own copy.
         synchronized(sniffed) { if (sniffed.size < MAX_SNIFFED) sniffed.add(item) }
