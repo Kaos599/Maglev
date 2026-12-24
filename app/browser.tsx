@@ -446,6 +446,15 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const [clearSiteOpen, setClearSiteOpen] = useState(false);
   const [target, setTarget] = useState<DownloadTarget | null>(null);
   const [batchItems, setBatchItems] = useState<FoundItem[] | null>(null);
+  // The names of a batch whose sheet opens again to choose another folder.
+  const [retryNames, setRetryNames] = useState<Record<string, string>>();
+  const screenUp = useRef(true);
+  useEffect(() => {
+    screenUp.current = true;
+    return () => {
+      screenUp.current = false;
+    };
+  }, []);
   const [streamItem, setStreamItem] = useState<SelectedStream | null>(null);
   // A one-line "Maglev found N files" note, once per page, until the tray opens or a few seconds pass.
   const [hintTab, setHintTab] = useState<string | null>(null);
@@ -1351,7 +1360,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
 
   // Each file goes through the single-download path. One failure never stops the rest; Retry runs the failed ones.
   const runBatchFor = useCallback(
-    async (items: FoundItem[], queued: boolean, names: Record<string, string>, to: Pick<DownloadOptions, 'sort' | 'category' | 'folder'>, allowed: readonly string[] = []) => {
+    async (items: FoundItem[], queued: boolean, names: Record<string, string>, to: Pick<DownloadOptions, 'sort' | 'category' | 'folder'>, allowed: readonly string[] = [], accepted?: () => void) => {
       // `names` is what the sheet showed. A file it had no full name for is named after its page like a single one.
       // Files of one page share the title, and the engine numbers a name that is already taken, so they stay apart.
       const batchPage = { url: page?.url, title: page?.title };
@@ -1367,6 +1376,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
           naming.ifSlow,
         );
       });
+      if (result.added > 0 && !result.folderRefused) accepted?.();
       haptic(result.failed.length === 0 ? 'commit' : 'fail');
       const done = notices.browser.batchDone(result.added, result.duplicate, result.failed.length, queued);
       // The notice goes away by itself: the Files list keeps saying why these files were not added.
@@ -1374,17 +1384,24 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       // Devices on the network are asked about one at a time, as for a single file. A tap allows that one for the rest
       // of this batch and tries every failed file again.
       const ask = result.deviceToAllow;
+      const retry = () => {
+        // A refused folder would refuse again: the sheet opens to choose another.
+        if (result.folderRefused && screenUp.current) {
+          setRetryNames(names);
+          setBatchItems(result.failed);
+        } else void runBatchFor(result.failed, queued, names, to, allowed, accepted);
+      };
       const question = ask ? [done, allowDeviceText(ask.name)].join(' ') : done;
       showNotice(
         ask
           ? {
               message: question,
               actionLabel: ALLOW_DEVICE_LABEL,
-              onAction: () => void runBatchFor(result.failed, queued, names, to, [...allowed, ask.address]),
+              onAction: () => void runBatchFor(result.failed, queued, names, to, [...allowed, ask.address], accepted),
             }
           : {
               message: done,
-              ...(result.failed.length > 0 ? { actionLabel: 'Retry', onAction: () => void runBatchFor(result.failed, queued, names, to, allowed) } : {}),
+              ...(result.failed.length > 0 ? { actionLabel: 'Retry', onAction: retry } : {}),
             },
         ask ? 12000 : result.failed.length > 0 ? 8000 : 5000,
       );
@@ -1975,8 +1992,8 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       {isOwner && activeSignInSite ? <SignInBar privateOn={prefs.privateBrowsing} busy={signInBusy} onDone={() => void finishSignIn(activeSignInSite)} /> : null}
       </View>
 
-      <FoundTray key={page?.documentId ?? activeId} visible={trayOpen} items={found} playingIds={playing} refused={data.refusedDevices} userAgent={page?.userAgent ?? ''} onRemove={removeOne} onClear={clearAll} onOpenTransfer={openTransfer} onScanAgain={scanAgain} onDownloadSelected={(items) => { setTrayOpen(false); setBatchItems(items); }} undo={undo} onUndo={undoDismiss} onClose={() => setTrayOpen(false)} onPick={pickFile} onPickStream={(item) => { setTrayOpen(false); pickTrayStream(item); }} />
-      <BatchSheet items={batchItems} page={page ? { url: page.url, title: page.title, userAgent: page.userAgent } : null} onClose={() => setBatchItems(null)} onStart={(items, queued, names, to) => void runBatchFor(items, queued, names, to)} />
+      <FoundTray key={page?.documentId ?? activeId} visible={trayOpen} items={found} playingIds={playing} refused={data.refusedDevices} userAgent={page?.userAgent ?? ''} onRemove={removeOne} onClear={clearAll} onOpenTransfer={openTransfer} onScanAgain={scanAgain} onDownloadSelected={(items) => { setTrayOpen(false); setRetryNames(undefined); setBatchItems(items); }} undo={undo} onUndo={undoDismiss} onClose={() => setTrayOpen(false)} onPick={pickFile} onPickStream={(item) => { setTrayOpen(false); pickTrayStream(item); }} />
+      <BatchSheet items={batchItems} page={page ? { url: page.url, title: page.title, userAgent: page.userAgent } : null} onClose={() => setBatchItems(null)} names={retryNames} onStart={(items, queued, names, to, accepted) => void runBatchFor(items, queued, names, to, [], accepted)} />
       <FoundDownloadSheet target={target} onClose={() => setTarget(null)} onStream={(t, kind, allowLan) => { setTarget(null); openStreamFor(t.url, kind, { pageUrl: t.pageUrl, pageTitle: t.pageTitle ?? '', referer: t.referer, noReferer: t.noReferer, userAgent: t.userAgent, allowLan }); }} onView={openTransfer} relink={relink.target} onRelinkDone={relink.end} />
 
       <StreamSheet
