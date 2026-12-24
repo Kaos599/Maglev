@@ -645,8 +645,7 @@ private fun MaglevText(
             fontSize = size,
             color = color,
             lineHeight = lineHeight ?: TextUnit.Unspecified,
-            textAlign = textAlign,
-        ),
+        ).let { if (textAlign != null) it.copy(textAlign = textAlign) else it },
         maxLines = maxLines,
         overflow = overflow,
     )

@@ -27,7 +27,9 @@ internal data class UiAppearance(
     val vibration: Boolean = DEFAULT_VIBRATION,
     /**
      * The legacy pair: before `mode` existed the app saved `theme: 'PURE_OLED'` for a true-black
-     * page. Kept only while no `mode` is saved, exactly like ThemeContext.
+     * page. This is intentionally dead: `migrateSettings` fills `mode` before anything reads the
+     * payload, so [appearanceOf] never sets it true. It stays only so the theme can still be
+     * handed the legacy pair; nothing chooses it any more.
      */
     val pureBlack: Boolean = false,
     /** The mode picker's choice behind [mode]: `oled`, `dim`, `light` or `system`. */

@@ -43,6 +43,12 @@ internal class NameLinesStore(
     val transfer: StateFlow<Int> = _transfer.asStateFlow()
     val file: StateFlow<Int> = _file.asStateFlow()
 
+    /** Re-reads both keys, for a foreground after another writer (the React Native store) changed them. */
+    fun reload() {
+        _transfer.value = normalizeNameLines(read(TRANSFER_NAME_LINES_KEY))
+        _file.value = normalizeNameLines(read(FILE_NAME_LINES_KEY))
+    }
+
     fun setTransfer(lines: Int) {
         val next = normalizeNameLines(lines.toString())
         if (next == _transfer.value) return

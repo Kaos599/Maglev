@@ -395,7 +395,7 @@ function kotlinNumberList(src, name) {
     /accessibilityActions=\{\[\{ name: 'increment' \}, \{ name: 'decrement' \}\]\}/.test(rnStepSlider) && /CustomAccessibilityAction\("Increment"\)/.test(ktStepSlider) && /CustomAccessibilityAction\("Decrement"\)/.test(ktStepSlider));
   check('a typed speed value is a button with a hint',
     /accessibilityLabel=\{`\$\{label\}: \$\{text\}`\}/.test(rnSliderSetting) && /accessibilityHint="Opens a field to type a value"/.test(rnSliderSetting) &&
-      /contentDescription = "\$label: \$text"/.test(ktSlider) && /hint = SpeedCopy\.typingHint/.test(ktSlider));
+      /contentDescription = "\$label: \$text\. \$\{SpeedCopy\.typingHint\}"/.test(ktSlider));
   const tappableValue = block(ktSlider, 'if (typing != null) {', '} else {');
   check('the tappable value hides its inner text', /Modifier\.a11yHidden\(\)/.test(tappableValue));
   check('Boost: the switch has a label and is disabled when blocked',

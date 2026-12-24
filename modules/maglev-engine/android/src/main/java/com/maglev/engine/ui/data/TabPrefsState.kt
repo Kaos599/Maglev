@@ -185,6 +185,11 @@ internal class TabPrefsStore(
         }
     }
 
+    /** Re-reads the saved prefs, for a foreground after another writer changed them. */
+    fun reload() {
+        _prefs.value = load()
+    }
+
     fun update(transform: (TabPrefs) -> TabPrefs) {
         val next = normalizeTabPrefs(prefsJson(transform(_prefs.value)))
         _prefs.value = next

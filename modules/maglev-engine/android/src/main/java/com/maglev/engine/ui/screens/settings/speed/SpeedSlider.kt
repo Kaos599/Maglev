@@ -13,7 +13,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.hint
 import androidx.compose.ui.semantics.semantics
 import com.maglev.engine.ui.kit.KitText
 import com.maglev.engine.ui.kit.MaglevHaptic
@@ -79,8 +78,7 @@ internal fun SpeedSlider(
                     haptic = MaglevHaptic.Tap,
                     modifier =
                         Modifier.semantics {
-                            contentDescription = "$label: $text"
-                            hint = SpeedCopy.typingHint
+                            contentDescription = "$label: $text. ${SpeedCopy.typingHint}"
                         },
                 ) {
                     KitText(text, type.mono, colors.accentText, Modifier.a11yHidden(), MaglevTypeSize.base)

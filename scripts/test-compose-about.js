@@ -48,6 +48,7 @@ const logicKt = read(`${ABOUT}/AboutLogic.kt`);
 const crashKt = read(`${ABOUT}/AboutCrashLog.kt`);
 const screenKt = read(`${ABOUT}/AboutScreen.kt`);
 const partsKt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/ui/screens/settings/SettingsParts.kt');
+const pageKt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/ui/screens/settings/SettingsPage.kt');
 const screensKt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/platform/navigation/ComposeScreens.kt');
 const kt = [copyKt, logicKt, crashKt, screenKt, partsKt].join('\n');
 
@@ -330,11 +331,13 @@ const ALLOWED_LITERALS = new Set([
   '', ' ', 'Maglev', 'android {}', 'maglev_homepage', 'maglev_privacy_url', 'maglev.crashLog.v1', 'engine', 'version', 'uri', 'ok', 'string',
   'back', 'heart', 'download', 'clock', 'github', 'copy', 'trash', 'network', 'peers', 'code', 'shield', 'file', 'external', 'coffee', 'upi',
   '/settings/updates', '/settings/whats-new', '/settings/licenses',
+  // The one templated join: both holes are AboutCopy values, the rest is the separator.
+  '{}. {}',
 ]);
 const literals = [...strip(screenKt).matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((m) => m[1].replace(/\$\{[^}]*\}/g, '{}'));
 const stray = [...new Set(literals)].filter((l) => !ALLOWED_LITERALS.has(l));
 check('AboutScreen.kt has no English of its own (all copy is in AboutCopy)', stray.length === 0, stray.join(', '));
-check('SettingsPage\'s one shell label is the RN Screen label', /IconButton\("back", "Go back"/.test(partsKt) && /accessibilityLabel="Go back"/.test(read('components/ui/Screen.tsx')));
+check('SettingsPage\'s one shell label is the RN Screen label', /IconButton\(icon = "back", accessibilityLabel = "Go back"/.test(pageKt) && /accessibilityLabel="Go back"/.test(read('components/ui/Screen.tsx')));
 
 // --- one source ---------------------------------------------------------------------------------
 

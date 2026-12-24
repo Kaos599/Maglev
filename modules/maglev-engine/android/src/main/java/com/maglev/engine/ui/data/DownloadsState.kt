@@ -161,14 +161,29 @@ internal class DownloadsPrefsStore(
 
     /** Changes one link-download count and saves it; the other fields stay. */
     fun updateLink(transform: (LinkDownloadPrefs) -> LinkDownloadPrefs) {
-        val next = transform(_link.value)
-        if (next == _link.value) return
+        val cached = _link.value
+        val next = transform(cached)
+        if (next == cached) return
+        // The one-writer rule (handbook/designs/ui-port.md): re-read the kv entry, then overlay only
+        // the field this change made, so a count the React Native hook changed meanwhile is not put back.
+        val saved =
+            try {
+                linkPrefsOf(read(LINK_DOWNLOADS_KEY))
+            } catch (_: Exception) {
+                // Unreadable: keep the last value, as the store's rule says.
+                cached
+            }
+        val merged =
+            LinkDownloadPrefs(
+                downloadParts = if (next.downloadParts != cached.downloadParts) next.downloadParts else saved.downloadParts,
+                streamChunks = if (next.streamChunks != cached.streamChunks) next.streamChunks else saved.streamChunks,
+            )
         try {
-            write(LINK_DOWNLOADS_KEY, linkPrefsJson(next))
+            write(LINK_DOWNLOADS_KEY, linkPrefsJson(merged))
         } catch (_: Exception) {
             // Kept in memory for this session, as the RN hook keeps its cache.
         }
-        _link.value = next
+        _link.value = merged
     }
 
     fun setCatchCopiedLinks(on: Boolean) {

@@ -96,9 +96,19 @@ internal fun GroupLabel(text: String) {
     KitText(text, MaglevTheme.type.bodyStrong, MaglevTheme.colors.text, fontSize = MaglevTypeSize.base)
 }
 
-/** [Caption] under the name the Power screen reads it by. */
+/** [Caption] under the name the settings screens read it by, with the warning tone when asked. */
 @Composable
-internal fun SettingsCaption(text: String, modifier: Modifier = Modifier) = Caption(text, modifier)
+internal fun SettingsCaption(text: String, modifier: Modifier = Modifier, warning: Boolean = false) {
+    val colors = MaglevTheme.colors
+    KitText(
+        text = text,
+        style = MaglevTheme.type.body,
+        color = if (warning) colors.warning else colors.textMuted,
+        modifier = modifier,
+        fontSize = MaglevTypeSize.sm,
+    )
+}
+
 /** Surface card that groups rows: 1 dp border, no shadow, clipped corners. Port of `Card`. */
 @Composable
 internal fun SettingsCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {

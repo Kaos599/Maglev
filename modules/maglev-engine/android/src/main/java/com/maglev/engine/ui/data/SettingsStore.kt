@@ -158,11 +158,13 @@ internal class SettingsStore(
      * payload. A no-op change writes nothing. The other settings stay as they are.
      */
     fun updateDownloads(transform: (UiDownloads) -> UiDownloads) {
-        val current = _downloads.value
-        val next = transform(current)
-        if (next == current) return
-        kv.write(downloadsJson(kv.read(), next))
-        _downloads.value = next
+        synchronized(lock) {
+            val current = _downloads.value
+            val next = transform(current)
+            if (next == current) return
+            kv.write(downloadsJson(kv.read(), next))
+            _downloads.value = next
+        }
     }
 
     /**
@@ -170,18 +172,20 @@ internal class SettingsStore(
      * setting and the schema version, and writes only the fields that actually changed.
      */
     fun updateOnboarding(transform: (OnboardingSettings) -> OnboardingSettings) {
-        val current = _onboarding.value
-        val next = transform(current)
-        if (next == current) return
-        kv.write(
-            onboardingJson(
-                kv.read(),
-                onboarded = next.onboarded.takeIf { it != current.onboarded },
-                wifiOnly = next.wifiOnly.takeIf { it != current.wifiOnly },
-                folder = next.folder.takeIf { it != current.folder },
-            ),
-        )
-        _onboarding.value = next
+        synchronized(lock) {
+            val current = _onboarding.value
+            val next = transform(current)
+            if (next == current) return
+            kv.write(
+                onboardingJson(
+                    kv.read(),
+                    onboarded = next.onboarded.takeIf { it != current.onboarded },
+                    wifiOnly = next.wifiOnly.takeIf { it != current.wifiOnly },
+                    folder = next.folder.takeIf { it != current.folder },
+                ),
+            )
+            _onboarding.value = next
+        }
     }
 
     /**
@@ -190,12 +194,14 @@ internal class SettingsStore(
      * payload are kept as they are.
      */
     fun updateNotifications(transform: (UiNotifications) -> UiNotifications) {
-        val current = _notifications.value
-        val next = transform(current)
-        if (next == current) return
-        kv.write(settingsJson(kv.read(), notifications = next))
-        _notifications.value = next
-        onNotificationsSaved(next)
+        synchronized(lock) {
+            val current = _notifications.value
+            val next = transform(current)
+            if (next == current) return
+            kv.write(settingsJson(kv.read(), notifications = next))
+            _notifications.value = next
+            onNotificationsSaved(next)
+        }
     }
 
     /**
@@ -204,43 +210,52 @@ internal class SettingsStore(
      * stay exactly as they are on disk.
      */
     fun updatePower(transform: (UiPower) -> UiPower) {
-        val current = _power.value
-        val next = transform(current)
-        if (next == current) return
-        kv.write(powerJson(kv.read(), next))
-        _power.value = next
+        synchronized(lock) {
+            val current = _power.value
+            val next = transform(current)
+            if (next == current) return
+            kv.write(powerJson(kv.read(), next))
+            _power.value = next
+        }
     }
 
     /** Changes the bandwidth settings the Speed screen shows and saves them in the one payload. */
     fun updateBandwidth(transform: (UiBandwidth) -> UiBandwidth) {
-        val current = _bandwidth.value
-        val next = transform(current)
-        if (next == current) return
-        kv.write(bandwidthJson(kv.read(), next))
-        _bandwidth.value = next
+        synchronized(lock) {
+            val current = _bandwidth.value
+            val next = transform(current)
+            if (next == current) return
+            kv.write(bandwidthJson(kv.read(), next))
+            _bandwidth.value = next
+        }
     }
 
     /** Changes the network rules Boost reads; the rest of the network section is kept. */
     fun updateNetwork(transform: (UiNetwork) -> UiNetwork) {
-        val current = _network.value
-        val next = transform(current)
-        if (next == current) return
-        kv.write(networkJson(kv.read(), next, _boost.value))
-        _network.value = next
+        synchronized(lock) {
+            val current = _network.value
+            val next = transform(current)
+            if (next == current) return
+            kv.write(networkJson(kv.read(), next, _boost.value))
+            _network.value = next
+        }
     }
 
     /** Changes the Boost card's settings; the rest of the network section is kept. */
     fun updateBoost(transform: (UiBoost) -> UiBoost) {
-        val current = _boost.value
-        val next = transform(current)
-        if (next == current) return
-        kv.write(networkJson(kv.read(), _network.value, next))
-        _boost.value = next
+        synchronized(lock) {
+            val current = _boost.value
+            val next = transform(current)
+            if (next == current) return
+            kv.write(networkJson(kv.read(), _network.value, next))
+            _boost.value = next
+        }
     }
 
     /**
      * The same write as SettingsContext.tsx `setSpeedPreset`: a named preset saves no custom
-     * bytes (the engine reads SPEED_PRESET_MAP), Custom saves the typed value.
+     * bytes (the engine reads SPEED_PRESET_MAP), Custom saves the typed value. It takes the
+     * lock through [updateBandwidth] (synchronized is reentrant), so it has none of its own.
      */
     fun setSpeedPreset(direction: SpeedDirection, preset: String, customBps: Int = 0) {
         updateBandwidth {
@@ -259,12 +274,14 @@ internal class SettingsStore(
      * it was. A no-op change writes nothing.
      */
     fun updateStorage(transform: (UiStorage) -> UiStorage) {
-        val current = _storage.value
-        val next = transform(current)
-        if (next == current) return
-        // The payload is read fresh: a write here must not put back a value another writer changed meanwhile.
-        kv.write(storageJson(kv.read(), next))
-        _storage.value = next
+        synchronized(lock) {
+            val current = _storage.value
+            val next = transform(current)
+            if (next == current) return
+            // The payload is read fresh: a write here must not put back a value another writer changed meanwhile.
+            kv.write(storageJson(kv.read(), next))
+            _storage.value = next
+        }
     }
 
     companion object {

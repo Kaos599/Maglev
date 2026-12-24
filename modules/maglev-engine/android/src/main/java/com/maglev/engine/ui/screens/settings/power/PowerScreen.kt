@@ -20,7 +20,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.hint
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -113,8 +112,7 @@ private fun PowerCutoff(value: Int, onChange: (Int) -> Unit) {
                             Modifier
                                 .sizeIn(minWidth = MaglevTouch.min, minHeight = MaglevTouch.min)
                                 .semantics {
-                                    contentDescription = "${PowerCopy.pauseBelow}: $text"
-                                    hint = PowerCopy.typingHint
+                                    contentDescription = "${PowerCopy.pauseBelow}: $text. ${PowerCopy.typingHint}"
                                 },
                     ) {
                         KitText(text, type.mono, colors.accentText, Modifier.a11yHidden(), MaglevTypeSize.base)

@@ -64,6 +64,8 @@ import com.maglev.engine.ui.kit.SectionHeader
 import com.maglev.engine.ui.kit.Sheet
 import com.maglev.engine.ui.kit.Toggle
 import com.maglev.engine.ui.kit.a11yHidden
+import com.maglev.engine.ui.screens.settings.Caption
+import com.maglev.engine.ui.screens.settings.GroupLabel
 import com.maglev.engine.ui.screens.settings.SettingsCard
 import com.maglev.engine.ui.screens.settings.SettingsPage
 import com.maglev.engine.ui.theme.MaglevRadius
@@ -132,10 +134,12 @@ internal fun UpdatesScreen(navigation: ComposeNavigation, store: UpdatesStore) {
     }
     val checking = update.kind == "checking" || managedCheck == ManagedCheck.Checking
     // A failure that dropped its find leaves nothing to offer: closing the card dismisses it.
+    // `update` is delegated, so it is copied into a local before the `when` can smart cast it.
+    val current = update
     val droppedCode =
-        when (update) {
-            is UpdateState.DownloadFailed -> update.code.takeIf { dropsFind(it) }
-            is UpdateState.InstallFailed -> update.code.takeIf { dropsFind(it) }
+        when (current) {
+            is UpdateState.DownloadFailed -> current.code.takeIf { dropsFind(it) }
+            is UpdateState.InstallFailed -> current.code.takeIf { dropsFind(it) }
             else -> null
         }
     // Signed with another key: no check, no modes, only the way to the release build. A debug build just says so.
@@ -638,21 +642,6 @@ private fun UnsignedDialog(onDismiss: () -> Unit, onConfirm: () -> Unit) {
             }
         }
     }
-}
-
-// ---------------------------------------------------------------------------------------------
-// Small shared pieces (the RN screen's Caption and s.label)
-// ---------------------------------------------------------------------------------------------
-
-@Composable
-private fun GroupLabel(text: String) {
-    KitText(text, MaglevTheme.type.bodyStrong, MaglevTheme.colors.text, fontSize = MaglevTypeSize.base)
-}
-
-/** Small muted explanation under a control (SettingsParts.tsx Caption). */
-@Composable
-private fun Caption(text: String, modifier: Modifier = Modifier) {
-    KitText(text, MaglevTheme.type.body.copy(lineHeight = 17.sp), MaglevTheme.colors.textMuted, modifier, MaglevTypeSize.sm)
 }
 
 /** Constants.expoConfig.version: the version the Kotlin platform reads from the package manager. */

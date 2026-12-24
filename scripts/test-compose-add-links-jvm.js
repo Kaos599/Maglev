@@ -257,6 +257,7 @@ if (composeJars.length === 0 || coroutines.length === 0) {
     `${UI}/data/SettingsState.kt`,
     `${UI}/data/DownloadsState.kt`,
     `${UI}/data/StorageState.kt`,
+    `${UI}/data/OnboardingState.kt`,
     'modules/maglev-engine/android/src/main/java/com/maglev/engine/platform/kv/KvStore.kt',
     `${UI}/navigation/RouteContext.kt`,
     'modules/maglev-engine/android/src/main/java/com/maglev/engine/share/LinkFinder.kt',

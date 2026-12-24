@@ -2,6 +2,7 @@ package com.maglev.engine.ui.screens.settings
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -35,10 +36,8 @@ import kotlinx.coroutines.delay
  *
  * [SettingsFocusProvider] registers anchors and runs the scroll/hold/fade; [FocusAnchor] marks
  * a row or header. Outside a provider an anchor draws its content untouched, as in RN.
+ * [FocusTarget], the row a focus id names, lives with the index matching in SettingsSearch.kt.
  */
-
-/** The row a focus id pointed at, once the page is open. */
-internal data class FocusTarget(val title: String, val section: String? = null)
 
 /** How long the found row stays lit while the scroll settles, then how long it fades (RN's values). */
 internal const val FOCUS_HOLD_MS: Long = 1500
@@ -46,6 +45,7 @@ internal const val FOCUS_HOLD_MS: Long = 1500
 internal const val FOCUS_FADE_MS: Int = 900
 
 /** What an anchor can ask of the provider: where to register, and whether it is lit. */
+@OptIn(ExperimentalFoundationApi::class)
 internal class SettingsFocusHandle(
     private val registerFn: (String, BringIntoViewRequester?) -> Unit,
     private val highlightedFn: () -> String?,
@@ -82,6 +82,7 @@ internal fun rememberFocusDone(): () -> Unit {
  * Scrolls to the target row (or its section) and highlights it, then calls [onDone]. It gives
  * up after 2 s when nothing registered, as the RN provider does. Rows register as they lay out.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun SettingsFocusProvider(
     target: FocusTarget?,
@@ -135,6 +136,7 @@ internal fun SettingsFocusProvider(
  * Marks a row or section header so a search result can scroll to it and light it. The overlay
  * is drawn over the content (never behind it) and is hidden from screen readers.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun FocusAnchor(anchorKey: String, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     val focus = LocalSettingsFocus.current

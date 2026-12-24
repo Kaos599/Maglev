@@ -43,7 +43,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.hint
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
@@ -136,7 +135,7 @@ internal fun DownloadScreen(
                 title = DownloadCopy.notFoundTitle,
                 body = DownloadCopy.notFoundBody,
                 error = true,
-                primary = EmptyBlockAction(DownloadCopy.backToTransfers) { goBack() },
+                primary = EmptyBlockAction(DownloadCopy.backToTransfers, onPress = { goBack() }),
             )
         }
         return
@@ -969,8 +968,8 @@ private fun InfoRow(
                     .alpha(if (disabled) 0.4f else 1f)
                     .testTagIf(testID)
                     .semantics {
-                        contentDescription = accessibilityLabel ?: "$label, ${value.orEmpty()}"
-                        accessibilityHint?.let { hint = it }
+                        val spoken = accessibilityLabel ?: "$label, ${value.orEmpty()}"
+                        contentDescription = if (accessibilityHint != null) "$spoken. $accessibilityHint" else spoken
                         if (disabled) stateDescription = "Disabled"
                     },
             role = Role.Button,
@@ -1196,8 +1195,8 @@ private fun ExistingSheet(download: DownloadRow, actions: DownloadPageActions, o
             if (!ok) onNotice(DownloadCopy.existingFailed) else onClose()
         }
     }
-    val button = { label: String, variant: ButtonVariant, action: () -> Unit ->
-        Button(label, Modifier.fillMaxWidth(), onPress = action, variant = variant, disabled = busy, fullWidth = true)
+    val button: @Composable (String, ButtonVariant, () -> Unit) -> Unit = { label, variant, action ->
+        Button(label, onPress = action, modifier = Modifier.fillMaxWidth(), variant = variant, disabled = busy, fullWidth = true)
     }
     Sheet(visible = true, onClose = onClose, title = title, testID = "existing-files-sheet") {
         KitText(line, MaglevTheme.type.mono, MaglevTheme.colors.text, fontSize = MaglevTypeSize.base)

@@ -15,7 +15,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.hint
 import androidx.compose.ui.semantics.semantics
 import com.maglev.engine.ui.kit.KitText
 import com.maglev.engine.ui.kit.MaglevHaptic
@@ -85,8 +84,7 @@ internal fun SliderSetting(
                         haptic = MaglevHaptic.Tap,
                         modifier =
                             Modifier.semantics {
-                                contentDescription = "$label: $text"
-                                hint = "Opens a field to type a value"
+                                contentDescription = "$label: $text. Opens a field to type a value"
                             },
                     ) {
                         // RN widens the word with hitSlop; Compose has no slop, so the box is the target.

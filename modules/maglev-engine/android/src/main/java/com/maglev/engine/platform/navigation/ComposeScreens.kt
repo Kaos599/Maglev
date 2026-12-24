@@ -46,9 +46,9 @@ import com.maglev.engine.ui.screens.engineerror.EngineErrorScreen
 import com.maglev.engine.ui.screens.feeds.FeedsEngine
 import com.maglev.engine.ui.screens.feeds.FeedsScreen
 import com.maglev.engine.ui.screens.onboarding.OnboardingScreen
+import com.maglev.engine.ui.data.SearchSession
 import com.maglev.engine.ui.screens.search.SearchActions
 import com.maglev.engine.ui.screens.search.SearchScreen
-import com.maglev.engine.ui.screens.search.SearchSession
 import com.maglev.engine.ui.screens.settings.about.AboutScreen
 import com.maglev.engine.ui.screens.settings.appearance.InterfaceScreen
 import com.maglev.engine.ui.screens.settings.browser.BrowserSettingsScreen

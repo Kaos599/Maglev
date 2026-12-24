@@ -186,7 +186,7 @@ check(
 );
 check(
   'every field is read from the payload',
-  /settings\["downloadFolder"\]/.test(ktStorage) &&
+  /downloadFolderOf\(settings\)/.test(ktStorage) &&
     /storage\?\.get\("sortByType"\)/.test(ktStorage) &&
     /storage\?\.get\("savedFolders"\)/.test(ktStorage) &&
     /storage\?\.get\("hideFromGallery"\)/.test(ktStorage),

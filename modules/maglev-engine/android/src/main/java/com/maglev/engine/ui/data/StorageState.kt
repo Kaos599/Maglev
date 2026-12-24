@@ -116,15 +116,10 @@ internal fun sanitizeSavedFolders(raw: Any?): List<String> {
 }
 
 /**
- * The folder a person picked as the download target (MaglevSettings.types.ts
- * `DownloadFolder`), sanitized as the RN store reads it.
+ * The storage screen's name for the one download folder type ([DownloadFolder] in
+ * OnboardingState.kt), parsed once by `downloadFolderOf` with the RN store's sanitize rules.
  */
-internal data class UiDownloadFolder(
-    val uri: String,
-    val displayName: String,
-    /** `direct` when Maglev writes there, `staging` when finished files are copied in. */
-    val mode: String,
-)
+internal typealias UiDownloadFolder = DownloadFolder
 
 /**
  * The storage choices Settings › Storage shows, read from the one saved payload with the
@@ -153,23 +148,11 @@ internal fun storageOf(settings: Map<String, Any?>): UiStorage {
     val storage = settings["storage"] as? Map<*, *>
     val sort = sanitizeSortByType(storage?.get("sortByType") as? Map<*, *>)
     return UiStorage(
-        downloadFolder = downloadFolderOf(settings["downloadFolder"]),
+        downloadFolder = downloadFolderOf(settings),
         sortByTypeEnabled = sort.enabled,
         sortFolders = sort.folders,
         savedFolders = sanitizeSavedFolders(storage?.get("savedFolders")),
         hideFromGallery = storage?.get("hideFromGallery") as? Boolean ?: false,
         defaultPath = storage?.get("defaultPath") as? String ?: DEFAULT_STORAGE_PATH,
-    )
-}
-
-/** One saved folder, as sanitizeFolder in MaglevSettingsStore.ts reads it. */
-private fun downloadFolderOf(raw: Any?): UiDownloadFolder? {
-    val folder = raw as? Map<*, *> ?: return null
-    val uri = folder["uri"] as? String
-    if (uri.isNullOrEmpty()) return null
-    return UiDownloadFolder(
-        uri = uri,
-        displayName = folder["displayName"] as? String ?: uri,
-        mode = if (folder["mode"] == "staging") "staging" else "direct",
     )
 }

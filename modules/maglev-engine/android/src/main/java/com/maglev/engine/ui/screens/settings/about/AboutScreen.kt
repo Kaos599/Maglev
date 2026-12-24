@@ -36,7 +36,6 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.hint
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -528,8 +527,7 @@ private fun SupportSheet(
                         modifier = Modifier
                             .size(MaglevTouch.min)
                             .semantics {
-                                contentDescription = AboutCopy.upiBack
-                                hint = AboutCopy.upiBackHint
+                                contentDescription = "${AboutCopy.upiBack}. ${AboutCopy.upiBackHint}"
                             },
                     ) {
                         PixelIcon("back", size = 20.dp, color = colors.textMuted)

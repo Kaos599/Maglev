@@ -271,7 +271,6 @@ class SettingsStateTest {
     }
 
     @Test
-    @Test
     fun `notifications read the schema defaults and normalize like the store`() {
         assertEquals(UiNotifications("summary", false), notificationsOf(emptyMap()))
         assertEquals(

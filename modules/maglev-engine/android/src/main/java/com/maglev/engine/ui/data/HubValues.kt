@@ -70,9 +70,6 @@ internal data class ScheduleRuleValue(val action: String, val start: String, val
 /** utils/prefs/browser.ts KEY. */
 internal const val BROWSER_PREFS_KEY = "maglev.browser.prefs.v1"
 
-/** utils/prefs/search.ts KEY. */
-internal const val SEARCH_PREFS_KEY = "maglev.search.prefs.v2"
-
 /** utils/prefs/feedAutomation.ts KEY. */
 internal const val FEEDS_AUTOMATION_KEY = "maglev.feeds.automation.v1"
 
@@ -81,9 +78,6 @@ internal const val SCHEDULE_KEY = "maglev.schedule.v1"
 
 /** utils/watch/storeCore.ts WATCH_KEY: a JSON array of watched titles. */
 internal const val WATCHES_KEY = "maglev.watch.v1"
-
-/** utils/prefs/update.ts KEY. */
-internal const val UPDATE_PREFS_KEY = "maglev.update.prefs.v1"
 
 /** utils/stats/prefs.ts STATS_PREFS_KEY. */
 internal const val STATS_PREFS_KEY = "maglev.stats.prefs.v1"

@@ -64,9 +64,3 @@ internal fun <T> SettingsChipGroup(
         if (caption != null) SettingsCaption(caption)
     }
 }
-
-/** Small muted explanation under a control: port of `Caption` in SettingsParts.tsx. */
-@Composable
-internal fun SettingsCaption(text: String, modifier: Modifier = Modifier) {
-    KitText(text, MaglevTheme.type.body, MaglevTheme.colors.textMuted, modifier, MaglevTypeSize.sm)
-}

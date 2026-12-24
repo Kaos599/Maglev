@@ -248,8 +248,7 @@ function balanced(src) {
     /accessibilityRole="button"/.test(rnSlider) &&
       /accessibilityLabel=\{`\$\{label\}: \$\{text\}`\}/.test(rnSlider) &&
       /accessibilityHint="Opens a field to type a value"/.test(rnSlider) &&
-      /contentDescription = "\$\{PowerCopy\.pauseBelow\}: \$text"/.test(ktScreen) &&
-      /hint = PowerCopy\.typingHint/.test(ktScreen),
+      /contentDescription = "\$\{PowerCopy\.pauseBelow\}: \$text\. \$\{PowerCopy\.typingHint\}"/.test(ktScreen),
   );
   check(
     'a labelled control hides its inner text',

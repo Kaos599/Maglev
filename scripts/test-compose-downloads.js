@@ -246,8 +246,8 @@ function balanced(src) {
   check('the slider is a 44 dp grab strip', /height\(MaglevTouch\.min\)/.test(ktStep) && /const height = touch\.min/.test(rnStep));
   check('the thumb is a 44 dp target around the 20 dp dot', /size\(MaglevTouch\.min\)/.test(ktStep) && /THUMB = 20/.test(rnStep));
   check('the stop labels are hidden from screen readers', /\.a11yHidden\(\)/.test(ktStep) && /importantForAccessibility="no"/.test(rnStep));
-  check('the value beside the label is hidden or a labelled button', /KitText\(text, type\.mono, colors\.text, Modifier\.a11yHidden\(\)/.test(ktSlider) && /contentDescription = "\$label: \$text"/.test(ktSlider) && rnSlider.includes('accessibilityLabel={`${label}: ${text}`}'));
-  check('the value button says it opens a field', /hint = "Opens a field to type a value"/.test(ktSlider) && /accessibilityHint="Opens a field to type a value"/.test(rnSlider));
+  check('the value beside the label is hidden or a labelled button', /KitText\(text, type\.mono, colors\.text, Modifier\.a11yHidden\(\)/.test(ktSlider) && /contentDescription = "\$label: \$text/.test(ktSlider) && rnSlider.includes('accessibilityLabel={`${label}: ${text}`}'));
+  check('the value button says it opens a field', /contentDescription = "\$label: \$text\. Opens a field to type a value"/.test(ktSlider) && /accessibilityHint="Opens a field to type a value"/.test(rnSlider));
   check('Custom is a labelled button that opens the same field', /contentDescription = "\$customLabel \$\{label\.lowercase\(\)\}"/.test(ktSlider) && rnSlider.includes('accessibilityLabel={`${customLabel} ${label.toLowerCase()}`}'));
   check('the value and Custom buttons are 44 dp targets', (ktSlider.match(/heightIn\(min = MaglevTouch\.min\)/g) || []).length === 2 && /hitSlop/.test(rnSlider));
   check('the typing sheet disables Save while invalid and shows the error after an edit', /disabled = error != null/.test(ktInput) && /error = if \(touched\) error else null/.test(ktInput) && /disabled=\{!!error\}/.test(rnSettingsParts) && /touched && error \? error : undefined/.test(rnSettingsParts));
