@@ -391,7 +391,9 @@ mod tests {
         });
         let spec = RequestSpec::new(Service::TorBox, "torbox.test", Method::Get, url);
         assert!(send(&build_client().unwrap(), &spec).await.is_err());
-        assert!(server.join().unwrap() < 4 * MAX_BODY_BYTES);
+        // Joined off this thread: the connection closes only when this runtime gets to run again.
+        let sent = tokio::task::spawn_blocking(move || server.join().unwrap()).await.unwrap();
+        assert!(sent < 4 * MAX_BODY_BYTES);
     }
 
     #[test]
