@@ -108,13 +108,13 @@ function restrictedCopyOf(source: SearchResult, updates: readonly (SearchUpdate 
 
 /**
  * Check the current winner immediately before dispatching Add after an async read. `updates` are the results at the tap
- * and the ones now: a restricted copy of the torrent in either supplies the source.
+ * and the ones now: a restricted copy of the torrent in either supplies the source, the newest one when they are equal.
  */
 export function selectResolvedResult<T extends SearchResult>(
   ready: T, current: T | undefined, requested: T, ...updates: [SearchUpdate | null, ...(SearchUpdate | null)[]]
 ): T | MergedResult {
   const selected = currentSource(ready, current, requested);
-  const restricted = restrictedCopyOf(selected, updates);
+  const restricted = restrictedCopyOf(selected, [...updates].reverse());
   return restricted ? restrictedResult(restricted) : selected;
 }
 

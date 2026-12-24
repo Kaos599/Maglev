@@ -407,6 +407,11 @@ const base = (over = {}) => ({ schema: 1, serial: 2026111402, generatedAt: '2026
         agg.selectSearchShareLink(read, row, row, arrived) === null && agg.selectSearchShareLink(read, row, row, before) === 'magnet:?xt=urn:btih:' + A.toLowerCase());
     }
   }
+  // Another private source can win while the page loads: Add asks the tracker of the row on screen now.
+  const newerPrivate = { ...JSON.parse(JSON.stringify(trackedPrivate).replaceAll('private.example', 'newer.example')), providerId: 'newer', seeders: 9 };
+  const withCopy = (row) => agg.mergeSearchUpdate({ results: [], sources: [], done: true, publicSources: ['detail'] }, [standIn, row], priority, true);
+  const winner = outcome(() => agg.selectResolvedResult({ ...standIn, ...page }, standIn, standIn, withCopy(trackedPrivate), withCopy(newerPrivate)));
+  check('Add after a detail page uses the newest private copy, not the one from the tap', winner.includes('newer.example') && !winner.includes('private.example'), winner);
   const lonePublic = agg.mergeSearchUpdate({ results: [], sources: [], done: true }, [standIn, { ...trackedPrivate, infoHash: 'b'.repeat(40), magnet: trackedPrivate.magnet.replace(A, 'b'.repeat(40)) }], priority, true);
   check('a restricted row of another torrent changes nothing',
     outcome(() => agg.selectResolvedResult({ ...standIn, ...page }, standIn, standIn, lonePublic, lonePublic)) === page.magnet);
