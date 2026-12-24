@@ -22,7 +22,7 @@ import { saveOptions } from '../../utils/saveChoice';
 import { pageUrlOption } from './pageUrlOption';
 import { getBrowserPrefs } from '../../utils/prefs/browser';
 import { browserTag, statsOption } from '../../utils/stats/tag';
-import { playlistKind, preferredFoundFileName } from './defaultName';
+import { foundMediaType, playlistKind, preferredFoundFileName } from './defaultName';
 import { RELINK, looksLikeSameFile, relinkOutcome } from '../transfers/relink';
 import { RelinkChoice } from '../transfers/RelinkChoice';
 import { partsSegments } from '../../utils/prefs/linkDownloads';
@@ -58,9 +58,14 @@ export function downloadHeaders(t: Pick<DownloadTarget, 'url' | 'pageUrl' | 'use
   return buildDownloadHeaders(t, getCookies);
 }
 
-/** The same for a stream (HLS or DASH), whose requests also carry the page's `Origin`. */
-export function streamHeaders(t: Pick<DownloadTarget, 'url' | 'pageUrl' | 'userAgent' | 'referer' | 'noReferer'>): Promise<NonNullable<DownloadOptions['headers']>> {
-  return buildDownloadHeaders(t, getCookies, { stream: true });
+type StreamHeaderTarget = Pick<DownloadTarget, 'url' | 'pageUrl' | 'userAgent' | 'referer' | 'noReferer'>;
+type StreamHeaders = NonNullable<DownloadOptions['headers']>;
+
+/** Streams carry Origin. A cancelled probe discards its headers before reading another host’s cookies. */
+export function streamHeaders(t: StreamHeaderTarget): Promise<StreamHeaders>;
+export function streamHeaders(t: StreamHeaderTarget, isStale: () => boolean): Promise<StreamHeaders | null>;
+export function streamHeaders(t: StreamHeaderTarget, isStale?: () => boolean): Promise<StreamHeaders | null> {
+  return buildDownloadHeaders(t, getCookies, { stream: true, isStale });
 }
 
 /** A download waiting for a new link from this page ("Get a new link from the page"), and whether to run it after. */
@@ -145,7 +150,7 @@ export function FoundDownloadSheet({
             probeName: res.name,
             itemName: target.name,
             pageUrl: target.pageUrl,
-            mime: res.contentType || target.mime,
+            mime: foundMediaType(res.contentType, target.mime),
             video: target.video,
             titleFirst: getBrowserPrefs().nameFilesAfterPage,
           });
