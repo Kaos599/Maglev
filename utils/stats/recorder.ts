@@ -284,7 +284,8 @@ export function createRecorder(deps: RecorderDeps) {
     }
     baseline = plan.baseline;
     lastFlushAt = now;
-    deps.removed?.clear();
+    // An id still in the baseline was removed after this plan was made: the next plan counts it.
+    for (const id of [...(deps.removed ?? [])]) if (!(id in plan.baseline)) deps.removed?.delete(id);
   }
 
   async function run(torrents: readonly Snapshot[], downloads: readonly DownloadSnapshot[]): Promise<void> {
