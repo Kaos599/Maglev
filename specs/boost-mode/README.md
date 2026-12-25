@@ -10,7 +10,7 @@ Three things move on their own: Android (a VPN comes up, the phone starts roamin
 - Nothing is downloading, or the limit is reached, and Maglev still holds mobile data up.
 - A torrent peer reached over mobile data (or one that connects in over it) is uploaded to, or a private torrent uses mobile data.
 
-A second model in this folder, `PartTakeover.tla`, covers what happens between the connections of one network: one that is done takes over the tail of a slow one. See [A finished connection takes over a slow one's tail](#a-finished-connection-takes-over-a-slow-ones-tail).
+A second model in this folder, `PartTakeover.tla`, covers what happens between the connections of one network: one that is done takes over the tail of a slow one. See [A finished connection takes over a slow one's tail](#a-finished-connection-takes-over-a-slow-ones-tail). A third, `StreamFront.tla`, covers the segments of a video stream, which wait for requests and for memory. See [A stream never waits for itself](#a-stream-never-waits-for-itself).
 
 Check both:
 
@@ -154,6 +154,53 @@ stateDiagram-v2
 | `Finishes` | `Outcome::AllDone`. |
 
 It leaves out how big a tail is and which part loses it (speed, not safety), the parts on mobile data (`BoostMode.tla`; only a Wi-Fi part is cut this way), and a download that starts a new run while a write of the old one is still landing: that write puts the same bytes of the same file in the same place.
+
+## A stream never waits for itself
+
+A video stream asks for several segments at once and writes them strictly in order. A segment is read only when the memory has room for all of it, and one whose size the server doesn't state counts as 48 MB. So a later segment may wait for memory that is free only once the next one to write, the front segment, is written. When the server refuses the front segment (429, 503), that one waits for a request in turn, and the later ones held them all: both waited for good, and the card stayed on Downloading. `StreamFront.tla` has one rule for every such wait: the front segment is being fetched, or something that ends by itself is running.
+
+```mermaid
+stateDiagram-v2
+  state "Waits for a request" as Waits
+  state "Asked for" as Asked
+  state "Answered, waits for memory" as Memory
+  state "Being read" as Body
+  state "Arrived, waits for the ones before it" as In
+  [*] --> Waits
+  Waits --> Asked: a request is free, the front segment first
+  Asked --> Body: answered, and the memory has room
+  Asked --> Memory: answered, and it has none
+  Memory --> Body: an earlier segment is written
+  Memory --> Waits: the front segment needs its place
+  Asked --> Waits: refused, broken or stalled
+  Body --> Waits: broken or stalled
+  Body --> In: the whole body is there
+  In --> [*]: written
+```
+
+| Rule | In plain words |
+|---|---|
+| `FrontGoesOn` | The segment next to write is being fetched or can be asked for now, or one of these is running: another request at work, the server's `Retry-After`, the wait before one more request is tried. |
+| `TrackEnds` | After any few refusals, breaks and stalls, the whole track is written. |
+| `UnderLimits` | Never more requests than the setting, nor than the server took. |
+| `MemoryBounded` | What is held in memory passes the limit by one segment at most. |
+
+| Design | What it did | Result |
+|---|---|---|
+| `StreamFront.cfg` | When the front segment has no request and none is free, the newest one that only waits for memory gives its place up and is asked for again later. | All rules hold with five segments, four requests, memory for two and three refusals, breaks or stalls. |
+| `WaitersKeepTheirPlace.cfg` | A request that waits for memory counts as one at work, so the front segment waits for it. | `FrontGoesOn` breaks in 12 steps: four segments are asked for, the first is refused, the next two arrive and hold the memory, the fourth waits for it, and the first is refused again. The only open request now waits for the first segment, and the first segment for its place. |
+
+| Action | Code (`native/maglev-core/src/http_dl/driver/stream_run.rs`) |
+|---|---|
+| `SegmentAsked` | `run_track`: the loop over waiting segments, then the next new ones, up to `room.now` open requests. |
+| `MakesWay` | `run_track` calls `Window::free_idle`, which stops the newest request that `ByteBudget::waits` names. The key of a front segment is asked for in the same way (`Window::make_way`): beside open requests it may be refused too. |
+| `ServerAnswers`, `MemoryComes` | `fetch_segment` (`http_dl/stream/fetch.rs`) and `ByteBudget::take` (`http_dl/stream/mod.rs`). |
+| `BodyEnds` | `Window::arrival`, which tells `Room::served`. |
+| `FrontWritten` | The write in `run_track`, then `ByteBudget::release`. |
+| `ServerRefuses`, `RestEnds`, `OneMore` | `Window::settle` and `Room` (`segments.rs`). `TrackEnd::Status` waits out the `Retry-After`. |
+| `ConnectionBreaks`, `StallRuleEnds` | `TrackEnd::Broken` and `TrackEnd::Stalled`, then `Window::give_back`: segments that have arrived are kept. The stall clock counts the bytes of the front segment, and while it has no request, those of the requests it waits for, so it is never held still. |
+
+It leaves out segments over mobile data (they have places of their own and never take one from Wi-Fi), the sizes a server does state and the guesses before that (they only open fewer requests), a pause (the next run asks afresh), and that a broken segment is asked for again only when it is the front one.
 
 ## What the model leaves out
 
