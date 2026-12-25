@@ -260,8 +260,8 @@ RunsAgain ==
 
 \* Try again on a queue that is done (videoQueueRetryFailed), which says Resume when its site stopped some: the entries
 \* in RunsAgain go back to waiting in the same queue, and it runs again. The rest of a list that stopped for want of an
-\* account runs here only with the account, else through YouRetryWithAccount, so a tap may run a part of them. One failed entry
-\* can run alone. Entries that were added keep their result, so nothing is added twice. A site's reason to stop is cleared
+\* account runs here only with the account, else through YouRetryWithAccount, so a tap may run a part of them. One failed
+\* entry can run alone. Entries that were added keep their result, so nothing is added twice. A site's reason to stop is cleared
 \* only when none of its entries is left stopped (a stopped entry always has a reason, `ListStoppedNeverAdded`).
 YouRetryFailed(again) ==
   /\ alive
