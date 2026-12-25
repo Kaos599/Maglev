@@ -24,27 +24,29 @@ on:
         options: ['36', '36.1', '37.0']
         default: '36'
 
+      emulators:
+        description: 'JSON list of emulators in place of the usual ones, such as [{"api":24,"target":"default"}]. Also: profile, ram, gpu, minutes, name.'
+        required: false
+        default: ''
+
 permissions:
   actions: read
   contents: read
 
 jobs:
   lane:
-    name: API ${{ matrix.api }}
+    name: API ${{ matrix.api }}${{ matrix.name && format(' {0}', matrix.name) || '' }}
     runs-on: ubuntu-latest
     # The scenarios, and a second emulator when the first went away.
     timeout-minutes: 85
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { api: 24, target: google_apis }
-          # Google publishes no x86_64 google_apis image for 27, only the plain Android one.
-          - { api: 27, target: default }
-          - { api: 29, target: google_apis }
-          - { api: 34, target: google_apis }
-          # google_apis, not Play Store: the lane needs `su`.
-          - { api: "${{ inputs.newest || '36' }}", target: google_apis }
+        # API 24 is missing here: its emulator hangs right after its start (the last getprop never returns). Google publishes
+        # no x86_64 google_apis image for 27, only the plain Android one. The others are google_apis, not Play Store: the
+        # lane needs `su`.
+        include: >-
+          ${{ fromJSON(inputs.emulators || format('[{{"api":27,"target":"default"}},{{"api":29,"target":"google_apis"}},{{"api":34,"target":"google_apis"}},{{"api":"{0}","target":"google_apis"}}]', inputs.newest || '36')) }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -94,7 +96,7 @@ jobs:
         continue-on-error: true
         uses: reactivecircus/android-emulator-runner@v2
         # Under the job's 85 minutes, so a slow run still uploads what it has.
-        timeout-minutes: 50
+        timeout-minutes: ${{ matrix.minutes || 50 }}
         env:
           SCENARIOS: ${{ inputs.scenarios }}
           OLD_APK: ${{ inputs.old_run_id != '' && 'old-apks/app-x86_64-release.apk' || '' }}
@@ -102,13 +104,13 @@ jobs:
           api-level: ${{ matrix.api }}
           arch: x86_64
           target: ${{ matrix.target }}
-          profile: pixel_6
+          profile: ${{ matrix.profile || 'pixel_6' }}
           disable-animations: true
-          ram-size: 4096M
+          ram-size: ${{ matrix.ram || '4096M' }}
           cores: 4
           # Older images get a small data partition, and Maglev keeps 500 MB to 1 GB free before it downloads.
           disk-size: 6G
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          emulator-options: -no-window -gpu ${{ matrix.gpu || 'swiftshader_indirect' }} -noaudio -no-boot-anim -no-snapshot
           script: |
             adb shell dumpsys webviewupdate | grep -E 'Current WebView package' || echo 'WebView version unknown'
             python3 -I scripts/device/lane/lane.py run --apk ci-apks/app-x86_64-release.apk --old-apk "$OLD_APK" --scenarios "$SCENARIOS" --out lane-out
@@ -130,12 +132,12 @@ jobs:
           api-level: ${{ matrix.api }}
           arch: x86_64
           target: ${{ matrix.target }}
-          profile: pixel_6
+          profile: ${{ matrix.profile || 'pixel_6' }}
           disable-animations: true
-          ram-size: 4096M
+          ram-size: ${{ matrix.ram || '4096M' }}
           cores: 4
           disk-size: 6G
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          emulator-options: -no-window -gpu ${{ matrix.gpu || 'swiftshader_indirect' }} -noaudio -no-boot-anim -no-snapshot
           script: |
             adb shell dumpsys webviewupdate | grep -E 'Current WebView package' || echo 'WebView version unknown'
             python3 -I scripts/device/lane/lane.py run --apk ci-apks/app-x86_64-release.apk --old-apk "$OLD_APK" --scenarios "$SCENARIOS" --out lane-out/second --minutes 15
@@ -152,7 +154,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: lane-api-${{ matrix.api }}
+          name: lane-api-${{ matrix.api }}${{ matrix.name && format('-{0}', matrix.name) || '' }}
           path: lane-out/
           if-no-files-found: ignore
           retention-days: 5
