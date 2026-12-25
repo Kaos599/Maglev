@@ -52,7 +52,7 @@ const parse = (href) => {
 };
 
 /** An app with `first` open over Transfers, and the ways another app and the engine reach it. */
-async function open(first, engine) {
+async function open(first, engine, debrid = {}) {
   const nav = makeStack(first);
   let app;
   const here = {};
@@ -74,7 +74,12 @@ async function open(first, engine) {
     // Like the router's: true from the moment something is asked of it until the stack has moved.
     unstable_useIsNavigating: () => app.React.useSyncExternalStore((fn) => { nav.watchers.add(fn); return () => nav.watchers.delete(fn); }, () => nav.queue.length > 0),
     useIsFocused: () => nav.top.key === app.React.useContext(here.Route).key,
-    useFocusEffect: (effect) => app.React.useEffect(() => effect(), [effect]),
+    // Like the router's: it cleans up when another screen comes over this one, when the effect changes and at the end.
+    useFocusEffect: (effect) => {
+      const { key } = app.React.useContext(here.Route);
+      const front = app.React.useSyncExternalStore((fn) => { nav.watchers.add(fn); return () => nav.watchers.delete(fn); }, () => nav.top.key === key);
+      app.React.useEffect(() => (front ? effect() : undefined), [effect, front]);
+    },
   };
   const expoRouter = new Proxy(known, { get: (t, k) => (k in t ? t[k] : /^[A-Z]/.test(String(k)) ? app.primitive(k) : () => undefined), has: () => true });
   const adds = [];
@@ -88,7 +93,7 @@ async function open(first, engine) {
       'expo-router': expoRouter, 'components/add/SaveToCard': { SaveToCard: ({ save }) => { here.save = save; return null; }, SaveBlockedBanner: () => null },
       'components/search/SubtitlesAutoRow': { SubtitlesAutoRow: () => null, useSubtitlesAuto: (isVideo) => ({ show: isVideo, on: true, setOn() {}, settingsOn: true, node: null }) },
     },
-    engine: { getFreeSpace: async () => ({ ok: true, known: true, freeBytes: 9e11, totalBytes: 1e12 }), addDownload: add, addTorrent: add, linkQueueStart: add, videoQueueStart: add, ...engine },
+    engine: { getFreeSpace: async () => ({ ok: true, known: true, freeBytes: 9e11, totalBytes: 1e12 }), addDownload: add, addTorrent: add, addDebridTorrent: add, linkQueueStart: add, videoQueueStart: add, ...engine },
   });
   const { createElement: h, createContext, useSyncExternalStore } = app.React;
   here.Route = createContext(null);
@@ -107,6 +112,7 @@ async function open(first, engine) {
   const screen = (name) => (/\[id\]|tabs|browser/.test(name) ? Home : app.use(`app/${name}`).default);
   const { settingsStore } = app.use('modules/maglev-engine/src/MaglevSettingsStore');
   settingsStore.getSettings().onboarded = true;
+  Object.assign(settingsStore.getSettings().debrid, debrid);
   await app.mount(h(app.React.Fragment, null, h(Stack), h(Notices)));
   await app.run(() => wait(30));
   const { redirectSystemPath } = app.use('app/+native-intent');
@@ -125,6 +131,8 @@ async function open(first, engine) {
     }),
     /** A link is counted, and no screen ever comes of it. */
     shareNothing: () => app.use('utils/linkArrivals').noteLinkArrived(),
+    /** The person goes to another app (`background`) or comes back (`active`). */
+    phone: (state) => app.run(() => { app.appState.currentState = state; app.appState.listeners.forEach((fn) => fn(state)); }),
     /** The engine answers the add. The screen hears it now, the stack moves after that. */
     async added(res = { ok: true, id: 'dl_1' }) { await app.run(async () => { adds.shift()?.done(res); await wait(30); }); },
     async land() { await app.run(async () => { nav.land(); await wait(30); }); },
@@ -267,8 +275,8 @@ if (require.main === module) (async () => {
       await s.app.unmount();
     }
     const MOVIES = '/storage/emulated/0/Movies/Kept';
-    // Review links reads its failure under its own list, whatever link comes.
-    const fails = first.name === 'add-links' ? [] : [same, other].filter(Boolean);
+    const links = [same, other].filter(Boolean);
+    const FAILED = /Couldn't (add|save|start)/;
     // Review links has its folder behind a sheet, and Choose videos has none.
     for (const link of ['add-links', 'choose-videos'].includes(first.name) ? [] : [same, other].filter(Boolean)) {
       const s = await open(first, engine);
@@ -284,7 +292,7 @@ if (require.main === module) (async () => {
       check('  and nothing is said to have failed', !s.told.some((m) => /^Couldn't/.test(m)), s.told);
       await s.app.unmount();
     }
-    for (const link of fails) {
+    for (const link of links) {
       const s = await open(first, engine);
       await s.start();
       await s.share(link);
@@ -292,11 +300,49 @@ if (require.main === module) (async () => {
       await s.added({ ok: false, code: 'DISK_FULL' });
       await s.settle();
       check(`with ${link === same ? 'a link for the same screen' : 'a link for another screen'} there, an add that fails says so`, s.told.length === 1 && /^Couldn't/.test(s.told[0]), s.told);
-      check('  and the new link stays on screen', s.linkOf() === link, s.nav.state.routes);
-      check('  and its screen has no word of the failure', link !== same || !/Couldn't (add|start)/.test(s.app.text), s.app.text.slice(0, 300));
+      check('  and the new link stays on screen', s.linkOf() === linkShown(link), s.nav.state.routes);
+      check('  and its screen has no word of the failure', link !== same || !FAILED.test(s.app.text), s.app.text.slice(0, 300));
       await s.app.unmount();
     }
-    if (fails.length) {
+    for (const link of links) {
+      const s = await open(first, engine);
+      await s.start();
+      await s.phone('background');
+      await s.added({ ok: false, code: 'DISK_FULL' });
+      check('an add that fails while another app is in front waits on its own screen', s.told.length === 0 && FAILED.test(s.app.text), s.told);
+      await s.share(link);
+      await s.phone('active');
+      await s.land();
+      await s.settle();
+      check(`  and ${link === same ? 'a link for the same screen' : 'a link for another screen'} that comes with the person back gets it said`, s.told.length === 1 && /^Couldn't/.test(s.told[0]), s.told);
+      check('  and that link is on screen', s.linkOf() === linkShown(link) && (link !== same || !FAILED.test(s.app.text)), s.nav.state.routes);
+      await s.app.unmount();
+    }
+    {
+      const s = await open(first, engine);
+      await s.start();
+      await s.phone('background');
+      await s.added({ ok: false, code: 'DISK_FULL' });
+      await s.phone('active');
+      await s.app.run(() => wait(1500));
+      await s.share(same ?? other);
+      await s.settle();
+      check('a failure the person came back to and read is not said again', s.told.length === 0, s.told);
+      await s.app.unmount();
+    }
+    {
+      const s = await open(first, engine);
+      await s.start();
+      await s.phone('background');
+      await s.added({ ok: false, code: 'DISK_FULL' });
+      await s.phone('active');
+      await s.start();
+      await s.added();
+      await s.settle();
+      check('  nor when it was tried again at once and worked', s.adds.length === 0 && s.left(own) && !s.told.some((m) => /^Couldn't/.test(m)), s.told);
+      await s.app.unmount();
+    }
+    {
       const s = await open(first, engine);
       await s.start();
       await s.added({ ok: false, code: 'DISK_FULL' });
@@ -321,12 +367,50 @@ if (require.main === module) (async () => {
       await s.app.unmount();
     }
     if (!same) continue;
+    {
+      const s = await open(first, engine);
+      await s.start();
+      await s.share(same);
+      await s.land();
+      await s.start();
+      check('a second add starts while the first is still out', s.adds.length === 2, s.adds.length);
+      await s.added({ ok: false, code: 'DISK_FULL' });
+      check('  and the first one failing does not free its button', s.busy());
+      await s.app.unmount();
+    }
     const s = await open(first, engine);
     await s.start();
     await s.share(first.name === 'add-links' ? `maglev://add-links?file=${own}` : own);
     await s.added();
     await s.settle();
     check('the same link shared again just before the screen closes does not hold it open', s.nav.top.name === end, s.nav.state.routes);
+    await s.app.unmount();
+  }
+  console.log('Two links in one breath');
+  {
+    const s = await open(FIRST['a file'], engine);
+    await s.start();
+    await s.share(LINK_A);
+    await s.share(LINK_A);
+    await s.land();
+    // The app reads the clock for this one, and the clock is not five times faster here.
+    await s.app.run(() => new Promise((done) => realTimeout(done, 1100)));
+    await s.added({ ok: false, code: 'DISK_FULL' });
+    check('once both have landed, a failed add is said on its own screen only', s.told.length === 0 && /Couldn't start/.test(s.app.text), s.told);
+    await s.app.unmount();
+  }
+  console.log('A magnet sent to a debrid service');
+  const service = { ...engine, debridAccounts: async () => ({ ok: true, accounts: [{ service: 'torbox', connected: true, state: 'ok', plan: 'paid' }] }), debridCheck: async () => ({ ok: true, cached: 'yes', files: [{ path: 'Film.mkv', size: GB }] }) };
+  for (const res of [{ ok: true, id: 'j1' }, { ok: false, code: 'DISK_FULL' }]) {
+    const s = await open(FIRST['a torrent'], service, { enabled: true, downloadWith: 'torbox' });
+    await s.start();
+    check('Start sends it to the service', s.app.calls.filter(([name]) => name === 'addDebridTorrent').length === 1 && s.adds.length === 1);
+    await s.share(magnet('b'));
+    await s.land();
+    await s.added(res);
+    await s.settle();
+    check(`with a second magnet there, a send that ${res.ok ? 'works is not called a failure' : 'fails says so'}`, res.ok ? s.told.length === 0 : s.told.length === 1 && /^Couldn't/.test(s.told[0]), s.told);
+    check('  and the second magnet stays on screen', s.linkOf() === magnet('b') && !s.busy(), s.nav.state.routes);
     await s.app.unmount();
   }
   console.log('Start now, choose files later');
