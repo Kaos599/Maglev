@@ -29,6 +29,7 @@ import { useBrowserPrefs } from '../utils/prefs/browser';
 import { audioFormatOf, statsOption, videoFormat } from '../utils/stats/tag';
 import { photoFormatOf } from '../utils/stats/media';
 import { NextTimeQuestion, SignInErrorBlock, useNextTimeQuestion } from '../components/videoSites/SignInBlock';
+import { VideoReadFailed } from '../components/videoSites/VideoReadFailed';
 import { isSignInCode, openSignInTab, startFailureText, takeSignedInBack } from '../utils/signIn';
 import { signInCopy } from '../constants/copy';
 import { duplicateNotice } from '../utils/duplicateNotice';
@@ -45,7 +46,7 @@ import { coverPath, dropCover, fetchCover } from '../utils/audioCover';
 import {
   applySoundQuality, baseNameProblem, buildVideoSiteInfo, defaultSoundQuality, defaultVideoOption, defaultSubtitlePicks, engineHeaders, errorEndsHere,
   languageName, partsOption, phoneTrackKey, soundAfterLanguageChange, soundLanguageLabel, soundLanguageName, soundLanguageTag, suggestedBaseName,
-  videoSiteErrorAction, videoSiteErrorMessage, isMusicLink, isPostLink, siteDisplayName, photoBaseName, photoPage, postLink, videoTagsOf, type SoundQuality, type VideoSiteErrorDetails,
+  offersOtherApps, videoSiteErrorAction, videoSiteErrorMessage, isMusicLink, isPostLink, siteDisplayName, photoBaseName, photoPage, postLink, videoTagsOf, type SoundQuality, type VideoSiteErrorDetails,
   type VideoSiteOption, type VideoSitePhoto,
 } from '../utils/videoSites';
 import { startVideoSiteStream } from '../utils/videoSiteStream';
@@ -755,6 +756,19 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
     );
   }
   if (phase === 'error' || !info || (!picked && !itemMode)) {
+    if (url && offersOtherApps(errorCode ?? undefined)) {
+      return (
+        <Screen title={C.title} onBack={close}>
+          <VideoReadFailed
+            title={videoReadErrorTitle(errorCode, isPostLink(url), isMusicLink(url))}
+            body={errorText ?? videoSiteErrorMessage(errorCode ?? undefined, null, isPostLink(url), isMusicLink(url))}
+            url={url}
+            onTryAgain={() => void startRead(true, null)}
+            onBrowser={() => openBrowser(router, { url }, 'replace')}
+          />
+        </Screen>
+      );
+    }
     const action = videoSiteErrorAction(errorCode ?? undefined);
     const canRetry = action.primary === 'retry' || action.secondary === 'retry';
     const toBrowser = action.primary === 'browser' || action.secondary === 'browser';

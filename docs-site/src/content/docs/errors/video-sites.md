@@ -33,7 +33,7 @@ The site hides this video behind an account check.
 
 Maglev could not finish reading the video details from this site.
 
-**What to do:** Tap **Try again**. If it still fails, run **Settings → Video sites → Update now**.
+**What to do:** Tap **Try again**. If it still fails, run **Settings → Video sites → Update now**. **Open in another app** passes the link, and nothing else, to another app on your phone.
 
 <p class="maglev-err-code">Code: <code>SITE_FAILED</code></p>
 
