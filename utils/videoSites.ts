@@ -540,6 +540,9 @@ export function isPostLink(url: string): boolean {
   return name !== null && POST_SITE_NAMES.has(name);
 }
 
+/** Sites that hold photos, walls and posts beside videos, and short links to either. */
+const MIXED_HOSTS = new Set(['facebook.com', 'tiktok.com', 'vk.com', 'vk.ru']);
+
 /** What a link is before anything is read, which decides the words: "video", "song", "post" or, for a page Maglev doesn't know, "media". */
 export type LinkKind = 'video' | 'song' | 'post' | 'page';
 
@@ -547,7 +550,9 @@ export type LinkKind = 'video' | 'song' | 'post' | 'page';
 export function linkKind(url: string): LinkKind {
   if (isMusicLink(url)) return 'song';
   if (isPostLink(url)) return 'post';
-  return isVideoSiteUrl(url) ? 'video' : 'page';
+  const host = videoSiteHost(url);
+  if (host === null || (MIXED_HOSTS.has(host) && !isVideoLink(url))) return 'page';
+  return 'video';
 }
 
 /**

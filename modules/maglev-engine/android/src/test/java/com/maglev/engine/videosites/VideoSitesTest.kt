@@ -701,6 +701,13 @@ class VideoSitesTest {
         }
         assertEquals(VideoHosts.Kind.VIDEO, VideoHosts.kind(list, "https://youtu.be/dQw4w9WgXcQ"))
         assertEquals(VideoHosts.Kind.SONG, VideoHosts.kind(list, "https://www.jiosaavn.com/song/a/b"))
+        // On Facebook, TikTok and VK only a video's own page is called a video.
+        for (u in listOf("https://www.facebook.com/photo/?fbid=1", "https://www.facebook.com/share/p/abc/", "https://www.tiktok.com/@a/photo/1", "https://vm.tiktok.com/ZMabc/", "https://vk.com/wall-1_2")) {
+            assertEquals(u, VideoHosts.Kind.PAGE, VideoHosts.kind(list, u))
+        }
+        for (u in listOf("https://www.tiktok.com/@a/video/1", "https://www.facebook.com/reel/1", "https://vk.com/video-1_2")) {
+            assertEquals(u, VideoHosts.Kind.VIDEO, VideoHosts.kind(list, u))
+        }
     }
 
     /** Every picture of a carousel or an idea pin, in order, each with its original; one picture or a video is left to yt-dlp. */

@@ -103,9 +103,11 @@ object VideoHosts {
     fun kind(list: List<Host>, url: String?): Kind = when {
         isMusic(list, url) -> Kind.SONG
         isPostLink(url) -> Kind.POST
-        siteOf(list, url) != null -> Kind.VIDEO
-        else -> Kind.PAGE
+        else -> siteOf(list, url).let { if (it == null || (it.host in MIXED_HOSTS && videoPage(list, url) == null)) Kind.PAGE else Kind.VIDEO }
     }
+
+    /** Sites that hold photos, walls and posts beside videos, and short links to either: only a video's own page is called a video. */
+    private val MIXED_HOSTS = setOf("facebook.com", "tiktok.com", "vk.com", "vk.ru")
 
     fun kind(context: Context, url: String?): Kind = kind(all(context), url)
 
