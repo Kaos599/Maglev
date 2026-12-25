@@ -502,6 +502,11 @@ async function main() {
     ["swipe to remove a download", "appearance-swipe-actions"],
     ["file icon", "appearance-file-icons"],
     ["file type icons", "appearance-file-icons"],
+    ["tab names", "appearance-tab-names"],
+    ["hide labels", "appearance-tab-names"],
+    ["icons only", "appearance-tab-names"],
+    ["bottom bar", "appearance-tab-names"],
+    ["smaller navigation bar", "appearance-tab-names"],
     ["backup stats", "backup-include-stats"],
     ["export statistics", "backup-include-stats"],
   ]) {

@@ -39,4 +39,6 @@ The body copy and long text stay in Inter for readability.
 
 **Tabs** decides which bottom tabs are visible. **Reorder tabs** changes their order. Hiding a tab does not delete anything; its features stay reachable from other screens.
 
+**Show tab names** is on by default. Turn it off to show icons only in a lower bar, which leaves a little more room for your lists. Hold a tab to see its name. Screen readers still say every name.
+
 Feeds is hidden by default on new installs, while Browser takes its place. Turn either one on or off at any time.

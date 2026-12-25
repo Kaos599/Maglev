@@ -3,6 +3,7 @@
  * Ids are the route names under app/(tabs). Transfers and Settings are always shown.
  * The Assistant tab also needs Settings > Assistant to be on: that setting decides whether the
  * assistant exists, this list only decides where its tab sits and whether it shows.
+ * The switch for the names under the icons lives here too, so it is saved and backed up with the rest of the bar.
  */
 
 export type TabId = 'index' | 'search' | 'feeds' | 'settings' | 'assistant' | 'browse';
@@ -31,10 +32,17 @@ export interface TabPrefs {
   order: TabId[];
   /** Tabs the user turned off. */
   hidden: TabId[];
+  /** The name under each icon. Off: icons only, in a lower bar. */
+  showNames: boolean;
+}
+
+/** Height of the bar in dp, without the system navigation area below it. 48 is the least a tab can be to stay easy to hit. */
+export function tabBarHeight(showNames: boolean): number {
+  return showNames ? 64 : 48;
 }
 
 export function defaultTabPrefs(): TabPrefs {
-  return { order: [...DEFAULT_ORDER], hidden: [...HIDDEN_BY_DEFAULT] };
+  return { order: [...DEFAULT_ORDER], hidden: [...HIDDEN_BY_DEFAULT], showNames: true };
 }
 
 const isId = (v: unknown): v is TabId => typeof v === 'string' && (TAB_IDS as readonly string[]).includes(v);
@@ -43,15 +51,17 @@ const unique = (ids: TabId[]) => ids.filter((id, i) => ids.indexOf(id) === i);
 /** Tolerant parse: missing prefs give defaults, unknown ids are dropped, new ids are appended. */
 export function normalizeTabPrefs(raw: unknown): TabPrefs {
   const o = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  // Names show unless they were turned off, so prefs saved before the switch existed keep them.
+  const showNames = o.showNames !== false;
   // Nothing saved: a new install, so the new-install bar.
-  if (!Array.isArray(o.order) && !Array.isArray(o.hidden)) return defaultTabPrefs();
+  if (!Array.isArray(o.order) && !Array.isArray(o.hidden)) return { ...defaultTabPrefs(), showNames };
   const storedOrder = Array.isArray(o.order) ? unique(o.order.filter(isId)) : [];
   const order = [...storedOrder, ...TAB_IDS.filter((id) => !storedOrder.includes(id))];
   const storedHidden = Array.isArray(o.hidden) ? o.hidden.filter(isId) : null;
   // A tab missing from the stored order is new to this install: it starts at its default.
   const newcomers = TAB_IDS.filter((id) => !storedOrder.includes(id) && OFF_FOR_EXISTING.includes(id));
   const hidden = unique([...(storedHidden ?? OFF_FOR_EXISTING), ...newcomers]).filter((id) => !LOCKED_TABS.includes(id));
-  return { order, hidden };
+  return { order, hidden, showNames };
 }
 
 /**
@@ -66,13 +76,13 @@ export function migrateTabPrefs(prefs: TabPrefs): TabPrefs {
   const settings = rest.indexOf('settings');
   const at = feeds >= 0 && settings >= 0 && feeds < settings ? feeds + 1 : settings >= 0 ? settings : rest.length;
   rest.splice(at, 0, 'browse');
-  return { order: rest, hidden: prefs.hidden.filter((id) => id !== 'browse') };
+  return { ...prefs, order: rest, hidden: prefs.hidden.filter((id) => id !== 'browse') };
 }
 
 export function setTabShown(prefs: TabPrefs, id: TabId, shown: boolean): TabPrefs {
   if (LOCKED_TABS.includes(id)) return prefs;
   const hidden = shown ? prefs.hidden.filter((h) => h !== id) : unique([...prefs.hidden, id]);
-  return { order: prefs.order, hidden };
+  return { ...prefs, hidden };
 }
 
 /**
@@ -89,7 +99,7 @@ export function moveTab(prefs: TabPrefs, id: TabId, dir: 'up' | 'down', listed?:
   const b = order.indexOf(other);
   order[a] = other;
   order[b] = id;
-  return { order, hidden: prefs.hidden };
+  return { ...prefs, order };
 }
 
 /** A copy of `list` with the item at `from` moved to index `to`. Out-of-range or equal indices return a plain copy. */
@@ -111,11 +121,11 @@ export function reorderTabs(prefs: TabPrefs, listed: readonly TabId[], from: num
   const next = moveItem(rows, from, to);
   let at = 0;
   const order = prefs.order.map((x) => (listed.includes(x) ? next[at++] : x));
-  return { order, hidden: prefs.hidden };
+  return { ...prefs, order };
 }
 
 /** The tabs on the bar, in order. */
-export function visibleTabs(prefs: TabPrefs, opts: { assistantEnabled: boolean }): TabId[] {
+export function visibleTabs(prefs: Pick<TabPrefs, 'order' | 'hidden'>, opts: { assistantEnabled: boolean }): TabId[] {
   const shown = prefs.order.filter(
     (id) => !prefs.hidden.includes(id) && (id !== 'assistant' || opts.assistantEnabled),
   );
