@@ -87,7 +87,8 @@ async function main() {
   check('a size draws its own row and no other', since().list === 0 && rows.length > 0 && Math.max(...[...new Set(rows)].map((id) => rows.filter((r) => r === id).length)) <= 2, `${since().list} list draws, ${rows.length} row draws`);
   await app.run(() => sleep(2500));
   check('60 answers and the rows shown draw the list once, for the one timed sort', since().list === 1, since().list);
-  check('and the sheet no more than eight times', since().sheet <= 8 * oneDraw, since().sheet / oneDraw);
+  // Answers that arrive together share a draw, so this depends a little on the machine: 8 here. One draw for each answer would be over 60.
+  check('and the sheet no more than twenty times', since().sheet <= 20 * oneDraw, since().sheet / oneDraw);
   check('no file is looked at more than 35 times for each of those draws', reads <= 35 * FILES * (since().sheet / oneDraw), (reads / FILES).toFixed(1));
   {
     // The ten rows on top after that sort ask for their own size then, too late to be sorted by it.
@@ -107,6 +108,8 @@ async function main() {
   check('and no row that was there already', rows.length === 0 && named === 0, `${rows.length} drawn, ${named} named`);
   check('no row moves', listed().slice(0, FILES).map((i) => i.id).join() === before.join() && listed().length === FILES + 25);
   check('no file is looked at more than 45 times a batch', reads <= 45 * FILES * 5, (reads / FILES / 5).toFixed(1));
+
+  check('a picture is made small while it is read, not after', /resizeMethod="resize"/.test(require('fs').readFileSync(require('path').join(__dirname, '../components/browser/FoundRow.tsx'), 'utf8')));
 
   await show(false);
   await app.unmount();
