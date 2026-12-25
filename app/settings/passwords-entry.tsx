@@ -1,0 +1,220 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AppState, BackHandler, StyleSheet, Text, View } from 'react-native';
+import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
+import * as Clipboard from 'expo-clipboard';
+import { PasswordBox } from 'maglev-engine';
+import { passwordCopy as c } from '../../constants/passwordCopy';
+import { haptic } from '../../constants/haptics';
+import { ThemeColors, radius, spacing, type } from '../../constants/theme';
+import { useTheme } from '../../context/ThemeContext';
+import { useEngineActions } from '../../context/EngineContext';
+import { Banner, Button, ButtonPair, Dialog, EmptyBlock, IconButton, ListRow } from '../../components/ui';
+import { Card } from '../../components/settings/SettingsParts';
+import { NameField, PasswordField } from '../../components/passwords/PasswordField';
+import { PasswordPage } from '../../components/passwords/PasswordPage';
+import { useTell } from '../../components/passwords/useTell';
+import { passwordsApi as api } from '../../utils/passwords/bridge';
+import { failure } from '../../utils/passwords/errors';
+import { hostText } from '../../utils/passwords/logic';
+import type { PasswordRow } from '../../utils/passwords/types';
+import { usePasswordsList } from '../../utils/passwords/usePasswords';
+import { useSecret } from '../../utils/passwords/useSecret';
+
+type Edit = { ticket: string; username: string; password: string | null };
+
+/** One saved password. The page opens without an unlock; showing, copying, changing and deleting each ask for it. */
+export default function PasswordEntry() {
+  const { id: raw } = useLocalSearchParams<{ id?: string }>();
+  const id = typeof raw === 'string' ? raw : '';
+  const router = useRouter();
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
+  const { showNotice } = useEngineActions();
+  const tell = useTell();
+  const { data, error, reload } = usePasswordsList();
+  const row = data?.entries.find((r) => r.id === id);
+  const { secret, ask, hide } = useSecret(id);
+  const [editing, setEditing] = useState<Edit | null>(null);
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const show = () => ask(async () => {
+    const reply = await api.passwordShow(id);
+    if (reply.ok) return reply.password;
+    tell(reply, { retry: () => void show(), edit: () => void edit() });
+    return null;
+  });
+  const copyPassword = async () => {
+    const reply = await api.passwordCopy(id);
+    if (!reply.ok) return tell(reply, { retry: () => void copyPassword(), edit: () => void edit() });
+    haptic('done');
+    showNotice({ message: c.entry.passwordCopied }, 2500);
+  };
+  const edit = async () => {
+    hide();
+    const reply = await api.passwordEditBegin(id);
+    if (!reply.ok) return tell(reply, { retry: () => void edit() });
+    if (!alive.current) return void api.passwordEditDrop(reply.ticket);
+    setEditing({ ticket: reply.ticket, username: reply.username, password: reply.password });
+  };
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+  const restore = async () => {
+    hide();
+    const reply = await api.passwordRestorePrevious(id);
+    if (!reply.ok) return tell(reply, { retry: () => void restore() });
+    showNotice({ message: c.entry.restored }, 3000);
+  };
+  const remove = async () => {
+    if (busy) return;
+    setBusy(true);
+    const reply = await api.passwordDelete(id);
+    setBusy(false);
+    setAsking(false);
+    if (!reply.ok) return tell(reply, { retry: () => setAsking(true) });
+    showNotice({ message: c.entry.deleted }, 3000);
+    router.back();
+  };
+
+  if (editing && row) return <EditEntry start={editing} row={row} onClose={() => setEditing(null)} />;
+  const title = row ? hostText(row.origin) : c.title;
+  return (
+    <PasswordPage title={title} footer={row ? (
+      <>
+        <Button fullWidth label={c.entry.delete} variant="ghostDanger" onPress={() => { haptic('warn'); setAsking(true); }} />
+        <Button fullWidth label={c.entry.edit} onPress={() => void edit()} />
+      </>
+    ) : null}>
+      <Stack.Screen options={{ headerShown: false }} />
+      {error ? <EmptyBlock error icon="warning" title={c.page.busy.title} body={failure(error)?.text} primary={{ label: c.tryAgain, onPress: () => void reload() }} /> : null}
+      {data && !row ? <EmptyBlock icon="lock" title={c.entry.gone.title} body={c.entry.gone.body} /> : null}
+      {row ? (
+        <>
+          {row.lost ? <Banner tone="warning" title={c.list.erased} body={c.entry.lost} /> : null}
+          <PasswordBox secure={secret !== null} style={styles.box}>
+            <View style={styles.line}>
+              <View style={styles.text}>
+                <Text style={styles.label}>{c.username}</Text>
+                <Text style={styles.value} selectable>{row.username || c.noName}</Text>
+              </View>
+              {row.username ? (
+                <IconButton icon="copy" accessibilityLabel={c.entry.copyName} onPress={() => {
+                  haptic('done');
+                  void Clipboard.setStringAsync(row.username).then(() => showNotice({ message: c.entry.nameCopied }, 2500), () => {});
+                }} />
+              ) : null}
+            </View>
+            {row.lost ? null : (
+              <View style={[styles.line, styles.next]}>
+                <View style={styles.text}>
+                  <Text style={styles.label}>{c.password}</Text>
+                  <Text style={styles.value} accessibilityLabel={secret === null ? c.hidden : undefined}>{secret ?? c.dots}</Text>
+                </View>
+                <IconButton icon={secret === null ? 'eye' : 'eye-off'} selected={secret !== null} accessibilityLabel={secret === null ? c.showLabel : c.hideLabel} onPress={() => (secret === null ? void show() : hide())} />
+                <IconButton icon="copy" accessibilityLabel={c.entry.copyPassword} onPress={() => void copyPassword()} />
+              </View>
+            )}
+          </PasswordBox>
+          {row.realm ? <Text style={styles.note} numberOfLines={3}>{c.area(row.realm)}</Text> : null}
+          <Text style={styles.note}>{c.entry.usedOn(row.origin)}</Text>
+          {row.hasPrevious && row.worked === false ? <Card><ListRow icon="undo" title={c.entry.restore} subtitle={c.entry.restoreLine} onPress={() => void restore()} /></Card> : null}
+        </>
+      ) : null}
+      <Dialog visible={asking} title={c.entry.deleteTitle} onClose={() => { if (!busy) setAsking(false); }} actions={
+        <ButtonPair>
+          <Button fullWidth label={c.entry.delete} variant="danger" loading={busy} disabled={busy} onPress={() => void remove()} />
+          <Button fullWidth label={c.cancel} variant="secondary" disabled={busy} onPress={() => setAsking(false)} />
+        </ButtonPair>
+      }>
+        <Text style={styles.note}>{row ? c.entry.deleteBody(row.username || c.noName, row.host) : ''}</Text>
+      </Dialog>
+    </PasswordPage>
+  );
+}
+
+/** The saved password goes from the box when Maglev leaves the front; words the person typed stay, as dots. */
+function EditEntry({ start, row, onClose }: { start: Edit; row: PasswordRow; onClose(): void }) {
+  const router = useRouter();
+  const { colors } = useTheme();
+  const { showNotice } = useEngineActions();
+  const tell = useTell();
+  const [username, setUsername] = useState(start.username);
+  // Null: the saved one, not read into the box any more.
+  const [typed, setTyped] = useState<string | null>(start.password);
+  const touched = useRef(false);
+  const [readable, setReadable] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [wrong, setWrong] = useState<{ field: 'name' | 'word'; text: string; existing?: string } | null>(null);
+  useEffect(() => () => void api.passwordEditDrop(start.ticket), [start.ticket]);
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (s) => {
+      if (s !== 'active' && !touched.current) setTyped(null);
+    });
+    return () => sub.remove();
+  }, []);
+  const close = useRef(onClose);
+  close.current = onClose;
+  // Back leaves the edit, not the password's page under it.
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      close.current();
+      return true;
+    });
+    return () => sub.remove();
+  }, []);
+  const openOther = () => {
+    onClose();
+    router.replace({ pathname: '/settings/passwords-entry', params: { id: wrong?.existing } } as never);
+  };
+  const save = async () => {
+    if (busy) return;
+    setBusy(true);
+    const reply = await api.passwordEditSave(start.ticket, { username, password: touched.current ? (typed || (row.lost ? '' : null)) : null });
+    setBusy(false);
+    if (reply.ok) {
+      haptic('done');
+      showNotice({ message: c.entry.saved }, 2500);
+      return onClose();
+    }
+    if (reply.code !== 'PW_EXISTS' && reply.code !== 'PW_EMPTY' && reply.code !== 'PW_TOO_LONG') return tell(reply, { retry: () => void save() });
+    haptic('fail');
+    const other = reply.details?.id;
+    setWrong({ field: reply.code === 'PW_EXISTS' ? 'name' : 'word', text: failure(reply)?.text ?? c.unknownError, existing: typeof other === 'string' ? other : undefined });
+  };
+  return (
+    <PasswordPage title={c.entry.editTitle} onBack={onClose} footer={
+      <>
+        {wrong?.existing ? <Button fullWidth label={failure({ ok: false, code: 'PW_EXISTS' })?.label ?? ''} variant="secondary" onPress={openOther} /> : null}
+        <ButtonPair>
+          <Button fullWidth label={c.save} loading={busy} disabled={busy || (row.lost && !typed)} onPress={() => void save()} />
+          <Button fullWidth label={c.cancel} variant="secondary" disabled={busy} onPress={onClose} />
+        </ButtonPair>
+      </>
+    }>
+      <Stack.Screen options={{ headerShown: false }} />
+      <PasswordBox secure={readable} style={{ gap: spacing.lg }}>
+        <Text selectable style={{ ...type.body, fontSize: type.size.md, color: colors.text }}>{hostText(row.origin)}</Text>
+        <NameField value={username} onChangeText={(t) => { setUsername(t); setWrong(null); }} error={wrong?.field === 'name' ? wrong.text : undefined} />
+        <PasswordField value={typed ?? ''} placeholder={typed === null && !row.lost ? c.dots : undefined} help={row.lost ? c.entry.lost : c.entry.unchanged} error={wrong?.field === 'word' ? wrong.text : undefined} onReadable={setReadable}
+          onChangeText={(t) => { touched.current = true; setTyped(t); setWrong(null); }} />
+      </PasswordBox>
+      <Text style={{ ...type.body, fontSize: type.size.sm, color: colors.textMuted }}>{c.entry.editLine}</Text>
+    </PasswordPage>
+  );
+}
+
+const makeStyles = (t: ThemeColors) =>
+  StyleSheet.create({
+    box: { borderWidth: 1, borderColor: t.border, borderRadius: radius.lg, backgroundColor: t.surface },
+    line: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs, minHeight: 60, paddingLeft: spacing.lg, paddingRight: spacing.xs, paddingVertical: spacing.sm },
+    next: { borderTopWidth: 1, borderTopColor: t.border },
+    text: { flex: 1, minWidth: 0 },
+    label: { ...type.body, fontSize: type.size.sm, color: t.textMuted },
+    value: { ...type.body, fontSize: type.size.base, color: t.text },
+    note: { ...type.body, fontSize: type.size.md, color: t.textMuted },
+  });

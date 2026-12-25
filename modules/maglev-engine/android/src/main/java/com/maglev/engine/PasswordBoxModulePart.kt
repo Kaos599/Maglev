@@ -15,5 +15,6 @@ internal fun ModuleDefinitionBuilder.passwordBoxFunctions(activity: () -> Activi
 
     View(PasswordBoxView::class) {
         Prop("site") { view: PasswordBoxView, site: String? -> view.site = site }
+        Prop("secure") { view: PasswordBoxView, secure: Boolean? -> view.secure = secure == true }
     }
 }

@@ -16,122 +16,40 @@ function check(name, cond, extra) {
 }
 const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
 
-async function checkHttpAuth() {
-  const { httpAuthStore, canRemember } = await import('../utils/browser/httpAuth.ts');
-  const assert = require('node:assert/strict');
-  let value = null;
-  let reads = 0;
-  let failDelete = false;
-  const store = httpAuthStore({
-    getItemAsync: async () => { reads++; return value; },
-    setItemAsync: async (_, text) => { value = text; },
-    deleteItemAsync: async (key) => {
-      assert.equal(key, 'browser.httpAuth');
-      if (failDelete) throw new Error('delete failed');
-      value = null;
-    },
-  });
-  const login = { origin: 'https://files.example', realm: 'Library', username: 'reader', password: ' a:b ' };
-  const other = { ...login, realm: 'Photos', password: 'other' };
-  const challenge = { origin: login.origin, realm: login.realm, privateMode: false, reuse: true };
-  await Promise.all([store.save(login), store.save(other)]);
-  assert.deepEqual(await store.lookup(challenge), login);
-  assert.deepEqual(await store.lookup({ ...challenge, realm: other.realm }), other);
-  for (const origin of ['https://sub.files.example', 'https://files.example:444', 'https://files.example.test']) {
-    assert.equal(await store.lookup({ ...challenge, origin }), undefined);
-  }
-  assert.equal(await store.lookup({ ...challenge, realm: 'library' }), undefined);
-  check('sign-ins match the exact origin and realm, even with simultaneous saves', true);
-
-  const before = reads;
-  for (const blocked of [{ privateMode: true }, { origin: 'http://files.example' }]) {
-    assert.equal(canRemember({ ...challenge, ...blocked }), false);
-    assert.equal(await store.lookup({ ...challenge, ...blocked }), undefined);
-  }
-  assert.equal(await store.lookup({ ...challenge, reuse: false }), undefined);
-  check('private tabs, cleartext sites and rejected sign-ins skip even the saved lookup', before === reads);
-
-  const edited = { ...login, username: 'new', password: 'replacement' };
-  await store.save(edited);
-  assert.deepEqual(await store.lookup(challenge), edited);
-  await store.remove(edited);
-  assert.deepEqual(await store.list(), [other]);
-  await store.remove(other);
-  assert.equal(value, null);
-  check('edits replace just one sign-in and removing the last deletes the secure item', true);
-
-  value = 'unreadable';
-  await assert.rejects(store.save(login));
-  assert.equal(value, 'unreadable');
-  const beforeClear = reads;
-  await store.removeAll();
-  assert.equal(reads, beforeClear);
-  assert.equal(value, null);
-  await store.save(login);
-  assert.deepEqual(await store.list(), [login]);
-  check('an unreadable item can still be removed and a fresh sign-in saved', true);
-
-  const accepted = Promise.withResolvers();
-  const late = store.saveIfAccepted(login, accepted.promise);
-  const queued = store.save(other);
-  const lookup = store.lookup(challenge);
-  await Promise.all([queued, store.removeAll()]);
-  accepted.resolve(true);
-  await late;
-  assert.equal(await lookup, undefined);
-  assert.equal(value, null);
-  assert.equal(await store.lookup(challenge), undefined);
-  assert.deepEqual(await store.list(), []);
-  check('removing all invalidates pending lookups and saves and deletes the whole item after queued edits', true);
-
-  await store.saveIfAccepted(login, Promise.resolve(false));
-  assert.equal(value, null);
-  await store.saveIfAccepted(login, Promise.resolve(true));
-  failDelete = true;
-  await assert.rejects(store.removeAll(), /delete failed/);
-  assert.deepEqual(await store.list(), [login]);
-  failDelete = false;
-  await store.removeAll();
-  assert.equal(value, null);
-  check('a delete failure reaches the caller and the next try can remove it', true);
-}
-
 function checkHttpAuthScreens() {
   const assert = require('node:assert/strict');
   const dialog = read('components/browser/HttpAuthDialog.tsx');
   const tab = read('components/browser/TabWebView.tsx');
   const copy = read('constants/copy.ts');
   check('a prompt hidden by another app keeps what was typed', /\{auth && auth\.privateMode === !!privateMode \? \(\s*<HttpAuthDialog[^>]*visible=\{active\}/.test(tab) &&
-    /<Dialog\s+visible=\{visible\}/.test(dialog) && /if \(!visible \|\| prompt\) return;/.test(dialog));
-  check('TalkBack hears a rejected sign-in and a failed save', /<Note alert>\{warning\}/.test(dialog) && /<Note alert>\{error\}/.test(dialog) &&
+    /<Dialog\s+visible=\{visible && !waiting\}/.test(dialog));
+  check('TalkBack hears a rejected sign-in and a failed save', /<Note alert>\{c\.box\.refused\}/.test(dialog) && /<Note alert>\{error\}/.test(dialog) &&
     /accessibilityRole=\{alert \? 'alert' : undefined\}[\s\S]*accessibilityLiveRegion=\{alert \? 'assertive' : 'none'\}/.test(dialog));
-  check('a site cannot fill the dialog with its realm', /<Note lines=\{2\}>Area: \{realm\}<\/Note>/.test(dialog) && /numberOfLines=\{lines\}/.test(dialog));
+  check('a site cannot fill the dialog with its realm', /<Note lines=\{2\}>\{c\.area\(realm\)\}<\/Note>/.test(dialog) && /numberOfLines=\{lines\}/.test(dialog));
   // WebView holds a sign-in on plain http and in a private tab too. Only an https page outside private browsing can have a saved one.
   const site = read('app/browser.tsx');
   check('the site clear says on every page that a sign-in may last until a restart', /clearSiteLive: '[^']*until you restart Maglev\.'/.test(copy) &&
     /clearSiteBody\(pageHost\)\}\s*\{browserTabs\.thisPage\.clearSiteLive\}\s*\{\(!prefs\.privateBrowsing \|\| activeSignInSite\) && page\?\.url\.startsWith\('https:\/\/'\) \? browserTabs\.thisPage\.clearSiteSignIns : null\}/.test(site));
   // A WebView without DELETE_BROWSING_DATA keeps them when the cookies go.
   check('Clear browsing data does not promise to end every sign-in', /dataSubtitle: '[^']*may stay signed in until you restart Maglev\./.test(copy));
-  // Clearing cookies can't delete a saved sign-in, or stop on a store it can't read, when it never opens the store.
+  // Saved passwords live in Kotlin. Only the text an older test build left behind is still read here, once, to hand it over.
   const users = [];
   const walk = (dir) => {
     for (const e of fs.readdirSync(path.join(root, dir), { withFileTypes: true })) {
       const rel = path.join(dir, e.name);
       if (e.isDirectory()) walk(rel);
-      else if (/\.tsx?$/.test(e.name) && /savedSignIns['"]/.test(read(rel))) users.push(rel);
+      else if (/\.tsx?$/.test(e.name) && /browser\.httpAuth|savedSignIns/.test(read(rel))) users.push(rel);
     }
   };
   for (const dir of ['app', 'components', 'context', 'utils']) walk(dir);
-  assert.deepEqual(users, ['components/browser/HttpAuthDialog.tsx']);
-  check('only the prompt and the Saved sign-ins page open the store, so no clear can', true);
-  check('both clears say that saved sign-ins stay', /dataSubtitle: '[^']*Saved sign-ins stay\.'/.test(copy) && /clearSiteSignIns: ' Saved sign-ins stay\./.test(copy));
-  const page = dialog.slice(dialog.indexOf('export function SavedSignIns'));
-  check('an unreadable store has a way out on its own page, and it asks first',
-    /failed[\s\S]*label="Remove all sign-ins" variant="dangerFilled"[^>]*onPress=\{\(\) => setAsk\(true\)\}/.test(page) && /label="Remove all" variant="dangerFilled"[^>]*guardKey="remove-all"[^>]*onPress=\{removeAll\}/.test(page) && /await logins\.removeAll\(\)/.test(page));
+  assert.deepEqual(users, ['utils/passwords/usePasswords.ts']);
+  const move = read('utils/passwords/usePasswords.ts');
+  check('the old sign-ins are handed over unread and deleted only after the store has them', /raw !== null && \(await api\.passwordsMoveOld\(raw\)\)\.ok\) await SecureStore\.deleteItemAsync/.test(move) && !/JSON\.parse/.test(move));
+  check('both clears say that saved passwords stay', /dataSubtitle: '[^']*Saved passwords stay unless you tick them\.'/.test(copy) && /clearSiteSignIns: ' Saved passwords stay\.'/.test(copy));
+  check('a saved sign-in is answered by Kotlin, never with a password from here', /answerHttpAuthSaved\(request\.id, entryId\)/.test(dialog) && !/\.password\b/.test(dialog));
 }
 
 async function main() {
-  await checkHttpAuth();
   checkHttpAuthScreens();
   const u = await import('../utils/browserUrl.ts');
   const prefs = await import('../utils/prefs/browser.ts');

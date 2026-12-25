@@ -30,6 +30,7 @@
         <!-- The Passwords page names the phone's password app (API 30+ package visibility). -->
         <intent>
             <action android:name="android.service.autofill.AutofillService" />
+        </intent>
         <!-- "Open in another app" asks whether any other app takes a shared link before it opens the share sheet. -->
         <intent>
             <action android:name="android.intent.action.SEND" />

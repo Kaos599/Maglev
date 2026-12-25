@@ -9,15 +9,16 @@ try {
   Native = null;
 }
 
-const NativeBox = Native ? requireNativeViewManager<ViewProps & { site?: string | null }>('MaglevEngine', 'PasswordBoxView') : null;
+const NativeBox = Native ? requireNativeViewManager<ViewProps & { site?: string | null; secure?: boolean }>('MaglevEngine', 'PasswordBoxView') : null;
 
 /**
  * Goes around every name and password box Maglev draws itself. With no `site`, the phone's password app is told nothing
  * about the boxes inside. With one (a web address), it can offer that site's sign-in: only for a sign-in box a site
- * asked for, and only while the phone's app is in charge.
+ * asked for, and only while the phone's app is in charge. `secure`: a password can be read in it, so Android takes no
+ * screenshot of this window, a dialog's window included.
  */
-export function PasswordBox({ site, ...rest }: ViewProps & { site?: string }) {
-  return NativeBox ? <NativeBox {...rest} site={site ?? null} /> : <View {...rest} />;
+export function PasswordBox({ site, secure = false, ...rest }: ViewProps & { site?: string; secure?: boolean }) {
+  return NativeBox ? <NativeBox {...rest} site={site ?? null} secure={secure} /> : <View {...rest} />;
 }
 
 /**
