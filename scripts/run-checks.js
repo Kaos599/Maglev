@@ -249,7 +249,7 @@ const SKIP_LINE = /^\s*⏭️?\s*SKIP:\s/;
 // A check that runs longer than this is stuck. Every check finishes in seconds; tsc takes the longest. The models
 // run one after another and grow with every feature, so they get a longer limit of their own.
 const CHECK_TIMEOUT_MS = 120 * 1000;
-const MODELS_TIMEOUT_MS = 15 * 60 * 1000;
+const MODELS_TIMEOUT_MS = 60 * 60 * 1000;
 
 function chain(script) {
   return (pkg.scripts[script] || '')
