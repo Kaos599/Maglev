@@ -1,0 +1,98 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { AppState, StyleSheet, Text, View } from 'react-native';
+import { useRouter } from 'expo-router';
+import { passwordCopy as c } from '../../constants/passwordCopy';
+import { ThemeColors, spacing, type } from '../../constants/theme';
+import { useTheme } from '../../context/ThemeContext';
+import { useKeyboardInset } from '../assistant/useKeyboardInset';
+import { Button } from '../ui';
+import { onPasswordEvent, passwordsApi as api } from '../../utils/passwords/bridge';
+import { chargeName } from '../../utils/passwords/logic';
+import type { FillEvent, PasswordOffer } from '../../utils/passwords/types';
+import { moveOldSignIns, usePasswordsStatus } from '../../utils/passwords/usePasswords';
+import { FillRow, type Fill } from './FillRow';
+import { SaveBar } from './SaveBar';
+
+/** The question that is open in Kotlin. Read on mount too: it can be older than this screen. */
+function usePasswordOffer() {
+  const [offer, setOffer] = useState<PasswordOffer | null>(null);
+  useEffect(() => {
+    let live = true;
+    let heard = false;
+    const read = () => {
+      heard = false;
+      void api.passwordOffer().then((r) => {
+        if (live && !heard) setOffer(r.ok ? r.offer : null);
+      });
+    };
+    const off = onPasswordEvent('onPasswordOffer', (e) => {
+      heard = true;
+      setOffer(e.offer);
+    });
+    const sub = AppState.addEventListener('change', (s) => {
+      if (s === 'active') read();
+    });
+    read();
+    return () => {
+      live = false;
+      off();
+      sub.remove();
+    };
+  }, []);
+  return [offer, setOffer] as const;
+}
+
+/**
+ * Everything saved passwords put in the browser, in the page's own column below it, so the page, the Files button and the
+ * chips move up instead of being covered. While names are shown or the bar is typed in, it stands on the keyboard,
+ * whatever its height; with nothing to say it takes no room.
+ */
+export function PasswordDock({ fill, visible }: { fill: FillEvent | undefined; visible: boolean }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
+  const router = useRouter();
+  const [offer, setOffer] = usePasswordOffer();
+  const { data: status } = usePasswordsStatus();
+  const { ref, inset } = useKeyboardInset(visible);
+  const [typing, setTyping] = useState(false);
+  // The list of all passwords takes the focus from the page, which then says its box lost it. The box that was tapped
+  // stays the one to fill; Kotlin checks again that it is still there.
+  const [held, setHeld] = useState<Fill | null>(null);
+  const live = fill?.fillId ? (fill as Fill) : null;
+  const shown = visible ? held ?? live : null;
+  const onSheet = useCallback((open: boolean) => setHeld((h) => (open ? h ?? live : null)), [live]);
+  useEffect(() => void moveOldSignIns(), []);
+
+  const asks = visible && !shown ? offer : null;
+  const [saidLine, setSaidLine] = useState(false);
+  const line = !!status && (status.firstLine || saidLine) && (!!shown || !!asks);
+  useEffect(() => {
+    if (!line || saidLine) return;
+    setSaidLine(true);
+    void api.passwordsLineShown();
+  }, [line, saidLine]);
+  // It was read once. After what it came with is gone, it doesn't come back.
+  const [over, setOver] = useState(false);
+  useEffect(() => {
+    if (saidLine && !line) setOver(true);
+  }, [saidLine, line]);
+
+  const lift = shown || typing ? inset : 0;
+  return (
+    <View ref={ref} collapsable={false} style={{ paddingBottom: lift }}>
+      {line && !over ? (
+        <View style={styles.line}>
+          <Text style={styles.text}>{c.charge.line(chargeName(status))}</Text>
+          <Button label={c.charge.change} variant="ghost" onPress={() => router.push('/settings/passwords' as never)} />
+        </View>
+      ) : null}
+      {shown ? <FillRow fill={shown} onSheet={onSheet} /> : asks ? <SaveBar key={asks.offerId} offer={asks} onEnd={() => setOffer(null)} onTyping={setTyping} /> : null}
+    </View>
+  );
+}
+
+const makeStyles = (t: ThemeColors) =>
+  StyleSheet.create({
+    line: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingLeft: spacing.lg, paddingRight: spacing.xs, backgroundColor: t.surface, borderTopWidth: 1, borderTopColor: t.border },
+    text: { ...type.body, flex: 1, fontSize: type.size.md, color: t.textMuted, paddingVertical: spacing.sm },
+  });
