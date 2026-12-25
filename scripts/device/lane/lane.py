@@ -14,7 +14,7 @@ action, which calls the same handler, and the step is marked "pressed by action"
 Only com.maglev.pr, only on an emulator: anything else is refused before the first command that changes something.
 Standard library only.
 """
-import argparse, hashlib, json, os, re, shlex, socket, struct, subprocess, sys, tempfile, threading, time, traceback, urllib.parse, zlib
+import argparse, hashlib, json, os, re, shlex, socket, struct, subprocess, sys, tempfile, threading, time, traceback, urllib.parse, zipfile, zlib
 import xml.etree.ElementTree as ET
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -300,6 +300,7 @@ class Phone:
         self.last_dump = ''
         self.last_time = None
         self.logcat = None
+        self.apk, self.code = None, None
         self.logcat_path = os.path.join(out, 'logcat.txt')
         os.makedirs(os.path.join(out, 'screens'), exist_ok=True)
 
@@ -350,6 +351,21 @@ class Phone:
                 raise Failed('adb install: ' + said.strip()[-300:])
         if 'package:' + PKG not in self.sh('pm list packages ' + PKG).split():
             raise Failed(PKG + ' is not installed')
+        self.apk = apk
+
+    def build_says(self, text):
+        """True when the installed build has this text in its code. A control a build should have and does not show is a
+        failure; one that came with a later build is not."""
+        if self.code is None:
+            if not self.apk:
+                self.apk = os.path.join(self.out, 'installed.apk')
+                self.adb('pull', self.sh('pm path ' + PKG).splitlines()[0].partition(':')[2], self.apk, timeout=180)
+            with zipfile.ZipFile(self.apk) as z:
+                code = z.read('assets/index.android.bundle')
+            if b'Select several files' not in code:
+                raise Failed('the texts of this build can not be read from its APK')
+            self.code = code
+        return text.encode() in self.code
 
     def start_logcat(self):
         if self.logcat:
@@ -1242,7 +1258,7 @@ def batch_sheet(run):
     s.pages['/batch.html'] = ('text/html', ('<!doctype html><title>Lane</title>' + links).encode())
     p.ready()
     open_files(run, '/batch.html', 6)
-    p.tap('Select several files')
+    select_files(p)
     p.tap('Select all')
     p.tap(re.compile(r'^Download \(\d+\)$'))
     fits(run, 'batch', [re.compile(r'^Download \d+ files$'), 'Start', 'Cancel'])
@@ -1368,6 +1384,19 @@ def open_files(run, page, count):
     p.tap(p.files_button())
 
 
+def select_files(p):
+    """Turns on selecting in the Files list, with every file listed: some builds open the list on the videos alone, and
+    offer Select only for a type with two files or more."""
+    every = re.compile(r'^All, \d+( files?)?$')
+
+    def look():
+        nodes = p.nodes() or []
+        return p.find(every, nodes) or p.find('Select several files', nodes)
+    if p.wait(look, 40, 'chip All or button Select several files').matches(every):
+        p.tap(every)
+    p.tap('Select several files')
+
+
 def browser_media(run):
     """Browser Files list: rename in a batch"""
     run.part('batch', rename_in_a_batch, serve_media(run))
@@ -1405,7 +1434,7 @@ def rename_in_a_batch(run, clip):
     plain_start(p)
     known = {d['id'] for d in p.rows()}
     open_files(run, '/batch-i.html', 2)
-    p.tap('Select several files')
+    select_files(p)
     p.tap('Select all')
     p.tap('Download (2)')
     p.tap('Rename lane-clip.mp4')
@@ -1494,14 +1523,16 @@ def picture_of_files(run, count):
         time.sleep(4)  # the sizes are looked up after the rows show
     picture(run, 'files-%d' % count, 'the Files list with %d files' % count)
     run.check(True, 'picture of the Files list with %d files' % count)
-    if count == 30:
+    if count == 30 and not p.build_says('Show files of unknown size'):  # a line only that sheet has
+        run.note('no picture of the sort and filter sheet: this build has none for the Files list')
+    elif count == 30:
         p.tap(re.compile('^Sort and filter'))
         p.see('Done')
         picture(run, 'sort-and-filter', 'the sort and filter sheet')
         p.tap('Done')
         run.check(True, 'picture of the sort and filter sheet')
     if count == 4:
-        p.tap('Select several files')
+        select_files(p)
         p.see('Select all')
         for name in p.wait(lambda: [n.desc for n in p.nodes() or [] if n.desc.startswith('lane-k-')], 20, 'rows to tick')[:2]:
             p.tap(name)
