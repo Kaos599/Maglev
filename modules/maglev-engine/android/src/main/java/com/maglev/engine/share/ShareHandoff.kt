@@ -24,6 +24,12 @@ import java.security.MessageDigest
  * The card and the module run in the same process, so one lock makes [take] read and clear in a single step.
  */
 object ShareHandoff {
+    /**
+     * The app hands back the link it was given last: the access went away before its page could open. It is still first in the
+     * queue, so it is not added again, and it must not count as shown.
+     */
+    internal fun isReturned(handedOut: String?, link: String): Boolean = handedOut == link
+
     /** A share that was never opened must not pop up later. */
     const val MAX_AGE_MS = 10 * 60 * 1000L
 
@@ -103,7 +109,9 @@ object ShareHandoff {
                 val items = readQueue(context)
                 val last = items.lastOrNull()?.link
                 val item = AccessHold.Item(link, trustedUrl)
-                when (AccessHold.next(items.map { it.link }, link)) {
+                val returned = items.isNotEmpty() && isReturned(handedOut, link)
+                if (returned) handedOut = null
+                if (returned) true else when (AccessHold.next(items.map { it.link }, link)) {
                     AccessHold.Next.KEEP -> true
                     AccessHold.Next.APPEND -> writeQueue(context, items + item)
                     AccessHold.Next.ADD_TO_LIST ->

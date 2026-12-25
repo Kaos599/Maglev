@@ -21,7 +21,7 @@ export function nextHeldRoute(): Href | null {
     const link = takeHeldLink();
     if (!link) return null;
     const route = routeFor(link);
-    // Null: the access went away just now, and the link waits again.
+    // Null: the access went away just now. The link was handed back (`redirectSystemPath`), so it doesn't count as shown.
     if (!route) return null;
     if (route !== '/') return appPath(route) as Href;
   }
