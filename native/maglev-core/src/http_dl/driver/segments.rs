@@ -648,6 +648,12 @@ fn put_back(shared: &PartsShared, waiting: &mut VecDeque<usize>, idx: usize, cut
     }
 }
 
+/// Whether a run is over: no part and no taken tail set aside is left to ask for, no part has a task (`asking`: only a
+/// taker, if anything), and that taker is dropped only once every part is written.
+fn nothing_left(waiting: usize, aside: usize, asking: bool, tasks: usize, layout: &[Segment]) -> bool {
+    waiting == 0 && aside == 0 && asking && (tasks == 0 || layout.iter().all(|s| s.pos > s.end))
+}
+
 pub(super) enum Parts {
     Single,
     /// `fresh`: the part file has to be created and pre-allocated; otherwise it holds the saved offsets' bytes.
@@ -962,7 +968,7 @@ impl Downloads {
                 }
                 // Only a taker still waiting for its answer may be left once every part is written.
                 let asking = running.values().all(|r| r.idx() == NO_PART);
-                if waiting.is_empty() && asking && (set.is_empty() || shared.snapshot().iter().all(|s| s.pos > s.end)) {
+                if nothing_left(waiting.len(), aside.len(), asking, set.len(), &shared.snapshot()) {
                     break Outcome::AllDone;
                 }
                 tokio::select! {
@@ -1236,6 +1242,12 @@ impl Downloads {
                     }
                 }
             };
+            // A connection that brought bytes and is ended here (a stall) counts as served too, so an older refusal, which
+            // was about one more beside it, says nothing about the next request.
+            let layout = shared.snapshot();
+            if running.values().any(|r| !r.mobile && r.moved(&layout)) {
+                room.served(Instant::now());
+            }
             // Every segment task is over before anything else happens: no late write can land after this.
             set.abort_all();
             while set.join_next().await.is_some() {}
@@ -2052,6 +2064,9 @@ mod tests {
         /// requests for what is left of it get this status, as from a link that ran out (200 is a web page); later ones
         /// are served.
         TailBreaks(u16, usize),
+        /// One part at a time, and 429 with this many seconds as `Retry-After` for any other. The first body goes silent
+        /// for good after 1 MiB, and the next request once it is gone gets 429 with one second.
+        SilentFirst(u64),
         /// Three parts: the first at 64 KiB per 100 ms, the second at 64 KiB per 40 ms, the third at full speed. Any
         /// request for a tail gets 429 with this many seconds as `Retry-After`.
         TailBusy(u64),
@@ -2081,6 +2096,8 @@ mod tests {
         first_part: Mutex<Option<Instant>>,
         /// `TailBreaks`: the tail's first body has been cut.
         tail_broke: std::sync::atomic::AtomicBool,
+        /// `SilentFirst`: the request after the silent body has been refused.
+        refused_after_silence: std::sync::atomic::AtomicBool,
         /// `LastBusy`, `BusyAfterFirst`: when a part was last refused.
         refused_at: Mutex<Option<Instant>>,
     }
@@ -2218,7 +2235,19 @@ mod tests {
                 pause(&mut sock, Duration::from_millis(300)).await?;
             }
         }
+        let mut silent = false;
         let told_to_wait = match mode {
+            Mode::SilentFirst(secs) if part => {
+                if st.admitted.fetch_add(1, Ordering::SeqCst) > 0 {
+                    st.admitted.fetch_sub(1, Ordering::SeqCst);
+                    Some(secs)
+                } else {
+                    _admitted = Some(Admitted(st.clone()));
+                    silent = st.first_part.lock().replace(Instant::now()).is_none();
+                    let next = !silent && !st.refused_after_silence.swap(true, Ordering::SeqCst);
+                    next.then_some(1)
+                }
+            }
             Mode::BusyAfterFirst(secs) if part => {
                 let mut first = st.first_part.lock();
                 let busy = first.is_some_and(|t| t.elapsed() < Duration::from_secs(2));
@@ -2326,6 +2355,9 @@ mod tests {
             }
             if breaks && at - start >= 256 * 1024 {
                 return Ok(());
+            }
+            if silent && at - start >= 1024 * 1024 {
+                pause(&mut sock, Duration::from_secs(600)).await?;
             }
             if (mode == Mode::SlowMobile && mobile) || (mode == Mode::SlowFirst && part && start == 0) {
                 pause(&mut sock, Duration::from_millis(200)).await?;
@@ -3360,6 +3392,37 @@ mod tests {
         assert!(stats.refused.load(Ordering::SeqCst) >= 1, "no part was refused");
         assert!(d.inner.lock().records.values().all(|r| r.split_off));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Only one connection is allowed, and the first refusal says ten minutes. The connection that is served goes silent
+    /// and the stall rule ends it. The next request is refused for one second: the ten minutes were about a second
+    /// connection beside the one that was served, so the download waits the one second.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_older_refusal_says_nothing_once_a_served_connection_has_stalled() {
+        let dir = tmpdir("stall-refused");
+        let data = Arc::new(sample(BIG));
+        let (port, stats) = serve(data.clone(), Mode::SilentFirst(600)).await;
+        let d = manager(&dir);
+        d.add(&format!("http://127.0.0.1:{port}/big.bin"), r#"{"segments":2}"#).unwrap();
+        // 40 s of silence, then a second or two for the stall and for the refusal.
+        wait_for(&d, "finished").await;
+        assert_eq!(std::fs::read(dir.join("big.bin")).unwrap(), *data);
+        assert!(stats.refused_after_silence.load(Ordering::SeqCst), "nothing was refused after the silence");
+        assert!(stats.refused.load(Ordering::SeqCst) >= 2, "no second connection was refused");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A taken tail set aside is still to be fetched, also when the parts that were left in the queue turn out to be done.
+    #[test]
+    fn a_run_is_not_over_while_a_taken_tail_is_set_aside() {
+        let done = Segment { start: 0, end: 9, pos: 10 };
+        let tail = Segment { start: 10, end: 19, pos: 12 };
+        assert!(!nothing_left(0, 1, true, 0, &[done.clone(), tail.clone()]));
+        assert!(!nothing_left(1, 0, true, 0, &[done.clone(), tail.clone()]));
+        assert!(!nothing_left(0, 0, false, 1, &[done.clone(), tail.clone()]), "a part has a task");
+        assert!(!nothing_left(0, 0, true, 1, &[done.clone(), tail]), "a taker may still get the tail");
+        assert!(nothing_left(0, 0, true, 1, &[done.clone()]), "a taker that has nothing to take");
+        assert!(nothing_left(0, 0, true, 0, &[done]));
     }
 
     /// The connection that took a tail breaks, and the server answers the next request for it with a refusal, says the
