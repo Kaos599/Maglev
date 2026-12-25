@@ -2,7 +2,7 @@
 
 You share a video link (YouTube, Facebook, Twitch clips and so on) and a card opens at once over the app you shared from: a big picture, the title, **Download** and **More options**. Download works before the video is read. The card closes, and Maglev reads and adds the video in the background. A playlist link always opens **Choose videos**, and the picked videos are added one by one by a queue that survives Android closing Maglev. **Add multiple links** uses the same queue for a list of links of any kind (video pages, file links, magnets), with Undo for a few seconds after Add.
 
-A read belongs to its holders. Most reads use a yt-dlp process. Public Spotlight reads use the same holder and result lifecycle with an HTTP lookup. The things that can go wrong are about those reads and about work that outlives the card: a read nobody waits for keeps running, a second share starts a second read, a slow site never gets read, a Download tap disappears when Android closes Maglev, a card left open adds from expired file links, a playlist is added without asking, a Stop doesn't stop, a full disk takes 24 paused downloads, a restart adds a video twice, a rate limit on one site stops links on another, or Undo removes a download you already had. The two models check each of these.
+A read belongs to its holders. Most reads use a yt-dlp process. Public Spotlight reads use the same holder and result lifecycle with an HTTP lookup. The things that can go wrong are about those reads and about work that outlives the card: a read nobody waits for keeps running, a second share starts a second read, a slow site never gets read, a Download tap disappears when Android closes Maglev, a card left open adds from expired file links, a playlist is added without asking, a Stop doesn't stop, a full disk takes 24 paused downloads, a restart adds a video twice, a rate limit on one site stops links on another, or Undo removes a download you already had. The models check each of these.
 
 The browser only checks qualities early after you choose **Check qualities early** for that provider. Permission lasts until you turn it off or the browser screen unmounts. After two seconds on an eligible page, the browser can make one plain read without your account. It may use mobile data. Private and sign-in tabs are excluded. Finding files works with this option off (`EarlyRead.tla`).
 
@@ -73,6 +73,7 @@ stateDiagram-v2
   Waiting --> ReadingE: next entry
   ReadingE --> Adding: found, and the free space checked
   ReadingE --> Waiting: read failed, or 90 s passed (the entry's result is saved)
+  ReadingE --> Waiting: this file exceeds the card format limit
   ReadingE --> Full: too little free space for its size
   Adding --> Waiting: added (paused if the disk filled meanwhile), or already in Maglev
   Waiting --> Full: a download paused with storage_full (every entry left: "not added: storage full")
@@ -262,7 +263,7 @@ The queue is written (`KT/videosites/PlaylistQueue.kt`; its lock is `VideoWork.l
 | `ResumeAdding` | `runEntry`: an entry at `adding` is settled first. A video page is looked up in `nativeListTorrents` by its page link (compared as the engine saves it), a file link by its `origin` mark (`<queue>:<entry>`); then `update(added)` or the entry runs again. A torrent is added again: `DUPLICATE` from the core means added. Anything that was in Transfers before was caught before `adding`, so a match is this queue's own. |
 | `EntryReadAnswers`, `EntryTimeLimit` | `VideoSites.resolve` returning or throwing (the 90 s timer cancels it), then `update(failed / timeout)` under the lock. |
 | `ListStopsItself(why)` | `VideoSites.resolve` throwing a code every later entry on that site would get too (`SITE_RATE_LIMITED`, `SIGN_IN_PRIVATE`, `SIGN_IN_MISSING`, `SIGN_IN_FILE_UNREADABLE`, `SIGN_IN_BROWSER_UNSUPPORTED`), then `PlaylistQueue.stopItself` under the lock while the queue runs: the entry's failure, `listStopped` for every entry left on the same site (`VideoHosts.siteOf(entry.url)`, since a rate limit names no site), the code saved in `stoppedSites`, and the runner carries on. A playlist is one site, so it ends there. `why` is `account` for `SIGN_IN_MISSING`, else `other`. |
-| `SpaceCheck` | `QuickShareAdd.lowSpace(estBytes)` when the size is known, then `storageFull` under the lock. |
+| `SpaceCheck` | `QuickShareAdd.lowSpace(estBytes)` when the size is known, then `storageFull` for low space or `markEntryFailed` for the FAT32 limit under the lock. |
 | `MarkAdding` | Under the lock: the entry looked up in Transfers (a torrent by its info hash, a file by its full link, a video by its page link); found, `duplicate` with `preexisting: true`; else `update(adding)`. |
 | `EngineAdds` | Under the lock: the queue still runs, `EngineHost.addDownload` with `origin` (or `addTorrent`), the result saved. |
 | `RunnerSeesStop` | Any `update` that finds the queue no longer running returns false, and `runEntry` returns. |
@@ -389,3 +390,32 @@ reading the response or body.
 
 SpotlightAlias checks the redirect host instead of the canonical account host.
 The account fixture resolves the two differently and tests Stop during lookup.
+## Card file limit
+
+`CardLimit.tla` refines `SpaceCheck` for a known file or video followed by one
+that fits. Read and Settle map to PlaylistQueue.runFile and runVideo calling
+checkEntrySpace. The running-state check in update or storageFull serializes
+settlement with Stop. Restart discards an unfinished probe once and keeps
+settled results. Continue is the next successful loop iteration, with no
+unrelated failures. Correct rules out stopping the queue for one oversized
+entry. Progress requires termination under fair execution, including Stop.
+
+Tap covers a separate QuickVideoFlow card with the same verdict. More options
+remains available to change quality or folder. A known format limit cannot
+be overridden. The stopAll and override configurations reject the old queue
+and card behaviors. The file limit and ordinary shortage are exercised by
+the video-sites and quick-share checks. Unknown sizes and other queue races
+remain in the general models.
+
+### Choosing a quality and destination
+
+CardChoice refines the verdict used by CardLimit. Select represents one
+QuickVideoFlow chip, with a small or oversized single file, an estimate,
+extracted audio or joined tracks. Only the oversized single file has a
+known output above the limit. Check maps to selectedSpace, VideoJobs and
+PlaylistQueue.checkEntrySpace. Again checks a queued job or retry after
+a possible default change. An explicit phone or FAT32 folder stays fixed.
+Correct covers both false refusals and missed limits. Progress assumes
+the selection and checks run. The ask and queue variants skip a check,
+defaultOnly ignores the chosen folder and estimate treats input bytes as
+output. Ordinary space shortages and Stop remain in CardLimit.

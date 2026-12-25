@@ -9,22 +9,22 @@
 //!
 //! | Model action | Event | Function that applies it |
 //! |---|---|---|
-//! | YouConnect | `Connected` | `DebridJobs::set_token` |
-//! | YouDisconnect | `Disconnect` | `DebridJobs::set_token` with an empty key |
+//! | YouConnect | `Connected` | `DebridJobs::commit_account`, `DebridJobs::restore_account` |
+//! | YouDisconnect | `Disconnect` | `DebridJobs::forget_account` |
 //! | (the "bad token" branch of `Call`) | `BadToken` | `DebridJobs::on_error` |
 //! | MaglevStarts | `Loaded` | `DebridJobs::load` |
 //! | YouAddViaDebrid | `Job::new` | `DebridJobs::add` |
 //! | LookupAnswers | `Looked` | `DebridJobs::on_lookup` |
 //! | Add | `Added` (after `begin_add` saved `sent`) | `DebridJobs::begin_add`, `DebridJobs::on_added` |
-//! | AddRefused | `Refused`, `AddNotCached` | `DebridJobs::on_error`, `DebridJobs::on_add_not_cached` |
-//! | LookUpCopy | `CopyFound` | `DebridJobs::on_found` |
+//! | AddRefused | `Refused`, `AddNotCached` | `DebridJobs::on_add_error`, `DebridJobs::step_add` |
+//! | LookUpCopy | `CopyFound` | `DebridJobs::step_add` |
 //! | YouApprove | `Approve` | `DebridJobs::approve` |
 //! | YouTryAgain | `TryAgain` | `DebridJobs::retry` |
-//! | CloudFinishes, CloudFails | `CloudReady`, `Fail` | `DebridJobs::on_status` |
-//! | GetLink | `LinkGot` | `DebridJobs::on_links` |
-//! | BytesArrive, Finishes | `ChildrenFinished` | `DebridJobs::on_children` |
-//! | LinkStops | `LinkStopped` | `DebridJobs::on_children` |
-//! | RemoveCopy | `Removed`, `RemoveSkipped` | `DebridJobs::on_removed` |
+//! | CloudFinishes, CloudFails | `CloudReady`, `Fail` | `DebridJobs::on_cloud_ready`, `DebridJobs::on_error` |
+//! | GetLink | `LinkGot` | `DebridJobs::get_link`, `DebridJobs::finish_links` |
+//! | BytesArrive, Finishes | `ChildrenFinished` | `DebridJobs::step_children` |
+//! | LinkStops | `LinkStopped` | `DebridJobs::step_children` |
+//! | RemoveCopy | `Removed`, `RemoveSkipped` | `DebridJobs::step_remove` |
 //! | YouUseMaglevInstead | `UseMaglev` | `DebridJobs::hand_to_torrent` |
 //! | YouCancel | `Cancel` | `DebridJobs::cancel` |
 
@@ -124,6 +124,21 @@ pub struct JobError {
     pub service_code: Option<String>,
 }
 
+/// A receipt left behind on a previous account. It cannot authorize a request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct RetainedCopy {
+    pub account_id: Option<String>,
+    pub service_id: Option<String>,
+    /// The service refused a file of it as gone, but never said that the transfer itself is. It stays on show and is
+    /// not picked up again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub spent: bool,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
 /// One torrent sent to one service. Never holds a token, a direct link or a `requestdl` URL.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -137,10 +152,21 @@ pub struct Job {
     pub phase: Phase,
     /// An add was sent and its answer is not saved yet.
     pub sent: bool,
+    /// When (poller's clock, ms) a create with no answer may be looked up. Saved with `sent` and kept through a restart
+    /// and a new sign-in, because the service may still be making the copy however Maglev's own state changed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub settle_at_ms: Option<i64>,
     /// The service's id for its copy.
     pub service_id: Option<String>,
     /// Maglev made the copy, so Maglev takes it off. False when the lookup found it already on the account.
+    // Both names were written only for confirmed creation; never accept the old ambiguous flag.
+    #[serde(rename = "creation_confirmed", alias = "confirmed_creation")]
     pub added_by_maglev: bool,
+    /// Additional files use a retained copy. Cancelling them must not remove it.
+    pub retained_selection: bool,
+    /// Customer verified when this reference was acquired.
+    #[serde(alias = "premiumize_owner", skip_serializing_if = "Option::is_none")]
+    pub premiumize_account: Option<String>,
     /// The user tapped "Fetch it on <service>" for this torrent.
     pub approved: bool,
     pub cached: Seen,
@@ -148,19 +174,29 @@ pub struct Job {
     pub looked_up: bool,
     pub only_files: Option<Vec<String>>,
     pub folder: String,
+    /// The first batch layout survives replacement of the provider listing and its file IDs.
+    pub batch_root: Option<String>,
     pub files: Vec<JobFile>,
-    /// Chosen file keys. `None` until chosen (one file is chosen by itself).
+    /// Resolved file keys. A missing initial pick still needs confirmation.
     pub chosen: Option<Vec<String>>,
     pub children: Vec<Child>,
     pub error: Option<JobError>,
     pub retry_at_ms: Option<i64>,
     pub failures: u32,
+    /// Answers to this copy's removal that came from something between Maglev and the service.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub remove_pages: u32,
     pub added_at: i64,
     pub cloud_progress: Option<f64>,
     pub no_peers: bool,
     pub total_size: Option<u64>,
+    /// The account's own list said that the copy is gone. A file or link that is gone says nothing about the copy.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(super) transfer_gone: bool,
     /// A copy Maglev could not take off the service.
     pub still_on_service: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) retained_copies: Vec<RetainedCopy>,
     /// Link refusals in a row, per job. Three stop the job.
     pub link_refusals: u32,
     /// The service's id for the account that was signed in when the job was sent. A different account can't use the
@@ -183,24 +219,31 @@ impl Default for Job {
             name: String::new(),
             phase: Phase::Checking,
             sent: false,
+            settle_at_ms: None,
             service_id: None,
             added_by_maglev: false,
+            retained_selection: false,
+            premiumize_account: None,
             approved: false,
             cached: Seen::Unknown,
             looked_up: false,
             only_files: None,
             folder: String::new(),
+            batch_root: None,
             files: Vec::new(),
             chosen: None,
             children: Vec::new(),
             error: None,
             retry_at_ms: None,
             failures: 0,
+            remove_pages: 0,
             added_at: 0,
             cloud_progress: None,
             no_peers: false,
             total_size: None,
+            transfer_gone: false,
             still_on_service: false,
+            retained_copies: Vec::new(),
             link_refusals: 0,
             account_id: None,
             finished_at: 0,
@@ -218,9 +261,10 @@ pub struct Policy {
     pub remove_done: bool,
 }
 
-/// How a service answers "do you have it": TorBox looks without adding; the others must add and read `ready`.
+/// How a service answers "do you have it": TorBox and Premiumize look without adding; the others must add and read
+/// `ready`.
 pub fn starts_with_lookup(service: Service) -> bool {
-    matches!(service, Service::TorBox)
+    matches!(service, Service::TorBox | Service::Premiumize)
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -246,6 +290,7 @@ pub enum Event {
     OtherAccount(JobError),
     Approve,
     TryAgain,
+    MoreFiles(Vec<String>),
     CloudReady,
     LinkGot,
     ChildrenFinished,
@@ -277,16 +322,41 @@ impl Job {
     }
 
     /// Where a job goes once the service has its copy and the job holds the id. Ready if the service has the files.
-    /// A copy that was already on the account is never removed, so it waits there. Otherwise wait on the service only
-    /// with the user's tap or the "Fetch it there" setting; a copy added only to look comes off before the question.
+    /// Uncached copies need approval before Maglev waits on them. An unowned copy stays on the service;
+    /// a confirmed look-only copy is removed before asking.
     fn after_add(&self, pol: &Policy) -> Phase {
         if self.cached == Seen::Yes {
             Phase::Ready
-        } else if !self.added_by_maglev || self.approved || pol.always_wait {
+        } else if self.approved || pol.always_wait {
             Phase::Cloud
+        } else if !self.added_by_maglev {
+            Phase::Ask
         } else {
             Phase::Dropping
         }
+    }
+
+    /// A Premiumize cache reference renews a link without creating a cloud transfer.
+    pub(super) fn may_have_copy(&self) -> bool {
+        self.sent || self.service_id.as_deref().is_some_and(|id| {
+            self.service != Service::Premiumize || !id.starts_with("magnet:")
+        })
+    }
+
+    /// The last create has an outcome: a copy, a refusal, or a lookup that found nothing after the wait.
+    pub(super) fn create_settled(&mut self) {
+        self.sent = false;
+        self.settle_at_ms = None;
+    }
+
+    /// Forget the remote receipt without changing the phase chosen by a concurrent disconnect.
+    pub(super) fn retire_copy(&mut self) {
+        self.service_id = None;
+        self.added_by_maglev = false;
+        self.premiumize_account = None;
+        self.create_settled();
+        self.still_on_service = false;
+        self.remove_pages = 0;
     }
 
     /// Apply one event. `true` when it fit the phase and the record changed.
@@ -294,6 +364,36 @@ impl Job {
         use Phase::*;
         let p = self.phase;
         match ev {
+            Event::MoreFiles(keys) if !pol.remove_done && self.has_remaining() => {
+                let mut chosen = self.chosen.clone().unwrap_or_default();
+                let mut available: std::collections::HashSet<_> = self.files.iter().map(|f| &f.key).collect();
+                for key in &chosen {
+                    available.remove(key);
+                }
+                for child in &self.children {
+                    available.remove(&child.file_key);
+                }
+                if keys.is_empty() || !keys.iter().all(|key| available.remove(key)) {
+                    return false;
+                }
+                chosen.extend(keys);
+                self.only_files = Some(chosen.clone());
+                self.chosen = Some(chosen);
+                self.retained_selection = true;
+                self.finished_at = 0;
+                self.waiting_since_ms = 0;
+                self.phase = Ready;
+                true
+            }
+            // Resuming a retained selection only needs another link, never another add.
+            Event::Connected | Event::TryAgain if self.retained_selection
+                && matches!((&ev, p), (Event::Connected, SignIn) | (Event::TryAgain, Limit)) => {
+                self.phase = Ready;
+                self.error = None;
+                self.failures = 0;
+                self.retry_at_ms = None;
+                true
+            }
             // YouConnect: a job stopped on "Sign in again" goes back to the start. One that already sent an add
             // looks its copy up before anything else.
             Event::Connected if p == SignIn => {
@@ -312,7 +412,7 @@ impl Job {
             Event::Disconnect if p.is_active() || p.is_stopped() || p.is_removing() => {
                 self.phase = Cancelled;
                 self.retry_at_ms = None;
-                self.still_on_service = self.service_id.is_some() || self.sent;
+                self.still_on_service = self.may_have_copy();
                 true
             }
             // OtherAccount: the copy lives on an account this key can't reach. The job ends and says so.
@@ -320,14 +420,14 @@ impl Job {
                 self.phase = Failed;
                 self.error = Some(e);
                 self.retry_at_ms = None;
-                self.still_on_service = self.service_id.is_some() || self.sent;
+                self.still_on_service = self.may_have_copy();
                 true
             }
             // A "bad token" answer: the job waits for "Sign in again". One that is already taking its copy off just ends.
             Event::BadToken(e) if matches!(p, Checking | Adding | Ask | Limit | Cloud | Ready | Dropping | Cancelling | Cleaning) => {
                 if matches!(p, Cancelling | Cleaning) {
                     self.phase = p.after_removing();
-                    self.still_on_service = self.service_id.is_some() || self.sent;
+                    self.still_on_service = self.may_have_copy();
                 } else {
                     self.phase = SignIn;
                     self.error = Some(e);
@@ -347,12 +447,22 @@ impl Job {
                 self.failures = 0;
                 true
             }
+            // A cancellation or account change can arrive while the service creates its copy.
+            // Remember the answer without reviving the job or overriding the user's decision.
+            Event::Added { service_id, ours, .. }
+                if self.sent && self.service_id.is_none() && matches!(p, Cancelling | Cancelled | Failed | SignIn) =>
+            {
+                self.service_id = Some(service_id);
+                self.create_settled();
+                self.added_by_maglev = ours;
+                true
+            }
             // Add: the service made its copy and the answer came back with the id.
             Event::Added { service_id, ready, ours } if p == Adding && self.service_id.is_none() => {
                 self.service_id = Some(service_id);
-                self.sent = false;
+                self.create_settled();
                 // Only the add's own answer decides. A copy the service already had is never marked as Maglev's.
-                self.added_by_maglev = self.added_by_maglev || ours;
+                self.added_by_maglev = ours;
                 if ready {
                     self.cached = Seen::Yes;
                 } else if self.cached == Seen::Unknown {
@@ -383,13 +493,33 @@ impl Job {
             // LookUpCopy: found, keep its id and go on; not there, forget the id so the next add is safe.
             Event::CopyFound(found) if p == Adding => {
                 self.looked_up = true;
+                if self.service_id.as_ref() != found.as_ref().map(|f| &f.service_id) {
+                    // File IDs and unlocked links are local to one remote transfer. Preserve the
+                    // selected paths and local children, then require a fresh provider listing.
+                    if !self.files.is_empty() {
+                        let picks = self.wanted_files().iter().map(|f| f.key.clone()).collect::<Vec<_>>();
+                        if !picks.is_empty() {
+                            self.only_files = Some(picks.clone());
+                            self.chosen = Some(picks);
+                        }
+                        self.files.clear();
+                    }
+                    self.cached = Seen::Unknown;
+                    self.waiting_since_ms = 0;
+                }
                 match found {
                     Some(f) => {
+                        // A lookup can rediscover our sent add or the same saved copy. Ownership
+                        // never follows a different id returned for the same torrent.
+                        let same = self.service_id.as_ref() == Some(&f.service_id);
+                        if !same {
+                            self.premiumize_account = None;
+                        }
+                        // A lost answer could have been Existing. A hash match permits
+                        // continuing the transfer but cannot authorize deleting the copy.
+                        self.added_by_maglev = same && self.added_by_maglev;
                         self.service_id = Some(f.service_id);
-                        // After a sent add the copy is Maglev's (the lookup before the first add found none). A copy
-                        // met any other time was there already, or is the one this job already had.
-                        self.added_by_maglev = self.added_by_maglev || self.sent;
-                        self.sent = false;
+                        self.create_settled();
                         if f.ready {
                             self.cached = Seen::Yes;
                         }
@@ -397,7 +527,9 @@ impl Job {
                     }
                     None => {
                         self.service_id = None;
-                        self.sent = false;
+                        self.added_by_maglev = false;
+                        self.premiumize_account = None;
+                        self.create_settled();
                     }
                 }
                 self.failures = 0;
@@ -405,7 +537,8 @@ impl Job {
             }
             Event::Approve if p == Ask => {
                 self.approved = true;
-                self.phase = Adding;
+                // An ambiguous copy remains on the service; do not submit it a second time.
+                self.phase = if self.service_id.is_some() { Cloud } else { Adding };
                 true
             }
             Event::TryAgain if p == Limit => {
@@ -430,7 +563,7 @@ impl Job {
                 true
             }
             Event::ChildrenFinished if p == Downloading => {
-                self.phase = if pol.remove_done && self.added_by_maglev { Cleaning } else { Done };
+                self.phase = if !self.retained_selection && pol.remove_done && self.added_by_maglev { Cleaning } else { Done };
                 true
             }
             Event::LinkStopped if p == Downloading => {
@@ -439,19 +572,18 @@ impl Job {
             }
             // RemoveCopy: the copy is off the service (or was never there).
             Event::Removed if p.is_removing() => {
-                self.service_id = None;
-                self.sent = false;
-                self.still_on_service = false;
+                self.retire_copy();
                 self.phase = p.after_removing();
                 self.failures = 0;
                 true
             }
             // No usable token: a look-only copy waits for "Sign in again"; the others end and leave the copy.
             Event::RemoveSkipped if p.is_removing() => {
+                self.remove_pages = 0;
                 if p == Dropping {
                     self.phase = SignIn;
                 } else {
-                    self.still_on_service = self.service_id.is_some() || self.sent;
+                    self.still_on_service = self.may_have_copy();
                     self.phase = p.after_removing();
                 }
                 true
@@ -487,18 +619,47 @@ impl Job {
         }
     }
 
-    /// More than one file and none chosen: `GetLink` waits for "Choose files".
-    pub fn needs_choice(&self) -> bool {
-        self.chosen.is_none() && self.files.len() > 1
+    /// A partial job needs unambiguous file keys and a saved reference for each link.
+    pub fn has_remaining(&self) -> bool {
+        if !matches!(self.phase, Phase::Done | Phase::Downloading) || self.sent || self.still_on_service
+            || self.service_id.as_deref().is_none_or(str::is_empty) {
+            return false;
+        }
+        let Some(chosen) = &self.chosen else { return false };
+        if chosen.is_empty() || chosen.len() >= self.files.len() {
+            return false;
+        }
+        let mut keys = std::collections::HashSet::new();
+        let mut ids = std::collections::HashSet::new();
+        self.files.iter().all(|f| !f.key.trim().is_empty() && !f.service_id.trim().is_empty()
+            && keys.insert(&f.key) && ids.insert(&f.service_id))
+            && chosen.iter().all(|key| keys.contains(key))
     }
 
-    /// The files a job downloads: the chosen ones, or the only one.
+    /// A shortened provider list cannot replace an unresolved add-screen selection.
+    pub(super) fn implicit_single(&self) -> bool {
+        self.chosen.is_none() && self.only_files.is_none() && self.files.len() == 1
+    }
+
+    /// Wait for confirmation once a listing exists and no selection resolved.
+    pub fn needs_choice(&self) -> bool {
+        self.chosen.is_none() && !self.files.is_empty() && !self.implicit_single()
+    }
+
+    /// The files this job may request without further confirmation.
     pub fn wanted_files(&self) -> Vec<&JobFile> {
         match &self.chosen {
             Some(keys) => self.files.iter().filter(|f| keys.contains(&f.key)).collect(),
-            None if self.files.len() == 1 => self.files.iter().collect(),
+            None if self.implicit_single() => self.files.iter().collect(),
             None => Vec::new(),
         }
+    }
+
+    /// True when the service's file list carries folders of its own: a torrent, or a host that
+    /// shares a folder. Each file then keeps its path, with no type folder added inside it - the
+    /// tree is the download's own, as the torrent engine's is.
+    pub fn keeps_own_tree(&self) -> bool {
+        self.batch_root.is_some() || self.files.len() > 1 || self.files.iter().any(|f| f.path.contains('/') || f.path.contains('\\'))
     }
 }
 
@@ -518,8 +679,21 @@ mod tests {
     }
 
     #[test]
-    fn torbox_looks_first_and_alldebrid_adds() {
+    fn confirmed_receipt_names_restore_without_accepting_the_legacy_flag() {
+        for field in ["creation_confirmed", "confirmed_creation"] {
+            let mut object = serde_json::Map::new();
+            object.insert(field.into(), serde_json::Value::Bool(true));
+            let restored: Job = serde_json::from_value(serde_json::Value::Object(object)).unwrap();
+            assert!(restored.added_by_maglev, "{field}");
+        }
+        let old: Job = serde_json::from_str(r#"{"added_by_maglev":true}"#).unwrap();
+        assert!(!old.added_by_maglev);
+    }
+
+    #[test]
+    fn torbox_and_premiumize_look_first_and_alldebrid_adds() {
         assert_eq!(job(Service::TorBox).phase, Phase::Checking);
+        assert_eq!(job(Service::Premiumize).phase, Phase::Checking);
         assert_eq!(job(Service::AllDebrid).phase, Phase::Adding);
     }
 
@@ -556,6 +730,34 @@ mod tests {
         assert!(j.service_id.is_none());
     }
 
+    #[test]
+    fn premiumize_policy_change_does_not_transfer_ownership() {
+        let mut j = job(Service::Premiumize);
+        assert!(j.apply(Event::Looked(Cached::No), &WAIT));
+        j.sent = true;
+        assert!(j.apply(Event::Added { service_id: "new".into(), ready: false, ours: true }, &POL));
+        assert_eq!(j.phase, Phase::Dropping);
+        assert!(j.apply(Event::Removed, &POL));
+        assert!(!j.added_by_maglev);
+        assert!(j.apply(Event::Approve, &POL));
+        // Also handle a saved Ask from a version that left ownership set.
+        j.added_by_maglev = true;
+        assert!(j.apply(Event::Added { service_id: "existing".into(), ready: false, ours: false }, &POL));
+        assert!(!j.added_by_maglev);
+    }
+
+    #[test]
+    fn lookup_preserves_ownership_only_for_the_same_copy() {
+        for id in [Some("same"), Some("other"), None] {
+            let mut j = job(Service::AllDebrid);
+            j.service_id = Some("same".into());
+            j.added_by_maglev = true;
+            let found = id.map(|s| Found { service_id: s.into(), ready: true });
+            assert!(j.apply(Event::CopyFound(found), &POL));
+            assert_eq!(j.added_by_maglev, id == Some("same"));
+        }
+    }
+
     // NoSlotWithoutTap: the service waits on a torrent only after approval or the setting.
     #[test]
     fn cloud_only_with_a_tap_or_the_setting() {
@@ -573,8 +775,11 @@ mod tests {
         let mut j = job(Service::AllDebrid);
         let found = Found { service_id: "9".into(), ready: false };
         assert!(j.apply(Event::CopyFound(Some(found)), &POL));
-        assert_eq!(j.phase, Phase::Cloud);
+        assert_eq!(j.phase, Phase::Ask);
+        assert_eq!(j.service_id.as_deref(), Some("9"));
         assert!(!j.added_by_maglev);
+        assert!(j.apply(Event::Approve, &POL));
+        assert_eq!(j.phase, Phase::Cloud);
         j.apply(Event::CloudReady, &POL);
         j.apply(Event::LinkGot, &POL);
         j.apply(Event::ChildrenFinished, &POL);
@@ -600,10 +805,34 @@ mod tests {
         let found = Found { service_id: "5".into(), ready: true };
         j.apply(Event::CopyFound(Some(found)), &POL);
         assert_eq!(j.phase, Phase::Ready);
-        assert!(j.added_by_maglev);
+        assert!(!j.added_by_maglev, "a hash match cannot prove creation");
+        assert_eq!(j.service_id.as_deref(), Some("5"));
+        assert!(!j.sent && !j.added_by_maglev);
+        assert!(j.apply(Event::LinkGot, &POL));
+        assert!(j.apply(Event::ChildrenFinished, &POL));
+        assert_eq!(j.phase, Phase::Done, "a hash alone cannot authorize cleanup");
     }
 
     // H1: a copy the user already had is never claimed, however many times the job looks it up.
+    #[test]
+    fn reauth_only_preserves_ownership_of_the_exact_transfer() {
+        for next in [Some("T2"), None, Some("T1")] {
+            let mut j = job(Service::TorBox);
+            j.phase = Phase::Adding;
+            j.apply(Event::Added { service_id: "T1".into(), ready: true, ours: true }, &POL);
+            j.apply(Event::BadToken(err("DEBRID_SIGN_IN")), &POL);
+            j.apply(Event::Connected, &POL);
+            assert!(j.apply(Event::CopyFound(next.map(|id| Found { service_id: id.into(), ready: true })), &POL));
+            assert_eq!(j.added_by_maglev, next == Some("T1"));
+            if next.is_none() {
+                j.apply(Event::Added { service_id: "T2".into(), ready: true, ours: false }, &POL);
+            }
+            j.apply(Event::LinkGot, &POL);
+            j.apply(Event::ChildrenFinished, &POL);
+            assert_eq!(j.phase, if next == Some("T1") { Phase::Cleaning } else { Phase::Done });
+        }
+    }
+
     #[test]
     fn a_copy_met_again_after_sign_in_is_still_not_ours() {
         let mut j = job(Service::TorBox);

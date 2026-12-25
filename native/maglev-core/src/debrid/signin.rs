@@ -1,5 +1,6 @@
 //! Sign-in sessions (TorBox device code, AllDebrid PIN, Real-Debrid device code), in memory only, and account checks.
-//! Offcloud has no sign-in flow: its key is pasted.
+//! Offcloud has no sign-in flow: its key is pasted. Premiumize's device code needs a registered client id Maglev does
+//! not have yet, so its key is pasted too (`premiumize` has the note).
 //!
 //! The secret half of a session (`device_code`, `check`, Real-Debrid's app secret) stays here and never reaches Kotlin or the screen. A poll
 //! that ends in "connected" hands the key to Kotlin once, in the answer of `nativeDebridSignInPoll`; Kotlin saves it
@@ -82,8 +83,9 @@ impl SignIn {
                 self.sessions.lock().insert(svc, Session::RealDebrid { device_code: d.device_code, until, creds: None });
                 Ok(Started { user_code: d.user_code, verify_url: d.verify_url, expires_in_sec: d.expires_in_sec, interval_sec: d.interval_sec })
             }
-            // Offcloud takes a pasted API key only; the app shows no sign-in button for it.
-            Service::Offcloud => Err(DebridError::new(svc, DebridCode::Unknown, None, None)),
+            // Offcloud takes a pasted API key only, and Premiumize does for now (its device code needs a client id):
+            // the app shows no sign-in button for either.
+            Service::Offcloud | Service::Premiumize => Err(DebridError::new(svc, DebridCode::Unknown, None, None)),
         }
     }
 
@@ -174,8 +176,8 @@ impl SignIn {
     }
 
     /// A pasted key: is it good, and whose account is it? The key is not saved here.
-    pub async fn check_key(&self, svc: Service, key: &str) -> Result<AccountInfo, DebridError> {
-        self.client.account(svc, &Token::new(key.trim())).await
+    pub async fn check_key(&self, svc: Service, key: &str) -> Result<(AccountInfo, super::AccountLimits), DebridError> {
+        self.client.account_details(svc, &Token::new(key.trim())).await
     }
 }
 
@@ -277,10 +279,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn offcloud_has_no_sign_in_flow() {
+    async fn offcloud_and_premiumize_have_no_sign_in_flow() {
         let (s, _net) = rig();
-        assert!(s.start(Service::Offcloud).await.is_err());
-        assert_eq!(s.poll(Service::Offcloud).await.unwrap(), Polled::Expired);
+        for svc in [Service::Offcloud, Service::Premiumize] {
+            assert!(s.start(svc).await.is_err());
+            assert_eq!(s.poll(svc).await.unwrap(), Polled::Expired);
+        }
     }
 
     #[tokio::test]

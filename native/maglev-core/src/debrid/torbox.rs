@@ -155,11 +155,7 @@ pub fn map_error(status: u16, error: Option<&str>) -> DebridError {
 pub fn envelope(reply: &HttpReply) -> Result<Value, DebridError> {
     let v: Value = match serde_json::from_str(&reply.body) {
         Ok(v) => v,
-        Err(_) => {
-            // Not JSON: a gateway page, most often. Say "unavailable" for 5xx and 429, otherwise "not understood".
-            let code = code_from_status(reply.status);
-            return Err(DebridError::new(S, code, Some(reply.status), None).with_retry_after(reply.retry_after));
-        }
+        Err(_) => return Err(reply.not_json(S)),
     };
     if v.get("success").and_then(Value::as_bool) == Some(true) {
         return Ok(v.get("data").cloned().unwrap_or(Value::Null));
@@ -219,7 +215,7 @@ pub fn parse_device_token(reply: &HttpReply) -> Result<SignInPoll, DebridError> 
         Err(e) if e.code == DebridCode::AuthPending => Ok(SignInPoll::Waiting),
         Err(e) => match e.service_code.as_deref() {
             Some("DEVICE_CODE_USED") => Ok(SignInPoll::Expired),
-            _ if e.http_status == Some(404) => Ok(SignInPoll::Expired),
+            _ if e.http_status == Some(404) && !reply.is_page() => Ok(SignInPoll::Expired),
             _ => Err(e),
         },
     }
@@ -340,25 +336,30 @@ pub struct TorrentFile {
 fn parse_torrent(v: &Value) -> Option<TorrentInfo> {
     let id = v.get("id").and_then(Value::as_i64)?;
     let mut held_back = 0;
-    let files = v
-        .get("files")
-        .and_then(Value::as_array)
-        .map(|fs| {
-            fs.iter()
-                .filter_map(|f| {
-                    if f.get("infected").and_then(Value::as_bool) == Some(true) {
-                        held_back += 1;
-                        return None;
-                    }
-                    Some(TorrentFile {
-                        id: f.get("id").and_then(Value::as_i64)?,
-                        path: f.get("name").and_then(Value::as_str)?.to_string(),
-                        size: f.get("size").and_then(Value::as_u64).unwrap_or(0),
-                    })
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    // One malformed sibling must not turn a batch into an automatic single-file download.
+    let mut files = Vec::new();
+    let mut ids = std::collections::HashSet::new();
+    let mut names = std::collections::HashSet::new();
+    if let Some(list) = v.get("files").filter(|f| !f.is_null()) {
+        for f in list.as_array()? {
+            if let Some(infected) = f.get("infected") {
+                if infected.as_bool()? {
+                    held_back += 1;
+                    continue;
+                }
+            }
+            let id = f.get("id")?.as_i64()?;
+            let name = f.get("name")?.as_str()?;
+            if id < 0 || name.trim().is_empty() || !ids.insert(id) || !names.insert(name) {
+                return None;
+            }
+            let size = match f.get("size") {
+                None | Some(Value::Null) => 0,
+                Some(n) => n.as_u64()?,
+            };
+            files.push(TorrentFile { id, path: name.to_string(), size });
+        }
+    }
     // The reference says `progress` is a number without a range. qBittorrent-style states use 0..1; a value above 1
     // is read as a percentage.
     let progress = v.get("progress").and_then(Value::as_f64).map(|p| if p > 1.0 { (p / 100.0).min(1.0) } else { p.max(0.0) });
@@ -394,10 +395,35 @@ pub fn parse_torrent_one(reply: &HttpReply) -> Result<TorrentInfo, DebridError> 
 pub fn parse_torrent_list(reply: &HttpReply) -> Result<Vec<TorrentInfo>, DebridError> {
     let d = envelope(reply)?;
     match d {
-        Value::Array(a) => Ok(a.iter().filter_map(parse_torrent).collect()),
+        Value::Array(a) => a.iter().map(parse_torrent).collect::<Option<Vec<_>>>()
+            .ok_or_else(|| DebridError::unreadable(S, Some(reply.status))),
         Value::Null => Ok(Vec::new()),
         _ => Err(DebridError::unreadable(S, Some(reply.status))),
     }
+}
+
+/// Account lookup needs file details only for a possible match. Count every
+/// row for pagination and keep ambiguous rows subject to full validation.
+pub(super) fn lookup_page(reply: &HttpReply, hash: &str) -> Result<(usize, Option<TorrentInfo>), DebridError> {
+    let data = envelope(reply)?;
+    if data.is_null() {
+        return Ok((0, None));
+    }
+    let bad = || DebridError::unreadable(S, Some(reply.status));
+    let rows = data.as_array().ok_or_else(bad)?;
+    let mut found = None;
+    for row in rows {
+        row.get("id").and_then(Value::as_i64).ok_or_else(bad)?;
+        let listed = row.get("hash").and_then(Value::as_str).and_then(crate::source::normalize_btih);
+        if listed.as_deref().is_some_and(|h| !h.eq_ignore_ascii_case(hash)) {
+            continue;
+        }
+        let torrent = parse_torrent(row).ok_or_else(bad)?;
+        if listed.as_deref().unwrap_or(&torrent.hash).eq_ignore_ascii_case(hash) && found.is_none() {
+            found = Some(torrent);
+        }
+    }
+    Ok((rows.len(), found))
 }
 
 /// Find a torrent on the account by info-hash (case-insensitive).
@@ -559,6 +585,18 @@ mod tests {
         assert!(t.ready);
         assert_eq!(t.files, vec![TorrentFile { id: 0, path: "n/a.mkv".into(), size: 6 }]);
         assert_eq!(t.held_back, 1);
+    }
+
+    #[test]
+    fn malformed_or_ambiguous_siblings_never_become_a_single_file() {
+        for bad in [r#"{"id":2}"#, r#"{"name":"b"}"#, r#"{"id":2,"name":" "}"#,
+                    r#"{"id":1,"name":"b"}"#, r#"{"id":2,"name":"b","size":"bad"}"#,
+                    r#"{"id":2,"name":"a"}"#] {
+            let torrent = format!(r#"{{"id":9,"files":[{{"id":1,"name":"a","size":1}},{bad}]}}"#);
+            let body = |data: &str| format!(r#"{{"success":true,"data":{data}}}"#);
+            assert!(parse_torrent_one(&reply(200, &body(&torrent))).is_err(), "{bad}");
+            assert!(parse_torrent_list(&reply(200, &body(&format!("[{torrent}]")))).is_err());
+        }
     }
 
     #[test]

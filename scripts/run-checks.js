@@ -71,6 +71,7 @@ test-service-downloads|engine,downloads|The foreground service stays up for link
 test-transfers-ui|transfers|Card status lines, link speed in the header total, clipboard links, mixed selection.
 test-add-flow|downloads,ui|Search and Browser are always-shown tiles on the add screens.
 test-add-file-filter|downloads,ui|Add-torrent file filter: path matching, folder view: tree, view, sort and selection, and screen wiring.
+test-cached-startup|engine,transfers|Saved transfers remain accessible during a slow engine start.
 test-download-native|downloads,engine|Link download native actions: open folder, completion Open, notification routing.
 test-download-gaps|downloads|Open folder everywhere, Saved to row, Clear finished, undo for link removal.
 test-add-menu|downloads,ui|Add menu sheet and the add-download rename.
@@ -119,7 +120,7 @@ test-lists|engine|Self-updating lists: schema, serial rule, mirrors, gates, trac
 test-subtitles|subtitles|File name reading, grouping, zip choice, decoding, naming, settings.
 test-opensubtitles|subtitles|OpenSubtitles.com key/token/quota state machine, query params, matching, and error recovery.
 test-lists-native|engine|Signed lists: Kotlin signature check, conditional ad-list requests, TS binding.
-test-star-prompt|ui|Star prompt gates, outcomes, prefs and copy.
+test-star-prompt|ui|Optional reminders, consent, settings and retirement of the automatic star prompt.
 test-settings-search|settings|Every settings page has index entries, ids are unique, search finds rows.
 test-router-hook|ui|The global router is not used before the first render.
 test-about-updates|updates,ui|About stays calm; update controls live on the Updates page.

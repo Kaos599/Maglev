@@ -18,6 +18,16 @@ class StorageGuardTest {
         throw AssertionError("storage-reserve-vectors.json not found above ${System.getProperty("user.dir")}")
     }
 
+    @Test fun aFailedCardReadNeverReusesAnEarlierBudget() {
+        val card = mapOf("ok" to true, "mode" to "staging", "targetPath" to "/storage/A")
+        assertEquals(80L, StorageGuard.targetFreeUpdate(card + ("targetFreeBytes" to 80L)))
+        assertEquals(-2L, StorageGuard.targetFreeUpdate(card + ("targetFreeBytes" to null)))
+        assertEquals(-2L, StorageGuard.targetFreeUpdate(mapOf("ok" to false)))
+        assertEquals(0L, StorageGuard.targetFreeUpdate(card + ("targetFreeBytes" to 0L)))
+        assertEquals(-1L, StorageGuard.targetFreeUpdate(card + ("targetPath" to null)))
+        assertEquals(-1L, StorageGuard.targetFreeUpdate(mapOf("ok" to true, "mode" to "direct")))
+    }
+
     @Test fun allVectors() {
         val arr = JSONArray(fixture().readText())
         assertTrue(arr.length() >= 10)

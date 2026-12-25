@@ -522,7 +522,7 @@ async function screen() {
       let selected = f.selectStream?.(item, 'one', first, 'one') ?? null;
       const page = (id, e) => vm.runInNewContext('(() => ' + handler + ')()', {
         ...f, id, e, patch: (_, update) => update(tab), initialReferrers: new Map(), findTab: {}, activeIdRef: { current: 'one' },
-        closeFind() {}, setUndo() {}, getBrowserPrefs: () => ({}), signInForTab: () => false, privateSession: { note() {} },
+        maglevEngine: { noteNewsUse() {} }, closeFind() {}, setUndo() {}, getBrowserPrefs: () => ({}), signInForTab: () => false, privateSession: { note() {} },
         pendingBegin: { current: new Set() }, recordVisit: async () => {}, tabs: { ref: {} }, Set,
         setStreamItem: update => { selected = update(selected); },
       });

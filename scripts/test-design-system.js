@@ -550,7 +550,7 @@ const FOOTER_ORDER_ALLOW = {
   // step 2
   'app/add-download.tsx': [2, 0, 'Add to queue, Start, Cancel stacked'],
   'app/add-torrent.tsx': [4, 0, 'debrid cards and send button stack the main action above the others'],
-  'app/onboarding.tsx': [5, 0, 'Skip under the main button on each step'],
+  'app/onboarding.tsx': [6, 0, 'Skip under the main button on each step, Turn on reminders under Keep off'],
   'components/HighlightSheet.tsx': [2, 0, 'Try it, Not now, All notes stacked'],
   // step 3
   'app/(tabs)/assistant.tsx': [1, 0, 'Not now under I understand'],
@@ -559,13 +559,12 @@ const FOOTER_ORDER_ALLOW = {
   'app/download/[id].tsx': [3, 0, 'Cancel under Delete in the remove sheet'],
   'app/settings/backup.tsx': [2, 0, 'Cancel or Done under the main button of a restore'],
   'app/settings/updates.tsx': [8, 3, 'several filled buttons above Later'],
-  'components/StarPrompt.tsx': [1, 0, 'Not now and Never under Star'],
   'components/assistant/ProposalCard.tsx': [1, 0, 'dismiss under confirm'],
   'components/assistant/provider/OpenRouterSignIn.tsx': [1, 0, 'Cancel under Continue'],
   'components/browser/ConnectionTestPanel.tsx': [1, 0, 'Back under the Copy and Test again pair'],
   'components/detail/sheets.tsx': [1, 0, 'Cancel under the two delete actions'],
   'components/search/ResultPreviewSheet.tsx': [3, 0, 'Share, Copy and Open page under Add'],
-  'components/settings/DebridAccountSheet.tsx': [4, 0, 'sign-in choices and code steps under the main button'],
+  'components/settings/DebridAccountSheet.tsx': [6, 0, 'sign-in choices, code steps and Disconnect under the main button'],
   'components/settings/SignInSiteSheet.tsx': [2, 0, 'Stop using under Sign in; Cancel under the sign-out pair'],
   'components/stats/YearTicket.tsx': [1, 1, 'Try again and Share image are both filled'],
   'components/subtitles/MultiSubtitleSheet.tsx': [1, 1, 'a filled Search above the filled main button'],

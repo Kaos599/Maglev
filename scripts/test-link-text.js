@@ -331,7 +331,7 @@ async function main() {
     const act = read(`${SHARE_KT}/QuickShareActivity.kt`);
     const adds = read(`${SHARE_KT}/QuickShareAdd.kt`);
     check('the card asks the date only after a refusal', /if \(refused\(probe\) && LinkText\.expired\(url, System\.currentTimeMillis\(\)\)\) Answer\.Expired/.test(adds));
-    check('the card says so, with Paste another link', /info\.expired -> CardState\([\s\S]{0,240}LINK_EXPIRED_BODY[\s\S]{0,120}PASTE_ANOTHER/.test(act) && /QuickShareAdd\.Answer\.Expired ->/.test(act));
+    check('the card says so, with Paste another link', /info\.expired && e == null -> CardState\([\s\S]{0,240}LINK_EXPIRED_BODY[\s\S]{0,120}PASTE_ANOTHER[\s\S]{0,120}info\.plan == null/.test(act) && /QuickShareAdd\.Answer\.Expired ->/.test(act));
   }
 
   if (failed) {

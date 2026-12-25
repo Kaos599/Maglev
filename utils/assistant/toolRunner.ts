@@ -19,7 +19,7 @@ import type {
   Detail, DetailFile, DownloadSnapshot, EngineResult, FilePriorityEntry, FreeSpace, MaglevEngineApi, Metadata,
   MetadataFile, PlaybackSupport, Snapshot,
 } from '../../modules/maglev-engine/src/MaglevEngine.types.ts';
-import { ADMISSION_RESERVE_BYTES, admissionFree, admit, pendingNeedOf } from '../admission.ts';
+import { ADMISSION_RESERVE_BYTES, admissionFree, admissionSpace, admit, cardOwedOf, pendingNeedOf } from '../admission.ts';
 import type { AdmissionOutcome } from '../admission.ts';
 import { buildMagnet, privateMagnet, infoHashFromMagnet, normalizeInfoHash, withTorrentSource } from '../search/magnet.ts';
 import { browseArgsFromQuery, collapseWorks, filterForBrowse, orderBrowse, workKey } from '../search/browse.ts';
@@ -428,16 +428,13 @@ export function createToolRunner(deps: ToolRunnerDeps): ToolRunner {
   // ------------------------------------------------------------ shared reads
 
   async function readSpace(): Promise<Space> {
-    const [fsRes, listRes] = await Promise.all([
-      callEngine<FreeSpace>(() => deps.engine.getFreeSpace()),
-      callEngine<{ torrents: Snapshot[]; downloads?: DownloadSnapshot[] }>(() => deps.engine.listTorrents()),
-    ]);
+    // Credit only bytes observed before the free-space reading.
+    const listRes = await callEngine<{ torrents: Snapshot[]; downloads?: DownloadSnapshot[] }>(() => deps.engine.listTorrents());
+    const fsRes = await callEngine<FreeSpace>(() => deps.engine.getFreeSpace());
     const torrents = listRes.ok ? listRes.torrents : [];
     const downloads = listRes.ok ? (listRes.downloads ?? []) : [];
-    const pendingNeed = pendingNeedOf(
-      torrents.map((t) => ({ finished: t.finished, pausedBy: t.pausedBy, includedBytes: t.includedBytes, downloadedBytes: t.progressBytes })),
-      downloads,
-    );
+    const rows = torrents.map((t) => ({ ...t, downloadedBytes: t.progressBytes }));
+    const pendingNeed = pendingNeedOf(rows, downloads, fsRes.ok ? fsRes.path : null);
     const unfinished = torrents.filter((t) => !t.finished).length;
     if (!fsRes.ok || !listRes.ok) {
       return {
@@ -445,13 +442,17 @@ export function createToolRunner(deps: ToolRunnerDeps): ToolRunner {
         unfinished, torrents, downloads,
       };
     }
+    // Staged to an SD card, the card is judged on its own: what is still to be copied there (cardOwedOf).
+    const owed = cardOwedOf(fsRes, rows, downloads);
+    const sp = admissionSpace(fsRes, pendingNeed, owed);
+    const split = sp.stagingFactor === 1 && fsRes.mode === 'staging' && typeof fsRes.targetFreeBytes === 'number';
     return {
       known: true,
       listOk: true,
-      freeBytes: Math.min(fsRes.freeBytes, fsRes.targetFreeBytes ?? fsRes.freeBytes),
-      usableBytes: admissionFree(fsRes),
-      pendingNeed,
-      stagingFactor: fsRes.mode === 'staging' ? 2 : 1,
+      freeBytes: split ? (sp.onCard ? (fsRes.targetFreeBytes as number) : fsRes.freeBytes) : Math.min(fsRes.freeBytes, fsRes.targetFreeBytes ?? fsRes.freeBytes),
+      usableBytes: split ? sp.freeBytes : admissionFree(fsRes),
+      pendingNeed: sp.pendingNeed,
+      stagingFactor: sp.stagingFactor,
       mode: fsRes.mode,
       path: fsRes.path,
       unfinished,

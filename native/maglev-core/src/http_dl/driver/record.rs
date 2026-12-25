@@ -11,6 +11,18 @@ pub struct DlErrInfo {
     pub http_status: Option<u16>,
 }
 
+/// A checkpointed move of a legacy inode into a private recovery directory.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(super) struct LegacyRecovery {
+    pub row_id: String,
+    pub name: String,
+    pub folder: String,
+    pub directory: String,
+    pub directory_identity: (u64, u64),
+    pub original_identity: (u64, u64),
+    pub copy_identity: (u64, u64),
+}
+
 /// What survives a restart. Credentials and request headers are runtime only (see `Live`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -22,6 +34,36 @@ pub struct DlRecord {
     /// Empty until the probe has run.
     pub name: String,
     pub requested_name: Option<String>,
+    /// Keep both must reserve fresh paths again after an offline wait or restart, until its first writer.
+    pub keep_pending: bool,
+    /// The numbered copy still needs its own checkpoint on later writer admissions.
+    pub keep_started: bool,
+    /// Starting the same row over retires all checkpoints for its previous bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keep_generation: Option<u64>,
+    /// Identity of the opened part file. Missing identities cannot authorize writes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part_identity: Option<(u64, u64)>,
+    /// A sum of the finished file's last bytes, for when a card gives it another number.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tail: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) legacy_recovery: Option<LegacyRecovery>,
+    /// Maglev made the part: this version by exclusive creation, or an older one by the proof in `publication::look`. Only
+    /// that grants permission to delete it on reset.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub part_created: bool,
+    /// An exclusively created copy of a legacy part, retained on reset.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub part_migrated: bool,
+    /// When this version first read the row, in Unix seconds, for a row that a version up to 1.7 saved. It marks every row
+    /// of its own with nothing here (`parse_store`). Gone once the row starts over under names of its own.
+    pub from_older: Option<i64>,
+    /// How many bytes that version had counted, when it had begun the transfer on a server that can't go on from the
+    /// middle: it made the part and kept no record of it. `held` goes back to 0 before the part is opened again, and
+    /// where the blank end of the part begins must still be known then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub older_held: Option<u64>,
     pub folder: String,
     pub state: State,
     pub paused_tag: Option<String>,
@@ -103,7 +145,11 @@ pub struct DlRecord {
     pub secret_link: bool,
     /// The debrid job that owns this download, and the file of the torrent it holds.
     pub debrid_job_id: Option<String>,
+    /// After pruning, keep only the destination identity. Never use it to request links.
+    pub debrid_batch_id: Option<String>,
     pub file_key: Option<String>,
+    /// Relative torrent directory for staged copies and Open folder.
+    pub debrid_subfolder: Option<String>,
     /// The user had paused this download (by hand, or with Stop Maglev) when the app stopped, and the restart lost its
     /// link. It waits for a fresh link like any other, then goes back to paused instead of starting by itself. Saved,
     /// so a second restart before the link comes keeps it; cleared when the download leaves the wait any other way.
@@ -112,6 +158,9 @@ pub struct DlRecord {
     pub base_folder: Option<String>,
     /// True while type-folder classification is deferred until the first server probe.
     pub sort_pending: bool,
+    /// Opaque Android preference key captured before a guarded staged add. Never a provider URI.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delivery_tree: Option<String>,
     /// Chosen type folder name, or None when unsorted.
     pub sorted_into: Option<String>,
     /// True when creating/writing the type folder failed (non-ENOSPC) and we fell back to root.
@@ -169,6 +218,16 @@ impl Default for DlRecord {
             final_url: None,
             name: String::new(),
             requested_name: None,
+            keep_pending: false,
+            keep_started: false,
+            keep_generation: None,
+            part_identity: None,
+            tail: None,
+            legacy_recovery: None,
+            part_created: false,
+            part_migrated: false,
+            from_older: None,
+            older_held: None,
             folder: String::new(),
             state: State::Resolving,
             paused_tag: None,
@@ -208,10 +267,13 @@ impl Default for DlRecord {
             timing: Timing::default(),
             secret_link: false,
             debrid_job_id: None,
+            debrid_batch_id: None,
             file_key: None,
+            debrid_subfolder: None,
             resume_paused: false,
             base_folder: None,
             sort_pending: false,
+            delivery_tree: None,
             sorted_into: None,
             sort_fallback: false,
             subfolder: None,

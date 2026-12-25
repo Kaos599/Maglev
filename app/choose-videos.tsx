@@ -36,7 +36,7 @@ const QUALITY_OPTIONS = PLAYLIST_QUALITIES.map((q) => ({ value: q, label: C.qual
  * ones to the queue in Kotlin and moves to `?queue=<id>`, which shows the queue's progress and, once it ends, its results.
  */
 export default function ChooseVideosScreen() {
-  const params = useLinkParams<{ url?: string; queue?: string }>();
+  const params = useLinkParams<{ url?: string; queue?: string; private?: string }>();
   const router = useRouter();
   const close = useCallback(() => {
     if (router.canGoBack()) router.back();
@@ -45,7 +45,7 @@ export default function ChooseVideosScreen() {
   const queueId = typeof params.queue === 'string' ? params.queue : '';
   const url = typeof params.url === 'string' ? params.url.trim() : '';
   if (queueId) return <QueueView id={queueId} onClose={close} />;
-  return <PickerView url={url} onClose={close} />;
+  return <PickerView privateOpen={params.private === '1'} url={url} onClose={close} />;
 }
 
 // ---------- Picker ----------
@@ -70,7 +70,7 @@ const RowThumb = React.memo(function RowThumb({ uri, style }: { uri: string | nu
   );
 });
 
-function PickerView({ url, onClose }: { url: string; onClose: () => void }) {
+function PickerView({ url, privateOpen, onClose }: { url: string; privateOpen: boolean; onClose: () => void }) {
   // A music site's album or set is songs: the words say so there, and stay "videos" on video sites.
   const C = playlistCopy(isMusicLink(url));
   const { colors } = useTheme();
@@ -135,6 +135,7 @@ function PickerView({ url, onClose }: { url: string; onClose: () => void }) {
     setAccountSite(null);
     const readId = newReadId();
     readIdRef.current = readId;
+    if (!privateOpen) void maglevEngine.noteNewsUse('video');
     const res = await maglevEngine.videoSitesResolvePlaylist(url, 1, readId, mode);
     if (readIdRef.current === readId) readIdRef.current = null;
     if (mine !== token.current) return;
@@ -181,7 +182,7 @@ function PickerView({ url, onClose }: { url: string; onClose: () => void }) {
       }
     }
     setPhase('ready');
-  }, [url, stopRead]);
+  }, [url, stopRead, privateOpen]);
 
   useEffect(() => {
     void read();
@@ -285,6 +286,7 @@ function PickerView({ url, onClose }: { url: string; onClose: () => void }) {
       title,
       pageUrl: url,
       quality: chosen,
+      ...(privateOpen ? { noSite: true } : {}),
       ...(prefs.playlistFolders && title.trim() ? { subfolder: title.trim() } : {}),
       // The audio settings are snapshotted now, so a change in Settings mid-queue doesn't change later videos.
       ...(chosen === 'audio' ? { audio: { audioFormat: prefs.audioFormat, audioQuality: prefs.audioQuality, mp3Bitrate: prefs.mp3Bitrate } } : {}),

@@ -1,8 +1,8 @@
 # Debrid error messages
 
-_Fix error messages when sending torrents through TorBox, AllDebrid, Real-Debrid, or Offcloud, including API keys, expired plans, and failed jobs._
+_Fix error messages when sending torrents through TorBox, AllDebrid, Real-Debrid, Offcloud, or Premiumize, including API keys, expired plans, and failed jobs._
 
-Messages shown when a debrid service stops or refuses a torrent. Every stopped job can fall back to downloading directly. The messages use TorBox as the example service; yours shows its own name.
+Find the message Maglev showed when your service stopped or refused a torrent. Most examples use TorBox. Premiumize has its own messages for account limits and replies Maglev couldn't confirm.
 
 Related: [Debrid services](/maglev/docs/guides/debrid)
 
@@ -47,6 +47,12 @@ Code: DEBRID_TOO_LARGE
 ### Your TorBox account is full
 
 All its active downloads are in use. Try again when one finishes.
+
+Code: DEBRID_LIMIT
+
+### Premiumize reached a limit
+
+Check your fair-use points and service limits on Premiumize, then try again.
 
 Code: DEBRID_LIMIT
 
@@ -95,5 +101,11 @@ Code: DEBRID_OTHER_ACCOUNT
 ### TorBox had a problem
 
 Something went wrong. Try again, or download it directly.
+
+Code: DEBRID_UNKNOWN
+
+### Couldn't confirm the Premiumize response
+
+Check your Premiumize account. If the torrent isn't there, remove it here and add it again.
 
 Code: DEBRID_UNKNOWN

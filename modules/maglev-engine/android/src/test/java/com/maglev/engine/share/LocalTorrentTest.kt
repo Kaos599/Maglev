@@ -8,6 +8,39 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LocalTorrentTest {
+    @Test fun aLinkSeenDuringAStartOutlivesItsLimitButTheNextOneDoesNot() {
+        val hold = HandoffHold()
+        val seen = HandoffEntry("magnet:one", 1000L, null, 60000L)
+        assertFalse(hold.covers(seen))
+        hold.keep(seen, 5000L)
+        assertTrue(hold.covers(seen))
+        val taken = HandoffWriteGuard().take(seen.copy(kept = hold.covers(seen))) { true }!!
+        assertTrue("a slow start must not drop the link", taken.isFresh(900000L))
+        assertTrue("a clock set back during the start must not either", taken.isFresh(0L))
+        // The same link shared again later is a new entry.
+        assertFalse(hold.covers(seen.copy(at = 2000L)))
+        assertFalse(hold.covers(HandoffEntry("magnet:two", 1000L, null, 60000L)))
+        hold.forget()
+        assertFalse(hold.covers(seen))
+    }
+
+    @Test fun aLinkTheAppNeverSawInTimeIsNotRevived() {
+        val hold = HandoffHold()
+        val old = HandoffEntry("magnet:old", 1000L, null, 60000L)
+        hold.keep(old, 61001L)
+        assertFalse(hold.covers(old))
+        hold.keep(old.copy(link = ""), 1000L)
+        assertFalse(hold.covers(old.copy(link = "")))
+    }
+
+    @Test fun aKeptLinkIsStillTakenOnlyOnceAcrossAFailedRemoval() {
+        val guard = HandoffWriteGuard()
+        val kept = HandoffEntry("magnet:one", 1000L, null, 60000L, kept = true)
+        assertNull(guard.take(kept) { false })
+        assertTrue(guard.take(null) { true }!!.isFresh(900000L))
+        assertNull(guard.take(null) { true })
+    }
+
     @Test fun warmRetryKeepsTheOriginalColdStartDeadline() {
         val guard = HandoffWriteGuard()
         val cold = HandoffEntry("original", 1000L, null, 600000L)

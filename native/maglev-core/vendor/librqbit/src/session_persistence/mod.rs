@@ -27,7 +27,7 @@ pub struct SerializedTorrent {
     #[serde(skip)]
     torrent_bytes: Bytes,
     trackers: HashSet<String>,
-    output_folder: PathBuf,
+    pub(crate) output_folder: PathBuf,
     only_files: Option<Vec<usize>>,
     is_paused: bool,
     // The web seeds of the torrent, including the ones added at run time and without the ones
@@ -86,6 +86,11 @@ pub trait SessionPersistenceStore: core::fmt::Debug + Send + Sync + BitVFactory 
     async fn next_id(&self) -> anyhow::Result<TorrentId>;
     async fn store(&self, id: TorrentId, torrent: &ManagedTorrentHandle) -> anyhow::Result<()>;
     async fn delete(&self, id: TorrentId) -> anyhow::Result<()>;
+    // MAGLEV PATCH (hunk 34): `delete` that also works without room to save. Only for a torrent that doesn't come back:
+    // its .torrent goes even when nothing else could be written.
+    async fn delete_when_full(&self, id: TorrentId) -> anyhow::Result<()> {
+        self.delete(id).await
+    }
     async fn get(&self, id: TorrentId) -> anyhow::Result<SerializedTorrent>;
     async fn update_metadata(
         &self,

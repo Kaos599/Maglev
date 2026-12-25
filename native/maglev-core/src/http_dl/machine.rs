@@ -165,6 +165,8 @@ pub enum Event {
     HashOk,
     HashBad,
     NewLink { matches: bool },
+    /// An interactive duplicate passed the byte check. The host resumes through normal governance.
+    VerifiedLink,
     UserRetry,
     Remove { delete_files: bool },
     /// Process start.
@@ -372,6 +374,8 @@ pub fn step(state: State, event: Event) -> (State, Vec<Effect>) {
         // Extra: the link is dead, the bytes are not.
         (S::Error(DlError::HttpStatus), E::LinkDied) => (S::NeedsLink, vec![Effect::KeepPart]),
 
+        (S::NeedsLink | S::Error(_) | S::Paused(PauseReason::User), E::VerifiedLink) =>
+            (S::Paused(PauseReason::User), vec![Effect::RebindUrl]),
         (S::NeedsLink, E::NewLink { matches: true }) => (S::Queued, vec![Effect::RebindUrl]),
         (S::NeedsLink, E::NewLink { matches: false }) => (S::Error(DlError::FileChanged), vec![]),
         // Extra: a paused download takes a link to the same file and stays paused; resuming is the user's call.

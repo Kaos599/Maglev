@@ -14,9 +14,8 @@ import com.maglev.engine.util.Json
  *
  * Adds, taps and the poll run on different threads, so every read and write of the set holds [lock].
  *
- * An add is two writes in two places: Rust saves the item paused, then this set marks it. [held] gives the add, a start
- * by hand, a removal and Resume all one lock over both, so Resume all never reads the list between the two writes and
- * finds an unmarked paused item to start.
+ * A torrent stays outside Rust's list until its mark is settled. Link adds use [held] over both writes.
+ * Resume all reads the list and marks together so it cannot start an unmarked queued item.
  */
 object NotStarted {
     private const val KEY = "not_started"

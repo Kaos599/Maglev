@@ -71,6 +71,15 @@ async function main() {
   }
   const count = async (db) => (await db.all('SELECT COUNT(*) AS n FROM pages'))[0].n;
 
+  {
+    const { store, p } = await fresh({ privateBrowsing: true });
+    await store.recordVisit({ url: 'https://example.test/', title: '' }, T0);
+    check('private visits are not reminder history', !(await store.hasVisits()));
+    p.privateBrowsing = false;
+    await store.recordVisit({ url: 'https://example.test/', title: '' }, T0);
+    check('detects a prior page without listing URLs', await store.hasVisits());
+  }
+
   console.log('prefs');
   const d = defaultBrowserPrefs();
   check('saveHistory defaults on', d.saveHistory === true);
