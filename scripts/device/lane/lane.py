@@ -6701,6 +6701,10 @@ def boost_and_heat(run):
         if p.api >= 29:
             warmth(p, 300, 4)
             paused_for_heat(run, 'battery at 30 and thermal status CRITICAL', None)
+            # Hot again before Android calms down, so that the next step cools from a pause and not from 30 degrees.
+            warmth(p, 430, 4)
+            warmth(p, 410, 3)
+            paused_for_heat(run, 'cooled to 41 with thermal status SEVERE', 41)
         run.check(not p.log_since(log_from, BOOST_ASKS), 'Boost mode asked for no mobile data in any of these pauses')
 
         log_from = os.path.getsize(p.logcat_path)
@@ -6714,17 +6718,25 @@ def boost_and_heat(run):
             p.wait(runs, 40, 'Boost mode that runs')
         except Failed:
             pass
-        run.check(seen[-1] in BOOST_RUNS or p.log_since(log_from, BOOST_ASKS), 'at 40 with thermal status SEVERE Boost mode runs again', seen[-5:])
+        beside = ' with thermal status SEVERE' if p.api >= 29 else ''
+        run.check(seen[-1] in BOOST_RUNS or p.log_since(log_from, BOOST_ASKS), 'at 40' + beside + ' Boost mode runs again', seen[-5:])
         for tenths in (410, 420):
             warmth(p, tenths, 3)
             time.sleep(4)
             states = [boost_now(p).get('state') for _ in range(3)]
-            run.check(None not in states and 'hot' not in states, 'at %d with thermal status SEVERE it is not paused for heat' % (tenths // 10), states)
+            run.check(None not in states and 'hot' not in states, 'at %d%s it is not paused for heat' % (tenths // 10, beside), states)
+        warmth(p, 430, 3)
+        try:
+            p.wait(lambda: boost_now(p).get('state') == 'hot', 40, 'pause for heat')
+        except Failed:
+            pass
+        run.check(boost_now(p).get('state') == 'hot', 'heat that comes while Boost mode runs pauses it', boost_now(p))
     finally:
         # Every later scenario runs on this emulator too.
         p.sh('dumpsys battery reset')
         if p.api >= 29:
             p.sh('cmd thermalservice reset')
+        p.action('set_setting', {'key': 'network.boost.enabled', 'value': False})
         p.step('battery and thermal status are the emulator\'s own again')
 
 
