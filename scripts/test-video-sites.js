@@ -387,7 +387,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     const choose = read('app/choose-videos.tsx');
     const errBlock = choose.slice(choose.indexOf("if (phase === 'error') {"), choose.indexOf('const header = ('));
     check("Choose videos' read error takes its buttons from videoSiteErrorAction and its title from videoReadErrorTitle",
-      /videoSiteErrorAction\(errorCode/.test(errBlock) && /openBrowser\(router/.test(errBlock) && /videoReadErrorTitle\(errorCode\)/.test(errBlock) && /primary=\{button\(steps\.primary\)\}/.test(errBlock) && !/primary=\{\{ label: C\.tryAgain/.test(errBlock));
+      /videoSiteErrorAction\(errorCode/.test(errBlock) && /openBrowser\(router/.test(errBlock) && /videoReadErrorTitle\(errorCode, isPostLink\(url\), isMusicLink\(url\)\)/.test(errBlock) && /primary=\{button\(steps\.primary\)\}/.test(errBlock) && !/primary=\{\{ label: C\.tryAgain/.test(errBlock));
     const PLb = await import('../utils/videoPlaylist.ts');
     const oldPost = { quality: 'photo', pageUrl: 'https://x.com/a/status/123456', noSite: true, signIn: 'off',
       entries: [{ id: 'photo-3', result: 'failed' }] };
@@ -442,6 +442,13 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       [['https://youtu.be/dQw4w9WgXcQ', 'video'], ['https://www.facebook.com/reel/123', 'video'], ['https://www.jiosaavn.com/song/a/b', 'song'], ['https://music.youtube.com/watch?v=a', 'song'],
         ['https://pin.it/abc', 'post'], ['https://www.pinterest.co.uk/pin/1/', 'post'], ['https://x.com/a/status/1', 'post'], ['https://www.instagram.com/p/a/', 'post'], ['https://example.com/a', 'page'], ['nothing', 'page']]
         .every(([u, kind]) => V.linkKind(u) === kind));
+    const workRows = read('components/transfers/WorkRows.tsx');
+    check('a Transfers row says post, song or video as the notification does',
+      workRows.includes("videoReadErrorTitle(j.code, isPostLink(j.url))") && workRows.includes('videoSiteErrorMessage(j.code ?? undefined, j, isPostLink(j.url), isMusicLink(j.url), linkKind(j.url) === \'page\')'));
+    const failedList = read('app/choose-videos.tsx');
+    check('a failed board or list says post or song, not video',
+      (failedList.match(/videoSiteErrorMessage\(res\.code, res\.details, isPostLink\(url\), isMusicLink\(url\)\)/g) || []).length === 2
+        && failedList.includes('videoReadErrorTitle(errorCode, isPostLink(url), isMusicLink(url))') && failedList.includes("videoSiteErrorMessage('SITE_FAILED', null, isPostLink(url), isMusicLink(url))"));
     check('on Facebook, TikTok and VK only a video\'s own page is called a video: a photo, a post, a wall or a short link is media',
       [['https://www.facebook.com/photo/?fbid=1', 'page'], ['https://www.facebook.com/a/posts/12', 'page'], ['https://www.facebook.com/share/p/abc/', 'page'], ['https://m.facebook.com/groups/1/posts/2/', 'page'],
         ['https://www.tiktok.com/@a/photo/1', 'page'], ['https://vm.tiktok.com/ZMabc/', 'page'], ['https://vk.com/wall-1_2', 'page'], ['https://vk.com/photo-1_2', 'page'],

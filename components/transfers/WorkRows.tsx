@@ -4,12 +4,12 @@ import { useRouter } from 'expo-router';
 import type { VideoJob, VideoQueue } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
-import { PLAYLIST_COPY as C, linkBatchCopy as BC, quickShareCopy, signInCopy, workRowCopy } from '../../constants/copy';
+import { PLAYLIST_COPY as C, linkBatchCopy as BC, quickShareCopy, signInCopy, videoReadErrorTitle, workRowCopy } from '../../constants/copy';
 import { Button, PressableScale, ProgressBar, type ButtonVariant } from '../ui';
 import { OPTIONS_COPY } from '../../utils/downloadOptions';
 import { addedCount, alreadyCount, blocksRetry, canTryWithAccount, isPlaylistUrl, reselectPost, needAccountCount, notAddedCount } from '../../utils/videoPlaylist';
 import { CARD_TOO_BIG_TEXT } from '../../utils/downloadCopy';
-import { isPostLink, linkKind, videoSiteErrorMessage } from '../../utils/videoSites';
+import { isMusicLink, isPostLink, linkKind, videoSiteErrorMessage } from '../../utils/videoSites';
 import { isSignInCode } from '../../utils/signIn';
 import { openBrowser } from '../../utils/browser/openBrowser';
 import type { TransferFilter } from './model';
@@ -212,7 +212,10 @@ function jobRow(j: VideoJob, router: ReturnType<typeof useRouter>, work: VideoWo
   let line: string;
   if (isSignInCode(j.code)) {
     const key = j.code === 'SIGN_IN_MISSING' && j.source === 'file' ? 'SIGN_IN_MISSING_FILE' : (j.code as string);
-    line = (quickShareCopy.video.errorTitles as Record<string, string | undefined>)[key] ?? C.jobFailedTitle;
+    // On a post the refusal is about seeing it, not watching it, as the notification says.
+    line = j.code === 'SITE_SIGN_IN_REFUSED'
+      ? videoReadErrorTitle(j.code, isPostLink(j.url))
+      : (quickShareCopy.video.errorTitles as Record<string, string | undefined>)[key] ?? C.jobFailedTitle;
   } else if (j.code === 'NO_SPACE') {
     line = quickShareCopy.video.noSpaceTitle;
   } else if (j.code === 'FILE_TOO_LARGE') {
@@ -221,7 +224,7 @@ function jobRow(j: VideoJob, router: ReturnType<typeof useRouter>, work: VideoWo
     // A download folder the engine can't write to is not the video's fault: say what to fix instead.
     line = quickShareCopy.video.storageBody;
   } else {
-    line = videoSiteErrorMessage(j.code ?? undefined, j, isPostLink(j.url), false, linkKind(j.url) === 'page');
+    line = videoSiteErrorMessage(j.code ?? undefined, j, isPostLink(j.url), isMusicLink(j.url), linkKind(j.url) === 'page');
   }
   return {
     key: 'j:' + j.id,

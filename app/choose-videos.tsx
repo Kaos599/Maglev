@@ -17,7 +17,7 @@ import { isSignInCode, privateReadMode } from '../utils/signIn';
 import { ChipGroup } from '../components/settings/SettingsParts';
 import { Checkbox } from '../components/detail/Checkbox';
 import { useBrowserPrefs } from '../utils/prefs/browser';
-import { isMusicLink, isVideoSiteErrorCode, videoSiteErrorAction, videoSiteErrorMessage, type VideoSiteErrorDetails, type VideoSiteErrorStep } from '../utils/videoSites';
+import { isMusicLink, isPostLink, isVideoSiteErrorCode, videoSiteErrorAction, videoSiteErrorMessage, type VideoSiteErrorDetails, type VideoSiteErrorStep } from '../utils/videoSites';
 import { openBrowser } from '../utils/browser/openBrowser';
 import {
   PLAYLIST_QUALITIES, addedCount, alreadyCount, buildVideoPlaylistInfo, canTryWithAccount, defaultPlaylistQuality, needAccountCount, entryResultLabel, formatPlaylistDuration,
@@ -155,7 +155,7 @@ function PickerView({ url, privateOpen, onClose, leave, inFront }: { url: string
     if (!res.ok) {
       setErrorCode(res.code ?? null);
       setErrorDetails(res.details ?? null);
-      setError(videoSiteErrorMessage(res.code, res.details));
+      setError(videoSiteErrorMessage(res.code, res.details, isPostLink(url), isMusicLink(url)));
       setPhase('error');
       return;
     }
@@ -335,7 +335,7 @@ function PickerView({ url, privateOpen, onClose, leave, inFront }: { url: string
       ...(accountSite ? { usedSite: accountSite, useAccount } : {}),
     });
     if (!res.ok) {
-      const why = isVideoSiteErrorCode(res.code) ? videoSiteErrorMessage(res.code, res.details) : C.startFailed;
+      const why = isVideoSiteErrorCode(res.code) ? videoSiteErrorMessage(res.code, res.details, isPostLink(url), isMusicLink(url)) : C.startFailed;
       haptic('fail');
       const say = () => showNotice({ message: why, error: true });
       if (mine !== token.current || !inFront(say)) say();
@@ -394,13 +394,13 @@ function PickerView({ url, privateOpen, onClose, leave, inFront }: { url: string
             ? { label: videoSitesCopy.add.updateNow, onPress: () => void updateReader() }
             : { label: C.tryAgain, onPress: () => void read() };
     // A code with its own title says it; the rest keep the playlist's.
-    const ownTitle = errorCode ? videoReadErrorTitle(errorCode) : null;
+    const ownTitle = errorCode ? videoReadErrorTitle(errorCode, isPostLink(url), isMusicLink(url)) : null;
     return (
       <Screen title={C.title} onBack={onClose}>
         <EmptyBlock
           icon="warning"
           error
-          title={ownTitle && ownTitle !== videoReadErrorTitle(null) ? ownTitle : C.readFailedTitle}
+          title={ownTitle && ownTitle !== videoReadErrorTitle(null, isPostLink(url), isMusicLink(url)) ? ownTitle : C.readFailedTitle}
           body={error}
           primary={button(steps.primary)}
           secondary={steps.secondary ? button(steps.secondary) : steps.primary === 'close' ? undefined : { label: C.back, onPress: onClose }}
@@ -426,7 +426,7 @@ function PickerView({ url, privateOpen, onClose, leave, inFront }: { url: string
 
   const footer = more ? (
     <View style={styles.moreWrap}>
-      {moreFailed ? <Text style={styles.meta}>{videoSiteErrorMessage('SITE_FAILED')}</Text> : null}
+      {moreFailed ? <Text style={styles.meta}>{videoSiteErrorMessage('SITE_FAILED', null, isPostLink(url), isMusicLink(url))}</Text> : null}
       <Button label={loadingMore ? C.loadingMore : C.loadMore} variant="secondary" disabled={loadingMore} fullWidth onPress={() => void loadMore()} />
     </View>
   ) : undefined;

@@ -557,7 +557,7 @@ export function linkKind(url: string): LinkKind {
 
 /**
  * The line while a link is read, by what Maglev knows about it before the read. [page] is a read of a page that isn't on
- * the site list, and [again] a second read on Download options. `QuickShareText.readingLine` holds the card's words.
+ * the site list, and [again] a second read on Download options. `QuickShareText` holds the card's words.
  */
 export function readingLine(url: string, page = false, again = false): string {
   const kind = linkKind(url);
