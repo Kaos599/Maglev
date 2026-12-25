@@ -8549,9 +8549,12 @@ def no_old_words(run, what):
 
 
 def slow_page(server, path, html, seconds=4):
-    """Every answer waits, so the words of a read stay on screen long enough to be seen and pictured."""
+    """The read of the page waits, so its words stay on screen long enough to be seen and pictured. The question before it,
+    what the link is, asks for one byte and gets its answer at once: the share card gives that 5 s, the start of Maglev
+    included, and then says it couldn't check the link."""
     def answer(h, query):
-        time.sleep(seconds)
+        if h.headers.get('Range') != 'bytes=0-0':
+            time.sleep(seconds)
         return 200, [('Content-Type', 'text/html; charset=utf-8')], html.encode()
     server.routes[path] = answer
 
