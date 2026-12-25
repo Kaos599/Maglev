@@ -154,7 +154,7 @@ Use the scales, not numbers. Both live in `constants/theme.ts`.
 
 Screen gutters and card margins are `spacing.lg`. Cards use `radius.lg`. The minimum touch target is `touch.min` (44).
 
-The bottom tab bar is 64 dp high, or 48 with **Show tab names** off, plus the system navigation inset. A tab screen ends where the bar begins, so anything placed at its bottom follows by itself. Something drawn over the whole window reads `useTabBarHeight()` (`components/tabBarStyle.ts`), never a number.
+The bottom tab bar is 64 dp high, or 56 with **Show tab names** off, plus the system navigation inset. A tab screen ends where the bar begins, so anything placed at its bottom follows by itself. Something drawn over the whole window reads `useTabBarHeight()` (`components/tabBarStyle.ts`), never a number.
 
 ### Motion
 
