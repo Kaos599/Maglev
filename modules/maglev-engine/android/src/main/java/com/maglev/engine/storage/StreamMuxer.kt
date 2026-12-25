@@ -671,6 +671,18 @@ object StreamMuxer {
         /** Call it when [ex] has no more samples and before the output counts as whole: throws when this part has more. */
         fun checkReadToTheEnd(otherwise: String) = watch.check(otherwise)
 
+        /** What to throw when something threw [t] while this part was read: memory, when it ran out before. */
+        fun reasonFor(t: Throwable): Throwable = watch.reasonFor(t)
+
+        /** `use`, with [reasonFor] what [block] throws. */
+        fun <T> reading(block: (Part) -> T): T = use {
+            try {
+                block(it)
+            } catch (t: Throwable) {
+                throw reasonFor(t)
+            }
+        }
+
         override fun close() {
             try { ex.release() } catch (_: Throwable) {}
             try { input.close() } catch (_: Throwable) {}
@@ -822,8 +834,8 @@ object StreamMuxer {
      * path, so the platform doesn't sync it on every write.
      */
     private fun writeJoin(video: File, audio: File, dest: File, durable: Boolean, rewrap: Boolean = false) {
-        Part(video).use { vp ->
-            Part(audio).use { ap ->
+        Part(video).reading { vp ->
+            Part(audio).reading { ap ->
                 val vx = vp.ex
                 val ax = ap.ex
                 val vIdx = firstTrack(vx, "video/")
@@ -911,7 +923,7 @@ object StreamMuxer {
 
     /** Copies only the audio track from a combined video file into [dest] (an mp4 container, no re-encoding). */
     private fun writeExtractAudio(source: File, dest: File, durable: Boolean) {
-        Part(source).use { part ->
+        Part(source).reading { part ->
             val ex = part.ex
             val aIdx = firstTrack(ex, "audio/")
             if (aIdx < 0) throw MuxException(NO_SOUND)

@@ -36,6 +36,12 @@ internal class ReadWatch {
         if (stopped || left != null) throw StreamMuxer.MuxException(otherwise)
     }
 
+    /**
+     * What to throw when working with what was read ended in [t]. After memory ran out Media3 goes on with a sample it holds only
+     * half of, and what goes wrong with that says nothing about the video.
+     */
+    fun reasonFor(t: Throwable): Throwable = if (outOfMemory) StreamMuxer.NoMemory() else t
+
     /** Every function is passed on by hand: `by` would leave out those the Java interface has a default for. */
     private inner class Watched(private val extractor: Extractor) : Extractor {
         override fun read(input: ExtractorInput, seekPosition: PositionHolder): Int {

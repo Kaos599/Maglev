@@ -49,6 +49,16 @@ class ReadWatchTest {
         assertEquals(StreamMuxer.NO_MEMORY, said(watch))
     }
 
+    /** What Media3 read half before memory ran out makes no sense to it afterwards, and it may say that the video is broken. */
+    @Test fun whatGoesWrongAfterMemoryRanOutIsPutDownToMemory() {
+        val watch = ReadWatch()
+        val file = watch.over(Steps({ throw OutOfMemoryError() }))
+        val broken = IllegalStateException("Invalid Nal units")
+        assertSame(broken, watch.reasonFor(broken))
+        assertThrows(OutOfMemoryError::class.java) { file.read(place(), PositionHolder()) }
+        assertEquals(StreamMuxer.NO_MEMORY, watch.reasonFor(broken).message)
+    }
+
     @Test fun aMoveInTheFileThatFailedIsNotTheEnd() {
         val watch = ReadWatch()
         val file = watch.over(Steps(move, end))

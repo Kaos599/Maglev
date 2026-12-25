@@ -221,6 +221,10 @@ internal object OpusRoute {
                 NATIVE_NO_SPACE -> throw StreamMuxer.MuxException(STORAGE_FULL)
                 else -> throw StreamMuxer.MuxException(FAILED)
             }
+        } catch (e: Mp3Converter.Cancelled) {
+            throw e
+        } catch (t: Throwable) {
+            throw part.reasonFor(t)
         } finally {
             if (handle != 0L) NativeCore.nativeOpusAbort(handle)
             part.close()

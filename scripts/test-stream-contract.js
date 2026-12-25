@@ -150,6 +150,9 @@ check('a file Media3 stopped reading early never counts as whole', () => {
   assert(before(from('writeJoin'), 'vp.checkReadToTheEnd(', 'muxer.finish()') && before(from('writeJoin'), 'ap.checkReadToTheEnd(', 'muxer.finish()'), 'both parts of a join');
   assert(before(from('writeExtractAudio'), 'part.checkReadToTheEnd(', 'muxer.finish()'), 'the sound of a video');
   assert(before(opus, 'part.checkReadToTheEnd(', 'nativeOpusFinish('), 'an Opus file');
+  // What fails after memory ran out is put down to memory, or a rewrap would be kept as .ts for a passing lack of it.
+  assert(from('writeJoin').includes('Part(video).reading { vp ->') && from('writeJoin').includes('Part(audio).reading { ap ->'), 'a join that fails names memory');
+  assert(from('writeExtractAudio').includes('Part(source).reading { part ->') && /throw part\.reasonFor\(t\)/.test(opus), 'so do a sound copy and an Opus file');
   // Part is the one place that opens a file with Media3, so every reader is watched and has its index looked at first.
   assert(/Mp4IndexMemory\.whenItFits\(input\.channel\) \{ ex\.setDataSource\(input\.fd\) \}/.test(muxer), 'the index is looked at before the file is opened');
   assert(muxer.match(/MediaExtractorCompat\(extractors\(/g).length === 1 && !/MediaExtractorCompat\(/.test(opus), 'only Part opens files');
