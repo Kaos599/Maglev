@@ -456,6 +456,10 @@ check('the APK carries the nine filter lists, eight fetched at build time, one c
   // answer now and another next week is not three days of the same answer.
   const fetchJob = (/private fun runFetch\([\s\S]*?\n    \}\n/.exec(store) || [''])[0];
   assert((fetchJob.match(/noLongerHeld\(/g) || []).length === 2 && /if \(f\.text == null\) noLongerHeld\([^\n]*\n\s+val text = f\.text \?: continue/.test(fetchJob) && /sha == old\.sha\) \{\s+noLongerHeld\(/.test(fetchJob), 'a host that serves the copy in use again ends the wait of a held change');
+  assert(/putLong\("holdSeen\.\$id", hold\.seen\)/.test(fn('saveHold')) && /getLong\("holdSeen\.\$id"/.test(fn('readHold')), 'the last such answer is saved, so two of them a week apart are not three days in a row');
+  const lists = read(`${ENGINE}/android/src/main/java/com/maglev/engine/browser/filters/ListChange.kt`);
+  assert(/old\.fromApk && rules \* 4 < old\.rules \* 3/.test(lists), 'a first update of the quick fixes that drops over a quarter is held');
+  assert(/before\.since <= now/.test(lists) && /now - before\.seen in 0\.\.MAX_GAP_MS/.test(lists), 'a wait goes on only from a time that has been, after no longer than a gap of two days');
   const checks = (/private fun checkList\([\s\S]*?\n    \}\n/.exec(store) || [''])[0];
   assert(/rules > old\.rules && wholeAgain\(c, list, file\)/.test(checks), 'a cut quick fixes list that is whole again is not held');
   assert(read('.gitignore').includes('modules/maglev-engine/android/src/main/assets/filters/'), 'the fetched lists are not committed');

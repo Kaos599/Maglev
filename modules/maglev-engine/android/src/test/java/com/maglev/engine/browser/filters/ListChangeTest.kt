@@ -24,6 +24,16 @@ class ListChangeTest {
         assertTrue(held(ListChange.judge(true, 270, 0, 270, Copy(540, fromApk = false, ageDays = 200))))
     }
 
+    @Test fun aFirstQuickFixUpdateThatDropsOverAQuarterIsHeld() {
+        // On an older build the whole list may no longer be close to the APK's copy, so a cut one taken here would then
+        // keep it out for three days.
+        assertTrue(held(ListChange.judge(true, 300, 0, 243, apk)))
+        assertTrue(held(ListChange.judge(true, 407, 0, 136, apk)))
+        assertEquals(Verdict.FITS, ListChange.judge(true, 408, 0, 135, apk))
+        // Another list's first update is refused only under half.
+        assertEquals(Verdict.FITS, ListChange.judge(false, 30_000, 0, 22_000, Copy(52_000, fromApk = true, ageDays = 0)))
+    }
+
     @Test fun theFirstUpdateOfTheApksCopyTakesWhatTheListBecame() {
         assertEquals(Verdict.FITS, ListChange.judge(true, 520, 200, 223, apk))
         assertEquals(Verdict.FITS, ListChange.judge(false, 60_000, 9_000, 1_000, Copy(52_000, fromApk = true, ageDays = 0)))
@@ -68,10 +78,10 @@ class ListChangeTest {
     }
 
     @Test fun aQuickFixListIsWholeAgainOnlyWhenItIsCloseToTheApksCopy() {
-        // 326 of 543 rules is over half, so the first update after an install takes it; the whole list then looks like
-        // a big change, and must not wait three days.
-        assertEquals(Verdict.FITS, ListChange.judge(true, 326, 0, 217, apk))
-        assertTrue(held(ListChange.judge(true, 543, 217, 0, Copy(326, fromApk = false, ageDays = 0))))
+        // 408 of 543 rules is over three quarters, so the first update after an install takes it; the whole list then
+        // looks like a big change, and must not wait three days.
+        assertEquals(Verdict.FITS, ListChange.judge(true, 408, 0, 135, apk))
+        assertTrue(held(ListChange.judge(true, 543, 135, 0, Copy(408, fromApk = false, ageDays = 0))))
         assertTrue(ListChange.wholeAgain(rules = 543, added = 0, removed = 0, apkRules = 543))
         assertTrue(ListChange.wholeAgain(rules = 551, added = 20, removed = 12, apkRules = 543))
         // As long as the APK's copy, but other rules.
@@ -85,6 +95,26 @@ class ListChangeTest {
         assertFalse(ListChange.waitedOut(first, 10 * day))
         val later = ListChange.hold(first, Verdict.SHRUNK, 12 * day)
         assertFalse(ListChange.waitedOut(later, 13 * day - 1))
+        assertTrue(ListChange.waitedOut(later, 13 * day))
+    }
+
+    @Test fun twoAnswersFarApartAreNotThreeDaysInARow() {
+        val day = 24 * 60 * 60 * 1000L
+        val first = ListChange.hold(null, Verdict.SHRUNK, 10 * day)
+        val nextWeek = ListChange.hold(first, Verdict.SHRUNK, 17 * day)
+        assertFalse(ListChange.waitedOut(nextWeek, 17 * day))
+        // Asked about once a day: a day missed is no break.
+        val daily = listOf(11L, 13L).fold(first) { h, d -> ListChange.hold(h, Verdict.SHRUNK, d * day) }
+        assertTrue(ListChange.waitedOut(daily, 13 * day))
+        val gap = ListChange.hold(first, Verdict.SHRUNK, 12 * day + 1)
+        assertFalse(ListChange.waitedOut(gap, 14 * day))
+    }
+
+    @Test fun aWaitThatBeganWhileTheClockWasAheadStartsOver() {
+        val day = 24 * 60 * 60 * 1000L
+        val ahead = ListChange.hold(null, Verdict.OVER_CAP, 4_000 * day)
+        val now = ListChange.hold(ahead, Verdict.OVER_CAP, 10 * day)
+        val later = ListChange.hold(ListChange.hold(now, Verdict.OVER_CAP, 12 * day), Verdict.OVER_CAP, 13 * day)
         assertTrue(ListChange.waitedOut(later, 13 * day))
     }
 
