@@ -312,6 +312,7 @@ class QuickVideoFlow(
         pickedKind = next.takeIf { it == Kind.VIDEO || it == Kind.AUDIO }
         if (next == kind()) return
         setKind(next)
+        fetchCardPicture()
         host.render()
     }
 
@@ -642,8 +643,7 @@ class QuickVideoFlow(
                 setKind(kindAfterRead(pickedKind, kind(), kinds(keepPicked = false)))
                 answerAt = System.currentTimeMillis()
                 phase = Phase.VIDEO
-                val thumb = if (!hasPhoto()) r.info.thumbnail else r.info.photos.singleOrNull()?.let { photoPreview(it.url, it.preview) }
-                if (picture == null) thumb?.let { fetchPicture(it) }
+                fetchCardPicture()
             }
             is Result.Playlist -> { playlist = r; phase = Phase.PLAYLIST }
             is Result.Failed -> {
@@ -734,8 +734,22 @@ class QuickVideoFlow(
         if (!link.startsWith("https://", ignoreCase = true) || pictureFrom == link) return
         pictureFrom = link
         loadPreview(PreviewCell(link, CARD_PICTURE) {}) { b ->
-            if (b != null && pictureFrom == link) { picture = b; host.render() }
+            if (b != null && pictureFrom == link) {
+                picture = b
+                if (!choosing()) host.render()
+            }
         }
+    }
+
+    /** True while the card shows the picker, which has no place for the one big picture. Drawing the card again would close an open one. */
+    private fun choosing(): Boolean = (photo || all) && video?.info?.let { postTiles(it, all).size > 1 } == true
+
+    /** The one big picture of a video or a single photo, once the card has a place for it. */
+    private fun fetchCardPicture() {
+        val info = video?.info ?: return
+        if (picture != null || choosing()) return
+        val link = if (!hasPhoto()) info.thumbnail else info.photos.singleOrNull()?.let { photoPreview(it.url, it.preview) }
+        link?.let { fetchPicture(it) }
     }
 
     /** The picker asks only for previews on screen. No account headers, redirects or original fallback. */
