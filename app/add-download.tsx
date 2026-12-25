@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ChipGroup } from '../components/settings/SettingsParts';
 import { PartsRow } from '../components/add/PartsRow';
 import { DownloadParts, partsDecidedByFile, useLinkDownloadPrefs } from '../utils/prefs/linkDownloads';
-import { Image, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Image, StyleSheet, Text, useWindowDimensions, View, type ScrollViewInstance } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useLinkParams } from '../utils/useLinkParams';
 import * as Clipboard from 'expo-clipboard';
@@ -136,7 +136,7 @@ export default function AddDownloadScreen() {
   const [addStopped, setAddStopped] = useState(false);
   // The message for a failed add ends the page, under the qualities, while Start stays pinned: without this it can be
   // out of view. The next frame has the message laid out. Both starts clear the error first, so the same one scrolls again.
-  const scrollRef = useRef<ScrollView>(null);
+  const scrollRef = useRef<ScrollViewInstance>(null);
   const reduceMotion = useMotion().disabled;
   useEffect(() => {
     if (!addError) return;

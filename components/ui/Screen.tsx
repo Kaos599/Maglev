@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useMemo } from 'react';
-import { ScrollView, StyleSheet, Text, View, ViewStyle, StyleProp, useWindowDimensions } from 'react-native';
+import { ScrollView, StyleSheet, Text, View, ViewStyle, StyleProp, useWindowDimensions, type ScrollViewInstance } from 'react-native';
 import Animated from 'react-native-reanimated';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../../context/ThemeContext';
@@ -31,7 +31,7 @@ export interface ScreenProps {
    */
   footer?: React.ReactNode;
   /** The scrolling part, for a page that has to bring a message into view. Only with `scroll`. */
-  scrollRef?: React.Ref<ScrollView>;
+  scrollRef?: React.Ref<ScrollViewInstance>;
   children?: React.ReactNode;
   testID?: string;
 }
