@@ -4,12 +4,8 @@ import android.content.Context
 import android.media.MediaFormat
 import android.os.StatFs
 import android.util.Log
-import androidx.media3.datasource.FileDataSource
-import androidx.media3.extractor.DefaultExtractorsFactory
-import androidx.media3.inspector.MediaExtractorCompat
 import com.maglev.engine.NativeCore
 import java.io.File
-import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.nio.ByteBuffer
 
@@ -139,28 +135,23 @@ internal object OpusRoute {
             tmp.delete()
             if (t is Mp3Converter.Cancelled) throw t
             Log.w(TAG, "conversion failed (${t.javaClass.simpleName})")
-            throw StreamMuxer.MuxException(if (full) STORAGE_FULL else FAILED)
+            throw if (full) StreamMuxer.MuxException(STORAGE_FULL) else StreamMuxer.failureFor(t, FAILED)
         }
     }
 
     /** Reads every packet of the Opus track of [source] and writes them to [dest]; the half file is the caller's to delete. */
     private fun rewrap(source: File, dest: File, spec: Spec, isCancelled: () -> Boolean, onProgress: (Int) -> Unit) {
+        val part = try {
+            StreamMuxer.Part(source)
+        } catch (e: StreamMuxer.MuxException) {
+            throw e
+        } catch (t: Throwable) {
+            Log.w(TAG, "can't read the source (${t.javaClass.simpleName})")
+            throw StreamMuxer.failureFor(t, FAILED)
+        }
         var handle = 0L
-        var input: FileInputStream? = null
-        var ex: MediaExtractorCompat? = null
         try {
-            try {
-                val fileInput = FileInputStream(source)
-                input = fileInput
-                // The descriptor must outlive the extractor, which reads through it.
-                val extractor = MediaExtractorCompat(DefaultExtractorsFactory(), FileDataSource.Factory())
-                ex = extractor
-                extractor.setDataSource(fileInput.fd)
-            } catch (t: Throwable) {
-                Log.w(TAG, "can't read the source (${t.javaClass.simpleName})")
-                throw StreamMuxer.MuxException(FAILED)
-            }
-            val reader = ex ?: throw StreamMuxer.MuxException(FAILED)
+            val reader = part.ex
             val track = (0 until reader.trackCount).firstOrNull {
                 reader.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.lowercase() == OPUS_MIME
             } ?: throw StreamMuxer.MuxException(NO_OPUS)
@@ -221,6 +212,7 @@ internal object OpusRoute {
                 }
                 reader.advance()
             }
+            part.checkReadToTheEnd(FAILED)
             if (packets == 0) throw StreamMuxer.MuxException(FAILED)
             val h = handle
             handle = 0L
@@ -231,8 +223,7 @@ internal object OpusRoute {
             }
         } finally {
             if (handle != 0L) NativeCore.nativeOpusAbort(handle)
-            try { ex?.release() } catch (_: Throwable) {}
-            try { input?.close() } catch (_: Throwable) {}
+            part.close()
         }
     }
 

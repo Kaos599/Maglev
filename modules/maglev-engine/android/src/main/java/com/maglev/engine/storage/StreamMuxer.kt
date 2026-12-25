@@ -568,7 +568,7 @@ object StreamMuxer {
      * MPEG-TS parts: count a key frame that isn't an IDR picture (a stream that opens on a recovery point), or Media3's
      * muxer drops the video until a flagged key frame and a stream that never has one loses all of it.
      */
-    private fun extractors(input: FileInputStream): ExtractorsFactory {
+    private fun extractors(input: FileInputStream, watch: ReadWatch): ExtractorsFactory {
         // Only inspect the header when a track actually has the two edits. Positional reads
         // leave the extractor's descriptor alone. Large or unfamiliar layouts stay untouched.
         val empty by lazy {
@@ -584,9 +584,8 @@ object StreamMuxer {
             DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS,
         )
         return ExtractorsFactory {
-            defaults.createExtractors().apply {
-                for (i in indices) if (this[i] is FragmentedMp4Extractor) this[i] = TimedFragments { empty }
-            }
+            val all = defaults.createExtractors()
+            Array(all.size) { i -> watch.over(if (all[i] is FragmentedMp4Extractor) TimedFragments { empty } else all[i]) }
         }
     }
 
@@ -655,9 +654,10 @@ object StreamMuxer {
     }
 
     /** One downloaded part, open for reading. The descriptor must outlive the extractor, which reads through it. */
-    private class Part(file: File) : AutoCloseable {
+    internal class Part(file: File) : AutoCloseable {
         private val input = FileInputStream(file)
-        val ex = MediaExtractorCompat(extractors(input), FileDataSource.Factory())
+        private val watch = ReadWatch()
+        val ex = MediaExtractorCompat(extractors(input, watch), FileDataSource.Factory())
 
         init {
             try {
@@ -667,6 +667,9 @@ object StreamMuxer {
                 throw t
             }
         }
+
+        /** Call it when [ex] has no more samples and before the output counts as whole: throws when this part has more. */
+        fun checkReadToTheEnd(otherwise: String) = watch.check(otherwise)
 
         override fun close() {
             try { ex.release() } catch (_: Throwable) {}
@@ -890,6 +893,9 @@ object StreamMuxer {
                         }
                         ex.advance()
                     }
+                    vp.checkReadToTheEnd(JOIN_FAILED)
+                    // Without a sound track nothing was read from it.
+                    if (aFormat != null) ap.checkReadToTheEnd(JOIN_FAILED)
                     // A track with no samples would still be written as an empty track and counted as a success.
                     if (videoSamples == 0L || (aFormat != null && audioSamples == 0L)) throw MuxException(JOIN_FAILED)
                     val audioShort = aMedia != null && endsTooEarly(lastAudioUs, durationOf(aMedia))
@@ -910,7 +916,10 @@ object StreamMuxer {
             val aIdx = firstTrack(ex, "audio/")
             if (aIdx < 0) throw MuxException(NO_SOUND)
             ex.selectTrack(aIdx)
-            if (ex.sampleTrackIndex < 0) throw MuxException(NO_SOUND)
+            if (ex.sampleTrackIndex < 0) {
+                part.checkReadToTheEnd(EXTRACT_FAILED)
+                throw MuxException(NO_SOUND)
+            }
             val aMedia = ex.getTrackFormat(aIdx)
             if (!canExtractAudio(mimeOf(ex, aIdx))) throw MuxException(AUDIO_UNSUPPORTED)
             val aFormat = toFormat(aMedia)
@@ -932,6 +941,7 @@ object StreamMuxer {
                     lastUs = t
                     ex.advance()
                 }
+                part.checkReadToTheEnd(EXTRACT_FAILED)
                 if (!wroteSample) throw MuxException(NO_SOUND)
                 if (endsTooEarly(lastUs, durationOf(aMedia))) throw MuxException(EXTRACT_FAILED)
                 muxer.finish()
