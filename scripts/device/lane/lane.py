@@ -2867,7 +2867,11 @@ def at_transfers(p):
     if not p.pid():
         p.launch()
     p.action('open', {'route': '/'}, must=False)
-    where_it_opened(p, 60)
+    # The dump of 1.7 does not say where it is. There the screen is read, while nothing on it changes yet.
+    if route_of(p):
+        where_it_opened(p, 60)
+    else:
+        p.ready()
 
 
 def where_it_opened(p, seconds):
