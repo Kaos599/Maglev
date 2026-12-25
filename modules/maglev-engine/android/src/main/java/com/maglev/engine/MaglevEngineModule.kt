@@ -1033,6 +1033,7 @@ class MaglevEngineModule : Module() {
             Prop("popupBlockHosts") { view: MaglevBrowserView, hosts: List<String> -> view.setPopupBlockHosts(hosts) }
             Prop("redirectBlockHosts") { view: MaglevBrowserView, hosts: List<String> -> view.setRedirectBlockHosts(hosts) }
             Prop("redirectAllowPairs") { view: MaglevBrowserView, pairs: List<List<String>> -> view.setRedirectAllowPairs(pairs) }
+            Prop("allImages") { view: MaglevBrowserView, value: Boolean -> view.setAllImages(value) }
             Prop("textZoom") { view: MaglevBrowserView, value: Int -> view.setTextZoom(value) }
             Prop("mediaInspection") { view: MaglevBrowserView, value: Boolean -> view.mediaInspection = value }
             Prop("privateMode") { view: MaglevBrowserView, value: Boolean -> view.setPrivateMode(value) }
@@ -1066,6 +1067,7 @@ class MaglevEngineModule : Module() {
             AsyncFunction("clearSiteStorage") { view: MaglevBrowserView -> view.clearSiteStorage() }
             AsyncFunction("findInPage") { view: MaglevBrowserView, query: String, promise: Promise -> view.findInPage(query, promise) }
             AsyncFunction("findNext") { view: MaglevBrowserView, forward: Boolean, promise: Promise -> view.findNext(forward, promise) }
+            AsyncFunction("savePage") { view: MaglevBrowserView -> view.savePage() }
             AsyncFunction("clearFind") { view: MaglevBrowserView, promise: Promise -> view.clearFind(promise) }
 
             OnViewDidUpdateProps { view: MaglevBrowserView -> view.applyProps() }

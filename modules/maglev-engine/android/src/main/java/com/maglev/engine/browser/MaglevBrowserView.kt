@@ -10,6 +10,7 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
@@ -20,6 +21,8 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Message
 import android.os.SystemClock
+import android.print.PrintAttributes
+import android.print.PrintManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.view.ContextThemeWrapper
@@ -116,6 +119,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     private val archiveHandoff = ArchiveHandoff()
     // Headers of recent page requests, for playlists found later by their response type (StreamSniff).
     private val recentHeaders = RecentRequestHeaders()
+    private val posted = SentRequests()
     private val tracker = FoundTracker(askedAt = { recentHeaders.get(it)?.asked })
     // Numbers the page's requests, so Files can tell a main playlist from its qualities whatever is recognised first.
     private val requestsSeen = AtomicLong()
@@ -171,6 +175,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     @Volatile private var adBlock = true
     @Volatile private var allowHosts: List<String> = emptyList()
     private var desktopMode = false
+    private var allImages = false
     // 28: text size in percent, 50..200. Applied again to every WebView this view creates.
     private var textZoom = 100
     // Third-party cookies are blocked unless the user turns "Block cookies from other sites" off.
@@ -391,6 +396,9 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     private var restoreTried = false
     @Volatile private var pageForgotten = false
 
+    // Save as PDF: the last save of a page in this tab. Main thread.
+    private var saving: PageSave? = null
+
     // Fullscreen video.
     private var customView: View? = null
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
@@ -574,6 +582,13 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         applyDesktopMode(webView)
         if (queuedTraversal == pageCallbacks.generation) return
         if (idle && historyMode.canReload(webView.copyBackForwardList().currentIndex, webView.url)) reloadMainFrame()
+    }
+
+    /** "Show all images" in the Files list. A page on screen is scanned again at once. */
+    fun setAllImages(value: Boolean) {
+        if (value == allImages) return
+        allImages = value
+        scan()
     }
 
     /** 28: text size in percent. Clamped to 50..200. Pinch zoom is separate and stays on. */
@@ -932,6 +947,39 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         findActive = false
         webView.clearMatches()
         promise.resolve(null)
+    }
+
+    /**
+     * Save as PDF: gives this page to Android's print screen, where the person picks Save as PDF and a place. Answers one
+     * of [SavePage]'s words and never throws. The WebView stays on screen behind the print screen; its own docs suggest
+     * hiding it meanwhile, but a print screen that ends without saying so would leave the page hidden for good.
+     * https://developer.android.com/reference/android/webkit/WebView#createPrintDocumentAdapter(java.lang.String)
+     */
+    fun savePage(): String {
+        val refused = SavePage.refusal(page = !destroyed && canScan(webView), loading = !destroyed && loading, saving = saving?.open == true)
+        if (refused != null) return refused
+        val activity = appContext.currentActivity ?: return SavePage.FAILED
+        if (!activity.packageManager.hasSystemFeature(PackageManager.FEATURE_PRINTING)) return SavePage.NO_PRINT
+        // PrintManager opens its screen only from an activity: https://developer.android.com/reference/android/print/PrintManager
+        val prints = activity.getSystemService(Context.PRINT_SERVICE) as? PrintManager ?: return SavePage.NO_PRINT
+        val save = PageSave()
+        val watch = SavePageWatch(activity, save)
+        saving = save
+        return try {
+            watch.start()
+            val name = SavePage.fileName(if (titleStale) null else webView.title, webView.url)
+            val adapter = SavePageAdapter(webView.createPrintDocumentAdapter(name), save)
+            val job = prints.print(SavePage.jobName(name, privateMode), adapter, PrintAttributes.Builder().build())
+            if (job != null) return SavePage.OPENED
+            watch.stop()
+            save.ended()
+            SavePage.FAILED
+        } catch (e: RuntimeException) {
+            Log.w("MaglevBrowserView", "The print screen didn't open: ${e.javaClass.simpleName}")
+            watch.stop()
+            save.ended()
+            SavePage.FAILED
+        }
     }
 
     fun setActive(value: Boolean) {
@@ -1407,7 +1455,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
 
     fun scan() {
         if (destroyed || !canScan(webView)) return
-        webView.evaluateJavascript(PageScan.scanScript(nonce.ifEmpty { newNonce() }), null)
+        webView.evaluateJavascript(PageScan.scanScript(nonce.ifEmpty { newNonce() }, allImages), null)
         if (mediaHitJs.isNotEmpty()) webView.evaluateJavascript(mediaHitJs, null)
         webView.evaluateJavascript(PageScan.RESCAN_JS, null)
     }
@@ -1676,6 +1724,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
 
     private fun tearDown(w: WebView) {
         archiveHandoff.clear()
+        saving?.pageGone()
+        saving = null
         requestView = null
         frameScanners.clear()
         sniffers.clear()
@@ -1878,6 +1928,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             newNonce()
             tracker.clear()
             recentHeaders.clear()
+            posted.clear()
             streamFound = false
             blobOwed = false
             lockedSeen = false
@@ -1949,7 +2000,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     private fun injectScripts(view: WebView) {
         applyViewport(view)
         // Main frame only: evaluateJavascript does not reach sub-frames.
-        if (canScan(view)) view.evaluateJavascript(PageScan.scanScript(nonce.ifEmpty { newNonce() }), null)
+        if (canScan(view)) view.evaluateJavascript(PageScan.scanScript(nonce.ifEmpty { newNonce() }, allImages), null)
         injectPageTools(view)
     }
 
@@ -2228,6 +2279,10 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             if (!legacySniff && tracker.names(url, m.names)) scheduleFlush()
             return
         }
+        if (m.media == "pdf") {
+            onPdfLoaded(url)
+            return
+        }
         if (m.media != null) {
             onMediaLoaded(url, m.media)
             return
@@ -2284,6 +2339,20 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         scripted[item.id] = ScriptedFile(reply, seen.whole)
         tracker.setPageUserAgents(null, currentUserAgent)
         // The frame looks once, so Scan again needs its own copy.
+        synchronized(sniffed) { if (sniffed.size < MAX_SNIFFED) sniffed.add(item) }
+        if (tracker.add(item)) scheduleFlush()
+    }
+
+    /** A PDF that a viewer in the page fetched. Its address may not end in .pdf; the type is what the server answered. */
+    private fun onPdfLoaded(url: String) {
+        // The page sent something to get it (a form). Asking again without that gives another file, so it is no download.
+        // A request Maglev never saw (a service worker's) could be one of those too.
+        if (loadFailed || url in posted) return
+        val seen = recentHeaders.get(url) ?: return
+        val ua = seen.userAgent ?: currentUserAgent.takeIf { it.isNotEmpty() }
+        val c = FoundClassifier.classifyPage(url) ?: PageScan.PDF
+        val item = FoundClassifier.item(url, c, "page", curUrl, curTitle, mime = PageScan.PDF_MIME, referer = seen.referer, userAgent = ua, noReferer = seen.referer == null, asked = seen.asked) ?: return
+        // The page lists a load once, so Scan again needs its own copy.
         synchronized(sniffed) { if (sniffed.size < MAX_SNIFFED) sniffed.add(item) }
         if (tracker.add(item)) scheduleFlush()
     }
@@ -2902,6 +2971,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 val accepted = if (request.isForMainFrame) {
                     mainRequests.filtered(navigation, url, request.requestHeaders, pageNonce == nonce, loadFailed)
                 } else pageNonce == nonce && !loadFailed
+                if (accepted) posted.note(request.method, url)
                 if (accepted) {
                     if (navigation != null && request.isForMainFrame && request.method == "GET") {
                         val headers = request.requestHeaders.orEmpty()
@@ -3157,12 +3227,14 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 else -> "other"
             }
             archiveHandoff.clear()
+            saving?.pageGone()
             // The page that failed has no files. The last page can keep reporting until something replaces it (its
             // scan, its own requests), so what it found is forgotten and nothing more is taken until the next load.
             synchronized(tracker) {
                 newNonce()
                 tracker.clear()
                 recentHeaders.clear()
+                posted.clear()
                 mainRequests.expect(null)
                 loadFailed = true
                 // The bar must end on an error: nothing more arrives for a load that never got a page.
@@ -3191,6 +3263,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             // The address WebView itself reports for the typed load (after its own rewriting and any redirects) is the typed
             // file's too; older WebViews report this page start even for a load that turns into a download.
             if (typedLoad && url != null) typedUrls += typedKey(url)
+            // A print screen still open for the last page must not save this one under its name.
+            saving?.pageGone()
             // A new load ends the last refusal; its own certificate error, if any, comes after this.
             sslRefusedUrl = null
             val freshLoad = !redirectInFlight

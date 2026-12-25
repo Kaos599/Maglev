@@ -11,7 +11,7 @@ name: browser-menu
 - extendedWaitUntil:
     visible: ".*test-videos\\.co\\.uk.*"
     timeout: 60000
-# The menu: five icons (Files, Bookmark, Reload, Share, Block ads) and six rows, all on screen without scrolling.
+# The menu: five icons (Files, Bookmark, Reload, Share, Block ads) and seven rows, all on screen without scrolling.
 - tapOn: "More"
 - assertNotVisible: "This page" # the menu has no title (Sheet hideTitle)
 - assertVisible: "Files.*" # icon row: pageMenuCopy in constants/copy.ts
@@ -21,6 +21,7 @@ name: browser-menu
 - assertVisible: "Bookmark"
 - assertVisible: "Share"
 - assertVisible: "Find in page"
+- assertVisible: "Save as PDF"
 - assertVisible: "Desktop site"
 - assertVisible: "Site settings"
 - assertVisible: "Bookmarks"

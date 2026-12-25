@@ -729,6 +729,60 @@ class FoundClassifierTest {
         assertEquals(listOf(frame.id), tracker.drainRemoved())
     }
 
+    @Test fun aFileThatAnsweredAFormIsKnown() {
+        val sent = SentRequests(cap = 2)
+        val pdf = "https://site.test/statement?id=5"
+        sent.note("GET", pdf)
+        sent.note("HEAD", pdf)
+        sent.note(null, pdf)
+        assertFalse("a viewer that looks first sends nothing along", pdf in sent)
+        sent.note("POST", "$pdf#page=2")
+        assertTrue(pdf in sent)
+        sent.note("POST", "https://site.test/a")
+        sent.note("PUT", "https://site.test/b")
+        assertTrue("the newest are kept", "https://site.test/b" in sent)
+        assertFalse(pdf in sent)
+        sent.clear()
+        assertFalse("https://site.test/b" in sent)
+    }
+
+    private fun small(i: Int) = it(i).copy(id = "small$i", kind = "image", source = "page-more")
+
+    @Test fun aSmallPictureNeverTakesAFilesPlace() {
+        val t = FoundTracker(cap = 3)
+        (1..3).forEach { n -> t.add(it(n).copy(source = "page")) }
+        assertFalse("a full list takes no small picture", t.add(small(1)))
+        assertEquals(listOf(it(1).id, it(2).id, it(3).id), t.drain().map { row -> row.id })
+        assertTrue(t.drainRemoved().isEmpty())
+
+        t.clear()
+        t.add(it(1).copy(source = "page"))
+        t.add(small(1))
+        t.add(small(2))
+        t.drain()
+        t.add(it(2).copy(source = "page"))
+        assertEquals("the older file stays", listOf("small1"), t.also { x -> x.drain() }.drainRemoved())
+        assertFalse("and the picture does not come back while the list is full", t.add(small(1)))
+    }
+
+    @Test fun aPageAddsOnlySoManySmallPictures() {
+        val t = FoundTracker()
+        for (n in 1..250) t.add(small(n))
+        assertEquals(200, t.size())
+        assertTrue("files still get in", t.add(it(1)))
+    }
+
+    @Test fun aBackgroundThePageThenShowsIsAPictureLikeAnyOther() {
+        val t = FoundTracker()
+        t.add(small(1).copy(width = null, height = null))
+        t.drain()
+        assertTrue(t.add(small(1).copy(source = "page", width = 1600, height = 900)))
+        val row = t.drain().single()
+        assertEquals(listOf("page", 1600, 900), listOf(row.source, row.width, row.height))
+        assertFalse("and stays one", t.add(small(1).copy(width = null, height = null)))
+        assertEquals("page", t.snapshot().single().source)
+    }
+
     @Test fun rescanOfAFullPageChangesNothing() {
         val tracker = FoundTracker(cap = 2)
         val page = (1..3).map { n -> it(n).copy(source = "page") }
@@ -980,6 +1034,14 @@ class FoundClassifierTest {
         val file = rows("""{"u":"https://cdn.test/720.mp4","t":"video","m":"application/vnd.apple.mpegurl"}""").single()
         assertNull("a named file stays that file", file.stream)
         assertEquals("mp4", file.ext)
+        val pdf = rows("""{"u":"https://cdn.test/view?id=5","t":"pdf"}""").single()
+        assertEquals("a PDF by its type", listOf("document", "pdf", "application/pdf"), listOf(pdf.kind, pdf.ext, pdf.mime))
+        val app = rows("""{"u":"https://cdn.test/setup.exe","t":"pdf"}""").single()
+        assertTrue("an app called a PDF keeps its warning", app.installer && app.mime == null)
+        val icon = rows("""{"u":"https://cdn.test/icon.png","t":"more-image","w":64,"h":64}""").single()
+        assertEquals("a small picture is marked, so the screen can leave it out", listOf("image", "page-more"), listOf(icon.kind, icon.source))
+        assertEquals("pdf", StreamSniff.parse("""{"n":"A","t":"c","u":"https://cdn.test/view?id=5"}""", "A")!!.media)
+        assertNull(StreamSniff.parse("""{"n":"A","t":"c","u":"blob:https://cdn.test/9"}""", "A"))
         assertTrue("a link takes no type from the page", rows("""{"u":"https://cdn.test/9921","t":"link","m":"application/dash+xml"}""").isEmpty())
     }
 

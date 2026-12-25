@@ -16,6 +16,7 @@ Type an address or search words in the bar, or tap it to pick a bookmarked or re
 - Pull down on a page to reload it.
 - Tabs can be grouped, and a group collapses into one row.
 - **Find in page**, **Desktop site** and text size live in the page menu and browser settings.
+- **Save as PDF** in the page menu opens Android's print screen for the page. Pick **Save as PDF** there, then a folder. The file is named after the page. Wait for the page to load first, and scroll down once on pages that load as you scroll.
 - **Dark pages** darkens sites that only have a light look.
 - Set your own search engine, such as SearXNG or Kagi, in **Settings → Browser → General**.
 
@@ -23,14 +24,14 @@ Type an address or search words in the bar, or tap it to pick a bookmarked or re
 
 Play a video on a page, then open **Find videos** and tap the video to pick a quality or download it. A site that sends the video in small stream pieces is combined into one playable file when it finishes. DRM-protected streams cannot be saved.
 
-Long-press a video or a link for a direct menu too. Files a page offers land in the **Files** list, where you can add them one at a time or together. Downloads keep the page's cookies and referrer, so sites that check where a file came from still work.
+Long-press a video or a link for a direct menu too. Files a page offers land in the **Files** list, where you can add them one at a time or together. A PDF shown inside a page is listed too, whatever its address looks like. Downloads keep the page's cookies and referrer, so sites that check where a file came from still work.
 
 In the **Files** list:
 
 - **Scan again** (the circular arrow at the top) looks for files the page added since. Nothing listed goes away, and your order, filters and ticks stay. **Show** takes you to the new files, which are marked **New**. Files you removed stay removed, unless the list is empty.
 - **Select**, then **Select all**, ticks everything your filters show. Streams, apps, files already in Transfers and, with a size limit on, files of unknown size are left out. Tap **Why?** to see how many of each.
 - **Add to queue** puts the ticked files in Transfers under **Not started**, in your usual folder. **Download** lets you check names and the folder first. Many files are fine: they start a few at a time, as set in **Downloads at once**.
-- **Sort and filter** sorts by size, newest, name or the order the files were found in.
+- **Sort and filter** sorts by size, newest, name or the order the files were found in. Turn on **All images** there to list small pictures and page backgrounds too, in this tab.
 
 One page can list 500 files. After that, new files push out the oldest.
 

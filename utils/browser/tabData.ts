@@ -22,6 +22,8 @@ export type TabData = {
   refusedDevices?: Readonly<Record<string, string>>;
   /** The Files list's filters, search and ticks. */
   files: FilesView;
+  /** "Show all images" is on: small pictures and page backgrounds are in the list. Kept until it is turned off or the tab closes. */
+  allImages?: boolean;
   blocked: number;
   crashed: boolean;
   refused: 'ssl' | 'local' | null;

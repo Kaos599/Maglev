@@ -47,7 +47,10 @@ object PageScan {
     const val MAX_ENTRIES = 300
     const val MAX_URL_CHARS = 2048
     const val MAX_UA_CHARS = 512
-    private val types = setOf("video", "audio", "image", "meta-image", "meta-video", "link")
+    private val types = setOf("video", "audio", "image", "meta-image", "meta-video", "link", "pdf", "more-image")
+    const val PDF_MIME = "application/pdf"
+    /** What a file is when only its type, not its address, says that it is a PDF. */
+    internal val PDF = Classified("document", "pdf", null, false)
 
     /**
      * Installs the scan: finds media, large images, og tags and file links; reads what the page says about its own
@@ -441,6 +444,34 @@ $scanExtra
         var href = els[i].getAttribute('href');
         if (href && FILE.test(href)) push(list, href, 'link');
       }
+      // WebView has no PDF viewer, so an embedded PDF is never asked for: only the page's own word tells it is there.
+      els = document.querySelectorAll('embed[type="application/pdf" i],object[type="application/pdf" i],a[type="application/pdf" i]');
+      for (i = 0; i < els.length && i < 50; i++) push(list, els[i].getAttribute('src') || els[i].getAttribute('data') || els[i].getAttribute('href'), 'pdf');
+      // "Show all images": the pictures left out above as too small, and what the page paints as a background. They come
+      // last and take no place in the page's own allowance, so a page full of icons can't push out a file.
+      if (window.__maglevAllImages) {
+        var more = 0, once = {};
+        var extra = function(u, w, h){
+          var had = count, k = mediaKey('more-image', abs(u));
+          // A page repeats one icon hundreds of times. It takes one place.
+          if (!u || once[k] || more >= 200 || sent[mediaKey('image', abs(u))] || sent[mediaKey('meta-image', abs(u))]) return;
+          once[k] = true;
+          push(list, u, 'more-image', w, h);
+          if (sent[k]) more++;
+          count = had;
+        };
+        els = document.images;
+        for (i = 0; i < els.length && i < 1000; i++) {
+          m = els[i];
+          if (m.naturalWidth > 1 && m.naturalHeight > 1 && (m.naturalWidth < 200 || m.naturalHeight < 200)) extra(best(m.srcset) || m.currentSrc || m.src, m.naturalWidth, m.naturalHeight);
+        }
+        // Looking at every element costs time on each change of the page, so a hidden tab waits until it is shown.
+        els = document.hidden ? [] : document.querySelectorAll('body,body *');
+        for (i = 0; i < els.length && i < 2000 && more < 200; i++) {
+          var bg = getComputedStyle(els[i]).backgroundImage, address = /url\((["']?)(.*?)\1\)/g, hit;
+          if (bg && bg !== 'none') while ((hit = address.exec(bg))) extra(hit[2]);
+        }
+      }
     }
     if ($frame) finishFrame(list);
     else {
@@ -460,13 +491,15 @@ $after
     document.addEventListener('loadedmetadata', schedule, true);
     window.addEventListener('load', schedule);
     window.addEventListener('resize', schedule);
+    document.addEventListener('visibilitychange', function(){ if (window.__maglevAllImages && !document.hidden) schedule(); });
     // At document start the root may not exist yet: watch from the moment it does.
     if (document.documentElement) watch();
     else document.addEventListener('DOMContentLoaded', function(){ watch(); schedule(); });
   } catch (e) {}
 """
     }
-    fun scanScript(nonce: String): String = mainScript(nonce)
+    /** [allImages] is "Show all images": small pictures and backgrounds are reported too. Every scan of the page reads it. */
+    fun scanScript(nonce: String, allImages: Boolean = false): String = "window.__maglevAllImages = $allImages;" + mainScript(nonce)
 
     /** Runs the scan again and resends everything (new items only reach JS; the tracker dedupes). */
     const val RESCAN_JS = "if (window.__maglevScanNow) window.__maglevScanNow(true);"
@@ -522,10 +555,12 @@ $after
             "audio" -> FoundClassifier.classifyPage(e.url, "audio")
             "image" -> if (e.width >= 200 && e.height >= 200) FoundClassifier.classifyPage(e.url, "image") else null
             "meta-image" -> FoundClassifier.classifyPage(e.url, "image")
+            "more-image" -> FoundClassifier.classifyPage(e.url, "image")
+            "pdf" -> FoundClassifier.classifyPage(e.url) ?: PDF
             else -> FoundClassifier.classifyPage(e.url, null)
         } ?: return null
         return FoundClassifier.item(
-            e.url, c, "page", pageUrl, pageTitle, mime = e.mime,
+            e.url, c, if (e.type == "more-image") "page-more" else "page", pageUrl, pageTitle, mime = e.mime ?: PDF_MIME.takeIf { e.type == "pdf" && c.ext == "pdf" },
             width = e.width.takeIf { it > 0 }, height = e.height.takeIf { it > 0 },
             referer = referer, name = e.name, playerTitle = e.playerTitle,
         )
@@ -534,11 +569,10 @@ $after
 
 /**
  * One message from [StreamSniff.SCRIPT]: a playlist the frame fetched ([url], [mime]), a `blob:` video ([blob]), an
- * address the page lists as loaded by a video or audio element ([url], [media] says which), what the
- * frame's players play now ([playing]), the playlists that the one at [url] names ([names]), or a whole file a script
- * loaded for a player ([url], [mime], and in [whole] its size, 0 when
- * nobody said or its bytes don't agree), or that a look found a piece of a stream ([piece]),
- * or with [locked] that the frame plays something protected.
+ * address the page lists as loaded by a video or audio element ([url], [media] says which), a PDF it fetched ([media] is
+ * "pdf"), what the frame's players play now ([playing]), the playlists that the one at [url] names ([names]), or a whole
+ * file a script loaded for a player ([url], [mime], and in [whole] its size, 0 when nobody said or its bytes don't
+ * agree), or that a look found a piece of a stream ([piece]), or with [locked] that the frame plays something protected.
  */
 data class SniffMessage(
     val url: String?,
@@ -834,6 +868,10 @@ object StreamSniff {
     var owner = '', observer = null, detached = false, first = true, earlyBlob = false;
     function report(u, t, generation){
       if (!generation || generation !== owner) return;
+      if (t === 'application/pdf') {
+        if (!reported[u] && docs < 20) { reported[u] = true; docs++; send({ t: 'c', u: u, n: generation }); }
+        return;
+      }
       if (playing && TYPES[t]) playing.heard(u, t);
       if (TYPES[t] && t !== 'application/dash+xml') track(u);
       if (!TYPES[t] || reported[u] || n >= $MAX_PER_FRAME) return;
@@ -856,7 +894,7 @@ object StreamSniff {
     var lists = [], listed = {}, total = 0, named = {}, reading = false, nameReads = 0;
     var NOT_FILE = /\.(?:ts|m3u8|mpd|jpe?g|png|gif|webp|avif|svg)$/i;
     var MEDIA = /\.(?:mp4|m4v|webm|mkv|mov|avi|mp3|m4a|aac|flac|ogg|opus|wav)$/i;
-    var played = {}, loads = 0, files = 0;
+    var played = {}, loads = 0, files = 0, docs = 0;
     // The browser lists a poster as loaded by the video too, so this is only a hint: the app checks it against the
     // request it saw. A request already says what an address with a media ending is, but not that it is a whole file
     // and no piece of a stream. Those have a cap of their own, so a wall of clips leaves room for the unnamed ones.
@@ -1289,7 +1327,7 @@ object StreamSniff {
         // A previous route's request can finish after the new observer starts.
         if (since && typeof e.startTime === 'number' && e.startTime < since) continue;
         var t = String(e.contentType || '').split(';')[0].trim().toLowerCase();
-        if (TYPES[t]) {
+        if (TYPES[t] || t === 'application/pdf') {
           report(u, t, generation);
           continue;
         }
@@ -1384,7 +1422,7 @@ object StreamSniff {
       pendingHeaders = [];
       candidates = [];
       reserved = 0;
-      assets = styles = pages = xmls = loads = files = wholes = 0;
+      assets = styles = pages = xmls = loads = files = wholes = docs = 0;
       pieced = told = locked = false;
       inspect = false;
       active.forEach(function(finish){ finish(); });
@@ -1516,6 +1554,11 @@ object StreamSniff {
                 val url = o.optString("u", "")
                 if (url.length > PageScan.MAX_URL_CHARS || FoundClassifier.normalize(url) == null) return null
                 SniffMessage(url, null, false, if (o.optString("t") == "a") "audio" else "video")
+            }
+            "c" -> {
+                val url = o.optString("u", "")
+                if (url.length > PageScan.MAX_URL_CHARS || FoundClassifier.normalize(url) == null) return null
+                SniffMessage(url, PageScan.PDF_MIME, false, "pdf")
             }
             "p" -> {
                 val urls = o.optJSONArray("u") ?: return null
