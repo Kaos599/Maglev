@@ -3655,12 +3655,13 @@ def found_all_images(run):
     def image(name, side):
         data = noise_png(side, name)
         return s.url(s.add('lane-s-%s.png' % name, len(data), data=data, kind='image/png'))
-    big, small, back = image('big', 240), [image('small-%d' % n, 48) for n in range(1, 6)], image('back', 64)
-    page = '<!doctype html><title>Lane images</title><img src="%s"><p>%s<div style="width:200px;height:90px;background-image:url(%s)"></div>' % (big, ''.join('<img src="%s"> ' % u for u in small), back)
+    # Two large ones: a list with one file has no Sort and filter (FoundTray), as there is nothing to sort.
+    big, small, back = [image('big-%d' % n, 240) for n in (1, 2)], [image('small-%d' % n, 48) for n in range(1, 6)], image('back', 64)
+    page = '<!doctype html><title>Lane images</title>%s<p>%s<div style="width:200px;height:90px;background-image:url(%s)"></div>' % (''.join('<img src="%s"> ' % u for u in big), ''.join('<img src="%s"> ' % u for u in small), back)
     clean_start(p)
     s.pages['/lane-s-images.html'] = ('text/html', page.encode())
-    p.open_page(s.base + '/lane-s-images.html', 1)
-    found_says(run, 'at first only the large picture is counted', '1 file', 'found')
+    p.open_page(s.base + '/lane-s-images.html', 2)
+    found_says(run, 'at first only the large pictures are counted', '2 files', 'found')
 
     def switch(on):
         word = 'on' if on else 'off'
@@ -3672,9 +3673,9 @@ def found_all_images(run):
         picture(run, 's-all-images-' + word, 'the list with All images turned ' + word, settle=3)
         p.sh('input keyevent KEYCODE_BACK')
     switch(True)
-    found_says(run, 'All images: five small pictures and one background come too', '7 files', 'found')
+    found_says(run, 'All images: five small pictures and one background come too', '8 files', 'found')
     switch(False)
-    found_says(run, 'All images off: they go again', '1 file', 'found')
+    found_says(run, 'All images off: they go again', '2 files', 'found')
 
 
 def hold_and_drag(p, start, end):
