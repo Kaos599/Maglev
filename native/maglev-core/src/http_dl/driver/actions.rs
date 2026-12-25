@@ -981,7 +981,7 @@ impl Downloads {
     /// old network is dead, but nothing tells the transfer until a read timeout. Every working or probing download
     /// (streams included) gets its task aborted and started again at once: the transfer saves the written position, as a
     /// pause does, and resumes from it (sidecar, Range) on the new network. The save runs with the list unlocked, and the
-    /// transfer waits for it only so long (`RESTART_SYNC_WAIT`). No state change, no `paused_by`, no attempt counted.
+    /// transfer waits for it, as a resume does. No state change, no `paused_by`, no attempt counted.
     pub fn network_changed(self: &Arc<Self>) {
         let mut guard = self.inner.lock();
         let inner = &mut *guard;

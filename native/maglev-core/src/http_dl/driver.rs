@@ -69,9 +69,6 @@ const STORE_FILE: &str = "maglev-downloads.json";
 const SIDECAR_FLUSH: Duration = Duration::from_secs(2);
 /// How long the shutdown waits for the part files of the downloads it stopped to reach the storage.
 const SHUTDOWN_SYNC_WAIT: Duration = Duration::from_secs(5);
-/// How long a transfer that starts again because the network changed waits for its place to be saved: a longer wait costs
-/// more than fetching the bytes since the last periodic write (`SIDECAR_FLUSH`) again.
-const RESTART_SYNC_WAIT: Duration = Duration::from_secs(2);
 /// How long a look for the same file waits for a download that has just stopped to save where it stopped.
 const LOOKUP_SYNC_WAIT: Duration = Duration::from_secs(2);
 const REPORT_EVERY: Duration = Duration::from_millis(250);
@@ -269,8 +266,6 @@ struct StoppedAt {
     /// The offsets of every segment, when the download ran over several connections.
     segments: Option<Vec<Segment>>,
     held: u64,
-    /// The network changed and the transfer starts again at once, so it waits for this only `RESTART_SYNC_WAIT`.
-    restarts: bool,
 }
 
 impl Live {
@@ -907,7 +902,7 @@ fn persisted_page_url(url: &str) -> Option<String> {
 fn stopped_at(rec: &DlRecord, live: &Live) -> Option<StoppedAt> {
     let resumes = can_resume(rec.resumable, rec.validator.as_deref(), rec.size) && !rec.name.is_empty();
     (resumes && !live.opening && !rec.keep_pending)
-        .then(|| StoppedAt { token: live.side_epoch, segments: live.parts.as_ref().map(|p| p.snapshot()), held: rec.held, restarts: false })
+        .then(|| StoppedAt { token: live.side_epoch, segments: live.parts.as_ref().map(|p| p.snapshot()), held: rec.held })
 }
 
 /// The resume record of a download that stopped at `at`, or None to keep the one on disk: when that one is split

@@ -427,21 +427,10 @@ impl Downloads {
         let jh = self.handle.spawn(async move {
             let _turn = turn.lock().await;
             // The transfer reads its offset from the sidecar, so a stop that isn't in it yet goes there first.
-            let open = me.update(&id, |_, live| live.stopped.as_ref().map(|at| (at.token, at.restarts))).flatten();
-            if let Some((token, restarts)) = open {
+            // However slow the card is, waiting costs nothing: this transfer's own bytes have to get past the same sync.
+            if me.update(&id, |_, live| live.stopped.is_some()) == Some(true) {
                 let (d, of) = (me.clone(), id.clone());
-                let save = tokio::task::spawn_blocking(move || d.save_stop(&of));
-                if !restarts {
-                    let _ = save.await;
-                } else if tokio::time::timeout(RESTART_SYNC_WAIT, save).await.is_err() {
-                    // The save still runs, and without its stop it puts nothing in place (`save_stop`).
-                    warn!("the storage is slow: a download goes on from its last saved position on the new network");
-                    me.update(&id, |_, live| {
-                        if live.stopped.as_ref().is_some_and(|at| at.token == token) {
-                            live.stopped = None;
-                        }
-                    });
-                }
+                let _ = tokio::task::spawn_blocking(move || d.save_stop(&of)).await;
             }
             if probe {
                 me.run_probe(id).await
@@ -724,14 +713,10 @@ impl Downloads {
     }
 
     /// Forgets a failed sync, for a transfer that has gone back to the resume record: whatever the sync lost is fetched
-    /// and written again. A sync holds the note for as long as it runs, and only runs while no failure is noted. So a note
-    /// that stays taken belongs to a sync that is still going, the one of a stop given up on a slow card
-    /// (`RESTART_SYNC_WAIT`) say: there is nothing to forget, and waiting for it would hold the transfer up all the same.
-    /// Should it fail later, the new transfer stops for it, since its bytes went through that sync too.
+    /// and written again. Waits for a sync that still runs.
     pub(super) fn trust_syncs(&self, id: &str) {
-        let Some(gate) = self.update(id, |_, live| live.sync_error.clone()) else { return };
-        if let Some(mut failed) = gate.try_lock_for(Duration::from_millis(100)) {
-            *failed = None;
+        if let Some(gate) = self.update(id, |_, live| live.sync_error.clone()) {
+            *gate.lock() = None;
         }
     }
 
@@ -750,9 +735,6 @@ impl Downloads {
         }
         live.sidecar_changed();
         self.note_stop(rec, live, id);
-        if let Some(at) = live.stopped.as_mut() {
-            at.restarts = true;
-        }
     }
 
     /// Writes the sidecar of a stopped download: the part file is synced, and only then is the position saved, both with

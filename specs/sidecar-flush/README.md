@@ -64,13 +64,13 @@ stateDiagram-v2
   [*] --> Noted: the transfer is stopped, under the lock
   Noted --> Synced: list unlocked
   Synced --> Saved: the note is still there: the temp file is renamed into place
-  Noted --> Dropped: you removed it, gave a new link or started over, the sync failed, Shut down waited 5 s, or a transfer on a new network waited 2 s
+  Noted --> Dropped: you removed it, gave a new link or started over, the sync failed, or Shut down waited 5 s
   Synced --> Dropped: the same
   Saved --> [*]
   Dropped --> [*]
 ```
 
-A resumed transfer saves a note that is still open before it reads the resume file, so tapping Resume at once costs no bytes. A transfer that starts again on a new network waits for its note too, but for 2 s at most: a longer wait would cost more time than fetching the 2 s of data since the last write again.
+A resumed transfer saves a note that is still open before it reads the resume file, so tapping Resume at once costs no bytes. So does a transfer that starts again on a new network, however slow the storage is: its own bytes have to get past the same sync, so giving up would save no time and fetch the bytes since the last write again. Pause and Remove work at once meanwhile.
 
 ## Rules
 
@@ -79,7 +79,7 @@ A resumed transfer saves a note that is still open before it reads the resume fi
 | `SavedIsOnStorage` | A saved position never covers bytes that are not on storage. |
 | `NoHole` | A saved position never covers bytes the part file doesn't hold, not even after a power cut. |
 | `NoStaleSidecar` | The resume file in place never claims less than the newest one a pause, a new link or Shut down put there. |
-| `SwitchKeepsBytes` | A transfer that starts again on a new network goes on from where it stood, unless the storage was too slow or failed. |
+| `SwitchKeepsBytes` | A transfer that starts again on a new network goes on from where it stood, unless a sync failed. |
 | `RemovedStaysGone` | A removed download's resume file never comes back. |
 | `FinishedIsOnStorage` | A finished file is on storage, to the last byte. |
 | `FinishedLeavesNoRecord` | A finished file has no resume file next to it, not even from a write that started before it finished. |
@@ -112,13 +112,13 @@ One action is one stretch of code under the download list's lock (`Downloads::in
 | `TransferStagesWrite` | the same flushers inside `block_in_place`: the positions' snapshot, `sync_data`, then `Sidecar::stage` (`sidecar.rs`) over `stage_atomic` (`meta.rs`) |
 | `TransferSyncFails` | the same flushers when `sync_data` fails: `flush_side` and `flush_parts` write nothing; `fall_back_as` cuts the older sidecar to its own contiguous prefix, so it claims no more than before. `flush_side` syncs through `sync_bytes` (`dispatch.rs`), which runs one sync of a download at a time and notes a failure in `Live::sync_error` before the next one can start |
 | `TransferCommitsWrite` | `dispatch.rs` `save_side`: the check and `Staged::commit` under the lock; a dropped `Staged` deletes its temp file (`meta.rs`) |
-| `TransferStarts` | `dispatch.rs` `start_task`: the wait for `Live::turn` and `save_stop`; then `claim_part` (`publication.rs`) takes the position from the sidecar, and `prepare_part` (`transfer.rs`) or `choose_parts` (`segments.rs`) reads the sidecar. `transfer` clears `Live::sync_error` first (`trust_syncs`), and waits for no sync that still runs: a stop given up on a slow card may leave one |
+| `TransferStarts` | `dispatch.rs` `start_task`: the wait for `Live::turn` and `save_stop`; then `claim_part` (`publication.rs`) takes the position from the sidecar, and `prepare_part` (`transfer.rs`) or `choose_parts` (`segments.rs`) reads the sidecar. `transfer` clears `Live::sync_error` first (`trust_syncs`) |
 | `TransferSyncsWholeFile`, `WholeFileSyncFails` | `transfer.rs` `finish`: `sync_all` through `sync_bytes`. The last look at a link with no ETag (`finish_checked`) syncs the same way before it asks the server, and stops there when that fails |
 | `TransferFinishes` | `finish` again: `dispatch_if` for `Event::AllBytes`, then `Event::HashOk`, which renames the part file |
 | `TransferFails` | `transfer.rs` `sync_failed`: the storage's error, or the pause for a full disk, and only for the transfer that still has the download. A resumed one that waits for its turn goes back to the sidecar by itself |
 | `YouPause` | `dispatch.rs` `dispatch_if` (bumps the count with `Live::sidecar_changed`, `driver.rs`), then `note_stop` for `Effect::FlushSidecar`. A rule and a full disk take the same path |
 | `NetworkChanges` | `actions.rs` `network_changed`, for each downloading row: `note_restart` (`dispatch.rs`) bumps the count and notes the place, then `start_task`, in one lock. A row with no place to note (`stopped_at`) keeps its count, so a write on its way still lands. After a failed sync the note is there and its sync is refused, so `MaglevGivesUpStop` follows |
-| `MaglevSyncsStop`, `MaglevLandsStop`, `MaglevGivesUpStop` | `dispatch.rs` `save_stop`: `sync_data` and `Sidecar::stage` with no lock (`stop_sidecar` saves nothing when another file has the part's name), then the check of `Live::stopped` and `Staged::commit` under it. Shut down gives up in `land_stops` (`actions.rs`), and the transfer on a new network in `start_task`. The look for the same file when a link is added (`download_conflict` in `duplicates.rs`) starts none of these: `await_stops` waits for them, for that download only and for 2 s at most, then reads the sidecar in place |
+| `MaglevSyncsStop`, `MaglevLandsStop`, `MaglevGivesUpStop` | `dispatch.rs` `save_stop`: `sync_data` and `Sidecar::stage` with no lock (`stop_sidecar` saves nothing when another file has the part's name), then the check of `Live::stopped` and `Staged::commit` under it. Shut down gives up in `land_stops` (`actions.rs`). The look for the same file when a link is added (`download_conflict` in `duplicates.rs`) starts none of these: `await_stops` waits for them, for that download only and for 2 s at most, then reads the sidecar in place |
 | `YouRemove` | `dispatch_if`; the sidecar is deleted by `delete_files` (`files.rs`) and the note goes with the download's `Live` |
 | `YouGiveNewLink` | `actions.rs` `refresh_url`: the part file is synced through `sync_bytes` once the overlap was read, then the new link's sidecar is written inside `dispatch_if` |
 | `YouGiveNewLinkUnsynced` | `refresh_url` when that sync fails: the sidecar in place is written again with the new link's validator and the positions it had |
@@ -142,4 +142,4 @@ Three more writers save a position, each after its own sync and only with the co
 - Android writing the part file to storage by itself. That only makes more of it safe.
 - A rename the power cut undoes. The older sidecar is back then, and it claimed bytes that were synced before it.
 - The engine starting again in the same process after Shut down. The old flush then checks the old download list, whose count Shut down bumped, which is the `shutDown` state here.
-- A failed write or rename. Either leaves the sidecar in place as it was, and the temp file is deleted (`Staged`'s drop), so no rule can break through it. A failed sync is a step of its own: `TransferSyncFails`, `YouGiveNewLinkUnsynced`, or `MaglevGivesUpStop` for a stop.
+- A failed write or rename. Either leaves the sidecar in place as it was, and the temp file is deleted (`Staged`'s drop), so no saved byte is lost through it; after a change of network it costs fetching the bytes since the older one again. A failed sync is a step of its own: `TransferSyncFails`, `YouGiveNewLinkUnsynced`, or `MaglevGivesUpStop` for a stop.

@@ -336,29 +336,25 @@ fn a_change_of_network_syncs_the_part_file_and_then_saves_the_position() {
     }
 }
 
-// Two savers wait for a slow card: the one the change of network starts, and the new transfer's own, which comes once the
-// old transfer has let go of its turn. The transfer waits only a moment and goes on from the older record, and the late
-// saves then change nothing.
+// The card takes longer for one sync than the periodic write is apart. The new transfer waits for it, as a resumed one does:
+// its own bytes have to get past the same sync, and giving up would only fetch the bytes since the last record again. The
+// list stays unlocked, or the first look at it below would wait for ever.
 #[test]
-fn a_slow_card_holds_a_change_of_network_up_only_for_a_moment() {
+fn a_change_of_network_waits_for_a_slow_card_and_keeps_every_byte() {
     let (_rt, dir, d) = stopped_download("switch_slow", false);
-    let turn = d.update("dl_a", |_, live| live.turn.clone()).unwrap();
-    let before = turn.try_lock_owned().unwrap();
-    let (began, end) = slow_card(&d);
+    // A sync holds this for as long as the card takes.
+    let gate = d.update("dl_a", |_, live| live.sync_error.clone()).unwrap();
+    let syncing = gate.lock();
     d.network_changed();
-    began.recv_timeout(LONG).expect("the change of network never synced the part file");
-    let (began_too, end_too) = slow_card(&d);
-    drop(before);
-    began_too.recv_timeout(LONG).expect("the new transfer never looked at the open stop");
+    std::thread::sleep(Duration::from_millis(2500));
+    assert_eq!(d.update("dl_a", |_, live| live.stopped.is_some()), Some(true), "the place was given up");
     assert_eq!(saved(&dir), Some(100), "saved before the sync ended");
-    // Fails after 5 s: the card is slow until the test says otherwise.
-    stop_saved(&d, "dl_a");
-    d.dispatch("dl_a", Event::UserPause);
-    end.send(()).unwrap();
-    end_too.send(()).unwrap();
+    drop(syncing);
+    assert!(saves(&dir, 600), "the position was never saved, still {:?}", saved(&dir));
     std::thread::sleep(Duration::from_millis(200));
-    assert_eq!(saved(&dir), Some(100), "a save that was given up landed");
-    assert_eq!(temp_files(&dir), Vec::<String>::new());
+    assert_eq!(d.snapshots()[0]["downloaded"], 600, "the transfer went back to the older record");
+    assert_eq!((saved(&dir), temp_files(&dir)), (Some(600), Vec::<String>::new()));
+    d.dispatch("dl_a", Event::Remove { delete_files: true });
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -373,22 +369,6 @@ fn a_change_of_network_with_no_place_to_save_drops_no_write_on_its_way() {
     d.network_changed();
     assert_eq!(d.side_ticket("dl_a", |_| ()).unwrap().0, ticket);
     assert_eq!(d.update("dl_a", |_, live| live.stopped.is_some()), Some(false));
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-// The save of a stop on a slow card holds the note of a failed sync for as long as its sync runs. The transfer on the new
-// network has given that save up, so it must not wait for the note either.
-#[test]
-fn a_sync_that_still_runs_does_not_hold_a_change_of_network_up() {
-    let (_rt, dir, d) = stopped_download("switch_sync_runs", false);
-    let gate = d.update("dl_a", |_, live| live.sync_error.clone()).unwrap();
-    let running = gate.lock();
-    d.network_changed();
-    goes_back_to_the_record(&d);
-    drop(running);
-    std::thread::sleep(Duration::from_millis(200));
-    assert_eq!(saved(&dir), Some(100), "a save that was given up landed");
-    d.dispatch("dl_a", Event::Remove { delete_files: true });
     let _ = std::fs::remove_dir_all(&dir);
 }
 

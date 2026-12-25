@@ -55,7 +55,7 @@ VARIABLES
   wsnap,      \* the bytes the periodic write claims
   stop,       \* Live::stopped: where a pause or Shut down stopped the transfer, not in the sidecar yet; NoStop = none
   switched,   \* bytes the part file held when the network changed, until the transfer runs again; 0 = none, or the place
-              \* was given up because the storage was too slow or failed
+              \* was given up because a sync failed
   landing,    \* the stops whose part is synced and whose sidecar is staged, waiting for the lock
   youngTemps, \* a kill left temp files in the folder, younger than the sweep's minimum age
   oldTemps,   \* a kill left temp files in the folder, older than the sweep's minimum age
@@ -273,12 +273,13 @@ MaglevLandsStop ==
   /\ justSwept' = FALSE
   /\ UNCHANGED <<engine, listed, st, task, epoch, written, synced, removed, Writer, switched, Temps, Fault>>
 
-\* The part file could not be synced, or Shut down waited long enough: the stop is given up and the sidecar in place,
-\* which claims fewer bytes, stays.
+\* The part file could not be synced, a sync before this one failed, or Shut down waited long enough: the stop is given up
+\* and the sidecar in place, which claims fewer bytes, stays. While Maglev is up nothing else gives a stop up, however slow
+\* the storage is.
 MaglevGivesUpStop ==
   /\ engine # "dead" /\ stop # NoStop
   /\ stop' = NoStop
-  /\ SyncFails \/ UNCHANGED Fault
+  /\ SyncFails \/ ((failed \/ engine = "shutDown") /\ UNCHANGED Fault)
   /\ switched' = 0
   /\ justSwept' = FALSE
   /\ UNCHANGED <<engine, listed, st, task, epoch, written, synced, saved, lastEvent, removed, Writer, landing, Temps>>
@@ -297,8 +298,8 @@ YouPause ==
 
 \* The phone goes from one network to another, say from mobile data to Wi-Fi: the connections of the old one are dead, so
 \* the transfer stops and starts again at once, with no pause. It notes its place like a pause does, and TransferStarts
-\* waits for that to land, or for MaglevGivesUpStop when the storage is slow or a sync has failed: then the transfer goes
-\* on from the older sidecar. In "switchNoSave" it notes nothing.
+\* waits for that to land, or for MaglevGivesUpStop when a sync has failed: then the transfer goes on from the older
+\* sidecar. In "switchNoSave" it notes nothing.
 NetworkChanges ==
   /\ engine = "up" /\ listed /\ st = "running" /\ task
   /\ IF DESIGN = "switchNoSave"
@@ -455,7 +456,7 @@ NoHole == saved <= written
 NoStaleSidecar == listed => saved >= lastEvent
 
 \* A transfer that starts again because the network changed goes on from where it stood: no byte is fetched twice, unless
-\* the storage was too slow or failed. It starts once no stop is open, so the sidecar must hold the place by then.
+\* a sync failed. It starts once no stop is open, so the sidecar must hold the place by then.
 SwitchKeepsBytes == (~task /\ stop = NoStop) => saved >= switched
 
 \* A removed download's sidecar never comes back.
