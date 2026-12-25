@@ -1483,6 +1483,9 @@ mod tests {
         Limit(usize),
         /// Like Slow, but the first this-many closed-range requests get 429 + `Retry-After: 1`, whatever is running.
         RefuseFirst(usize),
+        /// Like Limit, but only for this many milliseconds after the first part request: a server that was busy, or
+        /// that another download of the same host was using up, and then has room again.
+        LimitAtFirst(usize, u64),
         /// Every body (ranged or not) sends 1 MiB at a network-like pace (64 KiB per 50 ms, so progress is reported),
         /// goes silent for 5 s, then sends the rest at full speed.
         Gap,
@@ -1490,6 +1493,8 @@ mod tests {
         RefuseMobile,
         /// Parts come at full speed, except through the Boost relay: 64 KiB per 200 ms.
         SlowMobile,
+        /// Parts come at full speed, except the one that starts the file: 64 KiB per 200 ms until it is cut.
+        SlowFirst,
     }
 
     #[derive(Default)]
@@ -1509,6 +1514,8 @@ mod tests {
         admitted: AtomicUsize,
         /// 429s sent.
         refused: AtomicUsize,
+        /// When the first part was asked for.
+        first_part: Mutex<Option<Instant>>,
     }
 
     struct Admitted(Arc<Stats>);
@@ -1602,8 +1609,17 @@ mod tests {
             sock.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await?;
             return sock.shutdown().await;
         }
+        let busy = match mode {
+            Mode::Limit(n) => Some(n),
+            Mode::LimitAtFirst(n, ms) if part => {
+                let first = *st.first_part.lock().get_or_insert_with(Instant::now);
+                (first.elapsed() < Duration::from_millis(ms)).then_some(n)
+            }
+            _ => None,
+        };
         let too_many = match mode {
-            Mode::Limit(n) if part => {
+            Mode::Limit(_) | Mode::LimitAtFirst(..) if part && busy.is_some() => {
+                let n = busy.unwrap_or(0);
                 if st.admitted.fetch_add(1, Ordering::SeqCst) >= n {
                     st.admitted.fetch_sub(1, Ordering::SeqCst);
                     true
@@ -1642,7 +1658,7 @@ mod tests {
             WifiNow(st.clone())
         });
         let (start, mut at, end) = (from as usize, from as usize, to as usize + 1);
-        let slow = matches!(mode, Mode::Slow | Mode::Limit(_) | Mode::RefuseFirst(_) | Mode::RefuseMobile);
+        let slow = matches!(mode, Mode::Slow | Mode::Limit(_) | Mode::LimitAtFirst(..) | Mode::RefuseFirst(_) | Mode::RefuseMobile);
         let mut gapped = false;
         while at < end {
             let next = (at + 64 * 1024).min(end);
@@ -1656,7 +1672,7 @@ mod tests {
             if slow || (mode == Mode::Gap && !gapped) {
                 pause(&mut sock, Duration::from_millis(50)).await?;
             }
-            if mode == Mode::SlowMobile && mobile {
+            if (mode == Mode::SlowMobile && mobile) || (mode == Mode::SlowFirst && part && start == 0) {
                 pause(&mut sock, Duration::from_millis(200)).await?;
             }
             if mode == Mode::Gap && !gapped && at - start >= 1024 * 1024 {
@@ -1967,6 +1983,25 @@ mod tests {
         assert!(asked.iter().all(|r| plan.contains(r)), "{asked:?}");
         assert!(plan.iter().all(|r| asked.contains(r)), "{asked:?}");
         assert_eq!(asked.len(), plan.len() + refused, "{asked:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The server takes one part of four, then has room again. A refusal lowers the number of connections, but not for
+    /// good: once parts finish with no new refusal, the download tries one more, up to the setting.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[ignore = "fails today: a refusal lowers the number of connections for the rest of the run"]
+    async fn a_download_opens_more_connections_again_once_the_server_has_room() {
+        let dir = tmpdir("room-again");
+        let data = Arc::new(sample(BIG));
+        let (port, stats) = serve(data.clone(), Mode::LimitAtFirst(1, 1000)).await;
+        let d = manager(&dir);
+        d.add(&format!("http://127.0.0.1:{port}/big.bin"), r#"{"segments":4}"#).unwrap();
+        wait_for(&d, "finished").await;
+        assert_eq!(std::fs::read(dir.join("big.bin")).unwrap(), *data);
+        assert_one_writer(&stats);
+        assert!(stats.refused.load(Ordering::SeqCst) >= 1, "the server never refused a part");
+        let most = stats.wifi_max.load(Ordering::SeqCst);
+        assert!(most >= 2, "stayed at {most} connection after the server had room again");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2429,6 +2464,28 @@ mod tests {
         assert_eq!(closed_ranges(&stats), want);
         assert_eq!(mobile_requests(&stats), 0);
         boost_reset();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// With no part waiting, a Wi-Fi connection that is done takes over the rest of a part that is seconds behind, as
+    /// it does for a slow mobile part. Otherwise the slowest connection alone decides when the file is there.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[ignore = "fails today: only a slow mobile part is cut, so a finished Wi-Fi connection stays idle"]
+    async fn a_slow_wifi_part_is_cut_at_the_tail_and_its_rest_goes_to_a_free_connection() {
+        let dir = tmpdir("wifi-tail");
+        let data = Arc::new(sample(16 * 1024 * 1024 + 5));
+        let (port, stats) = serve(data.clone(), Mode::SlowFirst).await;
+        let d = manager(&dir);
+        d.add(&format!("http://127.0.0.1:{port}/big.bin"), r#"{"segments":2}"#).unwrap();
+        wait_for(&d, "finished").await;
+        assert_eq!(std::fs::read(dir.join("big.bin")).unwrap(), *data);
+        assert_one_writer(&stats);
+        let first = plan_split(data.len() as u64, 2)[0].clone();
+        let asked = closed_ranges(&stats);
+        assert!(
+            asked.iter().any(|&(a, b)| b == first.end && a > first.start),
+            "no other connection took the rest of {first:?}: {asked:?}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

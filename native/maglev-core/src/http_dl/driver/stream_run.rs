@@ -1683,6 +1683,9 @@ mod tests {
         wifi_asked: AtomicUsize,
         wifi_now: AtomicUsize,
         wifi_max: AtomicUsize,
+        /// The second segment takes 2 s to begin, and how many segments had been asked for when it did.
+        slow_second: std::sync::atomic::AtomicBool,
+        asked_behind_slow: AtomicUsize,
     }
 
     struct WifiOne(Arc<HlsStats>);
@@ -1741,11 +1744,15 @@ mod tests {
         // A little time per segment, so several are in flight at once. When mobile data is refused, Wi-Fi's third and
         // fourth requests take long enough to still be open when the refusal comes.
         let asked = if mobile { 0 } else { st.wifi_asked.fetch_add(1, Ordering::SeqCst) };
-        let wait = if refuse_mobile && (2..4).contains(&asked) { 1500 } else { 120 };
+        let slow = n == 1 && st.slow_second.load(Ordering::SeqCst);
+        let wait = if slow { 2000 } else if refuse_mobile && (2..4).contains(&asked) { 1500 } else { 120 };
         // A request the app gave up on ends here, so it is not counted as open.
         tokio::select! {
             _ = tokio::time::sleep(Duration::from_millis(wait)) => {}
             r = sock.read(&mut tmp) => if matches!(r, Ok(0) | Err(_)) { return Ok(()) },
+        }
+        if slow {
+            st.asked_behind_slow.store(st.wifi_asked.load(Ordering::SeqCst), Ordering::SeqCst);
         }
         let body = piece(n);
         let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: video/mp2t\r\nConnection: close\r\n\r\n", body.len());
@@ -1868,6 +1875,42 @@ mod tests {
         // The segment given back is the next to write while two Wi-Fi requests are open: it still waits for a slot.
         assert!(stats.wifi_max.load(Ordering::SeqCst) <= 2, "Wi-Fi went past its two fetches");
         boost_reset();
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// One slow segment holds one request, not all of them: the ones behind it that have arrived wait in memory, and
+    /// their requests go to the next segments. The file is still written in order, and no more requests than the
+    /// setting are ever open.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[ignore = "fails today: a segment that has arrived keeps its request slot until every earlier one is written"]
+    async fn segments_that_arrived_behind_a_slow_one_free_their_requests() {
+        let _g = crate::boost::test_lock();
+        boost_reset();
+        let d = dir("hls-slow-second");
+        let (port, stats) = serve_hls(false).await;
+        stats.slow_second.store(true, Ordering::SeqCst);
+        let m = Downloads::build(tokio::runtime::Handle::current(), None, &d, &d, None, vec![]);
+        let opts = r#"{"stream":{"kind":"hls","variantId":"v0"},"stream_chunks":2}"#;
+        m.add(&format!("http://127.0.0.1:{port}/index.m3u8"), opts).unwrap();
+        let t0 = Instant::now();
+        let snap = loop {
+            let cur = m.snapshots().first().cloned().unwrap_or(Value::Null);
+            if cur["state"] == "finished" {
+                break cur;
+            }
+            if cur["state"] == "verifying" && cur["mux_needed"] == true {
+                m.finish_mux(cur["id"].as_str().unwrap(), false, None).unwrap();
+                continue;
+            }
+            assert!(cur["state"] != "error", "stream failed: {cur}");
+            assert!(t0.elapsed() < Duration::from_secs(60), "timed out: {cur}");
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        };
+        assert_eq!(std::fs::read(d.join(snap["name"].as_str().unwrap())).unwrap(), whole_stream());
+        assert!(stats.wifi_max.load(Ordering::SeqCst) <= 2, "more requests open than the setting");
+        // The first, the slow second, and more than the one segment that fits beside it today.
+        let asked = stats.asked_behind_slow.load(Ordering::SeqCst);
+        assert!(asked >= 4, "only {asked} segments were asked for while the second one was slow");
         let _ = std::fs::remove_dir_all(&d);
     }
 
