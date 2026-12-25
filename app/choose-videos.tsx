@@ -78,7 +78,7 @@ function PickerView({ url, privateOpen, onClose }: { url: string; privateOpen: b
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const router = useRouter();
   const [prefs] = useBrowserPrefs();
-  const [phase, setPhase] = useState<'reading' | 'ready' | 'error'>('reading');
+  const [phase, setPhase] = useState<'updating' | 'reading' | 'ready' | 'error'>('reading');
   const [error, setError] = useState('');
   const [errorCode, setErrorCode] = useState<string | null>(null);
   const [errorDetails, setErrorDetails] = useState<VideoSiteErrorDetails | null>(null);
@@ -199,7 +199,7 @@ function PickerView({ url, privateOpen, onClose }: { url: string; privateOpen: b
   const updateReader = useCallback(async () => {
     stopRead();
     const mine = ++token.current;
-    setPhase('reading');
+    setPhase('updating');
     let limit: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<null>((resolve) => {
       limit = setTimeout(() => resolve(null), 240_000);
@@ -208,6 +208,7 @@ function PickerView({ url, privateOpen, onClose }: { url: string; privateOpen: b
     clearTimeout(limit);
     if (mine !== token.current) return;
     if (res?.ok && res.status !== 'failed') {
+      setPhase('reading');
       void read(modeRef.current);
       return;
     }
@@ -336,11 +337,11 @@ function PickerView({ url, privateOpen, onClose }: { url: string; privateOpen: b
     router.replace({ pathname: '/choose-videos', params: { queue: res.id } });
   };
 
-  if (phase === 'reading') {
+  if (phase === 'updating' || phase === 'reading') {
     return (
       <Screen title={C.title} onBack={onClose}>
         <View style={styles.centered}>
-          <Text style={styles.heading} accessibilityLiveRegion="polite">{C.reading}</Text>
+          <Text style={styles.heading} accessibilityLiveRegion="polite">{phase === 'updating' ? videoSitesCopy.add.updating : C.reading}</Text>
           <View style={styles.loadingBar}>
             <ProgressBar indeterminate decorative />
           </View>
