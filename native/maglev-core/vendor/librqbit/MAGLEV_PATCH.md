@@ -519,6 +519,25 @@ Behaviour notes: downloading is untouched, and so is upload while the torrent is
 false). A chunk the writer is already sending when the last piece is verified can still go out. Maglev sets the flag when a
 torrent is added, re-added or restored at start, when the setting or the torrent's own choice changes, and on every pass.
 
+## Remove a torrent on a full phone (hunk 34)
+
+Why: `Session::delete` saves `session.json` first and stops when that fails, so nothing is lost on an error. With 0 bytes
+free the save always fails, and Remove, which would free the room, was refused.
+
+- `src/session.rs`: `Session::remove_for_good`, which `forget_deferred` follows too. `Session::delete` is as before, for a
+  move, which adds the torrent back. Both run `delete_with`.
+- `src/session_persistence/mod.rs`: `SessionPersistenceStore::delete_when_full`, by default `delete`.
+- `src/session_persistence/json.rs`: when the save fails for lack of room (`is_full`), `note_removal` renames
+  `<hash>.torrent` to `<hash>.<save number>.removed` and empties it. From that rename on the torrent is removed, and
+  `Session` goes on to delete the files. `SerializedSessionDatabase` has a new field `saves`, 0 in a list from before it,
+  that each save raises. `JsonSessionPersistenceStore::new` leaves out the rows whose note names the save it read and
+  deletes every other note, so a note never takes a torrent that was added again. A save that lands deletes the notes.
+- A save that fails leaves an empty `session.json.tmp` instead of half a file that keeps the last blocks.
+
+Model: `specs/torrent-removal/FullRemoval.tla`. Tests (in maglev-core, Linux only, a save into `/dev/full`):
+`engine::tests::a_torrent_is_removed_with_its_files_on_a_full_phone_and_stays_removed`,
+`a_note_of_an_earlier_removal_never_takes_the_torrent_added_again`, `only_remove_goes_on_without_a_saved_session`.
+
 ### Verified download receipts
 
 `SessionOptions::maglev_verified` in `src/session.rs` optionally binds a callback
