@@ -47,6 +47,8 @@ export type FoundItem = {
   userAgents?: string[];
   /** Its place among the page's requests, smaller is earlier. Null: the page only names it. Older native views omit it. */
   asked?: number | null;
+  /** The `id` of the main playlist that names this one as a quality, sound or subtitles. Null: none is known to. */
+  partOf?: string | null;
 };
 
 export type BrowserClearOptions = { cookies: boolean; cache: boolean };

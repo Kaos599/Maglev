@@ -541,7 +541,10 @@ class FoundClassifierTest {
         url, Classified(kind, FoundClassifier.extensionOf(url), null, false), source, "https://e.com/", "P", asked = asked,
     )!!
 
-    private fun listed(hits: List<FoundItem>, flushEach: Boolean): Set<String> {
+    private fun listed(hits: List<FoundItem>, flushEach: Boolean): Set<String> =
+        shown(hits, flushEach).map { x -> x.name }.toSet()
+
+    private fun shown(hits: List<FoundItem>, flushEach: Boolean): List<FoundItem> {
         val t = FoundTracker()
         val rows = linkedSetOf<String>()
         val flush = {
@@ -551,7 +554,7 @@ class FoundClassifierTest {
         }
         for (hit in hits) { t.add(hit); if (flushEach) flush() }
         flush()
-        return hits.filter { x -> x.id in rows }.map { x -> x.name }.toSet()
+        return hits.filter { x -> x.id in rows }
     }
 
     private fun <A> orders(all: List<A>): List<List<A>> =
@@ -617,6 +620,42 @@ class FoundClassifierTest {
         assertEquals(listOf("seg1.mp4"), t.drain().map { x -> x.name })
         assertFalse(t.loadedAlone(piece.url))
         assertFalse("an address the page made up", t.loadedAlone("https://cdn.test/v/none.mp4"))
+    }
+
+    @Test fun aPlaylistCarriesTheMainOneThatNamesIt() {
+        val v = "https://cdn.test/v"
+        val main = playlist("list?id=5", 1)
+        val high = playlist("hi.m3u8?t=1", 2)
+        val t = FoundTracker()
+        t.add(high)
+        t.add(main)
+        assertEquals(listOf(null, null), t.drain().map { x -> x.partOf })
+        assertTrue(t.names(main.url, listOf(high.url, main.url, "$v/low.m3u8", "not an address")))
+        assertEquals("only the row that changed goes out again", listOf(high.id to main.id), t.drain().map { x -> x.id to x.partOf })
+        assertFalse("nothing new", t.names(main.url, listOf(high.url)))
+        assertFalse("the first to name it stands", t.names("$v/other.m3u8", listOf(high.url)))
+        t.add(playlist("low.m3u8", 3))
+        t.add(playlist("hi.m3u8?t=2", 4))
+        assertEquals("one path can serve many films", listOf(main.id, null), t.drain().map { x -> x.partOf })
+        t.clear(forRescan = true)
+        t.add(high)
+        assertEquals(main.id, t.drain().first { x -> x.id == high.id }.partOf)
+        assertEquals(main.id, high.copy(partOf = main.id).toMap()["partOf"])
+        t.clear()
+        t.add(high)
+        assertEquals(null, t.drain().single().partOf)
+    }
+
+    @Test fun namesReadFromAPlaylistAreChecked() {
+        val url = "https://cdn.test/v/list?id=5"
+        fun parsed(list: String, n: String = "one", u: String = url) = StreamSniff.parse("""{"t":"l","n":"$n","u":"$u","l":$list}""", "one")
+        assertEquals(setOf("https://cdn.test/v/hi.m3u8"), parsed("""["https://cdn.test/v/hi.m3u8","blob:x"]""")?.names)
+        assertEquals(url, parsed("[]")?.url)
+        assertEquals(null, parsed("""["https://cdn.test/v/hi.m3u8"]""", n = "two"))
+        assertEquals(null, parsed("""["https://cdn.test/v/hi.m3u8"]""", u = "file:///x"))
+        assertEquals(null, parsed("[1]"))
+        assertEquals(null, parsed("\"x\""))
+        assertEquals(null, parsed((0..StreamSniff.MAX_NAMES).joinToString(",", "[", "]") { x -> "\"https://cdn.test/$x.m3u8\"" }))
     }
 
     @Test fun tracksAnElementPlaysBesideAStreamStayWhenTheyCountOn() {

@@ -36,13 +36,15 @@ data class FoundItem(
     val provisional: Boolean = false,
     /** Its place among the page's requests, smaller is earlier. Null while no request for it was seen. */
     val asked: Long? = null,
+    /** The [id] of the main playlist whose text names this one as a quality, sound or subtitles. Null: none is known to. */
+    val partOf: String? = null,
 ) {
     fun toMap(): Map<String, Any?> = linkedMapOf(
         "id" to id, "url" to url, "kind" to kind, "mime" to mime, "ext" to ext, "name" to name,
         "size" to size?.toDouble(), "width" to width, "height" to height, "source" to source, "stream" to stream,
         "pageUrl" to pageUrl, "pageTitle" to pageTitle, "referer" to referer, "userAgent" to userAgent, "userAgents" to userAgents,
         "noReferer" to noReferer, "playerTitle" to playerTitle, "provisional" to provisional,
-        "asked" to asked?.toDouble(),
+        "asked" to asked?.toDouble(), "partOf" to partOf,
     )
 }
 
@@ -394,6 +396,8 @@ class FoundTracker(
     // Pieces of a stream, kept out of the list. Worked out again for every batch, so they return if their stream goes.
     private val pieces = mutableSetOf<String>()
     private val counted = mutableSetOf<String>()
+    // Playlist to the main playlist that names it. Only an exact address counts: one path can serve many films.
+    private val mainOf = HashMap<String, String>()
     // UAs seen on each item's own requests, in arrival order. The item's candidate list is built from these.
     private val requestUas = HashMap<String, List<String>>()
     private var frameUa: String? = null
@@ -501,6 +505,22 @@ class FoundTracker(
         return id in items && own.add(id) && id in pieces
     }
 
+    /** The playlist at [main] names those at [parts]. The first main playlist to do so stands. True when a row learns of it. */
+    @Synchronized
+    fun names(main: String, parts: Collection<String>): Boolean {
+        val mainId = FoundClassifier.normalize(main)?.let(FoundClassifier::idOf) ?: return false
+        var changed = false
+        for (part in parts) {
+            val id = FoundClassifier.normalize(part)?.let(FoundClassifier::idOf) ?: continue
+            if (id == mainId || id in mainOf || mainOf.size >= MAX_NAMED) continue
+            mainOf[id] = mainId
+            val item = items[id] ?: continue
+            if (pending.none { it.id == id }) pending.add(item)
+            changed = true
+        }
+        return changed
+    }
+
     /** Takes the pieces of the page's streams out of the next batch, and out of the list if they were sent before. */
     private fun sortOutPieces() {
         val now = StreamPieces.of(items.values, own, counted)
@@ -555,7 +575,7 @@ class FoundTracker(
     fun drain(): List<FoundItem> {
         sortOutPieces()
         if (pending.isEmpty()) return emptyList()
-        val out = ArrayList(pending)
+        val out = pending.map { if (it.id in mainOf) it.copy(partOf = mainOf[it.id]) else it }
         pending.clear()
         out.forEach { sent.add(it.id) }
         return out
@@ -580,6 +600,7 @@ class FoundTracker(
             items.clear()
             requestUas.clear()
             requestedStreams.clear()
+            mainOf.clear()
             frameUa = null
             settingsUa = null
         }
@@ -592,6 +613,10 @@ class FoundTracker(
         pending.clear()
         pending.addAll(items.values)
         return pending.isNotEmpty()
+    }
+
+    private companion object {
+        const val MAX_NAMED = 2048
     }
 }
 

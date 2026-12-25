@@ -2206,6 +2206,11 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             return
         }
         val url = m.url ?: return
+        if (m.names != null) {
+            // The page's own world reads no playlists either.
+            if (!legacySniff && tracker.names(url, m.names)) scheduleFlush()
+            return
+        }
         if (m.media != null) {
             onMediaLoaded(url, m.media)
             return

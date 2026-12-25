@@ -643,12 +643,15 @@ async function main() {
   {
     const h = (id, path, over = {}) => mk(id, 'video', { url: 'https://s.test' + path, stream: 'hls', pageUrl: 'https://p.test', ...over });
     const m = h('m', '/x36/x36.m3u8');
-    const hid = f.hideVariantPlaylists([m, h('v0', '/x36/url_0/a.m3u8'), h('v1', '/x36/url_2/b.m3u8'), h('v2', '/x36/c.m3u8'), mk('mp4', 'video')]);
+    const { foldStreams } = await import('../components/browser/foundStreams.ts');
+    const rows = (items) => foldStreams(items).rows;
+    const of = { partOf: 'm' };
+    const hid = rows([m, h('v0', '/x36/url_0/a.m3u8', of), h('v1', '/x36/url_2/b.m3u8', of), h('v2', '/x36/c.m3u8', of), mk('mp4', 'video')]);
     check('variants of a master are hidden', hid.map((i) => i.id).join() === 'm,mp4');
-    check('a lone stream is kept', f.hideVariantPlaylists([h('v0', '/x36/url_0/a.m3u8')]).length === 1);
-    check('a different page or origin is kept', f.hideVariantPlaylists([m, h('o', '/x36/o.m3u8', { pageUrl: 'https://q.test' }), h('p', '/x36/p.m3u8', { url: 'https://other.test/x36/p.m3u8' })]).length === 3);
-    check('a playlist in a sibling folder above is kept', f.hideVariantPlaylists([h('a', '/x/a/m.m3u8'), h('b', '/x/b.m3u8')]).length === 2);
-    check('a playlist at the server root hides nothing', f.hideVariantPlaylists([h('r', '/master.m3u8'), h('s', '/films/b/master.m3u8')]).length === 2);
+    check('a lone stream is kept', rows([h('v0', '/x36/url_0/a.m3u8')]).length === 1);
+    check('a different page or origin is kept', rows([m, h('o', '/x36/o.m3u8', { pageUrl: 'https://q.test' }), h('p', '/x36/p.m3u8', { url: 'https://other.test/x36/p.m3u8' })]).length === 3);
+    check('a playlist in a sibling folder above is kept', rows([h('a', '/x/a/m.m3u8'), h('b', '/x/b.m3u8')]).length === 2);
+    check('a playlist at the server root hides nothing', rows([h('r', '/master.m3u8'), h('s', '/films/b/master.m3u8')]).length === 2);
     check('browser wires the playlist fold (through visibleFound, which also hides dismissed rows)', /const mapped = foundAll\.map\(/.test(read('app/browser.tsx')) && /visibleFound\(mapped, dismissed\)/.test(read('app/browser.tsx')) && /dedupeByUrl\(foldStreams\(items\)\.rows\)/.test(read('components/browser/foundDismiss.ts')));
   }
   check('empty filter falls back to All', f.effectiveFilter('audio', counts) === 'all' && f.effectiveFilter('video', counts) === 'video');

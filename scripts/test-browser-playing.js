@@ -591,6 +591,13 @@ async function main() {
       for (const url of [master.url, low.url, high.url, cdn + 'v/480/index.m3u8']) assert.deepStrictEqual(ids([master, low, high, clip], { streams: [url] }), ['m']);
       assert.deepStrictEqual(ids([master, low, high], { urls: [low.url] }), ['m']);
     });
+    check('a playlist in the folder of another film leaves both unmarked', () => {
+      // The page names the first playlist of a folder for every player below it, so which film plays is a guess.
+      const ident = row('i', cdn + 'v/ident.m3u8'), part = { ...high, partOf: 'm' };
+      assert.deepStrictEqual(ids([ident, master, part], { streams: [ident.url] }), []);
+      assert.deepStrictEqual(ids([ident, master, part], { urls: [ident.url] }), ['i']);
+      assert.deepStrictEqual(ids([ident, master], { streams: [ident.url] }), ['m']);
+    });
     check('a listed variant is marked when its master was not listed again', () => {
       assert.deepStrictEqual(ids([low], { streams: [master.url] }), ['l']);
       const apart = [row('x', cdn + 'v/one/a.m3u8'), row('y', cdn + 'v/two/b.m3u8')];
