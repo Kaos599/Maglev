@@ -3845,7 +3845,7 @@ object EngineHost {
     fun pickedTargetFree(id: String, folder: String): Long? {
         val c = ctx ?: return null
         StorageManager.reopenedTree(c, id, folder)?.let { return StorageManager.pickedFree(c, it) ?: -2L }
-        if (StorageManager.pickedKey(c, folder) == null) return null
+        if (StorageManager.pickedKey(c, folder) == null) return StorageManager.stagedTargetFree(c, folder)
         return StorageManager.copyTree(c, folder)?.let { StorageManager.pickedFree(c, it) } ?: -2L
     }
 
