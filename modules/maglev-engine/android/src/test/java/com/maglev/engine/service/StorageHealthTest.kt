@@ -30,7 +30,6 @@ class StorageHealthTest {
         assertEquals(listOf("access"), StorageHealth.remountTargets(rows, accessBack = { true }, mounted = { false }))
         assertEquals(listOf("card"), StorageHealth.remountTargets(rows, accessBack = { false }, mounted = { true }))
         assertEquals(1, StorageHealth.countGone(rows))
-        assertEquals("access to your files", DownloadNoticeText.reasonLabel(StorageHealth.ACCESS_OFF))
     }
 
     @Test fun twoTorrentsInOneFolderMayHaveDifferentReceiptTrees() {

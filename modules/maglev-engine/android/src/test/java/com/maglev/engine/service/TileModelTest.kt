@@ -41,6 +41,11 @@ class TileModelTest {
         m(TransferSummary(pausedByRules = 1, ruleReason = "battery")),
     )
 
+    @Test fun heldForAllFilesAccess() = assertEquals(
+        TileModel(TileUiState.INACTIVE, "Needs access to all files", TileTap.RESUME_ALL),
+        m(TransferSummary(pausedByRules = 1, ruleReason = StorageHealth.ACCESS_OFF)),
+    )
+
     @Test fun userPauseBeatsRule() = assertEquals(
         TileModel(TileUiState.INACTIVE, "Paused", TileTap.RESUME_ALL),
         m(TransferSummary(pausedByUser = 1, pausedByRules = 1, ruleReason = "wifi_only")),

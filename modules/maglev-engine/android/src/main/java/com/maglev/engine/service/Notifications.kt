@@ -228,7 +228,7 @@ object Notifications {
             .setPublicVersion(publicVersion(context, n.publicTitle, n.publicText))
             .setContentIntent(tapIntent(context, n))
         n.boostText?.let { b.setSubText(it) }
-        val ask = if (PermissionHelper.allFilesOff(context)) DownloadNoticeText.NEEDS_ACCESS else null
+        val ask = DownloadNoticeText.accessLine(n.title, PermissionHelper.allFilesOff(context))
         // Only while a download's own notification is up: a group summary with no children may be removed by Android,
         // and this one is the service's. The poster posts a child first and drops the group before the last child goes.
         if (n.grouped) b.setGroup(GROUP_DOWNLOADS).setGroupSummary(true)
