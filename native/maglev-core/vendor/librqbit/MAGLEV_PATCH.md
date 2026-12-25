@@ -536,7 +536,8 @@ free the save always fails, and Remove, which would free the room, was refused.
 
 Model: `specs/torrent-removal/FullRemoval.tla`. Tests (in maglev-core, Linux only, a save into `/dev/full`):
 `engine::tests::a_torrent_is_removed_with_its_files_on_a_full_phone_and_stays_removed`,
-`a_note_of_an_earlier_removal_never_takes_the_torrent_added_again`, `only_remove_goes_on_without_a_saved_session`.
+`a_note_of_an_earlier_removal_never_takes_the_torrent_added_again`, `only_remove_goes_on_without_a_saved_session`,
+`a_torrent_that_couldnt_load_is_removed_on_a_full_phone_and_stays_removed` (for `forget_deferred`).
 
 ### Verified download receipts
 

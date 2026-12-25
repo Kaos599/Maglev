@@ -4474,3 +4474,77 @@ fn only_remove_goes_on_without_a_saved_session() {
         std::fs::remove_file(blocked).unwrap();
     });
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_torrent_that_couldnt_load_is_removed_on_a_full_phone_and_stays_removed() {
+    let (engine, dir, hash, _) = deferred_fixture("full-remove");
+    let id = hash.as_string();
+    let payload = dir.join("files/one.bin");
+    std::fs::write(&payload, vec![9; 16_384]).unwrap();
+    let notes = || std::fs::read_dir(&dir).unwrap()
+        .filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().ends_with(".removed")).count();
+    let cfg = r#"{"listen_port":0,"enable_upnp":false,"enable_dht":false,"enable_lsd":false}"#;
+    let start = || MaglevEngine::new(cfg, dir.to_str().unwrap(), dir.join("files").to_str().unwrap()).unwrap();
+    let gone = |engine: &MaglevEngine| {
+        assert!(!engine.session.is_restore_deferred(&id) && engine.find(hash).is_none());
+        assert!(!engine.meta.lock().contains(&id));
+        assert_eq!(std::fs::read(&payload).unwrap(), vec![9; 16_384]);
+    };
+
+    let blocked = fill_up(&dir);
+    engine.delete(&id, false).unwrap();
+    gone(&engine);
+    assert!(session_row_saved(&engine, &id), "the session couldn't be saved again");
+    assert_eq!(notes(), 1);
+    engine.shutdown().unwrap();
+    // Opened again with the phone still full, and then with room.
+    let engine = start();
+    gone(&engine);
+    assert_eq!(notes(), 1);
+    engine.shutdown().unwrap();
+    std::fs::remove_file(blocked).unwrap();
+    let engine = start();
+    gone(&engine);
+    assert!(!session_row_saved(&engine, &id));
+    assert_eq!(notes(), 0);
+    engine.shutdown().unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+// A magnet still looking for its torrent has a row in Maglev's own list only.
+#[test]
+fn a_waiting_magnet_removed_while_the_list_cant_be_saved_stays_removed() {
+    admission_fixture("full-remove-magnet", |engine, _| {
+        let (id, other) = ("11".repeat(20), "22".repeat(20));
+        for id in [&id, &other] {
+            engine.meta.lock().insert(id, TorrentMeta { pending: Some(local_pending(engine)), added_at: 7, ..Default::default() });
+        }
+        engine.save_meta();
+        let path = engine.session_dir.join(crate::meta::META_FILE);
+        let note = engine.session_dir.join(format!("{id}.7.dropped"));
+        // A folder at its name stops the save, and nothing else in there.
+        let saved = std::fs::read(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        engine.delete(&id, false).unwrap();
+        assert!(note.exists());
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::write(&path, &saved).unwrap();
+
+        // Closed before any other save, twice.
+        for _ in 0..2 {
+            let again = MetaStore::load(&engine.session_dir);
+            assert!(!again.contains(&id) && again.contains(&other) && again.is_dirty());
+            assert!(note.exists());
+        }
+        // Added again and saved, and closed before the note went.
+        let mut again = MetaStore::load(&engine.session_dir);
+        again.insert(&id, TorrentMeta { added_at: 8, ..Default::default() });
+        again.save().unwrap();
+        assert!(!note.exists());
+        std::fs::write(&note, b"").unwrap();
+        assert!(MetaStore::load(&engine.session_dir).contains(&id));
+        assert!(!note.exists());
+    });
+}
