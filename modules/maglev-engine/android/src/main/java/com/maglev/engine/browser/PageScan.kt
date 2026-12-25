@@ -184,9 +184,11 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) eme();", after = "    v
   function decoded(s){
     var out = '', found = 0, tries = 0, at = -1, m, u;
     while (found < 10 && tries++ < 200 && (at = s.indexOf('aHR0c', at + 1)) >= 0) {
-      m = /^[\w+\/-]{16,2800}/.exec(plain(s.slice(at, at + 3000)));
+      // Inside another address it is that one's business: a picture service names its picture this way.
+      if (at && !/["'`=(\s]/.test(s.charAt(at - 1))) continue;
+      m = /^([\w+\/-]{16,2800})=*(?:["'`)\s]|$)/.exec(plain(s.slice(at, at + 3000)));
       if (!m) continue;
-      try { u = atob(m[0].replace(/-/g, '+').replace(/_/g, '/')); } catch (e) { continue; }
+      try { u = atob(m[1].replace(/-/g, '+').replace(/_/g, '/')); } catch (e) { continue; }
       if (!/^https?:\/\/[^"'\s<>{}\\\x00-\x1f\x7f-\xff]+$/i.test(u) || !/\.(?:m3u8|mpd|mp4|webm)(?:[?#]|$)/i.test(u)) continue;
       out += '\n\0\n"' + u + '"';
       found++;
@@ -531,7 +533,9 @@ $after
  * One message from [StreamSniff.SCRIPT]: a playlist the frame fetched ([url], [mime]), a `blob:` video ([blob]), an
  * address the page lists as loaded by a video or audio element ([url], [media] says which), what the
  * frame's players play now ([playing]), the playlists that the one at [url] names ([names]), or a whole file a script
- * loaded for a player ([url], [mime], and in [whole] its size, 0 when nobody said).
+ * loaded for a player ([url], [mime], and in [whole] its size, 0 when
+ * nobody said or its bytes don't agree), or that a look found a piece of a stream ([piece]),
+ * or with [locked] that the frame plays something protected.
  */
 data class SniffMessage(
     val url: String?,
@@ -541,6 +545,8 @@ data class SniffMessage(
     val playing: Playing? = null,
     val names: Set<String>? = null,
     val whole: Long? = null,
+    val piece: Boolean = false,
+    val locked: Boolean = false,
 )
 
 /**
@@ -840,10 +846,12 @@ object StreamSniff {
     var visit = 0, pending = '';
     var routeStart = null, styles = 0, pages = 0, xmls = 0;
     // Whole files a script loads for a player: how many were looked at, and whether one turned out to be a piece.
-    var wholes = 0, pieced = false;
+    var wholes = 0, pieced = false, told = false, locked = false;
     // The addresses the page's own timing list names and whether each was answered, so one the app offers can be told to
     // be a worker's. Pictures are left out: the app offers none.
     var asked = new Map(), offers = 0;
+    // The offered addresses whose entry could still turn up, with what a look at them has brought so far.
+    var offeredJobs = new Map();
     // Media a page plays from an element the scan cannot reach (never added to the page, or inside a web component).
     // Which playlists belong together is written in the main one only: the order a page asks for them in proves nothing.
     // Reads for that have eight places of their own, or a live player's many playlists would use up those of `reserved`.
@@ -885,17 +893,45 @@ object StreamSniff {
      * type of the reply, or its size when the type says nothing, makes it worth a look. Pieces of a stream look the
      * same from here, so there are three looks for a page, and none once it has a playlist or a look found a piece.
      */
-    function wholeFile(e, u, t){
+    function mayBeFile(e, u, t){
       var size = e.decodedBodySize || 0, path = u.split(/[?#]/)[0];
-      if (pieced || wholes >= 3 || n || total || (e.responseStatus && e.responseStatus !== 200 && e.responseStatus !== 206)) return;
-      if (/^(?:video|audio)\/(?!mp2t|iso\.segment)/.test(t) ? size && size <= 131072 : size <= 131072 || (t && !/^(?:application|binary)\/octet-stream$/.test(t))) return;
-      if (/\.[a-z][a-z0-9]{1,4}$/i.test(path) && !/\.(?:php|aspx?|jsp|cgi|bin|dat)$/i.test(path)) return;
-      if (!publicUrl(u)) return;
+      if (pieced || locked || wholes >= 3 || n || total || (e.responseStatus && e.responseStatus !== 200 && e.responseStatus !== 206)) return false;
+      if (/^(?:video|audio)\/(?!mp2t|iso\.segment)/.test(t) ? size && size <= 131072 : size <= 131072 || (t && !/^(?:application|binary)\/octet-stream$/.test(t))) return false;
+      if (/\.[a-z][a-z0-9]{1,4}$/i.test(path) && !/\.(?:php|aspx?|jsp|cgi|bin|dat)$/i.test(path)) return false;
+      return !!publicUrl(u) && !oneUse(u);
+    }
+    function wholeFile(e, u, t){
+      if (!mayBeFile(e, u, t)) return;
       seen[u] = 1;
       reserved++;
       wholes++;
-      candidates.push({ url: u, body: true, file: true, type: t, size: size });
+      candidates.push({ url: u, body: true, file: true, type: t, size: e.decodedBodySize || 0 });
       if (inspect) drain();
+    }
+    /**
+     * The page's own list names an address the app offered, so no worker asked for it. A look that has begun is the only
+     * one, and its bytes serve both questions. One that has not begun gives its place back. True when that settles it.
+     */
+    function settled(e, u, t){
+      var job = offeredJobs.get(u);
+      if (!job) return true;
+      offeredJobs.delete(u);
+      if (!job.begun) {
+        candidates = candidates.filter(function(j){ return j !== job; });
+        queue = queue.filter(function(j){ return j !== job; });
+        delete seen[u];
+        reserved--;
+        offers--;
+        return false;
+      }
+      if (mayBeFile(e, u, t)) {
+        wholes++;
+        job.file = true;
+        job.type = t;
+        job.size = e.decodedBodySize || 0;
+        if (job.got) tellFile(job, job.got[0], job.got[1], owner);
+      }
+      return true;
     }
     function remember(e, u, t){
       if (!room()) return;
@@ -933,9 +969,10 @@ object StreamSniff {
       return !end ? '' : end[1].toLowerCase() === 'mpd' ? 'application/dash+xml' : 'application/vnd.apple.mpegurl';
     }
     /**
-     * Requests the app saw and can't place: a web worker's, or a service worker's own. The page has no list of those.
-     * One the page did ask for itself was judged already, unless its ending says playlist and a service worker hid it
-     * from the app. The others get the same look as a disguised playlist, four for a page and out of the same eight.
+     * Requests the app saw and can't place: most likely a web worker's, or a service worker's own, which are in no list
+     * the page keeps. One the page did ask for itself was judged already, unless its ending says playlist and a service
+     * worker hid it from the app. The others get the same look as a disguised playlist, four for a page and out of the
+     * same eight. The list names a request only once it has ended, so [settled] hears of one that turns up after all.
      */
     function offered(text){
       var urls;
@@ -948,11 +985,13 @@ object StreamSniff {
           if (asked.get(u)) report(u, listType(u), owner);
           return;
         }
-        if (seen[u] || offers >= 4 || asked.size >= 2000 || !room()) return;
+        if (seen[u] || offers >= 4 || asked.size >= 2000 || !room() || oneUse(u)) return;
         seen[u] = 1;
         reserved++;
         offers++;
-        candidates.push({ url: u, body: true });
+        var job = { url: u, body: true };
+        offeredJobs.set(u, job);
+        candidates.push(job);
       });
       drain();
     }
@@ -1087,39 +1126,82 @@ object StreamSniff {
         } else break;
       }
     }
-    /**
-     * The type a film or song names itself by in its first bytes. '' for anything else, a protected film included, and
-     * null for a piece of a stream.
-     */
-    function fileType(bytes, t){
-      var s = new TextDecoder('latin1').decode(bytes), kind = s.slice(4, 8), sound = /^audio\//.test(t), end;
-      if (/^(?:styp|moof|sidx|emsg|prft)$/.test(kind) || (bytes[0] === 71 && bytes[188] === 71) || /^\x1f\x43\xb6\x75/.test(s)) return null;
-      if (kind === 'ftyp') {
-        end = bytes[0] * 16777216 + bytes[1] * 65536 + bytes[2] * 256 + bytes[3];
-        if (/moof/.test(s.slice(end + 4, end + 8))) return null;
-        if (!/^(?:moov|mdat|free|skip|wide|uuid|pdin|sidx)$/.test(s.slice(end + 4, end + 8)) || /^M4P|^(?:avif|avis|heic|heix|mif1|msf1)/.test(s.slice(8, 12)) || /pssh|encv|enca/.test(s)) return '';
-        return sound || /^M4[AB]/.test(s.slice(8, 12)) ? 'audio/mp4' : /^qt/.test(s.slice(8, 12)) ? 'video/quicktime' : 'video/mp4';
-      }
-      if (/^\x1a\x45\xdf\xa3/.test(s)) return /webm/.test(s.slice(0, 80)) ? (sound ? 'audio/webm' : 'video/webm') : /matroska/.test(s.slice(0, 80)) ? 'video/x-matroska' : '';
-      // The pieces of a sound-only stream start with a tag of their own.
-      if (/^ID3/.test(s)) return /com\.apple\.streaming/.test(s) ? null : !t || /^audio\/mp(?:eg|3)$/.test(t) ? 'audio/mpeg' : '';
-      if (bytes[0] === 255 && (bytes[1] & 230) === 226 && /^audio\/mp(?:eg|3)$/.test(t)) return 'audio/mpeg';
-      if (/^fLaC/.test(s)) return 'audio/flac';
-      if (/^OggS/.test(s)) return sound || /OpusHead|vorbis/.test(s.slice(0, 80)) ? 'audio/ogg' : '';
-      return /^RIFF[\s\S]{4}WAVE/.test(s) ? 'audio/wav' : '';
+    /** An address that calls itself good for one use. Reading it again would be the second. */
+    function oneUse(u){
+      return /(?:^|[?&\/_.-])(?:once|one[-_]?time|single[-_]?use|otp|nonce|ticket|sid)(?=[=&\/_.?-]|$)/i.test(u.replace(/^https?:\/\/[^\/]*/i, ''));
     }
-    /** The start of a stream is a file by its bytes too, but a very short one. The app judges one whose size nobody tells. */
+    /**
+     * What a film or song says about itself in its first bytes. [m] is its type and [sure] whether the bytes agree that
+     * [size] is all of it: the first piece of a stream can carry the same start. '' for anything else, for a protected
+     * file and for one that does not get as far as telling, and null for a piece of a stream.
+     */
+    function fileType(bytes, t, size){
+      var s = '', sound = /^audio\//.test(t), at = 0, kind = '', sure = true, i;
+      // One character a byte. TextDecoder turns some bytes into other characters.
+      for (i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+      function number(from){ return bytes[from] * 16777216 + bytes[from + 1] * 65536 + bytes[from + 2] * 256 + bytes[from + 3]; }
+      if (/^(?:styp|moof|sidx|emsg|prft)$/.test(s.slice(4, 8)) || (bytes[0] === 71 && bytes[188] === 71) || /^\x1f\x43\xb6\x75/.test(s)) return null;
+      if (s.slice(4, 8) === 'ftyp') {
+        if (/^M4P|^(?:avif|avis|heic|heix|mif1|msf1)/.test(s.slice(8, 12)) || /pssh|encv|enca/.test(s)) return '';
+        for (at = number(0); at + 8 <= bytes.length && at >= 8; at += Math.max(8, number(at))) {
+          kind = s.slice(at + 4, at + 8);
+          if (kind === 'moof' || kind === 'styp') return null;
+          if (kind === 'sidx') sure = false;
+          else if (!/^(?:free|skip|wide|uuid|pdin)$/.test(kind)) break;
+          kind = '';
+        }
+        // The description comes last in some files. It is what tells a protected one, and it is out of reach there.
+        if (kind !== 'moov' || s.indexOf('stsd', at) < 0) return '';
+        return { m: sound || /^M4[AB]/.test(s.slice(8, 12)) ? 'audio/mp4' : /^qt/.test(s.slice(8, 12)) ? 'video/quicktime' : 'video/mp4', sure: sure && !/mvex|moof/.test(s.slice(at)) };
+      }
+      if (/^\x1a\x45\xdf\xa3/.test(s)) {
+        var webm = /webm/.test(s.slice(0, 80)), head = s.split('\x1f\x43\xb6\x75')[0];
+        // The track list tells protection: an entry for encryption inside the one for encodings.
+        if ((!webm && !/matroska/.test(s.slice(0, 80))) || head.indexOf('\x16\x54\xae\x6b') < 0 || /\x6d\x80[\s\S]*\x50\x35/.test(head)) return '';
+        at = s.indexOf('\x18\x53\x80\x67') + 4;
+        var width = 1, first = bytes[at], length;
+        while (width < 8 && !(first & (256 >> width))) width++;
+        length = first & ((256 >> width) - 1);
+        var open = length === (256 >> width) - 1;
+        for (i = 1; i < width; i++) {
+          length = length * 256 + bytes[at + i];
+          open = open && bytes[at + i] === 255;
+        }
+        return { m: !webm ? 'video/x-matroska' : sound ? 'audio/webm' : 'video/webm', sure: at > 3 && !open && at + width + length === size };
+      }
+      // The pieces of a sound-only stream start with a tag of their own.
+      if (/^ID3/.test(s)) return /com\.apple\.streaming/.test(s) ? null : !t || /^audio\/mp(?:eg|3)$/.test(t) ? { m: 'audio/mpeg', sure: true } : '';
+      if (bytes[0] === 255 && (bytes[1] & 230) === 226 && /^audio\/mp(?:eg|3)$/.test(t)) return { m: 'audio/mpeg', sure: false };
+      if (/^fLaC/.test(s)) return { m: 'audio/flac', sure: true };
+      if (/^OggS/.test(s)) return sound || /OpusHead|vorbis/.test(s.slice(0, 80)) ? { m: 'audio/ogg', sure: false } : '';
+      return /^RIFF[\s\S]{4}WAVE/.test(s) ? { m: 'audio/wav', sure: bytes[4] + bytes[5] * 256 + bytes[6] * 65536 + bytes[7] * 16777216 + 8 === size } : '';
+    }
+    /** The frame plays something protected, so a file its script loads could not be watched. */
+    function lock(){
+      if (locked) return;
+      locked = true;
+      candidates = candidates.filter(function(j){ return !j.file; });
+      queue = queue.filter(function(j){ return !j.file; });
+      if (told && owner) send({ t: 'p', x: 1, n: owner });
+    }
+    // Only in Maglev's own world: a page could notice a listener in its own.
+    if ('$obj' !== '$PAGE_OBJECT') document.addEventListener('encrypted', lock, true);
+    /** Tells the app of a whole file. Size 0 leaves the answer to what the player asked for, which only the app saw. */
     function tellFile(job, r, body, generation){
-      if (generation !== owner || n || total) return;
-      var m = fileType(body.bytes, job.type);
-      if (m === null) {
+      if (generation !== owner || n || total || pieced || locked) return;
+      var part = /\/(\d+)$/.exec(r.headers.get('content-range') || '');
+      var size = job.size || Number(part ? part[1] : r.status === 200 ? r.headers.get('content-length') : 0) || 0;
+      var is = fileType(body.bytes, job.type, size);
+      if (is === null) {
         pieced = true;
         candidates = candidates.filter(function(j){ return !j.file; });
         queue = queue.filter(function(j){ return !j.file; });
+        // The files told before were most likely the first pieces.
+        if (told) send({ t: 'p', n: generation });
+      } else if (is && (!size || size > 131072)) {
+        told = true;
+        send({ t: 'f', u: job.url, m: is.m, z: is.sure ? size : 0, n: generation });
       }
-      var part = /\/(\d+)$/.exec(r.headers.get('content-range') || '');
-      var size = job.size || Number(part ? part[1] : r.status === 200 ? r.headers.get('content-length') : 0) || 0;
-      if (m && (!size || size > 131072)) send({ t: 'f', u: job.url, m: m, z: size, n: generation });
     }
     /** What the start of a response proves it to be, or ''. */
     function manifest(body){
@@ -1195,6 +1277,7 @@ object StreamSniff {
       var generation = owner;
       if (!job.list && (reported[u] || n >= $MAX_PER_FRAME)) return;
       inFlight++;
+      job.begun = true;
       finish.url = u;
       finish.body = job.body;
       active.add(finish);
@@ -1236,6 +1319,8 @@ object StreamSniff {
               names(u, body, generation);
               return '';
             }
+            // Its entry can still come and make it a file.
+            if (offeredJobs.has(u)) job.got = [r, body];
             if (job.file) {
               tellFile(job, r, body, generation);
               return '';
@@ -1273,7 +1358,8 @@ object StreamSniff {
           loaded(u, e.initiatorType, t, generation);
           continue;
         }
-        if (seen[u] || (e.initiatorType !== 'fetch' && e.initiatorType !== 'xmlhttprequest')) continue;
+        if (e.initiatorType !== 'fetch' && e.initiatorType !== 'xmlhttprequest') continue;
+        if (seen[u] && settled(e, u, t)) continue;
         // What a service worker answered never passes the app as a request of the page, so the ending is told from here.
         if (e.workerStart > 0 && listType(u) && !(e.responseStatus >= 400)) {
           report(u, listType(u), generation);
@@ -1361,8 +1447,9 @@ object StreamSniff {
       candidates = [];
       reserved = 0;
       assets = styles = pages = xmls = loads = files = wholes = offers = 0;
-      pieced = false;
+      pieced = told = locked = false;
       asked.clear();
+      offeredJobs.clear();
       inspect = false;
       active.forEach(function(finish){ finish(); });
       if (observer && observer.disconnect) observer.disconnect();
@@ -1519,6 +1606,7 @@ object StreamSniff {
                 if (FoundClassifier.classifyByMime(url, mime) == null) return null
                 SniffMessage(url, mime, false)
             }
+            "p" -> SniffMessage(null, null, false, piece = true, locked = o.optInt("x") == 1)
             "f" -> {
                 val url = o.optString("u", "")
                 val mime = o.optString("m", "")

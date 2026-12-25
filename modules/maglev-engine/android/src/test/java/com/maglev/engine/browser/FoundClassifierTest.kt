@@ -913,6 +913,37 @@ class FoundClassifierTest {
         assertNull(StreamSniff.parse("""{"n":"B","t":"f","u":"https://cdn.test/1","m":"video/mp4","z":9}""", "A"))
     }
 
+    @Test fun aFoundPieceIsItsOwnMessage() {
+        assertTrue(StreamSniff.parse("""{"n":"A","t":"p"}""", "A")!!.piece)
+        assertFalse(StreamSniff.parse("""{"n":"A","t":"p"}""", "A")!!.locked)
+        assertTrue(StreamSniff.parse("""{"n":"A","t":"p","x":1}""", "A")!!.locked)
+        assertNull(StreamSniff.parse("""{"n":"B","t":"p"}""", "A"))
+        assertFalse(StreamSniff.parse("""{"n":"A","t":"b"}""", "A")!!.piece)
+    }
+
+    @Test fun aRequestThatSentSomethingIsNoGet() {
+        val h = RecentRequestHeaders()
+        h.put("https://cdn.test/a", null, "UA", byGet = false)
+        assertFalse(h.get("https://cdn.test/a")!!.byGet)
+        h.put("https://cdn.test/a", null, "UA")
+        h.put("https://cdn.test/a", null, "UA", byGet = false)
+        assertTrue("one of them was a GET", h.get("https://cdn.test/a")!!.byGet)
+    }
+
+    @Test fun aFileTakenBackLeavesTheListUnlessThePageNamedIt() {
+        val t = FoundTracker()
+        fun film(name: String, source: String = "network") =
+            FoundClassifier.item("https://cdn.test/$name", Classified("video", "mp4", null, false), source, "https://e.com/", "P")!!
+        t.add(film("s1"))
+        t.add(film("own"))
+        t.add(film("own", "page"))
+        t.drain()
+        assertTrue(t.takeBack(listOf(film("s1").id, film("own").id)))
+        assertEquals(listOf(film("s1").id), t.drainRemoved())
+        assertEquals(listOf(film("own").id), t.snapshot().map { it.id })
+        assertFalse(t.takeBack(listOf(film("s1").id)))
+    }
+
     @Test fun aRequestForEverythingIsRemembered() {
         val h = RecentRequestHeaders()
         h.put("https://cdn.test/9v", null, "UA", hasRange = true, whole = FoundClassifier.asksForAll("bytes=0-"))

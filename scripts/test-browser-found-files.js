@@ -402,7 +402,7 @@ async function main() {
         if (changePage === true) channel.onmessage({ data: 'two' });
         await new Promise(r => setTimeout(r, 25));
         if (after) {
-          after({ feed, say: data => channel.onmessage({ data }) });
+          await after({ feed, say: data => channel.onmessage({ data }), fire: name => events[name]?.({ target: {} }) });
           await new Promise(r => setTimeout(r, 25));
         }
         return { calls, sent, hits: sent.filter(m => m.t === 'm') };
@@ -568,10 +568,16 @@ async function main() {
           // A script can feed a player whole files, or load one as a blob, from addresses with no ending.
           const ascii = (...parts) => Uint8Array.from(parts.flatMap(p => (typeof p === 'string' ? [...p].map(c => c.charCodeAt(0)) : p)));
           const box = (type, size, body = '') => [[0, 0, size >> 8, size & 255], type, body, Array(Math.max(0, size - 8 - body.length)).fill(0)];
-          const film = ascii(...box('ftyp', 24, 'isom'), ...box('moov', 900, 'mvhd trak hdlr vide'));
-          const song = ascii(...box('ftyp', 24, 'M4A '), ...box('moov', 900, 'mvhd trak hdlr soun'));
+          const film = ascii(...box('ftyp', 24, 'isom'), ...box('moov', 900, 'mvhd trak hdlr vide stsd avc1'));
+          const song = ascii(...box('ftyp', 24, 'M4A '), ...box('moov', 900, 'mvhd trak hdlr soun stsd mp4a'));
           const piece = ascii(...box('styp', 24, 'msdh'), ...box('sidx', 44), ...box('moof', 300));
-          const webm = ascii([0x1a, 0x45, 0xdf, 0xa3, 0x9f], 'B.webm');
+          // An EBML head, then a segment that states its own length, with a track list in it.
+          const matroska = (total, inside = 'V_VP9', kind = 'webm') => {
+            const head = [0x1a, 0x45, 0xdf, 0xa3, 0x87, 0x42, 0x82, 0x84, ...[...kind].map(c => c.charCodeAt(0))].concat([0x18, 0x53, 0x80, 0x67]);
+            const rest = total === null ? [0x01, ...Array(7).fill(255)] : [0x08, ...[24, 16, 8, 0].map(b => ((total - head.length - 5) >>> b) & 255)];
+            return ascii(head, rest, [0x16, 0x54, 0xae, 0x6b, 0x99], inside, Array(20).fill(0));
+          };
+          const webm = matroska(900000);
           const answer = (bytes, total = 5e6) => () => new Response(bytes, { status: 206, headers: { 'Content-Range': 'bytes 0-' + (bytes.length - 1) + '/' + total } });
           const big = { decodedBodySize: 900000 };
           const load = (name, type = 'video/mp4', more = big) => ['https://cdn.test/' + name, type, 'fetch', undefined, more];
@@ -595,12 +601,36 @@ async function main() {
             const r = await masked(world, [], [load('get/1')], answer(bytes));
             check(world + ' ' + what + ' is no file', !files(r).length && r.calls.length === 1);
           }
+          // The bytes can't show that this is all of it, so the app decides by what the player asked for.
+          const begun = ascii(...box('ftyp', 24, 'isom'), ...box('moov', 900, 'mvhd trak hdlr vide stsd avc1 mvex trex'));
+          const both2 = ascii(...box('ftyp', 24, 'isom'), ...box('moov', 900, 'mvhd trak hdlr vide stsd avc1'), ...box('moof', 300));
+          const indexed = ascii(...box('ftyp', 24, 'isom'), ...box('sidx', 44), ...box('moov', 900, 'mvhd trak hdlr vide stsd avc1'));
+          const bare = ascii([0xff, 0xfb, 0x90, 0x64], Array(60).fill(0));
+          const wave = ascii('RIFF', [0, 0, 1, 0], 'WAVEfmt ', Array(40).fill(0));
+          for (const [what, bytes, type] of [['a piece with the start of a stream', begun], ['a start with a piece behind it', both2], ['a stream with an index', indexed], ['sound with no tag', bare, 'audio/mpeg'],
+            ['a WebM of no stated length', matroska(null), 'video/webm'], ['a WebM longer than what was loaded', matroska(5e6), 'video/webm'], ['a WAV of another length', wave, 'audio/wav'], ['Ogg', ascii('OggS', Array(60).fill(0)), 'audio/ogg']]) {
+            const r = await masked(world, [], [load('s/one', type)], answer(bytes));
+            check(world + ' ' + what + ' is not called whole', files(r).length === 1 && files(r)[0].z === 0, JSON.stringify(files(r)));
+          }
+          for (const [what, bytes, type] of [['a protected WebM', matroska(900000, 'V_VP9 \x6d\x80\x8a\x62\x40\x87\x50\x35\x84'), 'video/webm'], ['a WebM that does not reach its tracks', ascii(matroska(900000).slice(0, 24)), 'video/webm'],
+            ['a film with its description at the end', ascii(...box('ftyp', 24, 'isom'), ...box('mdat', 900)), 'video/mp4'], ['a description that does not reach the codec', ascii(...box('ftyp', 24, 'isom'), ...box('moov', 900, 'mvhd trak')), 'video/mp4']]) {
+            const r = await masked(world, [], [load('s/one', type)], answer(bytes));
+            check(world + ' ' + what + ' is left out, as nothing shows it is free to save', !files(r).length && r.calls.length === 1, JSON.stringify(files(r)));
+          }
+          const taken = r => r.sent.filter(m => m.t === 'p').length;
+          const turned = await masked(world, [], [load('s/one')], u => answer(u.endsWith('two') ? piece : film)(), false, false, ({ feed }) => feed([load('s/two')]));
+          check(world + ' a piece found later takes the file back', files(turned).length === 1 && taken(turned) === 1 && turned.sent.at(-1).n === 'one');
+          const locks = await masked(world, [], [load('s/one')], answer(film), false, false, async ({ feed, fire }) => { fire('encrypted'); feed([load('s/two')]); });
+          check(world + ' a protected player in the frame takes its files back and lists no more', world !== 'maglevSniff' || (files(locks).length === 1 && locks.sent.some(m => m.t === 'p' && m.x === 1) && locks.calls.length === 1));
+          const oneUse = await masked(world, [], ['get/1?ticket=a', 'get/2?x=1&nonce=5', 'once/3', 'get/4?sid=8'].map(p => load(p)), answer(film));
+          check(world + ' an address good for one use is never asked for again', !oneUse.calls.length, oneUse.calls.map(c => c.url).join());
           const init = await masked(world, [], [load('i', 'video/mp4', { decodedBodySize: 1200 }), load('j', 'video/mp4', {})], answer(film, 1200));
           check(world + ' the short start of a stream is no file, whoever tells its size', !files(init).length && init.calls.length === 1);
           const unknown = await masked(world, [], [load('j', 'video/mp4', {})], () => new Response(film, { status: 206 }));
           check(world + ' leaves a file of unknown size to the app', files(unknown)[0]?.z === 0);
           const seg = await masked(world, [], [load('s/one')], answer(piece), false, false, ({ feed }) => feed(Array.from({ length: 9 }, (_, i) => load('t/' + i))));
           check(world + ' the first stream piece ends the looks for files', seg.calls.length === 1 && !files(seg).length, seg.calls.length);
+          check(world + ' with no file told there is nothing to take back', !taken(seg));
           const wall = await masked(world, [], Array.from({ length: 9 }, (_, i) => load('w/' + i)), answer(film));
           check(world + ' looks at three files of a page at most', wall.calls.length === 3 && files(wall).length === 3);
           const list = '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=600000\nv.txt\n';
@@ -636,6 +666,20 @@ async function main() {
             worked.hits.map(m => m.u + ' ' + m.m).join() === at + 'v.m3u8 application/vnd.apple.mpegurl,' + at + 'm.mpd?a=1 application/dash+xml', JSON.stringify(worked.hits));
           const direct = await masked(world, [], [[at + 'v.m3u8', 'text/plain', 'fetch']], () => list, false, false, ({ say }) => say(offer('v.m3u8')));
           check(world + ' and by the app\'s word when the page can\'t tell', direct.hits.length === (own ? 1 : 0) && !direct.calls.length);
+          // The page's own request can still be open when the app offers it. Its entry comes later and is judged by the bytes at hand.
+          const start = Uint8Array.from([...'\0\0\0\x18ftypisom\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0moovmvhd trak vide stsd avc1' + '\0'.repeat(300)].map(c => c.charCodeAt(0)));
+          const film = () => new Response(start, { status: 206, headers: { 'Content-Range': 'bytes 0-' + (start.length - 1) + '/900000' } });
+          const entry = [at + 'film', 'video/mp4', 'fetch', undefined, { decodedBodySize: 900000 }];
+          const told = r => r.sent.filter(m => m.t === 'f').map(m => m.u + ' ' + m.z).join();
+          for (const wait of [0, 15]) {
+            const late = await masked(world, [], [], film, false, false, async ({ feed, say }) => { say(offer('film')); if (wait) await new Promise(r => setTimeout(r, wait)); feed([entry]); });
+            check(world + ' a film offered while it loads is still found, with one look: entry after ' + wait + ' ms', told(late) === at + 'film 900000' && late.calls.length === 1, told(late) + ' ' + late.calls.length);
+          }
+          const refused = await masked(world, [], [], () => '{}', false, false, ({ feed, say }) => { say(offer('a', 'b', 'c', 'd')); feed([[at + 'd', 'application/json', 'fetch']]); say(offer('e')); });
+          check(world + ' an offered address the page turns out to have asked for is not read, and its place is free again',
+            refused.calls.map(c => c.url.slice(at.length)).join() === (own ? 'a,b,c,e' : ''), refused.calls.map(c => c.url).join());
+          const single = await masked(world, [], [], () => list, false, false, ({ say }) => say(offer('list?ticket=5', 'once/list', 'l?sid=2')));
+          check(world + ' an offered address good for one use is not read', !single.calls.length);
           const failed = await masked(world, [], [[at + 'v.m3u8', 'text/plain', 'fetch', undefined, { workerStart: 5, responseStatus: 404 }]], () => list, false, false, ({ say }) => say(offer('v.m3u8')));
           check(world + ' a refused playlist is not reported', !failed.hits.length);
         }
@@ -1341,6 +1385,8 @@ async function main() {
       check('with no padding, with escaped slashes and in the form links use', [b64(stream).replace(/=+$/, ''), b64(stream).replace(/\//g, '\\/'), b64(stream).replace(/\+/g, '-').replace(/\//g, '_')].every((t) => from('x("' + t + '")') === stream));
       check('an http address counts too', from("a='" + b64('http://cdn.test/a.mp4') + "'") === 'http://cdn.test/a.mp4');
       check('a page, a picture, broken text and an address with quotes stay out', from([b64('https://cdn.test/watch/77'), b64('https://cdn.test/a.jpg'), 'aHR0cHM6Ly9' + '%%%', b64('https://cdn.test/"onx".mp4'), b64('https://cdn.test/{id}.mp4')].map((t) => 'p("' + t + '");').join('')) === '');
+      check('part of another address is not an address: a picture service names its picture that way', from(['https://img.test/rs:fill:300/' + b64('https://cdn.test/other-film.mp4') + '.jpg', 'https://img.test/x/' + b64('https://cdn.test/b.mp4')].map((t) => 'p("' + t + '");').join('')) === '');
+      check('quoted, given to a key or in brackets it is one', ['e="' + b64(stream) + '"', "e='" + b64(stream) + "'", 'e=`' + b64(stream) + '`', 'e(' + b64(stream) + ')', 'e: ' + b64(stream) + '\n', '{\\"e\\":\\"' + b64(stream) + '\\"}'].every((t) => from(t) === stream));
       check('found deep in a long script', from('/*' + 'lorem ipsum '.repeat(9000) + '*/ q("' + b64(stream) + '");' + 'dolor sit '.repeat(9000)) === stream);
       const flood = from(Array.from({ length: 200 }, (_, i) => '"' + b64('https://cdn.test/f' + i + '.mp4') + '"').join(','));
       check('ten a script at most', flood.split(',').length === 10, flood.split(',').length);
@@ -1417,16 +1463,20 @@ async function main() {
       /privateMode/.test(viewKt.split('private fun onFrameScanMessage')[1]?.split('private fun onSniffMessage')[0] ?? '') &&
       /FilterStore.check\(referer, curUrl, "subdocument"/.test(viewKt) && /e.embedUrl/.test(viewKt));
     {
-      const body = (name) => new RegExp('private fun ' + name + '\\([\\s\\S]*?\\n( {4}| {8})\\}\\n').exec(viewKt)?.[0] ?? '';
+      const body = (name) => new RegExp('\\n( +)private fun ' + name + '\\([\\s\\S]*?\\n\\1\\}\\n').exec(viewKt)?.[0] ?? '';
       check('a worker\'s request is offered only by a visible ordinary tab, to a player frame of its own site',
         /mayOffer\(\) = !legacySniff && active && mediaInspection && !privateMode && !privateDocument && inspections\.isNotEmpty\(\)/.test(viewKt) &&
         /if \(!mayOffer\(\) \|\| !canScan\(webView\)\) return/.test(body('offerHidden')) && /for \(reply in inspections\)/.test(body('offerHidden')) &&
-        /hidden\.take\(site, alone = sitesSeen\.size == 1\)/.test(body('offerHidden')));
+        /if \(!frameSites\.only\(site\)\) continue/.test(body('offerHidden')) && /hidden\.take\(site, frameSites\.alone\(site\), now\)/.test(body('offerHidden')));
+      check('a dropped timer never stops later offers', !/offerQueued/.test(viewKt) && /removeCallbacks\(offerRunnable\)[\s\S]*postDelayed\(offerRunnable/.test(body('armOffer')));
+      check('only a GET is ever held for a second look', /hidden\.put\(url, referer, accept, hasRange, [^)]*\(\)\)/.test(body('noteNetwork')) && /method == "GET" && !mainFrame && hidden\.put/.test(body('noteNetwork')) && /noteNetwork\(url, request\.requestHeaders, mainFrame = request\.isForMainFrame, method = request\.method\)/.test(viewKt));
+      check('a protected page and a request that sent something list no file', /if \(streamFound \|\| lockedSeen\) return/.test(body('onWholeFile')) && /if \(!seen\.byGet/.test(body('onWholeFile')) && /if \(report\.eme\)[\s\S]{0,120}lockedSeen = true/.test(viewKt));
+      check('a piece found later takes back what was only guessed', /if \(m\.piece\) \{\s+dropFiles\(reply, m\.locked\)/.test(viewKt) && /scripted\[item\.id\] = ScriptedFile\(reply, seen\.whole\)/.test(body('onWholeFile')) && /filterValues \{ it\.frame === reply && \(locked \|\| !it\.whole\) \}/.test(body('dropFiles')));
       check('what one page asked for is never offered to the next', /offering = false\s+hidden\.clear\(\)/.test(body('newNonce')));
       check('a service worker\'s request is noted for one ordinary tab of its profile, and makes no row',
-        /open\.any \{ it\.privateMode \|\| it\.privateDocument \}\) return@post/.test(viewKt) && /site in it\.frameSites\.values \}\.singleOrNull\(\)/.test(viewKt) &&
+        /open\.any \{ it\.privateMode \|\| it\.privateDocument \}\) return@post/.test(viewKt) && /it\.frameSites\.holds\(site\) \}\.singleOrNull\(\)/.test(viewKt) && /if \(profile == DEFAULT_PROFILE && privateShared\) return/.test(viewKt) && /privateShared = true\s+if \(!markedFallback\)/.test(body('applyPrivate')) &&
         body('noteWorker').length > 0 && !/tracker/.test(body('noteWorker')));
-      check('a whole file needs a request of this page and no playlist', /if \(streamFound\) return\s+val seen = recentHeaders\.get\(url\) \?: return\s+if \(size == 0L && !seen\.whole\) return/.test(body('onWholeFile')));
+      check('a whole file needs a request of this page and no playlist', /return\s+val seen = recentHeaders\.get\(url\) \?: return\s+if \(!seen\.byGet \|\| \(size == 0L && !seen\.whole\)\) return/.test(body('onWholeFile')));
     }
     check('a frame\'s items carry that frame\'s origin as Referer',
       /val referer = origin\?\.toString\(\)/.test(viewKt) && /PageScan\.toItem\(e, curUrl, curTitle, referer\)/.test(viewKt));

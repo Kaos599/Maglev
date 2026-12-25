@@ -522,6 +522,20 @@ class FoundTracker(
         if (sent.remove(id)) removed.add(id)
     }
 
+    /** Drops files that turned out to be pieces. One the page itself names or a player loaded stays. True when a row goes. */
+    @Synchronized
+    fun takeBack(ids: Collection<String>): Boolean {
+        val gone = ids.filter { it in items && it !in own && items[it]?.stream == null }
+        for (id in gone) {
+            items.remove(id)
+            requestUas.remove(id)
+            pieces.remove(id)
+            if (sent.remove(id)) removed.add(id)
+        }
+        pending.removeAll { it.id in gone }
+        return gone.isNotEmpty()
+    }
+
     /** A video or audio element loaded this address by itself, so it is a whole file. True when a row returns. */
     @Synchronized
     fun loadedAlone(url: String): Boolean {
@@ -648,9 +662,12 @@ class FoundTracker(
 
 /**
  * What a page request carried, kept so a playlist found later by its type gets the request's real headers and place.
- * [whole] says that one of the requests asked for everything ([FoundClassifier.asksForAll]).
+ * [whole] says that one of the requests asked for everything ([FoundClassifier.asksForAll]), and [byGet] that one was a
+ * GET, which is how a download asks.
  */
-data class SeenHeaders(val referer: String?, val userAgent: String?, val asked: Long? = null, val whole: Boolean = false)
+data class SeenHeaders(
+    val referer: String?, val userAgent: String?, val asked: Long? = null, val whole: Boolean = false, val byGet: Boolean = true,
+)
 
 /**
  * The headers of the last [cap] page requests that weren't classified, by normalized address. A playlist with a fake
@@ -670,12 +687,12 @@ class RecentRequestHeaders(cap: Int = 256, rangedCap: Int = 64) {
 
     /** Kept even with no Referer: a request seen without one must not get one made up later. */
     @Synchronized
-    fun put(url: String, referer: String?, userAgent: String?, hasRange: Boolean = false, asked: Long? = null, whole: Boolean = false) {
+    fun put(url: String, referer: String?, userAgent: String?, hasRange: Boolean = false, asked: Long? = null, whole: Boolean = false, byGet: Boolean = true) {
         val key = FoundClassifier.normalize(url) ?: return
         // A player asks for a live playlist again and again. Its first request is the one that says what came first.
         val first = map[key]?.asked ?: ranged[key]?.asked ?: asked
         val all = whole || ranged[key]?.whole == true
-        val headers = SeenHeaders(referer?.trim()?.takeIf { it.isNotEmpty() }, userAgent?.trim()?.takeIf { it.isNotEmpty() }, first, all)
+        val headers = SeenHeaders(referer?.trim()?.takeIf { it.isNotEmpty() }, userAgent?.trim()?.takeIf { it.isNotEmpty() }, first, all, byGet || map[key]?.byGet == true)
         map[key] = headers
         if (hasRange) ranged[key] = headers
     }
