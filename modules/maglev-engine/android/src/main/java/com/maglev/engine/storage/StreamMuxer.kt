@@ -85,6 +85,10 @@ object StreamMuxer {
     private const val JOIN_FAILED = "Couldn't join the video and audio. Try again."
     private const val EXTRACT_FAILED = "Couldn't take the sound from this video. Try again."
     private const val STORAGE_FULL = "Not enough space. Free up some storage, then try again."
+
+    /** For a very long plain MP4 ([Mp4IndexMemory]), and for memory that runs out anyway. */
+    internal const val NO_MEMORY =
+        "There isn't enough memory to finish this file. What was downloaded is kept. Try again, or download it in a lower quality."
     private const val NO_SOUND = "This video has no sound track"
     private const val AUDIO_UNSUPPORTED = "This video's sound format isn't supported for audio only"
 
@@ -171,6 +175,13 @@ object StreamMuxer {
 
     /** The message for a join or an extraction that failed on something the platform reported. */
     internal fun failedMessage(extractAudio: Boolean): String = if (extractAudio) EXTRACT_FAILED else JOIN_FAILED
+
+    /** What to say about [t]: the cause a person can do something about, or [otherwise]. */
+    private fun messageFor(t: Throwable, otherwise: String): String = when {
+        isOutOfSpace(t) -> STORAGE_FULL
+        isOutOfMemory(t) -> NO_MEMORY
+        else -> otherwise
+    }
 
     /** The platform's own words and class name stay in the log: they can carry a path and mean nothing to a person. */
     private fun logFailure(t: Throwable, message: String) {
@@ -261,6 +272,9 @@ object StreamMuxer {
         }
         return false
     }
+
+    /** True when memory ran out. Media3 catches that while it opens a file and throws it on as the cause of a parser error. */
+    private fun isOutOfMemory(t: Throwable): Boolean = generateSequence(t) { it.cause }.take(8).any { it is OutOfMemoryError }
 
     /** Rotation in degrees if the format has a valid one (0, 90, 180, 270), else null. */
     internal fun validRotation(degrees: Int?): Int? = degrees?.takeIf { it == 0 || it == 90 || it == 180 || it == 270 }
@@ -452,7 +466,7 @@ object StreamMuxer {
         } catch (t: Throwable) {
             work.delete()
             tmp.delete()
-            throw MuxException(if (isOutOfSpace(t)) STORAGE_FULL else stage).also { logFailure(t, stage) }
+            throw MuxException(messageFor(t, stage)).also { logFailure(t, stage) }
         }
     }
 
@@ -517,7 +531,7 @@ object StreamMuxer {
             tmp.delete()
             finished.delete()
             logFailure(t, runMsg)
-            throw MuxException(if (isOutOfSpace(t)) STORAGE_FULL else runMsg)
+            throw MuxException(messageFor(t, runMsg))
         }
     }
 
@@ -641,6 +655,10 @@ object StreamMuxer {
 
         init {
             try {
+                if (!Mp4IndexMemory.fits(input.channel)) {
+                    Log.w(TAG, "The index of a part doesn't fit in memory")
+                    throw MuxException(NO_MEMORY)
+                }
                 ex.setDataSource(input.fd)
             } catch (t: Throwable) {
                 close()
