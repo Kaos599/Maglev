@@ -30,6 +30,12 @@ export interface SheetProps {
   stableHeight?: boolean;
   /** Hide the title and subtitle. The title stays as the TalkBack heading on the drag handle. */
   hideTitle?: boolean;
+  /** Icon buttons at the end of the title row. */
+  headerActions?: React.ReactNode;
+  /** Takes the place of the title row (a search field). The title stays as the TalkBack heading on the drag handle. */
+  titleSlot?: React.ReactNode;
+  /** Back was pressed. Return true when it closed something inside the sheet; otherwise the sheet closes. */
+  onBack?: () => boolean;
   children?: React.ReactNode;
   testID?: string;
   /**
@@ -110,6 +116,9 @@ function SheetContent({
   subtitleBreakAnywhere,
   stableHeight,
   hideTitle,
+  headerActions,
+  titleSlot,
+  onBack,
   children,
   testID,
   scroll = true,
@@ -345,6 +354,8 @@ function SheetContent({
   const contentStyle = [
     styles.content,
     hideTitle && styles.contentNoTitle,
+    // The footer stays at the bottom of a sheet that keeps its height.
+    stableHeight && footer ? styles.contentGrow : null,
     isFull && styles.contentFull,
   ];
   const sheetVariantStyle = isFull ? styles.sheetFull : isFloating ? styles.sheetFloating : styles.sheet;
@@ -369,26 +380,34 @@ function SheetContent({
   const header = (
     <GestureDetector gesture={pan}>
       <View style={dragAreaStyle}>
-        {hideTitle ? (
-          <View ref={titleRef} accessible accessibilityRole="header" accessibilityLabel={title} style={styles.grabberOnly}>
-            <View style={[styles.grabber, styles.grabberNoMargin]} />
-          </View>
+        {hideTitle || titleSlot ? (
+          <>
+            <View ref={titleRef} accessible accessibilityRole="header" accessibilityLabel={title} style={styles.grabberOnly}>
+              <View style={[styles.grabber, styles.grabberNoMargin]} />
+            </View>
+            {titleSlot}
+          </>
         ) : (
           <>
             <View style={styles.grabber} />
-            <Text ref={titleRef} style={styles.title} accessibilityRole="header">
-              {title}
-            </Text>
-            {subtitle ? (
-              subtitleBreakAnywhere ? (
-                // "simple" fills each line before wrapping; the default balances lines, which leaves them half empty.
-                <Text style={styles.subtitle} numberOfLines={3} ellipsizeMode="middle" textBreakStrategy="simple" accessibilityLabel={subtitle}>
-                  {breakable(subtitle)}
+            <View style={headerActions ? styles.titleRow : undefined}>
+              <View style={headerActions ? styles.titleText : undefined}>
+                <Text ref={titleRef} style={styles.title} accessibilityRole="header">
+                  {title}
                 </Text>
-              ) : (
-                <Text style={styles.subtitle}>{subtitle}</Text>
-              )
-            ) : null}
+                {subtitle ? (
+                  subtitleBreakAnywhere ? (
+                    // "simple" fills each line before wrapping; the default balances lines, which leaves them half empty.
+                    <Text style={styles.subtitle} numberOfLines={3} ellipsizeMode="middle" textBreakStrategy="simple" accessibilityLabel={subtitle}>
+                      {breakable(subtitle)}
+                    </Text>
+                  ) : (
+                    <Text style={styles.subtitle}>{subtitle}</Text>
+                  )
+                ) : null}
+              </View>
+              {headerActions}
+            </View>
           </>
         )}
       </View>
@@ -401,7 +420,9 @@ function SheetContent({
       visible
       transparent
       animationType="none"
-      onRequestClose={onClose}
+      onRequestClose={() => {
+        if (!onBack?.()) onClose();
+      }}
       onShow={markWindowShown}
       statusBarTranslucent
       navigationBarTranslucent
@@ -500,6 +521,9 @@ const makeStyles = (c: ThemeColors) =>
     title: { ...type.heading, fontSize: type.size.xl, color: c.text },
     subtitle: { ...type.body, fontSize: type.size.md, color: c.textMuted, marginTop: spacing.xs },
     content: { marginTop: spacing.lg, flexShrink: 1 },
+    contentGrow: { flexGrow: 1 },
+    titleRow: { flexDirection: 'row', alignItems: 'flex-start' },
+    titleText: { flex: 1, minWidth: 0 },
     contentNoTitle: { marginTop: spacing.xs },
     contentFull: { marginTop: 0, flex: 1 },
     frameScroll: { flexShrink: 1 },
