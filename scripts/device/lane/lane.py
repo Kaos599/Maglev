@@ -8510,8 +8510,9 @@ def one_copy(run):
         p.tap(re.compile('^Not now$'))
     try:
         run.part('no access', one_copy_refused)
-        # The same folder, not picked again: what people who come from 1.7 have.
+        # The same folder, not picked again: what people who come from 1.7 have. Maglev still stands on the storage page.
         p.all_files()
+        p.sh('am force-stop ' + PKG)
         run.part('torrent', one_copy_torrent)
         run.part('link', one_copy_link)
         run.part('access taken away', without_a_crash, 'access taken away', access_taken)
