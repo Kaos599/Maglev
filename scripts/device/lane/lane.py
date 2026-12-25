@@ -5234,9 +5234,30 @@ def give_authority(p, paper, names):
     p.sh('am force-stop ' + PKG)
 
 
-def trust(run, site):
-    """Makes this emulator take the site's certificate and find its names. Nothing of it survives a restart of Android."""
+def no_webview(p):
+    """Whether Android itself found no WebView it can load, as on the plain image of Android 8.0. No page opens there."""
+    if webview_in_use(p):
+        return False
+    if 'Current WebView package is null' in p.sh('dumpsys webviewupdate'):
+        return True
+    with open(p.logcat_path, 'rb') as f:  # said once, while Android starts
+        return b'Could not find a loadable WebView package' in f.read()
+
+
+def trust(run, site, pages=True):
+    """Makes this emulator take the site's certificate and find its names. Nothing of it survives a restart of Android.
+    pages: False for a scenario that has parts without a web page. It goes on without a WebView, and site.pages says so."""
     p = run.phone
+    site.pages = not no_webview(p)
+    if not site.pages:
+        p.ready()
+        p.action('open', {'route': '/browse'}, must=False)
+        run.check(p.offered("The browser can't open", 30), 'without a WebView the browser says that it cannot open')
+        picture(run, 'no-webview', 'the browser on an Android without a WebView')
+        if pages:
+            raise Skipped('this image has no WebView that Android can load, so no page opens')
+        run.note('this image has no WebView that Android can load, so nothing that needs a page was tested')
+        return
     give_authority(p, site.paper, (SHOP, TWIN, ELSEWHERE))
     p.ready()
     try:
@@ -5578,8 +5599,9 @@ def works_in_pages(run):
 
 
 @contextlib.contextmanager
-def passwords_ready(run):
-    """A phone with a PIN and no password app, Maglev past its first-run setup, and the site. Puts everything back."""
+def passwords_ready(run, pages=True):
+    """A phone with a PIN and no password app, Maglev past its first-run setup, and the site. Puts everything back.
+    pages: see trust."""
     p = run.phone
     if not p.build_says('Ask to save passwords'):
         raise Skipped('this build saves no passwords')
@@ -5590,7 +5612,7 @@ def passwords_ready(run):
     try:
         set_lock(p, True)
         site = SignInSite()
-        trust(run, site)
+        trust(run, site, pages)
         yield site
     finally:
         if p.locked:
@@ -5897,9 +5919,9 @@ def has_word(run, site, row, key, rule):
 def saved_passwords_page(run):
     """The Saved passwords page: list, search, show, copy, edit, add, delete, previous, import with undo, export, who is in charge, no screen lock"""
     p = run.phone
-    with passwords_ready(run) as site:
-        works = works_in_pages(run)
-        if not works:
+    with passwords_ready(run, pages=False) as site:
+        works = site.pages and works_in_pages(run)
+        if site.pages and not works:
             run.note("this image's WebView is too old for Maglev to save or fill in pages, so here only its own pages count")
         for name, work, *args in (('add by hand', add_and_refuse), ('search', search_rows), ('show', show_and_hide), ('copy', copy_it), ('edit', edit_it),
                                   ('previous password', previous_one), ('delete', delete_one), ('import from Chrome', import_chrome),
@@ -6190,11 +6212,12 @@ def who_is_in_charge(run, site, works):
             raise Skipped('Android did not take %s as the password app' % found[0])
         run.check(True, "a phone's password app stays in charge until somebody picks Maglev", said)
         picture(run, 'y-charge-phone', "who saves and fills: the phone's password app")
-        sign_in_by_hand(run, site, BO, WORD['second'])
-        quiet(run, "with the phone's app in charge Maglev asks nothing")
-        doc = look_at(run, site, '/one')
-        tap_in_page(run, site, doc, 'word')
-        offers(run, 'and offers no names', [])
+        if site.pages:
+            sign_in_by_hand(run, site, BO, WORD['second'])
+            quiet(run, "with the phone's app in charge Maglev asks nothing")
+            doc = look_at(run, site, '/one')
+            tap_in_page(run, site, doc, 'word')
+            offers(run, 'and offers no names', [])
         passwords_page(p)
         p.tap(re.compile(r'^Maglev\. '))
         p.wait(lambda: p.see(CHARGE).text.startswith('Maglev asks'), 20, 'Maglev in charge')
@@ -6223,8 +6246,9 @@ def no_screen_lock(run, site, works):
     run.check(p.offered(re.compile("^Your phone has no screen lock, so Maglev can't keep passwords safe"), 10), 'adding a password is refused with the reason')
     run.check(saved_rows(p) == now, 'and nothing is saved')
     site.right[EVE] = WORD['elsewhere']
-    sign_in_by_hand(run, site, EVE, WORD['elsewhere'], ELSEWHERE)
-    quiet(run, 'without a screen lock a sign-in brings no question')
+    if site.pages:
+        sign_in_by_hand(run, site, EVE, WORD['elsewhere'], ELSEWHERE)
+        quiet(run, 'without a screen lock a sign-in brings no question')
     set_lock(p, True)
     p.sh('am force-stop ' + PKG)
     passwords_page(p)
@@ -7733,14 +7757,15 @@ def add_list(run, url):
 
 
 def update_now(run):
-    """Taps Update now, at the end of the page, and waits until the button can be tapped again."""
+    """Taps Update now, at the end of the page, and goes on once the button can be tapped again. A list that fails puts a
+    message at the top of the page, which pushes the button below the edge, so it is scrolled to and not only waited for."""
     p, button = run.phone, re.compile('^Update now$')
     lists_page(p)
     swipes(p, 10, down=True)
     p.scroll_to(button, PKG, 120)
     p.tap(button)
     time.sleep(1)
-    p.see(button, 120)
+    p.scroll_to(button, PKG, 120)
 
 
 def own_list(run):
@@ -7753,12 +7778,17 @@ def own_list(run):
         page = AdPage(run, '/lane-ac-list.html', 'Lane list', tuple(scripts.values()))
         asked = []
         for host in scripts:
-            run.server.routes['/lane-ac-%s.js' % host.split('.')[0]] = lambda h, query, host=host: asked.append((time.time(), host)) or (200, [('Content-Type', 'text/javascript'), FRESH], b'window.lane=1')
+            run.server.routes['/lane-ac-%s.js' % host.split('.')[0]] = lambda h, query, host=host: asked.append((time.time(), host, h.path.partition('?')[2])) or (200, [('Content-Type', 'text/javascript'), FRESH], b'window.lane=1')
 
         def through():
             since = visit(run, page.url)
             page.loaded(run, since)
-            return {host for t, host in list(asked) if t >= since}
+            got = [a for a in list(asked) if a[0] >= since]
+            # Maglev loads the tabs that are open again too, so a script that gets through can be another tab's. The number
+            # in its address says which load of the page asked for it.
+            loads = ['load %d of the page after %.2f s' % (n, t - since) for n, (t, path) in enumerate(list(page.asks), 1) if path == page.path and t >= since]
+            through.told = '; '.join(loads + ['%s for load %s after %.2f s' % (host, n, t - since) for t, host, n in got])
+            return {host for _, host, _ in got}
         if through() != {AD_ONE, AD_TWO}:
             raise Skipped('this image does not find the made-up names, so nothing served here can be told apart')
         lists_page(p)
@@ -7777,7 +7807,7 @@ def own_list(run):
         run.check(True, 'an added list is downloaded and in use')
         p.scroll_to(re.compile('^%s$' % re.escape(lists.shown(LIST_HOST))), PKG)
         picture(run, 'ac-list-on', 'Filter lists with an added list that is on')
-        run.check(through() == {AD_TWO}, 'its rule blocks at the next page, and nothing else is blocked')
+        run.check(through() == {AD_TWO}, 'its rule blocks at the next page, and nothing else is blocked', through.told)
         updates(run, lists, through)
         missing_list(run, lists)
     finally:
@@ -7795,13 +7825,13 @@ def updates(run, lists, through):
     lists.hosts.append(AD_TWO)
     update_now(run)
     p.wait(lambda: (filter_state(p) or {}).get('gen') not in (None, old), 60, 'engine with the new version', every=2)
-    run.check(through() == set(), 'Update now takes a new version into use')
+    run.check(through() == set(), 'Update now takes a new version into use', through.told)
     lists.status = 503
     update_now(run)
     swipes(p, 12, down=False)  # what failed is told at the top
     run.check(p.offered("Couldn't update 1 list", 30), 'a list that fails is named by Update now')
     picture(run, 'ac-update-failed', 'Filter lists after an update that failed')
-    run.check(through() == set(), 'and blocking goes on with the copy on the phone')
+    run.check(through() == set(), 'and blocking goes on with the copy on the phone', through.told)
     lists.status = 200
 
 
