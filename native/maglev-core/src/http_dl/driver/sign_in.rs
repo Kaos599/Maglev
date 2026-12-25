@@ -206,6 +206,25 @@ impl Downloads {
         }
     }
 
+    /// The download's own link, given again, met a 401. One that waits after a check, or after a refusal that may have been one,
+    /// and that no session of the browser can go with, then waits for its sign-in: that is its only way on. A video-site
+    /// read and a debrid job get a fresh link by themselves and stay as they are.
+    pub(super) fn now_a_sign_in(&self, id: &str, url: &str, asks_password: bool) {
+        let changed = self.update(id, |r, _| {
+            let stopped = r.error.as_ref().is_some_and(|e| matches!(e.code.as_str(), "SITE_CHECK" | "LINK_REFUSED"));
+            if r.state != State::NeedsLink || !stopped || r.url != url || r.from_read || r.secret_link || session::takes_session(r) {
+                return false;
+            }
+            r.wait_for = None;
+            r.asks_password = asks_password;
+            r.error = Some(needs_link_info(Some(401), false, false, false, false));
+            true
+        });
+        if changed == Some(true) {
+            self.save();
+        }
+    }
+
     /// The link and headers of a download whose site answered 401. A stream and a share link have a sign-in of their own.
     /// A 401 that is a check for a person takes no password, and a busy server is left alone for as long as it asked.
     fn waits_for_sign_in(&self, id: &str) -> Result<(String, LinkHeaders), EngineError> {

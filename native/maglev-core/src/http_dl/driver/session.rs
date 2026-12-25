@@ -234,7 +234,7 @@ pub(super) fn session_wait(r: &DlRecord) -> Option<&'static str> {
 impl Downloads {
     /// The site stopped a running download or its probe. It waits for you with its bytes.
     pub(super) fn wait_for_you(self: &Arc<Self>, id: &str, why: WaitFor, status: Option<u16>) {
-        self.dispatch_if(id, None, None, |r, _| {
+        self.dispatch_if(id, None, None, |r, l| {
             let ev = match r.state {
                 State::Resolving => Event::ProbeAuth,
                 State::Downloading => Event::Auth,
@@ -242,8 +242,15 @@ impl Downloads {
             };
             // A video-site read or a debrid job gets a fresh link by itself, which a refused link asks for.
             let own_way = r.from_read || r.secret_link;
-            r.status = if own_way && why == WaitFor::Check { Some(403) } else { status };
-            r.wait_for = if own_way { None } else { Some(why) };
+            // One that ran with a saved password and that no session can go with has no way past a check, and any link of
+            // this site would only meet the sign-in again. So it waits for that, and the name is there once the check is gone.
+            let signs_in = why == WaitFor::Check && !own_way && l.sign_in.is_some() && !takes_session(r);
+            r.status = match why {
+                WaitFor::Check if own_way => Some(403),
+                WaitFor::Check if signs_in => Some(401),
+                _ => status,
+            };
+            r.wait_for = if own_way || signs_in { None } else { Some(why) };
             Some(ev)
         });
     }

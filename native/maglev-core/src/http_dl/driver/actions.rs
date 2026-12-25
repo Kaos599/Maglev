@@ -666,7 +666,12 @@ impl Downloads {
         let h = opts.headers.clone().unwrap_or_default();
         let (reply, found) = probe_any(&client, clean.as_str(), auth.as_ref(), &LinkHeaders::from_options(&h))
             .await
-            .map_err(|f| session::answer_error(f, opts.session))?;
+            .map_err(|f| {
+                if matches!(f, ProbeFail::Auth(401)) && !opts.session {
+                    self.now_a_sign_in(id, clean.as_str(), h.asked_password.get());
+                }
+                session::answer_error(f, opts.session)
+            })?;
         // The overlap slices of a share link go to the file's address it was just read to, never to its page.
         let (slice_url, slice_hdrs) = match &found {
             Some(d) => (d.url.clone(), LinkHeaders::from_options(&h).for_direct(d)),
