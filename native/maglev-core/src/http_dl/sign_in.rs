@@ -4,7 +4,8 @@
 //! the address the password is saved for answers 401 and names the same area does `answer` send that one request again
 //! with it. So a redirect to another host, port or scheme, or to another area of the same server, gets nothing. One
 //! answer is on its way at a time, whatever the number of connections, and the first refusal ends the password: a wrong
-//! one reaches the site once, so nothing here can lock an account. States: `specs/link-downloads/SignIn.tla`.
+//! one reaches the site once for each tap and never by itself, so nothing here locks an account. States:
+//! `specs/link-downloads/SignIn.tla`.
 //!
 //! It lives in memory only (`Live::sign_in`), and its text form says nothing.
 //!
@@ -21,7 +22,7 @@ use super::client::Client;
 
 /// What the site has said to this password.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Proof {
+pub enum Proof {
     Untried,
     Works,
     Refused,
@@ -66,6 +67,11 @@ impl SignIn {
         let made = client.get(url).basic_auth(username, Some(password)).build().ok()?;
         let header = made.headers().get(AUTHORIZATION)?.clone();
         Some(SignIn { origin, realm: realm.to_string(), header, turn: Mutex::new(Proof::Untried) })
+    }
+
+    /// What the site has said so far. `Untried` also when it answered without asking for this password.
+    pub async fn proof(&self) -> Proof {
+        *self.turn.lock().await
     }
 
     /// Is this the server and the area the password is saved for?

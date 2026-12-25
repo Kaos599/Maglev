@@ -331,7 +331,7 @@ internal class PasswordDesk(
 
     private fun Entry.savedExactlyFor(site: String, asked: String?) = origin == site && realm == Account(site, asked, "").realm
 
-    /** The site let the person in. Only a yes for the entry's own area ends the wait of its previous passwords. */
+    /** The site asked for this password and took it. This erases, so a guess is not enough. Only a yes for the entry's own area ends the wait of its previous passwords. */
     suspend fun signInWorked(signIn: SignIn) {
         quietly { vault.worked(signIn.entry.id, signIn.entry.rev, sure = signIn.sameArea) }
     }

@@ -1,24 +1,29 @@
 //! A download that waits because its site asks for a name and password, answered with a saved password.
 //!
 //! Kotlin asks who wants to know (`sign_in_asking`), the person taps a saved name of exactly that address and unlocks,
-//! and Kotlin hands the password over once (`sign_in`). It is tried with one small request first. Only when the site
-//! takes it does the download get it, in memory (`Live::sign_in`). States: `specs/link-downloads/SignIn.tla`.
+//! and Kotlin hands the password over once (`sign_in`). It is tried with one small request first. When that gets the
+//! file, the download gets the password, in memory (`Live::sign_in`). States: `specs/link-downloads/SignIn.tla`.
 //!
 //! Add a link has no download yet when the site asks. It names the address by link (`link_sign_in_asking`), adds the
 //! download after the tap, and goes on as above once that download waits.
 
 use super::actions::storage_error;
 use super::*;
-use crate::http_dl::sign_in::{asking, Asking};
+use crate::http_dl::sign_in::{asking, Asking, Proof};
 
 const NOT_WAITING: &str = "This download doesn't wait for a sign-in";
+const NOT_REFUSED: &str = "The site didn't ask for this sign-in";
 /// How long a download that was just added may take to find out that its site asks.
 const FIRST_CHECK: Duration = Duration::from_secs(30);
 
-/// The site took the password. `private`: the download came from private browsing, so nothing about it is written down.
+/// The download goes on.
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct SignedIn {
+    /// It came from private browsing, so nothing about it is written down.
     pub private: bool,
+    /// The site asked for the password and took it. False when the site no longer asks anyone: that says nothing about
+    /// the password, and what Kotlin saved before it must stay.
+    pub taken: bool,
 }
 
 /// Who asks at `url`, after any redirect. One small request without a password.
@@ -56,8 +61,8 @@ impl Downloads {
         who_asks(&client, clean.as_str(), &LinkHeaders::from_options(&opts.headers.unwrap_or_default())).await
     }
 
-    /// Tries the password and goes on with the download. A refused one is `AUTH_REQUIRED`: nothing has changed then, and
-    /// nothing of it is kept.
+    /// Tries the password and goes on with the download. `AUTH_REQUIRED` or `LINK_REFUSED`: the site got it and refused
+    /// it. Nothing has changed then, and nothing of it is kept.
     pub async fn sign_in(self: &Arc<Self>, id: &str, at: &Asking, username: &str, password: &str) -> Result<SignedIn, EngineError> {
         self.waits_for_sign_in(id)?;
         let client = self.sign_in_client(id).await?;
@@ -69,7 +74,15 @@ impl Downloads {
     pub(super) async fn sign_in_with(self: &Arc<Self>, id: &str, client: &Client, sign_in: Arc<SignIn>) -> Result<SignedIn, EngineError> {
         let (url, mut hdrs) = self.waits_for_sign_in(id)?;
         hdrs.sign_in = Some(sign_in.clone());
-        let reply = probe_request(client, &url, None, &hdrs).await.map_err(probe_error)?;
+        let reply = probe_request(client, &url, None, &hdrs).await;
+        let proof = sign_in.proof().await;
+        let reply = reply.map_err(|why| match why {
+            // The site asks for something else now, or turns everyone away. Nobody should go and check a good password.
+            ProbeFail::Auth(_) | ProbeFail::Refused(_) if proof != Proof::Refused => {
+                EngineError::new(ErrorCode::InvalidState, NOT_REFUSED)
+            }
+            why => probe_error(why),
+        })?;
 
         // Where the download stopped may still be on its way to the disk. Everything below goes by that record.
         let (me, of) = (self.clone(), id.to_string());
@@ -124,7 +137,7 @@ impl Downloads {
         self.hold_after_link(id, held);
         drop(_start);
         self.pump();
-        Ok(SignedIn { private })
+        Ok(SignedIn { private, taken: proof == Proof::Works })
     }
 
     /// The link and headers of a download whose site answered 401. A stream and a share link have a sign-in of their own.

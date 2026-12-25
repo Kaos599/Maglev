@@ -8,14 +8,18 @@ internal interface DownloadSite {
     /** The same for a link that isn't a download yet, with the options it was looked up with. */
     fun linkAsking(url: String, options: Map<String, Any?>): Map<String, Any?>
 
-    /** Tries it once. `private` in a yes: the download came from private browsing. */
+    /**
+     * Tries it once. In a yes, `taken` says that the site asked for the password and took it, and `private` that the
+     * download came from private browsing.
+     */
     fun answer(id: String, origin: String, realm: String, username: String, password: ByteArray): Map<String, Any?>
 }
 
 /**
  * A download that its site refuses without a sign-in, and the saved passwords (model: specs/link-downloads, `SignIn.tla`).
- * Rust says who asks, each time anew. The person taps a name and unlocks, and the password goes to that address once.
- * Nothing here answers by itself, and no reply holds a password or a text of the site's.
+ * Rust says who asks, each time anew. The person taps a name and unlocks, unless the five minutes of [UnlockSession] still
+ * run, and the password goes to that address once for each tap. Nothing here answers by itself, and no reply holds a
+ * password or a text of the site's.
  */
 internal class DownloadSignIn(private val desk: PasswordDesk, private val site: DownloadSite) {
     private class Asker(val origin: String, val realm: String)
@@ -41,8 +45,9 @@ internal class DownloadSignIn(private val desk: PasswordDesk, private val site: 
             signIn.password.wipe()
         }
         if (said["ok"] != true) return refused(said)
-        // A date on the sign-in of a private download would tell that it was made.
-        if (said["private"] == false) desk.signInWorked(signIn)
+        // This erases the previous password, so it needs the site's own yes: one that no longer asks gives the file to a
+        // wrong password too. And a date on the sign-in of a private download would tell that it was made.
+        if (said["taken"] == true && said["private"] == false) desk.signInWorked(signIn)
         return emptyMap()
     }
 
