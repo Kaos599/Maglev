@@ -1708,6 +1708,14 @@ fn folder_closed(folder: &Path) -> Option<Event> {
     }
 }
 
+/// Does Android refuse this download's own unfinished file while the access is off? Android 11 does that to files that
+/// Maglev made while it had the access, also in Download, where it may make new ones.
+fn own_part_refused(folder: &Path, name: &str) -> bool {
+    crate::folder_access::access_off()
+        && !name.is_empty()
+        && [".part", ".video.part", ".audio.part"].iter().any(|s| crate::folder_access::file_refused(&folder.join(format!("{name}{s}"))))
+}
+
 /// A download that waits for the access says so beside its pause.
 fn access_off_info() -> DlErrInfo {
     let e = DlError::AllFilesAccessOff;

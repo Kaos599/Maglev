@@ -129,6 +129,7 @@ fn look(r: &super::DlRecord, path: &Path) -> Whose {
     let file = match read_regular(path) {
         Ok(file) => file,
         Err(e) if e.kind() == ErrorKind::NotFound => return Whose::Nobody,
+        Err(e) if e.kind() == ErrorKind::PermissionDenied && refused_own(r, path) => return Whose::CannotTell(super::Event::AccessOff),
         // A folder, a link, or another app's file that Maglev may not read, in a folder that can be read.
         Err(e) if e.kind() == ErrorKind::InvalidData || e.raw_os_error() == Some(libc::ELOOP)
             || (e.kind() == ErrorKind::PermissionDenied && std::fs::read_dir(folder).is_ok()) => return Whose::NotOwn,
@@ -177,6 +178,21 @@ fn look(r: &super::DlRecord, path: &Path) -> Whose {
     // Only a finished part is ever moved to the other two places.
     let whole = path != super::part_path(folder, &r.name) || (full && held == len);
     Whose::Own(OwnPart { path: path.to_path_buf(), id, held, whole, older, side: record.map(|_| side) })
+}
+
+/// Whether `path` is this download's own file by its number, which can be read of a file that Android won't open while the
+/// access is off.
+#[cfg(not(unix))]
+fn refused_own(_: &super::DlRecord, _: &Path) -> bool {
+    false
+}
+
+/// See above.
+#[cfg(unix)]
+fn refused_own(r: &super::DlRecord, path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    crate::folder_access::file_refused(path)
+        && r.part_identity.is_some_and(|saved| std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && m.ino() == saved.1))
 }
 
 /// How many seconds after its saved record a part of a version up to 1.7 can last have been written. That version saved the

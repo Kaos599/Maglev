@@ -558,7 +558,8 @@ impl Downloads {
         let ev = match ev {
             // With the card out the same write fails as refused, as missing or with an error of its own, by the moment.
             Event::Eacces | Event::StorageGone | Event::MuxFailed | Event::Transient { .. } if card_is_out(folder) => Event::CardOut,
-            Event::Eacces | Event::StorageGone | Event::MuxFailed if crate::folder_access::must_wait_lately(folder) => Event::AccessOff,
+            Event::Eacces | Event::StorageGone | Event::MuxFailed
+                if crate::folder_access::must_wait_lately(folder) || own_part_refused(folder, &rec.name) => Event::AccessOff,
             ev => ev,
         };
         live.sidecar_changed();

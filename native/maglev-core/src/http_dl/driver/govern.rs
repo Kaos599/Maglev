@@ -78,6 +78,7 @@ impl Downloads {
             dead: bool,
             added_at: i64,
             folder: String,
+            name: String,
             delivery_tree: Option<String>,
             size: Option<u64>,
             held: u64,
@@ -106,6 +107,7 @@ impl Downloads {
                             .unwrap_or(true),
                     added_at: r.added_at,
                     folder: r.folder.clone(),
+                    name: r.name.clone(),
                     delivery_tree: r.delivery_tree.clone(),
                     size: r.size,
                     held: r.held,
@@ -211,7 +213,7 @@ impl Downloads {
                 let folder = Path::new(&f.folder);
                 let target = self.download_target(f.delivery_tree.as_deref());
                 let others = self.bound_debt(folder, writers.iter(), target.as_ref());
-                let closed = f.no_access && crate::folder_access::must_wait_lately(folder);
+                let closed = f.no_access && (crate::folder_access::must_wait_lately(folder) || own_part_refused(folder, &f.name));
                 // Without the card the figures are those of the drive that its folder's name is on.
                 if self.state_of(&f.id) == Some(State::Paused(PauseReason::Storage))
                     && !closed

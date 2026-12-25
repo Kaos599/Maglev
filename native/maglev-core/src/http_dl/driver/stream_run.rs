@@ -31,7 +31,7 @@ use crate::http_dl::rules::STALL_WINDOW;
 use crate::http_dl::sidecar::{StreamSide, TrackSide};
 use crate::http_dl::stream::fetch::{self, FetchFail, ReqCtx};
 use crate::http_dl::stream::{
-    self, plan, ResolveFail, Resolved, StreamProbe, TrackPlan, MAX_SEGMENT_BYTES,
+    self, plan, ResolveFail, Resolved, StreamProbe, TrackPlan, TrackRole, MAX_SEGMENT_BYTES,
 };
 
 const TS_PACKET_LEN: usize = 188;
@@ -844,17 +844,47 @@ impl Downloads {
                     return Some(Ok(Ok(())));
                 }
             }
-            let mut sc = Sidecar::new(c.url, c.name, c.est, None);
-            sc.stream = Some(StreamSide {
-                tracks: runs
-                    .iter()
-                    .zip(c.tracks.iter())
-                    .map(|(r, t)| TrackSide { done: r.done, bytes: r.bytes, total: t.items.len(), last_len: Some(r.last_len).filter(|n| *n > 0) })
-                    .collect(),
-            });
-            sc.origin = origin;
-            self.put_side(c.id, ticket, &sc, &path).map(Ok)
+            self.put_side(c.id, ticket, &Self::stream_side(c, runs, origin), &path).map(Ok)
         })
+    }
+
+    fn stream_side(c: &StreamCtx<'_>, runs: &[TrackRun], origin: Option<String>) -> Sidecar {
+        let mut sc = Sidecar::new(c.url, c.name, c.est, None);
+        sc.stream = Some(StreamSide {
+            tracks: runs
+                .iter()
+                .zip(c.tracks.iter())
+                .map(|(r, t)| TrackSide { done: r.done, bytes: r.bytes, total: t.items.len(), last_len: Some(r.last_len).filter(|n| *n > 0) })
+                .collect(),
+        });
+        sc.origin = origin;
+        sc
+    }
+
+    /// The name a stream without a saved record saves under. It records its parts as soon as they are there, so a part at
+    /// its name with bytes and no record is another app's. That one stays, and the download takes a free name.
+    fn free_stream_name(&self, id: &str, folder: &Path, name: String, roles: &[TrackRole]) -> Result<String, Event> {
+        let has_parts = |n: &str| {
+            roles.iter().any(|role| {
+                std::fs::symlink_metadata(folder.join(plan::part_file_name(n, *role))).is_ok_and(|m| m.len() > 0 || !m.is_file())
+            })
+        };
+        if !has_parts(&name) {
+            return Ok(name);
+        }
+        let free = {
+            let mut inner = self.inner.lock();
+            let free = unique_name(&name, |n| has_parts(n) || self.keep_name(&inner, folder, n, Some(id)).as_deref() != Some(n));
+            if free == name || has_parts(&free) {
+                return Err(Event::Eacces);
+            }
+            if let Some(r) = inner.records.get_mut(id) {
+                r.name = free.clone();
+                r.held = 0;
+            }
+            free
+        };
+        if self.save() { Ok(free) } else { Err(Event::StorageGone) }
     }
 
     /// `flush_stream_side` where a record that wasn't written doesn't matter, since the older one stays true. False when
@@ -1019,6 +1049,18 @@ impl Downloads {
         let side = Sidecar::load(&sidecar_path(&folder, &name)).and_then(|s| s.stream);
         let tracks = &resolved.tracks;
         let adopted = self.update(&id, |r, _| r.adopted).unwrap_or(false);
+        let name = if side.is_some() || adopted {
+            name
+        } else {
+            let roles: Vec<TrackRole> = tracks.iter().map(|t| t.role).collect();
+            match tokio::task::block_in_place(|| self.free_stream_name(&id, &folder, name, &roles)) {
+                Ok(name) => name,
+                Err(ev) => {
+                    self.dispatch(&id, ev);
+                    return;
+                }
+            }
+        };
         let mut runs: Vec<TrackRun> = Vec::new();
         for (i, t) in tracks.iter().enumerate() {
             let path = folder.join(plan::part_file_name(&name, t.role));
@@ -1047,6 +1089,17 @@ impl Downloads {
             runs.push(TrackRun { file: Arc::new(file), done, bytes, last_len });
         }
         let c = StreamCtx { id: &id, ctx: &ctx, folder: &folder, name: &name, url: &url, est, tracks };
+        // On record before their first byte, so they are told from another app's files (`free_stream_name`).
+        if side.is_none() {
+            let saved = self.side_ticket(&id, |r| r.video.as_ref().and_then(|v| v.sidecar_origin())).and_then(|(ticket, origin)| {
+                let sc = Self::stream_side(&c, &runs, origin);
+                tokio::task::block_in_place(|| self.put_side(&id, ticket, &sc, &sidecar_path(&folder, &name)))
+            });
+            if let Some(Err(e)) = saved {
+                self.dispatch(&id, storage_event(&e));
+                return;
+            }
+        }
         // A track that starts over loses its saved position before its bytes: with Maglev closed in between, that
         // position would later count for whatever the part holds by then.
         let behind = side.as_ref().is_some_and(|s| {
@@ -1997,6 +2050,23 @@ mod tests {
         let snap = m.snapshots();
         assert_eq!(snap[0]["size"], 7);
         assert_eq!(snap[0]["mux_needed"], false);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    // A stream that waited for its folder can find another app's file at the name of a part.
+    #[test]
+    fn a_part_without_a_record_is_another_apps_and_stays() {
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+        let d = dir("foreign-part");
+        let m = manager_with(&rt, &d, vec![waiting_record("dl_s", &d)]);
+        let roles = [TrackRole::Video, TrackRole::Audio];
+        let name = || "Film 1080p.mp4".to_string();
+        assert!(matches!(m.free_stream_name("dl_s", &d, name(), &roles), Ok(n) if n == name()));
+        let theirs = d.join("Film 1080p.mp4.audio.part");
+        std::fs::write(&theirs, b"theirs").unwrap();
+        assert!(matches!(m.free_stream_name("dl_s", &d, name(), &roles), Ok(n) if n == "Film 1080p (1).mp4"));
+        assert_eq!(m.snapshots()[0]["name"], "Film 1080p (1).mp4");
+        assert_eq!(std::fs::read(&theirs).unwrap(), b"theirs");
         let _ = std::fs::remove_dir_all(&d);
     }
 
