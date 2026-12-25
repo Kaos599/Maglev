@@ -34,12 +34,11 @@ class PasswordFileReaderTest {
             listOf("https://shop.example", "anna@mail.example", "blue-kettle-41"),
             listOf("https://shop.example", "work@mail.example", "maple-window-65"),
         ), file.plain())
-        assertEquals(listOf(0, 1), file.logins.map { it.id })
-        assertEquals(listOf(2, 3), file.logins.map { it.place })
-        assertNull(file.logins[0].httpRealm)
+        assertEquals(listOf(2, 3), file.logins.map { it.line })
+        assertNull(file.logins[0].realm)
         assertEquals(listOf(LeftOutReason.APP), file.reasons())
-        assertEquals("Bus tickets", file.leftOut.single().label)
-        assertEquals(5, file.leftOut.single().place)
+        assertEquals("Bus tickets", file.leftOut.single().title)
+        assertEquals(5, file.leftOut.single().line)
         assertEquals(mapOf(FileExtra.NOTE to 1), file.extras)
         assertFalse(file.cut)
     }
@@ -49,7 +48,7 @@ class PasswordFileReaderTest {
             "\"https://forum.example\",\"anna_reads\",\"paper-lantern-08\",,\"https://forum.example\",\"{1}\",\"1\",\"2\",\"3\"\r\n" +
             "\"https://files.example:8443\",\"reader\",\"quiet-harbour-3\",\"Private books\",,\"{2}\",\"1\",\"2\",\"3\"\r\n" +
             "\"chrome://FirefoxAccounts\",\"abc\",\"{\"\"version\"\":1}\",\"Firefox Accounts credentials\",,\"{3}\",\"1\",\"2\",\"3\"")
-        assertEquals(listOf(null, "Private books"), file.logins.map { it.httpRealm })
+        assertEquals(listOf(null, "Private books"), file.logins.map { it.realm })
         assertEquals(listOf("https://forum.example", "https://files.example:8443"), file.logins.map { it.origin })
         assertEquals(listOf(LeftOutReason.NOT_A_SITE), file.reasons())
     }
@@ -62,7 +61,7 @@ class PasswordFileReaderTest {
         assertEquals(listOf("https://forum.example", "https://shop.example"), file.logins.map { it.origin })
         assertEquals(listOf("Forum", "Shop"), file.logins.map { it.title })
         assertEquals(listOf(LeftOutReason.NOT_A_LOGIN), file.reasons())
-        assertEquals("My note", file.leftOut.single().label)
+        assertEquals("My note", file.leftOut.single().title)
         assertEquals(mapOf(FileExtra.CODE to 1, FileExtra.ADDRESS to 1, FileExtra.NOTE to 1), file.extras)
     }
 
@@ -92,7 +91,7 @@ class PasswordFileReaderTest {
         ), file.plain())
         assertEquals(listOf(LeftOutReason.NO_PASSWORD, LeftOutReason.NO_ADDRESS, LeftOutReason.NOT_A_SITE,
             LeftOutReason.NOT_A_LOGIN, LeftOutReason.NOT_A_LOGIN), file.reasons())
-        assertEquals(listOf("Passkey only", "No address", "Pattern", "Note", "Card"), file.leftOut.map { it.label })
+        assertEquals(listOf("Passkey only", "No address", "Pattern", "Note", "Card"), file.leftOut.map { it.title })
         assertEquals(mapOf(FileExtra.CODE to 1, FileExtra.PASSKEY to 1), file.extras)
     }
 
@@ -125,8 +124,9 @@ class PasswordFileReaderTest {
         val file = ok("url,username,password\nhttps://a.example,anna,pa,ss\nhttps://b.example,anna,\"pa\"ss\nhttps://c.example,anna,good\n")
         assertEquals(listOf(listOf("https://c.example", "anna", "good")), file.plain())
         assertEquals(listOf(LeftOutReason.BROKEN_ROW, LeftOutReason.BROKEN_ROW), file.reasons())
-        assertEquals(listOf(2, 3), file.leftOut.map { it.place })
-        assertEquals(listOf("", ""), file.leftOut.map { it.label })
+        assertEquals(listOf(2, 3), file.leftOut.map { it.line })
+        assertEquals(listOf("", ""), file.leftOut.map { it.title })
+        assertEquals(listOf(null, null), file.leftOut.map { it.origin })
         // An empty column too many is only untidy.
         assertEquals("good", ok("url,username,password\nhttps://c.example,anna,good,\n").logins.single().password)
     }
@@ -142,8 +142,18 @@ class PasswordFileReaderTest {
         val file = ok("name,url,username,password\n" +
             "Router,http://192.168.1.1/,admin,x\n,http://nas.example:5000/a?t=1,admin,x\n,,anna,x\nShop,https://shop.example,anna,\nOdd,ftp://a.example,anna,x\n,,,\n")
         assertEquals(listOf(LeftOutReason.HTTP, LeftOutReason.HTTP, LeftOutReason.NO_ADDRESS, LeftOutReason.NO_PASSWORD, LeftOutReason.NOT_A_SITE), file.reasons())
-        assertEquals(listOf("Router", "http://nas.example:5000", "", "Shop", "Odd"), file.leftOut.map { it.label })
+        assertEquals(listOf("Router", "", "", "Shop", "Odd"), file.leftOut.map { it.title })
+        assertEquals(listOf("http://192.168.1.1", "http://nas.example:5000", null, "https://shop.example", null), file.leftOut.map { it.origin })
         assertEquals(0, file.logins.size)
+    }
+
+    @Test fun whatTheStoreCannotHoldIsLeftOutAndNotShortened() {
+        val file = ok("url,username,password\n" +
+            "https://a.example,anna," + "x".repeat(4000) + "\nhttps://b.example,anna," + "x".repeat(4001) + "\n" +
+            "https://c.example," + "n".repeat(1001) + ",x\n")
+        assertEquals(listOf(4000), file.logins.map { it.password.length })
+        assertEquals(listOf(LeftOutReason.TOO_LONG, LeftOutReason.TOO_LONG), file.reasons())
+        assertEquals(listOf("https://b.example", "https://c.example"), file.leftOut.map { it.origin })
     }
 
     // Letters
@@ -200,8 +210,8 @@ class PasswordFileReaderTest {
         for (text in listOf("", " \n\n", "url,username,password\n", "url,username,password\n,,\n", "{\"encrypted\":false,\"items\":[]}")) {
             assertEquals(text, FileProblem.EMPTY, problem(read(text)))
         }
-        assertEquals(FileProblem.COLUMNS, problem(read("url,password\nhttps://shop.example,x")))
-        assertEquals(FileProblem.COLUMNS, problem(read("username,password\nanna,x")))
+        assertEquals(FileProblem.NOT_PASSWORDS, problem(read("url,password\nhttps://shop.example,x")))
+        assertEquals(FileProblem.NOT_PASSWORDS, problem(read("username,password\nanna,x")))
         assertEquals(FileProblem.TWO_PASSWORD_COLUMNS, problem(read("url,username,password,login_password\nhttps://shop.example,anna,x,y")))
         assertEquals(FileProblem.DAMAGED, problem(read("{\"encrypted\":false,\"items\":[{\"type\":1,")))
         assertEquals(FileProblem.TOO_BIG, problem(PasswordFileReader.read(ByteArray(PasswordFileReader.MAX_BYTES + 1) { 'a'.code.toByte() })))

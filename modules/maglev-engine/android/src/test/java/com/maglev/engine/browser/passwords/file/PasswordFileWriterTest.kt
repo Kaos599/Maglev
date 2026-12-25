@@ -21,18 +21,12 @@ class PasswordFileWriterTest {
     private val awkward = listOf("blue-kettle-41", " lead and trail ", "=1+1", "'=1", "+49", "-x", "@home", "a,b;c", "say \"hi\"", "\"", "\"\"",
         "one\ntwo", "one\r\ntwo\r", "\ttab\t", "Grüße", "密码🔑", "0012", " ", "null", "back\\slash")
 
-    @Test fun theFileIsWhatChromeWrites() {
-        assertEquals("name,url,username,password,note\n" +
+    @Test fun chromesColumnsAndFirefoxsOneForHttpSignIns() {
+        assertEquals("name,url,username,password,httpRealm\n" +
             "shop.example,https://shop.example/,anna@mail.example,blue-kettle-41,\n" +
-            "files.example,https://files.example:8443/,,\"a,\"\"b\"\"\",\n",
-            text(ExportLogin("https://shop.example", "anna@mail.example", "blue-kettle-41"), ExportLogin("https://files.example:8443", "", "a,\"b\"")))
-    }
-
-    @Test fun firefoxsColumnForHttpSignInsIsAddedOnlyWhenNeeded() {
-        assertEquals("name,url,username,password,note,httpRealm\n" +
-            "a.example,https://a.example/,anna,one,,\n" +
-            "b.example,https://b.example/,anna,two,,\"Books, private\"\n",
-            text(ExportLogin("https://a.example", "anna", "one"), ExportLogin("https://b.example", "anna", "two", "Books, private")))
+            "files.example,https://files.example:8443/,,\"a,\"\"b\"\"\",\"Books, private\"\n",
+            text(ExportLogin("https://shop.example", "anna@mail.example", "blue-kettle-41"),
+                ExportLogin("https://files.example:8443", "", "a,\"b\"", "Books, private")))
     }
 
     @Test fun everyPasswordComesBackAsItWas() {
@@ -42,7 +36,7 @@ class PasswordFileWriterTest {
         assertEquals(awkward.map { "user $it" }, file.logins.map { it.username })
         assertEquals(out.map { it.origin }, file.logins.map { it.origin })
         // An area of nothing but spaces reads as none.
-        assertEquals(out.map { it.httpRealm?.takeIf(String::isNotBlank) }, file.logins.map { it.httpRealm })
+        assertEquals(out.map { login -> login.realm?.takeIf { it.isNotBlank() } }, file.logins.map { it.realm })
         assertEquals(0, file.leftOut.size)
         assertFalse(file.cut)
     }
@@ -67,12 +61,10 @@ class PasswordFileWriterTest {
         assertEquals(awkward.size + 1, rows)
     }
 
-    @Test fun formulasAreCountedAndNotTouched() {
-        val out = ByteArrayOutputStream()
-        val done = PasswordFileWriter.write(listOf("=1", "+1", "-1", "@a", "a=", "'=1").map { ExportLogin("https://a.example", "anna", it) }, out)
-        assertEquals(6, done.count)
-        assertEquals(4, done.formulaLike)
-        assertTrue(out.toString("UTF-8").contains("anna,=1,\n"))
+    @Test fun aPasswordThatLooksLikeAFormulaIsNotTouched() {
+        for (password in listOf("=1+1", "+1", "-1", "@a", "'=1")) {
+            assertTrue(password, text(ExportLogin("https://a.example", "anna", password)).endsWith(",anna,$password,\n"))
+        }
     }
 
     @Test fun aPasswordThatIsNotTextStopsTheExport() {

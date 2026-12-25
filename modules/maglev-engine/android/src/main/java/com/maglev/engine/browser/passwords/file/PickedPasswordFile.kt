@@ -7,13 +7,16 @@ import android.provider.OpenableColumns
 import com.maglev.engine.util.readAtMost
 import java.io.InputStream
 import java.io.OutputStream
+import java.util.Date
 
 /** What happened to a password file the person asked to delete. Only [DELETED] may say it is gone. */
 internal enum class FileDelete { DELETED, NOT_ALLOWED, FAILED }
 
-/** What happened to an export. After [Failed] with [leftBehind] a piece of the file, with passwords in it, is still there. */
+/** What happened to an export. */
 internal sealed class FileExport {
-    class Done(val exported: Exported) : FileExport()
+    class Done(val name: String) : FileExport()
+
+    /** With [leftBehind], a piece of the file is still in the folder, and it can have passwords in it. */
     class Failed(val leftBehind: Boolean) : FileExport()
 }
 
@@ -29,24 +32,32 @@ internal object PickedPasswordFile {
         return readFrom(name, size) { context.contentResolver.openInputStream(picked) }
     }
 
-    /** Writes to a file the person just made or chose to replace. */
-    fun export(context: Context, uri: String, logins: List<ExportLogin>): FileExport {
-        val picked = contentUri(uri) ?: return FileExport.Failed(leftBehind = false)
+    /** Makes a new file in the folder the person picked. The file app numbers the name when it is taken. */
+    fun export(context: Context, folderUri: String, logins: List<ExportLogin>, now: Date): FileExport {
+        val folder = contentUri(folderUri) ?: return FileExport.Failed(leftBehind = false)
+        val name = PasswordFileWriter.fileName(now)
+        var made: Uri? = null
         return exportTo(
             logins,
-            // "t" empties a file that was there before: "w" alone keeps its tail on Android 10 and later.
-            open = { context.contentResolver.openOutputStream(picked, "wt") },
-            remove = { delete(context, uri) },
+            open = {
+                val parent = if (DocumentsContract.isDocumentUri(context, folder)) folder
+                else DocumentsContract.buildDocumentUriUsingTree(folder, DocumentsContract.getTreeDocumentId(folder))
+                val file = DocumentsContract.createDocument(context.contentResolver, parent, "text/csv", name)
+                made = file
+                file?.let { context.contentResolver.openOutputStream(it, "w") }
+            },
+            // Some file apps answer with an id in place of the name.
+            name = { made?.let { nameAndSize(context, it).first }?.takeIf { it.endsWith(".csv", ignoreCase = true) } ?: name },
+            remove = { made?.let { delete(context, it) } ?: FileDelete.DELETED },
         )
     }
 
-    fun delete(context: Context, uri: String): FileDelete {
-        val picked = contentUri(uri) ?: return FileDelete.FAILED
-        return deleteWith(
-            allowed = { canDelete(context, picked) },
-            delete = { DocumentsContract.deleteDocument(context.contentResolver, picked) },
-        )
-    }
+    fun delete(context: Context, uri: String): FileDelete = contentUri(uri)?.let { delete(context, it) } ?: FileDelete.FAILED
+
+    private fun delete(context: Context, uri: Uri): FileDelete = deleteWith(
+        allowed = { canDelete(context, uri) },
+        delete = { DocumentsContract.deleteDocument(context.contentResolver, uri) },
+    )
 
     /** [size] is what the file app says, null when it doesn't. The limit is counted again while reading. */
     internal fun readFrom(name: String?, size: Long?, open: () -> InputStream?): PasswordFile {
@@ -65,16 +76,19 @@ internal object PickedPasswordFile {
         }
     }
 
-    /** A failed export is removed: half a file of passwords helps nobody. */
-    internal fun exportTo(logins: List<ExportLogin>, open: () -> OutputStream?, remove: () -> FileDelete): FileExport {
-        var opened = false
-        return try {
-            val out = open() ?: return FileExport.Failed(leftBehind = false)
-            opened = true
-            FileExport.Done(out.use { PasswordFileWriter.write(logins, it) })
+    /** A failed export is removed: half a file of passwords helps nobody. [remove] answers DELETED when nothing was made. */
+    internal fun exportTo(
+        logins: List<ExportLogin>,
+        open: () -> OutputStream?,
+        name: () -> String,
+        remove: () -> FileDelete,
+    ): FileExport {
+        val written = try {
+            open()?.use { PasswordFileWriter.write(logins, it) } != null
         } catch (_: Exception) {
-            FileExport.Failed(leftBehind = opened && remove() != FileDelete.DELETED)
+            false
         }
+        return if (written) FileExport.Done(name()) else FileExport.Failed(leftBehind = remove() != FileDelete.DELETED)
     }
 
     /** [allowed] is null when the file app doesn't say. */

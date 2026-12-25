@@ -13,19 +13,14 @@ internal class ExportLogin(
     val origin: String,
     val username: String,
     val password: String,
-    val httpRealm: String? = null,
+    val realm: String? = null,
 ) {
     override fun toString() = "ExportLogin"
 }
 
-internal class Exported(
-    val count: Int,
-    /** Passwords a spreadsheet would take for a formula and change on saving. */
-    val formulaLike: Int,
-)
-
 /**
- * Writes saved passwords as the CSV file Chrome writes, which Chrome, Firefox and Bitwarden all read:
+ * Writes saved passwords as CSV with Chrome's column names, which Chrome, Firefox and Bitwarden all read. The last column
+ * is Firefox's own, for HTTP sign-ins; the others skip a column they don't know.
  * https://source.chromium.org/chromium/chromium/src/+/main:components/password_manager/core/browser/export/password_csv_writer.cc
  *
  * A password that starts with =, +, - or @ is written as it is. The usual trick against spreadsheet formulas, a ' in
@@ -36,29 +31,19 @@ internal object PasswordFileWriter {
     const val SPREADSHEET_WARNING =
         "Don't open this file in a spreadsheet app and save it. That can change passwords, for example ones that start with = or 0."
 
-    private val columns = listOf("name", "url", "username", "password", "note")
-
-    /** Firefox writes and reads this column, the others skip it. Only there when a password needs it. */
-    private const val REALM = "httpRealm"
-
     /** Firefox reads a file as comma separated only when its name ends in .csv. */
     fun fileName(now: Date): String = "maglev-passwords-" + SimpleDateFormat("yyyy-MM-dd", Locale.US).format(now) + ".csv"
 
     /** Doesn't close [out]. Throws when [out] does, or when a password isn't valid text, which must not turn into a "?". */
-    fun write(logins: List<ExportLogin>, out: OutputStream): Exported {
-        val withRealm = logins.any { it.httpRealm != null }
+    fun write(logins: List<ExportLogin>, out: OutputStream) {
         // A fresh encoder reports what it can't write; the plain constructor would put a "?" there.
         val writer = BufferedWriter(OutputStreamWriter(out, Charsets.UTF_8.newEncoder()))
-        writer.row(if (withRealm) columns + REALM else columns)
+        writer.row(listOf("name", "url", "username", "password", "httpRealm"))
         for (login in logins) {
-            val fields = listOf(FileAddresses.hostOf(login.origin), login.origin + "/", login.username, login.password, "")
-            writer.row(if (withRealm) fields + (login.httpRealm ?: "") else fields)
+            writer.row(listOf(FileAddresses.hostOf(login.origin), login.origin + "/", login.username, login.password, login.realm ?: ""))
         }
         writer.flush()
-        return Exported(logins.size, logins.count { looksLikeFormula(it.password) })
     }
-
-    private fun looksLikeFormula(password: String) = password.isNotEmpty() && password[0] in "=+-@\t\r"
 
     private fun BufferedWriter.row(fields: List<String>) {
         fields.forEachIndexed { at, field ->

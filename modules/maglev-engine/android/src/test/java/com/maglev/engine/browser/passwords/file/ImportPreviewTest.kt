@@ -11,11 +11,14 @@ class ImportPreviewTest {
         PasswordFileReader.read(("name,url,username,password,note,httpRealm\n" + rows.joinToString("\n")).toByteArray()) as PasswordFile.Read
 
     /** Stands in for the store: site and name to password. */
-    private fun store(vararg saved: Pair<String, String>) = SavedLookup { login ->
-        when (mapOf(*saved)[FileAddresses.siteKey(login.origin) + " " + login.username]) {
-            null -> Saved.NOTHING
-            login.password -> Saved.SAME
-            else -> Saved.OTHER_PASSWORD
+    private fun store(vararg saved: Pair<String, String>): SavedLookup {
+        val passwords = mapOf(*saved)
+        return SavedLookup { login ->
+            when (passwords[FileAddresses.siteKey(login.origin) + " " + login.username]) {
+                null -> Saved.NOTHING
+                login.password -> Saved.SAME
+                else -> Saved.OTHER_PASSWORD
+            }
         }
     }
 
@@ -23,23 +26,23 @@ class ImportPreviewTest {
 
     @Test fun newAlreadyThereAndDifferent() {
         val preview = ImportPreview.of(
-            file("A,https://a.example,anna,one", "B,https://b.example,anna,two", "C,https://www.c.example,anna,three", "D,http://d.example,anna,four"),
+            file("A,https://a.example,anna,one", "B,https://b.example,anna,two", "C,https://www.c.example,anna,three"),
             store("https://b.example anna" to "two", "https://c.example anna" to "old"),
         )
         assertEquals(listOf("one"), preview.fresh.passwords())
         assertEquals(listOf("two"), preview.same.passwords())
-        assertEquals(listOf("three"), preview.different.passwords())
-        assertEquals(listOf(LeftOutReason.HTTP), preview.leftOut.map { it.reason })
+        assertEquals(listOf("three"), preview.differs.passwords())
 
-        val keep = preview.choose()
+        val keep = preview.choose(replace = false)
         assertEquals(listOf("one"), keep.add.passwords())
-        assertEquals(emptyList<FileLogin>(), keep.replace)
-        assertEquals(listOf(LeftOutReason.HTTP, LeftOutReason.MAGLEV_KEPT), keep.leftOut.map { it.reason })
+        assertEquals(emptyList<String>(), keep.replace.passwords())
+        // The file's other password isn't in Maglev.
+        assertTrue(keep.keepFileFirst)
 
-        val take = preview.choose(replace = preview.different.map { it.id }.toSet())
+        val take = preview.choose(replace = true)
         assertEquals(listOf("one"), take.add.passwords())
         assertEquals(listOf("three"), take.replace.passwords())
-        assertEquals(listOf(LeftOutReason.HTTP), take.leftOut.map { it.reason })
+        assertFalse(take.keepFileFirst)
     }
 
     @Test fun severalAccountsOnOneSiteAreAllNew() {
@@ -52,68 +55,54 @@ class ImportPreviewTest {
         val preview = ImportPreview.of(
             file("A,https://a.example/login,anna,one", "A again,https://a.example/other,anna,one", "A,https://www.a.example,anna,one"), store())
         assertEquals(listOf("one"), preview.fresh.passwords())
+        assertEquals(emptyList<String>(), preview.fresh.single().earlier)
         assertEquals(2, preview.repeated)
-        assertFalse(preview.choose().keepFileFirst)
+        assertFalse(preview.choose(replace = false).keepFileFirst)
     }
 
-    @Test fun twoPasswordsForOneAccountWaitForAPick() {
-        val preview = ImportPreview.of(
-            file("A,https://a.example,anna,one", "A,https://a.example,anna,two", "A,https://a.example,anna,one", "B,https://b.example,anna,x"),
-            store("https://a.example anna" to "two"),
-        )
-        assertEquals(listOf("x"), preview.fresh.passwords())
-        assertEquals(1, preview.repeated)
-        val clash = preview.clashes.single()
-        assertEquals(listOf("one", "two"), clash.logins.passwords())
-
-        val none = preview.choose()
-        assertEquals(listOf("x"), none.add.passwords())
-        assertEquals(listOf(LeftOutReason.TWO_PASSWORDS), none.leftOut.map { it.reason })
-        assertTrue(none.keepFileFirst)
-
-        val (one, two) = clash.logins.map { it.id }
-        assertEquals(listOf("one"), preview.choose(picks = setOf(one)).replace.passwords())
-        val already = preview.choose(picks = setOf(two))
-        assertEquals(emptyList<FileLogin>(), already.replace)
-        assertEquals(listOf("x"), already.add.passwords())
-        assertFalse(already.keepFileFirst)
-        assertEquals(none.leftOut.size, preview.choose(picks = setOf(one, two)).leftOut.size)
-    }
-
-    @Test fun aNewClashIsAddedOncePicked() {
-        val preview = ImportPreview.of(file("A,https://a.example,anna,one", "A,https://a.example,anna,two"), store())
-        val pick = preview.clashes.single().logins[1].id
-        assertEquals(listOf("two"), preview.choose(picks = setOf(pick)).add.passwords())
+    @Test fun severalPasswordsForOneAccountAreAllKept() {
+        val rows = file("A,https://a.example,anna,one", "A,https://a.example,anna,two", "A,https://a.example,anna,one", "A,https://a.example,anna,three")
+        val login = ImportPreview.of(rows, store()).fresh.single()
+        assertEquals("three", login.password)
+        assertEquals(listOf("one", "two"), login.earlier)
+        assertEquals(1, ImportPreview.of(rows, store()).repeated)
+        // Maglev has the last one already, so nothing is written and the others are only in the file.
+        val there = ImportPreview.of(rows, store("https://a.example anna" to "three"))
+        assertEquals(1, there.same.size)
+        assertTrue(there.choose(replace = true).keepFileFirst)
     }
 
     @Test fun anHttpSignInIsItsOwnAccount() {
         val preview = ImportPreview.of(
             file("A,https://a.example,anna,one", "A,https://a.example,anna,two,,Private books", "A,https://a.example,anna,three,,Films"), store())
-        assertEquals(listOf(null, "Private books", "Films"), preview.fresh.map { it.httpRealm })
-        assertEquals(0, preview.clashes.size)
+        assertEquals(listOf(null, "Private books", "Films"), preview.fresh.map { it.realm })
+        assertEquals(listOf("one", "two", "three"), preview.fresh.passwords())
     }
 
     @Test fun keepingTheFileComesFirstWhenAnythingStaysBehind() {
-        assertFalse(ImportPreview.of(file("A,https://a.example,anna,one"), store()).choose().keepFileFirst)
+        assertFalse(ImportPreview.of(file("A,https://a.example,anna,one"), store()).choose(replace = false).keepFileFirst)
         for (behind in listOf(
             file("A,https://a.example,anna,one", "D,http://d.example,anna,four"),
             file("A,https://a.example,anna,one,a note"),
             file("A,https://a.example,anna,one", "B,https://b.example,anna,\"cut"),
-        )) assertTrue(ImportPreview.of(behind, store()).choose().keepFileFirst)
+        )) assertTrue(ImportPreview.of(behind, store()).choose(replace = true).keepFileFirst)
     }
 
     @Test fun theScreenGetsCountsAndNamesAndNoPassword() {
         val rows = (1..20).map { "S$it,https://s$it.example,anna,secret-$it" } +
-            listOf("T,https://t.example,anna,secret-a", "T,https://t.example,anna,secret-b", "U,https://u.example,anna,secret-c", "V,http://v.example,anna,secret-d")
-        val map = ImportPreview.of(file(*rows.toTypedArray()), store("https://u.example anna" to "old")).toMap(rows = 5)
-        val counts = map["counts"] as Map<*, *>
-        assertEquals(20, counts["new"])
-        assertEquals(1, counts["different"])
-        assertEquals(1, counts["clashes"])
-        assertEquals(1, counts["leftOut"])
-        assertEquals(5, (map["new"] as List<*>).size)
-        assertEquals(mapOf("HTTP" to 1), map["leftOutCounts"])
-        assertTrue(map.toString().contains("https://s1.example"))
+            (1..9).map { "V$it,http://v$it.example,anna,secret-$it" } +
+            listOf("T,https://t.example,anna,secret-a", "T,https://t.example,anna,secret-b", "U,https://u.example,anna,secret-c,a note")
+        val preview = ImportPreview.of(file(*rows.toTypedArray()), store("https://u.example anna" to "old"))
+        val map = preview.toMap(rows = 5)
+        assertEquals(21, map["new"])
+        assertEquals(0, map["same"])
+        assertEquals(1, map["differsCount"])
+        assertEquals(listOf(mapOf("origin" to "https://u.example", "username" to "anna", "realm" to null)), map["differs"])
+        assertEquals(mapOf("http" to 9), map["leftOutCounts"])
+        val leftOut = map["leftOut"] as List<*>
+        assertEquals(5, leftOut.size)
+        assertEquals(mapOf("line" to 22, "why" to "http", "origin" to "http://v1.example", "title" to "V1"), leftOut.first())
+        assertEquals(mapOf("note" to 1), map["alsoHas"])
         assertFalse(map.toString(), map.toString().contains("secret"))
     }
 }

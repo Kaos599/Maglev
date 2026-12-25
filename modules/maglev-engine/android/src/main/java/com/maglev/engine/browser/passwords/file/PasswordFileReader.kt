@@ -24,6 +24,11 @@ internal object PasswordFileReader {
     const val MAX_BYTES = 10 * 1024 * 1024
 
     private const val MAX_TITLE = 200
+
+    /** The store's own limits. */
+    const val MAX_NAME = 1000
+    const val MAX_PASSWORD = 4000
+
     private val separators = listOf(',', ';', '\t', '|')
     private val excelSeparator = Regex("\"?sep=.\"?", RegexOption.IGNORE_CASE)
 
@@ -138,9 +143,8 @@ internal object PasswordFileReader {
         val header = reader.next() ?: return PasswordFile.Refused(FileProblem.EMPTY)
         val columns = Columns(header.fields)
         when {
-            columns.known == 0 -> return PasswordFile.Refused(FileProblem.NOT_PASSWORDS)
-            header.broken -> return PasswordFile.Refused(FileProblem.DAMAGED)
-            columns.known < 3 -> return PasswordFile.Refused(FileProblem.COLUMNS)
+            columns.known > 0 && header.broken -> return PasswordFile.Refused(FileProblem.DAMAGED)
+            columns.known < 3 -> return PasswordFile.Refused(FileProblem.NOT_PASSWORDS)
             columns.password.size > 1 -> return PasswordFile.Refused(FileProblem.TWO_PASSWORD_COLUMNS)
         }
 
@@ -157,14 +161,14 @@ internal object PasswordFileReader {
             fun cell(wanted: List<Int>) = wanted.firstNotNullOfOrNull { at -> row.fields.getOrNull(at)?.takeIf { it.isNotBlank() } } ?: ""
             val address = cell(columns.address)
             found.add(
-                place = row.line,
+                line = row.line,
                 // LastPass marks a note with this address.
                 login = plain(cell(columns.type)) !in otherTypes && address != "http://sn",
                 title = cell(columns.title),
                 addresses = FileAddresses.split(address),
                 username = cell(columns.username),
                 password = row.fields.getOrNull(columns.password.single()) ?: "",
-                httpRealm = cell(columns.realm).ifEmpty { null },
+                realm = cell(columns.realm).ifEmpty { null },
                 note = cell(columns.note).isNotEmpty(),
                 code = cell(columns.code).isNotEmpty(),
                 passkey = false,
@@ -208,7 +212,7 @@ internal object PasswordFileReader {
             val login = item.opt("login") as? JSONObject
             val type = (item.opt("type") as? Number)?.toInt()
             found.add(
-                place = i + 1,
+                line = i + 1,
                 login = login != null && (type == null || type == TYPE_LOGIN),
                 title = item.textOf("name"),
                 addresses = login.objects("uris").map { uri ->
@@ -218,7 +222,7 @@ internal object PasswordFileReader {
                 },
                 username = login.textOf("username"),
                 password = login.textOf("password"),
-                httpRealm = null,
+                realm = null,
                 note = item.textOf("notes").isNotBlank() || item.objects("fields").isNotEmpty(),
                 code = login.textOf("totp").isNotBlank(),
                 passkey = login.objects("fido2Credentials").isNotEmpty(),
@@ -244,37 +248,39 @@ internal object PasswordFileReader {
         private val leftOut = ArrayList<LeftOut>()
         private val extras = EnumMap<FileExtra, Int>(FileExtra::class.java)
 
-        fun leave(place: Int, reason: LeftOutReason, label: String = "") {
-            leftOut.add(LeftOut(place, reason, label))
+        fun leave(line: Int, reason: LeftOutReason, title: String = "", origin: String? = null) {
+            leftOut.add(LeftOut(line, reason, title, origin))
         }
 
         /** An entry with several addresses becomes one sign-in for each site. */
         fun add(
-            place: Int,
+            line: Int,
             login: Boolean,
             title: String,
             addresses: List<String>,
             username: String,
             password: String,
-            httpRealm: String?,
+            realm: String?,
             note: Boolean,
             code: Boolean,
             passkey: Boolean,
         ) {
             val name = title.trim().take(MAX_TITLE)
-            if (!login) return leave(place, LeftOutReason.NOT_A_LOGIN, name)
+            if (!login) return leave(line, LeftOutReason.NOT_A_LOGIN, name)
             val read = addresses.filter { it.isNotBlank() }.map(FileAddresses::read)
             val sites = read.filterIsInstance<FileAddress.Site>().map { it.origin }.distinctBy(FileAddresses::siteKey)
             val refused = read.filterIsInstance<FileAddress.Refused>()
-            if (password.isEmpty()) {
-                return leave(place, LeftOutReason.NO_PASSWORD, name.ifEmpty { sites.firstOrNull() ?: "" })
-            }
+            if (password.isEmpty()) return leave(line, LeftOutReason.NO_PASSWORD, name, sites.firstOrNull())
             if (sites.isEmpty()) {
-                val why = refused.firstOrNull() ?: return leave(place, LeftOutReason.NO_ADDRESS, name)
-                return leave(place, why.reason, name.ifEmpty { why.label })
+                val why = refused.firstOrNull() ?: return leave(line, LeftOutReason.NO_ADDRESS, name)
+                return if (why.reason == LeftOutReason.HTTP) leave(line, why.reason, name, why.label.ifEmpty { null })
+                else leave(line, why.reason, name.ifEmpty { why.label })
+            }
+            if (username.length > MAX_NAME || password.length > MAX_PASSWORD) {
+                return leave(line, LeftOutReason.TOO_LONG, name, sites.first())
             }
             for (site in sites) {
-                logins.add(FileLogin(logins.size, place, site, name.ifEmpty { FileAddresses.hostOf(site) }, username, password, httpRealm))
+                logins.add(FileLogin(line, site, name.ifEmpty { FileAddresses.hostOf(site) }, username, password, realm))
             }
             if (note) count(FileExtra.NOTE)
             if (code) count(FileExtra.CODE)

@@ -9,7 +9,7 @@ internal sealed class FileAddress {
     /** An https site as scheme, host and port: the only kind Maglev saves for. */
     class Site(val origin: String) : FileAddress()
 
-    /** Not used. [label] is safe to show: a plain http site or an app's package name, else empty. */
+    /** Not used. [label] is safe to show: the site of a plain http address, the package name of an app, else empty. */
     class Refused(val reason: LeftOutReason, val label: String = "") : FileAddress()
 }
 

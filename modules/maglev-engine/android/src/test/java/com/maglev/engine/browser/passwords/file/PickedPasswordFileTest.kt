@@ -55,8 +55,8 @@ class PickedPasswordFileTest {
         val out = object : ByteArrayOutputStream() {
             override fun close() { closed = true }
         }
-        val done = PickedPasswordFile.exportTo(logins, { out }) { throw AssertionError("removed") }
-        assertEquals(1, (done as FileExport.Done).exported.count)
+        val done = PickedPasswordFile.exportTo(logins, { out }, { "passwords.csv" }) { throw AssertionError("removed") }
+        assertEquals("passwords.csv", (done as FileExport.Done).name)
         assertTrue(closed)
         val want = ByteArrayOutputStream().also { PasswordFileWriter.write(logins, it) }.toByteArray()
         assertArrayEquals(want, out.toByteArray())
@@ -67,7 +67,7 @@ class PickedPasswordFileTest {
             override fun write(b: Int) { throw IOException("full") }
         }
         for ((removed, leftBehind) in listOf(FileDelete.DELETED to false, FileDelete.NOT_ALLOWED to true, FileDelete.FAILED to true)) {
-            val failed = PickedPasswordFile.exportTo(logins, { full() }) { removed } as FileExport.Failed
+            val failed = PickedPasswordFile.exportTo(logins, { full() }, { "" }) { removed } as FileExport.Failed
             assertEquals(removed.name, leftBehind, failed.leftBehind)
         }
     }
@@ -76,13 +76,16 @@ class PickedPasswordFileTest {
         val out = object : ByteArrayOutputStream() {
             override fun close() { throw IOException("full") }
         }
-        assertTrue(PickedPasswordFile.exportTo(logins, { out }) { FileDelete.DELETED } is FileExport.Failed)
+        assertTrue(PickedPasswordFile.exportTo(logins, { out }, { "" }) { FileDelete.DELETED } is FileExport.Failed)
     }
 
-    @Test fun nothingIsRemovedWhenTheFileNeverOpened() {
-        val never = { throw AssertionError("removed") }
-        assertFalse((PickedPasswordFile.exportTo(logins, { null }, never) as FileExport.Failed).leftBehind)
-        assertFalse((PickedPasswordFile.exportTo(logins, { throw IOException("gone") }, never) as FileExport.Failed).leftBehind)
+    /** The file app can make the file and then refuse to open it: the empty one goes too. */
+    @Test fun aFileThatWasMadeAndNeverOpenedIsRemoved() {
+        var removed = 0
+        val remove = { removed++; FileDelete.DELETED }
+        assertTrue(PickedPasswordFile.exportTo(logins, { null }, { "" }, remove) is FileExport.Failed)
+        assertTrue(PickedPasswordFile.exportTo(logins, { throw IOException("gone") }, { "" }, remove) is FileExport.Failed)
+        assertEquals(2, removed)
     }
 
     @Test fun deletingTellsWhatHappened() {
