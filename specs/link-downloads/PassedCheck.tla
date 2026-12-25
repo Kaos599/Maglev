@@ -8,7 +8,7 @@
    list's lock. The network is asked outside the lock. AskEnds takes the answer in one more step, and only the site's own
    no is counted there: with no network, on a mobile network you ruled out, or with a busy server (AskLost) nothing was
    learned about the session, so it can be tried again at the next page load, but never before the time a busy server
-   names, or a fixed one when it names none.
+   names, or a fixed one when it names none. When that time is over the page is looked at once more by itself.
 
    A session is a number that grows each time something the link's site gets changes: a passed check, a step of a
    sign-in, but also a cookie that means nothing. Maglev can't tell them apart, which is why the tries are limited.
@@ -16,7 +16,9 @@
    so opening the page again yourself allows one more.
 
    A site can also take a session it already gave as signed in, with no new cookie for Maglev to see (Quiet), or keep the
-   sign-in on another host than the link's. Then nothing starts by itself, and the strip over the page says what helps. *)
+   sign-in on another host than the link's. Then nothing starts by itself. For that, and for a sign-in that used up the
+   tries, the strip over the page has "Try the download again": one tap (YouTapTryAgain) is one ask with the session the tab
+   has now, whatever Maglev saw. It isn't one of the counted tries, and it waits for a busy server like any other. *)
 EXTENDS Naturals
 
 CONSTANTS
@@ -42,14 +44,20 @@ VARIABLES
   extra,   \* opening the page again allows one more ask, not used yet (memory only)
   hand,    \* the page is open for this download: none, normal, private (the tab's kind)
   loaded,  \* what happened there and was not looked at yet: page (one finished loading), title (it only changed its title), no
+  moved,   \* the session changed since Maglev last read it on that page
+  late,    \* the one look after a busy server's time is owed to that page, or was had
   ask,     \* the session of the try on the network; 0: none
   stale,   \* that try asks a link you have replaced meanwhile
   busy,    \* the server was too busy, and the time to leave it alone is not over (memory only)
+  tap,     \* Try the download again: no, want (tapped, its try has not begun), sent (its try is on the network), kept ("tapStays" only)
   stops,   \* how often the site stopped it
-  n,       \* ghost: the site's noes since the last saved byte, the extra ones too
-  twice,   \* ghost: a session the site had answered was asked again though you had not opened the page again
+  n,       \* ghost: the site's noes since the last saved byte to tries that began by themselves, the extra ones too
+  twice,   \* ghost: a session the site had answered was asked again though you had not opened the page again or tapped
+  again,   \* ghost: one tap sent a second try
+  missed,  \* ghost: a page that loaded, or whose session changed, never got its look
+  polled,  \* ghost: a busy server was asked a second time by itself, with nothing new on the page
   mixed,   \* ghost: a normal session went with a private download, or a private page led to a try
-  unasked, \* ghost: a try began with no page open, or without a page load
+  unasked, \* ghost: a try began with no page open, or with neither a look owed to the page nor your tap
   hurried, \* ghost: a try began before a busy server's time was over
   wrong,   \* ghost: a try was counted though the site never answered
   cut,     \* ghost: the answer to a session ended the download
@@ -57,10 +65,10 @@ VARIABLES
   lost     \* ghost: saved bytes were dropped, or another file was written after them
 
 site == <<link, found, parts, kind>>
-you == <<lets, jar, noise, opens, hand, loaded>>
+you == <<lets, jar, noise, opens, hand, loaded, moved, late>>
 count == <<used, tries, extra>>
-net == <<ask, stale, busy>>
-bad == <<twice, mixed, unasked, hurried, wrong, cut, back, lost>>
+net == <<ask, stale, busy, tap>>
+bad == <<twice, again, missed, polled, mixed, unasked, hurried, wrong, cut, back, lost>>
 vars == <<st, bytes, site, you, count, net, stops, n, bad>>
 
 TypeOK ==
@@ -69,6 +77,8 @@ TypeOK ==
   /\ lets \in 1..(MaxJar + 1) /\ jar \in 1..MaxJar /\ noise \in BOOLEAN /\ used \in 0..MaxJar
   /\ tries \in Nat /\ opens \in 0..MaxOpens /\ extra \in BOOLEAN
   /\ hand \in {"none", "normal", "private"} /\ loaded \in {"no", "title", "page"}
+  /\ moved \in BOOLEAN /\ late \in BOOLEAN /\ tap \in {"no", "want", "sent", "kept"}
+  /\ again \in BOOLEAN /\ missed \in BOOLEAN /\ polled \in BOOLEAN
   /\ ask \in 0..MaxJar /\ stale \in BOOLEAN /\ busy \in BOOLEAN /\ stops \in 0..2 /\ n \in Nat
   /\ twice \in BOOLEAN /\ mixed \in BOOLEAN /\ unasked \in BOOLEAN /\ hurried \in BOOLEAN /\ wrong \in BOOLEAN
   /\ cut \in BOOLEAN /\ back \in BOOLEAN /\ lost \in BOOLEAN
@@ -78,6 +88,7 @@ Init ==
   /\ link \in {"file", "page", "other"} /\ found \in BOOLEAN /\ parts \in BOOLEAN /\ kind \in {"normal", "private"}
   /\ lets \in 1..(MaxJar + 1) /\ jar = 1 /\ noise = FALSE /\ used = 1 /\ tries = 0 /\ opens = 0 /\ extra = FALSE
   /\ hand = "none" /\ loaded = "no" /\ ask = 0 /\ stale = FALSE /\ busy = FALSE /\ stops = 0 /\ n = 0
+  /\ moved = FALSE /\ late = FALSE /\ tap = "no" /\ again = FALSE /\ missed = FALSE /\ polled = FALSE
   /\ twice = FALSE /\ mixed = FALSE /\ unasked = FALSE /\ hurried = FALSE /\ wrong = FALSE /\ cut = FALSE /\ back = FALSE /\ lost = FALSE
 
 \* ---- The site and the transfer ----
@@ -100,7 +111,7 @@ Unhappy ==
 SiteStops ==
   /\ Unhappy
   /\ IF DESIGN = "pageEnds" THEN st' = "ended" /\ lost' = bytes ELSE st' = "wait" /\ UNCHANGED lost
-  /\ UNCHANGED <<bytes, site, jar, noise, opens, hand, loaded, count, net, n, twice, mixed, unasked, hurried, wrong, cut, back>>
+  /\ UNCHANGED <<bytes, site, jar, noise, opens, hand, loaded, moved, late, count, net, n, twice, again, missed, polled, mixed, unasked, hurried, wrong, cut, back>>
 
 \* A web page in place of the file. It may be a sign-in, so a link the browser found as a file waits for you, on several
 \* connections too ("partsExpire": there it only asked for a new link). For a link you pasted there is no page to look
@@ -109,7 +120,7 @@ PageInstead ==
   /\ st = "run"
   /\ Unhappy \/ (~bytes /\ Content /\ link = "page" /\ UNCHANGED <<lets, stops>>)
   /\ st' = IF found /\ ~(DESIGN = "partsExpire" /\ parts) THEN "wait" ELSE IF bytes \/ found THEN "expired" ELSE "ended"
-  /\ UNCHANGED <<bytes, site, jar, noise, opens, hand, loaded, count, net, n, bad>>
+  /\ UNCHANGED <<bytes, site, jar, noise, opens, hand, loaded, moved, late, count, net, n, bad>>
 
 \* ---- You, in the browser ----
 
@@ -117,79 +128,131 @@ PageInstead ==
 YouOpenPage ==
   /\ st = "wait" /\ hand = "none" /\ opens < MaxOpens
   /\ hand' \in {"normal", "private"} /\ opens' = opens + 1 /\ loaded' = "no"
+  /\ moved' = FALSE /\ late' = FALSE
   /\ extra' = (DESIGN # "noReopen" /\ (opens > 0 \/ tries > 0))
   /\ UNCHANGED <<st, bytes, site, lets, jar, noise, used, tries, net, stops, n, bad>>
 
 \* A passed check, a step of a sign-in, or any other cookie the link's site gets.
 SessionChanges ==
-  /\ jar < MaxJar /\ jar' = jar + 1
-  /\ UNCHANGED <<st, bytes, site, lets, noise, opens, hand, loaded, count, net, stops, n, bad>>
+  /\ jar < MaxJar /\ jar' = jar + 1 /\ moved' = (hand # "none")
+  /\ UNCHANGED <<st, bytes, site, lets, noise, opens, hand, loaded, late, count, net, stops, n, bad>>
 
 \* The site takes the session it gave you before as signed in now. No cookie changes, or only one of another host.
 SessionTurnsGood ==
   /\ Quiet /\ st = "wait" /\ hand # "none" /\ jar < lets /\ lets' = jar
-  /\ UNCHANGED <<st, bytes, site, jar, noise, opens, hand, loaded, count, net, stops, n, bad>>
+  /\ UNCHANGED <<st, bytes, site, jar, noise, opens, hand, loaded, moved, late, count, net, stops, n, bad>>
 
 \* The page's own site, or an advertiser on it, sets a cookie that never goes to the link's site.
 OtherCookieChanges ==
   /\ hand # "none" /\ ~noise /\ noise' = TRUE
-  /\ UNCHANGED <<st, bytes, site, lets, jar, opens, hand, loaded, count, net, stops, n, bad>>
+  /\ UNCHANGED <<st, bytes, site, lets, jar, opens, hand, loaded, moved, late, count, net, stops, n, bad>>
 
 PageLoads ==
-  /\ hand # "none" /\ loaded # "page" /\ loaded' = "page"
-  /\ UNCHANGED <<st, bytes, site, lets, jar, noise, opens, hand, count, net, stops, n, bad>>
+  /\ hand # "none" /\ (loaded # "page" \/ late) /\ loaded' = "page" /\ late' = FALSE
+  /\ UNCHANGED <<st, bytes, site, lets, jar, noise, opens, hand, moved, count, net, stops, n, bad>>
 
-\* A page that counts down in its title ("everyEvent" is the first version: each change was taken for a finished load).
-TitleChanges ==
-  /\ DESIGN = "everyEvent" /\ hand # "none" /\ loaded = "no" /\ loaded' = "title"
-  /\ UNCHANGED <<st, bytes, site, lets, jar, noise, opens, hand, count, net, stops, n, bad>>
+\* The page already looked at stirs: its title, its #fragment. With a changed session (a login box that closed) that is one
+\* more look, as after a load ("newPageOnly": it was none). With the same session it is none: a page can count down in its
+\* title ("everyEvent" is the first version: each change was taken for a finished load).
+PageStirs ==
+  /\ hand # "none" /\ loaded = "no"
+  /\ \/ moved /\ DESIGN # "newPageOnly" /\ loaded' = "page" /\ late' = FALSE /\ UNCHANGED missed
+     \/ moved /\ DESIGN = "newPageOnly" /\ missed' = TRUE /\ UNCHANGED <<loaded, late>>
+     \/ ~moved /\ DESIGN = "everyEvent" /\ loaded' = "title" /\ UNCHANGED <<late, missed>>
+  /\ UNCHANGED <<st, bytes, site, lets, jar, noise, opens, hand, moved, count, net, stops, n>>
+  /\ UNCHANGED <<twice, again, polled, mixed, unasked, hurried, wrong, cut, back, lost>>
 
-\* Leaving the browser or closing the tab. A try already on the network still brings its answer.
+\* Leaving the browser or closing the tab. A try already on the network still brings its answer; a tap not sent yet is gone.
 YouClosePage ==
-  /\ hand # "none" /\ hand' = "none" /\ loaded' = "no"
-  /\ UNCHANGED <<st, bytes, site, lets, jar, noise, opens, count, net, stops, n, bad>>
-
-\* ---- Maglev ----
+  /\ hand # "none" /\ hand' = "none" /\ loaded' = "no" /\ moved' = FALSE /\ late' = FALSE
+  /\ tap' = IF tap = "want" THEN "no" ELSE tap
+  /\ UNCHANGED <<st, bytes, site, lets, jar, noise, opens, count, ask, stale, busy, stops, n, bad>>
 
 SessionFits == (hand = "normal" /\ kind = "normal") \/ (DESIGN = "anyJar" /\ hand # "none") \/ (DESIGN = "asksClosed" /\ kind = "normal")
+
+\* Try the download again, on the strip while the download waits, also after the last no. Until the try of one tap has ended
+\* another tap changes nothing. A tap while a try that began by itself is on the network waits for its answer.
+YouTapTryAgain ==
+  /\ st = "wait" /\ hand # "none" /\ SessionFits /\ tap = "no" /\ tap' = "want"
+  /\ UNCHANGED <<st, bytes, site, you, count, ask, stale, busy, stops, n, bad>>
+
+\* ---- Maglev ----
 
 \* While tries are left, a changed session or a page opened again. After that both: the sign-in you came back to finish
 \* must have moved on, or the one extra ask would be gone at the first page.
 Changed == jar # used \/ (DESIGN = "wholeJar" /\ noise) \/ DESIGN = "everyLoad"
 MayAskWith(x) == IF tries < Limit \/ DESIGN = "noLimit" THEN Changed \/ x ELSE x /\ Changed
 MayAsk == MayAskWith(extra)
+\* A tap is held to neither ("tapNeedsChange": it was taken for the page opened again).
+MayTap == DESIGN # "tapNeedsChange" \/ MayAskWith(TRUE)
+
+LeftAlone == busy /\ DESIGN # "noWait"
+\* What lets a try begin after a look at the page, and after a tap ("tapSkipsWait": a tap asked a busy server at once).
+LookStarts ==
+  /\ st = "wait" /\ ask = 0 /\ SessionFits /\ MayAsk /\ ~LeftAlone
+  /\ loaded # "no" \/ DESIGN \in {"asksClosed", "asksAgain"}
+TapStarts == st = "wait" /\ ask = 0 /\ SessionFits /\ MayTap /\ (~LeftAlone \/ DESIGN = "tapSkipsWait")
 
 \* "noWait": a busy server that named no time was asked again at once.
 \* "countsFirst" is the first version: the try was counted and its session noted before the network was asked.
-AskBegins ==
-  /\ st = "wait" /\ ask = 0 /\ SessionFits /\ MayAsk
-  /\ loaded # "no" \/ DESIGN \in {"asksClosed", "asksAgain"}
-  /\ ~busy \/ DESIGN = "noWait"
-  /\ ask' = jar /\ stale' = FALSE /\ loaded' = "no" /\ noise' = FALSE
+AskBegins(tapped) ==
+  /\ IF tapped THEN TapStarts /\ tap \in {"want", "kept"} ELSE LookStarts
+  /\ tap' = IF tapped THEN "sent" ELSE tap
+  /\ IF tapped THEN UNCHANGED <<loaded, moved>> ELSE loaded' = "no" /\ moved' = FALSE
+  /\ ask' = jar /\ stale' = FALSE /\ noise' = FALSE
   /\ IF DESIGN = "countsFirst" THEN used' = jar /\ tries' = tries + 1 ELSE UNCHANGED <<used, tries>>
-  /\ twice' = (twice \/ (jar = used /\ ~extra))
+  /\ twice' = (twice \/ (jar = used /\ ~extra /\ ~tapped))
+  /\ again' = (again \/ (tapped /\ tap = "kept"))
   /\ mixed' = (mixed \/ kind = "private" \/ hand = "private")
-  /\ unasked' = (unasked \/ hand = "none" \/ loaded # "page")
+  /\ unasked' = (unasked \/ hand = "none" \/ (loaded # "page" /\ ~tapped))
   /\ hurried' = (hurried \/ busy)
-  /\ UNCHANGED <<st, bytes, site, lets, jar, opens, hand, extra, busy, stops, n, wrong, cut, back, lost>>
+  /\ UNCHANGED <<st, bytes, site, lets, jar, opens, hand, late, extra, busy, stops, n, missed, polled, wrong, cut, back, lost>>
 
-\* The site was never asked, or said nothing about the session: no network, one you ruled out, a busy server.
+\* Tapped too soon: nothing is asked, and the strip says how long the busy server is still left alone.
+TapTooSoon ==
+  /\ tap = "want" /\ ask = 0 /\ LeftAlone /\ ~TapStarts /\ tap' = "no"
+  /\ UNCHANGED <<st, bytes, site, you, count, ask, stale, busy, stops, n, bad>>
+
+\* A page that loads while the server is left alone keeps its look until the time is over ("usesLook" is the first version:
+\* the look was used up with nothing asked, so a sign-in finished meanwhile was never tried).
+LookTooSoon ==
+  /\ DESIGN = "usesLook" /\ hand # "none" /\ loaded = "page" /\ ask = 0 /\ busy /\ loaded' = "no" /\ missed' = TRUE
+  /\ UNCHANGED <<st, bytes, site, lets, jar, noise, opens, hand, moved, late, count, net, stops, n>>
+  /\ UNCHANGED <<twice, again, polled, mixed, unasked, hurried, wrong, cut, back, lost>>
+
+\* The try of a tap has ended, so the button is free again ("tapStays": the tap was kept until the site gave the file).
+TapEnds == tap' = IF tap # "sent" THEN tap ELSE IF DESIGN = "tapStays" /\ hand # "none" THEN "kept" ELSE "no"
+
+\* The site was never asked, or said nothing about the session: no network, one you ruled out, a busy server, or a network
+\* that sends every address to its own sign-in page (it waits the fixed time as well). After a busy answer to a look the page
+\* is owed one more, once for each load ("looksOn": after every busy answer, so the server was asked for as long as the page
+\* was open). A busy answer to a tap owes none: the strip says when to tap again.
 AskLost ==
   /\ ask # 0 /\ ask' = 0 /\ stale' = FALSE
   /\ busy' \in (IF stale THEN {busy} ELSE BOOLEAN)
+  /\ TapEnds
+  /\ LET unseen == busy' /\ ~stale /\ tap # "sent" /\ hand # "none" /\ loaded = "no"
+         more == unseen /\ IF late THEN DESIGN = "looksOn" ELSE DESIGN # "usesLook"
+     IN /\ loaded' = IF more THEN "page" ELSE loaded
+        /\ late' = (late \/ more)
+        /\ missed' = (missed \/ (unseen /\ ~late /\ ~more))
+        /\ polled' = (polled \/ (late /\ more))
   /\ wrong' = (wrong \/ DESIGN = "countsFirst")
-  /\ UNCHANGED <<st, bytes, site, you, count, stops, n, twice, mixed, unasked, hurried, cut, back, lost>>
+  /\ UNCHANGED <<st, bytes, site, lets, jar, noise, opens, hand, moved, count, stops, n>>
+  /\ UNCHANGED <<twice, again, mixed, unasked, hurried, cut, back, lost>>
 
 \* The time the busy server named is over, or the fixed one.
 TimePasses ==
   /\ busy /\ busy' = FALSE
-  /\ UNCHANGED <<st, bytes, site, you, count, ask, stale, stops, n, bad>>
+  /\ UNCHANGED <<st, bytes, site, you, count, ask, stale, tap, stops, n, bad>>
 
-\* The site's no: still the check or the sign-in, a web page, or another file than the bytes saved. The download goes on
+\* The site's no: still the check or the sign-in, a web page, or another file than the bytes saved. A no to your tap costs no
+\* try, and leaves the one more you got for opening the page again. The download goes on
 \* waiting ("lastEnds": a web page to the last try ended it, though you may still be on the way through the sign-in).
 SaysNo ==
-  /\ used' = ask /\ n' = n + 1 /\ extra' = FALSE
-  /\ tries' = IF extra \/ DESIGN = "countsFirst" THEN tries ELSE tries + 1
+  /\ used' = ask /\ n' = IF tap = "sent" THEN n ELSE n + 1
+  /\ extra' = (extra /\ tap = "sent")
+  /\ tries' = IF extra \/ tap = "sent" \/ DESIGN = "countsFirst" THEN tries ELSE tries + 1
   /\ IF DESIGN = "lastEnds" /\ link = "page" /\ ~bytes /\ tries' >= Limit
        THEN st' = "ended" /\ hand' = "none" /\ cut' = TRUE
        ELSE UNCHANGED <<st, hand, cut>>
@@ -210,13 +273,16 @@ AskEnds ==
        ELSE IF ask >= lets /\ link = "other" /\ DESIGN = "otherEnds"
               THEN st' = "changed" /\ hand' = "none" /\ cut' = TRUE /\ UNCHANGED <<bytes, used, tries, extra, n, back, lost>>
        ELSE SaysNo
-  /\ UNCHANGED <<site, lets, jar, noise, opens, loaded, busy, stops, twice, mixed, unasked, hurried, wrong>>
+  /\ IF st' = "run" THEN tap' = "no" ELSE TapEnds
+  /\ UNCHANGED <<site, lets, jar, noise, opens, loaded, moved, late, busy, stops>>
+  /\ UNCHANGED <<twice, again, missed, polled, mixed, unasked, hurried, wrong>>
 
 \* You paste another link that works: the count starts again. (What a pasted link may do is LinkRefresh.tla.)
 YouPasteLink ==
   /\ st \in {"wait", "expired"} /\ link = "file"
   /\ st' = "run" /\ hand' = "none" /\ loaded' = "no" /\ busy' = FALSE /\ tries' = 0 /\ n' = 0 /\ extra' = FALSE /\ lets' = 1
-  /\ stale' = (ask # 0)
+  /\ stale' = (ask # 0) /\ tap' = IF tap = "sent" THEN tap ELSE "no"
+  /\ moved' = FALSE /\ late' = FALSE
   /\ UNCHANGED <<bytes, site, jar, noise, opens, used, ask, stops, bad>>
 
 \* ---- Android ----
@@ -225,46 +291,59 @@ YouPasteLink ==
 AndroidKillsMaglev ==
   /\ used # 0 /\ st \in {"run", "wait"}
   /\ st' = "wait" /\ used' = 0 /\ extra' = FALSE /\ hand' = "none" /\ loaded' = "no" /\ ask' = 0 /\ stale' = FALSE /\ busy' = FALSE
+  /\ tap' = "no" /\ moved' = FALSE /\ late' = FALSE
   /\ UNCHANGED <<bytes, site, lets, jar, noise, opens, tries, stops, n, bad>>
 
 Next ==
   \/ Write \/ SiteStops \/ PageInstead
-  \/ YouOpenPage \/ SessionChanges \/ SessionTurnsGood \/ OtherCookieChanges \/ PageLoads \/ TitleChanges
-  \/ YouClosePage \/ YouPasteLink
-  \/ AskBegins \/ AskLost \/ TimePasses \/ AskEnds \/ AndroidKillsMaglev
+  \/ YouOpenPage \/ SessionChanges \/ SessionTurnsGood \/ OtherCookieChanges \/ PageLoads \/ PageStirs
+  \/ YouClosePage \/ YouPasteLink \/ YouTapTryAgain
+  \/ AskBegins(FALSE) \/ AskBegins(TRUE) \/ TapTooSoon \/ LookTooSoon \/ AskLost \/ TimePasses \/ AskEnds \/ AndroidKillsMaglev
 
 Spec == Init /\ [][Next]_vars
 
 \* ---- Rules ----
 
-\* One try per change of what the link's own site gets, and one when you open the page again.
+\* One try per change of what the link's own site gets, and one when you open the page again. Only your tap asks besides.
 OneTryPerChange == ~twice
-\* Three noes at most, and one more for each time you opened the page again, until bytes arrive or you give another link.
+\* One tap is one try at most, whatever the answer.
+OneTryPerTap == ~again
+\* A page that loaded gets its look, also when a busy server's time has to pass first, and so does a changed session when
+\* the same page stirs.
+LookKept == ~missed
+\* After a busy answer the page gets one more look, not one after another.
+OneLateLook == ~polled
+\* Three noes at most, and one more for each time you opened the page again, until bytes arrive or you give another link. Your
+\* taps are not in it: each is one try you asked for.
 ThreeAtMost == n <= Limit + (IF opens > 0 THEN opens - 1 ELSE 0)
 \* Only the site's own no is counted.
 OnlyNoCounts == ~wrong
-\* A busy server is left alone for the time it names, or a fixed one.
+\* A busy server is left alone for the time it names, or a fixed one, also when you tap.
 BusyLeftAlone == ~hurried
 \* A normal session never goes with a private download, and a private page starts no try with the normal one.
 SessionsApart == ~mixed
-\* With the page closed nothing is tried, and every try follows a page load: the download never asks by itself.
+\* With the page closed nothing is tried, and every try follows a look owed to the page or your tap.
 ClosedPageWaits == ~unasked
 \* A page in place of a file the browser found always leaves you Open page, however many connections there were.
 FoundPageWaits == ~(st = "expired" /\ found)
 \* The answer to a session never ends a download: at worst it goes on waiting.
 SessionNeverEnds == ~cut
-\* You are done on the page: it has loaded, nothing is on its way, and the site would give the file to this session.
-Finished ==
-  st = "wait" /\ kind = "normal" /\ hand = "normal" /\ loaded = "page" /\ ask = 0 /\ ~busy /\ link = "file" /\ jar >= lets
+\* You are done on the page: nothing is on its way, and the site would give the file to this session.
+Done == st = "wait" /\ kind = "normal" /\ hand = "normal" /\ ask = 0 /\ ~busy /\ link = "file" /\ jar >= lets
+\* The same, and the page is still owed a look.
+Finished == Done /\ loaded = "page"
 \* Would the download be asked if you opened the page once more now, and changed nothing there?
 ReopenHelps == MayAskWith(DESIGN # "noReopen")
-\* While tries are left, the download goes on by itself once you are done. Not so with Quiet (CheckQuietSignIn.cfg).
+\* While tries are left, the download goes on by itself once you are done. Not so with Quiet (CheckQuietSignIn.cfg): that
+\* stays, because there is nothing to see. Your tap gets it through (StripIsTrue).
 GoesOn == Finished /\ tries < Limit => MayAsk
-\* After the last no too, opening the page again gets it through. Not so with Quiet (CheckQuietAfterNo.cfg): there only the
-\* file tapped on the page, or another link, helps (YouPasteLink).
+\* After the last no too, opening the page again gets it through when Maglev saw the change.
 StillPossible == Finished => MayAsk \/ ReopenHelps
-\* What the strip says while it waits is true with Quiet as well: opening the page again helps.
-StripIsTrue == Finished /\ tries < Limit => MayAsk \/ ReopenHelps
+\* While tries are left, opening the page again helps with Quiet as well.
+ReopenStillHelps == Finished /\ tries < Limit => MayAsk \/ ReopenHelps
+\* The strip's button is true: once you are done, a tap starts a try with the session that gets the file. With Quiet, after
+\* the last no and with no look owed, too.
+StripIsTrue == Done => TapStarts
 \* A late answer never brings back a link you replaced.
 YourLinkStays == ~back
 \* Saved bytes stay, and another file is never written after them.

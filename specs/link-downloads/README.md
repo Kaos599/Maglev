@@ -84,46 +84,64 @@ Which key seals a link is a model of its own, `KeptKey.tla`. A Keystore key that
 
 A site can stop a download to check for a person, to ask for a sign-in, or by sending a web page in place of the file. Maglev passes no check and signs in nowhere. The download waits with its bytes, and its page has **Open page** or **Sign in**: that opens the page it came from in Maglev's browser, you do what the site asks, and the waiting download goes on with the session the site gave you.
 
-- **When it asks**: when a page has loaded in that tab, Maglev reads the browser's session, once for each page. A page that only changes its title is no new page. If the cookies the link's own site gets differ from the ones it last said no to, the same link is asked once. Cookies of other sites on the page are no reason to ask. Rust claims the one try that may be on its way under the download list's lock, before the network is asked, so two page loads never try one session twice.
-- **What counts**: only the site's own no. With no network, a network your rules hold back or a busy server, nothing was learned about the session, so nothing is counted and the next page load may ask again. A busy server is left alone until the time it names, or for 30 seconds when it names none.
+- **When it asks**: when a page has loaded in that tab, Maglev reads the browser's session, once for each page. A page already looked at that only changes its title or its `#fragment` is read again and looked at only when the session changed, so a login box that closes counts and a countdown in the title doesn't. If the cookies the link's own site gets differ from the ones it last said no to, the same link is asked once. Cookies of other sites on the page are no reason to ask. Rust claims the one try that may be on its way under the download list's lock, before the network is asked, so two page loads never try one session twice.
+- **What counts**: only the site's own no. With no network, a network your rules hold back or a busy server, nothing was learned about the session, so nothing is counted and the next page load may ask again. A link sent on to an address on your own network is no answer of the site either (a Wi-Fi with a sign-in page does that). A busy server is left alone until the time it names (5 seconds at least, 10 minutes at most), or for 30 seconds when it names none; the fixed 30 seconds also follow such a link. When the time is over, the page is looked at once more by itself, if it is still open. A site that is busy again then gets no more looks until something happens on the page.
 - **When it stops**: after three noes without a new byte, or as soon as the page is closed. After three the download says the site still says no. New bytes or a new link start the count again. A sign-in can take more pages than that, so opening the page again yourself (**Find it on the page**) allows one more ask, once the site's cookies have changed since its last no.
-- **When nothing starts**: a site can take the session it already gave you as signed in, with no new cookie, or keep the sign-in on another host than the link's. Maglev sees no change then and asks nothing. The strip over the page says what helps: open the page again from the download, or tap the file on the page. After the last no only the file on the page or another link helps.
+- **When nothing starts**: a site can take the session it already gave you as signed in, with no new cookie, or keep the sign-in on another host than the link's, or use up the three tries with cookies that change on every page. The strip over the page has **Try the download again** for that, while the download waits and also after the last no. One tap is one request with the session the tab has now, whether Maglev saw a change or not. A second tap before the answer does nothing. The site's no to it is not counted, and it takes nothing from the tries that start by themselves. It doesn't get past a busy server's time: then nothing is asked and the strip says how long to wait.
 - **What it never does**: it never writes after a file that isn't the same one (the size and ETag check is the one a pasted link gets), never drops saved bytes, and never sends a normal session with a download started in a private tab, nor takes a private tab's.
 - **A web page in place of the file** still ends a link you pasted at once as `NOT_A_FILE` when nothing is saved, and a stream you pasted also later on: there is no page to look at. A link the browser found as a file waits for you, on one connection or several, because the page may be a sign-in. The answer to a session never ends a download, whatever it is: a page, or another file than the bytes saved.
-- **Naming the check** (`cf-mitigated: challenge`, or a known check page's marks) only picks the words and the button. The steps are the same for a plain refusal.
+- **Naming the check** (`cf-mitigated: challenge`, or a known check page's marks) picks the words, the button and what the page's tab lets through: for a check, a sign-in and a web page in place of the file, which often is the sign-in, ads, pop-ups on a tap and other sites' cookies. For a plain refusal your own settings stay, and they come back when the download's next answer is a plain refusal. The steps here are the same for all of them.
 
 | Rule | Meaning |
 |---|---|
-| `OneTryPerChange` | A session the site said no to is not asked again, except once when you open the page again. |
-| `ThreeAtMost` | Three noes at most since the last saved byte or new link, and one more for each time you opened the page again. |
+| `OneTryPerChange` | A session the site said no to is not asked again by itself, except once when you open the page again. |
+| `OneTryPerTap` | One tap on **Try the download again** is one try at most. |
+| `LookKept` | A page that loaded gets its look, also when a busy server's time has to pass first. So does a session that changed on the same page. |
+| `OneLateLook` | After a busy answer the page gets one more look, not one after another. |
+| `ThreeAtMost` | Three noes at most since the last saved byte or new link, and one more for each time you opened the page again. Your own taps are not in it. |
 | `OnlyNoCounts` | A try the site never answered is not counted. |
-| `BusyLeftAlone` | A busy server is not asked again before its time is over. |
+| `BusyLeftAlone` | A busy server is not asked again before its time is over, also when you tap. |
 | `SessionsApart` | A normal session never goes with a private download, and a private tab starts no try. |
-| `ClosedPageWaits` | With the page closed nothing is tried, and every try follows a finished page load. |
+| `ClosedPageWaits` | With the page closed nothing is tried, and every try follows a look at the page or your tap. |
 | `FoundPageWaits` | A page in place of a file the browser found leaves you **Open page**, however many connections there were. |
 | `SessionNeverEnds` | The answer to a session never ends a download. |
 | `GoesOn` | Once you are done on the page, the download goes on by itself while tries are left. |
 | `StillPossible` | After the last no too, opening the page again gets a finished sign-in through. |
-| `StripIsTrue` | While tries are left, opening the page again helps, also when Maglev saw no change. |
+| `ReopenStillHelps` | While tries are left, opening the page again helps, also when Maglev saw no change. |
+| `StripIsTrue` | Once you are done, a tap on the strip starts a try with the session that gets the file, also when Maglev saw no change and after the last no. |
 | `YourLinkStays` | A late answer never brings back a link you replaced. |
 | `BytesKept` | Saved bytes are never dropped, and another file is never written after them. |
 
-`PassedCheckQuiet.cfg` runs the same design with a site that signs you in without a new cookie. All rules hold there but `GoesOn` and `StillPossible`; `CheckQuietSignIn.cfg` and `CheckQuietAfterNo.cfg` keep that gap on record.
+`PassedCheckQuiet.cfg` runs the same design with a site that signs you in without a new cookie. All rules hold there but `GoesOn` and `StillPossible`. That stays: with nothing to see, nothing starts by itself (`CheckQuietSignIn.cfg` keeps it on record), and after the last no opening the page again doesn't help. A tap does in both cases (`StripIsTrue`); `CheckQuietAfterNo` is the rejected design where a tap needed a changed cookie.
 
-Designs tried: `CheckEveryLoad`, `CheckEveryEvent`, `CheckNoWait`, `CheckWholeJar`, `CheckNoLimit`, `CheckCountsFirst`, `CheckNoReopen`, `CheckLastEnds`, `CheckOtherEnds`, `CheckPartsExpire`, `CheckLateLink`, `CheckPageEnds`, `CheckAnyJar`, `CheckAsksClosed`, `CheckAsksAgain` and `CheckTakesAny` each break the rule their `.cfg` names.
+Designs tried: `CheckEveryLoad`, `CheckEveryEvent`, `CheckNoWait`, `CheckWholeJar`, `CheckNoLimit`, `CheckCountsFirst`, `CheckNoReopen`, `CheckLastEnds`, `CheckOtherEnds`, `CheckPartsExpire`, `CheckLateLink`, `CheckPageEnds`, `CheckAnyJar`, `CheckAsksClosed`, `CheckAsksAgain`, `CheckTakesAny`, `CheckUsesLook`, `CheckNewPageOnly`, `CheckLooksOn`, `CheckTapSkipsWait`, `CheckTapStays` and `CheckQuietAfterNo` each break the rule their `.cfg` names.
 
 | Action | Code |
 |---|---|
 | `SiteStops`, `PageInstead` | `driver/session.rs` `wait_for_you` and `page_waits`, from `driver/transfer.rs` (one connection, several, and the check of the saved bytes) and the probe arms (`ProbeFail::Check`, a page for a link the browser found); `driver/stream_run.rs` for a stream's playlist and pieces. `rec.wait_for` picks `SITE_CHECK` or `PAGE_INSTEAD` |
 | `YouOpenPage`, `YouClosePage` | `app/download/[id].tsx` opens the browser with `relink=<id>` and `session=1`; `components/browser/useSessionHandOff.ts` ends with the hand-off of `useRelinkHandOff.ts` |
 | `SessionTurnsGood` | the site; Maglev can't see it |
-| `SessionChanges`, `OtherCookieChanges`, `PageLoads` | the browser; `useSessionHandOff.ts` `looked` takes one look per `documentId`; `utils/browser/sessionHandOff.ts` `sessionKey` and `driver/session.rs` `sent_to` leave out cookies the link's site never gets |
-| `AskBegins` | `useSessionHandOff.ts` after a page load, then `driver/session.rs` `claim_session`: still waiting, no try on its way, and a changed session or a page opened again |
-| `AskEnds`, `AskLost` | `driver/actions.rs` `refresh_url_if` with `options.session` (`SaysYes`, only while the link is still the one asked), then `driver/session.rs` `session_refused`: the site's no is counted and saved, anything else changes nothing |
-| `TimePasses` | `driver/session.rs` `SessionAsks.not_before`, `BUSY_WAIT` when the server names no time |
+| `SessionChanges`, `OtherCookieChanges`, `PageLoads` | the browser; `utils/browser/sessionHandOff.ts` `looked` takes one look per `documentId`; `utils/browser/sessionHandOff.ts` `sessionKey` and `driver/session.rs` `sent_to` leave out cookies the link's site never gets |
+| `PageStirs` | `sessionHandOff.ts` `looked` with the `documentId` it had: the session is read, and asked only when `sessionKey` changed |
+| `YouTapTryAgain` | `components/browser/SessionBar.tsx`, then `sessionHandOff.ts` `tap` |
+| `AskBegins` | `sessionHandOff.ts` after a look or a tap, then `driver/session.rs` `claim_session`: still waiting, no try on its way, and a changed session, a page opened again or a tap (`session_tap`) |
+| `TapTooSoon` | `claim_session` answers with the time left (`retry_after_secs`) and asks nothing |
+| `AskEnds`, `AskLost` | `driver/actions.rs` `refresh_url_if` with `options.session` (`SaysYes`, only while the link is still the one asked), then `driver/session.rs` `session_refused`: the site's no is counted and saved, anything else changes nothing. The one more look after a busy answer is the only timer (`later` in `useSessionHandOff.ts`) |
+| `TimePasses` | `driver/session.rs` `SessionAsks.not_before`, set by `wait_after`: `BUSY_WAIT` when the server names no time |
 | `Write` | `driver/session.rs` `tries`: more saved than at the last try starts the count again |
 
-Left out: a cookie of the link's own site that changes on every page can still use up the three tries, and the one more, before you are done. Opening the page again helps once you are. After a restart Maglev has forgotten that the page was opened before, unless a no was counted. A session kept only in page storage never reaches the download.
+What stays, and what the model leaves out:
+
+- A sign-in with no new cookie for the link's own site starts nothing by itself. It takes a tap, or the page opened again while tries are left.
+- A cookie of the link's own site that changes on every page can still use up the three tries, and the one more, before you are done. A tap or the page opened again gets it through then.
+- A sign-in or a check that ends with only a cookie set, with no load, title or address change after it, gets no look (the model lets `PageLoads` and `PageStirs` happen at any time). A page that never finishes loading gets none either. A tap works in both cases.
+- A look lost to no network, or to a network your rules hold back, is not taken again by itself. The next page, a changed session or a tap asks again.
+- A site that is busy a second time, at the one look after the wait, is not looked at again by itself.
+- The link is asked with the cookies for its own address, for the page it came from and for the page the tab shows now. A sign-in kept on any other host doesn't reach it, and cookies a redirect sets on the way are not sent on. A tap doesn't help there; the file tapped on the page does.
+- A session kept only in page storage never reaches the download, with a tap or without.
+- After a restart Maglev has forgotten that the page was opened before, unless a no was counted, and also a busy server's time.
+- A busy server's time belongs to one download. Another download on the same host has its own.
+- Which ads, pop-ups and cookies the page's tab lets through is not in the model.
 
 ### The part file and its final name (`PartIdentity.tla`, `OlderPart.tla`, `PublishName.tla`)
 
