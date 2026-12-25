@@ -49,12 +49,12 @@ function LoginForm({ site, initial, warning, onClose, submit, remove }: {
       onClose={() => { if (!busy) onClose(); }}
       actions={
         <>
+          {remove && !confirm ? <Button fullWidth label="Remove sign-in" variant="danger" disabled={busy} onPress={() => setConfirm(true)} /> : null}
           <ButtonPair>
             <Button fullWidth label={confirm ? 'Remove' : initial ? 'Save' : 'Sign in'} variant={confirm ? 'danger' : 'primary'}
               loading={busy} disabled={busy || (!confirm && (!username || invalid))} onPress={save} />
             <Button fullWidth label="Cancel" variant="secondary" disabled={busy} onPress={onClose} />
           </ButtonPair>
-          {remove && !confirm ? <Button fullWidth label="Remove sign-in" variant="danger" disabled={busy} onPress={() => setConfirm(true)} /> : null}
         </>
       }
     >
