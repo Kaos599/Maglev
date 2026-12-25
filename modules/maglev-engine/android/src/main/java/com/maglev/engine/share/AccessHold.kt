@@ -54,4 +54,13 @@ internal object AccessHold {
         if (files.size < 2) return head to rest
         return Item(PACKED + files[0]) to listOf(Item(PACKED + files.drop(1).joinToString("&"))) + rest
     }
+
+    /**
+     * What still waits once the page of [shown], the one handed out last, was on the screen. It stays first in line until
+     * then, so it opens again if Maglev ends before that.
+     */
+    fun afterShown(waiting: List<Item>, shown: String?): List<Item> {
+        val (head, rest) = pop(waiting)
+        return if (shown != null && head?.link == shown) rest else waiting
+    }
 }

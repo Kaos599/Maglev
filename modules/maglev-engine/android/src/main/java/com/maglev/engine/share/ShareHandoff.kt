@@ -184,25 +184,31 @@ object ShareHandoff {
         }
     }
 
+    /** What [takeHeld] handed out last in this process. It is still first in the queue on disk. */
+    private var handedOut: String? = null
+
     /**
-     * The next link that waited for the access, once. Null while the access is off, when none waits, and while the slot
-     * holds a newer link that the app is about to open.
+     * The next link that waited for the access. Called each time Transfers is in front, so the page of the one before was
+     * on the screen, and only now that one leaves the disk. Null while the access is off, when none waits, and while the
+     * slot holds a newer link that the app is about to open.
      */
     fun takeHeld(context: Context): String? {
         if (PermissionHelper.allFilesOff(context)) return null
         synchronized(lock) {
             return try {
-                val slot = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString(KEY_LINK, null)
-                if (slot != null && writeGuard.canTake()) return null
-                val waits = readQueue(context)
-                val (head, rest) = AccessHold.pop(waits)
-                if (head == null) return null
-                // Opened without being taken off the disk, it would open once more after the next start. It stays first in
-                // line, also in memory, which a failed save has already changed.
-                if (!writeQueue(context, rest)) {
-                    writeQueue(context, waits)
+                val all = readQueue(context)
+                val waits = AccessHold.afterShown(all, handedOut)
+                // Not taken off the disk, it would open twice in a row. The next look tries again. The queue in memory,
+                // which a failed save has already changed, is put back.
+                if (waits !== all && !writeQueue(context, waits)) {
+                    writeQueue(context, all)
                     return null
                 }
+                handedOut = null
+                val slot = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString(KEY_LINK, null)
+                if (slot != null && writeGuard.canTake()) return null
+                val head = AccessHold.pop(waits).first ?: return null
+                handedOut = head.link
                 head.trusted?.let { TrustedShare.record(it) }
                 head.link
             } catch (_: Exception) {

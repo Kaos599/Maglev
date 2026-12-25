@@ -5,6 +5,7 @@ import android.util.Log
 import com.maglev.engine.CodecProbe
 import com.maglev.engine.EngineHost
 import com.maglev.engine.NativeCore
+import com.maglev.engine.permissions.PermissionHelper
 import com.maglev.engine.service.BackgroundStart
 import com.maglev.engine.service.MaglevTorrentService
 import com.maglev.engine.share.ShareClassify
@@ -503,6 +504,7 @@ object PlaylistQueue {
         val now = System.currentTimeMillis()
         return VideoWork.all(c).firstOrNull {
             it.optString("kind") == "queue" && it.optString("state") in LIVE && (undoRetryAt[it.optString("id")] ?: 0L) <= now &&
+                !passedBy(it, PermissionHelper.allFilesOff(c)) &&
                 // What Stop Maglev holds waits for its Resume.
                 !EngineHost.videoHeld(c, it.optString("id"))
         }
@@ -511,6 +513,9 @@ object PlaylistQueue {
     /** An Undo whose remove the engine refused (a torrent still moving its files) waits until then, so other queues go on. */
     private val undoRetryAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private const val UNDO_RETRY_MS = 30_000L
+
+    /** An Undo Android refused for the access to all files. It is tried again only once the access is there ([kick]). */
+    internal fun passedBy(q: JSONObject, accessOff: Boolean): Boolean = accessOff && VideoWork.waitsForAccess(q)
 
     /** A running queue or one whose Undo still has removes to finish. */
     private val LIVE = setOf("running", "undoing")
@@ -857,8 +862,10 @@ object PlaylistQueue {
     private fun loop(c: Context): Boolean {
         // Nothing to run, nor a batch waiting for Wi-Fi (or only queues Stop Maglev holds): never start the engine for it.
         val held = EngineHost.videoHeldIds(c)
+        val accessOff = PermissionHelper.allFilesOff(c)
         val idle = VideoWork.all(c).none {
-            it.optString("kind") == "queue" && it.optString("state") in LIVE + "waitingNetwork" && it.optString("id") !in held
+            it.optString("kind") == "queue" && it.optString("state") in LIVE + "waitingNetwork" && it.optString("id") !in held &&
+                !passedBy(it, accessOff)
         }
         if (idle) return true
         if (!QuickShareAdd.startEngine(c)) {
@@ -874,11 +881,13 @@ object PlaylistQueue {
             if (q.optString("state") == "undoing") {
                 // A remove the engine refused leaves the queue undoing for another attempt.
                 // It steps aside for a while (other queues carry on) and the runner is kicked again to retry it.
-                if (finishUndo(c, q)) {
-                    undoRetryAt.remove(qid)
-                } else {
-                    undoRetryAt[qid] = System.currentTimeMillis() + UNDO_RETRY_MS
-                    timer.schedule({ kick(c) }, UNDO_RETRY_MS, TimeUnit.MILLISECONDS)
+                // One that waits for the access to all files has no timer: [nextRunning] passes it by until it is there.
+                when (finishUndo(c, q)) {
+                    UndoEnd.DONE, UndoEnd.WAITS_FOR_ACCESS -> undoRetryAt.remove(qid)
+                    UndoEnd.AGAIN -> {
+                        undoRetryAt[qid] = System.currentTimeMillis() + UNDO_RETRY_MS
+                        timer.schedule({ kick(c) }, UNDO_RETRY_MS, TimeUnit.MILLISECONDS)
+                    }
                 }
                 continue
             }
@@ -1588,11 +1597,14 @@ object PlaylistQueue {
      * Reconciles removals from one engine snapshot. The receipt stays on disk until the worker has finished, so a
      * restart can finish a partial Undo. Link batches keep their completed row and post queues disappear when undone.
      */
-    private fun finishUndo(c: Context, q: JSONObject): Boolean {
+    private fun finishUndo(c: Context, q: JSONObject): UndoEnd {
         val qid = q.getString("id")
+        // The engine answers by what it last heard about the access.
+        EngineHost.allFilesOff()
         val snap = snapshot()
-        if (snap["ok"] != true) return false
+        if (snap["ok"] != true) return UndoEnd.AGAIN
         var aborted = false
+        var refused = false
         val done = finishUndoWith(
             q = q,
             snap = snap,
@@ -1613,13 +1625,27 @@ object PlaylistQueue {
                     }
                 }
             },
+            accessRefused = { refused = true },
         )
-        if (aborted) return true
-        if (!done) return false
+        if (aborted) return UndoEnd.DONE
+        if (!done) {
+            // Asked again after the refusal: when the access came back meanwhile, this is tried again like any other.
+            val waits = refused && PermissionHelper.allFilesOff(c)
+            synchronized(addLock) {
+                val fresh = VideoWork.load(c, qid)
+                if (fresh != null && fresh.optString("state") == "undoing" && VideoWork.waitsForAccess(fresh) != waits) {
+                    VideoWork.save(c, fresh.put(VideoWork.NEEDS_ACCESS, waits), sync = true)
+                    checkpoint.markSynced()
+                }
+            }
+            return if (waits) UndoEnd.WAITS_FOR_ACCESS else UndoEnd.AGAIN
+        }
         VideoNotices.cancel(c, qid)
         EngineHost.pollNow()
-        return true
+        return UndoEnd.DONE
     }
+
+    private enum class UndoEnd { DONE, AGAIN, WAITS_FOR_ACCESS }
 
     internal fun finishUndoWith(
         q: JSONObject,
@@ -1627,6 +1653,7 @@ object PlaylistQueue {
         remove: (id: String, isTorrent: Boolean, withFiles: Boolean) -> Map<String, Any?>,
         retryDelay: () -> Unit = { Thread.sleep(1_000) },
         commit: (idSet: Set<String>, finished: Boolean) -> Unit,
+        accessRefused: () -> Unit = {},
     ): Boolean {
         if (snap["ok"] != true) return false
         val qid = q.getString("id")
@@ -1671,6 +1698,8 @@ object PlaylistQueue {
                     val kept = remove(target, false, false)
                     if (kept["ok"] == true || kept["code"] == "NOT_FOUND") { removed = true; break }
                 }
+                // Only the person can change this one, so it isn't asked again.
+                if (res["code"] == "ALL_FILES_ACCESS_OFF") { accessRefused(); break }
                 retryDelay()
             }
             if (removed) removedIds.add(eid) else left = true

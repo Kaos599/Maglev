@@ -619,7 +619,12 @@ object EngineHost {
     fun allFilesOff(): Boolean {
         val c = ctx ?: return false
         val off = com.maglev.engine.permissions.PermissionHelper.allFilesOff(c)
-        if (NativeCore.loaded && off != allFilesTold && isOk(call { NativeCore.nativeSetAllFilesAccessOff(off) })) allFilesTold = off
+        val before = allFilesTold
+        if (NativeCore.loaded && off != before && isOk(call { NativeCore.nativeSetAllFilesAccessOff(off) })) {
+            allFilesTold = off
+            // An Undo of a batch may wait for the access.
+            if (before == true) com.maglev.engine.videosites.PlaylistQueue.kick(c)
+        }
         return off
     }
 

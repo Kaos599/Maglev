@@ -86,9 +86,17 @@ object VideoWork {
 
     /** A queue that runs or a job that waits: the foreground service keeps running and a restart picks it up. */
     internal fun isBusy(it: JSONObject): Boolean =
-        // `undoing` is live: the runner finishes an Undo's removes after a restart.
-        (it.optString("kind") == "queue" && it.optString("state") in setOf("running", "undoing")) ||
+        // `undoing` is live: the runner finishes an Undo's removes after a restart. Not while only the person can let it go on.
+        (it.optString("kind") == "queue" && it.optString("state") in setOf("running", "undoing") && !waitsForAccess(it)) ||
             (it.optString("kind") == "job" && it.optString("state") in setOf("waiting", "reading", "adding"))
+
+    /**
+     * On an Undo ([model](../../../../../../../../../../specs/video-sites-quick/UndoAccess.tla)): Android last refused to
+     * delete a file because the access to all files is off.
+     */
+    internal const val NEEDS_ACCESS = "needsAccess"
+
+    internal fun waitsForAccess(it: JSONObject): Boolean = it.optString("state") == "undoing" && it.optBoolean(NEEDS_ACCESS)
 
     /**
      * True while a queue runs or a job waits, leaving out the ids in [held] (what Stop Maglev holds): the foreground
@@ -97,8 +105,8 @@ object VideoWork {
     fun busy(c: Context, held: Set<String> = emptySet()): Boolean = store.busy(dirOf(c), held)
 
     /**
-     * The ids Stop Maglev holds: every queue and job with work left, also a queue waiting for Wi-Fi (Wi-Fi coming back
-     * must not start it). Call under [lock].
+     * The ids Stop Maglev holds: every queue and job with work left, also a queue waiting for Wi-Fi or an Undo waiting for
+     * the access to all files (either coming back must not start it). Call under [lock].
      */
     fun liveIds(c: Context): Set<String> = store.liveIds(dirOf(c))
 
@@ -471,7 +479,7 @@ internal class WorkStore(
         ensureLoaded(d)
         return synchronized(stateLock) {
             cache.values
-                .filter { VideoWork.isBusy(it) || (it.optString("kind") == "queue" && it.optString("state") == "waitingNetwork") }
+                .filter { VideoWork.isBusy(it) || VideoWork.waitsForAccess(it) || (it.optString("kind") == "queue" && it.optString("state") == "waitingNetwork") }
                 .map { it.optString("id") }
                 .toSet()
         }

@@ -156,6 +156,8 @@ Queue (`PlaylistQueue.tla`):
 | `AddedIsInTransfers` | An entry that says "added" is in Transfers (outside an undo, which removes it before writing "removed"). The photos of one Instagram post are entries of one queue, so a photo is never counted as saved because another photo of the same post was. |
 | `QueueFinishes` (liveness) | A running queue always ends (done, stopped, full or undone) or waits for Wi-Fi. Each entry's read has a time limit, so one stuck site can't hold it. |
 | `UndoCompletes` (liveness) | An undo always finishes: the batch ends undone with nothing it added left in Transfers, even when Android closes Maglev between removes. |
+| `Rests` (liveness, `UndoAccess.tla`) | An undo that Android refused because the access to all files is off is not tried again and again, and doesn't keep the service running. |
+| `Ends` (liveness, `UndoAccess.tla`) | Once the access is there, that undo ends by itself. |
 | `HeldMeansNothingRuns` | A queue a restore started held (`paused` in the saved queue) adds every download paused: nothing it added runs until Start all. |
 | `StartedWereAdded` | Only downloads the queue added (and has not removed) are ever started by it. |
 | `TypeOK` | Every variable holds the kind of value its comment promises. |
@@ -217,6 +219,9 @@ Early read (`EarlyRead.tla`):
 | `NoItemLimit.cfg` | An entry's read has no time limit. | `QueueFinishes` breaks: a site that never answers holds the queue for ever. |
 | `WholeListStops.cfg` | The playlist rule kept for a batch: a rate limit or sign-in problem on one site stops every entry left and ends the queue. | `OtherSitesUnaffected` breaks in 6 steps: site A rate-limits and the site B video is stopped with it. |
 | `UndoInMemory.cfg` | Undo writes only Stop adding and keeps the list of what to remove in the screen. | `UndoCompletes` breaks: Android closes Maglev while undoing, the batch is left stopped, and the downloads it added stay. |
+| `UndoAccess.cfg` | An undo refused for the access to all files is noted on disk. The runner passes it by while the access is off. | `Rests` and `Ends` hold. |
+| `UndoAccessRetries.cfg` | Try every 30 seconds until Android lets the file go. | `Rests` breaks: the service runs for as long as the access is off. |
+| `UndoAccessNoteOnly.cfg` | Pass a noted undo by without asking Android again. | `Ends` breaks: the access is given just as the refusal is noted, and nothing starts the undo again. |
 | `EarlyRead.cfg` | Two providers with independent grants, two starts each, new visits during pending stops. | All rules hold in 988 states. |
 | `ForeignConsent.cfg` | Use one provider’s permission on another site. | `Consent` breaks in 4 steps. |
 | `WrongKill.cfg` | An old stop clears the new holder. | `OldStopIsolated` breaks in 10 steps. |
@@ -255,6 +260,7 @@ The queue is written (`KT/videosites/PlaylistQueue.kt`; its lock is `VideoWork.l
 | `YouStop` | `PlaylistQueue.stop` (bridge `videoQueueStop`): under the lock, every entry left `stopped`; then `VideoSites.cancel` on the read. |
 | `YouUndo` | `linkQueueUndo`: under the lock, `state = undoing` written synced before any remove, every entry left `stopped`; then `VideoSites.cancel` on the read. Idempotent: on `undoing` or `undone` it does nothing. |
 | `UndoRemove`, `UndoMarkRemoved`, `UndoEnds` | The removes, one per entry at `added` that isn't `preexisting`: `EngineHost` remove (a torrent with only the data this batch fetched, a download with its partial file; a missing id is fine), then `removed` written through an update that works outside `running`; with none left, `state = undone`. `VideoWork.busy` and `nextRunning` count `undoing` as live, so after a restart the runner finishes them. |
+| `Try`, `Note`, `Look`, `Timer`, `Hear` (`UndoAccess.tla`) | `finishUndo` tries once and saves `needsAccess` on the queue; `VideoWork.busy` doesn't count such a queue and `nextRunning` passes it by while `PermissionHelper.allFilesOff`. `EngineHost.allFilesOff` starts the runner when the answer turns to on, and a start of the engine does too. |
 | `YouDismiss` | `videoWorkDismiss`, refused (`INVALID_STATE`) while `undoing`. |
 | `KillLands` | The read throws CANCELLED; `runEntry` returns. |
 | `QueueChecksPause` | `loop`: `diskFull()` (a download paused with `storage_full`), then `storageFull` under the lock. |

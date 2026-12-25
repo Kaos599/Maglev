@@ -14,6 +14,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.rules.TemporaryFolder
 import org.junit.Test
@@ -1248,6 +1249,43 @@ class VideoSitesTest {
             assertEquals(code, ends, done)
             assertEquals(code, ends, asked.contains(false))
         }
+    }
+
+    @Test fun anUndoAsksOnceForWhatNeedsTheAccessAndRemovesTheRest() {
+        val q = makeQueue("queue-undo-access", batch = true, entryCount = 2, kind = "file", state = "undoing")
+        for (i in 0..1) q.getJSONArray("entries").getJSONObject(i).put("result", "added").put("downloadId", "dl-$i")
+        val asked = ArrayList<String>()
+        var refused = 0
+        var removed = emptySet<String>()
+        val done = PlaylistQueue.finishUndoWith(
+            q = q,
+            snap = mapOf("ok" to true, "downloads" to listOf(mapOf("id" to "dl-0"), mapOf("id" to "dl-1"))),
+            remove = { id, _, _ -> asked += id; if (id == "dl-0") mapOf("ok" to false, "code" to "ALL_FILES_ACCESS_OFF") else mapOf("ok" to true) },
+            retryDelay = { fail("nothing to wait for") },
+            commit = { ids, finished -> removed = ids; assertFalse(finished) },
+            accessRefused = { refused++ },
+        )
+        assertFalse(done)
+        assertEquals(listOf("dl-0", "dl-1"), asked)
+        assertEquals(1, refused)
+        assertEquals(1, removed.size)
+    }
+
+    @Test fun anUndoThatWaitsForTheAccessKeepsNoServiceAndGoesOnWithIt() {
+        val dir = workDir()
+        val store = WorkStore(syncFd = {})
+        val q = makeQueue("queue-undo-waits", batch = true, entryCount = 1, kind = "file", state = "undoing")
+        store.save(dir, q, sync = true)
+        assertTrue(store.busy(dir))
+        assertFalse(PlaylistQueue.passedBy(q, accessOff = true))
+        store.save(dir, q.put(VideoWork.NEEDS_ACCESS, true), sync = true)
+        assertFalse("nothing to do until the person gives the access", store.busy(dir))
+        assertTrue(PlaylistQueue.passedBy(q, accessOff = true))
+        assertFalse(PlaylistQueue.passedBy(q, accessOff = false))
+        assertEquals("Stop Maglev holds it too", setOf("queue-undo-waits"), store.liveIds(dir))
+        // The note is about an Undo and nothing else.
+        store.save(dir, q.put("state", "running"), sync = true)
+        assertTrue(store.busy(dir))
     }
 
     @Test fun settleTreatsRefreshedFlagAsDuplicateEvenWithEmptySnap() {

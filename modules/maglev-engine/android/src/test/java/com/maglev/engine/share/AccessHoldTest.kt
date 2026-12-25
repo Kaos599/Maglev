@@ -53,6 +53,19 @@ class AccessHoldTest {
         assertEquals("maglev://share?u=c" to emptyList<AccessHold.Item>(), AccessHold.pop(listOf(AccessHold.Item("maglev://share?u=c"))).let { it.first?.link to it.second })
     }
 
+    @Test fun `one that was handed out waits until its page was on the screen`() {
+        val two = AccessHold.Item("maglev://share?u=a&u=b")
+        val items = listOf(two, AccessHold.Item(link))
+        assertEquals("a new start hands the same one out again", items, AccessHold.afterShown(items, null))
+        val second = AccessHold.afterShown(items, AccessHold.pop(items).first!!.link)
+        assertEquals(listOf("maglev://share?u=b", link), second.map { it.link })
+        val third = AccessHold.afterShown(second, AccessHold.pop(second).first!!.link)
+        assertEquals(listOf(link), third.map { it.link })
+        assertEquals(emptyList<AccessHold.Item>(), AccessHold.afterShown(third, link))
+        assertEquals("what is first now was never handed out", items, AccessHold.afterShown(items, link))
+        assertEquals(emptyList<AccessHold.Item>(), AccessHold.afterShown(emptyList(), link))
+    }
+
     @Test fun `only two pages Android says are not there count as none`() {
         assertTrue(PermissionHelper.neitherPageExists(listOf(true, true)))
         assertFalse(PermissionHelper.neitherPageExists(listOf(true, false)))
