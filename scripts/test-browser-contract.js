@@ -419,6 +419,8 @@ check('the APK carries the nine filter lists, eight fetched at build time, one c
   // answer now and another next week is not three days of the same answer.
   const fetchJob = (/private fun runFetch\([\s\S]*?\n    \}\n/.exec(store) || [''])[0];
   assert((fetchJob.match(/noLongerHeld\(/g) || []).length === 2 && /if \(text == null\) \{\s+noLongerHeld\(/.test(fetchJob) && /sha == old\.sha\) \{\s+noLongerHeld\(/.test(fetchJob), 'a host that serves the copy in use again ends the wait of a held change');
+  const checks = (/private fun checkList\([\s\S]*?\n    \}\n/.exec(store) || [''])[0];
+  assert(/rules > old\.rules && wholeAgain\(c, list, file\)/.test(checks), 'a cut quick fixes list that is whole again is not held');
   assert(read('.gitignore').includes('modules/maglev-engine/android/src/main/assets/filters/'), 'the fetched lists are not committed');
   assert(read('.github/workflows/ci.yml').includes('node scripts/build-filter-lists.js'), 'CI fetches them');
 });

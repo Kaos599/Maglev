@@ -54,6 +54,18 @@ class ListChangeTest {
         assertEquals(Verdict.FITS, ListChange.judge(true, 300, 300, 0, null))
     }
 
+    @Test fun aQuickFixListIsWholeAgainOnlyWhenItIsCloseToTheApksCopy() {
+        // 326 of 543 rules is over half, so the first update after an install takes it; the whole list then looks like
+        // a big change, and must not wait three days.
+        assertEquals(Verdict.FITS, ListChange.judge(true, 326, 0, 217, apk))
+        assertTrue(held(ListChange.judge(true, 543, 217, 0, Copy(326, fromApk = false, ageDays = 0))))
+        assertTrue(ListChange.wholeAgain(rules = 543, added = 0, removed = 0, apkRules = 543))
+        assertTrue(ListChange.wholeAgain(rules = 551, added = 20, removed = 12, apkRules = 543))
+        // As long as the APK's copy, but other rules.
+        assertFalse(ListChange.wholeAgain(rules = 543, added = 200, removed = 200, apkRules = 543))
+        assertFalse(ListChange.wholeAgain(rules = 200, added = 0, removed = 343, apkRules = 543))
+    }
+
     @Test fun aHeldChangeIsTakenAfterThreeDaysOfTheSameKind() {
         val day = 24 * 60 * 60 * 1000L
         val first = ListChange.hold(null, Verdict.SHRUNK, 10 * day)
