@@ -1,7 +1,5 @@
 package com.maglev.engine.share
 
-import java.net.URLDecoder
-
 /** What a share is. */
 enum class ShareKind { MAGNET, TORRENT_FILE, FILE_LINK, WEB_PAGE, NONE }
 
@@ -14,10 +12,9 @@ data class ShareClass(val kind: ShareKind, val source: String?, val name: String
 object ShareClassify {
     private val I = setOf(RegexOption.IGNORE_CASE)
     private val MAGNET = Regex("magnet:\\?[^\\s\"'<>]+", I)
-    private val TORRENT_URL = Regex("https?://[^\\s\"'<>]+\\.torrent(?:[?&#][^\\s\"'<>]*)?", I)
+    private val TORRENT_NAME = Regex("\\.torrent", I)
     private val WEB_URL = Regex("https?://[^\\s\"'<>]+", I)
     private val LOCAL_URI = Regex("^(?:content|file)://[^\\s\"'<>]+", I)
-    private val TRAILING = Regex("[.,;:!?)\\]}]+$")
     // A magnet may carry its colons percent-encoded; the add screen reads those too.
     private val BTIH = Regex("(?:^|[?&])xt=urn(?::|%3A)btih(?::|%3A)([a-z0-9]+)", I)
     private val TORRENT_MIME = Regex("^application/x-(?:bittorrent|torrent)$")
@@ -34,11 +31,7 @@ object ShareClassify {
     private const val BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
 
     /** Percent-decoding that keeps `+` literal (like decodeURIComponent). Malformed input comes back unchanged. */
-    private fun safeDecode(s: String): String = try {
-        URLDecoder.decode(s.replace("+", "%2B"), "UTF-8")
-    } catch (e: IllegalArgumentException) {
-        s
-    }
+    private fun safeDecode(s: String): String = LinkText.decodeOrNull(s) ?: s
 
     private fun base32ToHex(s: String): String? {
         val bits = StringBuilder()
@@ -85,6 +78,18 @@ object ShareClassify {
         return if (dot < 0) "" else segment.substring(dot + 1).lowercase()
     }
 
+    /** The first link that names a .torrent, up to that name or, when a query follows it, whole. One pass over the text. */
+    private fun torrentLink(text: String): String? {
+        for (m in WEB_URL.findAll(text)) {
+            val link = m.value
+            val at = TORRENT_NAME.findAll(link).lastOrNull()?.range?.first ?: continue
+            if (at <= link.indexOf("//") + 2) continue
+            val end = at + ".torrent".length
+            return if (end < link.length && link[end] in "?&#") link else link.substring(0, end)
+        }
+        return null
+    }
+
     private fun none() = ShareClass(ShareKind.NONE, null, null, null)
 
     fun classify(text: String?, mime: String?): ShareClass {
@@ -100,9 +105,9 @@ object ShareClassify {
             if (hash != null) return ShareClass(ShareKind.MAGNET, magnet, magnetName(magnet), hash)
         }
 
-        val torrentUrl = TORRENT_URL.find(t)?.value
+        val torrentUrl = torrentLink(t)
         if (torrentUrl != null) {
-            val source = torrentUrl.replace(TRAILING, "")
+            val source = LinkText.trimEnding(torrentUrl)
             val seg = lastSegment(source)
             val torrentExt = Regex("\\.torrent$", I)
             val named = if (torrentExt.containsMatchIn(seg)) seg else LinkText.attachment(source)?.name ?: seg
@@ -120,7 +125,7 @@ object ShareClassify {
             return none()
         }
 
-        val url = WEB_URL.find(t)?.value?.replace(TRAILING, "") ?: return none()
+        val url = WEB_URL.find(t)?.value?.let { LinkText.trimEnding(it) } ?: return none()
         if (TORRENT_MIME.matches(type)) return ShareClass(ShareKind.TORRENT_FILE, url, null, null)
         if (PAGE_MIME.matches(type)) return ShareClass(ShareKind.WEB_PAGE, url, null, null)
         val seg = lastSegment(url)

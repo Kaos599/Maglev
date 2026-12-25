@@ -328,7 +328,7 @@ async function main() {
   console.log('native wiring');
   {
     const qa = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickShareActivity.kt');
-    check('VIEW hand-offs use the browser file name', /ACTION_VIEW\) cls = ShareClassify\.withHandOffName\(cls, handOffName\(original\)\)/.test(qa) && /"com\.android\.extra\.filename"/.test(qa));
+    check('VIEW hand-offs use the browser file name', /ACTION_VIEW\) found = ShareClassify\.withHandOffName\(found, handOffName\(original\)\)/.test(qa) && /"com\.android\.extra\.filename"/.test(qa));
   }
   const styles = read('modules/maglev-engine/android/src/main/res/values/quick_share.xml');
   check('theme resource', /name="MaglevQuickShare"/.test(styles) && /windowIsTranslucent/.test(styles));

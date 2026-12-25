@@ -1,6 +1,8 @@
 package com.maglev.engine.share
 
-import java.net.URLDecoder
+import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
 import java.util.Calendar
 import java.util.TimeZone
 
@@ -24,7 +26,7 @@ object LinkText {
     private val LINK_START = Regex("https?://[^/?#\"'<>]", I)
     private val INSIDE = Regex("[a-z0-9_=&?/%]", I)
     private val BARE_HASH = Regex("^(?:[0-9a-f]{40}|[a-z2-7]{32})$", I)
-    private val NO_SCHEME_LINK = Regex("^[a-z0-9-]+(?:\\.[a-z0-9-]+)+(?::\\d+)?/", I)
+    private val NO_SCHEME_LINK = Regex("^[a-z0-9-]+(?:\\.[a-z0-9-]+){1,20}(?::\\d+)?/", I)
     private val NEXT_VALUE = Regex("&[a-z0-9_.*\\[\\]%-]+=", I)
     private val FIRST_VALUE = Regex("\\?[a-z0-9_.*\\[\\]%-]+=", I)
     private val STARTS_VALUE = Regex("^[?&][a-z0-9_.*\\[\\]%-]+=", I)
@@ -37,7 +39,6 @@ object LinkText {
     private val PASSWORD_WORD = Regex("^[^/?#@]*@[^/?#@]")
     private val PASSWORD_REST = Regex("^[^/?#@]*@[^\\s/?#@]")
     private val FILE_END = Regex("\\.(?:" + NAME_ENDINGS.joinToString("|") + ")$", I)
-    private val TRAILING = Regex("[.,;:!?)\\]}]+$")
     private val ENDS_LINK = Regex("[\"<>]")
     private val CUT_ESCAPE = Regex("%([0-9a-f]?)$", I)
     private val STARTS_HEX = Regex("^[0-9a-f]{2}", I)
@@ -46,10 +47,14 @@ object LinkText {
     private const val MAX_WORDS = 12
     private const val MAX_LINK = 8192
     private const val MAX_JOINS = 64
+    private const val MAX_GAP = 8
+
+    /** The text without punctuation and closing brackets at its end. By index: a pattern is slow on a long run of them. */
+    internal fun trimEnding(s: String): String = s.trimEnd { it in ".,;:!?)]}" }
 
     private fun escapeQuotes(s: String) = s.replace("\"", "%22").replace("'", "%27").replace("<", "%3C").replace(">", "%3E")
     private fun escapeLongName(s: String) = LONG_NAME.replace(s) { it.groupValues[1] + "%27%27" }
-    private fun endsLikeFile(s: String) = FILE_END.containsMatchIn(s.replace(TRAILING, ""))
+    private fun endsLikeFile(s: String) = FILE_END.containsMatchIn(trimEnding(s))
 
     private fun linkStart(word: String): Int {
         if (MAGNET.containsMatchIn(word)) return -1
@@ -102,7 +107,7 @@ object LinkText {
 
     private fun lineBreaks(gap: String) = gap.replace("\r\n", "\n").count { it == '\n' || it == '\r' }
     private fun endsLink(word: String) =
-        linkStart(word) >= 0 || MAGNET.containsMatchIn(word) || BARE_HASH.matches(word) || NO_SCHEME_LINK.containsMatchIn(word)
+        word.length > MAX_LINK || linkStart(word) >= 0 || MAGNET.containsMatchIn(word) || BARE_HASH.matches(word) || NO_SCHEME_LINK.containsMatchIn(word)
 
     /** The same text with each link that holds raw spaces or line breaks written as one plain link. */
     @JvmStatic
@@ -151,7 +156,7 @@ object LinkText {
                     val ahead = ArrayList<String>()
                     var shut = false
                     var k = last + 1
-                    while (!shut && ahead.size < MAX_WORDS && !newLine(k) && !endsLink(words[k])) {
+                    while (!shut && ahead.size < MAX_WORDS && !newLine(k) && gaps[k].length <= MAX_GAP && !endsLink(words[k])) {
                         ahead.add(cut(words[k]))
                         shut = cut(words[k]) != words[k]
                         k++
@@ -188,12 +193,46 @@ object LinkText {
         return escapeQuotes(t.replace(Regex("[\\t\\r\\n]+"), "").replace(Regex("[\\s\\xA0]"), "%20"))
     }
 
-    /** Percent-decoding that keeps `+` as it is. Malformed input comes back unchanged. */
-    private fun decode(s: String): String = try {
-        URLDecoder.decode(s.replace("+", "%2B"), "UTF-8")
-    } catch (_: IllegalArgumentException) {
-        s
+    private fun hexAt(s: String, i: Int): Int {
+        if (i + 1 >= s.length) return -1
+        val high = Character.digit(s[i], 16)
+        val low = Character.digit(s[i + 1], 16)
+        return if (high < 0 || low < 0 || s[i].code > 127 || s[i + 1].code > 127) -1 else high * 16 + low
     }
+
+    /**
+     * What decodeURIComponent gives, or null where it throws: a broken escape, or bytes that are not UTF-8. URLDecoder
+     * would put a replacement character there instead, and the card and the app would name the same file differently.
+     */
+    internal fun decodeOrNull(s: String): String? {
+        if (!s.contains('%')) return s
+        val bytes = ByteArrayOutputStream(s.length)
+        var i = 0
+        while (i < s.length) {
+            if (s[i] == '%') {
+                val b = hexAt(s, i + 1)
+                if (b < 0) return null
+                bytes.write(b)
+                i += 3
+            } else {
+                val end = s.indexOf('%', i).let { if (it < 0) s.length else it }
+                val plain = s.substring(i, end).toByteArray(Charsets.UTF_8)
+                bytes.write(plain, 0, plain.size)
+                i = end
+            }
+        }
+        return try {
+            Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes.toByteArray())).toString()
+        } catch (_: CharacterCodingException) {
+            null
+        }
+    }
+
+    private val ASCII_ESCAPE = Regex("%([0-7][0-9a-f])", I)
+
+    /** Percent-decoding that keeps `+`. In a value that is not UTF-8 only the plain ASCII escapes are read, the rest stay as written. */
+    private fun decode(s: String): String =
+        decodeOrNull(s) ?: ASCII_ESCAPE.replace(s) { it.groupValues[1].toInt(16).toChar().toString() }
 
     private fun queryValue(url: String, name: String): String? {
         val q = url.indexOf('?')

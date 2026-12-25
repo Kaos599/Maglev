@@ -177,6 +177,46 @@ async function main() {
     check('the add screen for links and torrents joins what it is given', /const input = fromFile \? raw\.trim\(\) : joinLinks\(raw\)\.trim\(\)/.test(read('app/add-torrent.tsx')));
   }
 
+  console.log('long text');
+  {
+    // Another app can share any text. Work that grows with the square of its length would hold the app for seconds.
+    const { normalizeIncoming } = await import('../modules/maglev-engine/src/downloadLink.ts');
+    const { classifyShare } = await import('../modules/maglev-engine/src/shareClassify.ts');
+    const { extractLinks } = await import('../utils/linkBatch.ts');
+    const { toBrowserUrl } = await import('../utils/browserUrl.ts');
+    const n = 200000;
+    const texts = {
+      'closing brackets after a file name': `https://x.test/get?filename=a ${')'.repeat(n)}x`,
+      'closing brackets after a link': `https://x.test/a${')'.repeat(n)}x`,
+      'full stops and words': `https://x.test/a?b=c ${'.'.repeat(n)}x &d=e`,
+      'spaces': `https://x.test/a?b=c${' '.repeat(n)}x &d=e`,
+      'unseen marks': `a${String.fromCodePoint(0x200e).repeat(n)}b https://x.test/a`,
+      'links with no space between': 'https://'.repeat(n / 8) + 'a',
+      'torrent links with no space between': 'https://a.torrentx'.repeat(n / 16),
+      'dots': `https://x.test/a?b= ${'a.'.repeat(n / 2)}`,
+      'ampersands': `https://x.test/a?b=${'&a'.repeat(n / 2)} ${'&a'.repeat(n / 2)}`,
+      'many wrapped lines': `https://x.test/a?b=${'\n&c='.repeat(n / 4)}`,
+      'many links with a query': 'https://x.test/a?b=c two words '.repeat(n / 30),
+      'a password that never ends': `https://me:my ${'pass '.repeat(n / 5)}`,
+      'quotes': `https://x.test/a?b="${'c '.repeat(n / 2)}`,
+    };
+    for (const [name, text] of Object.entries(texts)) {
+      const slow = [];
+      for (const [who, read1] of Object.entries({ joinLinks: lt.joinLinks, typedLink: lt.typedLink, linkFromApp: lt.linkFromApp, linkAttachment: lt.linkAttachment, normalizeIncoming, classifyShare, extractLinks, toBrowserUrl })) {
+        const from = performance.now();
+        read1(text);
+        const took = Math.round(performance.now() - from);
+        if (took > 400) slow.push(`${who} ${took} ms`);
+      }
+      check(`${name}: 200 KB is read quickly`, slow.length === 0, slow);
+    }
+    const act = read(`${SHARE_KT}/QuickShareActivity.kt`);
+    const part = (from, to) => act.slice(act.indexOf(from), act.indexOf(to));
+    const reads = /LinkText\.|LinkFinder\.|wantsReview\(|ShareClassify\.classify|classifyHandOff\(\)/;
+    check('the card reads a hand-off off the main thread', /worker\.execute \{[\s\S]*wantsReview\(text\)[\s\S]*classifyHandOff\(\)[\s\S]*ui\.post/.test(part('private fun readHandOff', 'private class HandOff'))
+      && !reads.test(part('override fun onCreate', 'private fun readHandOff')) && !reads.test(part('private fun showCard', 'private fun textStream')));
+  }
+
   console.log('a link that has run out');
   {
     const { probeErrorView } = await import('../utils/downloadCopy.ts');

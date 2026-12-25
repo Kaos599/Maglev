@@ -3,7 +3,7 @@
  * The Kotlin twin is android/.../share/ShareClassify.kt. Both are tested against shareClassify.fixture.json.
  * Keep the two in step: same regexes, same order, same extension list.
  */
-import { joinLinks, linkAttachment } from './linkText.ts';
+import { joinLinks, linkAttachment, trimEnding } from './linkText.ts';
 
 export type ShareKind = 'magnet' | 'torrent_file' | 'file_link' | 'web_page' | 'none';
 
@@ -18,10 +18,8 @@ export interface ShareClass {
 }
 
 const MAGNET = /magnet:\?[^\s"'<>]+/i;
-const TORRENT_URL = /https?:\/\/[^\s"'<>]+\.torrent(?:[?&#][^\s"'<>]*)?/i;
 const WEB_URL = /https?:\/\/[^\s"'<>]+/i;
 const LOCAL_URI = /^(?:content|file):\/\/[^\s"'<>]+/i;
-const TRAILING = /[.,;:!?)\]}]+$/;
 const BTIH = /(?:^|[?&])xt=urn:btih:([a-z0-9]+)/i;
 const TORRENT_MIME = /^application\/x-(?:bittorrent|torrent)$/;
 const PAGE_MIME = /^(?:text\/html|application\/xhtml\+xml)$/;
@@ -86,6 +84,17 @@ function extensionOf(segment: string): string {
   return dot < 0 ? '' : segment.slice(dot + 1).toLowerCase();
 }
 
+/** The first link that names a .torrent, up to that name or, when a query follows it, whole. One pass over the text. */
+function torrentLink(text: string): string | null {
+  for (const [link] of text.matchAll(/https?:\/\/[^\s"'<>]+/gi)) {
+    const at = [...link.matchAll(/\.torrent/gi)].pop()?.index ?? -1;
+    if (at <= link.indexOf('//') + 2) continue;
+    const end = at + '.torrent'.length;
+    return '?&#'.includes(link[end] ?? ' ') ? link : link.slice(0, end);
+  }
+  return null;
+}
+
 function none(): ShareClass {
   return { kind: 'none', source: null, name: null, infoHash: null };
 }
@@ -107,9 +116,9 @@ export function classifyShare(text: string | null | undefined, mime?: string | n
     if (hash) return { kind: 'magnet', source: magnet, name: magnetName(magnet), infoHash: hash };
   }
 
-  const torrentUrl = TORRENT_URL.exec(t)?.[0];
+  const torrentUrl = torrentLink(t);
   if (torrentUrl) {
-    const source = torrentUrl.replace(TRAILING, '');
+    const source = trimEnding(torrentUrl);
     const seg = lastSegment(source);
     const name = (/\.torrent$/i.test(seg) ? seg : linkAttachment(source)?.name ?? seg).replace(/\.torrent$/i, '') || null;
     return { kind: 'torrent_file', source, name, infoHash: null };
@@ -125,7 +134,7 @@ export function classifyShare(text: string | null | undefined, mime?: string | n
     return none();
   }
 
-  const url = WEB_URL.exec(t)?.[0]?.replace(TRAILING, '');
+  const url = trimEnding(WEB_URL.exec(t)?.[0] ?? '');
   if (!url) return none();
   if (TORRENT_MIME.test(type)) return { kind: 'torrent_file', source: url, name: null, infoHash: null };
   if (PAGE_MIME.test(type)) return { kind: 'web_page', source: url, name: null, infoHash: null };

@@ -3,7 +3,7 @@
  * handler and the simulator, so all three accept and refuse the same text. The engine repeats the check:
  * only `http` and `https` start a download.
  */
-import { joinLinks } from './linkText.ts';
+import { joinLinks, trimEnding } from './linkText.ts';
 
 export type UrlCheck = { ok: true; url: string; display: string } | { ok: false; code: 'INVALID_SOURCE' };
 
@@ -45,7 +45,7 @@ export function isDownloadLink(text: string): boolean {
 export function extractHttpUrl(text: string): string | null {
   const m = /https?:\/\/[^\s"'<>]+/i.exec(joinLinks(text ?? ''));
   if (!m) return null;
-  const url = m[0].replace(/[.,;:!?)\]}]+$/, '');
+  const url = trimEnding(m[0]);
   return parseDownloadUrl(url).ok ? url : null;
 }
 

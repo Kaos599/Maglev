@@ -62,6 +62,35 @@ class LinkTextTest {
         }
     }
 
+    @Test fun decodesAsTheAppDoes() {
+        assertEquals("a b+é😀", LinkText.decodeOrNull("a%20b+%C3%A9%F0%9F%98%80"))
+        for (bad in listOf("caf%E9", "100%", "%zz", "%C3x", "%ED%A0%80", "%C0%80")) assertEquals(bad, null, LinkText.decodeOrNull(bad))
+    }
+
+    /** Another app can share any text, so work that grows with the square of its length would hold the card. */
+    @Test(timeout = 20_000) fun longTextIsReadQuickly() {
+        val n = 200_000
+        val texts = listOf(
+            "https://x.test/get?filename=a " + ")".repeat(n) + "x",
+            "https://x.test/a" + ")".repeat(n) + "x",
+            "https://x.test/a?b=c " + ".".repeat(n) + "x &d=e",
+            "https://x.test/a?b=c" + " ".repeat(n) + "x &d=e",
+            "https://".repeat(n / 8) + "a",
+            "https://a.torrentx".repeat(n / 16),
+            "https://x.test/a?b= " + "a.".repeat(n / 2),
+            "https://x.test/a?b=" + "\n&c=".repeat(n / 4),
+            "https://x.test/a?b=c two words ".repeat(n / 30),
+            "https://me:my " + "pass ".repeat(n / 5),
+        )
+        for (t in texts) {
+            LinkText.join(t)
+            LinkText.fromApp(t)
+            LinkText.attachment(t)
+            LinkFinder.countLinks(t)
+            ShareClassify.classify(t, null)
+        }
+    }
+
     @Test fun nullTextHoldsNothing() {
         assertEquals("", LinkText.join(null))
         assertEquals(null, LinkText.fromApp(null))

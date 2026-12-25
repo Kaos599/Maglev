@@ -29,7 +29,7 @@ export const NAME_ENDINGS = [
 const WORD = /[^ \t\r\n\f\v\xa0]+/g;
 const LINK_START = /https?:\/\/[^/?#"'<>]/gi;
 const BARE_HASH = /^(?:[0-9a-f]{40}|[a-z2-7]{32})$/i;
-const NO_SCHEME_LINK = /^[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?\//i;
+const NO_SCHEME_LINK = /^[a-z0-9-]+(?:\.[a-z0-9-]+){1,20}(?::\d+)?\//i;
 const NEXT_VALUE = /&[a-z0-9_.*[\]%-]+=/i;
 const FIRST_VALUE = /\?[a-z0-9_.*[\]%-]+=/i;
 const NAME_VALUE = /^filename\*?(?:=|%3D)/i;
@@ -40,14 +40,16 @@ const OPEN_PASSWORD = /^https?:\/\/[^\s/?#@:]+:(?!\d{1,5}$)[^\s/?#@]+$/i;
 const FILE_END = new RegExp(`\\.(?:${NAME_ENDINGS.join('|')})$`, 'i');
 /** Words looked at past a space. A file name with more words than this is not told apart from a sentence. */
 const MAX_WORDS = 12;
-/** A link longer than this is left as it is, and one link is joined at most this many times: 2 MB of text stays quick. */
+/** A link or a word longer than this is left as it is, and one link is joined at most this many times: 2 MB of text stays quick. */
 const MAX_LINK = 8192;
+/** More spaces than this in a row are a gap in the text, not part of a link. */
+const MAX_GAP = 8;
 const MAX_JOINS = 64;
 
 const escapeQuotes = (s: string): string => s.replace(/"/g, '%22').replace(/'/g, '%27').replace(/</g, '%3C').replace(/>/g, '%3E');
 /** `filename*=UTF-8''name`: every reader takes a quote as the end of a link, so these two are escaped even when nothing is joined. */
 const escapeLongName = (s: string): string => s.replace(/(\*(?:=|%3D)[a-z0-9-]{1,20})''/gi, '$1%27%27');
-const endsLikeFile = (s: string): boolean => FILE_END.test(s.replace(/[.,;:!?)\]}]+$/, ''));
+const endsLikeFile = (s: string): boolean => FILE_END.test(trimEnding(s));
 
 /** Where the last link in a word starts, or -1. A link inside another link's path or query is part of that link. */
 function linkStart(word: string): number {
@@ -103,7 +105,7 @@ function nextLine(link: string, word: string, alone: boolean): boolean {
 }
 
 const lineBreaks = (gap: string): number => gap.replace(/\r\n?/g, '\n').split('\n').length - 1;
-const endsLink = (word: string): boolean => linkStart(word) >= 0 || /magnet:/i.test(word) || BARE_HASH.test(word) || NO_SCHEME_LINK.test(word);
+const endsLink = (word: string): boolean => word.length > MAX_LINK || linkStart(word) >= 0 || /magnet:/i.test(word) || BARE_HASH.test(word) || NO_SCHEME_LINK.test(word);
 
 /** The same text with each link that holds raw spaces or line breaks written as one plain link. */
 export function joinLinks(text: string): string {
@@ -145,7 +147,7 @@ export function joinLinks(text: string): string {
         const ahead: string[] = [];
         let shut = false;
         let k = last + 1;
-        while (!shut && ahead.length < MAX_WORDS && !newLine(k) && !endsLink(words[k])) {
+        while (!shut && ahead.length < MAX_WORDS && !newLine(k) && gaps[k].length <= MAX_GAP && !endsLink(words[k])) {
           ahead.push(cut(words[k]));
           shut = cut(words[k]) !== words[k];
           k++;
@@ -236,11 +238,12 @@ export function linkFromApp(raw: string): string | null {
   return escapeQuotes(t.replace(/[\t\r\n]+/g, '').replace(/\s/g, '%20'));
 }
 
+/** Percent-decoding. In a value that is not UTF-8 (`caf%E9.apk`) only the plain ASCII escapes are read, the rest stay as written. */
 function decode(s: string): string {
   try {
     return decodeURIComponent(s);
   } catch {
-    return s;
+    return s.replace(/%([0-7][0-9a-f])/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
   }
 }
 
