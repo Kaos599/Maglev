@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { AccessibilityInfo, AppState, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 import { isDownloadLink, maglevEngine, normalizeIncoming, type DownloadOptions, type DownloadSnapshot } from 'maglev-engine';
@@ -49,6 +49,7 @@ import { WhyHeld } from '../../components/transfers/WhyHeld';
 import { SavedSignIn } from '../../components/passwords/SavedSignIn';
 import { passwordsApi } from '../../utils/passwords/bridge';
 import { signInLine } from '../../utils/passwords/errors';
+import { backInFront } from '../../utils/passwords/front';
 import { TimeRows } from '../../components/detail/TimeRows';
 import { DownloadStats, OneConnectionNote } from '../../components/transfers/DownloadStats';
 import { useDownloadActions } from '../../components/transfers/useDownloadActions';
@@ -239,10 +240,17 @@ export default function DownloadScreen() {
     setChoice(null);
   }, []);
 
-  /** A tap on a saved name. A check takes the names off the page, and their own line with them, so the page says what came of it. */
+  /**
+   * A tap on a saved name. A check takes the names off the page, and their own line with them, so the page says what came of
+   * it. Not over another app: the site can take a minute, and the line is still there when you come back.
+   */
   const signInWith = async (entryId: string) => {
     const line = signInLine(await passwordsApi.passwordSignInDownload(id, entryId));
-    if (line && inFront.current) AccessibilityInfo.announceForAccessibility(line);
+    if (line) {
+      void backInFront(AppState).then((here) => {
+        if (here && inFront.current) AccessibilityInfo.announceForAccessibility(line);
+      });
+    }
     return line;
   };
 
