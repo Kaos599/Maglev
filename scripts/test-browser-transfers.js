@@ -73,36 +73,40 @@ async function foundButton(dl) {
   console.log('found button: every path of the model, over the real functions');
   const walked = walk(b);
   check(`the four rules hold in all ${walked.states} states`, walked.broken === null && walked.states > 1000, walked.broken);
-  const rejected = walk(b, true);
-  check('the walk finds what Undo brought back when the button did not hear hidden downloads', rejected.broken !== null);
+  check('the walk finds what Undo brought back when the button did not hear hidden downloads', walk(b, 'undoIsNew').broken !== null);
+  check('and the failure that went quiet when closing the browser forgot every page', /^FailureStays/.test(walk(b, 'closeForgets').broken ?? ''));
 }
 
 /**
  * specs/found-button/FoundButton.tla with two downloads: the engine is the model's, the button is the app's own code.
- * `undoIsNew` is the rejected design of UndoIsNew.cfg: a download hidden for Undo is not in the list the button hears.
+ * Two rejected designs can be walked too. `undoIsNew` (UndoIsNew.cfg): a download hidden for Undo is not in the list the
+ * button hears. `closeForgets` (CloseForgets.cfg): closing the browser forgets the page of every download.
  */
-function walk(b, undoIsNew = false) {
+function walk(b, design = 'shipped') {
   const STATE = { running: 'downloading', stopped: 'paused', broken: 'error', done: 'finished' };
   const ids = ['a', 'b'];
   const flip = (list, id, on) => (on ? [...new Set([...list, id])].sort() : list.filter((x) => x !== id));
   const seen = new Set();
   const queue = [];
   const push = (s) => {
-    const key = JSON.stringify([s.home, s.old, s.engine, s.hidden, s.rows, s.front, s.owed, s.fresh, [...s.m.failed].sort(), [...s.m.finished.keys()].sort()]);
+    const key = JSON.stringify([s.home, s.old, s.engine, s.hidden, s.rows, s.known, s.front, s.owed, s.fresh, [...s.m.failed].sort(), [...s.m.finished.keys()].sort()]);
     if (!seen.has(key)) { seen.add(key); queue.push(s); }
   };
   const snap = (s, from) => ids.filter((id) => STATE[from[id]]).map((id) => ({ id, state: STATE[from[id]], addedAt: s.old.includes(id) ? 1 : 2000, size: null, downloaded: 0 }));
   const kinds = ['none', 'running', 'stopped', 'broken', 'done'];
   for (const home of [{ a: 1, b: 1 }, { a: 1, b: 2 }])
-    for (const ea of kinds) for (const eb of kinds)
-      push({ home, old: ids.filter((id) => (id === 'a' ? ea : eb) !== 'none'), engine: { a: ea, b: eb }, hidden: [], rows: { a: 'none', b: 'none' }, front: 1, owed: [], fresh: [], m: b.newMarks(1000 * 1000) });
+    for (const ea of kinds) for (const eb of kinds) {
+      const old = ids.filter((id) => (id === 'a' ? ea : eb) !== 'none');
+      push({ home, old, engine: { a: ea, b: eb }, hidden: [], rows: { a: 'none', b: 'none' }, known: old, front: 1, owed: [], fresh: [], m: b.newMarks(1000 * 1000) });
+    }
   for (let at = 0; at < queue.length; at++) {
     const s = queue[at];
     const mine = (id) => s.home[id] === s.front;
+    const followed = (id) => mine(id) && s.known.includes(id);
     const shown = (id) => mine(id) && !s.hidden.includes(id);
-    const told = Object.fromEntries(ids.map((id) => [id, undoIsNew && s.hidden.includes(id) ? 'gone' : s.engine[id]]));
+    const told = Object.fromEntries(ids.map((id) => [id, design === 'undoIsNew' && s.hidden.includes(id) ? 'gone' : s.engine[id]]));
     const heard = ids.every((id) => s.rows[id] === told[id]);
-    const sign = b.foundSign(b.foundCounts(snap(s, s.rows).filter((x) => shown(x.id)), s.m), 1);
+    const sign = b.foundSign(b.foundCounts(snap(s, s.rows).filter((x) => shown(x.id) && followed(x.id)), s.m), 1);
     const owed = s.owed.some(shown);
     const say = (rule) => ({ states: seen.size, broken: `${rule}: ${JSON.stringify({ ...s, m: [...s.m.failed] })}` });
     if (heard && owed && sign !== 'failed') return say('FailureStays');
@@ -111,7 +115,7 @@ function walk(b, undoIsNew = false) {
     if (s.m.finished.size > 0 && b.endChecks(s.m, b.nextCheckEnd(s.m)).finished.size >= s.m.finished.size) return say('CheckEnds');
     const move = (id, from, to) => {
       if (s.engine[id] !== from || (s.old.includes(id) && s.rows[id] === 'none')) return;
-      push({ ...s, engine: { ...s.engine, [id]: to }, hidden: to === 'gone' ? flip(s.hidden, id, false) : s.hidden, owed: flip(s.owed, id, to === 'broken'), fresh: flip(s.fresh, id, to === 'done') });
+      push({ ...s, engine: { ...s.engine, [id]: to }, hidden: to === 'gone' ? flip(s.hidden, id, false) : s.hidden, known: from === 'none' ? flip(s.known, id, true) : s.known, owed: flip(s.owed, id, to === 'broken'), fresh: flip(s.fresh, id, to === 'done') });
     };
     for (const id of ids) {
       if (mine(id)) move(id, 'none', 'running');
@@ -132,7 +136,8 @@ function walk(b, undoIsNew = false) {
       }
     }
     if (!heard) push({ ...s, rows: told, m: b.hearDownloads(s.m, snap(s, told).map((x) => ({ id: x.id, phase: b.foundPhase(x), addedAt: x.addedAt })), 1000 * 1000) });
-    if (s.front !== 0) push({ ...s, m: b.openFound(s.m, mine), owed: s.owed.filter((id) => !(mine(id) && s.m.failed.has(id))) });
+    if (s.front !== 0) push({ ...s, m: b.openFound(s.m, followed), owed: s.owed.filter((id) => !(mine(id) && s.m.failed.has(id))) });
+    push({ ...s, front: 0, known: design === 'closeForgets' ? s.known.filter((id) => s.old.includes(id)) : s.known });
     for (const p of [0, 1, 2]) if (p !== s.front) push({ ...s, front: p });
   }
   return { states: seen.size, broken: null };
@@ -177,20 +182,27 @@ async function main() {
   {
     // Every call that adds a download, in every screen and component. The next thing done with a good answer is the note.
     const files = ['app', 'components'].flatMap((dir) => fs.readdirSync(path.join(root, dir), { recursive: true }).map((f) => `${dir}/${f}`)).filter((f) => /\.tsx?$/.test(f));
-    // Not started from a file of the page, or left out on purpose (README of the model).
+    // Not started from a file of the page, or left out on purpose (README of the model). Each is one call, not its whole
+    // file: another start added beside it still has to note the page.
     const LEFT_OUT = {
-      'app/add-torrent.tsx': 'a .torrent saved as a file: torrents are not followed',
-      'components/browser/startFound.ts': 'gives the answer to startBatch.ts, which notes it',
-      'components/browser/UnfinishedBatch.tsx': 'startBatch.ts notes it',
-      'app/browser.tsx': 'startBatch.ts notes it',
+      // A .torrent saved as a file: torrents are not followed.
+      'app/add-torrent.tsx': 'await startDownload(rawSource.url, ',
+      // Gives the answer to startBatch.ts, which notes it.
+      'components/browser/startFound.ts': 'await deps.startDownload(t.url, ',
+      // startBatch.ts notes it.
+      'components/browser/UnfinishedBatch.tsx': 'await startBatchFile({ headersFor: downloadHeaders, probeUrl, startDownload }, plan, item, ',
+      'app/browser.tsx': 'await startBatchFile(deps, plan, item, ',
     };
     const START = /await (?:deps\.)?(?:startDownload|startVideoSiteStream|startFound|startBatchFile)\(/g;
     const NOTE = /if \(res\.ok\) (?:\{\s*)?(?:noteStarted|noteAdded)\(res\.id/g;
     const seen = files.map((f) => [f, read(f)]).filter(([, src]) => src.search(START) >= 0);
     // The two arms of one `stream ? … : …` are one start.
     const starts = (src) => src.replace(/\? await startVideoSiteStream\(/g, '? (').match(START)?.length ?? 0;
-    const silent = seen.filter(([f, src]) => !(f in LEFT_OUT) && (src.match(NOTE) || []).length !== starts(src)).map(([f]) => f);
-    check('every way of starting a file of the page notes the page, private tabs too', silent.length === 0 && Object.keys(LEFT_OUT).every((f) => seen.some(([s]) => s === f)) && seen.length >= 8, silent.join(', ') || String(seen.length));
+    const silentIn = (list) => list.filter(([f, src]) => (src.match(NOTE) || []).length !== starts(f in LEFT_OUT ? src.replace(LEFT_OUT[f], '(') : src)).map(([f]) => f);
+    const silent = silentIn(seen);
+    check('every way of starting a file of the page notes the page, private tabs too', silent.length === 0 && Object.entries(LEFT_OUT).every(([f, call]) => seen.some(([s, src]) => s === f && src.split(call).length === 2)) && seen.length >= 8, silent.join(', ') || String(seen.length));
+    const slipped = Object.keys(LEFT_OUT).filter((f) => silentIn([[f, `${read(f)}\nconst res = await startDownload(url, {});`]]).length === 0);
+    check('a start added to a file with an exception is still seen', slipped.length === 0, slipped.join(', '));
     const add = read('app/add-download.tsx');
     const options = read('app/download-options.tsx');
     check('a video handed to Add a link or Download options brings the page in front along, from every place that does it',

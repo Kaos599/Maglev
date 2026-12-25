@@ -7,11 +7,15 @@ import { endChecks, foundPageKey, foundPhase, hearDownloads, newMarks, nextCheck
 import { getBrowserPrefs } from '../../utils/prefs/browser';
 
 let marks = newMarks(Date.now());
+
+/** The private session a download is started in: null for a normal tab, 0 for one that is over. */
+export type Visit = number | null;
+
 /**
- * Download id to page. The engine keeps the page of a download too, but without a query that looks like a secret, and
- * none at all for a private tab.
+ * Download id to page. The engine keeps the page of a download too, but without a query that looks like a secret, none at
+ * all for a private tab, and the video's own page for a player in another site's page.
  */
-const startedFrom = new Map<string, string>();
+const startedFrom = new Map<string, { page: string; visit: Visit }>();
 /** Download id to the page the engine saved, as last heard. */
 let savedPages: ReadonlyMap<string, string | null> = new Map();
 /** Counts the private sessions, so a download still being added when one ends is not noted in the next. */
@@ -56,9 +60,6 @@ export function hear(downloads: readonly DownloadSnapshot[]): void {
   else keep(next);
 }
 
-/** The private session a download is started in: null for a normal tab, 0 for one that is over. */
-export type Visit = number | null;
-
 /** Taken when the start begins: adding can take longer than the private session lasts. */
 export const visitOf = (isPrivate: boolean): Visit => (isPrivate ? (getBrowserPrefs().privateBrowsing ? privateSession : 0) : null);
 
@@ -66,20 +67,23 @@ export const visitOf = (isPrivate: boolean): Visit => (isPrivate ? (getBrowserPr
 export function noteStarted(id: string, pageUrl: string | null | undefined, visit: Visit): void {
   const page = foundPageKey(pageUrl);
   if (!page || (visit !== null && visit !== privateSession)) return;
-  startedFrom.set(id, page);
+  startedFrom.set(id, { page, visit });
   changed();
 }
 
-/** The private session ended: no page is remembered. A download keeps the page the engine saved for it, if any. */
+/**
+ * Private browsing was turned off or the browser was closed: the pages of the private session go. The others stay, or a
+ * start in Add a link would be lost at once with the Browser tab hidden: it closes the browser.
+ */
 export function forgetStartedPages(): void {
   privateSession++;
-  if (startedFrom.size === 0) return;
-  startedFrom.clear();
-  changed();
+  let gone = false;
+  for (const [id, { visit }] of startedFrom) if (visit !== null) gone = startedFrom.delete(id);
+  if (gone) changed();
 }
 
 /** Was this download started from the page (a `foundPageKey`)? */
-export const isFromPage = (id: string, page: string): boolean => startedFrom.get(id) === page || savedPages.get(id) === page;
+export const isFromPage = (id: string, page: string): boolean => startedFrom.get(id)?.page === page || savedPages.get(id) === page;
 
 /** The list of this page was opened, with these downloads on it. */
 export function foundListOpened(pageUrl: string | null | undefined): void {

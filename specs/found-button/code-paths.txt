@@ -1,6 +1,13 @@
 # The code this model stands for (from README.md, "Actions and the code they stand for").
 # A pull request that changes one of these gets a warning naming this model: check the action table still holds.
+app/add-download.tsx
+app/browser.tsx
+app/download-options.tsx
+components/browser/FoundDownload.tsx
 components/browser/FoundWatcher.tsx
+components/browser/StreamSheet.tsx
 components/browser/foundButtonMarks.ts
+components/browser/startBatch.ts
 components/browser/useFoundButton.ts
+context/EngineContext.tsx
 utils/browser/foundButton.ts
