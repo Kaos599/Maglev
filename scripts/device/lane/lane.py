@@ -14,7 +14,7 @@ action, which calls the same handler, and the step is marked "pressed by action"
 Only com.maglev.pr, only on an emulator: anything else is refused before the first command that changes something.
 Standard library only.
 """
-import argparse, hashlib, json, os, re, shlex, socket, subprocess, sys, threading, time, traceback, urllib.parse
+import argparse, hashlib, json, os, re, shlex, socket, struct, subprocess, sys, threading, time, traceback, urllib.parse
 import xml.etree.ElementTree as ET
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -269,7 +269,7 @@ class Node:
         self.id, self.package = e.get('resource-id') or '', e.get('package') or ''
         self.kind = e.get('class') or ''
         self.enabled, self.clickable = e.get('enabled') != 'false', e.get('clickable') == 'true'
-        self.focused = e.get('focused') == 'true'
+        self.focused, self.checked = e.get('focused') == 'true', e.get('checked') == 'true'
         b = [int(n) for n in re.findall(r'-?\d+', e.get('bounds') or '')]
         self.box = b if len(b) == 4 else [0, 0, 0, 0]
 
@@ -372,6 +372,16 @@ class Phone:
         with open(os.path.join(self.out, 'screens', name), 'wb') as f:
             f.write(data)
         return name
+
+    def pixel(self, x, y):
+        """Red, green and blue of one point of the screen, 0 to 255 each."""
+        data = self.adb('exec-out', 'screencap')
+        width, height = struct.unpack('<II', data[:8]) if len(data) > 16 else (0, 0)
+        head = len(data) - width * height * 4  # Android 9 added a field to the 12 bytes in front
+        if head not in (12, 16) or not (0 <= x < width and 0 <= y < height):
+            raise Failed('no pixel at %d, %d: the picture has %d bytes for %d by %d' % (x, y, len(data), width, height))
+        at = head + (y * width + x) * 4
+        return tuple(data[at:at + 3])
 
     def nodes(self):
         """What is on screen now, or None when uiautomator could not read it (never an old dump)."""
@@ -1705,9 +1715,250 @@ def one_link_with_a_space(run, trap, way, last, button, give):
     p.sh('input keyevent KEYCODE_BACK')
 
 
+# ---- the bar without the names under its icons
+
+BAR_TABS = ('Transfers', 'Search', 'Browser', 'Settings', 'Assistant', 'Feeds')
+ADD_BUTTON = 'Add a link or torrent'
+
+
+def tab_names(run):
+    """The switch for tab names: the lower bar with icons only at 320 dp"""
+    p = run.phone
+    # The time a notice with a button stays. Android 10 and newer let the user ask for more, so a slow reading catches it.
+    p.sh('settings put secure accessibility_interactive_ui_timeout_ms 30000')
+    p.ready()
+    p.action('set_setting', {'key': 'tabs.feeds', 'value': True})
+    p.action('open', {'route': '/settings/assistant'}, must=False)
+    turn(p, 'Assistant', True)
+    feed_with_new_items(run)
+    width = int(re.search(r'(\d+)x\d+', p.sh('wm size'))[1])
+    p.sh('wm density %d' % (width // 2))
+    try:
+        for name, work in (('names on at first', names_on_at_first), ('names off', names_off), ('holding a tab', hold_a_tab), ('notice over the lower bar', notice_over_the_bar),
+                           ('restart with names off', names_off_after_a_restart), ('themes', bar_in_two_themes), ('right to left', bar_right_to_left),
+                           ('200 percent text', bar_at_large_text), ('names back on', names_back_on)):
+            p.sh('am force-stop ' + PKG)
+            run.part('tab names, ' + name, work)
+    finally:
+        p.sh('setprop debug.force_rtl 0')
+        p.sh('settings delete secure accessibility_interactive_ui_timeout_ms')
+        p.sh('settings put system font_scale 1.0')
+        p.sh('wm density reset')
+        p.sh('am force-stop ' + PKG)
+
+
+def turn(p, label, on):
+    """Sets the switch with this label on the settings page that is open."""
+    want = re.compile('^%s$' % re.escape(label))
+
+    def switch(nodes=None):
+        return next((n for n in (p.nodes() if nodes is None else nodes) or [] if n.package == PKG and n.desc == label and 'Switch' in n.kind), None)
+    p.scroll_to(want, PKG, 120)
+    node = p.wait(switch, 30, 'switch ' + label)
+    if node.checked != on:
+        shot = p.shot('switch ' + label)
+        p.sh('input tap %d %d' % node.middle)
+        p.step('turn %s %s' % (label, 'on' if on else 'off'), screen=shot)
+    p.wait(lambda: (lambda n: n and n.checked == on)(switch()), 30, '%s turned %s' % (label, 'on' if on else 'off'))
+
+
+def feed_with_new_items(run):
+    """Follows a feed of this server that then gets three more items: the Feeds tab counts them."""
+    p, s = run.phone, run.server
+    count = [1]
+
+    def feed():
+        items = ''.join('<item><title>Lane item %d</title><guid>lane-l-%d</guid></item>' % (n, n) for n in range(count[0]))
+        return ('<?xml version="1.0"?><rss version="2.0"><channel><title>Lane feed</title>%s</channel></rss>' % items).encode()
+    s.pages['/lane-l.xml'] = ('application/rss+xml', feed)
+    p.action('open', {'route': '/feeds'}, must=False)
+    p.tap('New feed')
+    p.type_into(re.compile('^Feed address'), s.base + '/lane-l.xml')
+    p.tap('Add feed')
+    p.see(re.compile('^1 feed · 0 new$'), 60)
+    count[0] = 4
+    p.sh('am force-stop ' + PKG)
+    p.ready()
+    p.action('open', {'route': '/feeds'}, must=False)
+    p.see(re.compile('^1 feed · 3 new$'), 60)
+
+
+def set_tab_names(p, on):
+    p.ready()
+    p.action('open', {'route': '/settings/interface'}, must=False)
+    turn(p, 'Show tab names', on)
+    p.action('open', {'route': '/'}, must=False)
+    p.see(ADD_BUTTON, 60)
+
+
+def the_bar(p):
+    """The bar's tabs by name, everything on screen, and how many pixels a dp has."""
+    nodes, tabs = [], {}
+
+    def look():
+        nonlocal nodes, tabs
+        nodes = p.nodes() or []
+        for name in BAR_TABS:
+            hits = [n for n in nodes if n.package == PKG and n.clickable and re.match('%s(, |$)' % name, n.desc)]
+            tabs[name] = max(hits, key=lambda n: n.box[1], default=None)
+        return all(tabs.values())
+    try:
+        p.wait(look, 60, 'six tabs in the bar')
+    except Failed as e:
+        raise Failed('%s: no %s' % (e, ', '.join(name for name in BAR_TABS if not tabs.get(name))))
+    return tabs, nodes, int(re.findall(r'(\d+)', p.sh('wm density'))[-1]) / 160
+
+
+def check_bar(run, what, names, rtl=False, shot=None):
+    """Transfers with the bar: its height, its six tabs, the names under them or none, and the add button above it."""
+    p = run.phone
+    tabs, nodes, dp = the_bar(p)
+    picture(run, 'l-' + (shot or re.sub('[^a-z0-9]+', '-', what.lower())), 'the bar, ' + what)
+    boxes = [tabs[name].box for name in (reversed(BAR_TABS) if rtl else BAR_TABS)]
+    top, low = boxes[0][1], boxes[0][3]
+    want = 64 if names else 48
+    run.check(all((b[1], b[3]) == (top, low) for b in boxes) and abs((low - top) / dp - want) <= 2, '%s: the bar is %d dp high' % (what, want), '%.1f dp, %s' % ((low - top) / dp, boxes))
+    run.check(all(b[2] - b[0] >= 48 * dp - 2 for b in boxes), '%s: every tab is 48 dp wide or more' % what, ['%.1f' % ((b[2] - b[0]) / dp) for b in boxes])
+    width = int(re.search(r'(\d+)x\d+', p.sh('wm size'))[1])
+    run.check(boxes[0][0] >= 0 and boxes[-1][2] <= width and all(a[2] <= b[0] + 1 for a, b in zip(boxes, boxes[1:])),
+              '%s: six tabs side by side, %s' % (what, 'the first at the right' if rtl else 'the first at the left'), boxes)
+    run.check(tabs['Feeds'].desc == 'Feeds, 3 new', '%s: a screen reader hears every tab\'s name and the Feeds count' % what, [tabs[name].desc for name in BAR_TABS])
+    words = [n for n in nodes if n.package == PKG and n.text in BAR_TABS and top <= n.middle[1] <= low]
+    if names:
+        whole = [n.text for n in words if tabs[n.text].box[0] - 1 <= n.box[0] and n.box[2] <= tabs[n.text].box[2] + 1 and n.box[3] <= low]
+        run.check(set(whole) == set(BAR_TABS), '%s: every name is under its icon, inside its own tab' % what, [(n.text, n.box) for n in words])
+    else:
+        run.check(not words, '%s: no name is written in the bar' % what, [n.text for n in words])
+    add = p.find(ADD_BUTTON, nodes)
+    run.check(add and 0 <= top - add.box[3] <= 40 * dp, '%s: the add button sits just above the bar' % what, 'button %s, bar from %d' % (add and add.box, top))
+    return tabs, nodes, dp
+
+
+def names_on_at_first(run):
+    run.phone.ready()
+    check_bar(run, 'names on', True)
+
+
+def names_off(run):
+    p = run.phone
+    set_tab_names(p, False)
+    tabs = check_bar(run, 'names off', False)[0]
+    p.sh('input tap %d %d' % tabs['Search'].middle)
+    run.check(p.wait(lambda: 'search' in route_of(p), 30, 'Search after a tap on its icon'), 'names off: a tap on an icon opens its tab')
+
+
+def route_of(p):
+    return str(((p.state() or {}).get('ui') or {}).get('route') or '')
+
+
+def hold_a_tab(run):
+    p = run.phone
+    p.ready()
+    tabs = the_bar(p)[0]
+    x, y = tabs['Search'].middle
+    # The name shows for two seconds in Android's own toast, which is not on the app's screen: Android's list of toasts has it.
+    said = p.sh('input swipe %d %d %d %d 1000; dumpsys notification | grep -i toastrecord' % (x, y, x, y))
+    picture(run, 'l-hold', 'the name Search after holding its icon', settle=0)
+    run.check(PKG in said, 'holding a tab shows a toast', said.strip()[-300:])
+    if 'text=' in said:
+        run.check('text=Search' in said, 'the toast says the tab\'s name', said.strip()[-300:])
+    else:
+        run.note('this Android does not list a toast\'s words: look at the picture l-hold')
+    time.sleep(3)
+    run.check('search' not in route_of(p), 'holding a tab does not open it', route_of(p))
+
+
+def notice_over_the_bar(run):
+    p, s = run.phone, run.server
+    p.ready()
+    for turns in range(5):
+        f = s.add('lane-l-notice-%d.bin' % turns, 64 * KB)
+        p.action('add_link', {'url': s.url(f)})
+        row = p.wait_row(lambda d: d['state'] == 'finished', 60, 'finished ' + f.name, name=f.name)
+        p.action('open', {'route': '/'}, must=False)
+        p.see(ADD_BUTTON, 60)
+        p.action('transfer', {'id': row['id'], 'op': 'remove_keep_files'})
+        p.shot('notice above the bar')
+        nodes = p.nodes() or []
+        parts = [n for n in (p.find(re.compile('^Removed '), nodes), p.find('Undo', nodes)) if n]
+        if len(parts) == 2:
+            break
+    else:
+        # Before Android 10 it stays five seconds, less than one reading can take.
+        if p.api >= 29:
+            raise Failed('no notice with Undo was on screen in five tries')
+        run.note('the notice was never on screen while it was read: look at the pictures "notice above the bar"')
+        return
+    picture(run, 'l-notice', 'the notice after a removal, above the lower bar', settle=0)
+    box = [min(n.box[0] for n in parts), min(n.box[1] for n in parts), max(n.box[2] for n in parts), max(n.box[3] for n in parts)]
+    tabs = [n for n in nodes if n.package == PKG and n.clickable and re.match('Transfers(, |$)', n.desc)]
+    top = max(n.box[1] for n in tabs) if tabs else 0
+    add = p.find(ADD_BUTTON, nodes)
+    run.check(top and box[3] <= top, 'the notice is above the lower bar', 'notice %s, bar from %d' % (box, top))
+    run.check(add and (box[3] <= add.box[1] or box[1] >= add.box[3] or box[2] <= add.box[0] or box[0] >= add.box[2]), 'the notice does not cover the add button', 'notice %s, button %s' % (box, add and add.box))
+
+
+def names_off_after_a_restart(run):
+    p = run.phone
+    p.ready()
+    p.kill()
+    p.launch()
+    p.see(ADD_BUTTON, 90)
+    check_bar(run, 'names off after a restart', False)
+
+
+def bar_in_two_themes(run):
+    p = run.phone
+    p.ready()
+    for mode, rule in (('light', lambda v: v > 180), ('oled', lambda v: v < 60)):
+        p.action('set_setting', {'key': 'appearance.mode', 'value': mode})
+        time.sleep(2)
+        tabs = check_bar(run, 'names off, %s theme' % ('light' if mode == 'light' else 'dark'), False)[0]
+        left = min(tabs.values(), key=lambda n: n.box[0]).box
+        colour = p.pixel(left[0] + 3, left[3] - 3)
+        run.check(rule(sum(colour) / 3), 'the bar takes the colours of the %s theme' % ('light' if mode == 'light' else 'dark'), colour)
+
+
+def bar_right_to_left(run):
+    p = run.phone
+    # Android's own developer switch: every language is laid out right to left, for apps started from now on.
+    p.sh('setprop debug.force_rtl 1')
+    p.ready()
+    try:
+        _, nodes, _ = check_bar(run, 'names off, right to left', False, rtl=True)
+        add = p.find(ADD_BUTTON, nodes)
+        width = int(re.search(r'(\d+)x\d+', p.sh('wm size'))[1])
+        run.check(add and add.middle[0] < width // 2, 'right to left: the add button is on the left', add and add.box)
+    finally:
+        p.sh('setprop debug.force_rtl 0')
+
+
+def bar_at_large_text(run):
+    p = run.phone
+    p.sh('settings put system font_scale 2.0')
+    try:
+        p.ready()
+        check_bar(run, 'names off, 200 percent text', False)
+        set_tab_names(p, True)
+        check_bar(run, 'names on, 200 percent text', True)
+        set_tab_names(p, False)
+    finally:
+        p.sh('settings put system font_scale 1.0')
+
+
+def names_back_on(run):
+    p = run.phone
+    set_tab_names(p, True)
+    check_bar(run, 'names back on', True)
+    p.kill()
+    p.launch()
+    p.see(ADD_BUTTON, 90)
+    check_bar(run, 'names on after a restart', True)
+
+
 SCENARIOS = {'a': first_run, 'b': pause_kill_resume, 'c': start_over_ignoring_ranges, 'd': keep_both, 'e': reboot_in_the_middle,
              'f': open_folder, 'g': sd_card, 'h': large_text, 'i': browser_media, 'j': private_trackers, 'k': pictures,
-             'n': links_with_a_space}
+             'l': tab_names, 'n': links_with_a_space}
 
 
 # ---- running them
