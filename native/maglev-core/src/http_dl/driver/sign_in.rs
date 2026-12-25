@@ -156,6 +156,8 @@ impl Downloads {
                 live.attempts = 0;
                 live.denied = 0;
                 live.session.done();
+                // The password takes the place of a user name in the link (`live.auth`), so nothing keeps the browser's session
+                // from this link any more: a check it meets later offers the site's page.
                 rec.link_login = false;
                 rec.status = None;
                 // Paused while it waited: it takes the sign-in and stays paused.
@@ -206,14 +208,31 @@ impl Downloads {
         }
     }
 
-    /// The download's own link, given again, met a 401. One that waits after a check, or after a refusal that may have been one,
-    /// and that no session of the browser can go with, then waits for its sign-in: that is its only way on. A video-site
-    /// read and a debrid job get a fresh link by themselves and stay as they are.
-    pub(super) fn now_a_sign_in(&self, id: &str, url: &str, asks_password: bool) {
+    /// The download's own link, given again, met a 401, so the download waits for its sign-in from now on. That goes for one
+    /// that only says so without a 401 (a restart lost what its link needs, or a link with a user name of its own was
+    /// refused), and for one that waits after a check, or after a refusal that may have been one, and that no session of the
+    /// browser can go with: the sign-in is its only way on. A video-site read and a debrid job get a fresh link by themselves
+    /// and stay as they are.
+    pub(super) fn now_a_sign_in(&self, id: &str, url: &str, asks_password: bool, private_tab: bool) {
         let changed = self.update(id, |r, _| {
-            let stopped = r.error.as_ref().is_some_and(|e| matches!(e.code.as_str(), "SITE_CHECK" | "LINK_REFUSED"));
-            if r.state != State::NeedsLink || !stopped || r.url != url || r.from_read || r.secret_link || session::takes_session(r) {
+            let Some(e) = r.error.as_ref().filter(|_| r.state == State::NeedsLink && !r.from_read && !r.secret_link) else {
                 return false;
+            };
+            let moves = match e.code.as_str() {
+                "AUTH_REQUIRED" => e.http_status != Some(401),
+                "SITE_CHECK" | "LINK_REFUSED" => !session::takes_session(r),
+                _ => lost_kept_link(r),
+            };
+            if !moves || !is_own_link(r, url) {
+                return false;
+            }
+            if r.link_cut {
+                // The whole link takes the place of the cut one in the same step. The questions about the sign-in, and the
+                // password, go to the link the download has, and without its secret that is another address.
+                r.url = url.to_string();
+                r.link_cut = false;
+                r.cut_query = None;
+                r.private_tab |= private_tab;
             }
             r.wait_for = None;
             r.asks_password = asks_password;

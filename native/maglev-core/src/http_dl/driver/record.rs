@@ -89,7 +89,8 @@ pub struct DlRecord {
     pub error: Option<DlErrInfo>,
     pub notice: Option<String>,
     /// The link needs something that is never saved: a user name and password, a cookie, or a signed query.
-    /// The flag is saved, the secret is not. After a restart the download waits for a new link (`AUTH_REQUIRED`).
+    /// The flag is saved, the secret is not. After a restart the download waits for a new link (`AUTH_REQUIRED` without a
+    /// status), unless it already waited for its sign-in with a whole link.
     pub needs_login: bool,
     /// The link itself carried a user name and password. Only then is a 403 a sign-in problem (`AUTH_REQUIRED`);
     /// cookies from the in-app browser never set this. Not a secret.
@@ -228,6 +229,10 @@ pub struct DlRecord {
     /// they are whole again: the browser's session never goes with them.
     #[serde(default = "cut_unless_noted")]
     pub link_cut: bool,
+    /// While the link is cut: a checksum of what else its query held (`query_mark`), so that the whole link is known when
+    /// you give it again. None in a list from before this was noted: such a link is never taken for this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cut_query: Option<String>,
     /// The link's only secret is its query (a TorBox direct link with `?token=`, a signed CDN link): no user name and
     /// password, no cookie, not a debrid job's link, not a video-site read, not a stream. The list still saves it
     /// without the query; Kotlin keeps the whole link in the phone's encrypted store and hands it back before the next
@@ -322,6 +327,7 @@ impl Default for DlRecord {
             session_held: 0,
             private_tab: false,
             link_cut: false,
+            cut_query: None,
             keep_link: false,
         }
     }

@@ -729,6 +729,35 @@ fn same_link(r: &DlRecord, url: &str, folder: &str) -> bool {
     r.url == url || (r.state == State::NeedsLink && r.needs_login && safe_url(&r.url) == safe_url(url))
 }
 
+/// What the query of a link says besides its secrets, as a checksum: the names in it, and each value that isn't a secret. The
+/// list keeps it in place of the query it cuts off, because even the rest is nothing to write down. The download's id goes
+/// in first, so two downloads of one link don't look alike in the list.
+fn query_mark(id: &str, url: &str) -> String {
+    use sha1w::ISha1;
+    let mut h = sha1w::Sha1::new();
+    h.update(id.as_bytes());
+    if let Ok(u) = reqwest::Url::parse(url) {
+        for (k, v) in u.query_pairs() {
+            let v: &str = if is_secret_key(&k) { "" } else { &v };
+            for part in [&*k, v] {
+                h.update(&(part.len() as u64).to_le_bytes());
+                h.update(part.as_bytes());
+            }
+        }
+    }
+    h.finish().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Is `url` the very link of this download, whole? Stricter than `same_link`, which may send a link to a row that then checks
+/// the file: here nothing but the link says that both are one. A link that a restart cut is known by its saved part and
+/// the rest of its query. Its secret may be a fresh one.
+fn is_own_link(r: &DlRecord, url: &str) -> bool {
+    match r.cut_query.as_deref().filter(|_| r.link_cut) {
+        Some(mark) => safe_url(url) == r.url && query_mark(&r.id, url) == mark,
+        None => r.url == url,
+    }
+}
+
 /// The record as it is written to disk: no query that looks like a secret, and `final_url` cut down to host and path.
 fn persisted(rec: &DlRecord) -> DlRecord {
     let mut r = rec.clone();
@@ -739,6 +768,7 @@ fn persisted(rec: &DlRecord) -> DlRecord {
         r.final_url = r.final_url.as_deref().map(origin_only);
         r.needs_login = true;
     } else if has_secret_query(&r.url) {
+        r.cut_query = Some(query_mark(&r.id, &r.url));
         r.url = safe_url(&r.url);
         r.needs_login = true;
         r.link_cut = true;
@@ -1147,6 +1177,7 @@ impl NewLinkBind<'_> {
             || rec.secret_link;
         rec.link_login = self.auth.is_some();
         rec.link_cut = false;
+        rec.cut_query = None;
         // A link found in a private tab marks the download. The mark never comes off: its page was a private one.
         rec.private_tab |= self.opts.private_tab;
         if !self.opts.session {

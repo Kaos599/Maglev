@@ -657,6 +657,12 @@ async fn a_link_cut_by_a_restart_is_known_again_when_the_whole_one_is_given() {
         // One that Kotlin gives back is no link you gave.
         assert!(d.refresh_url(&id, &whole, r#"{"kept_link":true}"#).await.is_err(), "{tag}");
         assert_eq!(now(), before, "{tag}");
+        // A list from before the rest of the query was noted can't tell, so nothing is guessed.
+        let mark = d.update(&id, |r, _| r.cut_query.take()).unwrap();
+        assert!(d.refresh_url(&id, &whole, "{}").await.is_err(), "{tag}");
+        assert_eq!(now(), before, "{tag}");
+        d.update(&id, |r, _| r.cut_query = mark);
+
         assert_eq!(d.refresh_url(&id, &whole, "{}").await.unwrap_err().code, ErrorCode::AuthRequired, "{tag}");
         assert_eq!(now(), ((json!("AUTH_REQUIRED"), json!(401), (Value::Null, true)), (whole.clone(), false)), "{tag}");
         // The secret is in memory only, but for the link that the phone keeps in its encrypted store.

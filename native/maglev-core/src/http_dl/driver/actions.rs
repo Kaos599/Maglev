@@ -667,8 +667,9 @@ impl Downloads {
         let (reply, found) = probe_any(&client, clean.as_str(), auth.as_ref(), &LinkHeaders::from_options(&h))
             .await
             .map_err(|f| {
-                if matches!(f, ProbeFail::Auth(401)) && !opts.session {
-                    self.now_a_sign_in(id, clean.as_str(), h.asked_password.get());
+                // Only a link you gave: one that Kotlin gives back by itself settles nothing about the sign-in.
+                if matches!(f, ProbeFail::Auth(401)) && !opts.session && !opts.kept_link {
+                    self.now_a_sign_in(id, clean.as_str(), h.asked_password.get(), opts.private_tab);
                 }
                 session::answer_error(f, opts.session)
             })?;

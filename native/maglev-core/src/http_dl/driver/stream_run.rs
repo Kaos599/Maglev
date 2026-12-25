@@ -753,6 +753,7 @@ impl Downloads {
             rec.needs_login = needs_login;
             rec.link_login = auth.is_some();
             rec.link_cut = false;
+            rec.cut_query = None;
             // As for a file: the mark of a private tab never comes off, and a link you gave starts the count again.
             rec.private_tab |= opts.private_tab;
             if !opts.session {
