@@ -17,7 +17,11 @@ export interface CheckedSource {
 /** A check that was passed and that no answer has confirmed yet. Compared by identity: a newer pass is another object. */
 export interface NewPass {
   readonly address: string;
+  readonly at: number;
 }
+
+/** Cloudflare lets a pass count for half an hour unless the site says otherwise. An older one simply ran out. */
+const PASS_MS = 30 * 60_000;
 
 const pages = new Map<string, { address: string; page: string }>();
 const passes = new Map<string, NewPass>();
@@ -65,7 +69,7 @@ export function checkPage(source: CheckedSource, typed?: string): string {
 
 /** The user passed the check of this source. Call it before the source is asked again. */
 export function notePassed(id: string, address: string): void {
-  passes.set(id, { address });
+  passes.set(id, { address, at: Date.now() });
 }
 
 /** The pass a request that starts now takes along, if no answer has confirmed it yet. */
@@ -84,6 +88,7 @@ export function settleCheck(id: string, address: string, pass: NewPass | undefin
     passes.delete(id);
     // Asked at another address than the check was passed on: it says nothing about that pass.
     if (pass.address !== address) return;
+    if (Date.now() - pass.at >= PASS_MS) return;
     refusals.set(id, address);
     changed();
   }

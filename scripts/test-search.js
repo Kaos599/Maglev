@@ -550,6 +550,20 @@ async function main() {
     await run('cftest');
     check('fix: the next answer then decides', sc.refusesAfterCheck('cftest', 'https://cf.test'));
 
+    // Cloudflare lets a pass count for half an hour. After that, being asked again is no refusal, also when nothing had
+    // answered with that pass yet.
+    fresh();
+    globalThis.fetch = async () => { throw new TypeError('Network request failed'); };
+    clr.setClearance('cf.test', WEBVIEW_UA);
+    sc.notePassed('cftest', 'https://cf.test');
+    await run('cftest');
+    const realNow = Date.now;
+    Date.now = () => realNow() + 45 * 60_000;
+    globalThis.fetch = async () => challengeRes();
+    out = await run('cftest');
+    Date.now = realNow;
+    check('fix: a pass from 45 minutes ago ran out, so the source is asked for a check and not called refusing', out.status.state === 'challenge' && !sc.refusesAfterCheck('cftest', 'https://cf.test'));
+
     // A request sent before the check was passed can't say the pass is refused, nor take the new pass away.
     fresh();
     clr.setClearance('cf.test', WEBVIEW_UA);
