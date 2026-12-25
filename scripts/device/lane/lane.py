@@ -2040,8 +2040,10 @@ def two_query_values_at(run, base):
         raise Failed('%s; the server was asked for %s; on screen: %s' % (e, s.hits[first:], labels(p.nodes())[:15]))
     tapped = len(s.hits)
     run.check(p.offered('Download options', 60), 'More options: Download options opens')
-    # A link cut at the & would miss the card's read and be read again, so wait for the screen to have its answer.
-    answered = p.offered(re.compile('^(Download|Try again)$'), 120)
+    # A link cut at the & would miss the card's read and be read again, so wait for the screen to have its answer. The test
+    # server speaks plain http and Maglev saves a video page's files over https only, so the answer it gives here is the
+    # one that offers its browser.
+    answered = p.offered(re.compile("^(Download|Try again|Open in Maglev's browser)$"), 120)
     run.check(answered, 'More options: the screen got an answer for the page')
     time.sleep(5)
     picture(run, 'q-more-options', 'Download options of a page with two query values')
