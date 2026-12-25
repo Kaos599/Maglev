@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { passwordCopy as c } from '../../constants/passwordCopy';
@@ -47,20 +47,29 @@ function usePasswordOffer() {
  * chips move up instead of being covered. While names are shown or the bar is typed in, it stands on the keyboard,
  * whatever its height; with nothing to say it takes no room.
  */
-export function PasswordDock({ fill, visible }: { fill: FillEvent | undefined; visible: boolean }) {
+export function PasswordDock({ fill, focused, visible }: {
+  fill: FillEvent | undefined;
+  /** The browser is the screen in front. The keyboard is followed all that time: it can be up already when a box gets the focus. */
+  focused: boolean;
+  /** Nothing of the browser's own (the address, the tab grid) is in the way. */
+  visible: boolean;
+}) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const router = useRouter();
   const [offer, setOffer] = usePasswordOffer();
   const { data: status } = usePasswordsStatus();
-  const { ref, inset } = useKeyboardInset(visible);
+  const { ref, inset } = useKeyboardInset(focused);
   const [typing, setTyping] = useState(false);
-  // The list of all passwords takes the focus from the page, which then says its box lost it. The box that was tapped
-  // stays the one to fill; Kotlin checks again that it is still there.
+  // The unlock and the list of all passwords take the focus from the page, which then says its box lost it. The box that
+  // was tapped stays the one to fill; Kotlin checks again that it is still there.
   const [held, setHeld] = useState<Fill | null>(null);
   const live = fill?.fillId ? (fill as Fill) : null;
   const shown = visible ? held ?? live : null;
-  const onSheet = useCallback((open: boolean) => setHeld((h) => (open ? h ?? live : null)), [live]);
+  const liveRef = useRef(live);
+  liveRef.current = live;
+  // Always the same function: a row that sees a new one would let go of the box while its list is open.
+  const onHold = useCallback((hold: boolean) => setHeld((h) => (hold ? h ?? liveRef.current : null)), []);
   useEffect(() => void moveOldSignIns(), []);
 
   const asks = visible && !shown ? offer : null;
@@ -86,7 +95,7 @@ export function PasswordDock({ fill, visible }: { fill: FillEvent | undefined; v
           <Button label={c.charge.change} variant="ghost" onPress={() => router.push('/settings/passwords' as never)} />
         </View>
       ) : null}
-      {shown ? <FillRow fill={shown} onSheet={onSheet} /> : asks ? <SaveBar key={asks.offerId} offer={asks} onEnd={() => setOffer(null)} onTyping={setTyping} /> : null}
+      {shown ? <FillRow fill={shown} onHold={onHold} /> : asks ? <SaveBar key={asks.offerId} offer={asks} onEnd={() => setOffer(null)} onTyping={setTyping} /> : null}
     </View>
   );
 }

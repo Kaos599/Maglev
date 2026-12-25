@@ -140,6 +140,7 @@ export default function PasswordEntry() {
 /** The saved password goes from the box when Maglev leaves the front; words the person typed stay, as dots. */
 function EditEntry({ start, row, onClose }: { start: Edit; row: PasswordRow; onClose(): void }) {
   const router = useRouter();
+  const { colors } = useTheme();
   const { showNotice } = useEngineActions();
   const tell = useTell();
   const [username, setUsername] = useState(start.username);
@@ -188,19 +189,14 @@ function EditEntry({ start, row, onClose }: { start: Edit; row: PasswordRow; onC
     }>
       <Stack.Screen options={{ headerShown: false }} />
       <PasswordBox secure={readable} style={{ gap: spacing.lg }}>
-        <Text selectable style={{ ...type.body, fontSize: type.size.md }}>{hostText(row.origin)}</Text>
+        <Text selectable style={{ ...type.body, fontSize: type.size.md, color: colors.text }}>{hostText(row.origin)}</Text>
         <NameField value={username} onChangeText={(t) => { setUsername(t); setWrong(null); }} error={wrong?.field === 'name' ? wrong.text : undefined} />
         <PasswordField value={typed ?? ''} placeholder={typed === null && !row.lost ? c.dots : undefined} help={row.lost ? c.entry.lost : c.entry.unchanged} error={wrong?.field === 'word' ? wrong.text : undefined} onReadable={setReadable}
           onChangeText={(t) => { touched.current = true; setTyped(t); setWrong(null); }} />
       </PasswordBox>
-      <EditNote />
+      <Text style={{ ...type.body, fontSize: type.size.sm, color: colors.textMuted }}>{c.entry.editLine}</Text>
     </PasswordPage>
   );
-}
-
-function EditNote() {
-  const { colors } = useTheme();
-  return <Text style={{ ...type.body, fontSize: type.size.sm, color: colors.textMuted }}>{c.entry.editLine}</Text>;
 }
 
 const makeStyles = (t: ThemeColors) =>

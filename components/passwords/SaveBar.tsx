@@ -69,6 +69,7 @@ export function SaveBar({ offer, onEnd, onTyping }: { offer: PasswordOffer; onEn
     setOpen(true);
     tell({ ok: false, code: 'PW_PICK_ACCOUNT' });
   };
+  const manage = () => router.push('/settings/passwords' as never);
   const show = () => ask(async () => {
     const reply = await api.passwordOfferShow(offer.offerId);
     if (reply.ok) return reply.password;
@@ -104,7 +105,7 @@ export function SaveBar({ offer, onEnd, onTyping }: { offer: PasswordOffer; onEn
               <IconButton icon={secret === null ? 'eye' : 'eye-off'} selected={secret !== null} accessibilityLabel={secret === null ? c.showLabel : c.hideLabel} onPress={() => (secret === null ? void show() : hide())} />
             </View>
             <Button fullWidth label={w.never} variant="ghost" disabled={busy} onPress={() => void send({ answer: 'never' })} />
-            <Button fullWidth label={c.title} variant="ghost" onPress={() => router.push('/settings/passwords' as never)} />
+            <Button fullWidth label={c.title} variant="ghost" onPress={manage} />
           </PasswordBox>
         ) : null}
       </ScrollView>

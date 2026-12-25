@@ -18,7 +18,7 @@ Run `npm run models -- specs/browser-http-auth` and `node scripts/test-browser-u
 | Jump | HttpAuthTurn.jumped, MaglevBrowserView.cancelHttpAuth | A page goes elsewhere by itself. The save is given up only after the callbacks WebView has already posted, because the commit of that page can be one of them. |
 | Cancel | cancelHttpAuth or a null username | Cancel on dismissal, navigation, a tab change or teardown. Going to another app keeps the prompt and what was typed. Stale IDs cannot answer another request. |
 | Finish | TabWebView | Retire the prompt for that ID. |
-| Manage | SavedSignIns | Edit or forget one entry, or remove all of them when they can't be read. This page is the only place that deletes a saved sign-in. An existing WebView session may last until restart. |
+| Manage | Settings → Browser → Passwords | Edit or delete one entry, or delete all of them. Clear browsing data can delete them too, only when Passwords is ticked there. An existing WebView session may last until restart. |
 | Clear | BrowserData.clear | Clearing cookies ends every sign-in WebView holds in memory (on a WebView with DELETE_BROWSING_DATA) and keeps the saved ones, so a site with a saved sign-in opens again without asking. |
 
 Clear this site's data removes the site's cookies and storage and keeps its saved sign-ins. WebView has no call that ends the live sign-in of one origin only, so that one can last until Maglev restarts. The dialog says so on every page, plain http and private tabs too. It says that saved sign-ins stay only on an https page outside private browsing. Clear browsing data says that a few sites may stay signed in, because a WebView without DELETE_BROWSING_DATA keeps its live sign-ins.
@@ -84,9 +84,9 @@ The first scenario, with a local test server, is in [scripts/device/check-http-s
 
 1. Use a test HTTPS server with two paths protected by different Basic realms and a disposable account. Open a protected page in the browser. Cancel, reload, then enter an incorrect password. Expect a fresh prompt.
 2. Enter the correct password with Save sign-in enabled. Stop and reopen the app. Visit the same page and expect it to open. Visit the other realm and expect a prompt.
-3. Open Settings → Browser → Privacy and site data → Saved sign-ins. Edit one sign-in. After restarting, verify the new account. Remove it, restart and verify the prompt returns.
+3. Open Settings → Browser → Passwords → Saved passwords. Edit one sign-in. After restarting, verify the new account. Remove it, restart and verify the prompt returns.
 4. Repeat in a private tab. Check there is no save switch and no new entry in Settings. A plain HTTP challenge should warn about the connection and offer no save switch.
-5. Save sign-ins at two origins. Clear only the cache, then clear one site's data, then clear cookies and site data. After each one both sign-ins are still in Saved sign-ins, and both sites open without a prompt.
+5. Save sign-ins at two origins. Clear only the cache, then clear one site's data, then clear cookies and site data. After each one both sign-ins are still in Saved passwords, and both sites open without a prompt.
 6. With "Try https first" on, open an http:// address whose https side asks for a sign-in. Wait 10 seconds. The prompt must stay and must not warn about the connection.
 7. With the prompt open, switch to another app and back. The prompt and the typed text must still be there. Then switch tabs and back: the prompt is gone.
 8. Sign in with Save on at an address that redirects to its slash address. The sign-in must be in Settings.

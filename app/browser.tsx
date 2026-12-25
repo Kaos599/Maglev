@@ -2066,7 +2066,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       </View>
 
       <View collapsable={false} {...behindSwitcher}>
-      {isOwner ? <PasswordDock fill={pageCovered || !hasPage ? undefined : data.passwordFill} visible={focused && !editing && !switcherOpen} /> : null}
+      {isOwner ? <PasswordDock fill={pageCovered || !hasPage ? undefined : data.passwordFill} focused={focused} visible={focused && !editing && !switcherOpen} /> : null}
       {isOwner && group && tabsState ? (
         <GroupStrip
           group={group}
