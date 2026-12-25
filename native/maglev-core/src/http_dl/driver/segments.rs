@@ -24,11 +24,13 @@
 //! - A web page (or text, JSON, a 200 with no type) instead of a segment's bytes means the link now leads to a page:
 //!   every part stops, the layout is kept as it is and the download waits for a new link, which splits on from there.
 //! - A check that a person is there, whatever status it has (a site that sends one with a 503 is not busy, and asking
-//!   again would never end it), and a 401, 403 or 410 are either about one connection more or about the download. One
-//!   small request, alone, tells: when that gets no byte either, every part keeps its bytes and the download waits for you.
+//!   again would never end it), and a 401, 403, 404 or 410 are either about one connection more or about the download. One
+//!   small request, alone, tells. When that gets no byte either, the download stops and every part keeps its bytes. When it
+//!   is served, the parts go on from where they stopped, one connection at a time. Model:
+//!   specs/link-downloads/RefusedPart.tla.
 //! - Anything else unexpected on a segment (200, 416, a Content-Range that does not match, a changed
-//!   validator), or a refusal of parts by a server that does serve one connection, sets `split_off` for good and the
-//!   download goes on over ONE connection from the contiguous prefix.
+//!   validator), or a refusal of parts by a server that does serve one connection while no byte is saved behind the
+//!   first gap, sets `split_off` for good and the download goes on over ONE connection from the contiguous prefix.
 //!   The single connection then does the judging it always did (200 on resume starts over, a changed file is
 //!   `FILE_CHANGED`, 429/503 are retried with `Retry-After`). 408/500/502/504 and broken connections are retried on
 //!   the segment itself.
@@ -694,15 +696,23 @@ pub(super) enum PartsEnd {
 enum Outcome {
     AllDone,
     Fallback,
-    /// A part got a 401, 403 or 410, or a check. `refused_alone` finds out whether that is what the download itself gets,
-    /// or only one connection more.
+    /// A part got a 401, 403, 404 or 410, or a check. `refused_alone` finds out whether that is what the download itself
+    /// gets, or only one connection more.
     Refused,
+    /// It was one connection more: the parts go on one at a time.
+    OneByOne,
     Expired,
     Page,
     Check(u16),
     Event(Event),
     Stopped,
     Stalled,
+}
+
+/// How a download ends that is refused with nothing beside it: a missing file is that error, as over one connection, and
+/// anything else waits for a new link.
+fn refused_event(status: u16) -> Event {
+    if status == 404 { Event::HttpFatal } else { Event::Auth }
 }
 
 // ---- the manager's side -----------------------------------------------------------------------------------------
@@ -915,6 +925,9 @@ impl Downloads {
         let mut part_pos: Vec<u64> = Vec::new();
         let mut part_speed: Vec<f64> = Vec::new();
         let mut last_speed = Instant::now();
+        // The server refused a part and then served one request alone: for the rest of the run one part at a time is asked
+        // for, over Wi-Fi only. What it refuses now, it refuses the download.
+        let mut one_by_one = false;
 
         // Free lanes, Wi-Fi then mobile: clients that ended parts gave back, each with its own connection pool.
         let mut lanes: [Vec<Client>; 2] = Default::default();
@@ -930,8 +943,11 @@ impl Downloads {
             let mut cutting: HashSet<usize> = HashSet::new();
             // Taken tails the server did not give again. They wait until nothing else is left to do.
             let mut aside: Vec<usize> = Vec::new();
-            // How often a tail was refused with nothing else left to do.
-            let mut tail_refused = 0u32;
+            // How often in a row a request with nothing beside it was refused: for a tail with nothing else left to do, or
+            // for any part once there is only one connection.
+            let mut refused_itself = 0u32;
+            // A tail got a check with nothing else left to do, and is asked for once more.
+            let mut tail_checked = false;
             let outcome = loop {
                 let now = Instant::now();
                 if running.is_empty() && waiting.is_empty() {
@@ -1051,18 +1067,21 @@ impl Downloads {
                                 continue;
                             }
                         }
+                        if info.moved(&shared.snapshot()) {
+                            refused_itself = 0;
+                        }
                         match end {
                             None => {}
-                            Some(SegEnd::Fallback { refused: Some(status) }) if tail => {
-                                if tail_refused < TAIL_REFUSALS {
+                            Some(SegEnd::Fallback { refused: Some(status) }) if tail || one_by_one => {
+                                if refused_itself < TAIL_REFUSALS {
                                     waiting.push_back(idx);
-                                    resume_at = Some(Instant::now() + backoff_delay(tail_refused, None, jitter()));
-                                    tail_refused += 1;
+                                    resume_at = Some(Instant::now() + backoff_delay(refused_itself, None, jitter()));
+                                    refused_itself += 1;
                                 } else {
-                                    // The link ran out. One connection would be refused as well, so the split and every
-                                    // byte stay for a new link.
+                                    // The link ran out, or the file is gone. A plain connection would be refused as well,
+                                    // so the split and every byte stay for a later try or a new link.
                                     self.update(id, |rec, _| rec.status = Some(status));
-                                    break Outcome::Event(Event::Auth);
+                                    break Outcome::Event(refused_event(status));
                                 }
                             }
                             Some(SegEnd::Done) if !info.mobile => {
@@ -1080,13 +1099,19 @@ impl Downloads {
                                 waiting.push_back(idx);
                                 refused = room.refused(wifi_n, asked, retry_after, Instant::now());
                             }
-                            Some(SegEnd::Fallback { refused: Some(401 | 403 | 410) }) if !shared.share => break Outcome::Refused,
+                            Some(SegEnd::Fallback { refused: Some(_) }) if !shared.share => break Outcome::Refused,
                             Some(SegEnd::Fallback { .. }) => break Outcome::Fallback,
                             Some(SegEnd::Expired) => break Outcome::Expired,
                             Some(SegEnd::Page) => break Outcome::Page,
-                            // A taken tail is asked for with nothing beside it, so its check is already the site's word to
-                            // one connection. Leaving the split over it would drop bytes for nothing.
-                            Some(SegEnd::Check(status)) if tail => break Outcome::Check(status),
+                            // Nothing runs now, but the last other part may still have run when this tail was asked for,
+                            // and then the check can be about the second connection.
+                            Some(SegEnd::Check(_)) if tail && !one_by_one && !tail_checked => {
+                                tail_checked = true;
+                                waiting.push_back(idx);
+                                resume_at = Some(Instant::now() + backoff_delay(0, None, jitter()));
+                            }
+                            // The site's word to one connection. Leaving the split over it would drop bytes for nothing.
+                            Some(SegEnd::Check(status)) if tail || one_by_one => break Outcome::Check(status),
                             Some(SegEnd::Check(_)) => break Outcome::Refused,
                             Some(SegEnd::Fatal(ev)) => break Outcome::Event(ev),
                             Some(SegEnd::Exhausted) => break Outcome::Event(Event::Transient { attempts: MAX_ATTEMPTS }),
@@ -1314,6 +1339,17 @@ impl Downloads {
                 // One connection asks at once: a refused part was about one more beside those that are closed now. If the
                 // server refuses this one too, `transient` gives it the whole break.
                 Outcome::Fallback | Outcome::Refused => return self.fall_back(id, &shared, &mut side, &side_path),
+                Outcome::OneByOne => {
+                    one_by_one = true;
+                    room = Room::new(1);
+                    resume_at = None;
+                    mobile = None;
+                    _want = None;
+                    // The time the request alone took is no stall of the parts, and no time they had for their speed.
+                    clock = StallClock::new(Instant::now());
+                    tick.reset();
+                    last_report = Instant::now();
+                }
                 Outcome::Expired => {
                     if let Some(ev) = self.flush_parts(id, &shared, &mut side, &side_path) {
                         self.sync_failed(id, ev);
@@ -1375,11 +1411,12 @@ impl Downloads {
         }
     }
 
-    /// A part got a 401, 403 or 410, or a check. Some servers answer that to a connection too many, and then one connection
-    /// goes on. Others mean the download: the sign-in ended, the address ran out, or the site wants to see a person.
-    /// Giving up the split first would throw away every byte after the first gap, so with all parts stopped one byte is
-    /// asked for where one connection would go on. A refusal of that is judged as over one connection: a 403 counts after
-    /// three in a row, a check at once.
+    /// A part got a 401, 403, 404 or 410, or a check. Some servers answer that to a connection too many, and then one
+    /// connection goes on. Others mean the download: the sign-in ended, the address ran out, the file is gone, or the site
+    /// wants to see a person. Giving up the split first would throw away every byte after the first gap, so with all parts
+    /// stopped one byte is asked for where one connection would go on. A refusal of that is judged as over one connection: a
+    /// 403 counts after three in a row, the others and a check at once. When the byte is served, the parts go on one at a
+    /// time (`OneByOne`), or one plain connection takes the rest when no byte is saved behind the first gap.
     async fn refused_alone(self: &Arc<Self>, id: &str, client: &Client, shared: &PartsShared, typed_host: &str) -> Outcome {
         let at = contiguous_prefix(&shared.snapshot());
         loop {
@@ -1406,14 +1443,14 @@ impl Downloads {
                     match judge_part(status, &headers, at, at, shared.total, &shared.validator) {
                         PartReply::Page => return Outcome::Page,
                         PartReply::Retry { retry_after } | PartReply::Refused { retry_after } => wait = retry_after,
-                        PartReply::Fallback if matches!(status, 401 | 403 | 410) => {
+                        PartReply::Fallback if matches!(status, 401 | 403 | 404 | 410) => {
                             let denied = self.update(id, |rec, live| {
                                 rec.status = Some(status);
                                 live.denied += 1;
                                 live.denied
                             });
                             if status != 403 || denied.unwrap_or(3) >= 3 {
-                                return Outcome::Event(Event::Auth);
+                                return Outcome::Event(refused_event(status));
                             }
                         }
                         PartReply::Body => {
@@ -1422,7 +1459,8 @@ impl Downloads {
                                 live.denied = 0;
                                 live.attempts = 0;
                             });
-                            return Outcome::Fallback;
+                            let behind_the_gap = held_of(&shared.snapshot()) > at;
+                            return if behind_the_gap { Outcome::OneByOne } else { Outcome::Fallback };
                         }
                         PartReply::Fallback => return Outcome::Fallback,
                     }
