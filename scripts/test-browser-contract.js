@@ -789,6 +789,16 @@ check('a password box in a dialog tells Android that the cursor came, so the pho
   assert(/override fun requestChildFocus\([\s\S]*?if \(site != null && !focused\.isLaidOut\) \{\s*focused\.layout\(focused\.left, focused\.top, focused\.right, focused\.bottom\)\s*\}[\s\S]*?super\.requestChildFocus\(child, focused\)/.test(box));
 });
 
+check('on Android 8 the phone\'s password app is told about the boxes in a dialog', () => {
+  const box = stripKotlinComments(read(`${BROWSER}/passwords/PasswordBoxView.kt`));
+  // Android 8 leaves out a window that does not say which screen it belongs to, and a dialog of React Native no longer does.
+  assert(/override fun onWindowFocusChanged\([^)]*\) \{[\s\S]*?if \(hasWindowFocus && site != null && onAndroid8\) nameScreen\(\)\s*\}/.test(box), 'before Android looks at the boxes, and only for a site');
+  assert(/fun nameScreen\(\) \{\s*val params = rootView\.layoutParams as\? WindowManager\.LayoutParams \?: return\s*if \(params\.token == null\) params\.token = appContext\.currentActivity\?\.window\?\.attributes\?\.token\s*\}/.test(box));
+  // It also describes nothing of a box that was not laid out in its window.
+  assert(/override fun dispatchProvideAutofillStructure\([\s\S]*?if \(site != null && onAndroid8\) layOutInPlace\(this\)\s*if \(site != null\) \{\s*super\./.test(box));
+  assert(/fun layOutInPlace\(view: View\) \{\s*if \(!view\.isLaidOut\) view\.layout\(view\.left, view\.top, view\.right, view\.bottom\)\s*if \(view is ViewGroup\) for \(i in 0 until view\.childCount\) layOutInPlace\(view\.getChildAt\(i\)\)\s*\}/.test(box));
+});
+
 check('the keyboard is asked to learn nothing from a name or password box', () => {
   const box = stripKotlinComments(read(`${BROWSER}/passwords/PasswordBoxView.kt`));
   // Android tells the parents of a box about its focus before it tells the keyboard about the box.
