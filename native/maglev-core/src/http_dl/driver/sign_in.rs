@@ -226,10 +226,14 @@ impl Downloads {
     }
 
     /// The link and headers of a download whose site answered 401. A stream and a share link have a sign-in of their own.
-    /// A 401 that is a check for a person takes no password, and a busy server is left alone for as long as it asked.
+    /// A 401 that is a check for a person takes no password, and a busy server is left alone for as long as it asked. One that
+    /// already waits for such a check says so, because a tap on Add a link can come after its first probe met it.
     fn waits_for_sign_in(&self, id: &str) -> Result<(String, LinkHeaders), EngineError> {
         let found = self
             .update(id, |r, l| {
+                if r.state == State::NeedsLink && r.error.as_ref().is_some_and(|e| e.code == "SITE_CHECK") {
+                    return Err(EngineError::new(ErrorCode::SiteCheck, session::CHECK_COPY));
+                }
                 if !wants_sign_in(r) || r.stream.is_some() || r.secret_link || share_link::recognise(&r.url).is_some() {
                     return Err(EngineError::new(ErrorCode::InvalidState, NOT_WAITING));
                 }
