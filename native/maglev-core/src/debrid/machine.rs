@@ -129,6 +129,10 @@ pub struct JobError {
 pub(super) struct RetainedCopy {
     pub account_id: Option<String>,
     pub service_id: Option<String>,
+    /// The service refused a file of it as gone, but never said that the transfer itself is. It stays on show and is
+    /// not picked up again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub spent: bool,
 }
 
 fn is_zero(n: &u32) -> bool {
@@ -186,6 +190,9 @@ pub struct Job {
     pub cloud_progress: Option<f64>,
     pub no_peers: bool,
     pub total_size: Option<u64>,
+    /// The account's own list said that the copy is gone. A file or link that is gone says nothing about the copy.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(super) transfer_gone: bool,
     /// A copy Maglev could not take off the service.
     pub still_on_service: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -234,6 +241,7 @@ impl Default for Job {
             cloud_progress: None,
             no_peers: false,
             total_size: None,
+            transfer_gone: false,
             still_on_service: false,
             retained_copies: Vec::new(),
             link_refusals: 0,

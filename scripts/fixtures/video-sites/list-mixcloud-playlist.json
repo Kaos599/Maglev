@@ -1,0 +1,28 @@
+{
+  "id": "exampledj_radio-sessions",
+  "title": "Radio Sessions",
+  "description": "",
+  "_type": "playlist",
+  "entries": [
+    {
+      "ie_key": "Mixcloud",
+      "id": "exampledj_session-one",
+      "_type": "url",
+      "url": "https://www.mixcloud.com/exampledj/session-one/"
+    },
+    {
+      "ie_key": "Mixcloud",
+      "id": "exampledj_session-two",
+      "_type": "url",
+      "url": "https://www.mixcloud.com/exampledj/session-two/"
+    }
+  ],
+  "webpage_url": "https://www.mixcloud.com/exampledj/playlists/radio-sessions/",
+  "original_url": "https://www.mixcloud.com/exampledj/playlists/radio-sessions/",
+  "webpage_url_basename": "radio-sessions",
+  "webpage_url_domain": "mixcloud.com",
+  "extractor": "mixcloud:playlist",
+  "extractor_key": "MixcloudPlaylist",
+  "release_year": null,
+  "playlist_count": 2
+}

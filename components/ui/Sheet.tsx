@@ -28,6 +28,16 @@ export interface SheetProps {
    * on, the sheet's height only ratchets up for the session and resets when it closes.
    */
   stableHeight?: boolean;
+  /**
+   * The sheet takes the greatest height it may have from the start, and keeps it: a list that grows while it is open
+   * fills the room below its rows, where `stableHeight` would still push them up. Not for the `full` variant.
+   */
+  fixedHeight?: boolean;
+  /**
+   * For a subtitle that changes while the sheet is open: the title keeps to one line and the subtitle to two, with room
+   * for both from the start, so new words move nothing under them. Text that needs more room is drawn smaller.
+   */
+  steadyHeader?: boolean;
   /** Hide the title and subtitle. The title stays as the TalkBack heading on the drag handle. */
   hideTitle?: boolean;
   /** Icon buttons at the end of the title row. */
@@ -67,6 +77,9 @@ export interface SheetProps {
 }
 
 const MAX_NAME = 120;
+/** One line of title and two of subtitle at the default text size, in the font style with the tallest lines. */
+const STEADY_TEXT_DP = 26 + 2 * 17;
+const fitLines = (lines: number) => ({ numberOfLines: lines, adjustsFontSizeToFit: true });
 
 /**
  * A file name with a zero-width space after . - _ [ ] ( ) + so a line can end anywhere in it, and cut in the middle
@@ -115,6 +128,8 @@ function SheetContent({
   subtitle,
   subtitleBreakAnywhere,
   stableHeight,
+  fixedHeight = false,
+  steadyHeader,
   hideTitle,
   headerActions,
   titleSlot,
@@ -131,7 +146,7 @@ function SheetContent({
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const insets = useSafeAreaInsets();
-  const { height } = useWindowDimensions();
+  const { height, fontScale } = useWindowDimensions();
   const m = useMotion();
   const isFloating = variant === 'floating';
   const isFull = variant === 'full';
@@ -354,8 +369,8 @@ function SheetContent({
   const contentStyle = [
     styles.content,
     hideTitle && styles.contentNoTitle,
-    // The footer stays at the bottom of a sheet that keeps its height.
-    stableHeight && footer ? styles.contentGrow : null,
+    // The footer stays at the bottom.
+    fixedHeight ? styles.contentGrow : null,
     isFull && styles.contentFull,
   ];
   const sheetVariantStyle = isFull ? styles.sheetFull : isFloating ? styles.sheetFloating : styles.sheet;
@@ -365,11 +380,13 @@ function SheetContent({
       ? {
           maxHeight: maxSheetH,
           ...(stableHeight && lockedH > 0 ? { minHeight: Math.min(lockedH, maxSheetH) } : null),
+          ...(fixedHeight ? { height: maxSheetH } : null),
           marginBottom: bottomMargin,
         }
       : {
           maxHeight: maxSheetH,
           ...(stableHeight && lockedH > 0 ? { minHeight: Math.min(lockedH, maxSheetH) } : null),
+          ...(fixedHeight ? { height: maxSheetH } : null),
           paddingBottom: kb > 0 ? spacing.lg : Math.max(insets.bottom, spacing.lg),
         };
   const dragAreaStyle = isFull ? styles.dragAreaFull : isFloating ? styles.dragAreaFloating : styles.dragArea;
@@ -391,8 +408,10 @@ function SheetContent({
           <>
             <View style={styles.grabber} />
             <View style={headerActions ? styles.titleRow : undefined}>
-              <View style={headerActions ? styles.titleText : undefined}>
-                <Text ref={titleRef} style={styles.title} accessibilityRole="header">
+              <View
+                style={[headerActions ? styles.titleText : undefined, steadyHeader ? { minHeight: Math.ceil(STEADY_TEXT_DP * fontScale) + spacing.xs } : undefined]}
+              >
+                <Text ref={titleRef} style={styles.title} accessibilityRole="header" {...(steadyHeader ? fitLines(1) : null)}>
                   {title}
                 </Text>
                 {subtitle ? (
@@ -402,7 +421,7 @@ function SheetContent({
                       {breakable(subtitle)}
                     </Text>
                   ) : (
-                    <Text style={styles.subtitle}>{subtitle}</Text>
+                    <Text style={styles.subtitle} {...(steadyHeader ? fitLines(2) : null)}>{subtitle}</Text>
                   )
                 ) : null}
               </View>

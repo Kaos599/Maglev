@@ -720,6 +720,8 @@ export const foundTray = {
   resetFilters: 'Reset filters',
   noMatch: 'No files match',
   noName: (q: string) => `Nothing here is called "${q}".`,
+  hiddenName: (n: number, q: string) => (n === 1 ? `1 file with "${q}" in its name is hidden.` : `${n} files with "${q}" in their names are hidden.`),
+  showHidden: (n: number) => (n === 1 ? 'Show it' : 'Show them'),
   noneOf: (what: string, size: string, formats: string) => ['No', what || 'files', size, formats ? `in ${formats}` : ''].filter(Boolean).join(' '),
   showNew: (n: number) => `Show ${n} new`,
   newFiles: (n: number) => `${n} new ${n === 1 ? 'file' : 'files'}`,
@@ -751,7 +753,8 @@ export const foundTray = {
   selectedLabel: (n: string | number) => `${n} selected`,
   selectedHidden: (n: number) => `${n} not shown`,
   selectedCap: 'the most at once',
-  plusUnknown: 'plus files of unknown size',
+  /** The size of the ticked files when some of them have no known size. */
+  overSize: (size: string) => `over ${size}`,
   batchTitle: (n: string | number) => `Download ${n} files`,
   batchKnown: (size: string) => `${size} in total`,
   unknownSizes: (n: string | number) => (Number(n) === 1 ? '1 file has no known size, so it is not counted.' : `${n} files have no known size, so they are not counted.`),
@@ -2170,6 +2173,8 @@ export const PLAYLIST_COPY = {
   back: 'Back',
   picked: (n: number, total: number) => `${n} of ${total} picked`,
   showingFirst: (shown: number, total: number) => `Showing the first ${shown} of ${total}`,
+  /** List entries the site gave no address for. The video card says the same (QuickShareText.noLinkLine). */
+  noLink: (n: number) => (n === 1 ? '1 video left out. The site gave no link to it.' : `${n} videos left out. The site gave no links to them.`),
   selectAll: 'Select all',
   clear: 'Clear',
   pickRange: 'Pick a range',
@@ -2240,6 +2245,7 @@ const PLAYLIST_SONGS_COPY = {
   title: 'Choose songs',
   reading: 'Reading the list…',
   readFailedTitle: "Couldn't read this list",
+  noLink: (n: number) => (n === 1 ? '1 song left out. The site gave no link to it.' : `${n} songs left out. The site gave no links to them.`),
   pickAtLeastOne: 'Pick at least one song',  download: (n: number) => `Download ${n} ${n === 1 ? 'song' : 'songs'}`,
   capNote: (limit: number, picked: number) =>
     `Only the first ${limit.toLocaleString('en-US')} of ${picked.toLocaleString('en-US')} songs are added at once. Pick the rest again afterwards.`,

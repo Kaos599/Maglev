@@ -1,11 +1,11 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
-import { ThemeColors, spacing, type } from '../../constants/theme';
+import { ThemeColors, spacing, touch, type } from '../../constants/theme';
 import { customSizeCopy, foundTray } from '../../constants/copy';
 import { CustomSizeSheet } from '../search/CustomSizeSheet';
 import { hasSizeFilter, sizeLabel, stopLabel, stopsFor, toFilter } from '../search/sizeRange';
-import { Button, ButtonPair, Chip, ListRow, RangeSlider, SectionHeader, Sheet, Toggle } from '../ui';
+import { Button, ButtonPair, Chip, ListRow, RangeSlider, SectionHeader, Sheet, Toggle, useNarrowText } from '../ui';
 import { FILE_SIZE_STOPS, NO_FILTERS, filterCount, type FileFilters, type FileSort } from './foundList';
 
 const SORTS: readonly FileSort[] = ['largest', 'newest', 'name'];
@@ -33,6 +33,7 @@ export function FoundFilterSheet({ visible, onClose, sort, onSort, filters, onFi
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [customOpen, setCustomOpen] = useState(false);
   const customBtnRef = useRef<any>(null);
+  const narrow = useNarrowText();
   const thumbs = useMemo(() => stopsFor(filters.size, FILE_SIZE_STOPS), [filters.size]);
   const changed = sort !== 'largest' || filterCount(filters) > 0 || !hideSmall;
   const reset = () => {
@@ -42,6 +43,8 @@ export function FoundFilterSheet({ visible, onClose, sort, onSort, filters, onFi
   };
   const toggleFormat = (f: string) => onFilters({ formats: new Set(filters.formats.has(f) ? [...filters.formats].filter((x) => x !== f) : [...filters.formats, f]) });
 
+  const customSize = <Button label={customSizeCopy.button} variant="ghost" buttonRef={customBtnRef} onPress={() => setCustomOpen(true)} />;
+
   return (
     <>
       <Sheet
@@ -49,6 +52,9 @@ export function FoundFilterSheet({ visible, onClose, sort, onSort, filters, onFi
         onClose={onClose}
         title={foundTray.sortAndFilter}
         scroll={false}
+        // A size limit brings the switch for unknown sizes, and any change brings Reset. With one height for the sheet
+        // both take room below, and the slider stays under the finger that drags it.
+        fixedHeight
         footer={
           <View style={styles.footer}>
             <Text style={styles.count} accessibilityLiveRegion="polite">{foundTray.showing(shownCount, totalCount)}</Text>
@@ -69,9 +75,10 @@ export function FoundFilterSheet({ visible, onClose, sort, onSort, filters, onFi
 
           <View style={styles.section}>
             <SectionHeader title={foundTray.size} />
-            <View style={styles.sizeRow}>
-              <Text style={styles.readout} accessibilityLiveRegion="polite">{sizeLabel(filters.size)}</Text>
-              <Button label={customSizeCopy.button} variant="ghost" buttonRef={customBtnRef} onPress={() => setCustomOpen(true)} />
+            <View style={[styles.sizeRow, narrow && styles.sizeRowAlone]}>
+              {/* One line for every size, or the slider would move under the finger. With large text it has the row to itself. */}
+              <Text style={styles.readout} numberOfLines={1} adjustsFontSizeToFit accessibilityLiveRegion="polite">{sizeLabel(filters.size)}</Text>
+              {narrow ? null : customSize}
             </View>
             {/* The slider places its thumbs from the left, so it stays left to right in every language. */}
             <View style={styles.slider}>
@@ -85,6 +92,7 @@ export function FoundFilterSheet({ visible, onClose, sort, onSort, filters, onFi
                 valueText={stopText}
               />
             </View>
+            {narrow ? customSize : null}
             {hasSizeFilter(filters.size) ? (
               <ListRow
                 title={foundTray.unknownTitle}
@@ -135,12 +143,14 @@ export function FoundFilterSheet({ visible, onClose, sort, onSort, filters, onFi
 
 const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({
-    scroll: { flexGrow: 0, flexShrink: 1 },
+    // Rows and section titles bring their own side padding: without this they stand in from the sheet's title.
+    scroll: { flexGrow: 0, flexShrink: 1, marginHorizontal: -spacing.lg },
     section: { marginTop: spacing.md },
     chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, paddingHorizontal: spacing.lg },
-    sizeRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', paddingLeft: spacing.lg },
-    readout: { ...type.mono, fontSize: type.size.base, color: c.text },
+    sizeRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: touch.min, paddingLeft: spacing.lg },
+    sizeRowAlone: { paddingRight: spacing.lg },
+    readout: { ...type.mono, flex: 1, minWidth: 0, fontSize: type.size.base, color: c.text },
     slider: { paddingHorizontal: spacing.md, direction: 'ltr' },
     footer: { gap: spacing.sm },
-    count: { ...type.body, fontSize: type.size.sm, color: c.textMuted, paddingHorizontal: spacing.lg },
+    count: { ...type.body, fontSize: type.size.sm, color: c.textMuted },
   });

@@ -1138,6 +1138,29 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       check('music links: SoundCloud tracks, sets and private links, YouTube Music songs, albums and curated lists, Bandcamp tracks and albums (an artist home page is no link) and Audiomack songs and albums read as they should; a profile tab is not a track', wrong.length === 0, wrong.map((r) => r[0]));
       check('a curated YouTube Music list is a playlist, an automatic mix is not', PLs.extractYouTubePlaylistUrl('https://music.youtube.com/watch?v=x&list=RDCLAK5uy_kAbC123') === 'https://www.youtube.com/playlist?list=RDCLAK5uy_kAbC123' && PLs.extractYouTubePlaylistUrl('https://www.youtube.com/watch?v=x&list=RDabc') === null);
     }
+    // A list entry with no link of its own. The lists are what yt-dlp prints for a flat read, made by its own extractors
+    // from invented songs; VideoSitesTest.kt trims the same files.
+    {
+      const list = (n) => fixture(`list-${n}`);
+      const rows = (n) => PLs.buildVideoPlaylistInfo(list(n)).entries;
+      check('music lists: SoundCloud, Bandcamp, Mixcloud and Audiomack give each song a link of its own, and a song with no title is numbered',
+        ['soundcloud-set', 'bandcamp-album', 'mixcloud-playlist', 'audiomack-album'].every((n) => rows(n).length === 2 && !rows(n).some((e) => /youtu/.test(e.url)))
+          && rows('soundcloud-set').map((e) => e.title).join() === 'First Light,Song 2', rows('soundcloud-set').map((e) => e.title));
+      check('kotlin: only a YouTube entry turns a bare id into a YouTube link',
+        /if \(fromYouTube && [^\n]*\) return "https:\/\/www\.youtube\.com\/watch\?v=\$id"/.test(kt));
+      const info = PLs.buildVideoPlaylistInfo({ ...list('bandcamp-album'), no_link: 2 });
+      check('a list says how many entries came without a link', info.noLink === 2 && PLs.buildVideoPlaylistInfo(list('bandcamp-album')).noLink === 0 && PLs.buildVideoPlaylistInfo({ no_link: -1 }).noLink === 0, info.noLink);
+      const { playlistCopy } = await import('../constants/copy.ts');
+      const line = (music, n) => playlistCopy(music).noLink?.(n);
+      check('the line names songs or videos, one or several',
+        line(true, 1) === '1 song left out. The site gave no link to it.' && line(true, 3) === '3 songs left out. The site gave no links to them.'
+          && line(false, 1) === '1 video left out. The site gave no link to it.' && line(false, 3) === '3 videos left out. The site gave no links to them.', [line(true, 1), line(false, 3)]);
+      const choose = read('app/choose-videos.tsx');
+      check('Choose videos shows that line, and each further page adds to its count',
+        /noLink > 0 \? <Text style=\{styles\.meta\}>\{C\.noLink\(noLink\)\}<\/Text> : null/.test(choose) && choose.includes('setNoLink(info.noLink)') && choose.includes('setNoLink((n) => n + info.noLink)'));
+      const flow = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickVideoFlow.kt');
+      check('the video card counts them apart from private and removed ones', flow.includes('o.optInt("no_link", 0)') && flow.includes('count - shown - noLink') && flow.includes('QuickShareText.noLinkLine(pl.noLink, songs)'));
+    }
     check('jiosaavn: a song, another host and a YouTube watch link are not', !PLs.isPlaylistUrl('https://www.jiosaavn.com/song/leja-re/OQsEfQFVUXk') && !PLs.isPlaylistUrl('https://evil.test/album/a/b') && !PLs.isPlaylistUrl('https://www.youtube.com/watch?v=abc&list=PL1') && PLs.isPlaylistUrl('https://www.youtube.com/playlist?list=PL1'));
     check('jiosaavn: a list starts on Audio whatever the Video setting', PLs.defaultPlaylistQuality('1080', 'video', lists[0]) === 'audio' && PLs.defaultPlaylistQuality('1080', 'video', 'https://www.youtube.com/playlist?list=PL1') === 'best');
     const song = V.buildVideoSiteInfo({ title: 'Leja Re', id: 'OQsEfQFVUXk', extractor_key: 'JioSaavnSong', duration: 224, formats: [128, 320].map((k) => ({ format_id: String(k), url: `https://aac.saavncdn.com/${k}.mp4`, ext: 'm4a', abr: k, vcodec: 'none', protocol: 'https' })) });

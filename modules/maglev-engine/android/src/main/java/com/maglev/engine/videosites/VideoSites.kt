@@ -1810,6 +1810,10 @@ object VideoSites {
                         val use = useOf(context, clean, a, resp)
                         val out = trimPlaylist(raw, first)
                         if (first == 1 && out.getJSONArray("entries").length() == 0) {
+                            // Songs were there but came without an address: "private or removed" would be untrue.
+                            if (out.getInt("no_link") > 0) {
+                                throw VideoSitesException(NOT_SUPPORTED, "No video Maglev can read here. Open it in Maglev's browser to find the video.")
+                            }
                             throw VideoSitesException(PLAYLIST_EMPTY, "It's empty, or every video in it is private or removed.")
                         }
                         Answer(out.toString(), use)
@@ -1841,8 +1845,9 @@ object VideoSites {
      * One https picture link for a playlist row, or null. Flat reads give either a `thumbnail` or a `thumbnails` list;
      * from a list, the smallest one at least 288 px wide fits the small row best. Only https is
      * kept because the app shows no plain http pictures. A YouTube video with none gets its standard small picture.
+     * [link] is the row's own link from [entryLink].
      */
-    private fun entryThumbnail(e: JSONObject, id: String): String? {
+    private fun entryThumbnail(e: JSONObject, id: String, link: String): String? {
         fun https(u: String?): String? = u?.trim()?.takeIf { it.startsWith("https://", ignoreCase = true) }
         https(if (e.isNull("thumbnail")) null else e.optString("thumbnail", ""))?.let { return it }
         val list = e.optJSONArray("thumbnails")
@@ -1865,12 +1870,8 @@ object VideoSites {
             (enough ?: under ?: last)?.let { return it }
         }
         val extractor = if (e.isNull("ie_key")) "" else e.optString("ie_key", "")
-        val link = if (e.isNull("url")) "" else e.optString("url", "")
         val ytId = VideoHosts.youTubeId(link)
-            ?: id.takeIf {
-                if (extractor.equals("Youtube", ignoreCase = true)) it.matches(Regex("^[A-Za-z0-9_-]{6,32}$"))
-                else link.isEmpty() && it.matches(Regex("^[A-Za-z0-9_-]{11}$"))
-            }
+            ?: id.takeIf { extractor.equals("Youtube", ignoreCase = true) && YOUTUBE_ID.matches(it) }
         return ytId?.let { "https://i.ytimg.com/vi/$it/mqdefault.jpg" }
     }
 
@@ -1883,10 +1884,32 @@ object VideoSites {
         return if (at >= 0) url.substring(0, at) else url
     }
 
+    private val YOUTUBE_ID = Regex("^[A-Za-z0-9_-]{6,32}$")
+
+    /**
+     * Where a list entry is downloaded from, or "" when the site gave no address for it. Its link comes first, then its own
+     * page. An entry can carry the list's page ([listPage]) as its own, which would add the whole list again, so that one
+     * doesn't count. Only YouTube's address can be made from an [id] alone: any other site's id would open an unrelated
+     * video there. yt-dlp names the entry's site in `ie_key`; an entry without one belongs to the list's site ([listSite]).
+     */
+    private fun entryLink(e: JSONObject, id: String, listSite: String, listPage: String): String {
+        fun web(key: String): String? = (if (e.isNull(key)) "" else e.optString(key, "").trim())
+            .takeIf { it.startsWith("https://", ignoreCase = true) || it.startsWith("http://", ignoreCase = true) }
+        val rawUrl = web("url")
+        if (rawUrl != null) return plainEntryUrl(rawUrl)
+        val page = web("webpage_url")
+        if (page != null && page != listPage) return plainEntryUrl(page)
+        val site = if (e.isNull("ie_key")) "" else e.optString("ie_key", "")
+        val fromYouTube = if (site.isEmpty()) listSite.startsWith("Youtube", ignoreCase = true) else site.equals("Youtube", ignoreCase = true)
+        if (fromYouTube && YOUTUBE_ID.matches(id)) return "https://www.youtube.com/watch?v=$id"
+        return ""
+    }
+
     /**
      * Keeps playlist metadata and up to [PLAYLIST_PAGE] entries (`id`, `title`, `url`, `duration`, `availability`,
      * `thumbnail`, `live_status`). Private, removed and other unavailable entries are left out before the page is counted, so a page
-     * holds up to 100 videos that can be downloaded. `next` is the 1-based position the next page starts at, and
+     * holds up to 100 videos that can be downloaded. Entries the site gave no address for are left out too, and `no_link`
+     * says how many this page had. `next` is the 1-based position the next page starts at, and
      * `truncated` says the playlist may go on after it.
      */
     fun trimPlaylist(raw: JSONObject, start: Int = 1): JSONObject {
@@ -1897,37 +1920,38 @@ object VideoSites {
         out.put("start", start)
         val list = raw.optJSONArray("entries")
         val kept = JSONArray()
+        val listSite = out.optString("extractor_key", "")
+        val listPage = out.optString("webpage_url", "")
         val total = list?.length() ?: 0
         var used = 0
+        var noLink = 0
         while (used < total && kept.length() < PLAYLIST_PAGE) {
             val e = list?.optJSONObject(used)
             used++
             if (e == null) continue
             val id = if (e.isNull("id")) "" else e.optString("id", "").trim()
             val title = if (e.isNull("title")) "" else e.optString("title", "").trim()
-            val rawUrl = if (e.isNull("url")) "" else e.optString("url", "").trim()
             val availability = if (e.isNull("availability")) "" else e.optString("availability", "")
             if (availability in UNAVAILABLE_ENTRY || title in UNAVAILABLE_TITLES) continue
-            // A YouTube flat list can give an entry only its id, so an id alone gets a YouTube watch link.
-            val link = when {
-                rawUrl.startsWith("https://", ignoreCase = true) || rawUrl.startsWith("http://", ignoreCase = true) -> plainEntryUrl(rawUrl)
-                id.matches(Regex("^[A-Za-z0-9_-]{6,32}$")) -> "https://www.youtube.com/watch?v=$id"
-                else -> ""
+            val link = entryLink(e, id, listSite, listPage)
+            if (link.isEmpty()) {
+                noLink++
+                continue
             }
-            if (link.isEmpty()) continue
             val row = JSONObject()
             if (id.isNotEmpty()) row.put("id", id)
             if (title.isNotEmpty()) row.put("title", title)
             row.put("url", link)
             if (e.has("duration") && !e.isNull("duration")) row.put("duration", e.get("duration"))
             if (availability.isNotEmpty()) row.put("availability", availability)
-            entryThumbnail(e, id)?.let { row.put("thumbnail", it) }
+            entryThumbnail(e, id, link)?.let { row.put("thumbnail", it) }
             if (e.has("live_status") && !e.isNull("live_status")) row.put("live_status", e.get("live_status"))
             kept.put(row)
         }
         // yt-dlp is asked for one entry more than a page: when it sent that many, the playlist may go on.
         out.put("truncated", used < total || total > PLAYLIST_PAGE)
         out.put("next", start + used)
+        out.put("no_link", noLink)
         out.put("entries", kept)
         return out
     }

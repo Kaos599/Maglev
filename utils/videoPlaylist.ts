@@ -86,6 +86,8 @@ export interface VideoPlaylistInfo {
   next: number | null;
   /** The playlist's own count when yt-dlp knows it, else null. */
   total: number | null;
+  /** Entries of this page left out because the site gave no address for them. */
+  noLink: number;
   entries: VideoPlaylistEntry[];
 }
 
@@ -142,6 +144,7 @@ export function buildVideoPlaylistInfo(raw: unknown): VideoPlaylistInfo {
   const truncated = r.truncated === true;
   const next = typeof r.next === 'number' && Number.isInteger(r.next) && r.next > 0 ? r.next : null;
   const total = typeof r.playlist_count === 'number' && Number.isFinite(r.playlist_count) && r.playlist_count > 0 ? Math.round(r.playlist_count) : null;
+  const noLink = typeof r.no_link === 'number' && Number.isInteger(r.no_link) && r.no_link > 0 ? r.no_link : 0;
   const rawEntries = Array.isArray(r.entries) ? r.entries : [];
   const seenUrls = new Set<string>();
   const entries: VideoPlaylistEntry[] = [];
@@ -166,7 +169,7 @@ export function buildVideoPlaylistInfo(raw: unknown): VideoPlaylistInfo {
       unavailable: false,
     });
   }
-  return { id, title, url, truncated, next, total, entries };
+  return { id, title, url, truncated, next, total, noLink, entries };
 }
 
 /** Plain duration (`3:45` or `1:02:03`), or an empty string when unknown. */

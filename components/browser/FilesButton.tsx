@@ -12,7 +12,11 @@ import { Button } from '../ui';
 import { useFocusRing } from '../ui/useFocusRing';
 import { useMotion } from '../ui/useMotion';
 import { useNoticeObstacle } from '../ui/noticeObstacles';
+import { foundHintText } from '../../utils/browser/hardening';
 import { clampPoint, otherSide, pointToSpot, spotToPoint, type FilesButtonSpot, type Size } from '../../utils/browser/filesButton';
+
+/** The count appearing on the button is silent, so screen readers are told how many files were found. */
+export const announceFound = (count: number) => AccessibilityInfo.announceForAccessibility(foundHintText(count));
 
 export interface FilesButtonProps {
   /** "Files · 3". */
@@ -25,7 +29,7 @@ export interface FilesButtonProps {
   /** A drop or the screen reader's move action: the new spot to remember. */
   onMove: (spot: FilesButtonSpot) => void;
   onOpen: () => void;
-  /** The one-line "Maglev found 3 files" note, drawn next to the button (or where it would be); null when none is due. */
+  /** The one-line "Maglev found 3 files" note, for when the button is off: drawn where it would be. Null when none is due. */
   hint: string | null;
   /** Drawn beside the button on the side facing the page, and moved with it (the downloading chip). */
   beside?: React.ReactNode;

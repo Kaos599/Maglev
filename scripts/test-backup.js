@@ -54,7 +54,7 @@ async function main() {
     'maglev.assistant.prefs.v1': { presetId: 'openrouter', baseUrl: 'https://openrouter.ai/api/v1', model: 'm', keyRef: 'assistant.openrouter', tokensUsed: { input: 5, output: 6 }, enabled: true, apiKey: 'sk-LEAK' },
     'maglev.schedule.v1': { enabled: true, rules: [] },
     'maglev.tabs.prefs.v1': { order: ['index'], hidden: [] },
-    'maglev.browser.prefs.v1': { blockThirdPartyCookies: false, cookieNote: 'x' },
+    'maglev.browser.prefs.v1': { blockThirdPartyCookies: false, cookieNote: 'x', showFilesButton: false, sayFilesFound: false },
     'maglev.browser.bookmarks.v1': [{ id: 'bm-1', url: 'https://a.example/x', title: 'A', host: 'a.example', addedAt: 5 }, { id: 'bm-2', url: 'https://b.example/', title: 'B', host: 'b.example', addedAt: 6 }],
     'maglev.browser.history.v1': [{ url: 'https://secret.example/' }],
   };
@@ -121,6 +121,9 @@ async function main() {
     check(`file never contains "${leak}"`, !text.includes(leak));
   }
   check('a boolean named like a secret survives (Block cookies from other sites off stays off)', b.prefs['maglev.browser.prefs.v1'].blockThirdPartyCookies === false);
+  const { normalizeBrowserPrefs } = await import('../utils/prefs/browser.ts');
+  const browserBack = normalizeBrowserPrefs(b.prefs['maglev.browser.prefs.v1']);
+  check('Show Files button and Say when files are found come back as they were saved', browserBack.showFilesButton === false && browserBack.sayFilesFound === false);
   check('a string named like a secret is still dropped', b.prefs['maglev.browser.prefs.v1'].cookieNote === undefined);
   check('scrubSecrets keeps booleans and numbers, drops strings and objects', JSON.stringify(F.scrubSecrets({ blockThirdPartyCookies: false, maxTokens: 5, apiKey: 'k', tokensUsed: { a: 1 } })) === '{"blockThirdPartyCookies":false,"maxTokens":5}');
   check('torznab URL keeps its non-secret query', text.includes('t.example/api?t=search'));

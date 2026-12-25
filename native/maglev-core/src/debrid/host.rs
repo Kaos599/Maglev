@@ -272,7 +272,7 @@ impl MaglevEngine {
         if let Ok(source) = self.debrid.magnet(id) {
             refuse_if_in_maglev(&source, |hash| Self::parse_id(hash).map(|(_, h)| self.is_known(hash, h)).unwrap_or(false))?;
         }
-        self.debrid.choose_files(id, keys)
+        self.run(Duration::from_secs(40), self.debrid.pick_files(id, keys, now_ms()))?
     }
 
     pub fn debrid_to_torrent(&self, id: &str) -> Result<Value, EngineError> {
