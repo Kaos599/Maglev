@@ -748,6 +748,19 @@ class VideoSitesTest {
         // A missing page elsewhere, or a broken answer, stays a failed read.
         assertEquals(VideoSites.FAILED, VideoSites.classify("ERROR: [Tumblr] 5: Unable to download webpage: HTTP Error 404: Not Found").code)
         assertEquals(VideoSites.FAILED, VideoSites.classify("ERROR: [generic] x: HTTP Error 403: Forbidden").code)
+        // A page a post links to is not the post site: its refusal, or its being gone, says nothing about an account there.
+        for ((site, tag) in listOf("reddit.com" to "generic", "pinterest.com" to "generic", "pinterest.com" to "Streamable", "tumblr.com" to "generic")) {
+            assertEquals(VideoSites.FAILED, VideoSites.classify("ERROR: [$tag] x: HTTP Error 403: Forbidden", linkSite = site).code)
+            assertEquals(VideoSites.FAILED, VideoSites.classify("ERROR: [$tag] x: HTTP Error 429: Too Many Requests", linkSite = site).code)
+        }
+        // A pin.it link is Pinterest's own short link, which the plain reader follows.
+        assertEquals(VideoSites.MAY_NEED_LOGIN, VideoSites.classify("ERROR: [generic] x: HTTP Error 404: Not Found", linkSite = "pinterest.com", shortPin = true).code)
+        // With an account, "not found" means the pin is gone; only a refusal is about the account.
+        val pinAccount = VideoSites.AccountUse("pinterest.com", SignInSource.BROWSER, emptyList())
+        for (gone in listOf(pin, "ERROR: [Pinterest] 12: 'NoneType' object is not subscriptable")) {
+            assertEquals(VideoSites.VIDEO_UNAVAILABLE, VideoSites.classify(gone, pinAccount, "pinterest.com").code)
+        }
+        assertEquals(VideoSites.SIGN_IN_REFUSED, VideoSites.classify("ERROR: [Pinterest] 12: HTTP Error 403: Forbidden", pinAccount, "pinterest.com").code)
         assertEquals(VideoSites.FAILED, VideoSites.classify("ERROR: [Pinterest] 12: HTTP Error 500: Server Error").code)
 
         fun after(site: String, code: String, signedIn: Boolean = false) = VideoSites.refusedPhotos(site, VideoSites.VideoSitesException(code, "x"), signedIn).code

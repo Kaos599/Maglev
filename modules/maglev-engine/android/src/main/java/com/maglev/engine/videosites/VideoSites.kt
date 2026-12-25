@@ -1023,7 +1023,7 @@ object VideoSites {
         } catch (t: Throwable) {
             if (logRun) logFirstEngineRun(t.message, acct)
             if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
-            val e = classify(t.message, acct?.use, SignInSites.siteOf(read.url))
+            val e = classify(t.message, acct?.use, SignInSites.siteOf(read.url), VideoHosts.hostOf(read.url) == "pin.it")
             // No network is the phone's problem, not the site's, and not the age of the built-in copy.
             if (e.code == FAILED && isOffline(context)) throw VideoSitesException(NETWORK, "Connect to the internet, then try again.")
             if (e.code == FAILED) {
@@ -1131,7 +1131,7 @@ object VideoSites {
      */
     internal fun refusedPhotos(site: String, e: VideoSitesException, signedIn: Boolean): VideoSitesException = when {
         site == "X" && e.code in setOf(NO_VIDEO, NOT_SUPPORTED, "SITE_NO_FORMAT") ->
-            VideoSitesException(PHOTOS_REFUSED, "There's no video in this post, and X doesn't let Maglev read its photos. Open it in Maglev's browser to see them.", "x.com")
+            VideoSitesException(PHOTOS_REFUSED, "There's no video in this post. If it has photos, X doesn't let Maglev read them. Open it in Maglev's browser to see them.", "x.com")
         site == "Tumblr" && e.code in setOf(NO_VIDEO, NOT_SUPPORTED, FAILED, "SITE_NO_FORMAT") ->
             if (signedIn) VideoSitesException(BLOCKS_READER, BLOCKS_READER_MESSAGE)
             else VideoSitesException(MAY_NEED_LOGIN, MAY_NEED_LOGIN_MESSAGE, "tumblr.com")
@@ -1436,14 +1436,15 @@ object VideoSites {
      * Unavailable is checked before the bare login words ("private video" is not a sign-in), but after yt-dlp's own
      * `--cookies` hint, so a private video offers your sign-in.
      */
-    fun classify(message: String?, use: AccountUse? = null, linkSite: String? = null): VideoSitesException {
+    fun classify(message: String?, use: AccountUse? = null, linkSite: String? = null, shortPin: Boolean = false): VideoSitesException {
         val text = if (use != null) SignInRedact.scrub(message, use.cookies) else (message ?: "")
         val errorLines = linesOf(text, "ERROR:")
         val errors = if (errorLines.isEmpty()) listOf(text) else errorLines
         val m = errors.joinToString("\n").lowercase()
         val stale = use != null && use.site == SignInSites.YOUTUBE && rotated(text)
         fun failed(code: String, msg: String) = VideoSitesException(code, msg, use?.site, null, stale)
-        val errorSite = extractorSite(errors) ?: linkSite
+        // A post site's reader hands an outside link on: what that page answers is not the post site refusing.
+        val errorSite = extractorSite(errors) ?: linkSite?.takeUnless { it in POSTS_THAT_LINK_OUT && !(shortPin && tagOf(errors) == "generic") }
         fun signIn(hint: (String) -> Boolean): VideoSitesException {
             val asking = errors.firstOrNull { hint(it.lowercase()) } ?: errors.first()
             val site = extractorSite(listOf(asking)) ?: extractorSite(errors) ?: linkSite
@@ -1479,6 +1480,8 @@ object VideoSites {
             LOGIN_HINTS.any { m.contains(it) } -> signIn { line -> LOGIN_HINTS.any { line.contains(it) } }
             mayNeedAccount(m, errorSite) -> when {
                 use == null -> VideoSitesException(MAY_NEED_LOGIN, MAY_NEED_LOGIN_MESSAGE, errorSite)
+                // Your account was there, so "not found" is the pin itself, and the account keeps its record.
+                errorSite == "pinterest.com" && PIN_GONE.containsMatchIn(m) -> failed(VIDEO_UNAVAILABLE, "It may be private, removed or blocked where you are.")
                 errorSite == "pinterest.com" -> VideoSitesException(SIGN_IN_REFUSED, "The site didn't accept your account for this post.", errorSite, null, stale)
                 else -> failed(BLOCKS_READER, BLOCKS_READER_MESSAGE)
             }
@@ -1532,6 +1535,12 @@ object VideoSites {
     private val PIN_HIDDEN = Regex("http error (?:401|403|404)\\b|'nonetype' object")
 
     private const val TOO_MANY = "http error 429"
+    private val PIN_GONE = Regex("http error 404\\b|'nonetype' object")
+    private val POSTS_THAT_LINK_OUT = setOf("pinterest.com", "reddit.com", "tumblr.com", "x.com")
+
+    /** The reader named first in [errors], lower case and without its part after `:`, or null when no line names one. */
+    private fun tagOf(errors: List<String>): String? =
+        errors.firstNotNullOfOrNull { EXTRACTOR_TAG.find(it.removePrefix("ERROR:"))?.groupValues?.get(1) }?.substringBefore(':')?.lowercase()
 
     /** [RATE_LIMITED] for [site], in yt-dlp's read or a photo lookup. A list stops on it rather than asking for every entry. */
     private fun tooMany(site: String, stale: Boolean = false) = VideoSitesException(

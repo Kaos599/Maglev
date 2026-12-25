@@ -374,7 +374,7 @@ export const VIDEO_SITE_MESSAGES: Record<VideoSiteErrorCode, string> = {
   /** A post site turned away a read without an account and didn't say why. */
   SITE_MAY_NEED_LOGIN: "This site didn't show this post. It may need an account, or it was removed.",
   /** X gives a post's video but refuses its photos to everyone. */
-  SITE_PHOTOS_REFUSED: "There's no video in this post, and X doesn't let Maglev read its photos. Open it in Maglev's browser to see them.",
+  SITE_PHOTOS_REFUSED: "There's no video in this post. If it has photos, X doesn't let Maglev read them. Open it in Maglev's browser to see them.",
 };
 
 /** The read failed because video support still runs the copy that came with the app: offer Update now. */

@@ -263,7 +263,7 @@ object QuickShareText {
         // [post] is a link to a post site (`VideoHosts.isPostLink`): its words say "post", as `videoSiteErrorMessage` does.
         "SITE_NOT_SUPPORTED" -> "Open it in Maglev's browser to look there."
         "SITE_MAY_NEED_LOGIN" -> "${siteOr(site)} didn't show this post. It may need an account, or it was removed."
-        "SITE_PHOTOS_REFUSED" -> "There's no video in this post, and X doesn't let Maglev read its photos. Open it in Maglev's browser to see them."
+        "SITE_PHOTOS_REFUSED" -> "There's no video in this post. If it has photos, X doesn't let Maglev read them. Open it in Maglev's browser to see them."
         "SITE_STREAM_ONLY" -> "This site sends the video in small pieces. Open it in Maglev's browser, play it, then tap the video in Found."
         "SITE_NO_FORMAT" -> "The site offers it in a way Maglev can't save yet. Open it in Maglev's browser to look for another copy."
         "SITE_PROTECTED" -> "The site locks this video, so Maglev can't save it."

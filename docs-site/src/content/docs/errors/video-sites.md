@@ -249,7 +249,7 @@ A post site did not show the post without an account and did not say why.
 
 <p class="maglev-err-code">Code: <code>SITE_MAY_NEED_LOGIN</code></p>
 
-<h3 id="site-photos-refused">There's no video in this post, and X doesn't let Maglev read its photos. Open it in Maglev's browser to see them.</h3>
+<h3 id="site-photos-refused">There's no video in this post. If it has photos, X doesn't let Maglev read them. Open it in Maglev's browser to see them.</h3>
 
 X gives the video of a post but does not let Maglev read its photos.
 
