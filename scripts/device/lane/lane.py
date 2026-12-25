@@ -5684,6 +5684,10 @@ def works_in_pages(run):
     p.see('Who saves and fills', 40)
     said = bool(p.offered('Update Android System WebView', 20 if old else 4))
     if version:
+        if said != old:
+            picture(run, 'y-webview-word', 'the Passwords page when its word about the WebView was wrong', 0)
+            time.sleep(20)
+            run.note('20 s later it %s' % ('asks' if p.offered('Update Android System WebView', 5) else 'still does not ask'))
         run.check(said == old, 'the Passwords page asks for a newer WebView only where it is too old', 'WebView %s, Maglev %s' % (version, 'asks' if said else 'does not ask'))
     else:
         run.note("the version of this image's WebView could not be read, so Maglev's word for it was taken")
