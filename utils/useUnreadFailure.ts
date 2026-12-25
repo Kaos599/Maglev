@@ -33,10 +33,18 @@ export function useUnreadFailure(shows: string | null): (say: (() => void) | nul
     const sub = AppState.addEventListener('change', (next) => {
       clearTimeout(timer);
       if (next !== 'active') return;
-      timer = setTimeout(() => {
-        // A link that came since may still be on its way to the screen.
-        if (unread.current?.links === linksArrived()) unread.current = null;
-      }, READ_MS);
+      const look = () => {
+        const kept = unread.current;
+        if (!kept) return;
+        if (kept.links === linksArrived()) {
+          unread.current = null;
+          return;
+        }
+        // A link that came since may still be on its way to the screen. One that changes nothing there ends in the next look.
+        kept.links = linksArrived();
+        timer = setTimeout(look, READ_MS);
+      };
+      timer = setTimeout(look, READ_MS);
     });
     return () => {
       clearTimeout(timer);
