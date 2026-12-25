@@ -1021,8 +1021,9 @@ object FilterStore {
                     startCompileLocked("start", floor = true)
                 }
                 canary && hadStaged -> {
-                    // A downloaded text stopped blocking known ads: drop it, keep the switches.
-                    failedUpdate = failedUpdate + (jobStagedIds ?: emptySet())
+                    // A downloaded text stopped blocking known ads: drop it, keep the switches. The 8-hour check of the
+                    // quick fixes says nothing about it, as the daily update will take that text up.
+                    if (jobKind != "quickFix") failedUpdate = failedUpdate + (jobStagedIds ?: emptySet())
                     idleLocked()
                     endJobLocked()
                 }
@@ -1064,6 +1065,8 @@ object FilterStore {
         val failedHosts = LinkedHashSet<String>()
         val failed = LinkedHashSet<String>()
         val refused = LinkedHashSet<String>()
+        /** Lists whose own host answered, whatever it said. */
+        val answered = LinkedHashSet<String>()
         var staged = 0
         var live = false
         var stale = false
@@ -1327,6 +1330,7 @@ object FilterStore {
                 val fallback = f.mirror && !list.pinnedFirst
                 if (!fallback) {
                     noteAnswered(c, list)
+                    o.answered.add(id)
                 }
                 // It is one to two days old, so what went live since then is newer.
                 if (fallback && !ListChange.fallbackFits(now, old?.updatedAt)) continue
@@ -1378,6 +1382,9 @@ object FilterStore {
                 return o
             }
             if (kind == "update") failedUpdate = (failedUpdate - ids) + o.failed + o.refused
+            // Its host answers again and the copy in use stands, so an earlier "Couldn't update" is over. What this check
+            // couldn't do itself is no news for the row; a list still to be compiled loses the mark when it goes live.
+            if (kind == "quickFix") failedUpdate = failedUpdate - (o.answered - o.refused - staged.keys)
             if (kind == "download") {
                 // A first download that failed says so on its row. Only a switch the user tapped goes back off; a list
                 // that came with the migration stays on and is tried again with the next update. Done here, before the
