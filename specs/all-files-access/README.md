@@ -72,7 +72,7 @@ stateDiagram-v2
 | `WaitRemake.cfg` | Loaded a torrent without a look for deleted files. | `NeverMadeAgain` breaks: they are downloaded again without a question. |
 | `Wait.cfg` | The design. | All rules hold. |
 
-`NotOurs.tla` is a torrent of two files that share a piece. The person downloads one and leaves the other out, and a file of theirs can be at the other one's name, at the add or later. It leaves out a file that matches the torrent when it is ticked: that one is taken without a question, as at an add.
+`NotOurs.tla` is a torrent with a file the person downloads and two they leave out, each of which shares a piece with it. A file of theirs can be at either name, at the add, later, or after Maglev's own copy was removed, and the second one can be ticked while the first is still being checked. It leaves out a file that matches the torrent when it is ticked: that one is taken without a question, as at an add.
 
 | Config | What the design did | Result |
 |---|---|---|
@@ -80,12 +80,15 @@ stateDiagram-v2
 | `SkipDrops.cfg` | Threw the bytes for that file away. | `PieceHeld` breaks: the piece counts as there and can't be read. |
 | `SkipDeletes.cfg` | Removed every name of the torrent with its files. | `TheirsStays` breaks. |
 | `SkipTakes.cfg` | Took the file as its own when it was ticked. | `TheirsStays` breaks. |
+| `SkipForgets.cfg` | Went on counting a file as its own after Remove file had deleted it. | `TheirsStays` breaks: the file the person puts there is written, or goes with the torrent. |
+| `SkipReplaces.cfg` | Asked only about the file that was ticked last. | `TheirsStays` breaks for the one before. |
 | `NotOurs.cfg` | The design. | All rules hold. |
 
 | Action | Code |
 |---|---|
 | `Piece` | `maglev_not_ours.rs` in the vendored librqbit, asked by its file storage at every read and write. |
-| `TickEmpty`, `TickThere` | `take_files` in `engine/not_ours.rs`. A file that is there is checked by `recheck_async` and judged by `engine/gate.rs`. |
+| `TickEmpty`, `TickThere` | `make_files` and `take_files` in `engine/not_ours.rs`. A file that is there is checked by `recheck_async` and joins the others in `engine/gate.rs` (`add_to_gate`), which is `Judge`. |
+| `RemoveFile` | `remove_unshared_files` in `engine/control.rs`, then `leave_gone_files`. |
 | `Skip`, `Replace` | `resolve_files` in `engine/add.rs`. |
 | `Remove` | `delete_unshared` in `engine/control.rs`. |
 
