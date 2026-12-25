@@ -7,6 +7,7 @@ import { useSettings } from '../../context/SettingsContext';
 import { ThemeColors, spacing, touch, type } from '../../constants/theme';
 import { formatBytes } from '../../constants/format';
 import { banners, foundTray, mobileDataLine, queueCopy, saveToCard } from '../../constants/copy';
+import { CARD_TOO_BIG_TITLE } from '../../utils/downloadCopy';
 import { noticeLine } from '../../utils/addErrorNotice';
 import { saveOptions } from '../../utils/saveChoice';
 import { SaveToCard, blockedFolderName } from '../add/SaveToCard';
@@ -129,7 +130,7 @@ export function BatchSheet({
   // The banners with buttons (Pick again, Free up space) stay in the list; here they are named in one line.
   const pinnedText =
     pinned === 'folder' ? saveToCard.missingTitle(blockedFolderName(save))
-    : pinned === 'space' ? banners.addDownload.notEnoughSpace.title
+    : pinned === 'space' ? (space.tooBigForCard ? CARD_TOO_BIG_TITLE : banners.addDownload.notEnoughSpace.title)
     : pinned === 'checking' ? foundTray.checking
     : pinned === 'installer' ? noticeLine(banners.browser.installer.title, banners.browser.installer.body)
     : pinned === 'unchecked' ? foundTray.unchecked(gate.unchecked)

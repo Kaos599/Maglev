@@ -45,6 +45,9 @@ pub struct PendingAdd {
     /// subfolder. Set for a torrent held for the user's folder choice, and once the user picked a folder.
     #[serde(default)]
     pub folder_exact: bool,
+    /// Leave missing nonempty files absent while a staged import waits for magnet metadata.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keep_missing_files: bool,
     /// Sum of the file lengths, known once the metadata is: a held torrent shows its size.
     #[serde(default)]
     pub total_bytes: u64,
@@ -60,6 +63,15 @@ pub struct TorrentMeta {
     /// No sharing, export or backup. Set for an unclassified result only until its metadata is known. Once it is, true
     /// means the torrent may use only its own tracker, and a recheck, a move or a folder choice carries that on.
     pub private_discovery: bool,
+    /// A saved ticket tells the next startup to expose this row stopped.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub host_ticket: Option<String>,
+    /// Process-local Pause all count for the committed ticket.
+    #[serde(skip)]
+    pub host_pause_epoch: Option<u64>,
+    /// A receipt exists only after the native add or Restore has committed.
+    #[serde(skip)]
+    pub host_add_result: Option<Box<crate::engine::AddResult>>,
     pub added_at: i64,
     pub paused_by: Option<String>,
     pub queued: bool,
@@ -173,8 +185,11 @@ pub struct MetaFile {
 }
 
 pub struct MetaStore {
+    pub(crate) news: std::sync::Arc<crate::news::Torrents>,
     path: PathBuf,
     pub data: MetaFile,
+    /// False when the file was there and couldn't be read: an id missing from `data` then says nothing about its torrent.
+    pub(crate) was_read: bool,
     dirty: bool,
 }
 
@@ -183,13 +198,19 @@ impl MetaStore {
     /// librqbit's own persistence still restores the torrents.
     pub fn load(session_dir: &Path) -> Self {
         let path = session_dir.join(META_FILE);
-        let data = std::fs::read(&path)
-            .ok()
-            .and_then(|b| serde_json::from_slice::<MetaFile>(&b).ok())
-            .unwrap_or_default();
+        let loaded = match std::fs::read(&path) {
+            Ok(bytes) => serde_json::from_slice::<MetaFile>(&bytes).ok(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(MetaFile::default()),
+            Err(_) => None,
+        };
+        let was_read = loaded.is_some();
+        let news = crate::news::Torrents::open(session_dir, was_read);
+        let data = loaded.unwrap_or_default();
         Self {
+            news,
             path,
             data,
+            was_read,
             dirty: false,
         }
     }
@@ -222,11 +243,13 @@ impl MetaStore {
 
     pub fn insert(&mut self, id: &str, meta: TorrentMeta) {
         self.dirty = true;
+        self.news.register(id, meta.timing.finished_at > 0);
         self.data.torrents.insert(id.to_string(), meta);
     }
 
     pub fn remove(&mut self, id: &str) -> Option<TorrentMeta> {
         self.dirty = true;
+        self.news.remove(id);
         self.data.torrents.remove(id)
     }
 

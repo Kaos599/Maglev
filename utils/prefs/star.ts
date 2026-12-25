@@ -1,10 +1,10 @@
 /**
- * Star prompt prefs: counts and answers, kept on the phone in the kv store.
+ * Legacy star answers and voluntary stars, kept on the phone in the kv store.
  */
 import { kvGet, kvSet } from './kv.ts';
-import { defaultStarState, withFirstSeen, type StarState } from '../star.ts';
+import { defaultStarState, type StarState } from '../star.ts';
 
-const KEY = 'maglev.star.prefs.v1';
+export const STAR_KEY = 'maglev.star.prefs.v1';
 
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
 
@@ -28,7 +28,7 @@ export function getStarState(): StarState {
   if (cache) return cache;
   let parsed: unknown = null;
   try {
-    const raw = kvGet(KEY);
+    const raw = kvGet(STAR_KEY);
     if (raw) parsed = JSON.parse(raw);
   } catch {
     // Unreadable: use defaults for this session.
@@ -40,7 +40,7 @@ export function getStarState(): StarState {
 function setStarState(next: StarState): StarState {
   cache = normalizeStarState(next);
   try {
-    kvSet(KEY, JSON.stringify(cache));
+    kvSet(STAR_KEY, JSON.stringify(cache));
   } catch {
     // Kept in memory only.
   }
@@ -50,10 +50,4 @@ function setStarState(next: StarState): StarState {
 /** Apply a pure reducer to the stored state and save the result. */
 export function updateStarState(fn: (s: StarState) => StarState): StarState {
   return setStarState(fn(getStarState()));
-}
-
-/** Stamp the first run of this code (once). */
-export function ensureFirstSeen(now: number = Date.now()): StarState {
-  const s = getStarState();
-  return s.firstSeenAt == null ? setStarState(withFirstSeen(s, now)) : s;
 }

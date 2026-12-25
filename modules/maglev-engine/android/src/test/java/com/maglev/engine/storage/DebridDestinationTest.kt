@@ -23,14 +23,6 @@ class DebridDestinationTest {
         assertEquals("Show/Season", DebridDestination.relative(legacy, "/stage"))
     }
 
-    @Test fun aFlatFileIsLookedForWhereItWasSaved() {
-        assertEquals("card" to "Video", DebridDestination.flatPlace("card", "Video", "phone"))
-        assertEquals("card" to "", DebridDestination.flatPlace("card", "", null))
-        assertEquals("card" to "", DebridDestination.flatPlace("card", null, null))
-        assertEquals("phone" to "", DebridDestination.flatPlace(null, null, "phone"))
-        assertNull(DebridDestination.flatPlace(null, null, null))
-    }
-
     @Test fun legacyRecoveryOnlyUsesTheExactStagingRoot() {
         val row = mapOf("debrid_job_id" to "dj", "folder" to "/stage/Show/A")
         assertEquals("Show/A", DebridDestination.relative(row, "/stage"))

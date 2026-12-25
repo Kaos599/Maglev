@@ -461,6 +461,7 @@ export function createHistoryStore(db: HistoryDb, prefs: () => HistoryPrefs) {
     deleteTabs,
     prune: (now?: number): Promise<number> => serial(() => prune(now)),
     recordVisit,
+    hasVisits: async () => (await db.all('SELECT 1 FROM pages LIMIT 1')).length > 0,
     list,
     suggest,
     removePages,

@@ -34,7 +34,8 @@ export type DownloadActionKind =
   | 'pickFolder'
   | 'openNetworkSettings'
   | 'freeSpace'
-  | 'chooseExisting';
+  | 'chooseExisting'
+  | 'moveToPhone';
 
 export interface DownloadAction {
   kind: DownloadActionKind;
@@ -74,6 +75,43 @@ export const FILE_MISSING_LEAD = 'File deleted outside Maglev';
 /** A finished download whose move into the chosen folder failed. The file is safe in app storage and the move is tried again. */
 export const COPY_FAILED_LEAD = "Couldn't save to your folder";
 export const COPY_FAILED_TEXT = "Maglev couldn't move this file into your download folder. It is kept safe in the app. Pick the folder again in Storage settings and Maglev tries again.";
+/** The move failed because the SD card is full (Kotlin's `copy_failed_reason: card_full`). It is tried again. */
+const CARD_FULL_TEXT = 'Your SD card is full. Free up space on it and Maglev tries again.';
+/**
+ * The move failed because the file is over 4 GB and the card's format (FAT32) can't hold it (`too_big`). It is never
+ * tried again in that folder; the file stays in app storage, where Open and Share still work, until Move to phone
+ * storage (the row's button; Move to… on a torrent's page) puts it in Download/Maglev. Picking another folder copies it
+ * there instead. The saved mark survives a restart (Kotlin `StorageManager.markCopyTooBig`).
+ */
+const COPY_TOO_BIG_TEXT = "This file is bigger than the card's format allows (4 GB), so it's kept on the phone in Maglev. Move it to phone storage to put it in Download/Maglev.";
+/**
+ * A selection with a file over 4 GB for a folder on a FAT32 SD card, refused before it starts. The same words as the
+ * engine's FILE_TOO_LARGE (`TOO_BIG_TEXT`) and the share card (QuickShareText.kt TOO_BIG_FOR_CARD).
+ */
+export const CARD_TOO_BIG_TITLE = 'Too big for the SD card';
+export const CARD_TOO_BIG_TEXT = TOO_BIG_TEXT;
+/** While Move to phone storage runs: a big file can take a minute when Android copies it. */
+export const MOVING_TO_PHONE_TEXT = 'Moving to phone storage…';
+/** After Move to phone storage: where the file is now. */
+export const MOVED_TO_PHONE_TEXT = (folder: string) => `Moved to ${folder} on your phone.`;
+export const MOVE_TO_PHONE_FAILED_TEXT = "Couldn't move the file. It's still in Maglev.";
+/** Short leads for a torrent row whose move failed because of the card. */
+export const COPY_TOO_BIG_LEAD = 'Too big for the SD card';
+export const CARD_FULL_LEAD = 'SD card is full';
+
+/**
+ * What a failed move says. The card's own limits get their own words: a file over 4 GB on a FAT32 card (not tried
+ * again in that folder; it stays in Maglev) and a full card. Anything else: COPY_FAILED_TEXT.
+ */
+export function copyFailedText(d: Pick<DownloadSnapshot, 'copyFailedReason' | 'folder'>): string {
+  if (d.copyFailedReason === 'too_big') return COPY_TOO_BIG_TEXT;
+  if (d.copyFailedReason === 'card_full') return CARD_FULL_TEXT;
+  // A debrid download keeps the folder it was added with, so a new pick in Settings wouldn't reach it either.
+  if (d.folder?.includes('/Staging/.picked/') || d.folder?.includes('/Staging/.debrid/')) {
+    return 'Your file is safe in Maglev. In Save to, pick the same folder again to restore access. Maglev will retry the copy.';
+  }
+  return COPY_FAILED_TEXT;
+}
 const FILE_MISSING_TEXT = 'The file was deleted or moved outside Maglev. Download it again, or remove it from the list.';
 const PROBE_BLOCKED_BODY =
   'Your network settings block downloads right now. Open settings to change that, or add it anyway and it starts when downloads are allowed.';
@@ -193,6 +231,9 @@ export function isIndeterminate(d: DownloadSnapshot): boolean {
 export function downloadProgressLabel(d: DownloadSnapshot): string {
   // A finished file is known by its size, or by the bytes it has when the server never said.
   if (d.state === 'finished') {
+    if (d.copyFailed) return COPY_FAILED_LEAD;
+    // Still being copied into the chosen folder: the download is done, the move isn't.
+    if (d.copyPending) return typeof d.copyProgress === 'number' ? `copying, ${Math.round(d.copyProgress * 100)} percent` : 'copying';
     const known = d.size && d.size > 0 ? d.size : d.downloaded;
     return known > 0 ? `done, ${formatBytes(known)}` : 'done';
   }
@@ -202,7 +243,8 @@ export function downloadProgressLabel(d: DownloadSnapshot): string {
 
 /** 0 to 1. Unknown size reads as 0; check `isSizeUnknown` and show an indeterminate bar instead. */
 export function downloadProgress(d: DownloadSnapshot): number {
-  if (d.state === 'finished') return 1;
+  // The copy into the chosen folder is part of finishing: its own progress, not a full bar.
+  if (d.state === 'finished') return d.copyPending ? Math.min(1, Math.max(0, d.copyProgress ?? 0)) : 1;
   const converting = audioConvertFraction(d);
   if (converting !== null) return converting;
   if (!d.size || d.size <= 0) return 0;
@@ -346,9 +388,9 @@ export function downloadStatus(
       return mk('Finishing', 'muted', null, size, 'size');
     }
     case 'finished':
-      if (d.copyFailed) return mk(COPY_FAILED_LEAD, 'danger', null, d.size ? formatBytes(d.size) : undefined, d.size ? 'size' : undefined, COPY_FAILED_TEXT);
+      if (d.copyFailed) return mk(COPY_FAILED_LEAD, 'danger', null, d.size ? formatBytes(d.size) : undefined, d.size ? 'size' : undefined, copyFailedText(d));
       // Still in app storage: the move into the folder is running and may yet fail, so it is not Done.
-      if (d.copyPending) return mk('Finishing', 'muted', null, d.size ? formatBytes(d.size) : undefined, d.size ? 'size' : undefined);
+      if (d.copyPending) return mk('Finishing', 'muted', typeof d.copyProgress === 'number' ? Math.round(d.copyProgress * 100) : null, d.size ? formatBytes(d.size) : undefined, d.size ? 'size' : undefined);
       if (d.fileMissing) return mk(FILE_MISSING_LEAD, 'danger', null, d.size ? formatBytes(d.size) : undefined, d.size ? 'size' : undefined, FILE_MISSING_TEXT);
       if (d.sortFallback) {
         const rootLeaf = opts.rootName || (d.folder.split(/[\\/]/).filter(Boolean).pop() || 'Maglev');
@@ -445,7 +487,7 @@ export function downloadCaption(d: DownloadSnapshot, ctx: BlockContext = {}): st
     return `${r.title}. ${r.body}`;
   }
   if (d.state === 'paused' && d.pausedBy === 'storage_unavailable') return FOLDER_GONE_TEXT;
-  if (d.state === 'finished' && d.copyFailed) return COPY_FAILED_TEXT;
+  if (d.state === 'finished' && d.copyFailed) return copyFailedText(d);
   if (d.state === 'finished' && d.fileMissing) return FILE_MISSING_TEXT;
   if (d.debridJobId && d.state === 'needs_link') return null;
   if (d.state === 'needs_link' && d.error?.code === 'AUTH_REQUIRED') return AUTH_BODY;
@@ -486,6 +528,8 @@ const A = {
   openSettings: { kind: 'openNetworkSettings', icon: 'settings', label: 'Open settings' },
   freeSpace: { kind: 'freeSpace', icon: 'trash', label: 'Free up space' },
   chooseExisting: { kind: 'chooseExisting', icon: 'folder', label: existingFile.choose },
+  // A copy too big for the card's format: the file leaves app storage for Download/Maglev, where file managers see it.
+  moveToPhone: { kind: 'moveToPhone', icon: 'folder', label: 'Move to phone storage' },
 } as const satisfies Record<string, DownloadAction>;
 
 /**
@@ -537,6 +581,8 @@ export function downloadActions(d: DownloadSnapshot, ctx: BlockContext = {}): Do
       // Open needs the file. When a check found it gone, offer what the torrent banner offers for a deleted file.
       // While the move into the chosen folder runs there is no file there to open yet.
       if (d.copyPending) return [];
+      // Too big for the card's format: it never reaches the chosen folder, so it can move to the phone's Download.
+      if (d.copyFailed && d.copyFailedReason === 'too_big' && !d.fileMissing) return [A.moveToPhone, A.open];
       return d.fileMissing ? [A.downloadAgain, A.removeFromList] : [isApk(d.name) && canInstallApks() ? A.install : A.open];
     case 'error':
       switch (errorKind(d.error?.code, d.error?.httpStatus)) {
@@ -564,8 +610,11 @@ export function downloadActions(d: DownloadSnapshot, ctx: BlockContext = {}): Do
         case 'permission':
           return [A.pickFolder, A.retry];
         case 'folderGone':
-        case 'tooBig':
           return [A.pickFolder];
+        // A download keeps the folder it was added with, so Retry would hit the same card: after picking a folder on
+        // the phone, Remove and add it again.
+        case 'tooBig':
+          return [A.pickFolder, A.remove];
         case 'policyBlocked':
           return [A.openSettings, A.retry];
         default:

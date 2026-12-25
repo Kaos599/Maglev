@@ -51,7 +51,7 @@ object ShareDebrid {
         val folder = StorageManager.debridFolder(c)
             ?: return QuickShareAdd.Outcome(false, "STORAGE_UNAVAILABLE", false, false)
         val opts = linkedMapOf<String, Any?>("service" to service.wire, "folder" to folder, "approved" to false)
-        val res = EngineHost.call { NativeCore.nativeAddDebridTorrent(source, Json.toJson(opts)) }
+        val res = EngineHost.admit { NativeCore.nativeAddDebridTorrent(source, Json.toJson(opts)) }
         val code = res["code"] as? String
         if (res["ok"] == true) {
             EngineHost.pollNow()

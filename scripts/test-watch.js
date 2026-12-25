@@ -33,6 +33,7 @@ async function jobAtStart() {
     'expo-task-manager': 'export const defineTask = () => {}; export const isTaskRegisteredAsync = async () => __job.registered !== null;',
     'expo-sqlite/kv-store': 'export default { getItemSync: (k) => __job.saved.get(k) ?? null, setItemSync: (k, v) => { __job.saved.set(k, v); } };',
     react: 'export const useSyncExternalStore = () => null;',
+    'maglev-engine': 'export const maglevEngine = { noteNewsUse: async () => {} };',
     './native': 'export const postWatchNotification = 0, watchNetwork = 0, cancelWatchNotification = () => {};',
     '../../components/search/extra': 'export const loadExtraProviders = 0;',
     '../../components/search/meta': 'export const providerMap = 0;',

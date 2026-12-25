@@ -1,3 +1,4 @@
+import { maglevEngine } from 'maglev-engine';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Linking, StyleSheet, Text, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
@@ -44,6 +45,7 @@ export function SupportSheet({ visible, onClose }: { visible: boolean; onClose: 
 
   // A phone with no browser to take the link must not leave a dead tap: copy the link, or show it if copying fails too.
   const openSponsors = () => {
+    void maglevEngine.noteNewsUse('support');
     Linking.openURL(SPONSORS_URL).catch(async () => {
       const sp = copy.sponsors;
       showNotice({ message: (await copyText(SPONSORS_URL)) ? sp.linkCopied : sp.linkFailed(SPONSORS_URL) });

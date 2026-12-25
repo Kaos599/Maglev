@@ -14,7 +14,7 @@ use jni::sys::{jboolean, jint, jlong, jstring};
 use jni::JNIEnv;
 use parking_lot::Mutex;
 
-use crate::engine::MaglevEngine;
+use crate::engine::{notify_torrent_pause_all, MaglevEngine, TorrentTicketFinish};
 use crate::error::{ok_empty, ok_envelope, panic_envelope, result_envelope, EngineError};
 use crate::mp3::{Mp3Encoder, Mp3Error, Mp3Spec};
 use crate::mp4_tags::{Mp4TagError, Mp4Tags};
@@ -52,6 +52,30 @@ fn reply(env: &mut JNIEnv, out: &str) -> jstring {
     }
 }
 
+/// Resolve the same root as StorageManager.isStagingPath, including the
+/// internal fallback. The default download directory can be unrelated.
+/// EngineHost attaches its application context before either startup path.
+/// The app keeps com.maglev.engine.** names in release builds.
+fn staging_root(env: &mut JNIEnv) -> Option<std::path::PathBuf> {
+    let context = env.get_static_field(
+        "com/maglev/engine/EngineHost", "ctx", "Landroid/content/Context;",
+    ).ok()?.l().ok()?;
+    if context.is_null() {
+        return None;
+    }
+    let storage = env.get_static_field(
+        "com/maglev/engine/storage/StorageManager", "INSTANCE",
+        "Lcom/maglev/engine/storage/StorageManager;",
+    ).ok()?.l().ok()?;
+    let dir = env.call_method(
+        storage, "stagingDir", "(Landroid/content/Context;)Ljava/io/File;",
+        &[JValue::Object(&context)],
+    ).ok()?.l().ok()?;
+    let path = env.call_method(dir, "getAbsolutePath", "()Ljava/lang/String;", &[]).ok()?.l().ok()?;
+    let root = std::path::PathBuf::from(read_str(env, &JString::from(path))?);
+    (root.is_absolute() && root.parent().is_some()).then_some(root)
+}
+
 #[no_mangle]
 pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeInit(
     mut env: JNIEnv,
@@ -73,7 +97,15 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeInit(
             if let Some(existing) = ENGINE.lock().clone() {
                 return ok_envelope(&existing.init_result());
             }
-            match MaglevEngine::new(&cfg, &dir, &dl) {
+            let staging = match staging_root(&mut env) {
+                Some(root) => crate::news::Staging::Root(root),
+                None => {
+                    // A reminder lookup must never prevent the engine starting.
+                    let _ = env.exception_clear();
+                    crate::news::Staging::Unknown
+                }
+            };
+            match MaglevEngine::new_with_staging(&cfg, &dir, &dl, staging) {
                 Ok(engine) => {
                     let r = ok_envelope(&engine.init_result());
                     *ENGINE.lock() = Some(engine);
@@ -334,6 +366,58 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeAddTorrent(
         _ => bad_argument(),
     };
     reply(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeRecoverTorrentAdd(
+    mut env: JNIEnv,
+    _class: JClass,
+    ticket: JString,
+) -> jstring {
+    let out = match read_str(&mut env, &ticket) {
+        Some(ticket) => guarded(|| with_engine(|e| result_envelope(e.recover_torrent_add(&ticket)))),
+        None => bad_argument(),
+    };
+    reply(&mut env, &out)
+}
+
+/// This probe is required before Android can issue any ticketed adds.
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeTorrentTicketAbiVersion(
+    _env: JNIEnv,
+    _class: JClass,
+) -> jint {
+    3
+}
+
+/// Called on the tapping thread. This path must never take the engine or metadata locks.
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeNotifyTorrentPauseAll(
+    _env: JNIEnv,
+    _class: JClass,
+    epoch: jlong,
+) {
+    if epoch >= 0 {
+        notify_torrent_pause_all(epoch as u64);
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeFinishTorrentAddV3(
+    mut env: JNIEnv,
+    _class: JClass,
+    ticket: JString,
+    pause_for_all: jboolean,
+    abandon: jboolean,
+) -> jint {
+    let Some(ticket) = read_str(&mut env, &ticket) else { return TorrentTicketFinish::Failed as jint };
+    let engine = ENGINE.lock().clone();
+    // A primitive acknowledgement cannot fail allocating a Java string after release.
+    catch_unwind(AssertUnwindSafe(|| {
+        engine.map_or(TorrentTicketFinish::Failed, |e| {
+            e.finish_torrent_add(&ticket, pause_for_all != 0, abandon != 0)
+        })
+    })).unwrap_or(TorrentTicketFinish::Failed) as jint
 }
 
 #[no_mangle]
@@ -618,18 +702,19 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeSetRetrying(
     reply(&mut env, &out)
 }
 
-/// `nativeSetTargetFree(bytes)`: the SAF target's free bytes in staging mode, -1 when not staging, -2 when Kotlin's read
-/// moved to another folder and found no target figure (a failed read sends nothing, so the last figure stays). Sent by
-/// Kotlin's storage guard pass so the resume admission reads the same smaller free space as the guard.
+/// Replace the per-pick space snapshot. A default of -3 retains the last default reading.
 #[no_mangle]
 pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeSetTargetFree(
     mut env: JNIEnv,
     _class: JClass,
     bytes: jlong,
+    picked_json: JString,
 ) -> jstring {
     let out = guarded(|| {
+        let Some(raw) = read_str(&mut env, &picked_json) else { return bad_argument() };
+        let Ok(picked) = serde_json::from_str(&raw) else { return bad_argument() };
         with_engine(|e| {
-            e.set_target_free(bytes);
+            e.set_target_free(bytes, picked);
             ok_empty()
         })
     });
@@ -917,6 +1002,20 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeFinishMux(
         (Some(id), Some(m)) => guarded(|| {
             with_engine(|e| result_envelope(e.finish_mux(&id, ok != 0, &m)))
         }),
+        _ => bad_argument(),
+    };
+    reply(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeDownloadConflict(
+    mut env: JNIEnv,
+    _class: JClass,
+    url: JString,
+    options_json: JString,
+) -> jstring {
+    let out = match (read_str(&mut env, &url), read_str(&mut env, &options_json)) {
+        (Some(u), Some(o)) => guarded(|| with_engine(|e| result_envelope(e.download_conflict(&u, &o)))),
         _ => bad_argument(),
     };
     reply(&mut env, &out)
@@ -1747,5 +1846,42 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeTakeOverDownload<
         }
         None => bad_argument(),
     };
+    reply(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeNewsPending(
+    mut env: JNIEnv,
+    _class: JClass,
+) -> jstring {
+    let out = guarded(|| with_engine(|e| e.news_pending_json()));
+    reply(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeNewsDelivered(
+    mut env: JNIEnv,
+    _class: JClass,
+    key: JString,
+) -> jstring {
+    let out = match read_str(&mut env, &key) {
+        Some(key) => guarded(|| with_engine(|e| result_envelope(e.news_delivered(&key)))),
+        None => bad_argument(),
+    };
+    reply(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeNewsAck(
+    mut env: JNIEnv,
+    _class: JClass,
+    keys_json: JString,
+) -> jstring {
+    let out = guarded(|| {
+        match read_str(&mut env, &keys_json).and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok()) {
+            Some(keys) => with_engine(|e| result_envelope(e.news_ack(&keys))),
+            None => bad_argument(),
+        }
+    });
     reply(&mut env, &out)
 }

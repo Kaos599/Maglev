@@ -426,6 +426,9 @@ impl Downloads {
         }) else {
             return Parts::Single;
         };
+        // A removable card is written in order, over one connection: a part far ahead makes FAT and exFAT fill the gap
+        // before it with zeros first (`on_removable_card`). A split layout already held there goes on from its prefix.
+        let card = on_removable_card(&folder);
         let want = split_count(&SplitFacts {
             requested,
             size: total,
@@ -433,12 +436,14 @@ impl Downloads {
             resumable,
             probe_ok: parts_ok,
             split_off,
-        });
+        })
+        .filter(|_| !card);
         // A record with no ETag or date (its first probe got a 206 with a total, or a new link was taken on the
         // strength of equal bytes) never starts a split: with no `If-Range`, every part would rest on the slice checks.
         // A split layout it already holds is kept: every segment that is complete stays, and the rest is fetched with a
         // plain `Range`, each 206 held to the saved total, and the whole is looked at again when it is finished.
-        let keeps_layout = validator.is_none()
+        let keeps_layout = !card
+            && validator.is_none()
             && split_count(&SplitFacts {
                 requested,
                 size: total,
@@ -462,6 +467,8 @@ impl Downloads {
                 }
                 // Not splitting (any more): one connection continues from the bytes that are all there.
                 s.collapse_to_prefix();
+                // Before the record: a pause writes this count as one position once the record no longer lists parts.
+                self.update(id, |r, _| r.held = s.held());
                 if let Some((ticket, ())) = self.side_ticket(id, |_| ()) {
                     self.save_side(id, ticket, &s, &side_path);
                 }
@@ -549,15 +556,16 @@ impl Downloads {
             segs = plan_split(total, planned as u32);
         }
         let validator_key = validator.clone().unwrap_or_default();
-        let file = match tokio::task::block_in_place(|| open_parts_file(&folder, &name, total, held_of(&segs), fresh)) {
+        let side_path = sidecar_path(&folder, &name);
+        let mut side = Sidecar::new(&url, &name, Some(total), validator).with_origin(origin);
+        let zero = fresh.then(|| side.clone());
+        let file = match tokio::task::block_in_place(|| self.open_parts_file(id, &folder, &name, total, held_of(&segs), zero)) {
             Ok(f) => f,
             Err(ev) => {
                 self.dispatch(id, ev);
                 return PartsEnd::Stop;
             }
         };
-        let side_path = sidecar_path(&folder, &name);
-        let mut side = Sidecar::new(&url, &name, Some(total), validator).with_origin(origin);
         let mobile_bytes = self
             .update(id, |_, live| {
                 live.mobile_bytes.store(0, Ordering::Relaxed);
@@ -569,6 +577,7 @@ impl Downloads {
         let shared = Arc::new(parts);
         self.update(id, |r, live| {
             live.parts = Some(shared.clone());
+            live.opening = false;
             r.held = held_of(&shared.snapshot());
         });
         let _guard = PartsGuard { dl: self.clone(), id: id.to_string(), shared: shared.clone() };
@@ -1217,28 +1226,26 @@ fn publish(shared: &PartsShared, idx: usize, wb: &WriteBuf, pos: &mut u64, mobil
     }
 }
 
-/// Opens the part file. A fresh one is emptied and pre-allocated to the full size after the free-space check; a
-/// resumed one keeps its bytes (the check counts only what is still missing).
-fn open_parts_file(folder: &Path, name: &str, total: u64, held: u64, fresh: bool) -> Result<File, Event> {
-    std::fs::create_dir_all(folder).map_err(|e| io_event(&e, 0))?;
-    let file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(part_path(folder, name))
-        .map_err(|e| io_event(&e, 0))?;
-    let held = if fresh { 0 } else { held };
-    if !fits(Some(total), held, free_space(folder)) {
-        return Err(Event::Enospc);
+/// Opens the part file. A fresh one, with `zero` as its record, is emptied and pre-allocated to the full size after the
+/// free-space check and only once that record is saved; a resumed one keeps its bytes (the check counts only what is still missing).
+impl Downloads {
+    fn open_parts_file(&self, id: &str, folder: &Path, name: &str, total: u64, held: u64, zero: Option<Sidecar>) -> Result<File, Event> {
+        let fresh = zero.is_some();
+        std::fs::create_dir_all(folder).map_err(|e| io_event(&e, 0))?;
+        let file = self.open_download_part(id, &part_path(folder, name), fresh)?;
+        let held = if fresh { 0 } else { held };
+        if !fits(Some(total), held, free_space(folder)) { return Err(Event::Enospc); }
+        if let Some(zero) = zero {
+            self.start_from_zero(id, zero, &sidecar_path(folder, name))?;
+            file.set_len(0).map_err(|e| io_event(&e, 0))?;
+        }
+        if file.metadata().map(|m| m.len()).unwrap_or(0) != total && !on_removable_card(folder) {
+            file.set_len(total).map_err(|e| io_event(&e, 0))?;
+        }
+        #[cfg(test)]
+        if crate::moves::refusing::stops_once_sized(folder) { return Err(Event::StorageGone); }
+        Ok(file)
     }
-    if fresh {
-        file.set_len(0).map_err(|e| io_event(&e, 0))?;
-    }
-    if file.metadata().map(|m| m.len()).unwrap_or(0) != total {
-        file.set_len(total).map_err(|e| io_event(&e, 0))?;
-    }
-    Ok(file)
 }
 
 #[cfg(test)]

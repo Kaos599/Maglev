@@ -284,6 +284,24 @@ async fn pause_and_resume_during_staging_invalidates_the_old_task() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_restart_beaten_by_a_newer_record_writes_nothing_under_the_same_task() {
+    let fixture = Fixture::start(false).await;
+    let mut socket = fixture.ignored_range(false).await;
+    let turn = fixture.downloads.inner.lock().live[ID].turn.clone();
+    let downloads = fixture.downloads.clone();
+    let (sent, received) = tokio::sync::oneshot::channel();
+    // The task still owns the transfer, so only the answer of `restart_whole` tells it to stop.
+    fixture.downloads.in_side_gap(move || {
+        downloads.update(ID, |_, live| live.sidecar_changed());
+        sent.send(()).unwrap();
+    });
+    socket.write_all(b"REPLACED").await.unwrap();
+    tokio::time::timeout(Duration::from_secs(4), received).await.unwrap().unwrap();
+    let _ended = tokio::time::timeout(Duration::from_secs(8), turn.lock()).await.expect("the task should end");
+    fixture.assert_partial();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn tight_space_counts_only_the_committed_prefix() {
     use crate::http_dl::rules::RESERVE_BYTES;
     for free in [3, 4] {

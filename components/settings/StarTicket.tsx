@@ -1,3 +1,4 @@
+import { maglevEngine } from 'maglev-engine';
 import React, { useMemo, useRef } from 'react';
 import { Animated, Easing, Linking, StyleSheet, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
@@ -55,8 +56,8 @@ export function StarTicket({ minHeight }: { minHeight?: number }) {
       progress.setValue(0);
       Animated.timing(progress, { toValue: 1, duration: BURST_MS, easing: Easing.linear, useNativeDriver: true }).start();
     }
+    void maglevEngine.noteNewsUse('support');
     void Linking.openURL(REPO_URL);
-    // Starring from About also stops the star prompt.
     updateStarState(afterStarred);
   };
 

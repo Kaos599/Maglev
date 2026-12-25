@@ -138,6 +138,12 @@ export interface TorrentTelemetry {
   sortFallback?: boolean;
   /** True on a finished torrent whose move into the chosen folder failed. The files wait in app storage and the move is tried again. */
   copyFailed?: boolean;
+  /** With `copyFailed`: `too_big` when a file is over 4 GB and the card's format (FAT32) can't hold it (not tried again), `card_full` when the SD card is full. */
+  copyFailedReason?: 'too_big' | 'card_full';
+  /** True on a finished torrent still in app storage whose move into the chosen folder has not landed yet. */
+  copyPending?: boolean;
+  /** Bound copy destination. Null for an unknown volume, absent on direct writes. */
+  copyTargetPath?: string | null;
   /** Where the add came from, as the app tagged it. Absent on items added before the tag existed. */
   stats?: StatsTag | null;
 }
@@ -507,6 +513,8 @@ export interface MetadataFile {
 }
 
 export interface Metadata {
+  /** Matching local metadata can restore an existing deferred torrent. */
+  canRepair?: true;
   infoHash: string;
   name: string;
   totalBytes: number;
@@ -610,6 +618,12 @@ export interface Snapshot {
   sortFallback?: boolean;
   /** True on a finished torrent whose move into the chosen folder failed. The files wait in app storage and the move is tried again. */
   copyFailed?: boolean;
+  /** With `copyFailed`: `too_big` when a file is over 4 GB and the card's format (FAT32) can't hold it (not tried again), `card_full` when the SD card is full. */
+  copyFailedReason?: 'too_big' | 'card_full';
+  /** True on a finished torrent still in app storage whose move into the chosen folder has not landed yet. */
+  copyPending?: boolean;
+  /** Bound copy destination. Null for an unknown volume, absent on direct writes. */
+  copyTargetPath?: string | null;
   /** Where the add came from, as the app tagged it. Absent on items added before the tag existed. */
   stats?: StatsTag | null;
 }
@@ -722,6 +736,8 @@ export interface Detail {
 }
 
 export interface AddTorrentOptions {
+  /** Restore only this deferred row. A changed file or missing row must fail. */
+  repairInfoHash?: string;
   onlyFiles?: number[] | null;
   paused?: boolean;
   /** Add to queue: adds it paused and marks it `notStarted` until it is started. Kotlin reads it, Rust never sees it. */
@@ -757,6 +773,8 @@ export interface FreeSpace {
   stagingRoot?: string | null;
   /** Staging mode only: the chosen folder as a plain path, where finished files are copied to, or null when it can't be told. */
   targetPath?: string | null;
+  /** True when the folder files end up in (the chosen folder when staged) is on a FAT32 SD card, which can't hold a file over 4 GB. */
+  fatCard?: boolean;
 }
 
 export interface NetworkState {
@@ -783,6 +801,13 @@ export interface BoostStatus {
 }
 
 /** Pushed whenever the default network changes while a listener is attached. Same meaning as {@link NetworkState}. */
+/** Files a removal left in the picked folder, because Maglev couldn't confirm it saved them or couldn't delete them. */
+export interface FilesLeftEvent {
+  count: number;
+  /** The folder's display name. */
+  folder: string;
+}
+
 export interface NetworkChangeEvent {
   connected: boolean;
   metered: boolean;
@@ -986,8 +1011,21 @@ export interface DownloadSnapshot {
   fileMissing?: boolean;
   /** True on a `finished` download whose move into the chosen folder failed. The file waits in app storage and the move is tried again. */
   copyFailed?: boolean;
+  /**
+   * With `copyFailed`, when the card is the reason: `too_big`, the file is over 4 GB and the card's format (FAT32) can't
+   * hold it (not tried again in that folder); `card_full`, the SD card is full (tried again). Absent for any other failure.
+   */
+  copyFailedReason?: 'too_big' | 'card_full';
   /** True on a `finished` download still in app storage whose move into the chosen folder has not landed yet. Show Finishing, not Done. */
   copyPending?: boolean;
+  /** Bound copy destination. Null for an unknown volume, absent on direct writes. */
+  copyTargetPath?: string | null;
+  /** Fraction written in the current copy pass for Finishing. Absent until known. */
+  copyProgress?: number;
+  /** Fraction of the copy that can reduce its reservation. Zero keeps the full reservation. */
+  copyAdmissionProgress?: number;
+  /** Process-local identity of the copy attempt that owns this progress and destination. */
+  copyAttempt?: number;
   /** Seconds spent downloading and then joining separate video and audio parts (not paused, queued or waiting). 0 for items from before 0.26: show "—". */
   activeSecs?: number;
   /** Unix seconds when the item first finished. 0 until then. */
@@ -1216,11 +1254,28 @@ export interface VideoTags {
   thumbnail?: string;
 }
 
+export interface DownloadConflict {
+  id?: string | null;
+  name: string;
+  state: DownloadState | 'file' | 'staging';
+  ticket: string;
+  resumable: boolean;
+  replaceable: boolean;
+}
+
 export interface DownloadOptions {
   /** Only the interactive quality sheet requests alternate HLS playlist probes. */
   listStreamQualities?: boolean;
   /** Only for stream probes from an ordinary browser tab. Kotlin consumes this before JNI. */
   mediaDiagnostics?: boolean;
+  /** Plain-file decisions. Tickets live only for this prompt. */
+  duplicateAction?: 'check' | 'keep' | 'replace';
+  duplicateTicket?: string;
+  duplicatePlan?: string;
+  /** Automatic probes must leave a stopped engine stopped until the restart button is pressed. */
+  passiveProbe?: boolean;
+  duplicateMime?: string | null;
+  openTicket?: string;
   name?: string | null;
   folder?: string | null;
   paused?: boolean;
@@ -1365,13 +1420,15 @@ export interface StorageStatus {
   fallback: boolean;
   /** The chosen folder can't be reached: its permission is gone or the folder itself was deleted. */
   safLost: boolean;
+  /** The folder provider did not answer in time. No access verdict is available. */
+  safUnverified?: boolean;
   /** Why the latest move of a finished file into the chosen folder failed. Absent while nothing is failing. */
   copyError?: string;
   typeFolders?: TypeFolderHealth[];
 }
 
 /** `path` is the plain folder path when Maglev can write there directly, null when the folder is staged. */
-export type PickFolderResult = ({ ok?: true; path?: string | null } & DownloadFolder) | { cancelled: true };
+export type PickFolderResult = ({ ok?: true; path?: string | null; permissionPersisted?: boolean; stagingPath?: string | null } & DownloadFolder) | { cancelled: true; permissionPersisted?: false };
 
 export type NotificationPermission = 'granted' | 'denied' | 'undetermined';
 export interface NativePermissionStatus {
@@ -1464,6 +1521,13 @@ export type EngineStatus =
 
 export type Unsubscribe = () => void;
 
+export type NewsUse = 'browser' | 'video' | 'watches' | 'community' | 'support' | 'notes';
+export interface NewsState {
+  enabled: boolean;
+  locked: boolean;
+  channelBlocked: boolean;
+}
+
 /** The native engine API. Every method resolves a Result envelope. */
 export interface MaglevEngineApi {
   // Engine
@@ -1480,7 +1544,7 @@ export interface MaglevEngineApi {
    * `needsChoice: 'files_foreign'` when the torrent's folder holds its files from an earlier install: nothing was opened
    * or created, and the torrent waits in Needs your choice.
    */
-  addTorrent(source: string, options: AddTorrentOptions): Promise<EngineResult<{ id: string; infoHash: string; needsChoice?: 'files_foreign'; holdReason?: 'longer'; existing?: ExistingFiles }>>;
+  addTorrent(source: string, options: AddTorrentOptions): Promise<EngineResult<{ id: string; infoHash: string; repaired?: true; needsChoice?: 'files_foreign'; holdReason?: 'longer'; existing?: ExistingFiles }>>;
   listTorrents(): Promise<
     EngineResult<{ torrents: Snapshot[]; downloads?: DownloadSnapshot[]; debridJobs?: DebridJob[]; debridAccounts?: DebridAccountState[] }>
   >;
@@ -1557,8 +1621,12 @@ export interface MaglevEngineApi {
   /** Free space where downloads go, or on the volume of `folder` (a folder picked for one download) when given. */
   getFreeSpace(folder?: string | null): Promise<EngineResult<FreeSpace>>;
   openLiveUpdateSettings(): Promise<void>;
-  /** Opens the Android notification settings for the "Completed" or "Problems" channel (or the app page below API 26). */
-  openNotificationSettings(channel?: 'completed' | 'problems'): Promise<void>;
+  newsState(): Promise<NewsState>;
+  setNewsEnabled(enabled: boolean): Promise<NewsState>;
+  noteNewsUse(kind: NewsUse): Promise<void>;
+  newsReady(version: string, hasNotes: boolean, knownHistory: boolean, used: NewsUse[]): Promise<void>;
+  /** Opens the Android notification settings for the selected channel (or the app page below API 26). */
+  openNotificationSettings(channel?: 'completed' | 'problems' | 'news'): Promise<void>;
   setGlobalLimits(down: number, up: number): Promise<EngineResult>;
   applyConfig(config: NativeConfig): Promise<EngineResult<{ restartRequired: boolean }>>;
   getEffectiveConfig(): Promise<EngineResult<EffectiveConfig>>;
@@ -1700,6 +1768,7 @@ export interface MaglevEngineApi {
   /** Fires with the full list whenever it changes. Returns an unsubscribe function. */
   addBlocksListener(listener: (blocks: ActiveBlock[]) => void): () => void;
   // URL downloads
+  downloadConflict(url: string, options: DownloadOptions): Promise<EngineResult<{ conflict: DownloadConflict | null; plan?: string }>>;
   probeUrl(url: string, options: DownloadOptions, timeoutMs: number): Promise<EngineResult<UrlProbe>>;
   /** Errors: STREAM_PROTECTED, STREAM_LIVE, STREAM_UNSUPPORTED, plus the probeUrl ones. */
   probeStream(url: string, options: DownloadOptions, timeoutMs: number): Promise<EngineResult<StreamProbe>>;
@@ -1861,6 +1930,13 @@ export interface MaglevEngineApi {
   openDownload(id: string): Promise<EngineResult>;
   /** Opens the share sheet for a finished download. NOT_FOUND, INVALID_STATE (not finished). */
   shareDownload(id: string): Promise<EngineResult>;
+  /**
+   * A finished download or torrent whose copy into the picked folder is too big for the card's format
+   * (`copyFailedReason: 'too_big'`): moves it from app storage into Download/Maglev on the phone. `folder` is where it went,
+   * `name` the file's name there. NOT_FOUND, INVALID_STATE (not finished), UNSUPPORTED (Download/Maglev can't be written),
+   * INTERNAL (the move failed; the file stays in Maglev).
+   */
+  moveToPhoneStorage(id: string): Promise<EngineResult<{ folder: string; name?: string }>>;
   /** Whether the phone is online and on mobile data. Cheap: reads the active network. */
   getNetworkState(): Promise<EngineResult<NetworkState>>;
   /** What Boost is doing. A plain object, never an envelope; poll it while the Transfers screen is open. */
@@ -1907,6 +1983,8 @@ export interface MaglevEngineApi {
   onTorrentCompleted(listener: (event: TorrentCompletedEvent) => void): Unsubscribe;
   onNotificationAction(listener: (event: NotificationActionEvent) => void): Unsubscribe;
   onStorageStatus(listener: (event: StorageStatus) => void): Unsubscribe;
+  /** After a removal with its files, only when some stayed. */
+  onFilesLeft(listener: (event: FilesLeftEvent) => void): Unsubscribe;
   /** Online/offline and Wi-Fi/mobile-data changes. Native watches the network only while a listener is attached. */
   onNetworkChanged(listener: (event: NetworkChangeEvent) => void): Unsubscribe;
   onUpdateProgress(listener: (event: UpdateProgressEvent) => void): Unsubscribe;

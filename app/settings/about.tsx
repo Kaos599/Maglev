@@ -72,7 +72,11 @@ export default function AboutSettings() {
 
   const [supportOpen, setSupportOpen] = useState(false);
   const failedOpen = () => showNotice({ message: aboutExtrasCopy.openFailed });
-  const openLink = (url: string) => void Linking.openURL(url).catch(failedOpen);
+  const openLink = (url: string) => {
+    if (url === REDDIT_URL) void maglevEngine.noteNewsUse('community');
+    if (url === REPO_URL) void maglevEngine.noteNewsUse('support');
+    void Linking.openURL(url).catch(failedOpen);
+  };
   const external = <PixelIcon name="external" size={16} color={colors.textFaint} />;
 
   return (
