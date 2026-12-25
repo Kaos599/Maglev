@@ -61,6 +61,10 @@ stateDiagram-v2
 | `WaitFail.cfg` | Took the refused write as a failure. | `NoError` breaks: a card pulled out ends the download. |
 | `WaitBlind.cfg` | Went on without a look at the folder. | `AsksFirst` breaks: it writes into a file that turned up. |
 | `WaitStay.cfg` | Left held downloads to the person. | `Returns` breaks. |
+| `WaitOutside.cfg` | Refused a torrent that could not load at the start, whoever asked. | `Returns` breaks: it waits with its card in the phone. |
+| `WaitUnread.cfg` | After a failed write, compared the files without reading them again. | `NoFalseQuestion` breaks: Maglev's own files look like somebody else's. |
+| `WaitOnce.cfg` | Believed a look at the files that the card left in the middle. | `NoFalseQuestion` breaks: every file looked gone. |
+| `WaitRemake.cfg` | Loaded a torrent without a look for deleted files. | `NeverMadeAgain` breaks: they are downloaded again without a question. |
 | `Wait.cfg` | The design. | All rules hold. |
 
 | Action | Code |
