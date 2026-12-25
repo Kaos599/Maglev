@@ -35,6 +35,9 @@ const width = (s) => [...s].reduce((n, ch) => n + (isWide(ch.codePointAt(0)) ? 2
 const links = (s) => [...String(s).matchAll(/\]\(([^)\s]+)\)/g)].map((m) => m[1]).sort();
 const urls = (s) => [...String(s).matchAll(/https?:\/\/[^\s)\]"'<>]+/g)].map((m) => m[0]).sort();
 const placeholders = (s) => [...String(s).matchAll(/\{\{([A-Z0-9_]+)\}\}/g)].map((m) => m[1]).sort();
+/** The app is in English, so a settings page a translation names in English must be one the English texts name. */
+const settingsPages = (s) => [...String(s).matchAll(/Settings → ([A-Z][A-Za-z]*(?: and [a-z]+)*)/g)].map((m) => m[1]);
+const PAGES = new Set([...Object.values(GUIDES), ...Object.values(MORE)].flatMap(settingsPages));
 const ANCHORS = ['Maglev', 'GitHub', 'Obtainium', 'yt-dlp', 'GPL-3.0', 'VLC', 'SHA-256', 'HLS', 'DASH'];
 const RTL = new Set(['fa', 'ur', 'ar']);
 
@@ -70,6 +73,7 @@ for (const set of sets) for (const meta of METAS) {
     if (links(T[k]).join() !== links(v).join()) err(code, `markdown link targets differ in ${k}: ${links(T[k]).join()} vs ${links(v).join()}`);
     if (urls(T[k]).join() !== urls(v).join()) err(code, `URLs differ in ${k}`);
     for (const a of ANCHORS) if (T[k].includes(a) && !v.includes(a)) err(code, `"${a}" must stay untranslated in ${k}`);
+    for (const p of settingsPages(v)) if (!PAGES.has(p)) err(code, `no English text names "Settings → ${p}", used in ${k}`);
     for (const n of ['1,000', '40+', '32', '4K', '16 KB', '7.0']) if (T[k].includes(n) && !v.includes(n) && !v.includes(n.replace(',', ''))) warn(code, `number ${n} missing in ${k}`);
     if (RTL.has(meta.hreflang.split('-')[0])) {
       const isolated = (s) => /\u2066[^\u2069]*\u2069/u.test(s);
