@@ -34,7 +34,8 @@ import { bookmarkCopy } from '../constants/bookmarkCopy';
 import { addressCopy, banners, browserTabs, empty, findCopy, foundTray, historyCopy, notices, pageMenuCopy, RELINK, siteSheetCopy, torrentLinkCopy } from '../constants/copy';
 import { PixelIcon } from '../components/PixelIcon';
 import { Banner, Button, ButtonPair, Dialog, EmptyBlock, IconActionRow, IconButton, ListRow, PressableScale, ProgressBar, Sheet, TextField, type TextFieldRef, Toggle } from '../components/ui';
-import { ActiveDownloadChip } from '../components/browser/ActiveDownloadChip';
+import { FoundWatcher } from '../components/browser/FoundWatcher';
+import { forgetStartedPages } from '../components/browser/foundButtonMarks';
 import { FoundTray } from '../components/browser/FoundTray';
 import { FilesButton, announceFound } from '../components/browser/FilesButton';
 import { PageSlot, TabWebView, type PageSlotName, type TabHandlers } from '../components/browser/TabWebView';
@@ -436,7 +437,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     const own: FoundItem = { id, url: scanUrl, kind: 'video', mime: null, ext: null, name: scanTitle || 'Video on this page', size: null, width: null, height: null, source: 'page', stream: null, pageUrl: scanUrl, pageTitle: scanTitle };
     return [own, ...list];
   }, [foundAll, dismissed, scanUrl, scanTitle]);
-  // The one count of found files: what the Files list shows by default (Hide small files applied with what the rows
+  // The one count of found files: what the Found list shows by default (Hide small files applied with what the rows
   // looked up). The button, the found note and the list's title all give this number.
   const foundCount = useListedCount(found, prefs.hideSmallFiles);
   const [trayOpen, setTrayOpen] = useState(false);
@@ -480,7 +481,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   }, []);
   const [streamItem, setStreamItem] = useState<SelectedStream | null>(null);
   // A one-line "Maglev found N files" note, once per page, until the tray opens or a few seconds pass. With the
-  // Files button on screen, which shows the count, screen readers hear the sentence and nothing is drawn.
+  // Found button on screen, which shows the count, screen readers hear the sentence and nothing is drawn.
   const note = foundNote(prefs);
   const [hintTab, setHintTab] = useState<string | null>(null);
   const hintShown = note === 'shown' && hintTab === activeId && data.hint === 'shown' && foundCount > 0 && !trayOpen;
@@ -956,6 +957,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       void privateSession.wipe();
       endPrivateSiteChoices();
       clearFoundSizes();
+      forgetStartedPages();
     }
     prevPrivateRef.current = prefs.privateBrowsing;
   }, [prefs.privateBrowsing]);
@@ -973,6 +975,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
           void privateSession.wipe();
           endPrivateSiteChoices();
           clearFoundSizes();
+          forgetStartedPages();
         }
       }, 300);
     };
@@ -1146,7 +1149,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         d.loadError = e;
         d.loadRetrying = false;
         // The page that failed has no files, and the view forgot the last page's when this load started: neither the
-        // Files button nor the found note may keep counting them over the error page.
+        // Found button nor the found note may keep counting them over the error page.
         d.found = [];
         d.playing = null;
         d.dismissed = new Set();
@@ -1165,9 +1168,9 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       const d = getData(id);
       // The navigation became a download: the page is not loading any more.
       patch(id, (x) => void (x.page = x.page && x.page.loading ? { ...x.page, loading: false } : x.page));
-      // A download the page started without a tap only joins the Files list (the view already added it).
+      // A download the page started without a tap only joins the Found list (the view already added it).
       if (!opensSaveSheet(e.tapped)) {
-        // A held download is never silent; the notice opens the Files tray where it was listed.
+        // A held download is never silent; the notice opens the Found list where it was listed.
         if (id === activeIdRef.current) {
           const held: TrayNote = { message: DOWNLOAD_HELD_NOTICE, actionLabel: DOWNLOAD_HELD_ACTION, onAction: () => setTrayOpen(true) };
           say(trayOpen ? { message: DOWNLOAD_HELD_LISTED, closed: held } : held, 6000);
@@ -1219,7 +1222,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         if (id !== activeIdRef.current || !e.ticket || !Number.isFinite(e.expiresAt) || remaining < 1000) return;
         say({
           message: notices.browser.interruptedDownload,
-          // Closing the Files list before it was seen hands it to the ordinary notice.
+          // Closing the Found list before it was seen hands it to the ordinary notice.
           ...(trayOpen ? { keep: true } : {}),
           actionLabel: browserTabs.retryDownload,
           expiresAt: e.expiresAt,
@@ -1440,7 +1443,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       if (result.added > 0 && !result.folderRefused) accepted?.();
       haptic(result.failed.length === 0 ? 'commit' : 'fail');
       const done = notices.browser.batchDone(result.added, result.duplicate, result.failed.length, queued);
-      // The notice goes away by itself: the Files list keeps saying why these files were not added.
+      // The notice goes away by itself: the Found list keeps saying why these files were not added.
       if (tabData.has(activeId)) patch(activeId, (d) => {
         // Not once the tab shows another page: these files belong to the one that was left.
         if (d.files.asked !== filesNow?.asked) return;
@@ -1460,7 +1463,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         } else void runBatchFor(result.failed, queued, names, to, allowed, accepted);
       };
       const question = ask ? [done, allowDeviceText(ask.name)].join(' ') : done;
-      // One message for the whole batch. In the Files list's own line while that is open.
+      // One message for the whole batch. In the Found list's own line while that is open.
       say(
         ask
           ? {
@@ -1727,7 +1730,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   // The tab list is drawn over the browser, not in a modal, so a screen reader would still reach the address bar and
   // the pages behind it. Hiding them while it is open keeps focus inside the list.
   const behindSwitcher = hiddenWhen(switcherOpen);
-  // These notices cover the whole page. The Files button is drawn over them, so it stays.
+  // These notices cover the whole page. The Found button is drawn over them, so it stays.
   const pageCovered = !!data.crashed || (hasPage && (!!blockedPage || !!loadError));
 
   return (
@@ -2015,18 +2018,17 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         {hasPage ? (
           <View style={styles.overlay} pointerEvents="box-none">
             <FilesButton
-              label={`Files · ${foundCount}`}
-              accessibilityLabel={`Files, ${foundCount} found`}
+              found={foundCount}
+              pageUrl={page?.url ?? ''}
               showButton={prefs.showFilesButton}
               spot={prefs.filesButtonSpot}
               onMove={(filesButtonSpot) => updateBrowserPrefs({ filesButtonSpot })}
               onOpen={() => setTrayOpen(true)}
               hint={hintShown ? foundHintText(foundCount) : null}
-              beside={<ActiveDownloadChip onPress={openTransfers} />}
             />
           </View>
         ) : null}
-        {/* After the Files button, which can sit in the same corner, so Dismiss is always on top. */}
+        {/* After the Found button, which can sit in the same corner, so Dismiss is always on top. */}
         {data.refused && !pageCovered ? (
           <View style={styles.floating}>
             <Banner
@@ -2078,6 +2080,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       {isOwner && activeSignInSite ? <SignInBar privateOn={prefs.privateBrowsing} busy={signInBusy} onDone={() => void finishSignIn(activeSignInSite)} /> : null}
       </View>
 
+      <FoundWatcher pageUrl={page?.url} listOpen={trayOpen} />
       <FoundTray key={page?.documentId ?? activeId} tab={activeId} visible={trayOpen} items={found} playingIds={playing} refused={data.refusedDevices} userAgent={page?.userAgent ?? ''} onRemove={removeOne} onClear={clearAll} onOpenTransfer={openTransfer} onScanAgain={scanAgain} onRemoveMany={removeMany} onDownloadSelected={openBatch} onQueueSelected={queueSelected} note={trayNote} onNoteEnd={endNote} onNoteSeen={noteSeen} undo={undo} onUndo={undoDismiss} onClose={() => setTrayOpen(false)} onPick={pickFile} onPickStream={(item) => { setTrayOpen(false); pickTrayStream(item); }} />
       <BatchSheet items={batchItems} page={page ? { url: page.url, title: page.title, userAgent: page.userAgent } : null} onClose={() => setBatchItems(null)} names={retryNames} onStart={(items, queued, names, to, accepted) => void runBatchFor(items, queued, names, to, retryAllowed, accepted)} />
       <FoundDownloadSheet target={target} onClose={() => setTarget(null)} onStream={(t, kind, allowLan) => { setTarget(null); openStreamFor(t.url, kind, { pageUrl: t.pageUrl, pageTitle: t.pageTitle ?? '', referer: t.referer, noReferer: t.noReferer, userAgent: t.userAgent, allowLan }); }} onView={openTransfer} relink={relink.target} onRelinkDone={relink.end} />
@@ -2123,7 +2126,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       <Sheet visible={menuOpen} onClose={() => setMenuOpen(false)} title={hasPage ? historyCopy.menuTitlePage : historyCopy.menuTitleBlank} hideTitle>
         <IconActionRow
           actions={[
-            // Back is not here: the phone's own Back already goes back in the page. Files sits at the right end, so the list is
+            // Back is not here: the phone's own Back already goes back in the page. Found sits at the right end, so the list is
             // one tap away even with the floating button hidden or moved.
             {
               key: 'bookmark',
@@ -2176,7 +2179,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
             },
             {
               key: 'files',
-              icon: 'file',
+              icon: 'download',
               label: pageMenuCopy.files(foundCount),
               disabled: !hasPage,
               onPress: () => {
@@ -2403,10 +2406,10 @@ const makeStyles = (c: ThemeColors) =>
     web: { flex: 1 },
     layer: { ...StyleSheet.absoluteFill },
     floating: { position: 'absolute', left: spacing.md, right: spacing.md, top: spacing.md },
-    // "Blocking is off for this visit": above the Files button, which sits at the bottom right.
+    // "Blocking is off for this visit": above the Found button, which sits at the bottom right.
     visitNote: { position: 'absolute', left: spacing.md, right: spacing.md, bottom: spacing.md + touch.min + spacing.sm },
     crashed: { ...StyleSheet.absoluteFill, backgroundColor: c.bg, justifyContent: 'center' },
-    // The page area the Files button can be dragged around. The body already ends below the address bar, at the tab bar
+    // The page area the Found button can be dragged around. The body already ends below the address bar, at the tab bar
     // and above the keyboard, so the button can never cover them.
     overlay: { ...StyleSheet.absoluteFill },
     relinkBanner: { paddingHorizontal: spacing.md, paddingVertical: spacing.sm },

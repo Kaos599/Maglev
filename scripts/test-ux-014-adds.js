@@ -64,7 +64,7 @@ check(/showNotice\(queuedNotice\(\)\)/.test(read('components/browser/StreamSheet
   // Where the notice sits: above anything floating at its height. All in dp above the bottom of the window.
   const lift = v?.noticeBottom ?? (() => NaN);
   check(lift(80, 44, [], 8) === 80, 'nothing floating: the notice keeps its place');
-  check(lift(80, 44, [{ low: 76, high: 120 }], 8) === 128, 'it goes above the Files button or add button at its height');
+  check(lift(80, 44, [{ low: 76, high: 120 }], 8) === 128, 'it goes above the Found button or add button at its height');
   check(lift(80, 44, [{ low: 300, high: 344 }], 8) === 80, 'a button dragged higher up moves nothing');
   check(lift(80, 44, [{ low: 0, high: 60 }], 8) === 80, 'something wholly below moves nothing');
   check(lift(80, 44, [{ low: 128, high: 172 }], 8) === 180, 'a button just above, inside the gap, is cleared too');
@@ -73,7 +73,7 @@ check(/showNotice\(queuedNotice\(\)\)/.test(read('components/browser/StreamSheet
   check(lift(80, 90, [{ low: 160, high: 204 }], 8, 250) === 160, 'a short window: the whole notice stays below the status bar');
   check(lift(80, 90, [], 8, 60) === 0, 'a window shorter than the notice keeps it at the bottom edge');
   check(/noticeBottom\([^;]*window\.height - insets\.top/.test(host), 'NoticeHost gives the window top as the limit');
-  check(/const hint = notice \? null : found;/.test(read('components/browser/FilesButton.tsx')), 'the found-files hint waits while a notice shows');
+  check(/const hint = notice \? null : due;/.test(read('components/browser/FilesButton.tsx')), 'the found-files hint waits while a notice shows');
   // Measuring: the old places stay until every answer is in, then change once.
   {
     const shown = [];

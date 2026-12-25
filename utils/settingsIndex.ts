@@ -2767,7 +2767,7 @@ const ALL_SETTINGS: SettingEntry[] = [
     "Say when files are found",
     "browser-more",
     "Browser · Found files and security",
-    ["found files", "files found", "note", "message", "toast", "popup", "notice", "hide", "count", "files button"],
+    ["found files", "files found", "note", "message", "toast", "popup", "notice", "hide", "count", "found button", "files button"],
     "Found files",
   ),
   e(
@@ -2791,10 +2791,11 @@ const ALL_SETTINGS: SettingEntry[] = [
   ),
   e(
     "browser-files-button",
-    "Show Files button",
+    "Show Found button",
     "browser-more",
     "Browser · Found files and security",
     [
+      "found button",
       "files button",
       "floating button",
       "found files",
@@ -2812,10 +2813,10 @@ const ALL_SETTINGS: SettingEntry[] = [
   ),
   e(
     "browser-files-button-place",
-    "Files button place",
+    "Found button place",
     "browser-more",
     "Browser · Found files and security",
-    ["files button", "floating button", "position", "corner", "side", "left", "right", "top", "bottom", "move button"],
+    ["found button", "files button", "floating button", "position", "corner", "side", "left", "right", "top", "bottom", "move button"],
     "Found files",
   ),
   e(

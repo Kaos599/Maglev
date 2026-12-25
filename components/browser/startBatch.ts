@@ -2,6 +2,7 @@
 import type { DownloadOptions, FoundItem } from 'maglev-engine';
 import { batchMark } from '../../utils/browser/batchJournal';
 import { queueNaming } from './foundBatch';
+import { noteStarted } from './foundButtonMarks';
 import { startFound, type StartDeps } from './startFound';
 
 /** What a batch was started with. It does not change while the batch is being added. */
@@ -20,13 +21,16 @@ export interface BatchPlan {
   mark?: string;
 }
 
-export function startBatchFile(deps: StartDeps, plan: BatchPlan, item: FoundItem, allowLan: boolean, sanitize: (raw: string) => string) {
+export async function startBatchFile(deps: StartDeps, plan: BatchPlan, item: FoundItem, allowLan: boolean, sanitize: (raw: string) => string) {
   const naming = queueNaming(item, plan.names, plan.page, plan.nameFilesAfterPage, sanitize);
-  return startFound(
+  const pageUrl = item.pageUrl || plan.page.url || '';
+  const res = await startFound(
     deps,
-    { url: item.url, pageUrl: item.pageUrl || plan.page.url || '', userAgent: item.userAgent || plan.page.userAgent || '', referer: item.referer, noReferer: item.noReferer, isPrivate: plan.private },
+    { url: item.url, pageUrl, userAgent: item.userAgent || plan.page.userAgent || '', referer: item.referer, noReferer: item.noReferer, isPrivate: plan.private },
     { ...plan.to, ...(plan.stats ? { stats: plan.stats } : {}), ...(plan.queued ? { paused: true, queued: true } : {}), ...(allowLan ? { allowLan: true } : {}), ...(plan.mark ? { origin: batchMark(plan.mark, item) } : {}) },
     naming.suggest,
     naming.ifSlow,
   );
+  if (res.ok) noteStarted(res.id, pageUrl);
+  return res;
 }

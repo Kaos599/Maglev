@@ -10,6 +10,16 @@ export type FoundPhase = 'failed' | 'downloading' | 'waiting' | 'finished' | 'id
 /** What the button shows, first match wins in this order. `none` is a page with no files. */
 export type FoundSign = 'failed' | 'downloading' | 'waiting' | 'finished' | 'found' | 'none';
 
+/** Each sign's icon and theme colour. The icon changes too, so the state is never told by colour alone. */
+export const FOUND_SIGNS = {
+  failed: { icon: 'warning', color: 'danger' },
+  downloading: { icon: 'download', color: 'download' },
+  waiting: { icon: 'pause', color: 'paused' },
+  finished: { icon: 'check', color: 'accentText' },
+  found: { icon: 'download', color: 'text' },
+  none: { icon: 'download', color: 'textMuted' },
+} as const satisfies Record<FoundSign, { icon: string; color: string }>;
+
 /** How long the check stays after a download finishes. */
 export const FINISHED_MS = 4000;
 
@@ -53,10 +63,12 @@ export interface FoundRowPhase {
   phase: FoundPhase;
   /** Unix seconds. */
   addedAt: number;
+  /** The page the engine saved for it (a `foundPageKey`), or null. */
+  page: string | null;
 }
 
 /** The downloads as they are now. Returns the same object when nothing the button remembers has changed. */
-export function hearDownloads(m: FoundMarks, downloads: readonly FoundRowPhase[], now: number): FoundMarks {
+export function hearDownloads(m: FoundMarks, downloads: readonly Omit<FoundRowPhase, 'page'>[], now: number): FoundMarks {
   const phases = new Map<string, FoundPhase>();
   const failed = new Set<string>();
   const finished = new Map<string, number>();

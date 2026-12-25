@@ -1,0 +1,6 @@
+# The code this model stands for (from README.md, "Actions and the code they stand for").
+# A pull request that changes one of these gets a warning naming this model: check the action table still holds.
+components/browser/FoundWatcher.tsx
+components/browser/foundButtonMarks.ts
+components/browser/useFoundButton.ts
+utils/browser/foundButton.ts

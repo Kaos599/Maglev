@@ -184,9 +184,9 @@ check('hint: due once, with files, tray closed', h.foundHintDue(2, 'idle', false
 check('hint: waits until the page has loaded, so it never counts only the first file or two', !h.foundHintDue(1, 'idle', false, true) && h.foundHintDue(46, 'idle', false, false));
 check('hint: copy is plain', h.foundHintText(1) === 'Maglev found 1 file on this page' && h.foundHintText(4) === 'Maglev found 4 files on this page' && h.FOUND_HINT_MS <= 8000);
 
-// ---- the found-files note: spoken with the Files button on screen, shown with it hidden ----
+// ---- the found-files note: spoken with the Found button on screen, shown with it hidden ----
 const foundNote = h.foundNote ?? (() => undefined);
-check('note: with the Files button on screen it is only spoken, whatever the switch says', foundNote({ showFilesButton: true, sayFilesFound: true }) === 'spoken' && foundNote({ showFilesButton: true, sayFilesFound: false }) === 'spoken');
+check('note: with the Found button on screen it is only spoken, whatever the switch says', foundNote({ showFilesButton: true, sayFilesFound: true }) === 'spoken' && foundNote({ showFilesButton: true, sayFilesFound: false }) === 'spoken');
 check('note: with the button hidden it shows, and the switch turns it off', foundNote({ showFilesButton: false, sayFilesFound: true }) === 'shown' && foundNote({ showFilesButton: false, sayFilesFound: false }) === null);
 
 // ---- Kotlin and screen wiring (source checks) ----
@@ -253,13 +253,13 @@ check('view: offline maps to the offline kind for lookups, connects and IO, and 
 check('kotlin: fallback hosts live for the app session (companion set)', /private val httpsFallbackHosts[\s\S]{0,120}newSetFromMap/.test(view));
 check('kotlin: the crash rebuild resets history and the upgrade', /history\.clear\(\)[\s\S]{0,80}upgrade = null/.test(view));
 check('screen: an untapped download does not open the save sheet', /if \(!opensSaveSheet\(e\.tapped\)\) \{[\s\S]{0,400}DOWNLOAD_HELD_NOTICE[\s\S]{0,200}return;/.test(screen));
-check('screen: what a page raises while the Files list is open is said in the list, not behind it', (() => {
+check('screen: what a page raises while the Found list is open is said in the list, not behind it', (() => {
   const raised = screen.slice(screen.indexOf('onDownloadRequest: (id, e) =>'), screen.indexOf('onPopupBlocked: (id, e) =>'));
   const newTab = screen.slice(screen.indexOf('const openTabChecked = useCallback('), screen.indexOf('// Loads an address in the active tab.'));
   return raised.length > 0 && !/showNotice\(/.test(raised + newTab) && (raised + newTab).match(/\bsay\(/g)?.length === 8;
 })());
-check('Files list: a note whose action ends goes with it', /expiresAt\?: number/.test(read('components/browser/useTrayNotes.ts')) && /setTimeout\(\(\) => end\(note\), Math\.max\(0, note\.expiresAt - Date\.now\(\)\)\)/.test(read('components/browser/useTrayNotes.ts')));
-/** Runs the real hook behind the Files list's messages. `told` is every ordinary notice it raised, in order. */
+check('Found list: a note whose action ends goes with it', /expiresAt\?: number/.test(read('components/browser/useTrayNotes.ts')) && /setTimeout\(\(\) => end\(note\), Math\.max\(0, note\.expiresAt - Date\.now\(\)\)\)/.test(read('components/browser/useTrayNotes.ts')));
+/** Runs the real hook behind the Found list's messages. `told` is every ordinary notice it raised, in order. */
 function trayNotes() {
   const ts = require('typescript');
   const js = ts.transpileModule(read('components/browser/useTrayNotes.ts'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
@@ -280,7 +280,7 @@ function trayNotes() {
   const draw = (open) => { for (let i = 0; i < 3; i++) { at = 0; effects = []; out = exports.useTrayNotes(open); effects.forEach((run) => run()); } return out; };
   return { draw, told, clock };
 }
-check('Files list: the same words waiting twice are said once, and a button is never dropped', (() => {
+check('Found list: the same words waiting twice are said once, and a button is never dropped', (() => {
   const t = trayNotes();
   const { say, end } = t.draw(true);
   for (let i = 0; i < 10; i++) say({ message: 'held' }, 6000);
@@ -290,7 +290,7 @@ check('Files list: the same words waiting twice are said once, and a button is n
   for (let n = t.draw(true).note; n; n = t.draw(true).note) { seen.push(n.message); end(n); }
   return seen.join() === 'held,failed,failed';
 })());
-check('Files list: closing it tells what was never in view, and nothing twice', (() => {
+check('Found list: closing it tells what was never in view, and nothing twice', (() => {
   const t = trayNotes();
   const { say, noteSeen } = t.draw(true);
   const [read, busy] = [{ message: 'read' }, { message: 'adding', busy: true }];
@@ -303,8 +303,8 @@ check('Files list: closing it tells what was never in view, and nothing twice', 
   // The one that failed takes the screen, so the others wait behind it; none replaces another.
   return t.told.map((n) => n.message).join() === 'failed,drm,open Files' && t.told[2].actionLabel === 'Open' && t.told.slice(1).every((n) => n.wait === true && !n.error);
 })());
-check('Files list: the list says which message was in view, and a held download has words for a closed list', /told\.current\.add\(inView\);\s*onNoteSeen\?\.\(inView\);/.test(read('components/browser/FoundTray.tsx')) && /onNoteSeen=\{noteSeen\}/.test(screen) && /say\(trayOpen \? \{ message: DOWNLOAD_HELD_LISTED, closed: held \} : held, 6000\)/.test(screen));
-check('Files list: two messages with a button are both told, and a Retry only as long as it works', (() => {
+check('Found list: the list says which message was in view, and a held download has words for a closed list', /told\.current\.add\(inView\);\s*onNoteSeen\?\.\(inView\);/.test(read('components/browser/FoundTray.tsx')) && /onNoteSeen=\{noteSeen\}/.test(screen) && /say\(trayOpen \? \{ message: DOWNLOAD_HELD_LISTED, closed: held \} : held, 6000\)/.test(screen));
+check('Found list: two messages with a button are both told, and a Retry only as long as it works', (() => {
   const t = trayNotes();
   const { say } = t.draw(true);
   const button = { keep: true, actionLabel: 'Retry', onAction() {} };

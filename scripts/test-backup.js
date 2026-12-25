@@ -124,7 +124,7 @@ async function main() {
   check('a boolean named like a secret survives (Block cookies from other sites off stays off)', b.prefs['maglev.browser.prefs.v1'].blockThirdPartyCookies === false);
   const { normalizeBrowserPrefs } = await import('../utils/prefs/browser.ts');
   const browserBack = normalizeBrowserPrefs(b.prefs['maglev.browser.prefs.v1']);
-  check('Show Files button and Say when files are found come back as they were saved', browserBack.showFilesButton === false && browserBack.sayFilesFound === false);
+  check('Show Found button and Say when files are found come back as they were saved', browserBack.showFilesButton === false && browserBack.sayFilesFound === false);
   check('a string named like a secret is still dropped', b.prefs['maglev.browser.prefs.v1'].cookieNote === undefined);
   check('scrubSecrets keeps booleans and numbers, drops strings and objects', JSON.stringify(F.scrubSecrets({ blockThirdPartyCookies: false, maxTokens: 5, apiKey: 'k', tokensUsed: { a: 1 } })) === '{"blockThirdPartyCookies":false,"maxTokens":5}');
   check('torznab URL keeps its non-secret query', text.includes('t.example/api?t=search'));

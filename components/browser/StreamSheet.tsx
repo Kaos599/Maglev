@@ -23,6 +23,7 @@ import { SaveToCard } from '../add/SaveToCard';
 import { useSaveTo } from '../add/useSaveTo';
 import { saveOptions } from '../../utils/saveChoice';
 import { pageUrlOption } from './pageUrlOption';
+import { noteStarted } from './foundButtonMarks';
 import { audioLabel, audioTracksFor, buildSelection, defaultAudio, isAudioOnly, needsAudioPicker, pickStreamVariant, qualityLabel } from './streamChoice';
 import { preferredStreamName } from './defaultName';
 import { getBrowserPrefs } from '../../utils/prefs/browser';
@@ -248,6 +249,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
         stream: selection,
         ...(queued ? { paused: true, queued: true } : {}),
       });
+      if (res.ok) noteStarted(res.id, it.pageUrl || pageUrl);
       if (mine !== token.current) return;
       if (res.ok) {
         haptic('commit');

@@ -1480,7 +1480,7 @@ async function main() {
     check('missing, unreadable, zero or past: the usual break', [undefined, 'soon', '0', '-5', 'Tue, 01 Jan 2019 00:00:00 GMT'].every((v) => wait(v) === s.REST_MS) && s.REST_MS >= 10_000);
     check('a huge one is cut', wait('999999999') === s.REST_MAX_MS && wait('Tue, 01 Jan 2080 00:00:00 GMT') === s.REST_MAX_MS && s.REST_MAX_MS > s.REST_MS && s.REST_MAX_MS <= 3_600_000);
 
-    // The lookups of the Files list, with the real request rules, a clock moved by hand and one busy server.
+    // The lookups of the Found list, with the real request rules, a clock moved by hand and one busy server.
     const ts = require('typescript');
     const js = ts.transpileModule(read('components/browser/useFoundSize.ts'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
     const asks = [];

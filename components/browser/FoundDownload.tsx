@@ -21,6 +21,7 @@ import { SaveToCard } from '../add/SaveToCard';
 import { useSaveTo } from '../add/useSaveTo';
 import { saveOptions } from '../../utils/saveChoice';
 import { pageUrlOption } from './pageUrlOption';
+import { noteStarted } from './foundButtonMarks';
 import { getBrowserPrefs } from '../../utils/prefs/browser';
 import { browserTag, statsOption } from '../../utils/stats/tag';
 import { foundMediaType, playlistKind, preferredFoundFileName } from './defaultName';
@@ -295,6 +296,7 @@ export function FoundDownloadSheet({
         ...saveOptions(save.target),
         ...(queued ? { paused: true, queued: true } : {}),
       });
+      if (res.ok) noteStarted(res.id, t.pageUrl);
       if (mine !== token.current) return;
       if (res.ok) {
         haptic('commit');

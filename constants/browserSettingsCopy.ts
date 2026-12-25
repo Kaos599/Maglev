@@ -151,10 +151,10 @@ export const browserSettingsCopy = {
     namePage: 'Name found files after the page',
     namePageSubtitle: "When a file's own name means nothing.",
     sayFound: 'Say when files are found',
-    sayFoundSubtitle: 'A short note over the page, only while the Files button is off.',
-    filesButton: 'Show Files button',
-    filesButtonPlace: 'Files button place',
-    filesButtonPlaceCaption: 'Also moves the downloading chip, even with the button off.',
+    sayFoundSubtitle: 'A short note over the page, only while the Found button is off.',
+    filesButton: 'Show Found button',
+    filesButtonPlace: 'Found button place',
+    filesButtonPlaceCaption: 'The note about found files shows there too, even with the button off.',
     filesButtonPlaces: {
       'top-left': 'Top left',
       'top-right': 'Top right',
@@ -163,7 +163,7 @@ export const browserSettingsCopy = {
       'bottom-left': 'Bottom left',
       'bottom-right': 'Bottom right',
     },
-    filesButtonSubtitle: "Floats over web pages. Hold and drag to move it, or choose a place below. Files is always in the page's ⋮ menu too.",
+    filesButtonSubtitle: "Floats over web pages. Hold and drag to move it, or choose a place below. Found is always in the page's ⋮ menu too.",
   },
   sites: {
     search: 'Search sites',
