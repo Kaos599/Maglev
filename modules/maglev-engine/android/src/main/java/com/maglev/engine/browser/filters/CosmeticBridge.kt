@@ -22,8 +22,10 @@ import org.json.JSONObject
  * so `ScriptletsFirst` holds. The generic hider and the procedural runner go in an isolated world when the WebView has
  * one and talk through [onWorldMessage]; otherwise they run inside the start script and call [hiddenIds].
  *
- * Every answer is judged by the page the WebView shows, never by the frame's own address (`FrameOrigin`): the top
- * frame by its own address (it is the page), any other frame by [BridgePage.host]. Each question reads [page] once, so
+ * Whether a frame gets anything is judged by the page the WebView shows, never by the frame's own address
+ * (`FrameOrigin`): the top frame by its own address (it is the page), any other frame by [BridgePage.host]. Whose rules it
+ * gets is the other way round. They are those of the address the frame sends, because the page the view shows can still be
+ * the one before, and is not the site a frame inside an ad belongs to (`RightRules`). Each question reads [page] once, so
  * it never mixes two pages. [BridgePage.blocking] is the same switch the network check uses, so a site in Allowed sites,
  * an exempt visit and the main switch all give an empty answer (`OffMeansOff`).
  *
@@ -147,56 +149,29 @@ class CosmeticBridge(
         val uri = try { Uri.parse(url) } catch (_: Exception) { return UrlAnswer.NONE }
         val scheme = uri.scheme?.lowercase()
         val asker = page()
-        val host: String?
-        val lookupUrl: String
-        val key: String
-        val budgetHost: String
-        when {
-            scheme == "http" || scheme == "https" -> {
-                // The top frame is the page; any other frame is judged by the page the WebView shows.
-                host = if (top) uri.host else asker.host
-                lookupUrl = url
-                key = "$scheme://${uri.authority}${uri.path.orEmpty()}"
-                budgetHost = uri.host.orEmpty()
-            }
-            !top && scheme == "about" && uri.schemeSpecificPart?.lowercase().let { it == "blank" || it == "srcdoc" } -> {
-                // Blank and srcdoc subframes inherit the top page's host, lookup URL and cache key
-                // (never cache under "about:blank", which would collide across all sites).
-                val page = asker.host ?: return UrlAnswer.NONE
-                host = page
-                lookupUrl = "https://$page/"
-                key = lookupUrl
-                budgetHost = page
-            }
-            !top && scheme == "data" -> {
-                // Opaque data: subframes get safety hooks only (no top-page scriptlets, CSS or hider).
-                val page = asker.host ?: return UrlAnswer.NONE
-                return if (asker.blocking(page)) UrlAnswer(CHECKS_ONLY, stylesGiven = false, notYet = false) else UrlAnswer.NONE
-            }
-            // Top-level about: and data: navigations never inherit the previous page's host.
-            else -> return UrlAnswer.NONE
-        }
-        val on = host != null && asker.blocking(host)
+        if (scheme != "http" && scheme != "https") return noAddress(asker, top)
+        val on = isOn(asker, top, uri.host)
+        val key = "$scheme://${uri.authority}${uri.path.orEmpty()}"
         val serial = FilterStore.engineSerial
         val cache = caches.of(asker.privatePage)
-        // Only a lookup is charged, to the host the lookup uses.
-        val reply = if (on) cache.get(serial, key) ?: lookUp(lookupUrl, budgetHost, bucket, asker, cache, serial, key) else EMPTY
+        // Only a lookup is charged, to the host the address names.
+        val reply = if (on) cache.get(serial, key) ?: lookUp(url, uri.host.orEmpty(), bucket, asker, cache, serial, key) else EMPTY
         if (bucket == LookupBucket.URL) cache.given.note(serial, key, reply != null && reply != EMPTY)
         return UrlAnswer(reply ?: EMPTY, stylesGiven = cache.given.has(serial, key), notYet = reply == null)
     }
 
-    /** A fresh answer for [lookupUrl], or null when there is none for now: the allowance is spent, or no engine is ready. */
+    /** A fresh answer for [url], or null when there is none for now: the allowance is spent, or no engine is ready. */
     private fun lookUp(
-        lookupUrl: String,
-        budgetHost: String,
+        url: String,
+        host: String,
         bucket: LookupBucket,
         asker: BridgePage,
         cache: CosmeticCache,
         serial: Long,
         key: String,
     ): String? {
-        if (!takeLookup(bucket, budgetHost)) return null
-        val raw = FilterStore.cosmetic(lookupUrl) ?: return null
+        if (!takeLookup(bucket, host)) return null
+        val raw = FilterStore.cosmetic(url) ?: return null
         val reply = shape(raw, asker)
         // The engine moved while this answer was built: it belongs to the old one, so it isn't kept.
         if (FilterStore.engineSerial == serial) cache.put(serial, key, reply)
@@ -315,6 +290,22 @@ class CosmeticBridge(
          */
         internal fun spentFallback(page: String, host: String, whenSpent: Boolean): Boolean =
             whenSpent && !(LocalHost.isLanHost(page) && LocalHost.isLanHost(host))
+
+        /**
+         * Whether blocking is on for a frame at [ownHost]. The top frame is the page. Any other frame is judged by the page the
+         * WebView shows, so an ad on a site that is switched off is left alone too.
+         */
+        internal fun isOn(asker: BridgePage, top: Boolean, ownHost: String?): Boolean {
+            val host = if (top) ownHost else asker.host
+            return host != null && asker.blocking(host)
+        }
+
+        /**
+         * The answer for a frame that has no web address to go by, such as a `data:` one. It belongs to no site, so it gets no
+         * rules, but its sockets, beacons and frames are still asked about. A top page like that gets nothing.
+         */
+        internal fun noAddress(asker: BridgePage, top: Boolean): UrlAnswer =
+            UrlAnswer(if (isOn(asker, top, ownHost = null)) CHECKS_ONLY else EMPTY, stylesGiven = false, notYet = false)
 
         /**
          * What the start script gets for [a]. A page can spend the allowance itself and then open an address of its own that

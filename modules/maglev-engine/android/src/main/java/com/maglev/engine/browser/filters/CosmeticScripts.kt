@@ -232,6 +232,28 @@ object CosmeticScripts {
   }
 """
 
+    /**
+     * The address a frame is looked up with. A blank frame (`about:blank`, `srcdoc`, `blob:`) has none, so it goes by the
+     * page that wrote it. The frame works that out itself: Maglev only knows the page the WebView shows, which is not the
+     * parent of a frame inside an ad and may still be the page before. A sandboxed blank frame may read neither its parent
+     * nor an origin of its own, but the browser names its parent in `ancestorOrigins`. A `data:` frame sends its scheme only:
+     * it belongs to no site, and the whole of it can be longer than a question may be.
+     */
+    private const val FRAME_ADDRESS = """
+  function frameAddress() {
+    var web = /^https?:/i, w = window, u = location.href;
+    if (web.test(u) || window.top === window) return u;
+    if (!/^(about|blob):/i.test(u)) return location.protocol;
+    try {
+      while (!web.test(u) && w.parent !== w) { w = w.parent; u = w.location.href; }
+    } catch (e) {}
+    if (web.test(u)) return u;
+    var o = self.origin;
+    if (!web.test(o)) o = (location.ancestorOrigins || [])[0];
+    return web.test(o) ? o + '/' : location.protocol;
+  }
+"""
+
     /** Adds CSS to the document: a constructed stylesheet, or a `<style>` element where those aren't available. */
     private const val SHEET = """
   function addSheet(css) {
@@ -381,7 +403,9 @@ object CosmeticScripts {
         append("    var b = window.$BRIDGE_NAME;\n")
         append("    if (!b || typeof b.forUrl !== 'function') return;\n")
         append("    var top = false; try { top = window.top === window; } catch (e) {}\n")
-        append("    var r = JSON.parse(b.forUrl(location.href, top));\n")
+        append("  ")
+        append(FRAME_ADDRESS)
+        append("    var r = JSON.parse(b.forUrl(frameAddress(), top));\n")
         // An empty answer ({}: blocking is off for the page, or nothing is ready) carries no `generichide`.
         append("    if (!r || typeof r.generichide !== 'boolean') return;\n")
         append("  ")
@@ -476,13 +500,14 @@ object CosmeticScripts {
      */
     fun isolated(): String = buildString {
         append("(function(){\n  try {\n    var h = window.$WORLD_OBJECT;\n    if (!h) return;\n")
+        append(FRAME_ADDRESS)
         append(SHEET)
         append(HIDER_BODY)
         append(ISOLATED_SCRIPTLETS)
         append(
             """
     var waiting = {}, seq = 0, started = false;
-    var page = location.href, waits = [1000, 4000, 11000];
+    var page = frameAddress(), waits = [1000, 4000, 11000];
     function init() { h.postMessage(JSON.stringify({ t: 'init', url: page })); }
     h.onmessage = function (ev) {
       var m; try { m = JSON.parse(ev.data); } catch (e) { return; }
