@@ -231,7 +231,7 @@ This needs androidx.webkit 1.16 or later (we have 1.14.0). The bump lands with p
 
 Before the phase 2 page model is approved, a spike on a phone answers what the docs don't:
 - whether the `addJavascriptInterface` object exists when the start script runs, in every frame;
-- whether `about:blank`, `srcdoc` and `data:` frames match `allowedOriginRules`, and what `location.href` gives `forUrl` in an opaque-origin frame (answered on WebView 149 with `/frames` in `scripts/device/anti-adblock-fixture.js`: `srcdoc` frames get the start script, sandboxed ones with `allow-scripts` too; a frame that keeps the empty document it began with, is filled with `document.open()`, or loads `about:blank?x` doesn't, so the page around takes care of those);
+- whether `about:blank`, `srcdoc` and `data:` frames match `allowedOriginRules`, and what `location.href` gives `forUrl` in an opaque-origin frame (answered on WebView 149 with `/frames` in `scripts/device/anti-adblock-fixture.js`: `srcdoc` frames get the start script, sandboxed ones with `allow-scripts` too; a frame that keeps the empty document it began with, is filled with `document.open()`, or loads `about:blank?x` doesn't, so the isolated world of the page around hides the ads in those, and nothing checks their sockets and beacons);
 - whether a JavaScript interface object is reachable from an isolated world.
 
 Known and accepted: `forUrl` is the bridge's one method, and any frame can call it with any URL, so a page can read the public list data for other sites. It never returns anything else.

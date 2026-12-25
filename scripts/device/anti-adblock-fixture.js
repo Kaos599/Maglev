@@ -73,9 +73,10 @@ const CHECKS = {
     title: 'Frames the page writes itself',
     // What was blocked in each frame: "site" and "friend" are a rule of that site, "generic" one for every site. The nested
     // one is written by the other site, so it must get that site's rules and none of this one's.
-    // still may run no script of its own, so it opens no socket and the page looks at it from outside.
+    // still may run no script of its own, so it opens no socket and the page looks at it from outside. The start script
+    // doesn't reach blank, written and query, so nothing checks their sockets. The page around hides the ads there.
     on: {
-      blank: 'site generic socket', written: 'site generic socket', query: 'site generic socket', srcdoc: 'site generic socket',
+      blank: 'site generic', written: 'site generic', query: 'site generic', srcdoc: 'site generic socket',
       boxed: 'site generic socket', still: 'site generic', nested: 'friend generic socket', leaks: '',
     },
     off: { blank: 'nothing', written: 'nothing', query: 'nothing', srcdoc: 'nothing', boxed: 'nothing', still: 'nothing', nested: 'nothing' },

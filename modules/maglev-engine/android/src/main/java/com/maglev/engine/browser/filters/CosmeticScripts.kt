@@ -465,7 +465,7 @@ object CosmeticScripts {
      * message, and the empty document a frame begins with is there before that message; `document.open()` keeps it. In a
      * sandbox without scripts the isolated world runs, but WebView binds no message object there. So the isolated world of
      * the page around puts the styles in and runs the hider on their documents. `rules(cb)` gives the page's own rules,
-     * which are a blank frame's too, and `ask` is the hider's question.
+     * which are a blank frame's too, and `ask` is the hider's question. Scriptlets and socket checks don't get in this way.
      *
      * A frame on its way to a web address is left alone, and so is one the page may not read.
      */
