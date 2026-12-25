@@ -8475,6 +8475,13 @@ def both_themes(run, name, text):
         picture(run, '%s-%s' % (name, word), '%s, %s theme' % (text, word), settle=2)
 
 
+def front_tab(p):
+    """The address of the browser's tab in front, as Maglev saved it, or None."""
+    saved = pages_and_tabs(p)
+    active = str(saved['active'][0][0]) if saved['active'] else None
+    return next((tab[1] for tab in saved['tabs'] if str(tab[0]) == active), None)
+
+
 def opens_in_browser(run, site, path):
     """Taps the button under the line. The browser may already hold the pass of the check: then the page comes at once."""
     p, since = run.phone, time.time()
@@ -8482,7 +8489,10 @@ def opens_in_browser(run, site, path):
     p.wait(lambda: site.loaded(since), 60, 'page of %s in the browser' % site.source)
     p.wait(lambda: 'brows' in route_of(p), 30, 'browser in front')
     time.sleep(6)
-    run.check(site.loaded(since)[0] == path, 'Open %s opens %s in the browser' % (site.source, path), site.told(since))
+    # A browser that was open before loads the page of its old tab again, at the same moment: the tab in front tells.
+    front = front_tab(p)
+    run.check(path in site.loaded(since) and front == site.base + path, 'Open %s opens %s in the browser' % (site.source, path),
+              'in front: %s; %s' % (front, site.told(since)))
     run.check(len(site.loaded(since)) <= 2 and not site.asked(since), 'the browser stays on the page of %s' % site.source, site.told(since))
     picture(run, 'af-browser' + ('' if '?' in path else '-settings'), '%s in the browser, a page of the test' % site.source)
 
@@ -8537,7 +8547,11 @@ def check_in_settings(run, sites):
         p.wait(lambda: site.asked(since, True), 60, 'question to %s after its check' % site.source, every=0.3)
         if takes:
             p.wait(lambda: not marked(), 30, 'end of the mark of ' + site.source)
-            run.check(p.offered(re.compile('^%s, priority ' % re.escape(site.source)), 30), 'in Settings: the source is under On once it answered')
+            try:  # On comes after the settings of search, below the edge of the screen
+                row = p.scroll_to(re.compile('^%s, priority ' % re.escape(site.source)), PKG)
+            except Failed:
+                row = None
+            run.check(row, 'in Settings: the source is under On once it answered')
         else:
             p.see(re.compile(re.escape(site.source + STILL_REFUSES)), 60)
             run.check(marked(), 'in Settings: the mark stays while the source refuses')
