@@ -7565,7 +7565,9 @@ def what_it_can(run, site):
     major = int(version.split('.')[0]) if version else None
     since = visit(run, ad_page('/requests'))
     p.wait(lambda: site.results(since, '/requests'), 90, 'result of /requests', every=0.3)
-    site.bridge = site.results(since, '/requests')[-1][3].get('friendOn') != 'no bridge'
+    # An older WebView gets the script from the page's start on, too late to be held to, though it can win the race here.
+    in_page = site.results(since, '/requests')[-1][3].get('friendOn') != 'no bridge'
+    site.bridge = in_page and (major is None or major >= START_SCRIPT)
     run.check(site.bridge or major is not None and major < START_SCRIPT, "Maglev's start script is in the page unless WebView is too old for one", 'WebView %s' % version)
     site.apart = site.bridge and (major is None or major >= SCRIPT_APART)
     if not site.apart:
