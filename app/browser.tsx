@@ -1830,8 +1830,10 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const pageUrl = page?.url ?? tab?.url ?? '';
   const pageTitle = page?.title ?? tab?.title ?? '';
   const isWebPage = /^https?:\/\//i.test(page?.url ?? '');
-  // Hidden where it would do nothing: with every site's cookies allowed, and in a sign-in tab, which has them on.
-  const cookieSwitch = pageHost !== '' && isWebPage && prefs.blockThirdPartyCookies && !isOpenedUp(activeId);
+  // Hidden where it would do nothing: with every site's cookies allowed, and on a page opened for a check or a sign-in,
+  // which has them on. Hidden on every page of a download while private browsing is on: its tab is a normal one, so the
+  // choice would go to the saved list and stay after private browsing ends.
+  const cookieSwitch = pageHost !== '' && isWebPage && prefs.blockThirdPartyCookies && !isOpenedUp(activeId) && (privateTab || !prefs.privateBrowsing);
   const savedHere = pageUrl ? findBookmark(bookmarks, pageUrl) : undefined;
   // The Site settings row's live summary: "Ads blocked · Pop-ups: Ask · 3 blocked here".
   const blockedHereTotal = blocked + popupsBlockedHere;
