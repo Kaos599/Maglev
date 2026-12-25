@@ -210,8 +210,8 @@ impl MaglevEngine {
                         // A full disk is a health state, not an error.
                         m.health = Some(HEALTH_STORAGE_FULL.to_string());
                         m.paused_by = Some(HEALTH_STORAGE_FULL.to_string());
-                    } else if code == ErrorCode::Permission && crate::folder_access::must_wait(h.output_folder()) {
-                        hold_for_access(m);
+                    } else if let Some(why) = shut(h.output_folder()).filter(|w| *w == Shut::Card || code == ErrorCode::Permission) {
+                        hold_for_storage(m, why);
                     } else {
                         m.last_error = Some(ErrorInfo { code, message });
                     }
@@ -477,8 +477,12 @@ impl MaglevEngine {
                 if m.health.is_none() && is_access_stop(&stats, h.output_folder()) {
                     hold_for_access(m);
                 }
+                // And for a card that was pulled out, whatever the write that failed said.
+                if m.health.is_none() && rq == RqState::Error && crate::http_dl::rules::card_is_out(h.output_folder()) {
+                    hold_for_storage(m, Shut::Card);
+                }
                 let errored = m.last_error.is_some()
-                    || (rq == RqState::Error && m.health.as_deref() != Some(HEALTH_STORAGE_FULL) && !waits_for_access(m));
+                    || (rq == RqState::Error && m.health.as_deref() != Some(HEALTH_STORAGE_FULL) && !waits_for_storage(m));
                 // Kept in step with the settings every pass, so librqbit refuses upload the moment it finishes.
                 h.set_maglev_no_seed(stops_when_done(m.stop_when_done, cfg.stop_when_done));
                 if matches!(rq, RqState::Live | RqState::Paused) {

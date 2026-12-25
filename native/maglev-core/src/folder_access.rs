@@ -68,6 +68,21 @@ fn waits(folder: &Path, access_off: bool) -> bool {
     access_off && closed_root(folder).is_some_and(|root| root.is_dir()) && write_refused(folder)
 }
 
+pub fn access_off() -> bool {
+    #[cfg(test)]
+    if tests::any_shared() {
+        return true;
+    }
+    ACCESS_OFF.load(Ordering::SeqCst)
+}
+
+/// True when the access is off and Android won't open this file, which is there, for writing.
+pub fn file_refused(path: &Path) -> bool {
+    access_off()
+        && matches!(std::fs::OpenOptions::new().read(true).write(true).open(path), Err(e) if e.kind() == ErrorKind::PermissionDenied)
+        && path.is_file()
+}
+
 /// How long `must_wait_lately` keeps an answer. Each try is a file that Android's media library sees.
 const KEPT: Duration = if cfg!(test) { Duration::ZERO } else { Duration::from_secs(5) };
 
@@ -109,6 +124,10 @@ pub(crate) mod tests {
     /// A folder that stands for the phone's shared storage. Closed, files that are there can still be read and written
     /// and a new one is refused, which is what Android does when the access is taken away.
     pub(crate) struct Shared(PathBuf);
+
+    pub(crate) fn any_shared() -> bool {
+        !SHARED.lock().is_empty()
+    }
 
     impl Shared {
         pub(crate) fn new(dir: &Path) -> Self {

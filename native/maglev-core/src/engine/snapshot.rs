@@ -10,8 +10,8 @@ impl MaglevEngine {
         let rq = rq_state(stats);
         let error = if let Some(e) = &m.last_error {
             Some(e.clone())
-        } else if rq == RqState::Error && m.health.as_deref() != Some(HEALTH_STORAGE_FULL) && !waits_for_access(m) {
-            // A full disk is a health state, not an error.
+        } else if rq == RqState::Error && m.health.as_deref() != Some(HEALTH_STORAGE_FULL) && !waits_for_storage(m) {
+            // A full disk is a health state, not an error, and so is a folder that is closed for now.
             let (code, message) = classify_runtime_error(stats.error.as_deref().unwrap_or(""));
             Some(ErrorInfo { code, message })
         } else {
@@ -224,16 +224,33 @@ impl MaglevEngine {
     }
 
     pub(super) fn pending_snapshot(&self, id: &str, m: &TorrentMeta, p: &PendingAdd) -> Snapshot {
-        self.inactive_snapshot(
+        let mut row = self.inactive_snapshot(
             id, m, p.name.clone().unwrap_or_else(|| "Getting torrent info".to_string()),
             p.output_folder.clone().unwrap_or_else(|| self.default_dir.to_string_lossy().into_owned()),
             p.total_bytes, p.error.clone(),
-        )
+        );
+        Self::show_storage_wait(&mut row, m);
+        row
+    }
+
+    /// A row outside the session that waits for its folder is stopped and says for what. It is no failed one.
+    fn show_storage_wait(row: &mut Snapshot, m: &TorrentMeta) {
+        if !waits_for_storage(m) {
+            return;
+        }
+        row.state = TorrentState::Paused;
+        row.paused_by = m.paused_by.clone().or_else(|| m.health.clone());
+        row.resolving_secs = None;
+        row.error = waits_for_access(m).then(|| {
+            let e = access_off_error();
+            ErrorInfo { code: e.code, message: e.message }
+        });
     }
 
     fn deferred_snapshot(&self, id: &str, m: Option<&TorrentMeta>, folder: &std::path::Path) -> Snapshot {
         let m = m.cloned().unwrap_or_default();
-        let name = m.pending.as_ref().and_then(|p| p.name.clone())
+        let name = m.saved_name.clone().filter(|n| !n.is_empty())
+            .or_else(|| m.pending.as_ref().and_then(|p| p.name.clone()))
             .or_else(|| folder.file_name().and_then(|s| s.to_str()).map(|s| format!("Torrent in {s}")))
             .unwrap_or_else(|| "Saved torrent".into());
         let error = ErrorInfo {
@@ -245,6 +262,7 @@ impl MaglevEngine {
         // Only a loaded torrent can say it may be shared.
         row.private_discovery = true;
         row.taking_over = false;
+        Self::show_storage_wait(&mut row, &m);
         row
     }
 

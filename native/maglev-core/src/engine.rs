@@ -415,6 +415,8 @@ enum AddOutcome {
     /// Held for the user's folder choice (`hold_for_choice`): an earlier install's files are in its folder,
     /// and nothing was added to the session.
     Held,
+    /// Its folder is closed for now (`wait_for_folder`): a saved record waits, and nothing was added to the session.
+    Waiting,
 }
 
 // Android's Pause all callers must be able to record a tap even during a metadata checkpoint.
@@ -901,13 +903,30 @@ fn lost_while_closed_all(session_dir: &Path, meta: &MetaStore) -> Vec<(String, I
     out
 }
 
-/// The torrents in the saved session whose folder `must_wait` answers for. Folders side by side that Android treats
-/// alike are asked once: a write test in shared storage goes through Android's media library.
-fn waiting_for_folder(session_dir: &Path, must_wait: impl Fn(&Path) -> bool) -> Vec<(String, Id20)> {
+/// Why nothing can be written in a folder now, though it may open again by itself.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Shut {
+    /// Android refuses, until Maglev is given access to all files.
+    Access,
+    /// The card is out.
+    Card,
+}
+
+fn shut(folder: &Path) -> Option<Shut> {
+    if crate::http_dl::rules::card_is_out(folder) {
+        Some(Shut::Card)
+    } else {
+        crate::folder_access::must_wait(folder).then_some(Shut::Access)
+    }
+}
+
+/// The torrents in the saved session whose folder `shut` answers for, with the answer. Folders side by side that Android
+/// treats alike are asked once: a write test in shared storage goes through Android's media library.
+fn waiting_for_folder<T: Copy>(session_dir: &Path, shut: impl Fn(&Path) -> Option<T>) -> Vec<(String, Id20, T)> {
     let Ok(raw) = std::fs::read(session_dir.join("session.json")) else { return Vec::new() };
     let Ok(db) = serde_json::from_slice::<serde_json::Value>(&raw) else { return Vec::new() };
     let Some(torrents) = db.get("torrents").and_then(|t| t.as_object()) else { return Vec::new() };
-    let mut asked: HashMap<(PathBuf, bool), bool> = HashMap::new();
+    let mut asked: HashMap<(PathBuf, bool), Option<T>> = HashMap::new();
     let mut out = Vec::new();
     for st in torrents.values() {
         let Some(id) = st.get("info_hash").and_then(|v| v.as_str()).map(str::to_ascii_lowercase) else { continue };
@@ -915,22 +934,67 @@ fn waiting_for_folder(session_dir: &Path, must_wait: impl Fn(&Path) -> bool) -> 
         let Some(folder) = st.get("output_folder").and_then(|v| v.as_str()).map(PathBuf::from) else { continue };
         // Download and a folder of the person's own can share a parent, and only one of them needs the access.
         let alike = (folder.parent().unwrap_or(&folder).to_path_buf(), crate::folder_access::needs_access(&folder));
-        if *asked.entry(alike).or_insert_with(|| must_wait(&folder)) {
-            out.push((id, hash));
+        if let Some(why) = *asked.entry(alike).or_insert_with(|| shut(&folder)) {
+            out.push((id, hash, why));
         }
     }
     out
 }
 
-/// Holds a torrent until Android lets Maglev make files in its folder again. A pause of yours and a stop at a seed limit stay.
-fn hold_for_access(m: &mut TorrentMeta) {
+/// The saved torrents with a file that Android won't open for writing while the access is off, with the torrent's name.
+/// Android 11 does that to files that Maglev made while it had the access, in Download too, where new files are allowed.
+fn refused_files(session_dir: &Path) -> Vec<(String, String)> {
+    if !crate::folder_access::access_off() {
+        return Vec::new();
+    }
+    let Ok(raw) = std::fs::read(session_dir.join("session.json")) else { return Vec::new() };
+    let Ok(db) = serde_json::from_slice::<serde_json::Value>(&raw) else { return Vec::new() };
+    let Some(torrents) = db.get("torrents").and_then(|t| t.as_object()) else { return Vec::new() };
+    let mut looks = START_CHECK_STAT_BUDGET;
+    torrents
+        .values()
+        .filter_map(|st| {
+            let id = st.get("info_hash").and_then(|v| v.as_str())?.to_ascii_lowercase();
+            let folder = st.get("output_folder").and_then(|v| v.as_str())?;
+            Some((refused_name(session_dir, &id, Path::new(folder), &mut looks)?, id))
+        })
+        .map(|(name, id)| (id, name))
+        .collect()
+}
+
+/// The name of a saved torrent if Android refuses one of its files in `folder`. `looks`: how many files may still be tried.
+fn refused_name(session_dir: &Path, id: &str, folder: &Path, looks: &mut usize) -> Option<String> {
+    let bytes = std::fs::read(session_dir.join(format!("{id}.torrent"))).ok()?;
+    let torrent = librqbit::torrent_from_bytes(&bytes).ok()?;
+    let info = torrent.info.data.validate().ok()?;
+    let refused = info.iter_file_details().filter(|d| !d.attrs().padding).any(|d| {
+        *looks > 0 && {
+            *looks -= 1;
+            crate::folder_access::file_refused(&folder.join(d.filename.to_string()))
+        }
+    });
+    let name = info.name().map(|n| n.into_owned()).unwrap_or_default();
+    refused.then_some(name)
+}
+
+/// Holds a torrent until its folder can be written again. A pause of yours and a stop at a seed limit stay.
+fn hold_for_storage(m: &mut TorrentMeta, why: Shut) {
     m.health = Some(HEALTH_STORAGE_UNAVAILABLE.to_string());
-    m.access_off = true;
+    m.access_off = why == Shut::Access;
     m.last_error = None;
     if m.paused_by.is_none() {
         m.paused_by = Some(HEALTH_STORAGE_UNAVAILABLE.to_string());
     }
     m.queued = false;
+}
+
+fn hold_for_access(m: &mut TorrentMeta) {
+    hold_for_storage(m, Shut::Access);
+}
+
+/// Does this torrent wait for its folder: the access to it, or its card?
+fn waits_for_storage(m: &TorrentMeta) -> bool {
+    m.health.as_deref() == Some(HEALTH_STORAGE_UNAVAILABLE)
 }
 
 /// Does this torrent wait for the access, and not for a card?
@@ -1112,16 +1176,27 @@ impl MaglevEngine {
             .collect();
         // Before any look at the files: a torrent that was moving on is put back where its files are whole.
         move_on::recover(&session_dir);
-        // A folder Android no longer lets Maglev write in: its files can look gone, so these torrents wait before the
-        // check for deleted files and are not counted by it. Kotlin lets them go once the folder works again.
-        let waiting = waiting_for_folder(&session_dir, crate::folder_access::must_wait);
-        for (id, hash) in &waiting {
-            hold.insert(*hash);
+        // A folder Android no longer lets Maglev write in, or a card that is out: the files can look gone, so these
+        // torrents wait before the check for deleted files and are not counted by it. Kotlin lets them go once the
+        // folder works again.
+        let mut waiting = waiting_for_folder(&session_dir, shut);
+        for (id, name) in refused_files(&session_dir) {
+            meta.update(&id, |m| m.saved_name = Some(name));
+            if let Some(hash) = Id20::from_str(&id).ok().filter(|_| !waiting.iter().any(|(w, ..)| *w == id)) {
+                waiting.push((id, hash, Shut::Access));
+            }
+        }
+        for (id, hash, why) in &waiting {
+            // With the card out no file can be read, and a torrent restored all the same would count its pieces as lost.
+            // Left out here it isn't restored, and it is loaded when the card is back.
+            if *why == Shut::Access {
+                hold.insert(*hash);
+            }
             meta.update(id, |m| {
                 // A torrent that already waits for a choice keeps it.
                 if m.health.as_deref().is_none_or(|h| [HEALTH_FILES_MISSING, HEALTH_STORAGE_FULL, HEALTH_STORAGE_UNAVAILABLE].contains(&h)) {
                     m.health = Some(HEALTH_STORAGE_UNAVAILABLE.to_string());
-                    m.access_off = true;
+                    m.access_off = *why == Shut::Access;
                     // A refused write before this start must not keep it stopped once the folder opens.
                     if m.last_error.as_ref().is_some_and(|e| e.code == ErrorCode::Permission) {
                         m.last_error = None;
@@ -1134,7 +1209,7 @@ impl MaglevEngine {
             });
         }
         let mut lost = lost_while_closed_all(&session_dir, &meta);
-        lost.retain(|(id, ..)| !waiting.iter().any(|(w, _)| w == id));
+        lost.retain(|(id, ..)| !waiting.iter().any(|(w, ..)| w == id));
         for (id, hash, files) in &lost {
             hold.insert(*hash);
             meta.update(id, |m| {
@@ -1257,7 +1332,8 @@ impl MaglevEngine {
                 )
             })?;
 
-        if session.has_deferred_restores() {
+        let failed = |id: &String| !waiting.iter().any(|(w, ..)| w == id);
+        if session.deferred_folders().iter().any(|(id, _)| failed(id)) {
             config_warning = Some(join_warnings(
                 config_warning.take(),
                 "Some torrents couldn’t load. Tap Retry or open the original .torrent file.".into(),
@@ -1350,6 +1426,11 @@ impl MaglevEngine {
         engine.restore_limits();
         engine.restore_trackers();
         engine.resume_pending_adds();
+        for (id, hash, _) in &waiting {
+            if let Some(h) = engine.find(*hash) {
+                engine.note_closed_files(id, &h);
+            }
+        }
         if periodic_tick {
             engine.start_tick_loop();
         }

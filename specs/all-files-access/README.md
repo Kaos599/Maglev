@@ -61,8 +61,8 @@ stateDiagram-v2
 | `Add`, for a link | `reserve_sorted_dir` in `http_dl/driver/duplicates.rs`, which adds it without a test write while the card is out. |
 | `Write`, for a link | `step_unsaved` in `http_dl/driver/dispatch.rs`: `Event::CardOut` and `Event::AccessOff` pause the link for storage. |
 | `Release`, for a link | `govern.rs`, which lets nothing go while the card is out. The part file is judged by `whose` in `publication.rs` before it is opened. |
-| `Add`, for a torrent | `install_resolved` in `engine/add.rs`, which saves it as a pending add (`hold_for_folder`) and opens no file. |
-| `Release`, for a torrent | `set_health` in `engine/health.rs`. A pending add runs the whole add with its look at the folder. A torrent that had its files asks through `run_gates` in `engine/gate.rs` when some of them changed. |
+| `Add`, for a torrent | `install_resolved` in `engine/add.rs`, which saves it as a pending add (`wait_for_folder`) and opens no file. |
+| `Release`, for a torrent | `set_health` in `engine/health.rs`. A pending add runs the whole add with its look at the folder (`go_on_held` in `engine/add.rs`). A torrent that had its files compares them with those noted when the folder closed (`turned_up`), and asks about the ones that changed. |
 | `Start`, for a torrent | The hold in `MaglevEngine::new` (`engine.rs`). |
 
 | Action | Code |

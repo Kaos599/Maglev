@@ -68,8 +68,13 @@ impl MaglevEngine {
                 waiting.insert(id);
                 continue;
             }
-            let gate: Vec<u32> = self.meta.lock().get(&id).map(|m| m.gate.clone()).unwrap_or_default();
+            let (gate, closed) = self.meta.lock().get(&id).map(|m| (m.gate.clone(), waits_for_storage(m))).unwrap_or_default();
             if gate.is_empty() {
+                continue;
+            }
+            // Its files can't be judged in a folder that is closed for now.
+            if closed {
+                waiting.insert(id);
                 continue;
             }
             let stats = h.stats();

@@ -216,7 +216,8 @@ impl MaglevEngine {
 
     fn resume_with(self: &Arc<Self>, id: &str, allow: bool) -> Result<Admitted, EngineError> {
         let (id, hash) = Self::parse_id(id)?;
-        if self.session.is_restore_deferred(&id) {
+        // One that waits for its folder is answered below: loading it now would only fail.
+        if self.session.is_restore_deferred(&id) && !self.meta.lock().get(&id).is_some_and(waits_for_storage) {
             self.retry_saved(&id, hash, None)?;
         }
         self.reject_if_moving(&id)?;

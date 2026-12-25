@@ -3773,10 +3773,10 @@ fn startup_holds_only_torrents_in_folders_that_must_wait() {
     let asked = std::cell::Cell::new(0);
     let mut held: Vec<String> = waiting_for_folder(&dir, |f| {
         asked.set(asked.get() + 1);
-        crate::folder_access::needs_access(f)
+        crate::folder_access::needs_access(f).then_some(())
     })
     .into_iter()
-    .map(|(id, _)| id)
+    .map(|(id, ..)| id)
     .collect();
     held.sort();
     std::fs::remove_dir_all(&dir).unwrap();
@@ -4658,17 +4658,164 @@ fn a_new_torrent_for_a_closed_folder_waits_for_the_access() {
         // Its files are made by the first bytes, and there is no peer to send any.
         until_row(&engine, &id, "goes on", |r| r["health"].is_null() && r["error"].is_null() && r["state"] == "DOWNLOADING");
 
-        // A torrent with an empty file is refused as a whole, with the reason, and leaves nothing behind.
+        // librqbit makes an empty file with the add itself, and still the torrent waits like the others.
         shared.close();
         let file = base.join("empty.torrent");
         let mut bytes = b"d4:infod5:filesld6:lengthi0e4:pathl5:e.bineed6:lengthi16384e4:pathl5:f.bineee4:name5:Empty12:piece lengthi16384e6:pieces20:".to_vec();
         bytes.extend_from_slice(&sha1_of(&[7; 16_384]));
         bytes.extend_from_slice(b"ee");
         std::fs::write(&file, bytes).unwrap();
-        assert_eq!(engine.add_torrent(&file.to_string_lossy(), &opts).unwrap_err().code, ErrorCode::AllFilesAccessOff);
-        assert_eq!(engine.list().unwrap()["torrents"].as_array().unwrap().len(), 1);
+        let id = engine.add_torrent(&file.to_string_lossy(), &opts).unwrap().id;
+        until_row(&engine, &id, "waits too", |r| r["error"]["code"] == "ALL_FILES_ACCESS_OFF" && r["state"] == "PAUSED" && r["name"] == "Empty");
+        engine.set_health(&id, "").unwrap();
+        until_row(&engine, &id, "still waits", |r| r["health"] == HEALTH_STORAGE_UNAVAILABLE);
+        shared.open();
+        engine.set_health(&id, "").unwrap();
+        until_row(&engine, &id, "goes on too", |r| r["health"].is_null() && r["error"].is_null() && r["state"] == "DOWNLOADING");
+        assert!(dl.join("Empty/e.bin").is_file());
     }
     engine.shutdown().unwrap();
+    drop(shared);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// The wait must not change what an add does: the type folder is chosen, and a file that is there by then is asked about.
+#[test]
+fn a_torrent_that_waited_is_sorted_and_asks_about_files_like_any_other() {
+    let (engine, base) = debrid_test_engine("access-sorted");
+    engine.set_transfers_allowed(true, STARTUP_HOLD).unwrap();
+    let dl = base.join("closed");
+    std::fs::create_dir_all(&dl).unwrap();
+    let shared = crate::folder_access::tests::Shared::new(&dl);
+    if shared.close() {
+        let opts = serde_json::json!({ "output_folder": dl.to_string_lossy(), "sort": true, "category": "videos" }).to_string();
+        let add = |n: u8| {
+            let file = base.join(format!("{n}.torrent"));
+            std::fs::write(&file, three_file_torrent(&std::array::from_fn(|i| vec![n + i as u8; 16_384]))).unwrap();
+            let id = engine.add_torrent(&file.to_string_lossy(), &opts).unwrap().id;
+            until_row(&engine, &id, "waits", |r| r["error"]["code"] == "ALL_FILES_ACCESS_OFF" && r["state"] == "PAUSED");
+            id
+        };
+        let (first, second) = (add(1), add(11));
+        shared.open();
+        engine.set_health(&first, "").unwrap();
+        until_row(&engine, &first, "goes on", |r| r["health"].is_null() && r["state"] == "DOWNLOADING");
+        let (_, hash) = MaglevEngine::parse_id(&first).unwrap();
+        let folder = engine.find(hash).unwrap().output_folder().to_path_buf();
+        assert!(folder.ends_with("Show") && folder.parent() != Some(dl.as_path()), "sorted: {}", folder.display());
+        engine.delete(&first, true).unwrap();
+
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("b.bin"), vec![99u8; 20_000]).unwrap();
+        engine.set_health(&second, "").unwrap();
+        until_row(&engine, &second, "asks", |r| r["health"] == HEALTH_FILES_FOREIGN || r["health"] == HEALTH_FILES_MISMATCH);
+        assert_eq!(std::fs::read(folder.join("b.bin")).unwrap(), vec![99u8; 20_000]);
+    }
+    engine.shutdown().unwrap();
+    drop(shared);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// Another app can write at a torrent's names while its folder is closed for Maglev. The torrent asks before it writes there.
+#[test]
+fn a_file_changed_while_the_folder_was_closed_is_asked_about() {
+    let (engine, base) = debrid_test_engine("access-turned-up");
+    engine.set_transfers_allowed(true, STARTUP_HOLD).unwrap();
+    let file = base.join("s.torrent");
+    std::fs::write(&file, three_file_torrent(&std::array::from_fn(|n| vec![n as u8 + 1; 16_384]))).unwrap();
+    let id = engine.add_torrent(&file.to_string_lossy(), r#"{"sort":false}"#).unwrap().id;
+    until_row(&engine, &id, "runs", |r| r["state"] == "DOWNLOADING");
+    let (_, hash) = MaglevEngine::parse_id(&id).unwrap();
+    let theirs = engine.find(hash).unwrap().output_folder().join("b.bin");
+    engine.set_health(&id, HEALTH_STORAGE_UNAVAILABLE).unwrap();
+    std::thread::sleep(Duration::from_millis(50));
+    std::fs::write(&theirs, vec![99u8; 16_384]).unwrap();
+    engine.set_health(&id, "").unwrap();
+    until_row(&engine, &id, "asks", |r| r["health"] == HEALTH_FILES_MISMATCH);
+    assert_eq!(engine.meta.lock().get(&id).unwrap().mismatch, vec![1]);
+    assert_eq!(std::fs::read(&theirs).unwrap(), vec![99u8; 16_384]);
+    engine.shutdown().unwrap();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// With the card out a torrent waits without an error, over a restart too, and a new one waits with it.
+#[test]
+fn a_torrent_waits_for_its_card() {
+    use std::os::unix::fs::PermissionsExt;
+    let (engine, base) = debrid_test_engine("card-torrent");
+    engine.set_transfers_allowed(true, STARTUP_HOLD).unwrap();
+    let (cards, sd) = (base.join("cards"), base.join("cards/SD"));
+    let card = crate::folder_access::tests::Card::new(&sd);
+    // Nothing can be made where a card was, as on a phone.
+    let mode = |m: u32| std::fs::set_permissions(&cards, std::fs::Permissions::from_mode(m)).unwrap();
+    std::fs::create_dir_all(sd.join("Show")).unwrap();
+    for (n, name) in ["a.bin", "b.bin", "c.bin"].iter().enumerate() {
+        std::fs::write(sd.join("Show").join(name), vec![n as u8 + 1; 16_384]).unwrap();
+    }
+    let opts = serde_json::json!({ "output_folder": sd.to_string_lossy(), "sort": false }).to_string();
+    let add = |engine: &Arc<MaglevEngine>, n: u8| {
+        let file = base.join(format!("{n}.torrent"));
+        std::fs::write(&file, three_file_torrent(&std::array::from_fn(|i| vec![n + i as u8; 16_384]))).unwrap();
+        engine.add_torrent(&file.to_string_lossy(), &opts).unwrap().id
+    };
+    let old = add(&engine, 1);
+    until_row(&engine, &old, "whole", |r| r["progress_bytes"] == 49_152 && r["state"] != "CHECKING");
+    engine.shutdown().unwrap();
+    drop(engine);
+    card.pull();
+    mode(0o555);
+    if std::fs::create_dir(&sd).is_err() {
+        let cfg = r#"{"listen_port":0,"enable_upnp":false,"enable_dht":false,"enable_lsd":false}"#;
+        let engine = MaglevEngine::new(cfg, base.join("session").to_str().unwrap(), base.join("dl").to_str().unwrap()).unwrap();
+        engine.set_transfers_allowed(true, STARTUP_HOLD).unwrap();
+        let new = add(&engine, 11);
+        for id in [&old, &new] {
+            engine.set_health(id, "").unwrap();
+            until_row(&engine, id, "waits for the card", |r| {
+                r["health"] == HEALTH_STORAGE_UNAVAILABLE && r["error"].is_null() && r["state"] == "PAUSED"
+            });
+        }
+        mode(0o755);
+        card.put_back();
+        for id in [&old, &new] {
+            engine.set_health(id, "").unwrap();
+        }
+        until_row(&engine, &old, "has its files again", |r| r["health"].is_null() && r["error"].is_null() && r["progress_bytes"] == 49_152);
+        // The new one has the same names, so it asks.
+        until_row(&engine, &new, "goes on", |r| r["health"] != HEALTH_STORAGE_UNAVAILABLE && r["state"] != "ERROR");
+        engine.shutdown().unwrap();
+    }
+    mode(0o755);
+    drop(card);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// Android 11 doesn't open a file again that Maglev made while it had the access, in Download either.
+#[test]
+fn a_torrent_whose_own_files_are_refused_waits_for_the_access() {
+    use std::os::unix::fs::PermissionsExt;
+    let (engine, base, id, h) = finished_torrent("access-own-files");
+    let own = h.output_folder().join("a.bin");
+    drop(h);
+    engine.shutdown().unwrap();
+    drop(engine);
+    let shared = crate::folder_access::tests::Shared::new(&base.join("dl"));
+    let mode = |m: u32| std::fs::set_permissions(&own, std::fs::Permissions::from_mode(m)).unwrap();
+    mode(0o444);
+    if crate::folder_access::file_refused(&own) {
+        let cfg = r#"{"listen_port":0,"enable_upnp":false,"enable_dht":false,"enable_lsd":false}"#;
+        let engine = MaglevEngine::new(cfg, base.join("session").to_str().unwrap(), base.join("dl").to_str().unwrap()).unwrap();
+        engine.set_transfers_allowed(true, STARTUP_HOLD).unwrap();
+        let waits = |r: &serde_json::Value| r["error"]["code"] == "ALL_FILES_ACCESS_OFF" && r["state"] == "PAUSED" && r["name"] == "Show";
+        until_row(&engine, &id, "waits under its name", waits);
+        engine.set_health(&id, "").unwrap();
+        until_row(&engine, &id, "still waits", waits);
+        mode(0o644);
+        engine.set_health(&id, "").unwrap();
+        until_row(&engine, &id, "goes on", |r| r["health"].is_null() && r["error"].is_null() && r["progress_bytes"] == 49_152);
+        engine.shutdown().unwrap();
+    }
+    mode(0o644);
     drop(shared);
     let _ = std::fs::remove_dir_all(&base);
 }
