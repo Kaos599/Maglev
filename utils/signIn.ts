@@ -2,7 +2,7 @@
 // Pure helpers (plain node can import this file). The screens draw the block; every word comes from `signInCopy`
 // and the error's code, never from an engine message.
 import { notices, signInCopy } from '../constants/copy.ts';
-import type { SignInStatus, SignInStatusWord } from '../modules/maglev-engine/src/MaglevEngine.types.ts';
+import type { SignInMode, SignInStatus, SignInStatusWord } from '../modules/maglev-engine/src/MaglevEngine.types.ts';
 import { videoSiteErrorMessage, type VideoSiteErrorDetails } from './videoSites.ts';
 
 /** The five places a sign-in block can send the person (each button's `id`). */
@@ -41,6 +41,16 @@ export interface SignInBlockModel {
    */
   askPrivateFirst: boolean;
   a11yLabel: string;
+}
+
+/**
+ * The account mode of a video page read. The account is the normal session's, so a read that started in a private tab never
+ * uses it by itself, also for a site on your list: only "Try again with my account" does, because you tap it for that video.
+ */
+export function privateReadMode(mode: SignInMode, privateOpen: boolean): SignInMode;
+export function privateReadMode(mode: SignInMode | null | undefined, privateOpen: boolean): SignInMode | undefined;
+export function privateReadMode(mode: SignInMode | null | undefined, privateOpen: boolean): SignInMode | undefined {
+  return privateOpen && mode !== 'on' ? 'off' : mode ?? undefined;
 }
 
 /** True for the codes that carry sign-in rules. */

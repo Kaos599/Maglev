@@ -1,0 +1,46 @@
+package com.maglev.engine.browser
+
+import com.maglev.engine.videosites.signin.SignInSites
+
+/**
+ * Where the browser loaded media from while it showed a page: one address per host, in memory only. A stream's pieces and
+ * keys often lie on hosts its playlist's address says nothing about, and such a host may want the cookie it set itself.
+ * [DownloadCookies] asks the jar for these addresses too, so each host gets its own cookies and no other host's.
+ *
+ * Nothing is noted for a private tab. The lists are short: a page's player keeps asking, so the hosts it uses now stay in.
+ */
+object MediaHosts {
+    private const val MAX_PAGES = 20
+    private const val MAX_HOSTS = 8
+    /** Playlists, pieces and keys by name; a player also asks for a byte range, whatever the name says. */
+    private val EXTENSIONS = setOf("m3u8", "mpd", "ts", "m4s", "mp4", "m4v", "m4a", "aac", "mp3", "webm", "cmfv", "cmfa", "key")
+
+    private class Lru<V>(private val max: Int) : LinkedHashMap<String, V>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, V>?): Boolean = size > max
+    }
+
+    private val byPage = Lru<Lru<String>>(MAX_PAGES)
+
+    /** True for a request a player makes. [kind] is what the address was classified as, or null. */
+    fun isMedia(url: String, hasRange: Boolean, kind: String?): Boolean =
+        hasRange || kind == "video" || kind == "audio" || extensionOf(url) in EXTENSIONS
+
+    private fun extensionOf(url: String): String =
+        url.substringBefore('#').substringBefore('?').substringAfterLast('/').substringAfterLast('.', "").lowercase()
+
+    private fun keyOf(page: String): String = page.trim().substringBefore('#')
+
+    /** Any thread. */
+    fun note(page: String, url: String) {
+        val host = SignInSites.hostOf(url) ?: return
+        if (page.isBlank()) return
+        synchronized(byPage) { byPage.getOrPut(keyOf(page)) { Lru(MAX_HOSTS) }.put(host, url) }
+    }
+
+    /** One address per host, or none for a page the browser didn't show or one it left long ago. */
+    fun urlsFor(page: String?): List<String> =
+        if (page.isNullOrBlank()) emptyList() else synchronized(byPage) { byPage[keyOf(page)]?.values?.toList() ?: emptyList() }
+
+    /** Tests. */
+    internal fun clear() = synchronized(byPage) { byPage.clear() }
+}

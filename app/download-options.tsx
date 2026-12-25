@@ -29,7 +29,7 @@ import { useBrowserPrefs } from '../utils/prefs/browser';
 import { audioFormatOf, statsOption, videoFormat } from '../utils/stats/tag';
 import { photoFormatOf } from '../utils/stats/media';
 import { NextTimeQuestion, SignInErrorBlock, useNextTimeQuestion } from '../components/videoSites/SignInBlock';
-import { isSignInCode, openSignInTab, startFailureText, takeSignedInBack } from '../utils/signIn';
+import { isSignInCode, openSignInTab, privateReadMode, startFailureText, takeSignedInBack } from '../utils/signIn';
 import { signInCopy } from '../constants/copy';
 import { duplicateNotice } from '../utils/duplicateNotice';
 import { queuedNotice } from '../utils/queueNotice';
@@ -179,8 +179,9 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
   const [signInUse, setSignInUse] = useState<SignInUse | null>(null);
   const [accountSite, setAccountSite] = useState<string | null>(null);
   const [accountOn, setAccountOn] = useState(false);
-  // The account mode later reads keep (the stale-answer read must not undo a pick); null until the person picks one.
-  const accountModeRef = useRef<SignInMode | null>(null);
+  // The account mode later reads keep (the stale-answer read must not undo a pick); null until the person picks one, or
+  // off for a post from a private tab.
+  const accountModeRef = useRef<SignInMode | null>(privateReadMode(null, privateOpen) ?? null);
   const nextTime = useNextTimeQuestion(signInUse);
 
   // One read at a time: a new start kills the old read and makes its late answer count for nothing.
@@ -314,7 +315,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
         readIdRef.current = null;
         if (id) void maglevEngine.videoSitesCancel(id);
       }, limit);
-      if (mode) accountModeRef.current = mode;
+      if (mode) accountModeRef.current = privateReadMode(mode, privateOpen);
       if (!quiet && !privateOpen) void maglevEngine.noteNewsUse('video');
       const res = await maglevEngine.videoSitesOptions(url, readId, takeOver, fresh, takeOver ? since : null, accountModeRef.current ?? undefined);
       if (mine !== token.current) return;

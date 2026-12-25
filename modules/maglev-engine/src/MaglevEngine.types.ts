@@ -1302,8 +1302,12 @@ export interface DownloadOptions {
     Origin?: string;
     /** The page's origin for a direct file. Not sent on the first request; the engine adds it once after a 400, 401 or 403. */
     RetryOrigin?: string;
-    /** WebView jar cookies per host. Streams send each host its own. */
-    Cookies?: { host: string; cookie: string }[];
+    /**
+     * WebView jar cookies. Each request and each redirect gets the ones a browser would send there: `hostOnly` keeps an entry
+     * on its host (false: every host below it too), `path` on the addresses at or below it, `secure` off plain http. An entry
+     * without `hostOnly` goes to its host and those below it, the longest host only.
+     */
+    Cookies?: { host: string; cookie: string; hostOnly?: boolean; path?: string; secure?: boolean }[];
   };
   /** Refused with UNSUPPORTED until the engine can check it. */
   expectedHash?: { alg: 'sha256'; hex: string };

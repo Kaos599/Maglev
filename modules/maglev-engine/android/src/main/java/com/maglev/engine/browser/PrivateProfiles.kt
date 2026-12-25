@@ -89,6 +89,9 @@ object PrivateProfiles {
         if (last && name != null) onMain { deleteIfUnused(name) }
     }
 
+    /** True while a private view with its own profile is open: what is copied, shared or pasted now may come from it. */
+    fun anyOpen(): Boolean = synchronized(lock) { open > 0 }
+
     /** The profile name the open private views share, or null when none is open. */
     private fun liveName(): String? = synchronized(lock) { if (open > 0) "${ownPrefix()}$session" else null }
 

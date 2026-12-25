@@ -20,26 +20,15 @@ pub struct HeaderOptions {
     /// own file request carries none), and is added once when the server refuses with 400, 401 or 403.
     #[serde(rename = "RetryOrigin", alias = "retryOrigin")]
     pub retry_origin: Option<String>,
-    /// Cookies the app read from the WebView jar, per host. Streams send each host its own.
+    /// Cookies the app read from the WebView jar, each with its scope. Every request gets the ones that belong to it.
     #[serde(rename = "Cookies", alias = "cookies")]
     pub cookies: Vec<HostCookie>,
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default)]
-pub struct HostCookie {
-    pub host: String,
-    pub cookie: String,
-}
-
 impl HeaderOptions {
-    /// The per-host cookies as `(host, cookie)` pairs for a stream request context.
-    pub fn host_cookies(&self) -> Vec<(String, String)> {
-        self.cookies
-            .iter()
-            .filter(|c| !c.host.is_empty() && !c.cookie.is_empty())
-            .map(|c| (c.host.clone(), c.cookie.clone()))
-            .collect()
+    /// The browser's cookies that name a host and hold something.
+    pub fn host_cookies(&self) -> Vec<HostCookie> {
+        self.cookies.iter().filter(|c| !c.host.is_empty() && !c.cookie.is_empty()).cloned().collect()
     }
 }
 

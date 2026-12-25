@@ -56,6 +56,10 @@ async function main() {
   console.log('what a session is');
   const key = H.sessionKey;
   check('the cookies and the user agent', new Set([key({}), key({ Cookie: 'a' }), key({ 'User-Agent': 'a' }), key({ Cookies: [{ host: 'x', cookie: 'a' }] }), key({ Cookies: [{ host: 'y', cookie: 'a' }] })]).size === 5);
+  const jar = (...c) => key({ Cookie: 'b=2; a=1', Cookies: c });
+  const [one, two] = [{ host: 'x', cookie: 'a=1; b=2', path: '/' }, { host: 'y', cookie: 'c=3', hostOnly: true }];
+  check('another order of the same cookies is the same session', jar(one, two) === key({ Cookie: 'a=1; b=2', Cookies: [two, { ...one, cookie: 'b=2; a=1' }] }));
+  check('the scope of a cookie counts', new Set([jar(one), jar({ ...one, path: '/a' }), jar({ ...one, hostOnly: true }), jar({ ...one, secure: true })]).size === 4);
   check('not the referer or the origin', key({ Cookie: 'a', Referer: 'r', RetryOrigin: 'o', Origin: 'p' }) === key({ Cookie: 'a' }));
 
   console.log('asking');

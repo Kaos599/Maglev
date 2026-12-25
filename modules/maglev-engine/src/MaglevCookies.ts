@@ -20,6 +20,27 @@ export async function getCookies(url: string): Promise<string> {
   }
 }
 
+/** Cookies of the WebView jar with the scope a browser keeps to: see `DownloadOptions.headers.Cookies`. */
+export type JarCookies = {
+  /** What the jar sends to the first address, as one header. */
+  cookie: string;
+  cookies: { host: string; cookie: string; hostOnly: boolean; path: string; secure: boolean }[];
+};
+
+/**
+ * The jar's cookies for a download's addresses, each with its scope. Null when this WebView can't tell the scope (then
+ * `getCookies` is all there is). Empty while a private session may have used the jar.
+ * `page`: also ask for the hosts the browser loaded media from on that page, for the pieces of a stream found there.
+ */
+export async function getDownloadCookies(urls: string[], page?: string): Promise<JarCookies | null> {
+  try {
+    if (typeof Native?.getDownloadCookies !== 'function') return null;
+    return (await Native.getDownloadCookies(urls, page ?? null)) ?? null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * The in-app browser's sign-in for a pasted or shared file link: its cookies for that exact URL and the browser's user
  * agent. Empty when there is none, the link is not http(s), or a private session may have used the jar.

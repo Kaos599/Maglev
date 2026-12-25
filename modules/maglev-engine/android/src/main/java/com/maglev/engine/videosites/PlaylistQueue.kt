@@ -5,6 +5,7 @@ import android.util.Log
 import com.maglev.engine.CodecProbe
 import com.maglev.engine.EngineHost
 import com.maglev.engine.NativeCore
+import com.maglev.engine.browser.PrivateProfiles
 import com.maglev.engine.service.BackgroundStart
 import com.maglev.engine.service.MaglevTorrentService
 import com.maglev.engine.share.ShareClassify
@@ -278,6 +279,9 @@ object PlaylistQueue {
             .put("state", "running")
             .put("createdAt", System.currentTimeMillis())
             .put("entries", arr)
+        // The links may come from the private tab that is open now: the queue then asks for them without the browser's session,
+        // also after a restart or once private browsing is off.
+        if (PrivateProfiles.anyOpen()) q.put("noSession", true)
         if (quality == "audio") q.put("audio", audioSnapshot(c, spec))
         (spec["folder"] as? String)?.takeIf { it.isNotBlank() }?.let { q.put("folder", it) }
         try {
@@ -1256,7 +1260,7 @@ object PlaylistQueue {
         if (!isRunning(c, qid)) return
         // The browser's sign-in for this link (its exact address only; none in a private session), so a file behind a login
         // is not refused. The same headers go with the add below.
-        val signIn = LinkSignIn.headersFor(c, url).let { if (it.isEmpty()) emptyMap<String, Any?>() else mapOf<String, Any?>("headers" to it) }
+        val signIn = LinkSignIn.headersFor(c, url, q.optBoolean("noSession", false)).let { if (it.isEmpty()) emptyMap<String, Any?>() else mapOf<String, Any?>("headers" to it) }
         val probe = EngineHost.probeUrl(url, signIn, PROBE_MS)
         if (probe["ok"] != true) {
             when (val code = (probe["code"] as? String)?.uppercase()) {

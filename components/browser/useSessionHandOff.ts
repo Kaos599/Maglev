@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
-import { getCookies, type DownloadOptions, type DownloadSnapshot, type EngineResult } from 'maglev-engine';
+import { getCookies, getDownloadCookies, type DownloadOptions, type DownloadSnapshot, type EngineResult } from 'maglev-engine';
 import { getTab } from '../../utils/browser/tabs';
 import { tabStore } from '../../utils/browser/tabStore';
 import { getTabData } from '../../utils/browser/tabData';
@@ -22,6 +22,12 @@ export interface SessionPage {
   name: string;
   /** Taken, but you or a rule keep it paused. */
   paused: boolean;
+}
+
+/** A tab that isn't surely a normal one counts as private: nothing is asked for it. */
+function isPrivateTab(id: string): boolean {
+  const st = tabStore.getState();
+  return !st || getTab(st, id)?.private !== false || getTabData(id).page?.private === true;
 }
 
 function phaseOf(d: DownloadSnapshot, taken: boolean, left: boolean): SessionPhase {
@@ -82,7 +88,7 @@ export function useSessionHandOff(args: {
           const tab = sessionTabOf(downloadId);
           const st = tabStore.getState();
           if (!d || d.id !== downloadId || !tab || !st) return null;
-          return { state: d.state, sessionWait: d.sessionWait, tabPrivate: getTab(st, tab)?.private !== false };
+          return { state: d.state, sessionWait: d.sessionWait, tabPrivate: isPrivateTab(tab) };
         },
         readHeaders: async () => {
           const d = downloadRef.current;
@@ -90,9 +96,14 @@ export function useSessionHandOff(args: {
           if (!d || !tab) return null;
           // Cookies go by host and path, which is what the list shows of the link; its secret part stays in the engine.
           return buildDownloadHeaders(
-            { url: d.urlDisplay, pageUrl: d.pageUrl ?? '', userAgent: getTabData(tab).page?.userAgent ?? '' },
+            {
+              url: d.urlDisplay,
+              pageUrl: d.pageUrl ?? '',
+              userAgent: getTabData(tab).page?.userAgent ?? '',
+              isPrivate: isPrivateTab(tab),
+            },
             getCookies,
-            { stream: d.stream != null },
+            { stream: d.stream != null, jarFor: getDownloadCookies },
           );
         },
         ask: (headers) => refreshDownloadUrl(downloadId, '', { session: true, headers }),

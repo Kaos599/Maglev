@@ -34,9 +34,14 @@ export function sessionPage(d: Pick<DownloadSnapshot, 'pageUrl' | 'urlDisplay'>)
   return origin ? `${origin}/` : null;
 }
 
-/** What makes two sessions the same for the engine: the cookies and the user agent, never the referer or the origin. */
+/**
+ * What makes two sessions the same: the cookies with their scope and the user agent, never the referer or the origin.
+ * Compared as a set, because the browser may hand the same cookies over in another order.
+ */
 export function sessionKey(h: HeaderMap): string {
-  return JSON.stringify([h.Cookie ?? '', (h.Cookies ?? []).map((c) => [c.host, c.cookie]), h['User-Agent'] ?? '']);
+  const pairs = (cookie: string) => cookie.split(';').map((p) => p.trim()).filter(Boolean).sort();
+  const jar = (h.Cookies ?? []).flatMap((c) => pairs(c.cookie).map((p) => JSON.stringify([c.host, c.path ?? '/', c.hostOnly === true, c.secure === true, p])));
+  return JSON.stringify([pairs(h.Cookie ?? ''), [...new Set(jar)].sort(), h['User-Agent'] ?? '']);
 }
 
 export interface SessionStep {

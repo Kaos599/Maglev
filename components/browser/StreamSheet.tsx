@@ -55,8 +55,6 @@ interface Props {
   onStarted?: () => void;
   /** Resolves true once the link is on the clipboard: the check shows only then. */
   onCopyLink: (url: string) => Promise<boolean>;
-  /** The tab on screen is private: the download is marked, and never asks its link with the normal session. */
-  privateTab?: boolean;
   /** A download waiting for a new link from this page. A stream of its kind offers "Use this link" for it. */
   relink?: RelinkTarget | null;
   onRelinkDone?: (used: boolean) => void;
@@ -65,7 +63,7 @@ interface Props {
 }
 
 /** Pick a quality (and audio language) of an HLS or DASH stream, then Start. */
-export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', allowLan = false, mediaDiagnostics: diagnosticsAllowed = false, pageLeft = false, onClose, onStarted, onCopyLink, privateTab = false, relink = null, onRelinkDone, onView }: Props) {
+export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', allowLan = false, mediaDiagnostics: diagnosticsAllowed = false, pageLeft = false, onClose, onStarted, onCopyLink, relink = null, onRelinkDone, onView }: Props) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { onMeteredNetwork } = useEngineState();
@@ -93,8 +91,6 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
   const token = useRef(0);
   const editedRef = useRef(false);
   // The link and User-Agent the probe was answered with. The download must use the same pair.
-  /** Kept while the sheet is open: private browsing can end under it. */
-  const fromPrivate = useRef(false);
   const [relinking, setRelinking] = useState(false);
   const accepted = useRef<{ url: string; userAgent: string } | null>(null);
 
@@ -111,12 +107,10 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
       // Closed: nothing is ready any more, so the space check stops reading until a stream is tapped again. A probe
       // still answering is dropped too.
       token.current++;
-      fromPrivate.current = false;
       setRelinking(false);
       setPhase('probing');
       return;
     }
-    if (privateTab) fromPrivate.current = true;
     const mine = ++token.current;
     editedRef.current = false;
     startedRef.current = false;
@@ -149,7 +143,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
           resolveFreshStreamLink,
           cookieFor: getCookies,
         },
-        { url, pageUrl: item.pageUrl || pageUrl, referer, noReferer: item.noReferer, userAgents: userAgentCandidates(item, userAgent), settingsUa: userAgent, allowLan },
+        { url, pageUrl: item.pageUrl || pageUrl, referer, noReferer: item.noReferer, isPrivate: item.private === true, userAgents: userAgentCandidates(item, userAgent), settingsUa: userAgent, allowLan },
         () => mine !== token.current,
         () => pageLeftNow.current && !alreadyLeft,
       );
@@ -236,8 +230,9 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
 
   // The pair the probe was answered with, so the link is fetched the way the probe was.
   const headerTarget = () =>
-    ({ url: accepted.current?.url ?? it.url, pageUrl: it.pageUrl || pageUrl, referer: it.referer, noReferer: it.noReferer, userAgent: accepted.current?.userAgent ?? (it.userAgent || userAgent) });
-  const privateOption = fromPrivate.current ? { privateTab: true } : {};
+    ({ url: accepted.current?.url ?? it.url, pageUrl: it.pageUrl || pageUrl, referer: it.referer, noReferer: it.noReferer, isPrivate: it.private === true, userAgent: accepted.current?.userAgent ?? (it.userAgent || userAgent) });
+  // From a private tab: marked, so its link is never asked with the normal session.
+  const privateOption = it.private ? { privateTab: true } : {};
 
   // A download waiting for a link from this page. The engine reads the stream again for the quality it saves.
   const waiting = relink && it.stream && phase === 'ready' && takesStream(relink.download, it.stream) ? relink.download : null;

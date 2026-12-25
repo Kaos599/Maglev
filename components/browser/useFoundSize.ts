@@ -25,8 +25,8 @@ let rests = createHostRests();
 
 const UNKNOWN: FoundSize = { size: null, estimate: false, height: null };
 
-function sizeKey(item: Pick<FoundItem, 'stream' | 'url' | 'referer' | 'noReferer'>): string {
-  return `${item.stream ? 's' : 'f'}:${item.url}\0${item.referer ?? ''}\0${item.noReferer ? 'n' : ''}`;
+function sizeKey(item: Pick<FoundItem, 'stream' | 'url' | 'referer' | 'noReferer' | 'private'>): string {
+  return `${item.stream ? 's' : 'f'}:${item.url}\0${item.referer ?? ''}\0${item.noReferer ? 'n' : ''}${item.private ? 'p' : ''}`;
 }
 
 /** Whether asking the server can tell this file's size. A video site's page is HTML, never the file: its size would be wrong. */
@@ -75,7 +75,7 @@ export function lookUpSize(item: FoundItem, userAgent: string, probeStream: Prob
     sizeKey(item),
     async () => {
       if (resting.gaveUp(item.url)) return UNKNOWN;
-      const headers = await downloadHeaders({ url: item.url, pageUrl: item.pageUrl, referer: item.referer, noReferer: item.noReferer, userAgent: item.userAgent || userAgent });
+      const headers = await downloadHeaders({ url: item.url, pageUrl: item.pageUrl, referer: item.referer, noReferer: item.noReferer, isPrivate: item.private === true, userAgent: item.userAgent || userAgent });
       if (item.stream) {
         const res = await probeStream(item.url, { headers });
         const est = res.ok ? streamEstimate(res.variants ?? []) : null;

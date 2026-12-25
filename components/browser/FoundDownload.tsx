@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { getCookies, maglevEngine, sanitizeFileName, type DownloadOptions, type DownloadSnapshot, type UrlProbe } from 'maglev-engine';
+import { getCookies, getDownloadCookies, maglevEngine, sanitizeFileName, type DownloadOptions, type DownloadSnapshot, type UrlProbe } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { isEngineStopped } from '../../utils/addErrorNotice';
 import { useEngineActions, useEngineState } from '../../context/EngineContext';
@@ -49,6 +49,8 @@ export interface DownloadTarget {
   /** The user agent the page used. Sent as the User-Agent. */
   userAgent: string;
   installer?: boolean;
+  /** Found or asked for in a private tab: no cookie goes with it (see `HeaderTarget.isPrivate`). */
+  isPrivate: boolean;
   /** The page built the file itself; `url` is a one-off address for the copy Maglev holds, so the sheet names the page instead. */
   fromPage?: boolean;
 }
@@ -56,18 +58,18 @@ export interface DownloadTarget {
 type Phase = 'probing' | 'ready' | 'error' | 'adding';
 
 /** Headers for a direct file or media link: cookies, referer and user agent, never `Origin` (see `buildDownloadHeaders`). */
-export function downloadHeaders(t: Pick<DownloadTarget, 'url' | 'pageUrl' | 'userAgent' | 'referer' | 'noReferer'>): Promise<NonNullable<DownloadOptions['headers']>> {
-  return buildDownloadHeaders(t, getCookies);
+export function downloadHeaders(t: Pick<DownloadTarget, 'url' | 'pageUrl' | 'userAgent' | 'referer' | 'noReferer' | 'isPrivate'>): Promise<NonNullable<DownloadOptions['headers']>> {
+  return buildDownloadHeaders(t, getCookies, { jarFor: getDownloadCookies });
 }
 
-type StreamHeaderTarget = Pick<DownloadTarget, 'url' | 'pageUrl' | 'userAgent' | 'referer' | 'noReferer'>;
+type StreamHeaderTarget = Pick<DownloadTarget, 'url' | 'pageUrl' | 'userAgent' | 'referer' | 'noReferer' | 'isPrivate'>;
 type StreamHeaders = NonNullable<DownloadOptions['headers']>;
 
 /** Streams carry Origin. A cancelled probe discards its headers before reading another host’s cookies. */
 export function streamHeaders(t: StreamHeaderTarget): Promise<StreamHeaders>;
 export function streamHeaders(t: StreamHeaderTarget, isStale: () => boolean): Promise<StreamHeaders | null>;
 export function streamHeaders(t: StreamHeaderTarget, isStale?: () => boolean): Promise<StreamHeaders | null> {
-  return buildDownloadHeaders(t, getCookies, { stream: true, isStale });
+  return buildDownloadHeaders(t, getCookies, { stream: true, isStale, jarFor: getDownloadCookies });
 }
 
 /** A download waiting for a new link from this page ("Get a new link from the page"), and whether to run it after. */
@@ -87,7 +89,6 @@ export function FoundDownloadSheet({
   relink = null,
   onRelinkDone,
   onStream,
-  privateTab = false,
 }: {
   target: DownloadTarget | null;
   onClose: () => void;
@@ -98,8 +99,6 @@ export function FoundDownloadSheet({
   relink?: RelinkTarget | null;
   /** The hand-off is over: `used` when the download took the link; otherwise the old one was kept or the offer cancelled. */
   onRelinkDone?: (used: boolean) => void;
-  /** The tab on screen is private: the download is marked, and never asks its link with the normal session. */
-  privateTab?: boolean;
 }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -130,9 +129,8 @@ export function FoundDownloadSheet({
   const editedRef = useRef(false);
   /** The address the user allowed with "Allow this device". Another file, or closing the sheet, asks again. */
   const allowedUrl = useRef<string | null>(null);
-  /** Kept while the sheet is open: private browsing can end under it. */
-  const fromPrivate = useRef(false);
-  const privateOption = () => (fromPrivate.current ? { privateTab: true } : {});
+  /** From a private tab: marked, so its link is never asked with the normal session. */
+  const privateOption = () => (target?.isPrivate ? { privateTab: true } : {});
   const lanOption = (u: string) => (allowedUrl.current === u ? { allowLan: true } : {});
 
   const url = target?.url ?? null;
@@ -142,11 +140,9 @@ export function FoundDownloadSheet({
     if (!url || !target) {
       // Closed: nothing is ready any more, so the space check stops reading until a file is tapped again.
       allowedUrl.current = null;
-      fromPrivate.current = false;
       setPhase('probing');
       return;
     }
-    if (privateTab) fromPrivate.current = true;
     if (allowedUrl.current !== url) allowedUrl.current = null;
     editedRef.current = false;
     startedRef.current = false;

@@ -27,8 +27,11 @@ object ReadCookies {
     /** Reads kept. A playlist queue's videos are read one by one before they are added; 64 covers a long run. */
     private const val MAX_READS = 64
 
-    /** One `Cookie` header value for every host inside [host] (a host or a domain without its leading dot). */
-    data class HostCookie(val host: String, val cookie: String)
+    /**
+     * One `Cookie` header value for every host inside [host] (a host or a domain without its leading dot). [secure]: one of
+     * its cookies is marked Secure, so the engine keeps the whole header off plain http.
+     */
+    data class HostCookie(val host: String, val cookie: String, val secure: Boolean = false)
 
     private class Entry(val links: Map<String, List<HostCookie>>, val at: Long)
 
@@ -86,12 +89,18 @@ object ReadCookies {
         // Two links on one host (a joined pair) may carry different cookies: both go, the first link's value winning a name both have.
         // Rust keys `Cookies` by host, not by link, so one header serves both links; a site that signs each link for its
         // own value of one cookie name would need per-link cookies in the engine, which no site Maglev reads needs today.
-        for (l in links) for (c in forLink(l, nowMs)) ours[c.host] = ours[c.host]?.let { joinCookies(it, c.cookie) } ?: c.cookie
+        val secure = HashSet<String>()
+        for (l in links) for (c in forLink(l, nowMs)) {
+            ours[c.host] = ours[c.host]?.let { joinCookies(it, c.cookie) } ?: c.cookie
+            if (c.secure) secure += c.host
+        }
         if (ours.isEmpty()) return
         val headers = LinkedHashMap<String, Any?>()
         (opts["headers"] as? Map<*, *>)?.forEach { (k, v) -> headers[k.toString()] = v }
         val merged = ArrayList<Any?>()
-        for ((host, cookie) in ours) merged += linkedMapOf("host" to host, "cookie" to cookie)
+        for ((host, cookie) in ours) {
+            merged += if (host in secure) linkedMapOf("host" to host, "cookie" to cookie, "secure" to true) else linkedMapOf("host" to host, "cookie" to cookie)
+        }
         // The caller's own (the browser's sign-in) stay, after ours.
         val oldKey = headers.keys.firstOrNull { it.equals("Cookies", ignoreCase = true) }
         (oldKey?.let { headers.remove(it) } as? List<*>)?.let { merged.addAll(it) }
@@ -181,13 +190,13 @@ object ReadCookies {
             return byName.entries.joinToString("; ") { "${it.key}=${it.value}" }
         }
         val out = ArrayList<HostCookie>()
-        out += HostCookie(host, header(ok))
+        out += HostCookie(host, header(ok), ok.any { it.secure })
         // Only a site-wide cookie needs an entry of its own: Rust sends an entry to the hosts inside it, and a host's own
         // entry already reaches the link.
         val domains = ok.filter { it.wide }.mapNotNull { it.domain }.filter { it != host }.distinct()
         for (d in domains) {
             val forD = ok.filter { c -> c.wide && c.domain != null && inDomain(d, c.domain!!) }
-            if (forD.isNotEmpty()) out += HostCookie(d, header(forD))
+            if (forD.isNotEmpty()) out += HostCookie(d, header(forD), forD.any { it.secure })
         }
         return out
     }

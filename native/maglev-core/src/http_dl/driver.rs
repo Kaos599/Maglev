@@ -44,9 +44,11 @@ use super::rules::{
     resume_room, Admitted, Space, StallClock, SPEED_QUIET, on_removable_card, card_is_out, card_fs_type, is_fat_type, is_known_card_type, too_big_for_card,
 };
 use super::sidecar::{complete_ranges, final_path, part_path, safe_url, sidecar_path, Segment, Sidecar};
-use super::redirect::{send_following, CookiePicker};
+pub use super::cookies::HostCookie;
+use super::cookies::pick_cookie;
+use super::redirect::{is_https, send_following, CookiePicker};
 use super::share_link::{self, Resolved, ShareProblem};
-use super::stream::fetch::{host_in_domain, host_lower, pick_cookie};
+use super::stream::fetch::host_lower;
 use super::stream::{PartsSpec, StreamError, StreamKind, StreamRec, StreamSpec, PART_CHUNK};
 use crate::boost;
 use crate::error::{EngineError, ErrorCode};
@@ -120,7 +122,7 @@ mod conn_test;
 pub use conn_test::ConnTest;
 use existing_run::Inspect;
 
-pub use self::options::{AudioConvert, DownloadOptions, ExpectedHash, HeaderOptions, HostCookie};
+pub use self::options::{AudioConvert, DownloadOptions, ExpectedHash, HeaderOptions};
 pub use self::record::{DlErrInfo, DlRecord};
 // Code moved out of this file names `super::stream` and `super::content_disposition`; these keep both
 // paths pointing at the http_dl modules they meant before the move.
@@ -213,7 +215,7 @@ struct Live {
     origin: Option<String>,
     /// Direct files: the `Origin` kept for the one retry after a refusal (never sent first).
     retry_origin: Option<String>,
-    host_cookies: Vec<(String, String)>,
+    host_cookies: Vec<HostCookie>,
     /// `options.parts` of a video-site download (the audio link is signed, so it is memory only).
     two_files: Option<PartsSpec>,
     task: Option<JoinHandle<()>>,
@@ -1965,8 +1967,8 @@ struct LinkHeaders {
     retry_origin: Option<String>,
     /// The `Cookie` option: goes to the link's host only.
     cookie: Option<String>,
-    /// The in-app browser jar: one cookie per host, the longest domain match wins.
-    host_cookies: Vec<(String, String)>,
+    /// The in-app browser jar, each cookie with its scope (`cookies::pick_cookie`).
+    host_cookies: Vec<HostCookie>,
 }
 
 impl LinkHeaders {
@@ -2003,7 +2005,7 @@ impl LinkHeaders {
         let mut h = self.clone();
         h.cookie = d.cookie.clone();
         let file_host = host_lower(&d.url);
-        h.host_cookies.retain(|(domain, _)| !host_in_domain(&file_host, domain.trim_start_matches('.').to_ascii_lowercase().as_str()));
+        h.host_cookies.retain(|c| !c.covers_host(&file_host));
         h
     }
 
@@ -2014,9 +2016,8 @@ impl LinkHeaders {
     }
 
     /// The cookie for a request to `url` (the link itself).
-    fn cookie_for_url(&self, url: &str) -> Option<&str> {
-        let host = host_lower(url);
-        pick_cookie(&self.host_cookies, self.cookie.as_deref(), &host, &host)
+    fn cookie_for_url(&self, url: &str) -> Option<String> {
+        pick_cookie(&self.host_cookies, self.cookie.as_deref(), &host_lower(url), is_https(url), url)
     }
 
     fn apply(&self, mut b: reqwest::RequestBuilder, url: &str) -> reqwest::RequestBuilder {
@@ -2026,7 +2027,7 @@ impl LinkHeaders {
         if let Some(r) = self.referer.as_deref().and_then(|v| HeaderValue::from_str(v).ok()) {
             b = b.header(REFERER, r);
         }
-        if let Some(c) = self.cookie_for_url(url).and_then(|v| HeaderValue::from_str(v).ok()) {
+        if let Some(c) = self.cookie_for_url(url).and_then(|v| HeaderValue::from_str(&v).ok()) {
             b = b.header(COOKIE, c);
         }
         b
