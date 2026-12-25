@@ -8719,7 +8719,9 @@ def moving_on(run):
         # A new process has only the saved copy to share from, and each peer asks again when it connects anew.
         p.sh('am force-stop ' + PKG)
         got = {name: peers[name].got for name in moving}
-        p.ready()
+        # Not by what is on it: uiautomator reads nothing of a screen on which a running transfer counts.
+        p.launch()
+        p.wait(lambda: p.front() == PKG, 60, 'Maglev in front')
         for name in moving:
             try:
                 p.wait(lambda: peers[name].got > got[name], 150, 'a piece of %s from the phone' % name, every=3)
