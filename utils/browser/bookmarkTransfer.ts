@@ -12,7 +12,7 @@ import { Directory, File } from 'expo-file-system';
 import { maglevEngine } from 'maglev-engine';
 import { bookmarkCopy } from '../../constants/bookmarkCopy';
 import { BOOKMARK_UNDO_MS, type ShowNotice } from '../../components/browser/bookmarkActions';
-import { BOOKMARK_CAP, importBookmarkLinks, listBookmarks } from './bookmarks';
+import { BOOKMARK_CAP, importBookmarkLinks, listBookmarks, listFolders } from './bookmarks';
 import { FILE_LINK_LIMIT, bookmarksFileName, bookmarksToHtml, parseBookmarkFile } from './bookmarkFile';
 
 /**
@@ -167,7 +167,7 @@ export async function exportBookmarksToFile(showNotice: ShowNotice): Promise<voi
   try {
     const name = bookmarksFileName(Date.now());
     const file = dir.createFile(name, 'text/html');
-    await file.write(bookmarksToHtml(list));
+    await file.write(bookmarksToHtml(list, listFolders()));
     // The count, not the file name: on some Android versions the name of a new file reads back as a document id.
     showNotice({ message: R.saved(list.length) }, NOTICE_MS);
   } catch {

@@ -59,7 +59,7 @@ These methods resolve plain values, not an `EngineResult`: `getStorageStatus`, `
 | `resolveMetadata(source, timeoutMs)` | `nativeResolveMetadata` | Magnet, `.torrent` URL, path, or a `file://` / `content://` address (Kotlin turns it into a path first; `addTorrent` takes the same). Doesn't add. `INVALID_SOURCE`, `METADATA_TIMEOUT`, `NETWORK`, `CANCELLED`. |
 | `getResolveActivity(infoHash)` | `nativeResolveActivity` | `{peersFound, dht, elapsedMs}` while a magnet resolves; `NOT_FOUND` otherwise. |
 | `cancelResolve(infoHash)` | `nativeCancelResolve` | The pending resolve returns `CANCELLED`. |
-| `addTorrent(source, options)` | `nativeAddTorrent` | `{id, infoHash, needsChoice?}`. `DUPLICATE` carries the existing `id` and changes nothing. `options` accepts `sort` (boolean) and `category` (category id string or null); Kotlin sets `sort` from `sort_by_type.enabled` only when the caller gave no explicit `outputFolder`. When the active download folder is in staging mode (a folder picked in Settings), Kotlin adds the torrent paused with `keep_missing_files: true`, which tells librqbit not to make an empty staging file for a file that isn't there yet (it is made by its first write); Kotlin then reads the folder's files of the same names into staging (`readTreeFilesIn`), rechecks if it read any, and resumes the torrent unless the caller asked for `paused`. `queued: true` is Add to queue: Kotlin takes it out before Rust, adds the torrent paused and marks it **Not started** (below). A .torrent at a web address is fetched by Kotlin before Rust's add and its mark take the Not started lock, so a slow server never holds up a poll, Pause all or Resume all. A Pause all tapped while it was fetched pauses the new torrent once it is added, and Resume all starts it again. `needsChoice: 'files_foreign'` when the torrent's folder already holds its files from an earlier install, or a file of the same name there is bigger than the torrent's file (adding it would cut that file): the torrent waits in Needs your choice (below) and nothing on disk is opened, created or moved. `holdReason: 'longer'` goes with `needsChoice` in the second case only; it is absent for an earlier install's files. |
+| `addTorrent(source, options)` | `nativeAddTorrent` | `{id, infoHash, needsChoice?}`. `DUPLICATE` carries the existing `id` and changes nothing. `options` accepts `sort` (boolean), `category` (category id string or null) and `trackerOnlyHash` (the hash a private result's .torrent file must have; the torrent stays tracker-only); Kotlin sets `sort` from `sort_by_type.enabled` only when the caller gave no explicit `outputFolder`. When the active download folder is in staging mode (a folder picked in Settings), Kotlin adds the torrent paused with `keep_missing_files: true`, which tells librqbit not to make an empty staging file for a file that isn't there yet (it is made by its first write); Kotlin then reads the folder's files of the same names into staging (`readTreeFilesIn`), rechecks if it read any, and resumes the torrent unless the caller asked for `paused`. `queued: true` is Add to queue: Kotlin takes it out before Rust, adds the torrent paused and marks it **Not started** (below). A .torrent at a web address is fetched by Kotlin before Rust's add and its mark take the Not started lock, so a slow server never holds up a poll, Pause all or Resume all. A Pause all tapped while it was fetched pauses the new torrent once it is added, and Resume all starts it again. `needsChoice: 'files_foreign'` when the torrent's folder already holds its files from an earlier install, or a file of the same name there is bigger than the torrent's file (adding it would cut that file): the torrent waits in Needs your choice (below) and nothing on disk is opened, created or moved. `holdReason: 'longer'` goes with `needsChoice` in the second case only; it is absent for an earlier install's files. |
 | `listTorrents()` | `nativeListTorrents` | `{torrents: Snapshot[], downloads?: DownloadSnapshot[]}`. Cheap; the poll loop calls it. |
 | `getDetail(id)` | `nativeGetDetail` | `Detail`. |
 | `pause(id)`, `resume(id)`, `recheck(id)` | `nativePause`, `nativeResume`, `nativeRecheck(id, user)` | User actions. Resume clears a rule's `pausedBy`, unless the room for what is left isn't there: then it answers `{ok: true, held: true}` and the torrent stays paused as `storage_full` (see [Free space and admission](#free-space-and-admission)). `resumeAnyway` answers the same way. `recheck` calls `nativeRecheck(id, true)`; Kotlin's own check after reading a folder's files into staging (`readTreeFilesIn`) passes `false`. Only a Recheck with `user` true answers missing files: on a torrent that `files_missing` holds it clears the tag and the missing count as the torrent is added back (the add makes the deleted files again, and the check decides which pieces are gone), and lifts the pause the tag left and a seed-limit stop, so the missing files download. A seed limit lifted this way is waived only until the torrent is finished again; then the limits apply as before. A pause by the user stays: the torrent waits paused, with the tag gone, until the user resumes it. A rule's pause is left to the planner. |
@@ -89,6 +89,67 @@ These methods resolve plain values, not an `EngineResult`: `getStorageStatus`, `
 | `streamUrl(id, fileIndex)` | `nativeStreamUrl` | `{url, mime}`, a loopback URL with a per-session token. |
 | `version()` | `nativeVersion` | `{engine, version}`. Not an envelope. About shows it. |
 | `sortPreview({name?, contentType?, files?})` | `nativeSortPreview` | `{folder, known}` (`folder` uses configured `sort_by_type.folders` or defaults before init, or `null`). Not an envelope. |
+
+Search passes the selected source to Add and to `resolveMetadata`. An indexer result marked private or semi-private
+opens with its own tracker, or with its own .torrent link when it has no tracker. With neither it could never find peers
+without public discovery, so it cannot supply a source, and it still suppresses a same-hash public duplicate. A later
+private result with a tracker or a .torrent link can supply its own source for manual Add. Search prefetches
+only when every queried provider uses shipped public mirrors, including its fallback endpoints, and the results have
+no unknown or private tracker policy. A custom source or an applied-list mirror outside the shipped endpoints closes
+the gate before its reply. A successful provider retry stays in the current search when a slower original reply arrives.
+
+Some sites show a magnet only on the result's own page, so its row carries a stand-in key until Add, Share or Copy reads
+that page. The real hash is then checked against every private or unclassified row, shown or hidden. When one is the same
+torrent, Add uses that row's source, and Share and Copy give no link.
+
+Add can reuse a running or finished lookup for the same source string in an eligible search. A restricted search retires
+previous public lookups from reuse, including identical magnets. A native cancellation reply can arrive before the old
+lookup registers or finishes. A replacement for the same hash waits for both the old lookup and its cancel request to
+settle. An already issued request can still settle on its original public source.
+
+For an explicitly private or semi-private result with a tracker, Search passes a magnet containing only the selected
+info hash, the first valid supplied tracker and the local restriction `x.maglev.private=1`. This marker can only restrict
+discovery. It stays on the source through Add, pending work, retries and restart. Neither the peer counter nor the metadata
+reader may use DHT for this source. The reader also excludes local discovery, session trackers and unrelated metadata
+sources. A tracker timeout must never turn into public discovery.
+
+A private result with no tracker passes its .torrent link instead, with the same restriction and the expected hash after
+the `#`: `<link>#x.maglev.private=1&xt=urn:btih:<hash>`. That part never reaches the server. The link is used only when it
+is on the indexer's own address or is https. The Add screen sends the hash to `addTorrent` as `trackerOnlyHash`: Rust
+refuses a file with another hash (`INVALID_SOURCE`) and keeps the torrent tracker-only. In a list of links the entry keeps
+the whole link and the batch queue sends the hash the same way. A private torrent uses one tracker: the first usable one of
+its file, `announce` before `announce-list`, the same after every recheck and restart.
+
+Many sites that ask for an account never set the private flag in their torrents. Metadata without the flag therefore does
+not stop a private or semi-private add. The torrent is added and stays tracker-only for good: no DHT, peer exchange, local
+discovery, session trackers or Boost. Maglev's sidecar and the session record both keep the restriction, so it survives a
+folder choice, a recheck, a move and a restart. The user cannot edit its trackers, and it is never exported.
+
+An indexer that omits privacy says nothing about the torrent, so its result works like any other magnet: every supplied
+tracker is kept, and discovery follows the user's settings even when there is no tracker. Its source carries
+`x.maglev.private=unknown`, which restricts sharing, backup and cloud services only until the metadata arrives. Then the
+torrent's own private flag decides. With the flag, the private rules apply. Without it, the torrent is an ordinary public
+one with no restriction left. An indexer that omits privacy can list a private torrent, and its hash can reach the DHT
+before the flag is known, as it does for any pasted magnet.
+
+The snapshot field `privateDiscovery` suppresses magnet sharing and stale recovery links for restricted pending work and
+private transfers.
+Restricted tracker rows expose only hostnames and are read-only. Even after a folder choice, held files recover privacy from matching retained metadata on startup. Missing or inconsistent metadata blocks export.
+Cloud job snapshots also expose `privateDiscovery`. Marked jobs cannot copy their magnet or contact the provider. Choosing files, more files, a fresh link, Try again and Send again answer `INVALID_SOURCE`, and `canAddFiles` is false. A marked job whose files are all here or on their way still ends as done. Cancellation finishes locally with `RemoveSkipped` and records a possible remaining service copy.
+The native file exporter refuses restricted torrents before writing tracker URLs.
+Backup export omits restricted transfers, including when a refreshed detail marks a row private. A backup made by an
+earlier Maglev version may hold private torrents, and nothing in the file says which ones. A tracker address is no proof
+either way, so restore adds them as ordinary magnets: discovery follows the user's settings until the metadata arrives, and
+the private flag applies from then on. A torrent without the flag stays ordinary. Restore skips an entry only when its
+magnet still carries `x.maglev.private`, which Maglev's own export never writes.
+Private and unclassified results open in Maglev only. A saved cloud default cannot send a private tracker to a provider.
+Watch notifications may open Search but must not carry the private magnet. Assistant actions must not rebuild
+a private result as a public magnet or expose its tracker. A prior public metadata link cannot replace this source.
+
+Search preview Copy and Share recheck the winner at dispatch. For a verified public source they export a validated
+hash-only magnet or a verified public file URL. A deferred read checks its provider's effective mirrors again. Private
+and unknown results cannot be exported from the preview. Tracker addresses, exact metadata URLs, and web seeds from Add
+are excluded from Copy and Share.
 
 ### Link downloads
 
@@ -244,6 +305,19 @@ A phone can have no working WebView: on Android 7 to 9 Chrome provides it, and w
 | `restartMaglev()` | Kotlin (`AsyncFunction`, main thread) | Only while `webViewRestartState()` is not `busy`: starts Maglev's launcher screen in a new task (`Intent.makeRestartActivityTask`), finishes the current one and ends the process, so the new process loads the WebView from scratch. With the service down and no video job, nothing is cut off; what a process death keeps is kept ([architecture](architecture.md#the-foreground-service-and-process-death)). Resolves only on refusal: `{ok: false, code: 'BUSY'}` when something runs, `{ok: false, code: 'FAILED'}` when it couldn't start. Never throws. |
 
 On a phone with no working WebView, or with little memory (Android's low-RAM flag, or under 2.25 GB: 2 GB phones), the filter engine is not loaded at start (`FilterStore.warmAtStart`): it loads when the browser first opens, and pages wait for it as they do at any start. Until then `FilterStatus.state` is `starting` with `loadsWithBrowser: true`. With no working WebView, Update now answers `NO_WEBVIEW` and the daily job does nothing. A background run (the daily job, and the app's own daily list check, which sends `background: true`) on a 2 GB phone runs only in a process where the browser already loaded the engine (else it ends with `WAITS_FOR_BROWSER`); below Android 8, while Maglev still doesn't know whether the WebView loads, a background run also ends with `WAITS_FOR_BROWSER` (the daily job asks the WebView first, on the main thread, so a cold process knows). A check that ended with `WAITS_FOR_BROWSER` and whose sources half also didn't finish does not move the app's 24 h gate (when the sources half finished the gate stays, so the sources file isn't fetched at every foreground), and on a 2 GB phone the first engine load of a process runs one background update when the lists are over a day old, "Update lists automatically" is on and the link isn't metered. That update waits for the browser's first page to finish loading, reads the lists' age once nothing else builds or updates, and never runs when an Update now asked for the load. The daily job asks the WebView first only when it isn't held and Android can't be asked (below API 26). The lists screen treats `NO_WEBVIEW` and `WAITS_FOR_BROWSER` from a background run as "skipped" (a state the Downloading half can end in), never as a failed check; a tap on Check now that gets `NO_WEBVIEW` shows "The browser can't open on this phone, so the ad lists aren't used." Only a tap on Update now or Check now runs on any phone.
+
+### Site icons
+
+The icon beside a bookmark or a start-page tile (`browser/SiteIcons.kt`). It comes only from a page the person opened in Maglev's browser: `MaglevBrowserView` passes `WebChromeClient.onReceivedIcon` to it, never from a private tab, and Maglev asks no icon service and sends no request of its own. Current WebView downloads a page's icon only after `WebIconDatabase.open()` has been called once in the process ([Chromium's adapter](https://chromium.googlesource.com/chromium/src/+/main/android_webview/glue/java/src/com/android/webview/chromium/WebIconDatabaseAdapter.java) sets the flag [`ShouldDownloadFavicon`](https://chromium.googlesource.com/chromium/src/+/main/android_webview/browser/aw_settings.cc) reads), so the view calls it; the WebView then fetches the icon as part of loading the page.
+
+A dark icon on a dark page, or a light one on a light page, gets a tile in the text colour behind it. Kotlin measures each icon when it saves it (`SiteIconTone.kt`; older files the first time they are asked for) and adds `&tone=<lo>-<hi>` to its URI: the luminance, in thousandths, of its darker and lighter visible pixels (empty when it has none). The screen compares both with the theme's page colour (`utils/browser/siteIconTone.ts`) and draws the tile only when neither reaches 2:1.
+
+Icons are PNGs of at most 64 px in `noBackupFilesDir/site-icons`, one per host (`www.` ignored), at most 300. Only a bookmarked or start-page host is written. An icon for any other host stays in memory (the last 32), so a page bookmarked after it loaded still gets one. Both calls are in `modules/maglev-engine/src/MaglevBrowser.tsx` and never throw.
+
+| Function | Side | What it does |
+|---|---|---|
+| `syncSiteIcons(bookmarkHosts, frequentHosts)` | Kotlin (`AsyncFunction`) | Says which hosts may keep an icon, writes the ones waiting in memory, removes the files of every other host, and resolves `{<host as given>: <file URI>}` for the hosts that have one. `frequentHosts` `null` means "unchanged" (the caller doesn't know them). `{}` with no native module. |
+| `clearSiteIcons()` | Kotlin (`AsyncFunction`) | Deletes every icon and forgets the ones in memory. Called with Clear browsing data and clearing all history. "Clear history when I close Maglev" removes the start-page icons natively. |
 
 ### Browser filter lists
 
@@ -414,7 +488,7 @@ It never fails or loses a download: with the setting off, nothing staged, no roo
 
 ### Interrupted browser downloads
 
-A page can close its menu by going back one history entry before a file responds. For a permitted, tapped archive request interrupted this way, the active view can emit `onPageNote({note: 'interruptedDownload', ticket: string, expiresAt: number})`. The ticket is opaque. Its deadline is in milliseconds since the Unix epoch. The native view enforces its own elapsed time limit. The address and request metadata stay in the view. The screen offers a retry only in the originating tab.
+A page can close its menu by going back one history entry before a file responds. For a permitted, tapped request on the same site whose address ends in a file name (any type except a web page's or its data's, such as `.html`, `.php` or `.json`, a common domain ending, or a plain number that isn't a split file's) interrupted this way, the active view can emit `onPageNote({note: 'interruptedDownload', ticket: string, expiresAt: number})`. The ticket is opaque. Its deadline is in milliseconds since the Unix epoch. The native view enforces its own elapsed time limit. The address and request metadata stay in the view. The screen offers a retry only in the originating tab.
 
 If WebView aborts the request and no offer is confirmed by the original deadline, the same active document can emit `onPageNote({note: 'archiveStopped'})`. This asks the user to tap the file again. It carries no ticket or address. A listener, refusal, new request or document change cancels the notice.
 

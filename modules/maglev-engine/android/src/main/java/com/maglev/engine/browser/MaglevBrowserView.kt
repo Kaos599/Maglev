@@ -325,6 +325,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     @Volatile private var curTitle: String = ""
     // From the start of a navigation until the new page's title arrives, the WebView may still report the old page's title.
     @Volatile private var titleStale = false
+    /** Width of the best icon the page being shown has offered so far. */
+    private var iconWidth = 0
     @Volatile private var nonce: String = ""
     // Sniffers can run in the page world. Never give them the scanner bridge nonce.
     private var documentId = java.util.UUID.randomUUID().toString()
@@ -1630,6 +1632,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         // After applyPrivate: a private tab's service workers live in its own profile and need the check there too.
         watchServiceWorkers(w)
         w.webChromeClient = chromeClient()
+        // Page icons for bookmarks and the start page: WebView fetches none until this is called.
+        SiteIcons.turnOn(context)
         w.setDownloadListener { url, userAgent, contentDisposition, mimeType, contentLength ->
             if (currentView(w)) onDownload(url, userAgent, contentDisposition, mimeType, contentLength)
         }
@@ -2170,6 +2174,10 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             return
         }
         val url = m.url ?: return
+        if (m.media != null) {
+            onMediaLoaded(url, m.media)
+            return
+        }
         val c = FoundClassifier.classifyByMime(url, m.mime) ?: return
         if (!sniffGate.admit(url)) return
         if (c.stream == "hls") hlsSeen = true
@@ -2181,6 +2189,21 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         if (prBuild && active && mediaInspection && !privateMode && !privateDocument) Log.i("MaglevMedia", "stream found by type kind=${c.stream} main=$isMainFrame")
         if (loadFailed) return
         tracker.setPageUserAgents(null, currentUserAgent)
+        synchronized(sniffed) { if (sniffed.size < MAX_SNIFFED) sniffed.add(item) }
+        if (tracker.add(item)) scheduleFlush()
+    }
+
+    /**
+     * A file the page lists as loaded by a video or audio element, which may never have been part of the page. The
+     * request Maglev saw decides: a blocked request, a poster (no Range header) or an address the page made up has none.
+     */
+    private fun onMediaLoaded(url: String, media: String) {
+        val seen = recentHeaders.getRanged(url) ?: return
+        val c = FoundClassifier.classifyLoaded(url, media, hlsSeen) ?: return
+        val ua = seen.userAgent ?: currentUserAgent.takeIf { it.isNotEmpty() }
+        val item = FoundClassifier.item(url, c, "network", curUrl, curTitle, referer = seen.referer, userAgent = ua, noReferer = seen.referer == null) ?: return
+        tracker.setPageUserAgents(null, currentUserAgent)
+        // The page lists a load once, so Scan again needs its own copy.
         synchronized(sniffed) { if (sniffed.size < MAX_SNIFFED) sniffed.add(item) }
         if (tracker.add(item)) scheduleFlush()
     }
@@ -2278,7 +2301,9 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         }
         val norm = FoundClassifier.normalize(url) ?: return
         val cleanMime = mime?.takeIf { it.isNotBlank() && it != "application/octet-stream" }
-        val name = URLUtil.guessFileName(norm, disposition, mime)
+        // Without the type when it says nothing: Android gives a name whose ending disagrees with the type a new one,
+        // so app.apk sent as application/octet-stream would become app.bin, even when the server named it.
+        val name = URLUtil.guessFileName(norm, disposition, cleanMime)
         val size = if (length > 0) length else null
         // A navigation that became a download never reaches onPageFinished.
         if (loading) {
@@ -3051,6 +3076,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             archiveHandoff.clear()
             queuedTraversal = null
             pageHost = url?.let { Uri.parse(it).host?.lowercase() }
+            iconWidth = 0
             if (url != null) mainRequestUrl = url
             // The address WebView itself reports for the typed load (after its own rewriting and any redirects) is the typed
             // file's too; older WebViews report this page start even for a load that turns into a download.
@@ -3245,6 +3271,15 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             emitPage()
         }
 
+        override fun onReceivedIcon(view: WebView, icon: Bitmap?) {
+            // Nothing from a private tab is kept, not even in memory.
+            if (destroyed || privateMode || icon == null) return
+            // A page can offer several icons, in any order: the largest one wins.
+            if (icon.width < iconWidth) return
+            iconWidth = icon.width
+            SiteIcons.offer(context, view.copyBackForwardList().currentItem?.url, icon)
+        }
+
         override fun onShowCustomView(view: View, callback: CustomViewCallback) {
             showFullscreen(view, callback)
         }
@@ -3371,7 +3406,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             // Images, styles and documents are never playlists, so they don't push the player's requests out.
             val a = accept?.trim()?.lowercase().orEmpty()
             if (!a.startsWith("image/") && !a.startsWith("text/css") && !a.startsWith("text/html")) {
-                recentHeaders.put(url, referer, ua)
+                recentHeaders.put(url, referer, ua, hasRange)
             }
             return
         }

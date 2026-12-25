@@ -114,6 +114,8 @@ export interface TorrentTelemetry {
   missingFiles?: number;
   /** True while another app's files are being taken over: the card's button is Cancel. */
   takingOver?: boolean;
+  /** Protected sources cannot export tracker addresses or reuse external recovery links. */
+  privateDiscovery?: boolean;
   /** Seconds a magnet has been looking for its metadata, null once it has it. */
   resolvingSecs?: number | null;
   /** Seconds spent downloading (not paused, queued, waiting, checking or seeding). 0 for items from before 0.26: show "—". */
@@ -582,6 +584,8 @@ export interface Snapshot {
   mainFile?: string | null;
   /** What deleting the files frees: downloaded bytes of every file, skipped ones too. */
   heldBytes?: number;
+  /** Protected sources cannot export tracker addresses or reuse external recovery links. */
+  privateDiscovery?: boolean;
   /** Seconds a magnet has been looking for its metadata; null once it has it. */
   resolvingSecs: number | null;
   /** Seconds a torrent with metadata has waited with no peer and no byte; null otherwise. */
@@ -735,6 +739,11 @@ export interface AddTorrentOptions {
   category?: string | null;
   /** Where the add came from, for the Stats screen. Stored with the torrent and echoed on its snapshot. */
   stats?: StatsTag;
+  /**
+   * The source is a private search result's own .torrent file, and this is the hash it must have. The torrent then never
+   * uses DHT, peer exchange or local discovery, even when it has no private flag.
+   */
+  trackerOnlyHash?: string | null;
 }
 
 export interface FreeSpace {
@@ -1120,6 +1129,7 @@ export interface DebridJob {
   /** The torrent is, or may be, on the service now. Absent from an older engine. */
   onService?: boolean;
   /** A copy Maglev could not remove from the service. */
+  privateDiscovery?: boolean;
   stillOnService: boolean;
   /** Maglev put the copy on the service, so Remove takes it off again. False for a torrent that was already there. Absent from an older engine. */
   addedByMaglev?: boolean;

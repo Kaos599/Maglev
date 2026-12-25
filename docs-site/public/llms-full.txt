@@ -1172,9 +1172,11 @@ Long-press a video or a link for a direct menu too. Files a page offers land in 
 ## Tabs, bookmarks and history
 
 - **Bookmarks**: add from the page menu, then search, rename or remove them. Import and export work with other browsers' HTML files.
+- **Folders**: tap **Choose folder** on the "Bookmark added" message, or open a saved bookmark. On the Bookmarks screen, long press to select bookmarks, then **Move to**. Folders are one level deep, and deleting one keeps its bookmarks.
+- **Site icons**: bookmarks and start page tiles show a site's icon after you have opened it in Maglev's browser. Private tabs save none, and no icon service is used. Clearing browsing data removes them.
 - **History**: search it, clear it, or turn saving off. **Clear history when Maglev closes** is in **Settings → Browser → Privacy and site data**.
 - **Private browsing**: keeps no history and does not reopen your tabs. When you turn it off, Maglev signs you out of every site in its browser, so keep it on while you are signed in somewhere you care about. Cookies and cached pages from sites you visited in private mode are cleared; site storage and third-party cookies can stay.
-- **Start page**: bookmarks, the sites you visit most, and recent pages.
+- **Start page**: folders and bookmarks, the sites you visit most, and recent pages.
 
 ## Privacy
 

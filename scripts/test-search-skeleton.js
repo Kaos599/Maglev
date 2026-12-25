@@ -56,6 +56,8 @@ const H1 = 'a'.repeat(40);
 const H2 = 'b'.repeat(40);
 const H3 = 'c'.repeat(40);
 const mag = (h) => `magnet:?xt=urn:btih:${h}`;
+const publicSource = mag(H1) + '&tr=https://public.example/announce';
+const privateSource = mag(H1) + '&tr=https://private.example/announce';
 const meta = (h) => ({ ok: true, infoHash: h, name: 'x', totalBytes: 1, files: [{ index: 0, path: 'x', length: 1 }] });
 
 async function main() {
@@ -119,15 +121,15 @@ async function main() {
     eng.calls[1].d.resolve(meta(H2));
     await tick();
     check('prefetch: a finished read is kept by hash', p.peek(H2)?.ok === true && p.runningHash === null);
-    const t = p.take(H2.toUpperCase());
+    const t = p.take(H2.toUpperCase(), mag(H2));
     check('prefetch: take() finds it, any case', !!t && (await t).ok === true);
-    check('prefetch: take() of an unknown hash is null', p.take(H3) === null);
+    check('prefetch: take() of an unknown hash is null', p.take(H3, mag(H3)) === null);
   }
   {
     const eng = fakeEngine();
     const p = new MetadataPrefetcher(eng);
     p.start(H1, mag(H1));
-    const taken = p.take(H1);
+    const taken = p.take(H1, mag(H1));
     p.cancel();
     p.cancelIf(H1);
     p.start(H2, mag(H2));
@@ -142,7 +144,7 @@ async function main() {
     p.start(H1, mag(H1));
     eng.calls[0].d.resolve({ ok: false, code: 'METADATA_TIMEOUT', message: 'slow' });
     await tick();
-    check('prefetch: a failed read is not kept', !p.has(H1) && p.take(H1) === null);
+    check('prefetch: a failed read is not kept', !p.has(H1) && p.take(H1, mag(H1)) === null);
     check('prefetch: a failed hash waits before another try', p.start(H1, mag(H1)) === false);
     now += 6_000;
     check('prefetch: and is tried again later', p.start(H1, mag(H1)) === true);
@@ -156,7 +158,7 @@ async function main() {
     const eng = fakeEngine();
     const p = new MetadataPrefetcher(eng);
     p.start(H1, mag(H1));
-    const taken = p.take(H1);
+    const taken = p.take(H1, mag(H1));
     eng.calls[0].d.reject(new Error('bridge gone'));
     let threw = false;
     try {
@@ -175,6 +177,136 @@ async function main() {
       await tick();
     }
     check('prefetch: the session cache is capped, oldest out', !p.has(H1) && p.has(H2) && p.has(H3));
+  }
+
+  for (const completed of [false, true]) {
+    const eng = fakeEngine();
+    const p = new MetadataPrefetcher(eng);
+    const previous = meta(H1);
+    p.start(H1, publicSource);
+    if (completed) {
+      eng.calls[0].d.resolve(previous);
+      await tick();
+    }
+    check(`prefetch: a ${completed ? 'completed' : 'pending'} public read cannot be claimed for the late private source`,
+      p.take(H1, privateSource) === null);
+    const started = p.start(H1, privateSource);
+    await tick();
+    check('prefetch: the replacement reads the private source', started && eng.calls[1]?.source === privateSource);
+    const replacement = { ...previous, name: 'Private fixture' };
+    if (eng.calls[1]) {
+      eng.calls[1].d.resolve(replacement);
+      await tick();
+    } else {
+      eng.calls[0].d.resolve(previous);
+    }
+    check('prefetch: only the exact replacement source can reuse the result',
+      p.take(H1, publicSource) === null && await p.take(H1, privateSource) === replacement);
+  }
+  for (const cancelReply of [{ ok: true }, { ok: false, code: 'NOT_FOUND' }]) {
+    const eng = fakeEngine();
+    const cancel = deferred();
+    eng.cancelResolve = (hash) => {
+      eng.cancels.push(hash);
+      return cancel.promise;
+    };
+    const p = new MetadataPrefetcher(eng);
+    p.start(H1, publicSource);
+    p.cancelIf(H1, publicSource);
+    const replacementBarrier = p.cancellationFor(H1);
+    let addMayResolve = false;
+    replacementBarrier?.then(() => { addMayResolve = true; });
+    p.start(H1, privateSource);
+    check('prefetch: a hash-only cancellation cannot hit a replacement', eng.calls.length === 1);
+    cancel.resolve(cancelReply);
+    await tick();
+    check(`prefetch and Add wait for the old lookup to settle after ${cancelReply.ok ? 'cancel acknowledgement' : 'early NOT_FOUND'}`,
+      eng.calls.length === 1 && !!replacementBarrier && !addMayResolve);
+    eng.calls[0].d.resolve(meta(H1));
+    await tick();
+    check('prefetch: old lookup settlement releases the exact replacement source',
+      eng.calls[1]?.source === privateSource && addMayResolve);
+    eng.calls[1]?.d.resolve(meta(H1));
+  }
+  {
+    const eng = fakeEngine();
+    const p = new MetadataPrefetcher(eng);
+    p.start(H1, publicSource);
+    p.cancelIfSourceChanged(H1, publicSource);
+    check('publishing the same exact source preserves its pending lookup', eng.cancels.length === 0);
+    p.cancelIfSourceChanged(H1, privateSource);
+    check('publishing a new source for the same hash cancels the old lookup immediately', eng.cancels[0] === H1 && eng.calls.length === 1);
+  }
+
+  {
+    const eng = fakeEngine();
+    const cancel = deferred();
+    eng.cancelResolve = () => cancel.promise;
+    const p = new MetadataPrefetcher(eng);
+    p.start(H1, publicSource);
+    p.start(H1, privateSource);
+    eng.calls[0].d.resolve(meta(H1));
+    await tick();
+    check('prefetch: settlement alone cannot release a still-pending hash-only cancel', eng.calls.length === 1);
+    cancel.resolve({ ok: true });
+    await tick();
+    check('prefetch: the newer lookup begins after both calls settle', eng.calls[1]?.source === privateSource);
+    eng.calls[1]?.d.resolve(meta(H1));
+  }
+  {
+    const eng = fakeEngine();
+    const p = new MetadataPrefetcher(eng);
+    p.start(H1, publicSource);
+    const claimed = p.take(H1, publicSource);
+    check('prefetch: a second caller cannot claim a different source, even while the first caller owns the read',
+      !!claimed && p.take(H1, privateSource) === null && eng.cancels.length === 0 && !!p.cancellationFor(H1, privateSource));
+    eng.calls[0].d.resolve(meta(H1));
+    await claimed;
+  }
+
+  {
+    const eng = fakeEngine();
+    const p = new MetadataPrefetcher(eng);
+    p.start(H1, publicSource);
+    eng.calls[0].d.resolve(meta(H1));
+    await tick();
+    p.retireSearchReads();
+    check('entering a restricted search retires even an exact completed public cache match', p.take(H1, publicSource) === null);
+  }
+  {
+    const eng = fakeEngine();
+    const p = new MetadataPrefetcher(eng);
+    p.start(H1, publicSource);
+    const oldAdd = p.take(H1, publicSource);
+    p.retireSearchReads();
+    const newAdd = p.take(H1, publicSource);
+    const settled = p.cancellationFor(H1, publicSource);
+    check('a restricted query cannot reuse a public lookup already claimed by an earlier Add',
+      !!oldAdd && newAdd === null && !!settled && eng.cancels.length === 0);
+    eng.calls[0].d.resolve(meta(H1));
+    await oldAdd;
+    await settled;
+    check('a retired lookup cannot repopulate cache when it finally resolves', p.take(H1, publicSource) === null);
+  }
+  {
+    const eng = fakeEngine();
+    eng.cancelResolve = async (hash) => {
+      eng.cancels.push(hash);
+      return { ok: false, code: 'NOT_FOUND' };
+    };
+    const p = new MetadataPrefetcher(eng);
+    p.start(H1, publicSource);
+    p.retireSearchReads();
+    const draining = p.cancellationFor(H1, publicSource);
+    let drained = false;
+    draining?.then(() => { drained = true; });
+    await tick();
+    check('early NOT_FOUND keeps an old public lookup separate from an identical source in a restricted search',
+      !!draining && !drained && p.take(H1, publicSource) === null && eng.calls.length === 1 &&
+      eng.calls[0].source === publicSource);
+    eng.calls[0].d.resolve(meta(H1));
+    await draining;
+    check('the late public reply releases the barrier without reopening the retired metadata', drained && p.take(H1, publicSource) === null);
   }
 
   // ---- prefetchAllowed
@@ -199,8 +331,43 @@ async function main() {
   // 0.15: the scoreboard is gone; one line says how many sources have answered while results stream in.
   check('search: progress line while sources answer', /Searching… \$\{answered\} of \$\{/.test(search));
   check('search: the read waits for the top row to hold its place', /PREFETCH_STABLE_MS = 1500/.test(search) && /metadataPrefetch\.start\(/.test(search));
+  check('search: exact-source cleanup runs when the selected magnet changes',
+    /metadataPrefetch\.cancelIf\(topKey, topMagnet\)[\s\S]{0,45}\[topKey, topMagnet,/.test(search));
+  check('search: a stale row callback re-reads the latest winner before Add',
+    /async \(row: MergedResult\) => \{\s*const r = currentResult\(row\.infoHash\)/.test(search));
+  check('add: skips the public lookup by matching its exact source',
+    /metadataPrefetch\.take\(hash, source\)/.test(read('components/search/metadataCache.ts')));
+  check('search: late winners invalidate pending reads at publication before updating React',
+    /metadataPrefetch\.cancelIfSourceChanged\([\s\S]{0,170}setUpdate\(next\)/.test(search));
+  check('search: Add revalidates the winner after the deferred read before routing',
+    /await resolveResult\(r, wait\.signal[\s\S]{0,450}selectResolvedResult\(ready, currentResult\(busyKey\), r, asked, latestUpdate\.current\)/.test(search) &&
+    /const asked = latestUpdate\.current;[\s\S]{0,250}const wait = new AbortController\(\)/.test(search));
+  const previewSheet = read('components/search/ResultPreviewSheet.tsx');
+  check('search: Share and Copy claim a permitted public link from the latest winner after the deferred read',
+    /return \(\) => \{[\s\S]{0,180}return selectSearchShareLink\(ready, currentResult\(r\.infoHash\), r, latestUpdate\.current\)/.test(search) &&
+    /const claimLink = await getLink\(wait\.signal\)[\s\S]{0,240}const link = claimLink\(\);\s*if \(!link\)/.test(previewSheet));
+  const previewRead = search.split('const getShareLink =')[1]?.split('const opening =')[0];
+  check('search: a pending public link read never adopts a new user mirror or an Add cache entry',
+    previewRead?.includes('await resolveSearchShareResult(r, signal)') && !/mirrorOverride|resolvedMagnets/.test(previewRead));
+  check('search: switching or reopening a preview invalidates an earlier claim even when the title or hash matches',
+    /previewIntent\.current = hash === null \? null : \{ hash \}/.test(search) &&
+    /previewIntent\.current !== intent \|\| reqId\.current !== request/.test(search) &&
+    /<ResultPreviewSheet\s+key=\{previewHash\}/.test(search));
+  check('search: the preview can retry after a rejected share without clearing a newer attempt',
+    /await Share\.share\(\{ message: link \}\);/.test(previewSheet) &&
+    /finally \{[\s\S]{0,120}if \(ctl\.current === wait\)[\s\S]{0,85}inFlight\.current = false/.test(previewSheet));
+  check('search: publishing a restricted query retires prior public metadata before rendering',
+    /if \(next && !canPrefetchSearch\(next\)\) \{\s*metadataPrefetch\.retireSearchReads\(\)/.test(search));
   check('search: the read obeys the network rule', /prefetchAllowed\(/.test(search) && /settings\.network\.wifiOnly/.test(search));
-  check('search: Add opens Add torrent and leaves the read for it to take', /pathname: '\/add-torrent', params: \{ source: ready\.magnet \}/.test(search) && !/cancelIf\(readHash\)/.test(search));
+  check('search: Add passes the exact selected source and leaves a matching read for it to take',
+    /const source = selected\.magnet;[\s\S]{0,850}pathname: '\/add-torrent', params: \{ source \}/.test(search) &&
+    !/cancelIf\(readHash\)/.test(search));
+  check('add: route, resolve, normal and queued Add, and Start now retain the original magnet string',
+    /const raw = params\.source \|\| params\.uri \|\| params\.magnet;[\s\S]{0,1000}submit\(incoming\)/.test(add) &&
+    /const source = infoHashToMagnet\(input\) \?\? input;[\s\S]{0,600}void resolve\(source\)/.test(add) &&
+    /sourceRef\.current = source;[\s\S]{0,750}maglevEngine\.resolveMetadata\(source, RESOLVE_TIMEOUT_MS\)/.test(add) &&
+    /res = await addTorrent\(sourceRef\.current, \{[\s\S]{0,170}queued,/.test(add) &&
+    /const startNow = async \(\) => \{[\s\S]{0,200}const source = sourceRef\.current;[\s\S]{0,750}res = await addTorrent\(source,/.test(add));
   check('transfers: list uses FlashList, not FlatList', /<FlashList\b/.test(transfers) && !/<FlatList\b/.test(transfers));
   check('transfers: steadyRow still shapes each card', /torrent=\{steadyRow\(item\.torrent\)\}/.test(transfers));
   check('transfers: no scroll anchoring on a live-sorted list', /maintainVisibleContentPosition=\{NO_ANCHOR\}/.test(transfers));

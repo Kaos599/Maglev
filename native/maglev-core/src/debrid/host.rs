@@ -286,6 +286,7 @@ impl MaglevEngine {
     /// "Does the service have it?" with no add. TorBox and Premiumize can say without adding; the others answer
     /// `unknown` with no call.
     pub fn debrid_check(&self, service: &str, source: &str) -> Result<Value, EngineError> {
+        super::jobs::check_debrid_source(source)?;
         let svc = service_of(service)?;
         let tok = self.debrid_token(svc)?;
         let hash = match crate::source::parse_source(source)? {

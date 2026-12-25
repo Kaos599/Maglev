@@ -191,6 +191,125 @@ async function main() {
     check('sourceFor of an unknown handle is undefined', runner.sourceFor('r99') === undefined);
   }
 
+  console.log('search: results that must open Search');
+  {
+    const query = 'The Last Harbor 2023';
+    const fixture = 'fixture-passkey';
+    for (const [label, trackerPolicy, magnet] of [
+      ['private', 'private', `magnet:?xt=urn:btih:${hash('a')}&tr=https://tracker.example/${fixture}`],
+      ['unknown', 'unknown', `magnet:?xt=urn:btih:${hash('a')}&tr=https://tracker.example/${fixture}`],
+      ['trackerless private', 'private', ''],
+      ['marked', undefined, `magnet:?xt=urn:btih:${hash('a')}&tr=https://tracker.example/${fixture}&x.maglev.private=1`],
+      ['unclassified marker', undefined, `magnet:?xt=urn:btih:${hash('a')}&tr=https://tracker.example/${fixture}&x.maglev.private=unknown`],
+    ]) {
+      const w = world({ rows: [merged({
+        name: HARBOR_A, trackerPolicy, magnet,
+        torrentUrl: `https://indexer.example/fixture.torrent?key=${fixture}`,
+      })] });
+      const runner = createToolRunner(w.deps);
+      const out = await call(runner, 'search_torrents', { query });
+      const handle = parse(out).data.results[0].id;
+      const ctx = ctxOf();
+      const details = await call(runner, 'get_result_details', { result_id: handle }, ctx);
+      const proposal = await runner.prepareCard('restricted', 'propose_add', { result_id: handle });
+      check(`Assistant sends ${label} to Search without resolving it or rebuilding a source`,
+        parse(details).ok === false && details.link?.target.screen === 'search' &&
+        runner.sourceFor(handle) === undefined && /Search/.test(proposal.error ?? '') &&
+        w.resolved.length === 0 && !w.calls.some(([kind]) => kind === 'resolveMetadata' || kind === 'addTorrent'));
+      check(`Assistant output and progress omit ${label} source credentials`,
+        !/fixture-passkey|tracker\.example|indexer\.example|magnet:/.test(JSON.stringify([out, details, proposal, ctx.lines])));
+    }
+  }
+  {
+    const query = 'The Last Harbor';
+    const pub = merged({ name: HARBOR_A });
+    const w = world({ rows: [pub] });
+    w.metadata.set(pub.infoHash, {
+      infoHash: pub.infoHash, totalBytes: GB, files: [{ index: 0, path: 'The.Last.Harbor.2023.mkv', length: GB }],
+    });
+    const runner = createToolRunner(w.deps);
+    await call(runner, 'search_torrents', { query });
+    const handle = runner.registry.handleFor('result', pub.infoHash);
+    const details = await call(runner, 'get_result_details', { result_id: handle });
+    const card = await runner.prepareCard('earlier-public', 'propose_add', { result_id: handle });
+    check('public control resolves metadata and can prepare an Add before provenance changes',
+      parse(details).ok === true && !('error' in card) && (await runner.revalidate('earlier-public')).ok);
+
+    let finishSearch;
+    w.deps.search = (_q, _category, opts) => {
+      opts.onUpdate?.({
+        results: [], hiddenPrivateResults: [{ ...pub, trackerPolicy: 'private', magnet: '', seeders: 0 }],
+        sources: w.sources, done: false,
+      });
+      return new Promise(resolve => { finishSearch = resolve; });
+    };
+    const pending = call(runner, 'search_torrents', { query });
+    const blockedDuringSearch = runner.sourceFor(handle) === undefined;
+    finishSearch({ results: [pub], sources: w.sources, done: true });
+    const newer = await pending;
+    const again = await call(runner, 'get_result_details', { result_id: handle });
+    const validation = await runner.revalidate('earlier-public');
+    const execution = await runner.execute('earlier-public');
+    check('a hidden private duplicate retires a public link before the final search reply and a later public snapshot cannot revive it',
+      blockedDuringSearch && runner.sourceFor(handle) === undefined && again.link?.target.screen === 'search' &&
+      newer.results?.every(row => !row.details));
+    check('an earlier public proposal cannot confirm or execute after restricted provenance is observed',
+      !validation.ok && /Search/.test(validation.reason ?? '') && !execution.ok && /Search/.test(execution.message ?? '') &&
+      !w.calls.some(([kind]) => kind === 'addTorrent'));
+  }
+  {
+    const query = 'The Last Harbor';
+    const pub = merged({ name: HARBOR_A, magnet: '' });
+    const w = world({ rows: [pub] });
+    let finishLookup;
+    w.deps.resolveResult = () => new Promise(resolve => { finishLookup = resolve; });
+    const runner = createToolRunner(w.deps);
+    await call(runner, 'search_torrents', { query });
+    const handle = runner.registry.handleFor('result', pub.infoHash);
+    const pending = call(runner, 'get_result_details', { result_id: handle });
+    w.rows = [{ ...pub, trackerPolicy: 'unknown' }];
+    await call(runner, 'search_torrents', { query });
+    finishLookup({ ...pub, magnet: `magnet:?xt=urn:btih:${pub.infoHash}` });
+    const out = await pending;
+    check('an earlier detail-page lookup cannot start native metadata after the same hash becomes restricted',
+      out.link?.target.screen === 'search' && !w.calls.some(([kind]) => kind === 'resolveMetadata'));
+  }
+  {
+    const query = 'The Last Harbor';
+    const pub = merged({ name: HARBOR_A });
+    const w = world({ rows: [pub] });
+    let finishRead;
+    w.deps.engine.resolveMetadata = () => new Promise(resolve => { finishRead = resolve; });
+    const runner = createToolRunner(w.deps);
+    await call(runner, 'search_torrents', { query });
+    const handle = runner.registry.handleFor('result', pub.infoHash);
+    const pending = call(runner, 'get_result_details', { result_id: handle });
+    w.rows = [{ ...pub, trackerPolicy: 'private' }];
+    await call(runner, 'search_torrents', { query });
+    finishRead({ ok: true, infoHash: pub.infoHash, totalBytes: GB, files: [{ index: 0, path: 'prior-public.mkv', length: GB }] });
+    const out = await pending;
+    check('a public native reply that settles after a private duplicate cannot publish files',
+      out.link?.target.screen === 'search' && !JSON.stringify(out).includes('prior-public.mkv'));
+  }
+  {
+    const query = 'The Last Harbor';
+    const pub = merged({ name: HARBOR_A });
+    const w = world({ rows: [{ ...pub, magnet: '' }] });
+    let finishLookup;
+    w.deps.resolveResult = () => new Promise(resolve => { finishLookup = resolve; });
+    const runner = createToolRunner(w.deps);
+    await call(runner, 'search_torrents', { query });
+    const pending = call(runner, 'get_result_details', { result_id: 'r1' });
+    runner.reset();
+    w.rows = [pub];
+    await call(runner, 'search_torrents', { query });
+    const currentHandle = runner.registry.handleFor('result', pub.infoHash);
+    finishLookup({ ...pub, trackerPolicy: 'private' });
+    const out = parse(await pending);
+    check('a lookup from a cleared chat cannot restrict the current chat',
+      out.error?.code === 'cancelled' && !!runner.sourceFor(currentHandle));
+  }
+
   console.log('search: query parsing');
   {
     const w = world({

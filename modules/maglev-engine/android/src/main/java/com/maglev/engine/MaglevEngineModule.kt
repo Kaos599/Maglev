@@ -922,6 +922,30 @@ class MaglevEngineModule : Module() {
             }
         }
 
+        // Which hosts may keep a site icon; resolves the files there are. On the icons' own thread, so it runs after the
+        // icons that arrived before it.
+        AsyncFunction("syncSiteIcons") { bookmarks: List<String>, frequent: List<String>?, promise: Promise ->
+            val c = context
+            if (c == null) {
+                promise.resolve(emptyMap<String, String>())
+            } else {
+                com.maglev.engine.browser.SiteIcons.io.execute {
+                    promise.resolve(runCatching { com.maglev.engine.browser.SiteIcons.sync(c, bookmarks, frequent) }.getOrDefault(emptyMap()))
+                }
+            }
+        }
+        AsyncFunction("clearSiteIcons") { promise: Promise ->
+            val c = context
+            if (c == null) {
+                promise.resolve(null)
+            } else {
+                com.maglev.engine.browser.SiteIcons.io.execute {
+                    runCatching { com.maglev.engine.browser.SiteIcons.clear(c) }
+                    promise.resolve(null)
+                }
+            }
+        }
+
         // The "Clear history when I close Maglev" flag. JS sends it at start and on every change.
         AsyncFunction("setHistoryWipeOnClose") { enabled: Boolean, promise: Promise ->
             val c = context

@@ -9,7 +9,10 @@ import { browserSettingsCopy } from '../../constants/browserSettingsCopy';
 import { haptic } from '../../constants/haptics';
 import { useBrowserPrefs } from '../../utils/prefs/browser';
 import { listHistory, useHistoryVersion, type HistoryEntry } from '../../utils/history';
-import { moveBookmark, useBookmarks, type Bookmark } from '../../utils/browser/bookmarks';
+import { bookmarksIn, folderCounts, moveBookmark, useBookmarks, useFolders, type Bookmark } from '../../utils/browser/bookmarks';
+import { useSiteIcons } from '../../utils/browser/siteIcons';
+import { PixelIcon } from '../PixelIcon';
+import { SiteIcon } from './SiteIcon';
 import { frequentSites, type FrequentSite } from '../../utils/browser/frequentSites';
 import { EmptyBlock, ListRow, PressableScale } from '../ui';
 import { BookmarkSheet } from './BookmarkSheet';
@@ -19,7 +22,7 @@ import { removeWithUndo } from './bookmarkActions';
 /** How many recent pages and frequent sites the page lists. */
 export const START_RECENT_LIMIT = 6;
 export const START_FREQUENT_LIMIT = 8;
-/** Bookmark tiles on the page; the rest are on the Bookmarks screen. */
+/** Folder and bookmark tiles on the page; the rest are on the Bookmarks screen. */
 export const START_BOOKMARK_LIMIT = 8;
 /** History rows read to work out frequent sites. */
 const HISTORY_SAMPLE = 300;
@@ -38,8 +41,6 @@ export interface StartPageProps {
 
 /** The address without its scheme, as a row shows it. */
 const shown = (url: string) => url.replace(/^https?:\/\//i, '').replace(/\/$/, '');
-/** The glyph on a tile: the first letter or digit of the site, upper case. No favicon fetching, no network. */
-export const siteInitial = (host: string) => ((host ?? '').replace(/^www\./i, '').match(/[\p{L}\p{N}]/u)?.[0] ?? '?').toUpperCase();
 
 /**
  * What a blank tab shows: Bookmarks, Frequent sites and Recent pages (the old RecentHistory list, now a section),
@@ -54,7 +55,9 @@ export function StartPage({ onOpen, privateMode = false, frequent }: StartPagePr
   const [prefs] = useBrowserPrefs();
   const version = useHistoryVersion();
   const bookmarks = useBookmarks();
+  const folders = useFolders();
   const [rows, setRows] = useState<HistoryEntry[]>([]);
+  const [historyRead, setHistoryRead] = useState(false);
   const [menu, setMenu] = useState<Bookmark | null>(null);
   const [renaming, setRenaming] = useState<Bookmark | null>(null);
   const [lastMenu, setLastMenu] = useState<Bookmark | null>(null);
@@ -67,7 +70,11 @@ export function StartPage({ onOpen, privateMode = false, frequent }: StartPagePr
       return;
     }
     listHistory({ limit: HISTORY_SAMPLE }).then(
-      (r) => live && setRows(r),
+      (r) => {
+        if (!live) return;
+        setRows(r);
+        setHistoryRead(true);
+      },
       () => live && setRows([]),
     );
     return () => {
@@ -80,8 +87,17 @@ export function StartPage({ onOpen, privateMode = false, frequent }: StartPagePr
     () => (privateMode ? [] : !prefs.showFrequentSites ? [] : frequent ?? (readHistory ? frequentSites(rows, START_FREQUENT_LIMIT) : [])),
     [privateMode, prefs.showFrequentSites, frequent, readHistory, rows],
   );
+  // The icons to keep for this page. A private tab, and a list not read yet, say nothing about it.
+  const icons = useSiteIcons(
+    privateMode ? null : !prefs.showFrequentSites || !prefs.saveHistory ? [] : frequent || historyRead ? frequentList.map((s) => s.host) : null,
+  );
   const showBookmarks = prefs.showBookmarksOnStart;
-  const nothing = (!showBookmarks || bookmarks.length === 0) && frequentList.length === 0 && recent.length === 0;
+  // Folders first, then the bookmarks outside them.
+  const folderTiles = folders.slice(0, START_BOOKMARK_LIMIT);
+  const counts = folderCounts(bookmarks, folders);
+  const bookmarkTiles = bookmarksIn(bookmarks, folders, '').slice(0, START_BOOKMARK_LIMIT - folderTiles.length);
+  const nothingSaved = bookmarks.length === 0 && folders.length === 0;
+  const nothing = (!showBookmarks || nothingSaved) && frequentList.length === 0 && recent.length === 0;
 
   const open = (url: string, newTab?: boolean) => {
     haptic('tap');
@@ -114,7 +130,7 @@ export function StartPage({ onOpen, privateMode = false, frequent }: StartPagePr
             <Text style={styles.heading} accessibilityRole="header">
               {bookmarkCopy.section}
             </Text>
-            {bookmarks.length > 0 ? (
+            {!nothingSaved ? (
               <PressableScale
                 onPress={() => router.push('/browser-bookmarks')}
                 accessibilityRole="button"
@@ -126,10 +142,24 @@ export function StartPage({ onOpen, privateMode = false, frequent }: StartPagePr
               </PressableScale>
             ) : null}
           </View>
-          {bookmarks.length === 0 ? <Text style={styles.hint}>{bookmarkCopy.empty.body}</Text> : null}
+          {nothingSaved ? <Text style={styles.hint}>{bookmarkCopy.empty.body}</Text> : null}
           <View style={styles.grid} accessibilityLabel={bookmarkCopy.sectionLabel}>
-            {bookmarks.slice(0, START_BOOKMARK_LIMIT).map((b) => (
-              <Tile key={b.id} title={b.title} sub={b.host} glyph={siteInitial(b.host)} styles={styles} onPress={() => open(b.url)} onLongPress={() => openMenu(b)} hint={bookmarkCopy.tileHint} />
+            {folderTiles.map((f) => (
+              <Tile
+                key={`folder:${f}`}
+                title={f}
+                sub={bookmarkCopy.folders.pages(counts.get(f) ?? 0)}
+                icon={
+                  <View style={styles.glyph}>
+                    <PixelIcon name="folder" size={24} color={colors.accentText} />
+                  </View>
+                }
+                styles={styles}
+                onPress={() => router.push({ pathname: '/browser-bookmarks', params: { folder: f } })}
+              />
+            ))}
+            {bookmarkTiles.map((b) => (
+              <Tile key={b.id} title={b.title} sub={b.host} icon={<SiteIcon host={b.host} uri={icons[b.host]} />} styles={styles} onPress={() => open(b.url)} onLongPress={() => openMenu(b)} hint={bookmarkCopy.tileHint} />
             ))}
           </View>
         </>
@@ -142,7 +172,7 @@ export function StartPage({ onOpen, privateMode = false, frequent }: StartPagePr
           </Text>
           <View style={styles.grid} accessibilityLabel={bookmarkCopy.frequentLabel}>
             {frequentList.map((s) => (
-              <Tile key={s.host} title={s.host} glyph={siteInitial(s.host)} styles={styles} onPress={() => open(s.url)} />
+              <Tile key={s.host} title={s.host} icon={<SiteIcon host={s.host} uri={icons[s.host]} />} styles={styles} onPress={() => open(s.url)} />
             ))}
           </View>
         </>
@@ -231,7 +261,7 @@ export function StartPage({ onOpen, privateMode = false, frequent }: StartPagePr
 function Tile({
   title,
   sub,
-  glyph,
+  icon,
   styles,
   onPress,
   onLongPress,
@@ -239,7 +269,7 @@ function Tile({
 }: {
   title: string;
   sub?: string;
-  glyph: string;
+  icon: React.ReactNode;
   styles: ReturnType<typeof makeStyles>;
   onPress: () => void;
   onLongPress?: () => void;
@@ -255,9 +285,7 @@ function Tile({
       containerStyle={styles.tileOuter}
       style={styles.tile}
     >
-      <View style={styles.glyph}>
-        <Text style={styles.glyphText}>{glyph}</Text>
-      </View>
+      {icon}
       <View style={styles.tileText}>
         <Text style={styles.tileTitle} numberOfLines={1}>
           {title}
@@ -303,7 +331,6 @@ const makeStyles = (c: ThemeColors) =>
       backgroundColor: c.bg,
       borderRadius: radius.sm,
     },
-    glyphText: { ...type.heading, fontSize: type.size.xl, color: c.accentText },
     tileText: { flex: 1 },
     tileTitle: { ...type.body, fontSize: type.size.base, color: c.text },
     tileSub: { ...type.mono, fontSize: type.size.xs, color: c.textMuted },

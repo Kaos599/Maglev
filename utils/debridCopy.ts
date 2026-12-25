@@ -287,6 +287,7 @@ export const debridDetailCopy = {
   removeStays: (service: DebridService) => `Maglev will leave any existing copy on ${DEBRID_NAMES[service]}.`,
   removeKeep: 'Remove (keep files)',
   removeDelete: 'Remove and delete files',
+  checkCopies: (service: DebridService) => `Cancelled transfers may still be on ${DEBRID_NAMES[service]}.`,
   stillOnService: (service: DebridService) =>
     service === 'premiumize' ? 'A transfer or file may still be on Premiumize. Check your account.' : `A copy may still be on ${DEBRID_NAMES[service]}. Check the account you used.`,
   openService: (service: DebridService) => `Open ${DEBRID_NAMES[service]}`,

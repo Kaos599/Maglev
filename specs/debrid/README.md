@@ -231,6 +231,11 @@ restart, and must fail.
 | Choose, KeepsDone | `pick_files` reads the plan again before `choose_files` reopens a finished job, and refuses with `DEBRID_PLAN_NO_APPS`. An unknown plan that can't be read refuses with the service's own error. See `more_files_on_a_free_plan_is_refused_and_the_job_stays_done` and `more_files_waits_for_an_answer_when_the_plan_is_unknown`. The model lets every read succeed. With a plan already known, a read that gets no answer keeps it, so a plan that ended meanwhile is only found by the next link. |
 | Advance, Finish, FailedMissing, AllHereEnds | `advance` moves a ready job on when `all_linked` says every chosen file runs or is finished, before it looks at a wait, a key, the account or the plan. See `a_job_whose_files_are_all_here_ends_done_on_a_free_plan_or_without_a_key`. |
 
+A restricted source (a private tracker, see `specs/private-discovery`) behaves like a Free plan that never changes:
+`pick_files` refuses it before the plan read, and `advance` fails the job only when a chosen file still needs a link. See
+`a_restricted_kept_transfer_refuses_more_files_before_any_request` and
+`a_restricted_kept_transfer_ends_done_only_when_its_files_need_no_link`.
+
 ### Batch ownership and destination
 
 Batch models one original owner A, two children, two trees and two possible

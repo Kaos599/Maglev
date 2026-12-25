@@ -55,6 +55,7 @@ import { MediaMenu } from '../components/browser/MediaMenu';
 import { addWithNotice } from '../components/browser/bookmarkActions';
 import { BookmarkSheet } from '../components/browser/BookmarkSheet';
 import { findBookmark, useBookmarks } from '../utils/browser/bookmarks';
+import { useSiteIcons } from '../utils/browser/siteIcons';
 import { randomUUID } from 'expo-crypto';
 import { earlyCandidate, scheduleEarlyRead, videoPick } from '../utils/browser/earlyRead';
 import { StreamSheet } from '../components/browser/StreamSheet';
@@ -77,7 +78,7 @@ import { beforeSiteChoice, endPrivateSiteChoices, keepHosts, privateSession } fr
 import { hostsToWipe } from '../utils/browser/privateHosts';
 import { buildMediaMenu, hasMenu, parseMediaHit, type MediaHit } from '../utils/browser/mediaHit';
 import { flushTabs, recordVisit } from '../utils/history';
-import { isReadableSiteUrl, isVideoPageUrl, videoSiteName } from '../utils/videoSites';
+import { isEmbeddedVideoPage, isReadableSiteUrl, isVideoPageUrl, videoSiteName } from '../utils/videoSites';
 import { activeGroup, activeTab, backTarget, getGroup, getTab, groupTabs, isBlank, liveTabs, nextGroupColor, swipeStrip, switcherEntries, type GroupMeta } from '../utils/browser/tabs';
 import * as popupsApi from '../utils/browser/popups';
 import { redirectSiteKey, setRedirectBlock } from '../utils/browser/siteRules';
@@ -392,6 +393,10 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const bookmarks = useBookmarks();
   const [bookmarkEditOpen, setBookmarkEditOpen] = useState(false);
+  /** The page just saved, while its folder is being chosen (the tab may have moved on). */
+  const [folderFor, setFolderFor] = useState<{ url: string; title: string } | null>(null);
+  // Saving or removing a bookmark says at once which icons to keep.
+  useSiteIcons(null);
   const [switcherOpen, setSwitcherOpen] = useState(false);
   /** The group page to open the switcher on (the strip's group button), or null for the Tabs list. */
   const [switcherGroup, setSwitcherGroup] = useState<string | null>(null);
@@ -1077,9 +1082,10 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         openStreamFor(e.url, streamKind, { pageUrl: e.referer || d.page?.url || '', pageTitle: d.page?.title ?? '', referer: e.referer, noReferer: e.noReferer, userAgent: e.userAgent || d.page?.userAgent || '' }, id);
         return;
       }
+      const name = e.name || nameFromUrl(e.url);
       openTarget({
         url: e.url,
-        name: e.name || nameFromUrl(e.url),
+        name,
         size: e.size,
         mime: e.mime,
         pageUrl: e.referer || d.page?.url || '',
@@ -1089,7 +1095,8 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         // no referer we cannot tell which tab started it, so the server's name stays.
         pageTitle: isSameUrl(e.url, d.page?.url) || (getBrowserPrefs().nameFilesAfterPage && !!e.referer && isSameUrl(e.referer, d.page?.url)) ? d.page?.title ?? '' : '',
         userAgent: e.userAgent || d.page?.userAgent || '',
-        ...(e.handed ? { fromPage: true, installer: e.installer === true } : {}),
+        installer: e.handed ? e.installer === true : isInstaller({ ext: null, name }),
+        ...(e.handed ? { fromPage: true } : {}),
       });
     },
     onMagnet: (_id, e) => toAddTorrent(e.uri),
@@ -1250,12 +1257,12 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const notify = useCallback((message: string) => showNotice({ message }, 2500), [showNotice]);
   // A video manifest from the media menu goes through the same stream sheet as a found one.
   // The request's referer (an iframe player) and user agent go with it: the host may check them, as the first probe did.
-  const openStreamFor = useCallback((url: string, kind: 'hls' | 'dash', from: { pageUrl: string; pageTitle: string; referer?: string | null; noReferer?: boolean; userAgent?: string }, tab = activeIdRef.current) => {
-    setStreamItem(selectStream({
+  const openStreamFor = useCallback((url: string, kind: 'hls' | 'dash', from: { pageUrl: string; pageTitle: string; referer?: string | null; noReferer?: boolean; userAgent?: string; allowLan?: boolean }, tab = activeIdRef.current) => {
+    setStreamItem({ ...selectStream({
       id: `media:${url}`, url, kind: 'video', mime: null, ext: kind === 'hls' ? 'm3u8' : 'mpd', name: nameFromUrl(url), size: null,
       width: null, height: null, source: 'page', stream: kind, pageUrl: from.pageUrl, pageTitle: from.pageTitle,
       ...(from.referer ? { referer: from.referer } : {}), ...(from.noReferer ? { noReferer: true } : {}), ...(from.userAgent ? { userAgent: from.userAgent } : {}),
-    }, tab, getData(tab).page));
+    }, tab, getData(tab).page), allowLan: from.allowLan });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const streamFromHit = useCallback((hit: MediaHit, url: string, kind: 'hls' | 'dash') => {
@@ -1352,7 +1359,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     }
     // A video found on a video site (YouTube, X, Instagram): its address is the page or a stream the site guards, not
     // a file. The add sheet reads the page through Video sites and lists qualities, like long-press does (mediaHit.ts).
-    const sitePage = isReadableSiteUrl(item.url) ? item.url : isReadableSiteUrl(item.pageUrl || page?.url || '') ? item.pageUrl || page?.url || '' : '';
+    const sitePage = isReadableSiteUrl(item.url) || isEmbeddedVideoPage(item.url) ? item.url : isReadableSiteUrl(item.pageUrl || page?.url || '') ? item.pageUrl || page?.url || '' : '';
     if (item.kind === 'video' && sitePage) {
       const privacy = privateParam();
       const pick = privacy.private ? {} : videoPick({ ...earlyVisit, url: sitePage }, randomUUID);
@@ -1933,7 +1940,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
 
       <FoundTray key={page?.documentId ?? activeId} visible={trayOpen} items={found} userAgent={page?.userAgent ?? ''} onRemove={removeOne} onClear={clearAll} onOpenTransfer={openTransfer} onScanAgain={scanAgain} onDownloadSelected={(items) => { setTrayOpen(false); setBatchItems(items); }} undo={undo} onUndo={undoDismiss} onClose={() => setTrayOpen(false)} onPick={pickFile} onPickStream={(item) => { setTrayOpen(false); pickTrayStream(item); }} />
       <BatchSheet items={batchItems} onClose={() => setBatchItems(null)} onStart={(items, queued) => void runBatchFor(items, queued)} />
-      <FoundDownloadSheet target={target} onClose={() => setTarget(null)} onStream={(t, kind) => { setTarget(null); openStreamFor(t.url, kind, { pageUrl: t.pageUrl, pageTitle: t.pageTitle ?? '', referer: t.referer, noReferer: t.noReferer, userAgent: t.userAgent }); }} onView={openTransfer} relink={relink.target} onRelinkDone={relink.end} />
+      <FoundDownloadSheet target={target} onClose={() => setTarget(null)} onStream={(t, kind, allowLan) => { setTarget(null); openStreamFor(t.url, kind, { pageUrl: t.pageUrl, pageTitle: t.pageTitle ?? '', referer: t.referer, noReferer: t.noReferer, userAgent: t.userAgent, allowLan }); }} onView={openTransfer} relink={relink.target} onRelinkDone={relink.end} />
 
       <StreamSheet
         mediaDiagnostics={streamItem?.diagnosticTab === activeId && !prefs.privateBrowsing && !activeSignInSite}
@@ -1942,6 +1949,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         pageUrl={streamItem?.page?.url}
         userAgent={streamItem?.page?.userAgent}
         pageLeft={streamItem?.pageLeft}
+        allowLan={streamItem?.allowLan}
         onClose={() => setStreamItem(null)}
         onCopyLink={copyQuiet}
       />
@@ -1988,7 +1996,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
                 haptic('select');
                 setMenuOpen(false);
                 if (savedHere) afterSheetCloses(() => setBookmarkEditOpen(true));
-                else addWithNotice(pageUrl, pageTitle, showNotice);
+                else addWithNotice(pageUrl, pageTitle, showNotice, { onChooseFolder: () => setFolderFor({ url: pageUrl, title: pageTitle }) });
               },
               onLongPress: () => {
                 if (!savedHere) return;
@@ -2205,6 +2213,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         onClose={() => setLinkGroupUrl(null)}
       />
       <BookmarkSheet visible={bookmarkEditOpen} onClose={() => setBookmarkEditOpen(false)} url={page?.url ?? ''} title={page?.title ?? ''} />
+      <BookmarkSheet visible={folderFor != null} onClose={() => setFolderFor(null)} url={folderFor?.url ?? ''} title={folderFor?.title ?? ''} />
     </SafeAreaView>
   );
 }
