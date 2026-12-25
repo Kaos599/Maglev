@@ -10,7 +10,9 @@ Three things move on their own: Android (a VPN comes up, the phone starts roamin
 - Nothing is downloading, or the limit is reached, and Maglev still holds mobile data up.
 - A torrent peer reached over mobile data (or one that connects in over it) is uploaded to, or a private torrent uses mobile data.
 
-Check it:
+A second model in this folder, `PartTakeover.tla`, covers what happens between the connections of one network: one that is done takes over the tail of a slow one. See [A finished connection takes over a slow one's tail](#a-finished-connection-takes-over-a-slow-ones-tail).
+
+Check both:
 
 ```bash
 node scripts/check-models.js specs/boost-mode
@@ -91,6 +93,56 @@ stateDiagram-v2
 | `UploadAsked` | A request or metadata request from a mobile peer (`on_download_request`, dropped and counted), the writer's guard on piece data, and an incoming connection marked with the mobile network (`listen.rs`, refused). Enabled only in the rejected `UnchokeMobile` design. |
 | `TorrentFinishes`, `TorrentDropsMobile` | `is_finished`; the mobile peer watchdog (`maglev_watch_mobile_peer`) ends the peer within 5 s, and the engine pass drops the torrent's hold on mobile data (`boost_torrent::torrents_downloading`). |
 | `TorrentPeerStops`, `TorrentPeerBreaks` | The relay socket closing (cancel, or mobile data gone); librqbit marks the peer dead and may retry it later, over Wi-Fi or mobile data. |
+
+## A finished connection takes over a slow one's tail
+
+With no part left to start, a connection that is done used to stop, and the slowest one decided alone when the file was there. Now it asks the server for the tail of the part that would be done last. The slow connection is never stopped for this: it goes on writing while the taker asks, and hangs up when it reaches the end it has left.
+
+```mermaid
+stateDiagram-v2
+  state "Connection free, no part waits" as Free
+  state "Asking for the tail" as Asking
+  state "The tail is its own part" as Own
+  [*] --> Free
+  Free --> Asking: a part has more than 4 s left
+  Asking --> Own: exactly that range is answered, and the slow part has not reached it
+  Asking --> Free: the slow part got there first
+  Asking --> Free: refused (429, 503), so fewer connections from now on
+  Asking --> Free: any other answer or none, so no more tails in this run
+  Own --> Free: the tail is written
+```
+
+| Rule | In plain words |
+|---|---|
+| `EveryByteOneOwner` | The parts, in memory and in the resume file, cover the file exactly once: no byte belongs to two parts or to none. |
+| `OwnerWrites` | A byte is only written by the part that owns it at that moment. A task that lost its tail can't write into it late, and no byte is being written by two. |
+| `NoHoles` | What the layout or the resume file calls written is in the file, also after a pause or a kill at any moment. |
+| `UnderLimits` | A taker counts as a connection: never more than the setting, nor than the server took. |
+| `FailedTakeoverIsFree` | A tail the server did not give never ends the split or drops a byte. |
+| `FinishedIsWhole` | A finished download has every byte. |
+
+| Design | What it did | Result |
+|---|---|---|
+| `PartTakeover.cfg` | Ask first. Move the tail in one step under the layout's lock once the answer is that range, never past what the slow part has claimed for the write it has under way. | Passes: 259,121 states with a file of three blocks (1,502,724 with four), three connections and one kill. |
+| `TakeoverIgnoresClaim.cfg` | Move the tail when the slow part has not *written* it yet, whatever it is writing. | `OwnerWrites` breaks in 8 steps: the slow part claims a block, the tail that starts with it changes hands, and the block lands in a range that is no longer its own. |
+| `TakeoverCutsFirst.cfg` | Cut the slow part first, then ask for the tail like for any waiting part. | `FailedTakeoverIsFree` breaks in 5 steps: the server stops giving ranges (a link that ran out), the tail is cut off, its request gets something else, and a download that needed no further request loses its split and its bytes. |
+
+| Action | Code (`native/maglev-core/src/http_dl/driver/segments.rs`) |
+|---|---|
+| `PartStarts`, `PartEnds`, `ConnectionBreaks` | `run_parts` and `segment_loop`: a waiting part gets a free connection; the task ends when its position passes the end the part has *now*. A broken connection asks again in place, which is the same two steps. |
+| `PartRefused`, `TakerRefused`, `RoomAgain` | `Room`: `refused` and `one_more`. The waits between tries only delay a step the model has. |
+| `PartAnsweredOddly` | `SegEnd::Fallback`, then `fall_back` once every task has ended. |
+| `PartClaims` | `PartsShared::claim`, called by the task before every write, under the layout's lock. |
+| `WriteLands` | The write itself, then `publish` under the same lock. |
+| `TakerAsks` | `run_parts`, every 250 ms: `tail_keep` picks the cut, `spawn_task` starts the taker with a `Takeover`. |
+| `TakerAnswered` | `Takeover::answered` and `PartsShared::take_tail`: the check and the move are one step under the lock. |
+| `TakerGivesUp` | `NotTaken::Late` and `NotTaken::Odd`, also after 10 s without an answer. |
+| `Flush` | `flush_parts`: a snapshot under the lock, then the sync, then the resume file. |
+| `NetworkChanges` | `Outcome::Stalled`: every task ends before a part starts again. |
+| `YouPause`, `AndroidKillsMaglev`, `RunStarts` | The transfer task is dropped with its tasks; the next run reads the resume file (`choose_parts`). |
+| `Finishes` | `Outcome::AllDone`. |
+
+It leaves out how big a tail is and which part loses it (speed, not safety), the parts on mobile data (`BoostMode.tla`; only a Wi-Fi part is cut this way), and a download that starts a new run while a write of the old one is still landing: that write puts the same bytes of the same file in the same place.
 
 ## What the model leaves out
 
