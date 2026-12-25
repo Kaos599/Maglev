@@ -495,7 +495,7 @@
       "name": "What permissions does Maglev need, and why?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Only what downloads need. Notifications show progress and finished downloads. A foreground service and wake lock keep downloads running with the screen off. Network state powers the Wi-Fi-only rule. Storage permission is asked only on Android 10 and older. Maglev can also ask to skip battery optimization and resume downloads after a restart."
+        "text": "Only what downloads need. Notifications show progress and finished downloads. A foreground service and wake lock keep downloads running with the screen off. Network state powers the Wi-Fi-only rule. On Android 11 and newer Maglev asks for access to all files, so that a download is saved once, straight into your folder; on Android 10 and older it asks for storage permission. Maglev can also ask to skip battery optimization and resume downloads after a restart."
       }
     },
     {
@@ -1190,7 +1190,7 @@
     </details>
     <details>
       <summary><span class="q">What permissions does Maglev need, and why?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
-      <div class="a"><p>Only what downloads need. Notifications show progress and finished downloads. A foreground service and wake lock keep downloads running with the screen off. Network state powers the Wi-Fi-only rule. Storage permission is asked only on Android 10 and older. Maglev can also ask to skip battery optimization and resume downloads after a restart.</p></div>
+      <div class="a"><p>Only what downloads need. Notifications show progress and finished downloads. A foreground service and wake lock keep downloads running with the screen off. Network state powers the Wi-Fi-only rule. On Android 11 and newer Maglev asks for access to all files, so that a download is saved once, straight into your folder; on Android 10 and older it asks for storage permission. Maglev can also ask to skip battery optimization and resume downloads after a restart.</p></div>
     </details>
     <details>
       <summary><span class="q">Do I need root or a VPN to use Maglev?</span><svg class="px chev" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M13 16h-2v-2h2v2Zm-2-2H9v-2h2v2Zm4 0h-2v-2h2v2Zm-6-2H7v-2h2v2Zm8 0h-2v-2h2v2ZM7 10H5V8h2v2Zm12 0h-2V8h2v2Z"/></svg></summary>
