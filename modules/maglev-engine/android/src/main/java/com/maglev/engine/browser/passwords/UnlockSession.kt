@@ -23,6 +23,7 @@ internal enum class UnlockFor(does: String) {
     FILL("fill in a saved password"),
     FILL_ELSEWHERE("fill in this password on another address"),
     SIGN_IN("sign in with a saved password"),
+    SIGN_IN_DOWNLOAD("sign in to go on with this download"),
     REPLACE("replace saved passwords with the file's"),
     UNDO_IMPORT("undo the last import"),
     EXPORT("export your passwords"),

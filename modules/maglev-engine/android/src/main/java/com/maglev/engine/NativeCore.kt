@@ -157,6 +157,9 @@ object NativeCore {
     /** Which address and area ask for the sign-in of a waiting download. Null data when a saved password can't answer. */
     @JvmStatic external fun nativeDownloadSignInAsking(id: String): String
 
+    /** The same for a link that isn't a download yet. */
+    @JvmStatic external fun nativeLinkSignInAsking(url: String, optionsJson: String): String
+
     /** Answers it once. [password] is UTF-8; wipe it after the call. */
     @JvmStatic external fun nativeDownloadSignIn(id: String, origin: String, realm: String, username: String, password: ByteArray): String
     @JvmStatic external fun nativeSetDownloadLimits(id: String, json: String): String

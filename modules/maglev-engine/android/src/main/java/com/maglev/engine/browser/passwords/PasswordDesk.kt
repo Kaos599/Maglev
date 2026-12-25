@@ -294,14 +294,17 @@ internal class PasswordDesk(
      * Opens a saved sign-in for [asking], the address that answered 401. Only for the address it is saved for. [realm]: the
      * area that asked. Call [signInWorked] once the site took it.
      */
-    suspend fun openForSignIn(entryId: String, asking: String?, realm: String?): SignIn {
+    suspend fun openForSignIn(entryId: String, asking: String?, realm: String?, why: UnlockFor = UnlockFor.SIGN_IN): SignIn {
         if (inCharge() != InCharge.MAGLEV) fail(PwCode.NOT_IN_CHARGE)
         val site = PasswordSite.of(asking) ?: fail(PwCode.NOT_SECURE)
         val entry = withContext(io) { vault.entry(entryId) }
         if (!PasswordSite.same(entry.origin, site)) fail(PwCode.OTHER_ADDRESS, mapOf("savedFor" to entry.origin, "fillOn" to site))
-        val opened = unlockToFill(UnlockFor.SIGN_IN) { vault.open(entryId) }
+        val opened = unlockToFill(why) { vault.open(entryId) }
         return SignIn(opened.entry.username, opened.password, opened.entry, Account(site, realm, "").realm == entry.realm)
     }
+
+    /** Whether a download's site is worth asking who wants the sign-in. */
+    suspend fun hasForDownloads(): Boolean = inCharge() == InCharge.MAGLEV && withContext(io) { vault.list().any { !it.lost } }
 
     /** The saved names a download can use: the very address and area that asked, without the `www.` a page may leave out. */
     suspend fun namesForDownload(asking: String?, realm: String?): List<Map<String, Any?>> {
@@ -318,7 +321,7 @@ internal class PasswordDesk(
         val site = PasswordSite.of(asking) ?: fail(PwCode.NOT_SECURE)
         val entry = withContext(io) { vault.entry(entryId) }
         if (!entry.savedExactlyFor(site, realm)) fail(PwCode.OTHER_ADDRESS, mapOf("savedFor" to entry.origin, "fillOn" to site))
-        return openForSignIn(entryId, asking, realm)
+        return openForSignIn(entryId, asking, realm, UnlockFor.SIGN_IN_DOWNLOAD)
     }
 
     private fun Entry.savedExactlyFor(site: String, asked: String?) = origin == site && realm == Account(site, asked, "").realm
