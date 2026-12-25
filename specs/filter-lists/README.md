@@ -9,7 +9,7 @@ These models check the parts that move between states:
 - **The lists and the engine** (`FilterLists.tla`): the lists that ship in the APK, the daily update, the compile, the canaries, the swap, a compile that fails or runs out of budget, a compile that takes the process down, Android closing Maglev at any step, an app update that changes the engine's file format, the list switches in Settings, and jobs given up halfway that still finish.
 - **One tab** (`PageBlocking.tla`): when the network check, the element-hiding CSS and the scriptlets reach each frame, what the per-site switch does, and what "Reload without blocking" does for one visit.
 - **A page and its blank frames** (`FrameWorlds.tla`): which of Maglev's two scripts puts the styles, the socket checks and the storage rules into a frame, so that each arrives and none runs twice.
-- **The hider's questions** (`HiderQuestions.tla`): how the frames of a tab share the allowance for looking up class and id names.
+- **The hider's questions** (`HiderQuestions.tla`): how the page and its frames use their two allowances for looking up class and id names.
 
 They check that a page never loads without an engine, never reads a half-built one, and never waits for ever; that a bad download never replaces a good list; that "Updated" moves only when a tested engine goes live; that a list switched off is gone from the next page and can't come back from a job that was given up; that Maglev always gets back to an engine even when a compile keeps killing it; that scriptlets are in before the page's own scripts; that a site switched off gets nothing; and that "Reload without blocking" lasts one visit.
 
@@ -133,6 +133,7 @@ The two properties are about what happens eventually, so `FilterLists.cfg` check
 |---|---|
 | `NothingLost` | A name a frame asked about is never given up because the tab had used its allowance. |
 | `RefusedOnce` | A frame that was refused asks nothing more until a new window has begun, whatever its page does. So a page can't keep Maglev busy with questions it has no room for. |
+| `PageHasItsOwn` | The page itself is refused only when its own questions used an allowance up. Its frames, however many, can't hold back the hiding on the page. |
 | `AllLookedUp` (property) | Every name the page shows is looked up in the end, also in the frame that came last. |
 | `TypeOK` | As above. |
 
@@ -179,9 +180,10 @@ Decisions in the rules:
 | `StylesByAddress.cfg` | The earlier code: the isolated world gets the styles only when no start script got them for that address. | `StylesArrive` breaks in 3 steps: the page gets its styles, and a sandboxed blank frame in it, where no start script runs, sends the page's address and gets none. |
 | `CopiesTwice.cfg` | The earlier code: the isolated world always gets the storage copies. | `StorageOnce` breaks in 3 steps: the page's scriptlets run, and the copies run again after them. |
 | `NoteKept.cfg` | The earlier code: the note of an address goes on from one load to the next. | `StorageOnce` breaks in 3 steps: an earlier load had blocking off. The page's scriptlets run in this one, but the note still says that it got nothing, and the copies run after them. |
-| `HiderQuestions.cfg` | A question past the allowance is answered with "again". The names go back in line, and the hider asks nothing until a new window has begun. | All rules and the property hold in all 1,631 reachable states. |
+| `HiderQuestions.cfg` | A question past the allowance is answered with "again". The names go back in line, and the hider asks nothing until a new window has begun. The page has an allowance of its own, and its frames share another one. | All rules and the property hold in all 1,463 reachable states. |
 | `DropsNames.cfg` | The earlier code: a question past the allowance gets an empty answer, and the hider never asks for a name twice. | `NothingLost` breaks in 4 steps: one frame uses the allowance, another one asks, and its names are gone. Its ads stay for the whole visit. |
 | `AsksAtOnce.cfg` | A refused question is asked again at the hider's usual pace. | `RefusedOnce` breaks in 5 steps: one frame uses the allowance, and another one is refused twice in the same window, and so on until it ends. |
+| `SharedAllowance.cfg` | The earlier code: the page and all its frames share one allowance. | `PageHasItsOwn` breaks in 4 steps: an ad frame uses the allowance, and the page's own question is refused. Its new ads stay until its hider has waited. |
 
 ### From the earlier model
 
@@ -245,7 +247,7 @@ An earlier draft model for the same feature (`specs/adblock-lists/` on the `spec
 | Action | Code |
 |---|---|
 | `Show` | `note` and `scan` in the hider (`HIDER_BODY` in `KT/browser/filters/CosmeticScripts.kt`), from the page as it is and then from a `MutationObserver`. |
-| `Answered`, `Refused` | `flush` in the hider asks for at most 400 classes and 400 ids. `CosmeticBridge.answerIds` takes one of the `MAX_ID_CALLS` (120), or answers `again` and looks nothing up; then `askLater` puts the names back. The isolated world's questions have a count of their own. Where the hider has to run in the page's world, they share the page's. |
+| `Answered`, `Refused` | `flush` in the hider asks for at most 400 classes and 400 ids. `CosmeticBridge.answerIds` takes one of the `MAX_ID_CALLS` (120), or answers `again` and looks nothing up; then `askLater` puts the names back. The isolated world's questions have two counts of their own, one for the top frame, which WebView names (`isMainFrame`), and one for all others. Where the hider has to run in the page's world, nobody can tell the frames apart, and all share one count. |
 | `WindowTurns` | `Window`: ten seconds after the first question it counted, the next one begins a new count. |
 | `WaitOver` | The hider's wait of 11 seconds (`AGAIN`) runs out. |
 
