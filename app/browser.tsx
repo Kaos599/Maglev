@@ -37,7 +37,7 @@ import { Banner, Button, ButtonPair, Dialog, EmptyBlock, IconActionRow, IconButt
 import { FoundWatcher } from '../components/browser/FoundWatcher';
 import { forgetStartedPages } from '../components/browser/foundButtonMarks';
 import { FoundTray } from '../components/browser/FoundTray';
-import { FilesButton, announceFound } from '../components/browser/FilesButton';
+import { FilesButton, announceFound, useFoundButtonHeight } from '../components/browser/FilesButton';
 import { PageSlot, TabWebView, type PageSlotName, type TabHandlers } from '../components/browser/TabWebView';
 import { TabPlaceholder } from '../components/browser/TabPlaceholder';
 import { NoWebView } from '../components/browser/NoWebView';
@@ -237,6 +237,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const router = useRouter();
   const params = useLinkParams<{ url?: string; open?: string; newTab?: string; source?: string; signInFor?: string; signInRead?: string; relink?: string; relinkResume?: string }>();
   const { showNotice, probeUrl, startDownload, resumeDownload } = useEngineActions();
+  const foundButtonHeight = useFoundButtonHeight();
   const [prefs] = useBrowserPrefs();
   const tabs = useTabs();
   const tabsState = tabs.state;
@@ -1993,7 +1994,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
           <LoadErrorPage url={loadError.url} kind={loadError.kind} busy={data.loadRetrying} onTryAgain={retryLoadError} onGoBack={leaveLoadError} />
         ) : null}
         {visitExempt && hasPage && !blockedPage ? (
-          <View style={styles.visitNote}>
+          <View style={[styles.visitNote, { bottom: spacing.md + foundButtonHeight + spacing.sm }]}>
             <Banner tone="neutral" title={pageMenuCopy.visitOff} actionLabel={pageMenuCopy.visitOn} onAction={() => setVisitExempt(false)} />
           </View>
         ) : null}
@@ -2407,7 +2408,7 @@ const makeStyles = (c: ThemeColors) =>
     layer: { ...StyleSheet.absoluteFill },
     floating: { position: 'absolute', left: spacing.md, right: spacing.md, top: spacing.md },
     // "Blocking is off for this visit": above the Found button, which sits at the bottom right.
-    visitNote: { position: 'absolute', left: spacing.md, right: spacing.md, bottom: spacing.md + touch.min + spacing.sm },
+    visitNote: { position: 'absolute', left: spacing.md, right: spacing.md },
     crashed: { ...StyleSheet.absoluteFill, backgroundColor: c.bg, justifyContent: 'center' },
     // The page area the Found button can be dragged around. The body already ends below the address bar, at the tab bar
     // and above the keyboard, so the button can never cover them.

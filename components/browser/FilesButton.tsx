@@ -10,6 +10,7 @@ import { haptic } from '../../constants/haptics';
 import { foundTray } from '../../constants/copy';
 import { PixelIcon } from '../PixelIcon';
 import { useFocusRing } from '../ui/useFocusRing';
+import { NEVER_DP } from '../motion';
 import { useMotion } from '../ui/useMotion';
 import { useNoticeObstacle } from '../ui/noticeObstacles';
 import { foundHintText } from '../../utils/browser/hardening';
@@ -45,6 +46,10 @@ const FACE = 48;
 const TAG = { height: 20, bottom: 13, side: 9, step: 3 } as const;
 /** The number stops growing here: past it "99+" would be wider than the button and its margin. */
 const TAG_MAX_SCALE = 1.6;
+const tagHeightAt = (fontScale: number) => Math.round(TAG.height * Math.min(TAG_MAX_SCALE, Math.max(1, fontScale)));
+const buttonHeight = (fontScale: number) => FACE + tagHeightAt(fontScale) - TAG.bottom;
+/** The button with its number, in dp: what has to stay free above the edge for it. */
+export const useFoundButtonHeight = () => buttonHeight(useWindowDimensions().fontScale);
 /**
  * How long the button must be held before it lifts. React Native gives no access to the system "Touch & hold delay"
  * setting, so this is fixed at 400 ms: longer than a tap or scroll start, short enough not to feel stuck.
@@ -106,7 +111,8 @@ export function FilesButton({ found, pageUrl, showButton, spot, onMove, onOpen, 
   const sign = foundSign(counts, found);
   const tag = foundTag(found);
   const { fontScale } = useWindowDimensions();
-  const tagHeight = Math.round(TAG.height * Math.min(TAG_MAX_SCALE, Math.max(1, fontScale)));
+  const tagHeight = tagHeightAt(fontScale);
+  const height = buttonHeight(fontScale);
   const ring = useFocusRing({ borderRadius: radius.md });
   const [area, setArea] = useState<Size>(NONE);
   const [group, setGroup] = useState<Size>(NONE);
@@ -179,6 +185,7 @@ export function FilesButton({ found, pageUrl, showButton, spot, onMove, onOpen, 
     enabled: showButton && ready,
     // Moving before the hold is up fails the pan, so a swipe that starts on the button is not a drag.
     activateAfterLongPress: HOLD_MS,
+    minDistance: NEVER_DP,
     onActivate: () => {
       'worklet';
       cancelAnimation(x);
@@ -269,8 +276,9 @@ export function FilesButton({ found, pageUrl, showButton, spot, onMove, onOpen, 
         }}
         style={[
           styles.group,
-          // Room for the tag, also while there is no number, so the edge of the page never cuts it and the button stays put.
-          showButton && { paddingTop: tagHeight - TAG.bottom, paddingRight: TAG.side },
+          // Room above for the tag, also while there is no number, so the edge of the page never cuts it and the button
+          // stays put. What hangs over at the side is less than the margin, so the button is as far from both edges.
+          showButton && { paddingTop: height - FACE },
           !ready && styles.unplaced,
           groupStyle,
         ]}
