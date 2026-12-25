@@ -1255,6 +1255,64 @@ check('the isolated world starts the hider first, and nothing in script_calls ca
   assert.deepStrictEqual(isolatedWorld([{ generichide: true, script_calls: [call('removeAttr', 'a')] }]).order, ['calls'], 'also on a page with nothing to hide');
 });
 
+// A whole script as Kotlin's buildString puts it together. `with` are the switches of `start` that are on.
+function assembled(fn, ...on) {
+  const src = read(`${BROWSER}/filters/CosmeticScripts.kt`);
+  const part = (name) => new RegExp(`private const val ${name} = """([\\s\\S]*?)"""`).exec(src)[1];
+  const names = Object.fromEntries([...src.matchAll(/const val (\w+) = "([^"\n]*)"/g)].map((m) => [m[1], m[2]]));
+  let body = src.slice(src.indexOf(`fun ${fn}(`));
+  body = body.slice(0, body.indexOf('\n    }\n'));
+  if (!on.includes('once')) body = body.replace(/if \(once\) append\([^\n]*\n/, '');
+  if (!on.includes('withHider')) body = body.replace(/if \(withHider\) \{[\s\S]*?\n        \}\n/, '');
+  const text = (t) => t.replace(/\$(\w+)/g, (_, n) => names[n]);
+  return [...body.matchAll(/append\((?:\s*"""([\s\S]*?)"""\s*|"((?:\\.|[^"\\])*)"|([A-Z_]+))\)/g)]
+    .map(([, raw, quoted, name]) => (raw !== undefined ? text(raw) : quoted !== undefined ? text(JSON.parse(`"${quoted}"`)) : part(name))).join('');
+}
+
+check('both scripts, put together, work in a sandboxed frame that may not have storage', () => {
+  for (const s of [assembled('start'), assembled('start', 'withHider'), assembled('start', 'once', 'withHider')]) new vm.Script(s);
+  const run = (script, extra) => {
+    const got = { sheets: [], asked: [], locked: node(['data-lock']) };
+    const win = frameWindow({ href: 'about:srcdoc', ancestors: ['https://shop.test'], parent: unreadable({}) });
+    Object.defineProperty(win, 'localStorage', { get() { throw new Error('SecurityError'); } });
+    const root = { nodeType: 1, id: 'ad-box', classList: ['ad'], querySelectorAll: () => [] };
+    Object.assign(win, {
+      document: {
+        readyState: 'complete', documentElement: root, adoptedStyleSheets: [], baseURI: 'about:srcdoc', addEventListener() {}, removeEventListener() {},
+        querySelectorAll: (sel) => (sel === '[data-lock]' ? [got.locked] : []),
+      },
+      CSSStyleSheet: class { replaceSync(css) { got.sheets.push(css); } },
+      MutationObserver: class { observe() {} disconnect() {} },
+      CSS: { escape: (x) => x }, setTimeout: (f) => f(), clearTimeout() {}, WeakMap, URL, Proxy, Reflect,
+      WebSocket: class {}, Navigator: class { sendBeacon() {} },
+    });
+    extra(win, got);
+    vm.runInNewContext(script, win);
+    return got;
+  };
+  const rules = { css: ['.site-ad'], procedural: [], exceptions: [], generichide: false };
+  const world = run(assembled('isolated'), (win, got) => {
+    const h = { postMessage(text) {
+      const m = JSON.parse(text);
+      got.asked.push(m);
+      const calls = [call('setLocalStorageItem', 'k', 'true'), call('removeAttr', 'data-lock')];
+      h.onmessage({ data: JSON.stringify(m.t === 'init' ? { t: 'init', ...rules, script_calls: calls } : { t: 'ids', n: m.n, selectors: ['.ad'] }) });
+    } };
+    win.maglevHider = h;
+  });
+  assert.strictEqual(world.asked[0].url, 'https://shop.test/');
+  assert.deepStrictEqual(world.sheets, ['.site-ad{display:none!important}', '.ad{display:none!important}'], 'the site\'s styles and the generic ones');
+  assert.strictEqual(world.locked.a.size, 0, 'and the calls that need no storage');
+  const page = run(assembled('start'), (win, got) => {
+    const Native = win.WebSocket;
+    win.MaglevFilters = { forUrl: (...a) => { got.asked.push(a); return JSON.stringify(rules); }, blockSocket: () => true, blockBeacon: () => true, blockFrame: () => false };
+    got.wrapped = () => win.WebSocket !== Native;
+  });
+  assert.deepStrictEqual(page.asked, [['https://shop.test/', false]]);
+  assert.deepStrictEqual(page.sheets, ['.site-ad{display:none!important}']);
+  assert(page.wrapped(), 'its sockets are checked');
+});
+
 if (failed) {
   console.log(`\n${failed} check(s) failed`);
   process.exit(1);
