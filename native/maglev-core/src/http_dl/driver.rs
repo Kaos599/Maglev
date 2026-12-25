@@ -36,12 +36,14 @@ use tokio::runtime::Handle;
 use tokio::task::JoinHandle;
 use tracing::warn;
 
+use super::asked_password::AskedPassword;
 use super::content_disposition::{choose_name, has_extension, sanitize_filename, sniff_extension, unique_name, with_type_extension};
 use super::machine::{step, DlError, Effect, Event, Notice, PauseReason, State, MAX_ATTEMPTS, MAX_STALL_ATTEMPTS};
 use super::rules::{
     backoff_delay, backups_to_delete, bare_resume_holds, classify_probe, fits, has_secret_query, is_secret_key, judge_get, overruns, Pacer,
     is_lan_host, overlap_slices, parse_content_range, slot_free, stall_floor, waiting_for_server, Headers, LanScope, ProbeInfo, ProbeVerdict, Reply, StallCheck,
     resume_room, Admitted, Space, StallClock, SPEED_QUIET, on_removable_card, card_is_out, card_fs_type, is_fat_type, is_known_card_type, too_big_for_card,
+    parse_retry_after,
 };
 use super::sidecar::{complete_ranges, final_path, part_path, safe_url, sidecar_path, Segment, Sidecar};
 pub use super::cookies::HostCookie;
@@ -106,6 +108,7 @@ mod segments;
 use segments::{Parts, PartsEnd, PartsShared};
 
 mod options;
+mod session;
 mod record;
 mod manager;
 pub use manager::set_kept_links;
@@ -209,6 +212,8 @@ fn parse_options(json: &str) -> Result<DownloadOptions, EngineError> {
 /// Runtime only: credentials, request headers, the task and the speed meter.
 #[derive(Default)]
 struct Live {
+    /// What the last 401 to this download asked for. The record keeps it once the download waits (`asks_password`).
+    asked_password: AskedPassword,
     auth: Option<(String, String)>,
     cookie: Option<String>,
     referer: Option<String>,
@@ -264,6 +269,8 @@ struct Live {
     /// back to the resume record. Held for as long as a sync runs, so the next one starts only once a failure is noted.
     /// Never locked while the list is.
     sync_error: Arc<Mutex<Option<Event>>>,
+    /// Asking the link again with the browser's session (`driver/session.rs`).
+    session: session::SessionAsks,
 }
 
 /// Where a transfer stopped, noted under the list lock.
@@ -734,6 +741,7 @@ fn persisted(rec: &DlRecord) -> DlRecord {
     } else if has_secret_query(&r.url) {
         r.url = safe_url(&r.url);
         r.needs_login = true;
+        r.link_cut = true;
     }
     r.page_url = r.page_url.as_deref().and_then(persisted_page_url);
     r
@@ -1138,13 +1146,23 @@ impl NewLinkBind<'_> {
             || has_secret_query(&rec.url)
             || rec.secret_link;
         rec.link_login = self.auth.is_some();
+        rec.link_cut = false;
+        // A link found in a private tab marks the download. The mark never comes off: its page was a private one.
+        rec.private_tab |= self.opts.private_tab;
+        if !self.opts.session {
+            rec.session_tries = 0;
+        }
         rec.allow_lan = self.allow_lan;
         rec.lan_pinned = self.pinned.clone();
         if let Some(p) = clean_page_url(self.opts.page_url.as_deref()) {
             rec.page_url = Some(p);
         }
         take_video(rec, self.opts);
-        rec.keep_link = keeps_whole_link(rec, self.auth.is_some() || h.cookie.is_some() || !host_cookies.is_empty());
+        // A session is asked with the download's own link, so whether the phone keeps that link whole stays as it was: the
+        // cookies are gone after a restart either way, and the signature need not be.
+        if !self.opts.session {
+            rec.keep_link = keeps_whole_link(rec, self.auth.is_some() || h.cookie.is_some() || !host_cookies.is_empty());
+        }
         live.auth = self.auth.clone();
         live.cookie = h.cookie;
         live.referer = h.referer;
@@ -1157,6 +1175,7 @@ impl NewLinkBind<'_> {
         live.denied = 0;
         // A new link is read again by the transfer, never sent to the old link's file address.
         live.direct = None;
+        live.session.done();
     }
 }
 
@@ -1659,6 +1678,7 @@ fn read_headers(h: &HeaderMap) -> Headers {
         last_modified: text(LAST_MODIFIED),
         content_disposition: text(CONTENT_DISPOSITION),
         retry_after: text(RETRY_AFTER),
+        check: h.get("cf-mitigated").is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"challenge")),
     }
 }
 
@@ -1748,6 +1768,8 @@ enum ProbeFail {
     Refused(u16),
     Status(u16, Option<Duration>),
     Html,
+    /// The site checks for a person first.
+    Check(u16),
     /// The link is an HLS or DASH playlist: the app saves it as a stream.
     Playlist,
     /// A share link (Drive, MediaFire, OneDrive) has no file to give; the words are the exact ones for this link.
@@ -1905,7 +1927,8 @@ impl Downloads {
 
 // ---- probe request ------------------------------------------------------------------------------------------------
 
-/// `GET` with `Range: bytes=0-0`. The body is never read: dropping the response closes the connection.
+/// `GET` with `Range: bytes=0-0`. Only the start of a web page is read, to name a check; dropping the response closes
+/// the connection.
 async fn probe_request(
     client: &Client,
     url: &str,
@@ -1916,14 +1939,15 @@ async fn probe_request(
     if let Some((u, p)) = auth {
         b = b.basic_auth(u, Some(p));
     }
-    let resp = send_following(client, b, &hdrs.picker(url)).await.map_err(|e| match refusal(&e, &host_of(url)) {
+    let mut resp = send_following(client, b, &hdrs.picker(url)).await.map_err(|e| match refusal(&e, &host_of(url)) {
         Some(Refusal::LanAddress) => ProbeFail::LanAddress,
         Some(Refusal::Redirect) => ProbeFail::LocalRedirect,
         None => ProbeFail::Net,
     })?;
     let status = resp.status().as_u16();
-    let headers = read_headers(resp.headers());
+    let mut headers = read_headers(resp.headers());
     let final_url = resp.url().to_string();
+    session::mark_check(&mut resp, status, &mut headers).await;
     drop(resp);
     match classify_probe(status, &headers, &final_url) {
         ProbeVerdict::Ok(info) => {
@@ -1936,8 +1960,9 @@ async fn probe_request(
         }
         ProbeVerdict::Auth => Err(ProbeFail::Auth(status)),
         ProbeVerdict::Refused => Err(with_link_login(ProbeFail::Refused(status), auth.is_some())),
-        ProbeVerdict::Status(s) => Err(ProbeFail::Status(s, None)),
+        ProbeVerdict::Status(s) => Err(ProbeFail::Status(s, parse_retry_after(headers.retry_after.as_deref()))),
         ProbeVerdict::Html => Err(ProbeFail::Html),
+        ProbeVerdict::Check => Err(ProbeFail::Check(status)),
         ProbeVerdict::Stream => Err(ProbeFail::Playlist),
     }
 }
@@ -1957,6 +1982,8 @@ fn with_link_login(f: ProbeFail, link_login: bool) -> ProbeFail {
 /// the player's script fetches, see `stream::fetch`.)
 #[derive(Debug, Clone, Default)]
 struct LinkHeaders {
+    /// No header: what the site asked for in its last 401 (`CookiePicker::asked_password`).
+    asked_password: AskedPassword,
     user_agent: Option<String>,
     referer: Option<String>,
     /// Not sent on the first try; `redirect::send_following` adds it once when the server answers 400, 401 or 403.
@@ -1972,6 +1999,7 @@ struct LinkHeaders {
 impl LinkHeaders {
     fn from_options(h: &HeaderOptions) -> Self {
         Self {
+            asked_password: h.asked_password.clone(),
             user_agent: h.user_agent.clone(),
             referer: h.referer.clone(),
             retry_origin: h.retry_origin.clone().or_else(|| h.origin.clone()),
@@ -1983,6 +2011,7 @@ impl LinkHeaders {
 
     fn from_live(l: &Live) -> Self {
         let h = Self {
+            asked_password: l.asked_password.clone(),
             user_agent: l.user_agent.clone(),
             referer: l.referer.clone(),
             retry_origin: l.retry_origin.clone().or_else(|| l.origin.clone()),
@@ -2014,6 +2043,7 @@ impl LinkHeaders {
     fn picker(&self, link_url: &str) -> CookiePicker {
         let mut p = CookiePicker::for_link(link_url, self.cookie.as_deref(), &self.host_cookies)
             .with_origin(self.retry_origin.as_deref());
+        p.asked_password = self.asked_password.clone();
         p.sign_in = self.sign_in.clone();
         p
     }
@@ -2066,6 +2096,11 @@ fn probe_error(f: ProbeFail) -> EngineError {
                 format!("The server returned an error ({s}).")
             },
         ),
+        ProbeFail::Check(s) => {
+            let mut e = EngineError::new(ErrorCode::SiteCheck, session::CHECK_COPY);
+            e.http_status = Some(s);
+            e
+        }
         ProbeFail::Html => EngineError::new(ErrorCode::NotAFile, "This link opens a web page, not a file."),
         ProbeFail::Playlist => EngineError::new(ErrorCode::IsStream, "This link is a video stream, not a file."),
         ProbeFail::LocalRedirect => EngineError::new(ErrorCode::LocalRedirect, LOCAL_REDIRECT_COPY),
@@ -2129,6 +2164,8 @@ mod timing_tests;
 
 #[cfg(test)]
 mod link_refused_tests;
+#[cfg(test)]
+mod session_tests;
 
 #[cfg(test)]
 mod sign_in_tests;

@@ -325,7 +325,7 @@ impl Downloads {
             // One you paused (Stop Maglev pauses everything the same way) keeps that pause through the wait: a
             // video-site read's link is read again as soon as the app opens, and without the mark the fresh link would
             // start it by itself. A debrid link, a browser link with cookies and a read's link are all the same here.
-            let expired = rec.state == State::NeedsLink && rec.error.as_ref().is_some_and(|e| e.code == "LINK_EXPIRED");
+            let expired = rec.state == State::NeedsLink && rec.error.as_ref().is_some_and(|e| matches!(e.code.as_str(), "LINK_EXPIRED" | "SITE_CHECK" | "PAGE_INSTEAD"));
             // A link whose only secret is its query comes back whole from the phone's encrypted store, and the download
             // goes on as it was. Only a link with the saved scheme, host and path is taken: one left from a link this
             // download had before (Maglev closed before Kotlin heard of the new one) would point at another file.
@@ -334,6 +334,7 @@ impl Downloads {
                 .filter(|l| rec.keep_link && has_secret_query(l) && safe_url(l) == rec.url);
             if let Some(link) = whole {
                 rec.url = link;
+                rec.link_cut = false;
             } else if rec.needs_login && !expired && !(rec.mux_needed && rec.state == State::Verifying) {
                 let (st, _) = step(rec.state, Event::SecretsLost);
                 if st == State::NeedsLink {

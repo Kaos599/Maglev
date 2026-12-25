@@ -35,7 +35,8 @@ export async function startFound(
   const original = suggested || (probe.ok ? probe.name : '');
   const name = original && mediaName(original, probe.ok ? probe.contentType : undefined);
   const res = await deps.startDownload(t.url, {
-    headers, ...(t.isPrivate || t.noPage ? {} : pageUrlOption(t.pageUrl)), ...extra,
+    // From a private tab: no page is kept, and the link is never asked with the normal session.
+    headers, ...(t.isPrivate ? { privateTab: true } : t.noPage ? {} : pageUrlOption(t.pageUrl)), ...extra,
     ...(name && (suggested || name !== original) ? { name } : {}),
   });
   return res.ok ? { ok: true, id: res.id } : { ok: false, code: res.code, debugMessage: res.debugMessage };

@@ -7,6 +7,9 @@ use super::*;
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct HeaderOptions {
+    /// Not an option: what the site asked for when these headers went out (`asked_password`).
+    #[serde(skip)]
+    pub asked_password: AskedPassword,
     #[serde(rename = "Cookie", alias = "cookie")]
     pub cookie: Option<String>,
     #[serde(rename = "Referer", alias = "referer")]
@@ -98,6 +101,16 @@ pub struct DownloadOptions {
     /// The download was started from a video-site read (Download options, Add a link, the Quick card, a playlist queue).
     /// Kept as `from_read` on the record. Ignored by `refreshDownloadUrl`: the mark never changes after the add.
     pub from_read: bool,
+    /// Started from a private tab. Kept on the record.
+    pub private_tab: bool,
+    /// `nativeRefreshDownloadUrl` only: ask the download's own link again with the browser's session in `headers`. The
+    /// link argument is ignored.
+    pub session: bool,
+    /// With `session`: which open of the site's page asks. Another one than last time is you coming back to the page, and
+    /// allows one more ask.
+    pub session_open: Option<String>,
+    /// With `session`: you tapped Try the download again. Asks once whether anything changed or not, and a no isn't counted.
+    pub session_tap: bool,
     /// Only the post queue's generated photo extension may be corrected at the first probe.
     pub photo_suffix: bool,
     /// Kotlin gives back a link the phone's encrypted store kept (`KeptLinkStore`) to a download a restart left waiting

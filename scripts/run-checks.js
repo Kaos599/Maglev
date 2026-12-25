@@ -177,12 +177,14 @@ test-off-sources|search|No-results hint points to sources that are off, with the
 test-subtitle-season|subtitles|Subtitles for a season: rows per file, best match rule, bulk save.
 test-engine-context|engine,ui|A telemetry tick does not re-render the app; fonts are embedded at build time.
 test-power-budget|engine|Lock policy while seeding, background poll rate, key renaming.
+test-telemetry-queue|engine,transfers|One whole list at a time travels to the screen, and JavaScript names each one it took.
 test-bundle-slim|build|The mock engine is folded out of release bundles.
 test-transfers-hooks|transfers|Transfers screens read only the engine slices they show.
 test-stream-headers|engine|Stream downloads send Referer, Origin, user agent and cookies, and Rust applies them to every request.
 test-network-change|engine|A default-network change reaches Rust.
 test-design-system|ui|Code follows DESIGN.md and DESIGN.md follows code.
 test-textfield|ui|The TextField component keeps its source contract.
+test-session-hand-off|downloads,browser|A download a site stopped goes on after you do its check or sign in on its page: one try per changed session, never from a private tab.
 test-link-refused|downloads,engine|A 403 with no sign-in is "site refused this link", with its copy and action.
 test-private-browsing|browser|Private browsing stops history and saved tabs and wipes site cookies on exit.
 test-share-tabs|browser,downloads|Share to Find videos opens the Browser tab; a cold link keeps the tabs.

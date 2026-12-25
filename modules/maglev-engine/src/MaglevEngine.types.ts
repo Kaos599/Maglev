@@ -276,6 +276,10 @@ export type EngineErrorCode =
   | 'AUTH_REQUIRED'
   /** A 403 with no sign-in details: the site refused the link. Never retried by itself. */
   | 'LINK_REFUSED'
+  /** The site wants to check that a person is there. Only you can do that, on its page. Never retried by itself. */
+  | 'SITE_CHECK'
+  /** A web page came in place of a file the browser had found. */
+  | 'PAGE_INSTEAD'
   | 'LINK_EXPIRED'
   | 'FILE_CHANGED'
   /** A link with no ETag or date finished, and its bytes now differ from the ones downloaded. The part is kept. */
@@ -899,7 +903,7 @@ export type DownloadState =
 export interface DownloadError {
   code: Extract<
     EngineErrorCode,
-    'HTTP_STATUS' | 'AUTH_REQUIRED' | 'LINK_REFUSED' | 'LINK_EXPIRED' | 'FILE_CHANGED' | 'CHANGED_WHILE_DOWNLOADING' | 'NOT_A_FILE' | 'CHECKSUM_MISMATCH' | 'NETWORK' | 'PERMISSION' | 'STALLED' | 'STORAGE_UNAVAILABLE' | 'FILE_TOO_LARGE' | 'LAN_ADDRESS' | 'LOCAL_REDIRECT' | 'BLOCKED' | 'STREAM_PROTECTED' | 'STREAM_LIVE' | 'STREAM_UNSUPPORTED' | 'MUX_FAILED' | 'SHARE_PRIVATE' | 'SHARE_QUOTA' | 'SHARE_NOT_A_FILE' | 'SHARE_FOLDER' | 'SHARE_GONE' | 'SHARE_CHANGED'
+    'HTTP_STATUS' | 'AUTH_REQUIRED' | 'LINK_REFUSED' | 'SITE_CHECK' | 'PAGE_INSTEAD' | 'LINK_EXPIRED' | 'FILE_CHANGED' | 'CHANGED_WHILE_DOWNLOADING' | 'NOT_A_FILE' | 'CHECKSUM_MISMATCH' | 'NETWORK' | 'PERMISSION' | 'STALLED' | 'STORAGE_UNAVAILABLE' | 'FILE_TOO_LARGE' | 'LAN_ADDRESS' | 'LOCAL_REDIRECT' | 'BLOCKED' | 'STREAM_PROTECTED' | 'STREAM_LIVE' | 'STREAM_UNSUPPORTED' | 'MUX_FAILED' | 'SHARE_PRIVATE' | 'SHARE_QUOTA' | 'SHARE_NOT_A_FILE' | 'SHARE_FOLDER' | 'SHARE_GONE' | 'SHARE_CHANGED'
   >;
   message: string;
   httpStatus?: number | null;
@@ -981,6 +985,13 @@ export interface DownloadSnapshot {
    * says "Paste the link again to continue". Absent means false.
    */
   linkNotKept?: boolean;
+  /**
+   * Set only on a `needs_link` download: `open` while its own link may be asked again with the browser's session, after
+   * you passed the site's check or signed in there (`refreshDownloadUrl` with `session`), `over` once the site
+   * has said no three times, when only opening its page again (`sessionOpen`) or a tap (`sessionTap`) allows one more. Null or absent when no session can help (a video-site read, a debrid link, a download from a private
+   * tab, a link the restart lost, a site that asks for a name and password itself with an HTTP sign-in).
+   */
+  sessionWait?: 'open' | 'over' | null;
   /** Boost did not use mobile data for this download (the site refused it, or it is skipped: debrid, signed-in, YouTube). Absent means false. */
   boostOff?: boolean;
   /** This download's own speed limit in bytes per second. 0 = no limit. Saved, so it survives a restart. */
@@ -1305,6 +1316,26 @@ export interface DownloadOptions {
   downLimitBps?: number;
   /** The user allowed the typed host even though it is on their own network. The module sends it as `allow_lan`. */
   allowLan?: boolean;
+  /**
+   * The file was found in a private tab. The engine keeps the mark and never asks the link with the normal session.
+   */
+  privateTab?: boolean;
+  /**
+   * `refreshDownloadUrl` only, with an empty url: ask the download's own link again with the browser's session in
+   * `headers`. Refused with `INVALID_STATE`, nothing asked, unless the cookies the link's own site gets changed since its
+   * last no, or `sessionOpen` or `sessionTap` allows one more. Only the site's own no is counted.
+   */
+  session?: boolean;
+  /**
+   * With `session`: which open of the site's page asks (any text, new for each open). Another one than last time means you
+   * opened the page again, which allows one more ask; once `sessionWait` is `over`, only with changed cookies.
+   */
+  sessionOpen?: string;
+  /**
+   * With `session`: you tapped Try the download again. Asks once whether anything changed or not, also when `sessionWait` is
+   * `over`, and a no isn't counted. A busy server is still left alone: `HTTP_STATUS` with `retryAfterSecs`, nothing asked.
+   */
+  sessionTap?: boolean;
   /**
    * The page the link was found on (in-app browser). The engine keeps it as
    * `pageUrl` on the download so the app can load the page again when the link expires or is refused. Saved without

@@ -31,7 +31,7 @@ import { useSaveTo } from '../components/add/useSaveTo';
 import { saveOptions } from '../utils/saveChoice';
 import { NoSpaceBanner } from '../components/add/NoSpaceBanner';
 import { CARD_TOO_BIG_TITLE, probeErrorView } from '../utils/downloadCopy';
-import { banners, empty, mobileDataLine, notices, queueCopy, recognisedCopy, videoReadErrorTitle } from '../constants/copy';
+import { banners, empty, mobileDataLine, notices, queueCopy, recognisedCopy, sessionCopy, videoReadErrorTitle } from '../constants/copy';
 import { isCloudShareLink, recognisedLink } from '../utils/linkRecognised';
 import { useSettings } from '../context/SettingsContext';
 import { START_ENGINE_LABEL, engineStoppedBody, isEngineStopped } from '../utils/addErrorNotice';
@@ -189,7 +189,7 @@ export default function AddDownloadScreen() {
   // Mirrors the ref for render: the stream sheet needs it as a prop, and the ref changes without a render.
   const [streamAllowLan, setStreamAllowLan] = useState(false);
   // The browser's sign-in the probe went out with; the download sends the same so both see the same file.
-  const linkHeadersRef = useRef<Pick<DownloadOptions, 'headers'>>({});
+  const linkHeadersRef = useRef<Pick<DownloadOptions, 'headers' | 'privateTab'>>({});
   const startingRef = useRef(false);
   const settleMorph = useMorphSettle();
   // The id of the video-site read in flight, so Cancel, a new link or leaving kills its read process.
@@ -417,7 +417,8 @@ export default function AddDownloadScreen() {
       const { private: held, ...linkHeaders } = privateOpen ? { private: true } : await getLinkHeaders(input);
       const privateLink = held === true;
       if (mine !== token.current) return;
-      linkHeadersRef.current = Object.keys(linkHeaders).length ? { headers: linkHeaders } : {};
+      // Marked, so a download the site stops later is never asked with the normal session.
+      linkHeadersRef.current = { ...(privateLink ? { privateTab: true } : {}), ...(Object.keys(linkHeaders).length ? { headers: linkHeaders } : {}) };
       const streamKind = streamKindOfLink(input);
       if (streamKind) {
         const sp = await probeStream(input, { listStreamQualities: true, passiveProbe: true, ...(allowLan ? { allowLan: true } : {}), ...linkHeadersRef.current });
@@ -454,12 +455,12 @@ export default function AddDownloadScreen() {
         return;
       }
       // A web page that isn't a known video site may still hold a video: try it before giving up. A 403 is the same
-      // guess (many pages refuse a plain request) and so is a page; a busy server (429, 503) is left alone.
+      // guess (many pages refuse a plain request) and so is a page, or a check in front of one; a busy server (429, 503) is left alone.
       // The engine reports a 403 as LINK_REFUSED (a 403 on a link with a login is AUTH_REQUIRED, which is not guessed).
       // A link that has expired is no page either, so nothing is looked for behind it.
       const code = (res.code ?? '').toUpperCase();
       const view = probeErrorView(res.code, res.debugMessage, res.httpStatus, 'add', input);
-      const pageGuess = !cloudShare && !view.expired && (code === 'NOT_A_FILE' || code === 'LINK_REFUSED');
+      const pageGuess = !cloudShare && !view.expired && (code === 'NOT_A_FILE' || code === 'LINK_REFUSED' || code === 'SITE_CHECK');
       if (pageGuess && (await readSite(input, mine, true, fresh, signIn))) return;
       if (mine !== token.current) return;
       setNotAFile((res.code ?? '').toUpperCase() === 'NOT_A_FILE');
@@ -640,6 +641,7 @@ export default function AddDownloadScreen() {
       const res = await startDownload(urlRef.current, {
         ...statsOption({ via: shareHere() ? 'share' : 'link', ...(privateOpen ? { noSite: true } : {}) }),
         ...(allowLanRef.current ? { allowLan: true } : {}),
+        ...(privateOpen ? { privateTab: true } : {}),
         ...linkHeadersRef.current,
         duplicateAction: 'check', duplicatePlan: duplicate.plan, duplicateMime: probe?.contentType,
         name: renamed ?? nameFromUrl(urlRef.current),
@@ -967,6 +969,9 @@ export default function AddDownloadScreen() {
               ? { label: 'Open in browser', onPress: () => openBrowser(router, { url: urlRef.current }, 'replace') }
               : errorView?.primary === 'pasteAnother'
                 ? { label: 'Paste another link', onPress: () => { setText(''); void handlePaste(); } }
+                // Only you can do the site's check, on its page; the file is then tapped there.
+                : errorView?.primary === 'openPage'
+                  ? { label: sessionCopy.openPage, onPress: () => openBrowser(router, { url: urlRef.current }, 'replace') }
                 : { label: 'Try again', onPress: () => void submit(urlRef.current, false, true) }
           }
           secondary={

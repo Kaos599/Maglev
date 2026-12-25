@@ -16,6 +16,7 @@ use std::time::Duration;
 
 use aes::cipher::{block_padding::Pkcs7, BlockDecryptMut, KeyIvInit};
 use reqwest::header::{ACCEPT_ENCODING, CONTENT_RANGE, CONTENT_TYPE, COOKIE, ORIGIN, RANGE, REFERER, RETRY_AFTER, USER_AGENT};
+use crate::http_dl::asked_password::AskedPassword;
 use crate::http_dl::client::Client;
 
 use super::{StreamError, MAX_PLAYLIST_BYTES};
@@ -28,6 +29,8 @@ type Aes128CbcDec = cbc::Decryptor<aes::Aes128>;
 #[derive(Clone)]
 pub struct ReqCtx {
     pub client: Client,
+    /// What the last 401 asked for (`CookiePicker::asked_password`).
+    pub asked_password: AskedPassword,
     pub user_agent: Option<String>,
     pub referer: Option<String>,
     /// The `Origin` of the page (scheme and host). Sent on every request.
@@ -96,6 +99,7 @@ impl ReqCtx {
     /// `request`, sent; its redirects are followed here so each hop gets the cookie of its own host.
     pub async fn send(&self, url: &str, range: Option<(u64, u64)>) -> Result<reqwest::Response, SendError> {
         let picker = CookiePicker {
+            asked_password: self.asked_password.clone(),
             host_cookies: self.host_cookies.clone(),
             link_cookie: self.cookie.clone(),
             link_host: self.origin_host.clone(),
@@ -414,6 +418,7 @@ mod tests {
     fn credentials_go_to_the_origin_host_only() {
         let ctx = ReqCtx {
             client: Client::new(),
+            asked_password: AskedPassword::default(),
             user_agent: Some("UA".into()),
             referer: Some("https://page.test/".into()),
             origin: None,
@@ -444,6 +449,7 @@ mod tests {
     fn ctx_with(host_cookies: &[(&str, &str)]) -> ReqCtx {
         ReqCtx {
             client: Client::new(),
+            asked_password: AskedPassword::default(),
             user_agent: Some("UA".into()),
             referer: Some("https://page.test/v/1".into()),
             origin: Some("https://page.test".into()),

@@ -142,6 +142,8 @@ export function FoundDownloadSheet({
   const editedRef = useRef(false);
   /** The address the user allowed with "Allow this device". Another file, or closing the sheet, asks again. */
   const allowedUrl = useRef<string | null>(null);
+  /** From a private tab: marked, so its link is never asked with the normal session. */
+  const privateOption = () => (target?.isPrivate ? { privateTab: true } : {});
   const lanOption = (u: string) => (allowedUrl.current === u ? { allowLan: true } : {});
 
   const url = target?.url ?? null;
@@ -257,7 +259,7 @@ export function FoundDownloadSheet({
     setRelinking(true);
     setMessage(null);
     const headers = await downloadHeaders(t);
-    const res = await refreshDownloadUrl(d.id, t.url, { headers, ...lanOption(t.url), ...(t.isPrivate ? {} : pageUrlOption(t.pageUrl)), ...(restart ? { restart: true } : {}) });
+    const res = await refreshDownloadUrl(d.id, t.url, { headers, ...lanOption(t.url), ...privateOption(), ...(t.isPrivate ? {} : pageUrlOption(t.pageUrl)), ...(restart ? { restart: true } : {}) });
     setRelinking(false);
     const out = relinkOutcome(res, d.state);
     if (out.kind === 'updated') {
@@ -306,6 +308,7 @@ export function FoundDownloadSheet({
       const res = await startDownload(t.url, {
         headers,
         ...lanOption(t.url),
+        ...privateOption(),
         ...partsSegments(),
         ...(t.isPrivate ? {} : pageUrlOption(t.pageUrl)),
         ...statsOption(browserTag(t.isPrivate || getBrowserPrefs().privateBrowsing)),
@@ -404,7 +407,7 @@ export function FoundDownloadSheet({
         ) : duplicate.hit ? (
           <DuplicateChoices key={duplicate.hit.ticket} hit={duplicate.hit} request={duplicate.request} plan={duplicate.plan}
             blocked={doesntFit || save.blocked} checking={duplicate.checking} slow={duplicate.slow} onRecheck={duplicate.recheck}
-            headers={async () => ({ headers: await downloadHeaders(t), ...lanOption(t.url), ...(t.isPrivate ? {} : pageUrlOption(t.pageUrl)) })}
+            headers={async () => ({ headers: await downloadHeaders(t), ...lanOption(t.url), ...privateOption(), ...(t.isPrivate ? {} : pageUrlOption(t.pageUrl)) })}
             onStart={decision => void start(false, decision)} onCancel={dismiss}
             onView={id => { dismiss(); afterSheetCloses(() => onView?.(id)); }} />
         ) : (

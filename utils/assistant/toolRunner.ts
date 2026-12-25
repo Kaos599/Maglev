@@ -129,6 +129,8 @@ function plainEngineError(code: string): string {
     case 'LINK_EXPIRED': return 'The link has expired. Paste a fresh link.';
     case 'AUTH_REQUIRED': return 'The site wants you to sign in first.';
     case 'LINK_REFUSED': return 'The site refused this link. Open its page again, then retry.';
+    case 'SITE_CHECK': return 'The site wants to check that you are a person. Only you can do that, on its page.';
+    case 'PAGE_INSTEAD': return 'The site sent a web page instead of the file.';
     case 'FILE_CHANGED': return 'That link points to a different file, so it has to start over.';
     case 'CHANGED_WHILE_DOWNLOADING': return 'The file on the server changed while it was downloading. Download it again.';
     case 'HTTP_STATUS': return 'The server refused the download.';
@@ -1569,7 +1571,8 @@ export function createToolRunner(deps: ToolRunnerDeps): ToolRunner {
       if (d.error) {
         const fixes = d.error.code === 'LINK_EXPIRED' ? ['Paste a fresh link']
           : d.error.code === 'AUTH_REQUIRED' ? ['Sign in on the site, then retry']
-          : d.error.code === 'LINK_REFUSED' ? ['Open the page again, then paste a fresh link'] : ['Retry'];
+          : d.error.code === 'LINK_REFUSED' ? ['Open the page again, then paste a fresh link']
+          : d.error.code === 'SITE_CHECK' || d.error.code === 'PAGE_INSTEAD' ? ["Open the download's page in Maglev and do what the site asks", 'Paste a fresh link'] : ['Retry'];
         return succeed({ id: handle, cause: d.error.code, plain: plainEngineError(d.error.code), fixes, facts: { state: d.state } });
       }
       if (d.state === 'needs_link') return succeed({ id: handle, cause: 'needs_link', plain: 'The link stopped working.', fixes: ['Paste a fresh link'], facts: { state: d.state } });

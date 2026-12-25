@@ -6,7 +6,7 @@ import { useEngineActions, useEngineState } from '../../context/EngineContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
 import { streamBitrate } from '../../constants/format';
 import { haptic } from '../../constants/haptics';
-import { banners, copiedCopy, mobileDataLine, notices, queueCopy, streamSheet } from '../../constants/copy';
+import { banners, copiedCopy, foundTray, mobileDataLine, notices, queueCopy, streamSheet } from '../../constants/copy';
 import { useCopied } from '../motion';
 import { probeErrorView } from '../../utils/downloadCopy';
 import { useDownloadAdmission } from '../../utils/useDownloadAdmission';
@@ -17,7 +17,8 @@ import { hostOf } from '../../utils/browserUrl';
 import { Banner, Button, ButtonPair, LoadingDots, MorphButton, RadioCard, TextField, useMorphSettle } from '../ui';
 import { FloatingSheet, afterSheetCloses, NoteRow } from './FloatingSheet';
 import { useSettings } from '../../context/SettingsContext';
-import { privateRefusalText, streamHeaders } from './FoundDownload';
+import { privateRefusalText, streamHeaders, type RelinkTarget } from './FoundDownload';
+import { RELINK, looksLikeSameStream, relinkOutcome, takesStream } from '../transfers/relink';
 import { probeStreamWithAgents, userAgentCandidates } from './streamProbe';
 import { SaveToCard } from '../add/SaveToCard';
 import { useSaveTo } from '../add/useSaveTo';
@@ -57,14 +58,19 @@ interface Props {
   onAdded?: (id: string) => void;
   /** Resolves true once the link is on the clipboard: the check shows only then. */
   onCopyLink: (url: string) => Promise<boolean>;
+  /** A download waiting for a new link from this page. A stream of its kind offers "Use this link" for it. */
+  relink?: RelinkTarget | null;
+  onRelinkDone?: (used: boolean) => void;
+  /** Opens a download's page (the View action on the notice). */
+  onView?: (id: string) => void;
 }
 
 /** Pick a quality (and audio language) of an HLS or DASH stream, then Start. */
-export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', allowLan = false, mediaDiagnostics: diagnosticsAllowed = false, pageLeft = false, onClose, onStarted, onAdded, onCopyLink }: Props) {
+export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', allowLan = false, mediaDiagnostics: diagnosticsAllowed = false, pageLeft = false, onClose, onStarted, onAdded, onCopyLink, relink = null, onRelinkDone, onView }: Props) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { onMeteredNetwork } = useEngineState();
-  const { probeStream, resolveFreshStreamLink, startDownload, showNotice } = useEngineActions();
+  const { probeStream, resolveFreshStreamLink, startDownload, showNotice, refreshDownloadUrl } = useEngineActions();
   const { settings } = useSettings();
   const last = useRef<FoundItem | null>(item);
   if (item) last.current = item;
@@ -88,6 +94,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
   const token = useRef(0);
   const editedRef = useRef(false);
   // The link and User-Agent the probe was answered with. The download must use the same pair.
+  const [relinking, setRelinking] = useState(false);
   const accepted = useRef<{ url: string; userAgent: string } | null>(null);
 
   // Read when each request goes out. A change to either must not start another read or clear the quality that was picked.
@@ -103,12 +110,15 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
       // Closed: nothing is ready any more, so the space check stops reading until a stream is tapped again. A probe
       // still answering is dropped too.
       token.current++;
+      setRelinking(false);
       setPhase('probing');
       return;
     }
     const mine = ++token.current;
     editedRef.current = false;
     startedRef.current = false;
+    // The stream before this one can have been on its way to a waiting download: its answer no longer counts here.
+    setRelinking(false);
     setPhase('probing');
     setProbe(null);
     setMessage(null);
@@ -225,6 +235,39 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
   const selection = probe && variant ? buildSelection(probe.kind, probe, variant, audioId) : null;
   const askAudio = probe ? needsAudioPicker(variant, probe.audioTracks) : false;
 
+  // The pair the probe was answered with, so the link is fetched the way the probe was.
+  const headerTarget = () =>
+    ({ url: accepted.current?.url ?? it.url, pageUrl: it.pageUrl || pageUrl, referer: it.referer, noReferer: it.noReferer, isPrivate: it.private === true, session: it.session, userAgent: accepted.current?.userAgent ?? (it.userAgent || userAgent) });
+  // From a private tab: marked, so its link is never asked with the normal session.
+  const privateOption = it.private ? { privateTab: true } : {};
+
+  // A download waiting for a link from this page. The engine reads the stream again for the quality it saves.
+  const waiting = relink && it.stream && phase === 'ready' && takesStream(relink.download, it.stream) ? relink.download : null;
+  const sameStream = waiting != null && looksLikeSameStream(waiting, name);
+  const giveLink = async () => {
+    if (!waiting || relinking) return;
+    const mine = token.current;
+    setRelinking(true);
+    setMessage(null);
+    const headers = await streamHeaders(headerTarget(), () => mine !== token.current).catch(() => null);
+    if (mine !== token.current) return;
+    const res = headers
+      ? await refreshDownloadUrl(waiting.id, accepted.current?.url ?? it.url, { headers, ...(allowLan ? { allowLan: true } : {}), ...privateOption, ...(it.private ? {} : pageUrlOption(it.pageUrl || pageUrl)) })
+      : { ok: false as const };
+    const out = relinkOutcome(res, waiting.state);
+    if (out.kind === 'updated') {
+      haptic('commit');
+      if (mine === token.current) closeSheet();
+      onRelinkDone?.(true);
+      afterSheetCloses(() => showNotice({ message: RELINK.updated, actionLabel: foundTray.view, onAction: () => onView?.(waiting.id), brief: true }));
+      return;
+    }
+    if (mine !== token.current) return;
+    setRelinking(false);
+    haptic('fail');
+    setMessage(out.message);
+  };
+
   // `queued` adds the stream paused ("Add to queue"): it waits on Transfers under Not started.
   const start = async (queued = false) => {
     if (phase !== 'ready' || !probe || !variant) return;
@@ -243,12 +286,13 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
       // The pair the probe was answered with, so the download is fetched the way the probe was.
       const ok = accepted.current;
       const startUrl = ok?.url ?? it.url;
-      const headers = await streamHeaders({ url: startUrl, pageUrl: it.pageUrl || pageUrl, referer: it.referer, noReferer: it.noReferer, isPrivate: it.private === true, session: it.session, userAgent: ok?.userAgent ?? (it.userAgent || userAgent) }, () => mine !== token.current);
+      const headers = await streamHeaders(headerTarget(), () => mine !== token.current);
       if (!headers || mine !== token.current) return;
       const res = await startDownload(startUrl, {
         headers,
         ...(it.private ? {} : pageUrlOption(it.pageUrl || pageUrl)),
         ...(allowLan ? { allowLan: true } : {}),
+        ...privateOption,
         ...statsOption(browserTag(it.private === true || getBrowserPrefs().privateBrowsing)),
         ...(clean ? { name: clean } : {}),
         ...saveOptions(save.target),
@@ -287,6 +331,21 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
       setPhase('ready');
     }
   };
+
+  // The stream the download waits for: its name, its host and one button, as for a file (FoundDownload).
+  if (sameStream) {
+    return (
+      <FloatingSheet visible={item != null} onClose={closeSheet} title={name} subtitle={hostOf(it.url)}>
+        <View style={styles.body}>
+          {message ? <Banner tone="danger" title={message} /> : null}
+          <ButtonPair>
+            <Button label={RELINK.useForThis} accessibilityLabel={RELINK.useForThisLabel} icon="link" fullWidth loading={relinking} onPress={() => void giveLink()} />
+            <Button label="Cancel" variant="secondary" fullWidth disabled={relinking} onPress={closeSheet} />
+          </ButtonPair>
+        </View>
+      </FloatingSheet>
+    );
+  }
 
   return (
     <FloatingSheet visible={item != null} onClose={closeSheet} title={streamSheet.title} subtitle={hostOf(it.url)}>
@@ -376,6 +435,8 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
             }}
             disabled={adding}
           />
+          {/* A full phone allows this one too: it downloads nothing by itself. */}
+          {waiting ? <Button label={RELINK.useFor(waiting.name)} icon="link" variant="secondary" size="lg" fullWidth loading={relinking} disabled={relinking} onPress={() => void giveLink()} /> : null}
           {/* Add to queue downloads nothing, so a full phone still allows it. */}
           {phase === 'error' ? null : (
             <Button
@@ -384,7 +445,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
               size="lg"
               fullWidth
               loading={adding && queuedAdd}
-              disabled={(phase !== 'ready' && !(adding && queuedAdd)) || !variant || !selection || save.blocked}
+              disabled={(phase !== 'ready' && !(adding && queuedAdd)) || !variant || !selection || save.blocked || relinking}
               onPress={() => void start(true)}
             />
           )}
@@ -395,7 +456,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
               {phase === 'error' ? (
                 <Button label="Try again" fullWidth onPress={() => setTries((n) => n + 1)} />
               ) : (
-                <MorphButton label="Start" morphed={adding && !queuedAdd} disabled={phase !== 'ready' || !variant || !selection || doesntFit || save.blocked} onPress={() => void start()} />
+                <MorphButton label="Start" morphed={adding && !queuedAdd} disabled={phase !== 'ready' || !variant || !selection || doesntFit || save.blocked || relinking} onPress={() => void start()} />
               )}
               <Button label="Cancel" variant="secondary" size="lg" fullWidth disabled={adding} onPress={closeSheet} />
             </ButtonPair>

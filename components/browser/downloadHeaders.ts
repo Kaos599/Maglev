@@ -60,7 +60,8 @@ type CookieReader = (url: string) => Promise<string | null | undefined>;
  * of that private session instead.
  */
 export type JarReader = (urls: string[], page?: string, session?: string) => Promise<{ cookie: string; cookies: HostCookie[] } | null | undefined>;
-type HeaderOptions = { stream?: boolean; isStale?: () => boolean; jarFor?: JarReader };
+/** `also`: more addresses whose cookies go along, each to its own host only. */
+type HeaderOptions = { stream?: boolean; isStale?: () => boolean; jarFor?: JarReader; also?: readonly (string | undefined)[] };
 
 /**
  * Headers that make the download look like the request the WebView actually sent: the cookies, the referer and the
@@ -76,7 +77,7 @@ type HeaderOptions = { stream?: boolean; isStale?: () => boolean; jarFor?: JarRe
  * hands the same value over as `RetryOrigin` instead: the engine keeps it off the first request and sends it once
  * when the server refuses with 400, 401 or 403, so a host that insists on Origin still serves the file.
  */
-export function buildDownloadHeaders(t: HeaderTarget, cookieFor: CookieReader, opts?: { stream?: boolean; isStale?: never; jarFor?: JarReader }): Promise<HeaderMap>;
+export function buildDownloadHeaders(t: HeaderTarget, cookieFor: CookieReader, opts?: Omit<HeaderOptions, 'isStale'> & { isStale?: never }): Promise<HeaderMap>;
 export function buildDownloadHeaders(t: HeaderTarget, cookieFor: CookieReader, opts: HeaderOptions): Promise<HeaderMap | null>;
 export async function buildDownloadHeaders(
   t: HeaderTarget,
@@ -86,7 +87,7 @@ export async function buildDownloadHeaders(
   if (opts.isStale?.()) return null;
   const headers: HeaderMap = {};
   // Include the request's own referer host (for example an embedded player iframe) alongside url and pageUrl.
-  const asked = [t.url, t.referer, t.pageUrl].filter((u): u is string => !!u);
+  const asked = [t.url, t.referer, t.pageUrl].concat(opts.also ?? []).filter((u): u is string => !!u);
   // A stream's pieces and keys can lie on hosts its playlist's address says nothing about.
   const page = opts.stream ? t.pageUrl : undefined;
   // Something private never falls through to `cookieFor`: that is the normal session's.

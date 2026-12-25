@@ -252,7 +252,7 @@ export default function AddTorrentScreen() {
         getCookies,
         { jarFor: getDownloadCookies },
       );
-      const res = await startDownload(rawSource.url, { headers, ...(rawSource.isPrivate ? {} : pageUrlOption(rawSource.pageUrl)) });
+      const res = await startDownload(rawSource.url, { headers, ...(rawSource.isPrivate ? { privateTab: true } : pageUrlOption(rawSource.pageUrl)) });
       if (res.ok) {
         haptic('commit');
         showNotice({ message: torrentLinkCopy.saved }, 4000);

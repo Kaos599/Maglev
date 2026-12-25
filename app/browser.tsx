@@ -55,7 +55,10 @@ import { BlockedPage } from '../components/browser/BlockedPage';
 import { LoadErrorPage } from '../components/browser/LoadErrorPage';
 import { LinkMenu } from '../components/browser/LinkMenu';
 import { PopupCard } from '../components/browser/PopupCard';
-import { isMainSignInTab, signInForTab, useTabs } from '../components/browser/useTabs';
+import { isMainSignInTab, isOpenedUp, sessionDownloadOf, signInForTab, useTabs } from '../components/browser/useTabs';
+import { useSessionHandOff } from '../components/browser/useSessionHandOff';
+import { opensUp } from '../utils/browser/sessionHandOff';
+import { SessionStrip, SessionTray } from '../components/browser/SessionBar';
 import { SignInBar } from '../components/browser/SignInBar';
 import { PasswordDock } from '../components/passwords/PasswordDock';
 import { afterSheetCloses } from '../components/browser/FloatingSheet';
@@ -76,7 +79,7 @@ import { fetchTorrentToCache, removeCachedTorrent } from '../components/browser/
 import { FoundDownloadSheet, downloadHeaders, type DownloadTarget } from '../components/browser/FoundDownload';
 import { RelinkDownloadsWatcher, useRelinkHandOff } from '../components/browser/useRelinkHandOff';
 import { BatchSheet } from '../components/browser/BatchSheet';
-import { ALLOW_DEVICE_LABEL, allowDeviceText } from '../utils/downloadCopy';
+import { ALLOW_DEVICE_LABEL, allowDeviceText, probeErrorView } from '../utils/downloadCopy';
 import { namesToSend, needsBatchSheet, noteRefused, runAllowingDevice, savedBatchName } from '../components/browser/foundBatch';
 import { startBatchFile, type BatchPlan } from '../components/browser/startBatch';
 import { useTrayNotes, type TrayNote } from '../components/browser/useTrayNotes';
@@ -246,8 +249,8 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const { colors, dark } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const router = useRouter();
-  const params = useLinkParams<{ url?: string; open?: string; newTab?: string; source?: string; signInFor?: string; signInRead?: string; relink?: string; relinkResume?: string }>();
-  const { showNotice, probeUrl, startDownload, resumeDownload } = useEngineActions();
+  const params = useLinkParams<{ url?: string; open?: string; newTab?: string; source?: string; signInFor?: string; signInRead?: string; relink?: string; relinkResume?: string; session?: string; why?: string }>();
+  const { showNotice, probeUrl, startDownload, resumeDownload, refreshDownloadUrl } = useEngineActions();
   const foundButtonHeight = useFoundButtonHeight();
   const [prefs] = useBrowserPrefs();
   const tabs = useTabs();
@@ -706,6 +709,12 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     [router],
   );
 
+  // The download's page is under this screen when it opened it; the Browse tab has nothing under it.
+  const backToDownload = useCallback(
+    (id: string) => (inTab ? openTransfer(id) : router.dismissTo({ pathname: '/download/[id]', params: { id } })),
+    [inTab, openTransfer, router],
+  );
+
   const toAddTorrent = useCallback(
     (uri: string) => router.push({ pathname: '/add-torrent', params: { source: uri } }),
     [router],
@@ -762,6 +771,29 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     [prefs.searchEngine, prefs.customEngines, prefs.httpsFirst, open, toAddTorrent],
   );
 
+  // "Open page" and "Sign in" on a download the site stopped: the download asks its own link again with the session its
+  // page gives you here. Only a screen of Maglev's own opens one, never a link from outside. Before the effect below, so
+  // an earlier one has closed its tab when the new page opens.
+  const sessionId = params.session === '1' && params.source !== 'link' && !params.signInFor && typeof params.relink === 'string' && params.relink ? params.relink : null;
+  // The sheets' own words for a check that never reached the site.
+  const tapFailed = useCallback(
+    (code: string | undefined, message: string | undefined) =>
+      showNotice({ message: code === 'BLOCKED' ? notices.browser.listError.BLOCKED : probeErrorView(code, message, null, 'sheet').body }, 4000),
+    [showNotice],
+  );
+  const session = useSessionHandOff({
+    open: params.open,
+    download: sessionId,
+    why: params.why,
+    tabIds: tabsState ? tabsState.tabs.map((t) => t.id) : [],
+    focused,
+    closePage: tabs.closeSession,
+    refreshDownloadUrl,
+    onTapFailed: tapFailed,
+  });
+  const endSession = session.end;
+  const sessionPage = session.page && sessionDownloadOf(activeId) === session.page.id ? session.page : null;
+
   // `url` opens in a new active tab (the active one when it is blank). It comes from a deep link or the card
   // (`source=link`, never typed: the view applies the link-tap refusals) or from this app (Add download, bookmarks,
   // history, which keep the typed rules). Each deep link and each in-app open carries a fresh `open` nonce, so the
@@ -776,6 +808,13 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     const t = toBrowserUrl(params.url, prefs.searchEngine, prefs.customEngines, prefs.httpsFirst);
     if (t.kind === 'magnet') return toAddTorrent(t.uri);
     if (t.kind === 'empty') return;
+    if (sessionId && t.kind === 'url') {
+      const r = tabs.openSession(sessionId, hostOf(t.url), t.url, opensUp(params.why));
+      if (r.result === 'cap') showNotice({ message: browserTabs.capNotice }, 4000);
+      if (!r.id) endSession();
+      else if (r.reused) view(r.id)?.loadUrl(t.url);
+      return;
+    }
     // The sign-in tab: its own tab for the site (never the blank one, never private), at the page the caller chose.
     const signInSite = typeof params.signInFor === 'string' ? normalSite(params.signInFor) : null;
     if (signInSite && t.kind === 'url') {
@@ -798,7 +837,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       const r = openTabChecked({ url: t.url });
       if (fromLink && r.id) linkTabs.current.add(r.id);
     }
-  }, [ready, params.url, params.open, params.source, params.newTab, params.signInFor, params.signInRead, prefs.searchEngine, prefs.customEngines, prefs.httpsFirst, open, openTabChecked, toAddTorrent, tabs.ref, showNotice, view]);
+  }, [ready, params.url, params.open, params.source, params.newTab, params.signInFor, params.signInRead, params.why, sessionId, endSession, prefs.searchEngine, prefs.customEngines, prefs.httpsFirst, open, openTabChecked, toAddTorrent, tabs.ref, showNotice, view]);
 
   // "Get a new link from the page": the download waiting for a link from this page, in memory only.
   const relink = useRelinkHandOff({
@@ -962,7 +1001,9 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     if (next === 'leave') {
       // Leaving from a sign-in tab closes it without recording a sign-in.
       const site = signInForTab(activeId);
-      if (site) tabs.closeSignIn(site);
+      const stopped = sessionDownloadOf(activeId);
+      if (stopped) tabs.closeSession(stopped);
+      else if (site) tabs.closeSignIn(site);
       return false;
     }
     tabs.close(activeId);
@@ -1152,6 +1193,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       // Private browsing: remember the host so its cookies are wiped when the browser is left (privateHosts.ts).
       if (getBrowserPrefs().privateBrowsing && !signInForTab(id)) privateSession.note(e.url);
       if (e.loading === false && e.url && pendingBegin.current.delete(id)) beginSignInNote(id);
+      if (e.loading === false && e.url && !e.loadFailed) session.looked(id, e.documentId);
       // A sign-in tab's pages (a login form, a consent screen) are not browsing history.
       if (signInForTab(id)) skipRecord = true;
       // Only a finished load is recorded. The store skips non-web addresses, repeats and the off setting.
@@ -1207,6 +1249,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       if (e.state === 'end' && getData(id).loadRetrying) patch(id, (d) => void (d.loadRetrying = false));
     },
     onDownloadRequest: (id, e) => {
+      session.looked(id);
       if (getBrowserPrefs().privateBrowsing && !signInForTab(id)) privateSession.note(e.url);
       const d = getData(id);
       // The navigation became a download: the page is not loading any more.
@@ -1292,7 +1335,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     onNewWindow: (id, e) => {
       // A window a sign-in tab opened on a tap ("Continue with Google") keeps the sign-in bar. Without a tap it is an
       // ordinary tab, as before.
-      if (e.gesture && signInForTab(id)) {
+      if (e.gesture && isOpenedUp(id)) {
         const r = tabs.openFromTab(id, e.url);
         rememberReferrer(r.id, id, e.url);
         if (r.result === 'cap') say({ message: browserTabs.capNotice }, 4000);
@@ -1302,7 +1345,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     },
     onPopupRequest: (id, e) => {
       // A tapped pop-up from a sign-in tab opens as a child tab with the bar, with no prompt, whatever the pop-up policy.
-      if (e.kind === 'window' && e.gesture && signInForTab(id)) {
+      if (e.kind === 'window' && e.gesture && isOpenedUp(id)) {
         const r = tabs.openFromTab(id, e.url);
         rememberReferrer(r.id, id, e.url, e.sourceUrl);
         if (r.result === 'cap') say({ message: browserTabs.capNotice }, 4000);
@@ -1793,8 +1836,10 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const pageUrl = page?.url ?? tab?.url ?? '';
   const pageTitle = page?.title ?? tab?.title ?? '';
   const isWebPage = /^https?:\/\//i.test(page?.url ?? '');
-  // Hidden where it would do nothing: with every site's cookies allowed, and in a sign-in tab, which has them on.
-  const cookieSwitch = pageHost !== '' && isWebPage && prefs.blockThirdPartyCookies && !signInForTab(activeId);
+  // Hidden where it would do nothing: with every site's cookies allowed, and on a page opened for a check or a sign-in,
+  // which has them on. Hidden on every page of a download while private browsing is on: its tab is a normal one, so the
+  // choice would go to the saved list and stay after private browsing ends.
+  const cookieSwitch = pageHost !== '' && isWebPage && prefs.blockThirdPartyCookies && !isOpenedUp(activeId) && (privateTab || !prefs.privateBrowsing);
   const savedHere = pageUrl ? findBookmark(bookmarks, pageUrl) : undefined;
   // The Site settings row's live summary: "Ads blocked · Pop-ups: Ask · 3 blocked here".
   const blockedHereTotal = blocked + popupsBlockedHere;
@@ -1986,7 +2031,13 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       {relink.handOff ? <RelinkDownloadsWatcher key={relink.handOff.open} id={relink.handOff.id} downloadRef={relink.downloadRef} onDownload={relink.onDownload} /> : null}
       {/* "Get a new link from the page": says what to tap, and Cancel puts the download back as it was. It sits above the
           page in the column, not over it: a page's own heading would draw on top of an overlay. */}
-      {relink.target ? (
+      {session.page ? <RelinkDownloadsWatcher key={`session-${session.page.open}`} id={session.page.id} downloadRef={session.downloadRef} onDownload={session.onDownload} /> : null}
+      {sessionPage && (sessionPage.name || sessionPage.phase === 'waiting') ? (
+        <View {...behindSwitcher}>
+          <SessionStrip page={sessionPage} privateOn={prefs.privateBrowsing} onTryAgain={session.tap} />
+        </View>
+      ) : null}
+      {relink.target && !session.page ? (
         <View style={styles.relinkBanner} {...behindSwitcher}>
           <Banner
             tone="info"
@@ -2021,7 +2072,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
                     pageWidth={pageWidth}
                     // A sign-in tab keeps third-party cookies on and ad block off: a site's checkpoint or captcha runs in
                     // cross-site frames, and a blocked frame would send the page round the sign-in loop again.
-                    adBlock={prefs.adBlock && !signInForTab(t.id)}
+                    adBlock={prefs.adBlock && !isOpenedUp(t.id)}
                     allowAdsHosts={prefs.allowAdsHosts}
                     desktopMode={desktop}
                     allImages={getData(t.id).allImages === true}
@@ -2033,7 +2084,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
                     popupBlockHosts={prefs.popupBlockHosts}
                     redirectBlockHosts={prefs.redirectBlockHosts}
                     redirectAllowPairs={prefs.redirectAllowPairs}
-                    blockThirdPartyCookies={prefs.blockThirdPartyCookies && !signInForTab(t.id)}
+                    blockThirdPartyCookies={prefs.blockThirdPartyCookies && !isOpenedUp(t.id)}
                     crossSiteAllowHosts={crossSiteHosts(t.id, prefs.privateBrowsing && !signInForTab(t.id), prefs.crossSiteAllowHosts)}
                     httpsFirst={prefs.httpsFirst}
                     globalPrivacyControl={prefs.globalPrivacyControl}
@@ -2170,7 +2221,8 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
           onNewTab={() => newTabIn(group.id)}
         />
       ) : null}
-      {isOwner && activeSignInSite ? <SignInBar privateOn={prefs.privateBrowsing} busy={signInBusy} onDone={() => void finishSignIn(activeSignInSite)} /> : null}
+      {isOwner && sessionPage?.phase === 'taken' ? <SessionTray id={sessionPage.id} onBack={() => backToDownload(sessionPage.id)} /> : null}
+      {isOwner && activeSignInSite && !sessionDownloadOf(activeId) ? <SignInBar privateOn={prefs.privateBrowsing} busy={signInBusy} onDone={() => void finishSignIn(activeSignInSite)} /> : null}
       </View>
 
       <FoundWatcher pageUrl={page?.url} listOpen={trayOpen} />
@@ -2186,6 +2238,9 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         userAgent={streamItem?.page?.userAgent}
         pageLeft={streamItem?.pageLeft}
         allowLan={streamItem?.allowLan}
+        relink={relink.target}
+        onRelinkDone={relink.end}
+        onView={openTransfer}
         onClose={() => setStreamItem(null)}
         onCopyLink={copyQuiet}
       />
