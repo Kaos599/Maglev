@@ -1352,7 +1352,7 @@ object SafStorageManager {
         val tmpKey = tmp.uri.toString()
         val origin = if (onTarget != null) torrentDocumentProof(context, tmp.uri) else null
         fun proof(uri: Uri) = origin?.let { initial -> torrentDocumentProof(context, uri)?.takeIf(initial::sameFile) }
-        StorageManager.recordTemp(context, tmpKey, pendingKey)
+        StorageManager.recordTemp(context, tmpKey, pendingKey ?: StorageManager.NO_LINK)
         // A direct write has its document only after its name is recorded, so it reports the name again with the document.
         val onCreated = onTarget?.let { record ->
             { actualName: String, made: PublicationAttempt -> onAttempt(made); record(actualName) }

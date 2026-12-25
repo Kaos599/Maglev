@@ -784,6 +784,12 @@ object StorageManager {
     private fun tempOwnerKey(uri: String) = "saf_temp_owner:$uri"
     private fun tempNameKey(uri: String) = "saf_temp_name:$uri"
 
+    /**
+     * The owner of a temp document made for a torrent or an exported file. A link's delete that is still open says
+     * nothing about it. A temp with no owner at all was saved by an older build and could be that link's.
+     */
+    internal const val NO_LINK = "no-link"
+
     fun tempOwner(context: Context, uri: String): String? = prefs(context).getString(tempOwnerKey(uri), null)
     fun tempName(context: Context, uri: String): String? = prefs(context).getString(tempNameKey(uri), null)
 

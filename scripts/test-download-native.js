@@ -267,7 +267,7 @@ check('a failed direct fallback preserves both unresolved documents in one durab
 check('startup temp cleanup excludes documents of cancelled copies',
   /fun sweepableTemps\(/.test(storageMgr) &&
   /sweepableTemps\(.*cancelledCopyDeletes\(context\)/.test(storageMgr) &&
-  /recordTemp\(context, tmpKey, pendingKey\)/.test(saf));
+  /recordTemp\(context, tmpKey, pendingKey \?: StorageManager\.NO_LINK\)/.test(saf));
 check('copy does not write or rename before its exact pending document is committed',
   /fun markPendingFinal\([\s\S]*?\): Boolean =\s*commitPendingFinal\(prefs\(context\)/.test(storageMgr) &&
   /fun commitPendingFinal\([\s\S]*?\.commit\(\)[\s\S]*?if \(!saved\)/.test(storageMgr) &&

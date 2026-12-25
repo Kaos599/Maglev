@@ -47,6 +47,12 @@ class CancelledCopyCleanupTest {
         assertEquals(setOf("content://old"), StorageManager.sweepableTemps(setOf("content://old"), emptySet()) { null })
     }
 
+    @Test fun aLinkDeleteThatNeverEndsDoesNotKeepTheLeftoversOfOtherCopies() {
+        val temps = setOf("content://torrent-temp", "content://cancelled-temp")
+        val owners = mapOf("content://torrent-temp" to StorageManager.NO_LINK, "content://cancelled-temp" to "dl:1")
+        assertEquals(setOf("content://torrent-temp"), StorageManager.sweepableTemps(temps, setOf("dl:1"), owners::get))
+    }
+
     @Test fun unresolvedDocumentAndIntentAreCommittedTogether() {
         val prefs = Preferences()
         assertTrue(StorageManager.rememberCancelledCopyDelete(prefs.value, "dl:1", "content://owned"))
