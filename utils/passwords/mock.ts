@@ -139,8 +139,8 @@ export const mockPasswords: PasswordsApi & { addListener<K extends keyof Passwor
   },
   passwordsForSite: async (origin) => ok({ names: rows.filter((r) => r.origin === origin).map(({ id, origin: from, username, realm, lost }) => ({ id, origin: from, username, realm, lost })), canSave: origin.startsWith('https://'), inCharge: status.inCharge }),
   // The engine's stand-in keeps such a download waiting, so the site's no is the answer to look at.
-  passwordsForDownload: async () => ok({ names: rows.filter((r) => r.realm === 'Media').map(({ id, username }) => ({ id, username })) }),
-  passwordsForLink: async () => ok({ names: rows.filter((r) => r.realm === 'Media').map(({ id, username }) => ({ id, username })) }),
+  passwordsForDownload: async () => ok({ answered: true, names: rows.filter((r) => r.realm === 'Media').map(({ id, username }) => ({ id, username })) }),
+  passwordsForLink: async () => ok({ answered: true, names: rows.filter((r) => r.realm === 'Media').map(({ id, username }) => ({ id, username })) }),
   passwordSignInDownload: async () => {
     await wait();
     return fail('AUTH_REQUIRED');

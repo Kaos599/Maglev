@@ -1,15 +1,18 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
-import type { DownloadOptions } from 'maglev-engine';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AppState, StyleSheet, Text, View } from 'react-native';
+import { useFocusEffect } from 'expo-router';
+import { maglevEngine, type DownloadOptions } from 'maglev-engine';
 import { passwordCopy as c } from '../../constants/passwordCopy';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
 import { onPasswordEvent, passwordsApi as api } from '../../utils/passwords/bridge';
-import type { Reply } from '../../utils/passwords/types';
 import { ListRow } from '../ui';
 
 /** A link that isn't a download yet, with the options it was looked up with. Keep the object: a new one asks the site again. */
 export type SignInLink = { url: string; options: Pick<DownloadOptions, 'allowLan' | 'headers'> };
+
+/** The rules that can keep Maglev from asking the site at all. */
+const NETWORK_RULES = ['offline', 'network_unvalidated', 'vpn_required', 'wifi_only'];
 
 /**
  * The saved names that can answer a site which refused a download without a sign-in. Nothing is on screen until there is
@@ -28,6 +31,8 @@ export function SavedSignIn({ from, onPick }: {
   const [line, setLine] = useState<string | null>(null);
   const shown = useRef(true);
   const busy = useRef(false);
+  const askAgain = useRef(() => {});
+  const left = useRef(false);
 
   useEffect(() => {
     shown.current = true;
@@ -35,22 +40,65 @@ export function SavedSignIn({ from, onPick }: {
   }, []);
   useEffect(() => {
     let turn = 0;
+    let asking = false;
+    let missed = false;
+    let again = false;
     const load = async () => {
       const mine = ++turn;
-      const reply: Reply<{ names: { id: string; username: string }[] }> =
-        typeof from === 'string' ? await api.passwordsForDownload(from) : await api.passwordsForLink(from.url, from.options);
-      if (mine === turn) setNames(reply.ok ? reply.names : []);
+      asking = true;
+      again = false;
+      const reply = await (typeof from === 'string' ? api.passwordsForDownload(from) : api.passwordsForLink(from.url, from.options));
+      if (mine !== turn) return;
+      asking = false;
+      missed = !reply.ok || !reply.answered;
+      setNames(reply.ok ? reply.names : []);
+      // Something changed while the site was being asked, maybe too late for that question.
+      if (missed && again) void load();
     };
+    // One question for each change, and none once the site has answered. A page behind another app asks when it is back.
+    const change = () => {
+      if (AppState.currentState !== 'active') return;
+      if (asking) again = true;
+      else if (missed) void load();
+    };
+    askAgain.current = change;
     setNames([]);
     setLine(null);
     void load();
     // One saved, changed or deleted meanwhile, in Settings for one.
     const off = onPasswordEvent('onPasswordsChanged', () => void load());
+    const front = AppState.addEventListener('change', change);
+    const offNetwork = maglevEngine.onNetworkChanged((e) => {
+      if (e.connected) change();
+    });
+    // The network is back a moment before the rules let anything out. This comes after the downloader knows. The list
+    // also changes with the battery level, which is no reason to ask.
+    let rules: string | null = null;
+    const offRules = maglevEngine.addBlocksListener((blocks) => {
+      const now = blocks.map((b) => b.tag).filter((tag) => NETWORK_RULES.includes(tag)).join();
+      if (now === rules) return;
+      rules = now;
+      change();
+    });
     return () => {
       turn = -1;
+      askAgain.current = () => {};
       off();
+      front.remove();
+      offNetwork();
+      offRules();
     };
   }, [from]);
+  // Back from another screen, Settings for one. The first time in front is the question above.
+  useFocusEffect(
+    useCallback(() => {
+      if (left.current) askAgain.current();
+      left.current = false;
+      return () => {
+        left.current = true;
+      };
+    }, []),
+  );
 
   if (!names.length) return null;
   const pick = async (entryId: string) => {

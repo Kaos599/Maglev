@@ -128,11 +128,13 @@ export const passwordFill = (fillId: string, entryId: string, otherAddress = fal
 export const passwordsForSite = (origin: string) =>
   callNative<{ names: PasswordFillName[]; canSave: boolean; inCharge: PasswordCharge }>('passwordsForSite', origin);
 
+/** `answered` is false when the site couldn't be asked, or gave no answer: asking later may bring names. */
+export type PasswordDownloadNames = { names: PasswordDownloadName[]; answered: boolean };
 /** The saved names that can answer the site of a waiting download. Asks the site, so it can take a while. */
-export const passwordsForDownload = (id: string) => callNative<{ names: PasswordDownloadName[] }>('passwordsForDownload', id);
+export const passwordsForDownload = (id: string) => callNative<PasswordDownloadNames>('passwordsForDownload', id);
 /** The same for a link that isn't a download yet, with the options it was looked up with. */
 export const passwordsForLink = (url: string, options: Pick<DownloadOptions, 'allowLan' | 'headers'>) =>
-  callNative<{ names: PasswordDownloadName[] }>('passwordsForLink', url, options);
+  callNative<PasswordDownloadNames>('passwordsForLink', url, options);
 /** The unlock, then one try. A failure can also carry a code of the engine, without a text. */
 export const passwordSignInDownload = (id: string, entryId: string) => callNative('passwordSignInDownload', id, entryId);
 

@@ -28,10 +28,17 @@ internal class DownloadSignIn(private val desk: PasswordDesk, private val site: 
 
     suspend fun namesForLink(url: String, options: Map<String, Any?>): Map<String, Any?> = namesFor { site.linkAsking(url, options) }
 
-    /** The site is asked only when Maglev has something to offer. No answer from it is no names, and no error. */
+    /**
+     * The site is asked only when Maglev has something to offer. No answer from it is no names, and no error. `answered`
+     * is false then, so that the screen asks again once the site may be reached.
+     */
     private suspend fun namesFor(ask: () -> Map<String, Any?>): Map<String, Any?> {
-        val asker = if (desk.hasForDownloads()) asker(ask()) else null
-        return mapOf("names" to asker?.let { desk.namesForDownload(it.origin, it.realm) }.orEmpty())
+        val said = if (desk.hasForDownloads()) ask() else null
+        val asker = if (said == null) null else asker(said)
+        return mapOf(
+            "names" to asker?.let { desk.namesForDownload(it.origin, it.realm) }.orEmpty(),
+            "answered" to (said == null || said["ok"] == true),
+        )
     }
 
     /** After the tap. The downloader's own refusal comes back as its code alone. */
