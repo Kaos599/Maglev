@@ -89,11 +89,15 @@ node scripts/device/anti-adblock-fixture.js
 
 Type `http://shop.test:18893/` in the browser and open each page from there. "Hiding after the page spent its allowance"
 uses it up for 10 seconds, so wait that long before the next page. That page needs a WebView with isolated worlds
-(`JS_INJECTION_IN_FRAME_AND_WORLD`); on an older one its styles are missing until it loads again.
+(`JS_INJECTION_IN_FRAME_AND_WORLD`); on an older one its styles are missing until it loads again. "Scriptlets on a strict page"
+needs one too, and says `BLOCKING OFF` or `WRONG` without it.
 
 | Do this | Expect |
 |---|---|
 | Open every page | `BLOCKING ON` on each, and no `REACHED` line |
+| Look at `addresses` on **Frames the page writes itself** | One line for each frame that loaded. `data`, `longData` and `blob` may be missing: Maglev refuses such addresses in a frame |
+| On that page, read `boxed` and `nested` | The sandboxed frame hides the ads of every site too, and the frame inside the other site has `friend`, never `site` |
+| Open **Scriptlets on a strict page** | `free` is `null`: a list may not write that value |
 | Tap **Reload without blocking** on each | `BLOCKING OFF`. The ad server is reached |
 | After that, open `http://friend.test:18893/frame`, then a page of the site again | `BLOCKING ON`: another site ends the exemption |
 | Tap **Reload without blocking**, then `adb shell pkill -9 -f webview:sandboxed_process` and reload | `BLOCKING OFF`: a crash keeps it |

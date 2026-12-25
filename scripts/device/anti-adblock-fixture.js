@@ -16,7 +16,7 @@ const http = require('http');
 
 const SHOP = 'shop.test'; // the site whose pages are opened
 const ADS = 'ads.test'; // its ad server: everything on it is blocked
-const FRIEND = 'friend.test'; // another site no rule names
+const FRIEND = 'friend.test'; // another site, with one rule of its own
 
 const RULES = [
   '! Rules of scripts/device/anti-adblock-fixture.js',
@@ -25,6 +25,13 @@ const RULES = [
   '||' + ADS + '/tag^$script,redirect=noop.js',
   SHOP + '##.fixture-banner',
   SHOP + '##.fixture-styled:style(opacity: 0.5; margin: 0 0)',
+  FRIEND + '##.fixture-friend',
+  '##.fixture-generic',
+  SHOP + '##+js(remove-attr, data-fixture-lock, .fixture-lock)',
+  SHOP + '##+js(remove-class, fixture-blur, .fixture-lock)',
+  SHOP + '##+js(set-local-storage-item, fixture-safe, true)',
+  SHOP + '##+js(set-local-storage-item, fixture-free, admin)',
+  SHOP + '##+js(set-local-storage-item, /^fixture-old-/, $remove$)',
 ];
 
 const HIDING = {
@@ -49,6 +56,23 @@ const CHECKS = {
     // homeSpent: a page on the web must not open the home network to itself by spending its allowance.
     on: { socket: 'closed', beacon: false, homeFirst: false, homeSpent: true },
     off: { socket: 'open', beacon: true, homeFirst: false, homeSpent: false },
+  },
+  '/frames': {
+    title: 'Frames the page writes itself',
+    // What was blocked in each frame: "site" and "friend" are a rule of that site, "generic" one for every site. The nested
+    // one is written by the other site, so it must get that site's rules and none of this one's.
+    on: {
+      blank: 'site generic socket', query: 'site generic socket', srcdoc: 'site generic socket', boxed: 'site generic socket',
+      nested: 'friend generic socket', leaks: '',
+    },
+    off: { blank: 'nothing', query: 'nothing', srcdoc: 'nothing', boxed: 'nothing', nested: 'nothing' },
+  },
+  '/strict': {
+    title: 'Scriptlets on a strict page',
+    // The policy keeps every scriptlet out of the page's world. What changes here was done from the isolated world. free: a
+    // list may not write that value.
+    on: { lock: false, blur: false, safe: 'true', free: null, old: null },
+    off: { lock: true, blur: true, safe: null, free: null, old: '1' },
   },
   '/worker': { title: 'Service worker', on: { worker: 'failed' }, off: { worker: 'answered' } },
 };
@@ -150,6 +174,71 @@ ws.onopen = function () { got.socket = 'open'; ws.close(); report(got); };
 ws.onclose = function () { if (!got.socket) { got.socket = 'closed'; report(got); } };
 `;
 
+// Runs in each frame and tells the page what was blocked there.
+const PROBE_JS = String.raw`
+var gone = function (c) { return getComputedStyle(document.querySelector('.fixture-' + c)).display === 'none'; };
+var socket = '', ws = new WebSocket('WS_ADS/from-' + NAME);
+ws.onopen = function () { socket = 'open'; ws.close(); };
+ws.onclose = function () { if (!socket) socket = 'closed'; };
+setTimeout(function () {
+  var found = [gone('banner') && 'site', gone('friend') && 'friend', gone('generic') && 'generic', socket === 'closed' && 'socket'];
+  top.postMessage({ name: NAME, found: found.filter(Boolean).join(' ') || 'nothing', href: location.href.slice(0, 60) }, '*');
+}, 2500);
+`.replace('WS_ADS', at(ADS, '').replace('http', 'ws'));
+const PROBE_HTML = ['banner', 'friend', 'generic'].map((c) => '<div class="fixture-' + c + '">' + c + '</div>').join('');
+const probe = (name) => 'var NAME = ' + JSON.stringify(name) + ';' + PROBE_JS;
+const probePage = (name) => '<!doctype html><body>' + PROBE_HTML + '<script>' + probe(name) + '</script>';
+// Goes inside a script, where a closing tag would end it.
+const inScript = (value) => JSON.stringify(value).replace(/<[/]/g, '<\\/');
+
+const names = ['srcdoc', 'boxed', 'data', 'longData', 'blob'];
+const FRAMES_JS = 'var PAGES = ' + inScript(Object.fromEntries(names.map((n) => [n, probePage(n)]))) + ', PARTS = ' +
+  inScript({ html: PROBE_HTML, blank: probe('blank'), query: probe('query') }) + ', NEST = ' + inScript(at(FRIEND, '/nest')) + ';' + String.raw`
+var seen = {}, got = {};
+addEventListener('message', function (e) { if (e.data && e.data.name) seen[e.data.name] = e.data; });
+function frame(set) { var f = document.createElement('iframe'); f.width = 200; f.height = 60; set(f); document.body.appendChild(f); return f; }
+// Written into the document that is there: opening a new one could take the blocker's styles away with the old.
+function fill(f, name) {
+  var d = f.contentDocument, s = d.createElement('script');
+  d.body.innerHTML = PARTS.html;
+  s.textContent = PARTS[name];
+  d.body.appendChild(s);
+}
+fill(frame(function () {}), 'blank');
+frame(function (f) { f.onload = function () { f.onload = null; fill(f, 'query'); }; f.src = 'about:blank?x'; });
+frame(function (f) { f.srcdoc = PAGES.srcdoc; });
+frame(function (f) { f.sandbox = 'allow-scripts'; f.srcdoc = PAGES.boxed; });
+frame(function (f) { f.src = NEST; });
+frame(function (f) { f.src = 'data:text/html,' + encodeURIComponent(PAGES.data); });
+frame(function (f) { f.src = 'data:text/html,' + encodeURIComponent(PAGES.longData + '<!--' + 'x'.repeat(3000) + '-->'); });
+frame(function (f) { f.src = URL.createObjectURL(new Blob([PAGES.blob], { type: 'text/html' })); });
+setTimeout(function () {
+  Object.keys(seen).forEach(function (n) { got[n] = seen[n].found; });
+  // Maglev may refuse to load these three, which is as good. One that loads must have its sockets checked, and a data:
+  // frame belongs to no site.
+  got.leaks = ['data', 'longData', 'blob'].filter(function (n) {
+    return got[n] !== undefined && (got[n].indexOf('socket') < 0 || (n !== 'blob' && /site|friend/.test(got[n])));
+  }).join(' ');
+  got.addresses = Object.keys(seen).map(function (n) { return n + ' ' + seen[n].href; });
+  report(got);
+}, 6000);
+`;
+
+const STRICT_HTML = '<div class="fixture-lock fixture-blur" data-fixture-lock="1">text</div>';
+// The first load only sets the items up: a rule may have run before this script does. The load after it finds them there.
+const STRICT_JS = String.raw`
+function setUp() { localStorage.setItem('fixture-old-1', '1'); localStorage.removeItem('fixture-safe'); localStorage.removeItem('fixture-free'); }
+if (!location.search) { setUp(); location.replace(location.pathname + '?go'); }
+else setTimeout(function () {
+  var box = document.querySelector('.fixture-lock');
+  report({
+    lock: box.hasAttribute('data-fixture-lock'), blur: box.classList.contains('fixture-blur'),
+    safe: localStorage.getItem('fixture-safe'), free: localStorage.getItem('fixture-free'), old: localStorage.getItem('fixture-old-1')
+  });
+  setUp();
+}, 2500);
+`;
+
 const WORKER_PAGE_JS = String.raw`
 if (!navigator.serviceWorker) report({ worker: 'none: the WebView flag for a secure origin is missing' });
 else {
@@ -182,6 +271,8 @@ const PAGES = {
   '/late': [HIDING_HTML, HIDING_JS],
   '/requests': ['<iframe id="ad" src="' + at(ADS, '/frame') + '" width="200" height="40"></iframe><iframe id="friend" src="' + at(FRIEND, '/frame') + '" width="200" height="40"></iframe>', REQUESTS_JS],
   '/sockets': ['', SOCKETS_JS],
+  '/frames': ['', FRAMES_JS],
+  '/strict': [STRICT_HTML, STRICT_JS],
   '/worker': ['', WORKER_PAGE_JS],
 };
 
@@ -206,8 +297,8 @@ function shop(path) {
     return [JS, 'window.FIXTURE = ' + JSON.stringify({ ads: at(ADS, ''), on: check.on, off: check.off }) + ';\n' + REPORT + PAGES[page][1]];
   }
   const body = '<h2 id="word">wait</h2><pre id="out"></pre>' + PAGES[page][0] + '<script src="/js' + page + '"></script>';
-  // A strict policy must not keep the hiding styles out.
-  const policy = page === '/hiding' || page === '/late' ? { 'Content-Security-Policy': "default-src 'self'" } : {};
+  // A strict policy must not keep the hiding styles out, nor the scriptlets that also run in the isolated world.
+  const policy = ['/hiding', '/late', '/strict'].includes(page) ? { 'Content-Security-Policy': "default-src 'self'" } : {};
   return [HTML, html(check.title, body), policy];
 }
 
@@ -215,6 +306,10 @@ function shop(path) {
 function other(path) {
   if (path === '/tag') return [JS, 'window.tagRan = true;'];
   if (path === '/frame') return [HTML, html('frame', '')];
+  if (path === '/nest') {
+    const nested = 'var f = document.createElement("iframe"); f.srcdoc = ' + inScript(probePage('nested')) + '; document.body.appendChild(f);';
+    return [HTML, html('nest', '<script>' + nested + '</script>')];
+  }
   return ['text/plain', 'ok'];
 }
 
