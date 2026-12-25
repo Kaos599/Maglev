@@ -29,7 +29,12 @@
    fine, so its bytes don't become a .ts for good.
 
    One download is enough: the joins of two downloads use different files and
-   never touch each other's. *)
+   never touch each other's.
+
+   The finished file waits under a name that only this download has, and the
+   engine gives it the video's own name, or the next free one when another
+   file came there meanwhile. This model has one name for both. What another
+   file at that name does is in specs/all-files-access/JoinName.tla. *)
 
 CONSTANTS
   DESIGN  \* "viaWork" (the design that ships), "directOnly" (Maglev 1.1),
@@ -90,7 +95,8 @@ Init ==
 \* The app notices the download is waiting and starts a job. It first clears
 \* what an earlier, interrupted job of this download left behind. A non-empty
 \* file under the real name means an earlier job finished before Maglev was
-\* closed, so the job goes straight to telling the engine.
+\* closed, so the job goes straight to telling the engine. (In the code that is
+\* the download's own waiting name, and a note says that the file is Maglev's.)
 \* With "viaWork" the free-space check picks the route: both answers are tried.
 AppClaimsJoin ==
   /\ app = "up"
