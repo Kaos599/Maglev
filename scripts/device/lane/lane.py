@@ -5673,6 +5673,8 @@ def passwords_ready(run, pages=True):
     p = run.phone
     if not p.build_says('Ask to save passwords'):
         raise Skipped('this build saves no passwords')
+    if p.api < 26 and p.sh('command -v locksettings || echo none').strip() == 'none':
+        raise Skipped('this Android has no locksettings command, so the script can set no screen lock, and Maglev saves no password without one')
     p.locked, p.copied = False, {}
     app = p.sh('settings get secure autofill_service').strip()
     p.sh('settings delete secure autofill_service')
