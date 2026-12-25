@@ -1131,8 +1131,8 @@ object FilterStore {
     /**
      * An update of the quick fixes alone (the model's StartQuickFix), when their copy is over 8 hours old. It only runs
      * beside an engine in use with nothing else going on, and says nothing in Settings: the row's "Updated" time is
-     * the answer when a new text went live. A new text means building every list again, so it waits for a charged
-     * battery and an unmetered link, and a 2 GB phone keeps to the daily update.
+     * the answer when a new text went live. A new text means building every list again, so it waits while
+     * the battery is low or the link is metered, and a 2 GB phone keeps to the daily update.
      */
     private fun checkQuickFixes(c: Context) {
         if (!NativeCore.loaded || com.maglev.engine.browser.WebViewSupport.lowMemory(c) || !ListsUpdater.autoOn(c)) return
@@ -1575,8 +1575,8 @@ object FilterStore {
             a == null -> "starting"
             job == "idle" -> "ready"
             jobKind == "update" -> "updating"
-            // A first download or fast-tier quick-fix refresh keeps the engine in use: a page opens on it and
-            // doesn't wait for the download or its compile (or disable Update now in Settings).
+            // A first download or a check of the quick fixes keeps the engine in use: a page opens on it and doesn't
+            // wait for the download or its compile, and Settings shows neither as an update of the lists.
             jobKind == "download" || jobKind == "quickFix" -> "ready"
             else -> "applying"
         }
@@ -1602,7 +1602,6 @@ object FilterStore {
         return mapOf(
             "ok" to true,
             "state" to state,
-            "jobKind" to jobKind,
             "lists" to lists,
             "reverted" to reverted,
             "revertCount" to revertCount,

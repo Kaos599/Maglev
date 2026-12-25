@@ -114,7 +114,7 @@ export default function FilterListsSettings() {
   };
 
   const applying = status?.state === 'applying';
-  const updating = running || (status?.state === 'updating' && status?.jobKind !== 'quickFix');
+  const updating = running || status?.state === 'updating';
   const head = updating && status?.state === 'starting'
     ? { bold: c.status.updating(onCount), rest: c.status.updatingBody }
     : !status
