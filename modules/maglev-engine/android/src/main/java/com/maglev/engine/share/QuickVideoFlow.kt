@@ -754,18 +754,24 @@ class QuickVideoFlow(
 
     /** The picker asks only for previews on screen. No account headers, redirects or original fallback. */
     private fun loadPreview(cell: PreviewCell<Bitmap>, done: (Bitmap?) -> Unit) {
-        val link = cell.link
-        if (host.gone() || !link.startsWith("https://", ignoreCase = true)) return done(null)
-        val h = Uri.parse(link).host ?: return done(null)
-        if (LocalHost.isLanHost(h)) return done(null)
+        val links = listOfNotNull(cell.link, cell.spare).distinct().filter(::mayFetch)
+        if (host.gone() || links.isEmpty()) return done(null)
         worker.execute {
-            val b = try {
-                (previewBytes.get(link) ?: fetchPreview(link)?.also { previewBytes.put(link, it) })?.let { scaled(it, cell.box) }
-            } catch (t: Throwable) {
-                null
-            }
+            val b = links.firstNotNullOfOrNull { pictureAt(it, cell.box) }
             ui.post { done(if (host.gone()) null else b) }
         }
+    }
+
+    private fun mayFetch(link: String): Boolean {
+        if (!link.startsWith("https://", ignoreCase = true)) return false
+        val h = Uri.parse(link).host ?: return false
+        return !LocalHost.isLanHost(h)
+    }
+
+    private fun pictureAt(link: String, box: PreviewBox): Bitmap? = try {
+        (previewBytes.get(link) ?: fetchPreview(link)?.also { previewBytes.put(link, it) })?.let { scaled(it, box) }
+    } catch (t: Throwable) {
+        null
     }
 
     private fun fetchPreview(link: String): ByteArray? {

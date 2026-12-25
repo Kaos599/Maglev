@@ -446,14 +446,14 @@ class PostPicker(
             free()
             index = at
             val tile = post.tiles[at]
-            preview = (if (shape == Shape.PAGE) tile.whole else tile.preview)?.let(::cellOf)
+            preview = (if (shape == Shape.PAGE) tile.whole else tile.preview)?.let { cellOf(it, tile.preview) }
             paint()
         }
 
         /** A load can end after this view took another item, before [loadNear] says so. Its picture is then dropped. */
-        private fun cellOf(link: String): PreviewCell<Bitmap> {
+        private fun cellOf(link: String, spare: String?): PreviewCell<Bitmap> {
             lateinit var cell: PreviewCell<Bitmap>
-            cell = PreviewCell(link, box(shape)) { if (preview === cell) put(it) }
+            cell = PreviewCell(link, box(shape), spare) { if (preview === cell) put(it) }
             return cell
         }
 
@@ -627,10 +627,11 @@ class PostPicker(
         }
         sheet.addView(button, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { setMargins(dp(CARD_SIDE), dp(10), dp(CARD_SIDE), dp(CARD_SIDE)) })
 
-        // The carousel's copy stands in until the sharper one is here, and stays when that one doesn't come.
+        // The carousel's copy stands in until the sharper one is here, and stays when that one doesn't come. Only without it is
+        // the small picture asked for instead.
         val screen = resources.displayMetrics
         val cell = tile.whole?.let { link ->
-            PreviewCell<Bitmap>(link, PreviewBox(screen.widthPixels, screen.heightPixels, false)) { bitmap ->
+            PreviewCell<Bitmap>(link, PreviewBox(screen.widthPixels, screen.heightPixels, false), spare = if (seen == null) tile.preview else null) { bitmap ->
                 if (bitmap != null) image.setImageBitmap(bitmap)
                 note.show(null, missing = bitmap == null && image.drawable == null)
             }

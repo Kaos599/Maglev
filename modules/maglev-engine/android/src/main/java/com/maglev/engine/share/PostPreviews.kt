@@ -37,8 +37,8 @@ internal fun <P> previewsNear(whole: P?, inView: Map<Int, P>, small: Map<Int, P>
 
 private fun <P> outwards(row: Map<Int, P>, at: Int): List<P> = row.entries.sortedBy { abs(it.key - at) }.map { it.value }
 
-/** Each binding belongs to one view, even if two previews share the same URL. */
-class PreviewCell<T : Any>(val link: String, val box: PreviewBox, val display: (T?) -> Unit) {
+/** Each binding belongs to one view, even if two previews share the same URL. [spare] is shown when [link] gives no picture. */
+class PreviewCell<T : Any>(val link: String, val box: PreviewBox, val spare: String? = null, val display: (T?) -> Unit) {
     /** True once its load ended without a picture. A preview only let go of for now has not failed. */
     var failed = false
         internal set
