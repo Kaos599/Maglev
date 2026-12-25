@@ -275,6 +275,7 @@ impl MaglevEngine {
                 LetGo::Goes => {}
             }
         } else if self.session.is_restore_deferred(&id) {
+            self.reject_if_unfinished(&id)?;
             self.retry_outside(&id, hash)?;
         }
         self.reject_if_moving(&id)?;
@@ -573,6 +574,7 @@ impl MaglevEngine {
 
     /// Adds a torrent back (paused, reusing the files on disk) after a forget, and gives the new handle
     /// the saved download order and speed limits after Move. The caller holds the tick lock.
+    #[cfg(test)]
     pub(super) async fn readd_at(
         &self,
         id: &str,
@@ -677,6 +679,7 @@ impl MaglevEngine {
                 return Ok(());
             }
         } else if user && self.session.is_restore_deferred(&id) {
+            self.reject_if_unfinished(&id)?;
             self.retry_outside(&id, hash)?;
         }
         self.reject_if_moving(&id)?;
@@ -704,7 +707,7 @@ impl MaglevEngine {
         self.reject_if_moving(id)?;
         // Its first copy is still there. A check that finds the saved copy changed would download over it.
         // Another folder would leave that copy with nobody.
-        if super::move_on::has_note(&self.session_dir, id) {
+        if super::move_on::has_note(&self.session_dir, id) || self.is_unfinished(id) {
             return Err(membership_busy());
         }
         let bytes = h
@@ -908,6 +911,7 @@ impl MaglevEngine {
     /// Removes a torrent. A file another download needs stays, also with `delete_files`. `saved`: see `SavedElsewhere`.
     pub fn delete_unshared(self: &Arc<Self>, id: &str, delete_files: bool, saved: &SavedElsewhere) -> Result<(), EngineError> {
         let (id, hash) = Self::parse_id(id)?;
+        self.reject_if_in_a_move(&id)?;
         let deferred = self.session.is_restore_deferred(&id);
         let _runtime = if deferred {
             if delete_files {
@@ -970,6 +974,7 @@ impl MaglevEngine {
         }
         let deleted = shared.map_or(Ok(()), |(h, keep)| super::shared_files::delete_but(&h, &keep));
         self.forget_move_on(&id, delete_files, left);
+        self.forget_moving(&id, delete_files);
         let in_meta = self.meta.lock().remove(&id).is_some();
         let _ = std::fs::remove_file(held_torrent_path(&self.session_dir, &id));
         self.forget_take_over(&id);
@@ -1186,7 +1191,7 @@ impl MaglevEngine {
     ) -> Result<serde_json::Value, EngineError> {
         let (id, hash) = Self::parse_id(id)?;
         self.reject_if_moving(&id)?;
-        if super::move_on::has_note(&self.session_dir, &id) {
+        if super::move_on::has_note(&self.session_dir, &id) || self.is_unfinished(&id) {
             return Err(membership_busy());
         }
         let h = self.find(hash).ok_or_else(EngineError::not_found)?;

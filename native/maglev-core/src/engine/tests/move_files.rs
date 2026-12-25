@@ -1,7 +1,8 @@
 //! A move that meets files that aren't Maglev's. Pieces are 16 KiB, and so is every file of the torrent.
 
 use super::*;
-use crate::relocate::NAMES_TAKEN;
+use crate::move_note::{self, MoveNote, MovePlan};
+use crate::relocate::{execute_moves, plan_moves, Mark, MoveProgress, NAMES_TAKEN};
 use crate::takeover::{claim, claim_key};
 
 const NAMES: [&str; 3] = ["a.bin", "b.bin", "c.bin"];
@@ -176,5 +177,169 @@ fn a_way_back_that_is_taken_loses_nothing_and_writes_over_nothing() {
     assert_eq!(std::fs::read(new.join("b.bin")).unwrap(), theirs());
     assert_eq!(std::fs::read(new.join("a.bin")).unwrap(), ours(0), "whole at the new place");
     assert_eq!(std::fs::read(old.join("c.bin")).unwrap(), ours(2));
+
+    // Once the name is free, a second Move there finishes: the file that stayed is known again.
+    std::fs::remove_file(new.join("b.bin")).unwrap();
+    start(&engine, &id, &dest);
+    moved(&engine);
+    let h = engine.find(MaglevEngine::parse_id(&id).unwrap().1).unwrap();
+    assert!(h.output_folder() == new && !h.maglev_read_only());
+    assert_eq!(std::fs::read(new.join("a.bin")).unwrap(), ours(0));
+    assert_eq!(std::fs::read(new.join("c.bin")).unwrap(), ours(2));
+    assert_eq!(std::fs::read(old.join("a.bin")).unwrap(), theirs());
+    assert!(!move_note::exists(&engine.session_dir, &id));
     end(engine, base);
+}
+
+/// A finished torrent whose move to `<base>/<card>/Show` Android cut off after the first file.
+struct Cut {
+    engine: Arc<MaglevEngine>,
+    base: PathBuf,
+    id: String,
+    old: PathBuf,
+    new: PathBuf,
+}
+
+impl Cut {
+    /// Ends Maglev with a.bin in the new folder. `then` is what else happened before the stop, or since.
+    fn new(name: &str, then: impl FnOnce(&Self, &mut MoveNote)) -> Self {
+        let (engine, base, id, h) = finished_torrent(name);
+        let old = h.output_folder().to_path_buf();
+        drop(h);
+        let new = base.join("card/Show");
+        std::fs::create_dir_all(&new).unwrap();
+        engine.shutdown().unwrap();
+        let cut = Self { engine, base, id, old, new };
+        let rels: Vec<PathBuf> = NAMES.iter().map(PathBuf::from).collect();
+        let moves = plan_moves(&cut.old, &cut.new, &rels);
+        let plan = MovePlan {
+            from: cut.old.clone(),
+            to: cut.new.clone(),
+            own_folder: true,
+            stay: false,
+            read_only: false,
+            saved: SavedElsewhere::new(),
+            files: moves.iter().map(|m| (m.rel.clone(), Mark::at(&m.from).ok())).collect(),
+        };
+        let mut note = MoveNote::start(&cut.engine.session_dir, &cut.id, plan).unwrap();
+        execute_moves(&moves[..1], &MoveProgress::default(), false, &mut note, Vec::new()).unwrap();
+        then(&cut, &mut note);
+        cut
+    }
+
+    fn start(&mut self) {
+        let cfg = r#"{"listen_port":0,"enable_upnp":false,"enable_dht":false,"enable_lsd":false}"#;
+        let (session, dl) = (self.engine.session_dir.clone(), self.base.join("dl"));
+        self.engine = MaglevEngine::new(cfg, session.to_str().unwrap(), dl.to_str().unwrap()).unwrap();
+        self.engine.set_transfers_allowed(true, STARTUP_HOLD).unwrap();
+    }
+
+    fn health(&self) -> Option<String> {
+        self.engine.meta.lock().get(&self.id).and_then(|m| m.health.clone())
+    }
+
+    fn noted(&self) -> bool {
+        move_note::exists(&self.engine.session_dir, &self.id)
+    }
+
+    /// All is in the new folder, the torrent is whole there, and nobody was asked anything.
+    fn is_finished(&self) {
+        until("the move is finished", || !self.noted() && self.engine.moves.lock().is_empty());
+        assert_eq!((last_error(&self.engine, &self.id), self.health()), (None, None));
+        let h = self.engine.find(MaglevEngine::parse_id(&self.id).unwrap().1).expect("loaded");
+        assert_eq!(h.output_folder(), self.new);
+        self.engine.run(OP_TIMEOUT, h.wait_until_initialized()).unwrap().unwrap();
+        assert!(h.stats().finished);
+        for (n, name) in NAMES.iter().enumerate() {
+            assert_eq!(std::fs::read(self.new.join(name)).unwrap(), ours(n), "{name}");
+        }
+        assert!(!self.old.exists(), "nothing is left in the old folder");
+    }
+}
+
+#[test]
+fn a_move_that_was_cut_off_is_finished_at_the_next_start() {
+    let copy = |cut: &Cut, note: &mut MoveNote, len: usize| {
+        note.going(Path::new("b.bin"), &Mark::at(&cut.old.join("b.bin")).unwrap()).unwrap();
+        std::fs::write(cut.new.join("b.bin"), &ours(1)[..len]).unwrap();
+    };
+    let stops: [(&str, &dyn Fn(&Cut, &mut MoveNote)); 5] = [
+        ("between two files", &|_, _| {}),
+        ("a reserved name", &|cut, note| copy(cut, note, 0)),
+        ("a half copy", &|cut, note| copy(cut, note, 9_000)),
+        ("before the old file went", &|cut, note| copy(cut, note, 16_384)),
+        ("on the way back", &|cut, note| {
+            note.back(Path::new("a.bin")).unwrap();
+            std::fs::write(cut.old.join("a.bin"), &ours(0)[..9_000]).unwrap();
+        }),
+    ];
+    for (n, (what, then)) in stops.into_iter().enumerate() {
+        println!("{what}");
+        let mut cut = Cut::new(&format!("move-cut-{n}"), then);
+        cut.start();
+        cut.is_finished();
+        end(cut.engine, cut.base);
+    }
+}
+
+#[test]
+fn a_cut_off_move_that_meets_a_file_of_somebody_else_goes_back() {
+    let mut cut = Cut::new("move-cut-theirs", |cut, _| std::fs::write(cut.new.join("b.bin"), theirs()).unwrap());
+    cut.start();
+    until("the way back ends", || !cut.noted() && cut.engine.moves.lock().is_empty());
+    assert_eq!(last_error(&cut.engine, &cut.id).as_deref(), Some(NAMES_TAKEN));
+    assert_eq!(cut.health(), None, "no file is missing");
+    let h = cut.engine.find(MaglevEngine::parse_id(&cut.id).unwrap().1).expect("loaded");
+    assert!(h.output_folder() == cut.old && !h.maglev_read_only());
+    for (n, name) in NAMES.iter().enumerate() {
+        assert_eq!(std::fs::read(cut.old.join(name)).unwrap(), ours(n), "{name}");
+    }
+    assert_eq!(std::fs::read(cut.new.join("b.bin")).unwrap(), theirs());
+    end(cut.engine, cut.base);
+}
+
+#[test]
+fn a_cut_off_move_waits_for_its_card_and_then_goes_on() {
+    let mut cut = Cut::new("move-cut-card", |_, _| {});
+    let card = crate::folder_access::tests::Card::new(&cut.base.join("card"));
+    card.pull();
+    cut.start();
+    assert_eq!(cut.health().as_deref(), Some(HEALTH_STORAGE_UNAVAILABLE), "the card is asked for, not the files");
+    cut.engine.settle_move_ons();
+    assert!(cut.engine.move_storage(&cut.id, cut.base.to_str().unwrap()).is_err());
+    assert!(cut.noted() && cut.old.join("b.bin").exists());
+    card.put_back();
+    // What Kotlin says when a card is back.
+    let _ = cut.engine.set_health(&cut.id, "");
+    cut.is_finished();
+    end(cut.engine, cut.base);
+}
+
+#[test]
+fn a_torrent_removed_in_the_middle_of_a_move_loses_no_file() {
+    let mut cut = Cut::new("move-cut-removed", |_, _| {});
+    let card = crate::folder_access::tests::Card::new(&cut.base.join("card"));
+    card.pull();
+    cut.start();
+    cut.engine.delete(&cut.id, false).unwrap();
+    assert!(!cut.noted());
+    card.put_back();
+    cut.engine.settle_move_ons();
+    assert_eq!(std::fs::read(cut.new.join("a.bin")).unwrap(), ours(0));
+    assert_eq!(std::fs::read(cut.old.join("b.bin")).unwrap(), ours(1));
+    end(cut.engine, cut.base);
+}
+
+// A note that can't be read proves nothing. The torrent is loaded as it was, and both folders stay as they are.
+#[test]
+fn a_broken_note_of_a_move_changes_no_file() {
+    let mut cut = Cut::new("move-cut-broken", |_, _| {});
+    let note = cut.engine.session_dir.join("moving").join(format!("{}.json", cut.id));
+    std::fs::write(&note, b"{").unwrap();
+    cut.start();
+    assert!(!cut.noted() && cut.engine.find(MaglevEngine::parse_id(&cut.id).unwrap().1).is_some());
+    assert_eq!(cut.health().as_deref(), Some(HEALTH_FILES_MISSING));
+    assert_eq!(std::fs::read(cut.new.join("a.bin")).unwrap(), ours(0));
+    assert_eq!(std::fs::read(cut.old.join("b.bin")).unwrap(), ours(1));
+    end(cut.engine, cut.base);
 }

@@ -311,6 +311,7 @@ fn limits_config(l: TorrentLimits) -> LimitsConfig {
 }
 
 /// What the snapshot builder needs to show a torrent while its files are moving.
+#[derive(Clone)]
 struct MoveEntry {
     private_discovery: bool,
     progress: Arc<MoveProgress>,
@@ -1292,7 +1293,11 @@ impl MaglevEngine {
             .filter_map(|(id, _)| Id20::from_str(id).ok())
             .collect();
         // Before any look at the files: a torrent that was moving on is put back where its files are whole.
-        let unsettled = move_on::recover(&session_dir);
+        let mut unsettled = move_on::recover(&session_dir);
+        // A move that was cut off left files in two folders. Its torrent is loaded once they are together again, so nothing
+        // looks gone and nothing is made twice.
+        let unfinished = storage::unfinished_moves(&session_dir);
+        unsettled.extend(unfinished.iter().map(|u| u.id.clone()));
         not_ours::recover(&session_dir, &meta);
         // A folder Android no longer lets Maglev write in, or a card that is out: the files can look gone, so these
         // torrents wait before the check for deleted files and are not counted by it. Kotlin lets them go once the
@@ -1302,6 +1307,12 @@ impl MaglevEngine {
             meta.update(&id, |m| m.saved_name = Some(name));
             if let Some(hash) = Id20::from_str(&id).ok().filter(|_| !waiting.iter().any(|(w, ..)| *w == id)) {
                 waiting.push((id, hash, Shut::Access));
+            }
+        }
+        for u in &unfinished {
+            let known = waiting.iter().any(|(id, ..)| *id == u.id);
+            if let Some(why) = shut(&u.from).or_else(|| shut(&u.to)).filter(|_| !known) {
+                waiting.push((u.id.clone(), u.hash, why));
             }
         }
         for (id, hash, why) in &waiting {
@@ -1341,7 +1352,7 @@ impl MaglevEngine {
             }
         }
         let mut lost = lost_while_closed_all(&session_dir, &meta);
-        lost.retain(|(id, ..)| !waiting.iter().any(|(w, ..)| w == id));
+        lost.retain(|(id, ..)| !waiting.iter().any(|(w, ..)| w == id) && !unfinished.iter().any(|u| u.id == *id));
         for (id, hash, files) in &lost {
             hold.insert(*hash);
             meta.update(id, |m| {
@@ -1386,6 +1397,7 @@ impl MaglevEngine {
 
         let start = |c: &NativeConfig, ipv6: bool| {
             let mut opts = build_options(c, &session_dir, network_off, ipv6, &hold);
+            opts.defer_on_restore = unfinished.iter().map(|u| u.hash).collect();
             let news = meta.news.clone();
             let staging = staging.clone();
             opts.maglev_verified = Some(Arc::new(move |hash, folder, restoring, recheck_key| {
@@ -1464,7 +1476,7 @@ impl MaglevEngine {
                 )
             })?;
 
-        let failed = |id: &String| !waiting.iter().any(|(w, ..)| w == id);
+        let failed = |id: &String| !waiting.iter().any(|(w, ..)| w == id) && !unfinished.iter().any(|u| u.id == *id);
         if session.deferred_folders().iter().any(|(id, _)| failed(id)) {
             config_warning = Some(join_warnings(
                 config_warning.take(),
@@ -1571,6 +1583,7 @@ impl MaglevEngine {
                 engine.note_closed_files(id, &h);
             }
         }
+        engine.go_on_moving();
         if periodic_tick {
             engine.start_tick_loop();
         }

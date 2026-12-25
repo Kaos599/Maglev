@@ -13,9 +13,11 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use serde::{Deserialize, Serialize};
 use tracing::warn;
 
 use crate::error::{EngineError, ErrorCode};
+use crate::move_note::MoveNote;
 use crate::types::subfolder_for;
 
 /// Files that cannot be renamed are copied in chunks of this size.
@@ -221,8 +223,8 @@ pub fn resolve_type_subfolder_in(
 }
 
 /// Which file has a name, and what it looked like.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Mark {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Mark {
     dev: u64,
     ino: u64,
     len: u64,
@@ -230,13 +232,24 @@ struct Mark {
 }
 
 impl Mark {
-    fn of(m: &Metadata) -> Self {
+    pub(crate) fn of(m: &Metadata) -> Self {
         Mark { dev: m.dev(), ino: m.ino(), len: m.len(), mtime: (m.mtime(), m.mtime_nsec()) }
     }
 
     /// What has this name itself, also when that is a link.
-    fn at(path: &Path) -> std::io::Result<Self> {
+    pub(crate) fn at(path: &Path) -> std::io::Result<Self> {
         path.symlink_metadata().map(|m| Mark::of(&m))
+    }
+
+    /// Whether `now` is this file after a start or with its card back in, when it can have another number. A card rounds the
+    /// date down, to two seconds at most. A file that was written to since is newer.
+    pub(crate) fn same_after_stop(&self, now: &Mark) -> bool {
+        let nanos = |t: (i64, i64)| i128::from(t.0) * 1_000_000_000 + i128::from(t.1);
+        self.len == now.len && (0..2_000_000_000).contains(&(nanos(self.mtime) - nanos(now.mtime)))
+    }
+
+    pub(crate) fn len(&self) -> u64 {
+        self.len
     }
 
     /// The same file, whether or not somebody wrote into it since.
@@ -326,6 +339,17 @@ pub fn move_file_with(
     progress: &MoveProgress,
     rename: impl Fn(&Path, &Path) -> std::io::Result<()>,
 ) -> std::io::Result<Placed> {
+    move_file_noted(from, to, progress, rename, |_| Ok(()))
+}
+
+/// The same. `copied` is told what a whole copy looks like before the source goes, which stays when that fails.
+fn move_file_noted(
+    from: &Path,
+    to: &Path,
+    progress: &MoveProgress,
+    rename: impl Fn(&Path, &Path) -> std::io::Result<()>,
+    copied: impl FnOnce(&Mark) -> std::io::Result<()>,
+) -> std::io::Result<Placed> {
     if let Some(parent) = to.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -344,7 +368,7 @@ pub fn move_file_with(
     if let Some(folder) = to.parent().and_then(|p| File::open(p).ok()) {
         let _ = folder.sync_all();
     }
-    let removed = std::fs::metadata(from).and_then(|m| {
+    let removed = copied(&placed.mark).and_then(|()| std::fs::metadata(from)).and_then(|m| {
         if Mark::of(&m) != read {
             return Err(Error::other("the file changed while it was copied"));
         }
@@ -377,13 +401,29 @@ pub struct Moved {
 }
 
 impl Moved {
-    fn undo(&self, progress: &MoveProgress) -> std::io::Result<()> {
+    /// A file that an earlier run of the move put there. `source` as above.
+    pub(crate) fn found(file: &FileMove, now: Mark, source: Option<Mark>) -> Self {
+        Self { file: file.clone(), placed: Placed { mark: now, _open: None }, source }
+    }
+
+    pub(crate) fn file(&self) -> &FileMove {
+        &self.file
+    }
+
+    fn undo(&self, progress: &MoveProgress, note: &mut MoveNote) -> std::io::Result<()> {
         let FileMove { from, to, .. } = &self.file;
         if let Some(source) = &self.source {
             return drop_copy(from, source, to, &self.placed.mark);
         }
         if !Mark::at(to)?.same_file(&self.placed.mark) {
             return Err(Error::other("another file has its name"));
+        }
+        if is_taken(from) {
+            return Err(Error::from(ErrorKind::AlreadyExists));
+        }
+        if let Err(e) = note.back(&self.file.rel) {
+            // A full phone needs the way back most, and a stop during it leaves a half copy at worst.
+            warn!("could not note that a file goes back: {e}");
         }
         move_file(to, from, progress).map(|_| ())
     }
@@ -397,19 +437,17 @@ pub struct MoveFailure {
 }
 
 /// Moves every file whose source exists, or copies it when the files must `stay` where they are. A missing source is
-/// skipped (the file was never downloaded). Stops at the first error and reports what was already moved.
-pub fn execute_moves(moves: &[FileMove], progress: &MoveProgress, stay: bool) -> Result<Vec<Moved>, MoveFailure> {
-    let mut done: Vec<Moved> = Vec::with_capacity(moves.len());
+/// skipped (the file was never downloaded). Stops at the first error and reports what was already moved. `done`: what an
+/// earlier run of this move put there. Every step goes into `note` before it is taken.
+pub(crate) fn execute_moves(
+    moves: &[FileMove], progress: &MoveProgress, stay: bool, note: &mut MoveNote, mut done: Vec<Moved>,
+) -> Result<Vec<Moved>, MoveFailure> {
+    let before: HashSet<PathBuf> = done.iter().map(|d| d.file.rel.clone()).collect();
     for m in moves {
-        if !m.from.is_file() {
+        if before.contains(&m.rel) || !m.from.is_file() {
             continue;
         }
-        let step = if stay {
-            copy_beside(&m.from, &m.to, progress).map(|(placed, read)| (placed, Some(read)))
-        } else {
-            move_file(&m.from, &m.to, progress).map(|placed| (placed, None))
-        };
-        match step {
+        match move_one(m, progress, stay, note) {
             Ok((mut placed, source)) => {
                 if done.len() >= KEPT_OPEN {
                     placed._open = None;
@@ -422,6 +460,27 @@ pub fn execute_moves(moves: &[FileMove], progress: &MoveProgress, stay: bool) ->
     Ok(done)
 }
 
+fn move_one(
+    m: &FileMove, progress: &MoveProgress, stay: bool, note: &mut MoveNote,
+) -> std::io::Result<(Placed, Option<Mark>)> {
+    if is_taken(&m.to) {
+        return Err(Error::from(ErrorKind::AlreadyExists));
+    }
+    note.going(&m.rel, &Mark::at(&m.from)?)?;
+    if !stay {
+        let rename = crate::moves::rename_no_replace;
+        return move_file_noted(&m.from, &m.to, progress, rename, |copy| note.made(&m.rel, copy)).map(|placed| (placed, None));
+    }
+    let (placed, read) = copy_beside(&m.from, &m.to, progress)?;
+    if let Err(e) = note.made(&m.rel, &placed.mark) {
+        if let Err(stays) = drop_copy(&m.from, &read, &m.to, &placed.mark) {
+            warn!("a copy stays: {stays}");
+        }
+        return Err(e);
+    }
+    Ok((placed, Some(read)))
+}
+
 /// Whether a file turned up in the new folder at a name whose own file was not there to move. The torrent would take it for
 /// its own.
 pub fn turned_up(moves: &[FileMove], done: &[Moved]) -> bool {
@@ -431,11 +490,11 @@ pub fn turned_up(moves: &[FileMove], done: &[Moved]) -> bool {
 
 /// Undoes what this move did, last first: moved files go back, copies go. Returns the moved files that couldn't go back.
 /// They stay whole at the new name. A file that came to have the old name is never replaced.
-pub fn rollback(done: &[Moved]) -> Vec<FileMove> {
+pub(crate) fn rollback(done: &[Moved], note: &mut MoveNote) -> Vec<FileMove> {
     let scratch = MoveProgress::default();
     let mut stuck = Vec::new();
     for d in done.iter().rev() {
-        if let Err(e) = d.undo(&scratch) {
+        if let Err(e) = d.undo(&scratch, note) {
             warn!("could not undo the move of a file: {e}");
             if d.source.is_none() {
                 stuck.push(d.file.clone());
@@ -473,6 +532,14 @@ pub fn remove_empty_dirs(base: &Path, rels: &[PathBuf], remove_base: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn execute_moves(moves: &[FileMove], progress: &MoveProgress, stay: bool) -> Result<Vec<Moved>, MoveFailure> {
+        super::execute_moves(moves, progress, stay, &mut MoveNote::nowhere(), Vec::new())
+    }
+
+    fn rollback(done: &[Moved]) -> Vec<FileMove> {
+        super::rollback(done, &mut MoveNote::nowhere())
+    }
 
     fn temp_dir(tag: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("maglev-move-{tag}-{}", std::process::id()));

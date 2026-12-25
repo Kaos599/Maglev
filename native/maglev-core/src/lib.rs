@@ -25,6 +25,7 @@ pub mod lyrics_tags;
 pub mod meta;
 mod news;
 mod moves;
+mod move_note;
 pub mod mp3;
 pub mod mp4_tags;
 pub mod mp4_text;

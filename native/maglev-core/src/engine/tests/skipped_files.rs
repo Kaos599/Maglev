@@ -11,10 +11,15 @@ fn bytes_of(n: u8) -> Vec<u8> {
 }
 
 fn torrent() -> Vec<u8> {
-    let whole: Vec<u8> = [1u8, 2, 3].iter().flat_map(|n| bytes_of(*n)).collect();
+    let files: Vec<(String, Vec<u8>)> = [("a.bin", 1), ("b.bin", 2), ("c.bin", 3)].map(|(f, n)| (f.to_string(), bytes_of(n))).to_vec();
+    torrent_of(&files)
+}
+
+fn torrent_of(files: &[(String, Vec<u8>)]) -> Vec<u8> {
+    let whole: Vec<u8> = files.iter().flat_map(|f| f.1.clone()).collect();
     let mut t = b"d4:infod5:filesl".to_vec();
-    for name in ["a.bin", "b.bin", "c.bin"] {
-        t.extend_from_slice(format!("d6:lengthi{LEN}e4:pathl5:{name}ee").as_bytes());
+    for (name, bytes) in files {
+        t.extend_from_slice(format!("d6:lengthi{}e4:pathl{}:{name}ee", bytes.len(), name.len()).as_bytes());
     }
     let pieces: Vec<&[u8]> = whole.chunks(PIECE).collect();
     t.extend_from_slice(format!("e4:name4:Show12:piece lengthi{PIECE}e6:pieces{}:", pieces.len() * 20).as_bytes());
@@ -35,6 +40,10 @@ struct Added {
 impl Added {
     /// Adds the torrent with `only` ticked over what is already in its folder, and waits for the check.
     fn new(name: &str, there: &[(&str, Vec<u8>)], only: &[usize]) -> Self {
+        Self::with(name, torrent(), there, only)
+    }
+
+    fn with(name: &str, torrent: Vec<u8>, there: &[(&str, Vec<u8>)], only: &[usize]) -> Self {
         let (engine, base) = debrid_test_engine(name);
         let dl = base.join("dl");
         let dir = dl.join("Show");
@@ -43,13 +52,23 @@ impl Added {
             std::fs::write(dir.join(f), bytes).unwrap();
         }
         let path = base.join("s.torrent");
-        std::fs::write(&path, torrent()).unwrap();
+        std::fs::write(&path, torrent).unwrap();
         let opts = serde_json::json!({ "output_folder": dl.to_string_lossy(), "sort": false, "only_files": only });
         let added = engine.add_torrent(&path.to_string_lossy(), &opts.to_string()).unwrap();
         let this = Self { engine, base, dir, id: added.id };
         wait_added(&this.engine, MaglevEngine::parse_id(&this.id).unwrap().1).expect("added");
         this.judged();
         this
+    }
+
+    /// Ends Maglev, changes what is on the disk, and starts it again.
+    fn restart(&mut self, meanwhile: impl FnOnce(&Self)) {
+        self.engine.shutdown().unwrap();
+        meanwhile(self);
+        let cfg = r#"{"listen_port":0,"enable_upnp":false,"enable_dht":false,"enable_lsd":false}"#;
+        let (session, dl) = (self.engine.session_dir.clone(), self.base.join("dl"));
+        self.engine = MaglevEngine::new(cfg, session.to_str().unwrap(), dl.to_str().unwrap()).unwrap();
+        self.judged();
     }
 
     fn handle(&self) -> Handle20 {
@@ -244,4 +263,92 @@ fn without_a_readable_record_every_skipped_file_is_the_persons() {
         assert_eq!(t.read("b.bin"), vec![9; LEN]);
         t.end();
     }
+}
+
+// 1.7 wrote a skipped file that is smaller than a piece whole, and the start of the one after it, because the wanted file's
+// last piece holds them. It kept no record. The wanted file has a wrong piece in its middle here, which only a check of
+// every piece finds, so a torrent that still counts as finished wasn't read whole.
+#[test]
+fn a_torrent_of_1_7_with_a_small_file_left_out_is_not_read_whole() {
+    let bytes = |n: u8, len: usize| -> Vec<u8> { (0..len).map(|i| (i % 249) as u8 ^ n).collect() };
+    let files = [("a.bin".to_string(), bytes(1, 100_000)), ("b.txt".to_string(), bytes(2, 5_000)), ("c.bin".to_string(), bytes(3, LEN))];
+    let there: Vec<(&str, Vec<u8>)> = files.iter().map(|f| (f.0.as_str(), f.1.clone())).collect();
+    let mut t = Added::with("skipped-1-7", torrent_of(&files), &there, &[0]);
+    assert!(t.handle().stats().finished);
+    let mut wrong = files[0].1.clone();
+    wrong[3 * PIECE + 5] ^= 0xff;
+    let shared = 7 * PIECE - 105_000;
+    t.restart(|t| {
+        std::fs::remove_dir_all(t.kept()).unwrap();
+        std::fs::write(t.dir.join("a.bin"), &wrong).unwrap();
+        std::fs::write(t.dir.join("c.bin"), &files[2].1[..shared]).unwrap();
+    });
+    assert!(t.handle().stats().finished, "the first start after the update");
+    assert_eq!(t.handle().maglev_not_ours(), [1].into_iter().collect());
+    assert!(t.kept().join("6").exists(), "the shared piece is kept apart from the small file");
+
+    // Android ends Maglev after the record is written and before the piece is copied.
+    t.restart(|t| std::fs::remove_file(t.kept().join("6")).unwrap());
+    assert!(t.handle().stats().finished, "the next start goes on with the saved list");
+    assert!(t.kept().join("6").exists());
+
+    // From here on nothing of the person's file is needed.
+    t.restart(|t| std::fs::write(t.dir.join("b.txt"), vec![9; 5_000]).unwrap());
+    assert!(t.handle().stats().finished);
+    assert_eq!(t.read("b.txt"), vec![9; 5_000]);
+
+    // The wrong piece is really there: a check of every piece finds it.
+    t.engine.recheck(&t.id, true).unwrap();
+    t.judged();
+    assert!(!t.handle().stats().finished);
+    t.end();
+}
+
+// Nobody else puts files into the folder where Maglev keeps a download until it is copied to a picked one.
+#[test]
+fn a_skipped_file_in_maglevs_own_folder_is_maglevs() {
+    let t = Added::new("skipped-staged", &[("a.bin", bytes_of(1)), ("b.bin", vec![9; LEN])], &[0]);
+    let saved = std::fs::read_to_string(t.engine.session_dir.join("session.json")).unwrap();
+    for (n, folder, theirs) in [
+        (0, "Android/data/com.maglev/files/Download/Staging/Show", vec![]),
+        (1, "Android/data/com.other/files/Show", vec![1, 2]),
+        (2, "Download/Staging/Show", vec![1, 2]),
+    ] {
+        let (dir, session) = (t.base.join(folder), t.base.join(format!("session-{n}")));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(&session).unwrap();
+        std::fs::write(dir.join("b.bin"), vec![9; LEN]).unwrap();
+        let mut db: serde_json::Value = serde_json::from_str(&saved).unwrap();
+        for row in db["torrents"].as_object_mut().unwrap().values_mut() {
+            row["output_folder"] = dir.to_str().unwrap().into();
+        }
+        std::fs::write(session.join("session.json"), db.to_string()).unwrap();
+        std::fs::write(session.join(format!("{}.torrent", t.id)), torrent()).unwrap();
+        super::super::not_ours::recover(&session, &t.engine.meta.lock());
+        let record = librqbit::maglev_not_ours::read_record(&librqbit::maglev_not_ours::dir_in(&session, &t.id)).unwrap();
+        assert_eq!(record, Some(theirs.into_iter().collect()), "{folder}");
+    }
+    t.end();
+}
+
+// The files are made while no lock is held. What is left to do under it is one record, however many files there are.
+#[test]
+fn ticking_thousands_of_files_does_one_thing_under_the_lock() {
+    const FILES: usize = 5_000;
+    let files: Vec<(String, Vec<u8>)> = (0..FILES).map(|i| (format!("f{i:05}"), vec![i as u8; 10])).collect();
+    let t = Added::with("skipped-many", torrent_of(&files), &[], &[0]);
+    let h = t.handle();
+    let all: HashSet<usize> = (0..FILES).collect();
+    {
+        let _tick = t.engine.handle.block_on(t.engine.tick_lock.lock());
+        assert!(!t.engine.make_files(&h, &all).unwrap(), "none was there");
+    }
+    let made = h.maglev_not_ours_work();
+    assert!(made >= FILES as u64 - 1, "{made}");
+    assert_eq!(h.maglev_not_ours().len(), FILES - 1, "made, and not taken yet");
+    t.engine.take_files(&t.id, &h, &all).unwrap();
+    assert_eq!(h.maglev_not_ours_work() - made, 1, "one record and no file");
+    assert!(h.maglev_not_ours().is_empty());
+    assert!(t.dir.join("f04999").exists());
+    t.end();
 }

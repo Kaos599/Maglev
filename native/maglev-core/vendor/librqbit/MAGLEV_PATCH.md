@@ -268,7 +268,7 @@ its own edits in `<sessionDir>/maglev-trackers.json` (`native/maglev-core/src/tr
 (`engine.rs` `apply_saved_trackers`). The session-wide `SessionOptions.trackers` still apply on top (`make_peer_rx`, `src/session.rs:1588`).
 A private torrent uses only one tracker, picked from its file before the set is filled (see "Restricted discovery"), so Maglev refuses to edit the list of a private torrent.
 
-To rebase on a new librqbit version: re-apply the twelve hunks above and T1-T4 (`grep -rn "MAGLEV PATCH" src`), hunk 27, hunks 28-30 and hunk 34 below.
+To rebase on a new librqbit version: re-apply the twelve hunks above and T1-T4 (`grep -rn "MAGLEV PATCH" src`), hunk 27, hunks 28-30, hunk 34 and hunk 37 below.
 
 ## Keep files deleted while the app was closed (hunk 27)
 
@@ -606,6 +606,12 @@ and removing the torrent with its files deleted it.
 
 The embedder deletes the folder when a torrent is removed for good. Model: `specs/all-files-access/NotOurs.tla`. Tests (in
 maglev-core): `engine::tests::skipped_files`.
+
+## Torrents that are loaded later (hunk 37)
+
+`SessionOptions::defer_on_restore` in `src/session.rs` names saved torrents that the session doesn't load at the start, and
+`Session::deferred_id` gives the ID of a row that isn't loaded. Maglev uses both for a Move that Android cut off: the files
+are in two folders, so the torrent is added once they are in one. Test (in maglev-core): `engine::tests::move_files`.
 
 ### Verified download receipts
 

@@ -76,6 +76,8 @@ pub(crate) struct NotOurs {
     /// Pieces that came since `make` began, so a file it filled may lack them. None while nothing waits to be taken.
     /// Locked last.
     touched: Mutex<Option<BTreeSet<u64>>>,
+    /// Files opened and records written so far, so a test can count what a lock is held for.
+    work: std::sync::atomic::AtomicU64,
 }
 
 /// A file of the torrent: its index, its path on the disk, and its place in the torrent.
@@ -109,7 +111,15 @@ impl NotOurs {
             },
             (None, None) => BTreeSet::new(),
         };
-        Ok(Self { dir, files: RwLock::new(files), made: Default::default(), touched: Default::default() })
+        Ok(Self { dir, files: RwLock::new(files), made: Default::default(), touched: Default::default(), work: Default::default() })
+    }
+
+    fn worked(&self) {
+        self.work.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub(crate) fn work(&self) -> u64 {
+        self.work.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     pub(crate) fn list(&self) -> BTreeSet<usize> {
@@ -143,6 +153,7 @@ impl NotOurs {
     fn save(&self, now: &mut BTreeSet<usize>, files: BTreeSet<usize>) -> anyhow::Result<()> {
         if files != *now {
             if let Some(dir) = &self.dir {
+                self.worked();
                 write_record(dir, &files)?;
             }
             *now = files;
@@ -216,6 +227,7 @@ impl NotOurs {
             if let Some(parent) = w.path.parent() {
                 std::fs::create_dir_all(parent)?;
             }
+            self.worked();
             let target = match OpenOptions::new().create_new(true).write(true).open(&w.path) {
                 Ok(f) => f,
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
@@ -252,6 +264,7 @@ impl NotOurs {
             let late = self.touched.lock().clone().unwrap_or_default();
             for w in &mine {
                 if late.range(w.pieces(piece_len)).next().is_some() {
+                    self.worked();
                     let target = OpenOptions::new().write(true).open(&w.path)?;
                     self.copy_kept(&target, piece_len, w, &late)?;
                 }
