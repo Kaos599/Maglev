@@ -26,6 +26,11 @@ export interface BrowserPrefs {
   adBlock: boolean;
   /** Allowed sites: "Blocking on this site" is off on these (and their subdomains), without `www.`. */
   allowAdsHosts: string[];
+  /**
+   * Sites with "Allow cookies from other sites" on, matched like allowAdsHosts. The name leaves out "cookie" on purpose:
+   * a backup drops lists whose name looks like a secret.
+   */
+  crossSiteAllowHosts: string[];
   /** The filter lists switched on: ids from utils/filters/catalog.ts, and `custom-…` for an address in customLists. */
   filterLists: string[];
   /**
@@ -192,6 +197,7 @@ export function defaultBrowserPrefs(): BrowserPrefs {
   return {
     adBlock: true,
     allowAdsHosts: [],
+    crossSiteAllowHosts: [],
     filterLists: [...DEFAULT_FILTER_LISTS],
     builtInApplied: DEFAULT_FILTER_LISTS.map(appliedKey),
     customLists: [],
@@ -290,6 +296,7 @@ export function normalizeBrowserPrefs(raw: unknown): BrowserPrefs {
     adBlock: o.adBlock !== false,
     // Sites allowed to show ads before 1.4 are Allowed sites now: the same list, the same matching.
     allowAdsHosts: [...new Set(strings(o.allowAdsHosts).map((h) => h.toLowerCase()))],
+    crossSiteAllowHosts: [...new Set(strings(o.crossSiteAllowHosts).map((h) => h.toLowerCase()))],
     filterLists: lists.filterLists,
     builtInApplied: [...new Set(builtInApplied)],
     customLists: lists.customLists,

@@ -25,13 +25,17 @@ require('node:module').registerHooks({
 });
 const h = require('../utils/browser/hardening.ts');
 const { appendBlockedRedirect, redirectRows } = require('../utils/browser/blockedRedirects.ts');
-const { configuredSiteHosts, hostFromAddress, popupOverride, popupOverridePatch, redirectSiteKey, setRedirectBlock } = require('../utils/browser/siteRules.ts');
+const { configuredSiteHosts, cookieSitesOf, hostFromAddress, popupOverride, popupOverridePatch, redirectSiteKey, setRedirectBlock } = require('../utils/browser/siteRules.ts');
 
 {
   const rules = { popupAllowHosts: ['video.test'], popupBlockHosts: ['news.test'], redirectBlockHosts: ['news.test', 'shop.test'] };
   check('one settings list shows each configured address once', eq(configuredSiteHosts(rules), ['news.test', 'shop.test', 'video.test']));
   check('resetting a pop-up override leaves other sites and redirect settings intact',
     eq(popupOverridePatch(rules, 'news.test', 'default'), { popupAllowHosts: ['video.test'], popupBlockHosts: [] }));
+  const cookies = { ...rules, crossSiteAllowHosts: ['m.player.test', 'news.test'] };
+  check('a site with cookies from other sites allowed is in the same list, under the name its page opens with',
+    eq(configuredSiteHosts(cookies), ['news.test', 'player.test', 'shop.test', 'video.test']) &&
+    eq(cookieSitesOf(cookies.crossSiteAllowHosts, 'player.test'), ['m.player.test']) && cookieSitesOf(cookies.crossSiteAllowHosts, 'shop.test').length === 0);
   check('a recorded block wins over an older pop-up allow entry',
     popupOverride({ ...rules, popupAllowHosts: ['news.test'] }, 'news.test') === 'block');
   const covered = { popupAllowHosts: [], popupBlockHosts: ['example.com'] };

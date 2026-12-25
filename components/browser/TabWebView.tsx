@@ -81,6 +81,8 @@ export interface TabWebViewProps {
   pullToRefresh: boolean;
   /** Refuse third-party cookies (Settings › Browser › Privacy). Optional: defaults to true, today's behaviour. */
   blockThirdPartyCookies?: boolean;
+  /** Sites with "Allow cookies from other sites" on in this tab (utils/browser/crossSiteCookies.ts). */
+  crossSiteAllowHosts: string[];
   /** Try https:// first for http:// addresses (Settings › Browser › More). Optional: defaults to true. */
   httpsFirst?: boolean;
   /** Send Global Privacy Control (Settings › Browser › Privacy). Default true. */
@@ -165,7 +167,7 @@ export function PageSlot({ slot, offset, pageWidth, pointerEvents, children }: P
  * ignores touches but stays mounted, so switching back is instant. A neighbour of the active tab is shown beside it
  * during a swipe, still paused (native `active` false) and without touches.
  */
-export const TabWebView = React.memo(function TabWebView({ id, url, urlSource, referrer, active, slot, offset, pageWidth, adBlock, allowAdsHosts, desktopMode, textZoom, privateMode, mediaInspection, popupPolicy, popupAllowHosts, popupBlockHosts, redirectBlockHosts, redirectAllowPairs, pullToRefresh, blockThirdPartyCookies = true, httpsFirst = true, globalPrivacyControl = true, refreshColor, refreshBackground, appDark, darkPages, handlers: h, register }: TabWebViewProps) {
+export const TabWebView = React.memo(function TabWebView({ id, url, urlSource, referrer, active, slot, offset, pageWidth, adBlock, allowAdsHosts, desktopMode, textZoom, privateMode, mediaInspection, popupPolicy, popupAllowHosts, popupBlockHosts, redirectBlockHosts, redirectAllowPairs, pullToRefresh, blockThirdPartyCookies = true, crossSiteAllowHosts, httpsFirst = true, globalPrivacyControl = true, refreshColor, refreshBackground, appDark, darkPages, handlers: h, register }: TabWebViewProps) {
   const ref = useRef<MaglevBrowserRef>(null);
   useEffect(() => {
     register(id, ref);
@@ -216,6 +218,7 @@ export const TabWebView = React.memo(function TabWebView({ id, url, urlSource, r
       redirectAllowPairs={redirectAllowPairs}
       pullToRefresh={pullToRefresh}
       blockThirdPartyCookies={blockThirdPartyCookies}
+      crossSiteAllowHosts={crossSiteAllowHosts}
       httpsFirst={httpsFirst}
       globalPrivacyControl={globalPrivacyControl}
       refreshColor={refreshColor}

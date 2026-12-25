@@ -119,6 +119,7 @@ import {
 } from '../utils/browser/tabData';
 import { DOWNLOAD_HELD_ACTION, DOWNLOAD_HELD_LISTED, DOWNLOAD_HELD_NOTICE, FOUND_HINT_MS, foundHintDue, foundHintText, foundNote, opensSaveSheet } from '../utils/browser/hardening';
 import { hostAllowed, type PopupRequest, type PopupsState } from '../utils/browser/popups';
+import { crossSiteHosts, forgetPrivateTabs, toggleInPrivateTab } from '../utils/browser/crossSiteCookies';
 import { hostOf, isAllowedHost, noticeAllowed, siteKey, toBrowserUrl, toggleAllowedHost } from '../utils/browserUrl';
 import { useLinkParams } from '../utils/useLinkParams';
 import { recordPopupBlockStored } from '../utils/browser/popupLog';
@@ -340,10 +341,10 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     (url, id, fresh, mode) => maglevEngine.videoSitesResolve(url, id, fresh, mode),
     id => maglevEngine.videoSitesCancel(id),
   ), [activeId, instanceId, earlyAllowed, earlyProvider, earlyVisit]);
-  // "Blocking on this site" takes effect with one reload when Site settings closes, so several switches can be changed
-  // in one visit to the sheet. By then the new Allowed sites have reached the view, so the reload runs with the new
-  // switch. It also ends a "Reload without blocking" visit: the switch now says what you want.
-  const reloadAfterSiteSwitch = useRef<{ id: string; exempt: boolean; wasAllowed: boolean } | null>(null);
+  // "Blocking on this site" and "Allow cookies from other sites" take effect with one reload when Site settings closes,
+  // so several switches can be changed in one visit to the sheet. By then the new list has reached the view, so the
+  // reload runs with the new switch. It also ends a "Reload without blocking" visit: the switch now says what you want.
+  const reloadAfterSiteSwitch = useRef<{ id: string; exempt: boolean; wasAllowed: boolean; cookies: boolean } | null>(null);
 
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
@@ -573,6 +574,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     // A background tab that has not mounted yet still needs its Referer, so this one goes only when the tab is gone.
     const all = new Set(tabsState.tabs.map((t) => t.id));
     for (const id of [...initialReferrers.keys()]) if (!all.has(id)) initialReferrers.delete(id);
+    forgetPrivateTabs((id) => all.has(id));
     const ids = new Set([...Object.keys(getPopups().prompts), ...Object.keys(getPopups().blocked)]);
     for (const id of ids) if (!live.has(id)) setPopups((p) => popupsApi.drop(p, id, 'closed').state);
   }, [tabsState, setPopups]);
@@ -1560,6 +1562,10 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const pageHost = page ? hostOf(page.url) : tab?.url ? hostOf(tab.url) : '';
   const idleText = page?.url || tab?.url ? pageHost : '';
   const allowedHere = isAllowedHost(prefs.allowAdsHosts, pageHost);
+  const cookieSites = (id: string) => crossSiteHosts(id, getBrowserPrefs().privateBrowsing && !signInForTab(id), getBrowserPrefs().crossSiteAllowHosts);
+  const cookiesAllowedIn = (id: string) => isAllowedHost(cookieSites(id), pageHost);
+  // The entry that covers this page, so a page under it names the site the switch belongs to.
+  const cookieSite = cookieSites(activeId).find((site) => isAllowedHost([site], pageHost));
   const redirectHost = redirectSiteKey(pageHost);
   const redirectsBlockedHere = prefs.redirectBlockHosts.includes(redirectHost);
   const currentRedirects = data.crashed || data.refused ? [] : (data.blockedRedirects ?? []).filter((attempt) =>
@@ -1655,11 +1661,31 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     view()?.reload();
   };
 
+  const noteSiteSwitch = () => {
+    reloadAfterSiteSwitch.current ??= { id: activeId, exempt: visitExempt, wasAllowed: allowedHere, cookies: cookiesAllowedIn(activeId) };
+  };
+
+  // "Allow cookies from other sites" for the page's site, by the same site rule as Blocking on this site.
+  const privateTab = prefs.privateBrowsing && !signInForTab(activeId);
+  const toggleSiteCookies = () => {
+    noteSiteSwitch();
+    if (privateTab) {
+      toggleInPrivateTab(activeId, pageHost);
+      notifyTabData();
+    } else updateBrowserPrefs((p) => ({ crossSiteAllowHosts: toggleAllowedHost(p.crossSiteAllowHosts, pageHost) }));
+    haptic('select');
+  };
+  const toggleSiteCookiesFromMenu = () => {
+    setMenuOpen(false);
+    toggleSiteCookies();
+    closeSiteSettings();
+  };
+
   const toggleAds = () => {
     const key = siteKey(pageHost);
     const nowAllowed = !allowedHere;
     // Keep the state from before the first flip, so flipping back needs no reload.
-    reloadAfterSiteSwitch.current ??= { id: activeIdRef.current, exempt: visitExempt, wasAllowed: allowedHere };
+    noteSiteSwitch();
     beforeSiteChoice(pageHost, prefs.privateBrowsing);
     updateBrowserPrefs((p) => ({ allowAdsHosts: toggleAllowedHost(p.allowAdsHosts, pageHost) }));
     haptic('select');
@@ -1673,16 +1699,18 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     closeSiteSettings();
   };
 
-  // Closing Site settings applies a changed ads switch with a single reload. Leaving the page another way (following a
-  // blocked redirect, clearing site data) drops it, as that already loads the page again.
+  // Closing Site settings applies a changed ads or cookies switch with a single reload. Leaving the page another way
+  // (following a blocked redirect, clearing site data) drops it, as that already loads the page again.
   const closeSiteSettings = (applyReload = true) => {
     setSiteOpen(false);
     const r = reloadAfterSiteSwitch.current;
     reloadAfterSiteSwitch.current = null;
     if (!r || !applyReload) return;
     afterSheetCloses(() => {
-      if (isAllowedHost(getBrowserPrefs().allowAdsHosts, pageHost) === r.wasAllowed) return;
-      if (r.exempt) view(r.id)?.setVisitExempt(false);
+      const adsChanged = isAllowedHost(getBrowserPrefs().allowAdsHosts, pageHost) !== r.wasAllowed;
+      const cookiesChanged = cookiesAllowedIn(r.id) !== r.cookies;
+      if (!adsChanged && !cookiesChanged) return;
+      if (adsChanged && r.exempt) view(r.id)?.setVisitExempt(false);
       else view(r.id)?.reload();
     });
   };
@@ -1702,6 +1730,8 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const pageUrl = page?.url ?? tab?.url ?? '';
   const pageTitle = page?.title ?? tab?.title ?? '';
   const isWebPage = /^https?:\/\//i.test(page?.url ?? '');
+  // Hidden where it would do nothing: with every site's cookies allowed, and in a sign-in tab, which has them on.
+  const cookieSwitch = pageHost !== '' && isWebPage && prefs.blockThirdPartyCookies && !signInForTab(activeId);
   const savedHere = pageUrl ? findBookmark(bookmarks, pageUrl) : undefined;
   // The Site settings row's live summary: "Ads blocked · Pop-ups: Ask · 3 blocked here".
   const blockedHereTotal = blocked + popupsBlockedHere;
@@ -1940,6 +1970,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
                     redirectBlockHosts={prefs.redirectBlockHosts}
                     redirectAllowPairs={prefs.redirectAllowPairs}
                     blockThirdPartyCookies={prefs.blockThirdPartyCookies && !signInForTab(t.id)}
+                    crossSiteAllowHosts={crossSiteHosts(t.id, prefs.privateBrowsing && !signInForTab(t.id), prefs.crossSiteAllowHosts)}
                     httpsFirst={prefs.httpsFirst}
                     globalPrivacyControl={prefs.globalPrivacyControl}
                     pullToRefresh
@@ -2223,6 +2254,14 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
               title={pageMenuCopy.desktopSite}
               accessory={<Toggle value={desktop} onValueChange={setDesktop} accessibilityLabel={pageMenuCopy.desktopSite} />}
             />
+            {cookieSwitch ? (
+              <ListRow
+                icon="browser"
+                title={pageMenuCopy.siteCookies}
+                subtitle={cookieSite ? pageMenuCopy.siteCookiesOn(cookieSite) : pageMenuCopy.siteCookiesOff}
+                accessory={<Toggle value={!!cookieSite} onValueChange={toggleSiteCookiesFromMenu} accessibilityLabel={pageMenuCopy.siteCookies} />}
+              />
+            ) : null}
             {pageHost && isWebPage && prefs.adBlock && !allowedHere ? (
               <ListRow
                 icon="shield"
@@ -2294,6 +2333,8 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         adsAllowed={allowedHere}
         adsBlockedCount={blocked}
         onToggleAds={toggleAds}
+        cookieSite={cookieSite}
+        onToggleCookies={cookieSwitch ? toggleSiteCookies : undefined}
         popupMode={popupSiteMode}
         onPopupMode={setPopupSite}
         popupsBlockedCount={popupsBlockedHere}

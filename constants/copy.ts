@@ -2093,6 +2093,10 @@ export const pageMenuCopy = {
   bookmark: 'Bookmark',
   share: 'Share',
   desktopSite: 'Desktop site',
+  /** One site's exception to "Block cookies from other sites". The page menu and Site settings show the same row. */
+  siteCookies: 'Allow cookies from other sites',
+  siteCookiesOff: "Off. Turn on if a player or sign-in here doesn't work.",
+  siteCookiesOn: (site: string) => `On for ${site} only.`,
   siteSettings: 'Site settings',
   browserSettings: 'Browser settings',
   closeBrowser: 'Close browser',
