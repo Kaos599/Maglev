@@ -384,7 +384,16 @@ def install(p, apk):
     p.apk = p.code = None
     p.install(apk)
     p.apk = apk
-    p.sh('rm -f {0}/lane-* {0}/*/lane-*'.format(SAVE_DIR))
+    clear_saved(p)
+    left = p.sh("find %s -name 'lane-*' 2>/dev/null" % SAVE_DIR).split()
+    if left:
+        raise Failed('%d files of an earlier build are still in %s, the first is %s' % (len(left), SAVE_DIR, left[0]))
+
+
+def clear_saved(p):
+    """Removes all files this script had saved, and the folders of torrents with them. Uninstalling Maglev leaves them on the
+    phone, and the next build then asks about files that are already there, over the page that is to be timed."""
+    p.sh("find %s -depth -path '*/lane-*' -delete 2>/dev/null" % SAVE_DIR)
 
 
 def compile_in_full(p):
@@ -1015,7 +1024,7 @@ def add_one(p, server, job):
 def clear_transfers(p):
     for row in rows(p):
         p.action('transfer', {'id': row['id'], 'op': 'remove'}, must=False)
-    p.sh('rm -f {0}/lane-* {0}/*/lane-*'.format(SAVE_DIR))
+    clear_saved(p)
 
 
 def check_saved(p, res, what, before, jobs):
