@@ -1,0 +1,160 @@
+name: Site support
+
+# Throwaway: which of yt-dlp's sites work in Maglev. One public test link per site (scripts/site-support/sites.json, no
+# adult or pirate sites), information and 64 KB only, no sign-in, no impersonation, no proxy. Lives on
+# test/site-support: pushing that branch starts it, because GitHub offers "Run workflow" only for workflows on the
+# default branch. Never merge it.
+on:
+  push:
+    branches: [test/site-support]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: site-support
+  cancel-in-progress: true
+
+env:
+  SHARDS: '20'
+
+jobs:
+  plan:
+    name: List
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      shards: ${{ steps.shards.outputs.shards }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: The yt-dlp Maglev updates to (the newest release, checked against its sum)
+        run: |
+          base=https://github.com/yt-dlp/yt-dlp/releases/latest/download
+          curl -fsSL "$base/yt-dlp" -o yt-dlp
+          curl -fsSL "$base/SHA2-256SUMS" | grep ' yt-dlp$' | sha256sum -c -
+      - name: The reviewed list, with this release's test links
+        run: |
+          mkdir plan
+          mv yt-dlp plan/
+          YTDLP_NO_LAZY_EXTRACTORS=1 PYTHONPATH=plan/yt-dlp python scripts/site-support/make-list.py \
+            refresh scripts/site-support/sites.json plan/sites.json
+      - id: shards
+        run: echo "shards=$(node -p 'JSON.stringify([...Array(+process.env.SHARDS).keys()])')" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: plan
+          path: plan
+          retention-days: 7
+
+  probe:
+    name: Sites ${{ matrix.shard }}
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.shards) }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22.18'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v8
+        with:
+          name: plan
+          path: plan
+      - name: What the phone's Python has, and its JavaScript engine
+        run: |
+          pip install --quiet pycryptodomex
+          curl -fsSL https://github.com/quickjs-ng/quickjs/releases/download/v0.19.0/qjs-linux-x86_64 -o "$RUNNER_TEMP/qjs"
+          echo "a3ccc5e977de30b9441a9100fa07479f2e307330d9df6cd62dec0ea7e14393cb  $RUNNER_TEMP/qjs" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/qjs"
+      - name: Read this job's sites
+        run: |
+          YTDLP=$PWD/plan/yt-dlp PYTHON=$(which python) QJS=$RUNNER_TEMP/qjs \
+            node scripts/site-support/probe.mjs plan/sites.json ${{ matrix.shard }} "$SHARDS" out
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: probe-${{ matrix.shard }}
+          path: out
+          retention-days: 3
+
+  verdicts:
+    name: Maglev's Kotlin over the answers
+    needs: probe
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: true
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: probe-*
+          merge-multiple: true
+          path: answers
+      - run: yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses >/dev/null 2>&1 || true
+      - run: npm ci --legacy-peer-deps || npm install --legacy-peer-deps
+      - run: npx expo prebuild --platform android --clean
+      - name: trim, checkReadable and classify
+        run: |
+          export MAGLEV_SITE_DUMPS="$GITHUB_WORKSPACE/answers/dumps" MAGLEV_SITE_VERDICTS="$RUNNER_TEMP/verdicts.jsonl"
+          cd android
+          chmod +x gradlew
+          bash ../scripts/ci/gradle-retry.sh :maglev-engine:testDebugUnitTest --tests '*SiteSupportVerdictTest' --rerun
+          test -s "$MAGLEV_SITE_VERDICTS"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: verdicts
+          path: ${{ runner.temp }}/verdicts.jsonl
+          retention-days: 7
+
+  report:
+    name: Report
+    needs: [plan, probe, verdicts]
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22.18'
+      - uses: actions/download-artifact@v8
+        with:
+          name: plan
+          path: plan
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: probe-*
+          merge-multiple: true
+          path: answers
+      - uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          name: verdicts
+          path: verdicts
+      - run: node scripts/site-support/report.mjs plan/sites.json answers verdicts/verdicts.jsonl report
+      - uses: actions/upload-artifact@v7
+        with:
+          name: site-support
+          path: report
+          retention-days: 30
