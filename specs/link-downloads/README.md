@@ -119,7 +119,7 @@ Designs tried: `CheckEveryLoad`, `CheckEveryEvent`, `CheckNoWait`, `CheckWholeJa
 
 | Action | Code |
 |---|---|
-| `SiteStops`, `PageInstead` | `driver/session.rs` `wait_for_you` and `page_waits`, from `driver/transfer.rs` (one connection, several, and the check of the saved bytes; over several, a check, whatever its status, and a 401, 403 or 410 stop every part, and the download waits only once one small request alone gets the same, `driver/segments.rs` `refused_alone`) and the probe arms (`ProbeFail::Check`, a page for a link the browser found); `driver/stream_run.rs` for a stream's playlist and pieces. `rec.wait_for` picks `SITE_CHECK` or `PAGE_INSTEAD` |
+| `SiteStops`, `PageInstead` | `driver/session.rs` `wait_for_you` and `page_waits`, from `driver/transfer.rs` (one connection, several, and the check of the saved bytes; over several, a check, whatever its status, and a 401, 403, 404 or 410 stop every part, and the download stops only once one connection alone gets the same, `RefusedPart.tla`; a 404 is then no wait but the error it is over one connection) and the probe arms (`ProbeFail::Check`, a page for a link the browser found); `driver/stream_run.rs` for a stream's playlist and pieces. `rec.wait_for` picks `SITE_CHECK` or `PAGE_INSTEAD` |
 | `YouOpenPage`, `YouClosePage` | `app/download/[id].tsx` opens the browser with `relink=<id>` and `session=1`; `components/browser/useSessionHandOff.ts` ends with the hand-off of `useRelinkHandOff.ts` |
 | `SessionTurnsGood` | the site; Maglev can't see it |
 | `SessionChanges`, `OtherCookieChanges`, `PageLoads` | the browser; `utils/browser/sessionHandOff.ts` `looked` takes one look per `documentId`; `utils/browser/sessionHandOff.ts` `sessionKey` and `driver/session.rs` `sent_to` leave out cookies the link's site never gets |
@@ -146,6 +146,42 @@ What stays, and what the model leaves out:
 - After a restart Maglev has forgotten that the page was opened before, unless a no was counted, and also a busy server's time.
 - A busy server's time belongs to one download. Another download on the same host has its own.
 - Which ads, pop-ups and cookies the page's tab lets through is not in the model.
+
+### A refused part of a download over several connections (`RefusedPart.tla`)
+
+A server can answer a 401, 403, 404 or 410, or a check that a person is there, to one part of a file. That is either about one connection more, or about the download: the file is gone, the link ran out, or the site wants to see you. The refusal doesn't say which, so Maglev finds out before it gives anything up:
+
+- Every part stops, the layout is saved, and one byte is asked for with nothing beside it.
+- **Refused too**: the download stops, and every part keeps its bytes. A 404 ends it as over one connection, with "The file isn't there anymore (404)." and **Try again**. A 401, a 410 or a third 403 in a row waits for a new link, and a check waits for you.
+- **Served**: the parts go on from where each stopped, one connection at a time, until the download is started again. When no byte is saved behind the first gap there is nothing to keep apart, so one plain connection takes the rest of the file.
+- **A refusal while one connection runs at a time** is about the download, so nothing is asked for alone again. A check stops it at once. A 401, 403, 404 or 410 is asked for up to three times more, and bytes in between start that count again.
+- **A tail that a finished connection took from a slow part** ([boost-mode](../boost-mode/README.md)) waits until the other parts are done. A check on it is then asked about once more: the first may have been sent while another connection was still open.
+
+| Rule | In plain words |
+|---|---|
+| `BytesKept` | A refused part costs no saved byte, whatever the byte asked for alone gets. |
+| `AskedOnce` | One start asks alone once at most, so a refusal never goes round in a circle. |
+| `ServedGoesOn` | A refusal of one connection too many never stops a download that one connection would get. |
+
+| Design | What it did | Result |
+|---|---|---|
+| `RefusedPart.cfg` | The design above. | All rules hold. |
+| `RefusedSplitEnds.cfg` | A refused part ends the split at once (a 404 did this up to this rule). | `BytesKept` breaks in 3 steps: the second part has bytes, the file goes, and the refused first part leaves only the bytes before the first gap. |
+| `RefusedServedEndsSplit.cfg` | Ask for one byte alone, and give the split up when it is served (up to this rule). | `BytesKept` breaks in 5 steps: the server refuses a part, gives the one byte, and everything behind the first gap is fetched again. |
+| `RefusedAsksAgain.cfg` | Once the byte is served, every part starts again. | `AskedOnce` breaks: a server that allows one connection refuses the second one again, and so on. |
+| `RefusedEndsAtOnce.cfg` | The refusal of any part stops the download. | `ServedGoesOn` breaks in 2 steps: the server only refused the second connection. |
+| `RefusedTailIsFinal.cfg` | With no other part left, the refusal of a taken tail stops the download, whenever it was sent (a check did this up to this rule). | `ServedGoesOn` breaks in 4 steps: the tail is refused beside the first part, that one is done, and only then is the refusal read. |
+
+| Action | Code (`driver/segments.rs`) |
+|---|---|
+| `SecondRefused`, `FirstRefused` | `segment_loop`: `SegEnd::Fallback` with its status, or `SegEnd::Check` |
+| `SecondIsOut` | `run_parts` when the task has ended: `Outcome::Refused`; for a taken tail the `aside` list, then `TAIL_REFUSALS` more requests, or one more after a check |
+| `AskAlone` | `refused_alone`: `Outcome::OneByOne` when the byte is served and bytes stand behind the first gap, `Event::HttpFatal`, `Event::Auth` or `Outcome::Check` when it is refused |
+| `OneConnection` | `run_parts` with `one_by_one` set: `Room` for one connection, none over mobile data, no tail taken |
+| `YouTryAgain`, `Restart` | `choose_parts` takes the saved layout again |
+| `YouGiveLink` | the same, after `driver/actions.rs` `refresh_with` |
+
+It leaves out share links, whose file address is read again first (`SegEnd::Expired`), a part over mobile data (`MobileRefused`: mobile data is off for the download and Wi-Fi goes on), a busy or broken answer to the byte asked for alone (asked again after the usual wait, ten times at most), and any other odd answer, which still ends the split.
 
 ### The part file and its final name (`PartIdentity.tla`, `OlderPart.tla`, `PublishName.tla`)
 
