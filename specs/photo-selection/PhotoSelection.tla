@@ -20,6 +20,9 @@ Open == /\ preview = 0 /\ sent = <<>>
         /\ preview' \in visible /\ before' = off
         /\ off' = IF DESIGN = "toggle" THEN Flip(preview') ELSE off
         /\ UNCHANGED <<visible, sent>>
+\* The one button under a picture on the whole screen.
+Press == /\ preview \in eligible /\ off' = Flip(preview) /\ before' = off'
+         /\ UNCHANGED <<visible, preview, sent>>
 Close == /\ preview # 0 /\ preview' = 0 /\ UNCHANGED <<off, visible, before, sent>>
 Save == /\ preview = 0 /\ sent = <<>> /\ Picked # {}
         /\ sent' = CASE DESIGN = "all" -> Ordered(Available)
@@ -28,7 +31,7 @@ Save == /\ preview = 0 /\ sent = <<>> /\ Picked # {}
                         [] OTHER -> Ordered(Picked)
         /\ UNCHANGED <<off, visible, before, preview>>
 Next == /\ UNCHANGED eligible
-        /\ (Edit \/ Open \/ Close \/ Save \/ (sent # <<>> /\ UNCHANGED vars))
+        /\ (Edit \/ Open \/ Press \/ Close \/ Save \/ (sent # <<>> /\ UNCHANGED vars))
 Spec == Init /\ [][Next]_vars
 PreviewPreservesSelection == preview = 0 \/ off = before
 ExactQueue == sent = <<>> \/ sent = Ordered(Picked)

@@ -3,7 +3,7 @@ EXTENDS Naturals, FiniteSets
 CONSTANT Design
 VARIABLES phase, proof, saved, page, views, selected
 vars == <<phase, proof, saved, page, views, selected>>
-\* A two-page board, two cells per page, one item on the last page.
+\* A board of three: two views on screen at one end, the last item alone at the other.
 Tiles == 1..3
 Window(p) == IF p = 1 THEN {1,2} ELSE {3}
 Init == /\ phase = "read" /\ proof \in {"variant","conflict","legacy","marked","receipt"}
