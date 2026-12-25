@@ -134,6 +134,9 @@ async function main() {
       only(`${scheme}add-download?url=http%3A%2F%2F192.168.1.1%2Fx%3Fa%3D1%26from%3Dshare`, 'add-download', { url: 'http://192.168.1.1/x?a=1&from=share' });
       only(`${scheme}add-download?url=https%3A%2F%2Fx.test%2Fa&from=share`, 'add-download', { url: 'https://x.test/a' });
     }
+    // The page a video was found on is the browser's own word too, however the name is spelled.
+    for (const name of ['foundOn', 'FOUNDON', 'found%4Fn', 'found\tOn']) only(`maglev://add-download?url=https%3A%2F%2Fx.test%2Fa&${name}=https%3A%2F%2Fknown.test%2F`, 'add-download', { url: 'https://x.test/a' });
+    only('maglev://add-download?url=http%3A%2F%2Fx.test%2F%3Ffrom%3Da%26foundOn%3Db', 'add-download', { url: 'http://x.test/?from=a&foundOn=b' });
     only('maglev://add-torrent?source=abc%26repick%3Dqueue', 'add-torrent', { source: 'abc&repick=queue' });
     only('maglev://download-options?url=abc%26signInTicket%3Dx', 'download-options', { url: 'abc&signInTicket=x' });
     // However an address is spelled, the route is cleaned first and every rule then reads that one route. A web page can send
