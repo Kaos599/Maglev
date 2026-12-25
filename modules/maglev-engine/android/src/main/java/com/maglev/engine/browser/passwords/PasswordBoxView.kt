@@ -74,10 +74,19 @@ class PasswordBoxView(context: Context, appContext: AppContext) : ExpoView(conte
      * it tells the keyboard about the box (View.handleFocusGainInternal). The flag is there from Android 8, and it is a
      * request: it depends on the keyboard. React Native has no way to set it, and its "visible-password" keyboard takes
      * the text class away from a box, so the keyboard would no longer be told that it types text.
+     *
+     * The phone's password app is asked when the cursor comes into a box, but Android holds that back until the box has
+     * been laid out since it came into its window (notifyEnterOrExitForAutoFillIfNeeded). React Native lays out what is
+     * in a dialog before the dialog has a window, and not again, so the app was never asked there. Laying the box out
+     * where it already is changes nothing on screen. This runs before Android looks (handleFocusGainInternal,
+     * https://android.googlesource.com/platform/frameworks/base/+/refs/heads/android16-release/core/java/android/view/View.java).
      */
     override fun requestChildFocus(child: View?, focused: View?) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && focused is TextView) {
             focused.imeOptions = focused.imeOptions or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+            if (site != null && !focused.isLaidOut) {
+                focused.layout(focused.left, focused.top, focused.right, focused.bottom)
+            }
         }
         super.requestChildFocus(child, focused)
     }

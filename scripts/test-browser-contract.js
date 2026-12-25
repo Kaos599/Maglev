@@ -1220,6 +1220,12 @@ check('screenshots stay blocked until the dots are drawn, and still are if a box
   assert.equal((box.match(/setSecure\(root, false\)/g) ?? []).length, 1, 'no other way takes the block off at once');
 });
 
+check('a password box in a dialog tells Android that the cursor came, so the phone\'s password app is asked', () => {
+  const box = stripKotlinComments(read(`${BROWSER}/passwords/PasswordBoxView.kt`));
+  // Android holds the message back until a box is laid out in its window, and React Native lays a dialog out only before that.
+  assert(/override fun requestChildFocus\([\s\S]*?if \(site != null && !focused\.isLaidOut\) \{\s*focused\.layout\(focused\.left, focused\.top, focused\.right, focused\.bottom\)\s*\}[\s\S]*?super\.requestChildFocus\(child, focused\)/.test(box));
+});
+
 check('the keyboard is asked to learn nothing from a name or password box', () => {
   const box = stripKotlinComments(read(`${BROWSER}/passwords/PasswordBoxView.kt`));
   // Android tells the parents of a box about its focus before it tells the keyboard about the box.
