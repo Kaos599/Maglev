@@ -22,6 +22,7 @@ import com.maglev.engine.R
 import com.maglev.engine.service.BackgroundStart
 import com.maglev.engine.service.MaglevTorrentService
 import com.maglev.engine.service.Notifications
+import com.maglev.engine.util.Json
 import kotlinx.coroutines.delay
 import java.util.concurrent.TimeUnit
 
@@ -85,6 +86,14 @@ object DebridWait {
     /** Phases in which a job is in the middle of a step the engine's poller drives by itself. */
     val MID_STEP = setOf("checking", "adding", "ready", "removing")
     private val NEEDS_POLLER = MID_STEP + "cloud"
+
+    /**
+     * True while some job can still take a step before [roundEndsAt] (wall clock, ms). Rust leaves a job alone until its
+     * `retry_at_ms`, so one that waits longer than the round is left for a later check.
+     */
+    fun midStep(jobs: List<Map<String, Any?>>, roundEndsAt: Long): Boolean = jobs.any {
+        it["phase"] in MID_STEP && Json.long(it["retry_at_ms"]) <= roundEndsAt
+    }
 
     /**
      * With no change in any job for this long, the closed-app checks stop. The job stays as it is; opening Maglev starts

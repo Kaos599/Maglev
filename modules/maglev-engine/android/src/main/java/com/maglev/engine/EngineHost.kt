@@ -7031,8 +7031,8 @@ object EngineHost {
     /**
      * One round for the debrid jobs, run to its end: the wait worker awaits it, so the process is not let go halfway.
      * Rust's own poller asks the service about each job every few seconds once the engine runs, so this starts the
-     * engine, gives it [DEBRID_ROUND_MS] for an answer and keeps going while a job is mid-step (being checked, added or
-     * getting its links, up to [DEBRID_ROUND_MAX_MS]), then polls once: a job that became ready has started its
+     * engine, gives it [DEBRID_ROUND_MS] for an answer and keeps going, up to [DEBRID_ROUND_MAX_MS], while a job has a
+     * step left to take in that time (see [DebridWait.midStep]), then polls once: a job that became ready has started its
      * downloads, and the poll hands them to the service as for any download. Waiting alone never keeps it on.
      *
      * Null when the round could not run (the restart rule says stay stopped, or the engine would not start); else
@@ -7045,6 +7045,7 @@ object EngineHost {
         // An engine that already ran may be waiting to ask about a saved key again. Its jobs can't move before that.
         SavedKeyCheck.runDue(c, now = true)
         val started = SystemClock.elapsedRealtime()
+        val endsAt = System.currentTimeMillis() + DEBRID_ROUND_MAX_MS
         while (true) {
             delay(DEBRID_ROUND_STEP_MS)
             val elapsed = SystemClock.elapsedRealtime() - started
@@ -7052,7 +7053,7 @@ object EngineHost {
             if (elapsed < DEBRID_ROUND_MS) continue
             val res = call { NativeCore.nativeListTorrents() }
             if (!isOk(res)) break
-            if (!SavedKeyCheck.pending() && Json.list(res["debrid_jobs"]).none { it["phase"] in DebridWait.MID_STEP }) break
+            if (!SavedKeyCheck.pending() && !DebridWait.midStep(Json.list(res["debrid_jobs"]), endsAt)) break
         }
         try {
             pollOnce()
