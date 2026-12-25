@@ -126,15 +126,17 @@ impl Downloads {
         hdrs.sign_in = Some(sign_in.clone());
         let reply = probe_request(client, &url, None, &hdrs).await;
         let proof = sign_in.proof().await;
-        if let Err(ProbeFail::Check(s)) = &reply {
-            self.now_a_check(id, &url, *s);
-        }
         let told = |why: ProbeFail, proof: Proof| match why {
             // The site asks for something else now, or turns everyone away. Nobody should go and check a good password.
             ProbeFail::Auth(_) | ProbeFail::Refused(_) if proof != Proof::Refused => {
                 EngineError::new(ErrorCode::InvalidState, NOT_REFUSED)
             }
-            why => self.note_busy(id, &url, why),
+            why => {
+                if let ProbeFail::Check(s) = &why {
+                    self.now_a_check(id, &url, *s);
+                }
+                self.note_busy(id, &url, why)
+            }
         };
         let reply = reply.map_err(|why| told(why, proof))?;
 

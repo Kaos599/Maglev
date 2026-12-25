@@ -1362,6 +1362,8 @@ enum SliceErr {
     /// The server answered, but not with a 206 (a refusal, a busy host, a redirect to a page, no ranges): its status, and how
     /// long it wants to be left alone.
     Status(u16, Option<Duration>),
+    /// The same, but the answer is a check that a person is there.
+    Check(u16),
     /// A 206 that is not the range asked for, or whose body is not that long. Also when the answer names no total, so
     /// there is nothing to compare it with.
     Wrong,
@@ -1390,6 +1392,9 @@ async fn fetch_slice_checked(
     let mut resp = send_following(client, b, &hdrs.picker(url)).await.map_err(|_| SliceErr::Net)?;
     let status = resp.status().as_u16();
     if status != 206 {
+        if is_check(&mut resp).await {
+            return Err(SliceErr::Check(status));
+        }
         return Err(SliceErr::Status(status, parse_retry_after(read_headers(resp.headers()).retry_after.as_deref())));
     }
     let cr = resp.headers().get(CONTENT_RANGE).and_then(|v| v.to_str().ok());
@@ -1575,7 +1580,7 @@ impl Downloads {
             Ok(false) | Err(SliceErr::Wrong | SliceErr::Local(_)) => Recheck::Differs,
             Err(SliceErr::Net) => Recheck::Unreachable,
             Err(SliceErr::Page) => Recheck::Page,
-            Err(SliceErr::Status(s, _)) => match (strict, s) {
+            Err(SliceErr::Status(s, _) | SliceErr::Check(s)) => match (strict, s) {
                 (false, _) => Recheck::Same,
                 (true, 401 | 403 | 404 | 410) => Recheck::Refused(s),
                 (true, _) => Recheck::Unreachable,
@@ -1630,6 +1635,7 @@ impl Downloads {
             Err(SliceErr::Status(401, _)) => Err(ProbeFail::Auth(401)),
             Err(SliceErr::Status(403, _)) => Err(with_link_login(ProbeFail::Refused(403), auth.is_some())),
             Err(SliceErr::Status(s, wait)) => Err(ProbeFail::Status(s, wait)),
+            Err(SliceErr::Check(s)) => Err(ProbeFail::Check(s)),
             Err(SliceErr::Page) => Err(ProbeFail::Html),
             Err(SliceErr::Net) => Err(ProbeFail::Net),
         }
