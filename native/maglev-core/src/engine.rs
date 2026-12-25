@@ -1198,6 +1198,7 @@ impl MaglevEngine {
         );
         downloads.set_max_active(cfg.max_active_downloads);
         downloads.set_sort_config(cfg.sort_by_type.clone());
+        downloads.sweep_type_folders();
 
         let debrid_host = Arc::new(EngineHost::new(downloads.clone()));
         let debrid_client = Arc::new(DebridClient::new(Arc::new(ReqwestTransport::new().map_err(|_| {

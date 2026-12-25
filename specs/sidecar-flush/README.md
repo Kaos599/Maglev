@@ -65,7 +65,7 @@ A resumed transfer saves a note that is still open before it reads the resume fi
 
 | Design | What it did | Result |
 |---|---|---|
-| `SidecarFlush.cfg` | A stop is noted under the lock; the part file is synced and then the resume file lands, with the list unlocked. Every step bumps the count, Shut down included. The start sweeps `*.maglev-dl.json.<process>.<count>.tmp` files older than 5 minutes in every download folder. A change of network notes the place too. | All rules hold in every reachable state. |
+| `SidecarFlush.cfg` | A stop is noted under the lock; the part file is synced and then the resume file lands, with the list unlocked. Every step bumps the count, Shut down included. The start sweeps `*.maglev-dl.json.<process>.<count>.tmp` files older than 5 minutes in the main folder, its type folders and the folder of every download in the list. A change of network notes the place too. | All rules hold in every reachable state. |
 | `PauseNoSync.cfg` | A pause and Shut down write the resume file at once, under the lock, and sync nothing. This was the design up to 1.7. | `SavedIsOnStorage` breaks in 2 steps: bytes are written, you pause. |
 | `PowerCutHole.cfg` | The same design, checked for the damage only. | `NoHole` breaks in 3 steps: bytes are written, you pause, the power goes. The resume file claims bytes that are gone. |
 | `SwitchNoSave.cfg` | A change of network starts the transfer again from the last 2 s write and notes nothing. This was the design up to 1.7. | `SwitchKeepsBytes` breaks in 2 steps: bytes are written, the network changes. |
@@ -93,7 +93,7 @@ One action is one stretch of code under the download list's lock (`Downloads::in
 | `YouGiveNewLinkUnsynced` | `refresh_url` when that sync fails: the sidecar in place is written again with the new link's validator and the positions it had |
 | `YouResume` | `dispatch_if` for the event; the note stays for `TransferStarts` |
 | `YouShutDown` | `actions.rs` `Downloads::shutdown`, then `land_stops` |
-| `MaglevStarts` | `manager.rs` `Downloads::build`: `restore`, then `sweep_sidecar_temps` over `sweep_stale_sidecar_tmp` (`sidecar.rs`) |
+| `MaglevStarts` | `manager.rs` `Downloads::build`: `restore`, then `sweep_sidecar_temps` over `sweep_stale_sidecar_tmp` (`sidecar.rs`); `sweep_type_folders` does the same for the type folders once the engine has read the sort settings |
 | `AndroidKillsMaglev`, `PowerIsCut`, `MinutesPass` | Android, the battery and time. No Maglev code runs. |
 
 The other steps that write or delete the sidecar under the lock outside the machine also bump the count and drop an open note (`update_side`): Retry after the file changed and Download again (`actions.rs`), Start over on a held part (`existing_run.rs`), a page instead of a file and the transfer's first sidecar (`transfer.rs`). Start over with a new link drops it inside `dispatch_if`. So do a link check that found another file or another address (`before_new_facts` and `follow_link` in `duplicates.rs`) and a download that takes a free name because its part is gone or another file has its name (`claim_part` in `publication.rs`). The extension a nameless file takes (`transfer.rs` `name_from_content`, through `stage_name`) comes after the last byte, when no note is open. None of them saves a position that isn't in the sidecar already, so the model leaves them out.
@@ -102,6 +102,7 @@ Three more writers save a position, each after its own sync and only with the co
 
 ## What the model leaves out
 
+- A folder of its own, a playlist's say, that no download in the list uses any more. Its temp file stays: nothing tells Maglev of that folder.
 - More than one download. Each download's sidecar is its own file and its own count, so two downloads never meet in this model's rules.
 - Where in the file the bytes are. A count stands for them, for one connection and for several: a split download's sidecar holds one position per part, and one sync covers them all.
 - Video streams. A pause and a change of network write nothing for them: the sidecar of the last periodic write (`flush_stream_side`), which synced every track first, stands. After a failed sync that write leaves the older sidecar in place.
