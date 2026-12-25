@@ -495,6 +495,7 @@ function check(name, fn) {
     // "Sign in in your browser and paste the link again" is not the way on while one tap is.
     assert(/onNames=\{setNameOffered\}/.test(page) && /signsInHere = waitsForSignIn\(d\) && nameOffered;/.test(page) && /\{signsInHere \? null : <Text style=\{styles\.whyBody\}>\{problem\.body\}/.test(page), 'the old way on goes while a name is offered');
     assert(/code === 'AUTH_REQUIRED' && res\.httpStatus === 401/.test(add) && /<SavedSignIn/.test(add), 'Add a link');
+    assert(/signsInHere = !!signInLink && signInLink\.view === errorView && nameOffered;/.test(add) && /body=\{signsInHere \? undefined : errorView\?\.body\}/.test(add) && /<SavedSignIn from=\{signInLink\.link\} onNames=\{setNameOffered\}/.test(add), 'Add a link asks for no new link either while a name is offered');
   });
   check('no reply about a download has a field for a password, and Kotlin wipes its copy whatever happens', () => {
     const ts = read('modules/maglev-engine/src/MaglevPasswords.ts');

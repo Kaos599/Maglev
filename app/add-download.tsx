@@ -132,6 +132,9 @@ export default function AddDownloadScreen() {
   const [errorView, setErrorView] = useState<ReturnType<typeof probeErrorView> | null>(null);
   /** The link of `view`, whose site wants a sign-in that a saved password may answer. */
   const [signInLink, setSignInLink] = useState<{ view: ReturnType<typeof probeErrorView>; link: SignInLink } | null>(null);
+  const [nameOffered, setNameOffered] = useState(false);
+  // A saved name on the page does it with one tap, so nothing there sends you off to sign in elsewhere and bring a new link.
+  const signsInHere = !!signInLink && signInLink.view === errorView && nameOffered;
   const [stoppedProbe, setStoppedProbe] = useState<unknown>(null);
   const [probe, setProbe] = useState<UrlProbe | null>(null);
   const [notAFile, setNotAFile] = useState(false);
@@ -963,7 +966,7 @@ export default function AddDownloadScreen() {
           icon="warning"
           error
           title={errorView?.title ?? empty.addDownload.badLink.title}
-          body={errorView?.body}
+          body={signsInHere ? undefined : errorView?.body}
           primary={
             notAFile
               ? { label: 'Open in browser', onPress: () => openBrowser(router, { url: urlRef.current }, 'replace') }
@@ -981,7 +984,7 @@ export default function AddDownloadScreen() {
           }
         >
           {signInLink && signInLink.view === errorView ? (
-            <SavedSignIn from={signInLink.link} onPick={async (entryId) => { await start(true, false, {}, entryId); return null; }} />
+            <SavedSignIn from={signInLink.link} onNames={setNameOffered} onPick={async (entryId) => { await start(true, false, {}, entryId); return null; }} />
           ) : null}
         </EmptyBlock>
       </Screen>
