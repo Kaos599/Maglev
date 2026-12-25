@@ -242,9 +242,10 @@ impl Window {
     /// Ends with one open Wi-Fi request less, for something the segment next to write needs now: one that only waits
     /// for memory, else the first to end by itself, else the newest after `AHEAD_DROP`.
     async fn make_way(&mut self, room: &mut Room, budget: &stream::ByteBudget) {
-        let since = Instant::now();
+        let (since, open) = (Instant::now(), self.open_wifi());
         while !self.free_idle(budget).await {
-            if tokio::time::timeout(FRONT_WAITS_TICK, self.arrival(room, budget)).await.is_ok() {
+            // A segment over mobile data that ends takes nothing off what the Wi-Fi server counts.
+            if tokio::time::timeout(FRONT_WAITS_TICK, self.arrival(room, budget)).await.is_ok() && self.open_wifi() < open {
                 return;
             }
             if since.elapsed() >= AHEAD_DROP {
@@ -288,6 +289,10 @@ impl Window {
     /// cost the bytes that waited behind it. A refusal among them was about a request beside the one the track stopped
     /// for: the next run asks for that one, and for no more than it before the server's `Retry-After` is over.
     async fn give_back(&mut self, next: usize, budget: &stream::ByteBudget, room: &mut Room) {
+        // One that brought bytes and then went silent was served until now, whatever was refused beside it.
+        if self.0.iter().any(|f| !f.mobile && f.handle.is_some() && budget.got(f.seq) > 0) {
+            room.served(Instant::now());
+        }
         for f in self.0.iter_mut() {
             f.stop(budget).await;
         }
@@ -312,8 +317,10 @@ async fn fetch_key(
         let asked = Instant::now();
         match fetch::fetch_vec(ctx, uri, None, 64).await {
             Ok(v) => {
-                return <[u8; 16]>::try_from(v)
-                    .map_err(|_| TrackEnd::Fatal(Event::StreamRefused(DlError::StreamUnsupported)));
+                let unsupported = |_| TrackEnd::Fatal(Event::StreamRefused(DlError::StreamUnsupported));
+                let key = <[u8; 16]>::try_from(v).map_err(unsupported)?;
+                room.served(Instant::now());
+                return Ok(key);
             }
             Err(FetchFail::Status(s @ (429 | 503), ra)) => {
                 let open = window.open_wifi();
@@ -1315,7 +1322,8 @@ impl Downloads {
         let mut front_counted: u64 = 0;
         let most = chunks.clamp(1, stream::MAX_IN_FLIGHT as u32) as usize;
         // Set when the server refused the stream itself: what has arrived is still written, then the track waits.
-        let mut refused: Option<u16> = None;
+        // So does a run that starts within that time, after a stall say.
+        let mut refused: Option<u16> = room.resting(Instant::now()).then_some(429);
 
         loop {
             if self.state_of(c.id) != Some(State::Downloading) {
@@ -1400,7 +1408,7 @@ impl Downloads {
                     continue;
                 }
             }
-            if let Some(status) = refused.filter(|_| window.0.front().is_some_and(Flight::waits)) {
+            if let Some(status) = refused.filter(|_| window.0.front().map_or(next < total, Flight::waits)) {
                 return TrackEnd::Status(status, room.rest_left(Instant::now()));
             }
             // Mobile data takes the next new segments on top of the Wi-Fi slots.

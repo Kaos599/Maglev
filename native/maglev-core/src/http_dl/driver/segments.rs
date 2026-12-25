@@ -255,6 +255,11 @@ impl Room {
         self.rest.map(|(_, until)| until.saturating_duration_since(now))
     }
 
+    /// The server refused the download itself, and the time it asked for is not over: nothing may ask it.
+    pub(super) fn resting(&self, now: Instant) -> bool {
+        self.alone > 0 && self.rest_left(now).is_some_and(|left| !left.is_zero())
+    }
+
     /// After the server refused the download itself: when it may be asked again. The longest `Retry-After`, and longer
     /// each time when the server names none.
     fn again(&self, now: Instant) -> Instant {
