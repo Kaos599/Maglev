@@ -1587,10 +1587,9 @@ check('both scripts, put together, work in a sandboxed frame that may not have s
 
 // A page with frames in it as the isolated world of the page around sees them. Each frame is {src, sandbox, srcdoc, doc}.
 // With `ids`, which answers a question about classes, it runs on a clock.
-function pageWithFrames(frames, answer, ids) {
+function pageWithFrames(frames, answer, ids, url = 'https://shop.test/a') {
   const p = { asked: [], sheets: [], observers: [], loads: [] };
   if (ids) onClock(p);
-  const url = 'https://shop.test/a';
   const root = (inner = [], names = []) => ({ nodeType: 1, localName: 'html', id: '', classList: names, querySelectorAll: (sel) => (sel === 'iframe' ? inner : []) });
   p.docOf = (name, address, inner, names) => ({
     URL: address, readyState: 'complete', documentElement: root(inner, names), adoptedStyleSheets: [], addEventListener() {}, removeEventListener() {}, querySelectorAll: () => [], root,
@@ -1632,6 +1631,18 @@ check('the isolated world of the page hides ads in the blank frames no script of
   ], siteRules);
   assert.deepStrictEqual(p.styled(), ['blank', 'inner', 'outer', 'query', 'still', 'written']);
   assert.deepStrictEqual(p.asked.map((m) => [m.url, m.borrowed]), [['https://shop.test/a', false], ['https://shop.test/a', true]], 'one question for all of them');
+});
+
+check('a written frame is found on a page whose address has a fragment', () => {
+  // document.open() gives the frame the page's address without it.
+  for (const url of ['https://shop.test/a#top', 'https://shop.test/a#/list?x=1']) {
+    const p = pageWithFrames((q) => [
+      q.frame({ doc: q.docOf('written', 'https://shop.test/a') }),
+      q.frame({ doc: q.docOf('moved', 'https://shop.test/a#ad') }),
+      q.frame({ doc: q.docOf('another page', 'https://shop.test/b#top') }),
+    ], siteRules, undefined, url);
+    assert.deepStrictEqual(p.styled(), ['moved', 'written'], url);
+  }
 });
 
 check('a frame that has Maglev\'s scripts, or that the page may not read, is left alone', () => {
