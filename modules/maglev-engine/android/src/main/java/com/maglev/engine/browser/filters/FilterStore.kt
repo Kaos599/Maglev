@@ -1297,11 +1297,8 @@ object FilterStore {
                 val v = if (old != null && !hasIncludes) Validators(old.etag, old.lastModified) else null
                 val f = FilterFetch.fetch(list, v, haveCopy = old != null, user = user)
                 noteAnswered(c, list)
-                val text = f.text
-                if (text == null) {
-                    noLongerHeld(c, list, f) // 304: nothing changes
-                    continue
-                }
+                if (f.text == null) noLongerHeld(c, list, f) // 304: the copy in use is what the host serves
+                val text = f.text ?: continue
                 val target = File(File(staging, "lists"), "$id.txt")
                 target.writeText(text)
                 val sha = target.inputStream().use { sha256(it) }
