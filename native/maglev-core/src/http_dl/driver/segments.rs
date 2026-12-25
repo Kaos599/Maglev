@@ -15,8 +15,9 @@
 //! - A 429 or 503 on a segment is a refusal: servers such as proof.ovh.net allow a few connections
 //!   per address and refuse the rest, then hold new connections for minutes. The refused segment waits, the parts
 //!   that were accepted keep going, the connection cap drops to what the server accepted, and each finished part
-//!   hands its connection slot to the next waiting segment. If every part was refused, the download waits the
-//!   server's `Retry-After` and goes on one segment at a time. Nothing already written is thrown away.
+//!   hands its connection slot to the next waiting segment. Later one more connection is tried at a time, never before
+//!   `Retry-After` and with a longer wait after every refusal (`Room`). If every part was refused, the download waits
+//!   the server's `Retry-After` and goes on one segment at a time. Nothing already written is thrown away.
 //! - A web page (or text, JSON, a 200 with no type) instead of a segment's bytes means the link now leads to a page:
 //!   every part stops, the layout is kept as it is and the download waits for a new link, which splits on from there.
 //! - Anything else unexpected on a segment (200, 401/403, 416, a Content-Range that does not match, a changed
@@ -55,6 +56,16 @@ const MAX_LAYOUT_PARTS: usize = 64;
 const MOBILE_LOST_PAUSE: Duration = Duration::from_secs(5);
 /// After a 429 or 503 on mobile data with no mobile part left running.
 const MOBILE_BUSY_PAUSE: Duration = Duration::from_secs(30);
+/// The wait after a refusal before one more connection is tried. It doubles with every refusal that follows.
+const ROOM_WAIT: Duration = Duration::from_secs(2);
+/// The longest of those waits, so a server that keeps refusing is asked for one more every five minutes at most.
+const ROOM_WAIT_MAX: Duration = Duration::from_secs(300);
+/// The shortest wait after the server refused every connection at once.
+const ROOM_WAIT_ALL: Duration = Duration::from_secs(30);
+/// Between two connections the server took, so they come back one by one.
+const ROOM_STEP: Duration = Duration::from_secs(1);
+/// A server may also hold a connection it has no room for. One more that got no byte for this long counts as refused.
+const ROOM_ANSWER: Duration = Duration::from_secs(10);
 /// A mobile part with more than this many seconds left at its own speed holds up the end of the file while Wi-Fi idles.
 const TAIL_SECS: f64 = 4.0;
 /// A mobile part must have run this long before its speed is trusted for the tail rule.
@@ -142,6 +153,54 @@ pub(super) fn valid_layout(segs: &[Segment], total: u64) -> bool {
     next == total
 }
 
+/// How many Wi-Fi connections the download may have open: what the setting gives, until the server refuses one. Then it
+/// is what the server took, and one more is tried later, only while every open one brings bytes. A server that had no
+/// room for a moment is back at full speed in seconds; one that keeps refusing is asked less and less.
+struct Room {
+    /// What the setting gives. Never passed.
+    most: usize,
+    now: usize,
+    /// Refusals that count toward the wait. One that was taken since takes one off.
+    refusals: u32,
+    /// The last one tried was not refused so far.
+    trying: bool,
+    next_try: Option<Instant>,
+}
+
+impl Room {
+    fn new(most: usize) -> Self {
+        Room { most, now: most, refusals: 0, trying: false, next_try: None }
+    }
+
+    /// The server refused a connection while `running` others went on. Refusals that come before the next try was due
+    /// are one answer to one burst of requests, so they don't add to the wait, only a longer `Retry-After` does.
+    fn refused(&mut self, running: usize, retry_after: Option<Duration>, now: Instant) {
+        self.now = self.now.min(running.max(1));
+        let tried = std::mem::take(&mut self.trying);
+        if tried || self.next_try.is_none_or(|t| now >= t) {
+            self.refusals = self.refusals.saturating_add(1);
+        }
+        let wait = ROOM_WAIT.saturating_mul(1 << self.refusals.saturating_sub(1).min(8)).min(ROOM_WAIT_MAX);
+        let wait = if running == 0 { wait.max(ROOM_WAIT_ALL) } else { wait };
+        let until = now + wait.mul_f64(1.0 + 0.25 * jitter()).max(retry_after.unwrap_or_default());
+        self.next_try = Some(self.next_try.map_or(until, |t| t.max(until)));
+    }
+
+    /// Whether one more may be opened beside the `running` ones. `moving`: each of them has brought bytes and none is
+    /// waiting to ask again. True counts it as opened.
+    fn one_more(&mut self, running: usize, moving: bool, now: Instant) -> bool {
+        if self.now >= self.most || running < self.now || !moving || self.next_try.is_some_and(|t| now < t) {
+            return false;
+        }
+        if std::mem::replace(&mut self.trying, true) {
+            self.refusals = self.refusals.saturating_sub(1);
+        }
+        self.now += 1;
+        self.next_try = Some(now + ROOM_STEP);
+        true
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum PartReply {
     /// 206 for exactly the range asked: write the body.
@@ -213,6 +272,8 @@ pub(super) struct PartsShared {
     file: File,
     total: u64,
     validator: String,
+    /// Segment tasks that wait before they ask again (a refusal, a broken connection, no network).
+    resting: AtomicU32,
     /// Segment tasks that run over mobile data right now (they are part of `active` too).
     mobile_active: AtomicU32,
     /// Bytes written by mobile tasks, not yet counted by the timing pass (shared with the download's `Live`).
@@ -225,6 +286,7 @@ impl PartsShared {
     fn new(file: File, segs: Vec<Segment>, total: u64, validator: String, limit: u64, mobile_bytes: Arc<AtomicU64>) -> Self {
         PartsShared {
             refresh_direct: false,
+            resting: AtomicU32::new(0),
             mobile_active: AtomicU32::new(0),
             mobile_bytes,
             segs: Mutex::new(segs),
@@ -272,6 +334,22 @@ impl ActiveTick {
 impl Drop for ActiveTick {
     fn drop(&mut self) {
         self.0.active.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// Counts a segment task as resting for as long as it waits, aborted or not.
+struct Resting<'a>(&'a PartsShared);
+
+impl<'a> Resting<'a> {
+    fn new(shared: &'a PartsShared) -> Self {
+        shared.resting.fetch_add(1, Ordering::Relaxed);
+        Resting(shared)
+    }
+}
+
+impl Drop for Resting<'_> {
+    fn drop(&mut self) {
+        self.0.resting.fetch_sub(1, Ordering::Relaxed);
     }
 }
 
@@ -343,9 +421,20 @@ struct Running {
     idx: usize,
     mobile: bool,
     started: Instant,
+    /// Where the part stood when the task began.
+    from: u64,
+    /// One connection more than the server took last time (`Room`).
+    trial: bool,
     abort: AbortHandle,
     /// The part's lane: its client goes back to the free lanes when the part ends (`spawn_part`).
     lane: Client,
+}
+
+impl Running {
+    /// Bytes of the part were written since the task began, so the server took its request.
+    fn moved(&self, layout: &[Segment]) -> bool {
+        layout.get(self.idx).is_some_and(|s| s.pos > self.from)
+    }
 }
 
 /// Boost's side of one run.
@@ -589,9 +678,9 @@ impl Downloads {
         let mut last_bytes = 0u64;
         let mut bps_smooth: f64 = 0.0;
         let mut limit = limit;
-        // How many Wi-Fi connections the server takes: the plan, until a refusal lowers it for the rest of
-        // the run. After a refusal every segment started is patient (it retries a 429 instead of giving up its turn).
-        let mut max_live = conns;
+        // How many Wi-Fi connections the server takes: the plan, until a refusal lowers it. After a refusal every
+        // segment started in a slot the server gave is patient (it retries a 429 instead of giving up its turn).
+        let mut room = Room::new(conns);
         let mut refused_once = false;
         // Each part's own speed, for the tail rule.
         let mut part_pos: Vec<u64> = Vec::new();
@@ -621,7 +710,7 @@ impl Downloads {
                 if ready {
                     resume_at = None;
                     // One in, one out: a free slot goes to the next waiting segment, lowest index first.
-                    while wifi_n < max_live {
+                    while wifi_n < room.now {
                         let Some(idx) = waiting.pop_front() else { break };
                         let s = shared.segs.lock()[idx].clone();
                         if s.pos > s.end {
@@ -629,6 +718,25 @@ impl Downloads {
                         }
                         self.spawn_part(&mut set, &mut running, id, client, &mut lanes, &shared, idx, typed_host, refused_once, false);
                         wifi_n += 1;
+                    }
+                    // After a refusal: one more than the server took, when it may have room again.
+                    if room.now < room.most && !waiting.is_empty() {
+                        let layout = shared.snapshot();
+                        let moving = shared.resting.load(Ordering::Relaxed) == 0
+                            && running.values().filter(|r| !r.mobile).all(|r| r.moved(&layout));
+                        if room.one_more(wifi_n, moving, now) {
+                            while let Some(idx) = waiting.pop_front() {
+                                if layout[idx].pos > layout[idx].end {
+                                    continue;
+                                }
+                                let task = self.spawn_part(&mut set, &mut running, id, client, &mut lanes, &shared, idx, typed_host, false, false);
+                                if let Some(r) = running.get_mut(&task) {
+                                    r.trial = true;
+                                }
+                                wifi_n += 1;
+                                break;
+                            }
+                        }
                     }
                 }
                 // Mobile slots are on top of the Wi-Fi ones and take from the other end of the queue, and only while
@@ -678,6 +786,9 @@ impl Downloads {
                             Ok(end) => end,
                             // Aborted by the coordinator: the part is only back in the queue now that its task is gone.
                             Err(e) if e.is_cancelled() && was_stopped => {
+                                if info.trial {
+                                    room.refused(wifi_n, None, Instant::now());
+                                }
                                 put_back(&shared, &mut waiting, idx, cut_it);
                                 continue;
                             }
@@ -686,10 +797,10 @@ impl Downloads {
                         match end {
                             SegEnd::Done => {}
                             SegEnd::Refused { retry_after } => {
-                                // The server took the others (or none): it stays at that many connections from now on.
+                                // The server took the others (or none): it stays at that many connections for now.
                                 refused_once = true;
                                 waiting.push_back(idx);
-                                max_live = max_live.min(wifi_n.max(1));
+                                room.refused(wifi_n, retry_after, Instant::now());
                                 if wifi_n == 0 && resume_at.is_none() {
                                     resume_at = Some(Instant::now() + backoff_delay(0, retry_after, jitter()));
                                 }
@@ -795,9 +906,14 @@ impl Downloads {
                             last_flush = Instant::now();
                             self.flush_parts(id, &shared, &mut side, &side_path);
                         }
+                        let layout = shared.snapshot();
+                        for r in running.values() {
+                            if r.trial && r.started.elapsed() >= ROOM_ANSWER && !r.moved(&layout) && stopped.insert(r.idx) {
+                                r.abort.abort();
+                            }
+                        }
                         if mobile.is_some() {
                             // Each part's own speed, from how far its written position moved.
-                            let layout = shared.snapshot();
                             let secs = last_speed.elapsed().as_secs_f64().max(0.001);
                             last_speed = Instant::now();
                             for (i, s) in layout.iter().enumerate() {
@@ -819,7 +935,7 @@ impl Downloads {
                             }
                             // Tail rule: nothing is left to start, Wi-Fi has a free slot, and a mobile part has more
                             // left than a few seconds at its own speed. Stop it and give its unwritten rest to Wi-Fi.
-                            if waiting.is_empty() && wifi_n < max_live && resume_at.is_none() && cutting.is_empty() {
+                            if waiting.is_empty() && wifi_n < room.now && resume_at.is_none() && cutting.is_empty() {
                                 let slowest = running
                                     .values()
                                     .filter(|r| r.mobile && !stopped.contains(&r.idx) && r.started.elapsed() >= TAIL_MIN_AGE)
@@ -919,7 +1035,7 @@ impl Downloads {
         typed_host: &str,
         patient: bool,
         mobile: bool,
-    ) {
+    ) -> Id {
         // Each running part on a lane of its own, so parts never share one HTTP/2 connection (see `own_client`): a
         // client an ended part gave back (its idle connection and TLS session reused, which matters over Tor), else a
         // new one. At most as many lanes as parts run at once on that network.
@@ -928,8 +1044,11 @@ impl Downloads {
             .or_else(|| self.own_client(id, mobile))
             .unwrap_or_else(|| client.clone());
         let (me, id2, client2, sh, host) = (self.clone(), id.to_string(), lane.clone(), shared.clone(), typed_host.to_string());
+        let from = shared.segs.lock()[idx].pos;
         let abort = set.spawn(async move { (idx, me.segment_loop(&id2, &client2, &sh, idx, &host, patient, mobile).await) });
-        running.insert(abort.id(), Running { idx, mobile, started: Instant::now(), abort, lane });
+        let task = abort.id();
+        running.insert(task, Running { idx, mobile, started: Instant::now(), from, trial: false, abort, lane });
+        task
     }
 
     /// Splitting is over for this download, for good. The sidecar is cut down to the contiguous prefix, which the
@@ -1015,7 +1134,8 @@ impl Downloads {
     }
 
     /// One failed attempt of a segment: wait the backoff, say whether to go on. Offline does not use up tries.
-    async fn part_retry(&self, attempts: &mut u32, retry_after: Option<Duration>) -> bool {
+    async fn part_retry(&self, shared: &PartsShared, attempts: &mut u32, retry_after: Option<Duration>) -> bool {
+        let _resting = Resting::new(shared);
         if self.is_offline() {
             tokio::time::sleep(Duration::from_secs(2)).await;
             return true;
@@ -1095,7 +1215,7 @@ impl Downloads {
                     if let Some(r) = refusal(&e, typed_host) {
                         return SegEnd::Fatal(refusal_event(r));
                     }
-                    if !self.part_retry(&mut attempts, None).await {
+                    if !self.part_retry(shared, &mut attempts, None).await {
                         return SegEnd::Exhausted;
                     }
                     continue;
@@ -1117,7 +1237,7 @@ impl Downloads {
                 PartReply::Fallback => return SegEnd::Fallback,
                 PartReply::Retry { .. } if mobile => return SegEnd::MobileLost,
                 PartReply::Retry { retry_after } => {
-                    if !self.part_retry(&mut attempts, retry_after).await {
+                    if !self.part_retry(shared, &mut attempts, retry_after).await {
                         return SegEnd::Exhausted;
                     }
                     continue;
@@ -1129,7 +1249,7 @@ impl Downloads {
                     if !patient {
                         return SegEnd::Refused { retry_after };
                     }
-                    if !self.part_retry(&mut attempts, retry_after).await {
+                    if !self.part_retry(shared, &mut attempts, retry_after).await {
                         return SegEnd::Exhausted;
                     }
                     continue;
@@ -1197,7 +1317,7 @@ impl Downloads {
             if mobile {
                 return SegEnd::MobileLost;
             }
-            if !self.part_retry(&mut attempts, None).await {
+            if !self.part_retry(shared, &mut attempts, None).await {
                 return SegEnd::Exhausted;
             }
         }
@@ -1454,6 +1574,47 @@ mod tests {
         for s in [408u16, 500, 502, 504] {
             assert!(matches!(judge_part(s, &h, 0, 9, 10, "v"), PartReply::Retry { .. }), "{s}");
         }
+    }
+
+    #[test]
+    fn connections_come_back_one_by_one_and_a_server_that_keeps_refusing_is_asked_less_and_less() {
+        let t0 = Instant::now();
+        let at = |secs: u64| t0 + Duration::from_secs(secs);
+        let mut r = Room::new(4);
+        assert!(!r.one_more(4, true, t0), "never more than the setting");
+        // One burst, two refusals: two connections are left, and the longer Retry-After counts.
+        r.refused(3, Some(Duration::from_secs(20)), t0);
+        r.refused(2, None, t0);
+        assert_eq!(r.now, 2);
+        assert!(!r.one_more(2, true, at(19)), "before Retry-After");
+        assert!(!r.one_more(2, false, at(21)), "while an open connection has brought nothing");
+        assert!(!r.one_more(1, true, at(21)), "while a slot the server gave is free");
+        assert!(r.one_more(2, true, at(21)));
+        assert_eq!(r.now, 3);
+        assert!(!r.one_more(3, true, at(21)), "one at a time");
+        assert!(r.one_more(3, true, at(22)));
+        assert!(!r.one_more(4, true, at(600)), "back at the setting");
+
+        // Refused every time: the gaps between tries grow to five minutes, and the count stays where it was.
+        let mut r = Room::new(4);
+        r.refused(1, None, t0);
+        let mut tries = Vec::new();
+        for s in 0..3600 {
+            if r.one_more(1, true, at(s)) {
+                tries.push(s);
+                r.refused(1, None, at(s));
+                assert_eq!(r.now, 1);
+            }
+        }
+        let gaps: Vec<u64> = tries.windows(2).map(|w| w[1] - w[0]).collect();
+        assert!(tries[0] >= 2 && gaps.windows(2).all(|w| w[1] >= w[0].min(300)), "{tries:?}");
+        assert!(gaps.last().is_some_and(|g| *g >= 300) && tries.len() <= 20, "{tries:?}");
+
+        // Every connection refused at once: a longer wait before a second one is tried.
+        let mut r = Room::new(4);
+        r.refused(0, None, t0);
+        assert_eq!(r.now, 1);
+        assert!(!r.one_more(1, true, at(29)));
     }
 
     #[test]
@@ -1989,7 +2150,6 @@ mod tests {
     /// The server takes one part of four, then has room again. A refusal lowers the number of connections, but not for
     /// good: once parts finish with no new refusal, the download tries one more, up to the setting.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    #[ignore = "fails today: a refusal lowers the number of connections for the rest of the run"]
     async fn a_download_opens_more_connections_again_once_the_server_has_room() {
         let dir = tmpdir("room-again");
         let data = Arc::new(sample(BIG));
@@ -2002,6 +2162,27 @@ mod tests {
         assert!(stats.refused.load(Ordering::SeqCst) >= 1, "the server never refused a part");
         let most = stats.wifi_max.load(Ordering::SeqCst);
         assert!(most >= 2, "stayed at {most} connection after the server had room again");
+        assert!(most <= 4, "{most} connections with a setting of 4");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A server that never has room for a second connection is asked for one less and less, and the download goes on
+    /// over the one it gives.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_server_that_keeps_refusing_is_asked_seldom_and_gets_one_connection() {
+        let dir = tmpdir("keeps-refusing");
+        let data = Arc::new(sample(BIG));
+        let (port, stats) = serve(data.clone(), Mode::Limit(1)).await;
+        let d = manager(&dir);
+        d.add(&format!("http://127.0.0.1:{port}/big.bin"), r#"{"segments":4}"#).unwrap();
+        wait_for(&d, "finished").await;
+        assert_eq!(std::fs::read(dir.join("big.bin")).unwrap(), *data);
+        assert_one_writer(&stats);
+        assert_eq!(stats.wifi_max.load(Ordering::SeqCst), 1);
+        // Three at the start, then one more after 2 s and after 4 s more: the parts take about 8 s one by one.
+        let refused = stats.refused.load(Ordering::SeqCst);
+        assert!((3..=6).contains(&refused), "the server refused {refused}");
+        assert!(d.inner.lock().records.values().all(|r| !r.split_off));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
