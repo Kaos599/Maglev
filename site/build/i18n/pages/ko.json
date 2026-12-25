@@ -133,7 +133,7 @@
     "guide.torrent-downloader-android.faq.2.q": "토렌트 안의 특정 파일만 다운로드할 수 있나요?",
     "guide.torrent-downloader-android.faq.2.a": "네. Maglev가 토렌트 안의 모든 파일을 보여 주니, 다운로드 전이나 중에 원하는 것만 체크하세요.",
     "guide.torrent-downloader-android.faq.3.q": "Maglev를 Wi-Fi나 VPN으로만 제한할 수 있나요?",
-    "guide.torrent-downloader-android.faq.3.a": "네. Settings → Network and data에서 Wi-Fi 전용과 VPN 전용 규칙을 켜면 연결이 바뀔 때 전송이 자동으로 일시정지돼요.",
+    "guide.torrent-downloader-android.faq.3.a": "네. Settings → Network에서 Wi-Fi 전용과 VPN 전용 규칙을 켜면 연결이 바뀔 때 전송이 자동으로 일시정지돼요.",
     "guide.torrent-downloader-android.faq.4.q": "토렌트 동영상을 끝나기 전에 재생할 수 있나요?",
     "guide.torrent-downloader-android.faq.4.a": "네. Maglev가 파일을 로컬로 스트리밍해서 다운로드되는 동안 VLC 같은 설치된 동영상·오디오 플레이어로 볼 수 있어요.",
     "guide.torrent-downloader-android.faq.5.q": "다운로드한 토렌트 파일은 어디에 저장되나요?",

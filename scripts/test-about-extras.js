@@ -47,7 +47,8 @@ const exists = (p) => fs.existsSync(path.join(root, p));
   check('every row has name, version, licence', list.every((x) => x.name && x.version && x.license));
   check('react-native is MIT', find('react-native') && find('react-native').license === 'MIT');
   check('the Android engine lists OkHttp under Apache-2.0', find('com.squareup.okhttp3:okhttp')?.license === 'Apache-2.0');
-  const lock = read('native/maglev-core/Cargo.lock');
+  // Git may check this file out with Windows line endings.
+  const lock = read('native/maglev-core/Cargo.lock').replace(/\r\n/g, '\n');
   for (const crate of ['adblock', 'roxmltree', 'tokio', 'tracing']) {
     const row = find(crate === 'adblock' ? 'adblock-rust' : crate);
     check(`About matches the locked ${crate} version`, !!row &&

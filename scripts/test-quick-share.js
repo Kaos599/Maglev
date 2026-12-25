@@ -569,6 +569,7 @@ async function main() {
     // A check that needs the user may never end: the screens must not read and draw it every 3 seconds for ever.
     {
       const timers = new Map(), listeners = new Set();
+      const fast = () => [...timers.values()].filter(t => t.ms < 60000), slow = () => [...timers.values()].filter(t => t.ms >= 60000);
       let ticks = 0, asked = 0, stored = [];
       modules['react-native'].AppState = {
         addEventListener: (_, fn) => { listeners.add(fn); return { remove: () => listeners.delete(fn) }; },
@@ -577,7 +578,7 @@ async function main() {
       const live = {};
       require('node:vm').runInNewContext(source, {
         exports: live, require: id => modules[id] ?? {},
-        setInterval: fn => { timers.set(++ticks, fn); return ticks; }, clearInterval: id => timers.delete(id),
+        setInterval: (fn, ms) => { timers.set(++ticks, { fn, ms }); return ticks; }, clearInterval: id => timers.delete(id),
       });
       slots.length = 0;
       const draw = () => { cursor = 0; return live.useDebridAccounts(); };
@@ -591,16 +592,24 @@ async function main() {
       stored = [{ ...checkingAccount, checkError: 'DEBRID_CONFIRM' }];
       await draw().reload();
       draw();
-      check('a check that waits for you is not read every 3 seconds', timers.size === 0);
+      check('a check that waits for you is not read every 3 seconds, only once a minute', fast().length === 0 && slow().length === 1);
+      const waiting = draw().accounts;
+      for (const t of slow()) t.fn();
+      await settle();
+      check('and an answer that says the same draws nothing again', draw().accounts === waiting);
+      for (const fn of listeners) fn('background');
+      check('nothing is read while Maglev is in the background', timers.size === 0);
       asked = 0;
       for (const fn of listeners) fn('active');
       await settle();
       check('coming back to Maglev reads the accounts again', asked === 1);
-      for (let i = 0; i < 100 && timers.size; i++) { for (const fn of [...timers.values()]) fn(); await settle(); }
-      check('and only for a short while', timers.size === 0 && asked > 1 && asked < 20);
+      for (let i = 0; i < 100 && fast().length; i++) { for (const t of fast()) t.fn(); await settle(); }
+      check('and only for a short while', timers.size === 1 && slow().length === 1 && asked > 1 && asked < 20);
+      // The phone asks the service again by itself, and that check can end well while the screen stays open.
       stored = [{ ...checkingAccount, state: 'ok' }];
-      for (const fn of listeners) fn('active');
+      for (const t of slow()) t.fn();
       await settle();
+      check('a check that ends while the screen stays open shows the account as working', live.usableServices(draw().accounts).join() === 'alldebrid');
       draw();
       check('an account whose check ended is left alone', timers.size === 0 && listeners.size === 0);
     }
