@@ -926,7 +926,10 @@ export const onboarding = {
   /** Setup, and alone over the app while Android's access to all files is off. */
   allFiles: {
     title: 'Allow access to all files',
-    body: 'Maglev saves downloads straight into your folder. For that, Android needs you to turn on access to all files.',
+    body: 'Maglev needs this to save downloads straight into your folder. Turn on this switch on the next page.',
+    /** The picture above it: the row of Android's page to look for, in Android's own words. */
+    pictureApp: 'Maglev',
+    pictureSwitch: 'Allow access to manage all files',
     open: 'Open settings',
     stillOff: 'Access is still off. Turn it on for Maglev to go on.',
     notOpened: "Android's settings didn't open. Try again.",
