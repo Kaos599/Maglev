@@ -2,7 +2,7 @@ import * as React from 'react';
 import { Platform, requireNativeViewManager, requireOptionalNativeModule } from 'expo-modules-core';
 import { AppState, StyleSheet, Text, View } from 'react-native';
 import type { StyleProp, ViewStyle } from 'react-native';
-import type { PasswordFailure } from './MaglevPasswords.ts';
+import type { PasswordCharge, PasswordChargeEvent, PasswordFillEvent, PasswordReply } from './MaglevPasswords.ts';
 
 /**
  * Binding for the native browser view `MaglevBrowserView` and the block list calls of the `MaglevEngine` module.
@@ -183,23 +183,12 @@ export type BrowserHttpAuthEvent =
       privateMode: boolean;
       reuse: boolean;
       /** Who fills in and saves this sign-in. While it is the phone's password app, Maglev offers and saves nothing. */
-      inCharge: 'phone' | 'maglev';
+      inCharge: PasswordCharge;
     };
 
-/**
- * A sign-in box of the page has the focus and this site has something saved. Names only, never a password. fillId stands
- * for one tab, one document and one box; null when the box lost the focus or the page went away.
- */
-export type BrowserPasswordFillEvent =
-  | { fillId: null }
-  | { fillId: string; origin: string; names: { id: string; username: string; origin: string; realm: string | null; lost: boolean }[] };
-
-/** The person is in a sign-in box and no names come for it. Only until the line about who is in charge was shown once. */
-export type BrowserPasswordChargeEvent = { inCharge: 'phone' | 'maglev' };
-
 export type MaglevBrowserProps = {
-  onPasswordFill?: (e: BrowserPasswordFillEvent) => void;
-  onPasswordCharge?: (e: BrowserPasswordChargeEvent) => void;
+  onPasswordFill?: (e: PasswordFillEvent) => void;
+  onPasswordCharge?: (e: PasswordChargeEvent) => void;
   onHttpAuth?: (e: BrowserHttpAuthEvent) => void;
   url?: string;
   /**
@@ -285,9 +274,9 @@ export type MaglevBrowserRef = {
    * What the person typed, or a null username to close the box. The site's answer, or a failure when nothing was sent (the
    * unlock was closed): then the box is still open.
    */
-  answerHttpAuth(id: number, username: string | null, password: string, save: boolean): Promise<BrowserBoxAnswer | PasswordFailure>;
+  answerHttpAuth(id: number, username: string | null, password: string, save: boolean): Promise<PasswordReply<BrowserBoxAnswer>>;
   /** Kotlin answers with a saved sign-in after the unlock. Its password never comes here. */
-  answerHttpAuthSaved(id: number, entryId: string): Promise<BrowserBoxAnswer | PasswordFailure>;
+  answerHttpAuthSaved(id: number, entryId: string): Promise<PasswordReply<BrowserBoxAnswer>>;
   goBack(): void;
   goForward(): void;
   reload(): void;
@@ -328,8 +317,8 @@ export type MaglevBrowserRef = {
 type NativeEvent<T> = { nativeEvent: T };
 type NativeProps = {
   httpAuthEnabled?: boolean;
-  onPasswordFill?: (e: NativeEvent<BrowserPasswordFillEvent>) => void;
-  onPasswordCharge?: (e: NativeEvent<BrowserPasswordChargeEvent>) => void;
+  onPasswordFill?: (e: NativeEvent<PasswordFillEvent>) => void;
+  onPasswordCharge?: (e: NativeEvent<PasswordChargeEvent>) => void;
   onHttpAuth?: (e: NativeEvent<BrowserHttpAuthEvent>) => void;
   url?: string;
   urlSource?: 'typed' | 'link';
@@ -542,6 +531,10 @@ export async function openWebViewSettings(): Promise<boolean> {
   }
 }
 
+const NOT_ANSWERED: PasswordReply<BrowserBoxAnswer> = { ok: true, accepted: false };
+/** Never rejects. A view that is gone sent nothing, and the text of a native error could quote what was typed. */
+const answered = (reply: Promise<PasswordReply<BrowserBoxAnswer>> | undefined) => (reply ? reply.catch(() => NOT_ANSWERED) : Promise.resolve(NOT_ANSWERED));
+
 export const MaglevBrowser = React.forwardRef<MaglevBrowserRef, MaglevBrowserProps>(function MaglevBrowser(
   { onHttpAuth, onPasswordFill, onPasswordCharge, onPage, onFound, onPlayingMedia, onBlockedCount, onDownloadRequest, onMagnet, onRefused, onCrashed, onPageNote, onNewWindow, onPopupRequest, onPopupBlocked, onLongPress, onFindResult, onMediaHit, onReloadState, onBlockedPage, onLoadError, ...rest },
   ref,
@@ -550,8 +543,8 @@ export const MaglevBrowser = React.forwardRef<MaglevBrowserRef, MaglevBrowserPro
   React.useImperativeHandle(
     ref,
     () => ({
-      answerHttpAuth: (id, username, password, save) => nativeRef.current?.answerHttpAuth(id, username, password, save) ?? Promise.resolve({ accepted: false }),
-      answerHttpAuthSaved: (id, entryId) => nativeRef.current?.answerHttpAuthSaved(id, entryId) ?? Promise.resolve({ accepted: false }),
+      answerHttpAuth: (id, username, password, save) => answered(nativeRef.current?.answerHttpAuth(id, username, password, save)),
+      answerHttpAuthSaved: (id, entryId) => answered(nativeRef.current?.answerHttpAuthSaved(id, entryId)),
       goBack: () => nativeRef.current?.goBack(),
       goForward: () => nativeRef.current?.goForward(),
       reload: () => nativeRef.current?.reload(),

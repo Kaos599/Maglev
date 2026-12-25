@@ -56,7 +56,13 @@ export type PasswordRow = {
   usedAt: number | null;
 };
 export type PasswordFillName = { id: string; username: string; origin: string; realm: string | null; lost: boolean };
+/**
+ * A sign-in box of the page has the focus and this site has something saved. Names only, never a password. fillId stands
+ * for one tab, one document and one box; null when the box lost the focus or the page went away.
+ */
 export type PasswordFillEvent = { fillId: string; origin: string; names: PasswordFillName[] } | { fillId: null };
+/** The person is in a sign-in box and no names come for it. Only until the line about who is in charge was shown once. */
+export type PasswordChargeEvent = { inCharge: PasswordCharge };
 export type PasswordOffer = {
   offerId: string;
   kind: 'save' | 'update' | 'new';
@@ -64,10 +70,12 @@ export type PasswordOffer = {
   username: string;
   accounts: { id: string; username: string }[];
 };
+export type PasswordOfferAnswer = { answer: 'save' | 'notNow' | 'never'; username?: string; entryId?: string };
 export type PasswordImportPreview = {
   importId: string;
   new: number;
   same: number;
+  /** At most 500 rows; the counts beside the lists are the whole. */
   differs: { origin: string; username: string; realm: string | null }[];
   differsCount: number;
   leftOut: { line: number; why: string; origin: string | null; title: string }[];
@@ -77,6 +85,10 @@ export type PasswordImportPreview = {
   alsoHas: Record<string, number>;
   cut: boolean;
 };
+export type PasswordImportDiffers = 'keep' | 'replace';
+/** Something in the file isn't in Maglev when keepFileFirst is true: deleting it could lose the only copy. */
+export type PasswordImportResult = { added: number; replaced: number; kept: number; same: number; keepFileFirst: boolean };
+export type PasswordFileDeleted = 'deleted' | 'notAllowed' | 'failed';
 
 export const passwordsStatus = () => callNative<PasswordsStatus>('passwordsStatus');
 export const passwordsSetCharge = (who: PasswordCharge) => callNative<PasswordsStatus>('passwordsSetCharge', who);
@@ -105,7 +117,7 @@ export const passwordOffer = () => callNative<{ offer: PasswordOffer | null }>('
 export const passwordOfferSeen = (offerId: string) => callNative('passwordOfferSeen', offerId);
 /** Answers with what the person typed into the page a moment ago. */
 export const passwordOfferShow = (offerId: string) => callNative<{ password: string }>('passwordOfferShow', offerId);
-export const passwordOfferAnswer = (offerId: string, a: { answer: 'save' | 'notNow' | 'never'; username?: string; entryId?: string }) =>
+export const passwordOfferAnswer = (offerId: string, a: PasswordOfferAnswer) =>
   callNative<{ id?: string; result?: 'saved' | 'updated' | 'same' }>('passwordOfferAnswer', offerId, a.answer, a.username ?? null, a.entryId ?? null);
 export const passwordFill = (fillId: string, entryId: string, otherAddress = false) =>
   callNative('passwordFill', fillId, entryId, otherAddress);
@@ -113,10 +125,10 @@ export const passwordsForSite = (origin: string) =>
   callNative<{ names: PasswordFillName[]; canSave: boolean; inCharge: PasswordCharge }>('passwordsForSite', origin);
 
 export const passwordsImportOpen = (uri: string) => callNative<PasswordImportPreview>('passwordsImportOpen', uri);
-export const passwordsImportApply = (importId: string, differs: 'keep' | 'replace') =>
-  callNative<{ added: number; replaced: number; kept: number; same: number; keepFileFirst: boolean }>('passwordsImportApply', importId, differs);
+export const passwordsImportApply = (importId: string, differs: PasswordImportDiffers) =>
+  callNative<PasswordImportResult>('passwordsImportApply', importId, differs);
 export const passwordsImportDeleteFile = (importId: string) =>
-  callNative<{ result: 'deleted' | 'notAllowed' | 'failed' }>('passwordsImportDeleteFile', importId);
+  callNative<{ result: PasswordFileDeleted }>('passwordsImportDeleteFile', importId);
 export const passwordsImportDrop = (importId: string) => callNative('passwordsImportDrop', importId);
 export const passwordsImportUndo = () => callNative<{ removed: number; restored: number; kept: number }>('passwordsImportUndo');
 export const passwordsExport = (folderUri: string) => callNative<{ name: string; count: number; lost: number }>('passwordsExport', folderUri);

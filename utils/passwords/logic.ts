@@ -1,5 +1,5 @@
 import { passwordCopy as c } from '../../constants/passwordCopy.ts';
-import type { Differs, FillName, ImportPreview, OfferAnswer, PasswordOffer, PasswordRow, PasswordsStatus } from './types.ts';
+import type { Charge, Differs, FillName, ImportPreview, OfferAnswer, PasswordOffer, PasswordRow, PasswordsStatus } from './types.ts';
 
 /** scheme and host without https://, and with the port when it isn't the usual one. */
 export const hostText = (origin: string) => origin.replace(/^https:\/\//, '');
@@ -21,8 +21,14 @@ export function splitNames<T extends Pick<FillName, 'lost'>>(names: readonly T[]
 
 export const phoneAppName = (s: Pick<PasswordsStatus, 'phoneApp'>) => s.phoneApp.name ?? c.phoneApp;
 
-/** The app that is in charge, in words. */
-export const chargeName = (s: Pick<PasswordsStatus, 'phoneApp' | 'inCharge'>) => (s.inCharge === 'maglev' ? c.charge.maglev : phoneAppName(s));
+/**
+ * The one line that says which app saves and fills. `who` is in charge of the page, which can differ from the choice until
+ * its next load. Null when Maglev is in charge and can't save here: the line would not be true.
+ */
+export function chargeLine(s: Pick<PasswordsStatus, 'phoneApp' | 'canSave'>, who: Charge): string | null {
+  if (who === 'phone') return c.charge.line(phoneAppName(s));
+  return s.canSave ? c.charge.line(c.charge.maglev) : null;
+}
 
 /** Save's answer, or null while the form had no name and nothing was picked or typed. */
 export function offerAnswer(offer: PasswordOffer, name: string, picked: string | null): OfferAnswer | null {
@@ -31,19 +37,9 @@ export function offerAnswer(offer: PasswordOffer, name: string, picked: string |
   return { answer: 'save', username: name };
 }
 
-export const differsCount = (p: ImportPreview) => p.differsCount ?? p.differs.length;
-export const importCount = (p: ImportPreview, differs: Differs) => p.new + (differs === 'replace' ? differsCount(p) : 0);
-
-export function leftOutCounts(p: ImportPreview): Record<string, number> {
-  if (p.leftOutCounts) return p.leftOutCounts;
-  const counts: Record<string, number> = {};
-  for (const row of p.leftOut) counts[row.why] = (counts[row.why] ?? 0) + 1;
-  return counts;
-}
-
-const total = (counts: Record<string, number>) => Object.values(counts).reduce((a, b) => a + b, 0);
-export const leftOutTotal = (p: ImportPreview) => total(leftOutCounts(p));
-export const fileTotal = (p: ImportPreview) => p.new + p.same + differsCount(p) + leftOutTotal(p) + (p.repeated ?? 0);
+export const importCount = (p: ImportPreview, differs: Differs) => p.new + (differs === 'replace' ? p.differsCount : 0);
+export const leftOutTotal = (p: ImportPreview) => Object.values(p.leftOutCounts).reduce((a, b) => a + b, 0);
+export const fileTotal = (p: ImportPreview) => p.new + p.same + p.differsCount + leftOutTotal(p) + p.repeated;
 
 /** One line per reason. A reason this build doesn't know is counted too, so the numbers add up. */
 export function leftOutLines(counts: Record<string, number>): string[] {
@@ -55,7 +51,7 @@ export function leftOutLines(counts: Record<string, number>): string[] {
 
 /** What else the person should know before deleting the file. */
 export function importFacts(p: ImportPreview): string[] {
-  const lines = Object.entries(p.alsoHas ?? {}).filter(([kind, count]) => count > 0 && c.import.also[kind]).map(([kind, count]) => c.import.also[kind](count));
+  const lines = Object.entries(p.alsoHas).filter(([kind, count]) => count > 0 && c.import.also[kind]).map(([kind, count]) => c.import.also[kind](count));
   if (p.repeated) lines.push(c.import.repeated(p.repeated));
   if (p.cut) lines.unshift(c.import.cut);
   return lines;

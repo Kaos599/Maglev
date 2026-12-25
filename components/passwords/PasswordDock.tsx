@@ -7,9 +7,8 @@ import { useTheme } from '../../context/ThemeContext';
 import { useKeyboardInset } from '../assistant/useKeyboardInset';
 import { Button } from '../ui';
 import { onPasswordEvent, passwordsApi as api } from '../../utils/passwords/bridge';
-import { chargeName } from '../../utils/passwords/logic';
-import type { FillEvent, PasswordOffer } from '../../utils/passwords/types';
-import { moveOldSignIns, usePasswordsStatus } from '../../utils/passwords/usePasswords';
+import type { ChargeEvent, FillEvent, PasswordOffer } from '../../utils/passwords/types';
+import { moveOldSignIns, useChargeLine, usePasswordsStatus } from '../../utils/passwords/usePasswords';
 import { FillRow, type Fill } from './FillRow';
 import { SaveBar } from './SaveBar';
 
@@ -47,8 +46,12 @@ function usePasswordOffer() {
  * chips move up instead of being covered. While names are shown or the bar is typed in, it stands on the keyboard,
  * whatever its height; with nothing to say it takes no room.
  */
-export function PasswordDock({ fill, focused, visible }: {
+export function PasswordDock({ fill, charge, onLeft, focused, visible }: {
   fill: FillEvent | undefined;
+  /** The person is in a sign-in box with no saved names: only the line about who is in charge may show. */
+  charge: ChargeEvent | undefined;
+  /** The keyboard closed, so the person is done with that box. */
+  onLeft(): void;
   /** The browser is the screen in front. The keyboard is followed all that time: it can be up already when a box gets the focus. */
   focused: boolean;
   /** Nothing of the browser's own (the address, the tab grid) is in the way. */
@@ -73,25 +76,21 @@ export function PasswordDock({ fill, focused, visible }: {
   useEffect(() => void moveOldSignIns(), []);
 
   const asks = visible && !shown ? offer : null;
-  const [saidLine, setSaidLine] = useState(false);
-  const line = !!status && (status.firstLine || saidLine) && (!!shown || !!asks);
+  const line = useChargeLine(status, charge?.inCharge, visible && (!!shown || !!asks || !!charge));
+  // No event says that such a box lost the focus, but the keyboard goes with it.
+  const keyboard = useRef(false);
   useEffect(() => {
-    if (!line || saidLine) return;
-    setSaidLine(true);
-    void api.passwordsLineShown();
-  }, [line, saidLine]);
-  // It was read once. After what it came with is gone, it doesn't come back.
-  const [over, setOver] = useState(false);
-  useEffect(() => {
-    if (saidLine && !line) setOver(true);
-  }, [saidLine, line]);
+    if (keyboard.current && !inset && charge) onLeft();
+    keyboard.current = inset > 0;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [inset]);
 
-  const lift = shown || typing ? inset : 0;
+  const lift = shown || typing || (line && charge) ? inset : 0;
   return (
     <View ref={ref} collapsable={false} style={{ paddingBottom: lift }}>
-      {line && !over ? (
+      {line ? (
         <View style={styles.line}>
-          <Text style={styles.text}>{c.charge.line(chargeName(status))}</Text>
+          <Text style={styles.text}>{line}</Text>
           <Button label={c.charge.change} variant="ghost" onPress={() => router.push('/settings/passwords' as never)} />
         </View>
       ) : null}

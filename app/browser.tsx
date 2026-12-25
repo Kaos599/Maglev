@@ -1132,6 +1132,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
           d.lastUrl = e.url;
           d.notes.clear();
           d.passwordFill = undefined;
+          d.passwordCharge = undefined;
           d.hint = 'idle';
           // A reload can replace every item without changing the address.
           d.found = pruneToPage(d.found, e.url, previousId, e.documentId);
@@ -1197,6 +1198,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         d.hint = 'idle';
       }),
     onPasswordFill: (id, e) => patch(id, (d) => void (d.passwordFill = e.fillId ? e : undefined)),
+    onPasswordCharge: (id, e) => patch(id, (d) => void (d.passwordCharge = e)),
     onReloadState: (id, e) => {
       if (e.state === 'start' && getData(id).blockedRedirects?.length) {
         patch(id, (d) => { d.blockedRedirects = undefined; });
@@ -2154,7 +2156,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       </View>
 
       <View collapsable={false} {...behindSwitcher}>
-      {isOwner ? <PasswordDock fill={pageCovered || !hasPage ? undefined : data.passwordFill} focused={focused} visible={focused && !editing && !switcherOpen} /> : null}
+      {isOwner ? <PasswordDock fill={pageCovered || !hasPage ? undefined : data.passwordFill} charge={pageCovered || !hasPage ? undefined : data.passwordCharge} onLeft={() => patch(activeId, (d) => void (d.passwordCharge = undefined))} focused={focused} visible={focused && !editing && !switcherOpen} /> : null}
       {isOwner && group && tabsState ? (
         <GroupStrip
           group={group}

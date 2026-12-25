@@ -13,7 +13,7 @@ import { PasswordPage } from '../../components/passwords/PasswordPage';
 import { openScreenLockSettings, useTell } from '../../components/passwords/useTell';
 import { passwordsApi as api } from '../../utils/passwords/bridge';
 import { failure } from '../../utils/passwords/errors';
-import { accountLine, differsCount, fileTotal, hostText, importCount, importFacts, leftOutCounts, leftOutLines, leftOutTotal } from '../../utils/passwords/logic';
+import { accountLine, fileTotal, hostText, importCount, importFacts, leftOutLines, leftOutTotal } from '../../utils/passwords/logic';
 import type { Differs, FileDeleted, ImportPreview, ImportResult, PasswordFailure } from '../../utils/passwords/types';
 
 const words = c.import;
@@ -165,7 +165,7 @@ export default function ImportPasswords() {
 
   if (step.at === 'look') {
     const p = step.preview;
-    const other = differsCount(p);
+    const other = p.differsCount;
     const left = leftOutTotal(p);
     const count = importCount(p, differs);
     const facts = importFacts(p);
@@ -202,7 +202,7 @@ export default function ImportPasswords() {
           {more(words.leftOut, left, 'leftOut')}
           {open === 'leftOut' ? (
             <View style={styles.rows}>
-              {leftOutLines(leftOutCounts(p)).map((l) => <Text key={l} style={styles.reason}>{l}</Text>)}
+              {leftOutLines(p.leftOutCounts).map((l) => <Text key={l} style={styles.reason}>{l}</Text>)}
               {p.leftOut.slice(0, SHOWN).map((r) => <Text key={`${r.line}-${r.why}`} style={muted}>{[words.line(r.line), r.title || (r.origin && hostText(r.origin))].filter(Boolean).join(', ')}</Text>)}
               {left > Math.min(SHOWN, p.leftOut.length) ? <Text style={muted}>{words.more(left - Math.min(SHOWN, p.leftOut.length))}</Text> : null}
             </View>
@@ -225,7 +225,7 @@ export default function ImportPasswords() {
   if (step.at === 'done') {
     const { file, importId, result } = step;
     // Not said: the safe answer is to keep the file.
-    const keepFirst = result.keepFileFirst !== false;
+    const keepFirst = result.keepFileFirst;
     const keep = <Button key="keep" fullWidth label={words.keepFile} variant={keepFirst ? 'primary' : 'secondary'} disabled={deleting} onPress={() => setStep({ at: 'file', result: 'kept' })} />;
     const remove = <Button key="delete" fullWidth label={words.deleteFile} variant={keepFirst ? 'secondary' : 'danger'} loading={deleting} disabled={deleting} onPress={() => { haptic('warn'); void removeFile(importId); }} />;
     return (

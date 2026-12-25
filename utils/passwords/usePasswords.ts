@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import { onPasswordEvent, passwordsApi as api } from './bridge';
-import type { PasswordFailure, PasswordRow, PasswordsStatus } from './types';
+import { chargeLine } from './logic';
+import type { Charge, PasswordFailure, PasswordRow, PasswordsStatus } from './types';
 
 type Loaded<T> = { data: T | null; error: PasswordFailure | null; reload(): Promise<void> };
 
@@ -35,6 +36,28 @@ function useLoaded<T>(read: () => Promise<({ ok: true } & T) | PasswordFailure>)
 
 export const usePasswordsStatus = () => useLoaded<PasswordsStatus>(api.passwordsStatus);
 export const usePasswordsList = () => useLoaded<{ entries: PasswordRow[]; never: string[] }>(api.passwordsList);
+
+let said = false;
+
+/**
+ * The line that says which app is in charge, for as long as `on` holds, and null when there is nothing to say. It is said
+ * once: in the browser or in a small box, whichever comes first, and never again.
+ */
+export function useChargeLine(status: PasswordsStatus | null, who: Charge | undefined, on: boolean): string | null {
+  const [mine, setMine] = useState(false);
+  const text = status && chargeLine(status, who ?? status.inCharge);
+  const starts = on && !!text && !!status?.firstLine && !said;
+  useEffect(() => {
+    if (!starts) return;
+    said = true;
+    setMine(true);
+    void api.passwordsLineShown();
+  }, [starts]);
+  useEffect(() => {
+    if (!on) setMine(false);
+  }, [on]);
+  return on && (mine || starts) ? text : null;
+}
 
 let moving: Promise<void> | null = null;
 

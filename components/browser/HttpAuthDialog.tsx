@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Text, View } from 'react-native';
-import { PasswordBox, finishPhoneSignIn, type BrowserHttpAuthEvent, type MaglevBrowserRef } from 'maglev-engine';
+import { PasswordBox, finishPhoneSignIn, type BrowserBoxAnswer, type BrowserHttpAuthEvent, type MaglevBrowserRef } from 'maglev-engine';
 import { useRouter } from 'expo-router';
 import { passwordCopy as c } from '../../constants/passwordCopy';
 import { spacing, type } from '../../constants/theme';
@@ -8,9 +8,9 @@ import { useTheme } from '../../context/ThemeContext';
 import { useEngineActions } from '../../context/EngineContext';
 import { passwordsApi as api } from '../../utils/passwords/bridge';
 import { failure } from '../../utils/passwords/errors';
-import { accountLine, chargeName, hostText, splitNames } from '../../utils/passwords/logic';
-import type { FillName, PasswordBrowser, PasswordFailure } from '../../utils/passwords/types';
-import { usePasswordsStatus } from '../../utils/passwords/usePasswords';
+import { accountLine, hostText, splitNames } from '../../utils/passwords/logic';
+import type { FillName, Reply } from '../../utils/passwords/types';
+import { useChargeLine, usePasswordsStatus } from '../../utils/passwords/usePasswords';
 import { NameField, PasswordField } from '../passwords/PasswordField';
 import { useTell } from '../passwords/useTell';
 import { Button, ButtonPair, Dialog, ListRow, Toggle } from '../ui';
@@ -59,10 +59,9 @@ export function HttpAuthDialog({ visible, request, browser, close }: {
   // An answer is on its way: the box is out of sight, and comes back when nothing was sent after all.
   const [waiting, setWaiting] = useState(false);
   const [error, setError] = useState('');
-  const [firstLine, setFirstLine] = useState(false);
   const invalid = username.includes(':');
   const secure = origin.startsWith('https://');
-  const view = () => browser.current as unknown as PasswordBrowser | null;
+  const line = useChargeLine(status, request.inCharge, phoneFills || secure);
 
   useEffect(() => {
     if (phoneFills) return;
@@ -75,44 +74,38 @@ export function HttpAuthDialog({ visible, request, browser, close }: {
     });
     return () => { live = false; };
   }, [origin, realm, phoneFills]);
-  useEffect(() => {
-    if (!status?.firstLine || firstLine) return;
-    setFirstLine(true);
-    void api.passwordsLineShown();
-  }, [status?.firstLine, firstLine]);
 
-  /** True when the box is done with. A prompt that was closed, or a store that didn't open, sent nothing: the box stays. */
-  const settled = (reply: Awaited<ReturnType<PasswordBrowser['answerHttpAuth']>> | undefined, wanted: boolean) => {
-    if (reply && typeof reply === 'object' && 'code' in reply) {
+  /** A prompt that was closed, or a store that didn't open, sent nothing: the box stays. */
+  const settled = (reply: Reply<BrowserBoxAnswer> | undefined, wanted: boolean) => {
+    if (reply && !reply.ok) {
       setWaiting(false);
-      setError(failure(reply as PasswordFailure)?.text ?? '');
-      return false;
+      setError(failure(reply)?.text ?? '');
+      return;
     }
-    if (wanted && reply && typeof reply === 'object' && reply.accepted) {
+    if (wanted && reply?.accepted) {
       if (reply.saved) showNotice({ message: reply.saved === 'updated' ? c.offer.updated : reply.saved === 'same' ? c.offer.same : c.offer.saved }, 3000);
       else if (reply.saveCode) tell({ ok: false, code: reply.saveCode });
       else showNotice({ message: c.box.notSaved }, 5000);
     }
     close();
-    return true;
   };
   const signIn = async () => {
     if (waiting) return;
     setWaiting(true);
     setError('');
     const wanted = keep && canSave && !request.privateMode;
-    const reply = await view()?.answerHttpAuth(request.id, username, typed, wanted);
-    if (phoneFills) await finishPhoneSignIn(reply === true || (typeof reply === 'object' && 'accepted' in reply && reply.accepted));
+    const reply = await browser.current?.answerHttpAuth(request.id, username, typed, wanted);
+    if (phoneFills) await finishPhoneSignIn(!!reply?.ok && reply.accepted);
     settled(reply, wanted);
   };
   const signInSaved = async (entryId: string) => {
     if (waiting) return;
     setWaiting(true);
     setError('');
-    settled(await view()?.answerHttpAuthSaved(request.id, entryId), false);
+    settled(await browser.current?.answerHttpAuthSaved(request.id, entryId), false);
   };
   const cancel = () => {
-    void view()?.answerHttpAuth(request.id, null, '', false).catch(() => {});
+    void browser.current?.answerHttpAuth(request.id, null, '', false);
     if (phoneFills) void finishPhoneSignIn(false);
     close();
   };
@@ -135,9 +128,9 @@ export function HttpAuthDialog({ visible, request, browser, close }: {
         {realm ? <Note lines={2}>{c.area(realm)}</Note> : null}
         {!secure ? <Note>{c.box.notSecure}</Note> : null}
         {!request.reuse ? <Note alert>{c.box.refused}</Note> : null}
-        {firstLine && status ? (
+        {line ? (
           <View style={{ gap: spacing.xs }}>
-            <Note>{c.charge.line(chargeName(status))}</Note>
+            <Note>{line}</Note>
             <Button label={c.charge.change} variant="ghost" onPress={() => { cancel(); router.push('/settings/passwords' as never); }} />
           </View>
         ) : null}

@@ -3120,7 +3120,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     fun answerHttpAuth(id: Int, username: String?, password: String, save: Boolean, promise: Promise) {
         if (username == null) {
             pendingAuth?.takeIf { it.id == id }?.let { refuseAuth(it) }
-            promise.resolve(mapOf("accepted" to false, "saved" to null))
+            promise.resolve(mapOf("ok" to true, "accepted" to false, "saved" to null))
             return
         }
         val keep = save && !privateMode
@@ -3145,7 +3145,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         val request = pendingAuth?.takeIf { it.id == id && !it.answering }
         if (request == null || destroyed || !active || !HttpAuthRules.sameAddress(request.url, mainRequestUrl)) {
             request?.let { refuseAuth(it) }
-            promise.resolve(mapOf("accepted" to false, "saved" to null))
+            promise.resolve(mapOf("ok" to true, "accepted" to false, "saved" to null))
             return
         }
         request.answering = true

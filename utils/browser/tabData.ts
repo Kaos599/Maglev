@@ -3,7 +3,7 @@
  * reported (page, found list, blocked count, ...), the address each view loaded when it mounted, the pop-up prompts,
  * and who owns the native views. View refs are not here; they stay per screen instance.
  */
-import type { FillEvent } from '../passwords/types.ts';
+import type { ChargeEvent, FillEvent } from '../passwords/types.ts';
 import type { BrowserBlockedPageEvent, BrowserLoadErrorEvent, BrowserPageEvent, BrowserPlayingMediaEvent, FoundItem } from 'maglev-engine';
 import { emptyPopups, type PopupsState } from './popups.ts';
 import type { FoundHintState } from './hardening.ts';
@@ -42,6 +42,8 @@ export type TabData = {
   loadRetrying: boolean;
   /** The saved names for the sign-in box that has the focus. Names only: no password is ever in here. */
   passwordFill?: FillEvent;
+  /** The person is in a sign-in box with no saved names, and nothing has said yet which app is in charge. */
+  passwordCharge?: ChargeEvent;
 };
 
 const newTabData = (): TabData => ({ page: null, found: [], playing: null, dismissed: new Set(), files: newFilesView(), blocked: 0, crashed: false, refused: null, lastUrl: '', notes: new Set(), hint: 'idle', blockedPage: null, loadError: null, loadRetrying: false });

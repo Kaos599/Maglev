@@ -56,7 +56,6 @@ export const mockPasswords: PasswordsApi & { addListener<K extends keyof Passwor
   passwordsSetAsking: async (asking) => {
     status = { ...status, asking };
     if (!asking) endOffer();
-    changed();
     return ok();
   },
   passwordsLineShown: async () => {
