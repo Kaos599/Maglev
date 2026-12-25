@@ -138,8 +138,11 @@ export interface FilesView {
   asked: Set<string>;
 }
 
-/** [allImages] is "Show all images", which outlives the page: most of its pictures are small, so small files show too. */
-export const newFilesView = (allImages = false): FilesView => ({ filters: NO_FILTERS, showSmall: allImages, searching: false, picked: null, started: new Set(), asked: new Set() });
+/**
+ * "Show all images" outlives the page, and most of its pictures are small. So while it is on, small files shown on the
+ * last page show on the next one too, and small files the person hid again stay hidden.
+ */
+export const newFilesView = (showSmall = false): FilesView => ({ filters: NO_FILTERS, showSmall, searching: false, picked: null, started: new Set(), asked: new Set() });
 
 /**
  * A batch starts (`failed` null) or is over. None of its files stays ticked, and none is picked again by Select all,

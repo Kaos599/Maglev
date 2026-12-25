@@ -521,7 +521,7 @@ async function screen() {
       pageUrl: 'https://site.test/watch?v=1', pageTitle: '', referer: 'https://player.test/', userAgents: ['frame agent'] };
     const first = { documentId: 'A', url: item.pageUrl, title: '', loading: true, committed: true, userAgent: 'mobile' };
     const open = (allImages) => {
-      const tab = { allImages, page: first, found: [item], dismissed: new Set(), notes: new Set(), lastUrl: first.url, hint: 'idle', files: { ...newFilesView(), searching: true, picked: new Set(['v']) } };
+      const tab = { allImages, page: first, found: [item], dismissed: new Set(), notes: new Set(), lastUrl: first.url, hint: 'idle', files: { ...newFilesView(allImages), searching: true, picked: new Set(['v']) } };
       let selected = f.selectStream?.(item, 'one', first, 'one') ?? null;
       const page = (id, e) => vm.runInNewContext('(() => ' + handler + ')()', {
         ...f, newFilesView, id, e, patch: (_, update) => update(tab), initialReferrers: new Map(), findTab: {}, activeIdRef: { current: 'one' },
@@ -529,7 +529,7 @@ async function screen() {
         pendingBegin: { current: new Set() }, recordVisit: async () => {}, tabs: { ref: {} }, Set,
         setStreamItem: update => { selected = update(selected); },
       });
-      return { page, selected: () => selected, files: () => tab.files };
+      return { page, selected: () => selected, files: () => tab.files, hideSmall: () => { tab.files = { ...tab.files, showSmall: false }; } };
     };
     const sheet = open();
     sheet.page('one', { ...first, title: 'Orchard walk' });
@@ -545,6 +545,9 @@ async function screen() {
     const all = open(true);
     all.page('one', { documentId: 'B', url: 'https://site.test/watch?v=2', title: '', loading: false, committed: true, userAgent: 'mobile' });
     check('unless Show all images is on, which stays on for the tab', all.files().showSmall === true && !all.files().searching);
+    all.hideSmall();
+    all.page('one', { documentId: 'C', url: 'https://site.test/watch?v=3', title: '', loading: false, committed: true, userAgent: 'mobile' });
+    check('small files hidden again by hand stay hidden on the next page', all.files().showSmall === false);
     check('replacing the page keeps the stream that was picked', kept?.id === 'v' && kept.referer === item.referer && kept.pageUrl === item.pageUrl);
     check('the sheet keeps the title, address and user agent of the page the stream came from',
       kept?.page?.title === 'Orchard walk' && kept.page.url === item.pageUrl && kept.page.userAgent === 'mobile' && kept.diagnosticTab === 'one');
@@ -586,7 +589,7 @@ async function screen() {
   check('Undo sits in the line that is always there, so no row moves when it comes or goes', /text: undo\.message, live: true, end: \{ label: foundTray\.undo, onPress: undoNow/.test(tray) && !/undoRow/.test(tray));
   check('Undo stays longer when Android asks for it', /setTimeout\(\(\) => setUndo\(null\), undoWindowMs\(undoTimeout\.current, UNDO_MS\)\)/.test(scr) && /getRecommendedTimeoutMillis\(UNDO_MS\)/.test(scr));
   check('Scan again asks again for sizes nobody would tell', /forgetUnknownSizes\(\)/.test(block(scr, /const scanAgain = useCallback/)));
-  check('a new page starts the list afresh: filters, search and ticks', /if \(movedDocument\) d\.files = newFilesView\(d\.allImages\)/.test(block(scr, /onPage: \(id, e\) =>/)) && /d\.files = newFilesView\(d\.allImages\)/.test(block(scr, /onLoadError: \(id, e\) =>/)));
+  check('a new page starts the list afresh: filters, search and ticks', /if \(movedDocument\) d\.files = newFilesView\(d\.allImages && d\.files\.showSmall\)/.test(block(scr, /onPage: \(id, e\) =>/)) && /d\.files = newFilesView\(d\.allImages && d\.files\.showSmall\)/.test(block(scr, /onLoadError: \(id, e\) =>/)));
   check('the end of private browsing forgets every address whose size was looked up', (scr.match(/endPrivateSiteChoices\(\);\s*clearFoundSizes\(\);/g) ?? []).length === 2 && (scr.match(/endPrivateSiteChoices\(\);/g) ?? []).length === 2);
   check('the screen passes the new props', /onScanAgain=/.test(scr) && /onUndo=/.test(scr));
   const copy = await import('../constants/copy.ts');

@@ -1117,7 +1117,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
           // Only a real move forgets what was cleared. A #fragment change (a player that rewrites it) is the same page.
           if (movedDocument) d.dismissed = new Set();
           if (movedDocument) d.refusedDevices = undefined;
-          if (movedDocument) d.files = newFilesView(d.allImages);
+          if (movedDocument) d.files = newFilesView(d.allImages && d.files.showSmall);
         }
         // A title that arrives after a file was found names that file's page, never another one.
         if (e.loading === false && e.title) d.found = fillPageTitle(d.found, e.url, e.title);
@@ -1172,7 +1172,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         d.found = [];
         d.playing = null;
         d.dismissed = new Set();
-        d.files = newFilesView(d.allImages);
+        d.files = newFilesView(d.allImages && d.files.showSmall);
         d.hint = 'idle';
       }),
     onReloadState: (id, e) => {
