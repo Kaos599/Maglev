@@ -24,6 +24,7 @@ MAIN = PKG + '/com.maglev.MainActivity'
 DEBUG_DIR = '/sdcard/Android/data/' + PKG + '/files/debug'
 SESSION_DIR = '/data/data/' + PKG + '/files/session'
 SAVE_DIR = '/sdcard/Download/Maglev'
+ASK_DUMP = 'am broadcast -a %s.DEBUG_DUMP -n %s/com.maglev.engine.debug.DebugDumpReceiver' % (PKG, PKG)
 KB, MB = 1024, 1024 * 1024
 BLOCK = 16 * KB
 KEYS_AT_ONCE = 16
@@ -784,7 +785,11 @@ class Phone:
 
     def state(self):
         """The debug dump, or None when no new one came."""
-        self.sh('am broadcast -a %s.DEBUG_DUMP -n %s/com.maglev.engine.debug.DebugDumpReceiver' % (PKG, PKG))
+        self.sh(ASK_DUMP)
+        return self.new_dump()
+
+    def new_dump(self):
+        """The dump that was asked for just now."""
         end = time.monotonic() + 8
         while time.monotonic() < end:
             got = read_json(self.sh('cat %s/state.json 2>/dev/null' % DEBUG_DIR))
@@ -855,7 +860,10 @@ class Phone:
         self.tap('Start', 60)
 
     def share(self, url):
-        self.sh('am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT %s -n %s' % (shlex.quote(url), MAIN))
+        self.sh(self.share_line(url))
+
+    def share_line(self, url):
+        return 'am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT %s -n %s' % (shlex.quote(url), MAIN)
 
     def open_page(self, url, files, route='/browse'):
         """Opens a page in Maglev's browser and waits until that page's Files list has found this many. route: /browser is
@@ -7833,16 +7841,254 @@ def update_the_lists(run, name, new_apk, changed):
     picture(run, 'ad-' + ('changed' if changed else 'untouched'), 'HaGeZi Pro after the update, ' + name)
 
 
+# ---- a link that arrives while another one is being added, since 1.8
+
+START = re.compile('^Start$')
+
+
+def links_while_adding(run):
+    """A link shared while the one before is being added stays on screen, and a failed add is never silent"""
+    p = run.phone
+    try:
+        # With Android's animations off the button of Add a link does not turn into a bar, and the screen closes sooner than
+        # on a phone. The next link has to meet that moment.
+        for scale in ('transition_animation_scale', 'animator_duration_scale'):
+            p.sh('settings put global %s 1' % scale)
+        for gap in ('0.2', '0.6', '1.5'):
+            for kind in ('file', 'torrent'):
+                run.part('a %s shared %s s after Start' % (kind, gap), link_while_adding, gap, kind)
+        run.part('two taps on Start', two_taps_on_start)
+        run.part('two taps on Back', two_taps_on_back)
+        for kind in ('file', 'torrent'):
+            run.part('a failed add, then a ' + kind, failed_add_then_a_link, kind)
+    finally:
+        for scale in ('transition_animation_scale', 'animator_duration_scale'):
+            p.sh('settings put global %s 0' % scale)
+    run.part('nothing else going on', plain_add_closes)
+
+
+def at_rest(p, want):
+    """The control once two readings give it the same place: the screen may still slide in, or a line above it may come."""
+    last = [None]
+
+    def still():
+        node, before = p.find(want), last[0]
+        last[0] = node and node.box
+        return node if node and node.box == before else None
+    return p.wait(still, 90, '%r at rest' % label_of(want), every=0.3)
+
+
+def open_first(run, name, size=2 * MB):
+    """Shares a file of the lane into Maglev. Gives the file and the Start button of its Add a link screen."""
+    p = run.phone
+    f = run.server.add('lane-ae-%s-first.zip' % name, size, kind='application/zip')
+    p.share(run.server.url(f))
+    return f, at_rest(p, START)
+
+
+def next_link(run, name, kind):
+    """The link of the second share, what its screen shows once it is there, and that screen's route. A .torrent link opens
+    another screen than a file, and its files show with no peer at all."""
+    s, stem = run.server, 'lane-ae-%s-next' % name
+    if kind == 'file':
+        f = s.add(stem + '.zip', 2 * MB, kind='application/zip')
+        return f, s.url(f), re.compile(re.escape(stem)), '/add-download'
+    s.pages['/announce-ae'] = ('text/plain', bencode({'interval': 60, 'peers': b''}))
+    s.pages['/t/%s.torrent' % stem] = ('application/x-bittorrent', torrent(stem + '.bin', file_bytes(stem, 0, MB), [s.base + '/announce-ae']))
+    return None, '%s/t/%s.torrent' % (s.base, stem), re.compile(re.escape(stem)), '/add-torrent'
+
+
+def rows_like(p, stem):
+    return [brief(d) for d in p.rows() if str(d.get('name')).startswith(stem)]
+
+
+def link_while_adding(run, gap, kind):
+    p, name = run.phone, '%s-%s' % (gap.replace('.', '-'), kind)
+    what = 'a %s %s s after Start' % (kind, gap)
+    clean_start(p)
+    first, start = open_first(run, name)
+    then, link, shows, route = next_link(run, name, kind)
+    # In one command on the phone, so adb adds nothing to the wait. Starting `am` still takes a moment of its own.
+    before = p.shot('tap Start ' + what)
+    p.sh('input tap %d %d; sleep %s; %s' % (*start.middle, gap, p.share_line(link)))
+    p.step('tap Start and share the next link', screen=before)
+    try:
+        p.see(shows, 60)
+        arrived = True
+    except Failed:
+        arrived = False
+    time.sleep(6)  # the longest a screen that is done waits before it closes, so a late close has come by now
+    now = route_of(p)
+    picture(run, 'ae-' + name, 'the screen after ' + what)
+    run.check(arrived and now == route and p.offered(shows, 20), what + ': the new link is on screen and stays', 'on %s, seen before: %s' % (now, arrived))
+    p.wait_row(lambda d: d['state'] == 'finished', 60, 'finished ' + first.name, name=first.name)
+    run.check_file(first)
+    if now != route:
+        return
+    if then:
+        asked = [[r['t'] for r in f.requests] for f in (first, then)]
+        run.note('%s: the server was asked for the next link %.1f s after the first request for the download' % (what, min(asked[1]) - min(t for t, r in zip(asked[0], first.requests) if not r['head'] and not r['probe'])))
+        p.tap(START)
+        p.wait_row(lambda d: d['state'] == 'finished', 60, 'finished ' + then.name, name=then.name)
+        run.check_file(then)
+        run.check(closed(p), what + ': the screen of the new link closes after its own Start', route_of(p))
+    else:
+        p.tap('Go back')
+        run.check(closed(p), what + ': Back leads to Transfers, the finished screen is not left under it', route_of(p))
+
+
+def closed(p, seconds=15):
+    try:
+        return p.wait(lambda: route_of(p).startswith('/(tabs)'), seconds, 'closed screen')
+    except Failed:
+        return False
+
+
+def two_taps(run, node):
+    """Two taps a few milliseconds apart, so the second one comes before the screen has changed. Two `input` commands can't
+    do that: each takes most of a second to start. Android's monkey plays both from one script."""
+    p, path = run.phone, '/data/local/tmp/lane-taps'
+    script = 'type= raw events\ncount= 2\nspeed= 1.0\nstart data >>\n' + 'Tap(%d,%d)\n' % node.middle * 2
+    before = p.shot('two taps')
+    said = p.sh('printf %%s %s > %s; monkey -f %s 1' % (shlex.quote(script), path, path))
+    if 'Events injected' in said:
+        p.step('two taps at once', screen=before)
+        return
+    run.note('monkey did not play the two taps, so they came as two commands: ' + said.strip()[-200:])
+    p.sh('input tap %d %d; input tap %d %d' % (node.middle * 2))
+
+
+def two_taps_on_start(run):
+    p = run.phone
+    clean_start(p)
+    f, start = open_first(run, 'twice')
+    two_taps(run, start)
+    p.wait_row(lambda d: d['state'] == 'finished', 60, 'finished ' + f.name, name=f.name)
+    time.sleep(3)  # a second download would be in the list by now
+    rows, files = rows_like(p, 'lane-ae-twice'), p.saved('lane-ae-twice*')
+    run.check(len(rows) == 1 and len(files) == 1, 'two taps on Start download the file once', '%s; %s' % (rows, files))
+    run.check(closed(p), 'two taps on Start: the screen closes', route_of(p))
+    run.check_file(f)
+
+
+def two_taps_on_back(run):
+    p = run.phone
+    clean_start(p)
+    p.action('open', {'route': '/settings'})
+    under = route_of(p)
+    if not under.endswith('/settings'):
+        raise Failed('Settings did not open: ' + under)
+    f, _ = open_first(run, 'back')
+    run.check(route_of(p) == '/add-download', 'the link opens Add a link over Settings', route_of(p))
+    two_taps(run, at_rest(p, 'Go back'))
+    closed(p)
+    time.sleep(2)
+    # A second close would take the Settings tab too, and Transfers would be there.
+    run.check(route_of(p) == under, 'two taps on Back close Add a link and nothing behind it', '%s, before %s' % (route_of(p), under))
+    picture(run, 'ae-back', 'Settings after two taps on Back in Add a link')
+    run.check(not rows_like(p, f.name), 'Back adds nothing')
+
+
+def failed_add_then_a_link(run, kind):
+    """The start fails while another app is in front, and the next link comes with the person. The download folder is a file
+    for that moment, so Maglev can't make the folder for the type and refuses the start."""
+    p = run.phone
+    said = re.compile("^Couldn't start this download\\.")
+    away = SAVE_DIR + '-lane-away'
+    heard = False
+    # The notice stays for four seconds, and a slow emulator can take longer to read its screen: so three tries.
+    for turn in range(1, 4):
+        name = 'fail-%s-%d' % (kind, turn)
+        clean_start(p)
+        p.action('set_setting', {'key': 'storage.sortByType.enabled', 'value': True})
+        p.sh('mkdir -p ' + SAVE_DIR)
+        first, _ = open_first(run, name)
+        then, link, shows, route = next_link(run, name, kind)
+        p.sh('input keyevent KEYCODE_HOME')
+        p.wait(lambda: p.front() != PKG, 20, 'home screen')
+        p.sh('mv %s %s && echo lane > %s' % (SAVE_DIR, away, SAVE_DIR))
+        try:
+            # What a tap right before leaving does. No answer is waited for: the timers of an app in the back stand still.
+            p.action('press', {'button': 'Start'}, must=False, seconds=4)
+        finally:
+            p.sh('[ -d {1} ] && rm {0} && mv {1} {0}'.format(SAVE_DIR, away))
+        if p.front() == PKG:
+            raise Failed('Maglev came to the front before the next link')
+        p.share(link)
+        nodes = []
+
+        def told():
+            nonlocal nodes
+            nodes = p.nodes() or nodes
+            # The words also stand on the screen of the failed one, until the next link has taken it.
+            return p.find(said, nodes) and not p.find(re.compile(re.escape(first.name[:-4])), nodes)
+        try:
+            heard = bool(p.wait(told, 10, 'notice of the failed start', every=0.2))
+        except Failed:
+            pass
+        picture(run, 'ae-' + name, 'a %s shared after a start that failed in the back' % kind, settle=0)
+        if rows_like(p, first.name):
+            raise Failed('the start did not fail: %s' % rows_like(p, first.name))
+        if heard:
+            break
+        p.step('no notice was read in try %d: %s' % (turn, labels(nodes)[:12]))
+    run.check(heard, 'after a failed start in the back, a %s that comes next does not hide the failure' % kind, 'last read: %s' % labels(nodes)[:12])
+    time.sleep(6)
+    run.check(route_of(p) == route and p.offered(shows, 30), 'the new link is on screen', route_of(p))
+    run.check(not p.find(said), 'and its screen keeps no word of the failure', labels(p.nodes() or [])[:12])
+    if then:
+        p.tap(START)
+        p.wait_row(lambda d: d['state'] == 'finished', 60, 'finished ' + then.name, name=then.name)
+        run.check_file(then)
+
+
+def plain_add_closes(run):
+    """With no other link a finished screen waits for nothing. A screen that waits for a link does so for a second at least, so
+    one try in which it is gone sooner settles it. On a slow emulator every answer can come too late for that; then it counts
+    only against Maglev when most tries saw the screen still open."""
+    p, tries = run.phone, []
+    clean_start(p)
+    for turn in range(1, 6):
+        f, start = open_first(run, 'plain-%d' % turn, 100 * KB)
+        raw = p.sh('input tap %d %d; echo at $EPOCHREALTIME; sleep 0.1; %s' % (*start.middle, ASK_DUMP))
+        tapped = re.search(r'^at (\d+\.\d+)', raw, re.M)
+        if not tapped:
+            raise Failed('the phone does not say what time it is: ' + raw[:200])
+        # Every dump says when it was made, by the clock of the phone, so how long adb takes does not count.
+        open_at, end, dump = [], time.monotonic() + 15, p.new_dump()
+        while True:
+            ui = (dump or {}).get('ui') or {}
+            after = round((ui.get('at') or 0) / 1000 - float(tapped[1]), 2)
+            if after > 0 and str(ui.get('route')).startswith('/(tabs)'):
+                break
+            if after > 0:
+                open_at.append(after)
+            if time.monotonic() > end:
+                raise Failed('Add a link is still open 15 s after Start: %s' % ui.get('route'))
+            dump = p.state()
+        tries.append((open_at, after))
+        p.wait_row(lambda d: d['state'] == 'finished', 60, 'finished ' + f.name, name=f.name)
+        if after < 1:
+            break
+    quick = tries[-1][1] < 1
+    detail = 'seconds after the tap at which it was seen open, and gone: %s' % tries
+    if quick or sum(bool(open_at) for open_at, _ in tries) > 2:
+        run.check(quick, 'a plain add closes its screen in under a second', detail)
+    else:
+        run.check(True, 'a plain add closes its screen')
+        run.note('this emulator answers too slowly to tell whether a plain add closes in under a second; ' + detail)
+
+
 SCENARIOS = {'a': first_run, 'b': pause_kill_resume, 'c': start_over_ignoring_ranges, 'd': keep_both, 'e': reboot_in_the_middle,
              'f': open_folder, 'g': sd_card, 'h': large_text, 'i': browser_media, 'j': private_trackers, 'k': pictures,
              'l': tab_names, 'm': files_list, 'n': links_with_a_space, 'o': five_hundred, 'p': video_pages,
              'q': link_hand_offs, 'r': update_from_old, 's': found_button,
              't': pages_and_apps, 'u': cookies_and_sign_ins, 'v': continue_after_a_check, 'w': failed_add, 'x': saving_and_filling, 'y': saved_passwords_page, 'z': nothing_leaks, 'c2': post_pictures,
-             'aa': boost_and_heat, 'ab': ad_blocking, 'ac': filter_lists, 'ad': lists_after_update}
+             'aa': boost_and_heat, 'ab': ad_blocking, 'ac': filter_lists, 'ad': lists_after_update, 'ae': links_while_adding}
 # They take the new build off the phone first, so each runs alone, and only with an old APK.
 ALONE = ('r', 'ad')
 # Minutes a scenario can take beyond the 14 that are left after --minutes. It has to start that much sooner, or first.
-LONGER = {'ab': 14, 'ac': 12, 'ad': 12, 'o': 24, 's': 10, 't': 8, 'u': 12, 'v': 12, 'x': 20, 'y': 20, 'z': 18}
+LONGER = {'ab': 14, 'ac': 12, 'ad': 12, 'ae': 10, 'o': 24, 's': 10, 't': 8, 'u': 12, 'v': 12, 'x': 20, 'y': 20, 'z': 18}
 
 
 def in_order(ids):
