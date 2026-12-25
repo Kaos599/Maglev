@@ -29,9 +29,11 @@ pub struct SignedIn {
 /// The status at `url`, after any redirect, and who asks there. One small request without a password.
 async fn who_asks(client: &Client, url: &str, hdrs: &LinkHeaders) -> Result<(u16, Option<Asking>), EngineError> {
     let first = hdrs.apply(client.get(url).header(ACCEPT_ENCODING, "identity").header(RANGE, "bytes=0-0"), url);
-    let resp = send_following(client, first, &hdrs.picker(url)).await.map_err(|_| probe_error(ProbeFail::Net))?;
+    let mut resp = send_following(client, first, &hdrs.picker(url)).await.map_err(|_| probe_error(ProbeFail::Net))?;
     let status = resp.status().as_u16();
-    Ok((status, if status == 401 { asking(resp.url(), resp.headers()) } else { None }))
+    // A check that a person is there can name the area too, and takes no password.
+    let asks = status == 401 && !is_check(&mut resp).await;
+    Ok((status, if asks { asking(resp.url(), resp.headers()) } else { None }))
 }
 
 impl Downloads {

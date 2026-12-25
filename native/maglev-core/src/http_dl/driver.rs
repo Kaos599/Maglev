@@ -1682,6 +1682,13 @@ fn read_headers(h: &HeaderMap) -> Headers {
     }
 }
 
+/// Is this answer a site's check that a person is there, by its header or by the marks of its page?
+pub(super) async fn is_check(resp: &mut reqwest::Response) -> bool {
+    let (status, mut headers) = (resp.status().as_u16(), read_headers(resp.headers()));
+    session::mark_check(resp, status, &mut headers).await;
+    headers.check
+}
+
 /// Hosts the download client never sends through the user's proxy (see `build_client_with`).
 const LOOPBACK_DIRECT: &str = "127.0.0.1";
 

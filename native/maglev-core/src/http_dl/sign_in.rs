@@ -2,10 +2,10 @@
 //!
 //! A request never carries it by itself. `redirect::follow` sends every request without it, and only when the server at
 //! the address the password is saved for answers 401 and names the same area does `answer` send that one request again
-//! with it. So a redirect to another host, port or scheme, or to another area of the same server, gets nothing. One
-//! answer is on its way at a time, whatever the number of connections, and the first refusal ends the password: a wrong
-//! one reaches the site once for each tap and never by itself, so nothing here locks an account. States:
-//! `specs/link-downloads/SignIn.tla`.
+//! with it. So a redirect to another host, port or scheme, or to another area of the same server, gets nothing, and
+//! neither does a check that a person is there, which can name the area too. One answer is on its way at a time, whatever
+//! the number of connections, and the first refusal ends the password: a wrong one reaches the site once for each tap and
+//! never by itself, so nothing here locks an account. States: `specs/link-downloads/SignIn.tla`.
 //!
 //! It lives in memory only (`Live::sign_in`), and its text form says nothing.
 //!
@@ -19,6 +19,7 @@ use reqwest::{Request, Response, Url};
 use tokio::sync::Mutex;
 
 use super::client::Client;
+use super::driver::is_check;
 
 /// What the site has said to this password.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -81,8 +82,11 @@ impl SignIn {
 
     /// The answer to `resp`, when that is the 401 this password is for: `asked` once more, with it. `None` leaves the
     /// 401 as it is. The caller goes on from `asked`, which never held the password, so no later hop can carry it.
-    pub(super) async fn answer(&self, client: &Client, asked: &Request, resp: &Response) -> reqwest::Result<Option<Response>> {
+    pub(super) async fn answer(&self, client: &Client, asked: &Request, resp: &mut Response) -> reqwest::Result<Option<Response>> {
         if resp.status().as_u16() != 401 || asked.headers().contains_key(AUTHORIZATION) || !self.fits(asked.url(), resp.headers()) {
+            return Ok(None);
+        }
+        if is_check(resp).await {
             return Ok(None);
         }
         // Held until the site has answered, so the other connections wait and none sends a password that was just refused.

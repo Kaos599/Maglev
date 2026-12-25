@@ -238,7 +238,7 @@ async fn follow(
         }
         // `sent` stays the request without the password, so the next hop can't carry it.
         if let Some(s) = &picker.sign_in {
-            if let Some(answered) = s.answer(client, &sent, &resp).await.map_err(SendError::Http)? {
+            if let Some(answered) = s.answer(client, &sent, &mut resp).await.map_err(SendError::Http)? {
                 resp = answered;
             }
         }

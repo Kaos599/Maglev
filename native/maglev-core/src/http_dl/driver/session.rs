@@ -37,9 +37,17 @@ const BUSY_WAIT: Duration = Duration::from_secs(30);
 const BUSY_LEAST: Duration = Duration::from_secs(5);
 const NOT_NOW: &str = "This download can't be asked again with that session";
 
+/// What `mark_check` found in a page, kept with the answer: the page can be read only once, and a saved password asks first.
+#[derive(Clone, Copy)]
+struct Looked(bool);
+
 /// Marks an answer whose page is a known check. Only an answer that is a web page is read, and none of it is kept: a
 /// page is never the file, so nothing else wants its body.
 pub(super) async fn mark_check(resp: &mut reqwest::Response, status: u16, h: &mut Headers) {
+    if let Some(Looked(check)) = resp.extensions().get::<Looked>().copied() {
+        h.check = check;
+        return;
+    }
     if h.check || !matches!(status, 200 | 401 | 403 | 429 | 503) || !crate::http_dl::rules::is_page(h.content_type.as_deref()) {
         return;
     }
@@ -55,6 +63,7 @@ pub(super) async fn mark_check(resp: &mut reqwest::Response, status: u16, h: &mu
     .await;
     start.truncate(MARKS_IN);
     h.check = crate::http_dl::rules::is_check_page(&String::from_utf8_lossy(&start));
+    resp.extensions_mut().insert(Looked(h.check));
 }
 
 /// Did the browser find this link as a file on a page? A page in its place is then worth one look by you; a link you
