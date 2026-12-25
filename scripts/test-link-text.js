@@ -332,6 +332,12 @@ async function main() {
     const adds = read(`${SHARE_KT}/QuickShareAdd.kt`);
     check('the card asks the date only after a refusal', /if \(refused\(probe\) && LinkText\.expired\(url, System\.currentTimeMillis\(\)\)\) Answer\.Expired/.test(adds));
     check('the card says so, with Paste another link', /info\.expired && e == null -> CardState\([\s\S]{0,240}LINK_EXPIRED_BODY[\s\S]{0,120}PASTE_ANOTHER[\s\S]{0,120}info\.plan == null/.test(act) && /QuickShareAdd\.Answer\.Expired ->/.test(act));
+    // Add without asking has no card yet, so the add itself has to say why it stopped.
+    const adding = adds.slice(adds.indexOf('    fun add('));
+    const finish = act.slice(act.indexOf('    private fun finishAdd('), act.indexOf('    private fun toast('));
+    const told = adding.indexOf('if (candidate?.expired == true) return Outcome(false, "CHECK_LINK", false, false, expired = true)');
+    check('an add without a card tells an expired link apart', told > 0 && told < adding.indexOf('candidate.name.isNullOrBlank()'));
+    check('its card then says Link expired too', /out\.code == "CHECK_LINK"[\s\S]*?if \(out\.expired\) info = QuickShareAdd\.Info\(null, null, null, null, expired = true\)\s+render\(\)/.test(finish));
   }
 
   if (failed) {

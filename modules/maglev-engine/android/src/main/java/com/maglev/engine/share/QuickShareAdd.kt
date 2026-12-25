@@ -49,6 +49,8 @@ object QuickShareAdd {
         val serviceBlocked: Boolean,
         val blockedFile: Info? = null,
         val repaired: Boolean = false,
+        /** With CHECK_LINK: the server refused the link and its own date has passed ([Info.expired]). */
+        val expired: Boolean = false,
     )
 
     /** Starts the engine from Rust's saved config when this process has no engine yet. True when it is running. */
@@ -320,6 +322,7 @@ object QuickShareAdd {
                 knownInfo?.name != null -> knownInfo
                 else -> inspect(cls, null)
             }
+            if (candidate?.expired == true) return Outcome(false, "CHECK_LINK", false, false, expired = true)
             if (candidate == null || candidate.name.isNullOrBlank()) return Outcome(false, "CHECK_LINK", false, false)
             if (candidate.queueOnly && !paused) {
                 return Outcome(false, "CHECK_LINK", false, false, blockedFile = candidate)

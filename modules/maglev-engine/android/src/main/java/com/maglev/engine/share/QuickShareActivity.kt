@@ -1031,6 +1031,7 @@ class QuickShareActivity : Activity() {
                 loaded = true
                 existing = if (out.duplicate) QuickShareAdd.Existing(0) else null
                 checkLink = !out.duplicate
+                if (out.expired) info = QuickShareAdd.Info(null, null, null, null, expired = true)
                 render()
             }
             out.duplicate -> {
