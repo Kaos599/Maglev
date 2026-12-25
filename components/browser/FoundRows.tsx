@@ -44,6 +44,7 @@ export interface FoundRowsProps extends RowHandlers {
   header?: React.JSX.Element;
   /** Comes after the last row. */
   footer?: React.JSX.Element;
+  /** The list was scrolled or took focus. */
   onTouch: () => void;
 }
 
@@ -97,7 +98,6 @@ export function FoundRows({ shown, nameOf, transfers, playingIds, refused, picke
       maxToRenderPerBatch={6}
       windowSize={5}
       onViewableItemsChanged={onViewable}
-      onTouchStart={onTouch}
       onScrollBeginDrag={onTouch}
       onFocus={onTouch}
       // The first tap on a row counts while the search keyboard is up.

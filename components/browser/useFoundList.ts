@@ -11,7 +11,7 @@ import { fileTypeOf, listFiles, lookupsLeft, notForSelectAll, type FilesView, ty
 import { foundRowName } from './foundRowText';
 import { lookUpSize, sizeSettled, useKnownFiles } from './useFoundSize';
 
-/** How long the first sizes get before the list settles into its order. */
+/** How long the first sizes get before the list is sorted by them. */
 const SETTLE_MS = 1500;
 /** Rows that fit on a tall screen: their sizes are worth waiting for. */
 const FIRST_SCREEN = 10;
@@ -46,20 +46,23 @@ export function useFoundList({ visible, items: live, view, transfers, userAgent 
   const { filesSort: sort, hideSmallFiles, nameFilesAfterPage } = prefs;
   const hiding = hideSmallFiles && !showSmall;
 
-  // Each opening, new page and Scan again sorts afresh, once more when the first sizes are in or SETTLE_MS is over
-  // ('rest'), and a last time when all planned sizes are in ('done').
+  // Each opening, new page and Scan again sorts afresh, and once more when the sizes are in or SETTLE_MS is over. That
+  // is the only sort nobody asks for: it is dropped when the person does anything first, and later sizes only offer
+  // "Sort again".
   const [round, setRound] = useState(0);
-  const [settling, setSettling] = useState<'first' | 'rest' | 'done'>('done');
-  const [touched, setTouched] = useState(false);
+  const [settling, setSettling] = useState(false);
   const opening = visible ? asked : null;
   const [opened, setOpened] = useState<typeof opening>(null);
+  const [seen, setSeen] = useState(view);
   if (opened !== opening) {
     setOpened(opening);
-    if (opening) {
-      setRound((r) => r + 1);
-      setSettling('first');
-      setTouched(false);
-    }
+    setSeen(view);
+    setSettling(opening !== null);
+    if (opening) setRound((r) => r + 1);
+  } else if (seen !== view || (settling && reader)) {
+    // A chip, a filter, the search or a tick; and with a screen reader on, moving rows would lose its place.
+    setSeen(view);
+    setSettling(false);
   }
 
   const nameOf = useMemo(() => {
@@ -116,28 +119,24 @@ export function useFoundList({ visible, items: live, view, transfers, userAgent 
   // Sizes a limit still waits for.
   const checking = visible && sizeLimited && items.some((i) => (!filters.types.size || filters.types.has(fileTypeOf(i))) && !sizeSettled(i));
 
-  // ---- sorts by itself: only while nobody has touched, scrolled or focused the list ----
-  const noteTouch = useCallback(() => setTouched(true), []);
+  // ---- the one timed sort. A list that opens empty waits for its first files. ----
+  const noteTouch = useCallback(() => setSettling(false), []);
+  const waiting = settling && items.length > 0;
+  const sizesIn = waiting && planned.size === 0 && list.shown.slice(0, FIRST_SCREEN).every((i) => lookupOf(i) === 'done');
+  const sortDue = useRef(outOfDate);
+  sortDue.current = outOfDate;
   useEffect(() => {
-    if (!opening) return;
-    const t = setTimeout(() => setSettling((now) => (now === 'first' ? 'rest' : now)), SETTLE_MS);
+    if (!waiting) return;
+    const settle = () => {
+      setSettling(false);
+      if (sortDue.current) setRound((r) => r + 1);
+    };
+    if (sizesIn) return settle();
+    const t = setTimeout(settle, SETTLE_MS);
     return () => clearTimeout(t);
-  }, [opening]);
-  const sizesIn = settling !== 'done' && items.length > 0 && planned.size === 0 && list.shown.slice(0, FIRST_SCREEN).every((i) => lookupOf(i) === 'done');
-  useEffect(() => {
-    if (sizesIn) setSettling('done');
-  }, [sizesIn]);
-  const settledTo = useRef(settling);
-  useEffect(() => {
-    const before = settledTo.current;
-    settledTo.current = settling;
-    // With a screen reader on, moving rows would lose its place: "Sort again" is offered instead.
-    if (settling !== before && settling !== 'first' && visible && outOfDate && !touched && !reader) setRound((r) => r + 1);
-    // Only the end of a wait sorts; everything else is read at that moment.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [settling]);
-  // Until the last of those sorts a late size needs no button, unless that sort will not come. New files always do.
-  const stale = outOfDate && (settling === 'done' || touched || reader || (settling === 'rest' && list.held.fresh > 0));
+  }, [waiting, sizesIn]);
+  // While that sort is still to come, the list needs no button.
+  const stale = outOfDate && !settling;
 
   // ---- read aloud: the count after the person changed something, and new files once ----
   const count = useRef({ shown: 0, total: 0 });

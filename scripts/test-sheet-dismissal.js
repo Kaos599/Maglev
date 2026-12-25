@@ -136,7 +136,7 @@ async function scenario(action) {
 })();
 
 /** Render the real sheet tree without a native window. The keyboard covers 200 of 360 dp. */
-function sheet(variant, bottom, keyboard, reduce, order) {
+function sheet(variant, bottom, keyboard, reduce, order, props) {
   const source = read('components/ui/Sheet.tsx') + '\nexport {SheetContent};';
   const code = ts.transpileModule(source, {
     fileName: 'Sheet.tsx',
@@ -150,7 +150,7 @@ function sheet(variant, bottom, keyboard, reduce, order) {
     useSafeAreaInsets: () => ({ top: 24, bottom }), useKeyboardInset: () => ({ inset: keyboard }),
     useWindowDimensions: () => ({ height: 360, width: 320, fontScale: 2 }),
     Platform: { OS: 'android' }, useMotion: () => ({ disabled: reduce, base: 180 }),
-    spacing: { sm: 8, md: 12, lg: 16, xl: 20 }, type: { size: {} }, radius: {},
+    spacing: { xs: 4, sm: 8, md: 12, lg: 16, xl: 20 }, type: { size: {} }, radius: {},
     StyleSheet: { create: v => v }, OverlayScope: {}, ScrollView: 'scroll', Modal: 'modal',
     useAnimatedStyle: noop, useSharedValue: value => ({ value }), usePanGesture: config => config,
     shouldDismissSheet: () => true, scheduleOnRN: fn => fn(), withTiming: x => x, withSpring: x => x,
@@ -171,7 +171,7 @@ function sheet(variant, bottom, keyboard, reduce, order) {
     slot = 0;
     effects.length = 0;
     const tree = exports.SheetContent({
-      visible, title: 'Title', variant, testID: 'card', children: 'body', footer: 'actions',
+      visible, title: 'Title', variant, testID: 'card', children: 'body', footer: 'actions', ...props,
       onClose: () => closes++, onUnmounted: () => unmounted++,
     });
     for (const effect of effects) effect();
@@ -182,6 +182,7 @@ function sheet(variant, bottom, keyboard, reduce, order) {
     return [node, ...(node?.children ?? []).flatMap(nodes)];
   }
   const all = nodes(tree);
+  if (props) return all;
   const pan = all.find(n => n?.gesture).gesture;
   if (order) {
     const cancel = () => pan.onDeactivate({ canceled: true, velocityY: 1000 });
@@ -222,3 +223,21 @@ console.log('PASS keyboard, insets, scroll boundaries, Back and drag with and wi
 
 for (const order of ['before', 'after', 'update', 'release']) sheet('floating', 32, 0, false, order);
 console.log('PASS Back during header drag keeps the exit animation until unmount');
+
+{
+  // Text that changes while the sheet is open: at 320 dp and 200 percent a long line must not push what is under it.
+  const header = (subtitle, steadyHeader) => {
+    const all = sheet('docked', 32, 0, false, undefined, { subtitle, steadyHeader, fixedHeight: true });
+    const text = (words) => all.find(n => n?.children?.length === 1 && n.children[0] === words);
+    const block = all.find(n => n?.children?.includes?.(text('Title')));
+    return { title: text('Title'), subtitle: subtitle && text(subtitle), room: [block.style].flat(9).find(s => s?.minHeight)?.minHeight };
+  };
+  const short = header('2 selected', true), long = header('25 selected, 3 not shown · over 460 MB', true);
+  assert.ok(short.room > 0, 'a steady header keeps room for its text');
+  assert.equal(long.room, short.room);
+  assert.equal(header(undefined, true).room, short.room);
+  assert.deepEqual([long.title.numberOfLines, long.title.adjustsFontSizeToFit, long.subtitle.numberOfLines, long.subtitle.adjustsFontSizeToFit], [1, true, 2, true]);
+  const other = header('2 selected', undefined);
+  assert.deepEqual([other.room, other.title.numberOfLines, other.subtitle.numberOfLines, other.subtitle.adjustsFontSizeToFit], [undefined, undefined, undefined, undefined]);
+  console.log('PASS a steady header has one height for every text, and other sheets wrap as before');
+}

@@ -40,23 +40,20 @@ export type Lookup = 'done' | 'asking' | 'later';
 type LookupOf = (item: FoundItem) => Lookup;
 
 /** Places under "Largest", first to last. */
-const PLACE = { unknownVideo: 0, known: 1, asking: 2, laterVideo: 3, later: 4, unknown: 5 } as const;
+const PLACE = { unknownVideo: 0, known: 1, asking: 2, later: 3, unknown: 4 } as const;
 
 /**
- * `items` in the order they were found. Largest: streams without a size and videos whose size nobody would tell first
- * (the video wanted is often one of them), then known sizes, then the files not measured yet in page order, then the
- * other unknowns. "Not measured yet" is not "unknown": put on top, those files would push the measured ones off the
- * screen while the answers come in. Ties: newest found first.
+ * `items` in the order they were found. Largest: streams without a size and videos whose size nobody would tell, or
+ * nobody will ask for (on mobile data), first: the video wanted is often one of them. Then known sizes, then the files
+ * whose size is on its way in page order, then the other files. "On its way" is not "unknown": put on top, those files
+ * would push the measured ones off the screen while the answers come in. Ties: newest found first.
  */
 export function sortFiles(items: readonly FoundItem[], sort: FileSort, sizeOf: SizeOf, nameOf: (item: FoundItem) => string, lookup: LookupOf = () => 'done'): FoundItem[] {
   const placeOf = (item: FoundItem, size: number): number => {
     if (size > 0) return PLACE.known;
-    if (item.stream) return PLACE.unknownVideo;
-    const video = item.kind === 'video';
     const state = lookup(item);
-    if (state === 'done') return video ? PLACE.unknownVideo : PLACE.unknown;
-    if (state === 'asking') return PLACE.asking;
-    return video ? PLACE.laterVideo : PLACE.later;
+    if (item.stream || (item.kind === 'video' && state !== 'asking')) return PLACE.unknownVideo;
+    return state === 'asking' ? PLACE.asking : state === 'later' ? PLACE.later : PLACE.unknown;
   };
   const rows = items.map((item, index) => {
     const size = sizeOf(item) ?? 0;
@@ -186,7 +183,8 @@ export function selectedText(picked: readonly FoundItem[], hidden: number, sizeO
   const t = batchTotals(picked, sizeOf);
   const count = [foundTray.selectedLabel(n), n >= BATCH_CAP ? foundTray.selectedCap : '', hidden > 0 ? foundTray.selectedHidden(hidden) : ''].filter(Boolean).join(', ');
   if (t.knownCount === 0) return `${count} · ${foundTray.sizeUnknown}`;
-  return `${count} · ${formatBytes(t.knownBytes)}${t.unknownCount > 0 ? `, ${foundTray.plusUnknown}` : ''}`;
+  const size = formatBytes(t.knownBytes);
+  return `${count} · ${t.unknownCount > 0 ? foundTray.overSize(size) : size}`;
 }
 
 /** The line under the chips while no other message needs it: the order, then the filters. */
@@ -326,28 +324,29 @@ const NOT_FOR_SORT: ReadonlySet<FileType> = new Set(['image', 'subtitle']);
 
 /**
  * The files to look up in the background, in order (rows on screen ask for their own first). With a size limit:
- * every file of the chosen types. Sorted by size: no pictures, SORT_LOOKUP_CAP a page, and nothing on mobile data.
+ * every file of the chosen types. Sorted by size: no pictures, and nothing on mobile data.
  */
 export function lookupPlan(
   items: readonly FoundItem[],
-  o: { sort: FileSort; sizeLimited: boolean; types: ReadonlySet<FileType>; metered: boolean; asked: number },
+  o: { sort: FileSort; sizeLimited: boolean; types: ReadonlySet<FileType>; metered: boolean },
 ): FoundItem[] {
   const inOrder = (types: readonly FileType[]) => types.flatMap((type) => items.filter((i) => fileTypeOf(i) === type));
   if (o.sizeLimited) return inOrder(LOOKUP_TYPES.filter((t) => !o.types.size || o.types.has(t)));
   if (o.sort !== 'largest' || o.metered) return [];
-  return inOrder(LOOKUP_TYPES.filter((t) => !NOT_FOR_SORT.has(t))).slice(0, Math.max(0, SORT_LOOKUP_CAP - o.asked));
+  return inOrder(LOOKUP_TYPES.filter((t) => !NOT_FOR_SORT.has(t)));
 }
 
 /**
- * What is left of that plan. `asked` counts against the cap, but does not mean the size is known: an answer can be
- * forgotten (other pages needed the room), and then the file is asked about again.
+ * What is left of that plan, at most SORT_LOOKUP_CAP a page to sort by size. `asked` counts against the cap, but does
+ * not mean the size is known: an answer can be forgotten (other pages needed the room), and then the file is asked
+ * about again.
  */
 export function lookupsLeft(
   items: readonly FoundItem[],
   settled: (item: FoundItem) => boolean,
   asked: ReadonlySet<string>,
-  o: { sort: FileSort; sizeLimited: boolean; types: ReadonlySet<FileType>; metered: boolean },
+  o: Parameters<typeof lookupPlan>[1],
 ): FoundItem[] {
   let room = o.sizeLimited ? Infinity : SORT_LOOKUP_CAP - asked.size;
-  return lookupPlan(items.filter((i) => !settled(i)), { ...o, asked: -Infinity }).filter((i) => asked.has(i.id) || room-- > 0);
+  return lookupPlan(items.filter((i) => !settled(i)), o).filter((i) => asked.has(i.id) || room-- > 0);
 }

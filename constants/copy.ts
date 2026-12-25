@@ -753,7 +753,8 @@ export const foundTray = {
   selectedLabel: (n: string | number) => `${n} selected`,
   selectedHidden: (n: number) => `${n} not shown`,
   selectedCap: 'the most at once',
-  plusUnknown: 'plus files of unknown size',
+  /** The size of the ticked files when some of them have no known size. */
+  overSize: (size: string) => `over ${size}`,
   batchTitle: (n: string | number) => `Download ${n} files`,
   batchKnown: (size: string) => `${size} in total`,
   unknownSizes: (n: string | number) => (Number(n) === 1 ? '1 file has no known size, so it is not counted.' : `${n} files have no known size, so they are not counted.`),
