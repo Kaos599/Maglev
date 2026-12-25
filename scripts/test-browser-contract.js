@@ -791,7 +791,8 @@ function fakeStyle(text = '') {
     return out;
   };
   props = parse(text);
-  return {
+  const style = {
+    get length() { return props.size; },
     get cssText() { return [...props].map(([k, { v, p }]) => `${k}: ${v}${p ? ' !important' : ''};`).join(' '); },
     set cssText(css) { writes++; props = parse(css); },
     getPropertyValue: (k) => props.get(k)?.v ?? '',
@@ -799,20 +800,22 @@ function fakeStyle(text = '') {
     setProperty: (k, v, p) => { writes++; props.set(k, { v: tidy(k, v), p: p || '' }); },
     writes: () => writes,
   };
+  // The names by number, as a browser lists them.
+  return new Proxy(style, { get: (t, k) => (typeof k === 'string' && /^\d+$/.test(k) ? [...props.keys()][k] : t[k]) });
 }
 
-function styled(before, filter, passes = 3) {
+function styled(before, filters, passes = 3) {
   const src = read(`${BROWSER}/filters/CosmeticScripts.kt`);
   const hider = /private const val HIDER_BODY = """([\s\S]*?)"""/.exec(src);
   assert(hider, 'HIDER_BODY missing');
-  const fn = /(?:    var probe = null;\n)?    function applyStyle\(el, cssText\) \{[\s\S]*?\n    \}/.exec(hider[1]);
+  const fn = /    function sameStyle\(a, b\) \{[\s\S]*?    function applyStyle\(el, cssText\) \{[\s\S]*?\n    \}/.exec(hider[1]);
   assert(fn, 'applyStyle missing');
   const document = { createElementNS: () => ({ style: fakeStyle() }) };
   const applyStyle = vm.runInContext(`(function () { ${fn[0]}\nreturn applyStyle; })()`, vm.createContext({ document }));
   const el = { style: fakeStyle(before) };
-  for (let i = 0; i < passes; i++) applyStyle(el, filter);
+  for (let i = 0; i < passes; i++) for (const filter of [].concat(filters)) applyStyle(el, filter);
   // Something in the page that has no style of its own, such as an element of an unknown XML.
-  applyStyle({}, filter);
+  applyStyle({}, [].concat(filters)[0]);
   return { text: el.style.cssText, writes: el.style.writes() };
 }
 

@@ -133,6 +133,14 @@ object CosmeticScripts {
       }
       return els || [];
     }
+    function sameStyle(a, b) {
+      if (a.length !== b.length) return false;
+      for (var i = 0; i < a.length; i++) {
+        var p = a[i];
+        if (a.getPropertyValue(p) !== b.getPropertyValue(p) || a.getPropertyPriority(p) !== b.getPropertyPriority(p)) return false;
+      }
+      return true;
+    }
     // The browser's own parser works out what a filter's text changes, on an element that is in no page: a plain value
     // doesn't undo an !important one, and a style that is there already comes back as it was, so it isn't written again
     // on every pass, however the list spells it.
@@ -140,10 +148,8 @@ object CosmeticScripts {
     function applyStyle(el, cssText) {
       if (!cssText || !el.style) return;
       if (!probe) probe = document.createElementNS('http://www.w3.org/1999/xhtml', 'div');
-      var was = el.style.cssText;
-      probe.style.cssText = was + ';' + cssText;
-      var now = probe.style.cssText;
-      if (now !== was) el.style.cssText = now;
+      probe.style.cssText = el.style.cssText + ';' + cssText;
+      if (!sameStyle(probe.style, el.style)) el.style.cssText = probe.style.cssText;
     }
     function apply(f, els) {
       var act = f.action;
