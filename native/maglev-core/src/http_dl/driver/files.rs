@@ -121,8 +121,11 @@ fn finish_files_with(
         let part = part_path(&folder, &rec.name);
         if let publication::Whose::Own(own) = publication::whose(rec, &part) {
             own.delete();
-        } else if rec.stream.is_some() || rec.part_identity.is_none() {
-            // Stream parts and rows from older versions have no number. Kotlin has just read this file by its name.
+        } else if rec.stream.is_some()
+            || (publication::older_part(rec) && part.metadata().is_ok_and(|m| Some(m.len()) == rec.size))
+        {
+            // Stream parts and rows from older versions have no number. An older row's part goes only while its record still
+            // fits and it is whole: another app can have put a file there since Kotlin read it.
             let _ = std::fs::remove_file(&part);
         }
         let _ = std::fs::remove_file(sidecar_path(&folder, &rec.name));
@@ -461,6 +464,28 @@ mod tests {
         };
         publication::whole_record(&rec, &file).unwrap().save(&sidecar_path(&folder, name)).unwrap();
         (folder, rec)
+    }
+
+    #[test]
+    fn the_source_of_an_extracted_sound_goes_only_while_it_is_the_rows_own() {
+        for (at_the_name, stays) in [(&b"downloaded"[..], false), (&b"another app's file"[..], true)] {
+            let (folder, mut rec) = record("extracted-older");
+            rec.part_identity = None;
+            rec.resumable = true;
+            rec.validator = Some("\"v\"".into());
+            rec.mux_needed = true;
+            let (part, side) = (part_path(&folder, &rec.name), sidecar_path(&folder, &rec.name));
+            let mut older = publication::whole_record(&rec, &File::open(&part).unwrap()).unwrap();
+            older.tail = None;
+            older.save(&side).unwrap();
+            std::fs::write(&part, at_the_name).unwrap();
+            std::fs::write(folder.join(&rec.name), b"sound").unwrap();
+            finish_files(&mut rec).unwrap();
+            assert_eq!(part.exists(), stays);
+            assert!(!side.exists());
+            assert_eq!(rec.size, Some(5));
+            std::fs::remove_dir_all(folder).unwrap();
+        }
     }
 
     #[test]
