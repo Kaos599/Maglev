@@ -15,9 +15,10 @@
 //! - A 429 or 503 on a segment is a refusal: servers such as proof.ovh.net allow a few connections
 //!   per address and refuse the rest, then hold new connections for minutes. The refused segment waits, the parts
 //!   that were accepted keep going, the connection cap drops to what the server accepted, and each finished part
-//!   hands its connection slot to the next waiting segment. Later one more connection is tried at a time, never before
-//!   `Retry-After` and with a longer wait after every refusal (`Room`). If every part was refused, the download waits
-//!   the server's `Retry-After` and goes on one segment at a time. Nothing already written is thrown away.
+//!   hands its connection slot to the next waiting segment. Later one more connection is tried at a time, with a longer
+//!   wait after every refusal (`Room`). If every part was refused, the download waits the server's `Retry-After` and
+//!   goes on one segment at a time. Nothing already written is thrown away. A `Retry-After` is for the whole download:
+//!   until it is over no Wi-Fi request starts, whichever part it is for (`PartsShared::hold`). What is open goes on.
 //! - A web page (or text, JSON, a 200 with no type) instead of a segment's bytes means the link now leads to a page:
 //!   every part stops, the layout is kept as it is and the download waits for a new link, which splits on from there.
 //! - Anything else unexpected on a segment (200, 401/403, 416, a Content-Range that does not match, a changed
@@ -312,12 +313,15 @@ pub(super) struct PartsShared {
     mobile_bytes: Arc<AtomicU64>,
     /// The parts ask a share link's file address, and a refusal may read the share link again (`SegEnd::Expired`).
     refresh_direct: bool,
+    /// The end of the `Retry-After` a server last sent over Wi-Fi with a 429 or 503.
+    hold: Mutex<Option<Instant>>,
 }
 
 impl PartsShared {
     fn new(file: File, segs: Vec<Segment>, total: u64, validator: String, limit: u64, mobile_bytes: Arc<AtomicU64>) -> Self {
         PartsShared {
             refresh_direct: false,
+            hold: Mutex::new(None),
             resting: AtomicU32::new(0),
             mobile_active: AtomicU32::new(0),
             mobile_bytes,
@@ -372,6 +376,27 @@ impl PartsShared {
         s.end = mid - 1;
         segs.push(Segment { start: mid, end, pos: mid });
         Some(segs.len() - 1)
+    }
+
+    /// The server said how long to leave it alone. A shorter time never ends a longer one.
+    fn hold_for(&self, retry_after: Duration) {
+        let until = Instant::now() + retry_after;
+        let mut hold = self.hold.lock();
+        *hold = Some(hold.map_or(until, |t| t.max(until)));
+    }
+
+    /// How long no new Wi-Fi request may start, if the server asked for that.
+    fn held_off(&self) -> Option<Duration> {
+        let until = *self.hold.lock();
+        until.map(|t| t.saturating_duration_since(Instant::now())).filter(|d| !d.is_zero())
+    }
+
+    /// Waits until the server may be asked again.
+    async fn sit_out(&self) {
+        while let Some(left) = self.held_off() {
+            let _resting = Resting::new(self);
+            tokio::time::sleep(left).await;
+        }
     }
 
     /// Segment tasks that are running.
@@ -818,12 +843,11 @@ impl Downloads {
             let mut resume_at: Option<Instant> = None;
             let outcome = loop {
                 let now = Instant::now();
-                let ready = match resume_at {
-                    Some(t) => now >= t,
-                    None => true,
-                };
+                let ready = resume_at.is_none_or(|t| now >= t);
                 if ready {
                     resume_at = None;
+                }
+                if ready && shared.held_off().is_none() {
                     // One in, one out: a free slot goes to the next waiting segment, lowest index first.
                     while wifi_n < room.now {
                         let Some(idx) = waiting.pop_front() else { break };
@@ -985,7 +1009,9 @@ impl Downloads {
                             clock.on_bytes(now, delta);
                         }
                         // Waiting out the server's Retry-After, tick by tick, is not a stall either.
-                        if resume_at.is_some() {
+                        let held_back = resume_at.is_some()
+                            || (shared.held_off().is_some() && shared.resting.load(Ordering::Relaxed) >= shared.active());
+                        if held_back {
                             clock.excuse(last_report.elapsed(), now);
                         }
                         // Time the segments spent in our own limiters is nobody's stall.
@@ -1009,7 +1035,6 @@ impl Downloads {
                         if quiet >= SPEED_QUIET {
                             bps_smooth = 0.0;
                         }
-                        let held_back = resume_at.is_some();
                         let alive = self.update(id, |rec, live| {
                             rec.held = held;
                             live.bps = shown_speed(bps_smooth, quiet);
@@ -1082,13 +1107,15 @@ impl Downloads {
                         }
                         // The same between Wi-Fi connections: a free one asks for the tail of the part that would be
                         // done last, one at a time. Not while anything waits to ask again (a refusal, a broken
-                        // connection), and not under a speed limit, which more requests can't get past.
+                        // connection), not before the server may be asked again, and not under a speed limit, which more
+                        // requests can't get past.
                         let free = waiting.is_empty() && wifi_n < room.now && resume_at.is_none() && stopped.is_empty();
                         let calm = shared.resting.load(Ordering::Relaxed) == 0
                             && running.values().all(|r| r.idx() != NO_PART)
                             && layout.len() < MAX_LAYOUT_PARTS;
+                        let welcome = shared.held_off().is_none() && room.next_try.is_none_or(|t| now >= t);
                         let limited = limit > 0 || self.global_down_bps().is_some();
-                        if takeovers && free && calm && !limited && now >= takeover_at {
+                        if takeovers && free && calm && welcome && !limited && now >= takeover_at {
                             let slowest = running
                                 .values()
                                 .filter(|r| !r.mobile && r.started.elapsed() >= TAIL_MIN_AGE && r.moved(&layout))
@@ -1129,7 +1156,10 @@ impl Downloads {
                     self.finish_checked(id, client, &shared.file, true).await;
                     return PartsEnd::Done;
                 }
-                Outcome::Fallback => return self.fall_back(id, &shared, &mut side, &side_path),
+                Outcome::Fallback => {
+                    self.wait_out_hold(id, &shared, &mut side, &side_path).await;
+                    return self.fall_back(id, &shared, &mut side, &side_path);
+                }
                 Outcome::Expired => {
                     self.flush_parts(id, &shared, &mut side, &side_path);
                     self.update(id, |rec, live| {
@@ -1142,6 +1172,7 @@ impl Downloads {
                 // first request does (not a file, nothing saved). Only for this run: the page says nothing about
                 // whether the file can be split, so a later run (a new link, a Retry) may split again.
                 Outcome::Page if held_of(&shared.snapshot()) == 0 => {
+                    self.wait_out_hold(id, &shared, &mut side, &side_path).await;
                     return self.fall_back_once(id, &shared, &mut side, &side_path)
                 }
                 Outcome::Page => {
@@ -1272,6 +1303,20 @@ impl Downloads {
         PartsEnd::Fallback
     }
 
+    /// Before one connection takes over: it is a new request too, so it waits for the server's `Retry-After`. What the
+    /// parts have is saved first.
+    async fn wait_out_hold(&self, id: &str, shared: &PartsShared, side: &mut Sidecar, path: &Path) {
+        if shared.held_off().is_none() {
+            return;
+        }
+        self.flush_parts(id, shared, side, path);
+        self.update(id, |_, live| {
+            live.bps = 0;
+            live.stalled = true;
+        });
+        shared.sit_out().await;
+    }
+
     fn flush_parts(&self, id: &str, shared: &PartsShared, side: &mut Sidecar, path: &Path) {
         let Some((ticket, ())) = self.side_ticket(id, |_| ()) else { return };
         tokio::task::block_in_place(|| {
@@ -1371,6 +1416,11 @@ impl Downloads {
         let _mobile = mobile.then(|| MobileTick::new(shared));
         let mut attempts = 0u32;
         loop {
+            // Another part may have been told to leave the server alone since this one last asked. A taker is only sent
+            // when the server may be asked, and mobile data has its own waits (`MobileRun`).
+            if !mobile && take.is_none() {
+                shared.sit_out().await;
+            }
             let (end, mut pos) = match &take {
                 Some(t) => (t.end, t.mid),
                 None => {
@@ -1419,6 +1469,11 @@ impl Downloads {
                 return SegEnd::Expired;
             }
             let mut reply = judge_part(status, &headers, pos, end, shared.total, &shared.validator);
+            if let PartReply::Refused { retry_after: Some(wait) } = &reply {
+                if !mobile {
+                    shared.hold_for(*wait);
+                }
+            }
             if let Some(t) = take.take() {
                 match t.answered(shared, reply) {
                     Ok(part) => (idx, reply) = (part, PartReply::Body),
