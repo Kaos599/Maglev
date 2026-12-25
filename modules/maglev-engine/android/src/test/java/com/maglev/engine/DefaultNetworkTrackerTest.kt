@@ -126,6 +126,18 @@ class DefaultNetworkTrackerTest {
         assertTrue(h.hot)
     }
 
+    @Test fun aReadingThatGoesMissingDoesNotEndAPause() {
+        val h = heat(450)
+        h.battery(0)
+        assertTrue(h.hot)
+        // There is no number to show then.
+        assertNull(h.celsius)
+        h.battery(400)
+        assertFalse(h.hot)
+        h.battery(0)
+        assertFalse(h.hot)
+    }
+
     @Test fun withoutAReadingAndroidsStatusDecides() {
         for (none in intArrayOf(0, 1001, -401, Int.MIN_VALUE, Int.MAX_VALUE)) {
             val h = heat(none, PowerManager.THERMAL_STATUS_MODERATE)
