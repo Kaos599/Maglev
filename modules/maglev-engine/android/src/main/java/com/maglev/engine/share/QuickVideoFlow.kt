@@ -61,6 +61,13 @@ class QuickVideoFlow(
         /** The "Saves to" line; [audio] adds the folder music is sorted into, when Sort by type is on. */
         fun folderName(audio: Boolean): String
         fun gone(): Boolean
+        /**
+         * A quiet read ended without a video or sound. [says]: the reader says why (a sign-in, a lock, a reader that didn't
+         * start), or found only pictures. True when the card shows what the server says instead, or waits for it.
+         */
+        fun readOver(says: Boolean): Boolean = false
+        /** The file the server named while the page is still read, or null. */
+        fun knownFile(): QuickShareAdd.Info? = null
     }
 
     /** The model's `card`: what the card shows. `PAGE_LINK` is a link from a web page, not read until you tap. */
@@ -115,6 +122,8 @@ class QuickVideoFlow(
     private var errSource: String? = null
     private var errSnap: SignInSources.Snapshot? = null
     private var errBrowserOk = true
+    /** True while a guess at the page still runs and nothing was tapped: a late answer of the server may still end it. */
+    val guessing: Boolean get() = via == "page" && phase == Phase.READING && !leaving
     /** The next read's `signIn`: "auto", or "on" after Try again with my account. */
     private var signInMode = SIGN_AUTO
     /** The account switch: on puts the site under Sites that use your account. A new read starts with it off. */
@@ -420,10 +429,11 @@ class QuickVideoFlow(
         val link = url
         val videoOnly = kind() == Kind.VIDEO && (phase == Phase.VIDEO || pickedKind == Kind.VIDEO)
         val audioOnly = pickedKind == Kind.AUDIO
+        val file = if (reading) host.knownFile() else null
         host.render()
         worker.execute {
             val id = VideoJobs.create(
-                app, link, title, q, cardHolder, answer, at, anyway = anyway, queued = queued, videoOnly = videoOnly, audioOnly = audioOnly,
+                app, link, title, q, cardHolder, answer, at, anyway = anyway, queued = queued, videoOnly = videoOnly, audioOnly = audioOnly, file = file,
             )
             ui.post {
                 if (id != null) {
@@ -646,6 +656,8 @@ class QuickVideoFlow(
                 answerAt = System.currentTimeMillis()
                 phase = Phase.VIDEO
                 fetchCardPicture()
+                // Pictures are no video: a file the server named, or may still name, comes first.
+                if (via == "page" && r.info.options.isEmpty() && host.readOver(says = true)) return
             }
             is Result.Playlist -> { playlist = r; phase = Phase.PLAYLIST }
             is Result.Failed -> {
@@ -659,6 +671,7 @@ class QuickVideoFlow(
                     errSnap = r.snap
                     errBrowserOk = r.browserOk
                     phase = Phase.ERROR
+                    if (via == "page" && host.readOver(says = !saysNothing(r.code))) return
                 }
             }
         }
@@ -674,6 +687,7 @@ class QuickVideoFlow(
         kill()
         errCode = VideoSites.READ_TIMEOUT
         phase = Phase.ERROR
+        if (host.readOver(says = false)) return
         host.render()
     }
 
@@ -1152,6 +1166,9 @@ class QuickVideoFlow(
         /** Other quiet failures use the page card with Open in Maglev's browser. */
         internal fun codeShown(code: String, viaPage: Boolean): String =
             if (viaPage && code !in PAGE_KEEPS) VideoSites.NOT_SUPPORTED else code
+
+        /** The quiet read learned nothing about the page: no video, or it never got through. A sign-in, a lock or a block does say something. */
+        internal fun saysNothing(code: String): Boolean = code !in PAGE_KEEPS || code == "NETWORK" || code == "LAN_ADDRESS" || code == VideoSites.READ_TIMEOUT
 
         private val ACTION_PHASES = setOf(Phase.PAGE_LINK, Phase.READING, Phase.SLOW, Phase.VIDEO)
 

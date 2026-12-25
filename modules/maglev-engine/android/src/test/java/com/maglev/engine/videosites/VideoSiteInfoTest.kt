@@ -211,6 +211,29 @@ class VideoSiteInfoTest {
         assertTrue(a3 == null && v3?.height == 480)
     }
 
+    @Test fun oneAddressAndUnmarkedSoundMatchTheApp() {
+        fun row(o: VideoSiteInfo.Option) = "${o.id} ${o.ext} ${if (o.audioOnly) "sound" else o.stream ?: "${o.height}p"}"
+        for (set in listOf("one-address", "unmarked-sound")) {
+            val all = fixture(set)
+            for (site in all.keys()) {
+                val c = all.getJSONObject(site)
+                fun want(k: String) = c.getJSONArray(k).let { a -> (0 until a.length()).joinToString(",") { a.getString(it) } }
+                val info = VideoSiteInfo.build(c.getJSONObject("read"))
+                assertEquals(site, want("options"), info.options.joinToString(",") { row(it) })
+                assertEquals(site, want("sounds"), info.audioSources.joinToString(",") { "${it.id} ${it.codec} ${it.ext}" })
+            }
+        }
+    }
+
+    @Test fun aPodcastEpisodeFollowsTheAudioSettings() {
+        val info = VideoSiteInfo.build(fixture("one-address").getJSONObject("iheart").getJSONObject("read"))
+        val asIs = AudioAdd.choose(info, com.maglev.engine.share.QuickSharePrefs.AudioPrefs("best", "best", "variable"))!!
+        assertEquals("mp3", asIs.plan!!.save.ext)
+        assertEquals(null, asIs.plan!!.save.audioFormat)
+        val mp3 = AudioAdd.choose(info, com.maglev.engine.share.QuickSharePrefs.AudioPrefs("mp3", "best", "128"))!!
+        assertEquals(128, mp3.plan!!.save.mp3Bitrate)
+    }
+
     @Test fun anMp3PlaylistIsNotAnAudioRow() {
         // Only AAC is copied into an .m4a; an MP3 playlist would be saved as something no player opens.
         val raw = JSONObject("""{"title":"x","formats":[{"format_id":"m","url":"https://s.test/m.m3u8","ext":"mp3","vcodec":"none","acodec":"mp3","abr":128,"protocol":"m3u8_native"}]}""")

@@ -47,6 +47,7 @@ import { SubtitlesAutoRow, useSubtitlesAuto } from '../components/search/Subtitl
 import { askSubtitles, markNotThisOne } from '../utils/subtitles/requests';
 import { buildAsk } from '../utils/addedTray';
 import { takeVideoPick } from '../utils/browser/earlyRead';
+import { afterCheck, mayBeReaderPage } from '../utils/readerSites';
 import { readerStartHelp, videoSitesCopy } from '../constants/selfUpdateCopy';
 import {
   applySoundQuality, baseNameProblem, buildVideoSiteInfo, defaultSoundQuality, defaultVideoOption, engineHeaders, errorEndsHere, errorOffersBrowser, offersOtherApps,
@@ -73,6 +74,9 @@ function splitName(name: string): { base: string; ext: string } {
 
 /** How long a guess on a page that isn't a known video site may take before it gives up and ends as a page link does. */
 const PAGE_READ_MS = 20_000;
+
+/** How long the "is it a file" check has a link to itself. A site the reader knows is then read beside it, so a slow answer doesn't add its whole wait to the read's. */
+const CHECK_ALONE_MS = 5_000;
 
 /** Stop waiting on this screen without interrupting a native install or its rollback. */
 async function readerWait<T>(work: () => Promise<T>, ms: number): Promise<T | null> {
@@ -102,6 +106,13 @@ const STACK_EXT_FONT_SCALE = 1.295;
 /** The browser's page a link was handed over from. Nothing once another link was typed over it. */
 const foundOnParam = (handed: { url: string; page: string }, link: string): { foundOn?: string } =>
   handed.page && [handed.url, normalizeIncoming(handed.url)].includes(link) ? { foundOn: handed.page } : {};
+
+/**
+ * How a page read ended: true when it took the screen over (or no longer counts), false when the page holds nothing. A quiet
+ * read that found no video but has something to say hands back the function that shows it, because what the "is it a file"
+ * check said may come first.
+ */
+type ReadEnd = boolean | (() => void);
 
 const INVALID_TEXT = "That isn't a link. Use a link that starts with http or https.";
 
@@ -255,9 +266,10 @@ export default function AddDownloadScreen() {
   }, [cancelRead]);
 
   // Reads a video page. Returns true when it took over (the quality list or an error is showing).
-  // `quiet` keeps the page's own "not a file" answer when the page isn't a video site, instead of an error of ours.
+  // `quiet` keeps the page's own "not a file" answer when the page isn't a video site, instead of an error of ours, and
+  // only a video or sound takes over by itself: pictures and errors are handed back (`ReadEnd`).
   // `fresh` skips the 10-minute read cache: Try again must really read again.
-  const readSite = useCallback(async (input: string, mine: number, quiet: boolean, fresh = false, asked?: SignInMode): Promise<boolean> => {
+  const readSite = useCallback(async (input: string, mine: number, quiet: boolean, fresh = false, asked?: SignInMode): Promise<ReadEnd> => {
     const signIn = privateReadMode(asked, privateOpen);
     if (!quiet && !privateOpen) void maglevEngine.noteNewsUse('video');
     setPageRead(quiet);
@@ -309,17 +321,21 @@ export default function AddDownloadScreen() {
       // so a finished read must not open a screen over where they are now.
       if (quiet && !privateOpen && info && (info.photos.length || info.options.length)) void maglevEngine.noteNewsUse('video');
       if (info && info.photos.length > 0) {
-        if (leftRef.current) return true;
-        // This screen stays under the next one, and its read is over: Back finds the link field, not a bar that never ends.
-        setPageRead(false);
-        setPeek(null);
-        setPhase('input');
-        // `from=add-link` vouches for the link (the user already tapped Get info), `account` keeps a sign-in choice this
-        // read succeeded with, and `private` keeps the host out of Stats.
-        router.push({
-          pathname: '/download-options',
-          params: { url: input, from: 'add-link', ...(signIn === 'on' || signIn === 'off' ? { account: signIn } : {}), ...(privateOpen ? { private: '1' } : {}), ...foundOnParam(handed.current, input) },
-        });
+        const openPost = () => {
+          if (leftRef.current) return;
+          // This screen stays under the next one, and its read is over: Back finds the link field, not a bar that never ends.
+          setPageRead(false);
+          setPeek(null);
+          setPhase('input');
+          // `from=add-link` vouches for the link (the user already tapped Get info), `account` keeps a sign-in choice this
+          // read succeeded with, and `private` keeps the host out of Stats.
+          router.push({
+            pathname: '/download-options',
+            params: { url: input, from: 'add-link', ...(signIn === 'on' || signIn === 'off' ? { account: signIn } : {}), ...(privateOpen ? { private: '1' } : {}), ...foundOnParam(handed.current, input) },
+          });
+        };
+        if (quiet && info.options.length === 0) return openPost;
+        openPost();
         return true;
       }
       if (info && info.options.length > 0) {
@@ -337,28 +353,36 @@ export default function AddDownloadScreen() {
       const none = !Array.isArray(raw?.formats) || raw.formats.length === 0;
       // On a page that isn't a known video site, no formats is just a page: it ends as a page link always did.
       if (quiet && none) return false;
-      setSiteCode(none ? 'SITE_NO_VIDEO' : 'SITE_NO_FORMAT');
-      // Both answers offer Maglev's browser, so both take the generic error view with that button.
-      setNoVideo(false);
-      setNotAFile(true);
-      setErrorView({ body: videoSiteErrorMessage(none ? 'SITE_NO_VIDEO' : 'SITE_NO_FORMAT', null, isPostLink(input)), primary: 'retry' });
-      setPhase('error');
+      const showNone = () => {
+        setSiteCode(none ? 'SITE_NO_VIDEO' : 'SITE_NO_FORMAT');
+        // Both answers offer Maglev's browser, so both take the generic error view with that button.
+        setNoVideo(false);
+        setNotAFile(true);
+        setErrorView({ body: videoSiteErrorMessage(none ? 'SITE_NO_VIDEO' : 'SITE_NO_FORMAT', null, isPostLink(input)), primary: 'retry' });
+        setPhase('error');
+      };
+      if (quiet) return showNone;
+      showNone();
       return true;
     }
     // A quiet read keeps a known video or reader failure. Other failures use the original file probe's message.
     if (quiet && !PAGE_READ_KEEPS.has(res.code ?? '') && !isSignInCode(res.code)) return false;
-    setSiteCode(res.code ?? null);
-    setSiteDetails(res.details ?? null);
-    // A no-video post still offers Maglev's browser, so it takes the generic error view with that button.
-    setNoVideo((isNoVideoError(res.code) || errorEndsHere(res.code)) && !errorOffersBrowser(res.code));
-    setNotAFile(errorOffersBrowser(res.code));
-    setReaderOld(offersReaderUpdate(res.code));
-    // A site that blocks the reader says so in the title too: "Can't use this link" would blame the link. So does a
-    // failed read of a page Maglev doesn't know.
-    const page = linkKind(input) === 'page';
-    const title = res.code === 'SITE_BLOCKS_READER' || (page && res.code === 'SITE_FAILED') ? videoReadErrorTitle(res.code, false, false, page) : undefined;
-    setErrorView({ body: videoSiteErrorMessage(res.code, res.details, isPostLink(input), isMusicLink(input), page), primary: 'retry', ...(title ? { title } : {}) });
-    setPhase('error');
+    const showError = () => {
+      setSiteCode(res.code ?? null);
+      setSiteDetails(res.details ?? null);
+      // A no-video post still offers Maglev's browser, so it takes the generic error view with that button.
+      setNoVideo((isNoVideoError(res.code) || errorEndsHere(res.code)) && !errorOffersBrowser(res.code));
+      setNotAFile(errorOffersBrowser(res.code));
+      setReaderOld(offersReaderUpdate(res.code));
+      // A site that blocks the reader says so in the title too: "Can't use this link" would blame the link. So does a
+      // failed read of a page Maglev doesn't know.
+      const page = linkKind(input) === 'page';
+      const title = res.code === 'SITE_BLOCKS_READER' || (page && res.code === 'SITE_FAILED') ? videoReadErrorTitle(res.code, false, false, page) : undefined;
+      setErrorView({ body: videoSiteErrorMessage(res.code, res.details, isPostLink(input), isMusicLink(input), page), primary: 'retry', ...(title ? { title } : {}) });
+      setPhase('error');
+    };
+    if (quiet) return showError;
+    showError();
     return true;
   }, [router, privateOpen]);
 
@@ -409,7 +433,7 @@ export default function AddDownloadScreen() {
         return;
       }
       resetState();
-      const mine = ++token.current;
+      let mine = ++token.current;
       urlRef.current = input;
       linkHeadersRef.current = {};
       allowLanRef.current = allowLan;
@@ -444,10 +468,46 @@ export default function AddDownloadScreen() {
           return;
         }
       }
-      const res = await probeUrl(input, { passiveProbe: true, ...(allowLan ? { allowLan: true } : {}), ...linkHeadersRef.current });
+      const asking = probeUrl(input, { passiveProbe: true, ...(allowLan ? { allowLan: true } : {}), ...linkHeadersRef.current });
+      // A page of a site the reader knows can answer the check with an error, with nothing, or with JSON or a script. It is
+      // then read once. Only a video or sound found there replaces a file, and nothing the reader says is shown before the
+      // check has answered: a file may still come.
+      const mayBePage = mayBeReaderPage(input);
+      let read: ReadEnd | null = null;
+      let res: Awaited<typeof asking>;
+      let aloneTimer: ReturnType<typeof setTimeout> | undefined;
+      const early = mayBePage
+        ? await Promise.race([asking, new Promise<null>((resolve) => { aloneTimer = setTimeout(() => resolve(null), CHECK_ALONE_MS); })])
+        : await asking;
+      clearTimeout(aloneTimer);
       if (mine !== token.current) return;
+      if (early) {
+        res = early;
+      } else {
+        const reading = readSite(input, mine, true, fresh, signIn);
+        const answer = await Promise.race([asking, reading.then(() => null)]);
+        if (mine !== token.current) return;
+        if (answer && ((!answer.ok && isEngineStopped(answer)) || afterCheck(answer, mayBePage) !== 'page')) {
+          // A file, or an answer no read can help (a busy server, a sign-in): it is shown now and the read is let go.
+          mine = ++token.current;
+          cancelRead();
+          setPageRead(false);
+          setPeek(null);
+          read = false;
+        } else {
+          read = await reading;
+          if (read === true || mine !== token.current) return;
+        }
+        res = answer ?? await asking;
+        if (mine !== token.current) return;
+      }
       if (!res.ok && isEngineStopped(res)) { setStoppedProbe(res); setPhase('error'); return; }
+      const then = afterCheck(res, mayBePage);
       if (res.ok) {
+        if (then === 'page') read ??= await readSite(input, mine, true, fresh, signIn);
+        if (read === true || mine !== token.current) return;
+        setPageRead(false);
+        setPeek(null);
         setProbe(res);
         setBaseName(splitName(res.name).base);
         setPhase('ready');
@@ -465,14 +525,21 @@ export default function AddDownloadScreen() {
         return;
       }
       // A web page that isn't a known video site may still hold a video: try it before giving up. A 403 is the same
-      // guess (many pages refuse a plain request) and so is a page, or a check in front of one; a busy server (429, 503) is left alone.
+      // guess (many pages refuse a plain request) and so is a page, or a check in front of one; a paywall, a missing page or
+      // a busy server (402, 404, 503) is left alone.
       // The engine reports a 403 as LINK_REFUSED (a 403 on a link with a login is AUTH_REQUIRED, which is not guessed).
-      // A link that has expired is no page either, so nothing is looked for behind it.
+      // A link that has expired is no page either, so nothing is looked for behind it. `afterCheck` holds these rules.
       const code = (res.code ?? '').toUpperCase();
       const view = probeErrorView(res.code, res.debugMessage, res.httpStatus, 'add', input);
-      const pageGuess = !cloudShare && !view.expired && (code === 'NOT_A_FILE' || code === 'LINK_REFUSED' || code === 'SITE_CHECK');
-      if (pageGuess && (await readSite(input, mine, true, fresh, signIn))) return;
-      if (mine !== token.current) return;
+      const pageGuess = !cloudShare && !view.expired && then === 'page';
+      if (pageGuess) {
+        read ??= await readSite(input, mine, true, fresh, signIn);
+        if (read === true || mine !== token.current) return;
+        if (read) {
+          read();
+          return;
+        }
+      }
       setNotAFile((res.code ?? '').toUpperCase() === 'NOT_A_FILE');
       setErrorView(view);
       if (code === 'AUTH_REQUIRED' && res.httpStatus === 401) {
@@ -480,7 +547,7 @@ export default function AddDownloadScreen() {
       }
       setPhase('error');
     },
-    [probeUrl, probeStream, router, readSite, resetState, privateOpen],
+    [probeUrl, probeStream, router, readSite, cancelRead, resetState, privateOpen],
   );
 
   // Update now: the person asked, so this may use mobile data even with "Update on mobile data" off. Then the same
