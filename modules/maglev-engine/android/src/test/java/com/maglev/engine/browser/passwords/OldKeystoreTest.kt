@@ -16,11 +16,13 @@ class OldKeystoreTest {
         assertTrue("Android 10 and 11", OldKeystore.lost(UnrecoverableKeyException("User changed or deleted their auth credentials")))
     }
 
-    /** A key called lost is replaced and deleted at the next save, so anything that may pass must not count. */
+    /** What a lost key sealed is called erased, and the next save makes a new key, so anything that may pass must not count. */
     @Test fun aKeystoreThatFailsForAMomentLosesNothing() {
         for (why in listOf("System error", "User authentication required", "Keystore not initialized", "Permission denied", "-1000")) {
             assertFalse(why, OldKeystore.lost(failed(why)))
         }
+        assertFalse("a failure with no cause that is about something else", OldKeystore.lost(UnrecoverableKeyException("Key algorithm unknown")))
+        assertFalse(OldKeystore.lost(UnrecoverableKeyException()))
         assertFalse(OldKeystore.lost(KeyStoreException("no key")))
         assertFalse(OldKeystore.lost(InvalidKeyException("Failed to obtained key characteristics", KeyStoreException("Key blob corrupted"))))
     }
