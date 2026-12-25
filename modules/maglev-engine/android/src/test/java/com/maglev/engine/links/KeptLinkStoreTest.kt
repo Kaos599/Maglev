@@ -1,5 +1,6 @@
 package com.maglev.engine.links
 
+import java.security.InvalidKeyException
 import java.security.KeyStoreException
 import java.security.ProviderException
 import java.security.UnrecoverableKeyException
@@ -20,6 +21,12 @@ class KeptLinkStoreTest {
         assertEquals(3 to "key 3", found)
         assertEquals(listOf(1, 2, 3), asked)
         assertEquals(1 to "key 1", KeptLinkStore.firstUsable { "key $it" })
+    }
+
+    /** A key the Keystore hands out but refuses to use would otherwise be picked for every save. */
+    @Test fun aKeyThatCannotSealIsPassedOver() {
+        val found = KeptLinkStore.firstUsable { n -> if (n == 1) throw InvalidKeyException("invalidated") else "key $n" }
+        assertEquals(2 to "key 2", found)
     }
 
     @Test fun aKeystoreThatFailsForEveryKeyEndsTheSearch() {
