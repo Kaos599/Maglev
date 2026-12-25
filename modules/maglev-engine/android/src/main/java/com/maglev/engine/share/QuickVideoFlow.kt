@@ -311,7 +311,7 @@ class QuickVideoFlow(
     fun pickType(i: Int) {
         if (leaving || phase !in ACTION_PHASES) return
         val next = kinds().getOrNull(i) ?: return
-        pickedKind = next.takeIf { it == Kind.VIDEO || it == Kind.AUDIO }
+        pickedKind = pickedByTap(next, phase == Phase.VIDEO, media)
         if (next == kind()) return
         setKind(next)
         fetchCardPicture()
@@ -1157,6 +1157,13 @@ class QuickVideoFlow(
 
         /** Lets a read handed to the add screen go after 3 minutes if the screen never joined it. Outlives the card. */
         private val OPTIONS_TIMER = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "maglev-options-timer").apply { isDaemon = true } }
+
+        /**
+         * The format a tap on the switch asks for, kept over what the read finds. "Media", the left half before a post
+         * or unknown page is read, asks for none: nobody knows yet that there is a video, and "video" would block a photo.
+         */
+        internal fun pickedByTap(tapped: Kind, read: Boolean, media: Boolean): Kind? =
+            tapped.takeIf { it == Kind.AUDIO || (it == Kind.VIDEO && (read || !media)) }
 
         internal fun kindAfterRead(explicit: Kind?, current: Kind, available: List<Kind>): Kind = when {
             explicit != null -> explicit

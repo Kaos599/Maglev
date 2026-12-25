@@ -58,6 +58,19 @@ class QuickVideoChoiceTest {
         assertFalse(queuePost(photoOnly, audio.getString("quality"), audioOnly = audio.getBoolean("audioOnly")))
     }
 
+    @Test fun mediaTappedBeforeTheReadAsksForNoFormat() {
+        // Audio and back to Media on a post or unknown page: a photo must stay downloadable.
+        val picked = QuickVideoFlow.pickedByTap(Kind.VIDEO, read = false, media = true)
+        assertNull(picked)
+        assertEquals(Kind.PHOTO, QuickVideoFlow.kindAfterRead(picked, Kind.VIDEO, listOf(Kind.PHOTO)))
+        assertEquals(Kind.ALL, QuickVideoFlow.kindAfterRead(picked, Kind.VIDEO, listOf(Kind.ALL, Kind.VIDEO, Kind.PHOTO)))
+        // On a video site the half says Video, and after the read it is the video that was there.
+        assertEquals(Kind.VIDEO, QuickVideoFlow.pickedByTap(Kind.VIDEO, read = false, media = false))
+        assertEquals(Kind.VIDEO, QuickVideoFlow.pickedByTap(Kind.VIDEO, read = true, media = true))
+        assertEquals(Kind.AUDIO, QuickVideoFlow.pickedByTap(Kind.AUDIO, read = false, media = true))
+        assertNull(QuickVideoFlow.pickedByTap(Kind.PHOTO, read = true, media = true))
+    }
+
     @Test fun replacingTheJobLeavesExactlyOneOwnedReceiptAfterReload() {
         val directory = disk.newFolder()
         val id = "job-trip"
