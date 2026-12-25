@@ -3615,20 +3615,23 @@ fn start_over(d: &Arc<Downloads>) {
 #[tokio::test]
 async fn an_older_part_without_a_record_starts_over_in_place_only_when_it_is_proven() {
     for case in ["ours", "opened, then closed", "another size", "written after the update", "older than the row",
-        "bytes up to its end", "unreadable record", "never begun", "not an older row"] {
+        "bytes up to its end", "unreadable record", "never begun", "not an older row", "4096 blank bytes", "4095 blank bytes"] {
         for end in ["go on", "remove", "start over"] {
             let what = format!("{case} {end}");
+            let full = LEN + 4096;
+            let begun = match case { "4096 blank bytes" => LEN, "4095 blank bytes" => LEN + 1, _ => 1000 };
             let dir = tmp("older-unrecorded");
             let d = build(&dir, &["wifi_only"]);
             put(&d, &dir, 1234, State::Downloading);
             let part = part_path(&dir, "a.bin");
-            let mut bytes = vec![7u8; 1000];
-            bytes.resize(if case == "another size" { LEN - 1 } else { LEN }, 0);
+            let mut bytes = vec![7u8; begun];
+            bytes.resize(if case == "another size" { full - 1 } else { full }, 0);
             if case == "bytes up to its end" { bytes.fill(7); }
             std::fs::write(&part, &bytes).unwrap();
             if case == "written after the update" { write_later(&part); }
             if case == "unreadable record" { std::fs::write(sidecar_path(&dir, "a.bin"), b"{").unwrap(); }
             d.update("dl_a", |r, _| {
+                (r.size, r.held) = (Some(full as u64), begun as u64);
                 r.resumable = false;
                 r.validator = None;
                 if case == "older than the row" { r.added_at = now_secs() + 3600; }
@@ -3641,7 +3644,7 @@ async fn an_older_part_without_a_record_starts_over_in_place_only_when_it_is_pro
                 drop(d);
                 d = build(&dir, &["wifi_only"]);
             }
-            let ours = matches!(case, "ours" | "opened, then closed");
+            let ours = matches!(case, "ours" | "opened, then closed" | "4096 blank bytes");
             if end == "remove" {
                 d.remove("dl_a", true).unwrap();
                 assert_eq!(part.exists(), !ours, "{what}");
@@ -3712,6 +3715,73 @@ async fn an_older_part_with_a_fitting_record_goes_on_in_place_whatever_is_past_i
             let _ = std::fs::remove_dir_all(dir);
         }
     }
+}
+
+// A new link saves the record again. Its time is new then, and must not prove a file that the first record didn't: one that
+// another app wrote long after it, whole or with a blank end.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_new_link_does_not_prove_an_older_part_that_was_not_proven() {
+    for link in ["same.bin", "mirror.bin"] {
+        for file in ["ours", "another app's, whole", "another app's, unfinished"] {
+            for end in ["start over", "go on"] {
+                // There the record keeps the old link and the download takes a free name.
+                if end == "go on" && link == "same.bin" && file == "another app's, whole" { continue; }
+                let what = format!("{link} {file} {end}");
+                let (dir, port) = (tmp("older-new-link"), serve().await);
+                let d = build(&dir, &["wifi_only"]);
+                put(&d, &dir, port, State::Paused(PauseReason::User));
+                let (part, side_path) = (part_path(&dir, "a.bin"), sidecar_path(&dir, "a.bin"));
+                let mut bytes = vec![7u8; LEN];
+                if file == "another app's, unfinished" { bytes[1000..].fill(0); }
+                std::fs::write(&part, &bytes).unwrap();
+                let r = rec(&d);
+                let mut side = Sidecar::new(&r.url, &r.name, r.size, r.validator.clone());
+                side.set_single_pos(1000);
+                side.save(&side_path).unwrap();
+                let ours = file == "ours";
+                if !ours { set_written(&side_path, std::time::SystemTime::now() - std::time::Duration::from_secs(300)); }
+                let d = read_as_older(d, &dir);
+                d.set_blocked(&["battery".to_string()]);
+                d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/{link}"), "").await.unwrap();
+                assert!(rec(&d).url.ends_with(link) && rec(&d).held == 1000, "{what}");
+                d.set_blocked(&["wifi_only".to_string()]);
+                if end == "start over" {
+                    start_over(&d);
+                    assert_eq!((part.exists(), rec(&d).keep_pending), (!ours, !ours), "{what}");
+                } else {
+                    let before = publication::identity(&File::open(&part).unwrap()).unwrap();
+                    d.update("dl_a", |r, _| r.state = State::Downloading);
+                    assert_eq!(d.claim_part("dl_a"), Ok(false), "{what}");
+                    let opened = d.open_download_part("dl_a", &part, false).unwrap();
+                    let copied = file == "another app's, whole";
+                    assert_eq!(publication::identity(&opened).unwrap() == before, !copied, "{what}");
+                    assert_eq!(hidden_folders(&dir), usize::from(copied), "{what}");
+                }
+                if !ours && end == "start over" { assert_eq!(std::fs::read(&part).unwrap(), bytes, "{what}"); }
+                let _ = std::fs::remove_dir_all(dir);
+            }
+        }
+    }
+}
+
+// Up to 1.7 two rows of one link could end up with the same name, one finished and one halfway. A finished row has no part.
+#[tokio::test]
+async fn download_again_leaves_the_part_of_another_older_row() {
+    let dir = tmp("older-finished");
+    let d = build(&dir, &["wifi_only"]);
+    put(&d, &dir, 1234, State::Finished);
+    let (part, side_path) = (part_path(&dir, "a.bin"), sidecar_path(&dir, "a.bin"));
+    std::fs::write(&part, vec![7u8; LEN]).unwrap();
+    let r = rec(&d);
+    let mut side = Sidecar::new(&r.url, &r.name, r.size, r.validator.clone());
+    side.set_single_pos(1000);
+    side.save(&side_path).unwrap();
+    let d = read_as_older(d, &dir);
+    d.retry("dl_a").unwrap();
+    assert_eq!(std::fs::read(&part).unwrap(), vec![7u8; LEN]);
+    assert_eq!(Sidecar::load(&side_path).map(|sc| sc.held()), Some(1000));
+    assert!(rec(&d).keep_pending, "the new download takes a free name");
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 // From mobile data to Wi-Fi with 600 bytes more in the part than the last 2 s write had saved: the transfer goes on from

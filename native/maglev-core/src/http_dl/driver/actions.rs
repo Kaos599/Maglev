@@ -430,8 +430,7 @@ impl Downloads {
         rec.part_identity = None;
         rec.part_created = false;
         rec.part_migrated = false;
-        rec.from_older = None;
-        rec.older_held = None;
+        publication::forget_older(rec);
         rec.tail = None;
         Self::retire_checkpoint(rec);
         if rec.stream.is_none() { rec.keep_started = false; }
@@ -778,7 +777,9 @@ impl Downloads {
                 // A resume trusts the record on disk only when its validator is the link's own (or both have none), so
                 // the bytes the overlap vouched for are recorded under the new validator, split layout and all.
                 let folder = PathBuf::from(&rec.folder);
-                match publication::whose(rec, &part_path(&folder, &rec.name)) {
+                let whose = publication::whose(rec, &part_path(&folder, &rec.name));
+                let proven = matches!(&whose, Whose::Own(part) if part.older);
+                match whose {
                     Whose::CannotTell(ev) => { refusal = Some(storage_error(&ev)); return None; }
                     // A card can have given it another number meanwhile.
                     Whose::Own(part) if rec.part_identity.is_some_and(|id| id != part.id) => {
@@ -816,6 +817,7 @@ impl Downloads {
                     refusal = Some(EngineError::new(ErrorCode::InvalidState, "Couldn't save the new link"));
                     return None;
                 }
+                if !proven { publication::forget_older(rec); }
                 live.stopped = None;
             } else if let Err(ev) = Self::follow_link(rec, live, &bind.record_link(rec)) {
                 refusal = Some(storage_error(&ev));

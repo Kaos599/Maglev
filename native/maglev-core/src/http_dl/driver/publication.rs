@@ -186,18 +186,29 @@ const RECORD_LAG: i64 = 60;
 
 /// Whether `file` is as a version up to 1.7 left it: that version saved the row, the file has the row's full size, which it
 /// gave every part at once, and nobody has written to it since this version first read the row. Never enough alone: a saved
-/// record must fit too, no older than `RECORD_LAG` before the last write, or `begun_by_older` must hold.
+/// record must fit too, no older than `RECORD_LAG` before the last write, or `begun_by_older` must hold. A finished row has
+/// no part: one at its name is another row's.
 fn from_older(r: &super::DlRecord, file: &File) -> bool {
-    let Some(seen) = r.from_older.filter(|_| r.stream.is_none()) else { return false };
+    let Some(seen) = r.from_older.filter(|_| r.stream.is_none() && r.state != super::State::Finished) else { return false };
     file.metadata().is_ok_and(|m| r.size == Some(m.len())) && written_at(file).is_some_and(|at| at <= seen)
 }
+
+/// For a part that isn't proven to be an older version's, before anything could make it look so. This version saves the
+/// record again for a new link, and the time of that one says nothing about the file.
+pub(super) fn forget_older(r: &mut super::DlRecord) {
+    r.from_older = None;
+    r.older_held = None;
+}
+
+/// How many blank bytes at the end show that a part is unfinished. Many complete files end in a few zeros.
+const BLANK_END: u64 = 4096;
 
 /// Whether `file`, with no record beside it, is the part that a version up to 1.7 began on a server that can't go on from
 /// the middle. It kept no record there. The file was written after the row was added, and its end is still blank, which the
 /// end of another app's whole file is not. The download starts over in it, so none of its bytes count.
 fn begun_by_older(r: &super::DlRecord, file: &File) -> bool {
     let Some(held) = r.older_held.filter(|_| !r.keep_started && from_older(r, file)) else { return false };
-    if written_at(file).is_none_or(|at| at < r.added_at) { return false; }
+    if written_at(file).is_none_or(|at| at < r.added_at) || r.size.is_none_or(|n| n.saturating_sub(held) < BLANK_END) { return false; }
     let mut at = super::Sidecar::new(&r.url, &r.name, r.size, None);
     at.set_single_pos(held);
     only_unwritten_past(file, &at)
@@ -646,8 +657,7 @@ impl super::Downloads {
             r.part_identity = None;
             r.part_created = false;
             r.part_migrated = false;
-            r.from_older = None;
-            r.older_held = None;
+            forget_older(r);
             if !free { r.keep_started = false; }
             if let Some(live) = inner.live.get_mut(id) {
                 live.sidecar_changed();

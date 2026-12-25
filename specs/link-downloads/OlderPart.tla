@@ -11,7 +11,7 @@ VARIABLES file,    \* who wrote the file at the part's name: ours, theirs, gone 
           full,    \* it has the row's full size
           seen,    \* last written before this version first read the row
           record,  \* a saved record fits it
-          near,    \* last written no later than just after that record was saved
+          near,    \* last written no later than just after that record was saved, and the row still goes by that time
           blank,   \* its end is blank and, without a record, the older version had begun it
           row,     \* waiting, running, elsewhere (a free name), over (started over), done (removed with its files)
           right,   \* the running row may delete its file at Start over
@@ -36,6 +36,12 @@ Substitute == /\ row = "waiting" /\ file = "ours" /\ file' = "theirs" /\ full' \
               /\ seen' = FALSE /\ near' = FALSE /\ blank' = FALSE
               /\ UNCHANGED <<record, row, right, aside, hit>>
 
+\* Change link: this version saves the record again under the new link, at a new time. A part that was not proven before
+\* stays so. Without a record, equal bytes are enough to make one.
+LinkChanges == /\ row = "waiting" /\ record' = TRUE
+               /\ near' = (Design = "linkProves" \/ Proven)
+               /\ UNCHANGED <<file, full, seen, blank, row, right, aside, hit>>
+
 Begin == /\ row = "waiting"
          /\ IF Opens THEN row' = "running" /\ right' = Proven /\ hit' = hit \cup {file} /\ UNCHANGED <<file, aside>>
             ELSE IF record THEN row' = "running" /\ aside' = file /\ file' = "ours" /\ UNCHANGED <<right, hit>>
@@ -56,7 +62,7 @@ Remove == /\ row \in {"waiting", "running"} /\ row' = "done"
              /\ hit' = hit \cup (IF own THEN {file} ELSE {}) \cup (IF all THEN {aside} ELSE {})
           /\ UNCHANGED <<full, seen, record, near, blank, right>>
 
-Next == Substitute \/ Begin \/ StartOver \/ Remove
+Next == Substitute \/ LinkChanges \/ Begin \/ StartOver \/ Remove
 Spec == Init /\ [][Next]_vars
 
 \* Another app's file is never written over or deleted.
