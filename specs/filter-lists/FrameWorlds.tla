@@ -19,7 +19,10 @@
    when an address isn't the frame's own.
 
    Blocking is on for the site and there is an engine. What a site that is
-   switched off gets is in PageBlocking.tla. *)
+   switched off gets is in PageBlocking.tla. The address may have been loaded
+   in this tab before, with blocking off or under another policy, so the note
+   can hold anything when the page starts. The page's own start script asks
+   before any of its frames do, and begins the note anew. *)
 
 CONSTANT
   DESIGN      \* "chosen" (FrameWorlds.cfg) or a rejected design named by its .cfg
@@ -55,8 +58,8 @@ TypeOK ==
 Init ==
   /\ strict \in BOOLEAN
   /\ view = FALSE
-  /\ given = "none"
-  /\ told = FALSE
+  /\ given \in {"none", "yes", "no"}
+  /\ told \in (IF given = "none" THEN {FALSE} ELSE BOOLEAN)
   /\ started = {} /\ asked = {}
   /\ styles = {} /\ checked = {}
   /\ wrote = {} /\ wroteLate = {}
@@ -67,6 +70,10 @@ ViewMoves ==
   /\ view' = TRUE
   /\ UNCHANGED <<strict, given, told, started, asked, styles, checked, wrote, wroteLate>>
 
+\* The note a start script adds to. The page's own begins a new one;
+\* "noteKept" goes on with what an earlier load left.
+Anew(f) == f \in Own /\ DESIGN # "noteKept"
+
 \* The start script runs in a frame, before anything of the page does. While
 \* the view holds no page, nothing can be looked up: the sockets are wrapped all
 \* the same. "noPageIsOff" takes that moment for a site that is switched off.
@@ -75,14 +82,15 @@ Start(f) ==
   /\ f \in Own \/ "page" \in started
   /\ started' = started \cup {f}
   /\ IF view
-       THEN /\ given' = IF given = "no" THEN "no" ELSE "yes"
+       THEN /\ given' = IF given = "no" /\ ~Anew(f) THEN "no" ELSE "yes"
             /\ styles' = styles \cup {f}
             /\ checked' = checked \cup {f}
-            /\ told' = (told \/ strict)
+            /\ told' = ((told /\ ~Anew(f)) \/ strict)
             /\ wrote' = IF strict THEN wrote ELSE wrote \cup {f}
        ELSE /\ given' = "no"
+            /\ told' = (told /\ ~Anew(f))
             /\ checked' = IF DESIGN = "noPageIsOff" THEN checked ELSE checked \cup {f}
-            /\ UNCHANGED <<styles, told, wrote>>
+            /\ UNCHANGED <<styles, wrote>>
   /\ UNCHANGED <<strict, view, asked, wroteLate>>
 
 \* What the isolated world's answer holds, by the note as it is then.
