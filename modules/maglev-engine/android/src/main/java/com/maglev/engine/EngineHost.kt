@@ -424,6 +424,8 @@ object EngineHost {
     private var lastServiceAttempt = 0L
     /** Link downloads waiting for a new link, as last announced. Resets with the process, so a restore posts again. */
     @Volatile private var needsLinkShown = 0
+    /** How many of those the browser's session may still help (`session_wait` is "open"), as last announced. */
+    @Volatile private var needsYouShown = 0
     private var lastHeartbeat = 0L
 
     // Marker ownership precedes queue marks, selection, download receipts and the news journal.
@@ -5768,10 +5770,14 @@ object EngineHost {
     private fun notifyNeedsLink(downloads: List<Map<String, Any?>>) {
         val c = ctx ?: return
         // A debrid file gets its link again from its job, so it never asks the user for one.
-        val count = downloads.count { it["state"] == "needs_link" && it["debrid_job_id"] == null }
-        if (count == needsLinkShown) return
+        val waiting = downloads.filter { it["state"] == "needs_link" && it["debrid_job_id"] == null }
+        val count = waiting.size
+        // The site stopped these for a check or a sign-in: they go on after you do that on its page, with no new link.
+        val forYou = waiting.count { it["session_wait"] == "open" }
+        if (count == needsLinkShown && forYou == needsYouShown) return
         needsLinkShown = count
-        if (count > 0) Notifications.notifyNeedsLink(c, count) else Notifications.cancel(c, Notifications.ID_NEEDS_LINK)
+        needsYouShown = forYou
+        if (count > 0) Notifications.notifyNeedsLink(c, count, forYou) else Notifications.cancel(c, Notifications.ID_NEEDS_LINK)
     }
 
     /**

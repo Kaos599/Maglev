@@ -14,7 +14,7 @@ import { displayUrl, nameFromUrl, parseDownloadUrl, sanitizeFileName } from './d
  * codes as the Rust engine; only the bytes are invented. Never used in a release build (see MaglevNativeBridge).
  *
  * Words in a link steer the simulation, so every download state can be reached by hand:
- * `404` HTTP_STATUS, `auth` AUTH_REQUIRED (401), `refused` LINK_REFUSED (403), `.html` NOT_A_FILE, `offline` NETWORK, `expire` link expires half way
+ * `404` HTTP_STATUS, `auth` AUTH_REQUIRED (401), `refused` LINK_REFUSED (403), `sitecheck` SITE_CHECK, `pageinstead` PAGE_INSTEAD, `.html` NOT_A_FILE, `offline` NETWORK, `expire` link expires half way
  * (needs_link), `changed` FILE_CHANGED half way, `noresume` a server without resume.
  */
 
@@ -59,6 +59,10 @@ interface Item extends Omit<DownloadSnapshot, 'downLimitBps'> {
   sawExpire: boolean;
   sawChanged: boolean;
   needsRestart: boolean;
+  privateTab?: boolean;
+  /** The session last tried on a stopped link, and how many were (PassedCheck.tla: three at most). */
+  sessionUsed?: string;
+  sessionTries?: number;
   /** Milliseconds spent in `downloading`. The seconds, finish time and byte counts live on the snapshot fields. */
   activeMs: number;
 }
@@ -85,6 +89,16 @@ function hash(s: string): number {
   return h >>> 0;
 }
 
+/** Answers that keep a download waiting for you: a check, a sign-in, a refusal, a page in place of the file. */
+const SITE_STOPS: ReadonlySet<string> = new Set(['AUTH_REQUIRED', 'LINK_REFUSED', 'SITE_CHECK', 'PAGE_INSTEAD']);
+const SESSION_TRIES = 3;
+
+/** The snapshot's `sessionWait`: whether the browser's session may still be tried on a stopped link. */
+function sessionWaitOf(i: Item): DownloadSnapshot['sessionWait'] {
+  if (i.state !== 'needs_link' || !SITE_STOPS.has(i.error?.code ?? '') || i.privateTab || i.fromRead || i.debridJobId) return null;
+  return (i.sessionTries ?? 0) < SESSION_TRIES ? 'open' : 'over';
+}
+
 /** Size of the file behind a link. The query is ignored, so a refreshed link to the same file has the same size. */
 export function mockSizeFor(url: string): number {
   return MIN + (hash(url.split(/[?#]/)[0]) % SPAN);
@@ -94,6 +108,8 @@ function probeFailure(url: string): Item['probeFail'] {
   const u = url.toLowerCase();
   if (u.includes('offline')) return { code: 'NETWORK', message: "Couldn't reach that link. Check your connection and the address." };
   if (u.includes('auth')) return { code: 'AUTH_REQUIRED', message: 'This site wants you to sign in.', httpStatus: 401 };
+  if (u.includes('sitecheck')) return { code: 'SITE_CHECK', message: 'This site wants to check that a person is there.', httpStatus: 403 };
+  if (u.includes('pageinstead')) return { code: 'PAGE_INSTEAD', message: 'The site sent a web page instead of the file.' };
   if (u.includes('refused')) return { code: 'LINK_REFUSED', message: 'The site refused this link. Open its page again, then retry.', httpStatus: 403 };
   if (u.includes('404')) return { code: 'HTTP_STATUS', message: "The file isn't there (404).", httpStatus: 404 };
   if (/\.html?(?:[?#]|$)/.test(u)) return { code: 'NOT_A_FILE', message: 'This link opens a web page, not a file.' };
@@ -116,6 +132,10 @@ function errorFor(code: DownloadError['code'], httpStatus?: number): DownloadErr
       return { code, message: 'This site wants you to sign in.', httpStatus: httpStatus ?? null };
     case 'LINK_REFUSED':
       return { code, message: 'The site refused this link. Open its page again, then retry.', httpStatus: httpStatus ?? null };
+    case 'SITE_CHECK':
+      return { code, message: 'This site wants to check that a person is there.', httpStatus: httpStatus ?? null };
+    case 'PAGE_INSTEAD':
+      return { code, message: 'The site sent a web page instead of the file.' };
     case 'LINK_EXPIRED':
       return { code, message: 'Link expired', httpStatus: httpStatus ?? null };
     default:
@@ -161,6 +181,7 @@ export class MockDownloads {
         ...(i.queued && i.state === 'paused' && i.downloaded === 0 ? { notStarted: true } : {}),
         allowedAnyway: i.allowedAnyway === true,
         pageUrl: i.pageUrl ?? null,
+        sessionWait: sessionWaitOf(i),
         origin: i.origin ?? null,
         ...(i.fromRead ? { fromRead: true } : {}),
         ...(i.extractAudio ? { extractAudio: true } : {}),
@@ -315,6 +336,7 @@ export class MockDownloads {
       limit: options?.downLimitBps ?? 0,
       pageUrl: cleanPageUrl(options?.pageUrl),
       origin: options?.origin ?? null,
+      ...(options?.privateTab ? { privateTab: true } : {}),
       ...(options?.fromRead && cleanPageUrl(options?.pageUrl) ? { fromRead: true } : {}),
       ...(options?.extractAudio ? { extractAudio: true } : {}),
       resolveTicks: 1,
@@ -406,7 +428,27 @@ export class MockDownloads {
     return { ok: true };
   }
 
+  /** Asks a stopped link again with the browser's session, as Rust does. A cookie with "passed" is a check that was done. */
+  private refreshSession(id: string, options: DownloadOptions): EngineResult {
+    const i = this.items.get(id);
+    if (!i) return fail('NOT_FOUND', "That download isn't in your list");
+    const h = options.headers ?? {};
+    const session = JSON.stringify([h.Cookie ?? '', h.Cookies ?? [], h['User-Agent'] ?? '']);
+    if (sessionWaitOf(i) !== 'open' || session === i.sessionUsed) return fail('INVALID_STATE', "This download can't be asked again with that session");
+    i.sessionUsed = session;
+    i.sessionTries = (i.sessionTries ?? 0) + 1;
+    this.hooks.changed();
+    const f = i.probeFail;
+    if (f && !session.includes('passed')) return fail(f.code, f.message, f.httpStatus !== undefined ? { httpStatus: f.httpStatus } : {});
+    i.probeFail = null;
+    i.sessionTries = 0;
+    i.error = null;
+    i.state = 'queued';
+    return { ok: true };
+  }
+
   async refreshUrl(id: string, url: string, options: DownloadOptions): Promise<EngineResult> {
+    if (options?.session) return this.refreshSession(id, options);
     const bad = this.checkOptions(options);
     if (bad) return bad;
     const check = parseDownloadUrl(url);
@@ -459,6 +501,8 @@ export class MockDownloads {
     i.urlDisplay = displayUrl(check.url);
     if (options?.pageUrl !== undefined) i.pageUrl = cleanPageUrl(options.pageUrl);
     i.sawExpire = true; // do not expire again
+    i.sessionTries = 0;
+    i.probeFail = null;
     i.state = 'queued';
     i.error = null;
     this.hooks.changed();
@@ -486,9 +530,9 @@ export class MockDownloads {
           changed = true;
           if (i.probeFail) {
             const f = i.probeFail;
-            if (f.code === 'AUTH_REQUIRED' || f.code === 'LINK_REFUSED') {
+            if (SITE_STOPS.has(f.code)) {
               i.state = 'needs_link';
-              i.error = errorFor(f.code, f.httpStatus);
+              i.error = errorFor(f.code as DownloadError['code'], f.httpStatus);
             } else {
               i.state = 'error';
               i.error = errorFor(f.code as DownloadError['code'], f.httpStatus);

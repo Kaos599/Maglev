@@ -270,7 +270,8 @@ export function stripSignInParams(path: string): string {
   const kept = query.split('&').filter((p) => {
     if (p === '') return false;
     const key = decodeKey(p.split('=')[0]).trim();
-    return !/^signin/i.test(key) || key === 'signInTicket';
+    // `session` starts a download's hand-off in the browser, which only Maglev's own screens may do.
+    return (!/^signin/i.test(key) && !/^session$/i.test(key)) || key === 'signInTicket';
   });
   return s.slice(0, q) + (kept.length ? `?${kept.join('&')}` : '') + tail;
 }

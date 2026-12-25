@@ -1031,6 +1031,7 @@ export const linkBatchCopy = {
     HTTP_STATUS: 'The server returned an error.',
     AUTH_REQUIRED: 'This link needs a sign in.',
     LINK_REFUSED: 'The site refused this link.',
+    SITE_CHECK: "This site wants to check that you're a person.",
   },
   siteStopped: (site: string) => `${site} stopped these. The rest carried on.`,
   shareGone: "This shared list isn't here any more.",
@@ -2519,6 +2520,40 @@ export const RELINK = {
   differentFile: 'That link is a different file.',
   failed: "Couldn't use that link.",
   blocked: "Maglev can't check a link while your Wi-Fi-only or VPN setting blocks downloads. Try again on Wi-Fi, or change it in Settings.",
+} as const;
+
+/**
+ * A download the site stopped for a check or a sign-in, or by sending a page: you do what it asks on its own page, and
+ * the download goes on with the session it gave you (`specs/link-downloads/PassedCheck.tla`).
+ */
+export const sessionCopy = {
+  /** The row, then the block on the download's page, by what stopped it. */
+  check: { lead: 'Waiting for you', title: "This site wants to check that you're a person", body: 'Open the page and do the check. The download then goes on by itself.' },
+  signin: { lead: 'Needs sign-in', title: 'You need to be signed in', body: 'Sign in on the site. The download then goes on by itself.' },
+  refused: { lead: 'Site refused', title: 'Site refused', body: 'The site refused this link.' },
+  pageInstead: { lead: 'Site refused', title: 'Site refused', body: 'The site sent a web page instead of the file.' },
+  /** Any other answer a try got (a server error, no connection). */
+  other: { lead: 'Waiting for you', title: "The site didn't send the file", body: 'Open the page and do what the site asks. The download then goes on by itself.' },
+  openPage: 'Open page',
+  signIn: 'Sign in',
+  /** The three tries are used up. */
+  over: 'The site still says no. Paste a new link, or find the file on its page again.',
+  /** No session can help (a private tab's download): the check is named, and the page still has the file. */
+  checkOnly: "This site wants to check that you're a person. Find the file on its page again, or paste a new link.",
+  /** The strip over the page, by what it was opened for. */
+  strip: {
+    check: 'Do the check on this page. Your download then goes on.',
+    signin: 'Sign in on this page. Your download then goes on.',
+    page: 'Do what the site asks on this page. Your download then goes on.',
+  },
+  taken: (name: string) => `${name} is downloading again.`,
+  /** It ended another way: the link is a web page after all, or leads to another file now. */
+  stopped: 'The download stopped. Open it to see why.',
+  back: 'Back to download',
+  /** Before Start, in the browser: the page is right there. */
+  beforeStart: "This site wants to check that you're a person. Do the check on the page, then tap the file again.",
+  /** Before Start, on Add a link. */
+  beforeAdd: "This site wants to check that you're a person. Open the page, do the check, then tap the file there.",
 } as const;
 
 /** Settings › Video sites: "When you share a link", the first card on the page. */

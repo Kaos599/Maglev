@@ -618,14 +618,23 @@ object Notifications {
      * Link downloads that lost their link after a restart. A normal, dismissible notification (not the foreground
      * one). Tapping opens the app on Transfers, where each download offers a new link. Same id, so the count updates in place.
      */
-    fun notifyNeedsLink(context: Context, count: Int) {
-        val title = if (count == 1) "1 download needs a new link" else "$count downloads need a new link"
+    fun notifyNeedsLink(context: Context, count: Int, forYou: Int = 0) {
+        val title = when {
+            forYou == 0 -> if (count == 1) "1 download needs a new link" else "$count downloads need a new link"
+            count == 1 -> "1 download is waiting for you"
+            else -> "$count downloads are waiting for you"
+        }
+        val text = when {
+            forYou == 0 -> "Open Maglev to paste the link again."
+            count == 1 -> "Open it in Maglev to see what the site asks."
+            else -> "Open Maglev to see what each one needs."
+        }
         post(
             context, ID_NEEDS_LINK,
             NotificationCompat.Builder(context, CH_NEEDS_YOU)
                 .setSmallIcon(R.drawable.ic_tile_maglev)
                 .setContentTitle(title)
-                .setContentText("Open Maglev to paste the link again.")
+                .setContentText(text)
                 .setAutoCancel(true)
                 .setOnlyAlertOnce(true)
                 .setCategory(NotificationCompat.CATEGORY_STATUS)

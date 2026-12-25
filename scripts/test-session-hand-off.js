@@ -1,0 +1,245 @@
+#!/usr/bin/env node
+// A download the site stopped goes on with the browser's session (specs/link-downloads/PassedCheck.tla): what the
+// page and the card say, when the browser asks again, and that it asks once per changed session and never in a loop.
+// Needs Node 22.18+ (runs the TypeScript source directly).
+process.removeAllListeners('warning');
+const fs = require('fs');
+const path = require('path');
+const root = path.join(__dirname, '..');
+const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
+const KT = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/';
+
+let failed = 0;
+function check(name, cond, extra) {
+  if (cond) console.log(`  ok   ${name}`);
+  else {
+    failed++;
+    console.error(`  FAIL ${name}${extra !== undefined ? ` (${extra})` : ''}`);
+  }
+}
+const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const tick = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
+
+/** A hand-off with a fake browser session and a fake engine whose answers the test gives by hand. */
+function rig(H, over = {}) {
+  const r = {
+    view: { state: 'needs_link', sessionWait: 'open', tabPrivate: false },
+    jar: { Cookie: 'a=1', 'User-Agent': 'UA' },
+    asked: [], open: [], done: 0, reads: 0, ...over,
+  };
+  r.h = H.createSessionHandOff({
+    view: () => r.view,
+    readHeaders: async () => { r.reads++; return r.jar; },
+    ask: (headers) => { r.asked.push(headers); return new Promise((resolve) => r.open.push(resolve)); },
+    onTaken: () => { r.done++; },
+  });
+  r.answer = async (res) => { r.open.shift()(res); await tick(); };
+  r.load = async () => { r.h.looked(); await tick(); };
+  return r;
+}
+
+async function main() {
+  const H = await import('../utils/browser/sessionHandOff.ts');
+  const copy = await import('../utils/downloadCopy.ts');
+  const { MockDownloads } = await import('../modules/maglev-engine/src/MaglevMockDownloads.ts');
+  const REFUSED = { ok: false, code: 'SITE_CHECK' };
+
+  console.log('one step');
+  const s = { busy: false, lastSent: null, key: 'k', tabPrivate: false, state: 'needs_link', sessionWait: 'open' };
+  check('a session not sent yet is asked', H.nextStep(s) === 'ask');
+  check('the same session is not sent again', H.nextStep({ ...s, lastSent: 'k' }) === 'wait');
+  check('never two at a time: a change meanwhile waits for the answer', H.nextStep({ ...s, busy: true }) === 'later');
+  check('a private tab never starts a try', H.nextStep({ ...s, tabPrivate: true }) === 'stop' && H.nextStep({ ...s, tabPrivate: true, busy: true }) === 'stop');
+  for (const w of ['over', null, undefined]) check(`sessionWait ${w} stops`, H.nextStep({ ...s, sessionWait: w }) === 'stop');
+  for (const st of ['downloading', 'paused', 'error', 'finished']) check(`a download that is ${st} stops it`, H.nextStep({ ...s, state: st }) === 'stop');
+
+  console.log('what a session is');
+  const key = H.sessionKey;
+  check('the cookies and the user agent', new Set([key({}), key({ Cookie: 'a' }), key({ 'User-Agent': 'a' }), key({ Cookies: [{ host: 'x', cookie: 'a' }] }), key({ Cookies: [{ host: 'y', cookie: 'a' }] })]).size === 5);
+  check('not the referer or the origin', key({ Cookie: 'a', Referer: 'r', RetryOrigin: 'o', Origin: 'p' }) === key({ Cookie: 'a' }));
+
+  console.log('asking');
+  let r = rig(H);
+  await r.load();
+  check('the first finished load asks once, with that session', r.asked.length === 1 && r.asked[0].Cookie === 'a=1');
+  await r.load(); await r.load();
+  check('loads while it runs start no second one', r.asked.length === 1);
+  await r.answer(REFUSED);
+  check('nothing changed meanwhile: no second try after the answer', r.asked.length === 1);
+  await r.load();
+  check('another load with the same session asks nothing', r.asked.length === 1);
+  r.jar = { ...r.jar, Cookie: 'a=2' };
+  check('a change alone asks nothing: only a load does', r.asked.length === 1);
+  await r.load();
+  check('a load after a change asks once more', r.asked.length === 2 && r.asked[1].Cookie === 'a=2');
+  r.jar = { ...r.jar, Cookie: 'a=3' };
+  await r.load(); await r.load();
+  check('still one at a time', r.asked.length === 2);
+  await r.answer(REFUSED);
+  check('a session that changed during the try is asked once when it ends', r.asked.length === 3 && r.asked[2].Cookie === 'a=3');
+  await r.answer({ ok: true });
+  check('taken: told once', r.done === 1);
+  r.jar = { ...r.jar, Cookie: 'a=4' };
+  await r.load();
+  check('taken: it is over', r.asked.length === 3 && r.done === 1);
+
+  console.log('answers that are not the file');
+  for (const code of ['INVALID_STATE', 'AUTH_REQUIRED', 'LINK_REFUSED', 'PAGE_INSTEAD', 'HTTP_STATUS', 'NETWORK']) {
+    r = rig(H);
+    await r.load();
+    await r.answer({ ok: false, code });
+    const quiet = r.asked.length === 1 && r.done === 0;
+    r.jar = { ...r.jar, Cookie: 'b=1' };
+    await r.load();
+    check(`${code}: waits for the next change`, quiet && r.asked.length === 2);
+  }
+  r = rig(H);
+  r.h = H.createSessionHandOff({ view: () => r.view, readHeaders: async () => r.jar, ask: async () => { r.asked.push(1); throw new Error('bridge'); }, onTaken: () => { r.done++; } });
+  await r.load();
+  r.jar = { Cookie: 'z' };
+  await r.load();
+  check('a call that throws neither ends nor blocks it', r.asked.length === 2 && r.done === 0);
+
+  console.log('when it stops');
+  r = rig(H, { view: { state: 'needs_link', sessionWait: 'open', tabPrivate: true } });
+  await r.load();
+  check('a private tab: nothing is read and nothing asked', r.reads === 0 && r.asked.length === 0);
+  r = rig(H);
+  await r.load();
+  r.h.close();
+  r.jar = { Cookie: 'n' };
+  await r.load();
+  await r.answer(REFUSED);
+  check('closed during a try: no more tries', r.asked.length === 1);
+  r = rig(H);
+  r.h.looked(); r.h.close();
+  await tick();
+  check('closed while the cookies are read: nothing is asked', r.asked.length === 0);
+  r = rig(H);
+  await r.load();
+  r.jar = { Cookie: 'n' };
+  await r.load();
+  r.view = { ...r.view, sessionWait: 'over' };
+  await r.answer(REFUSED);
+  check('over after the last try: a waiting change is not asked', r.asked.length === 1);
+  r = rig(H, { view: null });
+  await r.load();
+  check('a load before the download is known asks nothing yet', r.asked.length === 0);
+  r.view = { state: 'needs_link', sessionWait: 'open', tabPrivate: false };
+  r.h.known();
+  await tick();
+  check('and is looked at once the download is known', r.asked.length === 1);
+  r.h.known(); await tick();
+  check('a later tick of the list starts nothing', r.asked.length === 1);
+
+  console.log('the page to open');
+  const d = (over = {}) => ({
+    id: 'dl1', urlDisplay: 'https://files.example/a/f.zip', name: 'f.zip', state: 'needs_link', pausedBy: null, size: 100, downloaded: 10,
+    downBps: 0, eta: -1, segmentsActive: 0, resumable: true, folder: '/d', addedAt: 1, sessionWait: 'open', error: { code: 'SITE_CHECK', message: 'raw' }, ...over,
+  });
+  const err = (code, over) => d({ error: { code, message: 'raw' }, ...over });
+  check('the page it was found on', H.sessionPage(d({ pageUrl: 'https://site.example/p' })) === 'https://site.example/p');
+  check('with none, the origin of its link', H.sessionPage(d()) === 'https://files.example/' && H.sessionPage(d({ pageUrl: null })) === 'https://files.example/');
+  check('never another kind of address', H.sessionPage(d({ pageUrl: 'javascript:alert(1)' })) === 'https://files.example/' && H.sessionPage(d({ urlDisplay: 'files.example' })) === null);
+  check('why it is opened', H.sessionWhy(d()) === 'check' && H.sessionWhy(err('AUTH_REQUIRED')) === 'signin' && H.sessionWhy(err('LINK_REFUSED')) === 'page' && H.sessionWhy(err('PAGE_INSTEAD')) === 'page');
+
+  console.log('words while the session may be tried');
+  const kinds = (x) => copy.downloadActions(x).map((a) => a.kind);
+  const word = (x) => [copy.downloadStatus(x).lead, copy.linkProblem(x).title, copy.linkProblem(x).body, copy.downloadActions(x)[0].label];
+  const GOES_ON = 'The download then goes on by itself.';
+  check('a check', eq(word(d()), ['Waiting for you', "This site wants to check that you're a person", `Open the page and do the check. ${GOES_ON}`, 'Open page']), JSON.stringify(word(d())));
+  check('a sign-in', eq(word(err('AUTH_REQUIRED')), ['Needs sign-in', 'You need to be signed in', `Sign in on the site. ${GOES_ON}`, 'Sign in']), JSON.stringify(word(err('AUTH_REQUIRED'))));
+  check('a refusal', eq(word(err('LINK_REFUSED')), ['Site refused', 'Site refused', 'The site refused this link.', 'Open page']), JSON.stringify(word(err('LINK_REFUSED'))));
+  check('a page in place of the file', eq(word(err('PAGE_INSTEAD')), ['Site refused', 'Site refused', 'The site sent a web page instead of the file.', 'Open page']), JSON.stringify(word(err('PAGE_INSTEAD'))));
+  check('Paste new link stays, after it', eq(kinds(d()), ['openSite', 'newLink']), kinds(d()).join());
+  check('the page block says it, so no second line does', copy.downloadCaption(d()) === null && copy.downloadCaption(err('AUTH_REQUIRED')) === null && copy.downloadCaption(err('LINK_REFUSED')) === null);
+
+  console.log('words once the tries are used up');
+  const NO = 'The site still says no. Paste a new link, or find the file on its page again.';
+  for (const code of ['SITE_CHECK', 'AUTH_REQUIRED', 'LINK_REFUSED', 'PAGE_INSTEAD']) {
+    const x = err(code, { sessionWait: 'over' });
+    check(`${code}: still no, and only a new link`, copy.linkProblem(x).body === NO && eq(kinds(x), ['newLink']) && copy.downloadCaption(x) === null && /Paste new link$/.test(copy.downloadStatus(x).lead), JSON.stringify([word(x), kinds(x)]));
+  }
+
+  console.log('no session to try: as before');
+  for (const w of [null, undefined]) {
+    const x = (code) => err(code, { sessionWait: w });
+    check(`refused (${w})`, eq(word(x('LINK_REFUSED')), ['Site refused · Paste new link', 'Site refused', 'The site refused this link. Open its page again, then retry.', 'Paste new link']));
+    check(`sign-in (${w})`, copy.downloadStatus(x('AUTH_REQUIRED')).lead === 'Needs sign-in · Paste new link' && copy.linkProblem(x('AUTH_REQUIRED')).title === 'Needs sign-in');
+    check(`a check and a page never offer Open page (${w})`, eq(kinds(x('SITE_CHECK')), ['newLink']) && eq(kinds(x('PAGE_INSTEAD')), ['newLink']) && copy.downloadStatus(x('SITE_CHECK')).lead === 'Site refused · Paste new link' && copy.downloadStatus(x('PAGE_INSTEAD')).lead === 'Site refused · Paste new link');
+    check(`and never show the engine's words (${w})`, !/raw/.test(JSON.stringify([word(x('SITE_CHECK')), word(x('PAGE_INSTEAD'))])));
+  }
+  check('a debrid file never offers it', !kinds(d({ debridJobId: 'j' })).includes('openSite') && H.sessionOpen(d({ debridJobId: 'j' })) === false);
+
+  console.log('before Start');
+  const DO = "This site wants to check that you're a person. Do the check on the page, then tap the file again.";
+  check('the browser sheets', copy.probeErrorView('SITE_CHECK', 'raw', 403, 'file').body === DO && copy.probeErrorView('SITE_CHECK', 'raw', 403, 'sheet').body === DO);
+  const add = copy.probeErrorView('SITE_CHECK', 'raw', 403, 'add', 'https://x.test/a.zip');
+  check('Add a link offers Open page', add.primary === 'openPage' && /check that you're a person/.test(add.body) && !/raw/.test(add.body));
+  check('other codes keep their buttons', copy.probeErrorView('LINK_REFUSED', 'x', 403).primary === 'pasteAnother' && copy.probeErrorView('AUTH_REQUIRED', 'x', 401).primary === 'pasteAnother');
+
+  console.log('dev simulator');
+  const m = new MockDownloads({ changed() {}, blockedReason: () => null, folder: () => '/d' });
+  const find = (id) => m.snapshots().find((x) => x.id === id);
+  const stopped = async (url, options = {}) => {
+    const { id } = await m.add(url, options);
+    for (let i = 0; i < 6; i++) m.step(1);
+    return id;
+  };
+  const a = await stopped('https://x.test/sitecheck/a.bin');
+  check('a check waits, open', find(a).state === 'needs_link' && find(a).error.code === 'SITE_CHECK' && find(a).sessionWait === 'open', JSON.stringify(find(a)));
+  const ses = (c) => ({ session: true, headers: { Cookie: c } });
+  const still = await m.refreshUrl(a, '', ses('no=1'));
+  check('an empty link with session asks its own link', still.code === 'SITE_CHECK', still.code);
+  check('the same session is not asked again', (await m.refreshUrl(a, '', ses('no=1'))).code === 'INVALID_STATE');
+  await m.refreshUrl(a, '', ses('no=2')); await m.refreshUrl(a, '', ses('no=3'));
+  check('three tries, then over', find(a).sessionWait === 'over' && (await m.refreshUrl(a, '', ses('passed=1'))).code === 'INVALID_STATE');
+  const b = await stopped('https://x.test/sitecheck/b.bin');
+  check('a passed check goes on', (await m.refreshUrl(b, '', ses('passed=1'))).ok === true && find(b).state !== 'needs_link' && find(b).sessionWait === null);
+  const p = await stopped('https://x.test/sitecheck/c.bin', { privateTab: true });
+  check('a download from a private tab has no session to try', find(p).sessionWait === null && (await m.refreshUrl(p, '', ses('passed=1'))).code === 'INVALID_STATE');
+  check('an empty link without session is still refused', (await m.refreshUrl(b, '', {})).ok === false);
+
+  console.log('codes and options reach every layer');
+  const types = read('modules/maglev-engine/src/MaglevEngine.types.ts');
+  for (const code of ['SITE_CHECK', 'PAGE_INSTEAD']) {
+    check(`${code} is an engine and a download error code`, new RegExp(`\\|\\s*'${code}'`).test(types) && new RegExp(`Extract<[\\s\\S]{0,300}'${code}'`).test(types));
+    check(`${code} is never retried by itself`, !new RegExp(`"${code}"`).test(read(KT + 'AutoRetryWorker.kt')) && read(KT + 'AutoRetryWorker.kt').includes(code));
+    check(`the assistant has plain words for ${code}`, read('utils/assistant/toolRunner.ts').includes(`case '${code}': return '`));
+  }
+  check('the options and the snapshot field are typed', /\n  session\?: boolean;/.test(types) && /\n  privateTab\?: boolean;/.test(types) && /\n  sessionWait\?: 'open' \| 'over' \| null;/.test(types));
+  const card = read(KT + 'share/QuickShareAdd.kt');
+  check('the share card reads a check as it read the refusal', /"LINK_REFUSED", "SITE_CHECK" -> Answer\.Forbidden/.test(card));
+  const queue = read(KT + 'videosites/PlaylistQueue.kt');
+  check('so does a batch', /"NOT_A_FILE", "LINK_REFUSED", "SITE_CHECK" ->/.test(queue));
+
+  console.log('wiring');
+  const br = read('app/browser.tsx');
+  const hook = read('components/browser/useSessionHandOff.ts');
+  check('asks its own link: an empty url with session and the headers, nothing else', /refreshDownloadUrl\(id, '', \{ session: true, headers \}\)/.test(hook));
+  check('no timers', !/setTimeout|setInterval/.test(hook + read('utils/browser/sessionHandOff.ts')));
+  check('a finished load in a tab is looked at', /if \(e\.loading === false && e\.url\) session\.current\.looked\(id\)/.test(br));
+  check('and a download that starts in it', /onDownloadRequest: \(id, e\) => \{[\s\S]{0,200}session\.current\.looked\(id\)/.test(br));
+  check('the tab is a normal one', /function openSession[\s\S]{0,900}private: false/.test(read('components/browser/useTabs.ts')));
+  const screen = read('app/download/[id].tsx');
+  check('the page draws Paste new link above the one main button', /PASTE_NEW_LINK_LABEL[\s\S]{0,400}variant="primary"[\s\S]{0,300}testID="download-open-site"/.test(screen));
+  for (const f of ['components/browser/FoundDownload.tsx', 'components/browser/StreamSheet.tsx']) {
+    const src = read(f);
+    check(`${f} marks a private tab's download`, /privateTab: true/.test(src));
+    check(`${f} gives a waiting download the found link`, /relinkOutcome\(/.test(src) && /RELINK\.useForThis/.test(src));
+  }
+  check('files added together are marked too', /privateTab: true/.test(read('components/browser/startFound.ts')));
+  const { stripSignInParams } = await import('../utils/signIn.ts');
+  check('a link from outside can not start a hand-off', stripSignInParams('/browser?url=x&relink=dl1&session=1&why=check') === '/browser?url=x&relink=dl1&why=check' && stripSignInParams('/browser?url=x&%73ession=1') === '/browser?url=x');
+
+  if (failed) {
+    console.error(`\n${failed} check(s) failed`);
+    process.exit(1);
+  }
+  console.log('\nall session hand-off checks passed');
+}
+
+main().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});
