@@ -6685,8 +6685,40 @@ def pictures_on_a_small_screen(run):
         p.sh('am force-stop ' + PKG)
 
 
+def site_in_hello(hello):
+    """The site a TLS client names in its first message, or None as long as that message is not whole."""
+    named, context, came = [], ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER), ssl.MemoryBIO()
+    context.sni_callback = lambda end, name, _: named.append(name)
+    came.write(hello)
+    try:
+        context.wrap_bio(came, ssl.MemoryBIO(), server_side=True).do_handshake()
+    except ssl.SSLError:  # always: there is no certificate, and the name comes first
+        pass
+    return named[0] if named else None
+
+
+@contextlib.contextmanager
+def https_through(p, port):
+    """Every https connection of the phone comes to this port of this machine. A proxy in Android's settings would not do:
+    when it refuses a site, Android asks that site itself, and yt-dlp never looks at the setting. Over IPv6 nothing gets
+    out meanwhile, so apps take IPv4."""
+    rules = [('iptables', 'nat', 'OUTPUT -p tcp --dport 443 -j DNAT --to-destination 10.0.2.2:%d' % port),
+             ('ip6tables', 'filter', 'OUTPUT -p tcp --dport 443 -j REJECT')]
+    on = []
+    try:
+        for tool, table, rule in rules:
+            said = p.sh('su 0 %s -w -t %s -I %s && echo turned' % (tool, table, rule))
+            if said.strip().split('\n')[-1] != 'turned':
+                raise Failed('%s did not take the rule for https: %s' % (tool, said.strip()[-300:]))
+            on.append((tool, table, rule))
+        yield
+    finally:
+        for tool, table, rule in on:
+            p.sh('su 0 %s -w -t %s -D %s' % (tool, table, rule))
+
+
 class NoPreviews:
-    """A proxy on this machine that lets everything through but the previews of the post."""
+    """Stands between the phone and every https site, and lets everything through but the previews of the post."""
 
     def __init__(self):
         self.refused = 0
@@ -6706,19 +6738,18 @@ class NoPreviews:
         site = None
         try:
             phone.settimeout(60)
-            asked = b''
-            while b'\r\n\r\n' not in asked and len(asked) < 16 * KB:
+            hello, to = b'', None
+            while not to and len(hello) < 16 * KB:
                 part = phone.recv(4 * KB)
                 if not part:
                     return
-                asked += part
-            to = re.match(rb'CONNECT ([^ :]+):(\d+) ', asked)
-            if not to or to[1].decode().endswith(PREVIEWS_FROM):
+                hello += part
+                to = site_in_hello(hello)
+            if not to or to.endswith(PREVIEWS_FROM):
                 self.refused += bool(to)
-                phone.sendall(b'HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
                 return
-            site = socket.create_connection((to[1].decode(), int(to[2])), 30)
-            phone.sendall(b'HTTP/1.1 200 OK\r\n\r\n')
+            site = socket.create_connection((to, 443), 30)
+            site.sendall(hello)
             back = threading.Thread(target=self.copy, args=(site, phone), daemon=True)
             back.start()
             self.copy(phone, site)
@@ -6741,21 +6772,18 @@ class NoPreviews:
 
 
 def pictures_without_a_preview(run):
-    p, proxy = run.phone, NoPreviews()
-    p.sh('settings put global http_proxy 10.0.2.2:%d' % proxy.port)
+    p, between = run.phone, NoPreviews()
     try:
-        time.sleep(3)
-        post_card(run)
-        said = p.offered(exactly('No preview'), 30)
-        run.check(proxy.refused, 'the previews were asked for and refused', proxy.refused)
-        run.check(said, 'a picture without a preview says so')
-        picture(run, 'c2-9-no-preview', 'the site gives no preview: the picture can still be picked')
-        p.tap(exactly('Photo 1 of 4'))
-        run.check(picked_line(p, 3), 'it can still be left out')
+        with https_through(p, between.port):
+            post_card(run)
+            said = p.offered(exactly('No preview'), 30)
+            run.check(between.refused, 'the previews were asked for and refused', between.refused)
+            run.check(said, 'a picture without a preview says so')
+            picture(run, 'c2-9-no-preview', 'the site gives no preview: the picture can still be picked')
+            p.tap(exactly('Photo 1 of 4'))
+            run.check(picked_line(p, 3), 'it can still be left out')
     finally:
-        p.sh('settings put global http_proxy :0')
-        proxy.listener.close()
-        time.sleep(3)
+        between.listener.close()
 
 
 def post_pictures(run):
