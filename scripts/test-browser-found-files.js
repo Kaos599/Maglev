@@ -617,11 +617,11 @@ async function main() {
             const r = await masked(world, [], [load('s/one', type)], answer(bytes));
             check(world + ' ' + what + ' is left out, as nothing shows it is free to save', !files(r).length && r.calls.length === 1, JSON.stringify(files(r)));
           }
-          const taken = r => r.sent.filter(m => m.t === 'p').length;
+          const taken = r => r.sent.filter(m => m.t === 'd').length;
           const turned = await masked(world, [], [load('s/one')], u => answer(u.endsWith('two') ? piece : film)(), false, false, ({ feed }) => feed([load('s/two')]));
           check(world + ' a piece found later takes the file back', files(turned).length === 1 && taken(turned) === 1 && turned.sent.at(-1).n === 'one');
           const locks = await masked(world, [], [load('s/one')], answer(film), false, false, async ({ feed, fire }) => { fire('encrypted'); feed([load('s/two')]); });
-          check(world + ' a protected player in the frame takes its files back and lists no more', world !== 'maglevSniff' || (files(locks).length === 1 && locks.sent.some(m => m.t === 'p' && m.x === 1) && locks.calls.length === 1));
+          check(world + ' a protected player in the frame takes its files back and lists no more', world !== 'maglevSniff' || (files(locks).length === 1 && locks.sent.some(m => m.t === 'd' && m.x === 1) && locks.calls.length === 1));
           const oneUse = await masked(world, [], ['get/1?ticket=a', 'get/2?x=1&nonce=5', 'once/3', 'get/4?sid=8'].map(p => load(p)), answer(film));
           check(world + ' an address good for one use is never asked for again', !oneUse.calls.length, oneUse.calls.map(c => c.url).join());
           const init = await masked(world, [], [load('i', 'video/mp4', { decodedBodySize: 1200 }), load('j', 'video/mp4', {})], answer(film, 1200));
@@ -1436,6 +1436,9 @@ async function main() {
     {
       const body = (name) => new RegExp('\\n( +)private fun ' + name + '\\([\\s\\S]*?\\n\\1\\}\\n').exec(viewKt)?.[0] ?? '';
       check('a protected page and a request that sent something list no file', /if \(streamFound \|\| lockedSeen\) return/.test(body('onWholeFile')) && /if \(!seen\.byGet/.test(body('onWholeFile')) && /if \(report\.eme\)[\s\S]{0,120}lockedSeen = true/.test(viewKt));
+      const branches = [...(scanKt.split('fun parse(data: String?, documentId: String)')[1]?.split('private fun addresses')[0] ?? '').matchAll(/^ +((?:"\w", )*"\w") -> /gm)].flatMap((m) => m[1].match(/\w/g));
+      const letters = [...new Set([...scanKt.matchAll(/send\(\{ t: ([^,]+),/g)].flatMap((m) => m[1].match(/'\w'/g)).map((l) => l[1]))];
+      check('every message of a frame has a letter of its own that the app reads', letters.length >= 7 && new Set(branches).size === branches.length && letters.every((l) => branches.includes(l)), letters.join() + ' read as ' + branches.join());
       check('a piece found later takes back what was only guessed', /if \(m\.piece\) \{\s+dropFiles\(reply, m\.locked\)/.test(viewKt) && /scripted\[item\.id\] = ScriptedFile\(reply, seen\.whole\)/.test(body('onWholeFile')) && /filterValues \{ it\.frame === reply && \(locked \|\| !it\.whole\) \}/.test(body('dropFiles')));
       check('the app keeps which requests were a GET', /byGet = method == "GET"\)/.test(body('noteNetwork')) && /noteNetwork\(url, request\.requestHeaders, mainFrame = request\.isForMainFrame, method = request\.method\)/.test(viewKt));
       check('a whole file needs a request of this page and no playlist', /return\s+val seen = recentHeaders\.get\(url\) \?: return\s+if \(!seen\.byGet \|\| \(size == 0L && !seen\.whole\)\) return/.test(body('onWholeFile')));

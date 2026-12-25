@@ -1122,7 +1122,7 @@ object StreamSniff {
       locked = true;
       candidates = candidates.filter(function(j){ return !j.file; });
       queue = queue.filter(function(j){ return !j.file; });
-      if (told && owner) send({ t: 'p', x: 1, n: owner });
+      if (told && owner) send({ t: 'd', x: 1, n: owner });
     }
     // Only in Maglev's own world: a page could notice a listener in its own.
     if ('$obj' !== '$PAGE_OBJECT') document.addEventListener('encrypted', lock, true);
@@ -1137,7 +1137,7 @@ object StreamSniff {
         candidates = candidates.filter(function(j){ return !j.file; });
         queue = queue.filter(function(j){ return !j.file; });
         // The files told before were most likely the first pieces.
-        if (told) send({ t: 'p', n: generation });
+        if (told) send({ t: 'd', n: generation });
       } else if (is && (!size || size > 131072)) {
         told = true;
         send({ t: 'f', u: job.url, m: is.m, z: is.sure ? size : 0, n: generation });
@@ -1533,7 +1533,7 @@ object StreamSniff {
                 if (FoundClassifier.classifyByMime(url, mime) == null) return null
                 SniffMessage(url, mime, false)
             }
-            "p" -> SniffMessage(null, null, false, piece = true, locked = o.optInt("x") == 1)
+            "d" -> SniffMessage(null, null, false, piece = true, locked = o.optInt("x") == 1)
             "f" -> {
                 val url = o.optString("u", "")
                 val mime = o.optString("m", "")

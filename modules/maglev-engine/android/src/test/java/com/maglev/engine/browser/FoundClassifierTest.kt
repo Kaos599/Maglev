@@ -914,10 +914,13 @@ class FoundClassifierTest {
     }
 
     @Test fun aFoundPieceIsItsOwnMessage() {
-        assertTrue(StreamSniff.parse("""{"n":"A","t":"p"}""", "A")!!.piece)
-        assertFalse(StreamSniff.parse("""{"n":"A","t":"p"}""", "A")!!.locked)
-        assertTrue(StreamSniff.parse("""{"n":"A","t":"p","x":1}""", "A")!!.locked)
-        assertNull(StreamSniff.parse("""{"n":"B","t":"p"}""", "A"))
+        assertTrue(StreamSniff.parse("""{"n":"A","t":"d"}""", "A")!!.piece)
+        assertFalse(StreamSniff.parse("""{"n":"A","t":"d"}""", "A")!!.locked)
+        assertTrue(StreamSniff.parse("""{"n":"A","t":"d","x":1}""", "A")!!.locked)
+        assertNull(StreamSniff.parse("""{"n":"B","t":"d"}""", "A"))
+        val plays = StreamSniff.parse("""{"n":"A","t":"p","u":["https://cdn.test/1"],"s":[]}""", "A")!!
+        assertFalse("what plays now is another message", plays.piece)
+        assertEquals(setOf("https://cdn.test/1"), plays.playing!!.urls)
         assertFalse(StreamSniff.parse("""{"n":"A","t":"b"}""", "A")!!.piece)
     }
 
