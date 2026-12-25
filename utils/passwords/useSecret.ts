@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { useFocusEffect } from 'expo-router';
+import { backInFront } from './front';
 
 /**
  * One password a person asked to see, in this component's state and nowhere else. It goes when the component closes,
@@ -17,10 +18,11 @@ export function useSecret(key: string, onDrop?: () => void) {
     setSecret(null);
     dropRef.current?.();
   }, []);
-  /** Asks for it. The unlock screen of older phones covers Maglev for a moment, so only a leave after the answer counts. */
+  /** Asks for it. The unlock screen of older phones covers Maglev for a moment, so a leave counts once the answer is there. */
   const ask = useCallback(async (read: () => Promise<string | null>) => {
     const mine = ++turn.current;
     const value = await read();
+    if (value !== null && !(await backInFront(AppState))) return;
     if (mine === turn.current) setSecret(value);
   }, []);
   const asking = useRef(false);
