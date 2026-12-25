@@ -19,6 +19,8 @@ internal class FakeCrypto : PasswordCrypto {
     var afterNewKey = {}
     /** Keys from before the phone was updated to Android 12 or later. */
     val fromOldAndroid = HashSet<String>()
+    /** Dead keys that ask for the unlock after every unlock. */
+    val alwaysAsks = HashSet<String>()
     /** After this many unwraps the phone wants the unlock again. */
     var tiresAfter = Int.MAX_VALUE
 
@@ -61,8 +63,9 @@ internal class FakeCrypto : PasswordCrypto {
     override fun wrap(id: String, key: ByteArray) = Aead.seal(keys.getValue(id), key, id)
 
     override fun unwrap(id: String, data: ByteArray): ByteArray {
-        if (busy) fail(PwCode.BUSY)
+        if (busy || states[id] == KeyState.UNKNOWN) fail(PwCode.BUSY)
         if (states[id] != KeyState.ALIVE) fail(PwCode.KEY_LOST)
+        if (id in alwaysAsks) throw NeedsUnlock()
         if (unwraps >= tiresAfter) {
             fresh = false
             tiresAfter = Int.MAX_VALUE

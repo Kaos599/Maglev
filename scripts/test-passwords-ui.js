@@ -313,6 +313,24 @@ function check(name, fn) {
     assert.deepEqual(await pick('smartphone', { inCharge: 'maglev', chosen: 'maglev' }), ['phone']);
   });
 
+  await later('an export says how many passwords the phone did not open, and nothing about it when there are none', async () => {
+    const said = async (reply) => {
+      const status = { phoneApp: { set: false, name: null }, inCharge: 'maglev', chosen: 'maglev', canSave: true, whyNot: null, asking: true, saved: 5, lost: 0, never: 0, undo: null };
+      const p = open('app/settings/passwords.tsx', { passwordsExport: async () => ({ ok: true, name: 'p.csv', lost: 0, ...reply }) }, { modules: {
+        'expo-file-system': { Directory: { pickDirectoryAsync: async () => ({ uri: 'content://folder' }) } }, 'maglev-engine': { useWebViewAvailable: () => true }, UndoImport: names, picker: {}, logic: { phoneAppName: () => 'Example Keys' },
+        usePasswords: { moveOldSignIns: async () => {}, usePasswordsStatus: () => ({ data: status, error: null, reload() {} }) },
+      } });
+      p.one('ListRow', { title: copy.page.export }).onPress();
+      const dialog = p.all('Dialog').find((d) => d.props.title === copy.export.title);
+      dialog.props.actions.props.children.flat().find((b) => b?.props?.label === copy.export.action).props.onPress();
+      await settle();
+      return p.notices;
+    };
+    assert.deepEqual(await said({ count: 5, unopened: 0 }), ['Exported 5 passwords to p.csv.']);
+    assert.deepEqual(await said({ count: 3, unopened: 2 }), ["Exported 3 passwords to p.csv. Your phone didn't open 2 others."]);
+    assert.deepEqual(await said({ count: 4, unopened: 1 }), ["Exported 4 passwords to p.csv. Your phone didn't open 1 other."]);
+  });
+
   console.log('the saved names on a waiting download');
   const NAMES = { ok: true, answered: true, names: [{ id: 'p1', username: 'anna' }] };
   const NOBODY = { ok: true, answered: true, names: [] };

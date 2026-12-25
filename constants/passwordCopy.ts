@@ -262,7 +262,9 @@ export const passwordCopy = {
     spreadsheet: "Don't open the file in a spreadsheet app and save it. That can change passwords.",
     lost: (count: number) => `${passwords(count)} erased with the screen lock can't be exported.`,
     action: 'Export',
-    done: (name: string, count: number) => `Exported ${passwords(count)} to ${name}.`,
+    /** `unopened`: the ones whose key gave no answer while others opened. They are not in the file. */
+    done: (name: string, count: number, unopened: number) =>
+      `Exported ${passwords(count)} to ${name}.${unopened ? ` Your phone didn't open ${n(unopened, 'other', 'others')}.` : ''}`,
   },
 
   clear: {

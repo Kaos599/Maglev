@@ -146,6 +146,6 @@ export const passwordsImportDeleteFile = (importId: string) =>
   callNative<{ result: PasswordFileDeleted }>('passwordsImportDeleteFile', importId);
 export const passwordsImportDrop = (importId: string) => callNative('passwordsImportDrop', importId);
 export const passwordsImportUndo = () => callNative<{ removed: number; restored: number; kept: number }>('passwordsImportUndo');
-export const passwordsExport = (folderUri: string) => callNative<{ name: string; count: number; lost: number }>('passwordsExport', folderUri);
+export const passwordsExport = (folderUri: string) => callNative<{ name: string; count: number; lost: number; unopened: number }>('passwordsExport', folderUri);
 /** Hands over the text an early test build kept in SecureStore, unread. */
 export const passwordsMoveOld = (raw: string) => callNative<{ moved: number; kept: number }>('passwordsMoveOld', raw);

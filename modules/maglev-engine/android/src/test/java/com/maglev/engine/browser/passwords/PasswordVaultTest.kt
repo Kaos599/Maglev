@@ -609,6 +609,38 @@ class PasswordVaultTest {
         assertEquals(4, crypto.unwraps)
     }
 
+    @Test fun anExportGoesOnWithoutAKeyThatDoesNotAnswerAndCountsWhatIsMissing() {
+        save("one")
+        save("two", Account(shop, null, "ben"))
+        val key = crypto.states.keys.single()
+        crypto.states[key] = KeyState.UNKNOWN
+        save("three", Account(shop, null, "cleo"))
+        crypto.fresh = true
+        val (logins, lost, unopened) = vault.openAll(HashMap())
+        assertEquals(listOf("three"), logins.map { it.password })
+        assertEquals(listOf(0, 2), listOf(lost, unopened))
+        crypto.states[key] = KeyState.ALIVE
+        assertEquals("nothing is given up", 3, vault.openAll(HashMap()).first.size)
+    }
+
+    @Test fun anExportFailsWhenNoKeyAnswersOrOneStopsThatWorked() {
+        for (n in 1..4) save("p$n", Account(shop, null, "n$n"))
+        val key = crypto.states.keys.single()
+        crypto.fresh = true
+        crypto.states[key] = KeyState.UNKNOWN
+        assertEquals(PwCode.BUSY, codeOf { vault.openAll(HashMap()) })
+        crypto.states[key] = KeyState.ALIVE
+        crypto.tiresAfter = 2
+        val keys = HashMap<String, ByteArray>()
+        try {
+            vault.openAll(keys)
+            failed("went on without an unlock")
+        } catch (_: NeedsUnlock) {
+        }
+        crypto.states[key] = KeyState.UNKNOWN
+        assertEquals("two are open, and the others can be in a moment", PwCode.BUSY, codeOf { vault.openAll(keys, unlocked = true) })
+    }
+
     @Test fun neverIsForTheSiteAndCanBeTakenBack() {
         vault.neverAdd(shop)
         assertTrue(vault.isNever("https://www.shop.example/login"))

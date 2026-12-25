@@ -97,12 +97,35 @@ internal class PasswordVault(
     }
 
     /**
-     * Every password that can still be opened, and how many can't. [keys] keeps what was unwrapped so far, so that a call
-     * after another unlock goes on where this one stopped: the Keystore can take a second for each.
+     * Every password that opens, how many are erased, and how many others have a key that didn't open them while another key
+     * worked: on some phones such a key never answers, and it must not hold back the rest. [keys] keeps what was unwrapped so
+     * far, so that a call after another unlock goes on where this one stopped: the Keystore can take a second for each.
+     * [unlocked]: the last unlock brought nothing new, so a key that still asks for one is left out too.
      */
-    fun openAll(keys: MutableMap<String, ByteArray>): Pair<List<ExportLogin>, Int> {
+    fun openAll(keys: MutableMap<String, ByteArray>, unlocked: Boolean = false): Triple<List<ExportLogin>, Int, Int> {
         val (d, rows) = read { d, lost -> d to d.rows.filterNot { lost(it.current) } }
-        return rows.map { ExportLogin(it.origin, it.username, unseal(d, it.id, it.current, keys).text(), it.realm) } to d.rows.size - rows.size
+        fun keyOf(wrap: String) = d.wraps[wrap]?.keyId
+        val refused = LinkedHashMap<String?, Exception>()
+        val logins = rows.mapNotNull {
+            val wrap = it.current.wrap
+            if (wrap !in keys && keyOf(wrap) in refused) return@mapNotNull null
+            try {
+                ExportLogin(it.origin, it.username, unseal(d, it.id, it.current, keys).text(), it.realm)
+            } catch (e: NeedsUnlock) {
+                refused[keyOf(wrap)] = e
+                null
+            } catch (e: PasswordException) {
+                if (e.code == PwCode.STORE_UNREADABLE) throw e
+                refused[keyOf(wrap)] = e
+                null
+            }
+        }
+        // A key that has opened something works, so its failure passes and the export is worth another try.
+        val works = keys.keys.mapTo(HashSet()) { keyOf(it) }
+        val stops = refused.filter { (key, e) -> logins.isEmpty() || key in works || (e is NeedsUnlock && !unlocked) }.values
+        val stop = stops.firstOrNull { it is NeedsUnlock } ?: stops.firstOrNull()
+        if (stop != null) throw stop
+        return Triple(logins, d.rows.size - rows.size, rows.size - logins.size)
     }
 
     // Saving. No unlock: the public half seals.

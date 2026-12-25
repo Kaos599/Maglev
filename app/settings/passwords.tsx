@@ -79,7 +79,7 @@ export default function PasswordsSettings() {
     }
     if (!reply.ok) return tell(reply, { retry: () => setAsk('export'), pickFolder: () => setAsk('export') });
     haptic('done');
-    showNotice({ message: c.export.done(reply.name, reply.count) }, 6000);
+    showNotice({ message: c.export.done(reply.name, reply.count, reply.unopened) }, 6000);
   });
 
   const phone = s ? phoneAppName(s) : c.phoneApp;
