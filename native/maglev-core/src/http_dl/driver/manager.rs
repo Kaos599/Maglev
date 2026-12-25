@@ -113,6 +113,8 @@ impl Downloads {
             list_writes_test: AtomicU32::new(0),
             #[cfg(test)]
             stop_sync_test: Mutex::new(None),
+            #[cfg(test)]
+            sync_fails_test: Mutex::new(None),
             admission: Mutex::new(()),
             // Unknown until Kotlin's first figure. Unit tests have no Kotlin to send one, so they start as not staging.
             targets: Mutex::new(TargetSpaces::default()),
@@ -142,6 +144,18 @@ impl Downloads {
         folders.insert(self.default_dir.clone());
         for f in folders {
             super::super::sidecar::sweep_stale_sidecar_tmp(&f, SIDECAR_TMP_MIN_AGE);
+        }
+    }
+
+    /// At start, once the sort settings are known: the same for the folders by type below the default folder. A download
+    /// removed before that start names its folder in no record any more, so its temp file would stay for good. The default
+    /// names count too, for files from before a folder got a name of its own. Only `sweep_stale_sidecar_tmp`'s names go:
+    /// "Music" may well be the user's.
+    pub fn sweep_type_folders(&self) {
+        let (now, defaults) = (self.sort_config.lock().folders.clone(), crate::config::SortByTypeFolders::default());
+        let names: std::collections::BTreeSet<&str> = now.names().into_iter().chain(defaults.names()).collect();
+        for name in names.into_iter().filter(|n| !n.is_empty()) {
+            super::super::sidecar::sweep_stale_sidecar_tmp(&self.default_dir.join(name), SIDECAR_TMP_MIN_AGE);
         }
     }
 

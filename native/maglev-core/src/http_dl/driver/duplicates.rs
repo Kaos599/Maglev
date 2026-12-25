@@ -181,11 +181,11 @@ impl Downloads {
     /// Puts the link a download is about to take into its saved record first, with the same file behind it.
     pub(super) fn follow_link(r: &mut DlRecord, live: &mut Live, link: &str) -> Result<(), Event> {
         if r.stream.is_some() || r.keep_pending || r.name.is_empty() { return Ok(()); }
-        match publication::whose(r, &part_path(Path::new(&r.folder), &r.name)) {
+        let proven = match publication::whose(r, &part_path(Path::new(&r.folder), &r.name)) {
             Whose::CannotTell(ev) => return Err(ev),
-            Whose::Own(_) => {}
+            Whose::Own(part) => part.older,
             _ => return Ok(()),
-        }
+        };
         // A stop not saved yet would put the old link back.
         live.stopped = None;
         let path = sidecar_path(Path::new(&r.folder), &r.name);
@@ -193,6 +193,7 @@ impl Downloads {
             live.sidecar_changed();
             sc.url = safe_url(link);
             sc.save(&path).map_err(|e| storage_event(&e))?;
+            if !proven { publication::forget_older(r); }
         }
         Ok(())
     }

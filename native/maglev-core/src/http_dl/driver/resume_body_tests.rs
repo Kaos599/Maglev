@@ -228,6 +228,62 @@ impl Fixture {
     }
 }
 
+impl Fixture {
+    /// Answers the resume with the bytes that are missing, in a chunked body that breaks off instead of ending.
+    async fn rest_that_breaks_off(&self) {
+        let (mut socket, request) = self.request().await;
+        assert!(request.contains("\r\nrange: bytes=4-\r\n"), "{request}");
+        socket.write_all(format!(
+            "HTTP/1.1 206 Partial Content\r\nContent-Type: application/octet-stream\r\nContent-Range: bytes 4-7/8\r\nETag: {ETAG}\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n4\r\ninal\r\n"
+        ).as_bytes()).await.unwrap();
+        socket.shutdown().await.unwrap();
+    }
+
+    fn finished_bytes(&self) -> Option<Vec<u8>> {
+        std::fs::read(final_path(&self.dir, NAME)).ok()
+    }
+}
+
+// The bytes of a failed sync may be gone from the part file, and only a new request brings them back. The transfer stops
+// at once, and the next one asks for everything since the older record again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_sync_stops_the_transfer_and_the_next_one_fetches_those_bytes_again() {
+    let fixture = Fixture::start(false).await;
+    *fixture.downloads.sync_fails_test.lock() = Some(libc::ENOSPC);
+    fixture.rest_that_breaks_off().await;
+    fixture.wait_for_stop().await;
+    assert_eq!(fixture.downloads.state_of(ID), Some(State::Paused(PauseReason::Storage)));
+    assert_eq!(fixture.saved().resume_offset(), 4);
+    fixture.downloads.dispatch(ID, Event::GovClear(PauseReason::Storage));
+    fixture.downloads.dispatch(ID, Event::SlotFree { gov_allows: true });
+    let (mut socket, request) = fixture.request().await;
+    assert!(request.contains("\r\nrange: bytes=4-\r\n"), "{request}");
+    socket.write_all(format!(
+        "HTTP/1.1 206 Partial Content\r\nContent-Type: application/octet-stream\r\nContent-Range: bytes 4-7/8\r\nContent-Length: 4\r\nETag: {ETAG}\r\nConnection: close\r\n\r\ninal"
+    ).as_bytes()).await.unwrap();
+    fixture.wait_for_stop().await;
+    assert_eq!(fixture.downloads.state_of(ID), Some(State::Finished));
+    assert_eq!(fixture.finished_bytes().as_deref(), Some(BODY));
+}
+
+// Every byte came and then the connection broke, so the next request is answered 416. That is the end of the download
+// like any other: finished once its last sync worked, and stopped with the storage's error when it did not.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_416_for_a_whole_file_finishes_it_only_after_its_last_sync() {
+    for fails in [false, true] {
+        let fixture = Fixture::start(false).await;
+        fixture.rest_that_breaks_off().await;
+        let (mut socket, request) = fixture.request().await;
+        assert!(request.contains("\r\nrange: bytes=8-\r\n"), "{request}");
+        *fixture.downloads.sync_fails_test.lock() = fails.then_some(libc::EIO);
+        socket.write_all(b"HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */8\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await.unwrap();
+        fixture.wait_for_stop().await;
+        let want = if fails { State::Error(DlError::StorageUnavailable) } else { State::Finished };
+        assert_eq!(fixture.downloads.state_of(ID), Some(want));
+        assert_eq!(fixture.finished_bytes().as_deref(), (!fails).then_some(BODY));
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn oversized_first_chunk_keeps_partial() {
     let fixture = Fixture::with_validator(true, None).await;

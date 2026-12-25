@@ -1019,7 +1019,7 @@ Rust picks the code and writes a plain-English `message`. For Rust's torrent and
 | `HTTP_STATUS`, `AUTH_REQUIRED`, `LINK_REFUSED`, `LINK_EXPIRED`, `FILE_CHANGED`, `NOT_A_FILE`, `CHECKSUM_MISMATCH`, `STALLED`, `LAN_ADDRESS`, `LOCAL_REDIRECT`, `BLOCKED` | Rust (`http_dl`); Kotlin sends `BLOCKED` too, for updates and filter lists | Link download failures. |
 | `IS_STREAM` | Rust (`http_dl`) | `probeUrl` only: the link is a video playlist, so the caller opens the stream sheet. A download already in the list that meets a playlist still fails with `NOT_A_FILE`. |
 | `SHARE_PRIVATE`, `SHARE_QUOTA`, `SHARE_NOT_A_FILE`, `SHARE_FOLDER`, `SHARE_GONE`, `SHARE_CHANGED` | Rust (`http_dl/share_link.rs`) | Cloud share links (Google Drive, MediaFire, OneDrive and SharePoint): the file is private or its downloads are off; Drive's download quota for the file is used up; a Google Docs, Sheets, Slides or Forms link; a folder link; the file was deleted or the link is wrong; a page Maglev can't read (the host changed it, or MediaFire asked for a browser check). From `probeUrl`, and on a download's `error`. See "Cloud share links" below. |
-| `STORAGE_UNAVAILABLE`, `FILE_TOO_LARGE` | Rust (`http_dl`) | Folder gone (SD card out), also the answer to `resumeDownload` while the card is out: the download stays paused and keeps its bytes; file over the 4 GB FAT32 limit. |
+| `STORAGE_UNAVAILABLE`, `FILE_TOO_LARGE` | Rust (`http_dl`) | Folder gone (SD card out), or the storage, the phone's own too, failed to keep a write: the download stops, and Retry goes on from the last saved position. Also the answer to `resumeDownload` while the card is out: the download stays paused and keeps its bytes; file over the 4 GB FAT32 limit. |
 | `COPY_FAILED` | Kotlin (`exportTorrent`) | Saving into the chosen folder didn't finish (a folder is in the way, the provider refused the write or the rename). The message says which; saving again is safe. A folder that can't be opened at all stays `PERMISSION`. |
 | `STREAM_PROTECTED`, `STREAM_LIVE`, `STREAM_UNSUPPORTED`, `MUX_FAILED` | Rust | HLS/DASH: DRM or unknown encryption; a live stream; an unreadable stream; joining video and audio failed. |
 | `NO_APP` | Kotlin | No app on the phone opens the file. |
@@ -1084,7 +1084,7 @@ Feeds adds in one tap and uses a short notice instead of a screen. Search never 
 | `HTTP_STATUS` (final 4xx) | the server's message | Remove |
 | `HTTP_STATUS` (other), `NETWORK` | the server's message | Retry |
 | `PERMISSION` | Maglev can't write to that folder. | Pick folder again, Retry |
-| `STORAGE_UNAVAILABLE` | Folder not available (the card line; the sheet and screen readers get "The folder isn't available. Is the SD card in?") | Pick folder again |
+| `STORAGE_UNAVAILABLE` | Couldn't save the file (the card line; the sheet and screen readers get "Maglev couldn't save to this folder. Try again. If it's on an SD card, check that the card is in."). A row paused with `pausedBy: storage_unavailable` says "Folder not available" and offers only Pick folder again | Retry, Pick folder again |
 | `FILE_TOO_LARGE` | This file is bigger than the card's format allows (4 GB). Use phone storage. | Pick folder again, Remove (a download keeps its folder, so it is added again after a folder on the phone is picked) |
 | `LOCAL_REDIRECT` | A redirect tried to send Maglev to a device on your network, so it stopped. | Remove |
 | `LAN_ADDRESS` | This address points to a device on your network. | Allow this device, Remove |

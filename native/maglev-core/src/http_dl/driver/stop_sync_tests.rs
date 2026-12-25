@@ -3,7 +3,7 @@
 
 use std::sync::mpsc::{channel, Receiver, Sender};
 
-use super::tests::{gap_download, temp_files};
+use super::tests::{gap_download, stop_saved, temp_files};
 use super::*;
 
 const LONG: Duration = Duration::from_secs(5);
@@ -37,6 +37,15 @@ fn saves(dir: &Path, bytes: u64) -> bool {
         std::thread::sleep(Duration::from_millis(5));
     }
     true
+}
+
+/// The transfer has read its place from the record, which claims 100 bytes, while the list said 600.
+fn goes_back_to_the_record(d: &Arc<Downloads>) {
+    let t0 = Instant::now();
+    while d.snapshots()[0]["downloaded"] != 100 {
+        assert!(t0.elapsed() < LONG, "the transfer never went back to the record");
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 /// A card so slow that the next sync ends only when the test says so: `began` answers once the sync was asked for.
@@ -158,19 +167,111 @@ fn a_part_file_that_cannot_be_synced_leaves_the_older_position() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// The write of a running transfer. A device file takes no sync, so it stands for a card that fails one.
+/// The part file of `dl_a`, on a card that fails the next sync.
+fn failing_card(d: &Downloads, dir: &Path) -> File {
+    *d.sync_fails_test.lock() = Some(libc::EIO);
+    OpenOptions::new().read(true).write(true).open(part_path(dir, "a.bin")).unwrap()
+}
+
+/// A device file takes no sync, so it stands for a file system that has none.
+fn no_sync_here() -> File {
+    let file = File::open("/dev/null").unwrap();
+    assert_eq!(ask_sync(|| file.sync_all()).unwrap(), Synced::NoSyncHere, "this system syncs a device file");
+    file
+}
+
+/// The file was not finished: it still has its part name, and its record claims what it did before.
+fn assert_unfinished(dir: &Path) {
+    assert!(part_path(dir, "a.bin").exists() && !final_path(dir, "a.bin").exists(), "the file got its final name");
+    assert_eq!(saved(dir), Some(100));
+}
+
+// The write of a running transfer. Android reports a failed sync once and drops the bytes it was for, so the next sync,
+// which reports nothing, proves nothing: neither the next write nor a pause may save the position. The transfer that
+// starts next goes back to the older record, and from then on a sync counts again.
 #[test]
-fn a_periodic_write_that_cannot_sync_leaves_the_older_position() {
+fn after_a_failed_sync_no_position_is_saved_until_the_transfer_goes_back_to_the_record() {
     let (_rt, dir, d) = stopped_download("flush_unsynced", false);
     let path = sidecar_path(&dir, "a.bin");
     let mut side = Sidecar::load(&path).unwrap();
-    let bad = File::open("/dev/null").unwrap();
-    assert!(bad.sync_data().is_err(), "this system syncs a device file");
-    d.flush_side("dl_a", &mut side, &path, &bad, 600, true);
+    d.flush_side("dl_a", &mut side, &path, &failing_card(&d, &dir), 600, true);
     assert_eq!(saved(&dir), Some(100));
     let good = OpenOptions::new().write(true).open(part_path(&dir, "a.bin")).unwrap();
     d.flush_side("dl_a", &mut side, &path, &good, 600, true);
-    assert_eq!(saved(&dir), Some(600));
+    assert_eq!(saved(&dir), Some(100), "the next write believed a sync that came after a failed one");
+    d.pause("dl_a").unwrap();
+    stop_saved(&d, "dl_a");
+    assert_eq!(saved(&dir), Some(100), "the pause believed a sync that came after a failed one");
+    d.dispatch("dl_a", Event::UserResume);
+    d.dispatch("dl_a", Event::SlotFree { gov_allows: true });
+    goes_back_to_the_record(&d);
+    let t0 = Instant::now();
+    // The transfer steps the download while it asks for the link, which drops a write that was on its way.
+    while saved(&dir) != Some(300) {
+        assert!(t0.elapsed() < LONG * 2, "a sync still doesn't count: {:?}", saved(&dir));
+        d.flush_side("dl_a", &mut side, &path, &good, 300, true);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// The last sync fails: the file may not be on storage to its last byte, so it is not finished and the older record stays.
+#[test]
+fn a_file_whose_last_sync_fails_is_not_finished() {
+    let (_rt, dir, d) = stopped_download("finish_unsynced", false);
+    d.update("dl_a", |rec, _| rec.held = 1000);
+    d.finish("dl_a", &failing_card(&d, &dir));
+    assert_eq!(d.state_of("dl_a"), Some(State::Error(DlError::StorageUnavailable)));
+    assert_unfinished(&dir);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// A full disk stays "storage full": the download waits for room, and the place that pause notes is not saved either.
+#[test]
+fn a_disk_that_fills_up_in_the_last_sync_pauses_the_download_for_room() {
+    let (_rt, dir, d) = stopped_download("finish_full", false);
+    d.update("dl_a", |rec, _| rec.held = 1000);
+    let file = OpenOptions::new().read(true).write(true).open(part_path(&dir, "a.bin")).unwrap();
+    *d.sync_fails_test.lock() = Some(libc::ENOSPC);
+    d.finish("dl_a", &file);
+    assert_eq!(d.state_of("dl_a"), Some(State::Paused(PauseReason::Storage)));
+    stop_saved(&d, "dl_a");
+    assert_unfinished(&dir);
+    // Asked again before the transfer has gone back to the record, it gives the same answer.
+    assert_eq!(d.sync_bytes("dl_a", || file.sync_all()), Err(Event::Enospc));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// Pause and Resume while the last sync runs: the resumed transfer waits for its turn, and a failure of that sync must not
+// end it. It goes back to the record by itself.
+#[test]
+fn a_last_sync_that_fails_does_not_stop_the_transfer_resumed_meanwhile() {
+    let (_rt, dir, d) = stopped_download("finish_resumed", false);
+    let file = OpenOptions::new().read(true).write(true).open(part_path(&dir, "a.bin")).unwrap();
+    let turn = d.update("dl_a", |_, live| live.turn.clone()).unwrap();
+    let _finishing = turn.try_lock_owned().unwrap();
+    d.pause("dl_a").unwrap();
+    stop_saved(&d, "dl_a");
+    d.dispatch("dl_a", Event::UserResume);
+    d.dispatch("dl_a", Event::SlotFree { gov_allows: true });
+    d.update("dl_a", |rec, _| rec.held = 1000);
+    *d.sync_fails_test.lock() = Some(libc::EIO);
+    d.finish("dl_a", &file);
+    assert_eq!(d.state_of("dl_a"), Some(State::Downloading));
+    assert!(part_path(&dir, "a.bin").exists() && !final_path(&dir, "a.bin").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// The last look at a link with no ETag syncs the file before it asks the server. A failure there is the only report of
+// it: the finish's own sync would report nothing.
+#[test]
+fn a_failed_sync_before_the_last_look_is_not_dropped() {
+    let (rt, dir, d) = stopped_download("look_unsynced", false);
+    d.update("dl_a", |rec, _| (rec.held, rec.validator) = (1000, None));
+    let (client, bad) = (d.client_for_id("dl_a").unwrap(), failing_card(&d, &dir));
+    let looked = rt.block_on(async { tokio::time::timeout(LONG, d.finish_checked("dl_a", &client, &bad, true)).await });
+    assert!(looked.is_ok(), "it went on to ask the server");
+    assert_eq!(d.state_of("dl_a"), Some(State::Error(DlError::StorageUnavailable)));
+    assert_unfinished(&dir);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -210,5 +311,134 @@ fn shut_down_gives_a_slow_card_up_and_nothing_lands_later() {
     std::thread::sleep(Duration::from_millis(200));
     assert_eq!(saved(&dir), Some(100));
     assert_eq!(temp_files(&dir), Vec::<String>::new());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// The phone goes from mobile data to Wi-Fi: the transfer starts again at once, from where it stood and not from the last
+// 2 s write. The test holds the turn, so the new transfer waits and only the save touches the record.
+#[test]
+fn a_change_of_network_syncs_the_part_file_and_then_saves_the_position() {
+    for split in [false, true] {
+        let (_rt, dir, d) = stopped_download("switch_order", split);
+        let turn = d.update("dl_a", |_, live| live.turn.clone()).unwrap();
+        let _before = turn.try_lock_owned().unwrap();
+        let (tx, at_sync) = channel();
+        let (d2, dir2) = (d.clone(), dir.clone());
+        *d.stop_sync_test.lock() = Some(Box::new(move || {
+            let _ = tx.send((saved(&dir2), d2.inner.try_lock_for(LONG).is_some()));
+        }));
+        d.network_changed();
+        assert_eq!(d.state_of("dl_a"), Some(State::Downloading));
+        assert!(saves(&dir, 600), "split {split}: the position was never saved, still {:?}", saved(&dir));
+        let (before, unlocked) = at_sync.try_recv().unwrap_or_else(|_| panic!("split {split}: the part file was never synced"));
+        assert_eq!(before, Some(100), "split {split}: saved before the sync");
+        assert!(unlocked, "split {split}: the sync held the list");
+        // A second change before the new transfer has started keeps the place of the first.
+        d.network_changed();
+        assert_eq!(saved(&dir), Some(600), "split {split}");
+        assert_eq!(temp_files(&dir), Vec::<String>::new());
+        d.dispatch("dl_a", Event::Remove { delete_files: true });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+// The card takes longer for one sync than the periodic write is apart. The new transfer waits for it, as a resumed one does:
+// its own bytes have to get past the same sync, and giving up would only fetch the bytes since the last record again. The
+// list stays unlocked, or the first look at it below would wait for ever.
+#[test]
+fn a_change_of_network_waits_for_a_slow_card_and_keeps_every_byte() {
+    let (_rt, dir, d) = stopped_download("switch_slow", false);
+    // A sync holds this for as long as the card takes.
+    let gate = d.update("dl_a", |_, live| live.sync_error.clone()).unwrap();
+    let syncing = gate.lock();
+    d.network_changed();
+    std::thread::sleep(Duration::from_millis(2500));
+    assert_eq!(d.update("dl_a", |_, live| live.stopped.is_some()), Some(true), "the place was given up");
+    assert_eq!(saved(&dir), Some(100), "saved before the sync ended");
+    drop(syncing);
+    assert!(saves(&dir, 600), "the position was never saved, still {:?}", saved(&dir));
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(d.snapshots()[0]["downloaded"], 600, "the transfer went back to the older record");
+    assert_eq!((saved(&dir), temp_files(&dir)), (Some(600), Vec::<String>::new()));
+    d.dispatch("dl_a", Event::Remove { delete_files: true });
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// A server that can't go on from the middle has no place to save. A write that was on its way still counts then.
+#[test]
+fn a_change_of_network_with_no_place_to_save_drops_no_write_on_its_way() {
+    let (_rt, dir, d) = stopped_download("switch_no_place", false);
+    let turn = d.update("dl_a", |_, live| live.turn.clone()).unwrap();
+    let _before = turn.try_lock_owned().unwrap();
+    d.update("dl_a", |rec, _| rec.resumable = false);
+    let (ticket, ()) = d.side_ticket("dl_a", |_| ()).unwrap();
+    d.network_changed();
+    assert_eq!(d.side_ticket("dl_a", |_| ()).unwrap().0, ticket);
+    assert_eq!(d.update("dl_a", |_, live| live.stopped.is_some()), Some(false));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// The network changes before the transfer has stopped for its failed sync. The place it notes can't be saved, since a later
+// sync proves nothing, and the new transfer goes back to the older record.
+#[test]
+fn a_change_of_network_after_a_failed_sync_goes_back_to_the_older_record() {
+    let (_rt, dir, d) = stopped_download("switch_unsynced", false);
+    let path = sidecar_path(&dir, "a.bin");
+    let mut side = Sidecar::load(&path).unwrap();
+    let file = OpenOptions::new().write(true).open(part_path(&dir, "a.bin")).unwrap();
+    *d.sync_fails_test.lock() = Some(libc::EIO);
+    assert_eq!(d.flush_side("dl_a", &mut side, &path, &file, 600, true), Some(Event::StorageGone));
+    d.network_changed();
+    goes_back_to_the_record(&d);
+    assert_eq!(saved(&dir), Some(100), "the change of network believed a sync that came after a failed one");
+    d.dispatch("dl_a", Event::Remove { delete_files: true });
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// A transfer can wait a long while before it reads the record, here for the address of a host that doesn't answer. The list
+// still counts the bytes of the failed sync then, so a pause and a new link in that time must not have a sync believed.
+#[test]
+fn a_failed_sync_stays_noted_until_the_count_is_back_at_the_record() {
+    let (_rt, dir, d) = stopped_download("note_waits", false);
+    let file = OpenOptions::new().write(true).open(part_path(&dir, "a.bin")).unwrap();
+    d.update("dl_a", |rec, _| rec.allow_lan = true);
+    *d.sync_fails_test.lock() = Some(libc::EIO);
+    assert_eq!(d.sync_bytes("dl_a", || file.sync_data()), Err(Event::StorageGone));
+    d.network_changed();
+    let t0 = Instant::now();
+    while d.update("dl_a", |_, live| live.attempts) == Some(0) {
+        assert!(t0.elapsed() < LONG * 4, "the transfer never looked the host up");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(d.snapshots()[0]["downloaded"], 600);
+    assert_eq!(d.sync_bytes("dl_a", || file.sync_data()), Err(Event::StorageGone), "a sync counts again with the lost bytes still counted");
+    d.dispatch("dl_a", Event::Remove { delete_files: true });
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// A file system that refuses every sync has lost nothing: the download goes on and its file is finished. No position is
+// saved there, since nothing says the bytes are on storage.
+#[test]
+fn where_nothing_can_be_synced_the_file_is_finished_and_no_position_saved() {
+    let (_rt, dir, d) = stopped_download("no_sync", false);
+    let (path, file) = (sidecar_path(&dir, "a.bin"), no_sync_here());
+    let mut side = Sidecar::load(&path).unwrap();
+    assert_eq!(d.flush_side("dl_a", &mut side, &path, &file, 600, true), None, "the download was stopped");
+    assert_eq!(saved(&dir), Some(100));
+    d.update("dl_a", |rec, _| rec.held = 1000);
+    d.finish("dl_a", &file);
+    assert_eq!(d.state_of("dl_a"), Some(State::Finished));
+    assert!(final_path(&dir, "a.bin").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// The same answer once, and then none: the bytes were lost, and the second answer must not hide it.
+#[test]
+fn a_refusal_that_is_not_repeated_is_a_failed_sync() {
+    let (_rt, dir, d) = stopped_download("refused_once", false);
+    let file = OpenOptions::new().write(true).open(part_path(&dir, "a.bin")).unwrap();
+    *d.sync_fails_test.lock() = Some(libc::EOPNOTSUPP);
+    assert_eq!(d.sync_bytes("dl_a", || file.sync_data()), Err(Event::StorageGone));
+    assert_eq!(d.sync_bytes("dl_a", || file.sync_data()), Err(Event::StorageGone));
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -36,6 +36,17 @@ assert(applyKeepRules('').includes('com.maglev.engine'));
   const cloud = /<cloud-backup>([\s\S]*?)<\/cloud-backup>/.exec(ext)[1];
   const transfer = /<device-transfer>([\s\S]*?)<\/device-transfer>/.exec(ext)[1];
   for (const part of [cloud, transfer]) assert(part.includes('path="session/"'), 'data extraction excludes session/ in both sections');
+  // The preference files of the site icons name sites the user opened, so no rule set may let them into a backup. The
+  // names come from the Kotlin that writes the files, so a rename there fails here.
+  const icons = require('fs').readFileSync(
+    require('path').join(__dirname, '..', 'modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/SiteIcons.kt'), 'utf8');
+  for (const name of ['PREFS', 'TONES']) {
+    const file = new RegExp(`const val ${name} = "([^"]+)"`).exec(icons)?.[1];
+    assert(file, `SiteIcons.kt names its ${name} file`);
+    for (const [rules, part] of Object.entries({ full, cloud, transfer })) {
+      assert(part.includes(`<exclude domain="sharedpref" path="${file}.xml"/>`), `${rules} backup excludes ${file}.xml`);
+    }
+  }
   const app = applyBackupAttributes({ $: { 'android:allowBackup': 'true' } });
   assert.strictEqual(app.$['android:fullBackupContent'], '@xml/maglev_backup_rules');
   assert.strictEqual(app.$['android:dataExtractionRules'], '@xml/maglev_data_extraction_rules');

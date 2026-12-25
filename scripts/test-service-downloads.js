@@ -56,6 +56,17 @@ check('it says "need(s) a new link"', /new link/.test(notif));
 check('EngineHost posts it for needs_link downloads', /"needs_link"/.test(host) && /notifyNeedsLink\(/.test(host));
 check('headlessStart posts it too', /needsLink|NeedsLink/.test(headless));
 
+// A process Android starts for a direct-boot component runs before the phone is unlocked, with only the providers that
+// are direct-boot aware. androidx.startup's is not, so WorkManager stays uninitialised in it, and Android's catch-up at
+// the unlock skips a process that started once the storage key was open (every phone with no lock screen). Opening
+// Maglev reuses that process, and no feed, filter list or retry is scheduled in it.
+const manifest = read(path.join(root, 'modules/maglev-engine/android/src/main/AndroidManifest.xml')).replace(/<!--[\s\S]*?-->/g, '');
+const boot = (manifest.match(/<receiver\b[^>]*"\.BootReceiver"[\s\S]*?<\/receiver>/) || [''])[0];
+check('the boot receiver starts after a reboot and an app update',
+  /"android\.intent\.action\.BOOT_COMPLETED"/.test(boot) && /"android\.intent\.action\.MY_PACKAGE_REPLACED"/.test(boot));
+check('nothing starts Maglev before the phone is unlocked', !/directBootAware\s*=\s*"true"|LOCKED_BOOT_COMPLETED/.test(manifest));
+check('WorkManager keeps its own start-up initialiser', !/WorkManagerInitializer|InitializationProvider/.test(manifest));
+
 check('app open checks historical exit reasons', /getHistoricalProcessExitReasons/.test(entry));
 check('that check is guarded by an SDK version', /SDK_INT\s*(?:>=|<)\s*(?:Build\.VERSION_CODES\.R|30)/.test(entry));
 check('it looks for REASON_USER_REQUESTED', /REASON_USER_REQUESTED/.test(entry));

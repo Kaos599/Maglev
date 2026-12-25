@@ -271,6 +271,7 @@ impl Downloads {
     /// The transfer task of one download: prepare the part file, then request, judge, write, retry.
     pub(super) async fn transfer(self: Arc<Self>, id: String) {
         if self.update(&id, |r, _| r.stream.is_some()).unwrap_or(false) {
+            tokio::task::block_in_place(|| self.trust_syncs(&id));
             return self.transfer_stream(id).await;
         }
         // A download restored before its probe ran has no name yet.
@@ -361,7 +362,9 @@ impl Downloads {
                     DirectRead::Stop => return,
                 }
             }
-            match tokio::task::block_in_place(|| self.claim_part(&id)) {
+            // The count is back at what the resume record claims, and the rest is fetched again. Only then do syncs count
+            // again: before it, a pause and a new link would record bytes that a failed sync has lost.
+            match tokio::task::block_in_place(|| self.claim_part(&id).inspect(|_| self.trust_syncs(&id))) {
                 Ok(false) => {}
                 Ok(true) => return self.finish_whole(&id, &client).await,
                 Err(ev) => { self.dispatch(&id, ev); return; }
@@ -661,8 +664,14 @@ impl Downloads {
                     self.update(&id, |_, l| l.direct = None);
                     continue;
                 }
+                // The server has nothing past the bytes held, so every byte is in. `finish` takes the step itself, once
+                // they are on storage.
+                Reply::Event(Event::Got416 { held_equals_total: true }) => {
+                    self.finish(&id, &file);
+                    return;
+                }
                 Reply::Event(ev) => {
-                    let (state, _) = self.dispatch(&id, ev);
+                    self.dispatch(&id, ev);
                     if ev == Event::NotAFile {
                         // A page is never saved: drop the part file. Bytes of the file written before the page came
                         // stay, so a new link can go on from them, unless the record has no ETag, date or size to
@@ -672,9 +681,6 @@ impl Downloads {
                                 delete_partial(rec);
                             }
                         });
-                    }
-                    if state == State::Verifying {
-                        self.finish(&id, &file);
                     }
                     return;
                 }
@@ -803,8 +809,10 @@ impl Downloads {
     /// The slow flush runs outside the list lock. A newer sidecar always wins the rename.
     fn checkpoint_replacement(
         &self, id: &str, owner: tokio::task::Id, file: &File, side: &mut Sidecar, path: &Path, pos: u64,
-    ) -> io::Result<()> {
-        file.sync_data()?;
+    ) -> Result<(), Event> {
+        if self.sync_bytes(id, || file.sync_data())? == Synced::NoSyncHere {
+            return Ok(());
+        }
         let ticket = self.update(id, |rec, live| {
             if !owns_task(rec, live, owner) {
                 return None;
@@ -819,12 +827,12 @@ impl Downloads {
             side.origin = Some(stamp);
         }
         if !publication::describe(&row, side) { return Ok(()); }
-        let staged = side.stage(path)?;
+        let staged = side.stage(path).map_err(|e| io_event(&e, 0))?;
         #[cfg(test)]
         self.restart_gap();
         self.update(id, |rec, live| {
             if live.side_epoch == ticket && owns_task(rec, live, owner) {
-                staged.commit()?;
+                staged.commit().map_err(|e| io_event(&e, 0))?;
             }
             Ok(())
         }).unwrap_or(Ok(()))
@@ -899,7 +907,9 @@ impl Downloads {
         };
         let zero = stage(&next)?;
         // The way back saves a position too, so its bytes are put on storage first. A card that can't do that takes no new file.
-        file.sync_data().map_err(failed)?;
+        if self.sync_bytes(id, || file.sync_data())? == Synced::NoSyncHere {
+            return Err(Event::StorageGone);
+        }
         let rollback = stage(&row)?;
         #[cfg(test)]
         self.restart_gap();
@@ -1190,8 +1200,7 @@ impl Downloads {
                         let saved = tokio::task::block_in_place(|| {
                             self.checkpoint_replacement(id, task, file, &mut side, &side_path, pos)
                         });
-                        if let Err(error) = saved {
-                            let event = io_event(&error, 0);
+                        if let Err(event) = saved {
                             if !matches!(event, Event::Transient { .. }) {
                                 self.dispatch_if(id, None, None, |rec, live| {
                                     owns_task(rec, live, task).then_some(event)
@@ -1209,7 +1218,9 @@ impl Downloads {
                         return Streamed::Stopped;
                     }
                     let pos = wb.written();
-                    self.flush_side(id, &mut side, &side_path, file, pos, resumable);
+                    if let Some(ev) = self.flush_side(id, &mut side, &side_path, file, pos, resumable) {
+                        return self.sync_failed(id, ev);
+                    }
                     return Streamed::Broken(pos);
                 }
                 Err(_) => {
@@ -1225,7 +1236,9 @@ impl Downloads {
                         if let Some(held) = progress.restart_from {
                             return Streamed::Stalled(held);
                         }
-                        self.flush_side(id, &mut side, &side_path, file, pos, resumable);
+                        if let Some(ev) = self.flush_side(id, &mut side, &side_path, file, pos, resumable) {
+                            return self.sync_failed(id, ev);
+                        }
                         self.update(id, |rec, _| rec.held = base_held.saturating_add(pos));
                         return Streamed::Stalled(pos);
                     }
@@ -1286,7 +1299,9 @@ impl Downloads {
                     return self.write_failed(id, &e, &mut side, &side_path, file, wb.written(), resumable);
                 }
                 let pos = wb.written();
-                self.flush_side(id, &mut side, &side_path, file, pos, resumable);
+                if let Some(ev) = self.flush_side(id, &mut side, &side_path, file, pos, resumable) {
+                    return self.sync_failed(id, ev);
+                }
                 self.update(id, |rec, _| rec.held = base_held.saturating_add(pos));
                 return Streamed::Stalled(pos);
             }
@@ -1341,7 +1356,9 @@ impl Downloads {
                 if let Err(e) = wb.flush(&mut write) {
                     return self.write_failed(id, &e, &mut side, &side_path, file, wb.written(), resumable);
                 }
-                self.flush_side(id, &mut side, &side_path, file, wb.written(), resumable);
+                if let Some(ev) = self.flush_side(id, &mut side, &side_path, file, wb.written(), resumable) {
+                    return self.sync_failed(id, ev);
+                }
             }
             if limit > 0 {
                 let got = wb.received();
@@ -1372,8 +1389,11 @@ impl Downloads {
             return Streamed::Stopped;
         }
         let n = self.update(id, |_, l| l.attempts).unwrap_or(0);
-        self.flush_side(id, side, side_path, file, written, resumable);
+        let unsynced = self.flush_side(id, side, side_path, file, written, resumable);
         let ev = io_event(e, n);
+        if let (Event::Transient { .. }, Some(lost)) = (ev, unsynced) {
+            return self.sync_failed(id, lost);
+        }
         let (state, _) = self.dispatch(id, ev);
         if matches!(ev, Event::Transient { .. }) && state == State::Downloading {
             Streamed::Broken(written)
@@ -1464,18 +1484,38 @@ impl Downloads {
         self.state_of(id) == Some(State::Downloading)
     }
 
-    pub(super) fn flush_side(&self, id: &str, side: &mut Sidecar, path: &Path, file: &File, pos: u64, resumable: bool) {
+    /// Saves the position of a transfer over one connection, once its bytes are on storage. When they can't be put there
+    /// the older record stays, and what comes back is the event to stop with (`sync_failed`): the bytes since that record
+    /// may be gone, so anything fetched after them would only be fetched again.
+    pub(super) fn flush_side(
+        &self, id: &str, side: &mut Sidecar, path: &Path, file: &File, pos: u64, resumable: bool,
+    ) -> Option<Event> {
         if !resumable {
-            return;
+            return None;
         }
-        let Some((ticket, ())) = self.side_ticket(id, |_| ()) else { return };
+        let (ticket, ()) = self.side_ticket(id, |_| ())?;
         tokio::task::block_in_place(|| {
-            // Bytes that could not be synced are not claimed: the older record stays, and the next flush tries again.
-            if file.sync_data().is_ok() {
-                side.set_single_pos(pos);
-                self.save_side(id, ticket, side, path);
+            match self.sync_bytes(id, || file.sync_data()) {
+                Ok(Synced::OnStorage) => {
+                    side.set_single_pos(pos);
+                    self.save_side(id, ticket, side, path);
+                    None
+                }
+                Ok(Synced::NoSyncHere) => None,
+                Err(ev) => Some(ev),
             }
+        })
+    }
+
+    /// Stops the transfer after a failed sync of its part file. Only the task that still has the download steps it: a
+    /// resumed one that waits for its turn goes back to the resume record by itself, and after Shut down the next start
+    /// does.
+    fn sync_failed(self: &Arc<Self>, id: &str, ev: Event) -> Streamed {
+        let task = tokio::task::try_id();
+        self.dispatch_if(id, None, None, |rec, live| {
+            (rec.state == State::Downloading && live.task.as_ref().map(|t| t.id()) == task).then_some(ev)
         });
+        Streamed::Stopped
     }
 
     /// `finish` after the last look at a link with no ETag or date. Resuming such a link was only ever vouched for by
@@ -1511,7 +1551,10 @@ impl Downloads {
                 .update(id, |r, _| (stitched && r.resumable && r.validator.is_none() && r.stream.is_none()).then_some(r.size).flatten())
                 .flatten();
             let Some(total) = bare else { break };
-            let _ = tokio::task::block_in_place(|| file.sync_all());
+            if let Err(ev) = tokio::task::block_in_place(|| self.sync_bytes(id, || file.sync_all())) {
+                self.sync_failed(id, ev);
+                return;
+            }
             if share && self.ensure_direct(id, client).await.is_err() {
                 // Every byte is here: a read that fails now (the network, a busy host, even a page the host changed)
                 // waits and tries again, and the retries running out ends it as any unreachable link.
@@ -1659,17 +1702,25 @@ impl Downloads {
 
     /// All bytes are in the part file. There is no checksum to compare (`expected_hash` is refused at add), so
     /// the machine goes `Verifying` to `Finished`, which renames the part file. When `extract_audio` is set, it
-    /// waits in `Verifying` with `mux_needed = true` for Kotlin to copy out the audio track.
+    /// waits in `Verifying` with `mux_needed = true` for Kotlin to copy out the audio track. When the last sync fails the
+    /// file isn't finished: the older record stays, and the download stops with the storage's error.
     pub(super) fn finish(self: &Arc<Self>, id: &str, file: &File) {
-        tokio::task::block_in_place(|| {
+        let synced: Result<(), Event> = tokio::task::block_in_place(|| {
             // Android can close Maglev at any step from here on. The record then says that every byte is in, which it may
-            // say only once they are on storage: after a failed sync the older one stays.
-            if file.sync_all().is_err() { return; }
-            let Some((ticket, r)) = self.side_ticket(id, Clone::clone) else { return };
+            // say only once they are on storage.
+            if self.sync_bytes(id, || file.sync_all())? == Synced::NoSyncHere {
+                return Ok(());
+            }
+            let Some((ticket, r)) = self.side_ticket(id, Clone::clone) else { return Ok(()) };
             if let Some(whole) = publication::whole_record(&r, file).filter(|_| r.stream.is_none()) {
                 self.put_side(id, ticket, &whole, &sidecar_path(Path::new(&r.folder), &r.name));
             }
+            Ok(())
         });
+        if let Err(ev) = synced {
+            self.sync_failed(id, ev);
+            return;
+        }
         // A pause and a resume during that sync can leave a stop whose record is still on its way. Every byte is in, so
         // it is dropped here: landing after the rename, it would leave a resume record next to the finished file.
         self.dispatch_if(id, None, None, |rec, live| {

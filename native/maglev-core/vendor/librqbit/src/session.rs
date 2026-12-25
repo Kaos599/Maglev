@@ -1451,7 +1451,7 @@ impl Session {
         let row = self.deferred_restores.read().get(&key).cloned().context("not deferred")?;
         let store = self.persistence.as_ref().context("no persistence")?;
         anyhow::ensure!(store.get(row.id).await?.info_hash() == &hash, "saved torrent changed");
-        store.delete(row.id).await?;
+        store.delete_when_full(row.id).await?; // MAGLEV PATCH (hunk 34)
         self.deferred_restores.write().remove(&key);
         Ok(())
     }
@@ -1890,13 +1890,24 @@ impl Session {
     }
 
     pub async fn delete(&self, id: TorrentIdOrHash, delete_files: bool) -> anyhow::Result<()> {
+        self.delete_with(id, delete_files, false).await
+    }
+
+    // MAGLEV PATCH (hunk 34): the person removes the torrent, which also works on a full phone. `delete` keeps it when
+    // the session can't be saved, for a caller that adds it back.
+    pub async fn remove_for_good(&self, id: TorrentIdOrHash, delete_files: bool) -> anyhow::Result<()> {
+        self.delete_with(id, delete_files, true).await
+    }
+
+    async fn delete_with(&self, id: TorrentIdOrHash, delete_files: bool, when_full: bool) -> anyhow::Result<()> {
         let _membership = self.membership_changes.write().await;
         let id = self.get(id).context("no such torrent in db")?.id();
         if let Some(store) = self.persistence.as_ref() {
             // Keep the live handle and its files when persistence fails. The
             // JSON store finishes its commit within one poll, so a cancelled
             // wait cannot leave a committed deletion with a live handle.
-            store.delete(id).await.context("error deleting torrent from persistence database")?;
+            let deleted = if when_full { store.delete_when_full(id).await } else { store.delete(id).await };
+            deleted.context("error deleting torrent from persistence database")?;
         }
         let removed = self
             .db

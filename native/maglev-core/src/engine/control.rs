@@ -763,7 +763,7 @@ impl MaglevEngine {
         if had_handle {
             self.run(DELETE_TIMEOUT, async {
                 self.session
-                    .delete(TorrentIdOrHash::Hash(hash), delete_files)
+                    .remove_for_good(TorrentIdOrHash::Hash(hash), delete_files)
                     .await
                     .map_err(|e| {
                         let raw = format!("{e:#}");

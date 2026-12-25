@@ -26,6 +26,9 @@ check('jni.rs takes only env and class (no extra arguments)', !!sig && sig[1].sp
 check('jni.rs calls Engine::network_changed', /e\.network_changed\(\)/.test(jni));
 check('Engine forwards to downloads.network_changed', /fn network_changed\(&self\)[\s\S]{0,200}self\.downloads\.network_changed\(\)/.test(engine));
 check('Downloads::network_changed restarts Downloading and Resolving tasks', /pub fn network_changed[\s\S]{0,900}State::Downloading[\s\S]{0,200}State::Resolving/.test(drv));
+const switchBody = drv.split('pub fn network_changed(')[1]?.split('\n    }')[0] ?? '';
+check('a downloading row notes its place before it starts again, so nothing since the last 2 s write is fetched twice',
+  /if !resolving \{\s*self\.note_restart\(rec, live, id\);\s*\}\s*self\.start_task\(/.test(switchBody));
 check('manager reports a switch only through the tracker', /tracker\.available\(network\)/.test(mgr) && /if \(switched\) onSwitched\(\)/.test(mgr));
 check('initial network publication yields to any callback in the same registration',
   mgr.includes('val updates = NetworkUpdates()') &&
