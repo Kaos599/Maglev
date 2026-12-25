@@ -34,8 +34,10 @@ stateDiagram-v2
 | `ModeKept` | How a download is saved is fixed when it is added. A finished, checked, staged torrent goes on from the saved file, and back to its first copy when that file no longer matches. |
 | `Returns` | A held download goes on by itself once the access and the card are back. |
 | `OthersFile` | A saved file that a second torrent uses too stays when the first one is removed with its files. |
-| `Settles` | With the access, the second copy of a staged torrent goes away, unless the saved file changed, can't be read or is used by a second torrent. |
+| `Settles` | With the access, the second copy of a staged torrent goes away, unless the saved file changed, failed three reads, or a second torrent uses the first copy. |
 | `NoteEnds` | A torrent is never left between its two copies. |
+| `Patient` | After the switch, a whole saved file is given up only after three failed reads. |
+| `AsksForCause` | The person is asked about missing files only when the saved file changed, is gone or could not be read three times. |
 | `ReadsEnd` | A saved file that can't be read is not read again for ever. |
 
 | Design | What it did | Result |
@@ -50,6 +52,9 @@ stateDiagram-v2
 | `StayOn.cfg` | Stayed on the saved file after the person changed it. | `TheirFile` breaks: the torrent downloads its own bytes over their change. |
 | `RunsFirst.cfg` | After a stop, let the torrent run before the saved file was read again. | `TheirFile` breaks: it finds the changed piece and downloads over it. |
 | `NobodyAsked.cfg` | Deleted the saved file with the torrent without asking who else uses it. | `OthersFile` breaks: the second torrent kept no copy of its own. |
+| `RemoveByPath.cfg` | Deleted the saved file by its path, whatever it looked like. | `TheirFile` breaks: the person had changed it. |
+| `OneFailure.cfg` | Gave the saved file up after one failed read. | `Patient` breaks. |
+| `HalfBack.cfg` | Went back to a half freed first copy because a second torrent used the saved file. | `AsksForCause` breaks. |
 | `ReadsAgain.cfg` | Read the file again after every failure. | `ReadsEnd` breaks. |
 | `AllFiles.cfg` | The design. | All rules hold. |
 
@@ -79,6 +84,24 @@ stateDiagram-v2
 | `TickEmpty`, `TickThere` | `take_files` in `engine/not_ours.rs`. A file that is there is checked by `recheck_async` and judged by `engine/gate.rs`. |
 | `Skip`, `Replace` | `resolve_files` in `engine/add.rs`. |
 | `Remove` | `delete_unshared` in `engine/control.rs`. |
+
+`Turns.tla` is three torrents that could move on, two of which always say later. `Twins.tla` is two torrents that use one file in Maglev's own folder.
+
+| Config | What the design did | Result |
+|---|---|---|
+| `TurnsFirst.cfg` | Always took the first torrent of the list that was ready. | `EachGetsItsTurn` breaks. |
+| `TurnsEager.cfg` | Waited equally long after every "later". | `Longer` breaks. |
+| `Turns.cfg` | The design. | All rules hold. |
+| `TwinsBlind.cfg` | Freed the first copy without asking who uses it. | `SecondKeeps` breaks. |
+| `TwinsRecords.cfg` | Asked only for saved copies. | `SecondKeeps` breaks: an unfinished torrent has none. |
+| `TwinsOnce.cfg` | Asked only before the long comparison. | `SecondKeeps` breaks: a torrent was added meanwhile. |
+| `TwinsGuess.cfg` | Took no answer as nobody. | `SecondKeeps` breaks. |
+| `Twins.cfg` | The design. | All rules hold. |
+
+| Action | Code |
+|---|---|
+| `Try`, `Rest` in `Turns` | `MoveOnTurns.kt`, used by `moveOnStaged` in `EngineHost.kt`. |
+| `Compare`, `Free`, `Keep` in `Twins` | `freeUnused` in `StorageManager.kt`. |
 
 `MoveFiles.tla` is a Move by the person: one file is renamed, one is copied, one was skipped at the add and is theirs. Another file can turn up at any free name at any moment, and the move can fail at the copy or at the switch.
 
@@ -135,9 +158,9 @@ A torrent from before there was a record gets one at the start (`recover` in `en
 | `Done`, `Back`, `Keep` | `settled` and `go_back` in `engine/move_on.rs`. |
 | `Start`, for a note | `recover` in `engine/move_on.rs`, before any file is opened. The torrent then waits in `unsettled` until its saved file was read. |
 | `Borrow` | `copyTorrentFileOnce` in `SafStorageManager.kt`: the same bytes at the same name need no second copy. |
-| `Remove` | `delete_unshared` in `engine/control.rs`, which asks `used_elsewhere` in `engine/shared_files.rs`. Removing files and moving ask the same way. |
+| `Remove` | `delete_unshared` in `engine/control.rs`, which asks `used_elsewhere` in `engine/shared_files.rs` and `changed_since_moved` in `engine/move_on.rs`. Removing files and moving ask the same way. |
 | `Touch`, `Rot` | A file manager or another app, and a storage that goes bad. |
 
 Android ends Maglev when the access goes, so the model has no refusal while a download runs. The code treats one the same way as a start: the download is held (`Event::AccessOff` for a link, `hold_for_access` for a torrent).
 
-The model frees the first copy in two parts, and treats the last look at the saved file and the delete of one part as one step. The code looks at each file right before it deletes that file's first copy, and stops at the first one that changed. A saved copy without a proof that Maglev made it (an earlier version kept none) takes the same steps. It moves on only when every file was last changed after the torrent finished, and from then on the torrent only reads it (`read_only_files` in its saved row). So `TheirFile` holds for it whoever made it, and Remove with files leaves it. The model leaves the date out: a file that is too old never reaches `Read`. It leaves out free space, a read that rests and goes on, removing a torrent without its files (its first copy goes only after the saved one was read, or stays), which file of a torrent changed, cloud folders (always staged) and the time a copy takes. A third way of saving, through file handles for people without the access, would be another value of `mode` chosen in `Add`.
+The model frees the first copy in two parts, and treats the last look at the saved file and the delete of one part as one step. The code looks at each file right before it deletes that file's first copy, and stops at the first one that changed. A saved copy without a proof that Maglev made it (an earlier version kept none) takes the same steps. It moves on only when every file was last changed after the torrent finished, and from then on the torrent only reads it (`read_only_files` in its saved row). So `TheirFile` holds for it whoever made it, and Remove with files leaves it. The model leaves the date out: a file that is too old never reaches `Read`. It leaves out free space, a read that rests and goes on, removing a torrent without its files (its first copy goes only after the saved one was read; a record on disk lets that go on after a start), which file of a torrent changed, cloud folders (always staged) and the time a copy takes. A third way of saving, through file handles for people without the access, would be another value of `mode` chosen in `Add`.
