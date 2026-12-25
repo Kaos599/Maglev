@@ -248,7 +248,7 @@ async function repairFlow() {
     const inputs = {
       useCallback: f => f, useEffect: f => f(), invalidateStart: noop, startAttempt: { current: 0 },
       ownsAddRoute: () => focused && !leftRef.current, token: { current: 0 }, sourceRef: {}, setMessage: noop, setAddStopped: noop,
-      navigation: { isFocused: () => focused },
+      navigation: { isFocused: () => focused }, leaveScreen: go => { if (focused) go(); },
       failAdd: () => 'stopped', restartEngine: () => { events.push('restart'); return restarting; },
       setFileUnreadable: noop, setAddError: noop, setQueuedAdd: noop, setPhase: phase => events.push(phase),
       takePrefetchedMetadata: () => null, waitForPrefetchCancellation: () => null, privateFileHash, RESOLVE_TIMEOUT_MS: 10, maglevEngine: { resolveMetadata: async () => meta },
@@ -339,7 +339,7 @@ async function startNowExitFlow() {
       startGeneration: 0, startAttempt: { current: 0 }, ownsAddRoute: () => focused && !leftRef.current,
       leftRef, setStarting: noop,
       useCallback: f => f, useEffect: f => f(),
-      navigation: { isFocused: () => focused },
+      navigation: { isFocused: () => focused }, leaveScreen: go => { if (focused) go(); },
       maglevEngine: { cancelResolve: () => { events.push('cancel'); return cancel.promise; } },
       token: { current: 0 }, saveOptions: () => ({}), save: { target: {}, remember: noop, noteAddFailure: noop },
       shareStats: () => ({}), addTorrent: () => { events.push('add'); return add.promise; },
@@ -389,7 +389,7 @@ async function startNowGenerationFlow() {
       token: { current: 1 }, startAttempt: { current: 0 }, ownsAddRoute: () => focused,
       lastAdd: {}, latestAdd: {}, sourceRef: { current: 'magnet:A' },
       parseSource: () => ({ infoHash: 'hash' }), starting: false, startingRef: { current: false },
-      leftRef: { current: false }, setStarting: noop, leave: () => { events.push('leave'); return true; },
+      leftRef: { current: false }, setStarting: noop, leave: () => { events.push('leave'); return true; }, leaveScreen: go => go(),
       maglevEngine: { cancelResolve: () => { events.push('cancel'); return cancel.promise; } },
       saveOptions: () => ({}), save: { target: {}, remember: noop, noteAddFailure: () => events.push('failure') },
       shareStats: () => ({}), addTorrent: source => { events.push('add:' + source); return add.promise; },
@@ -453,7 +453,7 @@ async function startNowRouterFlow() {
     between('  const startGeneration =', '  latestAdd.current ='),
     'return startNow; }',
   ].join('\n'));
-  const factory = new Function('inputs', 'with (inputs) {\n' + code + '\nreturn { renderStart, resolve, close, startEngineAndRetry }; }');
+  const factory = new Function('inputs', 'with (inputs) {\n' + code + '\nreturn { renderStart, resolve, close, startEngineAndRetry, leftRef }; }');
   const deferred = () => {
     let reply;
     const promise = new Promise(resolve => { reply = resolve; });
@@ -497,7 +497,9 @@ async function startNowRouterFlow() {
       useRef: current => ({ current }), useCallback: f => f,
       useEffect: f => { const cleanup = f(); if (cleanup) passiveCleanups.push(cleanup); },
       useLayoutEffect: f => { layoutEffects.push(f); layoutCleanups.push(f()); },
-      navigation: { isFocused, getState: () => state },
+      navigation: { isFocused, getState: () => state }, setSending: noop,
+      // No link comes in here. test-share-while-adding.js runs the real one with links.
+      useLeaveScreen: () => go => { if (isFocused()) go(); },
       router: { canGoBack: () => state.index > 0, back: () => actions.push(back),
         replace: () => actions.push({ type: 'REPLACE', payload: { name: 'transfers' } }) },
       token: { current: 0 }, sourceRef: { current: 'A' }, startingRef: { current: false },
@@ -516,6 +518,7 @@ async function startNowRouterFlow() {
       restartEngine: () => { events.push(['restart']); return restart.promise; },
     };
     const screen = factory(inputs);
+    inputs.leftRef = screen.leftRef;
     const nextRoute = source => dispatch({ type: 'NAVIGATE', payload: { name: 'add-torrent', params: { source } } });
     const finishSourceEffect = async source => {
       let reading;
@@ -683,7 +686,7 @@ async function blockedStartFlow() {
       allowLanRef: { current: false }, linkHeadersRef: { current: {} }, duplicate: { plan: 'plan', recheck: noop },
       nameFromUrl: url => { named.push(url); return 'new.bin'; }, saveOptions: () => ({}), save: { target: {}, remember: noop }, parts: 1,
       haptic: noop, subs: { show: false }, noteAdded: noop, showNotice: noop, queuedNotice: noop, settleMorph: async () => {},
-      router: { dismissTo: noop },
+      router: { dismissTo: noop }, leave: go => go(),
     };
     const start = new Function(...Object.keys(inputs), code + '\nreturn start;')(...Object.values(inputs));
     await start(true, false, decision);

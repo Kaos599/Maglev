@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { FlatList, Image, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useLinkParams } from '../utils/useLinkParams';
+import { useLeaveScreen } from '../utils/useLeaveScreen';
 import { consumeTrustedShare, maglevEngine, sanitizeFileName, type SignInMode, type SignInUse } from 'maglev-engine';
 import { useTheme } from '../context/ThemeContext';
 import { findFinishedSpotlight, spotlightPage } from '../utils/alreadyDownloaded';
@@ -511,12 +512,15 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
     };
   }, []);
 
+  const leave = useLeaveScreen();
   const close = useCallback(() => {
     leftRef.current = true;
     cancelRead();
-    if (router.canGoBack()) router.back();
-    else router.dismissTo('/');
-  }, [router, cancelRead]);
+    leave(() => {
+      if (router.canGoBack()) router.back();
+      else router.dismissTo('/');
+    });
+  }, [router, cancelRead, leave]);
 
   const pickOption = (o: VideoSiteOption) => {
     haptic('select');
@@ -569,12 +573,12 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
         noteAdded(res.id);
         haptic('commit');
         save.remember();
-        router.dismissTo('/');
+        leave(() => router.dismissTo('/'));
         return;
       }
       if (res.code === 'DUPLICATE') {
         showNotice(duplicateNotice(res.id));
-        router.dismissTo('/');
+        leave(() => router.dismissTo('/'));
         return;
       }
       haptic('fail');
@@ -600,7 +604,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
     if (res.ok) {
       haptic('commit');
       save.remember();
-      router.dismissTo('/');
+      leave(() => router.dismissTo('/'));
       return;
     }
     haptic('fail');
@@ -717,12 +721,12 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
         if (queued) showNotice(queuedNotice());
         else await settleMorph();
         if (leftRef.current) return;
-        router.dismissTo('/');
+        leave(() => router.dismissTo('/'));
         return;
       }
       if (res.code === 'DUPLICATE') {
         showNotice(duplicateNotice(res.id));
-        router.dismissTo('/');
+        leave(() => router.dismissTo('/'));
         return;
       }
       haptic('fail');

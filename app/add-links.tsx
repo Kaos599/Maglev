@@ -21,6 +21,7 @@ import { refreshBatchUndoTimeout } from '../utils/batchUndoNative';
 import { PixelIcon, type PixelIconName } from '../components/PixelIcon';
 import { MAX_LINKS, MAX_TEXT_BYTES, buildQueueEntries, extractLinks, isSafeShareId, matchTransfers, type FoundKind, type FoundLink } from '../utils/linkBatch';
 import { takeLinkBatch } from '../utils/linkBatchHandoff';
+import { useLeaveScreen } from '../utils/useLeaveScreen';
 import { useDebugControls } from '../utils/debug/debugControls';
 
 type Filter = 'all' | 'ticked' | 'notTicked';
@@ -124,6 +125,7 @@ export default function AddLinksScreen() {
       setFilter('all');
       setAddError(null);
       setAddStopped(false);
+      setAdding(false);
     }
     if (!file) {
       setLinks(takeLinkBatch(typeof params.batch === 'string' ? params.batch : '') ?? []);
@@ -149,10 +151,13 @@ export default function AddLinksScreen() {
     void refreshBatchUndoTimeout();
   }, []);
 
+  const leave = useLeaveScreen();
   const close = useCallback(() => {
-    if (router.canGoBack()) router.back();
-    else router.dismissTo('/');
-  }, [router]);
+    leave(() => {
+      if (router.canGoBack()) router.back();
+      else router.dismissTo('/');
+    });
+  }, [router, leave]);
 
   // The links already in Transfers, as text: the list draws when one comes or goes, not on every tick of a download.
   const have = useEngineFact(
@@ -278,8 +283,8 @@ export default function AddLinksScreen() {
     await settleMorph();
     if (leftRef.current) return;
     // No toast: the batch's row in Transfers says it is adding, with Stop adding and the one Undo.
-    router.dismissTo('/');
-  }, [adding, pickedRows, chosen, prefs.audioFormat, prefs.audioQuality, prefs.mp3Bitrate, paused, router, settleMorph]);
+    leave(() => router.dismissTo('/'));
+  }, [adding, pickedRows, chosen, prefs.audioFormat, prefs.audioQuality, prefs.mp3Bitrate, paused, router, settleMorph, leave]);
 
   const renderItem = useCallback(
     ({ item, index }: { item: Row; index: number }) => {

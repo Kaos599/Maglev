@@ -46,6 +46,7 @@ import { useSettings } from '../context/SettingsContext';
 import { fileKind } from '../utils/fileKind';
 import { MAX_TEXT_BYTES, extractLinks } from '../utils/linkBatch';
 import { useLinkParams } from '../utils/useLinkParams';
+import { useLeaveScreen } from '../utils/useLeaveScreen';
 import { joinLinks } from '../modules/maglev-engine/src/linkText';
 import { putLinkBatch } from '../utils/linkBatchHandoff';
 import { SubtitlesAutoRow, useSubtitlesAuto } from '../components/search/SubtitlesAutoRow';
@@ -302,28 +303,32 @@ export default function AddTorrentScreen() {
       live?.repick === processed?.repick && live?.from === processed?.from;
   }, [navigation, route.key]);
 
+  const leaveScreen = useLeaveScreen();
+  /** Ends what this screen was doing. Going away is `leaveScreen`'s to do: a link may be on its way to this screen. */
   const leave = useCallback(() => {
-    if (leftRef.current || !navigation.isFocused()) return false;
+    if (leftRef.current) return false;
     leftRef.current = true;
     token.current++;
     lastAdd.current = null;
     return true;
-  }, [navigation]);
+  }, []);
 
   const close = useCallback(() => {
     if (!leave()) return;
-    if (router.canGoBack()) router.back();
-    else router.replace('/');
-  }, [leave, router]);
+    leaveScreen(() => {
+      if (router.canGoBack()) router.back();
+      else router.replace('/');
+    });
+  }, [leave, leaveScreen, router]);
 
   const finishAdded = useCallback(
     (id: string) => {
       if (!leave()) return;
       setPhase('added');
       haptic('commit');
-      router.replace({ pathname: '/torrent/[id]', params: { id } });
+      leaveScreen(() => router.replace({ pathname: '/torrent/[id]', params: { id } }));
     },
-    [leave, router],
+    [leave, leaveScreen, router],
   );
 
   const showDuplicate = useCallback((id: string | null, isJob = false) => {
@@ -341,6 +346,7 @@ export default function AddTorrentScreen() {
       setAddError(null);
       setAddStopped(false);
       setSending(true);
+      const mine = token.current;
       let res;
       try {
         res = await maglevEngine.addDebridTorrent(source, {
@@ -350,22 +356,22 @@ export default function AddTorrentScreen() {
           ...(saveRef.current.choice.kind === 'folder' ? { folder: saveRef.current.choice.path } : {}),
         });
       } catch {
-        if (leftRef.current) return;
+        if (leftRef.current || mine !== token.current) return;
         setSending(false);
         setAddError(debridCopy.sendFailed(DEBRID_NAMES[service]));
         return;
       }
-      if (leftRef.current) return;
+      if (leftRef.current || mine !== token.current) return;
       if (!res.ok) setSending(false);
       if (res.ok) {
         haptic('commit');
         saveRef.current.remember();
         // The button has become the bar: let it finish before the screen goes.
         await settleMorph();
-        if (!leave()) return;
+        if (mine !== token.current || !leave()) return;
         setSending(false);
         showNotice({ message: debridCopy.sent(DEBRID_NAMES[service]) }, 6000);
-        router.replace('/');
+        leaveScreen(() => router.replace('/'));
         return;
       }
       if (res.code === 'DUPLICATE') {
@@ -386,7 +392,7 @@ export default function AddTorrentScreen() {
     },
     // `failAdd` and `showDuplicate` are stable enough for a screen that closes when this works.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [save.choice, router, showNotice, showDuplicate, reloadAccounts, settleMorph, leave],
+    [save.choice, router, showNotice, showDuplicate, reloadAccounts, settleMorph, leave, leaveScreen],
   );
 
   const resolve = useCallback(
@@ -648,6 +654,7 @@ export default function AddTorrentScreen() {
   const lastIncoming = useRef<string | null>(null);
   useEffect(() => {
     if (params.repick !== 'queue' && params.repick !== 'download') return;
+    leftRef.current = false;
     invalidateStart();
     token.current++;
     setMessage(null);
@@ -662,6 +669,9 @@ export default function AddTorrentScreen() {
     // Wait until the accounts are known: with a service chosen the magnet must never be read from peers first.
     if (!choiceReady || !incoming || incoming === lastIncoming.current) return;
     lastIncoming.current = incoming;
+    // The screen may have been about to close for the last link: it stays for this one.
+    leftRef.current = false;
+    setSending(false);
     token.current++;
     // A pick of Direct was for the magnet before. The new one gets the saved default's question again; a service
     // picked here stays chosen, and asks if its account can't be used.
@@ -824,6 +834,8 @@ export default function AddTorrentScreen() {
     setAddStopped(false);
     setQueuedAdd(queued);
     setPhase('adding');
+    // Another link can take this screen while the add runs. What is on it then is not this torrent's to change or close.
+    const mine = token.current;
     const onlyFiles = !onlyAll && meta && selected.size < meta.files.length ? [...selected].sort((a, b) => a - b) : null;
     const filePriorities =
       !onlyAll && meta && [...firsts].some((i) => selected.has(i))
@@ -847,19 +859,19 @@ export default function AddTorrentScreen() {
         ...shareStats(),
       });
     } catch (e) {
-      if (leftRef.current) return;
+      if (leftRef.current || mine !== token.current) return;
       setAddError(e instanceof Error ? e.message : notices.addTorrent.addFailed);
       setPhase(meta ? 'preview' : 'timeout');
       return;
     }
-    if (leftRef.current) return;
+    if (leftRef.current || mine !== token.current) return;
     if (res.ok) {
       if (res.repaired) {
         if (!leave()) return;
         setPhase('added');
         haptic('commit');
         showNotice({ message: notices.addTorrent.repaired });
-        router.replace('/');
+        leaveScreen(() => router.replace('/'));
         return;
       }
       save.remember();
@@ -871,13 +883,13 @@ export default function AddTorrentScreen() {
         else if (subs.settingsOn) markNotThisOne([ask]);
       }
       if (!queued) await settleMorph();
-      if (leftRef.current) return;
+      if (leftRef.current || mine !== token.current) return;
       if (queued) {
         if (!leave()) return;
         setPhase('added');
         haptic('commit');
         showNotice(queuedNotice());
-        router.replace('/');
+        leaveScreen(() => router.replace('/'));
         return;
       }
       finishAdded(res.id);
@@ -938,7 +950,7 @@ export default function AddTorrentScreen() {
       haptic('commit');
       save.remember();
       showNotice({ message: notices.addTorrent.addedWaiting }, 6000);
-      router.replace('/');
+      leaveScreen(() => router.replace('/'));
       return;
     }
     if (res.code === 'DUPLICATE') {
