@@ -1369,10 +1369,15 @@ def open_files(run, page, count):
 
 
 def browser_media(run):
-    """Browser Files list: rename in a batch, the playing mark, an HLS video"""
+    """Browser Files list: rename in a batch"""
+    run.part('batch', rename_in_a_batch, serve_media(run))
+
+
+def video_pages(run):
+    """Pages that play a video: an HLS video, a live stream, the playing mark"""
+    # An emulator can go down on such a page, so run_all puts this last. The plain film page is where it happens most.
     clip = serve_media(run)
-    run.part('batch', rename_in_a_batch, clip)
-    for name, work in (('playing', playing_mark), ('stream', hls_video), ('live', live_stream)):
+    for name, work in (('stream', hls_video), ('live', live_stream), ('playing', playing_mark)):
         run.part(name, on_a_video_page, work, clip)
 
 
@@ -1422,7 +1427,7 @@ def playing_mark(run, clip):
         run.check(p.wait(p.listed_files, 30, 'row in Files'), 'the playing file is listed')
         return
     p.see(re.compile(r'^lane-clip\.mp4, .*\bPlaying\b'))
-    p.shot('playing file in Files')
+    picture(run, 'playing-mark', 'the mark on the file the page is playing')
     run.check(True, 'the playing file is marked')
 
 
@@ -1455,14 +1460,12 @@ def live_stream(run, clip):
 
 def pictures(run):
     """Pictures of the Files list, the batch sheet and the small notice"""
-    clip = serve_media(run)
     s = run.server
     kinds = ['zip', 'pdf', 'docx', 'iso', 'epub', 'rar']
     many = [s.add('lane-k-%02d.%s' % (n, kinds[n % len(kinds)]), (n % 9 + 2) * MB + n * 70 * KB) for n in range(1, 31)]
     for count in (0, 4, 30):
         link_page(s, '/files-%d.html' % count, many[:count])
         run.part('Files with %d' % count, picture_of_files, count)
-    run.part('playing', on_a_video_page, playing_picture, clip)
     run.part('notice', notice_picture, many[0])
 
 
@@ -1511,18 +1514,6 @@ def picture_of_files(run, count):
         p.see(re.compile('^File name for lane-k-'))
         picture(run, 'batch-rename', 'the batch sheet while a file is renamed')
         run.check(True, 'pictures of select mode and the batch sheet')
-
-
-def playing_picture(run, clip):
-    p = run.phone
-    if p.webview_marks_playing() is False:
-        run.note('no picture of the playing mark: this image\'s WebView can\'t tell Maglev what a page plays')
-        return
-    plain_start(p)
-    open_files(run, '/film.html', 1)
-    p.see(re.compile(r'^lane-clip\.mp4, .*\bPlaying\b'))
-    picture(run, 'playing-mark', 'the mark on the file the page is playing')
-    run.check(True, 'picture of the playing mark')
 
 
 def notice_picture(run, served):
@@ -1969,13 +1960,21 @@ SCAN_AGAIN = 'Scan the page again for more files'
 
 
 def files_list(run):
-    """The browser's Files list with 0, 1, 30 and 500 files, files that come later, and a batch cut off by a closed app"""
+    """The browser's Files list with 0, 1 and 30 files, and files that come later"""
+    with_long_messages(run, (('no file', no_file_at_first), ('1 file', one_file), ('30 files', thirty_files), ('files that come later', files_that_come_later)))
+
+
+def five_hundred(run):
+    """The browser's Files list with 500 files, and a batch cut off by a closed app"""
+    with_long_messages(run, (('500 files and a closed app', five_hundred_files),))
+
+
+def with_long_messages(run, parts):
     p = run.phone
     # The time a message with a button stays. Android 10 and newer let the user ask for more, so a slow reading catches it.
     p.sh('settings put secure accessibility_interactive_ui_timeout_ms 30000')
     try:
-        for name, work in (('no file', no_file_at_first), ('1 file', one_file), ('30 files', thirty_files), ('files that come later', files_that_come_later),
-                           ('500 files and a closed app', five_hundred_files)):
+        for name, work in parts:
             run.part('Files list, ' + name, work)
     finally:
         p.sh('settings delete secure accessibility_interactive_ui_timeout_ms')
@@ -2285,7 +2284,16 @@ def start_all_and_check(run, files, name, seconds):
 
 SCENARIOS = {'a': first_run, 'b': pause_kill_resume, 'c': start_over_ignoring_ranges, 'd': keep_both, 'e': reboot_in_the_middle,
              'f': open_folder, 'g': sd_card, 'h': large_text, 'i': browser_media, 'j': private_trackers, 'k': pictures,
-             'l': tab_names, 'm': files_list, 'n': links_with_a_space}
+             'l': tab_names, 'm': files_list, 'n': links_with_a_space, 'o': five_hundred, 'p': video_pages}
+# Minutes a scenario can take beyond the 14 that are left after --minutes. It has to start that much sooner, or first.
+LONGER = {'o': 24}
+
+
+def in_order(ids):
+    """Each scenario once. The pages that play a video belong to i and k too, and they always come last: an emulator can
+    go down on them, and then everything else has its result."""
+    ids = list(dict.fromkeys(ids))
+    return [i for i in ids if i != 'p'] + (['p'] if {'i', 'k', 'p'} & set(ids) else [])
 
 
 # ---- running them
@@ -2307,18 +2315,22 @@ def run_all(phone, server, ids, out, end_by, apk):
         return False
     results['api'], results['image'] = phone.api, phone.sh('getprop ro.build.fingerprint').strip()
     gone = None
-    for key in ids:
+    # All of them from the start: a run that is stopped from outside must not look like one that had nothing left to do.
+    results['scenarios'] = [{'id': key, 'title': SCENARIOS[key].__doc__, 'status': 'not run', 'seconds': 0, 'checks': [], 'notes': ['the run ended before it']} for key in ids]
+    save()
+    for n, entry in enumerate(results['scenarios']):
+        key = entry['id']
         work = SCENARIOS[key]
-        entry = {'id': key, 'title': work.__doc__, 'status': 'skipped', 'seconds': 0, 'checks': [], 'notes': []}
-        results['scenarios'].append(entry)
         if gone:
             entry.update(status='not run', notes=[gone])
             save()
             continue
-        if time.monotonic() > end_by:
-            entry['notes'] = ['out of time, not run']
+        if time.monotonic() > end_by - (LONGER.get(key, 0) * 60 if n else 0):
+            entry.update(status='skipped', notes=['out of time, not run'])
             save()
             continue
+        entry.update(status='cut off', notes=['the run ended in the middle of it'])
+        save()
         print('==', key, work.__doc__, flush=True)
         run, phone.steps, t0 = Run(phone, server), [], time.monotonic()
         log_from = os.path.getsize(phone.logcat_path)
@@ -2354,7 +2366,7 @@ def good(entry):
 
 
 def lost_ids(path):
-    """The scenarios to run once more on a fresh emulator: the one the emulator went away in, and those after it."""
+    """The scenarios to run once more on a fresh emulator: the one the emulator went away in, and those never started."""
     try:
         with open(path) as f:
             return [e['id'] for e in json.load(f)['scenarios'] if e.get('lost') or e['status'] == 'not run']
@@ -2416,7 +2428,7 @@ def main():
     if args.what == 'summary':
         print(summary(args.results))
         return 0
-    ids = [i for i in re.split(r'[\s,]+', args.scenarios.lower()) if i]
+    ids = in_order(i for i in re.split(r'[\s,]+', args.scenarios.lower()) if i)
     unknown = [i for i in ids if i not in SCENARIOS]
     if unknown or not ids:
         raise SystemExit('Unknown scenarios %s; there are %s' % (unknown, ', '.join(SCENARIOS)))

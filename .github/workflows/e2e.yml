@@ -10,7 +10,7 @@ on:
         description: 'CI run id to take the apks artifact from'
         required: true
       scenarios:
-        description: 'Scenarios to run, in this order (a to n, see scripts/device/lane/lane.py)'
+        description: 'Scenarios to run, in this order (a to p, see scripts/device/lane/lane.py). i and k bring p, the pages with a video, which always runs last. Start o, 500 files, first or alone.'
         required: false
         default: 'a,b,c'
       newest:
@@ -69,7 +69,7 @@ jobs:
           java-version: '17'
 
       - name: Install ffmpeg for the media scenario
-        if: contains(inputs.scenarios, 'i') || contains(inputs.scenarios, 'k')
+        if: contains(inputs.scenarios, 'i') || contains(inputs.scenarios, 'k') || contains(inputs.scenarios, 'p')
         run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends ffmpeg
 
       - name: Run the scenarios on the emulator
@@ -77,7 +77,7 @@ jobs:
         # The verdict step decides, after a second try for scenarios the emulator went away in.
         continue-on-error: true
         uses: reactivecircus/android-emulator-runner@v2
-        # Under the job's 60 minutes, so a slow run still uploads what it has.
+        # Under the job's 85 minutes, so a slow run still uploads what it has.
         timeout-minutes: 50
         env:
           SCENARIOS: ${{ inputs.scenarios }}
