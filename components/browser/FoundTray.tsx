@@ -447,7 +447,7 @@ export function FoundTray({ visible, tab, items, playingIds = NONE_PLAYING, refu
       {selecting ? (
         <ButtonPair hug>
           <Button label={foundTray.downloadN(pickedItems.length)} variant="primary" fullWidth disabled={pickedItems.length === 0} onPress={() => onDownloadSelected(pickedItems)} />
-          <Button label={foundTray.cancelSelect} variant="ghost" fullWidth onPress={stopSelecting} />
+          <Button label={foundTray.cancelSelect} variant="secondary" fullWidth onPress={stopSelecting} />
         </ButtonPair>
       ) : (
         <ButtonPair hug>

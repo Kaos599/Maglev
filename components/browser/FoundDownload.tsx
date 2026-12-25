@@ -339,7 +339,7 @@ export function FoundDownloadSheet({
           ) : (
             <ButtonPair>
               <Button label={RELINK.useForThis} accessibilityLabel={RELINK.useForThisLabel} icon="link" fullWidth loading={relinking} onPress={() => void applyFoundLink(false)} />
-              <Button label="Cancel" variant="ghost" fullWidth disabled={relinking} onPress={dismiss} />
+              <Button label="Cancel" variant="secondary" fullWidth disabled={relinking} onPress={dismiss} />
             </ButtonPair>
           )}
         </View>
@@ -415,7 +415,7 @@ export function FoundDownloadSheet({
                 onPress={() => void start()}
               />
             )}
-            <Button label="Cancel" variant="ghost" fullWidth onPress={dismiss} disabled={adding || relinking} />
+            <Button label="Cancel" variant="secondary" fullWidth onPress={dismiss} disabled={adding || relinking} />
           </ButtonPair>
         </View>
         )}

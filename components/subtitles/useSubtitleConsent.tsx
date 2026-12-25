@@ -80,7 +80,7 @@ export function useSubtitleConsent(): {
         <Text style={styles.body}>{confirm ? autoConfirmBody(needsOk, names) : privacyNotice(names)}</Text>
         <ButtonPair>
           <Button label={confirm ? AUTO_CONFIRM_TURN_ON : NOTICE_CONTINUE} fullWidth onPress={accept} />
-          <Button label={confirm ? AUTO_CONFIRM_NOT_NOW : NOTICE_NOT_NOW} variant="ghost" fullWidth onPress={close} />
+          <Button label={confirm ? AUTO_CONFIRM_NOT_NOW : NOTICE_NOT_NOW} variant="secondary" fullWidth onPress={close} />
         </ButtonPair>
       </View>
     </Sheet>

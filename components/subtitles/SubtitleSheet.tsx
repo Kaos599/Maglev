@@ -449,7 +449,7 @@ export function SubtitleSheet({ target, onClose, initial = 'results' }: Props) {
           <Text style={styles.body}>{privacyNotice(providers.map((p) => p.name))}</Text>
           <ButtonPair>
             <Button label={NOTICE_CONTINUE} fullWidth onPress={continueNotice} />
-            <Button label={NOTICE_NOT_NOW} variant="ghost" fullWidth onPress={close} />
+            <Button label={NOTICE_NOT_NOW} variant="secondary" fullWidth onPress={close} />
           </ButtonPair>
         </View>
       );

@@ -166,7 +166,7 @@ export function CloudflareSolverSheet({
           {timedOut && hasWebView ? (
             <ButtonPair>
               <Button label="Try again" variant="secondary" onPress={retry} />
-              <Button label="Close" variant="ghost" onPress={close} />
+              <Button label="Close" variant="secondary" onPress={close} />
             </ButtonPair>
           ) : (
             <Button label="Close" variant={!hasWebView ? 'primary' : 'secondary'} onPress={close} />

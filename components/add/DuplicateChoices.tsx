@@ -89,7 +89,7 @@ export function LookupRecovery({ recovery, reason, checking = false, slow = fals
         : <Banner tone="danger" title={notices.inline.transfersNotChecked} />}
       <ButtonPair>
         <Button label={recovery.label} fullWidth loading={busy} disabled={slow} held={checking} onPress={() => void retry()} />
-        {onCancel ? <Button label="Cancel" variant="ghost" fullWidth onPress={onCancel} /> : null}
+        {onCancel ? <Button label="Cancel" variant="secondary" fullWidth onPress={onCancel} /> : null}
       </ButtonPair>
     </View>
   );
@@ -203,7 +203,7 @@ export function DuplicateChoices({ hit, plan, request, headers, blocked, checkin
               : 'This discards the saved progress and starts the new download from zero.'} />
           <ButtonPair>
             {available.includes('replace') ? <Button label={step === 'mismatch' ? 'Start over…' : 'Replace and start over'} fullWidth
-              variant={step === 'mismatch' ? 'danger' : 'dangerFilled'} disabled={blocked || slow} held={checking} onPress={() => void act('replace')} /> : null}
+              variant={step === 'mismatch' ? 'dangerFilled' : 'dangerFilled'} disabled={blocked || slow} held={checking} onPress={() => void act('replace')} /> : null}
             <Button label={step === 'mismatch' ? 'Keep old link' : 'Cancel'} fullWidth variant="secondary" onPress={() => setStep('ask')} />
           </ButtonPair>
         </>

@@ -130,7 +130,7 @@ export function SortFilterSheet({
           <Text style={styles.count} accessibilityLiveRegion="polite">{`Showing ${shownCount} of ${totalCount} results`}</Text>
           <ButtonPair>
             <Button label="Done" variant="primary" fullWidth onPress={onClose} />
-            {dirty ? <Button label="Reset" variant="ghost" fullWidth onPress={onReset} /> : null}
+            {dirty ? <Button label="Reset" variant="secondary" fullWidth onPress={onReset} /> : null}
           </ButtonPair>
         </View>
       </Sheet>

@@ -265,4 +265,42 @@ function findFooterProblems(source, fileName = 'x.tsx') {
   return [...problems.values()].sort((a, b) => a.line - b.line);
 }
 
-module.exports = { findFooterProblems };
+/** Every string a `variant` can hold, as far as the file itself says. */
+function variantTexts(node, out = []) {
+  if (ts.isStringLiteralLike(node)) out.push(node);
+  else if (ts.isConditionalExpression(node)) {
+    variantTexts(node.whenTrue, out);
+    variantTexts(node.whenFalse, out);
+  } else if (ts.isAsExpression(node) || ts.isParenthesizedExpression(node)) variantTexts(node.expression, out);
+  return out;
+}
+
+/** In a `ButtonPair` the main action is filled, red or not, and the button beside it has an outline. */
+function findPairLooks(source, fileName = 'x.tsx') {
+  const file = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const out = [];
+  const visit = (n) => {
+    if (ts.isJsxElement(n) && tagName(n.openingElement) === 'ButtonPair') {
+      const kids = n.children.filter((c) => !ts.isJsxText(c) || c.text.trim());
+      if (attr(n.openingElement, 'keepOrder')) kids.reverse();
+      kids.forEach((kid, i) => {
+        const look = (k) => {
+          const el = opening(k);
+          if (el && tagName(el) === 'Button') {
+            const v = attrExpr(el, 'variant');
+            for (const t of v ? variantTexts(v) : []) {
+              const what = i === 0 && t.text === 'danger' ? 'a red main button without a fill' : i > 0 && t.text === 'ghost' ? 'a quiet button without an outline' : null;
+              if (what) out.push({ line: file.getLineAndCharacterOfPosition(t.getStart()).line + 1, at: t.getStart(), end: t.getEnd(), what });
+            }
+          } else ts.forEachChild(k, look);
+        };
+        look(kid);
+      });
+    }
+    ts.forEachChild(n, visit);
+  };
+  visit(file);
+  return out;
+}
+
+module.exports = { findFooterProblems, findPairLooks };

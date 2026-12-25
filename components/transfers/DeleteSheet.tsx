@@ -1,10 +1,11 @@
-import React, { useEffect, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
-import { storageCopy } from '../../constants/copy';
-import { spacing } from '../../constants/theme';
+import React, { useMemo, useState } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
+import { banners, storageCopy } from '../../constants/copy';
+import { ThemeColors, spacing, type } from '../../constants/theme';
 import { formatBytes } from '../../constants/format';
 import { haptic } from '../../constants/haptics';
-import { Button, ButtonPair, Sheet } from '../ui';
+import { useTheme } from '../../context/ThemeContext';
+import { Banner, Button, ButtonPair, Sheet } from '../ui';
 
 export interface DeleteSheetProps {
   visible: boolean;
@@ -14,74 +15,83 @@ export interface DeleteSheetProps {
   onClose: () => void;
   /** `false` removes from the list and keeps the files (undoable). `true` deletes the files. */
   onConfirm: (deleteFiles: boolean) => void;
+  /** Takes the place of the first question's sentence, for a page that knows more about its one file. */
+  about?: string;
   /** One more sentence under the first question, such as what else the removal does. */
   note?: string | null;
   /** The caller knows no file exists (a download that failed before its first byte). Zero bytes alone is not proof: a preallocated or partial file still deletes. */
   noFiles?: boolean;
+  /** The removal runs: the sheet stays open and its buttons wait. */
+  busy?: boolean;
+  /** Why the last try failed. */
+  error?: string | null;
+  /** The SD card is gone, so deleting files is off. */
+  storageGone?: boolean;
 }
 
-/** Remove keeps files and acts at once (the screen offers Undo). Deleting files asks again, with the size. */
-export function DeleteSheet({ visible, count, bytes, onClose, onConfirm, note = null, noFiles = false }: DeleteSheetProps) {
-  const [confirming, setConfirming] = useState(false);
-  useEffect(() => {
-    if (!visible) setConfirming(false);
-  }, [visible]);
+/**
+ * Remove keeps files and acts at once (the screen offers Undo). Deleting files asks again, with the size. Both red
+ * buttons sit in the main place, so each ignores a finger that comes too soon (specs/delete-guard).
+ */
+export function DeleteSheet({ visible, count, bytes, onClose, onConfirm, about, note = null, noFiles = false, busy = false, error = null, storageGone = false }: DeleteSheetProps) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
+  const [step, setStep] = useState<'ask' | 'confirm'>('ask');
+  const [wasVisible, setWasVisible] = useState(visible);
+  // Back to the first question when the sheet opens, not when it closes: while it slides out it keeps what it showed.
+  if (visible !== wasVisible) {
+    setWasVisible(visible);
+    if (visible) setStep('ask');
+  }
+  // A closing sheet still gets touches until it is off screen.
+  const whileOpen = (act: () => void) => () => {
+    if (visible) act();
+  };
 
   const noun = count === 1 ? '1 transfer' : `${count} transfers`;
   const size = bytes > 0 ? formatBytes(bytes) : null;
+  const confirming = step === 'confirm' && !noFiles;
 
-  // Nothing on disk: there are no files to keep or delete, so the question is only about the list.
-  if (noFiles) {
-    return (
-      <Sheet visible={visible} onClose={onClose} title={`Remove ${noun}?`} subtitle={note ? `Nothing was downloaded, so there are no files to delete. ${note}` : 'Nothing was downloaded, so there are no files to delete.'}>
-        <View style={styles.stack}>
-          <ButtonPair>
-            <Button label="Remove" variant="danger" icon="trash" fullWidth onPress={() => onConfirm(false)} />
-            <Button label="Cancel" variant="ghost" fullWidth onPress={onClose} />
-          </ButtonPair>
-        </View>
-      </Sheet>
-    );
-  }
+  const title = confirming ? `Delete ${noun} and files?` : `Remove ${noun}?`;
+  const first = about ?? (noFiles ? 'Nothing was downloaded, so there are no files to delete.' : 'Downloaded files can stay on your device or be deleted too.');
+  const subtitle = confirming
+    ? `${size ? `This permanently deletes up to ${size} from your device.` : 'This permanently deletes the downloaded files.'} ${storageCopy.someMayStay}`
+    : note ? `${first} ${note}` : first;
 
-  if (confirming) {
-    return (
-      <Sheet
-        visible={visible}
-        onClose={onClose}
-        title={`Delete ${noun} and files?`}
-        subtitle={`${size ? `This permanently deletes up to ${size} from your device.` : 'This permanently deletes the downloaded files.'} ${storageCopy.someMayStay}`}
-      >
-        <View style={styles.stack}>
-          <ButtonPair>
-            <Button label="Delete files" variant="danger" icon="trash" fullWidth onPress={() => onConfirm(true)} />
-            <Button label="Cancel" variant="ghost" fullWidth onPress={onClose} />
-          </ButtonPair>
-        </View>
-      </Sheet>
-    );
-  }
+  // Three different labels for the red button, so the second step never reads like the first.
+  const main = noFiles
+    ? { label: 'Remove', act: () => onConfirm(false) }
+    : confirming
+      ? { label: size ? `Delete ${size}` : 'Delete for good', act: () => onConfirm(true) }
+      : { label: 'Delete files', act: () => { haptic('warn'); setStep('confirm'); } };
 
   return (
-    <Sheet visible={visible} onClose={onClose} title={`Remove ${noun}?`} subtitle={note ? `Downloaded files can stay on your device or be deleted too. ${note}` : 'Downloaded files can stay on your device or be deleted too.'}>
+    <Sheet visible={visible} onClose={onClose} title={title} subtitle={subtitle}>
+      {error ? <Banner tone="danger" title={banners.detail.deleteFailed.title} body={error} /> : null}
       <View style={styles.stack}>
+        {storageGone && !noFiles ? <Text style={styles.hint}>The SD card isn't there.</Text> : null}
+        {noFiles || confirming ? null : (
+          <Button label="Keep files" variant="secondary" fullWidth loading={busy} onPress={whileOpen(() => onConfirm(false))} />
+        )}
         <ButtonPair>
           <Button
-            label="Delete files"
-            variant="danger"
-            icon="trash"
+            label={main.label}
+            variant="dangerFilled"
             fullWidth
-            onPress={() => {
-              haptic('warn');
-              setConfirming(true);
-            }}
+            guardKey={step}
+            loading={busy && (confirming || noFiles)}
+            disabled={busy || (storageGone && !noFiles)}
+            onPress={whileOpen(main.act)}
           />
-          <Button label="Keep files" variant="secondary" fullWidth onPress={() => onConfirm(false)} />
+          <Button label="Cancel" variant="secondary" fullWidth disabled={busy} onPress={whileOpen(onClose)} />
         </ButtonPair>
-        <Button label="Cancel" variant="ghost" fullWidth onPress={onClose} />
       </View>
     </Sheet>
   );
 }
 
-const styles = StyleSheet.create({ stack: { gap: spacing.sm } });
+const makeStyles = (c: ThemeColors) =>
+  StyleSheet.create({
+    stack: { gap: spacing.sm },
+    hint: { ...type.body, fontSize: type.size.md, color: c.textMuted, paddingVertical: spacing.sm },
+  });

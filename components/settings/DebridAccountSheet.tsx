@@ -423,7 +423,7 @@ export function DebridAccountSheet({
               />
               <ButtonPair>
                 <Button label={copy.connect} fullWidth onPress={() => void saveKey()} loading={busy} disabled={!key.trim()} />
-                <Button label={copy.back} variant="ghost" fullWidth onPress={onBack} disabled={busy} />
+                <Button label={copy.back} variant="secondary" fullWidth onPress={onBack} disabled={busy} />
               </ButtonPair>
             </>
           ) : null}

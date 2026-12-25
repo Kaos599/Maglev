@@ -32,7 +32,7 @@ export function RelinkChoice({ message, link, busy, onKeep, onStartOver }: { mes
         </View>
       </View>
       <ButtonPair>
-        <Button label={RELINK.startOver} icon="retry" variant="danger" fullWidth loading={busy} onPress={onStartOver} />
+        <Button label={RELINK.startOver} icon="retry" variant="dangerFilled" fullWidth loading={busy} onPress={onStartOver} />
         <Button label={RELINK.keepOld} variant="secondary" fullWidth disabled={busy} onPress={onKeep} />
       </ButtonPair>
     </View>

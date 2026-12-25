@@ -97,7 +97,7 @@ Which role for which job:
 
 - **Primary action, active tab, selected, finished:** `accent` for fills, `accentText` for text and icons.
 - **Downloading:** `download`. Never use it for decoration.
-- **Error or destructive:** `danger`. Pair it with words and, for destructive buttons, `variant="danger"`.
+- **Error or destructive:** `danger`. Pair it with words. A destructive button in the main place is `variant="dangerFilled"`; one above it is `variant="danger"`.
 - **Anything quiet:** `textMuted`. Prefer it to inventing a grey.
 - **Tints:** `alpha(colors.accent, 0.08)` for a selected card, never a new hex.
 
@@ -206,7 +206,7 @@ Import primitives from `components/ui`. Each one reads the theme, meets the 44 d
 
 | Component | Use it for | Don't use it for | Key props |
 |---|---|---|---|
-| `Button` | A text action. `primary` is the one main action per screen, then `secondary`, `ghost`, `danger`, and `ghostDanger` for a removal that can be undone. | An icon-only action. Two primaries on one screen. | `label`, `onPress`, `variant`, `size` (`md`, `lg`), `icon`, `loading`, `disabled`, `fullWidth`, `stacked` (icon above a smaller label, for two or three equal buttons in one row) |
+| `Button` | A text action. `primary` is the one main action per screen, then `secondary`, `ghost`, `danger`, and `ghostDanger` for a removal that can be undone. | An icon-only action. Two primaries on one screen. | `label`, `onPress`, `variant`, `size` (`md`, `lg`), `icon`, `loading`, `disabled`, `fullWidth`, `guardKey` (ignore a finger for half a second after the button appears or this value changes), `stacked` (icon above a smaller label, for two or three equal buttons in one row) |
 | `LoadingDots` | The loading mark: three small square dots, the one `Button` shows with `loading`. Use it for work in flight inside a row or sheet. Never `ActivityIndicator`. | A progress amount (use `ProgressBar`). | `color` |
 | `IconButton` | A bare icon action in a header or row. The icon itself turns accent on press. | A text action. A button with a filled box. | `icon`, `accessibilityLabel` (required), `onPress`, `size`, `selected`, `badge`, `dot` |
 | `ListRow` | A settings or menu row: title, optional subtitle, trailing value and chevron, or an accessory such as `Toggle`. | A transfer (use the transfer card). | `title`, `subtitle`, `icon`, `value`, `accessory`, `onPress`, `destructive`, `selected`, `disabled` |
@@ -288,7 +288,7 @@ Notices are raised through the engine context (`showNotice`) and drawn by the on
 
 **A notice with one short action is one row: message, then the action on the right. Stack only when the text needs two lines.** `Banner` does this for you: with a title, one action and no body it lays them out in one row, and moves the button under the title only when the title would need more than two lines beside it. Do: "Tab closed." with Undo on the same line. Don't: a short message with its button on a row of its own. The same goes for a sheet or dialog that ends in two short actions such as Remove and Cancel: put them side by side with `ButtonPair`, not in a full-width stack.
 
-**The main action is the lowest button in a sheet, dialog or footer, and the only filled one.** The bottom row is Cancel or Close on the left and the main action on the right; other actions sit above it as quieter full-width buttons. A destructive action keeps the main place, in the danger colour.
+**The main action is the lowest button in a sheet, dialog or footer, and the only filled one.** The bottom row is Cancel or Close on the left and the main action on the right; other actions sit above it as quieter full-width buttons (`secondary`). A destructive action keeps the main place, filled in the danger colour (`dangerFilled`). Where the safe answer is the main one, the risky one sits above it in outline.
 
 A sheet scrolls when its content is taller than the screen allows, and shows its scrollbar on Android. A sheet that puts its own `ScrollView` or `FlatList` inside passes `scroll={false}`, so one vertical scroller is never nested in another. Sheets close by dragging down, the backdrop, back, or their own buttons. Give a sheet a `title`. A sheet gives screen-reader focus back by itself to the shared control (`Button`, `IconButton`, `ListRow`, `Chip`) that was pressed just before it opened; pass `returnFocusRef` only when focus should go somewhere else, or the opener is not one of those. Keep one primary button in it.
 
@@ -333,7 +333,7 @@ Use `TextField`, never a bare `TextInput`. It is 44 dp tall (`size="lg"`, 48 dp,
 Removing a transfer from the list is not destructive until the files go. Do it in two steps the person can see:
 
 - **Removing from the list** happens at once, behind an "Removed X." notice with an Undo action. The engine delete runs after the undo window (`UNDO_BASE_MS` in `utils/undoWindow.ts`, extended when Android's accessibility timeout is longer). Use `undoRemove` from the engine context.
-- **Deleting files** asks first, in a `Sheet` (`components/transfers/DeleteSheet.tsx`), with a `variant="danger"` button and the `warn` haptic when it opens.
+- **Deleting files** asks first, in the shared `DeleteSheet` (`components/transfers/DeleteSheet.tsx`), and asks again with the size in the button ("Delete 2.9 GB"). Both red buttons sit in the same place, so each has a `guardKey`: it ignores a finger that comes down in the first half second after it appears or changes. TalkBack, switch and keyboard users never wait. Give the same `guardKey` to any red button that takes the place of another.
 
 Never delete data on a single tap with no way back. Use `danger` for the action and plain words for what it removes.
 
@@ -395,6 +395,8 @@ Words to avoid on screen: pipeline jargon, "Save configuration" buttons (setting
 - a module-level `StyleSheet.create` or object in `app/` or `components/` reads `type.*` (it would freeze the font style from app start),
 - a sheet or dialog ends in two `Button`s stacked, or in a hand-rolled right-aligned row, instead of a `ButtonPair` (a real exception says `// design-exception:`),
 - a sheet, dialog, footer or stack of buttons puts a button below the main action or has two filled buttons, or `ButtonPair` draws the main action anywhere but right or bottom (today's exceptions are listed by file in the script), and an entry that is no longer needed fails too),
+- a `ButtonPair` has a red main button without a fill, or a Cancel without an outline,
+- a page deletes files without the shared `DeleteSheet`, or its two steps lose their half-second wait,
 - a raw `<TextInput` appears in `app/` or `components/` outside `components/ui/` (use `TextField`),
 - a raw `<Pressable` appears in `components/` outside `components/ui/`, `components/brand/` or `components/ErrorScreen.tsx` without a `// design-exception:` comment on the line (use `PressableScale`),
 - a numeric `fontSize: <number>` appears in `app/` or `components/` without a `// design-exception:` comment on the same line (use `type.size.*`),

@@ -1,10 +1,12 @@
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { Animated, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, motion, radius, spacing, type, touch } from '../../constants/theme';
 import { PixelIcon, PixelIconName } from '../PixelIcon';
 import { PressableScale } from './PressableScale';
 import { useReduceMotion } from '../motion';
+import { fromTouch, tooSoon } from './pressGuard';
+import { useScreenReader } from './useScreenReader';
 import { useDebugButton } from '../../utils/debug/debugControls';
 
 export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'ghostDanger' | 'danger' | 'dangerFilled';
@@ -20,6 +22,12 @@ export interface ButtonProps {
   disabled?: boolean;
   /** Can't be pressed for a moment, and looks as it did: for a wait too short to be worth showing. */
   held?: boolean;
+  /**
+   * Ignore a finger that comes down in the first half second after the button appears, and again each time this value
+   * changes. For a red button, or one that takes the place of another, so a double tap can't press what it hasn't seen.
+   * TalkBack, switch and keyboard users never wait. Not the label: a size in it changes while a transfer downloads.
+   */
+  guardKey?: string;
   fullWidth?: boolean;
   /** Icon above a smaller label, for two or three equal buttons in one row where a side-by-side label would wrap. */
   stacked?: boolean;
@@ -76,6 +84,7 @@ export function Button({
   loading = false,
   disabled = false,
   held = false,
+  guardKey,
   fullWidth = false,
   stacked = false,
   compact = false,
@@ -90,6 +99,13 @@ export function Button({
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const inactive = disabled || held || loading;
   useDebugButton(label, inactive ? undefined : onPress);
+  const reader = useScreenReader();
+  const shownAt = useRef(0);
+  const early = useRef(false);
+  useLayoutEffect(() => {
+    shownAt.current = performance.now();
+  }, [guardKey]);
+  const guarded = guardKey !== undefined && !reader;
 
   const fg =
     variant === 'primary' || variant === 'dangerFilled'
@@ -102,7 +118,8 @@ export function Button({
 
   return (
     <PressableScale
-      onPress={inactive ? undefined : onPress}
+      onPressIn={guarded ? () => { early.current = tooSoon(shownAt.current, performance.now()); } : undefined}
+      onPress={inactive ? undefined : guarded ? (e) => { if (!early.current || !fromTouch(e)) onPress?.(); } : onPress}
       disabled={inactive}
       focusable={focusable}
       accessible={focusable}

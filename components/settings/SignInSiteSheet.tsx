@@ -112,7 +112,7 @@ export function SignInSiteSheet({ site, status, onClose, onChanged }: Props) {
               <Button
                 label={signInCopy.removeSignOut}
                 accessibilityLabel={signInCopy.removeSignOutLabel}
-                variant="danger"
+                variant="dangerFilled"
                 fullWidth
                 disabled={busy}
                 onPress={() => stop(true)}

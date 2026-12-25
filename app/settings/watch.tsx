@@ -113,7 +113,7 @@ export default function WatchSettings() {
             <Button
               testID="watch-delete-confirm"
               label={watchCopy.delete}
-              variant="danger"
+              variant="dangerFilled"
               fullWidth
               onPress={() => {
                 if (pendingDelete) removeWatchFromStore(pendingDelete.id);
