@@ -23,8 +23,13 @@
 //!   about the server ends with it: on another network the phone has another address, and the server counts afresh.
 //! - A web page (or text, JSON, a 200 with no type) instead of a segment's bytes means the link now leads to a page:
 //!   every part stops, the layout is kept as it is and the download waits for a new link, which splits on from there.
-//! - Anything else unexpected on a segment (200, 401/403, 416, a Content-Range that does not match, a changed
-//!   validator) sets `split_off` for good and the download goes on over ONE connection from the contiguous prefix.
+//! - A check that a person is there does the same, whatever status it has: a site that sends one with a 503 is not busy,
+//!   and asking again would never end it.
+//! - A 401, 403 or 410 on a segment is either about one connection more or about the link. One small request, alone,
+//!   tells: when that is refused as well, every part keeps its bytes and the download waits for you.
+//! - Anything else unexpected on a segment (200, 416, a Content-Range that does not match, a changed
+//!   validator), or a refusal of parts by a server that does serve one connection, sets `split_off` for good and the
+//!   download goes on over ONE connection from the contiguous prefix.
 //!   The single connection then does the judging it always did (200 on resume starts over, a changed file is
 //!   `FILE_CHANGED`, 429/503 are retried with `Retry-After`). 408/500/502/504 and broken connections are retried on
 //!   the segment itself.
@@ -365,6 +370,8 @@ pub(super) struct PartsShared {
     mobile_bytes: Arc<AtomicU64>,
     /// The parts ask a share link's file address, and a refusal may read the share link again (`SegEnd::Expired`).
     refresh_direct: bool,
+    /// The parts ask a share link's file address. Its refusals and checks mean that the address ran out.
+    share: bool,
     /// The parts of this run that began as a taken tail. Only locked while `segs` is, or alone.
     taken: Mutex<HashSet<usize>>,
 }
@@ -373,6 +380,7 @@ impl PartsShared {
     pub(super) fn new(file: File, segs: Vec<Segment>, total: u64, validator: String, limit: u64, mobile_bytes: Arc<AtomicU64>) -> Self {
         PartsShared {
             refresh_direct: false,
+            share: false,
             taken: Mutex::new(HashSet::new()),
             resting: AtomicU32::new(0),
             mobile_active: AtomicU32::new(0),
@@ -546,6 +554,8 @@ enum SegEnd {
     Expired,
     /// A web page (or anything that isn't the file) came back for a part: every part stops and the layout is kept.
     Page,
+    /// The site wants to check that a person is there, and sent that with this status. The layout is kept.
+    Check(u16),
     /// A taker that got no tail. The slow part never stopped, so nothing is lost.
     NotTaken(NotTaken),
 }
@@ -558,6 +568,7 @@ impl SegEnd {
             SegEnd::Fallback { .. }
                 | SegEnd::Expired
                 | SegEnd::Page
+                | SegEnd::Check(_)
                 | SegEnd::Exhausted
                 | SegEnd::Fatal(Event::LocalRedirect | Event::LanAddress)
         )
@@ -677,13 +688,18 @@ pub(super) enum PartsEnd {
     /// A part got a web page instead of the file. The layout is saved as it is and `split_off` is untouched, so a new
     /// link goes on splitting from every part's own offset.
     Page,
+    /// The site sent a check in place of a part, with this status. The layout is saved as it is.
+    Check(u16),
 }
 
 enum Outcome {
     AllDone,
     Fallback,
+    /// A part got a 401, 403 or 410. `refused_alone` finds out whether that was the link or one connection more.
+    Refused,
     Expired,
     Page,
+    Check(u16),
     Event(Event),
     Stopped,
     Stalled,
@@ -856,6 +872,7 @@ impl Downloads {
             .unwrap_or_default();
         let mut parts = PartsShared::new(file, segs, total, validator_key, limit, mobile_bytes);
         parts.refresh_direct = may_refresh && has_direct;
+        parts.share = has_direct;
         let shared = Arc::new(parts);
         self.update(id, |r, live| {
             live.parts = Some(shared.clone());
@@ -1063,9 +1080,11 @@ impl Downloads {
                                 waiting.push_back(idx);
                                 refused = room.refused(wifi_n, asked, retry_after, Instant::now());
                             }
+                            Some(SegEnd::Fallback { refused: Some(401 | 403 | 410) }) if !shared.share => break Outcome::Refused,
                             Some(SegEnd::Fallback { .. }) => break Outcome::Fallback,
                             Some(SegEnd::Expired) => break Outcome::Expired,
                             Some(SegEnd::Page) => break Outcome::Page,
+                            Some(SegEnd::Check(status)) => break Outcome::Check(status),
                             Some(SegEnd::Fatal(ev)) => break Outcome::Event(ev),
                             Some(SegEnd::Exhausted) => break Outcome::Event(Event::Transient { attempts: MAX_ATTEMPTS }),
                             Some(SegEnd::Stopped) => break Outcome::Stopped,
@@ -1263,6 +1282,18 @@ impl Downloads {
             while set.join_next().await.is_some() {}
             drop(set);
 
+            let outcome = if matches!(outcome, Outcome::Refused) {
+                // The bytes are saved first: asking can take a few seconds.
+                if let Some(ev) = self.flush_parts(id, &shared, &mut side, &side_path) {
+                    self.sync_failed(id, ev);
+                    return PartsEnd::Stop;
+                }
+                self.update(id, |rec, _| rec.held = held_of(&shared.snapshot()));
+                self.refused_alone(id, client, &shared, typed_host).await
+            } else {
+                outcome
+            };
+
             match outcome {
                 Outcome::AllDone => {
                     let snap = shared.snapshot();
@@ -1279,7 +1310,7 @@ impl Downloads {
                 }
                 // One connection asks at once: a refused part was about one more beside those that are closed now. If the
                 // server refuses this one too, `transient` gives it the whole break.
-                Outcome::Fallback => return self.fall_back(id, &shared, &mut side, &side_path),
+                Outcome::Fallback | Outcome::Refused => return self.fall_back(id, &shared, &mut side, &side_path),
                 Outcome::Expired => {
                     if let Some(ev) = self.flush_parts(id, &shared, &mut side, &side_path) {
                         self.sync_failed(id, ev);
@@ -1297,7 +1328,7 @@ impl Downloads {
                 Outcome::Page if held_of(&shared.snapshot()) == 0 => {
                     return self.fall_back_once(id, &shared, &mut side, &side_path)
                 }
-                Outcome::Page => {
+                Outcome::Page | Outcome::Check(_) => {
                     if let Some(ev) = self.flush_parts(id, &shared, &mut side, &side_path) {
                         self.sync_failed(id, ev);
                         return PartsEnd::Stop;
@@ -1306,7 +1337,10 @@ impl Downloads {
                         rec.held = held_of(&shared.snapshot());
                         live.bps = 0;
                     });
-                    return PartsEnd::Page;
+                    return match outcome {
+                        Outcome::Check(status) => PartsEnd::Check(status),
+                        _ => PartsEnd::Page,
+                    };
                 }
                 Outcome::Event(ev) => {
                     // Also the way out of a periodic write whose sync failed: this one then fails with the same error.
@@ -1334,6 +1368,56 @@ impl Downloads {
                     tick.reset();
                     last_report = Instant::now();
                 }
+            }
+        }
+    }
+
+    /// A part got a 401, 403 or 410. Some servers answer that to a connection too many, and then one connection goes on.
+    /// Others mean the link: the sign-in ended, or the address ran out. Giving up the split first would throw away every
+    /// byte after the first gap, so with all parts stopped one byte is asked for where one connection would go on. A
+    /// refusal of that is judged as over one connection: a 403 counts after three in a row.
+    async fn refused_alone(self: &Arc<Self>, id: &str, client: &Client, shared: &PartsShared, typed_host: &str) -> Outcome {
+        let at = contiguous_prefix(&shared.snapshot());
+        loop {
+            if self.state_of(id) != Some(State::Downloading) {
+                return Outcome::Stopped;
+            }
+            let Some((builder, picker)) = self.build_part_get(id, client, at, at, &shared.validator) else {
+                return Outcome::Stopped;
+            };
+            let mut wait = None;
+            match send_following(client, builder, &picker).await {
+                Err(e) => {
+                    if let Some(r) = refusal(&e, typed_host) {
+                        return Outcome::Event(refusal_event(r));
+                    }
+                }
+                Ok(mut resp) => {
+                    let status = resp.status().as_u16();
+                    let mut headers = read_headers(resp.headers());
+                    session::mark_check(&mut resp, status, &mut headers).await;
+                    if headers.check {
+                        return Outcome::Check(status);
+                    }
+                    match judge_part(status, &headers, at, at, shared.total, &shared.validator) {
+                        PartReply::Page => return Outcome::Page,
+                        PartReply::Retry { retry_after } | PartReply::Refused { retry_after } => wait = retry_after,
+                        PartReply::Fallback if matches!(status, 401 | 403 | 410) => {
+                            let denied = self.update(id, |rec, live| {
+                                rec.status = Some(status);
+                                live.denied += 1;
+                                live.denied
+                            });
+                            if status != 403 || denied.unwrap_or(3) >= 3 {
+                                return Outcome::Event(Event::Auth);
+                            }
+                        }
+                        PartReply::Body | PartReply::Fallback => return Outcome::Fallback,
+                    }
+                }
+            }
+            if !self.transient(id, wait).await {
+                return Outcome::Stopped;
             }
         }
     }
@@ -1597,11 +1681,20 @@ impl Downloads {
                 }
             };
             let status = resp.status().as_u16();
-            let headers = read_headers(resp.headers());
+            let mut headers = read_headers(resp.headers());
             // A share link's file address that is refused, gone or answers a page has usually run out: every part
             // stops and the share link is read again, instead of leaving the split for good.
             if take.is_none() && shared.refresh_direct && direct_ran_out(status, &headers) {
                 return SegEnd::Expired;
+            }
+            // Before the status is judged: some sites send their check as a 503 or a 429, and that never ends by waiting.
+            // A taker's answer is judged by nobody, so the slow part it would help goes on.
+            if take.is_none() && !shared.share {
+                session::mark_check(&mut resp, status, &mut headers).await;
+                if headers.check {
+                    // Mobile data has another address, so its check says nothing about the download over Wi-Fi.
+                    return if mobile { SegEnd::MobileRefused } else { SegEnd::Check(status) };
+                }
             }
             let mut reply = judge_part(status, &headers, pos, end, shared.total, &shared.validator);
             if let Some(t) = take.take() {
@@ -2067,6 +2160,8 @@ mod tests {
         Normal,
         /// A closed range that does not start at 0 is answered with the whole file (a server that ignores it).
         Segment200,
+        /// A part that does not start at 0 gets 403, as from a server that refuses a second connection that way.
+        Segment403,
         /// 50 ms between 64 KiB pieces, so a download can be paused while it runs.
         Slow,
         /// Like Slow, but at most this many bodies of closed ranges at once; the rest get 429 + `Retry-After: 1`
@@ -2226,6 +2321,11 @@ mod tests {
         let part = matches!(parsed, Some((a, b, true)) if !(a == 0 && b == 0));
         let mut _admitted = None;
         if mode == Mode::RefuseMobile && mobile && part {
+            st.refused.fetch_add(1, Ordering::SeqCst);
+            sock.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await?;
+            return sock.shutdown().await;
+        }
+        if mode == Mode::Segment403 && matches!(parsed, Some((a, b, true)) if a > 0 && b > a) {
             st.refused.fetch_add(1, Ordering::SeqCst);
             sock.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await?;
             return sock.shutdown().await;
@@ -2517,6 +2617,21 @@ mod tests {
         // Saved, so a restart does not try to split again.
         let saved = std::fs::read_to_string(dir.join("maglev-downloads.json")).unwrap();
         assert!(saved.contains("\"split_off\":true"), "{saved}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A 403 to a part whose link still serves one connection is no refusal of the download: it goes on by itself.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_403_on_a_segment_ends_the_split_when_one_connection_is_served() {
+        let dir = tmpdir("segment-403");
+        let data = Arc::new(sample(BIG));
+        let (port, stats) = serve(data.clone(), Mode::Segment403).await;
+        let d = manager(&dir);
+        d.add(&format!("http://127.0.0.1:{port}/big.bin"), r#"{"segments":4}"#).unwrap();
+        wait_for(&d, "finished").await;
+        assert_eq!(std::fs::read(dir.join("big.bin")).unwrap(), *data);
+        assert!(stats.refused.load(Ordering::SeqCst) >= 1, "no part was refused");
+        assert!(d.inner.lock().records.values().all(|r| r.split_off));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

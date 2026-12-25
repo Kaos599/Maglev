@@ -195,7 +195,7 @@ Designs tried: `CheckEveryLoad`, `CheckEveryEvent`, `CheckNoWait`, `CheckWholeJa
 
 | Action | Code |
 |---|---|
-| `SiteStops`, `PageInstead` | `driver/session.rs` `wait_for_you` and `page_waits`, from `driver/transfer.rs` (one connection, several, and the check of the saved bytes) and the probe arms (`ProbeFail::Check`, a page for a link the browser found); `driver/stream_run.rs` for a stream's playlist and pieces. `rec.wait_for` picks `SITE_CHECK` or `PAGE_INSTEAD` |
+| `SiteStops`, `PageInstead` | `driver/session.rs` `wait_for_you` and `page_waits`, from `driver/transfer.rs` (one connection, several, and the check of the saved bytes; over several, a check stops every part whatever its status, and a 401, 403 or 410 only once one small request alone is refused too, `driver/segments.rs` `refused_alone`) and the probe arms (`ProbeFail::Check`, a page for a link the browser found); `driver/stream_run.rs` for a stream's playlist and pieces. `rec.wait_for` picks `SITE_CHECK` or `PAGE_INSTEAD` |
 | `YouOpenPage`, `YouClosePage` | `app/download/[id].tsx` opens the browser with `relink=<id>` and `session=1`; `components/browser/useSessionHandOff.ts` ends with the hand-off of `useRelinkHandOff.ts` |
 | `SessionTurnsGood` | the site; Maglev can't see it |
 | `SessionChanges`, `OtherCookieChanges`, `PageLoads` | the browser; `utils/browser/sessionHandOff.ts` `looked` takes one look per `documentId`; `utils/browser/sessionHandOff.ts` `sessionKey` and `driver/session.rs` `sent_to` leave out cookies the link's site never gets |
