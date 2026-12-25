@@ -545,6 +545,7 @@ impl Job {
                         if self.odd_adds.len() >= ADD_TRIES {
                             self.phase = Failed;
                             self.error = self.odd_adds.pop();
+                            self.odd_adds.clear();
                         }
                     }
                 }
@@ -819,6 +820,7 @@ mod tests {
         let mut j = odd(ADD_TRIES);
         assert!(j.apply(Event::CopyFound(None), &POL));
         assert_eq!((j.phase, j.error.clone(), j.sent), (Phase::Failed, Some(err("DEBRID_UNKNOWN")), false));
+        assert!(j.odd_adds.is_empty());
         let mut j = odd(ADD_TRIES);
         let found = Found { service_id: "7".into(), ready: true };
         assert!(j.apply(Event::CopyFound(Some(found)), &POL));
