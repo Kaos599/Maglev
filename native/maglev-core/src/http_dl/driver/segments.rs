@@ -1066,6 +1066,9 @@ impl Downloads {
                                 aside.push(idx);
                                 continue;
                             }
+                            // The connections of the parts that are done are idle but open, and the refusal may be about them.
+                            // Closed now, they are not beside the tail when it is asked for again.
+                            lanes = [vec![client.clone()], Vec::new()];
                         }
                         if info.moved(&shared.snapshot()) {
                             refused_itself = 0;
@@ -1317,6 +1320,10 @@ impl Downloads {
                     return PartsEnd::Stop;
                 }
                 self.update(id, |rec, _| rec.held = held_of(&shared.snapshot()));
+                // A server may count the idle connections of the parts that are done, so they are closed first. The only lane
+                // left is the client that asks alone: the parts then go on over the connection the server has just served.
+                drop(running);
+                lanes = [vec![client.clone()], Vec::new()];
                 self.refused_alone(id, client, &shared, typed_host).await
             } else {
                 outcome
@@ -1414,7 +1421,7 @@ impl Downloads {
     /// A part got a 401, 403, 404 or 410, or a check. Some servers answer that to a connection too many, and then one
     /// connection goes on. Others mean the download: the sign-in ended, the address ran out, the file is gone, or the site
     /// wants to see a person. Giving up the split first would throw away every byte after the first gap, so with all parts
-    /// stopped one byte is asked for where one connection would go on. A refusal of that is judged as over one connection: a
+    /// stopped, and their idle connections closed, one byte is asked for where one connection would go on. A refusal of that is judged as over one connection: a
     /// 403 counts after three in a row, the others and a check at once. When the byte is served, the parts go on one at a
     /// time (`OneByOne`), or one plain connection takes the rest when no byte is saved behind the first gap.
     async fn refused_alone(self: &Arc<Self>, id: &str, client: &Client, shared: &PartsShared, typed_host: &str) -> Outcome {
@@ -1459,6 +1466,8 @@ impl Downloads {
                                 live.denied = 0;
                                 live.attempts = 0;
                             });
+                            // The byte is read, so the connection stays open for what is asked next.
+                            let _ = tokio::time::timeout(STALL_TICK, resp.chunk()).await;
                             let behind_the_gap = held_of(&shared.snapshot()) > at;
                             return if behind_the_gap { Outcome::OneByOne } else { Outcome::Fallback };
                         }
