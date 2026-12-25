@@ -44,10 +44,9 @@ pub(super) fn open_part(path: &Path, fresh: bool, expected: Option<Identity>) ->
     Ok((file, actual))
 }
 
-/// Puts everything written to `part` so far on storage. A power cut loses what was only written, so no position is saved
-/// before this. Nothing is changed in the file, and a link or a pipe at that name is refused. Blocking, for as long as
-/// the card takes.
-pub(super) fn sync_part(part: &Path) -> io::Result<()> {
+/// Opens `part` to put what was written to it on storage (`Downloads::sync_part`). Nothing is changed in the file, and a
+/// link or a pipe at that name is refused.
+pub(super) fn open_to_sync(part: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.write(true);
     #[cfg(unix)]
@@ -57,7 +56,7 @@ pub(super) fn sync_part(part: &Path) -> io::Result<()> {
     }
     let file = options.open(part)?;
     identity(&file)?;
-    file.sync_data()
+    Ok(file)
 }
 
 pub(super) fn read_regular(path: &Path) -> io::Result<File> {

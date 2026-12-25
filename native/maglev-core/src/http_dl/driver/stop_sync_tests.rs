@@ -213,6 +213,42 @@ fn a_file_whose_last_sync_fails_is_not_finished() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// A full disk stays "storage full": the download waits for room, and the place that pause notes is not saved either.
+#[test]
+fn a_disk_that_fills_up_in_the_last_sync_pauses_the_download_for_room() {
+    let (_rt, dir, d) = stopped_download("finish_full", false);
+    d.update("dl_a", |rec, _| rec.held = 1000);
+    let file = OpenOptions::new().read(true).write(true).open(part_path(&dir, "a.bin")).unwrap();
+    *d.sync_fails_test.lock() = Some(libc::ENOSPC);
+    d.finish("dl_a", &file);
+    assert_eq!(d.state_of("dl_a"), Some(State::Paused(PauseReason::Storage)));
+    stop_saved(&d, "dl_a");
+    assert_unfinished(&dir);
+    // Asked again before the transfer has gone back to the record, it gives the same answer.
+    assert_eq!(d.sync_bytes("dl_a", || file.sync_all()), Err(Event::Enospc));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// Pause and Resume while the last sync runs: the resumed transfer waits for its turn, and a failure of that sync must not
+// end it. It goes back to the record by itself.
+#[test]
+fn a_last_sync_that_fails_does_not_stop_the_transfer_resumed_meanwhile() {
+    let (_rt, dir, d) = stopped_download("finish_resumed", false);
+    let file = OpenOptions::new().read(true).write(true).open(part_path(&dir, "a.bin")).unwrap();
+    let turn = d.update("dl_a", |_, live| live.turn.clone()).unwrap();
+    let _finishing = turn.try_lock_owned().unwrap();
+    d.pause("dl_a").unwrap();
+    stop_saved(&d, "dl_a");
+    d.dispatch("dl_a", Event::UserResume);
+    d.dispatch("dl_a", Event::SlotFree { gov_allows: true });
+    d.update("dl_a", |rec, _| rec.held = 1000);
+    *d.sync_fails_test.lock() = Some(libc::EIO);
+    d.finish("dl_a", &file);
+    assert_eq!(d.state_of("dl_a"), Some(State::Downloading));
+    assert!(part_path(&dir, "a.bin").exists() && !final_path(&dir, "a.bin").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 // The last look at a link with no ETag syncs the file before it asks the server. A failure there is the only report of
 // it: the finish's own sync would report nothing.
 #[test]
