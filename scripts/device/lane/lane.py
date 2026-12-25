@@ -874,7 +874,7 @@ class Phone:
 
     def webview(self):
         """Package and version of the WebView in use, as the log says it when an app loads one, or None."""
-        got = re.findall(r'WebViewFactory: Loading (\S+) version (\S+)', self.sh('logcat -d -s WebViewFactory'))
+        got = re.findall(r'WebViewFactory[^\n]*?: Loading (\S+) version (\S+)', self.sh('logcat -d -s WebViewFactory'))
         return got[-1] if got else None
 
     def webview_marks_playing(self):
