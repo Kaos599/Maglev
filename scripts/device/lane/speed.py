@@ -301,7 +301,7 @@ class Shaped:
 class Results:
     def __init__(self, path, part):
         self.path = path
-        self.data = {'part': part, 'api': None, 'image': None, 'clock': None, 'builds': {}, 'samples': [], 'notes': [], 'failures': []}
+        self.data = {'part': part, 'api': None, 'image': None, 'clock': None, 'builds': {}, 'order': [], 'samples': [], 'notes': [], 'failures': []}
         self.build, self.round = None, 0
 
     def save(self):
@@ -325,7 +325,7 @@ class Results:
 
 
 def attempt(p, res, name, work, *args):
-    """One measurement. What can't be driven in 1.7 is said and left out; in the new build it fails the run."""
+    """One measurement. One that is missing fails the run in either build: without both numbers there is no comparison."""
     try:
         work(p, res, *args)
     except Lost:
@@ -335,7 +335,7 @@ def attempt(p, res, name, work, *args):
             raise Lost('the emulator went away during ' + name)
         if not isinstance(e, Failed):
             traceback.print_exc()
-        (res.note if res.build == OLD else res.fail)('%s could not be measured: %s' % (name, e))
+        res.fail('%s could not be measured: %s' % (name, e))
         evidence(p, '%s %s' % (res.build, name))
         p.sh('am force-stop ' + PKG)
 
@@ -374,20 +374,38 @@ def install(p, apk):
     p.sh('rm -f {0}/lane-* {0}/*/lane-*'.format(SAVE_DIR))
 
 
-def set_up_build(p, res, apk, moving):
-    """moving: the timing of screens has animations on, as a person has them. Setup never does: its first screen has a
-    train that runs for as long as animations are on, and uiautomator can't read a screen that never stands still."""
+def compile_in_full(p):
+    """Compiles all of the installed app now and gives what Android then says about it. A new install is interpreted at
+    first and compiled bit by bit while it runs, and how far that has come depends on the profile inside the APK and on
+    the minutes since the install. Both builds in full is the one state that is the same for both."""
+    said = p.sh('cmd package compile -m speed -f ' + PKG, timeout=600).strip()
+    found = compiled_as(p.sh('dumpsys package dexopt', timeout=120))
+    if 'Success' not in said or found not in ([], ['speed']):
+        raise Failed('the app is compiled as %s and not in full; cmd package compile said: %s' % (found, said[-300:]))
+    return found[0] if found else 'speed asked for, state not named'
+
+
+def compiled_as(text):
+    """How the code of the app is compiled, from `dumpsys package dexopt`: each different state once."""
+    part = re.search(r'^( *)\[%s\]\n((?:\1 +.*\n?)+)' % re.escape(PKG), text, re.M)
+    return sorted(set(re.findall(r'\[status=([\w-]+)\]', part[2]))) if part else []
+
+
+def set_up_build(p, res, apk, part):
+    """The timing of screens has animations on, as a person has them. Setup never does: its first screen has a train that
+    runs for as long as animations are on, and uiautomator can't read a screen that never stands still."""
     animations(p, 0)
     install(p, apk)
-    facts = lane.package_facts(p)
-    res.data['builds'][res.build] = dict(facts, sha256=hashlib.sha256(lane.read_file(apk)).hexdigest())
+    facts = dict(lane.package_facts(p), compiled=compile_in_full(p), sha256=hashlib.sha256(lane.read_file(apk)).hexdigest())
+    res.data['builds'][res.build] = facts
     if res.build == OLD and not facts['versionName'].startswith('1.7'):
         raise SystemExit('--old-apk is version %s, not 1.7' % facts['versionName'])
     p.ready()
     for key in ('tabs.feeds', 'tabs.browse', 'tabs.assistant'):
         p.action('set_setting', {'key': key, 'value': True}, must=False)
-    if moving:
+    if part != 'downloads':
         dismiss_settings_hint(p)
+    if part == 'ui':
         # The app reads the animator scale as it starts, so the restart below is what brings its motion back.
         animations(p, 1)
     # The very first start after an install does work that no later one does.
@@ -740,7 +758,8 @@ def ui_session(p, res, server):
     try:
         two_hundred(p, res, server)
     except Failed as e:
-        (res.note if res.build == OLD else res.fail)('200 entries could not be made, so nothing with them was measured: %s' % e)
+        res.fail('200 entries could not be made, so nothing with them was measured: %s' % e)
+        evidence(p, '%s 200 entries' % res.build)
         return
     attempt(p, res, 'cold start with 200 entries', cold_start, 'cold start, 200 entries', 3)
     attempt(p, res, 'scrolling idle', scroll, 'scrolling 200 entries, idle')
@@ -754,7 +773,8 @@ def ui_session(p, res, server):
     try:
         downloads_on(p, res)
     except Failed as e:
-        (res.note if res.build == OLD else res.fail)('10 downloads did not run, so nothing beside them was measured: %s' % e)
+        res.fail('10 downloads did not run, so nothing beside them was measured: %s' % e)
+        evidence(p, '%s 10 downloads' % res.build)
         return
     attempt(p, res, 'scrolling while downloading', scroll, 'scrolling 200 entries, 10 downloads running')
     for name, (route, place) in places.items():
@@ -916,10 +936,11 @@ def run(args):
             began = time.monotonic()
             for build in (OLD, NEW) if n % 2 == 0 else (NEW, OLD):
                 res.build, res.round = build, n
+                res.data['order'].append(build)
                 print('== round %d, %s' % (n + 1, build), flush=True)
                 log_from = os.path.getsize(p.logcat_path)
                 try:
-                    set_up_build(p, res, apks[build], args.part == 'ui')
+                    set_up_build(p, res, apks[build], args.part)
                 except Failed as e:
                     res.fail('the build could not be set up: %s' % e)
                     evidence(p, '%s setup round %d' % (build, n + 1))
@@ -985,7 +1006,9 @@ def table(rows_, data):
     lines = ['### Maglev %s against %s on GitHub emulators' % (OLD, NEW), '',
              'Emulator numbers: they compare the two builds and are not what a phone does. Median of the round medians, then the lowest and highest single value. Lower is better everywhere.', '']
     for d in data:
-        lines.append('- %s: API %s, %s' % (d['part'], d['api'], ', '.join('%s is %s (%s)' % (b, v['versionName'], v['versionCode']) for b, v in sorted(d['builds'].items()))))
+        lines.append('- %s: API %s, %s' % (d['part'], d['api'], ', '.join('%s is %s (%s), compiled: %s' % (b, v['versionName'], v['versionCode'], v.get('compiled', 'as installed')) for b, v in sorted(d['builds'].items()))))
+        if d.get('order'):
+            lines.append('- %s, order: %s' % (d['part'], ', '.join(d['order'])))
     lines += ['', '| What | %s | %s | Reading |' % (OLD, NEW), '| --- | --- | --- | --- |']
     lines += ['| %s (%s) | %s | %s | %s |' % (r['metric'], r['unit'], cell(r[OLD]), cell(r[NEW]), r['verdict']) for r in rows_ if r['table']]
     for title, key in (('Failures', 'failures'), ('Notes', 'notes')):
@@ -1025,7 +1048,7 @@ def main():
     r.add_argument('--part', required=True, choices=('ui', 'downloads'))
     r.add_argument('--out', default='speed-out')
     r.add_argument('--port', type=int, default=8798)
-    r.add_argument('--rounds', type=int, default=5)
+    r.add_argument('--rounds', type=int, default=6, help='an even number puts each build first equally often')
     r.add_argument('--minutes', type=int, default=270, help='start no round that would end after this many minutes')
     s = sub.add_parser('report')
     s.add_argument('--out', required=True)
