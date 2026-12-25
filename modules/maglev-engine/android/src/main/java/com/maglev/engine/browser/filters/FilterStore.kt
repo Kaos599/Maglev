@@ -1,7 +1,11 @@
 package com.maglev.engine.browser.filters
 
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.SharedPreferences
+import android.os.BatteryManager
+import android.os.SystemClock
 import android.util.Log
 import com.maglev.engine.NativeCore
 import com.maglev.engine.browser.BrowserGovernance
@@ -111,7 +115,8 @@ object FilterStore {
 
     /** What the checks made of one downloaded text: used, refused (and why it matters to the row), or held back. */
     private sealed class Checked {
-        class Ok(val rules: Int, val bad: Int) : Checked()
+        /** [changed] is false when its rules are the ones in use: only comments or unreadable lines differ. */
+        class Ok(val rules: Int, val bad: Int, val changed: Boolean) : Checked()
         object Refused : Checked()
         /** Not wrong, only a bigger change than the copy in use's age explains: the copy stays and nothing is shown. */
         object Held : Checked()
@@ -190,8 +195,14 @@ object FilterStore {
     /** Counted down by the first page that finished loading in this process; the 2 GB phone's own update waits for it. */
     private val firstPage = java.util.concurrent.CountDownLatch(1)
 
-    /** The browser's first page finished loading ([deferredUpdate] may start now). Safe from any thread, and repeatable. */
-    fun pageFinished() = firstPage.countDown()
+    /**
+     * A page finished loading in the browser: from the first one on, [deferredUpdate] may start, and the quick fixes are
+     * checked when they are due. Safe from any thread, and cheap enough for every page.
+     */
+    fun pageFinished() {
+        firstPage.countDown()
+        quickFixesSoon()
+    }
 
     /**
      * What the app's start and its status calls use: reads the switches, and starts the engine as [warm] does except on
@@ -1100,41 +1111,49 @@ object FilterStore {
         return mapOf("ok" to true, "result" to result)
     }
 
+    /** When (on the clock that never goes back) the next finished page may look at the quick fixes again. */
+    private val quickFixNext = java.util.concurrent.atomic.AtomicLong(0L)
+
+    private fun quickFixesSoon() {
+        val c = app ?: return
+        val now = SystemClock.elapsedRealtime()
+        val next = quickFixNext.get()
+        if (now < next || !quickFixNext.compareAndSet(next, now + QuickFixes.LOOK_AGAIN_MS)) return
+        pool.execute {
+            try {
+                checkQuickFixes(c)
+            } catch (t: Throwable) {
+                Log.w(TAG, "quick-fix check skipped: ${t.message}")
+            }
+        }
+    }
+
     /**
-     * Fast-tier refresh for lists marked [FilterList.fastRefresh] (e.g. `ubo-quick-fixes` on its 8-hour schedule).
-     * Runs only while the store is idle with an engine already loaded, respects governance and auto-update settings,
-     * never runs aggressively on low-memory devices, and uses `jobKind = "quickFix"` so it never overwrites
-     * [lastUpdate] or disables Update now in Settings.
+     * An update of the quick fixes alone (the model's StartQuickFix), when their copy is over 8 hours old. It only runs
+     * beside an engine in use with nothing else going on, and says nothing in Settings: the row's "Updated" time is
+     * the answer when a new text went live. A new text means building every list again, so it waits for a charged
+     * battery and an unmetered link, and a 2 GB phone keeps to the daily update.
      */
-    fun updateQuickFixes(context: Context): Map<String, Any?> {
-        val c = context.applicationContext
-        if (!com.maglev.engine.browser.WebViewSupport.available(c)) {
-            return mapOf("ok" to false, "code" to "NO_WEBVIEW", "message" to "The browser can't open on this phone.")
+    private fun checkQuickFixes(c: Context) {
+        if (!NativeCore.loaded || com.maglev.engine.browser.WebViewSupport.lowMemory(c) || !ListsUpdater.autoOn(c)) return
+        if (synchronized(lock) { quickFixesDueLocked(c) }.isEmpty()) return
+        val cm = c.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+        val wait = when {
+            batteryLow(c) -> "the battery is low"
+            cm == null || cm.isActiveNetworkMetered -> "the link is metered"
+            else -> BrowserGovernance.blockedReason(c) ?: ListsUpdater.quickFixHoldReason(c)
         }
-        if (com.maglev.engine.browser.WebViewSupport.lowMemory(c)) {
-            return mapOf("ok" to false, "code" to "WAITS_FOR_BROWSER", "message" to "The lists load when the browser opens.")
+        if (wait != null) {
+            Log.i(TAG, "quick fixes wait: $wait")
+            return
         }
-        if (com.maglev.engine.browser.WebViewSupport.unprobedLegacy()) {
-            return mapOf("ok" to false, "code" to "WAITS_FOR_BROWSER", "message" to "The lists load when the browser opens.")
-        }
-        if (!ListsUpdater.autoOn(c)) {
-            return mapOf("ok" to false, "code" to "BLOCKED", "message" to "Automatic list updates are off.")
-        }
-        prepare(context, load = false, deferred = false)
-        BrowserGovernance.blockedReason(context)?.let { return mapOf("ok" to false, "code" to "BLOCKED", "message" to it) }
-        if (!NativeCore.loaded) return mapOf("ok" to false, "code" to "ENGINE_UNAVAILABLE", "message" to "The filter engine isn't available.")
         val (e, todo) = synchronized(lock) {
-            if (!loadStarted || active == null) {
-                return mapOf("ok" to false, "code" to "WAITS_FOR_BROWSER", "message" to "The lists load when the browser opens.")
-            }
-            if (job != "idle") {
-                return mapOf("ok" to false, "code" to "INVALID_STATE", "message" to "Blocking is busy. Try again in a moment.")
-            }
-            val fast = enabled.filter { id -> FilterCatalog.builtIn(id)?.fastRefresh == true }.toSet()
-            if (fast.isEmpty()) return mapOf("ok" to true, "result" to resultOf(FetchOutcome()))
+            if (active == null || job != "idle") return
+            val due = quickFixesDueLocked(c)
+            if (due.isEmpty()) return
             job = "fetch"
             jobKind = "quickFix"
-            epoch to fast
+            epoch to due
         }
         emit()
         val outcome = try {
@@ -1142,10 +1161,36 @@ object FilterStore {
         } catch (t: Throwable) {
             abortFetch(e, t)
             emit()
-            return mapOf("ok" to false, "code" to "OTHER", "message" to "The update stopped unexpectedly. Try again.")
+            return
         }
         emit()
-        return mapOf("ok" to true, "result" to resultOf(outcome))
+        Log.i(TAG, "quick fixes checked: ${resultOf(outcome)["kind"]}")
+    }
+
+    /** The fast-tier lists that are on, on the phone, and whose copy is old enough to ask for a newer one. */
+    private fun quickFixesDueLocked(c: Context): Set<String> {
+        val a = active ?: return emptySet()
+        val p = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val now = System.currentTimeMillis()
+        return enabled.filter { id ->
+            FilterCatalog.builtIn(id)?.fastRefresh == true && id in a.have &&
+                QuickFixes.due(now, a.lists[id]?.updatedAt, p.getLong("answeredAt.$id", 0L))
+        }.toSet()
+    }
+
+    /** A fast-tier list's host answered, in the daily update too: the next check is 8 hours from now. */
+    private fun noteAnswered(c: Context, list: FilterList) {
+        if (!list.fastRefresh) return
+        c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putLong("answeredAt.${list.id}", System.currentTimeMillis()).apply()
+    }
+
+    private fun batteryLow(c: Context): Boolean {
+        val i = c.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) ?: return false
+        return QuickFixes.batteryLow(
+            i.getIntExtra(BatteryManager.EXTRA_LEVEL, -1),
+            i.getIntExtra(BatteryManager.EXTRA_SCALE, -1),
+            i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0,
+        )
     }
 
     private fun resultOf(o: FetchOutcome): Map<String, Any?> = when {
@@ -1251,6 +1296,7 @@ object FilterStore {
                 val hasIncludes = oldFile != null && oldFile.useLines { lines -> lines.any { it.startsWith(FilterFetch.INCLUDE_MARK) } }
                 val v = if (old != null && !hasIncludes) Validators(old.etag, old.lastModified) else null
                 val f = FilterFetch.fetch(list, v, haveCopy = old != null, user = user)
+                noteAnswered(c, list)
                 val text = f.text
                 if (text == null) {
                     noLongerHeld(c, list, f) // 304: nothing changes
@@ -1270,6 +1316,11 @@ object FilterStore {
                     target.delete()
                     continue
                 }
+                // Not worth building every list again for: the daily update takes the new text along.
+                if (kind == "quickFix" && !checked.changed) {
+                    target.delete()
+                    continue
+                }
                 staged[id] = Staged(Meta(null, f.validators?.etag, f.validators?.lastModified, checked.rules, checked.bad, sha))
             } catch (x: FetchException) {
                 Log.w(TAG, "$id: ${x.code} ${x.message}")
@@ -1277,6 +1328,7 @@ object FilterStore {
                     o.failed.add(id)
                     x.host?.let { o.failedHosts.add(it) }
                 } else {
+                    noteAnswered(c, list)
                     o.refused.add(id)
                 }
             } catch (t: Throwable) {
@@ -1323,7 +1375,14 @@ object FilterStore {
         }
         emit()
         val w = synchronized(lock) { want }
-        when (runCompile(e, kind, floor = false, base = base, staged = staged, wantIds = w, count = staged.keys - (base?.have ?: emptySet()))) {
+        // Counted before the compile and cleared after it: one that takes Maglev down stays counted.
+        if (kind == "quickFix") ListsUpdater.markQuickFixRun(c, true)
+        val ended = try {
+            runCompile(e, kind, floor = false, base = base, staged = staged, wantIds = w, count = staged.keys - (base?.have ?: emptySet()))
+        } finally {
+            if (kind == "quickFix") ListsUpdater.markQuickFixRun(c, false)
+        }
+        when (ended) {
             "live" -> o.live = true
             "stale" -> o.stale = true
             // A canary failed, or the compile failed or ran out of time: the copies in use stay.
@@ -1410,7 +1469,7 @@ object FilterStore {
             Log.i(TAG, "${list.id}: served for three days by its own host; accepted")
         }
         saveHold(prefs, list.id, null)
-        return Checked.Ok(rules, bad)
+        return Checked.Ok(rules, bad, changed = old == null || added + removed > 0)
     }
 
     /** [file] is about the text the APK carries: a fast-tier list that was cut short is whole again ([ListChange.wholeAgain]). */

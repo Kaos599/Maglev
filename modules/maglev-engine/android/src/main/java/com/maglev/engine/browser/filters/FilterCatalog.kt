@@ -28,8 +28,8 @@ data class FilterList(
      */
     val refresh: Boolean = true,
     /**
-     * True for a small hotfix list refreshed on the fast 8-hour tier (matching uBlock Origin's quick-fixes schedule).
-     * Excluded from daily freshness checks so frequent hotfix updates never starve the main lists.
+     * True for a small hotfix list that is also checked on its own, every 8 hours while the browser is used
+     * ([QuickFixes]). Left out where the age of the lists is read, so its checks never hide that the others are old.
      */
     val fastRefresh: Boolean = false,
 )
