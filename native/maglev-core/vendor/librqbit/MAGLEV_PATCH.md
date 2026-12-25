@@ -596,6 +596,9 @@ and removing the torrent with its files deleted it.
 - `src/torrent_state/mod.rs`: `maglev_not_ours`, `maglev_leave_files`, `maglev_make_files` (makes files and copies what
   was kept into them, before anybody waits for a lock), `maglev_take_files` (makes them Maglev's in one step),
   `maglev_unmake_files` and `maglev_take_as_they_are`. Without a readable record every skipped file is the user's.
+- `src/session.rs`: a restored torrent whose recorded file is too long still loads, because that file is never opened.
+- `src/torrent_state/initializing.rs`: the check makes no file longer that has data in it. It can be the user's, also when
+  some of its pieces are right.
 - `src/storage/filesystem/fs.rs`: such a file is never opened, made, cut or deleted; its reads and writes go to the kept
   pieces. `src/storage/mod.rs` has the three questions the check asks.
 - `src/file_ops.rs`: a missing kept piece doesn't spoil the next one, and `adopt_piece` copies a shared piece whose bytes

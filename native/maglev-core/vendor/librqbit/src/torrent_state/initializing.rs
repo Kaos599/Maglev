@@ -248,14 +248,6 @@ impl TorrentStateInitializing {
             }
         };
 
-        // MAGLEV PATCH (hunk 36): files none of whose pieces are there.
-        let unmatched: Vec<bool> = self
-            .metadata
-            .file_infos
-            .iter()
-            .map(|fi| have_pieces.as_slice().get(fi.piece_range_usize()).is_none_or(|p| p.not_any()))
-            .collect();
-
         let selected_pieces = compute_selected_pieces(
             self.metadata.lengths(),
             |idx| {
@@ -300,9 +292,10 @@ impl TorrentStateInitializing {
                         if fi.attrs.padding {
                             continue;
                         }
-                        // MAGLEV PATCH (hunk 36): a file with data and no right piece can be the user's, who is asked
-                        // about it. It isn't made longer before that. A download makes it longer as it writes.
-                        if unmatched[idx] && self.files.maglev_holds_data(idx) {
+                        // MAGLEV PATCH (hunk 36): a file with data in it that is too short can be the user's, also when some
+                        // of its pieces are right, and the user is asked about it. It isn't made longer before that. A
+                        // download makes it longer as it writes.
+                        if self.files.maglev_holds_data(idx) {
                             continue;
                         }
                         if let Err(err) = self.files.ensure_file_length(idx, fi.len) {

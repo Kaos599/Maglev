@@ -1785,8 +1785,11 @@ impl Session {
         // Check the saved destination before opening storage, including on the next boot.
         if opts.restore_hash.is_some() {
             self.spawner.block_in_place(|| -> std::io::Result<()> {
+                // MAGLEV PATCH (hunk 36): a file that isn't Maglev's is never opened, however long it is.
+                let dir = self.persistence.as_ref().and_then(|p| p.maglev_not_ours_dir(&info_hash));
+                let theirs = dir.and_then(|d| crate::maglev_not_ours::read_record(&d).ok().flatten()).unwrap_or_default();
                 for (idx, file) in metadata.file_infos.iter().enumerate() {
-                    if file.attrs.padding || only_files.as_ref().is_some_and(|ids| !ids.contains(&idx)) {
+                    if file.attrs.padding || theirs.contains(&idx) || only_files.as_ref().is_some_and(|ids| !ids.contains(&idx)) {
                         continue;
                     }
                     match std::fs::metadata(output_folder.join(&file.relative_filename)) {
