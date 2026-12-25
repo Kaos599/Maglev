@@ -33,7 +33,7 @@ import { buildStatsSection } from '../stats/backup';
 import { backupFileName, buildBackup, serializeBackup } from './export';
 import { parseBackup, type ParseResult } from './migrate';
 import { restoreBackup, restoreVideoQuality, type RemovedSecret, type RestoreResult } from './import';
-import { PREF_KEYS, hasUrlSecret, isPlainObject, type Backup, type BackupPart, type PrefKey, type RestorePart } from './format';
+import { PREF_KEYS, hasUrlSecret, isPlainObject, scrubUrl, type Backup, type BackupPart, type PrefKey, type RestorePart } from './format';
 
 const LAST_BACKUP_KEY = 'maglev.backup.lastAt.v1';
 
@@ -156,9 +156,17 @@ export function applyPref(key: PrefKey, value: unknown): RemovedSecret | void {
       if (Array.isArray(value)) {
         const feeds = value.filter((f) => isPlainObject(f) && typeof f.id === 'string' && typeof f.url === 'string' && typeof f.name === 'string') as (ReturnType<typeof loadFeeds>[number] & { needsLink?: unknown })[];
         // A file from an older release has no mark: there, the feed this phone has shows whether its link held a key.
-        const keyed = new Set(loadFeeds().filter((f) => hasUrlSecret(f.url)).map((f) => f.id));
-        const lost = feeds.some((f) => f.needsLink === true || (keyed.has(f.id) && !hasUrlSecret(f.url)));
-        saveFeeds(feeds.map(({ needsLink: _n, ...f }) => f));
+        const keyed = new Map(loadFeeds().filter((f) => hasUrlSecret(f.url)).map((f) => [f.id, f.url]));
+        let lost = false;
+        saveFeeds(
+          feeds.map(({ needsLink, ...f }) => {
+            // This phone's full link stays when only its private part differs. A backup that names another address gets no key.
+            const here = keyed.get(f.id);
+            if (here !== undefined && scrubUrl(here) === scrubUrl(f.url)) return { ...f, url: here };
+            if (!hasUrlSecret(f.url) && (needsLink === true || here !== undefined)) lost = true;
+            return f;
+          }),
+        );
         refreshFeedsNewCountFromStorage();
         if (lost) return 'feedKey';
       }
