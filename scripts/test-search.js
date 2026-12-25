@@ -501,7 +501,7 @@ async function main() {
         order.push(id);
         const page = sc.checkPage(byId.get(id));
         clr.setClearance(ch.hostOf(page), WEBVIEW_UA);
-        sc.notePassed(id, sc.searchAddress(byId.get(id)));
+        sc.notePassed(id, page);
         states[id] = 'searching';
         const next = sc.nextToFix(waiting(), opened);
         states[id] = (await run(id)).status.state;
@@ -543,6 +543,7 @@ async function main() {
 
     fresh();
     globalThis.fetch = async () => { throw new TypeError('Network request failed'); };
+    clr.setClearance('cf.test', WEBVIEW_UA);
     sc.notePassed('cftest', 'https://cf.test');
     await run('cftest');
     check('fix: no connection after the check says nothing about it', !sc.refusesAfterCheck('cftest', 'https://cf.test'));
@@ -563,6 +564,22 @@ async function main() {
     out = await run('cftest');
     Date.now = realNow;
     check('fix: a pass from 45 minutes ago ran out, so the source is asked for a check and not called refusing', out.status.state === 'challenge' && !sc.refusesAfterCheck('cftest', 'https://cf.test'));
+
+    // A source with two addresses: the check was passed on the second while the first was down. The first is back and
+    // asks for its own check, to a request that had no pass for it.
+    fresh();
+    const pair = cfProvider({ id: 'cfpair', name: 'CF Pair', mirrors: ['https://one.test', 'https://two.test'], cloudflare: { solverUrl: 'https://one.test/' } });
+    const runPair = () => agg.rerunProvider('cfpair', 'ubuntu', 'all', { enabled: ['cfpair'], extraProviders: [pair], waitSeconds: 2 });
+    globalThis.fetch = async (url) => {
+      if (String(url).startsWith('https://one.test')) throw new TypeError('Network request failed');
+      return challengeRes();
+    };
+    out = await runPair();
+    clr.setClearance(ch.hostOf(out.status.checkPage), WEBVIEW_UA);
+    sc.notePassed('cfpair', out.status.checkPage);
+    globalThis.fetch = async (url) => (String(url).startsWith('https://one.test') ? challengeRes() : json(goodRow));
+    out = await runPair();
+    check('fix: a check at an address the pass is not for is no refusal, and the pass stays', out.status.state === 'challenge' && out.status.checkPage.startsWith('https://one.test/') && !sc.refusesAfterCheck('cfpair', 'https://one.test') && !!clr.clearanceFor('https://two.test/'));
 
     // A request sent before the check was passed can't say the pass is refused, nor take the new pass away.
     fresh();
@@ -597,8 +614,8 @@ async function main() {
     const tested = await agg.testProvider('cftest', { extraProviders: two, waitSeconds: 2 });
     check('testProvider says which state the source is in', tested.state === 'challenge' && !tested.ok);
 
-    sc.notePassed('cftest', 'https://cf.test');
     clr.setClearance('cf.test', WEBVIEW_UA);
+    sc.notePassed('cftest', 'https://cf.test');
     globalThis.fetch = async () => challengeRes();
     await run('cftest');
     prefsMod.clearSiteChecks();

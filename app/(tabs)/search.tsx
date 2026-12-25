@@ -558,14 +558,13 @@ export default function SearchScreen() {
   // After the user passes a Cloudflare check: one re-run of that source only.
   const solvingProvider = solving ? providers.get(solving.id) : undefined;
   const handleSolved = useCallback(() => {
-    const id = solving?.id;
-    const passed = id ? providers.get(id) : undefined;
-    if (!id || !passed) {
+    if (!solving || !providers.has(solving.id)) {
       setSolving(null);
       return;
     }
+    const { id, page } = solving;
     // The mark in Settings stays until the source answers: a passed check alone doesn't say the search gets through.
-    notePassed(id, searchAddress(passed, prefs.mirrorOverride[id]));
+    notePassed(id, page);
     openNextCheck();
     const mine = reqId.current;
     const status = latestUpdate.current?.sources.find((source) => source.providerId === id);
@@ -590,7 +589,7 @@ export default function SearchScreen() {
         publishUpdate(applySearchRetries(original, retryOutcomes.current, current.enabled, current.hideDead));
       })
       .catch(() => {});
-  }, [solving, trimmed, category, providers, prefs.mirrorOverride, openNextCheck, publishUpdate]);
+  }, [solving, trimmed, category, providers, openNextCheck, publishUpdate]);
 
   const fixLine = `${plural(challenged.length, 'source needs', 'sources need')} a quick check. They'll add more results.`;
   const fixTitleText = challenged.length === 1 ? '1 source needs a quick check' : `${challenged.length} sources need a quick check`;

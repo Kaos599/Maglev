@@ -21,12 +21,15 @@ export class ProviderError extends Error {
   retryable: boolean;
   /** The page that refused, for a check or a refusal: the last address asked, after any redirect. */
   page?: string;
-  constructor(kind: ProviderErrorKind, message: string, status?: number, page?: string) {
+  /** The pass of a check that page was asked with, if any. */
+  cleared?: Clearance;
+  constructor(kind: ProviderErrorKind, message: string, status?: number, page?: string, cleared?: Clearance) {
     super(message);
     this.name = 'ProviderError';
     this.kind = kind;
     this.status = status;
     this.page = page;
+    this.cleared = cleared;
     this.retryable = kind === 'network' || (kind === 'http' && (status ?? 0) >= 500);
   }
 }
@@ -101,7 +104,7 @@ export async function httpText(url: string, opts: HttpOptions): Promise<string> 
     // A cleared host that is challenged again has lost its clearance: the chip must come back.
     // Only the one this request used: the user may have passed a newer check while it was out.
     if (last.cleared) dropClearance(last.cleared);
-    throw new ProviderError('challenge', 'Needs a quick check', res.status, last.url);
+    throw new ProviderError('challenge', 'Needs a quick check', res.status, last.url, last.cleared);
   }
   const isHtml = /html/i.test(type) || /^\s*<(!doctype|html)/i.test(text);
   const botCheck = isHtml && BOT_CHECK_MARKERS.test(text);
@@ -109,9 +112,9 @@ export async function httpText(url: string, opts: HttpOptions): Promise<string> 
   // shows a bot check (and is no Cloudflare check Maglev can open, caught above) reads as one.
   if (res.status === 401 || res.status === 403) {
     const refused = res.status === 401 && opts.hasApiKey ? API_KEY_REFUSED_MESSAGE : REFUSED_MESSAGE;
-    throw new ProviderError('blocked', botCheck ? 'Blocked by a bot check' : refused, res.status, last.url);
+    throw new ProviderError('blocked', botCheck ? 'Blocked by a bot check' : refused, res.status, last.url, last.cleared);
   }
-  if (res.status === 503 && botCheck) throw new ProviderError('blocked', 'Blocked by a bot check', res.status, last.url);
+  if (res.status === 503 && botCheck) throw new ProviderError('blocked', 'Blocked by a bot check', res.status, last.url, last.cleared);
   // A 502/503/504 without bot-check markers is the site being down (a maintenance page), not a bot check.
   if (res.status === 502 || res.status === 503 || res.status === 504) {
     throw new ProviderError('http', res.status === 503 ? 'Down for maintenance' : 'Not answering right now', res.status);

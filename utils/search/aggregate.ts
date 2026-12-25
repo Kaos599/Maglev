@@ -495,10 +495,11 @@ async function runProvider(a: RunArgs): Promise<RunOutcome> {
   const publicSource = isPublicProvider(p, a.mirrorOverride);
   const address = searchAddress(p, a.mirrorOverride);
   const pass = newPass(p.id);
-  const finish = (state: SourceStatus['state'], results: SearchResult[], message?: string, page?: string): RunOutcome => {
+  const finish = (state: SourceStatus['state'], results: SearchResult[], message?: string, refusal?: ProviderError): RunOutcome => {
+    const page = refusal?.page;
     if (page) noteCheckPage(p.id, address, page);
     // Settled here and not by a screen, so the answer counts even when a newer search no longer waits for it.
-    settleCheck(p.id, address, pass, state);
+    settleCheck(p.id, address, pass, state, refusal?.cleared);
     return {
       status: { providerId: p.id, state, count: results.length, ms: Date.now() - started, message, ...(page ? { checkPage: page } : {}) },
       results,
@@ -573,11 +574,11 @@ async function runProvider(a: RunArgs): Promise<RunOutcome> {
       if (e.kind === 'cancelled') return finish('error', [], 'Canceled');
       // A check page is not a failure of the source: no health penalty. Without a solver URL it stays 'blocked'.
       if (e.kind === 'challenge') {
-        return p.cloudflare ? finish('challenge', [], 'Needs a quick check', e.page) : finish('blocked', [], 'Blocked by a bot check', e.page);
+        return p.cloudflare ? finish('challenge', [], 'Needs a quick check', e) : finish('blocked', [], 'Blocked by a bot check', e);
       }
       recordFailure(p.id);
       if (e.kind === 'timeout') return finish('timeout', [], e.message);
-      if (e.kind === 'blocked') return finish('blocked', [], e.message, e.page);
+      if (e.kind === 'blocked') return finish('blocked', [], e.message, e);
       return finish('error', [], e.message);
     }
     recordFailure(p.id);

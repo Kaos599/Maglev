@@ -6,6 +6,7 @@
 
 import type { SourceState } from './types';
 import { hostOf } from './challenge.ts';
+import { clearanceFor, type Clearance } from './clearance.ts';
 
 /** The part of a source these functions need. Built-in sources and the ones on screen both fit. */
 export interface CheckedSource {
@@ -14,17 +15,12 @@ export interface CheckedSource {
   cloudflare?: { solverUrl: string };
 }
 
-/** A check that was passed and that no answer has confirmed yet. Compared by identity: a newer pass is another object. */
-export interface NewPass {
-  readonly address: string;
-  readonly at: number;
-}
-
 /** Cloudflare lets a pass count for half an hour unless the site says otherwise. An older one simply ran out. */
 const PASS_MS = 30 * 60_000;
 
 const pages = new Map<string, { address: string; page: string }>();
-const passes = new Map<string, NewPass>();
+/** The passes no answer has confirmed yet. Compared by identity: a newer pass is another object. */
+const passes = new Map<string, Clearance>();
 /** The address each refusing source was asked at. Another address is another site, so it starts afresh. */
 const refusals = new Map<string, string>();
 const listeners = new Set<() => void>();
@@ -67,27 +63,28 @@ export function checkPage(source: CheckedSource, typed?: string): string {
   return builtIn && (!address || hostOf(builtIn) === hostOf(address)) ? builtIn : address;
 }
 
-/** The user passed the check of this source. Call it before the source is asked again. */
-export function notePassed(id: string, address: string): void {
-  passes.set(id, { address, at: Date.now() });
+/** The user passed the check of this source on [page]. Call it once the pass is stored and before the source is asked again. */
+export function notePassed(id: string, page: string): void {
+  const pass = clearanceFor(page);
+  if (pass) passes.set(id, pass);
 }
 
-/** The pass a request that starts now takes along, if no answer has confirmed it yet. */
-export const newPass = (id: string): NewPass | undefined => passes.get(id);
+/** The pass of this source that no answer has confirmed yet, as a request that starts now finds it. */
+export const newPass = (id: string): Clearance | undefined => passes.get(id);
 
 /**
  * What a source said to a request, whether or not a screen still waits for it. A check or a refusal right after a new
- * pass means the pass doesn't help. After a pass that has worked it only means the pass ran out.
+ * pass means the pass doesn't help. After a pass that has worked it only means the pass ran out. [pass] is what newPass
+ * gave when the request started, [carried] the pass it really sent to the page that refused: a source has several
+ * addresses, and one the pass is not for says nothing about it.
  */
-export function settleCheck(id: string, address: string, pass: NewPass | undefined, state: SourceState): void {
+export function settleCheck(id: string, address: string, pass: Clearance | undefined, state: SourceState, carried?: Clearance): void {
   const first = pass !== undefined && passes.get(id) === pass;
   if (state === 'done' || state === 'empty') {
     if (first) passes.delete(id);
     if (refusals.delete(id)) changed();
-  } else if (first && (state === 'challenge' || state === 'blocked')) {
+  } else if (first && carried === pass && (state === 'challenge' || state === 'blocked')) {
     passes.delete(id);
-    // Asked at another address than the check was passed on: it says nothing about that pass.
-    if (pass.address !== address) return;
     if (Date.now() - pass.at >= PASS_MS) return;
     refusals.set(id, address);
     changed();

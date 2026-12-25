@@ -154,9 +154,9 @@ export default function SearchProvidersSettings() {
     return passedHere.has(p.id) && tests[p.id]?.ok === false ? sourceCheckCopy.noAnswer : sourceCheckCopy.tap;
   };
   /** After a check was passed: ask the source once, and say what came of it. The mark goes only when it answered. */
-  const askAfterCheck = async (p: ProviderInfo) => {
+  const askAfterCheck = async (p: ProviderInfo, page: string) => {
     const address = searchAddress(p, prefs.mirrorOverride[p.id]);
-    notePassed(p.id, address);
+    notePassed(p.id, page);
     setPassedHere((s) => new Set(s).add(p.id));
     const ok = await runTest(p.id);
     AccessibilityInfo.announceForAccessibility(
@@ -437,7 +437,7 @@ export default function SearchProvidersSettings() {
           returnFocusRef={checkReturnRef}
           onSolved={() => {
             setSolving(null);
-            void askAfterCheck(solvingProvider);
+            void askAfterCheck(solvingProvider, solving.page);
           }}
         />
       ) : null}
