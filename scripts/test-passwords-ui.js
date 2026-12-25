@@ -326,10 +326,11 @@ function check(name, fn) {
     const style = new Proxy({}, { get: (_, k) => (k === Symbol.toPrimitive ? () => 0 : style) });
     const engine = { downloads: [d], debridJobs: [] }, actions = {}, settings = { appearance: {}, notifications: {} };
     const none = () => null;
-    const spoken = [];
+    const spoken = [], app = phone('active'), time = { now: 0 };
     let blur;
     const given = {
-      'react-native': { StyleSheet: { create: (x) => x }, Text: 'Text', View: 'View', useWindowDimensions: () => ({ fontScale: 1 }), AccessibilityInfo: { announceForAccessibility: (t) => spoken.push(t) } },
+      'react-native': { StyleSheet: { create: (x) => x }, Text: 'Text', View: 'View', AppState: app, useWindowDimensions: () => ({ fontScale: 1 }), AccessibilityInfo: { announceForAccessibility: (t) => spoken.push(t) } },
+      front: { backInFront: (from) => backInFront(from, () => time.now) },
       'expo-router': { useLocalSearchParams: () => ({ id: 'd1' }), useRouter: () => actions, useFocusEffect: (fn) => { blur ??= fn(); } }, 'expo-clipboard': {}, bridge: { passwordsApi: api }, errors: { signInLine },
       ThemeContext: { useTheme: () => ({ colors: style }) }, theme: { spacing: style, type: style }, format: { formatSpeed: String },
       EngineContext: { useEngineActions: () => actions, useEngineTelemetry: () => engine }, SettingsContext: { useSettings: () => ({ settings }) },
@@ -344,7 +345,7 @@ function check(name, fn) {
       ...p.all('Text').flatMap((n) => n.props.children), ...p.all('ProgressBadge').map((n) => n.props.label),
       ...['ProgressCard', 'LongName'].flatMap((x) => p.all(x).map((n) => n.props.accessibilityLabel)),
     ].filter((t) => typeof t === 'string');
-    return { ...p, lines, spoken, leave: () => blur() };
+    return { ...p, lines, spoken, app, time, leave: () => blur() };
   };
   await later('while a saved name is on the page of a download, no line on it asks for a new link', async () => {
     const p = downloadPage();
@@ -372,6 +373,24 @@ function check(name, fn) {
     assert.deepEqual(await tap(busy), [sessionCopy.stripWait(540), [sessionCopy.stripWait(540)]]);
     assert.deepEqual(await tap({ ok: false, code: 'AUTH_REQUIRED' }), [copy.download.refused, [copy.download.refused]]);
     assert.deepEqual(await tap({ ok: true }), [null, []]);
+  });
+  await later('nothing of it is heard over another app, and the phone\'s own unlock screen is waited for', async () => {
+    const away = async (ms, elsewhere) => {
+      const p = downloadPage({}, { passwordSignInDownload: async () => ({ ok: false, code: 'AUTH_REQUIRED' }) });
+      p.app.go('background');
+      assert.equal(await p.one('SavedSignIn').onPick('p1'), copy.download.refused, 'the page has the line at once');
+      await settle();
+      assert.deepEqual(p.spoken, [], 'not over what is in front');
+      if (elsewhere) p.leave();
+      p.time.now += ms;
+      p.app.go('active');
+      await settle();
+      assert.equal(p.app.heard.size, 0);
+      return p.spoken;
+    };
+    assert.deepEqual(await away(300), [copy.download.refused], 'the unlock screen of an older phone was still going away');
+    assert.deepEqual(await away(60_000), [], 'it is there when you come back');
+    assert.deepEqual(await away(300, true), [], 'the page is behind another screen by then');
   });
 
   console.log('errors');
