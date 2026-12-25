@@ -750,8 +750,9 @@ class SentRequests(private val cap: Int = 256) {
 
     @Synchronized
     fun note(method: String?, url: String) {
-        // A viewer can ask how big a file is (HEAD) before it gets it.
-        if (method == null || method.equals("GET", ignoreCase = true) || method.equals("HEAD", ignoreCase = true)) return
+        // A viewer can ask how big a file is (HEAD) before it gets it, and WebView asks another site whether the page may
+        // get it at all (OPTIONS). A form that follows is noted by itself.
+        if (method == null || method.uppercase() in SENDS_NOTHING) return
         val key = FoundClassifier.normalize(url) ?: return
         keys.remove(key)
         keys.add(key)
@@ -763,6 +764,10 @@ class SentRequests(private val cap: Int = 256) {
 
     @Synchronized
     fun clear() = keys.clear()
+
+    private companion object {
+        val SENDS_NOTHING = setOf("GET", "HEAD", "OPTIONS")
+    }
 }
 
 /**

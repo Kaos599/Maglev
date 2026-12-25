@@ -743,8 +743,9 @@ class FoundClassifierTest {
         val pdf = "https://site.test/statement?id=5"
         sent.note("GET", pdf)
         sent.note("HEAD", pdf)
+        sent.note("OPTIONS", pdf)
         sent.note(null, pdf)
-        assertFalse("a viewer that looks first sends nothing along", pdf in sent)
+        assertFalse("a viewer that looks first, or a browser that asks another site first, sends nothing along", pdf in sent)
         sent.note("POST", "$pdf#page=2")
         assertTrue(pdf in sent)
         sent.note("POST", "https://site.test/a")
