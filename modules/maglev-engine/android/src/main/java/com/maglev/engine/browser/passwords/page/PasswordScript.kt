@@ -214,6 +214,9 @@ internal object PasswordScript {
     var shown = null, last = null, count = 0, focusTimer = 0;
     var before = null, press = null, lastName = '', lastSent = '', lastNew = '', sentAt = 0;
     var watch = null, budget = {};
+    // A password box of this page has had text that the person didn't type: a saved password, or whatever the page put there.
+    // Later text may hold it, wherever the page copies it to, so this never goes back. The page can't reach it.
+    var given = false;
 
     function tell(o) {
       // A page can move the focus or send its form in a loop. Thirty of a kind in ten seconds is more than a person does.
@@ -291,6 +294,7 @@ internal object PasswordScript {
         if (typeof m.p !== 'string') ok = named;
         // The page's own handlers ran just now, so everything is looked at again.
         else if (!off && last === s && still(s) && s.secret && boxKind(s.secret) === 'password' && usable(s.secret)) {
+          given = true;
           typed.set(s.secret, m.p);
           put(s.secret, m.p);
           ok = true;
@@ -300,7 +304,10 @@ internal object PasswordScript {
     }
 
     // ---- Typing ----
-    function onBefore(e) { before = e.isTrusted ? { el: e.composedPath()[0], type: e.inputType, data: e.data } : null; }
+    function onBefore(e) {
+      var el = e.composedPath()[0];
+      before = e.isTrusted ? { el: el, type: e.inputType, data: e.data, text: boxKind(el) === 'password' ? el.value : '' } : null;
+    }
     function onInput(e) {
       if (!e.isTrusted || !save) return;
       var el = e.composedPath()[0], b = before;
@@ -308,6 +315,7 @@ internal object PasswordScript {
       if (boxKind(el) !== 'password') return;
       // Only typed text is named alike in both events. For pasted text WebView may leave it out of one.
       if (b && b.el === el && b.type === e.inputType && (b.type !== 'insertText' || b.data === e.data)) {
+        if (b.text && b.text !== typed.get(el)) given = true;
         typed.set(el, el.value);
         // A second try says that the first one failed.
         if (watch && !watch.fresh) end('no');
@@ -340,7 +348,7 @@ internal object PasswordScript {
       if (again || (s.k === 'new' && key === lastNew)) return;
       lastSent = key;
       if (s.k === 'new') lastNew = key;
-      tell({ t: 'sent', k: s.k, u: s.u, p: s.p });
+      tell({ t: 'sent', k: s.k, u: s.u, p: s.p, f: given });
       if (s.k === 'login') follow(false, s); else end('');
     }
     function pressed(scope) {

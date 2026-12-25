@@ -66,7 +66,10 @@ Every prompt says what it is for: "Maglev needs this to …". Use an import file
 
 | Do this | Expect |
 |---|---|
-| Sign in on **/one**. In the question: Details, the eye | The password, with no prompt |
+| Force-stop Maglev PR and open it, so that no fill is remembered. Sign in on **/one** by hand. In the question: Details, the eye | The password, with no prompt |
+| Delete what is saved. Add password: `https://localhost:18893`, name `other`, password `paper-lantern-7`. On **/one** tap a box, tap `other`, unlock. Change the name to `reader`, tap Sign in. In the question: Details, the eye | A prompt, "show this password", though the unlock was a moment ago. Cancel: dots. The next tap asks again |
+| On **/change** fill in `other` as the old password, type a new one twice, Change. Details, the eye | A prompt. The new one was typed, but the page has a saved one too |
+| In a new tab, **/signup** by hand. Details, the eye | A prompt: it is the same site |
 | Sign in on **/one**, press Home, open Maglev again: Details, the eye | A prompt, "show the password you typed". Cancel: dots, and the question is still open. The next tap on the eye asks again |
 | Save `reader` on **/one**. Edit the entry to another password. Sign in on **/one** with the right one, tap Update, unlock, and open the entry | "Use the previous password" is there though this one worked, with "The one saved now is kept too." Tap it and unlock: Show gives the other password |
 | An entry: Show, unlock, press Home, come back | Dots |

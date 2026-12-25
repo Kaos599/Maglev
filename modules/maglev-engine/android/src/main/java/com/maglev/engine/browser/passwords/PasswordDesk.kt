@@ -22,8 +22,9 @@ internal interface PasswordSettings {
 
 /**
  * A form the page script saw being sent. The view fills in [page], [privateTab] and [certError] itself, because a page could
- * lie about them. [typed]: the person typed the password or Maglev filled it in, not a script of the page. Only for a page
- * that loaded with Maglev in charge ([PagePasswords]), else both apps could ask.
+ * lie about them. [typed]: the person typed the password or Maglev filled it in, not a script of the page. [filled]: the page
+ * has had text in a password box that the person didn't type, so this may be a saved password. Only for a page that loaded
+ * with Maglev in charge ([PagePasswords]), else both apps could ask.
  */
 internal class SentForm(
     val tab: Int,
@@ -31,6 +32,7 @@ internal class SentForm(
     val privateTab: Boolean,
     val certError: Boolean,
     val typed: Boolean,
+    val filled: Boolean,
     val isNew: Boolean,
     val username: String,
     val password: Secret,
@@ -185,7 +187,7 @@ internal class PasswordDesk(
         val origin = PasswordSite.of(form.page)
         if (origin == null || form.privateTab || form.certError || !form.typed || form.password.isEmpty() || !mayAsk()) return form.password.wipe()
         val name = form.username.ifBlank { offers.nameFor(form.tab, origin) ?: "" }
-        val sent = Sent(form.tab, form.isNew, vault.expect(Account(origin, null, name), form.password, PasswordVault.BY_PAGE))
+        val sent = Sent(form.tab, form.isNew, vault.expect(Account(origin, null, name), form.password, PasswordVault.BY_PAGE), form.filled)
         if (offers.sent(sent)) judge(sent)
     }
 
@@ -212,13 +214,14 @@ internal class PasswordDesk(
     fun offerSeen(offerId: String) = offers.seen(offerId)
 
     /**
-     * What the person typed, not a saved password. Without an unlock only while it was just typed: the question can stay
-     * open for hours behind another app, and by then somebody else may have the phone.
+     * Without an unlock only what the person has just typed. The question can stay open for hours behind another app, and by
+     * then somebody else may have the phone. Where Maglev filled in a password this may be that one, and a fill within the
+     * five minutes asked nobody.
      */
     suspend fun offerShow(offerId: String): Map<String, Any?> {
         val offer = offers.take(offerId) ?: fail(PwCode.OFFER_GONE)
         if (!offers.justTyped(offer)) {
-            unlockEach(UnlockFor.SHOW_TYPED)
+            unlockEach(if (offer.sent.filled) UnlockFor.SHOW else UnlockFor.SHOW_TYPED)
             // It can have ended during the unlock.
             offers.take(offerId) ?: fail(PwCode.OFFER_GONE)
         }
@@ -279,6 +282,8 @@ internal class PasswordDesk(
         val opened = if (elsewhere) openEach(entryId, UnlockFor.FILL_ELSEWHERE) else unlockToFill(UnlockFor.FILL) { vault.open(entryId) }
         try {
             val now = fills.spot(fillId) ?: fail(PwCode.PAGE_CHANGED)
+            // Before the page has it: it can send its form at once, and a fill that "failed" may have got there in part.
+            offers.filled(now.tab, now.origin)
             if (!now.fill(opened.entry.username, opened.password)) fail(PwCode.PAGE_CHANGED)
         } finally {
             opened.password.wipe()

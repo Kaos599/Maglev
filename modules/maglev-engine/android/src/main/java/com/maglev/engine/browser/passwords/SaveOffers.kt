@@ -1,8 +1,10 @@
 package com.maglev.engine.browser.passwords
 
-/** A sign-in or sign-up form that was sent. In memory only. */
-internal class Sent(val tab: Int, val isNew: Boolean, val ticket: Ticket) {
+/** A sign-in or sign-up form that was sent. In memory only. [filled]: its password may be a saved one, see [SaveOffers.filled]. */
+internal class Sent(val tab: Int, val isNew: Boolean, val ticket: Ticket, filled: Boolean) {
     val account get() = ticket.account
+    var filled = filled
+        internal set
 
     /** When it was sent, and how often Maglev had left the front by then. [SaveOffers] keeps both. */
     internal var at = 0L
@@ -34,6 +36,8 @@ internal class SaveOffers(private val clock: () -> Long, private val changed: (O
     /** Handed out to look up in the store. A clear in between forgets them. */
     private val judging = HashSet<Sent>()
     private val queue = ArrayDeque<Offer>()
+    private val filledTabs = HashSet<Int>()
+    private val filledSites = HashSet<String>()
     private var seen = false
     private var pages = 0
     private var openedAt = 0L
@@ -55,6 +59,16 @@ internal class SaveOffers(private val clock: () -> Long, private val changed: (O
     }
 
     /**
+     * Maglev puts a saved password into a page of [origin]. Kept until Maglev closes, also by [clear]: the page can hold on to
+     * the text, copy it to another box, page or tab of its site, and the person can add a letter. So nothing sent from there
+     * later counts as only typed.
+     */
+    fun filled(tab: Int, origin: String): Unit = step {
+        filledTabs.add(tab)
+        filledSites.add(PasswordSite.key(origin))
+    }
+
+    /**
      * A form was sent. A new password (sign-up, changed password) is asked about at once: the page after it often says
      * nothing about success, and a new password that is lost locks the person out. True: look it up now, then [ask].
      */
@@ -64,6 +78,7 @@ internal class SaveOffers(private val clock: () -> Long, private val changed: (O
         sent.at = clock()
         // Sent while Maglev was being left counts as before the leave.
         sent.leaves = if (frontSince == null) leaves - 1 else leaves
+        if (sent.tab in filledTabs || PasswordSite.key(sent.account.origin) in filledSites) sent.filled = true
         if (sent.isNew) judging.add(sent) else waiting[sent.tab] = Waiting(sent, frontTime())
         sent.isNew
     }
@@ -120,10 +135,12 @@ internal class SaveOffers(private val clock: () -> Long, private val changed: (O
     }
 
     /**
-     * The person who typed it is surely still the one looking: Maglev stayed in front since the form was sent, and that was
+     * The person typed it, and is surely still the one looking: Maglev stayed in front since the form was sent, and that was
      * less than two minutes ago. Real time, so a tap on the bar doesn't make it longer.
      */
-    fun justTyped(offer: Offer): Boolean = synchronized(lock) { offer.sent.leaves == leaves && clock() - offer.sent.at < LENGTH_MS }
+    fun justTyped(offer: Offer): Boolean = synchronized(lock) {
+        !offer.sent.filled && offer.sent.leaves == leaves && clock() - offer.sent.at < LENGTH_MS
+    }
 
     /** Answered. */
     fun close(offerId: String): Unit = step {

@@ -111,7 +111,10 @@ internal class PasswordPage<C : Any>(
         waiting = if (m.fresh) null else Waiting(from, personLoads())
         // WebView's listener said it is https, and the view shows no page whose certificate is wrong. The script sends only
         // text that the person typed or Maglev filled in.
-        desk.sent(SentForm(tab, origin, privateTab = false, certError = false, typed = true, isNew = m.fresh, username = m.username, password = m.password))
+        desk.sent(SentForm(
+            tab, origin, privateTab = false, certError = false, typed = true, filled = m.filled, isNew = m.fresh,
+            username = m.username, password = m.password,
+        ))
     }
 
     /** The page failed to load, or the site answered with an error. */

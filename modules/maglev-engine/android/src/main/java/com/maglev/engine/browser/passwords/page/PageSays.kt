@@ -9,7 +9,8 @@ internal sealed class PageSays {
     class Box(val number: Int, val password: Boolean, val name: Boolean) : PageSays()
     object Blur : PageSays()
     class Named(val username: String) : PageSays()
-    class Sent(val fresh: Boolean, val username: String, val password: Secret) : PageSays()
+    /** [filled]: the page has had text in a password box that nobody typed, first of all a saved password. */
+    class Sent(val fresh: Boolean, val username: String, val password: Secret, val filled: Boolean) : PageSays()
     object LetIn : PageSays()
     object Refused : PageSays()
     class Filled(val fill: Int, val ok: Boolean) : PageSays()
@@ -36,7 +37,7 @@ internal sealed class PageSays {
                     val password = m.optString("p")
                     val kind = m.optString("k")
                     if (password.isEmpty() || password.length > MAX_PASSWORD || name.length > MAX_NAME || (kind != "new" && kind != "login")) null
-                    else Sent(kind == "new", name, Secret(password))
+                    else Sent(kind == "new", name, Secret(password), filled = m.optBoolean("f", true))
                 }
                 "in" -> LetIn
                 "no" -> Refused
