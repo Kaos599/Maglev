@@ -1861,7 +1861,15 @@ def turn(p, label, on):
     def switch(nodes=None):
         return next((n for n in (p.nodes() if nodes is None else nodes) or [] if n.package == PKG and n.desc == label and 'Switch' in n.kind), None)
     p.scroll_to(want, PKG, 120)
-    node = p.wait(switch, 30, 'switch ' + label)
+
+    def reach():
+        node = switch()
+        if not node:
+            # With large text the label can show while its switch is still below the edge.
+            width, height = (int(n) for n in re.search(r'(\d+)x(\d+)', p.sh('wm size')).groups())
+            p.sh('input swipe %d %d %d %d 400' % (width // 2, height * 7 // 10, width // 2, height * 5 // 10))
+        return node
+    node = p.wait(reach, 30, 'switch ' + label)
     if node.checked != on:
         shot = p.shot('switch ' + label)
         p.sh('input tap %d %d' % node.middle)
@@ -2199,7 +2207,9 @@ def thirty_files(run):
     undo_removal(run, 'Removed 27 files.', 'm-30-removed', 'the list after 27 ticked files were removed, with Undo', re.compile(r'\b3 found on this page'))
     run.check(p.offered(re.compile(r'\b30 found on this page'), 20), '30 files: Undo brings all 27 back')
     top = p.listed_files()
-    run.check(top and top == [f.name for f in plain[:len(top)]], '30 files: they are back in their old places', top)
+    # The page's stream is a row too, above the files.
+    rows = [name for name in top if name.startswith('lane-m-a-')]
+    run.check(rows and rows == [f.name for f in plain[:len(rows)]], '30 files: they are back in their old places', top)
 
     tick_all()
     p.tap('Add to queue')
