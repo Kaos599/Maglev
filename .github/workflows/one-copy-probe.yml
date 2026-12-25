@@ -1,0 +1,131 @@
+name: One copy probe
+
+# Throwaway: asks Android which folders an app may write to in place, and how. It builds a small app of its own
+# (com.maglev.probe) and nothing of Maglev. Lives on test/one-copy-probe only: pushing that branch starts it, because
+# GitHub offers "Run workflow" only for workflows on the default branch. Never merge it.
+on:
+  push:
+    branches: [test/one-copy-probe]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: one-copy-probe
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build the probe
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install ffmpeg (makes the test videos)
+        run: sudo apt-get update -q && sudo apt-get install -y -q ffmpeg
+
+      - name: Build
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'platforms;android-36' >/dev/null || true
+          bash probe/one-copy/build.sh apks
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: probe-apks
+          path: apks/*.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  probe:
+    name: Android API ${{ matrix.api }}
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        # 37.2 is the newest finished image; 38.0 only has betas.
+        api: ['26', '29', '30', '34', '36', '37.2']
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: probe-apks
+          path: apks
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Keep the phone's disk on the larger drive
+        run: |
+          df -h / /mnt
+          if mountpoint -q /mnt && [ "$(df --output=avail /mnt | tail -n 1)" -gt "$(df --output=avail / | tail -n 1)" ]; then
+            sudo install -d -o "$USER" /mnt/avd
+            mkdir -p "$HOME/.android"
+            [ -e "$HOME/.android/avd" ] || ln -s /mnt/avd "$HOME/.android/avd"
+          fi
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Measure
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          ram-size: 4096M
+          cores: 4
+          disk-size: 10G
+          sdcard-path-or-size: 3000M
+          emulator-boot-timeout: 900
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: python3 probe/one-copy/run.py --apks apks --out answers
+
+      - name: Show the table
+        if: always()
+        run: |
+          df -h /
+          if [ -f answers/table.md ]; then cat answers/table.md >> "$GITHUB_STEP_SUMMARY"; else echo "::error::No table: the emulator did not start"; fi
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: answers-${{ matrix.api }}
+          path: answers/
+          if-no-files-found: ignore
+          retention-days: 30
+
+  tables:
+    name: All tables
+    needs: probe
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: answers-*
+          path: all
+      - name: Join them
+        run: |
+          for v in 26 29 30 34 36 37.2; do
+            if [ -f "all/answers-$v/table.md" ]; then cat "all/answers-$v/table.md"; else printf '## API %s\n\nNo table.\n' "$v"; fi
+            echo
+          done | tee tables.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: all-tables
+          path: tables.md
+          retention-days: 30
