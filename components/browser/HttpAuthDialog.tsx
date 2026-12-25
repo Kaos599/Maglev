@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { Text, View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { AppState, Text, View } from 'react-native';
 import { PasswordBox, finishPhoneSignIn, type BrowserBoxAnswer, type BrowserHttpAuthEvent, type MaglevBrowserRef } from 'maglev-engine';
 import { useRouter } from 'expo-router';
 import { passwordCopy as c } from '../../constants/passwordCopy';
@@ -8,6 +8,7 @@ import { useTheme } from '../../context/ThemeContext';
 import { useEngineActions } from '../../context/EngineContext';
 import { passwordsApi as api } from '../../utils/passwords/bridge';
 import { failure } from '../../utils/passwords/errors';
+import { backInFront } from '../../utils/passwords/front';
 import { accountLine, hostText, splitNames } from '../../utils/passwords/logic';
 import type { FillName, Reply } from '../../utils/passwords/types';
 import { useChargeLine, usePasswordsStatus } from '../../utils/passwords/usePasswords';
@@ -38,7 +39,7 @@ function Note({ children, alert = false, lines }: { children: React.ReactNode; a
  * after an unlock and never comes through here.
  */
 export function HttpAuthDialog({ visible, request, browser, close }: {
-  /** False while Maglev is behind another app. The typed text stays. */
+  /** False while Maglev is behind another app. The typed name stays, the password goes. */
   visible: boolean;
   request: Challenge;
   browser: React.RefObject<MaglevBrowserRef | null>;
@@ -58,6 +59,8 @@ export function HttpAuthDialog({ visible, request, browser, close }: {
   const [keep, setKeep] = useState(false);
   // An answer is on its way: the box is out of sight, and comes back when nothing was sent after all.
   const [waiting, setWaiting] = useState(false);
+  /** An answer is on its way, for the listener below. Its unlock covers Maglev on older phones, and that is no leave. */
+  const answering = useRef(false);
   const [error, setError] = useState('');
   const invalid = username.includes(':');
   const secure = origin.startsWith('https://');
@@ -75,9 +78,19 @@ export function HttpAuthDialog({ visible, request, browser, close }: {
     return () => { live = false; };
   }, [origin, realm, phoneFills]);
 
+  // Whoever opens Maglev next could read it with the eye.
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (s) => {
+      if (s !== 'active' && !answering.current) setTyped('');
+    });
+    return () => sub.remove();
+  }, []);
+
   /** A prompt that was closed, or a store that didn't open, sent nothing: the box stays. */
-  const settled = (reply: Reply<BrowserBoxAnswer> | undefined, wanted: boolean) => {
+  const settled = async (reply: Reply<BrowserBoxAnswer> | undefined, wanted: boolean) => {
+    answering.current = false;
     if (reply && !reply.ok) {
+      if (!(await backInFront(AppState))) setTyped('');
       setWaiting(false);
       setError(failure(reply)?.text ?? '');
       return;
@@ -91,18 +104,20 @@ export function HttpAuthDialog({ visible, request, browser, close }: {
   };
   const signIn = async () => {
     if (waiting) return;
+    answering.current = true;
     setWaiting(true);
     setError('');
     const wanted = keep && canSave && !request.privateMode;
     const reply = await browser.current?.answerHttpAuth(request.id, username, typed, wanted);
     if (phoneFills) await finishPhoneSignIn(!!reply?.ok && reply.accepted);
-    settled(reply, wanted);
+    await settled(reply, wanted);
   };
   const signInSaved = async (entryId: string) => {
     if (waiting) return;
+    answering.current = true;
     setWaiting(true);
     setError('');
-    settled(await browser.current?.answerHttpAuthSaved(request.id, entryId), false);
+    await settled(await browser.current?.answerHttpAuthSaved(request.id, entryId), false);
   };
   const cancel = () => {
     void browser.current?.answerHttpAuth(request.id, null, '', false);

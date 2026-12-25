@@ -17,7 +17,7 @@ Run `npm run models -- specs/browser-http-auth` and `node scripts/test-browser-u
 | TapSaved, Unlocked, NotUnlocked | MaglevBrowserView.answerHttpAuthSaved, `PasswordDesk.openForSignIn`, `sendAuth` | The unlock, then Kotlin answers the site. After the unlock the request is looked at again, and nothing is sent when the tab has moved on. When the person closes the unlock, the box stays. |
 | Accept | HttpAuthTurn.started, committed, shown and settle | `PasswordDesk.signInAnswered` saves, only on request, once the matching page commits or becomes a download. The commit needs no drawn frame, so it also counts behind another app and for a page that jumps away at once. A redirect on the same origin moves the wait to its target (`HttpAuthTurn.carry`). A retry, error or navigation away discards the attempt. |
 | Jump | HttpAuthTurn.jumped, MaglevBrowserView.cancelHttpAuth | A page goes elsewhere by itself. The save is given up only after the callbacks WebView has already posted, because the commit of that page can be one of them. |
-| Cancel | cancelHttpAuth or a null username | Cancel on dismissal, navigation, a tab change or teardown. Going to another app keeps the prompt and what was typed. Stale IDs cannot answer another request. |
+| Cancel | cancelHttpAuth or a null username | Cancel on dismissal, navigation, a tab change or teardown. Going to another app keeps the prompt and the typed name, and empties the password. Stale IDs cannot answer another request. |
 | Finish | TabWebView | Retire the prompt for that ID. |
 | Manage | Settings → Browser → Passwords | Edit or delete one entry, or delete all of them. Clear browsing data can delete them too, only when Passwords is ticked there. An existing WebView session may last until restart. |
 | Clear | BrowserData.clear | Clearing cookies ends every sign-in WebView holds in memory (on a WebView with DELETE_BROWSING_DATA) and keeps the saved ones, so a site with a saved sign-in opens again without asking. |
@@ -91,7 +91,7 @@ The first scenario, with a local test server, is in [scripts/device/check-http-s
 4. Repeat in a private tab. Check there is no save switch and no new entry in Settings. A saved name can be used there. A plain HTTP challenge should warn about the connection and offer no save switch.
 5. Save sign-ins at two origins. Clear only the cache, then clear one site's data, then clear cookies and site data. After each one both sign-ins are still in Saved passwords, and both sites open after a tap on the saved name and the unlock.
 6. With "Try https first" on, open an http:// address whose https side asks for a sign-in. Wait 10 seconds. The prompt must stay and must not warn about the connection.
-7. With the prompt open, switch to another app and back. The prompt and the typed text must still be there. Then switch tabs and back: the prompt is gone.
+7. With the prompt open, switch to another app and back. The prompt and the typed name must still be there, and the password box is empty. Then switch tabs and back: the prompt is gone.
 8. Sign in with Save on at an address that redirects to its slash address. The sign-in must be in Settings.
 9. Sign in with Save on at a page that takes 10 seconds to answer, and go to the home screen at once. Come back after 15 seconds. The sign-in must be in Settings.
 10. Sign in with Save on at a page that holds only `<script>location.replace('/ui/')</script>`. The sign-in must be in Settings.
