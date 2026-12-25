@@ -46,6 +46,13 @@ def most_memory(log):
     return max((int(n) for n in re.findall(r' I \S*com\.maglev\.pr\s*: .*GC freed.* free, (\d+)MB/', log)), default=0)
 
 
+def raw_size(data):
+    """Width and height of a raw screencap, and how many bytes come before its points: 12, and 16 since Android 9. Any
+    other number means that the picture is not whole."""
+    width, height = struct.unpack('<II', data[:8]) if len(data) > 16 else (0, 0)
+    return width, height, len(data) - width * height * 4
+
+
 def crash_lines(log):
     """Lines that say Maglev itself crashed or hung. Android 10 also writes a dump of a process that lives on, when
     something in it closes a file it does not own: that dump has signal 35, which kills nothing (bionic's fdsan, "warn
@@ -500,11 +507,21 @@ class Phone:
             f.write(data)
         return name
 
+    def raw_screen(self, *command):
+        """A raw screencap, or the one this command prints. Android 7.0 now and then hands over fewer bytes than the
+        picture has, so one that is not whole is asked for again."""
+        for _ in range(6):
+            data = self.adb('exec-out', *(command or ('screencap',)))
+            if raw_size(data)[2] in (12, 16):
+                break
+            self.step('a picture came with %d bytes, so it is read again' % len(data))
+            time.sleep(0.5)
+        return data
+
     def pixel(self, x, y, data=None):
         """Red, green and blue of one point of the screen, 0 to 255 each. data: a raw screencap taken before."""
-        data = data or self.adb('exec-out', 'screencap')
-        width, height = struct.unpack('<II', data[:8]) if len(data) > 16 else (0, 0)
-        head = len(data) - width * height * 4  # Android 9 added a field to the 12 bytes in front
+        data = data or self.raw_screen()
+        width, height, head = raw_size(data)
         if head not in (12, 16) or not (0 <= x < width and 0 <= y < height):
             raise Failed('no pixel at %d, %d: the picture has %d bytes for %d by %d' % (x, y, len(data), width, height))
         at = head + (y * width + x) * 4
@@ -2635,7 +2652,7 @@ def show_and_check(run, button, row, name, what):
     node, path = p.see(button), '/data/local/tmp/lane-look'
     p.sh('input tap %d %d; sleep 0.7; screencap {0}; screencap -p {0}.png'.format(path) % node.middle)
     p.step('tap %r and look at once' % label_of(button))
-    raw = p.adb('exec-out', 'cat', path)
+    raw = p.raw_screen('cat', path)
     picture(run, name, 'right after a tap on %r: a tint behind the new rows' % (node.desc or node.text), data=p.adb('exec-out', 'cat', path + '.png'))
     new = p.see(row, 20)
     run.check(True, '%s: Show leads to a row that is called New' % what, new.desc)
@@ -3352,8 +3369,7 @@ SIGN_COLOURS = {'failed': (0xFF, 0x4D, 0x79), 'downloading': (0x00, 0xE5, 0xFF),
 
 def dots(data, box, colour, step=1):
     """The points of this colour in a part of a raw screencap, as (x, y)."""
-    width, height = struct.unpack('<II', data[:8]) if len(data) > 16 else (0, 0)
-    head = len(data) - width * height * 4
+    width, height, head = raw_size(data)
     if head not in (12, 16):
         raise Failed('no picture of the screen: %d bytes for %d by %d' % (len(data), width, height))
     left, top, right, low = max(int(box[0]), 0), max(int(box[1]), 0), min(int(box[2]), width), min(int(box[3]), height)
@@ -3369,7 +3385,7 @@ def dp_of(p):
 
 
 def raw_screen(p):
-    return p.adb('exec-out', 'screencap')
+    return p.raw_screen()
 
 
 def sign_in(data, box, dp):
