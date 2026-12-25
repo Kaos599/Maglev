@@ -569,6 +569,19 @@ impl Job {
                 };
                 true
             }
+            // The service answered in a way Maglev doesn't know, so it can have the torrent after all: look it up by hash
+            // before another create. Premiumize has no such lookup.
+            Event::TryAgain if p == Failed && self.service != Service::Premiumize && !self.retained_selection
+                && self.error.as_ref().is_some_and(|e| e.code == "DEBRID_UNKNOWN") =>
+            {
+                self.odd_adds.clear();
+                self.error = None;
+                self.failures = 0;
+                self.retry_at_ms = None;
+                self.looked_up = false;
+                self.phase = Adding;
+                true
+            }
             Event::CloudReady if p == Cloud => {
                 self.cached = Seen::Yes;
                 self.phase = Ready;

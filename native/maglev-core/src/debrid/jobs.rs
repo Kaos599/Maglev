@@ -6978,6 +6978,39 @@ mod tests {
         assert_eq!(r.net.count("realdebrid.add_magnet"), 4);
     }
 
+    #[tokio::test]
+    async fn try_again_after_an_unknown_answer_looks_the_copy_up_first() {
+        let failed = |svc: Service, code: &str| {
+            let r = rig("try-again-unknown");
+            r.jobs.set_token(svc, KEY);
+            let id = r.jobs.add(MAGNET, svc, AddOptions { approved: true, ..AddOptions::default() }, 100).unwrap();
+            r.jobs.with(&id, |j, _| {
+                j.phase = Phase::Failed;
+                j.looked_up = true;
+                j.error = Some(JobError { code: code.into(), message: "m".into(), http_status: None, service_code: None });
+            });
+            (r, id)
+        };
+        for svc in [Service::TorBox, Service::AllDebrid, Service::RealDebrid, Service::Offcloud] {
+            let (r, id) = failed(svc, "DEBRID_UNKNOWN");
+            r.jobs.retry(&id).unwrap();
+            let j = only_job(&r);
+            assert_eq!((j.phase, j.error.is_none(), j.looked_up), (Phase::Adding, true, false), "{svc:?}");
+        }
+        let (r, id) = failed(Service::TorBox, "DEBRID_UNKNOWN");
+        r.net.on("torbox.mylist", TB_LIST_ONE);
+        r.jobs.retry(&id).unwrap();
+        ticks(&r, 1).await;
+        assert_eq!(only_job(&r).service_id.as_deref(), Some("42"));
+        assert_eq!(r.net.count("torbox.createtorrent"), 0);
+        // The other reasons to stop, and a service with no lookup, offer no Try again.
+        for (svc, code) in [(Service::TorBox, "DEBRID_FAILED"), (Service::Premiumize, "DEBRID_UNKNOWN")] {
+            let (r, id) = failed(svc, code);
+            assert_eq!(r.jobs.retry(&id).unwrap_err().code, ErrorCode::InvalidState);
+            assert_eq!(only_job(&r).phase, Phase::Failed);
+        }
+    }
+
     // H6: a lookup that is refused while an add may be on its way must not clear `sent`.
     #[tokio::test]
     async fn a_refused_lookup_does_not_clear_sent() {

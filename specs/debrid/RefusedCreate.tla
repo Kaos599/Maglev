@@ -12,42 +12,53 @@ VARIABLES
   step,     \* "adding", "looking", "done" (the job has its copy) or "failed"
   counted,  \* disk: unknown answers since the job last had a copy
   noes,     \* ghost: creates in a row that were turned down
-  there      \* ghost: the last create's answer said the service has the torrent
-vars == <<step, counted, noes, there>>
+  there,     \* ghost: the last create's answer said the service has the torrent
+  unsure,   \* ghost: a copy may be on the service, and no lookup has answered since
+  blind     \* ghost: a create went out while that was so
+vars == <<step, counted, noes, there, unsure, blind>>
 Tries == 3
 
 Init == step = "adding" /\ counted = 0 /\ noes = 0 /\ there = FALSE
+        /\ unsure = FALSE /\ blind = FALSE
 
 HasCopy == step' = "done" /\ counted' = 0 /\ there' = FALSE
 
 Create ==
-  /\ step = "adding"
-  /\ \/ HasCopy /\ noes' = 0
+  /\ step = "adding" /\ blind' = (blind \/ unsure)
+  /\ \/ HasCopy /\ noes' = 0 /\ unsure' = FALSE
      \* An answer Maglev does not know.
      \/ /\ step' = "looking" /\ counted' = counted + 1
-        /\ noes' = noes + 1 /\ there' = FALSE
+        /\ noes' = noes + 1 /\ there' = FALSE /\ unsure' = TRUE
      \* The service has the torrent already, or has it in its queue.
-     \/ /\ step' = "looking" /\ noes' = 0 /\ there' = TRUE
+     \/ /\ step' = "looking" /\ noes' = 0 /\ there' = TRUE /\ unsure' = TRUE
         /\ counted' = IF Design = "countsQueued" THEN counted + 1 ELSE 0
 
 \* The copy can be there after all. Otherwise the job goes on or ends.
 Look ==
-  /\ step = "looking"
+  /\ step = "looking" /\ unsure' = FALSE /\ UNCHANGED blind
   /\ \/ HasCopy /\ noes' = 0
      \/ /\ step' = IF counted >= Tries THEN "failed" ELSE "adding"
         /\ counted' = IF Design = "forgetsOnLookup" THEN 0 ELSE counted
         /\ UNCHANGED <<noes, there>>
 
+\* You tap Try again. A failed job can have a copy it never heard of, so it looks first.
+TryAgain ==
+  /\ step = "failed"
+  /\ step' = IF Design = "sendsAgain" THEN "adding" ELSE "looking"
+  /\ unsure' = TRUE
+  /\ counted' = 0 /\ noes' = 0 /\ there' = FALSE /\ UNCHANGED blind
+
 \* Android closes Maglev and it starts again. Only the disk is left.
 Restart ==
   /\ step \in {"adding", "looking"}
   /\ counted' = IF Design = "memory" THEN 0 ELSE counted
-  /\ UNCHANGED <<step, noes, there>>
+  /\ UNCHANGED <<step, noes, there, unsure, blind>>
 
 Stopped == step \in {"done", "failed"}
-Next == Create \/ Look \/ Restart \/ (Stopped /\ UNCHANGED vars)
+Next == Create \/ Look \/ Restart \/ TryAgain \/ (Stopped /\ UNCHANGED vars)
 Spec == Init /\ [][Next]_vars /\ WF_vars(Create) /\ WF_vars(Look)
 FewCreates == noes <= Tries
 NotGivenUp == step = "failed" => ~there
+LooksFirst == ~blind
 Ends == <>Stopped \/ []<>there
 =============================================================================

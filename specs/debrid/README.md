@@ -66,6 +66,7 @@ stateDiagram-v2
   SignIn --> Adding: you sign in again
   Ask --> Removing: Download with Maglev, or Cancel
   Limit --> Removing: Download with Maglev, or Cancel
+  Failed --> Adding: you tap Try again after an answer Maglev doesn't know
   Failed --> Removing: Download with Maglev, or Remove
   SignIn --> Removing: Download with Maglev, or Cancel
   Cloud --> Removing: Download with Maglev, or Remove
@@ -779,10 +780,15 @@ new sign-in, Try again and a copy start the count again. An answer that never ca
 isn't counted: the service is away, and the job waits for it. An answer that says the
 torrent is already there, or already in TorBox's queue, starts the count again. The
 torrent can be missing from the list until a slot frees, so the job keeps looking.
-countsQueued counted those answers and gave up on a torrent the service then fetched. See
+countsQueued counted those answers and gave up on a torrent the service then fetched.
+TryAgain is `Event::TryAgain` on a job that failed with `DEBRID_UNKNOWN`. The service can
+have the torrent after all, so the job looks it up by hash before it sends anything.
+sendsAgain skipped that lookup. Premiumize can't look a torrent up, so there the job
+stays failed and the app offers no Try again. See
 a_create_refused_with_an_unknown_code_ends_after_three_tries,
-an_unknown_answer_is_counted_until_there_is_a_copy and
-a_torrent_the_service_already_has_is_never_given_up.
+an_unknown_answer_is_counted_until_there_is_a_copy,
+a_torrent_the_service_already_has_is_never_given_up and
+try_again_after_an_unknown_answer_looks_the_copy_up_first.
 
 WaitingLink covers a file that waits for a fresh link it can't use yet. Ask is
 `DebridJobs::step_links`, which reads the network rule (`Host::network_blocked`) before
