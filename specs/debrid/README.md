@@ -147,7 +147,9 @@ Every Rust action is one function on `DebridJobs` (`native/maglev-core/src/debri
 ### Premiumize and the lookup model
 
 A cache hit uses the existing ready-copy path (`CopyFound`). Its reference is the hash-only magnet.
-`GetLink` calls `transfer/directdl` and matches the selected path and size again on refresh.
+`GetLink` calls `transfer/directdl` and matches the selected path and size again on refresh. That answer lists every
+file, so its unused links are held in memory for ten minutes, for the same sign-in and torrent. Each starts one
+download (`premiumize_first_links_come_from_the_list_already_read`).
 No account copy is created or removed. A miss requires approval or the fetch setting before
 `transfer/create`. On reconnect a saved transfer ID is reused. The list has no hash, so a lost
 create reply cannot be reconciled by `LookUpCopy`. The existing `Fail` and `RemoveSkipped` events
@@ -218,6 +220,21 @@ and eventual link progress or a reported stop. It does not verify provider
 availability, path normalization or the timing of Android callbacks. The
 parent model covers the original add, download and cleanup lifecycle.
 Run `node scripts/test-transfer-filters.js` for the picker and mock engine.
+
+`selection/Restricted.cfg` adds the TorBox plan. On Free no app may fetch a file, the plan can change at any time, and
+a restart forgets it. `GuessPlan.cfg` reopens a finished job on what Maglev remembers of the plan, and must fail.
+`PlanFirst.cfg` reads the plan before it looks at which files are here, fails a job that needs nothing more after a
+restart, and must fail.
+
+| Action or rule | Implementation and local regression in debrid/jobs.rs |
+| --- | --- |
+| Choose, KeepsDone | `pick_files` reads the plan again before `choose_files` reopens a finished job, and refuses with `DEBRID_PLAN_NO_APPS`. An unknown plan that can't be read refuses with the service's own error. See `more_files_on_a_free_plan_is_refused_and_the_job_stays_done` and `more_files_waits_for_an_answer_when_the_plan_is_unknown`. The model lets every read succeed. With a plan already known, a read that gets no answer keeps it, so a plan that ended meanwhile is only found by the next link. |
+| Advance, Finish, FailedMissing, AllHereEnds | `advance` moves a ready job on when `all_linked` says every chosen file runs or is finished, before it looks at a wait, a key, the account or the plan. See `a_job_whose_files_are_all_here_ends_done_on_a_free_plan_or_without_a_key`. |
+
+A restricted source (a private tracker, see `specs/private-discovery`) behaves like a Free plan that never changes:
+`pick_files` refuses it before the plan read, and `advance` fails the job only when a chosen file still needs a link. See
+`a_restricted_kept_transfer_refuses_more_files_before_any_request` and
+`a_restricted_kept_transfer_ends_done_only_when_its_files_need_no_link`.
 
 ### Batch ownership and destination
 
@@ -789,9 +806,19 @@ account is stopped by a sign-in to another. The user returns to the first
 account and taps Send again. Add is `DebridJobs::reuse_earlier_transfer`: a kept
 ID is used again, and a create with no answer stops the job. SendAgainAfterGone
 is `DebridJobs::resend`, which drops the receipt once the account's own list says
-the transfer is gone. forget creates a second transfer. keepGone returns to the
-missing transfer forever. See
-premiumize_returning_to_an_account_never_creates_a_second_transfer.
+the transfer is gone (`Job.transfer_gone`, set by `on_status_error`).
+SendAgainAfterLinkGone is the same call after only a file is gone, whether its
+link was refused or a listed transfer's file or folder is missing
+(`Status::FilesGone`): the receipt stays on show, marked `spent`, and a new
+transfer starts. A job that was sent once and never sent again has no receipt,
+so this call writes one. forget creates a second transfer. keepGone returns to the
+missing transfer forever. dropOnLink hides what is left on the account, and so
+does fileIsGone, which reads a missing file as a missing transfer. onlyOld marks
+only a receipt that is already there, so the first Send again hides it. See
+premiumize_returning_to_an_account_never_creates_a_second_transfer,
+a_listed_transfer_without_its_files_stays_on_show_after_send_again,
+the_first_send_again_after_a_missing_file_records_what_is_left and
+send_again_after_a_refused_link_still_shows_what_is_left_on_the_account.
 
 ### Removal receipts
 

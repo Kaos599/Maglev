@@ -1468,11 +1468,11 @@ object EngineHost {
         healthTick(torrents, summary)
         noteFolderErrors(downloads, torrents)
         placeVideoSubtitles(downloads, restoring = summary.initializing > 0)
-        // An answer without the key, or an empty list (the engine may answer before its saved downloads are loaded), says
-        // nothing about where songs are: the sweep waits for a list with downloads in it.
+        // The engine reads its saved downloads before it answers, so an empty list means that it has none or could not read
+        // them. That says nothing about where songs are: the sweep waits for a list with downloads in it.
         if (!lyricsTempSwept && res.containsKey("downloads") && downloads.isNotEmpty()) ctx?.let { c -> sweepLyricsTemp(c, downloads) }
-        // The engine reads its saved downloads and jobs before it answers, so this list is whole. An answer without the
-        // keys, or with jobs it could not read, says nothing about which folders are still needed.
+        // The engine reads its saved jobs before it answers, but leaves out the ones it can't read and only counts them.
+        // With any of those, or without the keys, the answer does not say which folders are still needed.
         if (!receiptsSwept && res.containsKey("downloads") && res.containsKey("debrid_jobs") && (res["debrid_jobs_unread"] as? Number)?.toInt() == 0) {
             receiptsSwept = true
             ctx?.let { StorageManager.forgetUnusedReceipts(it, Json.list(res["debrid_jobs"]), downloads + torrents) }
