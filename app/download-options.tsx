@@ -785,9 +785,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
               : toBrowser
                 ? { label: "Open in Maglev's browser", onPress: () => openBrowser(router, { url }, 'replace') }
                 : { label: C.close, onPress: close }
-          }
-          secondary={canRetry && toBrowser ? { label: "Open in Maglev's browser", onPress: () => openBrowser(router, { url }, 'replace') } : undefined}
-        />
+          }        />
       </Screen>
     );
   }

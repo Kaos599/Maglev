@@ -924,9 +924,7 @@ export default function AddDownloadScreen() {
           secondary={
             notAFile
               ? { label: 'Paste another link', onPress: () => { setText(''); void handlePaste(); } }
-              : siteCode && videoSiteErrorAction(siteCode).secondary === 'browser'
-                ? { label: "Open in Maglev's browser", onPress: () => openBrowser(router, { url: urlRef.current }, 'replace') }
-                : { label: 'Back', onPress: backToInput }
+              : { label: 'Back', onPress: backToInput }
           }
         />
       </Screen>
