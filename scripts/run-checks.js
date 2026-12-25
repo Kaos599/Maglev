@@ -172,6 +172,7 @@ test-off-sources|search|No-results hint points to sources that are off, with the
 test-subtitle-season|subtitles|Subtitles for a season: rows per file, best match rule, bulk save.
 test-engine-context|engine,ui|A telemetry tick does not re-render the app; fonts are embedded at build time.
 test-power-budget|engine|Lock policy while seeding, background poll rate, key renaming.
+test-telemetry-queue|engine,transfers|One whole list at a time travels to the screen, and JavaScript names each one it took.
 test-bundle-slim|build|The mock engine is folded out of release bundles.
 test-transfers-hooks|transfers|Transfers screens read only the engine slices they show.
 test-stream-headers|engine|Stream downloads send Referer, Origin, user agent and cookies, and Rust applies them to every request.
