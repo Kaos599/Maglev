@@ -84,6 +84,8 @@ Which key seals a link is a model of its own, `KeptKey.tla`. A Keystore key that
 
 A site can refuse a download with an HTTP sign-in (401). The download then waits, and a [saved password](../password-store/) can answer it. The person taps the saved name and proves that it is them. Rust sends that password once, and only when the site takes it does the download go on with it.
 
+- **Where it is offered.** On the download's own page, and on Add a link when the site refuses the link. There a tap adds the download first, then asks for the unlock, and the download's page shows what came of it. Only an entry saved for that very address and area is offered: `www.` and the bare address are two addresses here.
+- **What is left out.** Video streams and share links. They wait for a new link, as before.
 - **Where it goes.** Only to the scheme, host and port that asked, on https, and only when that server names the same area (realm) again. Each request goes out without the password first and gets it as the answer to the 401. So a redirect to another address, to plain http, or to another area of the same server gets nothing.
 - **How often.** One answer at a time for all connections of a download. The first refusal (401, or 403 before it ever worked) ends the password for that download, and nothing sends it again without a new tap and unlock.
 - **Where it is kept.** In memory, for that download only. It goes when the download finishes, is removed, waits for a link or a sign-in, or takes a new link, and when Maglev is closed. A download that fails for another reason, or is paused, keeps it, so that a retry goes on. After Android closed Maglev the next request meets the 401 and the download waits again.
@@ -111,7 +113,7 @@ A site can refuse a download with an HTTP sign-in (401). The download then waits
 
 | Action | Code |
 |---|---|
-| `Tap`, `Unlock`, `CloseUnlock` | `DownloadSignIn.kt`, `PasswordDesk.openForDownload` |
+| `Tap`, `Unlock`, `CloseUnlock` | `components/passwords/SavedSignIn.tsx` on `app/download/[id].tsx` and `app/add-download.tsx`, then `DownloadSignIn.kt` `signIn` and `PasswordDesk.openForDownload` |
 | `Answer` | `driver/sign_in.rs` `sign_in`: a probe with the password, then the `dispatch_if` step that gives it to the download |
 | `Fetch` | `http_dl/sign_in.rs` `SignIn::answer`, from `redirect.rs` `follow` |
 | `Pause`, `Resume`, `End` | `driver/actions.rs`; the password goes in `driver/dispatch.rs` |
