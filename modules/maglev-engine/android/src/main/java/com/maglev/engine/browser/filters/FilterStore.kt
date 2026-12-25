@@ -802,9 +802,10 @@ object FilterStore {
             when {
                 e != epoch -> "gone"
                 rustCompiles >= MAX_RUST_COMPILES -> "full"
+                // Counted right as it starts, not before its wait: a try is a compile that ran. When the count can't be
+                // saved (a full disk), it doesn't start: if it closed Maglev, every start would run it again.
+                !countTriesLocked(count) -> "unsaved"
                 else -> {
-                    // Counted right as it starts, not before its wait: a try is a compile that ran.
-                    countTriesLocked(count)
                     rustCompiles++
                     Log.i(TAG, "the $kind compile starts; $rustCompiles running in Rust")
                     "go"
@@ -816,8 +817,8 @@ object FilterStore {
             staging.deleteRecursively()
             return "stale"
         }
-        if (gate == "full") {
-            Log.w(TAG, "the $kind compile waited its budget for a compile running in Rust to end")
+        if (gate == "full" || gate == "unsaved") {
+            Log.w(TAG, if (gate == "full") "the $kind compile waited its budget for a compile running in Rust to end" else "the $kind compile didn't start: its try couldn't be saved")
             staging.deleteRecursively()
             compileFailed(e, staged.isNotEmpty(), canary = false)
             return "failed"
@@ -1908,27 +1909,31 @@ object FilterStore {
 
     /**
      * Saves the `load` marks and the [retry] counts. [now] is for the count taken as a compile starts: written before
-     * the compile, so a start after Android closed Maglev during it finds the try counted.
+     * the compile, so a start after Android closed Maglev during it finds the try counted. False when that failed.
      */
-    private fun saveMarksLocked(now: Boolean = false) {
-        val c = app ?: return
+    private fun saveMarksLocked(now: Boolean = false): Boolean {
+        val c = app ?: return false
         val r = JSONObject()
         for ((id, v) in retry) r.put(id, JSONObject().put("tries", v.count).put("after", v.after))
         val ed = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString("loadFailed", JSONArray(failedFirst.filterValues { it == "load" }.keys.toList()).toString())
             .putString("retry", r.toString())
-        if (now) ed.commit() else ed.apply()
+        return if (now) ed.commit() else {
+            ed.apply()
+            true
+        }
     }
 
-    /** A compile of [ids], lists not on the phone yet, starts: one more try each ([retry]), saved at once. */
-    private fun countTriesLocked(ids: Set<String>) {
-        if (ids.isEmpty()) return
+    /** A compile of [ids], lists not on the phone yet, starts: one more try each ([retry]), saved at once. False when it couldn't be. */
+    private fun countTriesLocked(ids: Set<String>): Boolean {
+        if (ids.isEmpty()) return true
         val now = System.currentTimeMillis()
         counted = epoch to ids.associateWith { retry[it] }
         retry = retry + ids.associateWith { SetAside.counted(retry[it], now) }
-        saveMarksLocked(now = true)
+        if (!saveMarksLocked(now = true)) return false
         // Maglev left the screen before the compile got this far.
         if (app?.let { keptRunning(it) } == false) cutOffLocked()
+        return true
     }
 
     /** A switch cancelled the compile of this epoch: the tries it counted go back to what they were. */
