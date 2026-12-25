@@ -5,11 +5,11 @@ package com.maglev.engine.browser
  * when nothing is blocked. WebView has one switch per tab and reports a page start only after the page's first requests
  * may have left, so the switch moves when a navigation begins and is taken back when no page comes of it.
  *
- * Main thread only. [apply] sets the tab's switch, [later] runs a task after a number of milliseconds.
+ * Main thread only. [onChange] sets the tab's switch, [later] runs a task after a number of milliseconds.
  */
 internal class SiteCookies(
     private val later: (Long, () -> Unit) -> Unit,
-    private val apply: (Boolean) -> Unit,
+    private val onChange: (Boolean) -> Unit,
 ) {
     private class Going(val address: String?, val host: String?)
 
@@ -101,7 +101,7 @@ internal class SiteCookies(
         }
         if (value == open) return
         open = value
-        apply(value)
+        onChange(value)
     }
 
     private fun limit() {

@@ -172,7 +172,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     // The sites "Allow cookies from other sites" is on for, and when this tab's WebView follows them. Before init too.
     private val siteCookies = SiteCookies(
         later = { ms, run -> mainHandler.postDelayed({ if (!destroyed) run() }, ms) },
-        apply = { allow -> if (!destroyed) WebViewSupport.cookieManager()?.setAcceptThirdPartyCookies(webView, allow) },
+        onChange = { allow -> if (!destroyed) WebViewSupport.cookieManager()?.setAcceptThirdPartyCookies(webView, allow) },
     )
     // Global Privacy Control: the Sec-GPC header on main-frame loads and navigator.globalPrivacyControl in pages.
     // Declared before init, like the cookie flag, because the first WebView reads it.

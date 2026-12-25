@@ -8,7 +8,7 @@ import org.junit.Test
 class SiteCookiesTest {
     private var open = false
     private val timers = mutableListOf<() -> Unit>()
-    private val cookies = SiteCookies(later = { _, run -> timers += run }, apply = { open = it })
+    private val cookies = SiteCookies(later = { _, run -> timers += run }, onChange = { open = it })
 
     private val player = "https://player.example/watch"
     private val other = "https://other.example/"

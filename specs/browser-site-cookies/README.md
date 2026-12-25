@@ -57,7 +57,7 @@ stateDiagram-v2
 | `Begin` | `MaglevBrowserView.kt` `expectMain`, which every navigation Maglev approves goes through: `SiteCookies.begin` |
 | `PageMoves`, `PageComes`, `NoPage` | WebView does these. No Maglev code runs. |
 | `PageStart` | `onPageStarted` and `acceptDocument`: `SiteCookies.started`, with `late` when `PageCallbacks.start` says a newer navigation has begun |
-| `NoPageReport` | `onPageFinished`, `onReceivedError` and `onDownload` with the address the tab was going to: `SiteCookies.ended` |
+| `NoPageReport` | `onPageFinished` and `onReceivedError` with the address the tab was going to: `SiteCookies.ended`; `onDownload`: `SiteCookies.downloaded` |
 | `YouStop` | `MaglevBrowserView.stop`: `SiteCookies.stopped` |
 | `TimeUp` | the timer `SiteCookies` starts the first time it opens early over a page |
 
