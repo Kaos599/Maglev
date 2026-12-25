@@ -1813,7 +1813,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     const reads = 'reads it';
     const says = {
       'Download options': spoken(optionsSrc, '  // ---------- Reading ----------', '  // ---------- Error ----------', { url: 'u', fresh: true, errorCode: null, raw: null, C: { readingFor: () => reads } }),
-      'Choose videos': spoken(chooseSource, "  if (phase === 'reading'", "  if (phase === 'error' && errorCode && isSignInCode", { C: { reading: reads } }),
+      'Choose videos': spoken(chooseSource, "  if (phase === 'updating' || phase === 'reading')", "  if (phase === 'error' && errorCode && isSignInCode", { C: { reading: reads } }),
       'Add a link': spoken(addReader, '  // ---------- Reading a video page ----------', '  // ---------- Probing ----------', { peek: null, pageRead: false }),
     };
     for (const [screen, say] of Object.entries(says)) {
