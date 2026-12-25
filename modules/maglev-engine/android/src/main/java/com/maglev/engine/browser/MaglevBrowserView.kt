@@ -2269,15 +2269,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             // The main frame's own blob: video is the page scan's to report.
             if (!isMainFrame && !sniffBlobNoted) {
                 sniffBlobNoted = true
-                // The note says the player can't be saved, which is wrong once its playlist is in the tray. The
-                // playlist usually arrives before the video has metadata, but its message may trail; wait a moment.
-                val page = nonce
-                mainHandler.postDelayed({
-                    if (!destroyed && page == nonce) {
-                        blobOwed = true
-                        noteBlob()
-                    }
-                }, BLOB_NOTE_WAIT_MS)
+                oweBlobNote(nonce)
             }
             return
         }
@@ -2378,6 +2370,20 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         noteBlob()
     }
 
+    /**
+     * The document of [page] has a player that streams from a `blob:` address. The note says it can't be saved, which is
+     * wrong once its playlist or file is in the tray. That usually arrives before the video has metadata, but its message
+     * may trail; wait a moment.
+     */
+    private fun oweBlobNote(page: String) {
+        mainHandler.postDelayed({
+            if (!destroyed && page == nonce) {
+                blobOwed = true
+                noteBlob()
+            }
+        }, BLOB_NOTE_WAIT_MS)
+    }
+
     /** Says that the player can't be saved, unless something of the page can. */
     private fun noteBlob() {
         if (!blobOwed || streamFound || scripted.isNotEmpty()) return
@@ -2418,7 +2424,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 onPageNote(mapOf("note" to "drm"))
             }
         }
-        if (report.blob) mainHandler.post { if (!destroyed && page == nonce) onPageNote(mapOf("note" to "blob")) }
+        if (report.blob) oweBlobNote(page)
     }
 
     private enum class HandoffStage { ARMED, ABORT_PENDING, ABORT_EXPIRED, FILTERED, MATCHED, OFFERED, RETRY }
