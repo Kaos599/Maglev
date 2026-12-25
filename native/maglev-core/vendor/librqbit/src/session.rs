@@ -1435,12 +1435,15 @@ impl Session {
     /// Callers serialize retries and removal. Always reread the original options.
     /// Returns the saved pause intent for rows without engine metadata. The caller
     /// must finish admission before publishing the installed handle to the scheduler.
-    pub async fn retry_restore(self: &Arc<Self>, hash: Id20, replacement: Option<Bytes>) -> anyhow::Result<bool> {
+    /// `keep_missing`: files that are gone stay gone and are not made again, until the person has said what to do.
+    pub async fn retry_restore(
+        self: &Arc<Self>, hash: Id20, replacement: Option<Bytes>, keep_missing: bool,
+    ) -> anyhow::Result<bool> {
         let row = self.deferred_restores.read().get(&hash.as_string()).cloned().context("not deferred")?;
         let st = self.persistence.as_ref().context("no persistence")?.get(row.id).await?;
         anyhow::ensure!(st.info_hash() == &hash, "saved torrent changed");
         let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
-        self.restore_saved(row.id, st, row.held, deadline, replacement, true).await
+        self.restore_saved(row.id, st, row.held || keep_missing, deadline, replacement, true).await
     }
 
     /// Release a successful manual restore after the engine has installed any hold.
@@ -2062,6 +2065,12 @@ impl Session {
         {
             warn!(storage=?p, error=?e, "error updating metadata")
         }
+    }
+
+    /// Reads every piece of a stopped torrent again, also of one that an error stopped, and leaves it stopped.
+    pub fn check_again(&self, handle: &ManagedTorrentHandle) -> anyhow::Result<()> {
+        handle.forget_checked()?;
+        handle.start(None, true)
     }
 
     pub async fn pause(&self, handle: &ManagedTorrentHandle) -> anyhow::Result<()> {

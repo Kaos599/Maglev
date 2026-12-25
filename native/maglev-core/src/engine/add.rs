@@ -1,6 +1,7 @@
 //! Adding a torrent: resolving the source, holding it for the file choice, and the adds that wait for metadata.
 
 use super::*;
+use super::health::LetGo;
 
 use crate::source::{Discovery, MagnetInfo};
 
@@ -583,7 +584,8 @@ impl MaglevEngine {
             }
             // The folder can close between the look at it and here.
             Err(e) => match (classify_add_error(&format!("{e:#}")), shut(&root)) {
-                (e, Some(why)) if e.code == ErrorCode::Permission => {
+                // A card that goes in the middle can end the add with any error.
+                (e, Some(why)) if why == Shut::Card || e.code == ErrorCode::Permission => {
                     warn!("the folder closed during an add: {}", e.message);
                     self.wait_for_folder(r, opts, &root, should_sort.then_some(sort_folders), why)?;
                     Ok(AddOutcome::Waiting)
@@ -652,55 +654,97 @@ impl MaglevEngine {
         Ok(())
     }
 
-    /// Lets go of a torrent that waited for its folder outside the session: a new one runs its add, and a saved one that
-    /// couldn't be loaded is loaded. One whose folder is still closed goes on waiting, and is asked about again.
-    pub(super) fn go_on_held(self: &Arc<Self>, id: &str, hash: Id20) -> Result<(), EngineError> {
-        let deferred = self.session.deferred_folders().into_iter().find(|(key, _)| key == id).map(|(_, folder)| folder);
-        let pending = self.meta.lock().get(id).and_then(|m| m.pending.clone());
-        let folder = deferred.clone()
-            .or_else(|| pending.as_ref().and_then(|p| p.output_folder.as_deref()).map(PathBuf::from))
+    /// `let_go` for a torrent that waits outside the session: a new one runs its add, and a saved one that couldn't be
+    /// loaded (`saved_in`, its folder) is loaded, with the questions the start of Maglev would have asked.
+    pub(super) fn go_on_held(self: &Arc<Self>, id: &str, hash: Id20, saved_in: Option<PathBuf>) -> Result<LetGo, EngineError> {
+        let Some(row) = self.meta.lock().get(id).cloned() else { return Err(EngineError::not_found()) };
+        let folder = saved_in.clone()
+            .or_else(|| row.pending.as_ref().and_then(|p| p.output_folder.as_deref()).map(PathBuf::from))
             .unwrap_or_else(|| self.default_dir.clone());
-        let mut looks = START_CHECK_STAT_BUDGET;
-        let why = shut(&folder).or_else(|| {
-            deferred.as_ref()?;
+        let closed = || shut(&folder).or_else(|| {
+            saved_in.as_ref()?;
+            let mut looks = START_CHECK_STAT_BUDGET;
             refused_name(&self.session_dir, id, &folder, &mut looks).map(|_| Shut::Access)
         });
-        let news = self.meta.lock().update(id, |m| match why {
-            Some(why) => {
-                let access = why == Shut::Access;
-                std::mem::replace(&mut m.access_off, access) != access
-            }
-            None => {
+        let stay = crate::folder_access::stay_of(&folder);
+        if let Some(why) = closed() {
+            self.still_waits(id, why, None);
+            return Ok(LetGo::Waits(why));
+        }
+        if saved_in.is_none() {
+            self.meta.lock().update(id, |m| {
                 m.health = None;
                 m.access_off = false;
                 if m.paused_by.as_deref() == Some(HEALTH_STORAGE_UNAVAILABLE) {
                     m.paused_by = None;
                     m.queued = true;
                 }
-                true
+            });
+            self.save_meta();
+            // Also for one that you paused: it is added paused, like any other.
+            if let Some(p) = row.pending {
+                self.spawn_pending(id.to_string(), p);
+            }
+            let _ = self.run(OP_TIMEOUT, self.tick_soon());
+            return Ok(LetGo::Goes);
+        }
+        let mut lost = lost_of(&self.session_dir, id, &row);
+        if !lost.is_empty() {
+            std::thread::sleep(super::health::LOOK_AGAIN);
+            lost = lost_of(&self.session_dir, id, &row);
+        }
+        let had = files_with_data(&self.session_dir, id, &folder);
+        if let Some(why) = closed() {
+            self.still_waits(id, why, None);
+            return Ok(LetGo::Waits(why));
+        }
+        if crate::folder_access::stay_of(&folder) != stay {
+            return Ok(LetGo::NotYet);
+        }
+        // The wait stays on the row until the torrent is loaded, so that nothing starts it before its question is there.
+        if let Err(e) = self.retry_saved_keeping(id, hash, !lost.is_empty()) {
+            if let Some(why) = closed() {
+                self.still_waits(id, why, None);
+                return Ok(LetGo::Waits(why));
+            }
+            // Both are about the torrent itself. Anything else has it for a moment, and it is asked about again.
+            if !matches!(e.code, ErrorCode::MetadataTimeout | ErrorCode::Permission) {
+                return Ok(LetGo::NotYet);
+            }
+            self.meta.lock().update(id, |m| {
+                m.health = None;
+                m.access_off = false;
+                if m.paused_by.as_deref() == Some(HEALTH_STORAGE_UNAVAILABLE) {
+                    m.paused_by = None;
+                }
+                m.last_error = (e.code == ErrorCode::Permission).then(|| ErrorInfo { code: e.code, message: e.message.clone() });
+            });
+            self.save_meta();
+            return Err(e);
+        }
+        let only = self.find(hash).and_then(|h| h.only_files());
+        let had: Vec<u32> = had.into_iter().filter(|i| only.as_ref().is_none_or(|o| o.contains(&(*i as usize)))).collect();
+        self.read_in.lock().insert(id.to_string(), stay);
+        self.meta.lock().update(id, |m| {
+            m.access_off = false;
+            m.closed_files = None;
+            if lost.is_empty() {
+                m.health = None;
+                m.check_first = true;
+                m.gate = had;
+            } else {
+                m.health = Some(HEALTH_FILES_MISSING.to_string());
+                grow_missing(m, &lost);
+                m.lost_files = lost;
+                m.queued = false;
+                if m.paused_by.as_deref() == Some(HEALTH_STORAGE_UNAVAILABLE) {
+                    m.paused_by = m.health.clone();
+                }
             }
         });
-        // Asked every few seconds while it waits: saved only when it is news.
-        if news == Some(true) {
-            self.save_meta();
-        }
-        if why.is_some() {
-            return Ok(());
-        }
-        if deferred.is_some() {
-            let loaded = self.retry_saved(id, hash, None);
-            if loaded.as_ref().is_err_and(|e| e.code != ErrorCode::MetadataTimeout) {
-                // Not now: something else has it for a moment. It is asked about again.
-                self.meta.lock().update(id, |m| hold_for_storage(m, Shut::Access));
-                self.save_meta();
-            }
-            return loaded;
-        }
-        // Also for one that you paused: it is added paused, like any other.
-        if let Some(p) = pending {
-            self.spawn_pending(id.to_string(), p);
-        }
-        Ok(())
+        self.save_meta();
+        let _ = self.run(OP_TIMEOUT, self.tick_soon());
+        Ok(LetGo::Goes)
     }
 
     /// Keeps a torrent out of the session until the user chooses a folder, because `dir` holds its files

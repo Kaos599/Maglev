@@ -610,6 +610,10 @@ pub struct MaglevEngine {
     peer_diag: Mutex<crate::peer_diag::PeerDiagLog>,
     /// Take-overs of another app's files in progress, by torrent id: their Cancel and how far they have read.
     takeovers: Mutex<HashMap<String, Arc<takeover::TakeoverRun>>>,
+    /// Torrents whose files are read again because their folder was closed: the stay of the card the reading began in.
+    read_in: Mutex<HashMap<String, crate::folder_access::Stay>>,
+    /// Files being read for a gate, outside every lock, and what was found.
+    gate_looks: gate::GateLooks,
 }
 
 fn debrid_settings(cfg: &NativeConfig) -> DebridSettings {
@@ -837,6 +841,15 @@ const START_CHECK_STAT_BUDGET: usize = 2_000;
 /// `START_CHECK_STAT_BUDGET` looks are spent, a torrent whose first such file is still there is taken
 /// as fine (the running checks catch the rest later).
 fn lost_while_closed_all(session_dir: &Path, meta: &MetaStore) -> Vec<(String, Id20, Vec<u32>)> {
+    lost_in(session_dir, None, |id| meta.get(id).cloned())
+}
+
+/// `lost_while_closed_all` for one torrent that waited outside the session for its folder.
+fn lost_of(session_dir: &Path, id: &str, row: &TorrentMeta) -> Vec<u32> {
+    lost_in(session_dir, Some(id), |_| Some(row.clone())).pop().map(|(_, _, files)| files).unwrap_or_default()
+}
+
+fn lost_in(session_dir: &Path, one: Option<&str>, row: impl Fn(&str) -> Option<TorrentMeta>) -> Vec<(String, Id20, Vec<u32>)> {
     let Ok(raw) = std::fs::read(session_dir.join("session.json")) else { return Vec::new() };
     let Ok(db) = serde_json::from_slice::<serde_json::Value>(&raw) else { return Vec::new() };
     let Some(torrents) = db.get("torrents").and_then(|t| t.as_object()) else { return Vec::new() };
@@ -845,8 +858,12 @@ fn lost_while_closed_all(session_dir: &Path, meta: &MetaStore) -> Vec<(String, I
     for st in torrents.values() {
         let Some(id) = st.get("info_hash").and_then(|v| v.as_str()).map(str::to_ascii_lowercase) else { continue };
         let Ok(hash) = Id20::from_str(&id) else { continue };
-        let Some(m) = meta.get(&id) else { continue };
-        let known_missing = m.health.as_deref() == Some(HEALTH_FILES_MISSING);
+        if one.is_some_and(|o| o != id) {
+            continue;
+        }
+        let Some(m) = row(&id) else { continue };
+        // A question that a closed folder has put off is still open.
+        let known_missing = m.health.as_deref() == Some(HEALTH_FILES_MISSING) || (waits_for_storage(&m) && !m.lost_files.is_empty());
         if m.max_progress_bytes == 0 && !known_missing {
             continue;
         }
@@ -914,6 +931,24 @@ fn lost_while_closed_all(session_dir: &Path, meta: &MetaStore) -> Vec<(String, I
         }
     }
     out
+}
+
+/// The files that the saved record of checked pieces gives bytes of the torrent, and that are there. Empty when the record
+/// is not whole: then nobody can say.
+fn files_with_data(session_dir: &Path, id: &str, folder: &Path) -> Vec<u32> {
+    let bits = std::fs::read(session_dir.join(format!("{id}.bitv"))).unwrap_or_default();
+    let Ok(bytes) = std::fs::read(session_dir.join(format!("{id}.torrent"))) else { return Vec::new() };
+    let Ok(t) = librqbit::torrent_from_bytes(&bytes) else { return Vec::new() };
+    let Ok(info) = t.info.data.validate() else { return Vec::new() };
+    if !bitfield_complete(&bits, info.iter_file_details_ext().map(|fd| fd.pieces.end).max().unwrap_or(0)) {
+        return Vec::new();
+    }
+    info.iter_file_details_ext()
+        .enumerate()
+        .filter(|(_, fd)| !fd.details.attrs().padding && fd.details.len > 0 && may_have_had_data(&bits, true, fd.pieces.clone()))
+        .filter(|(_, fd)| matches!(stat_path(&folder.join(fd.details.filename.to_pathbuf())), OnDisk::Present(_)))
+        .map(|(i, _)| i as u32)
+        .collect()
 }
 
 /// Why nothing can be written in a folder now, though it may open again by itself.
@@ -992,6 +1027,9 @@ fn refused_name(session_dir: &Path, id: &str, folder: &Path, looks: &mut usize) 
 
 /// Holds a torrent until its folder can be written again. A pause of yours and a stop at a seed limit stay.
 fn hold_for_storage(m: &mut TorrentMeta, why: Shut) {
+    if !waits_for_storage(m) {
+        forget_closed(m);
+    }
     m.health = Some(HEALTH_STORAGE_UNAVAILABLE.to_string());
     m.access_off = why == Shut::Access;
     m.last_error = None;
@@ -999,6 +1037,14 @@ fn hold_for_storage(m: &mut TorrentMeta, why: Shut) {
         m.paused_by = Some(HEALTH_STORAGE_UNAVAILABLE.to_string());
     }
     m.queued = false;
+}
+
+/// What an earlier wait noted says nothing about a new one.
+fn forget_closed(m: &mut TorrentMeta) {
+    m.closed_files = None;
+    if m.health.as_deref() != Some(HEALTH_FILES_MISSING) {
+        m.lost_files.clear();
+    }
 }
 
 fn hold_for_access(m: &mut TorrentMeta) {
@@ -1013,6 +1059,14 @@ fn waits_for_storage(m: &TorrentMeta) -> bool {
 /// Does this torrent wait for the access, and not for a card?
 fn waits_for_access(m: &TorrentMeta) -> bool {
     m.access_off && m.health.as_deref() == Some(HEALTH_STORAGE_UNAVAILABLE)
+}
+
+/// The answer to a tap on a torrent whose folder is closed.
+fn shut_error(why: Shut) -> EngineError {
+    match why {
+        Shut::Access => access_off_error(),
+        Shut::Card => EngineError::new(ErrorCode::Unsupported, "The SD card isn't there."),
+    }
 }
 
 fn access_off_error() -> EngineError {
@@ -1208,6 +1262,10 @@ impl MaglevEngine {
             meta.update(id, |m| {
                 // A torrent that already waits for a choice keeps it.
                 if m.health.as_deref().is_none_or(|h| [HEALTH_FILES_MISSING, HEALTH_STORAGE_FULL, HEALTH_STORAGE_UNAVAILABLE].contains(&h)) {
+                    // Files already found gone are asked about again once the folder is open.
+                    if !waits_for_storage(m) {
+                        forget_closed(m);
+                    }
                     m.health = Some(HEALTH_STORAGE_UNAVAILABLE.to_string());
                     m.access_off = *why == Shut::Access;
                     // A refused write before this start must not keep it stopped once the folder opens.
@@ -1429,6 +1487,8 @@ impl MaglevEngine {
             boost_seen: Mutex::new(HashMap::new()),
             peer_diag: Mutex::new(Default::default()),
             takeovers: Mutex::new(HashMap::new()),
+            read_in: Mutex::new(HashMap::new()),
+            gate_looks: Arc::default(),
         });
 
         let _ = debrid_host.engine.set(Arc::downgrade(&engine));

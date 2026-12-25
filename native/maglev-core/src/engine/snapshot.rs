@@ -253,10 +253,10 @@ impl MaglevEngine {
             .or_else(|| m.pending.as_ref().and_then(|p| p.name.clone()))
             .or_else(|| folder.file_name().and_then(|s| s.to_str()).map(|s| format!("Torrent in {s}")))
             .unwrap_or_else(|| "Saved torrent".into());
-        let error = ErrorInfo {
+        let error = m.last_error.clone().filter(|e| e.code == ErrorCode::Permission).unwrap_or_else(|| ErrorInfo {
             code: ErrorCode::MetadataTimeout,
             message: "Couldn’t load this torrent. Retry or open its .torrent file.".into(),
-        };
+        });
         let mut row = self.inactive_snapshot(id, &m, name, folder.to_string_lossy().into_owned(), 0, Some(error));
         row.state = TorrentState::Error;
         // Only a loaded torrent can say it may be shared.

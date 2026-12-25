@@ -1,10 +1,16 @@
 //! Pause, resume, recheck, delete, the included files and their priorities.
 
 use super::*;
+use super::health::LetGo;
 pub use crate::http_dl::rules::Admitted;
 use crate::http_dl::driver::Writer;
 
-fn longer_saved_file_error() -> EngineError {
+/// The answer to a tap on a torrent whose files are being looked at after its folder was closed.
+fn being_read() -> EngineError {
+    EngineError::new(ErrorCode::InvalidState, "Wait until the torrent has been checked.")
+}
+
+pub(super) fn longer_saved_file_error() -> EngineError {
     EngineError::new(
         ErrorCode::Permission,
         "A file in this torrent's folder is bigger than the torrent's file of the same name. Maglev left it alone.",
@@ -83,7 +89,12 @@ impl MaglevEngine {
         let (id, hash) = Self::parse_id(id)?;
         // A detached Recheck still has a metadata row where Pause all can
         // record the user's decision for the replacement (or its next retry).
-        self.reject_moving_or_deferred(&id, true)?;
+        // So does one that waits outside the session for its folder.
+        if self.meta.lock().get(&id).is_some_and(waits_for_storage) {
+            self.reject_if_in_a_move(&id)?;
+        } else {
+            self.reject_moving_or_deferred(&id, true)?;
+        }
         let h = self.find(hash);
         {
             let mut meta = self.meta.lock();
@@ -123,8 +134,19 @@ impl MaglevEngine {
         self.retry_saved_with_ticket(id, hash, replacement, None)
     }
 
+    /// `retry_saved` that, with `keep_missing`, makes no file again that is gone.
+    pub(super) fn retry_saved_keeping(&self, id: &str, hash: Id20, keep_missing: bool) -> Result<(), EngineError> {
+        self.load_saved(id, hash, None, None, keep_missing)
+    }
+
     pub(super) fn retry_saved_with_ticket(
         &self, id: &str, hash: Id20, replacement: Option<Bytes>, ticket: Option<&str>,
+    ) -> Result<(), EngineError> {
+        self.load_saved(id, hash, replacement, ticket, false)
+    }
+
+    fn load_saved(
+        &self, id: &str, hash: Id20, replacement: Option<Bytes>, ticket: Option<&str>, keep_missing: bool,
     ) -> Result<(), EngineError> {
         let runtime = self.runtime.try_lock().ok_or_else(|| EngineError::internal("Try again in a moment."))?;
         if self.shutting_down.load(Ordering::SeqCst) || runtime.is_none() {
@@ -159,7 +181,7 @@ impl MaglevEngine {
                 }
             }
         }
-        let saved_pause = self.handle.block_on(self.session.retry_restore(hash, replacement)).map_err(|err| {
+        let saved_pause = self.handle.block_on(self.session.retry_restore(hash, replacement, keep_missing)).map_err(|err| {
             if ticket.is_some() {
                 let mut meta = self.meta.lock();
                 // The original deferred row still owns the saved torrent.
@@ -194,6 +216,8 @@ impl MaglevEngine {
             meta.update(id, |m| {
                 m.pending = None;
                 m.resolving_since_ms = None;
+                // It has loaded, so a file that stopped the last try is no longer in the way.
+                m.last_error = m.last_error.take().filter(|e| e.code != ErrorCode::Permission);
                 // A record made for this Restore doesn't know yet. A later recheck or move reads the answer from it.
                 m.private_discovery = m.private_discovery || private;
                 if new_meta && saved_pause {
@@ -216,8 +240,30 @@ impl MaglevEngine {
 
     fn resume_with(self: &Arc<Self>, id: &str, allow: bool) -> Result<Admitted, EngineError> {
         let (id, hash) = Self::parse_id(id)?;
-        // One that waits for its folder is answered below: loading it now would only fail.
-        if self.session.is_restore_deferred(&id) && !self.meta.lock().get(&id).is_some_and(waits_for_storage) {
+        if self.meta.lock().get(&id).is_some_and(waits_for_storage) {
+            let went = self.let_go(&id, hash)?;
+            // You asked for it, so it goes on by itself: once the folder opens, or once its files have been read.
+            let reading = self.meta.lock().update(&id, |m| {
+                if m.paused_by.as_deref() == Some(PAUSED_BY_USER) && (waits_for_storage(m) || m.check_first) {
+                    m.paused_by = Some(HEALTH_STORAGE_UNAVAILABLE.to_string());
+                    m.user_gen = m.user_gen.wrapping_add(1);
+                }
+                if allow && m.check_first {
+                    m.allowed_anyway = true;
+                }
+                m.check_first
+            }).unwrap_or(false);
+            self.save_meta();
+            match went {
+                LetGo::Waits(why) => return Err(shut_error(why)),
+                LetGo::NotYet => return Err(being_read()),
+                LetGo::Goes if reading => {
+                    let _ = self.run(OP_TIMEOUT, self.tick_soon());
+                    return Ok(Admitted::GO);
+                }
+                LetGo::Goes => {}
+            }
+        } else if self.session.is_restore_deferred(&id) {
             self.retry_saved(&id, hash, None)?;
         }
         self.reject_if_moving(&id)?;
@@ -260,21 +306,10 @@ impl MaglevEngine {
                     "Some files here are different. Choose what to do with them first.",
                 ))
             }
-            Some(HEALTH_STORAGE_UNAVAILABLE) if self.meta.lock().get(&id).is_some_and(waits_for_access) => {
-                // You asked for it, so it goes on by itself once the folder opens.
-                self.meta.lock().update(&id, |m| {
-                    if m.paused_by.as_deref() == Some(PAUSED_BY_USER) {
-                        m.paused_by = Some(HEALTH_STORAGE_UNAVAILABLE.to_string());
-                    }
-                });
-                self.save_meta();
-                return Err(access_off_error());
-            }
+            // It closed since it was asked about above.
             Some(HEALTH_STORAGE_UNAVAILABLE) => {
-                return Err(EngineError::new(
-                    ErrorCode::Unsupported,
-                    "The SD card isn't there.",
-                ))
+                let access = self.meta.lock().get(&id).is_some_and(waits_for_access);
+                return Err(shut_error(if access { Shut::Access } else { Shut::Card }));
             }
             Some(_) => {
                 return Err(EngineError::new(
@@ -395,6 +430,10 @@ impl MaglevEngine {
                 // A torrent in librqbit's error state needs a restart before the planner can see it as paused.
                 let stats = h.stats();
                 if rq_state(&stats) == RqState::Error {
+                    // The restart gives every file the torrent's length, and a longer one would lose its end.
+                    if longer_file_in(h.output_folder(), &super::health::included_files(&h)) {
+                        return Err(longer_saved_file_error());
+                    }
                     if let Err(e) = self.session.unpause(&h).await {
                         let (code, message) = classify_runtime_error(&format!("{e:#}"));
                         return Err(EngineError::new(code, message));
@@ -583,13 +622,8 @@ impl MaglevEngine {
         self.reject_moving_or_deferred(id, false)
     }
 
-    fn reject_moving_or_deferred(&self, id: &str, allow_recheck: bool) -> Result<(), EngineError> {
-        if self.session.deferred_is_recheck(id).is_some_and(|recheck| !(allow_recheck && recheck)) {
-            return Err(EngineError::new(
-                ErrorCode::MetadataTimeout,
-                "Retry this torrent or remove it and keep the files.",
-            ));
-        }
+    /// `reject_if_moving` for a torrent that may wait outside the session.
+    pub(super) fn reject_if_in_a_move(&self, id: &str) -> Result<(), EngineError> {
         if self.moves.lock().contains_key(id) {
             return Err(EngineError::new(
                 ErrorCode::Unsupported,
@@ -599,6 +633,16 @@ impl MaglevEngine {
         Ok(())
     }
 
+    fn reject_moving_or_deferred(&self, id: &str, allow_recheck: bool) -> Result<(), EngineError> {
+        if self.session.deferred_is_recheck(id).is_some_and(|recheck| !(allow_recheck && recheck)) {
+            return Err(EngineError::new(
+                ErrorCode::MetadataTimeout,
+                "Retry this torrent or remove it and keep the files.",
+            ));
+        }
+        self.reject_if_in_a_move(id)
+    }
+
     /// A governance pass for callers that just changed something.
     pub(super) async fn tick_soon(&self) {
         self.tick().await;
@@ -606,9 +650,22 @@ impl MaglevEngine {
 
     /// `nativeRecheck`. `user` is true for the Recheck the user tapped, false for Kotlin's own check after it read
     /// a folder's files into staging: only the user's answers missing files and lets a held torrent go.
-    pub fn recheck(&self, id: &str, user: bool) -> Result<(), EngineError> {
+    pub fn recheck(self: &Arc<Self>, id: &str, user: bool) -> Result<(), EngineError> {
         let (id, hash) = Self::parse_id(id)?;
-        if user && self.session.is_restore_deferred(&id) {
+        if self.meta.lock().get(&id).is_some_and(waits_for_storage) {
+            // In a closed folder every file looks gone. An open one is let go, with its own question or its own check.
+            let loaded = !self.session.is_restore_deferred(&id);
+            match self.let_go(&id, hash)? {
+                LetGo::Waits(why) => return Err(shut_error(why)),
+                LetGo::NotYet => return Err(being_read()),
+                LetGo::Goes => {}
+            }
+            let done = self.meta.lock().get(&id)
+                .is_some_and(|m| m.health.is_some() || m.pending.is_some() || m.last_error.is_some() || (loaded && m.check_first));
+            if done {
+                return Ok(());
+            }
+        } else if user && self.session.is_restore_deferred(&id) {
             self.retry_saved(&id, hash, None)?;
         }
         self.reject_if_moving(&id)?;
@@ -702,6 +759,7 @@ impl MaglevEngine {
             super::tests::pause_recheck_after_detach().await;
             // The file may not say it is private, so the restriction has to come from the torrent's record.
             let private = self.meta.lock().get(id).is_some_and(|m| m.private_discovery);
+            let at = PathBuf::from(&folder);
             let opts = AddTorrentOptions {
                 preferred_id: Some(h.id()),
                 restore_hash: Some(hash),
@@ -709,6 +767,13 @@ impl MaglevEngine {
                 ..Self::readd_options(&bytes, only_files, folder, recheck_key, private)
             };
             let added = self.session.add_torrent(AddTorrent::from_bytes(bytes), Some(opts)).await
+                .inspect_err(|_| {
+                    // The folder closed in the middle: it waits like any other and is loaded once the folder is open.
+                    if let Some(why) = shut(&at) {
+                        self.meta.lock().update(id, |m| hold_for_storage(m, why));
+                        self.save_meta();
+                    }
+                })
                 .map_err(|e| {
                     if e.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == std::io::ErrorKind::FileTooLarge) {
                         return if picked { longer_folder_error() } else { longer_saved_file_error() };

@@ -482,14 +482,19 @@ pub fn on_removable_card(folder: &std::path::Path) -> bool {
     }
 }
 
-/// Is `folder` on a removable card that isn't there now? Android takes the card's own folder away with it.
-pub fn card_is_out(folder: &std::path::Path) -> bool {
+/// The card's own folder, for a folder on a removable card.
+pub fn card_root(folder: &std::path::Path) -> Option<std::path::PathBuf> {
     #[cfg(test)]
     if let Some(root) = crate::folder_access::tests::card_root(folder) {
-        return !root.is_dir();
+        return Some(root);
     }
     let depth = if folder.starts_with("/mnt/media_rw") { 4 } else { 3 };
-    on_removable_card(folder) && !folder.components().take(depth).collect::<std::path::PathBuf>().is_dir()
+    on_removable_card(folder).then(|| folder.components().take(depth).collect())
+}
+
+/// Is `folder` on a removable card that isn't there now? Android takes the card's own folder away with it.
+pub fn card_is_out(folder: &std::path::Path) -> bool {
+    card_root(folder).is_some_and(|root| !root.is_dir())
 }
 
 /// The biggest file FAT32 can hold: 4 GiB less one byte.
