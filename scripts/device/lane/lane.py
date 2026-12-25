@@ -3839,7 +3839,7 @@ def found_looks(run):
         found_page(run, 'lane-s-look-stream', [stream])
         p.action('set_setting', {'key': 'appearance.mode', 'value': mode})
         p.tap(p.files_button())
-        p.tap(re.compile('^%s, ' % re.escape(stream.name)))
+        p.tap(re.compile(r'^lane-s-choices(\.m3u8)?, '))
         p.see('Video stream', 60)
         p.see(re.compile('1080p'), 60)
         time.sleep(3)
@@ -8116,20 +8116,19 @@ def failed_add_then_a_link(run, kind):
     said = re.compile("^Couldn't start this download\\.")
     away = SAVE_DIR + '-lane-away'
     heard = False
-    # The notice stays for four seconds, and a slow emulator can take longer to read its screen: so three tries.
-    for turn in range(1, 4):
+    # The tap and Home have to meet: a start that fails before Maglev is left is read there, and a tap after it is none. The
+    # notice stays for four seconds, and a slow emulator can take longer to read its screen. So several tries.
+    for turn, gap in enumerate((0.15, 0, 0.3, 0.05, 0.5, 0.2), 1):
         name = 'fail-%s-%d' % (kind, turn)
         clean_start(p)
         p.action('set_setting', {'key': 'storage.sortByType.enabled', 'value': True})
         p.sh('mkdir -p ' + SAVE_DIR)
-        first, _ = open_first(run, name)
+        first, start = open_first(run, name)
         then, link, shows, route = next_link(run, name, kind)
-        p.sh('input keyevent KEYCODE_HOME')
-        p.wait(lambda: p.front() != PKG, 20, 'home screen')
-        p.sh('mv %s %s && echo lane > %s' % (SAVE_DIR, away, SAVE_DIR))
         try:
-            # What a tap right before leaving does. No answer is waited for: the timers of an app in the back stand still.
-            p.action('press', {'button': 'Start'}, must=False, seconds=4)
+            p.sh('mv %s %s && echo lane > %s; (input tap %d %d &); sleep %s; input keyevent KEYCODE_HOME' % ((SAVE_DIR, away, SAVE_DIR) + start.middle + (gap,)))
+            p.wait(lambda: p.front() != PKG, 20, 'home screen')
+            time.sleep(2)
         finally:
             p.sh('[ -d {1} ] && rm {0} && mv {1} {0}'.format(SAVE_DIR, away))
         if p.front() == PKG:
