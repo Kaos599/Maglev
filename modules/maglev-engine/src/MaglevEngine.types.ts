@@ -804,6 +804,8 @@ export interface BoostStatus {
   limitBytes: number;
   period: 'day' | 'month';
   mobileConnections: number;
+  /** Whole °C of the battery while `state` is `hot` because of it; null when only Android's thermal status is the reason. */
+  hotTempC: number | null;
 }
 
 /** Pushed whenever the default network changes while a listener is attached. Same meaning as {@link NetworkState}. */

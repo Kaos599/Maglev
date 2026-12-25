@@ -3927,6 +3927,7 @@ object EngineHost {
             "limitBytes" to p.limitBytes.toDouble(),
             "period" to p.period,
             "mobileConnections" to 0.0,
+            "hotTempC" to null,
         )
     }
 
@@ -4050,6 +4051,7 @@ object EngineHost {
             wifiOrEthernet = n.monitoring && n.connected && n.wifiOrEthernet,
             vpn = n.connected && n.vpn,
             charging = p?.charging ?: true,
+            batteryTenths = p?.temperatureTenths ?: 0,
             wifiOnly = g.wifiOnly,
             vpnOnly = g.vpnOnly,
         )

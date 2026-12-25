@@ -131,18 +131,6 @@ internal object BoostPolicy {
         }
     }
 
-    /** Thermal hysteresis: hot from SEVERE up, back to normal only below MODERATE. */
-    fun hot(previous: Boolean, thermalStatus: Int): Boolean = when {
-        thermalStatus >= THERMAL_SEVERE -> true
-        thermalStatus < THERMAL_MODERATE -> false
-        else -> previous
-    }
-
-    // PowerManager.THERMAL_STATUS_MODERATE and THERMAL_STATUS_SEVERE (CRITICAL is 4), as plain
-    // numbers so the policy stays testable off the device.
-    const val THERMAL_MODERATE = 2
-    const val THERMAL_SEVERE = 3
-
     /** Decimal units, as the limit chips read: 312 MB, 1 GB, 1.5 GB. */
     fun size(bytes: Long): String {
         if (bytes >= 999_500_000L) {
@@ -152,8 +140,8 @@ internal object BoostPolicy {
         return "${(bytes.coerceAtLeast(0L)) / 1_000_000L} MB"
     }
 
-    /** The notification's sub-text, or null when there is nothing to say. */
-    fun subText(state: String, downloading: Boolean, usedBytes: Long, limitBytes: Long, period: String): String? {
+    /** The notification's sub-text, or null when there is nothing to say. [hotTempC] is the battery's temperature when that is what paused Boost. */
+    fun subText(state: String, downloading: Boolean, usedBytes: Long, limitBytes: Long, period: String, hotTempC: Int? = null): String? {
         if (!downloading) return null
         return when (state) {
             BOOSTING -> {
@@ -166,11 +154,65 @@ internal object BoostPolicy {
             VPN -> "Boost mode off · VPN on"
             ROAMING -> "Boost mode off · roaming"
             BATTERY_SAVER -> "Boost mode paused · battery saver"
-            HOT -> "Boost mode paused · phone is warm"
+            HOT -> if (hotTempC != null) "Boost mode paused · phone is hot (${hotTempC}°C)" else "Boost mode paused · phone is hot"
             DATA_SAVER -> "Boost mode off · Data Saver on"
             CHARGING -> "Boost mode paused · not charging"
             else -> null
         }
+    }
+}
+
+/**
+ * Whether the phone is too hot for Boost. The battery's temperature decides: Android can say MODERATE or SEVERE while
+ * the phone is only warm, and Boost runs then. The gap between [PAUSE_ABOVE] and [RUN_AT] keeps Boost from flapping.
+ * Each reading keeps its own memory, so a SEVERE heard before the first temperature never counts as a hot battery.
+ */
+internal class BoostHeat {
+    private var status = 0
+    private var statusHot = false
+    /** Tenths of a degree Celsius, or null while Android gives no usable temperature. */
+    private var reading: Int? = null
+    private var batteryHot = false
+
+    /** Android's thermal status (PowerManager.THERMAL_STATUS_*). Stays 0 before Android 10, which has none. */
+    fun thermal(value: Int) {
+        status = value
+        statusHot = when {
+            value >= THERMAL_SEVERE -> true
+            value < THERMAL_MODERATE -> false
+            else -> statusHot
+        }
+    }
+
+    /** The battery's temperature in tenths of a degree Celsius. 0 is what a phone without a sensor reports. */
+    fun battery(tenths: Int) {
+        reading = tenths.takeIf { it != 0 && it in COLDEST..HOTTEST }
+        reading?.let {
+            batteryHot = when {
+                it > PAUSE_ABOVE -> true
+                it <= RUN_AT -> false
+                else -> batteryHot
+            }
+        }
+    }
+
+    /** CRITICAL means Android has nothing left to turn down, so it counts whatever the battery says. */
+    val hot: Boolean get() = status >= THERMAL_CRITICAL || (if (reading != null) batteryHot else statusHot)
+
+    /** Whole degrees to show, only while the battery is a reason for the pause: "hot (30°C)" would not explain anything. */
+    val celsius: Int? get() = reading?.takeIf { batteryHot }?.let { (it + 5) / 10 }
+
+    companion object {
+        const val PAUSE_ABOVE = 420
+        const val RUN_AT = 400
+        // Outside these a temperature is a broken sensor, not weather.
+        private const val COLDEST = -400
+        private const val HOTTEST = 1000
+
+        // PowerManager.THERMAL_STATUS_MODERATE, SEVERE and CRITICAL as plain numbers: the constants need Android 10.
+        const val THERMAL_MODERATE = 2
+        const val THERMAL_SEVERE = 3
+        const val THERMAL_CRITICAL = 4
     }
 }
 
@@ -208,7 +250,7 @@ class BoostController(
     private var charging = true
     private var dataSaver = false
     private var batterySaver = false
-    private var hot = false
+    private val heat = BoostHeat()
     private var roaming = false
     private var userStopped = false
     private var engineUp = false
@@ -259,7 +301,7 @@ class BoostController(
 
     // region lifecycle
 
-    /** Starts watching Data Saver, battery saver and heat. Safe to call twice. */
+    /** Starts watching Data Saver, battery saver and Android's thermal status. Safe to call twice. */
     fun start() {
         synchronized(lock) {
             if (saverReceiver != null) return
@@ -294,14 +336,14 @@ class BoostController(
         val manager = pm ?: return
         try {
             val l = PowerManager.OnThermalStatusChangedListener { status ->
-                synchronized(lock) { hot = BoostPolicy.hot(hot, status) }
+                synchronized(lock) { heat.thermal(status) }
                 evaluate()
             }
             manager.addThermalStatusListener(executor, l)
             thermalListener = l
-            hot = BoostPolicy.hot(false, manager.currentThermalStatus)
+            heat.thermal(manager.currentThermalStatus)
         } catch (_: Exception) {
-            // No thermal service: Boost runs without the heat check.
+            // No thermal service: the battery's temperature is the only heat check.
         }
     }
 
@@ -368,12 +410,17 @@ class BoostController(
         }
     }
 
-    /** What governance knows: the default network, the Wi-Fi only and VPN only rules, and charging. */
-    fun setInputs(wifiOrEthernet: Boolean, vpn: Boolean, charging: Boolean, wifiOnly: Boolean, vpnOnly: Boolean) {
+    /**
+     * What governance knows: the default network, the Wi-Fi only and VPN only rules, charging, and the battery's
+     * temperature ([BoostHeat.battery]). The temperature comes in the call that first says there is a Wi-Fi, so Boost
+     * never asks for mobile data before it knows how hot the phone is.
+     */
+    fun setInputs(wifiOrEthernet: Boolean, vpn: Boolean, charging: Boolean, batteryTenths: Int, wifiOnly: Boolean, vpnOnly: Boolean) {
         synchronized(lock) {
             defaultWifi = wifiOrEthernet
             defaultVpn = vpn
             this.charging = charging
+            heat.battery(batteryTenths)
             this.wifiOnly = wifiOnly
             this.vpnOnly = vpnOnly
             evaluateLocked()
@@ -429,6 +476,7 @@ class BoostController(
                 "limitBytes" to limitBytes.toDouble(),
                 "period" to period,
                 "mobileConnections" to mobileConns.toDouble(),
+                "hotTempC" to heat.celsius?.takeIf { state == BoostPolicy.HOT },
             )
         }
     }
@@ -437,7 +485,7 @@ class BoostController(
     fun notice(): String? {
         synchronized(lock) {
             if (!prefs.enabled) return null
-            return BoostPolicy.subText(state, downloading, usedBytes, limitBytes, period)
+            return BoostPolicy.subText(state, downloading, usedBytes, limitBytes, period, heat.celsius)
         }
     }
 
@@ -476,7 +524,7 @@ class BoostController(
             roaming = roaming,
             dataSaver = dataSaver,
             batterySaver = batterySaver,
-            hot = hot,
+            hot = heat.hot,
             chargingOnly = prefs.chargingOnly,
             charging = charging,
             capHit = capHit,
@@ -524,7 +572,7 @@ class BoostController(
             Log.i(
                 TAG,
                 "boost $state -> $next (wanted=$wanted cap=$capHit wifi=${inputs.onWifi} vpn=$vpnRecent roaming=$roaming " +
-                    "saver=$dataSaver battery=$batterySaver hot=$hot handle=${appliedHandle > 0L})",
+                    "saver=$dataSaver battery=$batterySaver hot=${heat.hot} heat=${heat.celsius} handle=${appliedHandle > 0L})",
             )
             state = next
             try {

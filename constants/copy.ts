@@ -2088,7 +2088,7 @@ export const networkCopy = {
     stripVpn: 'Boost mode is off while a VPN is on',
     stripVpnLine: 'Your VPN keeps your address hidden.',
     stripRoaming: 'Boost mode is off while roaming',
-    stripHot: 'Your phone is warm. Boost mode comes back when it cools.',
+    stripHot: (tempC: number | null) => `Your phone is hot${tempC === null ? '' : ` (${tempC}°C)`}. Boost mode comes back when it cools.`,
     stripBatterySaver: 'Battery saver is on.',
     stripCharging: 'Boost mode runs only while charging.',
     stripDataSaver: 'Boost mode is off',

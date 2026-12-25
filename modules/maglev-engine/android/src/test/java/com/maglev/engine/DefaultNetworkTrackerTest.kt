@@ -80,8 +80,8 @@ class DefaultNetworkTrackerTest {
         assertEquals("idle", BoostPolicy.state(running.copy(onWifi = false), handleSet = false, unavailable = false))
     }
 
-    private fun heat(tenths: Int = 0, thermal: Int = PowerManager.THERMAL_STATUS_NONE) = BoostHeat().apply {
-        thermal(thermal)
+    private fun heat(tenths: Int = 0, status: Int = PowerManager.THERMAL_STATUS_NONE) = BoostHeat().apply {
+        thermal(status)
         battery(tenths)
     }
 
