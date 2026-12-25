@@ -50,6 +50,19 @@ class ListChangeTest {
         assertEquals(Verdict.FITS, ListChange.judge(false, 1_000, 100, 0, Copy(1_000, fromApk = false, ageDays = 5)))
     }
 
+    @Test fun aFallbackCopyNeverReplacesOneThatWentLiveSinceItWasMade() {
+        val hour = 60 * 60 * 1000L
+        val now = 1_000 * hour
+        assertFalse(ListChange.fallbackFits(now, now - 8 * hour))
+        assertFalse(ListChange.fallbackFits(now, now - 48 * hour + 1))
+        assertTrue(ListChange.fallbackFits(now, now - 48 * hour))
+        // The next fallback copy is newer than the last one, whose time was set back by as much.
+        assertTrue(ListChange.fallbackFits(now, now - ListChange.FALLBACK_AGE_MS))
+        // Nothing on the phone, or a time from a clock that was wrong, says nothing.
+        assertTrue(ListChange.fallbackFits(now, null))
+        assertTrue(ListChange.fallbackFits(now, now + hour))
+    }
+
     @Test fun aFirstCopyHasNothingToCompareWith() {
         assertEquals(Verdict.FITS, ListChange.judge(true, 300, 300, 0, null))
     }

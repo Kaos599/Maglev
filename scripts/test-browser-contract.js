@@ -436,6 +436,10 @@ check('the APK carries the nine filter lists, eight fetched at build time, one c
   const fetched = fn('runFetch');
   assert(/if \(kind == "quickFix" && !checked\.changed\) \{\s+target\.delete\(\)\s+continue/.test(fetched), 'the same rules under a new date rebuild nothing');
   assert(/if \(kind == "quickFix"\) ListsUpdater\.markQuickFixRun\(c, true\)/.test(fetched) && /finally \{\s+if \(kind == "quickFix"\) ListsUpdater\.markQuickFixRun\(c, false\)/.test(fetched) && !/markRun\(/.test(fetched + quick), 'its killed compiles are counted, and never against the daily job');
+  // The fallback's copy is one to two days old, so it must not put back a list that went live since, nor look new.
+  assert(/fallback = kind != "quickFix"/.test(fetched) && /if \(list\.pinnedFirst \|\| !fallback\) throw e/.test(read(`${ENGINE}/android/src/main/java/com/maglev/engine/browser/filters/FilterFetch.kt`)), 'the 8-hour check never asks for the fallback copy');
+  assert(/if \(fallback && !ListChange\.fallbackFits\(now, old\?\.updatedAt\)\) continue/.test(fetched) && fetched.indexOf('fallbackFits(') < fetched.indexOf('writeText('), 'a fallback copy never replaces one that went live since it was made');
+  assert(/if \(!fallback\) \{\s+noteAnswered\(c, list\)/.test(fetched) && /at = if \(fallback\) now - ListChange\.FALLBACK_AGE_MS else null/.test(fetched) && /m\.copy\(updatedAt = it\.at \?: now\)/.test(bare), 'a fallback copy is no answer of the host, and is not shown as just updated');
   // Three days in a row: both ways a host says the copy in use is current end the wait of a held change, so one short
   // answer now and another next week is not three days of the same answer.
   const fetchJob = (/private fun runFetch\([\s\S]*?\n    \}\n/.exec(store) || [''])[0];
