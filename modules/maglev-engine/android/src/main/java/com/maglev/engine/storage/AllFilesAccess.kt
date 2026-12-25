@@ -4,6 +4,9 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Environment
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
 import java.io.File
 
 /**
@@ -51,12 +54,34 @@ object AllFilesAccess {
     internal fun writesDirectly(path: String?, granted: Boolean, writable: (String) -> Boolean): Boolean =
         path != null && granted && writable(path)
 
-    /** False when a download in [folder] would be refused by Android. The folder itself exists. */
-    fun reachable(folder: String): Boolean = reachable(folder, Build.VERSION.SDK_INT, granted()) {
-        // Asked afresh: an answer from before the access changed must not let a held download go.
-        StorageManager.probeNow(File(it))
-    }
+    /**
+     * True when Android refuses new files in [folder] for want of the access. Files that are there stay readable and
+     * writable, so only a new one tells. Any other failure, such as a read-only card, is not the access's to mend, and the
+     * engine judges the same way (folder_access.rs).
+     */
+    fun closed(folder: String): Boolean = closed(folder, Build.VERSION.SDK_INT, granted()) { refusesNewFile(File(it)) }
 
-    internal fun reachable(folder: String, sdk: Int, granted: Boolean, writable: (String) -> Boolean): Boolean =
-        sdk < Build.VERSION_CODES.R || granted || !needs(folder) || writable(folder)
+    internal fun closed(folder: String, sdk: Int, granted: Boolean, refuses: (String) -> Boolean): Boolean =
+        sdk >= Build.VERSION_CODES.R && !granted && needs(folder) && refuses(folder)
+
+    internal fun isRefusal(errno: Int): Boolean = errno == EPERM || errno == EACCES
+
+    private const val EPERM = 1
+    private const val EACCES = 13
+
+    /** Tries in the folder or its nearest parent that is there, and makes no folder. */
+    private fun refusesNewFile(folder: File): Boolean {
+        val dir = generateSequence(folder) { it.parentFile }.firstOrNull { it.isDirectory } ?: return false
+        val probe = File(dir, ".maglev-write-test-${java.util.UUID.randomUUID()}")
+        return try {
+            val flags = OsConstants.O_CREAT or OsConstants.O_EXCL or OsConstants.O_WRONLY
+            Os.close(Os.open(probe.absolutePath, flags, 384)) // 0600
+            probe.delete()
+            false
+        } catch (e: ErrnoException) {
+            isRefusal(e.errno)
+        } catch (_: SecurityException) {
+            true
+        }
+    }
 }

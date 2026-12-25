@@ -1508,7 +1508,7 @@ object EngineHost {
         val now = HashSet<String>()
         for (row in downloads + torrents) {
             val code = (row["error"] as? Map<*, *>)?.get("code") as? String ?: continue
-            if (code == "PERMISSION" || code == "STORAGE_UNAVAILABLE") (row["id"] as? String)?.let { now.add(it) }
+            if (code == "PERMISSION" || code == "STORAGE_UNAVAILABLE" || code == com.maglev.engine.service.StorageHealth.ACCESS_OFF) (row["id"] as? String)?.let { now.add(it) }
         }
         val fresh = now.any { it !in folderErrorIds }
         folderErrorIds.clear()
@@ -1739,7 +1739,7 @@ object EngineHost {
         var wifiPaused = false; var batteryPaused = false; var chargingPaused = false
         var unvalidatedPaused = false; var vpnPaused = false; var seedMeteredPaused = false
         // Storage-paused torrents keep the service alive so the free-space poll and media receiver keep running.
-        var spacePaused = false; var volumePaused = false
+        var spacePaused = false; var volumePaused = false; var accessPaused = false
         var primary: Map<String, Any?>? = null
         var latest: Map<String, Any?>? = null
         for (t in torrents) {
@@ -1775,7 +1775,11 @@ object EngineHost {
                     // The start-up hold lasts until the first governance pass; it still counts as a rule pause.
                     REASON_STARTUP -> byRules++
                     "storage_full" -> { byRules++; spacePaused = true }
-                    "storage_unavailable" -> { byRules++; volumePaused = true }
+                    "storage_unavailable" -> {
+                        byRules++
+                        val code = (t["error"] as? Map<*, *>)?.get("code")
+                        if (code == com.maglev.engine.service.StorageHealth.ACCESS_OFF) accessPaused = true else volumePaused = true
+                    }
                     "schedule" -> bySchedule++
                 }
             }
@@ -1808,6 +1812,7 @@ object EngineHost {
             chargingPaused -> "charging_only"
             seedMeteredPaused -> "seed_metered"
             spacePaused -> "storage_full"
+            accessPaused -> com.maglev.engine.service.StorageHealth.ACCESS_OFF
             volumePaused -> "storage_unavailable"
             else -> null
         }
