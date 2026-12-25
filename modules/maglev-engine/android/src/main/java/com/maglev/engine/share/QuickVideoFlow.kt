@@ -1109,8 +1109,8 @@ class QuickVideoFlow(
         /** How long a read of an unlisted page, guessed from the server check, may take before the card gives up. */
         const val PAGE_MS = 20_000L
         /**
-         * The most bytes one picture may have, 4.3 MB: the bare pixels of 1200 by 1200, the largest size the carousel asks a
-         * site for. A JPEG of that size has a tenth of it, but X and Reddit send a PNG as a PNG, and a photo in one passes 2 MB.
+         * The most bytes one picture may have, 4.3 MB: the bare pixels of 1200 by 1200, the size the carousel asks X for.
+         * A JPEG of that size has about a tenth of it, but a PNG stays a PNG on X and Reddit, and a photo in one can pass 2 MB.
          */
         private const val MAX_PICTURE = 1200 * 1200 * 3
         /** Room for more than one picture of [MAX_PICTURE]. A cache keeps nothing that is larger than itself. */

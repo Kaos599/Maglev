@@ -50,7 +50,7 @@ The eligible set maps to selectable in postItemTiles and PostTile. Both pickers 
 | Action | Code |
 |---|---|
 | Edit | `app/download-options.tsx` PostTile and bulkOff in `utils/downloadOptions.ts`. Native PostPicker uses PostSelection.set. QuickVideoFlow.postTiles and the screen's itemTiles restrict the visible mode. |
-| Open, Close | The screen's preview state and Sheet. QuickShareCard.renderVideo mounts PostPicker, whose picture opens a window of its own (showWhole) on the same preview. |
+| Open, Close | The screen's preview state and Sheet. QuickShareCard.renderVideo mounts PostPicker, whose picture opens a window of its own (showWhole) on the size the carousel shows (PostTile.whole). |
 | Press | The button of showWhole, which goes through PostSelection.set like a tick. Download options has no such button. |
 | Swipe, Scroll, Tick (PictureViews) | PostPicker.standAt follows the page in the middle of the carousel, or placeInAlbum when the album scrolls. A tick is TickBox. |
 | Switch | The view button calls PostPlace.switchView. Selection and place live beside the flow, not in the views, so a redrawn card keeps them too. |
@@ -107,8 +107,9 @@ and can never be saved, so one that stays unavailable is not a change.
 
 PreviewWindow models four tiles, three visible slots (at most 32 in PostPreviews)
 and two in-flight loads per share flow. Scroll is PostPicker.loadNear or
-detach (empty). A picture and its small copy share an address: the second waits
-for the first and reuses what it fetched, which ends when the first one ends. Start and Finish are the preview pump and its UI callback.
+detach (empty). Two views can share an address, such as a page and the whole
+screen: the second waits for the first and reuses what it fetched, which ends
+when the first one ends. Start and Finish are the preview pump and its UI callback.
 VisibleOnly requires eviction and ignoring late results. Bounded counts slow
 requests even after a scroll. Settles assumes scrolling stops and each loader
 answers, including failure. KeepBitmaps, LatePreview and LoadAll reject the
