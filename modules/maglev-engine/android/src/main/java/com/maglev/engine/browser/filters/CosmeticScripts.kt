@@ -108,7 +108,6 @@ object CosmeticScripts {
       var els = null, ops = f.selector || [];
       for (var i = 0; i < ops.length; i++) {
         var t = ops[i].type, a = ops[i].arg;
-        if (typeof a === 'string' && a.length > 1024) return [];
         if (t === 'css-selector') {
           try {
             els = els === null ? Array.prototype.slice.call(document.querySelectorAll(a)) : within(els, a);
@@ -199,7 +198,7 @@ object CosmeticScripts {
       if (!procs.length || pTimer || pIdle) return;
       pTimer = setTimeout(function () {
         pTimer = 0;
-        if (typeof requestIdleCallback === 'function') pIdle = requestIdleCallback(runProcs, { timeout: 500 });
+        if (typeof requestIdleCallback === 'function') pIdle = requestIdleCallback(runProcs, { timeout: 100 });
         else runProcs();
       }, gap);
     }
@@ -218,17 +217,19 @@ object CosmeticScripts {
       }).observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'id'] });
       return true;
     }
-    function begin() {
+    // At once only when the page is parsed: before that there is little to find, and a phone has the most to do.
+    function begin(parsed) {
       if (document.documentElement) scan(document.documentElement);
       if (!r.generichide) later();
-      if (procs.length) { cancelProcs(); runProcs(); }
+      if (!procs.length) return;
+      if (parsed) { cancelProcs(); runProcs(); } else laterProcs();
     }
     if (!observe()) {
-      var w = new MutationObserver(function () { if (observe()) { w.disconnect(); begin(); } });
+      var w = new MutationObserver(function () { if (observe()) { w.disconnect(); begin(false); } });
       w.observe(document, { childList: true });
     }
-    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', begin, { once: true });
-    else begin();
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { begin(true); }, { once: true });
+    else begin(true);
   }
 """
 
