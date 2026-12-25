@@ -411,18 +411,8 @@ console.log('Sheet and dialog footers');
 
 // Two short actions at the end of a Sheet or Dialog go in `ButtonPair` (DESIGN.md).
 // Pre-existing layouts that cannot use ButtonPair (3-action rows, MorphButton, or non-footer inline controls) are listed here with a reason.
-const FOOTER_ROW_ALLOW = new Set([
-  // Copy link + MorphButton Start, with a third Add to queue button above.
-  'components/browser/StreamSheet.tsx',
-  // Up to three actions (Cancel, Use default, Rename) in a wrapping row.
-  'components/settings/RenameTypeFolderSheet.tsx',
-]);
-const BUTTON_PAIR_ALLOW = new Set([
-  // Inline priority controls (Move up / Move down) and Remove indexer + Done in a scrolling settings sheet.
-  'components/search-providers/ProviderSheet.tsx',
-  // Action menu sheet (Sign in / Stop using), not a confirm/cancel footer; its confirmation Dialog uses ButtonPair.
-  'components/settings/SignInSiteSheet.tsx',
-]);
+const FOOTER_ROW_ALLOW = new Set([]);
+const BUTTON_PAIR_ALLOW = new Set([]);
 
 // 1. Hand-rolled `flexDirection: 'row'` + `justifyContent: 'flex-end'` footer styles in Sheet/Dialog files.
 {
@@ -545,34 +535,12 @@ const { findFooterProblems, findPairLooks } = require('./lib/button-footers');
 // Files that still break the rule: [buttons below the main one, extra filled buttons, why]. A listed file may only get
 // better: one fault more fails, and so does one fewer until its numbers here are lowered or the entry is deleted.
 const FOOTER_ORDER_ALLOW = {
-  // step 2
-  'app/add-download.tsx': [2, 0, 'Add to queue, Start, Cancel stacked'],
-  'app/add-torrent.tsx': [4, 0, 'debrid cards and send button stack the main action above the others'],
-  'app/onboarding.tsx': [6, 0, 'Skip under the main button on each step, Turn on reminders under Keep off'],
-  'components/HighlightSheet.tsx': [2, 0, 'Try it, Not now, All notes stacked'],
-  // step 3
-  'app/(tabs)/assistant.tsx': [1, 0, 'Not now under I understand'],
-  'app/browser-bookmarks.tsx': [1, 0, 'Remove on the Cancel side of Move to'],
-  'app/choose-videos.tsx': [2, 1, 'two filled buttons once the list is done'],
+  'app/add-torrent.tsx': [4, 0, 'debrid cards in the page: Download directly under their main button'],
   'app/download/[id].tsx': [2, 0, 'in-page action block'],
-  'app/settings/backup.tsx': [2, 0, 'Cancel or Done under the main button of a restore'],
-  'app/settings/updates.tsx': [8, 3, 'several filled buttons above Later'],
-  'components/assistant/ProposalCard.tsx': [1, 0, 'dismiss under confirm'],
-  'components/assistant/provider/OpenRouterSignIn.tsx': [1, 0, 'Cancel under Continue'],
-  'components/browser/ConnectionTestPanel.tsx': [1, 0, 'Back under the Copy and Test again pair'],
-  'components/search/ResultPreviewSheet.tsx': [3, 0, 'Share, Copy and Open page under Add'],
-  'components/settings/DebridAccountSheet.tsx': [6, 0, 'sign-in choices, code steps and Disconnect under the main button'],
-  'components/settings/SignInSiteSheet.tsx': [2, 0, 'Stop using under Sign in; Cancel under the sign-out pair'],
-  'components/stats/YearTicket.tsx': [1, 1, 'Try again and Share image are both filled'],
-  'components/subtitles/MultiSubtitleSheet.tsx': [1, 1, 'a filled Search above the filled main button'],
-  'components/subtitles/SubtitleSheet.tsx': [1, 0, 'Cancel under the name-taken pair'],
-  'components/transfers/LinkFields.tsx': [1, 0, 'Get from the page under Use this link'],
-  // page or card, stays
+  // Cards and pages that are not a footer.
   'app/debrid/[id].tsx': [1, 0, 'in-page action block'],
   'app/settings/storage.tsx': [1, 0, 'Use default folder under Change folder'],
   'components/ErrorScreen.tsx': [1, 0, 'crash screen: Copy details under Reload'],
-  'components/browser/BlockedPage.tsx': [2, 0, 'full-page block'],
-  'components/browser/LoadErrorPage.tsx': [1, 0, 'full-page error: Go back under Try again'],
   'components/detail/DoneActions.tsx': [1, 0, 'Share and Open folder under Open'],
   'components/tips/TipCard.tsx': [1, 0, 'end of a topic: the other choice under Next'],
   'components/transfers/TeachingEmptyState.tsx': [1, 0, 'empty state mid-screen'],
@@ -610,6 +578,31 @@ function judgeFooterList(allow, found) {
   const { fresh, stale } = judgeFooterList(FOOTER_ORDER_ALLOW, found);
   check('sheets, dialogs and footers keep the main action lowest, with one filled button', fresh);
   check('every footer-order exception is still needed, at its listed numbers', stale);
+
+  // A main button alone in a sheet leaves no way out where the thumb is. These close the sheet themselves.
+  const LONE_ALLOW = {
+    'app/add-links.tsx': 'Done closes the options, which apply as they change',
+    'app/download-options.tsx': 'Done closes the language list, which applies as it changes',
+    'components/assistant/CapabilitiesSheet.tsx': 'Got it closes a text',
+    'components/search/CloudflareSolverSheet.tsx': 'Close, while there is no check to solve',
+    'components/tips/TipsSheets.tsx': 'Got it closes a tip',
+    'components/browser/PopupCard.tsx': 'Block is the safe answer and closes the card',
+  };
+  const lone = {};
+  for (const d of ['app', 'components']) {
+    for (const f of walk(path.join(root, d))) {
+      const r = rel(f);
+      if (isGenerated(r) || !r.endsWith('.tsx') || r.startsWith('components/ui/')) continue;
+      const hits = findFooterProblems(read(f), r, { lone: true });
+      if (hits.length) lone[r] = hits;
+    }
+  }
+  check('a sheet\'s main button has Cancel or Close beside it, or a reason not to', [
+    ...Object.entries(lone).filter(([r]) => !LONE_ALLOW[r]).flatMap(([r, hits]) => hits.map((p) => `${r}:${p.line}  ${p.what}`)),
+    ...Object.keys(LONE_ALLOW).filter((r) => !lone[r]).map((r) => `${r}  has a way out now: take it off the list`),
+    ...(findFooterProblems('const x = () => <Sheet><Button label="Add" /></Sheet>;', 'x.tsx', { lone: true }).length === 1 ? [] : ['the check misses a lone main button']),
+    ...(findFooterProblems('const x = () => <Sheet><ButtonPair><Button label="Add" /><Button label="Cancel" variant="secondary" /></ButtonPair></Sheet>;', 'x.tsx', { lone: true }).length ? ['the check fails a good pair'] : []),
+  ]);
 
   const below = { line: 1, what: 'a button below the main action' };
   const listed = { 'a.tsx': [1, 0, 'why'] };

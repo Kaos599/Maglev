@@ -86,7 +86,8 @@ const attrExpr = (el, name) => {
   return ts.isJsxExpression(a.initializer) ? a.initializer.expression || null : a.initializer;
 };
 
-function findFooterProblems(source, fileName = 'x.tsx') {
+/** `lone: true` reports only a sheet's one filled button with no Cancel or Close beside it, unless its line gives a reason. */
+function findFooterProblems(source, fileName = 'x.tsx', { lone = false } = {}) {
   const file = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const line = (n) => file.getLineAndCharacterOfPosition(n.getStart()).line + 1;
 
@@ -203,12 +204,16 @@ function findFooterProblems(source, fileName = 'x.tsx') {
   const children = (node, seen) => node.children.reduce((acc, c) => (ts.isJsxText(c) ? acc : then(acc, walk(c, seen))), EMPTY);
 
   const problems = new Map();
-  const report = (at, what) => problems.set(at + ' ' + what, { line: at, what });
+  const LONE = 'a main button with no way out beside it';
+  const report = (at, what) => (what === LONE) === lone && problems.set(at + ' ' + what, { line: at, what });
+  const sourceLines = source.split('\n');
+  const excused = (at) => /design-exception:/.test(sourceLines[at - 1] + (sourceLines[at - 2] || ''));
 
   function judge(paths, surface = false) {
     for (const { items } of paths) {
       const flat = items.flatMap((i) => (i.kind === 'pair' ? i.buttons : [i]));
       const filled = flat.filter((b) => b.filled);
+      if (surface && flat.length === 1 && filled.length === 1 && !excused(flat[0].line)) report(flat[0].line, LONE);
       for (const extra of filled.slice(1)) report(extra.line, 'two filled buttons');
       for (const many of filled.filter((b) => b.repeated)) report(many.line, 'two filled buttons');
       // The main action is the filled button; with none, the first button of a pair (a delete confirm in danger).

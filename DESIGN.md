@@ -396,6 +396,7 @@ Words to avoid on screen: pipeline jargon, "Save configuration" buttons (setting
 - a module-level `StyleSheet.create` or object in `app/` or `components/` reads `type.*` (it would freeze the font style from app start),
 - a sheet or dialog ends in two `Button`s stacked, or in a hand-rolled right-aligned row, instead of a `ButtonPair` (a real exception says `// design-exception:`),
 - a sheet, dialog, footer or stack of buttons puts a button below the main action or has two filled buttons, or `ButtonPair` draws the main action anywhere but right or bottom (today's exceptions are listed by file in the script), and an entry that is no longer needed fails too),
+- a sheet's main button stands alone, with no Cancel or Close beside it (a button that itself closes the sheet is listed in the script with its reason),
 - a `ButtonPair` has a red main button without a fill, or a Cancel without an outline,
 - a page deletes files without the shared `DeleteSheet`, or its two steps lose their half-second wait,
 - a raw `<TextInput` appears in `app/` or `components/` outside `components/ui/` (use `TextField`),
