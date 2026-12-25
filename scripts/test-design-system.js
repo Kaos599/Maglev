@@ -770,6 +770,7 @@ function judgeFooterList(allow, found) {
     'react-native': { Animated: { Value: class {} }, StyleSheet: { create: (s) => s }, Text: 'Text', View: 'View', useWindowDimensions: () => ({ fontScale: 1 }) },
     '../../context/ThemeContext': { useTheme: () => ({ colors: {} }) },
     '../../constants/theme': { motion: { loop: {}, duration: {} }, radius: {}, spacing: {}, type: { size: {} }, touch: {} },
+    '../../constants/perTheme': load('constants/perTheme.ts', {}),
     '../PixelIcon': { PixelIcon: 'PixelIcon' },
     './PressableScale': { PressableScale: 'PressableScale' },
     '../motion': { useReduceMotion: () => false },

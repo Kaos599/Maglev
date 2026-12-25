@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, type, touch } from '../../constants/theme';
+import { perTheme } from '../../constants/perTheme';
 import { FocusAnchor, sectionKey } from '../settings/settingsFocus';
 import { useFocusRing } from './useFocusRing';
 
@@ -43,7 +44,7 @@ export function SectionHeader({ title, actionLabel, onAction, trailing }: Sectio
   );
 }
 
-const makeStyles = (c: ThemeColors) =>
+const makeStyles = perTheme((c: ThemeColors) =>
   StyleSheet.create({
     row: {
       minHeight: touch.min,
@@ -63,4 +64,5 @@ const makeStyles = (c: ThemeColors) =>
     action: { minHeight: 20, justifyContent: 'center' },
     pressed: { opacity: 0.6 },
     actionText: { ...type.bodyStrong, fontSize: type.size.sm, color: c.accentText },
-  });
+  }),
+);

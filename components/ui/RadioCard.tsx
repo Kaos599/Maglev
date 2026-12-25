@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, touch, type } from '../../constants/theme';
+import { perTheme } from '../../constants/perTheme';
 import { PixelIcon, PixelIconName } from '../PixelIcon';
 import { PressableScale } from './PressableScale';
 
@@ -74,7 +75,7 @@ export function RadioCard({
   );
 }
 
-const makeStyles = (c: ThemeColors) =>
+const makeStyles = perTheme((c: ThemeColors) =>
   StyleSheet.create({
     card: {
       gap: spacing.md,
@@ -114,4 +115,5 @@ const makeStyles = (c: ThemeColors) =>
     },
     radioOn: { borderColor: c.accent },
     dot: { width: 8, height: 8, backgroundColor: c.accent },
-  });
+  }),
+);

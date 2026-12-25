@@ -4,6 +4,7 @@ import Animated from 'react-native-reanimated';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
+import { perTheme } from '../../constants/perTheme';
 import { IconButton } from './IconButton';
 import { ScreenTitleTrace } from '../debug/UiTraceHost';
 import { uiTraceOn } from '../../utils/debug/uiTrace';
@@ -124,7 +125,7 @@ function ScrollBody({ contentStyle, footer, scrollRef, children }: Pick<ScreenPr
 
 const scrollFill: StyleProp<ViewStyle> = { flex: 1 };
 
-const makeStyles = (c: ThemeColors) =>
+const makeStyles = perTheme((c: ThemeColors) =>
   StyleSheet.create({
     root: { flex: 1, backgroundColor: c.bg },
     fill: { flex: 1 },
@@ -134,4 +135,5 @@ const makeStyles = (c: ThemeColors) =>
     spacer: { flex: 1 },
     actions: { flexDirection: 'row', alignItems: 'center' },
     footer: { paddingHorizontal: spacing.lg, paddingVertical: spacing.md, gap: spacing.sm, borderTopWidth: 1, borderTopColor: c.border, backgroundColor: c.bg },
-  });
+  }),
+);

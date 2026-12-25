@@ -2,6 +2,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
+import { perTheme } from '../../constants/perTheme';
 import { PixelIcon, PixelIconName } from '../PixelIcon';
 import { PressableScale } from './PressableScale';
 import { ExperimentalTag } from './ExperimentalTag';
@@ -187,7 +188,7 @@ function ListRowBody({
   );
 }
 
-const makeStyles = (c: ThemeColors) =>
+const makeStyles = perTheme((c: ThemeColors) =>
   StyleSheet.create({
     row: {
       minHeight: 56,
@@ -218,4 +219,5 @@ const makeStyles = (c: ThemeColors) =>
     value: { ...type.body, fontSize: type.size.md, color: c.textMuted, maxWidth: '45%' },
     valueMeasureBox: { position: 'absolute', left: 0, top: 0, width: 2000, opacity: 0, flexDirection: 'row' },
     valueMeasure: { ...type.body, fontSize: type.size.md },
-  });
+  }),
+);
