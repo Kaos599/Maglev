@@ -4305,9 +4305,9 @@ def look_of_page(run):
     WebView can show a page dark at all: from 101 on (ALGORITHMIC_DARKENING)."""
     time.sleep(2)  # the page menu slides away
     look, version = page_tones(run.phone.raw_screen()), webview_in_use(run.phone)
+    run.check(min(look) > 0.002, 'the page can be read on screen: it has light and dark parts', '%.3f light, %.3f dark' % look)
     if run.phone.api >= 29 and version and int(version.split('.')[0]) >= 101:
         run.check(look[1] > 0.5, "the page is dark on screen in Maglev's dark theme", '%.3f light, %.3f dark' % look)
-        run.check(look[0] > 0.002, 'and its text is light, so it can be read', '%.3f light, %.3f dark' % look)
     return look
 
 
