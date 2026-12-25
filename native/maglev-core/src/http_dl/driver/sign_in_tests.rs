@@ -7,8 +7,10 @@ use crate::http_dl::sign_in::Asking;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
-/// "ann:secret".
-const GOOD: &str = "Basic YW5uOnNlY3JldA==";
+/// A word that stands nowhere else in what Maglev writes down, so finding it means that the password is there.
+const PASSWORD: &str = "Vq7RuneMothKiln";
+/// "ann:" and [`PASSWORD`], as the site gets it.
+const GOOD: &str = "Basic YW5uOlZxN1J1bmVNb3RoS2lsbg==";
 const FILE: &[u8] = b"the whole file";
 
 type Seen = Arc<Mutex<Vec<Option<String>>>>;
@@ -100,17 +102,30 @@ async fn a_waiting_download_goes_on_once_the_site_takes_the_password() {
     let dir = tmpdir("ok");
     let (port, _) = site(Duration::ZERO).await;
     let (d, id) = waiting(port, &dir, r#"{"segments":1}"#).await;
-    assert_eq!(answer(&d, &id, port, "secret").await.unwrap(), SignedIn { private: false });
+    assert_eq!(answer(&d, &id, port, PASSWORD).await.unwrap(), SignedIn { private: false });
     wait_for(&d, &id, State::Finished).await;
     assert_eq!(std::fs::read(dir.join("a.bin")).unwrap(), FILE);
     assert!(!holds_one(&d, &id), "a finished download holds no password");
     // Neither the list nor anything Maglev wrote down has it.
     d.save();
-    let mut texts = vec![Value::from(d.snapshots()).to_string()];
-    for f in std::fs::read_dir(&dir).unwrap().flatten().filter(|f| f.path().is_file()) {
-        texts.push(String::from_utf8_lossy(&std::fs::read(f.path()).unwrap()).into_owned());
+    let mut texts = vec![("the list".to_string(), Value::from(d.snapshots()).to_string())];
+    let mut folders = vec![dir.clone()];
+    while let Some(folder) = folders.pop() {
+        for f in std::fs::read_dir(&folder).unwrap().flatten().map(|f| f.path()) {
+            if f.is_dir() {
+                folders.push(f);
+            } else {
+                texts.push((f.display().to_string(), String::from_utf8_lossy(&std::fs::read(&f).unwrap()).into_owned()));
+            }
+        }
     }
-    assert!(texts.iter().all(|t| !t.contains("secret") && !t.contains("YW5u")));
+    let encoded = GOOD.strip_prefix("Basic ").unwrap();
+    // "YW5u" is how every value for this name begins.
+    for (place, text) in &texts {
+        for sign in [PASSWORD, encoded, GOOD, "YW5u"] {
+            assert!(!text.contains(sign), "{sign} is in {place}");
+        }
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -127,7 +142,7 @@ async fn a_refused_password_reaches_the_site_once_and_changes_nothing() {
     assert!(!holds_one(&d, &id));
     assert_eq!(seen.lock().iter().flatten().count(), 1);
     // The next tap is a new unlock, and may bring the right one.
-    answer(&d, &id, port, "secret").await.unwrap();
+    answer(&d, &id, port, PASSWORD).await.unwrap();
     wait_for(&d, &id, State::Finished).await;
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -138,7 +153,7 @@ async fn a_download_removed_while_the_site_checks_gets_nothing() {
     let (port, seen) = site(Duration::from_millis(600)).await;
     let (d, id) = waiting(port, &dir, r#"{"segments":1}"#).await;
     let (me, of) = (d.clone(), id.clone());
-    let sending = tokio::spawn(async move { answer(&me, &of, port, "secret").await });
+    let sending = tokio::spawn(async move { answer(&me, &of, port, PASSWORD).await });
     let t0 = Instant::now();
     while seen.lock().iter().flatten().count() == 0 {
         assert!(t0.elapsed() < Duration::from_secs(10));
@@ -157,12 +172,12 @@ async fn only_a_download_that_waits_for_a_sign_in_takes_one() {
     let (port, seen) = site(Duration::ZERO).await;
     let (d, id) = waiting(port, &dir, r#"{"segments":1}"#).await;
     let at = Asking { origin: format!("http://127.0.0.1:{port}"), realm: "Media".into() };
-    let plain = d.sign_in(&id, &at, "ann", "secret").await.unwrap_err();
+    let plain = d.sign_in(&id, &at, "ann", PASSWORD).await.unwrap_err();
     assert_eq!(plain.code, ErrorCode::InvalidArgument, "an address without encryption never gets one");
     assert_eq!(seen.lock().iter().flatten().count(), 0);
-    answer(&d, &id, port, "secret").await.unwrap();
+    answer(&d, &id, port, PASSWORD).await.unwrap();
     wait_for(&d, &id, State::Finished).await;
-    assert_eq!(d.sign_in(&id, &at, "ann", "secret").await.unwrap_err().code, ErrorCode::InvalidState);
+    assert_eq!(d.sign_in(&id, &at, "ann", PASSWORD).await.unwrap_err().code, ErrorCode::InvalidState);
     assert_eq!(d.sign_in_asking(&id).await.unwrap_err().code, ErrorCode::InvalidState);
     assert_eq!(d.sign_in_asking("no-such-id").await.unwrap_err().code, ErrorCode::NotFound);
     let _ = std::fs::remove_dir_all(&dir);
@@ -199,6 +214,6 @@ async fn a_download_from_private_browsing_says_so_with_the_answer() {
     let dir = tmpdir("private");
     let (port, _) = site(Duration::ZERO).await;
     let (d, id) = waiting(port, &dir, r#"{"segments":1,"stats":{"no_site":true}}"#).await;
-    assert_eq!(answer(&d, &id, port, "secret").await.unwrap(), SignedIn { private: true });
+    assert_eq!(answer(&d, &id, port, PASSWORD).await.unwrap(), SignedIn { private: true });
     let _ = std::fs::remove_dir_all(&dir);
 }
