@@ -1258,7 +1258,8 @@ object PlaylistQueue {
     /**
      * A file link or a link of unknown kind: probed, then added with the probe's name; a page that isn't a file is read
      * quietly. A page of a site the reader knows is read too when the probe gives an error, no answer, or JSON or a script
-     * ([ReaderSites]); when the page holds nothing, what the probe said stands: its error, or the file.
+     * ([ReaderSites]); when the page holds nothing, what the probe said stands: its error, or the file. A paywall, a missing
+     * page and a busy server are never read.
      */
     private fun runFile(c: Context, q: JSONObject, e: JSONObject, iterSnap: Map<String, Any?>) {
         val qid = q.getString("id")
@@ -1289,7 +1290,7 @@ object PlaylistQueue {
             }
             return
         }
-        if (readFirst) runVideo(c, q, e, quiet = true, iterSnap = iterSnap, instead = { addProbed(c, q, e, probe, signIn, iterSnap) })
+        if (readFirst) runVideo(c, q, e, quiet = true, iterSnap = iterSnap, instead = { addProbed(c, q, e, probe, signIn, iterSnap) }, file = true)
         else addProbed(c, q, e, probe, signIn, iterSnap)
     }
 
@@ -1392,9 +1393,10 @@ object PlaylistQueue {
      * A video page. For a playlist entry or a batch's video: read with the 90 s limit, pick by quality, check space, mark
      * `adding`, add under the lock. [quiet] is a batch link that was not a file and is read as a guess (20 s): a page with
      * no video there ends as `NOT_A_FILE_NO_VIDEO`, not as the page's own error, or with [instead] when the caller has
-     * something else to do with a link whose page holds nothing.
+     * something else to do with a link whose page holds nothing. [file]: the probe named a file, so [instead] adds it unless a
+     * video or sound is really found; a refusal or an error of the reader doesn't fail the entry or stop its site.
      */
-    private fun runVideo(c: Context, q: JSONObject, e: JSONObject, quiet: Boolean, iterSnap: Map<String, Any?>, instead: (() -> Unit)? = null) {
+    private fun runVideo(c: Context, q: JSONObject, e: JSONObject, quiet: Boolean, iterSnap: Map<String, Any?>, instead: (() -> Unit)? = null, file: Boolean = false) {
         val qid = q.getString("id")
         val eid = e.getString("id")
         val url = e.getString("url")
@@ -1444,9 +1446,9 @@ object PlaylistQueue {
             VideoSites.read(c, readUrl, holder, failedCopy, null, q.optString("signIn", VideoSites.SIGN_IN_AUTO), qid)
         } catch (x: VideoSites.VideoSitesException) {
             when {
-                timedOut.get() -> if (instead != null) nothing = true else update(c, qid, eid, settled = true) { _, y -> y.put("result", "timeout") }
-                x.code == VideoSites.CANCELLED -> Unit // Stop adding: the entry already says so
-                instead != null && !BatchRules.provesVideo(x.code) -> nothing = true
+                x.code == VideoSites.CANCELLED && !timedOut.get() -> Unit // Stop adding: the entry already says so
+                instead != null && (file || timedOut.get() || !BatchRules.provesVideo(x.code)) -> nothing = true
+                timedOut.get() -> update(c, qid, eid, settled = true) { _, y -> y.put("result", "timeout") }
                 // A guess at a page that isn't a known video site: any answer that doesn't prove a video is there is "no video".
                 quiet && !BatchRules.provesVideo(x.code) -> update(c, qid, eid, settled = true) { _, y -> y.put("result", "failed").put("code", "NOT_A_FILE_NO_VIDEO") }
                 x.code in STOPS_LIST -> if (batch) stopSite(c, qid, eid, x.code, x.site, x.source) else stopItself(c, qid, eid, x.code, x.site, x.source)
@@ -1486,7 +1488,7 @@ object PlaylistQueue {
         val option = if (quality == "audio") null else info?.let { VideoSiteInfo.pick(it, quality) }
         if (info == null || (audio == null && option == null)) {
             val noVideo = quiet && (info == null || info.options.isEmpty())
-            if (noVideo && instead != null) { instead(); return }
+            if (instead != null && (file || noVideo)) { instead(); return }
             update(c, qid, eid, settled = true) { _, y -> y.put("result", "failed").put("code", if (noVideo) "NOT_A_FILE_NO_VIDEO" else "SITE_NO_FORMAT") }
             return
         }

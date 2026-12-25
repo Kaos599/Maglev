@@ -59,11 +59,13 @@ object VideoJobs {
      * couldn't be saved, so the card stays and says so. [signIn] is `auto` or `off` (a job keeps nothing else: a card read
      * with "on" is saved as `auto`, so the job uses your account only for a listed site, after the site asks). [anyway]
      * is Download anyway on a card that showed "Not enough space": the job skips its own space check, and keeps that
-     * across a retry or a restart because it is saved with the job.
+     * across a retry or a restart because it is saved with the job. [file] is a file the server named while the card still
+     * read the page: it is saved with the job too, and added when the read finds no video or sound.
      */
     fun create(
         c: Context, url: String, title: String?, quality: String, cardHolder: String?, answer: String?, readAt: Long?,
         signIn: String? = null, anyway: Boolean = false, queued: Boolean = false, videoOnly: Boolean = false, audioOnly: Boolean = false,
+        file: QuickShareAdd.Info? = null,
     ): String? {
         val id = VideoWork.newId("job")
         val now = System.currentTimeMillis()
@@ -90,6 +92,7 @@ object VideoJobs {
         // Quality alone cannot distinguish Video from a share submitted before the post was read.
         if (videoOnly) j.put("videoOnly", true)
         if (audioOnly) j.put("audioOnly", true)
+        if (file != null) j.put("file", JSONObject().put("name", file.name ?: ""))
         capturePostVideo(j, answer)
         if (state == "adding") j.put("answer", answer).put("readAt", readAt)
         // A stale answer is read again past the 10-minute read cache.
@@ -390,6 +393,7 @@ object VideoJobs {
         } catch (e: VideoSites.VideoSitesException) {
             when {
                 e.code == VideoSites.CANCELLED && EngineHost.videoHeld(c, id) -> Unit
+                addKnownFile(c, id) -> Unit
                 timedOut.get() -> fail(c, id, VideoSites.READ_TIMEOUT)
                 // Nothing else kills a job's read, so a kill here is a read that went wrong: it still ends visibly.
                 e.code == VideoSites.CANCELLED -> fail(c, id, VideoSites.FAILED)
@@ -507,6 +511,8 @@ object VideoJobs {
         val quality = j.optString("quality", "best")
         val videoOnly = j.optBoolean("videoOnly")
         val audioOnly = j.optBoolean("audioOnly")
+        // Pictures are no video, so they never replace a file the server named.
+        if (info?.options.isNullOrEmpty() && addKnownFile(c, id)) return false
         // The default for a mixed post submitted without the chooser is to save all identifiable items.
         if (info != null && queuePost(info, quality, videoOnly, audioOnly)) {
             // A Stop Maglev since the read holds the job here, as at the add below: its photos aren't handed on.
@@ -516,7 +522,10 @@ object VideoJobs {
         val hold: Map<String, Any?> = if (j.optBoolean("queued")) mapOf("paused" to true, "queued" to true) else emptyMap()
         val (audio, option) = if (info == null) null to null
         else kindFor(info, quality, QuickSharePrefs.audio(c), QuickSharePrefs.videoQuality(c), videoOnly, audioOnly)
-        if (info == null || (audio == null && option == null)) { fail(c, id, "SITE_NO_FORMAT"); return false }
+        if (info == null || (audio == null && option == null)) {
+            if (!addKnownFile(c, id)) fail(c, id, "SITE_NO_FORMAT")
+            return false
+        }
         val transfer = TransferPage(url, result, info, postVideoAdmission(j, info), postVideoId(j) != null)
         val videoReceipt = if (audio != null) emptyMap() else transfer.videoReceipt()
         if (videoReceipt == null) { fail(c, id, VideoSites.VIDEO_UNAVAILABLE); return false }
@@ -578,6 +587,32 @@ object VideoJobs {
             CoverFetch.delete(c, cover)
         }
         return false
+    }
+
+    /**
+     * Ends a job whose read found no video or sound on the file the server had named to the card, when there was one: the add
+     * and its result are written under one lock, as in [add]. False when the job knows no file, or is gone. An add cut off
+     * before the job was deleted reads again, and the engine then knows the link.
+     */
+    private fun addKnownFile(c: Context, id: String): Boolean = synchronized(VideoWork.lock) {
+        val j = VideoWork.load(c, id) ?: return false
+        val file = j.optJSONObject("file") ?: return false
+        if (j.optString("state") !in BUSY) return false
+        if (EngineHost.videoAddHeld(c, id)) return true
+        val res = QuickShareAdd.addNamed(c, j.getString("url"), file.optString("name"), paused = j.optBoolean("queued"))
+        val code = res["code"] as? String
+        if (res["ok"] == true || code == DUPLICATE) {
+            // Posted before the delete, under the lock Cancel deletes under, so a cancelled job gets no notice.
+            if (code == DUPLICATE) notify(c, j, DUPLICATE, null)
+            VideoWork.delete(c, id)
+            newDownloadId(res)?.let { remember(id, it) }
+        } else {
+            val ended = code ?: VideoSites.FAILED
+            markFailed(j, ended)
+            VideoWork.save(c, j)
+            notify(c, j, ended, null)
+        }
+        true
     }
 
     /**
