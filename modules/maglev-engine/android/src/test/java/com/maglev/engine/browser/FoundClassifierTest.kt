@@ -907,6 +907,12 @@ class FoundClassifierTest {
         val file = rows("""{"u":"https://cdn.test/720.mp4","t":"video","m":"application/vnd.apple.mpegurl"}""").single()
         assertNull("a named file stays that file", file.stream)
         assertEquals("mp4", file.ext)
+        val pdf = rows("""{"u":"https://cdn.test/view?id=5","t":"pdf"}""").single()
+        assertEquals("a PDF by its type", listOf("document", "pdf", "application/pdf"), listOf(pdf.kind, pdf.ext, pdf.mime))
+        val app = rows("""{"u":"https://cdn.test/setup.exe","t":"pdf"}""").single()
+        assertTrue("an app called a PDF keeps its warning", app.installer && app.mime == null)
+        assertEquals("pdf", StreamSniff.parse("""{"n":"A","t":"d","u":"https://cdn.test/view?id=5"}""", "A")!!.media)
+        assertNull(StreamSniff.parse("""{"n":"A","t":"d","u":"blob:https://cdn.test/9"}""", "A"))
         assertTrue("a link takes no type from the page", rows("""{"u":"https://cdn.test/9921","t":"link","m":"application/dash+xml"}""").isEmpty())
     }
 

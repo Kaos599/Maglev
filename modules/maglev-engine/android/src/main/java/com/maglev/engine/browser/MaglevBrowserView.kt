@@ -120,6 +120,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     private val archiveHandoff = ArchiveHandoff()
     // Headers of recent page requests, for playlists found later by their response type (StreamSniff).
     private val recentHeaders = RecentRequestHeaders()
+    /** Addresses this page asked for with something sent along (POST and the like), normalized. Filled on WebView's threads. */
+    private val posted: MutableSet<String> = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<String, Boolean>())
     private val tracker = FoundTracker(askedAt = { recentHeaders.get(it)?.asked })
     // Numbers the page's requests, so Files can tell a main playlist from its qualities whatever is recognised first.
     private val requestsSeen = AtomicLong()
@@ -1920,6 +1922,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             newNonce()
             tracker.clear()
             recentHeaders.clear()
+            posted.clear()
             streamFound = false
             hlsSeen = false
             if (freshLoad) loadFailed = false
@@ -2260,6 +2263,10 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             if (!legacySniff && tracker.names(url, m.names)) scheduleFlush()
             return
         }
+        if (m.media == "pdf") {
+            onPdfLoaded(url, origin?.toString())
+            return
+        }
         if (m.media != null) {
             onMediaLoaded(url, m.media)
             return
@@ -2294,6 +2301,21 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         synchronized(sniffed) { if (sniffed.size < MAX_SNIFFED) sniffed.add(item) }
         val added = tracker.add(item)
         if (tracker.loadedAlone(url) || added) scheduleFlush()
+    }
+
+    /** A PDF that a viewer in the page fetched. Its address may not end in .pdf; the type is what the server answered. */
+    private fun onPdfLoaded(url: String, origin: String?) {
+        // The page sent something to get it (a form). Asking again without that gives another file, so it is no download.
+        val key = FoundClassifier.normalize(url) ?: return
+        if (loadFailed || key in posted) return
+        val seen = recentHeaders.get(url)
+        val referer = StreamSniff.refererFor(seen, origin, curUrl)
+        val ua = seen?.userAgent ?: currentUserAgent.takeIf { it.isNotEmpty() }
+        val c = FoundClassifier.classifyPage(url) ?: PageScan.PDF
+        val item = FoundClassifier.item(url, c, "page", curUrl, curTitle, mime = PageScan.PDF_MIME, referer = referer, userAgent = ua, noReferer = seen != null && referer == null, asked = seen?.asked) ?: return
+        // The page lists a load once, so Scan again needs its own copy.
+        synchronized(sniffed) { if (sniffed.size < MAX_SNIFFED) sniffed.add(item) }
+        if (tracker.add(item)) scheduleFlush()
     }
 
     private fun onScanReport(json: String) {
@@ -2895,6 +2917,9 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                             }
                         }
                     }
+                    if (!(request.method ?: "GET").equals("GET", ignoreCase = true) && posted.size < MAX_POSTED) {
+                        FoundClassifier.normalize(url)?.let { posted.add(it) }
+                    }
                     noteNetwork(url, request.requestHeaders, mainFrame = request.isForMainFrame)
                 }
             }
@@ -3141,6 +3166,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 newNonce()
                 tracker.clear()
                 recentHeaders.clear()
+                posted.clear()
                 mainRequests.expect(null)
                 loadFailed = true
                 // The bar must end on an error: nothing more arrives for a load that never got a page.
@@ -3578,6 +3604,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         const val BLOB_NOTE_WAIT_MS = 2000L
         /** Items StreamSniff keeps per page for Scan again. */
         const val MAX_SNIFFED = 100
+        /** How many addresses [posted] holds for one page. A page that sends to more is not one with a document on it. */
+        private const val MAX_POSTED = 256
 
         private const val PRIVACY_TAG = "MaglevBrowserView"
 
