@@ -14,7 +14,8 @@ import java.nio.channels.FileChannel
  * too, and Android closes the app. The sizes below are what Media3 1.11.1 allocates in `BoxParser.parseStbl` and
  * `Mp4Extractor.calculateAccumulatedSampleSizes`; LongPartTest compares them with what it really keeps.
  *
- * Fragmented MP4, WebM and MPEG-TS are read a piece at a time. Their index is empty or absent, so they always fit.
+ * Fragmented MP4, WebM and MPEG-TS are read a piece at a time. Their index lists nothing or is absent, so they always fit. Only a
+ * file made to do harm has a large index that lists nothing, and that one is held against the free memory too.
  */
 internal object Mp4IndexMemory {
     /** Bytes of memory: [opening] at most while Media3 reads the index, of which [open] stay until the file is closed. */
@@ -38,6 +39,9 @@ internal object Mp4IndexMemory {
     /** The same number while it is collected in a growing list of objects, twice when the track has edits. */
     private const val KEY_SCRATCH = 64L
 
+    /** The index of a file that is read a piece at a time is a few KB. Up to this much is opened without a look at the memory. */
+    private const val SMALL = 1024 * 1024L
+
     /** More boxes than any video has in front of its index and in it. A file made to be read forever has more. */
     private const val MAX_BOXES = 50_000
 
@@ -52,7 +56,7 @@ internal object Mp4IndexMemory {
      */
     fun whenItFits(file: FileChannel, read: () -> Unit) {
         val need = need(file)
-        if (need == null || need.open == 0L) return read()
+        if (need == null || (need.open == 0L && need.opening <= SMALL)) return read()
         synchronized(this) {
             if (!fits(need)) {
                 Log.w(TAG, "The index of a part doesn't fit in memory")

@@ -9,6 +9,7 @@ import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
+import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
@@ -44,6 +45,13 @@ class Mp4IndexMemoryTest {
 
     @Test(timeout = 60_000) fun anIndexOfEndlessBoxesIsRefusedSoon() {
         val f = file(box("moov", hostileTracks(200_000) + track(1_000)))
+        assertThrows(StreamMuxer.NoMemory::class.java) { open(f) { throw AssertionError("opened") } }
+    }
+
+    /** Media3 reads the whole index at once, also one that lists no pictures. This one is as large as all the memory there is. */
+    @Test fun aLargeIndexWithoutPicturesIsRefusedToo() {
+        val f = file(box("moov", claims = 0)) // 0: it goes on to the end of the file
+        RandomAccessFile(f, "rw").use { it.setLength(Runtime.getRuntime().maxMemory()) }
         assertThrows(StreamMuxer.NoMemory::class.java) { open(f) { throw AssertionError("opened") } }
     }
 
