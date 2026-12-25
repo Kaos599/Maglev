@@ -12,12 +12,14 @@
  * under a clear link or an empty box, or inside a component. The script walks everything painted at the finger, topmost
  * first, and takes the first real picture. A thin shade or words over it are part of many cards and don't matter. Anything
  * solid at the finger ends the walk (a header, a menu, a text field, a filled box, an advert), and so does a shade as large
- * as the page, which lies behind a dialog: what the person holds is then not the picture.
+ * as the page, which lies behind a dialog: what the person holds is then not the picture. Where the browser names no picture
+ * and no link is held, words at the finger end it too: they are there to be selected, whatever picture is behind them.
  *
  * A box that lets touches through (snow, a watermark, but also an advert) is left out by the browser's own answer, and
  * whether it is painted on top can't be read without changing the page. So it counts for nothing.
  *
- * The page is only read, never changed, and only on a long press: a touch notes where the finger came down, nothing more.
+ * The page is only read, never changed, and pictures are looked for only on a long press. A touch notes where the finger came
+ * down and the video there, which the page may cover or take out before the press is a long one.
  *
  * Channel: `window.ReactNativeWebView.postMessage` when it exists, else the page bridge `window.MaglevScan.report`
  * with the per-page nonce (see PageScan.kt). It calls preventDefault on `contextmenu` only when it found media,
@@ -92,7 +94,8 @@ const SOURCE = String.raw`
         return {
           docStack: un(D.elementsFromPoint), rootStack: un(w.ShadowRoot.prototype.elementsFromPoint),
           rootOf: un(N.getRootNode), contains: un(N.contains), type: get(N, 'nodeType'), parent: get(N, 'parentNode'),
-          words: get(N, 'textContent'),
+          first: get(N, 'firstChild'), next: get(N, 'nextSibling'), words: get(N, 'textContent'),
+          range: un(D.createRange), select: un(w.Range.prototype.selectNodeContents), lines: un(w.Range.prototype.getClientRects),
           tag: get(E, 'tagName'), space: get(E, 'namespaceURI'), shadow: get(E, 'shadowRoot'), slot: get(E, 'assignedSlot'),
           host: get(w.ShadowRoot.prototype, 'host'), attr: un(E.getAttribute), box: un(E.getBoundingClientRect),
           current: get(I, 'currentSrc'), wide: get(I, 'naturalWidth'), high: get(I, 'naturalHeight'), done: get(I, 'complete'),
@@ -147,8 +150,10 @@ const SOURCE = String.raw`
       return m ? parseFloat(m[1]) / (m[2] ? 100 : 1) : 1;
     }
 
-    // How solid the colour of a box is, with its gradients. A gradient counts as its clearest part.
+    // How solid the colour of a box is, with its gradients. A gradient counts as its clearest part. Frosted glass is solid:
+    // nobody can tell what is behind it.
     function paintOf(css) {
+      if (/blur\((?!0px)/.test(css('backdrop-filter'))) return 1;
       if (css('background-clip') === 'text') return 0;
       var a = alphaOf(css('background-color')), image = css('background-image'), least = 1;
       if (image && image !== 'none' && image.indexOf('url(') < 0) {
@@ -158,18 +163,44 @@ const SOURCE = String.raw`
       return a;
     }
 
+    // The element this one sits in on the screen, null at the top: a component's own box counts, not only the page's.
+    function outer(el) {
+      var p = dom.slot(el) || dom.parent(el);
+      if (p && dom.type(p) === 11) p = dom.host(p);
+      return p && dom.type(p) === 1 ? p : null;
+    }
+
     // How much of an element shows: its own opacity and that of everything it sits in.
     function shownOf(el, css) {
       if (css('visibility') !== 'visible') return 0;
-      var o = 1, at = el, p, v;
-      for (var i = 0; at && dom.type(at) === 1 && i < 300; i++) {
+      var o = 1, v;
+      for (var at = el, i = 0; at && i < 300; at = outer(at), i++) {
         v = parseFloat(at === el ? css('opacity') : dom.css(at)('opacity'));
         if (v < 1) o *= v;
         if (o < 0.1) return 0;
-        p = dom.slot(at) || dom.parent(at);
-        at = p && dom.type(p) === 11 ? dom.host(p) : p;
       }
       return o;
+    }
+
+    function inLink(el) {
+      for (var at = el, i = 0; at && i < 300; at = outer(at), i++) {
+        if (s(dom.tag(at)).toUpperCase() === 'A' && (dom.attr(at, 'href') !== null || dom.attr(at, 'xlink:href') !== null)) return true;
+      }
+      return false;
+    }
+
+    // Whether the element has words of its own at the point, or is a box to write in. A few pixels around a line count too:
+    // between two lines is still the text.
+    function wordsAt(el, x, y) {
+      var edit = dom.attr(el, 'contenteditable'), range, lines, i;
+      if (edit !== null && edit !== 'false') return true;
+      for (var n = dom.first(el); n; n = dom.next(n)) {
+        if (dom.type(n) !== 3 || !/\S/.test(s(dom.words(n)))) continue;
+        dom.select(range = range || dom.range(document), n);
+        lines = dom.lines(range);
+        for (i = 0; i < lines.length; i++) if (inBox(lines[i], x, y, 4)) return true;
+      }
+      return false;
     }
 
     // ::before and ::after are painted by the page's styles and have no box to ask for, so what they paint counts everywhere.
@@ -233,7 +264,7 @@ const SOURCE = String.raw`
 
     // The picture the person sees at the point, or null when that is no picture. m is the one the browser names, if any.
     function pictureAt(layers, m, x, y) {
-      var left = 1, sheet = 1, linkWords = false;
+      var left = 1, sheet = 1, linkWords = false, selects = !m && !!layers.length && !inLink(layers[0]);
       function hides(cover, box) {
         left *= 1 - cover;
         if (pageSized(box)) sheet *= 1 - cover;
@@ -242,6 +273,7 @@ const SOURCE = String.raw`
       for (var i = 0; i < layers.length; i++) {
         var el = layers[i], tag = s(dom.tag(el)).toUpperCase(), svg = /svg$/.test(s(dom.space(el))), css = dom.css(el), shown = shownOf(el, css);
         if (!shown) continue;
+        if (selects && wordsAt(el, x, y)) return null;
         var box = dom.box(el), src = '';
         if (hides(shown * Math.max(extraOf(el, '::before'), extraOf(el, '::after')), box)) return null;
         if (m && mediaOf(el) === m) return linkWords && pageSized(box) ? null : { el: m, src: '' };
@@ -301,7 +333,13 @@ const SOURCE = String.raw`
           if (!p) return null;
           m = p.el; src = p.src;
         } else if (!dom && m && m.tagName === 'IMG' && m !== mediaOf(t)) return null;
-        if (!m) return null;
+        return m ? hitOf(m, src) : null;
+      } catch (e) { return null; }
+    }
+
+    // What the app is told about a picture or a video. src is the address the look found, '' for the element's own.
+    function hitOf(m, src) {
+      try {
         var link = m.closest ? m.closest('a[href]') : null;
         var o = { type: TYPE, kind: 'image', src: '', pageUrl: location.href };
         if (m.tagName === 'VIDEO') {
@@ -337,9 +375,9 @@ const SOURCE = String.raw`
 
     function drop() { if (timer) { clearTimeout(timer); timer = 0; } down = held = last = null; }
 
-    // What the touch holds, looked for once, when the touch has become a long press.
+    // What the touch holds: the video it came down on, or what is looked for once, when the touch has become a long press.
     function look() {
-      if (down) { var t = down; down = null; held = hitFor(t, sx, sy); }
+      if (down) { var t = down; down = null; held = held || hitFor(t, sx, sy); }
       return held;
     }
 
@@ -366,6 +404,8 @@ const SOURCE = String.raw`
         sx = e.touches[0].clientX; sy = e.touches[0].clientY;
         down = e.target;
         timer = setTimeout(function () { timer = 0; last = last || look(); if (last) send(last); }, 550);
+        var m = find(down, sx, sy);
+        if (m && m.tagName === 'VIDEO') held = hitOf(m, '');
       } catch (x) {}
     }, { capture: true, passive: true });
 

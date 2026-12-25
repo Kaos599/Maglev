@@ -200,7 +200,12 @@ function heldPictures(M, S) {
   finds('an overlay with no opacity hides nothing', PIN, (p) => [card(p), p.el('div', FULL, { z: 2, css: { opacity: '0' } }, p.el('div', FULL, { css: { 'background-color': 'rgb(255, 255, 255)' } }))]);
   for (const tag of ['canvas', 'input', 'video-not-one']) over('a ' + tag + ' whose content nobody can tell', null, (p, kind) => [kind(p), p.el(tag, FULL, { z: 2 })]);
   over('a shade beside the link, as in a picture grid', PIN, (p, kind) => [kind(p), p.el('div', FULL, { z: 2, css: { 'background-color': 'rgba(0, 0, 0, 0.5)' } })]);
-  over('words beside the link, as on a news card', PIN, (p, kind) => [kind(p), p.el('div', FULL, { z: 2 }, p.text('Ten easy dinners', [60, 90, 100, 20]))]);
+  // With no link held the browser starts a text selection there. A background picture must not take that away; over a real
+  // picture the page's own long press was already stopped before backgrounds were looked at.
+  const beside = (kind) => (p) => [kind(p), p.el('div', FULL, { z: 2 }, p.text('Ten easy dinners', [60, 90, 100, 20]))];
+  finds('words beside the link, as on a news card, over a picture', PIN, beside(card));
+  none('words beside the link, over a background picture: the words', beside(painted));
+  finds('next to those words: the background picture', PIN, beside(painted), 100, 200);
   over('a filled box with no mark of a dialog', null, (p, kind) => [kind(p), p.el('div', PAGE, { z: 5, css: SOLID })]);
 
   // ---- a dialog or a frame over it
@@ -305,6 +310,12 @@ function heldPictures(M, S) {
     for (const y of [100, 405]) mouse.listeners.contextmenu({ target: mouse.document.constructor.prototype.elementsFromPoint.call(mouse.document, 100, y)[0], clientX: 100, clientY: y, preventDefault: () => stopped++ });
     check('a long press on words after one on a picture: nothing', stopped === 1, stopped);
   }
+  {
+    // A player lays its own signs over a held video, and a feed may take the video out. The touch was on the video.
+    const film = (p, found) => [(found.box = p.el('div', FULL, {}, p.el('video', FULL, { at: { src: 'https://v.test/a.mp4' } }))), ...[1, 2, 3, 4].map((z) => (found.top = p.el('div', FULL, { z })))];
+    rests('a video, when a player lays signs over it while the finger rests', 'https://v.test/a.mp4', film, (found) => { for (let i = 0; i < 6; i++) found.top._kids.push(Object.assign(Object.create(Object.getPrototypeOf(found.top)), found.top, { _kids: [], _parent: found.top })); });
+    rests('a video that the page takes out while the finger rests', 'https://v.test/a.mp4', film, (found) => { found.box._kids = []; });
+  }
   // On a phone the page may keep such a layer after the first touch, so the next hold starts with it.
   finds('a shade over the picture in the same link', PIN, (p) => [link(p, FULL, {}, pic(p), p.el('div', FULL, { css: { 'background-color': 'rgba(0, 0, 0, 0.6)' } }))]);
   finds('words over the picture in the same link', PIN, (p) => [link(p, FULL, {}, pic(p), p.el('div', FULL, {}, p.text('Ten easy dinners', [60, 90, 100, 20])))]);
@@ -333,13 +344,14 @@ function heldPictures(M, S) {
   check('the browser\'s own long press gives it too', kept === 1);
   check('no style of the page is ever changed', calm.writes === 0 && !/setProperty|removeProperty|removeAttribute|setAttribute|\.style\b/.test(S.mediaHitScript('')), calm.writes);
   for (const [what, build] of [['a blank spot', () => []], ['a covered picture', card]]) {
-    const page = start(fakePage((p) => [build(p)].flat()));
+    const page = fakePage((p) => [build(p)].flat()), styleOf = page.window.getComputedStyle;
+    let styles = 0;
+    page.window.getComputedStyle = (...a) => { styles++; return styleOf(...a); };
+    start(page);
     const target = page.document.elementsFromPoint(100, 100)[0];
-    let read = 0;
-    for (const k of ['closest', 'getAttribute']) { const f = target[k]; target[k] = function (...a) { read++; return f.apply(this, a); }; }
     page.looks = 0;
     page.listeners.touchstart({ target, touches: [{ clientX: 100, clientY: 100 }] });
-    check('a touch on ' + what + ' reads nothing of the page', page.looks === 0 && page.boxes === 0 && read === 0, [page.looks, page.boxes, read]);
+    check('a touch on ' + what + ' asks once what is there, for a video, and reads no style or box', page.looks === 1 && page.boxes === 0 && styles === 0, [page.looks, page.boxes, styles]);
     page.window.__maglevMediaHit();
     check('a long press on ' + what + ' looks once', page.boxes > 0, page.boxes);
   }
@@ -382,11 +394,15 @@ function heldPictures(M, S) {
   // Android names a picture or a link held directly. Only then, or when it names nothing, is the page script asked:
   // a link takes a picture from it (requestLinkDetails), a bare spot opens a menu for a picture or a video (askMediaHit).
   const NATIVE = 'Android\'s own picture';
+  // The page's own long press goes on (free) only when there is no hit: that is when words can be selected.
+  let free;
   const menu = (build, x = 90, y = 150) => {
     const page = start(fakePage(build));
     const held = page.document.elementsFromPoint(x, y)[0];
     if (held.closest('img')) return NATIVE;
     const hit = hold(page, x, y);
+    free = true;
+    page.listeners.contextmenu({ target: held, clientX: x, clientY: y, preventDefault: () => { free = false; } });
     const picture = hit && hit.kind === 'image' ? hit.url : null;
     if (held.closest('a[href]')) return picture ? 'link with ' + picture : 'link';
     return hit && hit.kind === 'video' ? 'video' : picture || 'no menu';
@@ -410,6 +426,46 @@ function heldPictures(M, S) {
   opens('a shade on a card in a clear layer as large as the page', PIN, (p) => [pic(p), p.el('div', PAGE, { z: 2 }), p.el('div', FULL, { z: 3, css: { 'background-color': 'rgba(0, 0, 0, 0.6)' } })]);
   opens('a video under a clear layer', 'video', (p) => [p.el('video', FULL, { at: { src: 'https://v.test/a.mp4' } }), p.el('div', FULL, { z: 2 })]);
   opens('blank page', 'no menu', () => []);
+  const FROST = { 'background-color': 'rgba(255, 255, 255, 0.8)', 'backdrop-filter': 'blur(12px)' };
+  opens('a link in a frosted header', 'link', (p) => [pic(p), p.el('header', BAR, { z: 5, css: FROST }, link(p, [50, 130, 80, 40], { z: 6 }, words(p)))]);
+  opens('the blank part of a frosted header', 'no menu', (p) => [pic(p), p.el('header', BAR, { z: 5, css: FROST })]);
+  opens('a header frosted by its ::before', 'no menu', (p) => [pic(p), p.el('header', BAR, { z: 5, before: { content: '""', ...FROST } })]);
+  opens('a frost that is off', PIN, (p) => [pic(p), p.el('div', FULL, { z: 5, css: { ...FROST, 'backdrop-filter': 'blur(0px)' } })]);
+  opens('a login box over the page, its colour on a layer behind it', 'no menu', (p) => [pic(p), p.el('div', PAGE, { z: 4, css: SOLID }), p.el('div', PAGE, { z: 5 }, words(p))]);
+  opens('a solid bar that is a little see-through as a whole', 'no menu', (p) => [pic(p), p.el('div', BAR, { z: 5, css: { ...SOLID, opacity: '0.95' } })]);
+  opens('a header at 0.9', 'no menu', (p) => [pic(p), p.el('header', BAR, { z: 5, css: { 'background-color': 'rgba(255, 255, 255, 0.9)' } })]);
+  opens('a clear link on a solid layer beside it', 'link', (p) => [pic(p), p.el('div', BAR, { z: 4, css: SOLID }), link(p, [50, 130, 80, 40], { z: 6 })]);
+  opens('a clear link over a background picture', 'link with ' + PIN, (p) => [painted(p)]);
+  opens('a frame over a picture', 'no menu', (p) => [pic(p), p.el('iframe', FULL, { z: 2 })]);
+  opens('the still picture a page lays over its video', DOG, (p) => [p.el('video', FULL, { at: { src: 'https://v.test/a.mp4' } }), pic(p, DOG, FULL, { z: 1 }), p.el('div', FULL, { z: 2 })]);
+  const deep = (p, ...top) => [pic(p), ...[1, 2, 3, 4, 5, 6, 7, 8].map((z) => p.el('div', FULL, { z })), ...top];
+  opens('a picture under many clear layers', PIN, (p) => deep(p));
+  opens('a video under a solid box', 'video', (p) => [p.el('video', FULL, { at: { src: 'https://v.test/a.mp4' } }), p.el('div', FULL, { z: 2, css: SOLID })]);
+
+  // ---- words on a background picture can be selected: no menu, and the page's own long press is left alone
+  const TOP = [0, 0, 400, 500], SAID = [20, 130, 300, 40];
+  const says = (p, more = {}, ...kids) => p.el('p', SAID, { z: 3, ...more }, p.text('Words a person wants to copy', SAID), ...kids);
+  const shaded = (p, ...kids) => p.el('div', TOP, { css: { 'background-color': 'rgba(0, 0, 0, 0.6)' } }, ...kids);
+  const selects = (name, build, x, y) => { opens(name, 'no menu', build, x, y); check('and the words can be selected', free); };
+  selects('a paragraph on a section with a background picture', (p) => [p.el('section', TOP, { css: bg(PIN) }, says(p))]);
+  selects('the same under a shade', (p) => [p.el('section', TOP, { css: bg(PIN) }, shaded(p, says(p)))]);
+  selects('a quote card', (p) => [p.el('div', [20, 20, 320, 300], { css: bg(PIN) }, says(p))]);
+  selects('words straight in the box with the background', (p) => [p.el('div', TOP, { css: bg(PIN) }, p.text('Words', SAID))]);
+  selects('bold words in a paragraph', (p) => [p.el('section', TOP, { css: bg(PIN) }, p.el('p', SAID, {}, p.el('b', SAID, {}, p.text('Words', SAID))))]);
+  selects('between two lines of a paragraph', (p) => [p.el('section', TOP, { css: bg(PIN) }, p.el('p', [20, 120, 300, 60], {}, p.text('One', [20, 128, 200, 19]), p.text('Two', [20, 153, 200, 19])))]);
+  selects('a paragraph inside a component', (p) => [p.el('section', TOP, { css: bg(PIN) }, p.shadow(p.el('x-quote', SAID), false, says(p)))]);
+  selects('a paragraph on a background as large as the page', (p) => [p.el('main', PAGE, { css: bg(PIN) }, says(p))]);
+  selects('a paragraph on a section, with a hidden tracking picture under the finger', (p) => [p.el('section', TOP, { css: bg(DOG) }, pic(p, PIN, FULL, CLEAR), says(p))]);
+  selects('a paragraph with a picture far below it, which the browser does not name', (p) => deep(p, says(p, { z: 9 })));
+  selects('a box to write in', (p) => [p.el('section', TOP, { css: bg(PIN) }, p.el('div', [20, 60, 300, 200], { z: 3, at: { contenteditable: 'true' } }, p.text('x', [20, 60, 30, 20])))]);
+  opens('the gap in that section: its background picture', PIN, (p) => [p.el('section', TOP, { css: bg(PIN) }, says(p))], 90, 300);
+  opens('hidden words on it', PIN, (p) => [p.el('section', TOP, { css: bg(PIN) }, says(p, CLEAR))]);
+  opens('a box marked as not to write in', PIN, (p) => [p.el('section', TOP, { css: bg(PIN) }, p.el('div', FULL, { z: 3, at: { contenteditable: 'false' } }))]);
+  opens('a paragraph over a picture, as before', PIN, (p) => [pic(p, PIN, TOP), says(p)]);
+  // A link keeps its own menu, and its words are not selected by a long press.
+  opens('words in a link on a background picture', 'link with ' + PIN, (p) => [p.el('section', TOP, { css: bg(PIN) }, link(p, SAID, { z: 3 }, says(p)))]);
+  opens('a link around a card with a background picture and words', 'link with ' + PIN, (p) => [link(p, TOP, { css: bg(PIN) }, says(p))]);
+  opens('the same link around a component', 'link with ' + PIN, (p) => [link(p, TOP, { css: bg(PIN) }, p.shadow(p.el('x-quote', SAID, { z: 3 }), false, says(p)))]);
 
   // ---- open shadow roots
   finds('picture and overlay in an open shadow root', PIN, (p) => [p.shadow(p.el('pin-card', FULL), false, pic(p), link(p))]);
