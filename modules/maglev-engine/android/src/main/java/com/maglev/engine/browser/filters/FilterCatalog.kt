@@ -53,7 +53,7 @@ object FilterCatalog {
         // EasyList's Adblock Warning Removal List: hides "turn off your ad blocker" walls, so sites that detect the blocker
         // stop nagging. Its combined text is built by the EasyList project and has no copy on GitHub to fall back to.
         FilterList("anti-adblock", "https://easylist-downloads.adblockplus.org/antiadblockfilters.txt", "standard", true, null, 1_200),
-        FilterList("hagezi-pro", "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/pro.txt", "standard", false, GitHubSource("hagezi/dns-blocklists", "main", "adblock/pro.txt"), 90_000),
+        FilterList("hagezi-pro", "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/pro.txt", "standard", true, GitHubSource("hagezi/dns-blocklists", "main", "adblock/pro.txt"), 90_000),
         // Maglev's own rules (sign-in pop-ups, "open in app" banners). Untrusted like every list outside [trustedIds]: plain network and cosmetic rules.
         // Only the APK carries it, so its rules are the ones reviewed and released with the app; it changes with app updates.
         FilterList("maglev-fixes", "https://github.com/Kaos599/Maglev/blob/main/modules/maglev-engine/filters/maglev-fixes.txt", "standard", true, null, 5, refresh = false),

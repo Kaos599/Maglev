@@ -3141,7 +3141,7 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | uBlock Origin quick fixes | Built in | Applies same-day fixes for sites that the other lists break. Default: On. |
 | Adblock Warning Removal List | Built in | Turns off the “turn off your ad blocker” walls some sites show. Default: On. |
 | Maglev fixes | Built in | Catches sign-in pop-ups and open-in-app banners that other lists miss. Default: On. |
-| HaGeZi Pro: trackers and telemetry | Built in | Blocks tracking, telemetry and ad servers that DNS blockers catch. Default: Off. Turn it on if you want extra DNS-level tracking coverage beyond the built-in lists. |
+| HaGeZi Pro: trackers and telemetry | Built in | Blocks tracking, telemetry and ad servers that DNS blockers catch. Default: On. |
 | StevenBlack hosts | Built in | Adds a large hosts list of ad and malware addresses. Default: Off. Turn it on if you want extra coverage beyond the built-in lists. |
 | Malware | Malware | The Malware group of uBlock Origin lists, for sites that spread scams, phishing and malicious downloads. |
 | Multipurpose | Multipurpose | The Multipurpose group of general hosts lists that block ad and tracking servers. |
