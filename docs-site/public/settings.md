@@ -1,8 +1,8 @@
 # Maglev settings reference
 
-_Complete index of all 39 Settings screens and 245 options in Maglev for Android, with plain-English explanations and defaults._
+_Complete index of all 39 Settings screens and 246 options in Maglev for Android, with plain-English explanations and defaults._
 
-Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 245 options across 39 screens.
+Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 246 options across 39 screens.
 
 ## About
 
@@ -65,6 +65,7 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | Speed totals | General | Shows total download and upload speed above your transfers, with Pause all. Default: Off. |
 | Tabs | General | Chooses which tabs appear in the bar and their order; Transfers and Settings always show. Default: Feeds is hidden. The Assistant tab only appears while the Assistant is on in Settings. |
 | Reorder tabs | General | Opens a sheet where you move tabs up or down to change their order. |
+| Show tab names | General | Shows the name under each icon in the bottom bar. When off, the bar shows icons only and is lower. Default: On. With names off, hold a tab to see its name. |
 | App icon | General | Picks the launcher icon Maglev uses on your home screen. Default: Teal. Android only; the change appears after you leave Maglev. |
 | Swipe to pause or remove | General | Lets you swipe a download right to pause or resume it, or left to remove it from the list. Default: On. Removing a download from the list keeps its files. |
 | Vibration | General | Turns short buzzes on taps, on downloads that start and on downloads that finish on or off. Default: On. Notification vibration is set in Android settings instead. |

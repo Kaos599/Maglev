@@ -69,6 +69,11 @@ appearance-swipe-actions:
     remove it from the list.
   default: On
   when: Removing a download from the list keeps its files.
+appearance-tab-names:
+  summary: Shows the name under each icon in the bottom bar. When off, the bar
+    shows icons only and is lower.
+  default: On
+  when: With names off, hold a tab to see its name.
 appearance-tabs:
   summary: Chooses which tabs appear in the bar and their order; Transfers and
     Settings always show.

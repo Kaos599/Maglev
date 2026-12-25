@@ -2,7 +2,7 @@
 
 _Tour every tab in Maglev on Android, learn what Transfers, Browser, Search, and Settings do, and see how to customize tabs and search any setting._
 
-Maglev organizes everything into a bottom tab bar. You can hide or reorder tabs in **Settings → Appearance → Tabs**.
+Maglev organizes everything into a bottom tab bar. You can hide or reorder tabs in **Settings → Appearance → Tabs**, or turn off **Show tab names** there for a lower bar with icons only.
 
     ![The Settings tab: the search box, the battery notice, About 1.7, Updates, Stats, Tips, and the General rows starting with Appearance and Assistant.](/maglev/docs/screens/find-your-way-01-settings.webp)
 
@@ -23,4 +23,4 @@ Maglev organizes everything into a bottom tab bar. You can hide or reorder tabs 
 
 Open **Settings** and use the search box at the top. Type a word like `folder`, `vpn`, `battery`, or `font` and tap the result to jump straight to that row.
 
-All 240 options are listed on one page in [All settings](/maglev/docs/settings).
+All 246 options are listed on one page in [All settings](/maglev/docs/settings).

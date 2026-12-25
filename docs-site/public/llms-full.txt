@@ -1027,6 +1027,8 @@ The body copy and long text stay in Inter for readability.
 
 **Tabs** decides which bottom tabs are visible. **Reorder tabs** changes their order. Hiding a tab does not delete anything; its features stay reachable from other screens.
 
+**Show tab names** is on by default. Turn it off to show icons only in a lower bar, which leaves a little more room for your lists. Hold a tab to see its name. Screen readers still say every name.
+
 Feeds is hidden by default on new installs, while Browser takes its place. Turn either one on or off at any time.
 
 ---
@@ -2945,9 +2947,9 @@ One row lists the ways to support the app. Maglev is free and has no ads.
 
 URL: https://harshdayal.dev/maglev/docs/settings
 
-Complete index of all 39 Settings screens and 245 options in Maglev for Android, with plain-English explanations and defaults.
+Complete index of all 39 Settings screens and 246 options in Maglev for Android, with plain-English explanations and defaults.
 
-Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 245 options across 39 screens.
+Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 246 options across 39 screens.
 
 ## About
 
@@ -3010,6 +3012,7 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | Speed totals | General | Shows total download and upload speed above your transfers, with Pause all. Default: Off. |
 | Tabs | General | Chooses which tabs appear in the bar and their order; Transfers and Settings always show. Default: Feeds is hidden. The Assistant tab only appears while the Assistant is on in Settings. |
 | Reorder tabs | General | Opens a sheet where you move tabs up or down to change their order. |
+| Show tab names | General | Shows the name under each icon in the bottom bar. When off, the bar shows icons only and is lower. Default: On. With names off, hold a tab to see its name. |
 | App icon | General | Picks the launcher icon Maglev uses on your home screen. Default: Teal. Android only; the change appears after you leave Maglev. |
 | Swipe to pause or remove | General | Lets you swipe a download right to pause or resume it, or left to remove it from the list. Default: On. Removing a download from the list keeps its files. |
 | Vibration | General | Turns short buzzes on taps, on downloads that start and on downloads that finish on or off. Default: On. Notification vibration is set in Android settings instead. |
@@ -3397,7 +3400,7 @@ URL: https://harshdayal.dev/maglev/docs/start/find-your-way
 
 Tour every tab in Maglev on Android, learn what Transfers, Browser, Search, and Settings do, and see how to customize tabs and search any setting.
 
-Maglev organizes everything into a bottom tab bar. You can hide or reorder tabs in **Settings → Appearance → Tabs**.
+Maglev organizes everything into a bottom tab bar. You can hide or reorder tabs in **Settings → Appearance → Tabs**, or turn off **Show tab names** there for a lower bar with icons only.
 
 ## Tabs
 
@@ -3414,7 +3417,7 @@ Maglev organizes everything into a bottom tab bar. You can hide or reorder tabs 
 
 Open **Settings** and use the search box at the top. Type a word like `folder`, `vpn`, `battery`, or `font` and tap the result to jump straight to that row.
 
-All 240 options are listed on one page in [All settings](/maglev/docs/settings).
+All 246 options are listed on one page in [All settings](/maglev/docs/settings).
 
 ---
 
