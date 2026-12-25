@@ -1354,7 +1354,7 @@ object FilterStore {
         downloading = downloading + remote
         pool.execute {
             try {
-                runFetch(e, ids, kind, user)
+                runFetch(e, ids, kind, user, byHand = user || again)
             } catch (t: Throwable) {
                 abortFetch(e, t)
             }
@@ -1395,9 +1395,10 @@ object FilterStore {
 
     /**
      * Fetches [ids] into `staging-<e>`, checks each, and compiles them with the texts in use when any passed. Every
-     * step first checks that [e] is still the current epoch: a switch gives the job up.
+     * step first checks that [e] is still the current epoch: a switch gives the job up. [user]: these lists were just
+     * switched on. [byHand]: that, or Update now asked for them.
      */
-    private fun runFetch(e: Long, ids: Set<String>, kind: String, user: Boolean = false): FetchOutcome {
+    private fun runFetch(e: Long, ids: Set<String>, kind: String, user: Boolean = false, byHand: Boolean = user): FetchOutcome {
         val c = app ?: return FetchOutcome().also { it.stale = true }
         val o = FetchOutcome()
         val staging = File(root(c), "staging-$e")
@@ -1443,7 +1444,7 @@ object FilterStore {
                 }
                 Log.w(TAG, "$id: the text set aside is damaged; it needs a download")
                 synchronized(lock) { loseTextLocked(id) }
-                if (!mayDownloadAside(user)) {
+                if (!mayDownloadAside(byHand)) {
                     synchronized(lock) { if (id in kept) waiting = waiting + id }
                     continue
                 }
