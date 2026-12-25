@@ -8,6 +8,7 @@ import android.graphics.Rect
 import android.view.Gravity
 import android.view.View
 import android.view.ViewTreeObserver
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.CheckBox
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
@@ -22,6 +23,16 @@ class PostChoices(
     val previews: PostPreviews<Bitmap>,
 )
 
+/** These buttons are drawn as plain text, so a screen reader is told what they are. */
+private fun TextView.spokenAsButton() {
+    accessibilityDelegate = object : View.AccessibilityDelegate() {
+        override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+            super.onInitializeAccessibilityNodeInfo(host, info)
+            info.className = "android.widget.Button"
+        }
+    }
+}
+
 /** Keep focus and scroll position while ticks change. Only visible cells ask for a picture. */
 class PostPicker(
     context: Context,
@@ -32,7 +43,7 @@ class PostPicker(
     private fun dp(n: Int) = (resources.displayMetrics.density * n).toInt()
     private val available = post.tiles.count { it.selectable }
     private val count = TextView(context)
-    private val bulk = TextView(context)
+    private val bulk = TextView(context).apply { spokenAsButton() }
     private val checks = mutableMapOf<PostTile, CheckBox>()
     private val strip = LinearLayout(context)
     private val viewport = HorizontalScrollView(context)
@@ -80,6 +91,7 @@ class PostPicker(
         minHeight = dp(48)
         setTextColor(palette.accent)
         isFocusable = true
+        spokenAsButton()
     }
 
     private fun showPage(start: Int) {
