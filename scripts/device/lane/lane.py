@@ -4852,12 +4852,13 @@ def own_certificate(names):
 
 
 # The page tells the server where its boxes are and what they hold, so nothing has to be read from a protected screen.
+# Not with sendBeacon: Maglev's ad blocker refuses the beacons a frame of another site sends, as its lists tell it to.
 SIGN_IN_PAGE = '''<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>%(title)s</title>
 <style>body{margin:0;font:18px sans-serif}input,button{display:block;box-sizing:border-box;width:90%%;height:46px;margin:6px 5%%;font-size:18px}iframe{display:block;border:0;width:100%%;height:180px;background:#dde}</style>
 %(body)s<script>(function(){var last='';function by(i){return document.getElementById(i)}
 function say(what){var v=window.visualViewport||{offsetTop:0,offsetLeft:0,scale:1},o={doc:%(doc)d,what:what,wide:innerWidth,framed:top!==self,at:{}};
 ['user','word','again','go','frame'].forEach(function(i){var e=by(i);if(!e)return;var r=e.getBoundingClientRect();o.at[i]=[(r.left-v.offsetLeft)*v.scale,(r.top-v.offsetTop)*v.scale,r.width*v.scale,r.height*v.scale];if('value' in e&&i!=='go')o[i]=e.value});
-o.box=(document.activeElement||{}).id||'';navigator.sendBeacon('/say',JSON.stringify(o))}
+o.box=(document.activeElement||{}).id||'';fetch('/say',{method:'POST',body:JSON.stringify(o),keepalive:true}).catch(function(){})}
 addEventListener('focusin',function(){setTimeout(function(){say('focus')},50)});addEventListener('load',function(){say('load')});
 setInterval(function(){var now=JSON.stringify(['user','word','again'].map(function(i){return(by(i)||{}).value}).concat(innerHeight));if(now!==last){last=now;say('holds')}},300)})()</script>'''
 BOXES = '''<form method="post" action="%s"><input id="user" name="user" autocomplete="username" autocapitalize="none" placeholder="User name">
@@ -4917,14 +4918,15 @@ class SignInSite:
     def base(self, host=SHOP):
         return 'https://%s:%d' % (host, self.port)
 
-    def page(self, host, path, title, body):
+    def page(self, host, path, title, body, lane=''):
         with self.lock:
             doc = len(self.docs)
-            self.docs.append((host, path))
+            self.docs.append((host, path, lane))
         return SIGN_IN_PAGE % {'title': title, 'body': body, 'doc': doc}
 
     def answer(self, h, body):
-        host, path = (h.headers.get('Host') or '').partition(':')[0], h.path.partition('?')[0]
+        host, (path, _, query) = (h.headers.get('Host') or '').partition(':')[0], h.path.partition('?')
+        lane = (re.search(r'\blane=(\w+)', query) or ['', ''])[1]
         status, more, page = 200, [], ''
         if path == '/say':
             try:
@@ -4946,26 +4948,26 @@ class SignInSite:
             self.asked.append('right' if good else 'wrong' if sent else 'none')
             if not good:
                 status, more = 401, [('WWW-Authenticate', 'Basic realm="Lane attic"')]
-            page = self.page(host, path, 'Lane attic' if good else 'No entry', '<h1>%s</h1>' % ('Attic' if good else 'No entry'))
+            page = self.page(host, path, 'Lane attic' if good else 'No entry', '<h1>%s</h1>' % ('Attic' if good else 'No entry'), lane)
         elif path == '/one':
-            page = self.page(host, path, 'Lane sign-in', BOXES % '/in')
+            page = self.page(host, path, 'Lane sign-in', BOXES % '/in', lane)
         elif path == '/admin/page':
             sent = sorted(re.findall(r'\blane_(\w+)=', h.headers.get('Cookie') or ''))
             self.sent.append(sent)
             if not sent:
                 more = [('Set-Cookie', 'lane_folder=1; Path=/admin; HttpOnly'), ('Set-Cookie', 'lane_partitioned=1; Path=/admin; Secure; HttpOnly; Partitioned')]
-            page = self.page(host, path, 'Lane admin', '<h1>Lane admin</h1>')
+            page = self.page(host, path, 'Lane admin', '<h1>Lane admin</h1>', lane)
         elif path == '/twin':
             # Outside /admin, so the clear that is tested there has nothing to do with these.
             self.twins.append(len(re.findall(r'\btwin=', h.headers.get('Cookie') or '')))
             if not self.twins[-1]:
                 more = [('Set-Cookie', 'twin=1; Path=/twin; Secure; HttpOnly'), ('Set-Cookie', 'twin=2; Path=/twin; Secure; HttpOnly; Partitioned')]
-            page = self.page(host, path, 'Lane twin', '<h1>Lane twin</h1>')
+            page = self.page(host, path, 'Lane twin', '<h1>Lane twin</h1>', lane)
         elif path in ('/frame', '/both'):
-            inner = '<iframe id="frame" src="%s/one"></iframe>' % self.base(ELSEWHERE if host == SHOP else SHOP)
-            page = self.page(host, path, 'Lane frames', (BOXES % '/in' if path == '/both' else '') + inner)
+            inner = '<iframe id="frame" src="%s/one?lane=%s"></iframe>' % (self.base(ELSEWHERE if host == SHOP else SHOP), lane)
+            page = self.page(host, path, 'Lane frames', (BOXES % '/in' if path == '/both' else '') + inner, lane)
         elif path == '/home':
-            page = self.page(host, path, 'Signed in', '<h1>Signed in</h1>')
+            page = self.page(host, path, 'Signed in', '<h1>Signed in</h1>', lane)
         else:
             status = 404
         data = page.encode()
@@ -4975,13 +4977,22 @@ class SignInSite:
         h.end_headers()
         h.wfile.write(data)
 
-    def last(self, doc):
-        """What this document said last, or None."""
-        return next((s for s in reversed(list(self.says)) if s.get('doc') == doc), None)
+    def same(self, one, other):
+        """Whether two documents are one page of one tab: Maglev can load a tab again, and then the page has a new number."""
+        if one == other:
+            return True
+        docs = list(self.docs)
+        return isinstance(one, int) and 0 <= one < len(docs) and docs[one] == docs[other] and docs[one][2] != ''
 
-    def newest(self, host, path, since=0):
-        """The number of the newest document of this address, or None."""
-        found = [n for n, at in enumerate(list(self.docs)) if n >= since and at == (host, path)]
+    def last(self, doc):
+        """What this page said last, or None."""
+        said = [s for s in list(self.says) if self.same(s.get('doc'), doc)]
+        newest = max((s['doc'] for s in said), default=None)
+        return next((s for s in reversed(said) if s['doc'] == newest), None)
+
+    def newest(self, host, path, since=0, lane=None):
+        """The number of the newest document of this address, or None. lane: only of the look that has this mark."""
+        found = [n for n, at in enumerate(list(self.docs)) if n >= since and at[:2] == (host, path) and lane in (None, at[2])]
         return found[-1] if found else None
 
     def held(self, doc):
@@ -5002,8 +5013,9 @@ cp $D/%(file)s $S/; chown root:root $S $S/*; chmod 755 $S; chmod 644 $S/*; chcon
 if [ -d $A ]; then
   for z in 1 $(pidof zygote zygote64); do nsenter --mount=/proc/$z/ns/mnt -- mount --bind $S $A; done
 fi
-chown root:root $D/hosts; chmod 644 $D/hosts; chcon u:object_r:system_file:s0 $D/hosts
-grep -q lane-shop /system/etc/hosts || mount --bind $D/hosts /system/etc/hosts
+# A copy: the pushed file has to stay the shell's own, or it can't be pushed again after a restart.
+cp $D/hosts $D/hosts-used; chown root:root $D/hosts-used; chmod 644 $D/hosts-used; chcon u:object_r:system_file:s0 $D/hosts-used
+grep -q lane-shop /system/etc/hosts || mount --bind $D/hosts-used /system/etc/hosts
 ls $S | wc -l; ls $A/%(file)s; grep -c lane- /system/etc/hosts
 '''
 SWITCHES = '/data/local/tmp/webview-command-line'
@@ -5069,17 +5081,20 @@ def says(run, text, seconds=6):
 
 
 def look_at(run, site, path, host=SHOP, seconds=45):
-    """Opens a page of the site in the tab in front. Gives the number of its document."""
+    """Opens a page of the site in the tab in front. Gives the number of its document. Its address has a mark of its own:
+    older tabs with the same page can load again at the same moment, and the newest document would be one of theirs."""
     p = run.phone
     since = len(site.docs)
     p.ids += 1
+    mark = 'look%d' % p.ids
     awake(p)
-    p.action('open', {'route': '/browse', 'params': {'url': site.base(host) + path, 'open': 'lane%d' % p.ids}}, must=False)
-    p.wait(lambda: site.newest(host, path, since) is not None, seconds, 'request for %s%s' % (host, path), every=0.3)
+    p.action('open', {'route': '/browse', 'params': {'url': '%s%s?lane=%s' % (site.base(host), path, mark), 'open': mark}}, must=False)
+    mine = lambda: site.newest(host, path, since, mark)
+    p.wait(lambda: mine() is not None, seconds, 'request for %s%s' % (host, path), every=0.3)
     if path != '/attic':
-        p.wait(lambda: site.last(site.newest(host, path, since)), 30, 'word from the page %s%s' % (host, path), every=0.3)
+        p.wait(lambda: site.last(mine()), 30, 'word from the page %s%s' % (host, path), every=0.3)
     time.sleep(2)
-    return site.newest(host, path, since)
+    return mine()
 
 
 def tap_in_page(run, site, doc, name, frame=None):
@@ -5106,10 +5121,14 @@ def tap_in_page(run, site, doc, name, frame=None):
         if name == 'go':
             return True
         try:
-            return p.wait(lambda: any(s.get('doc') == doc and s.get('box') == name for s in site.says[before:]) or (site.last(doc) or {}).get('box') == name, 6, 'cursor in the box', every=0.3)
+            return p.wait(lambda: any(site.same(s.get('doc'), doc) and s.get('box') == name for s in site.says[before:]) or (site.last(doc) or {}).get('box') == name, 6, 'cursor in the box', every=0.3)
         except Failed:
             return False
-    p.wait(tapped, 60, 'cursor in the box %s of the page' % name)
+    try:
+        p.wait(tapped, 60, 'cursor in the box %s of the page' % name)
+    except Failed as e:
+        said = site.last(doc) or {}  # without what its boxes hold: that can be a password
+        raise Failed('%s; page %s of %d said last: %s, cursor in %r' % (e, doc, len(site.docs), said.get('what'), said.get('box')))
 
 
 def keys(p, text):
@@ -5192,6 +5211,10 @@ def offers(run, rule, want, seconds=20):
 # -- the screen lock
 
 def set_lock(p, on):
+    if on and p.api < 29:
+        # As a person who answers no to "Require PIN to start device?". The emulator encrypts its whole disk, and with a yes
+        # Android stops at that question after a restart, with an empty /data and no app to test.
+        p.sh('settings put global require_password_to_decrypt 0')
     said = p.sh('locksettings set-pin ' + PIN if on else 'locksettings clear --old ' + PIN).strip()
     p.step('screen lock %s: %s' % ('on' if on else 'off', said[-80:]))
     p.locked = on
@@ -5364,7 +5387,7 @@ def passwords_ready(run):
     p = run.phone
     if not p.build_says('Ask to save passwords'):
         raise Skipped('this build saves no passwords')
-    p.locked = False
+    p.locked, p.copied = False, {}
     app = p.sh('settings get secure autofill_service').strip()
     p.sh('settings delete secure autofill_service')
     site = None
@@ -5516,7 +5539,7 @@ def frames_get_nothing(run, site):
     for host, inside, what in ((ELSEWHERE, SHOP, "the saved site in a frame of another site"), (SHOP, ELSEWHERE, 'another site in a frame of the saved site')):
         since = len(site.docs)
         outer = look_at(run, site, '/frame', host)
-        inner = p.wait(lambda: site.newest(inside, '/one', since), 30, 'page in the frame')
+        inner = p.wait(lambda: site.newest(inside, '/one', since, site.docs[outer][2]), 30, 'page in the frame')
         p.wait(lambda: site.last(inner), 20, 'word from the frame')
         tap_in_page(run, site, inner, 'word', frame=outer)
         offers(run, what + ': no names', [])
@@ -5528,7 +5551,7 @@ def frames_get_nothing(run, site):
         unlock(run)
         p.unlocked_at = time.monotonic()
     holds(run, site, doc, 'a page with a frame is filled in itself', (ADA, WORD['first']))
-    inner = site.newest(ELSEWHERE, '/one', since)
+    inner = site.newest(ELSEWHERE, '/one', since, site.docs[doc][2])
     time.sleep(2)
     run.check(inner is not None and site.held(inner) == ('', ''), 'the frame of the other site in it stays empty')
 
@@ -5567,6 +5590,7 @@ def five_minutes(run, site):
 
 def private_tab(run, site):
     p = run.phone
+    awake(p)
     p.action('set_setting', {'key': 'browser.privateBrowsing', 'value': True})
     try:
         run.check(sign_in_by_hand(run, site, CY, WORD['private']), 'signing in works in a private tab')
@@ -5668,6 +5692,8 @@ def saved_word(run, site, row, why='copy this password'):
 
 
 def has_word(run, site, row, key, rule):
+    # From here on the phone's keyboard may know this word: it reads the clipboard by itself.
+    run.phone.copied.setdefault(key, os.path.getsize(run.phone.logcat_path))
     got = saved_word(run, site, row)
     run.check(got == WORD[key], rule, next(('it is the one called ' + k for k, w in WORD.items() if w == got), 'it is none of the test'))
 
@@ -5713,6 +5739,10 @@ def search_rows(run, site):
     picture(run, 'y-search', 'the search in Saved passwords')
     p.type_into(re.compile('^Search passwords$|ntry-bo'), 'qq', clear=len('ntry-bo'))
     run.check(p.offered('No matches', 15), 'a search without a hit says so')
+    # The list keeps its search while Maglev runs, as it should, and the next parts look for their rows in it.
+    p.type_into(re.compile('^Search passwords$|^qq$'), '', clear=len('qq'))
+    hide_keyboard(p)
+    run.check(all(p.offered(re.compile('^' + re.escape(row_of(site, name))), 15) for name in (ADA, BO)), 'with the search empty again every row is back')
 
 
 def show_and_hide(run, site):
@@ -5897,6 +5927,16 @@ def pick_own_folder(p, name):
     try:
         p.wait(lambda: p.find(lane, package=picker), 8, 'the folder')
     except Failed:
+        if p.api < 30:
+            # Before Android 11 the picker leaves the phone's own storage out of its list until its menu is told to show it.
+            p.tap(re.compile('^More options$'), package=picker)
+            time.sleep(1)
+            show = re.compile('^Show internal storage$')
+            if p.find(show, package=picker):
+                p.tap(show, package=picker)
+            else:
+                p.sh('input keyevent KEYCODE_BACK')
+            time.sleep(1)
         p.tap(re.compile('^Show roots$'), package=picker)
         own = [p.sh('getprop ro.product.model').strip(), p.sh('settings get global device_name').strip(), 'Internal storage']
         p.tap(re.compile('^(%s)$' % '|'.join(map(re.escape, filter(None, own)))), package=picker)
@@ -5988,6 +6028,7 @@ def no_screen_lock(run, site, works):
     passwords_page(p)
     p.see('Who saves and fills', 40)
     run.check(not p.find('No screen lock'), 'with a new screen lock that line is gone')
+    run.check(saved_rows(p) == now, 'and what was erased stays marked as erased')
     add_by_hand(run, site.base(ELSEWHERE), EVE, WORD['elsewhere'])
     row = row_of(site, EVE, ELSEWHERE)
     run.check(p.wait(lambda: row in saved_rows(p), 30, 'new row'), 'and a password can be saved again')
@@ -6044,6 +6085,30 @@ def packed(p, folder):
         raise Failed('%s could not be read: %s, %d bytes' % (folder, e, len(data)))
 
 
+def from_the_keyboard(p, log, words):
+    """The lines the phone's own keyboard wrote about a word that was copied before, and the log without them. Gboard on
+    Android 14 logs what it finds in the clipboard, and a copy that no keyboard can read could not be pasted. Whose line it
+    is comes from the number of the process, which Android tells at each start."""
+    keyboard = p.sh('settings get secure default_input_method').partition('/')[0].strip().encode()
+    raws = {key: set(disguises(word).values()) for key, word in words.items()}
+    owners, theirs, rest, at = {}, [], [], 0
+    for line in log.splitlines(keepends=True):
+        start = re.search(rb'ActivityManager: Start proc (\d+):([\w.]+)', line)
+        if start:
+            owners[start[1]] = start[2]
+        elif b'Entered the Android system server' in line:
+            owners.clear()  # after a restart of Android the old numbers belong to others
+        held = [key for key, forms in raws.items() if any(raw in line for raw in forms)]
+        if held:
+            writer = re.match(rb'\S+ \S+\s+(\d+)\s', line)
+            known = bool(keyboard and writer) and owners.get(writer[1]) == keyboard and all(p.copied.get(key, len(log)) <= at for key in held)
+        else:
+            known = False
+        (theirs if known else rest).append(line)
+        at += len(line)
+    return theirs, b''.join(rest)
+
+
 def traces(run, when, keys):
     """Looks for these passwords in the whole log and in every file of Maglev."""
     p, words = run.phone, dict({k: WORD[k] for k in keys}, control=CONTROL)
@@ -6056,8 +6121,13 @@ def traces(run, when, keys):
         log = f.read()
     said = find_words(log, words)
     run.check([s for s in said if s.startswith('control')], when + ': the search finds what was planted in the log', len(log))
-    bad = [s for s in said if not s.startswith('control')]
-    lines = [line[:60].decode('utf-8', 'replace') for line in log.splitlines() if find_words(line, {k: WORD[k] for k in keys})] if bad else []
+    asked = {k: WORD[k] for k in keys}
+    bad = find_words(log, asked)
+    known, rest = from_the_keyboard(p, log, asked) if bad else ([], log)
+    if known:
+        run.note("%s: the phone's own keyboard wrote a copied password into Android's log, %d times. It reads the clipboard by itself, and Maglev can't keep it from that" % (when, len(known)))
+        bad = find_words(rest, asked)
+    lines = [line[:60].decode('utf-8', 'replace') for line in rest.splitlines() if find_words(line, asked)] if bad else []
     run.check(not bad, when + ': no password in the whole log', '%s %s' % (bad, lines[:5]))
     hits, count, planted = [], 0, False
     for folder in ('/data/data/' + PKG, '/data/user_de/0/' + PKG, '/sdcard/Android/data/' + PKG, SAVE_DIR):
@@ -6095,6 +6165,7 @@ def kept_secret(p):
 
 def guarded(run, what, name):
     p = run.phone
+    run.check(is_shown(p), what + ': the password shows')  # the tap needs a moment, and before it there is nothing to protect
     run.check(kept_secret(p), what + ': the screen is marked as protected')
     count = colours(raw_screen(p))
     picture(run, name, 'a screenshot while a password shows: it has to be blank (%s)' % what, settle=0)
@@ -6213,10 +6284,12 @@ def no_screenshots(run, site):
 
 def not_in_recent_apps(run, site):
     p, row = run.phone, row_of(site, ADA)
-    open_entry(p, row)
-    time.sleep(3)
-    before = recent_apps(run, 'z-recent-dots', 'the recent apps with the page of a password, never shown')
-    p.launch()
+    # The first look can carry a hint of Android's own, which would count as a difference to the next one.
+    for name, text in (('first', 'the first look at the recent apps'), ('dots', 'the recent apps with the page of a password, never shown')):
+        open_entry(p, row)
+        time.sleep(3)
+        before = recent_apps(run, 'z-recent-' + name, text)
+        p.launch()
     for name, home in (('straight to the recent apps', False), ('home first', True)):
         open_entry(p, row)
         p.tap('Show password')
@@ -6227,8 +6300,20 @@ def not_in_recent_apps(run, site):
             p.sh('input keyevent KEYCODE_HOME')
             time.sleep(3)
         after = recent_apps(run, 'z-recent-' + ('home' if home else 'straight'), 'the recent apps right after a password was on screen, %s: blank or dots' % name)
-        count, one = stains(before, after)
-        run.check(count < 60 or one > 0.95, 'the recent apps show no password, ' + name, '%d points differ from the picture with dots, %d percent of them in one colour' % (count, one * 100))
+        # Straight from the app, Android 14 and newer keep it running as its card there, and the person sees the page itself
+        # while a picture of it may be black. So Maglev is asked what is on it. Elsewhere it stands still behind a blank card.
+        live = p.api >= 34 and not home
+        buttons = ((p.state() or {}).get('ui') or {}).get('buttons') if live else None
+        if live and buttons is None:
+            run.note('what Maglev had on its page behind the recent apps could not be read, %s: only the picture was checked' % name)
+        elif live:
+            run.check('Hide password' not in buttons, 'behind the recent apps the page has its dots back, ' + name, buttons[:12])
+        if raw_size(after)[2] in (12, 16):
+            count, one = stains(before, after)
+            run.check(count < 60 or one > 0.95, 'the recent apps show no password, ' + name, '%d points differ from the picture with dots, %d percent of them in one colour' % (count, one * 100))
+        else:
+            seen_from_outside(run, 'z-recent-outside-' + ('home' if home else 'straight'), 'the recent apps as the person sees them, taken outside the phone')
+            run.check(False, 'the recent apps show no password, ' + name, 'Android gives no picture of them: a protected window is still among them')
         p.launch()
         run.check(p.offered('Password, hidden', 20), 'back in Maglev the password is hidden again, ' + name)
 
@@ -6260,7 +6345,8 @@ def enter_android(p):
     def inside():
         return 'RUNNING_UNLOCKED' in p.sh('dumpsys user | grep State')
     for _ in range(5):
-        if inside():
+        # An older image, whose whole disk is encrypted, has its files open before anybody has typed the PIN.
+        if inside() and not re.search(r'\bshowing=true', p.sh('dumpsys window policy')):
             break
         p.sh('input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard')
         time.sleep(3)
@@ -6292,6 +6378,7 @@ def after_a_restart(run, site):
 
 
 def clear_browsing_data(p, passwords):
+    awake(p)
     p.action('open', {'route': '/settings/browser-privacy'}, must=False)
     row = re.compile('^Clear browsing data')
     p.scroll_to(row, PKG)
