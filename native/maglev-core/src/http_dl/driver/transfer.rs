@@ -811,13 +811,14 @@ impl Downloads {
             }
             rec.held = pos;
             live.sidecar_changed();
-            Some(live.side_epoch)
+            Some((live.side_epoch, rec.clone()))
         });
-        let Some(Some(ticket)) = ticket else { return Ok(()) };
+        let Some(Some((ticket, row))) = ticket else { return Ok(()) };
         side.set_single_pos(pos);
-        if let Some(stamp) = self.update(id, |rec, _| Self::keep_stamp(rec, &side.segments)).flatten() {
+        if let Some(stamp) = Self::keep_stamp(&row, &side.segments) {
             side.origin = Some(stamp);
         }
+        if !publication::describe(&row, side) { return Ok(()); }
         let staged = side.stage(path)?;
         #[cfg(test)]
         self.restart_gap();
@@ -1467,9 +1468,11 @@ impl Downloads {
         }
         let Some((ticket, ())) = self.side_ticket(id, |_| ()) else { return };
         tokio::task::block_in_place(|| {
-            let _ = file.sync_data();
-            side.set_single_pos(pos);
-            self.save_side(id, ticket, side, path);
+            // Bytes that could not be synced are not claimed: the older record stays, and the next flush tries again.
+            if file.sync_data().is_ok() {
+                side.set_single_pos(pos);
+                self.save_side(id, ticket, side, path);
+            }
         });
     }
 
@@ -1655,18 +1658,25 @@ impl Downloads {
     /// All bytes are in the part file. There is no checksum to compare (`expected_hash` is refused at add), so
     /// the machine goes `Verifying` to `Finished`, which renames the part file. When `extract_audio` is set, it
     /// waits in `Verifying` with `mux_needed = true` for Kotlin to copy out the audio track.
-    fn finish(self: &Arc<Self>, id: &str, file: &File) {
+    pub(super) fn finish(self: &Arc<Self>, id: &str, file: &File) {
         tokio::task::block_in_place(|| {
-            let _ = file.sync_all();
-            // Android can close Maglev at any step from here on. The record then says that every byte is in.
+            // Android can close Maglev at any step from here on. The record then says that every byte is in, which it may
+            // say only once they are on storage: after a failed sync the older one stays.
+            if file.sync_all().is_err() { return; }
             let Some((ticket, r)) = self.side_ticket(id, Clone::clone) else { return };
             if let Some(whole) = publication::whole_record(&r, file).filter(|_| r.stream.is_none()) {
                 self.put_side(id, ticket, &whole, &sidecar_path(Path::new(&r.folder), &r.name));
             }
         });
-        if self.state_of(id) == Some(State::Downloading) {
-            self.dispatch(id, Event::AllBytes);
-        }
+        // A pause and a resume during that sync can leave a stop whose record is still on its way. Every byte is in, so
+        // it is dropped here: landing after the rename, it would leave a resume record next to the finished file.
+        self.dispatch_if(id, None, None, |rec, live| {
+            if rec.state != State::Downloading {
+                return None;
+            }
+            live.stopped = None;
+            Some(Event::AllBytes)
+        });
         let extract = self.update(id, |r, _| r.extract_audio).unwrap_or(false);
         if !extract && self.state_of(id) == Some(State::Verifying) {
             self.name_from_content(id);

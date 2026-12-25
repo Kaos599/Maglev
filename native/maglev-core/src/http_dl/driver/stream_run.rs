@@ -572,12 +572,13 @@ impl Downloads {
         }
     }
 
-    /// Saves where every track stands. None when an event came in between or the download was removed.
+    /// Saves where every track stands, once its bytes are on storage: after a failed sync the older record stays. None
+    /// when an event came in between or the download was removed.
     fn flush_stream_side(&self, c: &StreamCtx<'_>, runs: &[TrackRun]) -> Option<io::Result<()>> {
         let (ticket, origin) = self.side_ticket(c.id, |r| r.video.as_ref().and_then(|v| v.sidecar_origin()))?;
         tokio::task::block_in_place(|| {
             for r in runs {
-                let _ = r.file.sync_data();
+                if let Err(e) = r.file.sync_data() { return Some(Err(e)); }
             }
             let mut sc = Sidecar::new(c.url, c.name, c.est, None);
             sc.stream = Some(StreamSide {

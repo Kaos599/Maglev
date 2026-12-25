@@ -648,6 +648,10 @@ impl Downloads {
         };
         let bind = NewLinkBind { clean: &clean, final_url: &reply.final_url, auth, opts: &opts, allow_lan, pinned };
 
+        // A pause just before this may still be saving where it stopped. Everything below goes by that record.
+        let (me, of) = (self.clone(), id.to_string());
+        let _ = tokio::task::spawn_blocking(move || me.save_stop(&of)).await;
+
         if opts.restart {
             return self.start_over(id, &bind, &reply);
         }
@@ -686,6 +690,7 @@ impl Downloads {
                     // partial on a new link. Retire it before the fresh GET.
                     if rec.held > 0 && rec.size.is_none() && rec.validator.is_none() {
                         if let Err(ev) = Self::reset_partial(rec) { refused = Some(ev); return None; }
+                        live.stopped = None;
                     }
                     if let Err(ev) = Self::follow_link(rec, live, &bind.record_link(rec)) { refused = Some(ev); return None; }
                     bind.apply(rec, live);
@@ -730,6 +735,14 @@ impl Downloads {
             Some(p) => Some(overlap_matches(&client, &slice_url, if found.is_some() { None } else { bind.auth.as_ref() }, &slice_hdrs, p).await),
             None => None,
         };
+        // The new record claims the bytes the plan held, so they go on storage first, off the lock.
+        let synced = match plan.as_ref().filter(|_| overlap == Some(true)) {
+            Some(p) => {
+                let part = p.part.clone();
+                matches!(tokio::task::spawn_blocking(move || sync_part(&part)).await, Ok(Ok(())))
+            }
+            None => false,
+        };
         // The checks took a while. Under one lock: still paused (it may have been resumed), still the same file and
         // bytes as the record holds now, then the link and the transition together.
         let mut refusal: Option<EngineError> = None;
@@ -772,10 +785,21 @@ impl Downloads {
                     }
                     _ => {}
                 }
-                let mut sc = Sidecar::new(&reply.final_url, &rec.name, reply.info.size, reply.info.validator.clone()).with_origin(sidecar_origin(rec));
-                sc.segments = p.segments.clone();
-                if rec.keep_started { sc.origin = Self::keep_stamp(rec, &sc.segments); }
                 let path = sidecar_path(&folder, &rec.name);
+                // When the sync failed, the record on disk is taken over instead: it claims fewer of those same bytes,
+                // all on storage. Left with the old validator, it would send the next resume back to 0.
+                let segments = if synced {
+                    Some(p.segments.clone())
+                } else {
+                    Sidecar::load(&path).filter(|old| old.validator == p.validator && old.total == p.size).map(|old| old.segments)
+                };
+                let Some(segments) = segments else {
+                    refusal = Some(EngineError::new(ErrorCode::InvalidState, "Couldn't save the new link"));
+                    return None;
+                };
+                let mut sc = Sidecar::new(&reply.final_url, &rec.name, reply.info.size, reply.info.validator.clone()).with_origin(sidecar_origin(rec));
+                sc.segments = segments;
+                if rec.keep_started { sc.origin = Self::keep_stamp(rec, &sc.segments); }
                 let saved = if !publication::describe(rec, &mut sc) {
                     // Another file is there now: it stays as it is, and Resume takes a free name.
                     true
@@ -789,6 +813,7 @@ impl Downloads {
                     refusal = Some(EngineError::new(ErrorCode::InvalidState, "Couldn't save the new link"));
                     return None;
                 }
+                live.stopped = None;
             } else if let Err(ev) = Self::follow_link(rec, live, &bind.record_link(rec)) {
                 refusal = Some(storage_error(&ev));
                 return None;
@@ -889,6 +914,7 @@ impl Downloads {
                 ev
             };
             if let Err(ev) = Self::reset_partial(rec) { refused = Some(ev); return None; }
+            live.stopped = None;
             rec.timing.reset();
             live.acct = Some(0);
             rec.split_off = false;
@@ -1075,29 +1101,50 @@ impl Downloads {
             .collect()
     }
 
-    /// Flushes every sidecar and stops every task. Called from the engine's shutdown.
+    /// Stops every task and saves every sidecar. Called from the engine's shutdown, never on the main thread: it waits
+    /// for the card, for `SHUTDOWN_SYNC_WAIT` at most.
     pub fn shutdown(self: &Arc<Self>) {
         let ids: Vec<String> = self.inner.lock().records.keys().cloned().collect();
-        for id in ids {
-            let working = matches!(self.state_of(&id), Some(State::Downloading));
-            if working {
+        for id in &ids {
+            self.update(id, |rec, live| {
+                if let Some(t) = live.task.take() {
+                    t.abort();
+                }
                 // The state stays `Downloading` on disk, and `Restore` turns it into `Queued` at the next start.
                 // A periodic write the aborted task staged before this one is dropped, not put over it.
-                self.update_side(&id, |rec, live| {
-                    if let Some(t) = live.task.take() {
-                        t.abort();
+                if rec.state == State::Downloading {
+                    live.sidecar_changed();
+                    if live.stopped.is_none() {
+                        live.stopped = stopped_at(rec, live);
                     }
-                    write_record_sidecar(rec, live);
-                });
-            } else {
-                self.update(&id, |_, live| {
-                    if let Some(t) = live.task.take() {
-                        t.abort();
-                    }
-                });
-            }
+                }
+            });
         }
         self.save();
+        self.land_stops(ids);
+    }
+
+    /// Saves the stops that are still open, those of a pause moments ago too: the runtime that would do it ends next.
+    /// One the card is too slow for is dropped, and the older sidecar stays: the engine may start again in this process,
+    /// and an old write must not land over the new engine's.
+    fn land_stops(self: &Arc<Self>, ids: Vec<String>) {
+        let open = |id: &String| self.update(id, |_, live| live.stopped.is_some()) == Some(true);
+        let ids: Vec<String> = ids.into_iter().filter(open).collect();
+        if ids.is_empty() {
+            return;
+        }
+        let (tx, saved) = std::sync::mpsc::channel();
+        let (me, all) = (self.clone(), ids.clone());
+        std::thread::spawn(move || {
+            all.iter().for_each(|id| me.save_stop(id));
+            let _ = tx.send(());
+        });
+        if saved.recv_timeout(SHUTDOWN_SYNC_WAIT).is_err() {
+            warn!("the storage is slow: a stopped download goes on from its last saved position");
+            for id in &ids {
+                self.update(id, |_, live| live.stopped = None);
+            }
+        }
     }
 }
 

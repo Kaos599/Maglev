@@ -222,7 +222,7 @@ pub(super) struct PartsShared {
 }
 
 impl PartsShared {
-    fn new(file: File, segs: Vec<Segment>, total: u64, validator: String, limit: u64, mobile_bytes: Arc<AtomicU64>) -> Self {
+    pub(super) fn new(file: File, segs: Vec<Segment>, total: u64, validator: String, limit: u64, mobile_bytes: Arc<AtomicU64>) -> Self {
         PartsShared {
             refresh_direct: false,
             mobile_active: AtomicU32::new(0),
@@ -973,8 +973,15 @@ impl Downloads {
         }
         let Some((ticket, ())) = self.side_ticket(id, |_| ()) else { return PartsEnd::Stop };
         tokio::task::block_in_place(|| {
-            let _ = shared.file.sync_data();
-            side.segments = vec![Segment { start: 0, end: shared.total.saturating_sub(1), pos: prefix }];
+            // When the sync fails, only what the older record claims is known to be on storage. That record is cut to its
+            // own prefix, not left split: the single connection that follows reads a split record as offset 0.
+            let pos = match shared.file.sync_data() {
+                Ok(()) => prefix,
+                Err(_) => Sidecar::load(side_path)
+                    .filter(|old| old.validator == side.validator && old.total == side.total)
+                    .map_or(0, |old| old.contiguous_prefix().min(prefix)),
+            };
+            side.segments = vec![Segment { start: 0, end: shared.total.saturating_sub(1), pos }];
             // Skipped when an event ran meanwhile: a split layout left on disk is collapsed to the same prefix at the
             // next start, since `split_off` (or this run's fallback) means no split is reused.
             self.save_side(id, ticket, side, side_path);
@@ -990,10 +997,13 @@ impl Downloads {
         let Some((ticket, ())) = self.side_ticket(id, |_| ()) else { return };
         tokio::task::block_in_place(|| {
             // Snapshot first, then sync: a position only advances after its bytes are written, so every byte the
-            // snapshot claims is on disk once sync_data returns. Syncing first could record bytes written after it.
-            side.segments = shared.snapshot();
-            let _ = shared.file.sync_data();
-            self.save_side(id, ticket, side, path);
+            // snapshot claims is on disk once sync_data succeeds. Syncing first could record bytes written after it.
+            // A failed sync puts nothing in the record: the older one stays, and the next flush tries again.
+            let segments = shared.snapshot();
+            if shared.file.sync_data().is_ok() {
+                side.segments = segments;
+                self.save_side(id, ticket, side, path);
+            }
         });
     }
 
@@ -1936,6 +1946,7 @@ mod tests {
             assert!(t1.elapsed() < Duration::from_secs(5), "parts kept running: {}", snap[0]);
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
+        super::super::tests::stop_saved(&d, &id);
         let saved = Sidecar::load(&sidecar_path(&dir, "big.bin")).expect("sidecar after a pause");
         assert!(saved.is_split());
         assert!(saved.held() > 0 && saved.held() < BIG as u64);
@@ -2264,6 +2275,26 @@ mod tests {
             });
             let _ = std::fs::remove_dir_all(&dir);
         }
+    }
+
+    // A device file takes no sync, so it stands for a card that fails one.
+    #[test]
+    fn a_split_download_that_cannot_be_synced_claims_only_what_its_older_record_did() {
+        let (_rt, dir, d, _file) = super::super::tests::gap_download("split_unsynced");
+        let at = |a, b| vec![Segment { start: 0, end: 499, pos: a }, Segment { start: 500, end: 999, pos: b }];
+        let path = sidecar_path(&dir, "a.bin");
+        let mut side = Sidecar::new("https://x.test/a.bin", "a.bin", Some(1000), Some("\"v\"".into()));
+        side.segments = at(50, 550);
+        side.save(&path).unwrap();
+        let bad = File::open("/dev/null").unwrap();
+        assert!(bad.sync_data().is_err(), "this system syncs a device file");
+        let shared = PartsShared::new(bad, at(400, 700), 1000, "\"v\"".into(), 0, Arc::default());
+        d.flush_parts("dl_a", &shared, &mut side, &path);
+        assert_eq!(Sidecar::load(&path).unwrap().segments, at(50, 550));
+        // One connection goes on from here: from the 50 bytes on storage, not from 400 and not from 0.
+        d.fall_back_once("dl_a", &shared, &mut side, &path);
+        assert_eq!(Sidecar::load(&path).unwrap().segments, vec![Segment { start: 0, end: 999, pos: 50 }]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

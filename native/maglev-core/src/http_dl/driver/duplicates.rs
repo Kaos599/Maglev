@@ -186,6 +186,8 @@ impl Downloads {
             Whose::Own(_) => {}
             _ => return Ok(()),
         }
+        // A stop not saved yet would put the old link back.
+        live.stopped = None;
         let path = sidecar_path(Path::new(&r.folder), &r.name);
         if let Some(mut sc) = Sidecar::load(&path).filter(|sc| sc.url != safe_url(link)) {
             live.sidecar_changed();
@@ -212,6 +214,7 @@ impl Downloads {
             return Self::follow_link(r, live, &link).is_ok();
         }
         live.sidecar_changed();
+        live.stopped = None;
         live.acct = Some(0);
         Self::reset_partial(r).is_ok()
     }
@@ -314,6 +317,8 @@ impl Downloads {
         let (clean, _) = parse_http_url(url)?;
         let dir = self.decision_folder(&opts);
         let name = opts.name.as_deref().map(sanitize_filename).unwrap_or_default();
+        // A download paused a moment ago can go on only once its record says where it stopped.
+        self.settle_stops();
         let inner = self.inner.lock();
         let hit = self.conflict_locked(&inner, clean.as_str(), &dir, &name, &opts);
         let selected_owner = opts.duplicate_staged && opts.duplicate_tree.is_some()

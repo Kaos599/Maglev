@@ -49,7 +49,7 @@ or the shutdown writing it into the record at any point.
 | Empty | `start_from_zero`: record and count go to 0 in one lock |
 | Fill | `set_len` in `prepare_part` and `open_parts_file` |
 | Opened | the end of `prepare_part`, or `run_parts` publishing its parts: `Live::opening` ends |
-| Note | `write_record_sidecar` |
+| Note | `stopped_at`, saved by `save_stop` once the part is synced (`specs/sidecar-flush`) |
 | Stopped | the next start, which trusts one position of its own version |
 
 Rejected: only the record goes to 0 (FreshPartKeepHeld), only the record is cut back (FreshPartKeepSum), and a pause

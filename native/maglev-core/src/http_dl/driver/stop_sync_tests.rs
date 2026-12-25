@@ -1,0 +1,191 @@
+//! A stopped download's resume record claims only bytes that are on storage: the part file is synced first, then the
+//! position is saved, and neither holds up the list. `specs/sidecar-flush` models the order.
+
+use std::sync::mpsc::{channel, Receiver, Sender};
+
+use super::tests::{gap_download, temp_files};
+use super::*;
+
+const LONG: Duration = Duration::from_secs(5);
+
+/// `gap_download` (`dl_a`, 1000 bytes, 600 held) whose last periodic write, long synced, claims 100 bytes. With
+/// `split`, its 600 bytes are in two parts that run right now, and the record on disk has the same two.
+fn stopped_download(tag: &str, split: bool) -> (tokio::runtime::Runtime, PathBuf, Arc<Downloads>) {
+    let (rt, dir, d, file) = gap_download(tag);
+    let mut side = Sidecar::new("https://x.test/a.bin", "a.bin", Some(1000), Some("\"v\"".into()));
+    side.set_single_pos(100);
+    if split {
+        let at = |a, b| vec![Segment { start: 0, end: 499, pos: a }, Segment { start: 500, end: 999, pos: b }];
+        side.segments = at(50, 550);
+        let shared = PartsShared::new(file, at(400, 700), 1000, "\"v\"".into(), 0, Arc::default());
+        d.update("dl_a", |_, live| live.parts = Some(Arc::new(shared)));
+    }
+    side.save(&sidecar_path(&dir, "a.bin")).unwrap();
+    (rt, dir, d)
+}
+
+fn saved(dir: &Path) -> Option<u64> {
+    Sidecar::load(&sidecar_path(dir, "a.bin")).map(|s| s.held())
+}
+
+fn saves(dir: &Path, bytes: u64) -> bool {
+    let t0 = Instant::now();
+    while saved(dir) != Some(bytes) {
+        if t0.elapsed() > LONG {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    true
+}
+
+/// A card so slow that the next sync ends only when the test says so: `began` answers once the sync was asked for.
+fn slow_card(d: &Arc<Downloads>) -> (Receiver<()>, Sender<()>) {
+    let (began_tx, began) = channel();
+    let (end, end_rx) = channel::<()>();
+    *d.stop_sync_test.lock() = Some(Box::new(move || {
+        let _ = began_tx.send(());
+        let _ = end_rx.recv_timeout(LONG * 4);
+    }));
+    (began, end)
+}
+
+#[test]
+fn every_stop_syncs_the_part_file_before_it_saves_the_position() {
+    for stop in ["pause", "rule", "disk full", "shutdown"] {
+        for split in [false, true] {
+            let (_rt, dir, d) = stopped_download("stop_order", split);
+            let (tx, at_sync) = channel();
+            let (d2, dir2) = (d.clone(), dir.clone());
+            *d.stop_sync_test.lock() = Some(Box::new(move || {
+                let _ = tx.send((saved(&dir2), d2.inner.try_lock_for(LONG).is_some()));
+            }));
+            match stop {
+                "pause" => d.pause("dl_a").unwrap(),
+                "rule" => drop(d.dispatch_tagged("dl_a", Event::GovBlock(PauseReason::Network), Some("wifi_only"))),
+                "disk full" => drop(d.dispatch("dl_a", Event::Enospc)),
+                _ => d.shutdown(),
+            }
+            assert!(saves(&dir, 600), "{stop}, split {split}: the position was never saved, still {:?}", saved(&dir));
+            let (before, unlocked) = at_sync
+                .try_recv()
+                .unwrap_or_else(|_| panic!("{stop}, split {split}: 600 bytes were saved and the part file was never synced"));
+            assert_eq!(before, Some(100), "{stop}, split {split}: saved before the sync");
+            assert!(unlocked, "{stop}, split {split}: the sync held the list");
+            assert_eq!(temp_files(&dir), Vec::<String>::new());
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+}
+
+// The row is paused and the list answers while the card is still busy; a tap on Resume in that time keeps the bytes.
+#[test]
+fn a_slow_card_holds_up_neither_the_pause_nor_the_list_and_a_resume_keeps_the_bytes() {
+    let (_rt, dir, d) = stopped_download("stop_slow", false);
+    let (began, end) = slow_card(&d);
+    d.pause("dl_a").unwrap();
+    assert_eq!(d.snapshots()[0]["state"], "paused");
+    began.recv_timeout(LONG).expect("the pause never synced the part file");
+    assert_eq!(d.snapshots()[0]["downloaded"], 600);
+    assert_eq!(saved(&dir), Some(100), "saved before the sync ended");
+    d.dispatch("dl_a", Event::UserResume);
+    d.pause("dl_a").unwrap();
+    assert_eq!(saved(&dir), Some(100));
+    end.send(()).unwrap();
+    assert!(saves(&dir, 600), "the resume lost the stop's position: {:?}", saved(&dir));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// The resumed transfer reads its offset from the record, so it saves the stop itself first instead of going back to the
+// last periodic write. The pause's own write, still on its way, changes nothing after that.
+#[test]
+fn a_resumed_transfer_goes_on_from_where_the_pause_stopped() {
+    let (_rt, dir, d) = stopped_download("stop_resume", false);
+    let (began, end) = slow_card(&d);
+    d.pause("dl_a").unwrap();
+    began.recv_timeout(LONG).expect("the pause never synced the part file");
+    d.dispatch("dl_a", Event::UserResume);
+    d.dispatch("dl_a", Event::SlotFree { gov_allows: true });
+    assert!(saves(&dir, 600), "the transfer went back to {:?}", saved(&dir));
+    d.dispatch("dl_a", Event::Remove { delete_files: true });
+    end.send(()).unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(saved(&dir), None, "a removed download's record came back");
+    assert_eq!(temp_files(&dir), Vec::<String>::new());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// A pause and a resume while the finishing transfer waits for its last sync: the pause's record is staged and not in
+// place yet when the file is finished, and it must not turn up next to it afterwards.
+#[test]
+fn a_stop_still_open_when_the_file_finishes_leaves_no_record() {
+    let (_rt, dir, d) = stopped_download("stop_finish", false);
+    let file = OpenOptions::new().read(true).write(true).open(part_path(&dir, "a.bin")).unwrap();
+    d.update("dl_a", |rec, _| rec.held = 1000);
+    // The finishing transfer has the turn, so the resumed one waits behind it.
+    let turn = d.update("dl_a", |_, live| live.turn.clone()).unwrap();
+    let _finishing = turn.try_lock_owned().unwrap();
+    let (staged_tx, staged) = channel();
+    let (end, end_rx) = channel::<()>();
+    d.in_side_gap(move || {
+        let _ = staged_tx.send(());
+        let _ = end_rx.recv_timeout(LONG * 4);
+    });
+    d.pause("dl_a").unwrap();
+    staged.recv_timeout(LONG).expect("the pause never staged its record");
+    d.dispatch("dl_a", Event::UserResume);
+    d.dispatch("dl_a", Event::SlotFree { gov_allows: true });
+    d.finish("dl_a", &file);
+    assert_eq!(d.state_of("dl_a"), Some(State::Finished));
+    assert_eq!(saved(&dir), None);
+    end.send(()).unwrap();
+    // The staged file goes when the late write is over, renamed into place or dropped.
+    let t0 = Instant::now();
+    while !temp_files(&dir).is_empty() {
+        assert!(t0.elapsed() < LONG, "the pause's write never ended");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(saved(&dir), None, "a finished download's record came back");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_part_file_that_cannot_be_synced_leaves_the_older_position() {
+    let (_rt, dir, d) = stopped_download("stop_unsynced", false);
+    std::fs::remove_file(part_path(&dir, "a.bin")).unwrap();
+    d.shutdown();
+    assert_eq!(saved(&dir), Some(100));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// The write of a running transfer. A device file takes no sync, so it stands for a card that fails one.
+#[test]
+fn a_periodic_write_that_cannot_sync_leaves_the_older_position() {
+    let (_rt, dir, d) = stopped_download("flush_unsynced", false);
+    let path = sidecar_path(&dir, "a.bin");
+    let mut side = Sidecar::load(&path).unwrap();
+    let bad = File::open("/dev/null").unwrap();
+    assert!(bad.sync_data().is_err(), "this system syncs a device file");
+    d.flush_side("dl_a", &mut side, &path, &bad, 600, true);
+    assert_eq!(saved(&dir), Some(100));
+    let good = OpenOptions::new().write(true).open(part_path(&dir, "a.bin")).unwrap();
+    d.flush_side("dl_a", &mut side, &path, &good, 600, true);
+    assert_eq!(saved(&dir), Some(600));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// Shut down waits only so long for the card. What comes after that is dropped, since the next start may already be
+// writing the same record.
+#[test]
+fn shut_down_gives_a_slow_card_up_and_nothing_lands_later() {
+    let (_rt, dir, d) = stopped_download("stop_shutdown", false);
+    let (_began, end) = slow_card(&d);
+    let t0 = Instant::now();
+    d.shutdown();
+    assert!(t0.elapsed() < Duration::from_secs(10), "waited {:?}", t0.elapsed());
+    end.send(()).unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(saved(&dir), Some(100));
+    assert_eq!(temp_files(&dir), Vec::<String>::new());
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -21,7 +21,8 @@ static BARE_LEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize
 /// weak ETag and the stored Last-Modified. `/lm-other.bin`: the same size with another Last-Modified and other
 /// bytes. `/mirror.bin`: another host's copy of the stored file (same bytes, another ETag); `/mirror-diff.bin`:
 /// the same size and another ETag with other bytes; `/mirror-bare.bin`: the same bytes with no ETag or date;
-/// `/mirror-stuck.bin`: another ETag and no ranges. `/split-mirror.bin` is `/mirror.bin` for the split test.
+/// `/mirror-stuck.bin`: another ETag and no ranges. `/split-mirror.bin` is `/mirror.bin` for the split test,
+/// `/unsynced-mirror.bin` for the one whose part file can't be synced.
 /// The stored bytes are all 7; a file of other bytes is all 9. Any other path is the stored file.
 async fn answer(mut sock: TcpStream) -> std::io::Result<()> {
     let mut buf = Vec::new();
@@ -61,7 +62,7 @@ async fn answer(mut sock: TcpStream) -> std::io::Result<()> {
         "/stuck.bin" => (LEN, "ETag: \"v1\"", false, 7),
         "/lm.bin" => (LEN, "ETag: W/\"weak\"\r\nLast-Modified: Wed, 01 Jan 2025 00:00:00 GMT", true, 7),
         "/lm-other.bin" => (LEN, "ETag: W/\"weak\"\r\nLast-Modified: Thu, 02 Jan 2025 00:00:00 GMT", true, 9),
-        "/mirror.bin" | "/split-mirror.bin" => (LEN, "ETag: \"m1\"", true, 7),
+        "/mirror.bin" | "/split-mirror.bin" | "/unsynced-mirror.bin" => (LEN, "ETag: \"m1\"", true, 7),
         "/duplicate-good.bin" => (LEN, "ETag: \"m1\"", true, 7),
         "/duplicate-diff.bin" => (LEN, "ETag: \"v1\"", true, 9),
         "/mirror-diff.bin" => (LEN, "ETag: \"m2\"", true, 9),
@@ -586,6 +587,33 @@ async fn a_mirror_with_another_etag_and_the_same_bytes_keeps_its_progress() {
     let asked = ranges_of("/mirror.bin");
     assert!(asked.contains(&"bytes=0-999".to_string()), "{asked:?}");
     assert!(asked.iter().all(|r| r == "bytes=0-0" || r == "bytes=0-999"), "{asked:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// The part file can be read, so its bytes are compared, but not opened to sync it: the 600 bytes the older record claims
+// are the ones the new link goes on from, not 0.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_new_link_goes_on_from_the_older_record_when_the_part_file_cannot_be_synced() {
+    use std::os::unix::fs::PermissionsExt;
+    let (dir, port) = (tmp("mirror-unsynced"), serve().await);
+    let d = build(&dir, &[]);
+    put(&d, &dir, port, State::Paused(PauseReason::User));
+    let (part, side) = (part_path(&dir, "a.bin"), sidecar_path(&dir, "a.bin"));
+    let mut old = Sidecar::new(&format!("http://127.0.0.1:{port}/old.bin"), "a.bin", Some(LEN as u64), Some("\"v1\"".into()));
+    old.set_single_pos(600);
+    old.save(&side).unwrap();
+    std::fs::set_permissions(&part, std::fs::Permissions::from_mode(0o444)).unwrap();
+    assert!(sync_part(&part).is_err(), "this user writes to a read-only file (root)");
+    d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/unsynced-mirror.bin"), "").await.unwrap();
+    let sc = Sidecar::load(&side).unwrap();
+    assert_eq!((sc.validator.as_deref(), sc.resume_offset()), (Some("\"m1\""), 600));
+    std::fs::set_permissions(&part, std::fs::Permissions::from_mode(0o644)).unwrap();
+    d.resume("dl_a").unwrap();
+    wait_for(&d, State::Finished).await;
+    assert_eq!(std::fs::read(final_path(&dir, "a.bin")).unwrap(), vec![7u8; LEN]);
+    let asked = ranges_of("/unsynced-mirror.bin");
+    assert!(asked.contains(&"bytes=600-".to_string()), "{asked:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1806,6 +1834,7 @@ async fn duplicate_keep_progress_survives_pause_substitution_and_restart() {
             let own = Sidecar::load(&side).unwrap();
             d.update(&id, |r, _| r.held = 1000);
             d.pause(&id).unwrap();
+            super::tests::stop_saved(&d, &id);
             assert!(d.save());
             let mut edited = own.clone();
             if split {
@@ -2924,6 +2953,7 @@ async fn a_pause_while_a_new_part_is_sized_never_saves_the_old_position() {
             tokio::task::block_in_place(|| d.prepare_part("dl_a")).unwrap();
         }
         assert_eq!(rec(&d).state, State::Paused(PauseReason::User));
+        super::tests::stop_saved(&d, "dl_a");
         assert_eq!(Sidecar::load(&sidecar_path(&dir, "a.bin")).unwrap().held(), 0, "split={split}");
         d.set_blocked(&[]);
         d.resume("dl_a").unwrap();
@@ -2950,6 +2980,7 @@ async fn a_pause_after_parts_become_one_never_saves_their_sum() {
     side.save(&sidecar_path(&dir, "a.bin")).unwrap();
     assert!(matches!(tokio::task::block_in_place(|| d.choose_parts("dl_a")), Parts::Single));
     d.pause("dl_a").unwrap();
+    super::tests::stop_saved(&d, "dl_a");
     let now = Sidecar::load(&sidecar_path(&dir, "a.bin")).unwrap();
     assert_eq!((now.resume_offset(), rec(&d).held), (400, 400));
     let _ = std::fs::remove_dir_all(dir);
@@ -2975,6 +3006,7 @@ async fn a_pause_before_the_part_is_opened_saves_nothing_about_it() {
         d.dispatch("dl_a", Event::SlotFree { gov_allows: true });
         assert_eq!(rec(&d).state, State::Downloading);
         d.pause("dl_a").unwrap();
+        super::tests::stop_saved(&d, "dl_a");
         assert_eq!(std::fs::read(&side).ok(), before, "changed={changed}");
         let _ = std::fs::remove_dir_all(dir);
     }

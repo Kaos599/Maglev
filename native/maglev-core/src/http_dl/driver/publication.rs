@@ -44,6 +44,22 @@ pub(super) fn open_part(path: &Path, fresh: bool, expected: Option<Identity>) ->
     Ok((file, actual))
 }
 
+/// Puts everything written to `part` so far on storage. A power cut loses what was only written, so no position is saved
+/// before this. Nothing is changed in the file, and a link or a pipe at that name is refused. Blocking, for as long as
+/// the card takes.
+pub(super) fn sync_part(part: &Path) -> io::Result<()> {
+    let mut options = OpenOptions::new();
+    options.write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = options.open(part)?;
+    identity(&file)?;
+    file.sync_data()
+}
+
 pub(super) fn read_regular(path: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.read(true);
@@ -561,13 +577,15 @@ impl super::Downloads {
     pub(super) fn claim_part(&self, id: &str) -> Result<bool, super::Event> {
         {
             let mut inner = self.inner.lock();
+            let stop_open = inner.live.get(id).is_some_and(|live| live.stopped.is_some());
             let Some(r) = inner.records.get_mut(id) else { return Ok(false) };
             if r.stream.is_some() || r.keep_pending || r.name.is_empty() { return Ok(false); }
             let (folder, old) = (Path::new(&r.folder).to_path_buf(), r.name.clone());
             let free = match find(r)? {
                 Found::Part(part) => {
-                    // The count in memory can be ahead of what was saved.
-                    r.held = part.held;
+                    // The count in memory can be ahead of what was saved. That of a stop still being saved is right: the
+                    // transfer saves it before it asks here again.
+                    if !stop_open { r.held = part.held; }
                     return Ok(part.whole);
                 }
                 Found::Whole => return Ok(true),
@@ -591,6 +609,7 @@ impl super::Downloads {
             if !free { r.keep_started = false; }
             if let Some(live) = inner.live.get_mut(id) {
                 live.sidecar_changed();
+                live.stopped = None;
                 live.acct = Some(0);
             }
         }

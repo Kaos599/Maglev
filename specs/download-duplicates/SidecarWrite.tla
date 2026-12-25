@@ -129,7 +129,7 @@ Reconciled == /\ (candidate = "zero" => listed = 0 /\ restored = 0)
 \* "split": the parts hold 1000 in all, 400 from the start on, and one connection goes on. "changed": the server has a
 \* new version since the record was saved. "unrecorded": split bytes whose record was deleted.
 \* Lower and Collapse map to choose_parts, Empty to start_from_zero (the record and rec.held in one lock), Fill to
-\* set_len, Opened to the end of prepare_part. Note maps to write_record_sidecar: a pause, a rule or the shutdown can
+\* set_len, Opened to the end of prepare_part. Note maps to stopped_at and save_stop: a pause, a rule or the shutdown can
 \* run it at any step, and the blocking calls go on after it. It writes nothing until this transfer has opened its part
 \* (Live::opening). again is a transfer that opened it before and goes round once more, for a new address.
 \* Stopped is the next start, which trusts one position of its own version when the part is that long.

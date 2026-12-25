@@ -1,12 +1,18 @@
 ---------------------------- MODULE SidecarFlush ----------------------------
 (* The resume file (sidecar) of a link download, written next to the download
-   in the user's folder. A running transfer writes it every 2 s. The write and
-   its flush to the disk run with the download list unlocked; only the rename
-   that puts it in place runs under the lock, and only when nothing has written
-   or deleted the sidecar since the write took its ticket. A pause, a new link,
-   a removal and Shut down write or delete the sidecar under the lock
-   themselves. Android may close Maglev between a write's flush and its
-   rename, which leaves the temp file in the user's folder.
+   in the user's folder. It says how many bytes of the part file are done, and
+   a resume never fetches those again. So it must never claim a byte that is
+   only in the phone's memory: a power cut loses that byte, and the finished
+   file has a hole nobody looks for.
+
+   A running transfer writes the sidecar every 2 s: it syncs the part file,
+   stages the sidecar in a temp file and renames it into place. Only the rename
+   runs under the download list's lock, and only when nothing has written or
+   deleted the sidecar since the write took its ticket. A pause, a rule, a full
+   disk and Shut down stop the transfer under the lock and note where it stood;
+   the sync and the sidecar for that place come after, with the list unlocked,
+   and land only while the note is still the same. A resumed transfer lands the
+   note first. Android may close Maglev, and the power may go, at any step.
 
    One download is enough: the writes of two downloads never touch the same
    file. Each action is one stretch of code under the download list's lock, or
@@ -15,44 +21,57 @@
 EXTENDS Naturals
 
 CONSTANTS
-  MaxClock,   \* bounds the writes, so TLC finishes; every write takes a fresh stamp
-  DESIGN      \* "fixed" (SidecarFlush.cfg), "shutdownNoBump" (ShutdownNoBump.cfg) or "noStartSweep" (NoStartSweep.cfg)
+  MaxBytes,   \* bounds the bytes the transfer writes, so TLC finishes
+  MaxEpoch,   \* bounds the steps you take between two starts of Maglev
+  DESIGN      \* "fixed" (SidecarFlush.cfg), "pauseNoSync" (PauseNoSync.cfg, PowerCutHole.cfg), "shutdownNoBump"
+              \* (ShutdownNoBump.cfg), "noStartSweep" (NoStartSweep.cfg) or "syncErrorDropped" (SyncErrorDropped.cfg)
 
 VARIABLES
-  engine,     \* "up", "shutDown" (Shut down ran, the process lives on a moment) or "dead" (Android closed Maglev)
+  engine,     \* "up", "shutDown" (Shut down ran, the process lives on a moment) or "dead" (Maglev is closed)
   listed,     \* the download is in the list
   st,         \* "running" or "paused"
-  task,       \* the transfer task runs and takes new tickets
-  epoch,      \* Live::side_epoch: bumped by every write or deletion of the sidecar under the lock; memory only
-  clock,      \* the last stamp given out; a bigger stamp means newer positions
-  disk,       \* the stamp of the sidecar in place; 0 = no sidecar
-  lastEvent,  \* the stamp of the newest sidecar an event wrote under the lock
+  task,       \* the transfer task runs: it writes bytes and takes new tickets
+  epoch,      \* Live::side_epoch: bumped by every step you take and every other sidecar write under the lock; memory only
+  written,    \* bytes of the part file written so far, as the download counts them (rec.held)
+  synced,     \* bytes of the part file that are on storage: a power cut keeps these and no more
+  saved,      \* the bytes the sidecar in place claims; 0 = no sidecar, or one that claims nothing
+  lastEvent,  \* the bytes the newest sidecar of a pause, a new link or Shut down claimed when it was put in place
   removed,    \* the download was removed
-  wpc,        \* the periodic write: "idle", "ticketed" (ticket taken) or "staged" (temp file written and flushed)
+  wpc,        \* the periodic write: "idle", "ticketed" (ticket taken) or "staged" (part synced, temp file flushed)
   wticket,    \* the epoch the periodic write read with its ticket
-  wsnap,      \* the stamp of the positions the periodic write staged
-  youngTemps, \* temp files a kill left in the folder, younger than the sweep's minimum age
-  oldTemps,   \* temp files a kill left in the folder, older than the sweep's minimum age
+  wsnap,      \* the bytes the periodic write claims
+  stop,       \* Live::stopped: where a pause or Shut down stopped the transfer, not in the sidecar yet; NoStop = none
+  landing,    \* the stops whose part is synced and whose sidecar is staged, waiting for the lock
+  youngTemps, \* a kill left temp files in the folder, younger than the sweep's minimum age
+  oldTemps,   \* a kill left temp files in the folder, older than the sweep's minimum age
   justSwept   \* the start's sweep has just run (and nothing else since)
 
-vars == <<engine, listed, st, task, epoch, clock, disk, lastEvent, removed, wpc, wticket, wsnap,
-          youngTemps, oldTemps, justSwept>>
+vars == <<engine, listed, st, task, epoch, written, synced, saved, lastEvent, removed, wpc, wticket, wsnap,
+          stop, landing, youngTemps, oldTemps, justSwept>>
+
+Min(a, b) == IF a < b THEN a ELSE b
+Bytes == 0..MaxBytes
+Stops == [token : 0..MaxEpoch, bytes : Bytes]
+NoStop == [token |-> 0, bytes |-> 0]  \* a real stop's token is the epoch after a bump, so it is never 0
 
 TypeOK ==
   /\ engine \in {"up", "shutDown", "dead"}
   /\ listed \in BOOLEAN
   /\ st \in {"running", "paused"}
   /\ task \in BOOLEAN
-  /\ epoch \in Nat
-  /\ clock \in 0..MaxClock
-  /\ disk \in 0..MaxClock
-  /\ lastEvent \in 0..MaxClock
+  /\ epoch \in 0..MaxEpoch
+  /\ written \in Bytes
+  /\ synced \in Bytes
+  /\ saved \in Bytes
+  /\ lastEvent \in Bytes
   /\ removed \in BOOLEAN
   /\ wpc \in {"idle", "ticketed", "staged"}
-  /\ wticket \in Nat
-  /\ wsnap \in 0..MaxClock
-  /\ youngTemps \in Nat
-  /\ oldTemps \in Nat
+  /\ wticket \in 0..MaxEpoch
+  /\ wsnap \in Bytes
+  /\ stop \in Stops
+  /\ landing \subseteq Stops
+  /\ youngTemps \in BOOLEAN
+  /\ oldTemps \in BOOLEAN
   /\ justSwept \in BOOLEAN
 
 Init ==
@@ -61,29 +80,44 @@ Init ==
   /\ st = "running"
   /\ task = TRUE
   /\ epoch = 0
-  /\ clock = 0
-  /\ disk = 0
+  /\ written = 0
+  /\ synced = 0
+  /\ saved = 0
   /\ lastEvent = 0
   /\ removed = FALSE
   /\ wpc = "idle"
   /\ wticket = 0
   /\ wsnap = 0
-  /\ youngTemps = 0
-  /\ oldTemps = 0
+  /\ stop = NoStop
+  /\ landing = {}
+  /\ youngTemps = FALSE
+  /\ oldTemps = FALSE
   /\ justSwept = FALSE
-
-\* An event writes the sidecar under the lock with a fresh stamp and bumps the count.
-EventWrites ==
-  /\ clock < MaxClock
-  /\ clock' = clock + 1
-  /\ disk' = clock + 1
-  /\ lastEvent' = clock + 1
-  /\ epoch' = epoch + 1
 
 Writer == <<wpc, wticket, wsnap>>
 Temps == <<youngTemps, oldTemps>>
 
-\* ---- the transfer's periodic write ----
+\* Every step under the lock bumps the count, which drops a periodic write staged before it.
+Bump == epoch < MaxEpoch /\ epoch' = epoch + 1
+
+\* The transfer stops here: the place is noted under the lock, its sync and its sidecar follow with the list unlocked.
+\* In "pauseNoSync" the sidecar is written at once, under the lock, and nothing syncs the part file.
+StopsHere(token) ==
+  IF DESIGN = "pauseNoSync"
+    THEN /\ saved' = written
+         /\ lastEvent' = written
+         /\ UNCHANGED stop
+    ELSE /\ stop' = [token |-> token, bytes |-> written]
+         /\ UNCHANGED <<saved, lastEvent>>
+
+\* ---- the transfer ----
+
+\* Bytes reach the part file. They are in the phone's memory until a sync.
+TransferWritesBytes ==
+  /\ engine = "up" /\ listed /\ task /\ written < MaxBytes
+  /\ written' = written + 1
+  /\ justSwept' = FALSE
+  /\ UNCHANGED <<engine, listed, st, task, epoch, synced, saved, lastEvent, removed, Writer, stop, landing, Temps>>
 
 \* Under the lock: read the count (side_ticket).
 TransferTakesTicket ==
@@ -91,119 +125,207 @@ TransferTakesTicket ==
   /\ wpc' = "ticketed"
   /\ wticket' = epoch
   /\ justSwept' = FALSE
-  /\ UNCHANGED <<engine, listed, st, task, epoch, clock, disk, lastEvent, removed, wsnap, Temps>>
+  /\ UNCHANGED <<engine, listed, st, task, epoch, written, synced, saved, lastEvent, removed, wsnap, stop, landing, Temps>>
 
-\* No lock: snapshot the positions, write them to a temp file and flush it (Sidecar::stage). The aborted task of a
-\* pause or Shut down still finishes this stretch: it runs inside block_in_place, which an abort does not stop.
+\* No lock: snapshot the positions, sync the part file, write the sidecar to a temp file and flush it (Sidecar::stage).
+\* The aborted task of a pause or Shut down still finishes this stretch: it runs inside block_in_place, which an abort
+\* does not stop.
 TransferStagesWrite ==
-  /\ engine # "dead" /\ wpc = "ticketed" /\ clock < MaxClock
-  /\ clock' = clock + 1
-  /\ wsnap' = clock + 1
+  /\ engine # "dead" /\ wpc = "ticketed"
+  /\ wsnap' = written
+  /\ synced' = written
   /\ wpc' = "staged"
   /\ justSwept' = FALSE
-  /\ UNCHANGED <<engine, listed, st, task, epoch, disk, lastEvent, removed, wticket, Temps>>
+  /\ UNCHANGED <<engine, listed, st, task, epoch, written, saved, lastEvent, removed, wticket, stop, landing, Temps>>
+
+\* No lock: the part file could not be synced, so nothing is staged and the sidecar in place stays. In
+\* "syncErrorDropped" the error is dropped and the write goes on as if the bytes were on storage.
+TransferSyncFails ==
+  /\ engine # "dead" /\ wpc = "ticketed"
+  /\ IF DESIGN = "syncErrorDropped"
+       THEN wpc' = "staged" /\ wsnap' = written
+       ELSE wpc' = "idle" /\ UNCHANGED wsnap
+  /\ justSwept' = FALSE
+  /\ UNCHANGED <<engine, listed, st, task, epoch, written, synced, saved, lastEvent, removed, wticket, stop, landing, Temps>>
 
 \* Under the lock: rename the temp file into place only when the download is listed and the count is the ticket's;
 \* otherwise delete the temp file (save_side, Staged::commit / Drop).
 TransferCommitsWrite ==
   /\ engine # "dead" /\ wpc = "staged"
-  /\ disk' = IF listed /\ epoch = wticket THEN wsnap ELSE disk
+  /\ saved' = IF listed /\ epoch = wticket THEN wsnap ELSE saved
   /\ wpc' = "idle"
   /\ justSwept' = FALSE
-  /\ UNCHANGED <<engine, listed, st, task, epoch, clock, lastEvent, removed, wticket, wsnap, Temps>>
+  /\ UNCHANGED <<engine, listed, st, task, epoch, written, synced, lastEvent, removed, wticket, wsnap, stop, landing, Temps>>
+
+\* The transfer of a resumed download, or of one that ran when Maglev closed, goes on from what the sidecar claims. It
+\* first waits for the task before it (Live::turn) and lands the stop that task left, if one is still open.
+TransferStarts ==
+  /\ engine = "up" /\ listed /\ st = "running" /\ ~task /\ wpc = "idle" /\ stop = NoStop
+  /\ task' = TRUE
+  /\ written' = saved
+  /\ synced' = Min(synced, saved)
+  /\ justSwept' = FALSE
+  /\ UNCHANGED <<engine, listed, st, epoch, saved, lastEvent, removed, Writer, stop, landing, Temps>>
+
+\* ---- the sidecar of a stop (save_stop), run by the pause itself, by Shut down, or by the resumed transfer ----
+
+\* No lock: sync the part file, then stage the sidecar that claims the noted bytes.
+MaglevSyncsStop ==
+  /\ engine # "dead" /\ listed /\ stop # NoStop /\ stop \notin landing
+  /\ synced' = written
+  /\ landing' = landing \cup {stop}
+  /\ justSwept' = FALSE
+  /\ UNCHANGED <<engine, listed, st, task, epoch, written, saved, lastEvent, removed, Writer, stop, Temps>>
+
+\* Under the lock: rename it into place only while the download still has that very stop. The pause and the resumed
+\* transfer may both have staged the same one, so a second try (again) can follow the first.
+MaglevLandsStop ==
+  /\ engine # "dead"
+  /\ \E s \in landing, again \in BOOLEAN :
+       /\ landing' = IF again /\ stop = s THEN landing ELSE landing \ {s}
+       /\ IF listed /\ stop = s
+            THEN /\ saved' = s.bytes
+                 /\ lastEvent' = s.bytes
+                 /\ stop' = NoStop
+            ELSE UNCHANGED <<saved, lastEvent, stop>>
+  /\ justSwept' = FALSE
+  /\ UNCHANGED <<engine, listed, st, task, epoch, written, synced, removed, Writer, Temps>>
+
+\* The part file could not be synced, or Shut down waited long enough: the stop is given up and the sidecar in place,
+\* which claims fewer bytes, stays.
+MaglevGivesUpStop ==
+  /\ engine # "dead" /\ stop # NoStop
+  /\ stop' = NoStop
+  /\ justSwept' = FALSE
+  /\ UNCHANGED <<engine, listed, st, task, epoch, written, synced, saved, lastEvent, removed, Writer, landing, Temps>>
 
 \* ---- what you do, each one step of the download machine under the lock ----
 
+\* A rule (Wi-Fi only, offline, a schedule) and a full disk stop a download the same way.
 YouPause ==
   /\ engine = "up" /\ listed /\ st = "running"
-  /\ EventWrites
+  /\ Bump
   /\ st' = "paused"
   /\ task' = FALSE
+  /\ IF task THEN StopsHere(epoch + 1) ELSE UNCHANGED <<saved, lastEvent, stop>>
   /\ justSwept' = FALSE
-  /\ UNCHANGED <<engine, listed, removed, Writer, Temps>>
+  /\ UNCHANGED <<engine, listed, written, synced, removed, Writer, landing, Temps>>
 
-\* Resume steps the machine and the new transfer writes its first sidecar under the lock.
+\* The count moves, and a stop that has not landed stays: TransferStarts waits for it.
 YouResume ==
   /\ engine = "up" /\ listed /\ st = "paused"
-  /\ EventWrites
+  /\ Bump
   /\ st' = "running"
-  /\ task' = TRUE
   /\ justSwept' = FALSE
-  /\ UNCHANGED <<engine, listed, removed, Writer, Temps>>
+  /\ UNCHANGED <<engine, listed, task, written, synced, saved, lastEvent, removed, Writer, stop, landing, Temps>>
 
-\* A new link for a paused download records the bytes it vouched for in the same step.
+\* A new link for a paused download records the bytes it vouched for in the same step. The part file is synced after
+\* those bytes were read and before the lock; nothing writes to it while the download stays paused.
 YouGiveNewLink ==
   /\ engine = "up" /\ listed /\ st = "paused"
-  /\ EventWrites
+  /\ Bump
+  /\ synced' = IF DESIGN = "pauseNoSync" THEN synced ELSE written
+  /\ saved' = written
+  /\ lastEvent' = written
+  /\ stop' = NoStop
   /\ justSwept' = FALSE
-  /\ UNCHANGED <<engine, listed, st, task, removed, Writer, Temps>>
+  /\ UNCHANGED <<engine, listed, st, task, written, removed, Writer, landing, Temps>>
+
+\* The same, when the part file could not be synced: the sidecar in place is written again for the new link and claims
+\* what it did.
+YouGiveNewLinkUnsynced ==
+  /\ engine = "up" /\ listed /\ st = "paused"
+  /\ Bump
+  /\ stop' = NoStop
+  /\ justSwept' = FALSE
+  /\ UNCHANGED <<engine, listed, st, task, written, synced, saved, lastEvent, removed, Writer, landing, Temps>>
 
 YouRemove ==
   /\ engine = "up" /\ listed
+  /\ Bump
   /\ listed' = FALSE
-  /\ disk' = 0
+  /\ saved' = 0
   /\ removed' = TRUE
   /\ task' = FALSE
-  /\ epoch' = epoch + 1
+  /\ stop' = NoStop
   /\ justSwept' = FALSE
-  /\ UNCHANGED <<engine, st, clock, lastEvent, Writer, Temps>>
+  /\ UNCHANGED <<engine, st, written, synced, lastEvent, Writer, landing, Temps>>
 
-\* Shut down (the notification, or the engine stopping): a running download's sidecar is written once more and its
-\* task aborted. The state stays running on disk, so the next start queues it again.
+\* Shut down (the notification, or the engine stopping): a running download's task is aborted and its place noted, and
+\* Shut down waits a few seconds for the sidecars. The state stays running on disk, so the next start queues it again.
 YouShutDown ==
   /\ engine = "up"
   /\ engine' = "shutDown"
   /\ task' = FALSE
-  /\ IF listed /\ st = "running"
-       THEN /\ clock < MaxClock
-            /\ clock' = clock + 1
-            /\ disk' = clock + 1
-            /\ lastEvent' = clock + 1
+  /\ IF listed /\ task
+       THEN /\ epoch < MaxEpoch
             /\ epoch' = IF DESIGN = "shutdownNoBump" THEN epoch ELSE epoch + 1
-       ELSE UNCHANGED <<clock, disk, lastEvent, epoch>>
+            /\ StopsHere(epoch + 1)
+       ELSE UNCHANGED <<epoch, saved, lastEvent, stop>>
   /\ justSwept' = FALSE
-  /\ UNCHANGED <<listed, st, removed, Writer, Temps>>
+  /\ UNCHANGED <<listed, st, written, synced, removed, Writer, landing, Temps>>
 
-\* ---- Android and time ----
+\* ---- Android, the battery and time ----
 
-\* Memory is lost: the count and the periodic write. A staged temp file stays in the folder.
-AndroidKillsMaglev ==
-  /\ engine # "dead"
+\* Maglev's memory is lost: the count, the stop and every write on its way. A staged temp file stays in the folder.
+MemoryLost ==
   /\ engine' = "dead"
-  /\ youngTemps' = IF wpc = "staged" THEN youngTemps + 1 ELSE youngTemps
+  /\ youngTemps' = (youngTemps \/ wpc = "staged" \/ landing # {})
   /\ wpc' = "idle"
+  /\ wticket' = 0
+  /\ wsnap' = 0
+  /\ stop' = NoStop
+  /\ landing' = {}
   /\ task' = FALSE
   /\ epoch' = 0
   /\ justSwept' = FALSE
-  /\ UNCHANGED <<listed, st, clock, disk, lastEvent, removed, wticket, wsnap, oldTemps>>
 
-\* The engine starts: the sweep deletes the temp files old enough (sweep_sidecar_temps), then a running download's
-\* transfer starts again.
+\* The bytes written so far are Android's to keep: they are not lost with the process.
+AndroidKillsMaglev ==
+  /\ engine # "dead"
+  /\ MemoryLost
+  /\ UNCHANGED <<listed, st, written, synced, saved, lastEvent, removed, oldTemps>>
+
+\* The phone goes off with no warning, whether Maglev runs or not: the bytes no sync put on storage are gone.
+PowerIsCut ==
+  /\ MemoryLost
+  /\ written' = Min(written, synced)
+  /\ UNCHANGED <<listed, st, synced, saved, lastEvent, removed, oldTemps>>
+
+\* The engine starts: the sweep deletes the temp files old enough (sweep_sidecar_temps). How much a download holds is
+\* read from its sidecar (restore); a running one's transfer starts again (TransferStarts).
 MaglevStarts ==
   /\ engine = "dead"
   /\ engine' = "up"
-  /\ task' = (listed /\ st = "running")
-  /\ oldTemps' = IF DESIGN = "noStartSweep" THEN oldTemps ELSE 0
+  /\ oldTemps' = (DESIGN = "noStartSweep" /\ oldTemps)
   /\ justSwept' = TRUE
-  /\ UNCHANGED <<listed, st, epoch, clock, disk, lastEvent, removed, Writer, youngTemps>>
+  /\ UNCHANGED <<listed, st, task, epoch, written, synced, saved, lastEvent, removed, Writer, stop, landing, youngTemps>>
 
 MinutesPass ==
-  /\ youngTemps > 0
-  /\ oldTemps' = oldTemps + youngTemps
-  /\ youngTemps' = 0
+  /\ youngTemps
+  /\ oldTemps' = TRUE
+  /\ youngTemps' = FALSE
   /\ justSwept' = FALSE
-  /\ UNCHANGED <<engine, listed, st, task, epoch, clock, disk, lastEvent, removed, Writer>>
+  /\ UNCHANGED <<engine, listed, st, task, epoch, written, synced, saved, lastEvent, removed, Writer, stop, landing>>
 
 Next ==
+  \/ TransferWritesBytes
   \/ TransferTakesTicket
   \/ TransferStagesWrite
+  \/ TransferSyncFails
   \/ TransferCommitsWrite
+  \/ TransferStarts
+  \/ MaglevSyncsStop
+  \/ MaglevLandsStop
+  \/ MaglevGivesUpStop
   \/ YouPause
   \/ YouResume
   \/ YouGiveNewLink
+  \/ YouGiveNewLinkUnsynced
   \/ YouRemove
   \/ YouShutDown
   \/ AndroidKillsMaglev
+  \/ PowerIsCut
   \/ MaglevStarts
   \/ MinutesPass
 
@@ -211,14 +333,20 @@ Spec == Init /\ [][Next]_vars
 
 \* ---- rules ----
 
-\* The sidecar in place is never older than the newest one an event wrote: a pause, a new link or Shut down is never
-\* undone by a periodic write that started before it.
-NoStaleSidecar == listed => disk >= lastEvent
+\* A saved position never covers bytes that are not on storage.
+SavedIsOnStorage == saved <= synced
+
+\* A saved position never covers bytes the part file doesn't hold, a power cut included: a resume leaves no hole.
+NoHole == saved <= written
+
+\* The sidecar in place never claims less than the newest one a pause, a new link or Shut down put there: it is never
+\* undone by a write that started before it.
+NoStaleSidecar == listed => saved >= lastEvent
 
 \* A removed download's sidecar never comes back.
-RemovedStaysGone == removed => disk = 0
+RemovedStaysGone == removed => saved = 0
 
 \* No temp file old enough to sweep survives the start's sweep.
-NoTempSurvivesSweep == justSwept => oldTemps = 0
+NoTempSurvivesSweep == justSwept => ~oldTemps
 
 =============================================================================
