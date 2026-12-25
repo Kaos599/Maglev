@@ -979,8 +979,9 @@ impl Downloads {
 
     /// The default network changed from one live network to another. A socket opened on the
     /// old network is dead, but nothing tells the transfer until a read timeout. Every working or probing download
-    /// (streams included) gets its task aborted and started again at once: the transfer resumes from the written
-    /// position (sidecar, Range) on the new network. No state change, no `paused_by`, no attempt counted.
+    /// (streams included) gets its task aborted and started again at once: the transfer saves the written position, as a
+    /// pause does, and resumes from it (sidecar, Range) on the new network. The save runs with the list unlocked, and the
+    /// transfer waits for it only so long (`RESTART_SYNC_WAIT`). No state change, no `paused_by`, no attempt counted.
     pub fn network_changed(self: &Arc<Self>) {
         let mut guard = self.inner.lock();
         let inner = &mut *guard;
@@ -990,7 +991,11 @@ impl Downloads {
                 State::Resolving => true,
                 _ => continue,
             };
-            self.start_task(inner.live.entry(id.clone()).or_default(), id, resolving);
+            let live = inner.live.entry(id.clone()).or_default();
+            if !resolving {
+                self.note_restart(rec, live, id);
+            }
+            self.start_task(live, id, resolving);
         }
     }
 

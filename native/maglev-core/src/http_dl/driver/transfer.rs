@@ -272,9 +272,7 @@ impl Downloads {
     pub(super) async fn transfer(self: Arc<Self>, id: String) {
         // It goes on from what the resume record claims and fetches the rest again, so whatever a failed sync lost is
         // written anew, and syncs count again.
-        if let Some(gate) = self.update(&id, |_, live| live.sync_error.clone()) {
-            tokio::task::block_in_place(|| *gate.lock() = None);
-        }
+        tokio::task::block_in_place(|| self.trust_syncs(&id));
         if self.update(&id, |r, _| r.stream.is_some()).unwrap_or(false) {
             return self.transfer_stream(id).await;
         }
