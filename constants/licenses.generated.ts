@@ -18,6 +18,7 @@ export const LICENSES: readonly LicenseRow[] = [
   { name: "androidx.core:core-ktx", version: "1.17.0", license: "Apache-2.0", url: "https://developer.android.com/jetpack/androidx" },
   { name: "androidx.documentfile:documentfile", version: "1.0.1", license: "Apache-2.0", url: "https://developer.android.com/jetpack/androidx" },
   { name: "androidx.media3", version: "1.11.1", license: "Apache-2.0", url: "https://developer.android.com/jetpack/androidx" },
+  { name: "androidx.recyclerview:recyclerview", version: "1.2.1", license: "Apache-2.0", url: "https://developer.android.com/jetpack/androidx" },
   { name: "androidx.swiperefreshlayout:swiperefreshlayout", version: "1.1.0", license: "Apache-2.0", url: "https://developer.android.com/jetpack/androidx" },
   { name: "androidx.webkit:webkit", version: "1.18.0", license: "Apache-2.0", url: "https://developer.android.com/jetpack/androidx" },
   { name: "androidx.work:work-runtime-ktx", version: "2.12.0", license: "Apache-2.0", url: "https://developer.android.com/jetpack/androidx" },

@@ -269,7 +269,7 @@ From font scale 1.3 up the status line stacks, left-aligned in the text column: 
 
 ### Text that does not grow with the font size
 
-Text follows the phone's font size everywhere, and layouts make room for it. The exceptions are the tab labels (at most 1.15 times, because the tabs share one row), the count in a tab's fixed badge, the number on the browser's Found button (at most 1.6 times, so "99+" stays on the button), the day labels under the Stats city (at most 1.15 times, because each sits under its own building), the MAGLEV wordmark (at most 1.35 times) and the Stats year ticket, which is a picture to share. Do: let a row stack or wrap. `useNarrowText()` is true when large text leaves too little room for columns side by side; stack there. Give a text row `minHeight`, never `height`: the line height grows with the font and a fixed height cuts it. Don't: cap text to save a layout.
+Text follows the phone's font size everywhere, and layouts make room for it. The exceptions are the tab labels (at most 1.15 times, because the tabs share one row), the count in a tab's fixed badge, the number on the browser's Found button (at most 1.6 times, so "99+" stays on the button), the day labels under the Stats city (at most 1.15 times, because each sits under its own building), the MAGLEV wordmark (at most 1.35 times), the words inside a square of the share card's album (at most 14 dp, because a square is about 100 dp wide; the picture on the whole screen says them at full size) and the Stats year ticket, which is a picture to share. Do: let a row stack or wrap. `useNarrowText()` is true when large text leaves too little room for columns side by side; stack there. Give a text row `minHeight`, never `height`: the line height grows with the font and a fixed height cuts it. Don't: cap text to save a layout.
 
 ### Sheet, dialog, banner, notice
 
@@ -294,6 +294,18 @@ Notices are raised through the engine context (`showNotice`) and drawn by the on
 **The main action is the lowest button in a sheet, dialog or footer, and the only filled one.** The bottom row is Cancel or Close on the left and the main action on the right; other actions sit above it as quieter full-width buttons (`secondary`). A destructive action keeps the main place, filled in the danger colour (`dangerFilled`). Where the safe answer is the main one, the risky one sits above it in outline.
 
 A sheet scrolls when its content is taller than the screen allows. Its scrollbar shows while it scrolls and then fades; it never stays over the content. A sheet that puts its own `ScrollView` or `FlatList` inside passes `scroll={false}`, so one vertical scroller is never nested in another. Sheets close by dragging down, the backdrop, back, or their own buttons. Give a sheet a `title`. A sheet gives screen-reader focus back by itself to the shared control (`Button`, `IconButton`, `ListRow`, `Chip`) that was pressed just before it opened; pass `returnFocusRef` only when focus should go somewhere else, or the opener is not one of those. Keep one primary button in it.
+
+### The pictures of a post
+
+The share card (`PostPicker.kt`, plain Android views, colours from `CardPalette`) shows a post's pictures in two ways. Ten or fewer open on the **carousel**: one whole picture at a time, never cropped, the next one peeking in at the side, "2 / 4" on it, and a row of small ones below to jump. More open on the **album**: three squares in a row that scroll inside the card. The icon button beside Select all switches between them; the place and the ticks stay.
+
+- The carousel and the whole screen load a size of the picture that is about 1080 pixels long and not cropped. The squares and the small ones load the site's thumbnail. Neither ever loads the file that is saved.
+- A tap on a picture shows it on the whole screen. A tap on the tick in its corner (48 dp) picks it or leaves it out. A picture left out is drawn faint as well as unticked.
+- The whole-screen picture says "Photo 5 of 24", has a close button and one outlined button: "Don't save this one" or "Pick this one". Back closes it, then the card.
+- Words and marks on a picture sit on a plate of the card's own colour, so they read over any picture and in every theme.
+- A picture the site gives no preview for says "No preview" with an icon. An item that can't be saved says why, in both views and on the whole screen, and its tick is off for good.
+- The pictures give way first on a small screen, down to 120 dp, and then the card scrolls. Close and Download never leave the screen.
+- With reduced motion a swipe or a jump ends on the picture at once.
 
 ### Save to
 

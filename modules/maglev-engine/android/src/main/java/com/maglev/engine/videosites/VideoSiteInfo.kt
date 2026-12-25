@@ -121,9 +121,14 @@ object VideoSiteInfo {
 
     /**
      * One photo of a post: the largest picture the read gave ([url], its size when known, the extension from the link) and
-     * its place in the post ([position], 1-based, counting the videos too). [preview] is a small size for a list row.
+     * its place in the post ([position], 1-based, counting the videos too). [preview] is a small size for a list row, and a
+     * site may have cut it to a square. [whole] shows the picture large and uncut. Only the share card uses it, so the
+     * TypeScript builder has no such field.
      */
-    data class Photo(val url: String, val width: Int?, val height: Int?, val ext: String, val position: Int, val preview: String?, val mediaId: String? = null) {
+    data class Photo(
+        val url: String, val width: Int?, val height: Int?, val ext: String, val position: Int, val preview: String?, val mediaId: String? = null,
+        val whole: String? = preview,
+    ) {
         /** Mirror photoIdentity in videoSites.ts before postId hashes it. */
         val identity: String get() {
             if (!mediaId.isNullOrBlank()) return "media:$mediaId"
@@ -150,7 +155,28 @@ object VideoSiteInfo {
     private val instagramPreview = Regex("""https://(?:[\w-]+\.)*(?:cdninstagram\.com|fbcdn\.net)/[^\\\s]+""", RegexOption.IGNORE_CASE)
     private val instagramImage = Regex("""https://(?:[\w-]+\.)*cdninstagram\.com/.+\.(?:jpe?g|webp|png|avif)""", RegexOption.IGNORE_CASE)
 
-    private class PhotoSize(val url: String, val w: Int, val h: Int)
+    private class PhotoSize(val url: String, val w: Int, val h: Int) {
+        val side: Int get() = maxOf(w, h)
+    }
+
+    /** The long side, in pixels, that is enough to show a picture whole on a phone. Sites stop at 1024, 1080 or 1200, and any of these will do. */
+    private const val WHOLE_SIDE = 1000
+
+    /**
+     * The size to show [best] whole with: the smallest of [smaller] that is long enough, else the longest. A size with another
+     * shape is a cut-out, such as Instagram's squares, and one with a side missing could be, so neither counts.
+     */
+    private fun wholeOf(best: PhotoSize, smaller: List<PhotoSize>): String? {
+        val uncut = smaller.filter { sameShape(it, best) }.sortedBy { it.side }
+        return (uncut.firstOrNull { it.side >= WHOLE_SIDE } ?: uncut.lastOrNull())?.url
+    }
+
+    /** Within 2%, as sizes are rounded to whole pixels. False when a side is unknown. */
+    private fun sameShape(a: PhotoSize, b: PhotoSize): Boolean {
+        val x = a.w.toLong() * b.h
+        val y = a.h.toLong() * b.w
+        return x > 0 && y > 0 && maxOf(x, y) - minOf(x, y) <= maxOf(x, y) / 50
+    }
 
     private val PHOTO_EXT = Regex("\\.(jpe?g|png|webp|heic|heif|avif)$", RegexOption.IGNORE_CASE)
 
@@ -217,7 +243,9 @@ object VideoSiteInfo {
             val mediaId = (img.opt("media_id") as? String)?.trim()
             val preview = smaller.firstOrNull { it.w >= 150 }?.url ?: smaller.lastOrNull()?.url
                 ?: providerPreview(site, best.url, img.opt("preview") as? String, mediaId)
-            out += Photo(best.url, best.w.takeIf { it > 0 }, best.h.takeIf { it > 0 }, photoExtOf(best.url), position, preview, mediaId)
+            // X lists the original alone. Its small rendition is 680 pixels long at most, its medium one 1200. Both are uncut.
+            val whole = wholeOf(best, smaller) ?: if (xOriginal.matches(best.url)) best.url.removeSuffix("orig") + "medium" else preview
+            out += Photo(best.url, best.w.takeIf { it > 0 }, best.h.takeIf { it > 0 }, photoExtOf(best.url), position, preview, mediaId, whole)
         }
         return out.sortedBy { it.position }
     }

@@ -136,13 +136,21 @@ object QuickShareText {
     fun youllGetPhoto(width: Int?, height: Int?) = if (width != null && height != null) "You'll get the photo · $width × $height" else "You'll get the photo"
     const val SELECT_ALL = "Select all"
     const val CLEAR_ALL = "Clear all"
-    const val PREVIOUS_ITEMS = "Previous"
-    const val NEXT_ITEMS = "Next"
-    fun itemRange(first: Int, last: Int, total: Int) = "Items $first–$last of $total"
+    /** The button beside Select all: what it changes the pictures to. */
+    const val SHOW_ALBUM = "Show as an album"
+    const val SHOW_ONE_BY_ONE = "Show one at a time"
+    /** The one button under a picture on the whole screen. */
+    const val DONT_SAVE_THIS = "Don't save this one"
+    const val PICK_THIS = "Pick this one"
     const val NO_PREVIEW = "No preview"
     const val UNKNOWN_VIDEO = "This video is unavailable."
     fun picked(n: Int, total: Int) = "$n of $total picked"
-    fun enlarge(name: String) = "Enlarge $name"
+    const val ENLARGE = "Enlarge"
+    /** What a screen reader says for a picture: "Photo 2 of 4, picked". */
+    fun pictureState(name: String, picked: Boolean) = "$name, ${if (picked) "picked" else "not picked"}"
+    /** On the picture itself: its place among everything in the post. */
+    fun place(n: Int, total: Int) = "$n / $total"
+    fun showItem(name: String) = "$SHOW $name"
     fun tileName(photo: Boolean, index: Int, total: Int) = "${if (photo) PHOTO else VIDEO} $index of $total"
     const val PHOTOS_ONE_BY_ONE = "Full size, saved one after another."
     /** All, for a post of photos and videos: every item, photos as photos and videos as video. As `photoCopy` in constants/copy.ts. */

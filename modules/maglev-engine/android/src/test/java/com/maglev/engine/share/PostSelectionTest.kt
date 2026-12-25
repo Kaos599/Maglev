@@ -305,6 +305,8 @@ class PostSelectionTest {
         val photos = VideoSiteInfo.build(raw).photos
         assertEquals(originals, photos.map { it.url })
         assertEquals(thumbs, photos.map { photoPreview(it.url, it.preview) })
+        // The site's thumbnail is the whole picture, 1000 pixels long, so the carousel needs no other size.
+        assertEquals(thumbs, photos.map { photoPreview(it.url, it.whole) })
         assertEquals(thumbs.first(), raw.getString("thumbnail"))
         for (bad in listOf(thumbs.first() + "@other", thumbs.first() + "?size=full", originals.first())) {
             assertNull(VideoSiteInfo.providerPreview("Bluesky", originals.last(), bad))
@@ -367,15 +369,72 @@ class PostSelectionTest {
         assertFalse(VideoSiteInfo.matchesPostEntry("photo-3", 3, true, "replacement"))
     }
 
-    @Test fun pageThroughFiveHundredWithoutChangingSelection() {
+    @Test fun fiveHundredItemsKeepTheirTicksInBothViews() {
         val tiles = List(500) { PostTile(it + 1, true, null, "image-$it") }
         val selection = PostSelection()
         selection.set(tiles, false)
-        val pages = tiles.indices.step(POST_PAGE_SIZE).map { postPage(it, tiles.size) }
-        assertTrue(pages.all { it.count() <= 8 })
-        assertEquals(tiles.indices.toList(), pages.flatMap { it.toList() })
-        for (i in listOf(pages.first().first, pages.last().last)) selection.set(listOf(tiles[i]), true)
+        val place = PostPlace()
+        for (i in listOf(0, 499)) {
+            place.at(tiles[i])
+            selection.set(listOf(tiles[i]), true)
+            place.switchView(tiles.size)
+            assertEquals(i, place.index(tiles))
+        }
         assertEquals(listOf(1, 500), selection.picked(tiles).map { it.position })
+    }
+
+    @Test fun tenOpenOnTheCarouselAndElevenOnTheAlbum() {
+        assertFalse(PostPlace().album(2))
+        assertFalse(PostPlace().album(10))
+        assertTrue(PostPlace().album(11))
+        assertTrue(PostPlace().album(500))
+    }
+
+    @Test fun aChosenViewStaysWhenTheNumberOfItemsChanges() {
+        val place = PostPlace()
+        place.switchView(11)
+        assertFalse(place.album(11))
+        assertFalse(place.album(500))
+        place.switchView(11)
+        assertTrue(place.album(4))
+    }
+
+    @Test fun thePlaceHoldsBetweenAllAndPhoto() {
+        // The third item is the video that Photo leaves out.
+        val all = List(5) { PostTile(it + 1, it != 2, null, "item-$it") }
+        val photos = all.filter { it.photo }
+        val place = PostPlace()
+        assertEquals(0, place.index(all))
+        place.at(all[3])
+        assertEquals(3, place.index(all))
+        assertEquals(2, place.index(photos))
+        assertEquals("item-3", photos[place.index(photos)].identity)
+        place.at(all[2])
+        assertEquals("item-3", photos[place.index(photos)].identity)
+        place.at(all[4])
+        assertEquals(photos.lastIndex, place.index(photos))
+        assertEquals(1, place.index(all.take(2)))
+    }
+
+    @Test fun theAlbumMovesThePlaceOnlyWhenItLeavesTheScreen() {
+        assertEquals(7, placeInAlbum(7, 6, 17))
+        assertEquals(9, placeInAlbum(7, 9, 20))
+        assertEquals(3, placeInAlbum(30, 3, 14))
+    }
+
+    @Test fun photosAndVideosAreNumberedApart() {
+        val tiles = listOf(true, false, true, true, false).mapIndexed { i, photo -> PostTile(i + 1, photo, null, "item-$i") }
+        assertEquals(listOf("Photo 1 of 3", "Video 1 of 2", "Photo 2 of 3", "Photo 3 of 3", "Video 2 of 2"), tileNames(tiles))
+        assertEquals("Photo 2 of 3, picked", QuickShareText.pictureState(tileNames(tiles)[2], true))
+        assertEquals("3 / 5", QuickShareText.place(3, tiles.size))
+    }
+
+    @Test fun thePicturesGiveWayFirstButStayVisible() {
+        assertEquals(316, pictureHeight(316, 900, 120))
+        assertEquals(200, pictureHeight(316, 200, 120))
+        assertEquals(120, pictureHeight(316, -40, 120))
+        // Fewer rows than the least height take only what they need.
+        assertEquals(90, pictureHeight(90, 900, 120))
     }
 
     @Test fun xPreviewLeavesTheOriginalAndItsIdentityAlone() {
@@ -388,6 +447,7 @@ class PostSelectionTest {
         val small = "https://pbs.twimg.com/media/Photo?format=png&name=small"
         assertEquals(small, answer.getJSONArray("images").getJSONObject(0).getString("preview"))
         assertEquals(small, photoPreview(photo.url, photo.preview))
+        assertEquals("https://pbs.twimg.com/media/Photo?format=png&name=medium", photoPreview(photo.url, photo.whole))
     }
 
     @Test fun originalIsNeverAThumbnail() {
