@@ -216,9 +216,9 @@ const icon = (name, cls = 'px') => {
   return `<svg class="${cls}" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="${ICONS[name]}"/></svg>`;
 };
 
-const TITLE = 'Maglev APK: Official Download Manager (Open Source, No Ads)';
+const TITLE = 'Official Maglev APK: Video & Torrent Downloader for Android';
 const DESC =
-  'Official Maglev APK from GitHub — free, open-source (GPL-3.0) downloader for videos, files & torrents on Android 7+. No ads, no account, SHA-256 verified.';
+  'Official Maglev APK from GitHub: free, open-source (GPL-3.0) downloader for videos, files & torrents on Android 7+. No ads, no account, SHA-256 checksums.';
 /** Alt text for the mark when it stands alone. The nav link keeps alt="" because the word Maglev is written beside it. */
 const MARK_ALT = 'Maglev logo, a pixel maglev train';
 const OG_ALT = 'The Maglev pixel train logo next to the words: Download almost any link. One small app.';
@@ -1045,7 +1045,7 @@ const proseSections = (s, key, sections) =>
 
 // ---------------------------------------------------------------- video-site guide pages
 
-/** One intent landing page (YouTube, Instagram Reels, X). Content comes from guides.json. */
+/** One intent landing page (YouTube, Instagram Reels, X). Content comes from guides.json; `published` is the day the page first went live. */
 function guidePage(g) {
   const url = abs(g.slug);
   const faq = g.faq;
@@ -1065,7 +1065,7 @@ function guidePage(g) {
         description: g.description,
         isPartOf: { '@id': `${SITE_URL}#website` },
         about: { '@id': `${SITE_URL}#app` },
-        datePublished: PUBLISHED,
+        datePublished: g.published,
         dateModified: UPDATED,
         author: PERSON_REF,
         breadcrumb: { '@id': `${url}#breadcrumb` },
@@ -1391,7 +1391,7 @@ function localizedGuidePage(meta, pl, g, cmp) {
         inLanguage: meta.hreflang,
         isPartOf: { '@id': `${SITE_URL}#website` },
         about: { '@id': `${SITE_URL}#app` },
-        datePublished: PUBLISHED,
+        // No datePublished: a translation goes live later than its English guide, on a day the build can't know.
         dateModified: UPDATED,
         author: PERSON_REF,
         breadcrumb: { '@id': `${url}#breadcrumb` },
