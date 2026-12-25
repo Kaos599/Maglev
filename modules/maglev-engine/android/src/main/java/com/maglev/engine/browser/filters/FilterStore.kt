@@ -1157,7 +1157,14 @@ object FilterStore {
             return mapOf("ok" to false, "code" to "WAITS_FOR_BROWSER", "message" to "The lists load when the browser opens.")
         }
         prepare(context, load = true, deferred = false)
-        BrowserGovernance.blockedReason(context)?.let { return mapOf("ok" to false, "code" to "BLOCKED", "message" to it) }
+        BrowserGovernance.blockedReason(context)?.let {
+            // A list set aside whose text is on the phone needs no request, so Update now tries it all the same.
+            if (!background) synchronized(lock) {
+                retryAsideLocked(byHand = true)
+                startAsideLocked()
+            }
+            return mapOf("ok" to false, "code" to "BLOCKED", "message" to it)
+        }
         if (!NativeCore.loaded) return mapOf("ok" to false, "code" to "ENGINE_UNAVAILABLE", "message" to "The filter engine isn't available.")
         val (e, todo) = synchronized(lock) {
             // StartUpdate needs an engine in use and nothing else running; wait a little for a rebuild to end. A list's
@@ -1187,11 +1194,12 @@ object FilterStore {
             emit()
             return mapOf("ok" to false, "code" to "OTHER", "message" to "The update stopped unexpectedly. Try again.")
         }
-        val result = resultOf(outcome)
-        synchronized(lock) {
+        val result = synchronized(lock) {
+            val result = resultOf(outcome, enabled - (active?.have ?: emptySet()))
             if (!outcome.stale) lastUpdate = result
             if (!outcome.stale && outcome.reached) c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putLong("checkedAt", System.currentTimeMillis()).apply()
             startAsideLocked()
+            result
         }
         emit()
         return mapOf("ok" to true, "result" to result)
@@ -1280,11 +1288,13 @@ object FilterStore {
         )
     }
 
-    private fun resultOf(o: FetchOutcome): Map<String, Any?> = when {
+    /** [unused]: lists that are on and not in the engine in use. With one, not everything is up to date, though nothing newer came. */
+    private fun resultOf(o: FetchOutcome, unused: Set<String> = emptySet()): Map<String, Any?> = when {
         o.stale -> mapOf("kind" to "stopped", "lists" to emptyList<String>(), "hosts" to emptyList<String>())
         o.failed.isNotEmpty() -> mapOf("kind" to "failed", "lists" to o.failed.toList(), "hosts" to o.failedHosts.toList())
         o.refused.isNotEmpty() -> mapOf("kind" to "refused", "lists" to o.refused.toList(), "hosts" to emptyList<String>())
         o.live -> mapOf("kind" to "updated", "lists" to emptyList<String>(), "hosts" to emptyList<String>())
+        unused.isNotEmpty() -> mapOf("kind" to "waiting", "lists" to unused.toList(), "hosts" to emptyList<String>())
         else -> mapOf("kind" to "upToDate", "lists" to emptyList<String>(), "hosts" to emptyList<String>())
     }
 
