@@ -103,7 +103,7 @@ impl MaglevEngine {
                 continue;
             }
             let bytes = std::fs::read(self.session_dir.join(format!("{other}.torrent"))).ok();
-            match bytes.and_then(|b| Layout::from_torrent(&b)) {
+            match bytes.and_then(|b| Layout::on_disk(&b, &self.session_dir, &other, &folder)) {
                 Some(layout) => {
                     for f in layout.files.iter().filter(|f| !f.padding) {
                         asked.other(&folder.join(&f.rel), Some(f.len));

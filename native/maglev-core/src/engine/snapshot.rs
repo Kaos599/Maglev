@@ -693,7 +693,8 @@ impl MaglevEngine {
 /// The files of a held torrent, from its saved `.torrent`, as the detail page lists them: nothing downloaded yet.
 fn held_files(p: &PendingAdd) -> Vec<FileDetail> {
     let Ok(bytes) = std::fs::read(&p.source) else { return vec![] };
-    let Some(layout) = crate::takeover::Layout::from_torrent(&bytes) else { return vec![] };
+    let folder = Path::new(p.output_folder.as_deref().unwrap_or_default());
+    let Some(layout) = crate::takeover::Layout::planned(&bytes, folder) else { return vec![] };
     let only: Option<HashSet<u32>> = p.only_files.as_ref().map(|o| o.iter().copied().collect());
     layout
         .files

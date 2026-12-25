@@ -812,6 +812,7 @@ impl MaglevEngine {
                 preferred_id: Some(h.id()),
                 restore_hash: Some(hash),
                 read_only_files,
+                disk_names: elsewhere.then(|| crate::disk_names::saved_or_planned(&self.session_dir, id, &at, &bytes)),
                 ..Self::readd_options(&bytes, only_files, folder, recheck_key, private)
             };
             let added = self.session.add_torrent(AddTorrent::from_bytes(bytes), Some(opts)).await

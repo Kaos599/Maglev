@@ -464,22 +464,29 @@ impl MaglevEngine {
         // name for a torrent with several files, the way `subfolder_for` does.
         let explicit = base_dir.is_some();
         let dir = match subfolder_for(&r.name, r.file_count) {
-            Some(s) if !opts.folder_exact => base_dir.unwrap_or_else(|| self.default_dir.clone()).join(s),
+            Some(s) if !opts.folder_exact => {
+                let parent = base_dir.unwrap_or_else(|| self.default_dir.clone());
+                let own = crate::disk_names::folder_name(&parent, s);
+                parent.join(own)
+            }
             _ => base_dir.unwrap_or_else(|| self.default_dir.clone()),
         };
+        // Every look at the folder below uses the names the files will have there.
+        let disk_names = crate::disk_names::plan(r.files.iter().map(|f| (f.index as usize, f.path.as_str())), &dir);
+        let on_disk = |i: usize, path: &str| disk_names.get(&i).map_or_else(|| path.to_string(), |n| n.to_string_lossy().into_owned());
         // Skipped files are never opened, so they don't count.
         let included: Vec<(String, u64)> = r
             .files
             .iter()
             .filter(|f| only_files.as_ref().is_none_or(|o| o.contains(&(f.index as usize))))
-            .map(|f| (f.path.clone(), f.length))
+            .map(|f| (on_disk(f.index as usize, &f.path), f.length))
             .collect();
         let rel: Vec<String> = included.iter().map(|(p, _)| p.clone()).collect();
         let indexed: Vec<(u32, String, u64)> = r
             .files
             .iter()
             .filter(|f| only_files.as_ref().is_none_or(|o| o.contains(&(f.index as usize))))
-            .map(|f| (f.index as u32, f.path.clone(), f.length))
+            .map(|f| (f.index as u32, on_disk(f.index as usize, &f.path), f.length))
             .collect();
         // The included files are claimed from the first look at them until librqbit has opened them, the same claim a
         // take-over (of another torrent, or a file link) holds while it swaps a file. Whichever comes second waits, so
@@ -549,6 +556,7 @@ impl MaglevEngine {
             replace_web_seeds: true,
             keep_missing_files: opts.keep_missing_files,
             not_ours: Some(not_ours),
+            disk_names: Some(disk_names),
             // The session saves this, so a torrent with no private flag stays off public discovery after a restart too.
             private_discovery: r.private,
             ..Default::default()
@@ -1650,12 +1658,15 @@ impl MaglevEngine {
                 }
                 let (file_count, rel) = h
                     .with_metadata(|md| {
+                        // The picked folder can be on another storage, with other names.
+                        let there = crate::takeover::Layout::planned(&md.torrent_bytes, &picked);
+                        let named = |i: usize| there.as_ref().and_then(|l| l.files.get(i)).map(|f| f.rel.clone());
                         let rel: Vec<String> = md
                             .file_infos
                             .iter()
                             .enumerate()
                             .filter(|(i, fi)| !fi.attrs.padding && only.as_ref().is_none_or(|o| o.contains(i)))
-                            .map(|(_, fi)| fi.relative_filename.to_string_lossy().into_owned())
+                            .map(|(i, fi)| named(i).unwrap_or_else(|| fi.relative_filename.to_string_lossy().into_owned()))
                             .collect();
                         (md.file_infos.len(), rel)
                     })
@@ -1854,7 +1865,9 @@ impl MaglevEngine {
         let picked = picked_dir(dir)?;
         let bytes = std::fs::read(&pending.source)
             .map_err(|_| EngineError::internal("This torrent's info is gone. Remove it and add it again."))?;
-        let (name, file_count, files) = torrent_files(&bytes, &pending)?;
+        // The picked folder can be on another storage, with other names.
+        let there = PendingAdd { output_folder: Some(picked.to_string_lossy().into_owned()), ..pending.clone() };
+        let (name, file_count, files) = torrent_files(&bytes, &there)?;
         let rel: Vec<String> = files.iter().map(|(p, _)| p.clone()).collect();
         let target = choose_torrent_dir(&picked, &name, file_count, &rel, &|p| p.exists());
         let old = pending.output_folder.clone().unwrap_or_default();

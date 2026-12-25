@@ -57,9 +57,10 @@ pub(super) fn unfinished_moves(session_dir: &Path) -> Vec<Unfinished> {
 /// was moved fits back.
 fn has_room(note: &MoveNote) -> bool {
     let (moved, left): (Vec<&PathBuf>, Vec<&PathBuf>) = note.plan.files.iter().map(|(rel, _)| rel).partition(|rel| note.holds(rel));
-    let at = |folder: &Path, rels: &[&PathBuf]| rels.iter().map(|rel| folder.join(rel)).collect::<Vec<_>>();
-    let forward = !lacks_room(&at(&note.plan.from, &left), &note.plan.to) && !at(&note.plan.to, &left).iter().any(|p| is_taken(p));
-    forward || !lacks_room(&at(&note.plan.to, &moved), &note.plan.from)
+    let old: Vec<PathBuf> = left.iter().map(|rel| note.plan.from.join(rel)).collect();
+    let new = |rels: &[&PathBuf]| rels.iter().map(|rel| note.plan.place(rel)).collect::<Vec<_>>();
+    let forward = !lacks_room(&old, &note.plan.to) && !new(&left).iter().any(|p| is_taken(p));
+    forward || !lacks_room(&new(&moved), &note.plan.from)
 }
 
 /// Whether one of the files doesn't fit into `folder`, when they have to be copied there.
@@ -182,7 +183,12 @@ impl MaglevEngine {
         // the new folder, and would take what is there for its own.
         let wanted: HashSet<&PathBuf> = files.iter().filter(|(_, ticked)| *ticked).map(|(rel, _)| rel).collect();
         let rels: Vec<PathBuf> = files.iter().map(|(rel, _)| rel.clone()).collect();
-        let moves: Vec<FileMove> = plan_moves(&old_folder, &new_folder, &rels)
+        // The new folder can be on another storage, with other names.
+        let here = crate::disk_names::saved(&self.session_dir, &id, &old_folder)
+            .map_err(|_| EngineError::internal("Couldn't move the files. Try again."))?;
+        let names = crate::disk_names::plan_for(&torrent_bytes, &new_folder);
+        let renamed = crate::disk_names::renamed(&torrent_bytes, &here, &names);
+        let moves: Vec<FileMove> = plan_renames(&old_folder, &new_folder, &rels, &renamed)
             .into_iter()
             .filter(|m| m.from.is_file() || wanted.contains(&m.rel))
             .collect();
@@ -244,6 +250,8 @@ impl MaglevEngine {
             read_only,
             saved: saved.clone(),
             files: moves.iter().map(|m| (m.rel.clone(), Mark::at(&m.from).ok())).collect(),
+            names,
+            renamed,
         };
         let note = MoveNote::start(&self.session_dir, &id, plan).map_err(|e| {
             let (code, message) = move_error(&e);
@@ -325,7 +333,8 @@ impl MaglevEngine {
         let last = |p: &Path| p.file_name().map(|n| n.to_string_lossy().into_owned());
         let name = row.saved_name.clone().filter(|n| !n.is_empty())
             .or_else(|| if note.plan.own_folder { last(&note.plan.to) } else { note.plan.files.first().and_then(|(rel, _)| last(rel)) });
-        let layout = std::fs::read(self.session_dir.join(format!("{id}.torrent"))).ok().and_then(|raw| Layout::from_torrent(&raw));
+        let layout = std::fs::read(self.session_dir.join(format!("{id}.torrent"))).ok()
+            .and_then(|raw| Layout::on_disk(&raw, &self.session_dir, id, &note.plan.from));
         let only = saved_selection(&self.session_dir, id);
         let total: u64 = layout.iter().flat_map(|l| l.files.iter().enumerate())
             .filter(|(i, f)| !f.padding && only.as_ref().is_none_or(|o| o.contains(i)))
@@ -354,7 +363,7 @@ impl MaglevEngine {
         let Ok((_, hash)) = Self::parse_id(id) else { return };
         let Some(mut note) = MoveNote::open(&self.session_dir, id) else { return };
         let bytes = std::fs::read(self.session_dir.join(format!("{id}.torrent"))).ok();
-        let Some((bytes, layout)) = bytes.and_then(|b| Layout::from_torrent(&b).map(|l| (b, l))) else {
+        let Some((bytes, layout)) = bytes.and_then(|b| Layout::on_disk(&b, &self.session_dir, id, &note.plan.from).map(|l| (b, l))) else {
             // It can't be loaded in either folder. The row says so, and both folders stay as they are.
             warn!("can't go on with the move of {id}: its torrent file can't be read");
             self.unsettled.lock().remove(id);
@@ -374,7 +383,7 @@ impl MaglevEngine {
         let wanted: HashSet<PathBuf> = files.iter().filter(|(_, ticked)| *ticked).map(|(rel, _)| rel.clone()).collect();
         let rels: Vec<PathBuf> = files.into_iter().map(|(rel, _)| rel).collect();
         let (old_folder, new_folder) = (note.plan.from.clone(), note.plan.to.clone());
-        let mut moves = plan_moves(&old_folder, &new_folder, &rels);
+        let mut moves = plan_renames(&old_folder, &new_folder, &rels, &note.plan.renamed);
         let Some(_held) = claim(moves.iter().flat_map(|m| [claim_key(&m.from), claim_key(&m.to)]).collect()) else { return };
         let sources: Vec<PathBuf> = moves.iter().map(|m| m.from.clone()).filter(|p| p.is_file()).collect();
         let copy = note.plan.stay || note.plan.read_only || !self.used_elsewhere(id, &sources, &note.plan.saved).is_empty();
@@ -412,6 +421,7 @@ impl MaglevEngine {
     pub(super) fn forget_moving(&self, id: &str, delete_files: bool) {
         if let Some(note) = MoveNote::read(&self.session_dir, id).filter(|_| delete_files) {
             let rels: Vec<PathBuf> = note.plan.files.iter().map(|(rel, _)| rel.clone()).filter(|rel| note.holds(rel)).collect();
+            let rels: Vec<PathBuf> = rels.iter().map(|rel| crate::disk_names::new_name(&note.plan.renamed, rel)).collect();
             let paths: Vec<PathBuf> = rels.iter().map(|rel| note.plan.to.join(rel)).collect();
             if let Some(_held) = claim(paths.iter().map(|p| claim_key(p)).collect()) {
                 let used = self.used_elsewhere(id, &paths, &note.plan.saved);
@@ -429,12 +439,15 @@ impl MaglevEngine {
     /// The check after a move begins a new record of checked pieces, so what the old one says about each file is kept first:
     /// which ones held data, and which of those are in neither folder. The person deleted these, and is asked about them
     /// before one is made again.
-    fn remember_before_move(&self, job: &MoveJob) {
+    fn remember_before_move(&self, job: &MoveJob, plan: &MovePlan) {
         let bits = std::fs::read(self.session_dir.join(format!("{}.bitv", job.id))).unwrap_or_default();
-        let Some(layout) = Layout::from_torrent(&job.torrent_bytes) else { return };
+        let Some(layout) = Layout::on_disk(&job.torrent_bytes, &self.session_dir, &job.id, &job.old_folder) else { return };
         let whole = bitfield_complete(&bits, layout.hashes.len() as u32);
         let ticked = |i: usize| job.only_files.as_ref().is_none_or(|only| only.contains(&i));
-        let gone = |rel: &str| [&job.old_folder, &job.new_folder].iter().all(|dir| stat_path(&dir.join(rel)) == OnDisk::Absent);
+        let gone = |rel: &str| {
+            let new = job.new_folder.join(crate::disk_names::new_name(&plan.renamed, Path::new(rel)));
+            [job.old_folder.join(rel), new].iter().all(|p| stat_path(p) == OnDisk::Absent)
+        };
         let (mut had, mut lost) = (Vec::new(), Vec::new());
         for (i, f) in layout.files.iter().enumerate().filter(|(i, f)| !f.padding && f.len > 0 && ticked(*i)) {
             let pieces = (f.offset / layout.piece_len) as u32..(f.offset + f.len).div_ceil(layout.piece_len) as u32;
@@ -462,7 +475,7 @@ impl MaglevEngine {
 
     /// Runs the move and records the outcome in the torrent's metadata. `done`: what an earlier run moved.
     async fn run_move(&self, job: MoveJob, mut note: MoveNote, done: Vec<Moved>) {
-        self.remember_before_move(&job);
+        self.remember_before_move(&job, &note.plan);
         let outcome = self.do_move(&job, &mut note, done).await;
         {
             let mut meta = self.meta.lock();
@@ -582,7 +595,7 @@ impl MaglevEngine {
             let now: BTreeMap<u32, FileStamp> = files
                 .iter()
                 .filter(|(i, _)| same.contains(i))
-                .filter_map(|(i, rel)| match stat_path(&job.new_folder.join(rel)) {
+                .filter_map(|(i, rel)| match stat_path(&note.plan.place(rel)) {
                     OnDisk::Present(now) => Some((*i, now)),
                     _ => None,
                 })
@@ -595,7 +608,7 @@ impl MaglevEngine {
                 let (code, message) = move_error(&fail.error);
                 (fail.done, EngineError::new(code, message))
             }
-            Ok(done) => match self.load_at(job, &job.new_folder, Some(&done), false, false).await {
+            Ok(done) => match self.load_at(job, &job.new_folder, Some(&note.plan.names), Some(&done), false, false).await {
                 Ok(()) => {
                     // The files are at the new folder and the torrent points there. Tidy up the old one.
                     note.end();
@@ -620,7 +633,8 @@ impl MaglevEngine {
         if !job.copy {
             stuck.extend(stay.iter().map(|d| d.file().clone()));
         }
-        remove_empty_dirs(&job.new_folder, &job.rels, job.own_folder);
+        let new_rels: Vec<PathBuf> = job.rels.iter().map(|rel| crate::disk_names::new_name(&note.plan.renamed, rel)).collect();
+        remove_empty_dirs(&job.new_folder, &new_rels, job.own_folder);
         // Another file came to have an old name, so the moved one stayed in the new folder. The torrent would find that the
         // other one doesn't match and download over it, so from here on it only reads there.
         let taken = stuck.iter().any(|m| is_taken(&m.from));
@@ -632,7 +646,7 @@ impl MaglevEngine {
             return Err(Stopped::Full);
         }
         if self.find(job.hash).is_none() || taken {
-            if let Err(e) = self.load_at(job, &job.old_folder, None, job.read_only || taken, !stuck.is_empty()).await {
+            if let Err(e) = self.load_at(job, &job.old_folder, None, None, job.read_only || taken, !stuck.is_empty()).await {
                 warn!("could not add the torrent back after a failed move: {e}");
             }
         }
@@ -643,7 +657,8 @@ impl MaglevEngine {
     /// moment leaves it with one of its two folders. `done`: the files a move just put there. When this fails after the
     /// torrent was taken out, it waits outside the session with its old row.
     async fn load_at(
-        &self, job: &MoveJob, folder: &Path, done: Option<&[Moved]>, read_only: bool, keep_missing: bool,
+        &self, job: &MoveJob, folder: &Path, names: Option<&crate::disk_names::Names>, done: Option<&[Moved]>, read_only: bool,
+        keep_missing: bool,
     ) -> Result<(), EngineError> {
         // A check that runs can still write what it found, so it ends first.
         while self.find(job.hash).is_some_and(|h| !Session::recheck_ready(&h)) {
@@ -682,6 +697,7 @@ impl MaglevEngine {
             // With this a file that is too long is refused. One that is only read is never cut.
             restore_hash: (!read_only).then_some(job.hash),
             read_only_files: read_only,
+            disk_names: names.cloned(),
             keep_missing_files: keep_missing || asks,
             ..Self::readd_options(&job.torrent_bytes, job.only_files.clone(), folder.to_string_lossy().into_owned(), None, private)
         };

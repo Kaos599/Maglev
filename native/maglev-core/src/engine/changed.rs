@@ -112,7 +112,7 @@ pub(super) fn leave_longer(session_dir: &Path, meta: &mut MetaStore, proven: &He
         let (Some(id), Some(folder)) = (row["info_hash"].as_str().map(str::to_ascii_lowercase), row["output_folder"].as_str()) else { continue };
         let Some(marks) = proven.get(&id).map(|s| s.by_index()).filter(|_| !skip(&id) && meta.contains(&id)) else { continue };
         let only: Option<Vec<u32>> = row.get("only_files").and_then(|o| serde_json::from_value(o.clone()).ok());
-        let layout = std::fs::read(session_dir.join(format!("{id}.torrent"))).ok().and_then(|b| Layout::from_torrent(&b));
+        let layout = std::fs::read(session_dir.join(format!("{id}.torrent"))).ok().and_then(|b| Layout::on_disk(&b, session_dir, &id, Path::new(folder)));
         let Some(layout) = layout else { continue };
         let mut longer = Vec::new();
         for i in marks.keys().filter(|i| only.as_ref().is_none_or(|o| o.contains(i))) {

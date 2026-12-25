@@ -58,7 +58,7 @@ use crate::scheduler::{
 };
 use crate::readiness::{file_readiness, have_piece, torrent_bytes, FileBytes};
 use crate::relocate::{
-    check_destination, destination_folder, execute_moves, move_error, plan_moves, probe_writable,
+    check_destination, destination_folder, execute_moves, move_error, plan_renames, probe_writable,
     remove_empty_dirs, rollback, MoveProgress,
 };
 use crate::simd::{downsample_bitfield, MATRIX_SIZE};
@@ -890,6 +890,7 @@ fn lost_in(session_dir: &Path, one: Option<&str>, row: impl Fn(&str) -> Option<T
         }
         let only: Option<Vec<usize>> = st.get("only_files").and_then(|v| serde_json::from_value(v.clone()).ok());
         let Ok(bytes) = std::fs::read(session_dir.join(format!("{id}.torrent"))) else { continue };
+        let Ok(names) = crate::disk_names::saved(session_dir, &id, &folder) else { continue };
         let bitfield = std::fs::read(session_dir.join(format!("{id}.bitv"))).unwrap_or_default();
         let Ok(t) = librqbit::torrent_from_bytes(&bytes) else { continue };
         // A swapped sidecar cannot tell us which of this row's files went missing.
@@ -911,7 +912,10 @@ fn lost_in(session_dir: &Path, one: Option<&str>, row: impl Fn(&str) -> Option<T
                 may_have_had_data(&bitfield, bitfield_ok, fd.pieces.clone())
                     || (known_missing && counted.contains(&(*i as u32)))
             })
-            .map(|(i, fd)| (i as u32, fd.pieces.clone(), folder.join(fd.details.filename.to_pathbuf())))
+            .map(|(i, fd)| {
+                let name = names.get(&i).cloned().unwrap_or_else(|| fd.details.filename.to_pathbuf());
+                (i as u32, fd.pieces.clone(), folder.join(name))
+            })
             .collect();
         if candidates.is_empty() {
             continue;
@@ -988,13 +992,14 @@ struct There {
 fn files_there(session_dir: &Path, id: &str, folder: &Path) -> Vec<There> {
     let bits = std::fs::read(session_dir.join(format!("{id}.bitv"))).unwrap_or_default();
     let Ok(bytes) = std::fs::read(session_dir.join(format!("{id}.torrent"))) else { return Vec::new() };
+    let Ok(names) = crate::disk_names::saved(session_dir, id, folder) else { return Vec::new() };
     let Ok(t) = librqbit::torrent_from_bytes(&bytes) else { return Vec::new() };
     let Ok(info) = t.info.data.validate() else { return Vec::new() };
     let whole = bitfield_complete(&bits, info.iter_file_details_ext().map(|fd| fd.pieces.end).max().unwrap_or(0));
     info.iter_file_details_ext()
         .enumerate()
         .filter(|(_, fd)| !fd.details.attrs().padding && fd.details.len > 0)
-        .filter_map(|(i, fd)| match stat_path(&folder.join(fd.details.filename.to_pathbuf())) {
+        .filter_map(|(i, fd)| match stat_path(&folder.join(names.get(&i).cloned().unwrap_or_else(|| fd.details.filename.to_pathbuf()))) {
             OnDisk::Present(stamp) => Some(There {
                 index: i as u32, len: fd.details.len, stamp,
                 had: whole && may_have_had_data(&bits, true, fd.pieces.clone()),
@@ -1068,10 +1073,11 @@ fn refused_name(session_dir: &Path, id: &str, folder: &Path, looks: &mut usize) 
     let bytes = std::fs::read(session_dir.join(format!("{id}.torrent"))).ok()?;
     let torrent = librqbit::torrent_from_bytes(&bytes).ok()?;
     let info = torrent.info.data.validate().ok()?;
-    let refused = info.iter_file_details().filter(|d| !d.attrs().padding).any(|d| {
+    let names = crate::disk_names::saved(session_dir, id, folder).ok()?;
+    let refused = info.iter_file_details().enumerate().filter(|(_, d)| !d.attrs().padding).any(|(i, d)| {
         *looks > 0 && {
             *looks -= 1;
-            crate::folder_access::file_refused(&folder.join(d.filename.to_string()))
+            crate::folder_access::file_refused(&folder.join(names.get(&i).cloned().unwrap_or_else(|| d.filename.to_pathbuf())))
         }
     });
     let name = info.name().map(|n| n.into_owned()).unwrap_or_default();
@@ -1128,7 +1134,7 @@ fn gone_of(session_dir: &Path, id: &str, folder: &Path, files: &[u32]) -> Vec<u3
         return Vec::new();
     }
     let raw = std::fs::read(session_dir.join(format!("{id}.torrent"))).unwrap_or_default();
-    let Some(layout) = crate::takeover::Layout::from_torrent(&raw) else { return Vec::new() };
+    let Some(layout) = crate::takeover::Layout::on_disk(&raw, session_dir, id, folder) else { return Vec::new() };
     let gone = |i: &u32| {
         layout.files.get(*i as usize).is_some_and(|f| !f.padding && f.len > 0 && stat_path(&folder.join(&f.rel)) == OnDisk::Absent)
     };
@@ -1181,7 +1187,8 @@ fn foreign_folder_error() -> EngineError {
 
 /// `(name, file count, relative paths and lengths of the included non-padding files)` of a held torrent's
 /// `.torrent`. "Included" is worked out as `add_resolved` does: per-file choices win over `only_files`, so files
-/// the user skipped are never counted (they are never opened, so they can't make a folder unusable).
+/// the user skipped are never counted (they are never opened, so they can't make a folder unusable). The paths have the
+/// names the files get in the folder the torrent waits for.
 fn torrent_files(bytes: &[u8], pending: &PendingAdd) -> Result<(String, usize, Vec<(String, u64)>), EngineError> {
     let bad = || EngineError::internal("This torrent's info couldn't be read. Remove it and add it again.");
     let t = librqbit::torrent_from_bytes(bytes).map_err(|_| bad())?;
@@ -1192,6 +1199,7 @@ fn torrent_files(bytes: &[u8], pending: &PendingAdd) -> Result<(String, usize, V
         .enumerate()
         .map(|(i, d)| (i, d.attrs().padding, d.filename.to_string(), d.len))
         .collect();
+    let names = pending.output_folder.as_deref().map(|dir| crate::disk_names::plan_for(bytes, Path::new(dir))).unwrap_or_default();
     let count = all.len();
     let included: Option<HashSet<usize>> = match &pending.file_priorities {
         Some(entries) => {
@@ -1203,7 +1211,7 @@ fn torrent_files(bytes: &[u8], pending: &PendingAdd) -> Result<(String, usize, V
     let files = all
         .into_iter()
         .filter(|(i, pad, _, _)| !pad && included.as_ref().is_none_or(|inc| inc.contains(i)))
-        .map(|(_, _, path, len)| (path, len))
+        .map(|(i, _, path, len)| (names.get(&i).map_or(path, |n| n.to_string_lossy().into_owned()), len))
         .collect();
     Ok((name, count, files))
 }

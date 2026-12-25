@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use tracing::warn;
 
+use crate::disk_names::{new_name, Names};
 use crate::relocate::{FileMove, Mark, Moved, COPY_CHUNK};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -31,6 +32,20 @@ pub(crate) struct MovePlan {
     pub saved: HashMap<String, Vec<PathBuf>>,
     /// Every file that moves, inside the folder, and what it looked like. Without a look it was not there.
     pub files: Vec<(PathBuf, Option<Mark>)>,
+    /// The names in the new folder that aren't the torrent's own, for `AddTorrentOptions::disk_names`. Decided once, so a
+    /// move that goes on after a stop or an update ends under the same names.
+    #[serde(default)]
+    pub names: Names,
+    /// The path in the new folder of each file that has another one there. The key is its path in the old folder.
+    #[serde(default)]
+    pub renamed: HashMap<PathBuf, PathBuf>,
+}
+
+impl MovePlan {
+    /// Where a file of the old folder is in the new one.
+    pub fn place(&self, rel: &Path) -> PathBuf {
+        self.to.join(new_name(&self.renamed, rel))
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -102,7 +117,7 @@ impl MoveNote {
     pub fn nowhere() -> Self {
         let plan = MovePlan {
             from: PathBuf::new(), to: PathBuf::new(), own_folder: false, stay: false, read_only: false, saved: HashMap::new(),
-            files: Vec::new(),
+            files: Vec::new(), names: Names::new(), renamed: HashMap::new(),
         };
         Self::with(plan, PathBuf::new(), None, 0)
     }
@@ -341,6 +356,7 @@ mod tests {
         fn start(&self) -> MoveNote {
             let files = self.moves.iter().map(|m| (m.rel.clone(), Mark::at(&m.from).ok())).collect();
             let plan = MovePlan {
+                names: Default::default(), renamed: Default::default(),
                 from: self.base.join("old"), to: self.base.join("new"), own_folder: true, stay: false, read_only: false,
                 saved: HashMap::new(), files,
             };

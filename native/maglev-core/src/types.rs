@@ -416,7 +416,7 @@ pub fn choose_torrent_dir(
     exists: &dyn Fn(&std::path::Path) -> bool,
 ) -> std::path::PathBuf {
     match subfolder_for(name, file_count) {
-        Some(sub) if !rel_files.iter().any(|rel| exists(&picked.join(rel))) => picked.join(sub),
+        Some(sub) if !rel_files.iter().any(|rel| exists(&picked.join(rel))) => picked.join(crate::disk_names::folder_name(picked, sub)),
         _ => picked.to_path_buf(),
     }
 }

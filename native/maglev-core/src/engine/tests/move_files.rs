@@ -213,6 +213,7 @@ impl Cut {
         let rels: Vec<PathBuf> = NAMES.iter().map(PathBuf::from).collect();
         let moves = plan_moves(&cut.old, &cut.new, &rels);
         let plan = MovePlan {
+            names: Default::default(), renamed: Default::default(),
             from: cut.old.clone(),
             to: cut.new.clone(),
             own_folder: true,

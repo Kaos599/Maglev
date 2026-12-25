@@ -652,6 +652,8 @@ impl MaglevEngine {
                 // A file deleted at this moment is found missing. It is never made again.
                 keep_missing_files: true,
                 read_only_files,
+                // Only a saved copy with the torrent's own names is taken.
+                disk_names: whole.then(Default::default),
                 ..Self::readd_options(&bytes, h.only_files(), to.to_string_lossy().into_owned(), None, private)
             };
             match self.session.add_torrent(AddTorrent::from_bytes(bytes.clone()), Some(opts)).await {

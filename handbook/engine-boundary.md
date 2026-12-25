@@ -1196,7 +1196,7 @@ Each frame reports for itself through `StreamSniff`, as `{t: 'p', n: documentId,
 
 ### Detail
 
-`{snapshot, files, peers, trackers, pieceCount, pieceLength}`. Each file has `index`, `path`, `length`, `progressBytes`, `onDiskBytes`, `included`, `priority`, `streamReadyBytes`, `tailReady`. Tracker `status` is always `unknown` because librqbit doesn't report it; the UI shows the URL only. Peer `progress` is always 0 for the same reason and isn't shown.
+`{snapshot, files, peers, trackers, pieceCount, pieceLength}`. A file's `path` is its name on the disk inside `output_folder`: on a removable card, names the card can't hold are cleaned (`disk_names.rs`), so it can differ from the name in the torrent. Each file has `index`, `path`, `length`, `progressBytes`, `onDiskBytes`, `included`, `priority`, `streamReadyBytes`, `tailReady`. Tracker `status` is always `unknown` because librqbit doesn't report it; the UI shows the URL only. Peer `progress` is always 0 for the same reason and isn't shown.
 
 ### ActiveBlock
 

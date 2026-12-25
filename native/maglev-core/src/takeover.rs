@@ -134,7 +134,8 @@ pub struct LayoutFile {
     pub rel: String,
 }
 
-/// The torrent's pieces and files, as the take-over needs them.
+/// The torrent's pieces and files, as the take-over needs them. Whoever builds a path from `rel` asks for the names on the
+/// disk first (`on_disk`, `planned`): a card can't hold every name of a torrent.
 #[derive(Debug, Clone)]
 pub struct Layout {
     pub piece_len: u64,
@@ -162,6 +163,34 @@ impl Layout {
             })
             .collect();
         Some(Layout { piece_len, hashes, files })
+    }
+
+    /// With the names the files have in `folder`, the folder in the torrent's saved row. None also when the saved names can't
+    /// be read: the torrent's own could be those of somebody else's files.
+    pub fn on_disk(bytes: &[u8], session_dir: &Path, id: &str, folder: &Path) -> Option<Layout> {
+        let names = crate::disk_names::saved(session_dir, id, folder).ok()?;
+        Some(Self::from_torrent(bytes)?.named(&names))
+    }
+
+    /// With the names the files get when the torrent is added in `folder`.
+    pub fn planned(bytes: &[u8], folder: &Path) -> Option<Layout> {
+        let layout = Self::from_torrent(bytes)?;
+        let names = crate::disk_names::plan(layout.real_names(), folder);
+        Some(layout.named(&names))
+    }
+
+    pub fn named(mut self, names: &crate::disk_names::Names) -> Layout {
+        for (i, name) in names {
+            if let Some(f) = self.files.get_mut(*i) {
+                f.rel = name.to_string_lossy().into_owned();
+            }
+        }
+        self
+    }
+
+    /// Index and path of every file but the padding.
+    pub fn real_names(&self) -> impl Iterator<Item = (usize, &str)> {
+        self.files.iter().enumerate().filter(|(_, f)| !f.padding).map(|(i, f)| (i, f.rel.as_str()))
     }
 
     fn total(&self) -> u64 {

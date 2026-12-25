@@ -15,6 +15,7 @@ pub mod boost;
 pub mod boost_torrent;
 pub mod config;
 pub mod debrid;
+pub mod disk_names;
 pub mod engine;
 pub mod error;
 pub mod file_health;

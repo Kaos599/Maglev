@@ -41,7 +41,8 @@ impl MaglevEngine {
     fn takeover_plan(&self, pending: &PendingAdd) -> Result<Plan, EngineError> {
         let bad = || EngineError::internal("This torrent's info couldn't be read. Remove it and add it again.");
         let bytes = std::fs::read(&pending.source).map_err(|_| bad())?;
-        let layout = Layout::from_torrent(&bytes).ok_or_else(bad)?;
+        let dir = PathBuf::from(pending.output_folder.clone().ok_or_else(bad)?);
+        let layout = Layout::planned(&bytes, &dir).ok_or_else(bad)?;
         let (_, _, files) = torrent_files(&bytes, pending)?;
         let wanted: HashSet<String> = files.into_iter().map(|(p, _)| p).collect();
         let included = layout
@@ -51,7 +52,6 @@ impl MaglevEngine {
             .filter(|(_, f)| !f.padding && wanted.contains(&f.rel))
             .map(|(i, _)| i)
             .collect();
-        let dir = PathBuf::from(pending.output_folder.clone().ok_or_else(bad)?);
         Ok(Plan { layout, dir, included })
     }
 

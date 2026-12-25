@@ -66,7 +66,7 @@ pub fn progress_fraction(done: u64, total: u64) -> f64 {
 /// `<dest>/<name>/`, a single file goes straight into `<dest>`. Same rule as adding with a custom folder.
 pub fn destination_folder(dest_dir: &Path, name: &str, file_count: usize) -> PathBuf {
     match subfolder_for(name, file_count) {
-        Some(sub) => dest_dir.join(sub),
+        Some(sub) => dest_dir.join(crate::disk_names::folder_name(dest_dir, sub)),
         None => dest_dir.to_path_buf(),
     }
 }
@@ -121,6 +121,17 @@ pub fn plan_moves(old_folder: &Path, new_folder: &Path, rels: &[PathBuf]) -> Vec
             to: new_folder.join(r),
         })
         .collect()
+}
+
+/// `plan_moves` with the names the files get in the new folder. `rel` stays the path in the old one.
+pub fn plan_renames(
+    old_folder: &Path, new_folder: &Path, rels: &[PathBuf], renamed: &std::collections::HashMap<PathBuf, PathBuf>,
+) -> Vec<FileMove> {
+    let mut moves = plan_moves(old_folder, new_folder, rels);
+    for m in &mut moves {
+        m.to = new_folder.join(crate::disk_names::new_name(renamed, &m.rel));
+    }
+    moves
 }
 
 /// What a move says when the folder has a file of another owner at one of the names.

@@ -383,6 +383,11 @@ pub fn classify_add_error(raw: &str) -> EngineError {
     if matches!(code, ErrorCode::DiskFull | ErrorCode::Permission) {
         return EngineError::new(code, message);
     }
+    // The storage refuses a name (EINVAL, ENAMETOOLONG). The path in the error says nothing to the person.
+    let making = t.contains("error opening") || t.contains("error making folder");
+    if making && (t.contains("(os error 22)") || t.contains("(os error 36)")) {
+        return EngineError::new(ErrorCode::Unsupported, NAME_REFUSED);
+    }
     const NETWORK_HINTS: [&str; 12] = [
         "error downloading torrent metadata",
         "connect",
@@ -408,9 +413,20 @@ pub fn classify_add_error(raw: &str) -> EngineError {
     EngineError::internal(format!("Couldn't add this torrent: {detail}"))
 }
 
+/// A torrent whose names can't be made in the folder, whatever is tried again.
+const NAME_REFUSED: &str = "This folder can't hold a file name in this torrent. Pick another folder.";
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_name_the_storage_refuses_is_said_in_plain_words() {
+        for why in ["Invalid argument (os error 22)", "File name too long (os error 36)"] {
+            let e = classify_add_error(&format!("error opening \"/storage/1A2B-3C4D/a:b\" in read/write mode: {why}"));
+            assert_eq!((e.code, e.message.as_str()), (ErrorCode::Unsupported, NAME_REFUSED));
+        }
+    }
 
     #[test]
     fn enospc_maps_to_disk_full() {

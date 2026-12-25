@@ -60,9 +60,9 @@ pub(super) fn recover(session_dir: &Path, meta: &MetaStore) {
         }
         let only: Option<Vec<usize>> =
             row["only_files"].as_array().map(|o| o.iter().filter_map(|i| i.as_u64()).map(|i| i as usize).collect());
-        let layout = std::fs::read(session_dir.join(format!("{id}.torrent"))).ok().and_then(|b| Layout::from_torrent(&b));
-        let (Some(layout), Some(folder)) = (layout, row["output_folder"].as_str()) else { continue };
-        let folder = Path::new(folder);
+        let Some(folder) = row["output_folder"].as_str().map(Path::new) else { continue };
+        let layout = std::fs::read(session_dir.join(format!("{id}.torrent"))).ok().and_then(|b| Layout::on_disk(&b, session_dir, &id, folder));
+        let Some(layout) = layout else { continue };
         if crate::folder_access::must_wait(folder) {
             continue;
         }
@@ -100,7 +100,7 @@ fn leave_other_unticked(
     if shut(folder).is_some() || !folder_scannable(folder) || crate::move_note::MoveNote::read(session_dir, id).is_some() {
         return;
     }
-    let layout = std::fs::read(session_dir.join(format!("{id}.torrent"))).ok().and_then(|b| Layout::from_torrent(&b));
+    let layout = std::fs::read(session_dir.join(format!("{id}.torrent"))).ok().and_then(|b| Layout::on_disk(&b, session_dir, id, folder));
     let Some(layout) = layout else { return };
     let before = record.len();
     record.extend(m.unticked.keys().map(|i| *i as usize).filter(|i| {
@@ -297,8 +297,15 @@ impl MaglevEngine {
     ) -> Result<Elsewhere, EngineError> {
         let files: Vec<(u32, String, u64, bool)> = h
             .with_metadata(|m| {
+                // The names there, which are not the ones here when one of the two is a card.
+                let names = crate::disk_names::saved_or_planned(&self.session_dir, id, folder, &m.torrent_bytes);
+                let there = Layout::from_torrent(&m.torrent_bytes).map(|l| l.named(&names));
+                let named = |i: usize| there.as_ref().and_then(|l| l.files.get(i)).map(|f| f.rel.clone());
                 let real = m.file_infos.iter().enumerate().filter(|(_, f)| !f.attrs.padding);
-                real.map(|(i, f)| (i as u32, f.relative_filename.to_string_lossy().into_owned(), f.len, wanted.contains(&i))).collect()
+                real.map(|(i, f)| {
+                    let name = named(i).unwrap_or_else(|| f.relative_filename.to_string_lossy().into_owned());
+                    (i as u32, name, f.len, wanted.contains(&i))
+                }).collect()
             })
             .map_err(|_| EngineError::not_found())?;
         let left = files.iter().filter(|f| !f.3).map(|f| f.0 as usize).collect();
