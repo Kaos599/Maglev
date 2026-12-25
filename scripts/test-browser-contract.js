@@ -472,6 +472,17 @@ check('the APK carries the nine filter lists, eight fetched at build time, one c
   assert(/id in waiting \|\| \(id in kept && id in enabled && a\?\.lists\?\.containsKey\(id\) != true && !comingLocked\(id\)\) -> "waiting"/.test(fn('statusLocked')) && fn('statusLocked').indexOf('-> "waiting"') < fn('statusLocked').indexOf('-> "update"'), 'a list set aside that nothing is compiling says it waits');
   const coming = (/private fun comingLocked\([\s\S]*?\n    \}\n/.exec(bare) || [''])[0];
   assert(/active == null -> true/.test(coming) && /job == "idle" -> false/.test(coming) && /job == "fetch" -> id in fetching/.test(coming) && /else -> jobKind == "rebuild" \|\| id in want/.test(coming), 'only the job that brings a list counts');
+  // Its text is moved, not copied: that needs no space and no time under the lock pages wait on, and one text that can't be
+  // moved loses only itself. The lists are named first, so Android can close Maglev at any step without one forgotten.
+  const keep = fn('keepTextsLocked');
+  assert(!/linkOrCopy|copyTo/.test(keep) && /!gen\.text\(it\)\.renameTo\(File\(keptDir\(c\), "\$it\.txt"\)\)/.test(keep) && keep.indexOf('saveKeptLocked(') < keep.indexOf('renameTo('), 'the texts are moved after their lists are named');
+  // Before it is used it must be the text that passed its checks. When it only can't be put in the staging folder (a full
+  // disk), it stays for the next try; a damaged one is downloaded, by the rules of a download.
+  assert(/sha256\(it\) \} == aside\.sha/.test(fetched) && fetched.indexOf('== aside.sha') < fetched.indexOf('Staged(aside'), 'a text set aside is checked before it is compiled');
+  assert(/target\.delete\(\)\s+synchronized\(lock\) \{ if \(id in kept\) waiting = waiting \+ id \}/.test(fetched) && /synchronized\(lock\) \{ loseTextLocked\(id\) \}\s+if \(downloadHeld\(user\)\)/.test(fetched), 'a full disk keeps the text, a damaged one is downloaded');
+  // What nothing uses any more goes: files the manifest doesn't name, a text whose list the loaded engine has, and the
+  // generation before, which at start is not the one in use.
+  assert(/listFiles\(\)\?\.forEach \{ if \(it\.name !in named\) it\.delete\(\) \}/.test(fn('loadKeptLocked')) && /dropKeptLocked\(gen\.have\)\s+afterLiveLocked\(\)/.test(fn('startUp')) && /it\.name\.startsWith\("gen-"\) && it != promoted\.dir\) it\.deleteRecursively\(\)/.test(swapped), 'left-over texts are deleted');
   // Staying on, it would fail the daily update every day if it were compiled together with it.
   assert(/epoch to \(enabled - kept\.keys\)/.test(bare) && /startAsideLocked\(again = !background\)/.test(bare) && /val others = missing - kept\.keys/.test(live) && /startAsideLocked\(\)/.test(start), 'an update leaves it out, and it is tried on its own afterwards');
   // Three days in a row: both ways a host says the copy in use is current end the wait of a held change, so one short
