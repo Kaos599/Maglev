@@ -730,7 +730,10 @@ check('bridge methods are capped per host and ignore a caller-supplied page', ()
     assert(fn && (fn[0].match(/\bpage\(\)/g) || []).length === 1, `${q} reads the page once`);
   }
   assert(/type == "subdocument" && FilterStore\.redirectFor\(url, source, type, method\) != null\) return false/.test(bridge), 'blockFrame leaves frames with a redirect stub alone');
-  assert(/internal val sharedCache = CosmeticCache\(CACHE_SIZE, MAX_CACHE_CHARS\)/.test(bridge), 'cosmetic cache is shared process-wide');
+  // Which cache answers a page is ReplyCaches, run by CosmeticBridgeTest. One cache for every tab would let a page time what
+  // was opened in the others, private ones too.
+  assert(!/(?:CosmeticCache|ReplyCaches)\(/.test(bridge.slice(bridge.indexOf('companion object'), bridge.indexOf('class BridgePage('))), 'no cache outlives its tab');
+  assert(/private val caches = ReplyCaches\(\)/.test(bridge) && /val cache = caches\.of\(asker\.privatePage\)/.test(bridge), 'each tab has its own cache, and its private pages another one');
   assert(/if \(startScriptActive\) a\.remove\("css"\)/.test(bridge), 'isolated init omits css only when start script succeeded');
   const scripts = read(`${BROWSER}/filters/CosmeticScripts.kt`);
   const isolated = scripts.slice(scripts.indexOf('fun isolated()'));
@@ -756,6 +759,8 @@ check('page state snapshot, profile-scoped SW, and private-mode diagnostic guard
   assert(/liveViews\.filter \{ !it\.destroyed && it\.swProfileName == profile \}/.test(view), 'ServiceWorkerClient isolates profiles');
   assert(/onConsoleMessage[\s\S]{0,160}if \(prBuild && !privateMode && !privateDocument &&/.test(view), 'onConsoleMessage skips private tabs');
   assert(/blockingOn\(page, snap\.exemptSite\), frame, privateTab = snap\.privatePage\)/.test(view), 'a request\'s switch, exemption and private state come from one page');
+  assert(/cosmetic\.dropPrivate\(\)/.test(body('tearDown')), 'what private pages asked for goes with their WebView');
+  assert(/if \(privateDocument && !privateMode\) cosmetic\.dropPrivate\(\)[\s\S]*?pageState = pageState\.starts\(/.test(body('onPageStarted')), 'and with the private page itself where the WebView stays');
   assert(/privateTab = profile != DEFAULT_PROFILE \|\| views\.any \{ it\.privateMode \|\| it\.privateDocument \}/.test(view), 'blockedAnswer receives private state from serviceWorkerAnswer');
   assert(/if \(!privateTab\) logBlocked\(/.test(view), 'private tabs never call logBlocked');
   assert(/LinkedHashMap<Pair<String, String>, String>/.test(view) && /blockListsSerial != serial/.test(view), 'blockLists LRU is keyed by (host, path) and cleared on engineSerial change');

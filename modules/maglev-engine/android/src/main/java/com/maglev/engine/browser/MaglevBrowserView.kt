@@ -1828,6 +1828,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         } catch (_: Throwable) {
             // Already gone.
         }
+        // Last: until the WebView is gone its page can still ask.
+        cosmetic.dropPrivate()
     }
 
     /** The renderer died: build a fresh WebView. It stays blank until the screen asks for a reload. */
@@ -3493,6 +3495,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             historyChanged = false
             // Start the lookups for this site's remembered names now, so the first request finds them answered.
             CnameUncloak.prefetch(pageHost)
+            // Where the WebView outlives private browsing, its private pages end here.
+            if (privateDocument && !privateMode) cosmetic.dropPrivate()
             // "Reload without blocking" lasts one visit: another site ends it.
             pageState = pageState.starts(pageHost, url, privateMode)
             // A new top-level load starts a new document; a server redirect hop continues the current load.

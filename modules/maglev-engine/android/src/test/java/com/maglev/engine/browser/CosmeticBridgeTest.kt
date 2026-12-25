@@ -5,6 +5,7 @@ import com.maglev.engine.browser.filters.CosmeticBridge
 import com.maglev.engine.browser.filters.CosmeticCache
 import com.maglev.engine.browser.filters.HostBudget
 import com.maglev.engine.browser.filters.LookupBucket
+import com.maglev.engine.browser.filters.ReplyCaches
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -80,6 +81,41 @@ class CosmeticBridgeTest {
         })
         assertEquals(CosmeticBridge.EMPTY, bridge.hiddenIds("[]", "[]", "[]"))
         assertEquals(1, reads)
+    }
+
+    private val address = "https://clinic.example/results"
+
+    // A cached answer comes back faster than a fresh one, and any page may ask for any address: a page that shares a cache
+    // with other tabs can time what was opened in them.
+    @Test fun aPageNeverFindsWhatAPrivatePageAskedFor() {
+        val caches = ReplyCaches()
+        caches.of(privatePage = true).put(1L, address, "{}")
+        assertNull(caches.of(privatePage = false).get(1L, address))
+        assertEquals("{}", caches.of(privatePage = true).get(1L, address))
+    }
+
+    @Test fun aPrivatePageNeverFindsWhatANormalPageAskedFor() {
+        val caches = ReplyCaches()
+        caches.of(privatePage = false).put(1L, address, "{}")
+        assertNull(caches.of(privatePage = true).get(1L, address))
+    }
+
+    @Test fun aTabNeverFindsWhatAnotherTabAskedFor() {
+        ReplyCaches().of(privatePage = false).put(1L, address, "{}")
+        assertNull(ReplyCaches().of(privatePage = false).get(1L, address))
+    }
+
+    @Test fun privateAnswersGoWithTheirPageAndALateOneDoesNotComeBack() {
+        val caches = ReplyCaches()
+        val asked = caches.of(privatePage = true)
+        asked.put(1L, address, "{}")
+        caches.of(privatePage = false).put(1L, "https://news.example/", "{}")
+        caches.dropPrivate()
+        // A question that was under way when the page went still holds the old cache.
+        asked.put(1L, address, "{}")
+        assertNull(caches.of(privatePage = true).get(1L, address))
+        assertNull(caches.of(privatePage = false).get(1L, address))
+        assertEquals("{}", caches.of(privatePage = false).get(1L, "https://news.example/"))
     }
 
     @Test fun cacheSeparatesSerialsAndIgnoresStaleWrites() {

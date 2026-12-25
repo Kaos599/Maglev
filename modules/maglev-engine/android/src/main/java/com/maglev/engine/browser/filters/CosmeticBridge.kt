@@ -24,14 +24,14 @@ import org.json.JSONObject
  *
  * Every answer is judged by the page the WebView shows, never by the frame's own address (`FrameOrigin`): the top
  * frame by its own address (it is the page), any other frame by [BridgePage.host]. Each question reads [page] once, so
- * it never mixes two pages. [BridgePage.blocking] is the same switch the network check uses, so a site in Allowed sites, an exempt visit and the main switch all give an empty answer
- * (`OffMeansOff`).
+ * it never mixes two pages. [BridgePage.blocking] is the same switch the network check uses, so a site in Allowed sites,
+ * an exempt visit and the main switch all give an empty answer (`OffMeansOff`).
  *
- * Answers carry only public list data and are kept in a shared process-wide [CosmeticCache] LRU keyed by
- * `(engineSerial, key)` so multiple tabs do not duplicate public-list JSON in memory. Pages can call [forUrl] with any
- * address, so caps keep one page from making this expensive: sizes, the cache's total size, and engine lookups per
- * window. Only a lookup costs: an answer from the cache is free. Lookups are counted per host across three separate
- * buckets (`URL` for [forUrl], `FRAME` for [blockFrame], and `NETWORK` for [blockSocket]/[blockBeacon]), so flooding one
+ * Answers carry only public list data and are kept per tab ([ReplyCaches]), private pages apart from the others. The
+ * addresses asked for are not public: a page can call [forUrl] with any address and time the answer, so it must not
+ * share a cache with another tab. Caps keep one page from making this expensive: sizes, the cache's total size, and
+ * engine lookups per window. Only a lookup costs: an answer from the cache is free. Lookups are counted per host across
+ * three separate buckets (`URL` for [forUrl], `FRAME` for [blockFrame], and `NETWORK` for [blockSocket]/[blockBeacon]), so flooding one
  * surface cannot starve another. When a bucket is spent, a socket or beacon is blocked (`true`) and a frame is left alone
  * (`false`). Only a page on the home network keeps its sockets to the home network then ([spentFallback]).
  */
@@ -46,6 +46,7 @@ class CosmeticBridge(
     /** Engine lookups per host in three separate buckets; the least recently used host goes first past [MAX_HOSTS]. */
     private val budget = HostBudget(MAX_HOSTS, MAX_URL_CALLS, WINDOW_MS)
     private val idCalls = Window(MAX_ID_CALLS, WINDOW_MS)
+    private val caches = ReplyCaches()
 
     /**
      * Registers the start script, the JavaScript interface and, where the WebView has isolated worlds, the world and its
@@ -76,6 +77,9 @@ class CosmeticBridge(
             if (listener) try { WebViewCompat.removeWebMessageListener(webView, CosmeticScripts.WORLD_OBJECT) } catch (_: Throwable) {}
         }
     }
+
+    /** Forgets every address private pages asked for. Call when a private page or its WebView goes. */
+    fun dropPrivate() = caches.dropPrivate()
 
     /** The CSS selectors, procedural filters and generic-hide state for [url]. `{}` when nothing applies. */
     @JavascriptInterface
@@ -141,13 +145,14 @@ class CosmeticBridge(
         if (host == null || !asker.blocking(host)) return EMPTY
         val key = "$scheme://${uri.authority}${uri.path.orEmpty()}"
         val serial = FilterStore.engineSerial
-        sharedCache.get(serial, key)?.let { return it }
+        val cache = caches.of(asker.privatePage)
+        cache.get(serial, key)?.let { return it }
         // Only a lookup is charged, to the host the address names in the URL bucket.
         if (!takeLookup(LookupBucket.URL, uri.host.orEmpty())) return EMPTY
         val raw = FilterStore.cosmetic(url) ?: return EMPTY
         val reply = shape(raw, asker)
         // The engine moved while this answer was built: it belongs to the old one, so it isn't kept.
-        if (FilterStore.engineSerial == serial) sharedCache.put(serial, key, reply)
+        if (FilterStore.engineSerial == serial) cache.put(serial, key, reply)
         return reply
     }
 
@@ -247,9 +252,6 @@ class CosmeticBridge(
         const val MAX_ID_CALLS = 120
         const val WINDOW_MS = 10_000L
 
-        /** Shared across all WebViews so duplicate public list replies are cached once per process. */
-        internal val sharedCache = CosmeticCache(CACHE_SIZE, MAX_CACHE_CHARS)
-
         /**
          * The answer once the allowance for [host] is spent: [whenSpent], except that a [page] on the home network keeps its
          * sockets and beacons to the home network. A page on the web doesn't: it can spend the allowance itself, WebView
@@ -319,7 +321,24 @@ internal class HostBudget(
 }
 
 /**
- * Bounded process-wide LRU cache of public cosmetic replies keyed by `(engineSerial, key)`.
+ * One tab's replies: a cache for its normal pages and one for its private pages, which goes with them. A question takes
+ * its cache once, so an answer that comes after [dropPrivate] lands in the cache that is gone.
+ */
+internal class ReplyCaches {
+    private val normal = newCache()
+    @Volatile private var hidden = newCache()
+
+    fun of(privatePage: Boolean): CosmeticCache = if (privatePage) hidden else normal
+
+    fun dropPrivate() {
+        hidden = newCache()
+    }
+
+    private fun newCache() = CosmeticCache(CosmeticBridge.CACHE_SIZE, CosmeticBridge.MAX_CACHE_CHARS)
+}
+
+/**
+ * Bounded LRU cache of cosmetic replies keyed by `(engineSerial, key)`.
  * Replies from an older serial are never returned or stored once a newer serial is seen.
  */
 internal class CosmeticCache(
