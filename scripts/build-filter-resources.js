@@ -297,7 +297,6 @@ function scriptletResources(entries, allowed = TRUSTED_ALLOWED) {
     unused,
     trusted: kept.filter((e) => e.requiresTrust).map((e) => e.name),
     isolated: kept.filter((e) => e.world === 'ISOLATED').map((e) => e.name),
-    isolatedNames: kept.filter((e) => e.world === 'ISOLATED' && e.name.endsWith('.js')).map((e) => functionName(e.code)).filter(Boolean),
   };
 }
 
