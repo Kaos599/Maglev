@@ -165,6 +165,11 @@ internal class PasswordVault(
         Written(made.id, if (row == null) SaveResult.SAVED else SaveResult.UPDATED)
     }
 
+    /** [put], only while this very password is the saved one. One step, so that a change just before it is never written over. */
+    fun saveAgain(ticket: Ticket, account: Account, worked: Boolean): Boolean = synchronized(lock) {
+        (look(account, ticket.password) == Saved.SAME).also { if (it) put(ticket, account, worked) }
+    }
+
     /** Typed on the "Add" page. */
     fun add(account: Account, password: Secret): String = synchronized(lock) {
         check(account, password)

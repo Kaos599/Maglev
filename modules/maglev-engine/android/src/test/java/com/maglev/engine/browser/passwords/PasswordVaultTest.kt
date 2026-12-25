@@ -573,6 +573,25 @@ class PasswordVaultTest {
         assertEquals(listOf(1, 1, 0), listOf(undone.removed, undone.restored, undone.kept))
     }
 
+    /** A change can come between the look and the save, and the page's older password must not win over it. */
+    @Test fun aPageSavesAgainOnlyWhatIsStillSaved() {
+        val id = save("one").id
+        crypto.fromOldAndroid += crypto.states.keys.single()
+        fun again(password: String) =
+            vault.saveAgain(vault.expect(anna(), Secret(password), PasswordVault.BY_PAGE), anna(), worked = true)
+        assertTrue(again("one"))
+        assertEquals("one", word(id))
+        assertFalse("with a new key, and with nothing before it", vault.entry(id).hasPrevious)
+        vault.edit(id, "anna", Secret("two"))
+        val writes = file.writes
+        assertFalse(again("one"))
+        assertEquals(writes, file.writes)
+        assertEquals("two", word(id))
+        vault.delete(id)
+        assertFalse(again("two"))
+        assertTrue(vault.list().isEmpty())
+    }
+
     @Test fun undoingAnImportSurvivesARestartAndLeavesLaterChangesAlone() {
         val id = save("one").id
         val cleo = save("c1", Account(shop, null, "cleo")).id

@@ -486,12 +486,8 @@ internal class PasswordDesk(
         val password = sent.ticket.password
         if (!hasScreenLock() || vault.isNever(account.origin)) return null
         val accounts = if (account.username.isNotEmpty()) emptyList() else vault.forSite(account.origin).filter { it.realm == null }
-        val same = (accounts.map { it.account } + account).firstOrNull { vault.look(it, password) == Saved.SAME }
-        if (same != null) {
-            // It is the saved one, so there is nothing to ask, also when it is written again because its key may open nothing.
-            vault.put(sent.ticket, same, worked = !sent.isNew)
-            return null
-        }
+        // It is the saved one, so there is nothing to ask, also when it is written again because its key may open nothing.
+        if ((accounts.map { it.account } + account).any { vault.saveAgain(sent.ticket, it, worked = !sent.isNew) }) return null
         val changes = accounts.isNotEmpty() || vault.look(account, password) == Saved.OTHER_PASSWORD
         return when {
             sent.isNew -> OfferKind.NEW
