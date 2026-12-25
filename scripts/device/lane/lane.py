@@ -106,6 +106,21 @@ class Served:
     def sent_since(self, t0):
         return sum(r['sent'] for r in list(self.requests) if r['t'] >= t0)
 
+    def lost_to_cuts(self, t0):
+        """Bytes this server had to send again only because it cut a connection: a reset throws away what is still on its
+        way, and the server had counted it. For each cut that is from where the next request goes on up to where the cut
+        came, and half a MB at most, so an app that throws away what it had received still shows. Gives them and the cuts."""
+        seen, lost, cuts = list(self.requests), 0, 0
+        for r in seen:
+            if r.get('cut_at', 0) < t0:
+                continue
+            cuts += 1
+            end = r['start'] + r['sent']
+            after = [q for q in seen if not q['head'] and q['t'] >= r['cut_at'] and r['start'] <= q['start'] <= end]
+            if after:
+                lost += min(end - min(after, key=lambda q: q['t'])['start'], 512 * KB)
+        return lost, cuts
+
     def content(self, seed, offset, length):
         return self.data[offset:offset + length] if self.data is not None else file_bytes(seed, offset, length)
 
@@ -222,7 +237,7 @@ class Server:
             pos = start
             while pos <= end:
                 if f.cuts != cuts or (stop is not None and pos - start >= stop):
-                    record['end'] = 'cut'
+                    record['end'], record['cut_at'] = 'cut', time.time()
                     h.connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, b'\x01\0\0\0\0\0\0\0')
                     h.wfile.flush()
                     os.close(h.connection.detach())
@@ -892,7 +907,8 @@ def one_pause_kill_resume(run, kind, how):
     run.check_file(f)
     if f.ranges:
         again = f.sent_since(resumed) - (f.size - held)
-        run.check(again <= 4 * MB, '%s: went on from the saved position' % kind, '%d bytes sent twice' % max(again, 0))
+        lost, cuts = f.lost_to_cuts(resumed)
+        run.check(again - lost <= 4 * MB, '%s: went on from the saved position' % kind, '%d bytes sent twice, %d of them on their way at %d cuts' % (max(again, 0), lost, cuts))
 
 
 def pause_after_start_over(run, f, download_id, started, seconds):
