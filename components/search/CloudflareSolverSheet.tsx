@@ -14,9 +14,11 @@ import { setClearance } from '../../utils/search/clearance';
 const SOLVE_TIMEOUT_MS = 60_000;
 
 // Reports the WebView's own User-Agent. Cloudflare ties cf_clearance to it, so every later request to the host reuses it.
-// It also reports the page title and whether Cloudflare's check box is on screen, so a finished check is told from a running one.
+// It also reports the page title and whether a check is on screen, so a finished check is told from a running one.
+// Cloudflare translates the title, so a check page is also known by the settings it puts in window._cf_chl_opt, in any
+// language. Their cType is the kind of check: a normal page has none, also with Cloudflare's passive script on it.
 const READ_PAGE =
-  'try{window.ReactNativeWebView.postMessage(JSON.stringify({ua:navigator.userAgent,title:document.title||"",box:!!document.querySelector("#challenge-running,#challenge-stage,.cf-turnstile")}))}catch(e){}true;';
+  'try{window.ReactNativeWebView.postMessage(JSON.stringify({ua:navigator.userAgent,title:document.title||"",box:!!(document.querySelector("#challenge-running,#challenge-stage,.cf-turnstile")||window._cf_chl_opt&&window._cf_chl_opt.cType)}))}catch(e){}true;';
 
 const log = (msg: string) => {
   if (__DEV__) console.log(`[check] ${msg}`);

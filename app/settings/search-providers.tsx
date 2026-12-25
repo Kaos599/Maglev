@@ -133,12 +133,14 @@ export default function SearchProvidersSettings() {
         const extraProviders = await loadExtraProviders(prefs.torznab);
         const r = await testProvider(id, { extraProviders, mirrorOverride: prefs.mirrorOverride, waitSeconds: prefs.waitSeconds });
         setTests((t) => ({ ...t, [id]: { ok: r.ok, ms: r.ms, message: r.message } }));
+        // Asked for a check again (by another of its sites, say): the pass given here says nothing about that one.
+        if (r.state === 'challenge') setPassedHere((s) => new Set([...s].filter((x) => x !== id)));
         // Only an answer takes the mark away. A check that was passed says nothing about the search.
         if (r.ok) update((p) => ({ needsCheck: p.needsCheck.filter((x) => x !== id) }));
-        return r.ok;
+        return r;
       } catch {
         setTests((t) => ({ ...t, [id]: { ok: false, ms: 0, message: "Didn't answer" } }));
-        return false;
+        return null;
       } finally {
         setTesting(null);
       }
@@ -158,9 +160,15 @@ export default function SearchProvidersSettings() {
     const address = searchAddress(p, prefs.mirrorOverride[p.id]);
     notePassed(p.id, page);
     setPassedHere((s) => new Set(s).add(p.id));
-    const ok = await runTest(p.id);
+    const r = await runTest(p.id);
     AccessibilityInfo.announceForAccessibility(
-      ok ? sourceCheckCopy.answered(p.name) : refusesAfterCheck(p.id, address) ? refusedSourceCopy.line(p.name) : sourceCheckCopy.noAnswer,
+      r?.ok
+        ? sourceCheckCopy.answered(p.name)
+        : refusesAfterCheck(p.id, address)
+          ? refusedSourceCopy.line(p.name)
+          : r?.state === 'challenge'
+            ? sourceCheckCopy.tap
+            : sourceCheckCopy.noAnswer,
     );
     // Its row moved under On, or its button changed, so focus follows it.
     returnFocusTo(checkReturnRef);
@@ -294,6 +302,7 @@ export default function SearchProvidersSettings() {
               subtitle={sourceCheckCopy.clear(prefs.clearances.length)}
               onPress={() => {
                 const hosts = clearSiteChecks();
+                setPassedHere(new Set());
                 void clearCookies(hosts.map((h) => `https://${h.host}/`));
               }}
             />

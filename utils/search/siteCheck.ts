@@ -7,6 +7,7 @@
 import type { SourceState } from './types';
 import { hostOf } from './challenge.ts';
 import { clearanceFor, type Clearance } from './clearance.ts';
+import { redirectSiteKey } from '../browser/siteRules.ts';
 
 /** The part of a source these functions need. Built-in sources and the ones on screen both fit. */
 export interface CheckedSource {
@@ -21,8 +22,11 @@ const PASS_MS = 30 * 60_000;
 const pages = new Map<string, { address: string; page: string }>();
 /** The passes no answer has confirmed yet. Compared by identity: a newer pass is another object. */
 const passes = new Map<string, Clearance>();
-/** The address each refusing source was asked at. Another address is another site, so it starts afresh. */
-const refusals = new Map<string, string>();
+/**
+ * The address each refusing source was asked at, and the site of the page that refused. Another address starts afresh,
+ * and so does another site of the source (it has several) that asks for a check of its own.
+ */
+const refusals = new Map<string, { address: string; site: string }>();
 const listeners = new Set<() => void>();
 let version = 0;
 
@@ -76,9 +80,9 @@ export const newPass = (id: string): Clearance | undefined => passes.get(id);
  * What a source said to a request, whether or not a screen still waits for it. A check or a refusal right after a new
  * pass means the pass doesn't help. After a pass that has worked it only means the pass ran out. [pass] is what newPass
  * gave when the request started, [carried] the pass it really sent to the page that refused: a source has several
- * addresses, and one the pass is not for says nothing about it.
+ * addresses, and one the pass is not for says nothing about it. [page] is that page.
  */
-export function settleCheck(id: string, address: string, pass: Clearance | undefined, state: SourceState, carried?: Clearance): void {
+export function settleCheck(id: string, address: string, pass: Clearance | undefined, state: SourceState, carried?: Clearance, page = ''): void {
   const first = pass !== undefined && passes.get(id) === pass;
   if (state === 'done' || state === 'empty') {
     if (first) passes.delete(id);
@@ -86,18 +90,38 @@ export function settleCheck(id: string, address: string, pass: Clearance | undef
   } else if (first && carried === pass && (state === 'challenge' || state === 'blocked')) {
     passes.delete(id);
     if (Date.now() - pass.at >= PASS_MS) return;
-    refusals.set(id, address);
+    refusals.set(id, { address, site: siteOf(page) });
     changed();
+  } else if (state === 'challenge' && !carried) {
+    const refused = refusals.get(id);
+    const asking = siteOf(page);
+    if (refused?.site && asking && asking !== refused.site) {
+      refusals.delete(id);
+      changed();
+    }
   }
+}
+
+/** The site a page belongs to, as passes see it: `example.org` and `www.example.org` are one. */
+function siteOf(page: string): string {
+  const host = hostOf(page);
+  const site = host && redirectSiteKey(host);
+  return site && site.includes('.') ? site : host;
 }
 
 /** True once the source refused Maglev right after its check was passed. */
 export function refusesAfterCheck(id: string, address: string): boolean {
-  return refusals.get(id) === address;
+  return refusals.get(id)?.address === address;
 }
 
 /** Names a refusal: a source asked at another address may refuse anew, and that is news again. */
 export const refusalKey = (source: Pick<CheckedSource, 'id' | 'mirrors'>, typed?: string): string => `${source.id} ${searchAddress(source, typed)}`;
+
+/** True while the refusal a key names is still remembered. */
+export function stillRefused(key: string): boolean {
+  const space = key.indexOf(' ');
+  return refusesAfterCheck(key.slice(0, space), key.slice(space + 1));
+}
 
 /** True while any source is remembered as refusing Maglev, so Settings can offer to forget it. */
 export const hasRefusals = (): boolean => refusals.size > 0;

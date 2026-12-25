@@ -123,7 +123,11 @@ function check(name, cond, extra) {
   check('search: a closed line about a refusal, and what was said of it, belong to the address asked', /hiddenRefusals\.has\(keyOfRefusal\(s\.providerId\)\)/.test(code) && /new Set\(prev\)\.add\(keyOfRefusal\(id\)\)/.test(code) && /refusalSaid\.current\.has\(key\)/.test(code));
   const opensSite = (src) => /onOpenSite=\{\(\) => \{\s*(?:closeCheck\(\)|setSolving\(null\));\s*openBrowser\(router, \{ url: solving\.page \}\);\s*\}\}/.test(src);
   check('check sheet: its way into the browser opens the page of that check, from Search and from Settings', opensSite(code) && opensSite(read('app/settings/search-providers.tsx')) &&
-    copy.sourceCheckCopy.noCheck?.('Ext') === 'No check came up. Try again, or search Ext in the browser.');
+    copy.sourceCheckCopy.noCheck?.('Ext') === 'No check on this page? Try again, or search Ext in the browser.');
+  check('search: a closed line is forgotten with its refusal', /\.filter\(stillRefused\)/.test(code) && /refusalSaid\.current\.delete\(key\)/.test(code));
+  const sourceSettings = strip(read('app/settings/search-providers.tsx'));
+  check('settings: clearing the passes drops "passed, but it didn\'t answer"', /clearSiteChecks\(\);\s*setPassedHere\(new Set\(\)\)/.test(sourceSettings));
+  check('settings: a source that asks for a check again is told to tap, not that it passed', /r\.state === 'challenge'\)\s*setPassedHere/.test(sourceSettings));
   const ib = read('components/ui/IconButton.tsx');
   check('IconButton: dot prop, badge kept', /dot\?: boolean/.test(ib) && /badge\?: number/.test(ib));
 

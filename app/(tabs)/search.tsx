@@ -31,7 +31,7 @@ import { addRecentSearch, clearRecentSearches, getSearchPrefs, removeRecentSearc
 import { PROVIDERS, applySearchRetries, availableCategories, canPrefetchSearch, canShareSearchResult, directAddRoute, eligibleProviders, rerunProvider, resolveResult, resolveSearchShareResult, searchAll, searchPrefetchSource, selectResolvedResult, selectSearchShareLink, sortResults, type RunOutcome } from '../../utils/search/aggregate';
 import { CloudflareSolverSheet } from '../../components/search/CloudflareSolverSheet';
 import { asRefused, isRefusal, nextNeedsCheck, resultsSummary, shouldShowFixHint, sourcesLine, tallySources, unansweredSources } from '../../utils/search/answered';
-import { checkPage, nextToFix, notePassed, refusalKey, refusesAfterCheck, searchAddress } from '../../utils/search/siteCheck';
+import { checkPage, nextToFix, notePassed, refusalKey, refusesAfterCheck, searchAddress, stillRefused } from '../../utils/search/siteCheck';
 import { useRefusalsVersion } from '../../components/search/useRefusals';
 import { formatAgeLong } from '../../utils/search/age';
 import { CATEGORY_ORDER, type Category, type MergedResult, type SearchUpdate, type SourceStatus } from '../../utils/search/types';
@@ -160,8 +160,8 @@ function SearchScreen() {
   const [solving, setSolving] = useState<{ id: string; page: string } | null>(null);
   // The sources one tap on Fix has opened, while the user works through them: after one check, the next opens, each once.
   const fixRun = useRef<Set<string> | null>(null);
-  // Lines about a source that still refuses, closed by the user, by source and address. They stay away until Maglev
-  // closes, like the refusal.
+  // Lines about a source that still refuses, closed by the user, by source and address. They stay away as long as the
+  // refusal is remembered.
   const [hiddenRefusals, setHiddenRefusals] = useState<ReadonlySet<string>>(() => new Set());
   const refusalsVersion = useRefusalsVersion();
   const [focused, setFocused] = useState(false);
@@ -624,6 +624,14 @@ function SearchScreen() {
   const refusedShown = useMemo(() => refusing.filter((s) => !hiddenRefusals.has(keyOfRefusal(s.providerId))), [refusing, hiddenRefusals, keyOfRefusal]);
   // Said once per source and address: the line stays through later searches, but it is news only the first time.
   const refusalSaid = useRef(new Set<string>());
+  // A refusal that is gone takes its closed line with it, so one that comes back is shown and said again.
+  useEffect(() => {
+    for (const key of refusalSaid.current) if (!stillRefused(key)) refusalSaid.current.delete(key);
+    setHiddenRefusals((prev) => {
+      const kept = [...prev].filter(stillRefused);
+      return kept.length === prev.size ? prev : new Set(kept);
+    });
+  }, [refusalsVersion]);
   useEffect(() => {
     for (const s of refusedShown) {
       const key = keyOfRefusal(s.providerId);

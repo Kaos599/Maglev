@@ -35,7 +35,7 @@ stateDiagram-v2
   Retry --> Refuses: the site refuses again
   Answered --> Asked: you search again
   Refuses --> Answered: a later search gets an answer
-  Refuses --> Needs: you clear the robot-check passes and search again
+  Refuses --> Needs: you clear the robot-check passes and search again, or another of its sites asks for a check
   Refuses --> [*]: Maglev closes, or you type another address
 ```
 
@@ -45,7 +45,7 @@ stateDiagram-v2
 |---|---|
 | `OncePerTap` | One tap on Fix opens each source's check at most once. |
 | `StopsAfterRefusal` | Once a source refused a new pass, its check never opens again until the source answers or you clear the passes. |
-| `RefusalIsReal` | Maglev says "still refuses" only about a source that refused a request carrying a pass that was still good. A pass that ran out, or that the request didn't carry, is an ordinary check. |
+| `RefusalIsReal` | Maglev says "still refuses" only about a source whose site now asking refused a request carrying a pass that was still good. A pass that ran out, or that the request didn't carry, is an ordinary check, and so is one from another of its sites. |
 | `WayBack` | While Maglev remembers a refusal, Settings offers to clear it. |
 | `MarkHonest` | A source loses its "Needs a quick check" mark by answering, not by the check being passed. |
 | `FixEnds` | Someone who passes every check that opens is done at some point. |
@@ -63,6 +63,7 @@ stateDiagram-v2
 | `ExpiredCounts.cfg` | Any check a request with a pass gets counted as a refusal. | `RefusalIsReal` breaks in 6 steps: the pass ran out, and the site is said to refuse Maglev. |
 | `OldPassCounts.cfg` | A pass nothing had answered with yet stayed new however old it was. | `RefusalIsReal` breaks in 6 steps: you pass the check, there is no connection for half an hour, and the next search is told the pass ran out. |
 | `AnyRequest.cfg` | A check after a new pass counted, whether or not that request carried it. | `RefusalIsReal` breaks in 5 steps: you pass the check at one address of a source, and the next request goes to another one, which asks for its own. |
+| `StickyRefusal.cfg` | A refusal stayed when another site of the source asked for a check of its own. | `RefusalIsReal` breaks in 7 steps: one site refused your pass, and the next search reaches another one, which is called refusing though you never passed its check. |
 | `PassOnlyClear.cfg` | Settings showed **Clear robot-check passes** only while a pass was left. | `WayBack` breaks in 5 steps: the refusal takes the pass away, and the row with it, though the site might take the next pass. |
 
 ## Actions and the code they stand for
@@ -84,5 +85,6 @@ stateDiagram-v2
 - **The page a check opens on.** It is a plain function (`checkPage`): the page that answered with the check, so a typed address or a mirror is checked where the search really goes. `scripts/test-search.js` covers it.
 - **A result's own page.** Some sources show the magnet only there, and a site may guard that page and not its search. A check there says nothing about the search, so it keeps the pass and Add offers the page in the browser. `scripts/test-search.js` covers it.
 - **Android closing Maglev.** Refusals live in memory. After a restart Fix is offered once more, and one refusal ends it again.
-- **Another address.** A source asked at another address is another site, so its refusal doesn't carry over.
+- **Another address.** A source asked at another address is another site, so its refusal doesn't carry over. A source with several addresses of its own is one source here; `elsewhere` in `Check` is a check from another of its sites.
+- **A closed line in Search.** It is forgotten with its refusal (`stillRefused`), so a refusal that comes back is shown again.
 - **What the check itself does.** Whether you can pass it, and how long that takes, is up to the site and to you. The sheet's own rules are in [`sheet-dismissal/`](../sheet-dismissal/).
