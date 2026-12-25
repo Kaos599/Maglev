@@ -472,6 +472,9 @@ async function main() {
   for (const f of ['components/browser/FoundDownload.tsx', 'components/browser/StreamSheet.tsx']) {
     const src = read(f);
     check(`${f} marks a private tab's download`, /privateTab: true/.test(src));
+    // Tapped before the answer, they would start a second download of what the first one just got.
+    const greyed = (re) => re.test(src);
+    check(`${f}: Start and Add to queue are grey while the link is on its way`, greyed(/label=\{queueCopy\.addToQueue\}[\s\S]{0,200}?\sdisabled=\{[^}]*\|\| relinking\b/) && greyed(/label="Start"[\s\S]{0,120}?\sdisabled=\{[^}]*\|\| relinking\b/));
     check(`${f} gives a waiting download the found link`, /relinkOutcome\(/.test(src) && /RELINK\.useForThis/.test(src));
   }
   check('a link pasted while private browsing holds the sign-in back is marked for good, also when it updates a download', /linkHeadersRef\.current = \{ \.\.\.\(privateLink \? \{ privateTab: true \} : \{\}\)/.test(read('app/add-download.tsx')) && /headers=\{async \(\) => \(\{ \.\.\.linkHeadersRef\.current,/.test(read('app/add-download.tsx')));
