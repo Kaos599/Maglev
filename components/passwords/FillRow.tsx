@@ -93,7 +93,7 @@ function AllPasswords({ onPick }: { onPick(id: string): void }) {
     <View style={plain.fill}>
       <TextField onSurface size="lg" leadingIcon="search" placeholder={c.list.search} value={query} onChangeText={setQuery} clearable autoCapitalize="none" autoCorrect={false} autoComplete="off" importantForAutofill="no" />
       <FlatList style={plain.fill} data={rows} keyExtractor={(r) => r.id} keyboardShouldPersistTaps="handled"
-        ListEmptyComponent={data ? <EmptyBlock icon="search" title={c.list.noMatch.title} body={c.list.noMatch.body} /> : null}
+        ListEmptyComponent={data ? <EmptyBlock icon="search" title={c.list.noMatch.title} body={c.list.noMatch.body} /> : undefined}
         renderItem={({ item }) => <ListRow title={hostText(item.origin)} subtitle={item.lost ? `${accountLine(item)} · ${c.list.erased}` : accountLine(item)} disabled={item.lost} onPress={() => onPick(item.id)} />} />
     </View>
   );

@@ -12,6 +12,7 @@ import { Banner, Button, ButtonPair, Dialog, ListRow, RadioCard, Toggle } from '
 import { Caption, Card, Section, SettingsPage } from '../../components/settings/SettingsParts';
 import { openScreenLockSettings, useTell } from '../../components/passwords/useTell';
 import { passwordsApi as api } from '../../utils/passwords/bridge';
+import { failure } from '../../utils/passwords/errors';
 import { phoneAppName } from '../../utils/passwords/logic';
 import { moveOldSignIns, usePasswordsStatus } from '../../utils/passwords/usePasswords';
 import { pickerCancelled } from '../../utils/passwords/picker';
@@ -27,6 +28,8 @@ export default function PasswordsSettings() {
   const hasWebView = useWebViewAvailable();
   const [ask, setAsk] = useState<'export' | 'clear' | null>(null);
   const [busy, setBusy] = useState(false);
+  /** An export that stopped and couldn't take its half file away. It stays on the page: that file has passwords in it. */
+  const [half, setHalf] = useState<string | null>(null);
   useEffect(() => void moveOldSignIns(), []);
   const go = (page: string) => () => router.push(`/settings/${page}` as never);
 
@@ -72,6 +75,10 @@ export default function PasswordsSettings() {
     }
     const reply = await api.passwordsExport(folder);
     setAsk(null);
+    if (!reply.ok && reply.details?.leftBehind === true) {
+      haptic('fail');
+      return setHalf(failure(reply)?.text ?? c.unknownError);
+    }
     if (!reply.ok) return tell(reply, { retry: () => setAsk('export'), pickFolder: () => setAsk('export') });
     haptic('done');
     showNotice({ message: c.export.done(reply.name, reply.count) }, 6000);
@@ -99,6 +106,8 @@ export default function PasswordsSettings() {
           extraAction={<Button label={c.page.unreadable.deleteAll} variant="ghostDanger" onPress={() => { haptic('warn'); setAsk('clear'); }} />} />
       ) : null}
       {s && s.lost > 0 && !broken ? <Banner tone="warning" title={c.page.lost(s.lost).title} body={c.page.lost(s.lost).body} actionLabel={c.page.lost(s.lost).action} onAction={go('passwords-saved')} /> : null}
+
+      {half ? <Banner tone="danger" title={c.export.half} body={half} actionLabel={c.export.halfDone} onAction={() => setHalf(null)} /> : null}
 
       {s ? (
         <>

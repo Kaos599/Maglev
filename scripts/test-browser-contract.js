@@ -710,10 +710,10 @@ check('Maglev\'s own password boxes reach the phone\'s password app only for a s
   const box = stripKotlinComments(read(`${BROWSER}/passwords/PasswordBoxView.kt`));
   assert(/if \(site != null\) \{\s*super\.dispatchProvideAutofillStructure\([^\n]*\s*\} else \{(?:(?!super|setText|newChild)[\s\S])*?\}\s*\}/.test(box), 'with no site, nothing inside is described');
   const dialog = read('components/browser/HttpAuthDialog.tsx');
-  assert(dialog.includes('<PasswordBox site={phoneFills ? origin : undefined}'));
-  assert(dialog.indexOf('secureTextEntry') > dialog.indexOf('<PasswordBox') && dialog.indexOf('secureTextEntry') < dialog.indexOf('</PasswordBox>'));
-  assert(dialog.includes("{!phoneFills && 'privateMode' in site && canRemember(site) ?"), 'no save switch while the phone\'s app is in charge');
-  assert(dialog.includes('useState(phoneFills)'), 'nothing Maglev saved is read while the phone\'s app is in charge');
+  assert(/<PasswordBox [^>]*site=\{phoneFills \? origin : undefined\}/.test(dialog));
+  assert(dialog.indexOf('<PasswordField') > dialog.indexOf('<PasswordBox') && dialog.indexOf('<PasswordField') < dialog.indexOf('</PasswordBox>'));
+  assert(dialog.includes('{!phoneFills && canSave && !request.privateMode ?'), 'no save switch while the phone\'s app is in charge');
+  assert(/if \(phoneFills\) return;[\s\S]*passwordsForSite\(origin\)/.test(dialog) && dialog.includes('{phoneFills ? null : names.map('), 'nothing Maglev saved is read while the phone\'s app is in charge');
   assert(view.includes('"inCharge" to whoIsInCharge().id'));
 });
 

@@ -157,6 +157,10 @@ function EditEntry({ start, row, onClose }: { start: Edit; row: PasswordRow; onC
     return () => sub.remove();
   }, []);
   const close = useCallback(() => onClose(), [onClose]);
+  const openOther = () => {
+    close();
+    router.replace({ pathname: '/settings/passwords-entry', params: { id: wrong?.existing } } as never);
+  };
   const save = async () => {
     if (busy) return;
     setBusy(true);
@@ -175,7 +179,7 @@ function EditEntry({ start, row, onClose }: { start: Edit; row: PasswordRow; onC
   return (
     <PasswordPage title={c.entry.editTitle} onBack={close} footer={
       <>
-        {wrong?.existing ? <Button fullWidth label={failure({ ok: false, code: 'PW_EXISTS' })?.label ?? ''} variant="secondary" onPress={() => { close(); router.replace({ pathname: '/settings/passwords-entry', params: { id: wrong.existing } } as never); }} /> : null}
+        {wrong?.existing ? <Button fullWidth label={failure({ ok: false, code: 'PW_EXISTS' })?.label ?? ''} variant="secondary" onPress={openOther} /> : null}
         <ButtonPair>
           <Button fullWidth label={c.save} loading={busy} disabled={busy || (row.lost && !typed)} onPress={() => void save()} />
           <Button fullWidth label={c.cancel} variant="secondary" disabled={busy} onPress={close} />

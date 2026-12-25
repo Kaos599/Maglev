@@ -50,10 +50,19 @@ function check(name, fn) {
       else assert(f?.action, `${code} needs ${action}`);
     }
   });
-  check('a file message that came with the reply is the one shown, and nothing else from a reply is', () => {
+  check('the text that came with the reply is the one shown; the table is for a code without one', () => {
+    assert.equal(failure({ ok: false, code: 'PW_EXPORT_FAILED', message: 'Part of it is still in that folder.' }).text, 'Part of it is still in that folder.');
+    assert.equal(failure({ ok: false, code: 'PW_EXPORT_FAILED', message: 'Part of it is still in that folder.' }).action, 'pickFolder');
+    assert.equal(failure({ ok: false, code: 'PW_UNLOCK_CANCELLED', message: 'x' }), null);
     assert.equal(failure({ ok: false, code: 'PW_FILE_NOT_PASSWORDS', message: 'That file has bookmarks, not passwords.' }).text, 'That file has bookmarks, not passwords.');
-    assert.equal(failure({ ok: false, code: 'PW_BUSY', message: 'java.lang.Boom: hunter' }).text, "Your phone didn't open the passwords. Try again.");
-    assert.equal(failure({ ok: false, code: 'SOMETHING_NEW', message: 'x' }).text, copy.unknownError);
+    assert.equal(failure({ ok: false, code: 'PW_BUSY' }).text, "Your phone didn't open the passwords. Try again.");
+    assert.equal(failure({ ok: false, code: 'SOMETHING_NEW', message: 'java.lang.Boom: hunter' }).text, copy.unknownError);
+  });
+  check('a file can be deleted until its page closes, so the import is dropped only then', () => {
+    const page = read('app/settings/passwords-import.tsx');
+    assert.match(page, /passwordsImportDeleteFile\(importId\)/);
+    assert.match(page, /return \(\) => \{\s+live\.current = false;\s+drop\(\);/);
+    assert(!/if \(reply\.ok\) waiting\.current = null/.test(page));
   });
 
   console.log('list');

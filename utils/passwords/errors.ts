@@ -51,14 +51,13 @@ const LINES: Record<string, [string, FailureAction?, string?]> = {
 const QUIET = new Set(['PW_UNLOCK_CANCELLED', 'PW_NOT_IN_CHARGE']);
 
 /**
- * What a failed call says and offers. Null: say nothing. A file has several ways to be wrong under one code, so its
- * text comes with the reply; any other text in a reply is never shown.
+ * What a failed call says and offers. Null: say nothing. One code can have several texts, so the one that came with the
+ * reply is shown; the table is for a code without one. A code that isn't in the contract shows none of its own text.
  */
 export function failure(reply: PasswordFailure): Failure | null {
   if (QUIET.has(reply.code)) return null;
   const line = LINES[reply.code];
   if (!line) return { text: c.unknownError };
   const [text, action, label] = line;
-  const own = reply.code.startsWith('PW_FILE_') && reply.message ? reply.message : text;
-  return { text: own, action, label: label ?? (action && LABEL[action]) };
+  return { text: reply.message || text, action, label: label ?? (action && LABEL[action]) };
 }

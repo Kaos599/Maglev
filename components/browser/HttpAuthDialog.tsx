@@ -1,11 +1,19 @@
 import React, { useEffect, useState } from 'react';
-import { Text, ToastAndroid, View } from 'react-native';
+import { Text, View } from 'react-native';
 import { PasswordBox, finishPhoneSignIn, type BrowserHttpAuthEvent, type MaglevBrowserRef } from 'maglev-engine';
+import { useRouter } from 'expo-router';
+import { passwordCopy as c } from '../../constants/passwordCopy';
 import { spacing, type } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
-import { canRemember, type Login } from '../../utils/browser/httpAuth';
-import { savedSignIns as logins } from '../../utils/browser/savedSignIns';
-import { Button, ButtonPair, Dialog, ListRow, TextField, Toggle } from '../ui';
+import { useEngineActions } from '../../context/EngineContext';
+import { passwordsApi as api } from '../../utils/passwords/bridge';
+import { failure } from '../../utils/passwords/errors';
+import { accountLine, chargeName, hostText, splitNames } from '../../utils/passwords/logic';
+import type { FillName, PasswordBrowser, PasswordFailure } from '../../utils/passwords/types';
+import { usePasswordsStatus } from '../../utils/passwords/usePasswords';
+import { NameField, PasswordField } from '../passwords/PasswordField';
+import { useTell } from '../passwords/useTell';
+import { Button, ButtonPair, Dialog, ListRow, Toggle } from '../ui';
 
 type Challenge = Exclude<BrowserHttpAuthEvent, { cancelled: true }>;
 
@@ -24,191 +32,125 @@ function Note({ children, alert = false, lines }: { children: React.ReactNode; a
   );
 }
 
-function LoginForm({ visible = true, site, initial, warning, onClose, submit, remove }: {
-  /** False while Maglev is behind another app. The typed text stays. */
-  visible?: boolean;
-  site: Login | Challenge;
-  initial?: Login;
-  warning?: string;
-  onClose(): void;
-  submit(login: Login, remember: boolean): Promise<void>;
-  remove?(): Promise<void>;
-}) {
-  const [username, setUsername] = useState(initial?.username ?? '');
-  const [password, setPassword] = useState(initial?.password ?? '');
-  const [remember, setRemember] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [confirm, setConfirm] = useState(false);
-  const [error, setError] = useState('');
-  const { origin, realm } = site;
-  const invalid = username.includes(':');
-  // The phone's password app fills in a site's own question, never the sign-ins Maglev saved.
-  const phoneFills = 'inCharge' in site && site.inCharge === 'phone';
-  const save = async () => {
-    if (busy) return;
-    setBusy(true);
-    try {
-      if (confirm && remove) await remove();
-      else await submit({ origin, realm, username, password }, remember);
-    } catch {
-      setError("Couldn't update this sign-in. Try again.");
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <Dialog
-      visible={visible}
-      // The prompt opens by itself, so there is no control to go back to.
-      returnFocusRef={initial ? undefined : null}
-      title={confirm ? 'Remove sign-in?' : initial ? 'Edit sign-in' : 'Sign in'}
-      onClose={() => { if (!busy) onClose(); }}
-      actions={
-        <>
-          {remove && !confirm ? <Button fullWidth label="Remove sign-in" variant="danger" disabled={busy} onPress={() => setConfirm(true)} /> : null}
-          <ButtonPair>
-            <Button fullWidth label={confirm ? 'Remove' : initial ? 'Save' : 'Sign in'} variant={confirm ? 'danger' : 'primary'}
-              loading={busy} disabled={busy || (!confirm && (!username || invalid))} onPress={save} />
-            <Button fullWidth label="Cancel" variant="secondary" disabled={busy} onPress={onClose} />
-          </ButtonPair>
-        </>
-      }
-    >
-      <View style={{ gap: spacing.sm }}>
-        <Note>{origin}</Note>
-        {realm ? <Note lines={2}>Area: {realm}</Note> : null}
-        {confirm ? <Note>Maglev will forget this password. The site may keep you signed in until you restart the app.</Note> : (
-          <PasswordBox site={phoneFills ? origin : undefined} style={{ gap: spacing.sm }}>
-            {warning ? <Note alert>{warning}</Note> : null}
-            {!origin.startsWith('https://') ? <Note>This connection is not secure. Others may see your password.</Note> : null}
-            <TextField label="Username" value={username} onChangeText={setUsername} autoCapitalize="none" autoCorrect={false}
-              autoComplete={phoneFills ? 'username' : 'off'} importantForAutofill={phoneFills ? 'yes' : 'no'} error={invalid ? "Use a username without a colon." : undefined} />
-            <TextField label="Password" value={password} onChangeText={setPassword} secureTextEntry autoCapitalize="none"
-              autoComplete={phoneFills ? 'current-password' : 'off'} importantForAutofill={phoneFills ? 'yes' : 'no'} autoCorrect={false} />
-            {!phoneFills && 'privateMode' in site && canRemember(site) ? (
-              <ListRow title="Save sign-in" accessory={<Toggle value={remember} onValueChange={setRemember} accessibilityLabel="Save sign-in" />} />
-            ) : null}
-          </PasswordBox>
-        )}
-        {error ? <Note alert>{error}</Note> : null}
-      </View>
-    </Dialog>
-  );
-}
-
+/**
+ * A site that asks for a name and password in a small box (HTTP sign-in). It follows who is in charge: the phone's app is
+ * told the site and Maglev offers nothing, or Maglev shows its saved names and can save. A saved one is answered by Kotlin
+ * after an unlock and never comes through here.
+ */
 export function HttpAuthDialog({ visible, request, browser, close }: {
+  /** False while Maglev is behind another app. The typed text stays. */
   visible: boolean;
   request: Challenge;
   browser: React.RefObject<MaglevBrowserRef | null>;
   close(): void;
 }) {
-  // Only one app fills in sign-ins. While it is the phone's, a sign-in Maglev saved stays unread.
+  const { origin, realm } = request;
   const phoneFills = request.inCharge === 'phone';
-  const [prompt, setPrompt] = useState(phoneFills);
-  const [failed, setFailed] = useState(false);
+  const router = useRouter();
+  const { showNotice } = useEngineActions();
+  const tell = useTell();
+  const { data: status } = usePasswordsStatus();
+  const [names, setNames] = useState<FillName[]>([]);
+  const [canSave, setCanSave] = useState(false);
+  const [username, setUsername] = useState('');
+  const [typed, setTyped] = useState('');
+  const [readable, setReadable] = useState(false);
+  const [keep, setKeep] = useState(false);
+  // An answer is on its way: the box is out of sight, and comes back when nothing was sent after all.
+  const [waiting, setWaiting] = useState(false);
+  const [error, setError] = useState('');
+  const [firstLine, setFirstLine] = useState(false);
+  const invalid = username.includes(':');
+  const secure = origin.startsWith('https://');
+  const view = () => browser.current as unknown as PasswordBrowser | null;
+
   useEffect(() => {
-    if (!visible || prompt) return;
+    if (phoneFills) return;
     let live = true;
-    logins.lookup(request).then(async (saved) => {
-      if (!live) return;
-      if (!saved) return setPrompt(true);
-      await browser.current?.answerHttpAuth(request.id, saved.username, saved.password);
-      if (live) close();
-    }).catch(() => {
-      if (live) {
-        setFailed(true);
-        setPrompt(true);
-      }
+    void api.passwordsForSite(origin).then((r) => {
+      if (!live || !r.ok) return;
+      // The same area first: it is part of what makes an account.
+      setNames(splitNames([...r.names].sort((a, b) => Number(b.realm === realm) - Number(a.realm === realm))));
+      setCanSave(r.canSave);
     });
     return () => { live = false; };
-  }, [request, browser, close, visible, prompt]);
-
-  if (!prompt) return null;
-  return (
-    <LoginForm
-      visible={visible}
-      site={request}
-      warning={failed ? "Couldn't read saved sign-ins." : !request.reuse ? 'The site rejected that sign-in. Try again.' : undefined}
-      onClose={() => {
-        browser.current?.answerHttpAuth(request.id, null, '').catch(() => {});
-        if (phoneFills) void finishPhoneSignIn(false);
-        close();
-      }}
-      submit={async (login, remember) => {
-        const accepted = browser.current?.answerHttpAuth(request.id, login.username, login.password);
-        close();
-        if (accepted && remember && canRemember(request)) {
-          await logins.saveIfAccepted(login, accepted).catch(() => {
-            ToastAndroid.show("Couldn't save this sign-in.", ToastAndroid.LONG);
-          });
-        } else {
-          const worked = await accepted;
-          if (phoneFills) await finishPhoneSignIn(worked === true);
-        }
-      }}
-    />
-  );
-}
-
-export function SavedSignIns({ onClose }: { onClose(): void }) {
-  const [rows, setRows] = useState<Login[]>();
-  const [editing, setEditing] = useState<Login>();
-  const [failed, setFailed] = useState(false);
-  const [ask, setAsk] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(false);
+  }, [origin, realm, phoneFills]);
   useEffect(() => {
-    logins.list().then(setRows).catch(() => setFailed(true));
-  }, []);
-  const reload = async () => {
-    setRows(await logins.list());
-    setEditing(undefined);
-  };
-  const removeAll = async () => {
-    setBusy(true);
-    setError(false);
-    try {
-      await logins.removeAll();
-      setRows([]);
-      setFailed(false);
-      setAsk(false);
-    } catch {
-      setError(true);
-    } finally {
-      setBusy(false);
+    if (!status?.firstLine || firstLine) return;
+    setFirstLine(true);
+    void api.passwordsLineShown();
+  }, [status?.firstLine, firstLine]);
+
+  /** True when the box is done with. A prompt that was closed, or a store that didn't open, sent nothing: the box stays. */
+  const settled = (reply: Awaited<ReturnType<PasswordBrowser['answerHttpAuth']>> | undefined, wanted: boolean) => {
+    if (reply && typeof reply === 'object' && 'code' in reply) {
+      setWaiting(false);
+      setError(failure(reply as PasswordFailure)?.text ?? '');
+      return false;
     }
+    if (wanted && reply && typeof reply === 'object' && reply.accepted) {
+      if (reply.saved) showNotice({ message: reply.saved === 'updated' ? c.offer.updated : reply.saved === 'same' ? c.offer.same : c.offer.saved }, 3000);
+      else if (reply.saveCode) tell({ ok: false, code: reply.saveCode });
+      else showNotice({ message: c.box.notSaved }, 5000);
+    }
+    close();
+    return true;
   };
-  if (ask) return (
-    <Dialog visible title="Remove all sign-ins?" onClose={() => { if (!busy) setAsk(false); }} actions={
-      <ButtonPair>
-        <Button fullWidth label="Remove all" variant="danger" loading={busy} disabled={busy} onPress={removeAll} />
-        <Button fullWidth label="Cancel" variant="secondary" disabled={busy} onPress={() => setAsk(false)} />
-      </ButtonPair>
-    }>
-      <Note>Maglev will forget every username and password saved for sites. You can save them again when a site asks.</Note>
-      {error ? <Note alert>Couldn’t remove them. Try again.</Note> : null}
-    </Dialog>
-  );
-  if (editing) return (
-    <LoginForm site={editing} initial={editing} onClose={() => setEditing(undefined)}
-      submit={async (login) => { await logins.save(login); await reload(); }}
-      remove={async () => { await logins.remove(editing); await reload(); }} />
-  );
+  const signIn = async () => {
+    if (waiting) return;
+    setWaiting(true);
+    setError('');
+    const wanted = keep && canSave && !request.privateMode;
+    const reply = await view()?.answerHttpAuth(request.id, username, typed, wanted);
+    if (phoneFills) await finishPhoneSignIn(reply === true || (typeof reply === 'object' && 'accepted' in reply && reply.accepted));
+    settled(reply, wanted);
+  };
+  const signInSaved = async (entryId: string) => {
+    if (waiting) return;
+    setWaiting(true);
+    setError('');
+    settled(await view()?.answerHttpAuthSaved(request.id, entryId), false);
+  };
+  const cancel = () => {
+    void view()?.answerHttpAuth(request.id, null, '', false).catch(() => {});
+    if (phoneFills) void finishPhoneSignIn(false);
+    close();
+  };
+
   return (
-    <Dialog visible title="Saved sign-ins" onClose={onClose} actions={
-      failed ? (
+    <Dialog
+      visible={visible && !waiting}
+      // The box opens by itself, so there is no control to go back to.
+      returnFocusRef={null}
+      title={c.box.title(hostText(origin))}
+      onClose={cancel}
+      actions={
         <ButtonPair>
-          <Button fullWidth label="Remove all sign-ins" variant="danger" onPress={() => setAsk(true)} />
-          <Button fullWidth label="Close" variant="secondary" onPress={onClose} />
+          <Button fullWidth label={c.box.signIn} disabled={waiting || !username || invalid} onPress={() => void signIn()} />
+          <Button fullWidth label={c.cancel} variant="secondary" disabled={waiting} onPress={cancel} />
         </ButtonPair>
-      ) : <Button fullWidth label="Close" variant="secondary" onPress={onClose} />
-    }>
-      {failed ? <Note>Couldn’t read sign-ins. Close and try again. If it keeps failing, remove them all and save them again.</Note> : !rows ? <Note>Loading…</Note> : !rows.length ?
-        <Note>No saved sign-ins. When a secure site asks for a username and password, turn on Save sign-in.</Note> :
-        rows.map((login) => (
-          <ListRow key={JSON.stringify([login.origin, login.realm])} title={login.origin}
-            subtitle={[login.username, login.realm].filter(Boolean).join(' · ')} onPress={() => setEditing(login)} />
+      }
+    >
+      <PasswordBox secure={readable} site={phoneFills ? origin : undefined} style={{ gap: spacing.sm }}>
+        {realm ? <Note lines={2}>{c.area(realm)}</Note> : null}
+        {!secure ? <Note>{c.box.notSecure}</Note> : null}
+        {!request.reuse ? <Note alert>{c.box.refused}</Note> : null}
+        {firstLine && status ? (
+          <View style={{ gap: spacing.xs }}>
+            <Note>{c.charge.line(chargeName(status))}</Note>
+            <Button label={c.charge.change} variant="ghost" onPress={() => { cancel(); router.push('/settings/passwords' as never); }} />
+          </View>
+        ) : null}
+        {phoneFills ? null : names.map((x) => (
+          <ListRow key={x.id} icon="lock" title={accountLine(x)} subtitle={x.lost ? c.list.erased : c.box.saved} disabled={x.lost || waiting} onPress={() => void signInSaved(x.id)} />
         ))}
+        <NameField onSurface phoneFills={phoneFills} value={username} onChangeText={setUsername} error={invalid ? c.box.colon : undefined} />
+        <PasswordField onSurface phoneFills={phoneFills} value={typed} onChangeText={setTyped} onReadable={setReadable} />
+        {!phoneFills && canSave && !request.privateMode ? (
+          <ListRow title={c.box.save} subtitle={names.length ? c.box.saveLine : undefined} accessory={<Toggle value={keep} onValueChange={setKeep} accessibilityLabel={c.box.save} />} />
+        ) : null}
+        {error ? <Note alert>{error}</Note> : null}
+      </PasswordBox>
     </Dialog>
   );
 }

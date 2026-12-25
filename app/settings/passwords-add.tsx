@@ -46,11 +46,14 @@ export default function AddPassword() {
     const existing = reply.details?.id;
     setWrong({ field, text: failure(reply)?.text ?? c.unknownError, existing: typeof existing === 'string' ? existing : undefined });
   };
+  const openOther = () => {
+    router.replace({ pathname: '/settings/passwords-entry', params: { id: wrong?.existing } } as never);
+  };
   const at = (field: string) => (wrong?.field === field ? wrong.text : undefined);
   return (
     <PasswordPage title={c.add.title} footer={
       <>
-        {wrong?.existing ? <Button fullWidth label={failure({ ok: false, code: 'PW_EXISTS' })?.label ?? ''} variant="secondary" onPress={() => router.replace({ pathname: '/settings/passwords-entry', params: { id: wrong.existing } } as never)} /> : null}
+        {wrong?.existing ? <Button fullWidth label={failure({ ok: false, code: 'PW_EXISTS' })?.label ?? ''} variant="secondary" onPress={openOther} /> : null}
         <ButtonPair>
           <Button fullWidth label={c.save} loading={busy} disabled={busy || !address.trim() || !typed} onPress={() => void save()} />
           <Button fullWidth label={c.cancel} variant="secondary" disabled={busy} onPress={() => router.back()} />

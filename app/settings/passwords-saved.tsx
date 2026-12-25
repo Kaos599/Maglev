@@ -19,6 +19,8 @@ export default function SavedPasswords() {
   const [query, setQuery] = useState('');
   const rows = useMemo(() => searchRows(data?.entries ?? [], query), [data, query]);
   const add = () => router.push('/settings/passwords-add' as never);
+  const open = (id: string) => router.push({ pathname: '/settings/passwords-entry', params: { id } } as never);
+  const bring = () => router.push('/settings/passwords-import' as never);
   const empty = !!data && data.entries.length === 0;
   const words = status?.inCharge === 'phone' ? c.list.emptyPhone : c.list.empty;
   return (
@@ -31,7 +33,7 @@ export default function SavedPasswords() {
       ) : !data ? (
         <View style={styles.middle} accessible accessibilityLabel={c.loading}><LoadingDots color={colors.textMuted} /></View>
       ) : empty ? (
-        <View style={styles.middle}><EmptyBlock icon="lock" title={words.title} body={words.body} primary={{ label: c.list.add, onPress: add }} secondary={{ label: c.page.import, onPress: () => router.push('/settings/passwords-import' as never) }} /></View>
+        <View style={styles.middle}><EmptyBlock icon="lock" title={words.title} body={words.body} primary={{ label: c.list.add, onPress: add }} secondary={{ label: c.page.import, onPress: bring }} /></View>
       ) : (
         <>
           <View style={styles.search}>
@@ -45,7 +47,7 @@ export default function SavedPasswords() {
             ListEmptyComponent={<EmptyBlock icon="search" title={c.list.noMatch.title} body={c.list.noMatch.body} />}
             renderItem={({ item }) => (
               <ListRow title={hostText(item.origin)} subtitle={item.lost ? `${accountLine(item)} · ${c.list.erased}` : accountLine(item)} subtitleTone={item.lost ? 'danger' : undefined}
-                onPress={() => router.push({ pathname: '/settings/passwords-entry', params: { id: item.id } } as never)} />
+                onPress={() => open(item.id)} />
             )}
           />
         </>

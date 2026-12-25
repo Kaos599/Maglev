@@ -35,7 +35,7 @@ export function SaveBar({ offer, onEnd, onTyping }: { offer: PasswordOffer; onEn
   const host = hostText(offer.origin);
   const title = w[offer.kind];
   const choosing = offer.accounts.length > 0;
-  const line = choosing ? host : w.forSite(name || c.noName, host);
+  const line = choosing ? host : w.forSite(host, name || c.noName);
 
   useEffect(() => {
     void api.passwordOfferSeen(offer.offerId);

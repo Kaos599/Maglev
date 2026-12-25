@@ -237,6 +237,8 @@ export const passwordCopy = {
 
   export: {
     title: 'Export passwords?',
+    half: "The export didn't finish",
+    halfDone: 'I deleted it',
     body: 'Anyone who opens the file can read every password in it. Keep it off shared folders, and delete it when you are done.',
     spreadsheet: "Don't open the file in a spreadsheet app and save it. That can change passwords.",
     lost: (count: number) => `${passwords(count)} erased with the screen lock can't be exported.`,

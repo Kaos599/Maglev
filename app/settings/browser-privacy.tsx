@@ -8,7 +8,6 @@ import { maglevEngine } from 'maglev-engine';
 import { signInCopy } from '../../constants/copy';
 import { Button, ButtonPair, Dialog, ListRow, Toggle } from '../../components/ui';
 import { Card, Section, SettingsPage } from '../../components/settings/SettingsParts';
-import { SavedSignIns } from '../../components/browser/HttpAuthDialog';
 import { ClearHistorySheet, type ClearMode } from '../../components/browser/ClearHistorySheet';
 import { useTheme } from '../../context/ThemeContext';
 import { type } from '../../constants/theme';
@@ -17,7 +16,6 @@ import { useBrowserPrefs } from '../../utils/prefs/browser';
 export default function BrowserPrivacySettings() {
   const [prefs, setPrefs] = useBrowserPrefs();
   const [clearMode, setClearMode] = useState<ClearMode | null>(null);
-  const [showSignIns, setShowSignIns] = useState(false);
   const [askTurnOff, setAskTurnOff] = useState(false);
   const { colors } = useTheme();
   // The sheet keeps its last mode while it slides out.
@@ -104,11 +102,6 @@ export default function BrowserPrivacySettings() {
             accessory={<Toggle value={prefs.blockThirdPartyCookies} onValueChange={(blockThirdPartyCookies) => setPrefs({ blockThirdPartyCookies })} accessibilityLabel={browserSettingsCopy.privacy.blockCookies} />}
           />
           <ListRow
-            title="Saved sign-ins"
-            subtitle="Edit or remove usernames and passwords saved for sites."
-            onPress={() => setShowSignIns(true)}
-          />
-          <ListRow
             title={browserSettingsCopy.privacy.gpc}
             subtitle={browserSettingsCopy.privacy.gpcSubtitle}
             accessory={<Toggle value={prefs.globalPrivacyControl} onValueChange={(globalPrivacyControl) => setPrefs({ globalPrivacyControl })} accessibilityLabel={browserSettingsCopy.privacy.gpc} />}
@@ -147,7 +140,6 @@ export default function BrowserPrivacySettings() {
         <Text style={{ ...type.body, fontSize: type.size.md, color: colors.textMuted }}>{signInCopy.privateOffBody}</Text>
       </Dialog>
 
-      {showSignIns ? <SavedSignIns onClose={() => setShowSignIns(false)} /> : null}
       <ClearHistorySheet visible={clearMode != null} mode={lastMode.current} onClose={() => setClearMode(null)} />
     </SettingsPage>
   );

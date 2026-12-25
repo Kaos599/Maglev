@@ -20,14 +20,14 @@ const words = c.import;
 /** Rows drawn when a list is opened. The count above it is always the whole. */
 const SHOWN = 100;
 
-type Picked = { uri: string; name: string };
+type Picked = { name: string };
 type Step =
   | { at: 'pick' }
   | { at: 'reading' }
   | { at: 'refused'; reply: PasswordFailure }
   | { at: 'look'; file: Picked; preview: ImportPreview; changed: boolean }
   | { at: 'working'; file: Picked; preview: ImportPreview; changed: boolean }
-  | { at: 'done'; file: Picked; result: ImportResult }
+  | { at: 'done'; file: Picked; importId: string; result: ImportResult }
   | { at: 'file'; result: FileDeleted | 'kept' };
 
 /** Import: pick a file, see what is in it, add all of it or nothing, then offer to delete the file. */
@@ -45,7 +45,8 @@ export default function ImportPasswords() {
   const waiting = useRef<string | null>(null);
   const picking = useRef(false);
 
-  // The rows of the file wait in Kotlin. They go when the page closes or another file is picked.
+  // The rows and the address of the file wait in Kotlin, after the import too, so the file can still be deleted.
+  // They go when the page closes or another file is picked.
   const drop = () => {
     if (waiting.current) void api.passwordsImportDrop(waiting.current);
     waiting.current = null;
@@ -77,7 +78,7 @@ export default function ImportPasswords() {
       waiting.current = reply.importId;
       setDiffers('keep');
       setOpen(null);
-      setStep({ at: 'look', file: { uri: asset.uri, name: asset.name || words.thisFile }, preview: reply, changed: false });
+      setStep({ at: 'look', file: { name: asset.name || words.thisFile }, preview: reply, changed: false });
     } catch {
       if (live.current) setStep({ at: 'refused', reply: { ok: false, code: 'PW_FILE_UNREADABLE' } });
     } finally {
@@ -88,11 +89,14 @@ export default function ImportPasswords() {
   const run = async (s: Extract<Step, { at: 'look' }>) => {
     setStep({ ...s, at: 'working' });
     const reply = await api.passwordsImportApply(s.preview.importId, differs);
-    if (reply.ok) waiting.current = null;
-    if (!live.current) return;
+    if (!live.current) {
+      // The page closed while it was working, so nobody can ask about the file any more.
+      void api.passwordsImportDrop(s.preview.importId);
+      return;
+    }
     if (reply.ok) {
       haptic('done');
-      return setStep({ at: 'done', file: s.file, result: reply });
+      return setStep({ at: 'done', file: s.file, importId: s.preview.importId, result: reply });
     }
     const again = reply.details as ImportPreview | undefined;
     if (reply.code === 'PW_IMPORT_CHANGED' && again?.importId) {
@@ -113,10 +117,10 @@ export default function ImportPasswords() {
     showNotice({ message: reply.kept ? words.undoneKept(reply.kept) : words.undone }, 5000);
     if (live.current) router.back();
   };
-  const removeFile = async (file: Picked) => {
+  const removeFile = async (importId: string) => {
     if (deleting) return;
     setDeleting(true);
-    const reply = await api.passwordsImportDeleteFile(file.uri);
+    const reply = await api.passwordsImportDeleteFile(importId);
     if (!live.current) return;
     setDeleting(false);
     // Only the store's own "deleted" may say the file is gone.
@@ -219,11 +223,11 @@ export default function ImportPasswords() {
   }
 
   if (step.at === 'done') {
-    const { file, result } = step;
+    const { file, importId, result } = step;
     // Not said: the safe answer is to keep the file.
     const keepFirst = result.keepFileFirst !== false;
     const keep = <Button key="keep" fullWidth label={words.keepFile} variant={keepFirst ? 'primary' : 'secondary'} disabled={deleting} onPress={() => setStep({ at: 'file', result: 'kept' })} />;
-    const remove = <Button key="delete" fullWidth label={words.deleteFile} variant={keepFirst ? 'secondary' : 'danger'} loading={deleting} disabled={deleting} onPress={() => { haptic('warn'); void removeFile(file); }} />;
+    const remove = <Button key="delete" fullWidth label={words.deleteFile} variant={keepFirst ? 'secondary' : 'danger'} loading={deleting} disabled={deleting} onPress={() => { haptic('warn'); void removeFile(importId); }} />;
     return (
       <PasswordPage title={words.title} footer={
         <>

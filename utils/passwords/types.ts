@@ -92,7 +92,8 @@ export interface PasswordsApi {
   passwordsImportApply(importId: string, differs: Differs): Promise<Reply<ImportResult>>;
   passwordsImportDrop(importId: string): Promise<Reply>;
   passwordsImportUndo(): Promise<Reply<{ removed: number; restored: number; kept: number }>>;
-  passwordsImportDeleteFile(uri: string): Promise<Reply<{ result: FileDeleted }>>;
+  /** Only for an import that was applied, until its page closes. Kotlin remembers which file it was. */
+  passwordsImportDeleteFile(importId: string): Promise<Reply<{ result: FileDeleted }>>;
   passwordsExport(folderUri: string): Promise<Reply<{ name: string; count: number; lost: number }>>;
   passwordsMoveOld(raw: string): Promise<Reply<{ moved: number; kept: number }>>;
 }

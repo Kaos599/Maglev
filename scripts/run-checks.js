@@ -110,6 +110,7 @@ test-browser-tabs-ui|browser|Tabs, link menu, pop-up card and settings on the sc
 test-browser-find|browser|Find in page and text size, Kotlin to screens.
 test-tab-swipe|browser|Address bar swipe between tabs and its pref.
 test-browser-history-ui|browser|History screens are wired to the store.
+test-passwords-ui|browser|Saved passwords: each error's words and action, search, import, and no password in a route, log or store.
 test-sheet-dismissal|browser|Closing or retrying a sheet retires late results and canceled drags keep it open.
 test-browser-overlay|browser|Browser controls float over the page; download sheets are floating cards.
 test-speed-totals|transfers,settings|The speed totals strip is off by default and the setting persists.

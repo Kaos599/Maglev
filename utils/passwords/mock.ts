@@ -138,7 +138,7 @@ export const mockPasswords: PasswordsApi & { addListener<K extends keyof Passwor
     if (r?.lost) return fail('PW_KEY_LOST');
     return r && r.host !== 'shop.example.org' && !other ? fail('PW_OTHER_ADDRESS', { savedFor: r.origin, fillOn: 'https://shop.example.org' }) : ok();
   },
-  passwordsForSite: async (origin) => ok({ names: rows.filter((r) => r.origin === origin), canSave: origin.startsWith('https://'), inCharge: status.inCharge }),
+  passwordsForSite: async (origin) => ok({ names: rows.filter((r) => r.origin === origin).map(({ id, origin: from, username, realm, lost }) => ({ id, origin: from, username, realm, lost })), canSave: origin.startsWith('https://'), inCharge: status.inCharge }),
   passwordsImportOpen: async () => {
     await wait();
     return ok({

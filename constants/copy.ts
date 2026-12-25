@@ -516,7 +516,7 @@ export const historyCopy = {
     rangeTitle: 'Clear history',
     rangeSubtitle: 'Removes pages you opened in the browser.',
     dataTitle: 'Clear browsing data',
-    dataSubtitle: 'Signs you out of sites and resets site checks passed in Search. A few sites may stay signed in until you restart Maglev. Saved sign-ins stay.',
+    dataSubtitle: 'Signs you out of sites and resets site checks passed in Search. A few sites may stay signed in until you restart Maglev. Saved passwords stay unless you tick them.',
     ranges: { hour: 'Last hour', today: 'Today', week: 'Last 7 days', all: 'All time' },
     history: 'History',
     cookies: 'Cookies and site data',
@@ -601,7 +601,7 @@ export const browserTabs = {
     /** On every page: WebView keeps an HTTP sign-in on plain http and in private tabs too. */
     clearSiteLive: ' If this site asked for a sign-in before showing the page, you may stay signed in until you restart Maglev.',
     /** Only where a sign-in can be saved: https, outside private browsing. */
-    clearSiteSignIns: ' Saved sign-ins stay. Maglev may use one here again.',
+    clearSiteSignIns: ' Saved passwords stay.',
     clearSiteAction: 'Clear',
     clearSiteDone: "Cleared this site's data",
   },
