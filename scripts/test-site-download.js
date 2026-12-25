@@ -120,6 +120,130 @@ check('dialog fallback desktop: QR, no retry', dl.fallbackDialog('0.25', 'https:
 check('dialog fallback: baked version heading, no files', fb.heading === 'Downloading Maglev 0.25' && fb.files.length === 0 && fb.retryUrl === 'https://x/u.apk');
 check('formatDate', dl.formatDate('2026-11-16T12:32:35Z') === '16 Nov 2026' && dl.formatDate('') === '' && dl.formatDate('junk') === '');
 
+// ---- privacy-first CTA tracking helpers
+check('detectAbiFromHref: arm64-v8a', dl.detectAbiFromHref('https://github.com/Kaos599/Maglev/releases/download/v1.7/Maglev-v1.7-arm64-v8a.apk') === 'arm64-v8a');
+check('detectAbiFromHref: armeabi-v7a', dl.detectAbiFromHref('Maglev-v1.7-armeabi-v7a.apk') === 'armeabi-v7a');
+check('detectAbiFromHref: x86_64', dl.detectAbiFromHref('Maglev-v1.7-x86_64.apk?ref=1') === 'x86_64');
+check('detectAbiFromHref: universal', dl.detectAbiFromHref('https://example.com/Maglev-v1.7-universal.apk') === 'universal');
+check('detectAbiFromHref: unknown for non-matching URL', dl.detectAbiFromHref('https://example.com/Maglev-v1.7.apks') === 'unknown' && dl.detectAbiFromHref('') === 'unknown');
+check('isComparePage: matches /compare and -alternative', dl.isComparePage('/maglev/compare') && dl.isComparePage('/maglev/compare/') && dl.isComparePage('/maglev/1dm-alternative') && dl.isComparePage('/maglev/1dm-alternative/'));
+check('isComparePage: false for home and feature pages', !dl.isComparePage('/maglev') && !dl.isComparePage('/maglev/youtube-downloader-android'));
+check('classifyCtaHref: obtainium host and scheme', dl.classifyCtaHref('https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/Kaos599/Maglev') === 'obtainium_click' && dl.classifyCtaHref('obtainium://add/https://github.com/Kaos599/Maglev') === 'obtainium_click');
+check('classifyCtaHref: orion store exact hosts', dl.classifyCtaHref('https://rookieenough.github.io/Orion-Data/redirect.html?id=maglev') === 'orion_store_click' && dl.classifyCtaHref('https://orion.store/apps/maglev') === 'orion_store_click');
+check('classifyCtaHref: rejects loose obtainium/orion substrings', dl.classifyCtaHref('https://example.com/blog/obtainium-review') === null && dl.classifyCtaHref('https://example.com/orion-nebula') === null && dl.classifyCtaHref('https://rookieenough.github.io/other') === null);
+check('classifyCtaHref: github releases page', dl.classifyCtaHref('https://github.com/Kaos599/Maglev/releases') === 'github_releases_click' && dl.classifyCtaHref('https://github.com/Kaos599/Maglev/releases/tag/v1.7') === 'github_releases_click');
+check('classifyCtaHref: does not misclassify APK download as github_releases_click', dl.classifyCtaHref('https://github.com/Kaos599/Maglev/releases/download/v1.7/Maglev-v1.7-universal.apk') === null);
+check('classifyCtaHref: null for unrelated link', dl.classifyCtaHref('https://harshdayal.dev/maglev/faq') === null && dl.classifyCtaHref('') === null);
+check('isValidEndpoint: accepts relative / and https: only', dl.isValidEndpoint('/collect') && dl.isValidEndpoint('https://stats.example.com/e') && !dl.isValidEndpoint('//evil.com/e') && !dl.isValidEndpoint('http://insecure.example.com/e') && !dl.isValidEndpoint('javascript:alert(1)') && !dl.isValidEndpoint(''));
+check('isChecksumDetails: matches verify and SHA-256', dl.isChecksumDetails('Verify the download (SHA-256)') && dl.isChecksumDetails('Checksums') && !dl.isChecksumDetails('Older versions'));
+check('isTrackingBlocked: respects DNT and GPC', dl.isTrackingBlocked({ doNotTrack: '1' }) && dl.isTrackingBlocked({ globalPrivacyControl: true }) && !dl.isTrackingBlocked({ doNotTrack: '0', globalPrivacyControl: false }) && !dl.isTrackingBlocked({}));
+check('track: safe no-op in node without window/location', typeof dl.track('apk_download_click', { abi: 'universal' }) === 'boolean');
+
+// ---- mocked DOM/event tests for track() and init() wiring
+(() => {
+  const vm = require('vm');
+  const dlSrc = fs.readFileSync(path.join(ROOT, 'site/assets/download.js'), 'utf8');
+
+  function runWithMockDom({ pathname = '/maglev', doNotTrack = '0', globalPrivacyControl = false, endpoint = '' } = {}) {
+    const dispatched = [];
+    const beacons = [];
+    const docListeners = {};
+    const dlListeners = [];
+    const verifyListeners = [];
+    const verifyEl = {
+      id: 'verify',
+      open: false,
+      querySelector: (s) => (s === 'summary' ? { textContent: "Check it's the real Maglev" } : null),
+      textContent: "Check it's the real Maglev",
+      addEventListener: (ev, fn) => { if (ev === 'toggle') verifyListeners.push(fn); },
+    };
+    const apkBtn = {
+      href: 'https://github.com/Kaos599/Maglev/releases/download/v1.7/Maglev-v1.7-arm64-v8a.apk',
+      getAttribute: (n) => (n === 'href' ? 'https://github.com/Kaos599/Maglev/releases/download/v1.7/Maglev-v1.7-arm64-v8a.apk' : null),
+      hasAttribute: (n) => n === 'data-dl',
+      closest: () => null,
+      addEventListener: (ev, fn) => { if (ev === 'click') dlListeners.push(fn); },
+    };
+    const windowObj = {
+      MAGLEV_ANALYTICS_ENDPOINT: endpoint,
+      dispatchEvent: (ev) => dispatched.push(ev),
+    };
+    function MockCustomEvent(type, init) {
+      this.type = type;
+      this.detail = init && init.detail;
+    }
+    const sandbox = {
+      window: windowObj,
+      self: windowObj,
+      location: { pathname },
+      navigator: {
+        userAgent: ANDROID,
+        platform: 'Linux aarch64',
+        doNotTrack,
+        globalPrivacyControl,
+        sendBeacon: (url, body) => { beacons.push({ url, body }); return true; },
+      },
+      CustomEvent: MockCustomEvent,
+      Blob: function MockBlob(parts, opts) { this.parts = parts; this.type = opts && opts.type; },
+      URL,
+      HTMLDialogElement: undefined, // skip modal rendering during click test
+      AbortController: undefined,
+      fetch: () => Promise.reject(new Error('offline in test')),
+      setTimeout,
+      clearTimeout,
+      document: {
+        currentScript: null,
+        documentElement: { lang: 'en', classList: { add: () => {}, remove: () => {} } },
+        getElementById: () => null,
+        querySelectorAll: (sel) => {
+          if (sel === '[data-dl]') return [apkBtn];
+          if (sel === 'details') return [verifyEl];
+          return [];
+        },
+        addEventListener: (ev, fn) => { (docListeners[ev] = docListeners[ev] || []).push(fn); },
+      },
+    };
+    vm.runInNewContext(dlSrc, sandbox);
+    return { api: windowObj.MaglevDownload, dispatched, beacons, docListeners, dlListeners, verifyEl, verifyListeners, apkBtn };
+  }
+
+  const m1 = runWithMockDom({ pathname: '/maglev/fa/compare', endpoint: 'https://stats.example.com/cta' });
+  m1.dlListeners.forEach((fn) => fn({ preventDefault: () => {} }));
+  const e1 = m1.dispatched.map((e) => e.detail);
+  check('DOM: CustomEvent maglev:cta carries event, page and abi',
+    m1.dispatched.length === 2 && m1.dispatched[0].type === 'maglev:cta'
+    && e1[0].event === 'apk_download_click' && e1[0].page === '/maglev/fa/compare' && e1[0].abi === 'arm64-v8a');
+  check('DOM: compare_to_download_click fires on /maglev/fa/compare',
+    e1[1] && e1[1].event === 'compare_to_download_click' && e1[1].abi === 'arm64-v8a');
+  check('DOM: sendBeacon uses text/plain Blob for valid https endpoint',
+    m1.beacons.length === 2 && m1.beacons[0].url === 'https://stats.example.com/cta' && m1.beacons[0].body.type === 'text/plain');
+
+  // Verify non-double-firing: document click on a [data-dl] .apk link emits nothing extra.
+  m1.docListeners.click.forEach((fn) => fn({ target: { closest: () => m1.apkBtn } }));
+  check('DOM: document click ignores [data-dl] .apk link (no double-fire)', m1.dispatched.length === 2);
+
+  // Checksum <details id="verify"> toggle: open fires checksum_expand, close does not.
+  m1.verifyEl.open = true;
+  m1.verifyListeners.forEach((fn) => fn());
+  m1.verifyEl.open = false;
+  m1.verifyListeners.forEach((fn) => fn());
+  const verifyEvents = m1.dispatched.filter((e) => e.detail.event === 'checksum_expand');
+  check('DOM: det.id === verify fires checksum_expand only on open', verifyEvents.length === 1);
+
+  // DNT/GPC suppression blocks both CustomEvent and sendBeacon.
+  const mDnt = runWithMockDom({ doNotTrack: '1', endpoint: 'https://stats.example.com/cta' });
+  mDnt.api.track('apk_download_click', { abi: 'universal' });
+  const mGpc = runWithMockDom({ globalPrivacyControl: true, endpoint: 'https://stats.example.com/cta' });
+  mGpc.api.track('apk_download_click', { abi: 'universal' });
+  check('DOM: DNT and GPC suppress CustomEvent and sendBeacon',
+    mDnt.dispatched.length === 0 && mDnt.beacons.length === 0 && mGpc.dispatched.length === 0 && mGpc.beacons.length === 0);
+
+  // Invalid endpoint sends zero beacons while still dispatching local CustomEvent.
+  const mBad = runWithMockDom({ endpoint: 'http://insecure.example.com/cta' });
+  mBad.api.track('obtainium_click', {});
+  check('DOM: invalid http:// endpoint sends zero beacons', mBad.dispatched.length === 1 && mBad.beacons.length === 0);
+})();
+
 // ---- generated page
 const html = fs.readFileSync(path.join(ROOT, 'site/index.html'), 'utf8');
 const anchors = [...html.matchAll(/<a\b[^>]*>[\s\S]*?<\/a>/g)].map((m) => m[0]);
