@@ -3597,8 +3597,18 @@ fn hidden_folders(dir: &Path) -> usize {
 }
 
 fn write_later(path: &Path) {
-    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(3600);
-    OpenOptions::new().write(true).open(path).unwrap().set_modified(later).unwrap();
+    set_written(path, std::time::SystemTime::now() + std::time::Duration::from_secs(3600));
+}
+
+fn set_written(path: &Path, at: std::time::SystemTime) {
+    OpenOptions::new().write(true).open(path).unwrap().set_modified(at).unwrap();
+}
+
+/// Try again after "the file changed on the server": the download starts over, and waits for Wi-Fi with nothing opened yet.
+fn start_over(d: &Arc<Downloads>) {
+    d.update("dl_a", |r, _| r.state = State::Error(DlError::FileChanged));
+    d.retry("dl_a").unwrap();
+    assert_eq!((rec(d).held, rec(d).part_identity), (0, None));
 }
 
 // Up to 1.7 a server without ranges left a part of the full size and no record beside it.
@@ -3606,8 +3616,8 @@ fn write_later(path: &Path) {
 async fn an_older_part_without_a_record_starts_over_in_place_only_when_it_is_proven() {
     for case in ["ours", "opened, then closed", "another size", "written after the update", "older than the row",
         "bytes up to its end", "unreadable record", "never begun", "not an older row"] {
-        for remove in [false, true] {
-            let what = format!("{case} remove={remove}");
+        for end in ["go on", "remove", "start over"] {
+            let what = format!("{case} {end}");
             let dir = tmp("older-unrecorded");
             let d = build(&dir, &["wifi_only"]);
             put(&d, &dir, 1234, State::Downloading);
@@ -3632,9 +3642,12 @@ async fn an_older_part_without_a_record_starts_over_in_place_only_when_it_is_pro
                 d = build(&dir, &["wifi_only"]);
             }
             let ours = matches!(case, "ours" | "opened, then closed");
-            if remove {
+            if end == "remove" {
                 d.remove("dl_a", true).unwrap();
                 assert_eq!(part.exists(), !ours, "{what}");
+            } else if end == "start over" {
+                start_over(&d);
+                assert_eq!((part.exists(), rec(&d).keep_pending), (!ours, !ours), "{what}");
             } else {
                 d.update("dl_a", |r, _| r.state = State::Downloading);
                 assert_eq!(d.claim_part("dl_a"), Ok(false), "{what}");
@@ -3650,68 +3663,52 @@ async fn an_older_part_without_a_record_starts_over_in_place_only_when_it_is_pro
 }
 
 // Killed near the end of a range, or with every byte in and only the last rename missing: no second copy, no second room.
+// A file that was put there after the older version's last save is explained by neither the record nor that version.
 #[tokio::test]
 async fn an_older_part_with_a_fitting_record_goes_on_in_place_whatever_is_past_its_positions() {
-    for (pos, later) in [(0, false), (1000, false), (LEN, false), (1000, true)] {
-        let what = format!("pos={pos} later={later}");
-        let dir = tmp("older-recorded");
-        let d = build(&dir, &["wifi_only"]);
-        put(&d, &dir, 1234, State::Downloading);
-        let part = part_path(&dir, "a.bin");
-        std::fs::write(&part, vec![7u8; LEN]).unwrap();
-        if later { write_later(&part); }
-        d.update("dl_a", |r, _| r.held = pos as u64);
-        let r = rec(&d);
-        let mut side = Sidecar::new(&r.url, &r.name, r.size, r.validator.clone());
-        side.set_single_pos(pos as u64);
-        side.save(&sidecar_path(&dir, "a.bin")).unwrap();
-        let d = read_as_older(d, &dir);
-        d.update("dl_a", |r, _| r.state = State::Downloading);
-        let before = publication::identity(&File::open(&part).unwrap()).unwrap();
-        assert_eq!(d.claim_part("dl_a"), Ok(pos == LEN), "{what}");
-        let file = d.open_download_part("dl_a", &part, pos == 0).unwrap();
-        assert_eq!(rec(&d).name, "a.bin", "{what}");
-        assert_eq!(publication::identity(&file).unwrap() == before, !later, "{what}");
-        assert_eq!(hidden_folders(&dir), usize::from(later), "{what}: the first file of a copy is never dropped here");
-        let _ = std::fs::remove_dir_all(dir);
-    }
-}
-
-// An earlier try copied the part and kept the first one in a hidden folder.
-#[tokio::test]
-async fn a_copied_older_part_goes_with_the_finish_or_the_removal_only_when_it_is_proven() {
-    for case in ["ours", "other bytes", "another size", "written after the update", "still being copied"] {
-        for end in ["finish", "remove", "remove, keep the files"] {
-            let what = format!("{case} {end}");
-            let dir = tmp("older-copied");
+    for (pos, written) in [(0, "before the record"), (1000, "before the record"), (LEN, "before the record"),
+        (0, "long after the record"), (1000, "long after the record"), (1000, "after the update")] {
+        for end in ["go on", "remove", "start over", "go on, then start over"] {
+            let what = format!("pos={pos} {written} {end}");
+            let dir = tmp("older-recorded");
             let d = build(&dir, &["wifi_only"]);
-            put(&d, &dir, 1234, State::Paused(PauseReason::User));
-            let part = part_path(&dir, "a.bin");
+            put(&d, &dir, 1234, State::Downloading);
+            let (part, side_path) = (part_path(&dir, "a.bin"), sidecar_path(&dir, "a.bin"));
             std::fs::write(&part, vec![7u8; LEN]).unwrap();
-            let own = publication::identity(&File::open(&part).unwrap()).unwrap();
-            d.update("dl_a", |r, _| {
-                r.held = LEN as u64;
-                r.part_identity = Some(own);
-                r.part_migrated = true;
-            });
-            checkpoint(&d, &dir);
-            let hidden = dir.join(".maglev-legacy-12-0");
-            std::fs::create_dir(&hidden).unwrap();
-            let original = hidden.join("original");
-            let len = if case == "another size" { LEN - 1 } else { LEN };
-            std::fs::write(&original, vec![if case == "other bytes" { 9u8 } else { 7 }; len]).unwrap();
-            if case == "written after the update" { write_later(&original); }
-            if case == "still being copied" { std::fs::write(hidden.join("copy"), b"7").unwrap(); }
-            let d = read_as_older(d, &dir);
-            if end == "finish" {
-                finish_files(&mut rec(&d)).unwrap();
-                assert!(dir.join("a.bin").exists(), "{what}");
-            } else {
-                d.remove("dl_a", end == "remove").unwrap();
-                assert_eq!(part.exists(), end != "remove", "{what}");
+            if written == "after the update" { write_later(&part); }
+            d.update("dl_a", |r, _| r.held = pos as u64);
+            let r = rec(&d);
+            let mut side = Sidecar::new(&r.url, &r.name, r.size, r.validator.clone());
+            side.set_single_pos(pos as u64);
+            side.save(&side_path).unwrap();
+            if written == "long after the record" {
+                set_written(&side_path, std::time::SystemTime::now() - std::time::Duration::from_secs(300));
             }
-            assert_eq!(hidden.exists(), case != "ours", "{what}");
-            assert_eq!(original.exists(), case != "ours", "{what}");
+            let d = read_as_older(d, &dir);
+            let ours = written == "before the record";
+            let before = publication::identity(&File::open(&part).unwrap()).unwrap();
+            if end == "remove" {
+                d.remove("dl_a", true).unwrap();
+                assert_eq!(part.exists(), !ours, "{what}");
+            } else if end == "start over" {
+                start_over(&d);
+                assert_eq!((part.exists(), rec(&d).keep_pending), (!ours, !ours), "{what}");
+            } else {
+                d.update("dl_a", |r, _| r.state = State::Downloading);
+                assert_eq!(d.claim_part("dl_a"), Ok(ours && pos == LEN), "{what}");
+                let file = d.open_download_part("dl_a", &part, pos == 0).unwrap();
+                assert_eq!(rec(&d).name, "a.bin", "{what}");
+                assert_eq!(publication::identity(&file).unwrap() == before, ours, "{what}");
+                assert_eq!(hidden_folders(&dir), usize::from(!ours), "{what}: the first file of a copy is never dropped");
+                if end == "go on, then start over" {
+                    // Bytes that arrived since are no sign of another app: the file has its number now.
+                    if ours { write_later(&part); }
+                    start_over(&d);
+                    assert_eq!(part.exists(), !ours, "{what}");
+                    assert_eq!(hidden_folders(&dir), usize::from(!ours), "{what}");
+                }
+            }
+            if !ours && !end.starts_with("go on") { assert_eq!(std::fs::read(&part).unwrap(), vec![7u8; LEN], "{what}"); }
             let _ = std::fs::remove_dir_all(dir);
         }
     }

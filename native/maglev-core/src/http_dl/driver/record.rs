@@ -49,7 +49,8 @@ pub struct DlRecord {
     pub tail: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) legacy_recovery: Option<LegacyRecovery>,
-    /// Only exclusive creation grants permission to delete the part on reset.
+    /// Maglev made the part: this version by exclusive creation, or an older one by the proof in `publication::look`. Only
+    /// that grants permission to delete it on reset.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub part_created: bool,
     /// An exclusively created copy of a legacy part, retained on reset.

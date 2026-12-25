@@ -120,7 +120,6 @@ fn finish_files_with(
         remove_stream_parts(&folder, &rec.name);
         let part = part_path(&folder, &rec.name);
         if let publication::Whose::Own(own) = publication::whose(rec, &part) {
-            publication::drop_copied_original(rec, &part);
             own.delete();
         } else if rec.stream.is_some()
             || (publication::older_part(rec) && part.metadata().is_ok_and(|m| Some(m.len()) == rec.size))
@@ -229,7 +228,6 @@ fn finished_as(rec: &mut DlRecord, old: &str, name: String) -> Result<(), String
     let file = publication::read_regular(&final_path(Path::new(&rec.folder), &name)).map_err(|e| e.to_string())?;
     let len = file.metadata().map_err(|e| e.to_string())?.len();
     let _ = std::fs::remove_file(sidecar_path(Path::new(&rec.folder), old));
-    publication::drop_copied_original(rec, &final_path(Path::new(&rec.folder), &name));
     rec.remux_to_mp4 = false;
     rec.ts_fallback = None;
     // A stream's size was an estimate until now.
@@ -426,8 +424,6 @@ pub(super) fn delete_files(rec: &DlRecord, delete: bool, was_finished: bool) {
         }
     }
     let part = part_path(&folder, &rec.name);
-    // Also when the files are kept: every saved byte of the first part is in this one.
-    if !was_finished && rec.part_migrated && own(&part).is_some() { publication::drop_copied_original(rec, &part); }
     if delete {
         // Rows from older versions, and files Kotlin wrote, have nothing on record but the name.
         let unknown = if was_finished { rec.part_identity.is_none() } else { rec.stream.is_some() };
