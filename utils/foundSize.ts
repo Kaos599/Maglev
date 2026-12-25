@@ -93,8 +93,15 @@ export function streamEstimate(variants: readonly Pick<StreamVariant, 'estBytes'
 }
 
 export interface SizeProber {
-  /** Runs `task` for `key` once: later calls share its answer, cached for good (an unknown answer too). */
-  run<T>(key: string, task: () => Promise<T>): Promise<T>;
+  /**
+   * Runs `task` for `key` once: later calls share its answer, cached for good (an unknown answer too). A call still
+   * queued when nobody `wanted`s it any more never starts, and resolves undefined.
+   */
+  run<T>(key: string, task: () => Promise<T>, wanted?: () => boolean): Promise<T>;
+  /** Forgets the answers that found no size, so they are asked again. */
+  forgetUnknown(): void;
+  /** Forgets every address and answer. */
+  clear(): void;
   /** The cached answer, or undefined when `run` has not finished for this key. */
   peek<T>(key: string): T | undefined;
   /** Calls `listener` after new answers land (several close together make one call). Returns the unsubscribe. */
@@ -110,6 +117,7 @@ const NOTIFY_MS = 150;
 export function createSizeProber({ concurrency = PROBE_CONCURRENCY, timeoutMs = PROBE_TIMEOUT_MS * 2 }: { concurrency?: number; timeoutMs?: number } = {}): SizeProber {
   const cache = new Map<string, unknown>();
   const inflight = new Map<string, Promise<unknown>>();
+  const wanting = new Map<string, (() => boolean)[]>();
   const waiting: (() => void)[] = [];
   let active = 0;
   const listeners = new Set<() => void>();
@@ -145,13 +153,30 @@ export function createSizeProber({ concurrency = PROBE_CONCURRENCY, timeoutMs = 
       };
     },
     version: () => version,
-    run<T>(key: string, task: () => Promise<T>): Promise<T> {
+    forgetUnknown() {
+      for (const [key, value] of cache) {
+        const v = value as { size?: number | null; page?: boolean } | null;
+        if (!v || (v.size == null && !v.page)) cache.delete(key);
+      }
+      changed();
+    },
+    clear() {
+      cache.clear();
+      changed();
+    },
+    run<T>(key: string, task: () => Promise<T>, wanted: () => boolean = () => true): Promise<T> {
       if (cache.has(key)) return Promise.resolve(cache.get(key) as T);
       const open = inflight.get(key);
-      if (open) return open as Promise<T>;
+      if (open) {
+        wanting.get(key)?.push(wanted);
+        return open as Promise<T>;
+      }
+      const askers = [wanted];
+      wanting.set(key, askers);
       const p = (async () => {
         await acquire();
         try {
+          if (!askers.some((ask) => ask())) return undefined as T;
           const value = await Promise.race([task(), new Promise<null>((r) => setTimeout(() => r(null), timeoutMs))]);
           if (cache.size >= CACHE_LIMIT) cache.delete(cache.keys().next().value as string);
           cache.set(key, value);
@@ -163,6 +188,7 @@ export function createSizeProber({ concurrency = PROBE_CONCURRENCY, timeoutMs = 
         } finally {
           release();
           inflight.delete(key);
+          wanting.delete(key);
         }
       })();
       inflight.set(key, p);

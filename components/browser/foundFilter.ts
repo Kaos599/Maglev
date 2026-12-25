@@ -462,14 +462,20 @@ export function foundSizeLabel({ size, estimate = false }: { size?: number | nul
   return `${estimate ? '~' : ''}${formatBytes(size)}`;
 }
 
-/** The quality when known ("1080p"), else the type ("HLS", "MP4"), else null. */
-export function foundDetail(item: Pick<FoundItem, 'stream' | 'height' | 'ext' | 'name' | 'kind' | 'mime'>): string | null {
-  if (item.height) return `${item.height}p`;
+/** A file's format: "HLS", "DASH", "MP4", or null. */
+export function foundFormat(item: Pick<FoundItem, 'stream' | 'ext' | 'name' | 'kind' | 'mime'>): string | null {
   const tag = streamTag(item);
   if (tag) return tag;
   const videoExt = item.kind === 'video' ? tokenVideoExtension(item.name, item.mime) : null;
   const ext = (videoExt ?? item.ext)?.replace(/^\./, '').trim();
   return ext ? ext.toUpperCase() : null;
+}
+
+/** A picture's dimensions, a video's quality ("1080p") when known, else the format. */
+export function foundDetail(item: Pick<FoundItem, 'stream' | 'height' | 'ext' | 'name' | 'kind' | 'mime'> & { width?: number | null }): string | null {
+  if (item.kind === 'image' && item.width && item.height) return `${item.width} × ${item.height}`;
+  if (item.height) return `${item.height}p`;
+  return foundFormat(item);
 }
 
 const MEDIA_URL_RE = /^(https?):\/\/([^/?#]*)([^?#]*)(\?[^#]*)?(#.*)?$/i;
