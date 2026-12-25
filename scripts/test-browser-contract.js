@@ -376,7 +376,7 @@ check('filter lists: functions, https only, atomic generations, 10 MB cap, 30 s 
   // and after two of them its download waits, longer each time, so the every-start loop can't come back.
   assert(/count = staged\.keys - \(base\?\.have/.test(store) && /!countTriesLocked\(count\) -> "unsaved"\s+else -> \{\s+rustCompiles\+\+/.test(store) && /saveMarksLocked\(now = true\)/.test(store) && /if \(now\) ed\.commit\(\)/.test(store), 'a download compile is counted as it starts');
   // On a full disk the count can't be saved. A compile that then closed Maglev would run again at every start.
-  assert(/return if \(now\) ed\.commit\(\)/.test(store) && /if \(!saveMarksLocked\(now = true\)\) return false/.test(store) && /if \(gate == "full" \|\| gate == "unsaved"\) \{[\s\S]*?compileFailed\([^\n]*\n\s+return "failed"/.test(store), 'a compile whose try could not be saved does not start');
+  assert(/return if \(now\) ed\.commit\(\)/.test(store) && /if \(!saveMarksLocked\(now = true\)\) return false/.test(store), 'a compile whose try could not be saved does not start');
   const aside = stripKotlinComments(read(`${BROWSER}/filters/SetAside.kt`));
   assert(/!SetAside\.due\(retry\[it\], now\)/.test(store) && /associateWith \{ [^\n]*SetAside\.counted\(retry\[it\], now\)/.test(store) && /if \(n < TRIES\) 0L else now \+ waitMs\(n\)/.test(aside) && /const val TRIES = 2\b/.test(aside) && /LONGEST_WAIT_DAYS = 30L/.test(aside), 'after its tries a list waits a day, then longer');
   // At most two compiles run in Rust at once, given-up ones included (each holds every list's rules): a run of switches
@@ -387,7 +387,7 @@ check('filter lists: functions, https only, atomic generations, 10 MB cap, 30 s 
   const gate = (/val gate = synchronized\(lock\) \{[\s\S]*?\n        \}\n/.exec(store) || [''])[0];
   assert(/if \(queued\) BACKGROUND_BUDGET_MS else BUDGET_MS/.test(gate) && /val full = rustCompiles >= MAX_RUST_COMPILES/.test(gate), 'a compile waits for a slot, within its budget');
   assert(/if \(full && left <= 0 && !floorOnly\) break/.test(gate) && /rustCompiles >= MAX_RUST_COMPILES -> "full"/.test(gate) && /else -> \{[\s\S]*rustCompiles\+\+/.test(gate), 'it starts only below the cap, or fails when its wait runs out');
-  assert(/if \(gate == "full"\) \{[\s\S]{0,300}compileFailed\(e, staged\.isNotEmpty\(\), canary = false\)/.test(store), 'a compile that got no slot fails like one out of time');
+  assert(/if \(gate == "full" \|\| gate == "unsaved"\) \{[\s\S]{0,300}compileFailed\(e, staged\.isNotEmpty\(\), canary = false\)/.test(store), 'a compile that got no slot, or whose try was not saved, fails like one out of time');
   assert(/finally \{\s+synchronized\(lock\) \{\s+rustCompiles--\s+lock\.notifyAll\(\)/.test(store), 'each compile that ends in Rust frees its slot and wakes the waiting one');
   assert(/val r = compileRound\(e, kind, floor, b, staged, w, n\)\s+n = emptySet\(\)/.test(store), 'a second round asks for a slot again and counts no second try');
   // A file error is the phone's trouble; FILTERS_FORMAT from a compile is the read-back of what Rust just wrote from
