@@ -377,6 +377,8 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     check('the last private view ends the session first, then its cookies, storage and cache are emptied and written to disk',
       /if \(open == 0\) \{\s*used = profile\s*profile = null\s*\}/.test(closing) && /if \(last && name != null\) onMain \{ empty\(name, used\) \}/.test(closing) &&
       /removeAllCookies \{ jar\.flush\(\) \}/.test(emptying) && /WebStorageCompat\.deleteBrowsingData\(/.test(emptying) && /\.deleteAllData\(\)/.test(emptying) && /geolocationPermissions\.clearAll\(\)/.test(emptying));
+    check('the cookies of a closed private session are removed a second time, for a page that was still ending',
+      /postDelayed\(\{\s*part\("cookies"\) \{[\s\S]*?removeAllCookies \{ jar\.flush\(\) \}[\s\S]*?\}, COOKIES_AGAIN_MS\)/.test(emptying));
     check('a private profile is opened by name only to empty one that this run used already',
       (sessionKt.match(/ProfileStore\.getInstance\(\)\.getProfile\(/g) || []).length === 1 && /ProfileStore\.getInstance\(\)\.getProfile\(name\)/.test(emptying) && !/getOrCreateProfile\(/.test(sessionKt));
     check('the page cache of the last private view goes while its WebView is still there',
