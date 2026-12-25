@@ -351,6 +351,10 @@ export type EngineErrorCode =
   | 'SITE_JS_ENGINE_FAILED'
   /** The site sent a check page that keeps programs out (yt-dlp would need to pose as a desktop browser). */
   | 'SITE_BLOCKS_READER'
+  /** A post site turned away a read without an account and didn't say why. */
+  | 'SITE_MAY_NEED_LOGIN'
+  /** X gives a post's video and refuses its photos to everyone. */
+  | 'SITE_PHOTOS_REFUSED'
   /** Video-site reads (1.3). Messages and actions: `utils/videoSites.ts` (`VIDEO_SITE_MESSAGES`, `videoSiteErrorAction`). */
   | 'SITE_STREAM_ONLY'
   | 'SITE_PROTECTED'

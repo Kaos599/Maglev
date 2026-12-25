@@ -50,7 +50,7 @@ import { takeVideoPick } from '../utils/browser/earlyRead';
 import { readerStartHelp, videoSitesCopy } from '../constants/selfUpdateCopy';
 import {
   applySoundQuality, baseNameProblem, buildVideoSiteInfo, defaultSoundQuality, defaultVideoOption, engineHeaders, errorEndsHere, errorOffersBrowser, offersOtherApps,
-  isMusicLink, isNoVideoError, videoSiteErrorAction, isPostLink, isVideoLink, offersReaderUpdate, partsOption, suggestedBaseName, videoSiteErrorMessage,
+  isMusicLink, isNoVideoError, videoSiteErrorAction, isPostLink, isVideoLink, offersReaderUpdate, linkKind, partsOption, readingLine, suggestedBaseName, videoSiteErrorMessage,
   type SoundQuality, type VideoSiteErrorDetails, type VideoSiteInfo,
 } from '../utils/videoSites';
 import { startVideoSiteStream } from '../utils/videoSiteStream';
@@ -93,7 +93,7 @@ async function readerWait<T>(work: () => Promise<T>, ms: number): Promise<T | nu
 /** Keep specific video errors and reader recovery guidance after a quiet page read. */
 const PAGE_READ_KEEPS: ReadonlySet<string> = new Set([
   'SITE_NEEDS_LOGIN', 'SITE_PROTECTED', 'VIDEO_SITES_OUTDATED', 'SITE_STREAM_ONLY', 'STREAM_LIVE', 'SITE_UPCOMING',
-  'SITE_BLOCKS_READER', 'SITE_READER_FAILED', 'SITE_RESTORE_PENDING',
+  'SITE_BLOCKS_READER', 'SITE_READER_FAILED', 'SITE_RESTORE_PENDING', 'SITE_PHOTOS_REFUSED',
 ]);
 
 /** Matches the compact font-scale threshold in components/transfers/speedHold.ts (Android reports 1.3 as 1.2999999). */
@@ -353,9 +353,11 @@ export default function AddDownloadScreen() {
     setNoVideo((isNoVideoError(res.code) || errorEndsHere(res.code)) && !errorOffersBrowser(res.code));
     setNotAFile(errorOffersBrowser(res.code));
     setReaderOld(offersReaderUpdate(res.code));
-    // A site that blocks the reader says so in the title too: "Can't use this link" would blame the link.
-    const title = res.code === 'SITE_BLOCKS_READER' ? videoReadErrorTitle(res.code) : undefined;
-    setErrorView({ body: videoSiteErrorMessage(res.code, res.details, isPostLink(input), isMusicLink(input)), primary: 'retry', ...(title ? { title } : {}) });
+    // A site that blocks the reader says so in the title too: "Can't use this link" would blame the link. So does a
+    // failed read of a page Maglev doesn't know.
+    const page = linkKind(input) === 'page';
+    const title = res.code === 'SITE_BLOCKS_READER' || (page && res.code === 'SITE_FAILED') ? videoReadErrorTitle(res.code, false, false, page) : undefined;
+    setErrorView({ body: videoSiteErrorMessage(res.code, res.details, isPostLink(input), isMusicLink(input), page), primary: 'retry', ...(title ? { title } : {}) });
     setPhase('error');
     return true;
   }, [router, privateOpen]);
@@ -859,7 +861,7 @@ export default function AddDownloadScreen() {
               {peek.channel ? <Text style={styles.peekChannel} numberOfLines={1}>{peek.channel}</Text> : null}
             </View>
           ) : null}
-          <Text style={peek ? styles.caption : styles.heading} accessibilityLiveRegion="polite">{phase === 'updating' ? videoSitesCopy.add.updating : pageRead ? 'Looking for a video on this page…' : 'Reading the video…'}</Text>
+          <Text style={peek ? styles.caption : styles.heading} accessibilityLiveRegion="polite">{phase === 'updating' ? videoSitesCopy.add.updating : readingLine(urlRef.current, pageRead)}</Text>
           <View style={styles.loadingBar}>
             <ProgressBar indeterminate decorative />
           </View>
@@ -1111,7 +1113,7 @@ export default function AddDownloadScreen() {
           />
         ) : null}
         <View style={styles.captionRow}>
-          <Text style={styles.caption}>Some video links can fail. If this one does,</Text>
+          <Text style={styles.caption}>Some links can fail. If this one does,</Text>
           <PressableScale
             onPress={openBugReport}
             hitSlop={{ top: 14, bottom: 14, left: 8, right: 8 }}

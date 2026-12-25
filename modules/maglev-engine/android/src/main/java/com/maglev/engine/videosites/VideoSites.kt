@@ -578,7 +578,7 @@ object VideoSites {
         if (host.isNullOrBlank()) throw VideoSitesException(FAILED, "Couldn't read this video. Try again.")
         // The same guard the browser uses for a typed address: a page must not make Maglev read a phone on the network.
         if (com.maglev.engine.browser.LocalHost.isLanHost(host)) {
-            throw VideoSitesException(LAN_ADDRESS, "Maglev doesn't read video from addresses on your own network.")
+            throw VideoSitesException(LAN_ADDRESS, "Maglev doesn't read media from addresses on your own network.")
         }
         // A VK video opened over a feed (`?z=video-1_2`) is not a page yt-dlp can read: it reads the video's own page.
         // A pin on a country site, or with words in its link, is read at its plain address.
@@ -1461,8 +1461,8 @@ object VideoSites {
         }
         return when {
             m.contains("unsupported url") ->
-                failed(NOT_SUPPORTED, "No video Maglev can read here. Open it in Maglev's browser to find the video.")
-            NO_VIDEO_HINTS.any { m.contains(it) } -> failed(NO_VIDEO, "There's no video in this post. Open it in Maglev's browser to see it.")
+                failed(NOT_SUPPORTED, "No media Maglev can save here. Open it in Maglev's browser to look there.")
+            NO_VIDEO_HINTS.any { m.contains(it) } -> failed(NO_VIDEO, "There's no media Maglev can save here. Open it in Maglev's browser to see it.")
             DRM_HINTS.any { m.contains(it) } -> failed(PROTECTED, "The site locks this video, so Maglev can't save it.")
             m.contains("rate-limited by youtube") ->
                 VideoSitesException(RATE_LIMITED, "YouTube is limiting this connection or account for up to an hour.", SignInSites.YOUTUBE, null, stale)
@@ -1566,7 +1566,7 @@ object VideoSites {
         if (plain == 0 && pieces > 0 && savable == 0) {
             return VideoSitesException(
                 STREAM_ONLY,
-                "This site sends the video in small pieces. Open it in Maglev's browser, play it, then tap the video in Find videos.",
+                "This site sends the video in small pieces. Open it in Maglev's browser, play it, then tap the video in Found.",
             )
         }
         return null
@@ -1616,9 +1616,11 @@ object VideoSites {
 
     /**
      * The title of a post that has photos and no video. When a page has no title, the reader makes one up as
-     * "Pinterest video #123"; for photos that would name the saved file after a video, so the word becomes "photo".
+     * "Pinterest video #123" or "Video by name"; for photos that would name the saved file after a video, so the word
+     * becomes "photo".
      */
-    internal fun photoTitle(title: String): String = title.replace(Regex("^(.+) video (#\\S+)$"), "$1 photo $2")
+    internal fun photoTitle(title: String): String =
+        title.replace(Regex("^(.+) video (#\\S+)$"), "$1 photo $2").replace(Regex("^Video by "), "Photo by ")
 
     /**
      * Keeps only what the app needs: title, thumbnail, duration, site, live state, the formats' addresses, codecs,
@@ -1859,7 +1861,7 @@ object VideoSites {
                         if (first == 1 && out.getJSONArray("entries").length() == 0) {
                             // Songs were there but came without an address: "private or removed" would be untrue.
                             if (out.getInt("no_link") > 0) {
-                                throw VideoSitesException(NOT_SUPPORTED, "No video Maglev can read here. Open it in Maglev's browser to find the video.")
+                                throw VideoSitesException(NOT_SUPPORTED, "No media Maglev can save here. Open it in Maglev's browser to look there.")
                             }
                             throw VideoSitesException(PLAYLIST_EMPTY, "It's empty, or every video in it is private or removed.")
                         }

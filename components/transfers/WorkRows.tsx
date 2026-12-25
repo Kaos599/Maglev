@@ -9,7 +9,7 @@ import { Button, PressableScale, ProgressBar, type ButtonVariant } from '../ui';
 import { OPTIONS_COPY } from '../../utils/downloadOptions';
 import { addedCount, alreadyCount, blocksRetry, canTryWithAccount, isPlaylistUrl, reselectPost, needAccountCount, notAddedCount } from '../../utils/videoPlaylist';
 import { CARD_TOO_BIG_TEXT } from '../../utils/downloadCopy';
-import { isPostLink, videoSiteErrorMessage } from '../../utils/videoSites';
+import { isPostLink, linkKind, videoSiteErrorMessage } from '../../utils/videoSites';
 import { isSignInCode } from '../../utils/signIn';
 import { openBrowser } from '../../utils/browser/openBrowser';
 import type { TransferFilter } from './model';
@@ -221,7 +221,7 @@ function jobRow(j: VideoJob, router: ReturnType<typeof useRouter>, work: VideoWo
     // A download folder the engine can't write to is not the video's fault: say what to fix instead.
     line = quickShareCopy.video.storageBody;
   } else {
-    line = videoSiteErrorMessage(j.code ?? undefined, j, isPostLink(j.url));
+    line = videoSiteErrorMessage(j.code ?? undefined, j, isPostLink(j.url), false, linkKind(j.url) === 'page');
   }
   return {
     key: 'j:' + j.id,

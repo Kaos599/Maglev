@@ -67,6 +67,7 @@ enum class Icon(val path: String) {
     AUDIO("M4 12h4v2H4zm-2 2h2v4H2zm2 4h4v2H4zM8 6h2v12H8zm10 0h2v12h-2zm-6 8h2v4h-2zm2-2h4v2h-4zm0 6h4v2h-4zM10 4h8v2h-8z"),
     VIDEO("M20 17V7h2v10zm-2-2V9h2v6zM2 7h2v10H2zm14 0h2v10h-2zM4 5h12v2H4zm0 12h12v2H4z"),
     QUEUE("M10 5h12v2H10zm0 4h8v2h-8zm0 4h12v2H10zm0 4h8v2h-8zm-4-6H4V9h2v2ZM4 9H2V7h2v2Zm4 0H6V7h2v2ZM6 7H4V5h2v2Zm-2 6h2v2H4zm0 4h2v2H4zm-2 0v-2h2v2zm4 0v-2h2v2z"),
+    LINK("M4 6h7v2H4zm0 10h7v2H4zM2 8h2v8H2zm18-2h-7v2h7zm0 10h-7v2h7zm2-8h-2v8h2zM7 11h10v2H7z"),
     CLOCK("M6 2h12v2H6zM2 6h2v12H2zm18 0h2v12h-2zm-2-2h2v2h-2zM4 4h2v2H4zm2 18h12v-2H6zm12-2h2v-2h-2zM4 20h2v-2H4zm7-14h2v7h-2zm2 7h2v2h-2zm2 2h2v2h-2z"),
     LOCK("M5 8h14v2H5zm0 12h14v2H5zM3 10h2v10H3zm16 0h2v10h-2zM7 4h2v4H7zm2-2h6v2H9zm6 2h2v4h-2z"),
     /** Pixelarticons "check", "close", "grid-3x2" and "file-image": the picture picker's tick, close and view buttons. */
@@ -453,7 +454,7 @@ class QuickShareCard(
         f.background = GradientDrawable().apply { setColor(palette.raised); setStroke(dp(1), palette.border); cornerRadius = dp(10).toFloat() }
         f.clipToOutline = true
         val b = pictureBitmap
-        if (b != null && (v.tileIcon == Icon.VIDEO || v.tileIcon == Icon.AUDIO)) {
+        if (b != null && v.tileIcon != Icon.QUEUE) {
             f.addView(ImageView(context).apply {
                 setImageBitmap(b)
                 scaleType = ImageView.ScaleType.CENTER_CROP

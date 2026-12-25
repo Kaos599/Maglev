@@ -14,6 +14,7 @@ import { fileTypeOf, type FileType } from './foundList';
 import { foundRowMeta } from './foundRowText';
 import { useFoundSize } from './useFoundSize';
 import { isProbeable } from '../../utils/foundSize';
+import { isPostLink } from '../../utils/videoSites';
 
 const TYPE_ICON: Record<FileType, PixelIconName> = {
   video: 'file-video',
@@ -179,7 +180,7 @@ export const FoundRow = memo(function FoundRow({ item, name, userAgent, inTransf
             // Decoded at the size of the tile: whole photos for a screen of rows take hundreds of megabytes and stop the scroll.
             <Image source={{ uri: item.url }} style={styles.thumbImage} resizeMode="cover" resizeMethod="resize" onError={() => setThumbFailed(true)} />
           ) : (
-            <PixelIcon name={item.stream ? 'stream' : TYPE_ICON[fileType]} size={20} color={installer ? colors.warning : colors.textMuted} />
+            <PixelIcon name={item.stream ? 'stream' : item.id.startsWith('page-video:') && isPostLink(item.url) ? 'link' : TYPE_ICON[fileType]} size={20} color={installer ? colors.warning : colors.textMuted} />
           )}
         </View>
         <View style={styles.main}>

@@ -10,6 +10,7 @@ import { Button, ButtonPair, Dialog } from '../ui';
 import { PixelIcon } from '../PixelIcon';
 import { useBrowserPrefs } from '../../utils/prefs/browser';
 import { openSignInTab, signInBlock, type SignInButtonId } from '../../utils/signIn';
+import { openBrowser } from '../../utils/browser/openBrowser';
 import { isPostLink } from '../../utils/videoSites';
 import type { VideoSiteErrorDetails } from '../../utils/videoSites';
 
@@ -113,6 +114,9 @@ export function SignInErrorBlock({ code, details, pageUrl, onTryWithAccount, onR
         return;
       case 'openSettings':
         router.push(PRIVACY_ROUTE as any);
+        return;
+      case 'openBrowser':
+        if (pageUrl) openBrowser(router, { url: pageUrl });
         return;
       case 'close':
         onClose();

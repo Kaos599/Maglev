@@ -3085,8 +3085,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             if (destroyed || w !== webView) return@evaluateJavascript
             val payload = try {
                 // The callback value is a JSON string literal: decode it once to get the payload text.
-                (JSONTokener(value ?: "").nextValue() as? String)
-                    ?.takeIf { it.length <= MAX_MEDIA_HIT_CHARS && JSONObject(it).optString("type") == "maglev-media-hit" }
+                val text = JSONTokener(value).nextValue() as? String
+                if (text == null || text.length > MAX_MEDIA_HIT_CHARS || JSONObject(text).optString("type") != "maglev-media-hit") null else text
             } catch (_: Throwable) {
                 null // Not a payload: nothing to show.
             }

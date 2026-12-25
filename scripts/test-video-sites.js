@@ -382,7 +382,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       keepsKt.includes('VideoSites.READER_FAILED') && keepsKt.includes('VideoSites.RESTORE_PENDING') &&
       /errCode = codeShown\(r\.code, viaPage = via == "page"\)/.test(flow) &&
       /val code = errCode[\s\S]{0,500}VideoErrorSteps\.of\(code\)/.test(flow));
-    check('Add a link titles a blocked read "This site is blocking Maglev", not a bad link', /res\.code === 'SITE_BLOCKS_READER' \? videoReadErrorTitle\(res\.code\)/.test(addSrc) && /phase === 'error' && noVideo\)[\s\S]{0,300}title=\{errorView\?\.title \?\? empty\.addDownload\.badLink\.title\}/.test(addSrc));
+    check('Add a link titles a blocked read "This site is blocking Maglev", not a bad link', /res\.code === 'SITE_BLOCKS_READER' \|\| \(page && res\.code === 'SITE_FAILED'\) \? videoReadErrorTitle\(res\.code, false, false, page\)/.test(addSrc) && /phase === 'error' && noVideo\)[\s\S]{0,300}title=\{errorView\?\.title \?\? empty\.addDownload\.badLink\.title\}/.test(addSrc));
     // An album link from Add a link reads on Choose videos: its error takes the code's title and steps (Open in Maglev's browser, no Try again).
     const choose = read('app/choose-videos.tsx');
     const errBlock = choose.slice(choose.indexOf("if (phase === 'error') {"), choose.indexOf('const header = ('));
@@ -443,11 +443,52 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
         ['https://pin.it/abc', 'post'], ['https://www.pinterest.co.uk/pin/1/', 'post'], ['https://x.com/a/status/1', 'post'], ['https://www.instagram.com/p/a/', 'post'], ['https://example.com/a', 'page'], ['nothing', 'page']]
         .every(([u, kind]) => V.linkKind(u) === kind));
     check('QuickShareText distinguishes failed songs, posts and videos',
-      quickText.includes('fun errorTitle(code: String?, source: String? = null, post: Boolean = false, song: Boolean = false)')
+      quickText.includes('fun errorTitle(code: String?, source: String? = null, post: Boolean = false, song: Boolean = false, page: Boolean = false)')
         && quickText.includes("Couldn't read this post. Try again.")
         && /song -> "Couldn't read this song"\s+post -> "Couldn't read this post"\s+else -> "Couldn't read this video"/.test(quickText));
   }
   const Q = await import('../constants/copy.ts');
+  // "Media" until Maglev knows what a link is: only a video site's link is called a video, and only a music site's a song.
+  {
+    const PIN = 'https://pin.it/abc', PAGE = 'https://example.com/a', CLIP = 'https://youtu.be/dQw4w9WgXcQ', SONG = 'https://www.jiosaavn.com/song/a/b';
+    check('the line while a link is read', V.readingLine(CLIP) === 'Reading the video…' && V.readingLine(SONG) === 'Reading the song…' && V.readingLine(PIN) === 'Reading the media…'
+      && V.readingLine(PAGE) === 'Reading the media…' && V.readingLine(PAGE, true) === 'Looking for media on this page…' && V.readingLine(CLIP, true) === 'Looking for a video on this page…'
+      && V.readingLine(PIN, false, true) === 'Checking the media again…' && V.readingLine(CLIP, false, true) === 'Checking the video again…' && V.readingLine(SONG, false, true) === 'Checking the song again…');
+    const O = (await import('../utils/downloadOptions.ts')).OPTIONS_COPY;
+    check('Download options waits for a tap with a link icon until it knows',
+      JSON.stringify([O.readPrompt(PIN, 'pin.it'), O.readPrompt(CLIP, 'youtu.be').label, O.readPrompt(CLIP, 'youtu.be').icon, O.readPrompt(SONG, 'jiosaavn.com').label])
+        === JSON.stringify([{ label: 'Look for media', title: 'Look for media on pin.it', icon: 'link' }, 'Read this video', 'file-video', 'Read this song']));
+    const C = Q.quickShareCopy.video;
+    check('the card before the read says media', C.readingMedia === 'Reading the media…' && C.lookingForMedia === 'Looking for media on this page…' && C.lookForMedia === 'Look for media'
+      && C.pageMediaTitle === 'A page that may have media' && C.videosAndPhotos('720p') === 'Videos up to 720p, photos full size' && C.media === 'Media'
+      && ['"Reading the media…"', '"Looking for media on this page…"', '"Look for media"', '"A page that may have media"', 'fun videosAndPhotos(quality: String) = "Videos up to $quality, photos full size"', 'const val MEDIA = "Media"'].every((w) => quickText.includes(w)));
+    const title = Q.videoReadErrorTitle;
+    check('a failed read names the link by what it is',
+      title('SITE_FAILED', false, false, true) === "Couldn't read this link" && title('SITE_FAILED') === "Couldn't read this video"
+        && V.videoSiteErrorMessage('SITE_FAILED', null, false, false, true) === "Couldn't read this link. Try again."
+        && quickText.includes('page -> "Couldn\'t read this link"')
+        && title('SITE_NO_VIDEO') === 'No media here' && title('SITE_UNAVAILABLE', true) === "This post isn't available" && title('SITE_UNAVAILABLE') === "This video isn't available"
+        && title('SITE_SIGN_IN_REFUSED', true) === "Your account can't see this" && title('SITE_SIGN_IN_REFUSED') === "Your account can't watch this"
+        && title('SITE_RATE_LIMITED') === 'Too many downloads for now' && title('SITE_MAY_NEED_LOGIN', true) === 'May need your account' && title('SITE_PHOTOS_REFUSED', true) === "Couldn't read this post");
+    check('nothing to save is said as media',
+      M.SITE_NOT_SUPPORTED === "No media Maglev can save here. Open it in Maglev's browser to look there." && M.SITE_NO_VIDEO === "There's no media Maglev can save here. Open it in Maglev's browser to see it."
+        && M.LAN_ADDRESS === "Maglev doesn't read media from addresses on your own network.");
+    check('a post a site does not show without an account is answered like one that needs it, with the browser beside it',
+      V.SIGN_IN_ERROR_CODES.includes('SITE_MAY_NEED_LOGIN') && V.videoSiteErrorAction('SITE_MAY_NEED_LOGIN').primary === 'open'
+        && V.videoSiteErrorMessage('SITE_MAY_NEED_LOGIN', { site: 'reddit.com' }, true) === "reddit.com didn't show this post. It may need an account, or it was removed.");
+    check('photos a site refuses to everyone end on the browser', V.videoSiteErrorAction('SITE_PHOTOS_REFUSED').primary === 'browser' && /X doesn't let Maglev read its photos/.test(M.SITE_PHOTOS_REFUSED));
+    const S = await import('../utils/signIn.ts');
+    const block = S.signInBlock({ code: 'SITE_MAY_NEED_LOGIN', details: { site: 'reddit.com' }, post: true, status: { known: false, browser: { available: true }, file: {} } });
+    check('its block offers signing in and Maglev\'s browser', block.title === 'May need your account' && block.buttons.map((b) => b.id).join() === 'signIn,tryWithAccount,openBrowser', block.buttons.map((b) => b.id).join());
+    const refused = S.signInBlock({ code: 'SITE_SIGN_IN_REFUSED', details: { site: 'x.com' }, post: true, status: null });
+    check('a post is seen, not watched', refused.title === "Your account can't see this");
+    const R = (await import('../utils/linkRecognised.ts')).recognisedLink;
+    check('the field calls a post a post on every post site', R('https://www.pinterest.com/pin/1/') === 'Pinterest post' && R('https://bsky.app/profile/a.bsky.social/post/b') === 'Bluesky post' && R(CLIP) === 'YouTube video');
+    check('the list of links, the queue and the empty screen never claim a video',
+      Q.linkBatchCopy.lines.post('pin.it') === 'Post · pin.it' && Q.linkBatchCopy.line.videos(2) === '2 pages are read one at a time.' && Q.linkBatchCopy.notAFile === 'Not a file, and no media on the page.'
+        && Q.quickShareCopy.findVideos === 'Find media on this page' && Q.quickShareCopy.bar.already === 'Already adding this link' && C.noSpaceTitle === 'Not enough space for this download'
+        && read('components/transfers/TeachingEmptyState.tsx').includes('Find media on a page') && read('app/add-download.tsx').includes('Some links can fail.'));
+  }
   const titles = Q.quickShareCopy.video.errorTitles;
   for (const [code, title] of Object.entries(titles)) check(`QuickShareText has the card title of ${code}`, quickText.includes(`\"${title}\"`) || quickText.includes(`"${title}"`), title);
   check('every sign-in code has a card title', V.SIGN_IN_ERROR_CODES.every((c) => typeof titles[c] === 'string'));
@@ -786,7 +827,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
         V.isPostLink(url) && CP.videoReadErrorTitle('SITE_NO_VIDEO', true) === "Couldn't read this post" &&
         V.videoSiteErrorMessage('SITE_NO_VIDEO', null, true) === "Maglev couldn't find any photos or videos to save. Open the post in Maglev's browser." &&
         V.videoJobAction('SITE_NO_VIDEO') === 'open_browser') &&
-      CP.videoReadErrorTitle('SITE_NO_VIDEO') === 'No video here');
+      CP.videoReadErrorTitle('SITE_NO_VIDEO') === 'No media here');
     check('Instagram: a smaller query rendition survives identity normalization',
       DO.postItemTiles([igPreview(igSmall)])[0].preview === igSmall.url && igPreview(igSmall).url === igFull.url);
     check('Instagram: equal width with less height, or explicit height alone, can identify a smaller picture',
@@ -1271,8 +1312,8 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
         && V.videoSiteErrorMessage('SITE_BLOCKS_READER', null, false, true) === V.videoSiteErrorMessage('SITE_BLOCKS_READER'));
     const songForm = read('app/download-options.tsx');
     check('The error uses the link type on both the form and the share card, excluding playlists',
-      songForm.includes('videoReadErrorTitle(errorCode, isPostLink(url), isMusicLink(url))')
-        && songForm.includes('videoSiteErrorMessage(code, details, isPostLink(url), isMusicLink(url))')
+      songForm.includes('videoReadErrorTitle(errorCode, isPostLink(url), isMusicLink(url), linkKind(url) === \'page\')')
+        && songForm.includes('videoSiteErrorMessage(code, details, isPostLink(url), isMusicLink(url), linkKind(url) === \'page\')')
         && readingFlow.includes('song = !isPlaylistLink && VideoHosts.isMusic(app, url)')
         && quickText.includes("Couldn't read this song"));
     check('Quick Share gives playlists priority and calls a music link a song while reading',
@@ -1395,7 +1436,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   const mock = read('modules/maglev-engine/src/MaglevMockEngine.ts');
   check('mock engine never invents video qualities', /videoSitesResolve[\s\S]{0,200}VIDEO_SITES_UNAVAILABLE/.test(mock));
   const screen = read('app/add-download.tsx');
-  check('screen reads video pages and shows the reading state', screen.includes('videoSitesResolve') && screen.includes('Reading the video…') && screen.includes('isVideoLink'));
+  check('screen reads video pages and shows the reading state', screen.includes('videoSitesResolve') && screen.includes('readingLine(urlRef.current, pageRead)') && screen.includes('isVideoLink'));
   check('screen exposes Sound chips and forwards extractAudio', screen.includes('label="Sound"') && screen.includes('extractAudio: true') && screen.includes('applySoundQuality'));
   check('screen: Open in browser for login and unsupported errors', screen.includes('errorOffersBrowser') && screen.includes("label: 'Open in browser'"));
   check('screen: never says yt-dlp', !/yt-dlp|ytdlp/i.test(screen));
@@ -1866,7 +1907,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     const says = {
       'Download options': spoken(optionsSrc, '  // ---------- Reading ----------', '  // ---------- Error ----------', { url: 'u', fresh: true, errorCode: null, raw: null, C: { readingFor: () => reads } }),
       'Choose videos': spoken(chooseSource, "  if (phase === 'updating' || phase === 'reading')", "  if (phase === 'error' && errorCode && isSignInCode", { C: { reading: reads } }),
-      'Add a link': spoken(addReader, '  // ---------- Reading a video page ----------', '  // ---------- Probing ----------', { peek: null, pageRead: false }),
+      'Add a link': spoken(addReader, '  // ---------- Reading a video page ----------', '  // ---------- Probing ----------', { peek: null, pageRead: false, urlRef: { current: 'https://youtu.be/dQw4w9WgXcQ' }, readingLine: V.readingLine }),
     };
     for (const [screen, say] of Object.entries(says)) {
       check(`${screen} says that video support is updating, and TalkBack reads it`, say('updating') === 'Updating video support…');

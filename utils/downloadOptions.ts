@@ -2,7 +2,7 @@ import { sha256Hex } from './search/sha256.ts';
 import { sizeLabel } from '../constants/format.ts';
 import { photoCopy } from '../constants/copy.ts';
 import type { AudioFormatPref } from './audioLadder.ts';
-import { isMusicLink, languageName, photoIdentity, photoPage, photoPosition, type VideoSiteInfo, type VideoSiteOption, type VideoSitePhoto, type VideoSitePostVideo, type VideoSiteSubtitle } from './videoSites.ts';
+import { languageName, linkKind, readingLine, photoIdentity, photoPage, photoPosition, type VideoSiteInfo, type VideoSiteOption, type VideoSitePhoto, type VideoSitePostVideo, type VideoSiteSubtitle } from './videoSites.ts';
 
 /**
  * What one download is: the picture and sound, the sound alone, a post's photos, or every item of a post with photos
@@ -165,16 +165,16 @@ export function splitSubtitles(all: readonly VideoSiteSubtitle[]): { own: VideoS
 /** `maglev://download-options?url=&holder=&since=` as the router path. The holder is the read the Quick card handed over, `since` when it began (epoch ms). */
 export const OPTIONS_COPY = {
   title: 'Download options',
-  /** A video saved as audio is still a video. Only music links get song labels. */
+  /** A video saved as audio is still a video. A post or an unknown page is "media" until it is read. */
   readingFor(url: string, again: boolean): string {
-    if (isMusicLink(url)) return again ? 'Checking the song again…' : 'Reading the song…';
-    return again ? 'Checking the video again…' : 'Reading the video…';
+    return readingLine(url, false, again);
   },
   /** Show the host before the user chooses to read a link. */
   readPrompt(url: string, host: string) {
-    const song = isMusicLink(url);
-    const label = song ? 'Read this song' : 'Read this video';
-    return { label, title: `${label} from ${host}`, icon: song ? 'file-audio' : 'file-video' } as const;
+    const kind = linkKind(url);
+    if (kind === 'post' || kind === 'page') return { label: 'Look for media', title: `Look for media on ${host}`, icon: 'link' } as const;
+    const label = kind === 'song' ? 'Read this song' : 'Read this video';
+    return { label, title: `${label} from ${host}`, icon: kind === 'song' ? 'file-audio' : 'file-video' } as const;
   },
   readThisBody: 'Maglev reads the page to find the sizes you can pick.',
   pickLanguage: 'Pick a subtitle language, or turn Save subtitles off.',

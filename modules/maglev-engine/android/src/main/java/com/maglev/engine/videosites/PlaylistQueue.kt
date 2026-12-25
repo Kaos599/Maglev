@@ -108,7 +108,7 @@ object PlaylistQueue {
         VideoSites.RATE_LIMITED, SIGN_PRIVATE, SIGN_MISSING, SIGN_FILE_UNREADABLE, SIGN_BROWSER_UNSUPPORTED,
     )
     /** The codes that say an entry needs your account: Try these with my account runs them again. */
-    private val NEEDS_ACCOUNT = setOf(VideoSites.NEEDS_LOGIN, SIGN_MISSING)
+    private val NEEDS_ACCOUNT = setOf(VideoSites.NEEDS_LOGIN, VideoSites.MAY_NEED_LOGIN, SIGN_MISSING)
     /** The biggest track number a tag holds (MP4's `trkn` keeps it in 16 bits). */
     private const val MAX_TRACK = 65535
     /** `photo`: every entry is one photo of a post (its link carries its place, `img_index`), saved full size as it is. */
@@ -1926,7 +1926,7 @@ internal object BatchRules {
 
     /** A read's answer that proves a video is on the page, so a guess keeps its own message. */
     fun provesVideo(code: String): Boolean =
-        code == VideoSites.NEEDS_LOGIN || code == VideoSites.RATE_LIMITED || code == VideoSites.PROTECTED || code.startsWith("SIGN_IN_")
+        code == VideoSites.NEEDS_LOGIN || code == VideoSites.MAY_NEED_LOGIN || code == VideoSites.RATE_LIMITED || code == VideoSites.PROTECTED || code.startsWith("SIGN_IN_")
 
     /** `timeout` for an answer that means a step ran out of time, else `failed`. */
     fun resultFor(code: String?): String = if (code == "METADATA_TIMEOUT" || code == "TIMEOUT") "timeout" else "failed"
