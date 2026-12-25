@@ -423,7 +423,7 @@ check('the APK carries the nine filter lists, eight fetched at build time, one c
   const fn = (name) => (new RegExp(`fun ${name}\\([\\s\\S]*?\\n    \\}\\n`).exec(bare) || [''])[0];
   const worker = stripKotlinComments(read(`${ENGINE}/android/src/main/java/com/maglev/engine/lists/ListsUpdateWorker.kt`));
   assert((worker.match(/PeriodicWorkRequest\.Builder\(/g) || []).length === 1 && /1, TimeUnit\.DAYS/.test(worker), 'the daily job is the only timer for the lists');
-  assert(/FilterStore\.pageFinished\(\)/.test(view) && /quickFixesSoon\(\)/.test(fn('pageFinished')) && /checkQuickFixes\(c\)/.test(fn('quickFixesSoon')), 'a finished page starts the check');
+  assert(/FilterStore\.pageFinished\(adBlock\)/.test(view) && /firstPage\.countDown\(\)\s+if \(blocking\) quickFixesSoon\(\)/.test(fn('pageFinished')) && /checkQuickFixes\(c\)/.test(fn('quickFixesSoon')), 'a finished page starts the check, when Block ads is on');
   const quick = fn('checkQuickFixes');
   for (const [gate, why] of [
     [/lowMemory\(c\) \|\| !ListsUpdater\.autoOn\(c\)\) return/, 'not on a 2 GB phone, nor with "Update lists automatically" off'],
@@ -436,6 +436,10 @@ check('the APK carries the nine filter lists, eight fetched at build time, one c
   const fetched = fn('runFetch');
   assert(/if \(kind == "quickFix" && !checked\.changed\) \{\s+target\.delete\(\)\s+continue/.test(fetched), 'the same rules under a new date rebuild nothing');
   assert(/if \(kind == "quickFix"\) ListsUpdater\.markQuickFixRun\(c, true\)/.test(fetched) && /finally \{\s+if \(kind == "quickFix"\) ListsUpdater\.markQuickFixRun\(c, false\)/.test(fetched) && !/markRun\(/.test(fetched + quick), 'its killed compiles are counted, and never against the daily job');
+  // A daily run that failed leaves "Couldn't update" on the row. It goes once the host has answered the 8-hour check, and
+  // that check, which says nothing in Settings, never puts it there.
+  assert(/if \(!fallback\) \{\s+noteAnswered\(c, list\)\s+o\.answered\.add\(id\)/.test(fetched) && /if \(kind == "quickFix"\) failedUpdate = failedUpdate - \(o\.answered - o\.refused - staged\.keys\)/.test(fetched), 'an answered check of the quick fixes ends "Couldn\'t update"');
+  assert(/if \(jobKind != "quickFix"\) failedUpdate = failedUpdate \+ \(jobStagedIds/.test(fn('compileFailed')), 'a quick fix that fails a canary marks no row');
   // The fallback's copy is one to two days old, so it must not put back a list that went live since, nor look new.
   assert(/fallback = kind != "quickFix"/.test(fetched) && /if \(list\.pinnedFirst \|\| !fallback\) throw e/.test(read(`${ENGINE}/android/src/main/java/com/maglev/engine/browser/filters/FilterFetch.kt`)), 'the 8-hour check never asks for the fallback copy');
   assert(/if \(fallback && !ListChange\.fallbackFits\(now, old\?\.updatedAt\)\) continue/.test(fetched) && fetched.indexOf('fallbackFits(') < fetched.indexOf('writeText('), 'a fallback copy never replaces one that went live since it was made');
