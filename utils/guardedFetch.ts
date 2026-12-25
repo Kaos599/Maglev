@@ -171,10 +171,10 @@ export function stoppable(signal: AbortSignal): { signal: AbortSignal; stop: () 
 
 /**
  * The body of [res] as bytes, or null once it passes [maxBytes]. A stated length past the cap is refused before reading.
- * Where the fetch offers the body as a stream (the app's own `fetch` does) it is read in pieces and dropped at the cap,
- * so an endless answer never fills memory; a fetch without one is read whole and then measured. The pieces are counted
- * after decompression, so a small compressed reply that unpacks to a huge one is stopped too. [stop] ends the request
- * when the body is refused.
+ * The body is read in pieces and dropped at the cap, so an endless answer never fills memory. The app's global `fetch` is
+ * Expo's streaming one (expo/src/winter/runtime.native.ts); a body that is no stream could only be measured once it is all
+ * in memory, so it is refused unread. The pieces are counted after decompression, so a small compressed reply that unpacks
+ * to a huge one is stopped too. [stop] ends the request when the body is refused.
  */
 export async function readCapped(res: Response, maxBytes: number, stop?: () => void): Promise<Uint8Array | null> {
   const stated = res.headers.get('content-length');
@@ -187,11 +187,12 @@ export async function readCapped(res: Response, maxBytes: number, stop?: () => v
     stop?.();
     return null;
   }
-  const reader = res.body && typeof res.body.getReader === 'function' ? res.body.getReader() : null;
-  if (!reader) {
-    const whole = new Uint8Array(await res.arrayBuffer());
-    return whole.length > maxBytes ? null : whole;
+  if (res.body === null) return new Uint8Array();
+  if (typeof res.body?.getReader !== 'function') {
+    stop?.();
+    return null;
   }
+  const reader = res.body.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
   for (;;) {
