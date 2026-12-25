@@ -752,7 +752,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
      * was set up before this view knew that it is private, so a new one takes its place, and a view that has already shown a
      * page loads its current address again. The address to load and every other prop are this view's own and stay. Without
      * profiles, or when `setProfile` threw, the view counts on the on-disk marker instead (`PrivateMarker`), set before any
-     * page loads.
+     * page loads; without them a view that has shown nothing yet keeps its WebView.
      * https://developer.android.com/reference/androidx/webkit/WebViewCompat#setProfile(android.webkit.WebView,java.lang.String)
      */
     fun setPrivateMode(value: Boolean) {
@@ -768,7 +768,12 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         if (value) {
             // Never setProfile on the WebView that is there: it numbers the start scripts anew, and a script this view then
             // takes off by its old handle is another one, or none.
-            if (restoreTried || webView.url != null) rebuildForPrivacy() else swapWebView(webView)
+            when {
+                restoreTried || webView.url != null -> rebuildForPrivacy()
+                PrivateProfiles.supportedAfterBuild() -> swapWebView(webView)
+                // No profiles, so no setProfile either: this only writes the marker, and a second WebView would be built for nothing.
+                else -> applyPrivate(webView)
+            }
         } else {
             val hadProfile = profileName != null
             emptyPrivateCache()
@@ -782,8 +787,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     }
 
     /**
-     * Gives [w] (a WebView nothing has touched yet) its private profile, or counts this view on the marker. The view's
-     * profile name is kept across a rebuild (a crash), so its private cookies survive it.
+     * Gives [w] its private profile, or counts this view on the marker. Where there are profiles, nothing may have touched
+     * [w] yet. The view's profile name is kept across a rebuild (a crash), so its private cookies survive it.
      */
     private fun applyPrivate(w: WebView) {
         val kept = profileName
