@@ -669,7 +669,7 @@ function check(name, fn) {
   });
   check('a shown password goes when the screen closes or Maglev leaves the front', () => {
     const hook = read('utils/passwords/useSecret.ts');
-    assert(/AppState\.addEventListener/.test(hook) && /!== 'active'/.test(hook) && /useFocusEffect/.test(hook));
+    assert(/onLeave\(AppState, /.test(hook) && /useFocusEffect/.test(hook) && /onLeave\(AppState, /.test(read('components/passwords/PasswordField.tsx')));
     for (const f of ['app/settings/passwords-entry.tsx', 'components/passwords/SaveBar.tsx']) assert(/useSecret\(/.test(read(f)), f);
   });
   check('an answer that arrives after Maglev was left is not shown, and the phone\'s own unlock screen is no leave', () => {

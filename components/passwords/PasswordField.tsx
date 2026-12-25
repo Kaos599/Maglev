@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { AppState } from 'react-native';
 import { passwordCopy as c } from '../../constants/passwordCopy';
+import { onLeave } from '../../utils/passwords/front';
 import { IconButton, TextField, type TextFieldProps } from '../ui';
 
 type Props = Omit<TextFieldProps, 'secureTextEntry' | 'trailing'> & {
@@ -10,8 +11,8 @@ type Props = Omit<TextFieldProps, 'secureTextEntry' | 'trailing'> & {
 };
 
 /**
- * The one box a password is typed in. Dots at first; the eye shows it, and it turns back to dots when Maglev leaves the
- * front. It always sits inside a PasswordBox, which keeps the phone's password app out of it and, with `secure`, screenshots.
+ * The one box a password is typed in. Dots at first; the eye shows it, and it turns back to dots when Maglev is
+ * left. It always sits inside a PasswordBox, which keeps the phone's password app out of it and, with `secure`, screenshots.
  */
 export function PasswordField({ phoneFills = false, onReadable, ...rest }: Props) {
   const [readable, setReadable] = useState(false);
@@ -21,14 +22,10 @@ export function PasswordField({ phoneFills = false, onReadable, ...rest }: Props
   };
   const report = React.useRef(onReadable);
   report.current = onReadable;
-  useEffect(() => {
-    const sub = AppState.addEventListener('change', (s) => {
-      if (s === 'active') return;
-      setReadable(false);
-      report.current?.(false);
-    });
-    return () => sub.remove();
-  }, []);
+  useEffect(() => onLeave(AppState, () => {
+    setReadable(false);
+    report.current?.(false);
+  }), []);
   return (
     <TextField
       label={c.password}
