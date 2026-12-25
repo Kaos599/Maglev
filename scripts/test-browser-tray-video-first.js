@@ -62,8 +62,11 @@ async function filesListRules() {
     check('files still waiting keep page order below them', half.slice(15).join() === clips.slice(15).map((i) => i.id).join(), half.slice(15).join());
     const state = { photo: 'done', unknownImg: 'later', clip: 'later', film: 'done', live: 'asking', doc: 'asking' };
     const mixed = ids(l.sortFiles(files, 'largest', sizeOf, nameOf, (i) => state[i.id]));
-    check('a stream leads at once; files nobody asked about come last, videos first', mixed === 'live,film,photo,doc,clip,unknownImg', mixed);
-    check('only an answer without a size puts a video on top', ids(l.sortFiles(files, 'largest', sizeOf, nameOf, (i) => (i.id === 'clip' ? 'done' : state[i.id]))) === 'live,clip,film,photo,doc,unknownImg');
+    check('a video nobody will measure leads like a stream; a picture nobody will measure comes last', mixed === 'live,clip,film,photo,doc,unknownImg', mixed);
+    const waits = ids(l.sortFiles(files, 'largest', sizeOf, nameOf, (i) => (i.id === 'clip' ? 'asking' : state[i.id])));
+    check('a video that waits for its size stays below the measured files', waits === 'live,film,photo,clip,doc,unknownImg', waits);
+    const mobile = ids(l.sortFiles(files, 'largest', sizeOf, nameOf, (i) => (sizeOf(i) ? 'done' : 'later')));
+    check('on mobile data, with no lookups planned, the video is still first', mobile === 'live,clip,film,photo,unknownImg,doc', mobile);
     check('before any answer the list is in page order', ids(l.sortFiles(clips, 'largest', () => null, nameOf, () => 'asking')) === ids(clips));
   }
 

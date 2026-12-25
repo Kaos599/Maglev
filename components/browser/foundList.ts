@@ -40,23 +40,20 @@ export type Lookup = 'done' | 'asking' | 'later';
 type LookupOf = (item: FoundItem) => Lookup;
 
 /** Places under "Largest", first to last. */
-const PLACE = { unknownVideo: 0, known: 1, asking: 2, laterVideo: 3, later: 4, unknown: 5 } as const;
+const PLACE = { unknownVideo: 0, known: 1, asking: 2, later: 3, unknown: 4 } as const;
 
 /**
- * `items` in the order they were found. Largest: streams without a size and videos whose size nobody would tell first
- * (the video wanted is often one of them), then known sizes, then the files not measured yet in page order, then the
- * other unknowns. "Not measured yet" is not "unknown": put on top, those files would push the measured ones off the
- * screen while the answers come in. Ties: newest found first.
+ * `items` in the order they were found. Largest: streams without a size and videos whose size nobody would tell, or
+ * nobody will ask for (on mobile data), first: the video wanted is often one of them. Then known sizes, then the files
+ * whose size is on its way in page order, then the other files. "On its way" is not "unknown": put on top, those files
+ * would push the measured ones off the screen while the answers come in. Ties: newest found first.
  */
 export function sortFiles(items: readonly FoundItem[], sort: FileSort, sizeOf: SizeOf, nameOf: (item: FoundItem) => string, lookup: LookupOf = () => 'done'): FoundItem[] {
   const placeOf = (item: FoundItem, size: number): number => {
     if (size > 0) return PLACE.known;
-    if (item.stream) return PLACE.unknownVideo;
-    const video = item.kind === 'video';
     const state = lookup(item);
-    if (state === 'done') return video ? PLACE.unknownVideo : PLACE.unknown;
-    if (state === 'asking') return PLACE.asking;
-    return video ? PLACE.laterVideo : PLACE.later;
+    if (item.stream || (item.kind === 'video' && state !== 'asking')) return PLACE.unknownVideo;
+    return state === 'asking' ? PLACE.asking : state === 'later' ? PLACE.later : PLACE.unknown;
   };
   const rows = items.map((item, index) => {
     const size = sizeOf(item) ?? 0;
