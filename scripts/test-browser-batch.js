@@ -522,17 +522,18 @@ async function main() {
   const kept = b.noteRefused({ 'https://old.test/a': 'old.test', [nas[0].url]: 'nas.test:8080' }, nas, {});
   check('a new try replaces what was noted for its files only', JSON.stringify(kept) === JSON.stringify({ 'https://old.test/a': 'old.test' }), JSON.stringify(kept));
   check('the Files list says why', copy.foundTray.needsOk('nas.test:8080') === "Needs your OK. It's on nas.test:8080, a device on your network.");
-  check('on the row, and to a screen reader', (read('components/browser/FoundTray.tsx').match(/foundTray\.needsOk\(device\)/g) ?? []).length === 2 && /refused=\{data\.refusedDevices\}/.test(scr8));
+  check('on the row, and to a screen reader', (read('components/browser/FoundRow.tsx').match(/foundTray\.needsOk\(device\)/g) ?? []).length === 2 && /refused=\{data\.refusedDevices\}/.test(scr8));
 
   console.log('wiring');
-  const tray = read('components/browser/FoundTray.tsx');
+  const tray = ['FoundTray.tsx', 'FoundRows.tsx', 'FoundRow.tsx', 'FoundChips.tsx', 'FoundFilterSheet.tsx', 'useFoundList.ts'].map((n) => read('components/browser/' + n)).join('\n');
   const scr = read('app/browser.tsx');
   const sheet = read('components/browser/BatchSheet.tsx');
   check('a long press selects (it no longer copies)', /onLongPress/.test(tray) && /setPicked\(new Set\(\[item\.id\]\)\)/.test(tray) && !/copyLink\(item\)/.test(tray));
   check('the tray offers Select all and Download (N)', /foundTray\.selectAll/.test(tray) && /foundTray\.downloadN/.test(tray));
   check('the tray can copy a link from the selection bar', /foundTray\.copyLink/.test(tray));
   check('the tray hands the picked rows to the screen', /onDownloadSelected/.test(tray) && /onDownloadSelected=/.test(scr));
-  check('Select all uses selectAllIds', /selectAllIds\(/.test(tray));
+  check('Select all takes the next files up to the limit and leaves out what the list knows better', /selectMore\(list\.shown, picked \?\? new Set\(\), list\.skip\)/.test(tray) && /selectAllIds\(/.test(read('components/browser/foundList.ts')));
+  check('ticks last until Start: the tray does not drop them, the batch does', !/onDownloadSelected\(pickedItems\);/.test(tray) && /updateFilesView\(activeId, afterBatch\(filesNow, items, null\)\)/.test(scr) && /d\.files = afterBatch\(d\.files, items, result\.failed\)/.test(scr));
   check('the batch sheet checks space once for the summed size', /useDownloadAdmission\(/.test(sheet) && /batchTotals\(/.test(sheet));
   check('the batch sheet says when sizes are unknown', /foundTray\.unknownSizes|batch\.unknown/.test(sheet));
   check('the batch sheet warns about installers', /banners\.browser\.installer/.test(sheet) && /warnsInstaller\(/.test(sheet));

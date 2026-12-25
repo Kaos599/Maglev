@@ -1,0 +1,171 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AccessibilityInfo } from 'react-native';
+import { sanitizeFileName, type FoundItem } from 'maglev-engine';
+import { useEngineActions, useEngineState } from '../../context/EngineContext';
+import { foundTray } from '../../constants/copy';
+import { useBrowserPrefs } from '../../utils/prefs/browser';
+import { hasSizeFilter } from '../search/sizeRange';
+import { useScreenReader } from '../ui/useScreenReader';
+import { splitSmall } from './foundFilter';
+import { fileTypeOf, listFiles, lookupPlan, notForSelectAll, type FilesView, type HeldOrder } from './foundList';
+import { foundRowName } from './foundRowText';
+import { lookUpSize, sizeSettled, useKnownFiles } from './useFoundSize';
+
+/** How long the first sizes get before the list settles into its order. */
+const SETTLE_MS = 1500;
+/** Rows that fit on a tall screen: their sizes are worth waiting for. */
+const FIRST_SCREEN = 10;
+/** Background lookups at once. The prober runs as many, so a row that comes on screen waits for one answer at most. */
+const BACKGROUND = 3;
+/** A pause in typing before the new count is read aloud. */
+const SPEAK_MS = 800;
+
+/**
+ * The rows of the Files list, in order, with everything the sheet says about them. A row that has been listed keeps its
+ * place, and stays, until the person changes a filter, the order or the search, or opens the list again.
+ */
+export function useFoundList({ visible, items: live, view, transfers, userAgent }: {
+  visible: boolean;
+  items: readonly FoundItem[];
+  view: FilesView;
+  /** Found item id to the download that has its link. */
+  transfers: ReadonlyMap<string, string>;
+  userAgent: string;
+}) {
+  const [prefs] = useBrowserPrefs();
+  const { probeStream } = useEngineActions();
+  const { onMeteredNetwork } = useEngineState();
+  const reader = useScreenReader();
+  // What the lookups learned counts too: a link that only looks like a video is small once its size or page answer is known.
+  const known = useKnownFiles();
+  // A closed list does no work: files found meanwhile are read when it opens.
+  const last = useRef(live);
+  if (visible) last.current = live;
+  const items = last.current;
+  const { filters, showSmall, started, asked } = view;
+  const { filesSort: sort, hideSmallFiles, nameFilesAfterPage } = prefs;
+  const hiding = hideSmallFiles && !showSmall;
+
+  // Each opening, new page and Scan again sorts afresh, and once more when the first sizes are in.
+  const [round, setRound] = useState(0);
+  const [waiting, setWaiting] = useState(false);
+  const opening = visible ? asked : null;
+  const [opened, setOpened] = useState<typeof opening>(null);
+  if (opened !== opening) {
+    setOpened(opening);
+    if (opening) {
+      setRound((r) => r + 1);
+      setWaiting(true);
+    }
+  }
+
+  const nameOf = useMemo(() => {
+    const names = new Map<FoundItem, string>();
+    return (item: FoundItem) => {
+      let name = names.get(item);
+      if (name === undefined) names.set(item, (name = foundRowName(item, nameFilesAfterPage, sanitizeFileName)));
+      return name;
+    };
+    // New names for new items, so names of files that left are not kept.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items, nameFilesAfterPage]);
+  const inTransfers = useCallback((i: FoundItem) => transfers.has(i.id) || started.has(i.id), [transfers, started]);
+  const small = useMemo(() => splitSmall(items, known.sizeOf, known.pageOf), [items, known]);
+
+  // One of these per sort: it holds the rows placed since.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const settled = useMemo<{ held: HeldOrder | null }>(() => ({ held: null }), [round, filters, sort, hiding]);
+  const list = useMemo(() => {
+    const next = listFiles({ items, tiny: small.hidden, filters, sort, hideSmall: hideSmallFiles, showSmall, ctx: { sizeOf: known.sizeOf, nameOf, inTransfers }, held: settled.held });
+    settled.held = next.held;
+    return next;
+  }, [settled, small, known, nameOf, inTransfers, items, filters, sort, hideSmallFiles, showSmall]);
+  const outOfDate = list.held.stale || list.outside.size > 0;
+
+  // ---- sizes: rows on screen ask for their own (useFoundSize); this asks for the rest, a few at a time ----
+  const sizeLimited = hasSizeFilter(filters.size);
+  const plan = useMemo(() => ({ sort, sizeLimited, types: filters.types, metered: onMeteredNetwork }), [sort, sizeLimited, filters.types, onMeteredNetwork]);
+  useEffect(() => {
+    if (!visible) return;
+    let on = true;
+    const queue = lookupPlan(items.filter((i) => !sizeSettled(i) && !asked.has(i.id)), { ...plan, asked: asked.size });
+    const work = async () => {
+      for (let item = queue.shift(); on && item; item = queue.shift()) {
+        const { id } = item;
+        await lookUpSize(item, userAgent, probeStream, () => {
+          if (on) asked.add(id);
+          return on;
+        });
+      }
+    };
+    for (let i = 0; i < BACKGROUND; i++) void work();
+    return () => {
+      on = false;
+    };
+  }, [visible, items, asked, plan, userAgent, probeStream]);
+  // Sizes a limit still waits for.
+  const checking = visible && sizeLimited && items.some((i) => (!filters.types.size || filters.types.has(fileTypeOf(i))) && !sizeSettled(i));
+
+  // ---- one more sort shortly after opening, unless the person has already touched the list ----
+  const touched = useRef(false);
+  const noteTouch = useCallback(() => {
+    touched.current = true;
+  }, []);
+  useEffect(() => {
+    touched.current = false;
+    if (!opening) return;
+    const t = setTimeout(() => setWaiting(false), SETTLE_MS);
+    return () => clearTimeout(t);
+  }, [opening]);
+  const sizesIn = waiting && items.length > 0 && list.shown.slice(0, FIRST_SCREEN).every(sizeSettled) &&
+    lookupPlan(items.filter((i) => !sizeSettled(i)), { ...plan, asked: 0 }).length === 0;
+  useEffect(() => {
+    if (sizesIn) setWaiting(false);
+  }, [sizesIn]);
+  const waited = useRef(false);
+  useEffect(() => {
+    // With a screen reader on, moving rows would lose its place: "Sort again" is offered instead.
+    if (waited.current && !waiting && visible && outOfDate && !touched.current && !reader) setRound((r) => r + 1);
+    waited.current = waiting;
+    // Only the end of the wait sorts; everything else is read at that moment.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [waiting]);
+  const stale = outOfDate && !waiting;
+
+  // ---- read aloud: the count after the person changed something, and new files once ----
+  const count = useRef({ shown: 0, total: 0 });
+  count.current = { shown: list.shown.length, total: list.base.length };
+  const said = useRef({ filters, asked });
+  useEffect(() => {
+    const samePage = said.current.asked === asked;
+    const changed = said.current.filters !== filters;
+    said.current = { filters, asked };
+    if (!visible || !samePage || !changed) return;
+    const t = setTimeout(() => AccessibilityInfo.announceForAccessibility(foundTray.countOf(count.current.shown, count.current.total)), SPEAK_MS);
+    return () => clearTimeout(t);
+  }, [visible, filters, asked]);
+  const news = visible && stale && list.held.fresh > 0;
+  const fresh = useRef(list.held.fresh);
+  fresh.current = list.held.fresh;
+  useEffect(() => {
+    if (news) AccessibilityInfo.announceForAccessibility(foundTray.newFiles(fresh.current));
+  }, [news]);
+
+  const skip = useMemo(() => {
+    const left = notForSelectAll(inTransfers, known.sizeOf, sizeLimited);
+    return (i: FoundItem) => left(i) || list.outside.has(i.id) || (hiding && list.smallListed.has(i.id));
+  }, [inTransfers, known, sizeLimited, hiding, list]);
+
+  return {
+    ...list,
+    fresh: list.held.fresh,
+    items,
+    /** The Files button's number: small files are left out of it even while they are listed. */
+    listed: hideSmallFiles ? small.shown.length : items.length,
+    sort, hiding, stale, checking, reader, skip, nameOf, noteTouch,
+    sizeOf: known.sizeOf,
+    /** Changes when the list is sorted afresh, so it can go back to the top. */
+    settled,
+    sortNow: useCallback(() => setRound((r) => r + 1), []),
+  };
+}

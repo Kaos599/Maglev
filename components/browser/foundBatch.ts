@@ -23,20 +23,24 @@ export function canSelect(item: Pick<FoundItem, 'stream'>): boolean {
   return !item.stream;
 }
 
-/** Ids for Select all: the batchable rows in list order, up to the cap. */
-export function selectAllIds(items: readonly FoundItem[], cap: number = BATCH_CAP): string[] {
-  const ids: string[] = [];
+/**
+ * Ids after Select all: what is ticked already, then the batchable rows in list order until the cap. `skip` leaves out
+ * rows the list knows more about (already in Transfers, say), so a second round gives the next ones.
+ */
+export function selectAllIds(
+  items: readonly FoundItem[], cap: number = BATCH_CAP, picked: ReadonlySet<string> = new Set(), skip: (item: FoundItem) => boolean = () => false,
+): string[] {
+  const ids = new Set(picked);
   for (const item of items) {
-    if (ids.length >= cap) break;
-    if (isBatchable(item)) ids.push(item.id);
+    if (ids.size >= cap) break;
+    if (isBatchable(item) && !skip(item)) ids.add(item.id);
   }
-  return ids;
+  return [...ids];
 }
 
-/** True when every batchable row (up to the cap) is ticked. */
-export function allSelected(selected: ReadonlySet<string>, items: readonly FoundItem[]): boolean {
-  const want = selectAllIds(items);
-  return want.length > 0 && want.every((id) => selected.has(id));
+/** True when Select all has nothing left to add. */
+export function allSelected(selected: ReadonlySet<string>, items: readonly FoundItem[], skip?: (item: FoundItem) => boolean): boolean {
+  return selected.size > 0 && selectAllIds(items, BATCH_CAP, selected, skip).length === selected.size;
 }
 
 /** Ticks or unticks one id. Ticking past the cap changes nothing. Returns a new set when it changes. */

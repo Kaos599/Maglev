@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { AppState, BackHandler, Keyboard, Share, StyleSheet, Text, View, type LayoutChangeEvent, type StyleProp, type ViewStyle } from 'react-native';
+import { AccessibilityInfo, Platform, AppState, BackHandler, Keyboard, Share, StyleSheet, Text, View, type LayoutChangeEvent, type StyleProp, type ViewStyle } from 'react-native';
 import { useSharedValue } from 'react-native-reanimated';
 import { useFocusEffect, useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -77,7 +77,9 @@ import { startFound } from '../components/browser/startFound';
 import { noteBlockedTotal } from '../utils/stats/blocker';
 import { browserTag, statsOption } from '../utils/stats/tag';
 import { fillPageTitle, isInstaller, followStreamPage, isNewDocument, mergeFound, navigationAddress, pruneToPage, selectStream, withPlayerTitle, type SelectedStream } from '../components/browser/foundFilter';
-import { useListedCount } from '../components/browser/useFoundSize';
+import { clearFoundSizes, forgetUnknownSizes, useListedCount } from '../components/browser/useFoundSize';
+import { undoWindowMs } from '../utils/undoWindow';
+import { afterBatch, newFilesView } from '../components/browser/foundList';
 import { dismissAllVisible, dismissIds, restoreIds, visibleFound } from '../components/browser/foundDismiss';
 import { playingIds } from '../components/browser/nowPlaying';
 import { getBrowserPrefs, updateBrowserPrefs, useBrowserPrefs } from '../utils/prefs/browser';
@@ -107,6 +109,7 @@ import {
   subscribeTabData,
   tabData,
   tabDataVersion,
+  updateFilesView,
   type TabData,
 } from '../utils/browser/tabData';
 import { DOWNLOAD_HELD_ACTION, DOWNLOAD_HELD_NOTICE, FOUND_HINT_MS, foundHintDue, foundHintText, opensSaveSheet } from '../utils/browser/hardening';
@@ -394,6 +397,14 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const dismissed = data.dismissed;
   const [undo, setUndo] = useState<{ message: string; ids: string[] } | null>(null);
   const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Android can ask for longer (accessibility timeout). The answer is async, so it is read ahead, each time the app comes back.
+  const undoTimeout = useRef<number | null>(null);
+  useEffect(() => {
+    if (Platform.OS !== 'android' || !appForeground) return;
+    AccessibilityInfo.getRecommendedTimeoutMillis(UNDO_MS)
+      .then((ms) => void (undoTimeout.current = ms))
+      .catch(() => {});
+  }, [appForeground]);
   // On one video's page of a video site (a Reel, an X post, a YouTube watch page) the site often plays the video as a
   // stream the page scan can't see, so the list would hold only images. The page itself is the video: offer it first.
   // Picking it opens the add sheet with the page link (pickFile), which reads the qualities through Video sites.
@@ -924,6 +935,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     if (prevPrivateRef.current && !prefs.privateBrowsing) {
       void privateSession.wipe();
       endPrivateSiteChoices();
+      clearFoundSizes();
     }
     prevPrivateRef.current = prefs.privateBrowsing;
   }, [prefs.privateBrowsing]);
@@ -940,6 +952,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         if (mountedScreens === 0) {
           void privateSession.wipe();
           endPrivateSiteChoices();
+          clearFoundSizes();
         }
       }, 300);
     };
@@ -954,7 +967,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     if (undoTimer.current) clearTimeout(undoTimer.current);
     if (ids.length === 0) return setUndo(null);
     setUndo({ message, ids });
-    undoTimer.current = setTimeout(() => setUndo(null), UNDO_MS);
+    undoTimer.current = setTimeout(() => setUndo(null), undoWindowMs(undoTimeout.current, UNDO_MS));
   }, []);
 
   const removeOne = useCallback(
@@ -991,7 +1004,10 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     patch(activeIdRef.current, (d) => {
       d.dismissed = new Set();
       d.found = [];
+      // Filters and search stay. Sizes nobody would tell are asked for again.
+      d.files = { ...d.files, asked: new Set() };
     });
+    forgetUnknownSizes();
     setUndo(null);
     haptic('select');
     view()?.resetFound().catch(() => {});
@@ -1048,6 +1064,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
           // Only a real move forgets what was cleared. A #fragment change (a player that rewrites it) is the same page.
           if (movedDocument) d.dismissed = new Set();
           if (movedDocument) d.refusedDevices = undefined;
+          if (movedDocument) d.files = newFilesView();
         }
         // A title that arrives after a file was found names that file's page, never another one.
         if (e.loading === false && e.title) d.found = fillPageTitle(d.found, e.url, e.title);
@@ -1102,6 +1119,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         d.found = [];
         d.playing = null;
         d.dismissed = new Set();
+        d.files = newFilesView();
         d.hint = 'idle';
       }),
     onReloadState: (id, e) => {
@@ -1366,6 +1384,9 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       const batchPage = { url: page?.url, title: page?.title };
       const deps = { headersFor: downloadHeaders, probeUrl, startDownload };
       const userAgent = page?.userAgent ?? '';
+      // The ticks were kept while the batch sheet was open; Start ends them.
+      const filesNow = tabData.get(activeId)?.files;
+      if (filesNow) updateFilesView(activeId, afterBatch(filesNow, items, null));
       const result = await runAllowingDevice(items, allowed, (item, allowLan) => {
         const naming = queueNaming(item, names, batchPage, getBrowserPrefs().nameFilesAfterPage, sanitizeFileName);
         return startFound(
@@ -1380,7 +1401,11 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       haptic(result.failed.length === 0 ? 'commit' : 'fail');
       const done = notices.browser.batchDone(result.added, result.duplicate, result.failed.length, queued);
       // The notice goes away by itself: the Files list keeps saying why these files were not added.
-      if (tabData.has(activeId)) patch(activeId, (d) => void (d.refusedDevices = noteRefused(d.refusedDevices, items, result.refused)));
+      if (tabData.has(activeId)) patch(activeId, (d) => {
+        d.refusedDevices = noteRefused(d.refusedDevices, items, result.refused);
+        // Not once the tab shows another page: these files belong to the one that was left.
+        if (d.files.asked === filesNow?.asked) d.files = afterBatch(d.files, items, result.failed);
+      });
       // Devices on the network are asked about one at a time, as for a single file. A tap allows that one for the rest
       // of this batch and tries every failed file again.
       const ask = result.deviceToAllow;
@@ -1992,7 +2017,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       {isOwner && activeSignInSite ? <SignInBar privateOn={prefs.privateBrowsing} busy={signInBusy} onDone={() => void finishSignIn(activeSignInSite)} /> : null}
       </View>
 
-      <FoundTray key={page?.documentId ?? activeId} visible={trayOpen} items={found} playingIds={playing} refused={data.refusedDevices} userAgent={page?.userAgent ?? ''} onRemove={removeOne} onClear={clearAll} onOpenTransfer={openTransfer} onScanAgain={scanAgain} onDownloadSelected={(items) => { setTrayOpen(false); setRetryNames(undefined); setBatchItems(items); }} undo={undo} onUndo={undoDismiss} onClose={() => setTrayOpen(false)} onPick={pickFile} onPickStream={(item) => { setTrayOpen(false); pickTrayStream(item); }} />
+      <FoundTray key={page?.documentId ?? activeId} tab={activeId} visible={trayOpen} items={found} playingIds={playing} refused={data.refusedDevices} userAgent={page?.userAgent ?? ''} onRemove={removeOne} onClear={clearAll} onOpenTransfer={openTransfer} onScanAgain={scanAgain} onDownloadSelected={(items) => { setTrayOpen(false); setRetryNames(undefined); setBatchItems(items); }} undo={undo} onUndo={undoDismiss} onClose={() => setTrayOpen(false)} onPick={pickFile} onPickStream={(item) => { setTrayOpen(false); pickTrayStream(item); }} />
       <BatchSheet items={batchItems} page={page ? { url: page.url, title: page.title, userAgent: page.userAgent } : null} onClose={() => setBatchItems(null)} names={retryNames} onStart={(items, queued, names, to, accepted) => void runBatchFor(items, queued, names, to, [], accepted)} />
       <FoundDownloadSheet target={target} onClose={() => setTarget(null)} onStream={(t, kind, allowLan) => { setTarget(null); openStreamFor(t.url, kind, { pageUrl: t.pageUrl, pageTitle: t.pageTitle ?? '', referer: t.referer, noReferer: t.noReferer, userAgent: t.userAgent, allowLan }); }} onView={openTransfer} relink={relink.target} onRelinkDone={relink.end} />
 

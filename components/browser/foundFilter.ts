@@ -8,18 +8,6 @@ import { formatBytes } from '../../constants/format.ts';
 import { hostOf } from '../../utils/browserUrl.ts';
 import { foundStreamItemName, stripSiteSuffix, usablePageTitle, usablePlayerTitle } from './defaultName.ts';
 
-export type FoundFilter = 'all' | FoundKind;
-
-const FILTER_ORDER: readonly FoundFilter[] = ['all', 'video', 'audio', 'image', 'document', 'other'];
-export const FILTER_LABEL: Record<FoundFilter, string> = {
-  all: 'All',
-  video: 'Video',
-  audio: 'Audio',
-  image: 'Image',
-  document: 'Document',
-  other: 'Other',
-};
-
 const MAX_FOUND = 500;
 const INSTALLER_EXT = new Set(['apk', 'exe', 'msi', 'dmg', 'bat', 'cmd', 'scr']);
 
@@ -142,62 +130,6 @@ export function mergeFound(
   return next.length > MAX_FOUND ? next.slice(next.length - MAX_FOUND) : next;
 }
 
-export function countByKind(items: readonly FoundItem[]): Record<FoundFilter, number> {
-  const counts: Record<FoundFilter, number> = { all: items.length, video: 0, audio: 0, image: 0, document: 0, other: 0 };
-  for (const i of items) counts[i.kind]++;
-  return counts;
-}
-
-/** All, plus every kind that has at least one item. */
-export function visibleFilters(counts: Record<FoundFilter, number>): FoundFilter[] {
-  return FILTER_ORDER.filter((f) => f === 'all' || counts[f] > 0);
-}
-
-/** A filter with no items falls back to All. */
-export function effectiveFilter(filter: FoundFilter, counts: Record<FoundFilter, number>): FoundFilter {
-  return filter === 'all' || counts[filter] > 0 ? filter : 'all';
-}
-
-/** The chip a page opens on: Video when it has a video, otherwise All. */
-export function defaultFilter(counts: Record<FoundFilter, number>): FoundFilter {
-  return counts.video > 0 ? 'video' : 'all';
-}
-
-/** Identifies the page the list belongs to (the first item's document, #fragment ignored). '' for an empty list. */
-export function pageKeyOf(items: readonly FoundItem[]): string {
-  return items.length ? documentOf(items[0].pageUrl) : '';
-}
-
-/** The user's filter pick, kept only while the page is the one they picked it on. */
-export function chosenFilter(choice: { key: string; filter: FoundFilter } | null, pageKey: string): FoundFilter | null {
-  return choice && choice.key === pageKey ? choice.filter : null;
-}
-
-const SECOND_LEVEL = new Set(['co', 'com', 'org', 'net', 'ac', 'gov', 'edu']);
-
-/** The site's own host without subdomains ("video.example.co.uk" gives "example.co.uk"). A short heuristic, not a suffix list. */
-function registrableHost(url: string): string {
-  const host = hostOf(url);
-  if (!host || /^[\d.]+$/.test(host) || host.startsWith('[')) return host;
-  const labels = host.split('.');
-  if (labels.length <= 2) return host;
-  const tld = labels[labels.length - 1];
-  const keep = tld.length === 2 && SECOND_LEVEL.has(labels[labels.length - 2]) ? 3 : 2;
-  return labels.slice(-keep).join('.');
-}
-
-/** The line that says where a file came from: the page title, else the site's host. Never the CDN host. */
-export function sourceLabel(item: Pick<FoundItem, 'pageTitle' | 'pageUrl'>, name?: string): string {
-  const title = item.pageTitle?.trim() ?? '';
-  // A row already named after the page says it once: the line then says which site it is.
-  if (title && name) {
-    const stem = name.replace(/\.[A-Za-z0-9]{1,5}$/, '').trim().toLowerCase();
-    const clean = stripSiteSuffix(usablePageTitle(title, item.pageUrl), item.pageUrl).toLowerCase();
-    if (stem && (stem === title.toLowerCase() || stem === clean || name.toLowerCase() === clean)) return registrableHost(item.pageUrl);
-  }
-  return title || registrableHost(item.pageUrl);
-}
-
 const SMALL_MEDIA_BYTES = 1024 * 1024;
 const SMALL_IMAGE_BYTES = 50 * 1024;
 
@@ -265,18 +197,6 @@ export function dedupeByUrl(items: readonly FoundItem[]): FoundItem[] {
     out.push(item);
   }
   return out.length === items.length ? (items as FoundItem[]) : out;
-}
-
-/** Filters and orders for display: largest first for every kind (unknown size last), then newest. */
-export function sortFound(items: readonly FoundItem[], filter: FoundFilter): FoundItem[] {
-  const indexed = items.map((item, index) => ({ item, index })).filter((x) => filter === 'all' || x.item.kind === filter);
-  indexed.sort((a, b) => {
-    const sa = a.item.size ?? -1;
-    const sb = b.item.size ?? -1;
-    if (sa !== sb) return sb - sa;
-    return b.index - a.index;
-  });
-  return indexed.map((x) => x.item);
 }
 
 export function isInstaller(item: Pick<FoundItem, 'ext' | 'name'> & { mime?: string | null }): boolean {
@@ -462,14 +382,20 @@ export function foundSizeLabel({ size, estimate = false }: { size?: number | nul
   return `${estimate ? '~' : ''}${formatBytes(size)}`;
 }
 
-/** The quality when known ("1080p"), else the type ("HLS", "MP4"), else null. */
-export function foundDetail(item: Pick<FoundItem, 'stream' | 'height' | 'ext' | 'name' | 'kind' | 'mime'>): string | null {
-  if (item.height) return `${item.height}p`;
+/** A file's format: "HLS", "DASH", "MP4", or null. */
+export function foundFormat(item: Pick<FoundItem, 'stream' | 'ext' | 'name' | 'kind' | 'mime'>): string | null {
   const tag = streamTag(item);
   if (tag) return tag;
   const videoExt = item.kind === 'video' ? tokenVideoExtension(item.name, item.mime) : null;
   const ext = (videoExt ?? item.ext)?.replace(/^\./, '').trim();
   return ext ? ext.toUpperCase() : null;
+}
+
+/** A picture's dimensions, a video's quality ("1080p") when known, else the format. */
+export function foundDetail(item: Pick<FoundItem, 'stream' | 'height' | 'ext' | 'name' | 'kind' | 'mime'> & { width?: number | null }): string | null {
+  if (item.kind === 'image' && item.width && item.height) return `${item.width} × ${item.height}`;
+  if (item.height) return `${item.height}p`;
+  return foundFormat(item);
 }
 
 const MEDIA_URL_RE = /^(https?):\/\/([^/?#]*)([^?#]*)(\?[^#]*)?(#.*)?$/i;
