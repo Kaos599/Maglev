@@ -23,20 +23,41 @@ export function onLeave(app: Ears, left: () => void, onWindowFocus: WindowFocus)
 /** How long the phone's own unlock screen may take to go away after it was answered. */
 const BACK_MS = 2000;
 
+type Watch = { focused: boolean; changed?: () => void; stop(): void };
+
+/** Follows the focus of the window from a tap on, for an answer that is still on its way. The tap itself had the focus. */
+export function watchFocus(onWindowFocus: WindowFocus): Watch {
+  const watch: Watch = { focused: true, stop: () => {} };
+  watch.stop = onWindowFocus((focused) => {
+    watch.focused = focused;
+    watch.changed?.();
+  });
+  return watch;
+}
+
 /**
  * Whether Maglev is in front, for an answer with a password in it. On Android 10 and older the unlock is a screen of the
- * phone, and its answer can come a moment before Maglev is in front again, so that moment is waited for. False when the
- * person went somewhere else: the answer is out of date once they are back.
+ * phone, and its answer can come a moment before Maglev is in front again, so that moment is waited for. So is the focus,
+ * with `watch`: the unlock had it, and whoever opens the recent apps right after the unlock leaves Maglev "active" without
+ * it. False when the person went somewhere else: the answer is out of date once they are back.
  */
-export function backInFront(app: App, now: () => number = Date.now): Promise<boolean> {
-  if (app.currentState === 'active') return Promise.resolve(true);
+export function backInFront(app: App, now: () => number = Date.now, watch?: Watch): Promise<boolean> {
+  let active = app.currentState === 'active';
+  const here = () => active && watch?.focused !== false;
+  if (here()) return Promise.resolve(true);
   const since = now();
   return new Promise((resolve) => {
     // No timer: Android stops them while Maglev is behind.
-    const sub = app.addEventListener('change', (state) => {
-      if (state !== 'active') return;
+    const look = () => {
+      if (!here()) return;
       sub.remove();
+      if (watch) watch.changed = undefined;
       resolve(now() - since < BACK_MS);
+    };
+    const sub = app.addEventListener('change', (state) => {
+      active = state === 'active';
+      look();
     });
+    if (watch) watch.changed = look;
   });
 }

@@ -755,7 +755,7 @@ function check(name, fn) {
   });
   check('an answer that arrives after Maglev was left is not shown, and the phone\'s own unlock screen is no leave', () => {
     assert.deepEqual(front, { there: true, soon: true, left: 0, late: false });
-    assert(/backInFront\(AppState\)/.test(read('utils/passwords/useSecret.ts')) && /backInFront\(AppState\)/.test(read('app/settings/passwords-entry.tsx')));
+    assert(/backInFront\(AppState, Date\.now, watch\)/.test(read('utils/passwords/useSecret.ts')) && /backInFront\(AppState\)/.test(read('app/settings/passwords-entry.tsx')));
   });
   check('the Edit page empties its password box when Maglev leaves the front, says so, and keeps no second copy', () => {
     const entry = read('app/settings/passwords-entry.tsx');
