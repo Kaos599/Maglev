@@ -61,7 +61,7 @@ async function main() {
     const { renderToString } = lib('react-dom/server');
     const { getStateFromPath } = lib('expo-router/build/fork/getStateFromPath.js');
     const { resolveHref } = lib('expo-router/build/link/href.js');
-    const { Route } = lib('expo-router/build/Route.js');
+    const { LocalRouteParamsContext } = lib('expo-router/build/Route.js');
     const { useLocalSearchParams } = lib('expo-router/build/hooks/useLocalSearchParams.js');
     const { useRoute } = lib('expo-router/build/react-navigation/core/useRoute.js');
     const { NavigationRouteContext } = lib('expo-router/build/react-navigation/core/NavigationProvider.js');
@@ -75,7 +75,7 @@ async function main() {
         return null;
       };
       const h = React.createElement;
-      renderToString(h(NavigationRouteContext.Provider, { value: route }, h(Route, { node: null, params: route.params }, h(Screen))));
+      renderToString(h(NavigationRouteContext.Provider, { value: route }, h(LocalRouteParamsContext.Provider, { value: route.params }, h(Screen))));
       return got;
     };
     for (const url of [SIGNED_OUT, 'https://x.test/a%20b?sig=ab%2Bc%3D&n=100%25', 'magnet:?xt=urn:btih:abc&dn=A%26B&tr=https%3A%2F%2Ft.test%2Fa%3Fkey%3D1%262']) {
@@ -100,6 +100,37 @@ async function main() {
       '../utils/linkBatch': { isSafeShareId: () => true },
     });
     const go = (p) => redirectSystemPath({ path: p, initial: false });
+    // The router's own way from an address to a screen's parameters: what redirectSystemPath returns goes through
+    // extractExpoPathFromURL, which decodes twice whatever still has a scheme in front.
+    const lib = (p) => require(path.join(root, 'node_modules', p));
+    const Module = require('module');
+    const realLoad = Module._load;
+    // expo-linking needs the app around it. The one function used here only unwraps the address of a development launcher.
+    Module._load = function (id, ...rest) { return id === 'expo-linking' ? { unwrapDevLaunchURL: (u) => u } : realLoad.call(this, id, ...rest); };
+    const { extractExpoPathFromURL } = lib('expo-router/build/fork/extractPathFromURL.js');
+    const { getStateFromPath } = lib('expo-router/build/fork/getStateFromPath.js');
+    const arrives = (address) => {
+      const screens = Object.fromEntries(['add-download', 'add-torrent', 'download-options', 'choose-videos', 'search'].map((n) => [n, n]));
+      const sent = extractExpoPathFromURL([], go(address));
+      const route = getStateFromPath(sent.startsWith('/') ? sent : `/${sent}`, { screens })?.routes[0];
+      return { name: route?.name, params: { ...route?.params } };
+    };
+    const only = (address, name, params) => {
+      const got = arrives(address);
+      check(`${address.slice(0, 60)} arrives as it was sent`, got.name === name && JSON.stringify(got.params) === JSON.stringify(params), got);
+    };
+    const kept = ['https://x.test/v?id=1&sig=ab%2Bc%3D&k=2', 'https://www.youtube.com/watch?v=abc&list=PL1&index=3', SIGNED_OUT, 'https://x.test/a%20b?q=100%25#part'];
+    for (const link of kept) for (const screen of ['download-options', 'choose-videos', 'add-download']) only(`maglev://${screen}?url=${encodeURIComponent(link)}`, screen, { url: link });
+    const magnet = 'magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=A%26B&tr=https%3A%2F%2Ft.test%2Fa%3Fkey%3D1';
+    only(`maglev://add-torrent?source=${encodeURIComponent(magnet)}`, 'add-torrent', { source: magnet });
+    // Parameters hidden inside a value stay inside it, so a web page can't claim to be a share, whatever scheme it uses.
+    for (const scheme of ['maglev://', 'maglev:///', 'MAGLEV://', 'maglev://///', 'com.maglev://', '']) {
+      only(`${scheme}add-download?url=http%3A%2F%2F192.168.1.1%2Fx%3Fa%3D1%26from%3Dshare`, 'add-download', { url: 'http://192.168.1.1/x?a=1&from=share' });
+      only(`${scheme}add-download?url=https%3A%2F%2Fx.test%2Fa&from=share`, 'add-download', { url: 'https://x.test/a' });
+    }
+    only('maglev://add-torrent?source=abc%26repick%3Dqueue', 'add-torrent', { source: 'abc&repick=queue' });
+    only('maglev://download-options?url=abc%26signInTicket%3Dx', 'download-options', { url: 'abc&signInTicket=x' });
+    check('a route with no query starts with a slash', go('maglev://settings/updates') === '/settings/updates' && go('maglev://free-space') === '/free-space');
     const url = (route) => new URL(route, 'file:').searchParams.get('url');
     check('a link with a raw space opens Add a link whole', go(SIGNED).startsWith('/add-download?') && url(go(SIGNED)) === SIGNED_OUT, go(SIGNED));
     check('a link with no space is not touched', url(go(SIGNED_OUT)) === SIGNED_OUT);

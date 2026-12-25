@@ -213,6 +213,16 @@ export function appPath(path: string): string {
 }
 
 /**
+ * The same address as a plain route, for what `redirectSystemPath` returns: one leading slash and no scheme, whichever
+ * scheme it came with. expo-router leaves a route alone, but with a scheme in front it decodes every value twice and
+ * writes it back unescaped (expo-router build/fork/extractPathFromURL.js `fromDeepLink`). A link was cut there at its
+ * first `&`, and what followed became parameters of the screen, after the checks here had passed them as part of a link.
+ */
+export function plainRoute(path: string): string {
+  return `/${appPath(path).replace(/^[a-z][a-z0-9+.-]*:/i, '').replace(/^\/+/, '')}`;
+}
+
+/**
  * `maglev://browser?url=` arrives as a router path. It opens that http(s) page in a new tab, like any browser
  * opening a link, so "Find videos on this page" must load
  * the page, not a blank tab with the address filled in). Only `url` is read; every other parameter is dropped.

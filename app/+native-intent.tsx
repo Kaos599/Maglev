@@ -8,7 +8,7 @@
 import { isRepickHandoff, takeStartLink } from '../utils/shareHandoff';
 import { settingsStore } from '../modules/maglev-engine/src/MaglevSettingsStore';
 import { parsePackedShare, setShareQueue } from '../utils/shareQueue';
-import { appPath, browserIntentRoute } from '../utils/browserUrl';
+import { appPath, browserIntentRoute, plainRoute } from '../utils/browserUrl';
 import { visibleTabs } from '../components/tabs/tabPrefs';
 import { getTabPrefs } from '../components/tabs/tabPrefsStore';
 import { shareBrowserRoute } from '../utils/browser/shareRoute';
@@ -83,7 +83,8 @@ export function redirectSystemPath({ path, initial }: { path: string; initial: b
     // A web page can send a maglev:// link, so every `signIn…` parameter goes too, except the ticket Kotlin issued
     // (it opens the sign-in tab; a page can't make one).
     // A repick request is accepted only from the native one-shot store above.
-    const safePath = stripSignInParams(stripShareMarker(path));
+    // Always a plain route: with maglev:// still in front the router would decode the values again and split a link at its &.
+    const safePath = plainRoute(stripSignInParams(stripShareMarker(given)));
     const q = safePath.indexOf('?');
     if (q < 0) return safePath;
     const hash = safePath.indexOf('#', q);

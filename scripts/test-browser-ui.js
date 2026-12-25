@@ -243,7 +243,7 @@ async function main() {
       '\nredirectSystemPath', { ...u, ...link, ...await import('../utils/signIn.ts'), parsePackedShare: () => null });
     const live = pick(video);
     const raw = 'maglev://add-download?url=' + encodeURIComponent(video) + '&from=share&%66rom=' + live.from + '&from=add-torrent';
-    const external = Object.fromEntries(new URL(redirect({ path: raw, initial: false })).searchParams);
+    const external = Object.fromEntries(new URL(redirect({ path: raw, initial: false }), 'file:').searchParams);
     check('external link strips even a live Files marker and duplicated share markers',
       !external.from && external.url === video && !(await open(external)).reads.length);
     check('genuine share and Add torrent still submit', (await open({ url: video, from: 'share' })).reads.length === 1 &&
