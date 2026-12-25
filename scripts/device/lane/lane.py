@@ -1440,8 +1440,9 @@ def use_folder(p, picker, lane):
     p.wait(lambda: p.front() == PKG, 20, 'return to Maglev')
 
 
-def sd_card(run):
-    """Save to an SD card, pull it out, put it back"""
+@contextlib.contextmanager
+def a_card(run):
+    """Puts a virtual SD card with a folder Lane in the phone; gives its volume and its name under /storage."""
     p = run.phone
     if 'set-virtual-disk' not in p.sh('sm 2>&1'):
         raise Skipped('this Android has no virtual SD card')
@@ -1459,10 +1460,16 @@ def sd_card(run):
         p.step('card %s at %s, %s KB free' % (name, uuid, room[-1] if room else '?'))
         if not room or int(room[-1]) < 1000 * KB:
             raise Skipped('the virtual card has %s KB free, too little beside the 500 MB Maglev keeps free' % (room[-1] if room else 'an unknown number of'))
-        run.part('card', on_the_card, name, uuid)
-        run.part('card gone before the link', link_without_the_card, name)
+        yield name, uuid
     finally:
         p.sh('sm set-virtual-disk false')
+
+
+def sd_card(run):
+    """Save to an SD card, pull it out, put it back"""
+    with a_card(run) as (name, uuid):
+        run.part('card', on_the_card, name, uuid)
+        run.part('card gone before the link', link_without_the_card, name)
 
 
 def on_the_card(run, volume, uuid):
@@ -8198,7 +8205,259 @@ def plain_add_closes(run):
         run.note('this emulator answers too slowly to tell whether a plain add closes in under a second; ' + detail)
 
 
-SCENARIOS = {'a': first_run, 'b': pause_kill_resume, 'c': start_over_ignoring_ranges, 'd': keep_both, 'e': reboot_in_the_middle,
+class HalfPeers:
+    """Two people in a torrent, each with one half of it. Together they give the phone everything; once it is whole, each
+    still needs the other half, so the phone has to share. What it sends is checked against the torrent."""
+    PIECE = 64 * KB
+
+    def __init__(self, server, name, body, rate):
+        self.name, self.body, self.rate, self.sent, self.got, self.bad = name, body, rate, 0, 0, 0
+        self.pieces = (len(body) + self.PIECE - 1) // self.PIECE
+        self.hash = hashlib.sha1(bencode(torrent_info(name, body, True))).digest()
+        self.ports = [self.listen(half) for half in (0, 1)]
+        peers = [{'ip': '10.0.2.2', 'port': port, 'peer id': b'-LN0001-%012d' % port} for port in self.ports]
+        tracker = '/announce-' + name
+        server.pages[tracker] = ('text/plain', bencode({'interval': 30, 'peers': peers}))
+        server.pages['/t/%s.torrent' % name] = ('application/x-bittorrent', torrent(name, body, [server.base + tracker], private=True))
+        self.link = '%s/t/%s.torrent' % (server.base, name)
+
+    def has(self, half, piece):
+        return (piece < self.pieces // 2) == (half == 0)
+
+    def listen(self, half):
+        s = socket.socket()
+        s.bind(('127.0.0.1', 0))
+        s.listen(8)
+
+        def accept():
+            while True:
+                threading.Thread(target=self.talk, args=(s.accept()[0], half), daemon=True).start()
+        threading.Thread(target=accept, daemon=True).start()
+        return s.getsockname()[1]
+
+    def talk(self, c, half):
+        def read(n):
+            out = b''
+            while len(out) < n:
+                more = c.recv(n - len(out))
+                if not more:
+                    raise ConnectionError
+                out += more
+            return out
+
+        def send(kind, data=b''):
+            c.sendall(struct.pack('>IB', 1 + len(data), kind) + data)
+        try:
+            if read(20) != b'\x13BitTorrent protocol':
+                return  # An encrypted hello: the phone tries again in the clear.
+            read(8)
+            if read(20) != self.hash:
+                return
+            read(20)
+            c.sendall(b'\x13BitTorrent protocol' + bytes(8) + self.hash + b'-LN0001-%012d' % (half + 1))
+            bits = bytearray((self.pieces + 7) // 8)
+            for i in range(self.pieces):
+                if self.has(half, i):
+                    bits[i // 8] |= 128 >> i % 8
+            send(5, bytes(bits))
+            send(1)
+            send(2)
+            wanted = [i for i in range(self.pieces) if not self.has(half, i)][:: max(1, self.pieces // 40)]
+            open_to_us, have, asked = False, set(), False
+            while True:
+                size = struct.unpack('>I', read(4))[0]
+                if not size:
+                    continue
+                message = read(size)
+                kind, data = message[0], message[1:]
+                if kind == 1:
+                    open_to_us = True
+                elif kind == 4:
+                    have.add(struct.unpack('>I', data)[0])
+                elif kind == 5:
+                    have |= {i for i in range(self.pieces) if data[i // 8] & 128 >> i % 8}
+                elif kind == 6:
+                    index, begin, length = struct.unpack('>III', data)
+                    at = index * self.PIECE + begin
+                    self.sent += length
+                    send(7, data[:8] + self.body[at:at + length])
+                    if self.rate:
+                        time.sleep(length / self.rate)
+                elif kind == 7:
+                    index, begin = struct.unpack('>II', data[:8])
+                    at = index * self.PIECE + begin
+                    self.got += len(data) - 8
+                    self.bad += self.body[at:at + len(data) - 8] != data[8:]
+                if open_to_us and not asked and len(have) == self.pieces:
+                    asked = True
+                    for i in wanted:
+                        send(6, struct.pack('>III', i, 0, min(16 * KB, len(self.body) - i * self.PIECE)))
+        except (OSError, ConnectionError, struct.error):
+            pass
+        finally:
+            c.close()
+
+
+@contextlib.contextmanager
+def watched_space(p, size, where='/data'):
+    """Measures free space once a second. The answer's 'peak' is the most that was used at once, in parts of size."""
+    def free():
+        said = p.sh('stat -f -c "%a %S" ' + where).split()
+        return int(said[0]) * int(said[1]) if len(said) == 2 and said[0].isdigit() else None
+    out, done = {'low': None, 'before': free()}, threading.Event()
+
+    def look():
+        while not done.wait(1):
+            now = free()
+            if now is not None:
+                out['low'] = min(now, out['low'] or now)
+    t = threading.Thread(target=look, daemon=True)
+    t.start()
+    try:
+        yield out
+    finally:
+        done.set()
+        t.join(20)
+        out['peak'] = (out['before'] - (out['low'] or out['before'])) / size
+
+
+ALL_FILES = 'appops set %s MANAGE_EXTERNAL_STORAGE ' % PKG
+
+
+def one_copy(run):
+    """One copy in a picked folder: with all files access, without it, and when it is taken away"""
+    p = run.phone
+    if p.api < 30:
+        raise Skipped('Android 10 and older has no all files access')
+    p.sh(ALL_FILES + 'default')
+    p.sh('mkdir -p /sdcard/Torrents')
+    p.ready()
+    p.action('open', {'route': '/settings/storage'})
+    p.tap(re.compile('^Change folder$'))
+    pick_own_folder(p, 'Torrents')
+    p.wait(lambda: p.front() == PKG, 20, 'return to Maglev')
+    if p.find(re.compile('^Not now$')):
+        p.tap(re.compile('^Not now$'))
+    try:
+        run.part('no access', one_copy_refused)
+        # The same folder, not picked again: what people who come from 1.7 have.
+        p.sh(ALL_FILES + 'allow')
+        run.part('torrent', one_copy_torrent)
+        run.part('link', one_copy_link)
+        run.part('access taken away', access_taken)
+        run.part('card', one_copy_card)
+    finally:
+        p.sh(ALL_FILES + 'default')
+
+
+def staged_kb(p):
+    said = p.sh('su 0 du -sk /data/media/0/Android/data/%s/files/Download/Staging' % PKG).split()
+    return int(said[0]) if said and said[0].isdigit() else 0
+
+
+def sha_in(p, folder, name):
+    said = p.sh('su 0 sha256sum %s/%s' % (folder, name), timeout=120).split()
+    return said[0] if said else ''
+
+
+OWN = '/data/media/0/Torrents'
+
+
+def one_copy_refused(run):
+    p = run.phone
+    f = run.server.add('one-refused.bin', 60 * MB, rate=8 * MB)
+    with watched_space(p, f.size) as space:
+        p.add_link(run.server.url(f))
+        p.wait_row(lambda d: d['state'] == 'finished', 120, 'finished ' + f.name, name=f.name)
+        whole = p.wait(lambda: sha_in(p, OWN, f.name) == f.sha256(), 90, 'the copy', every=3)
+    run.check(whole, 'without the access the download still ends whole in the picked folder')
+    run.note('without the access the peak was %.2f copies' % space['peak'])
+
+
+def one_copy_torrent(run):
+    p, body = run.phone, file_bytes('one-copy', 0, 300 * MB)
+    peers = HalfPeers(run.server, 'one-copy.bin', body, 6 * MB)
+    want = hashlib.sha256(body).hexdigest()
+    p.ready()
+    before = staged_kb(p)
+    with watched_space(p, len(body)) as space:
+        p.action('add_torrent', {'source': peers.link}, must=False)
+        p.wait(lambda: peers.sent > 100 * MB, 120, 'a third of the torrent')
+        p.sh('am force-stop ' + PKG)
+        p.step('killed after %d MB' % (peers.sent // MB))
+        p.ready()
+        p.wait_row(lambda d: (d.get('progress') or 0) >= 1 or d['state'] in ('seeding', 'finished'), 240, 'whole torrent', name='one-copy.bin')
+        time.sleep(10)
+    run.check(space['peak'] < 1.15, 'a torrent takes one copy of space', 'peak %.2f copies' % space['peak'])
+    run.check(staged_kb(p) <= before + 1024, 'nothing is left in Maglev\'s own folder', '%s KB, before %s KB' % (staged_kb(p), before))
+    run.check(sha_in(p, OWN, 'one-copy.bin') == want, 'the torrent in the picked folder is whole')
+    run.check(peers.sent < 1.25 * len(body), 'a kill does not start it over', '%d MB sent for 300 MB' % (peers.sent // MB))
+    shared = p.wait(lambda: peers.got > 0, 150, 'a piece from the phone', every=3)
+    run.check(shared and not peers.bad, 'it shares from the saved file', '%d KB, %d wrong' % (peers.got // KB, peers.bad))
+
+
+def one_copy_link(run):
+    p = run.phone
+    f = run.server.add('one-link.bin', 200 * MB, rate=8 * MB)
+    p.ready()
+    before = staged_kb(p)
+    with watched_space(p, f.size) as space:
+        p.add_link(run.server.url(f))
+        p.wait_row(lambda d: d['state'] == 'finished', 180, 'finished ' + f.name, name=f.name)
+        time.sleep(8)
+    run.check(space['peak'] < 1.15, 'a link takes one copy of space', 'peak %.2f copies' % space['peak'])
+    run.check(sha_in(p, OWN, f.name) == f.sha256(), 'the link in the picked folder is whole')
+    run.check(staged_kb(p) <= before + 1024, 'the link left nothing in Maglev\'s own folder')
+
+
+def access_taken(run):
+    p, body = run.phone, file_bytes('one-taken', 0, 120 * MB)
+    peers = HalfPeers(run.server, 'one-taken.bin', body, 1500 * KB)
+    f = run.server.add('one-taken-link.bin', 60 * MB, rate=1 * MB)
+    size = lambda name: p.sh('su 0 sh -c %s' % shlex.quote('stat -c %%s %s/%s* | sort -n | tail -n 1' % (OWN, name))).strip()
+    p.ready()
+    p.action('add_torrent', {'source': peers.link}, must=False)
+    p.add_link(run.server.url(f))
+    run.sent(f, 10 * MB, 60)
+    p.wait(lambda: peers.sent > 30 * MB, 90, 'a quarter of the torrent')
+    p.sh(ALL_FILES + 'deny')
+    time.sleep(5)
+    held = {name: size(name) for name in ('one-taken.bin', 'one-taken-link.bin')}
+    p.ready()
+    given = peers.sent
+    time.sleep(25)
+    p.shot('access taken away')
+    rows = {name: p.row(name=name) for name in held}
+    run.note('without the access: %s' % {name: brief(d) if d else None for name, d in rows.items()})
+    run.check(all(rows.values()), 'both downloads stay in the list')
+    run.check((rows['one-taken.bin'] or {}).get('health') == 'storage_unavailable', 'the torrent says its folder can\'t be used')
+    run.check(peers.sent - given < 2 * MB, 'nothing is fetched again meanwhile', '%d KB' % ((peers.sent - given) // KB))
+    run.check({name: size(name) for name in held} == held, 'both files are untouched', str(held))
+    p.sh(ALL_FILES + 'allow')
+    p.ready()
+    p.wait(lambda: sha_in(p, OWN, 'one-taken.bin') == hashlib.sha256(body).hexdigest(), 180, 'whole torrent after the access came back', every=4)
+    run.check(peers.sent < 1.3 * len(body), 'the torrent went on where it was', '%d MB sent for 120 MB' % (peers.sent // MB))
+    d = p.row(name='one-taken-link.bin')
+    if d and d['state'] == 'error':
+        p.action('transfer', {'id': d['id'], 'op': 'retry'}, must=False)
+    run.check(p.wait(lambda: sha_in(p, OWN, f.name) == f.sha256(), 120, 'whole link', every=4), 'the link ends whole')
+
+
+def one_copy_card(run):
+    p = run.phone
+    with a_card(run) as (_, uuid):
+        p.ready()
+        card_folder(p)
+        f, before = run.server.add('one-card.bin', 60 * MB, rate=6 * MB), staged_kb(p)
+        with watched_space(p, f.size) as phone_space:
+            p.add_link(run.server.url(f))
+            p.wait_row(lambda d: d['state'] == 'finished', 120, 'finished ' + f.name, name=f.name)
+        run.check(phone_space['peak'] < 0.3, 'a download to a card takes no room on the phone', 'peak %.2f copies' % phone_space['peak'])
+        run.check(staged_kb(p) <= before + 1024, 'nothing of it is in Maglev\'s own folder')
+        run.check(sha_in(p, '/mnt/media_rw/%s/Lane' % uuid, f.name) == f.sha256(), 'the file on the card is whole')
+
+
+SCENARIOS = {'1c': one_copy, 'a': first_run, 'b': pause_kill_resume, 'c': start_over_ignoring_ranges, 'd': keep_both, 'e': reboot_in_the_middle,
              'f': open_folder, 'g': sd_card, 'h': large_text, 'i': browser_media, 'j': private_trackers, 'k': pictures,
              'l': tab_names, 'm': files_list, 'n': links_with_a_space, 'o': five_hundred, 'p': video_pages,
              'q': link_hand_offs, 'r': update_from_old, 's': found_button,
