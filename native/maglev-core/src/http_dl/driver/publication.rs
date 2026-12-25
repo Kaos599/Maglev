@@ -89,10 +89,11 @@ pub(super) fn has_record(r: &super::DlRecord) -> bool {
 }
 
 /// A part with bytes in it whose record should be there and isn't. A server that can't go on from the middle never gets a
-/// record, so its part is not one of these.
+/// record, so its part is not one of these, nor is one it started before it could (`unrecorded`).
 pub(super) fn lost_its_record(r: &super::DlRecord) -> bool {
     let folder = Path::new(&r.folder);
     r.part_identity.is_some()
+        && !(r.unrecorded && r.part_created && is_recorded(r))
         && super::can_resume(r.resumable, r.validator.as_deref(), r.size)
         && super::part_path(folder, &r.name).symlink_metadata().is_ok_and(|m| m.len() > 0)
         && super::Sidecar::load(&super::sidecar_path(folder, &r.name)).is_none()

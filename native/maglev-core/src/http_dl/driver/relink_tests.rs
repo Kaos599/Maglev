@@ -3126,6 +3126,33 @@ async fn a_kept_copy_sent_to_another_mirror_still_ends() {
     }
 }
 
+// No record was ever made for this part, so none was lost: it is this download's to start again in, under its own name.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_server_that_learns_to_continue_leaves_no_second_part() {
+    for kept in [false, true] {
+        let (dir, port) = (tmp("learns-ranges"), serve().await);
+        let d = build(&dir, &[]);
+        put(&d, &dir, port, State::Downloading);
+        std::fs::remove_file(part_path(&dir, "a.bin")).unwrap();
+        d.update("dl_a", |r, _| {
+            r.url = format!("http://127.0.0.1:{port}/same.bin");
+            r.resumable = false;
+            r.held = 0;
+            r.keep_started = kept;
+        });
+        let (file, _) = d.prepare_part("dl_a").unwrap();
+        write_all_at(&file, &[7; 1000], 0).unwrap();
+        drop(file);
+        d.update("dl_a", |r, _| { r.held = 1000; r.state = State::Error(DlError::Network); });
+        d.retry("dl_a").unwrap();
+        let r = ended(&d).await;
+        assert_eq!((r.state, r.name.as_str()), (State::Finished, "a.bin"), "kept={kept} {:?}", r.error);
+        assert_eq!(std::fs::read(dir.join("a.bin")).unwrap(), vec![7; LEN], "kept={kept}");
+        assert!(!part_path(&dir, "a.bin").exists(), "kept={kept}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
 /// FAT and exFAT give a file another number when the card is put back.
 fn put_back_in(slot: &Path) -> publication::Identity {
     let (pinned, copy) = (slot.join("part"), slot.join("copy"));

@@ -215,7 +215,7 @@ impl Downloads {
     /// different, unusable record and silently fall back to offset zero.
     pub(super) fn kept_checkpoint(r: &DlRecord) -> Result<Option<Sidecar>, ()> {
         let Some(sc) = Self::owned_checkpoint(r)? else {
-            return if r.held == 0 || !can_resume(r.resumable, r.validator.as_deref(), r.size) {
+            return if r.held == 0 || r.unrecorded || !can_resume(r.resumable, r.validator.as_deref(), r.size) {
                 Ok(None)
             } else {
                 Err(())

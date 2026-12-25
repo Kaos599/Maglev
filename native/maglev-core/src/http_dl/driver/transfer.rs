@@ -920,7 +920,8 @@ impl Downloads {
         // Skipped when the download was removed meanwhile (see `flush_side`).
         let saved = self.update_side(id, |r, _| {
             r.held = 0;
-            if !resumes && !stale { return Ok(()); }
+            r.unrecorded = !resumes && !stale;
+            if r.unrecorded { return Ok(()); }
             if r.keep_started { zero.origin = Self::keep_stamp(r, &zero.segments); }
             zero.save(path)
         });
@@ -1000,6 +1001,7 @@ impl Downloads {
             sc.set_single_pos(held);
             // Skipped when the download was removed meanwhile (see `flush_side`).
             self.update_side(id, |r, _| {
+                r.unrecorded = false;
                 if r.keep_started { sc.origin = Self::keep_stamp(r, &sc.segments); }
                 let _ = sc.save(&side_path);
             });
