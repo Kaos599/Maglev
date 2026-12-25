@@ -1231,6 +1231,57 @@ async fn a_link_that_only_the_bytes_can_prove_is_compared_before_it_is_taken() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_part_file_that_cannot_be_read_is_no_reason_to_add_the_download_again() {
+    /// Asks for the bytes with a saved password, or with the link once more after the site has stopped asking.
+    async fn said(d: &Arc<Downloads>, id: &str, port: u16, by_link: bool) -> Result<(), EngineError> {
+        if by_link {
+            let link = link_of(d, id).0;
+            return d.refresh_url(id, &link, "{}").await;
+        }
+        answer(d, id, port, PASSWORD).await.map(|_| ())
+    }
+    for by_link in [false, true] {
+        for (tag, token) in [("unread", "Two"), ("unread-whole", NO_RANGES)] {
+            let tag = &format!("{tag}-{by_link}");
+            let dir = tmpdir(tag);
+            let (port, asks, d, id) = given_a_bare_link(&dir, &format!("ts=1700000000&token={token}")).await;
+            if by_link {
+                *asks.lock() = Asks::Nobody;
+            }
+            let before = (shown(&d, &id), link_of(&d, &id));
+            let home = d.update(&id, |r, _| r.folder.clone()).unwrap();
+            // The card is out: nothing on it can be seen, and all of it is back with the card.
+            d.update(&id, |r, _| r.folder = "/storage/0A1B-2C3D/Download/Maglev".into());
+            let e = said(&d, &id, port, by_link).await.unwrap_err();
+            assert_eq!((e.code, e.message), (ErrorCode::StorageUnavailable, error_message(DlError::StorageUnavailable, None)), "{tag}");
+            d.update(&id, |r, _| r.folder = home.clone());
+            // Something is there and can't be read.
+            let part = part_path(&dir, "a.bin");
+            std::fs::remove_file(&part).unwrap();
+            std::fs::create_dir(&part).unwrap();
+            if token != NO_RANGES {
+                assert_eq!(said(&d, &id, port, by_link).await.unwrap_err().code, ErrorCode::StorageUnavailable, "{tag}");
+            }
+            std::fs::remove_dir(&part).unwrap();
+            // It is cut short, so the bytes that the download counts on are gone.
+            std::fs::write(&part, b"").unwrap();
+            assert_eq!(said(&d, &id, port, by_link).await.unwrap_err().code, ErrorCode::AddAgain, "{tag}");
+            assert_eq!((shown(&d, &id), link_of(&d, &id)), before, "{tag}: it waits on");
+            assert_eq!((d.update(&id, |r, _| r.held), &d.snapshots()[0]["link_unproven"]), (Some(HELD as u64), &json!(true)), "{tag}");
+            std::fs::write(&part, &long(false)[..HELD]).unwrap();
+            let last = said(&d, &id, port, by_link).await.map_err(|e| e.code);
+            if token == NO_RANGES {
+                assert_eq!(last, Err(ErrorCode::AddAgain), "{tag}");
+            } else {
+                assert_eq!(last, Ok(()), "{tag}: the card is back");
+                wait_for(&d, &id, State::Paused(PauseReason::User)).await;
+            }
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_whole_link_from_an_old_list_is_the_downloads_own_also_with_a_cookie() {
     // An old list marks a download with a cookie as it marks one whose link it cut.
     for (tag, query, own) in [("old-whole", "?id=7", true), ("old-plain", "", false)] {
