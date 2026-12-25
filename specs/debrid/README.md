@@ -593,10 +593,12 @@ or captcha page with status 401 or 403 used to be. Such a page is not JSON, so
 403 with JSON that does not name the key is an answer that can't be used.
 
 The model has no clock. After such an answer the next automatic check waits 5
-minutes, or 6 hours when the service asked for a confirmation, because each try
-may send you another email. DebridTokenStore.saveCheck keeps the answer and its
-time with a proof of the key, so a restart goes on with the same wait
-(SavedKeyCheckTest.anAnswerIsRememberedAcrossARestart). Opening Maglev and "Check
+minutes, then twice as long after each further one, up to 6 hours. It waits 6
+hours at once when the service asked for a confirmation, because each try may
+send you another email. DebridTokenStore.saveCheck keeps the answer, its time and
+how many came in a row with a proof of the key, so a restart goes on with the
+same wait (SavedKeyCheckTest.anAnswerIsRememberedAcrossARestart and
+everyAnswerThatSettlesNothingDoublesTheWaitUpToSixHours). Opening Maglev and "Check
 again" ask at once.
 
 [CreateOwner](device/CreateOwner.tla) follows one outstanding service

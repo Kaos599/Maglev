@@ -26,12 +26,15 @@ import java.util.function.BooleanSupplier
  */
 internal object SavedKeyCheck {
     private const val TAG = "SavedKeyCheck"
-    private const val CONFIRM_WAIT_MS = 6 * 60 * 60_000L
+    private const val MOST_WAIT_MS = 6 * 60 * 60_000L
     private val pacers = DebridService.values().associateWith { CheckPacer() }
     /** Services with a key to check, so the poll does not read the store every second. */
     private val waiting: MutableSet<DebridService> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     /** What a service said when it answered but the check could not end. A service that did not answer has no entry. */
-    private val problems: MutableMap<DebridService, String> = java.util.concurrent.ConcurrentHashMap()
+    private val problems: MutableMap<DebridService, Problem> = java.util.concurrent.ConcurrentHashMap()
+
+    /** The code of such an answer, and how many of them came in a row. */
+    private data class Problem(val code: String, val times: Int)
 
     /** At the engine's start, before its first round: true when this service's key has to be checked first. */
     fun hold(c: Context, service: DebridService, session: AccountSession): Boolean {
@@ -45,8 +48,9 @@ internal object SavedKeyCheck {
                     problems -= service
                 } else {
                     // Every restart would ask again at once, and the closed-app checks start a process every 15 minutes.
-                    problems[service] = last.code
-                    pacers.getValue(service).resume(SystemClock.elapsedRealtime(), waitLeft(last.code, last.at, System.currentTimeMillis()))
+                    problems[service] = Problem(last.code, last.times)
+                    val left = waitLeft(last.code, last.at, System.currentTimeMillis(), last.times)
+                    pacers.getValue(service).resume(SystemClock.elapsedRealtime(), left)
                 }
                 call { NativeCore.nativeHoldDebridAccount(service.wire, true) }
             }
@@ -58,7 +62,7 @@ internal object SavedKeyCheck {
     fun pending(): Boolean = waiting.any { it !in problems }
 
     /** The error code of a check the service answered but that could not end, or null. */
-    fun problem(service: DebridService): String? = problems[service]
+    fun problem(service: DebridService): String? = problems[service]?.code
 
     /**
      * Starts the checks that are due, off this thread. [now] skips the wait after a check that got no answer. A service
@@ -78,7 +82,7 @@ internal object SavedKeyCheck {
         pacers.getValue(service).run(
             SystemClock::elapsedRealtime,
             answered = { service in problems },
-            answeredWait = { waitAfter(problems[service]) },
+            answeredWait = { problems[service]?.let { waitAfter(it.code, it.times) } ?: CheckPacer.LONGEST_WAIT_MS },
         ) {
             val settled = check(
                 session,
@@ -102,8 +106,9 @@ internal object SavedKeyCheck {
                 },
                 refuse = { saved -> DebridTokenStore.refuseUnproven(c, service, saved) },
                 answered = { code ->
-                    if (code == null) problems -= service else problems[service] = code
-                    DebridTokenStore.saveCheck(c, service, code)
+                    val times = (problems[service]?.times ?: 0) + 1
+                    if (code == null) problems -= service else problems[service] = Problem(code, times)
+                    DebridTokenStore.saveCheck(c, service, code, times)
                 },
             ) || !DebridTokenStore.isUnproven(c, service)
             if (settled) {
@@ -148,14 +153,17 @@ internal object SavedKeyCheck {
     }
 
     /**
-     * How long to leave a service that answered [code]. With DEBRID_CONFIRM it has just emailed the user and may do so
-     * for every try, so only a few a day go out while Maglev is not opened.
+     * How long to leave a service that has answered [times] in a row without settling the check, [code] the last time.
+     * Such a check may only end once the user does something, so each wait is twice the one before, up to 6 hours. With
+     * DEBRID_CONFIRM the service has just emailed the user and may do so for every try, so that one starts at 6 hours.
      */
-    private fun waitAfter(code: String?): Long =
-        if (code == "DEBRID_CONFIRM") CONFIRM_WAIT_MS else CheckPacer.LONGEST_WAIT_MS
+    private fun waitAfter(code: String, times: Int): Long =
+        if (code == "DEBRID_CONFIRM") MOST_WAIT_MS
+        else (CheckPacer.LONGEST_WAIT_MS shl (times - 1).coerceIn(0, 7)).coerceAtMost(MOST_WAIT_MS)
 
     /** What is left of that wait when the answer came [at], for a process that starts [now]. Both wall clock, ms. */
-    internal fun waitLeft(code: String, at: Long, now: Long): Long = (at + waitAfter(code) - now).coerceAtLeast(0)
+    internal fun waitLeft(code: String, at: Long, now: Long, times: Int = 1): Long =
+        (at + waitAfter(code, times) - now).coerceAtLeast(0)
 
     /** The service knows the key and turns it down. Everything else (offline, busy, a page it can't read) may pass. */
     private val REFUSALS = setOf("DEBRID_SIGN_IN", "DEBRID_ACCOUNT_CLOSED")

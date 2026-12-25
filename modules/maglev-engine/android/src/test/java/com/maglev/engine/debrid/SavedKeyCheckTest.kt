@@ -116,7 +116,7 @@ class SavedKeyCheckTest {
         assertEquals(DebridTokenStore.LastCheck("DEBRID_CONFIRM", 10 * hour), DebridTokenStore.lastCheck(p, service, 11 * hour))
         assertEquals(5 * hour, SavedKeyCheck.waitLeft("DEBRID_CONFIRM", 10 * hour, 11 * hour))
         assertEquals(0L, SavedKeyCheck.waitLeft("DEBRID_CONFIRM", 10 * hour, 17 * hour))
-        // Nothing is emailed for these, so they are asked again as often as before.
+        // Nothing is emailed for these, so the first wait is short.
         assertEquals(CheckPacer.LONGEST_WAIT_MS, SavedKeyCheck.waitLeft("DEBRID_UNKNOWN", hour, hour))
         assertEquals(0L, SavedKeyCheck.waitLeft("DEBRID_UNKNOWN", hour, 2 * hour))
 
