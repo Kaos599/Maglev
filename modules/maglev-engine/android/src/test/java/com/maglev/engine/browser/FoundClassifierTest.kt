@@ -496,6 +496,47 @@ class FoundClassifierTest {
         assertTrue(tracker.drain().isEmpty())
     }
 
+    private fun playlist(name: String, asked: Long?, source: String = "network") = FoundClassifier.item(
+        "https://cdn.test/v/$name", Classified("video", "m3u8", "hls", false), source, "https://e.com/", "P", asked = asked,
+    )!!
+
+    @Test fun aLateRecognisedPlaylistCarriesThePlaceOfItsFirstRequest() {
+        val requests = RecentRequestHeaders()
+        requests.put("https://cdn.test/v/list?id=5", null, "UA", asked = 7)
+        requests.put("https://cdn.test/v/list?id=5", null, "UA", asked = 30)
+        assertEquals(7L, requests.get("https://cdn.test/v/list?id=5")!!.asked)
+        val t = FoundTracker(askedAt = { requests.get(it)?.asked })
+        t.add(playlist("hi.m3u8", 8))
+        t.add(playlist("list?id=5", null, "page"))
+        val sent = t.drain()
+        assertEquals(listOf(8L, 7L), sent.map { x -> x.asked })
+        assertEquals(7.0, sent.last().toMap()["asked"])
+        assertNull(it(1).toMap()["asked"])
+    }
+
+    @Test fun aNamedPlaylistIsSentAgainWhenItsRequestIsSeen() {
+        val t = FoundTracker()
+        t.add(playlist("film.m3u8", null, "page"))
+        assertNull(t.drain().single().asked)
+        assertTrue(t.add(playlist("film.m3u8", 4)))
+        assertEquals(4L, t.drain().single().asked)
+        assertFalse("asking again is no news", t.add(playlist("film.m3u8", 9)))
+        assertFalse(t.add(playlist("film.m3u8", null, "page")))
+        t.clear(forRescan = true)
+        assertEquals("Scan again keeps the place", 4L, t.drain().single().asked)
+    }
+
+    @Test fun aFullPageLetsFilesGoBeforeItsPlaylists() {
+        val t = FoundTracker(cap = 3)
+        t.add(playlist("main.m3u8", 1))
+        t.add(it(1))
+        t.drain()
+        for (i in 2..5) t.add(it(i))
+        assertEquals(listOf("v4.mp4", "v5.mp4"), t.drain().map { x -> x.name })
+        assertEquals("only a row the app holds is withdrawn", listOf(it(1).id), t.drainRemoved())
+        assertEquals(listOf("main.m3u8", "v4.mp4", "v5.mp4"), t.snapshot().map { x -> x.name })
+    }
+
     @Test fun rescanKeepsOnlyResidentNetworkPlaylistsEvenIfTheFrameReportedFirst() {
         val tracker = FoundTracker(cap = 2)
         val url = "https://cdn.example/master.mpd"
@@ -510,8 +551,8 @@ class FoundClassifierTest {
         val replay = tracker.drain().single()
         assertEquals("dash", replay.stream)
         assertEquals("https://player.test/page", replay.referer)
-        tracker.add(it(2))
-        tracker.add(it(3))
+        tracker.add(playlist("a.m3u8", 1, "page"))
+        tracker.add(playlist("b.m3u8", 2, "page"))
         tracker.add(frame, "new", 1)
         assertFalse(tracker.clear(forRescan = true))
         assertTrue(tracker.drain().isEmpty())

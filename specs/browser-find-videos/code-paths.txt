@@ -15,3 +15,5 @@ components/browser/StreamSheet.tsx
 components/browser/FoundTray.tsx
 modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/LegacyPlaylists.kt
 components/browser/useFoundSize.ts
+components/browser/foundDismiss.ts
+components/browser/foundStreams.ts

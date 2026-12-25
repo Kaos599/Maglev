@@ -3,14 +3,15 @@
  * playlists behind their master and lists each address once, so the mark goes to the row that stands for it.
  */
 import type { BrowserPlayingMediaEvent, FoundItem } from '../../modules/maglev-engine/src/MaglevBrowser';
-import { coversPlaylist, foldVariants, foundUrlKey, hlsParts, normalizeMediaUrl } from './foundFilter.ts';
+import { coversPlaylist, foundUrlKey, hlsParts, normalizeMediaUrl } from './foundFilter.ts';
+import { foldStreams } from './foundStreams.ts';
 
 export const NONE_PLAYING: ReadonlySet<string> = new Set();
 
 /** `found` is everything the page gave, `listed` the rows the tray shows. A row the user removed is never marked. */
 export function playingIds(found: readonly FoundItem[], listed: readonly FoundItem[], playing: BrowserPlayingMediaEvent | null | undefined): ReadonlySet<string> {
   if (!playing || (!playing.urls.length && !playing.streams.length)) return NONE_PLAYING;
-  const { rows, rowOf } = foldVariants(found);
+  const { rows, rowOf } = foldStreams(found);
   const byKey = new Map<string, FoundItem>();
   for (const row of rows) if (!byKey.has(foundUrlKey(row.url))) byKey.set(foundUrlKey(row.url), row);
   const shown = new Set(listed.map((i) => i.id));

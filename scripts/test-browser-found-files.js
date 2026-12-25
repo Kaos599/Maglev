@@ -1619,6 +1619,40 @@ async function main() {
     }
     const file = mk('f', { pageUrl: 'https://films.test/w/1', pageTitle: 'Harbour at dawn - Films' });
     check('a file row is left as it was', visibleFound([file], new Set())[0] === file);
+    // What each file is, in the order a player asks: main playlist, its qualities, its sound. Rows can arrive in any order.
+    const { foldStreams, withAsked } = await import('../components/browser/foundStreams.ts');
+    const perms = (a) => (a.length < 2 ? [a] : a.flatMap((x, i) => perms([...a.slice(0, i), ...a.slice(i + 1)]).map((r) => [x, ...r])));
+    const ids = (rows) => rows.map((i) => i.id).join();
+    const V = 'https://cdn.test/v/';
+    const everyOrder = (what, items, want) => {
+      const bad = perms(items).map((p) => [ids(p), visibleFound(p, new Set()).map((i) => i.id).sort().join()]).filter(([, got]) => got !== want);
+      check(`any order of arrival: ${what}`, bad.length === 0, bad.slice(0, 2).map((b) => b.join(' -> ')).join('; '));
+    };
+    const parts = [list('hi', V + 'hi.m3u8', { asked: 12 }), list('lo', V + 'lo.m3u8', { asked: 13 }), list('snd', V + 'a/snd.m3u8', { asked: 14 })];
+    everyOrder('a main playlist with no ending stands for its qualities and sound', [list('main', V + 'list?id=5', { asked: 11, source: 'stream-sniff' }), ...parts], 'main');
+    everyOrder('one disguised as a picture', [list('main', V + 'list.jpg', { asked: 11, source: 'stream-sniff' }), ...parts], 'main');
+    everyOrder('one called master that only the page names', [list('main', V + 'master.m3u8', { asked: null, source: 'page' }), ...parts], 'main');
+    everyOrder('a named quality the player never asked for', [list('main', V + 'film.m3u8', { asked: 11 }), list('hi', V + 'q/hi.m3u8', { asked: null, source: 'page' }), parts[1]], 'main');
+    everyOrder('the main playlist asked for again with a new token', [list('main', V + 'main.m3u8?t=1', { asked: 11 }), parts[0], list('main2', V + 'main.m3u8?t=2', { asked: 20 })], 'main,main2');
+    everyOrder('a quality the page names before the player asks for the main one', [list('hi', V + 'hi.m3u8', { asked: null, source: 'page' }), list('main', V + 'film.m3u8', { asked: 11 })], 'hi,main');
+    everyOrder('two playlists the page only names', [list('ep1', V + 'ep1.m3u8', { asked: null }), list('ep2', V + 'ep2.m3u8', { asked: null })], 'ep1,ep2');
+    everyOrder('two films in folders of their own', [list('a', V + 'a/list.m3u8', { asked: 1 }), list('b', V + 'b/list.m3u8', { asked: 2 })], 'a,b');
+    everyOrder('another page with the same folder', [list('a', V + 'list.m3u8', { asked: 1 }), list('b', V + 'hi.m3u8', { asked: 2, pageUrl: 'https://films.test/w/2' })], 'a,b');
+    {
+      const token = (id, asked) => list(id, 'https://cdn.test/uwu/v1.' + id.repeat(8), { asked, source: 'stream-sniff', name: 'Harbour at dawn' });
+      const rows = perms([token('A', 1), token('B', 5), token('C', 9)]).map((p) => ids(visibleFound(p, new Set())));
+      check('a renewed address is one row with the newest address, whatever arrives first', rows.every((r) => r === 'C'), rows.join(' '));
+      const { rowOf } = foldStreams([parts[0], list('main', V + 'list?id=5', { asked: 11 })]);
+      check('a playing quality marks the main row', rowOf.get('hi').id === 'main');
+      const named = f.mergeFound([], [list('main', V + 'film.m3u8', { asked: null }), list('hi', V + 'hi.m3u8', { asked: 12 })]);
+      const again = [list('main', V + 'film.m3u8', { asked: 11 })];
+      check('a named playlist moves to the front once its request is seen', ids(visibleFound(withAsked(f.mergeFound(named, again), again), new Set())) === 'main');
+      check('a late batch of the page before changes nothing', withAsked(named, again, 'doc2', 'doc1') === named);
+      check('a view that sends no order folds as before', ids(visibleFound(parts.map((i) => ({ ...i, asked: undefined })), new Set())) === 'hi');
+      const pictures = Array.from({ length: 499 }, (_, i) => mk('p' + i, { kind: 'image', asked: null }));
+      const full = f.mergeFound(f.mergeFound([], [parts[0], ...pictures]), [list('main', V + 'list?id=5', { asked: 11 })], ['p0']);
+      check('at 500 rows a main playlist that arrives last still takes the row', full.length === 500 && ids(visibleFound(full, new Set()).filter((i) => i.stream)) === 'main');
+    }
     const two = visibleFound([list('x', 'https://a.test/v/master.m3u8'), list('y', 'https://b.test/v/master.m3u8')], new Set());
     check('two streams of one page stay two rows, told apart by their server', two.length === 2 && f.streamHostLabel(two[0]) !== f.streamHostLabel(two[1]));
   }

@@ -4,8 +4,8 @@
  * Undo and "Scan again" empty the set. Every helper returns a new Set.
  */
 import type { FoundItem } from '../../modules/maglev-engine/src/MaglevBrowser';
-import { dedupeByUrl, hideVariantPlaylists } from './foundFilter.ts';
-import { withSavedName } from './foundStreams.ts';
+import { dedupeByUrl } from './foundFilter.ts';
+import { foldStreams, withSavedName } from './foundStreams.ts';
 
 /**
  * What the tray lists: variant playlists folded away and each address listed once, then the dismissed ids hidden.
@@ -13,7 +13,7 @@ import { withSavedName } from './foundStreams.ts';
  * Duplicates go before the dismissed ids, so removing a file never brings back a second copy of it.
  */
 export function visibleFound(items: readonly FoundItem[], dismissed: ReadonlySet<string>): FoundItem[] {
-  const base = dedupeByUrl(hideVariantPlaylists(items)).map(withSavedName);
+  const base = dedupeByUrl(foldStreams(items).rows).map(withSavedName);
   return dismissed.size === 0 ? base : base.filter((i) => !dismissed.has(i.id));
 }
 

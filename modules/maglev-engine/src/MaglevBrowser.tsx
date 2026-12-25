@@ -45,6 +45,8 @@ export type FoundItem = {
    * their player page was served to.
    */
   userAgents?: string[];
+  /** Its place among the page's requests, smaller is earlier. Null: the page only names it. Older native views omit it. */
+  asked?: number | null;
 };
 
 export type BrowserClearOptions = { cookies: boolean; cache: boolean };

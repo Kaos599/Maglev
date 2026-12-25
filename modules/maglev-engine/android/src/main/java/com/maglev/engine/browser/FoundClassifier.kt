@@ -34,12 +34,15 @@ data class FoundItem(
     val playerTitle: String? = null,
     /** An idle child declared this playlist. Wait for selection or independent evidence before probing. */
     val provisional: Boolean = false,
+    /** Its place among the page's requests, smaller is earlier. Null while no request for it was seen. */
+    val asked: Long? = null,
 ) {
     fun toMap(): Map<String, Any?> = linkedMapOf(
         "id" to id, "url" to url, "kind" to kind, "mime" to mime, "ext" to ext, "name" to name,
         "size" to size?.toDouble(), "width" to width, "height" to height, "source" to source, "stream" to stream,
         "pageUrl" to pageUrl, "pageTitle" to pageTitle, "referer" to referer, "userAgent" to userAgent, "userAgents" to userAgents,
         "noReferer" to noReferer, "playerTitle" to playerTitle, "provisional" to provisional,
+        "asked" to asked?.toDouble(),
     )
 }
 
@@ -266,6 +269,7 @@ object FoundClassifier {
         noReferer: Boolean = false,
         name: String? = null,
         playerTitle: String? = null,
+        asked: Long? = null,
     ): FoundItem? {
         val n = normalize(url) ?: return null
         return FoundItem(
@@ -277,6 +281,7 @@ object FoundClassifier {
             userAgents = listOfNotNull(userAgent?.trim()?.takeIf { it.isNotEmpty() }),
             installer = c.installer,
             noReferer = noReferer,
+            asked = asked,
         )
     }
 
@@ -292,10 +297,15 @@ object FoundClassifier {
 }
 
 /**
- * Per page load: dedupes by id, keeps the newest [FoundClassifier.MAX_ITEMS], and hands out only items not yet sent.
- * Thread-safe (network callbacks arrive on WebView's threads, the page scan on the main thread).
+ * Per page load: dedupes by id, keeps [FoundClassifier.MAX_ITEMS] (streams first, then the newest files), and hands out
+ * only items not yet sent. Thread-safe (network callbacks arrive on WebView's threads, the page scan on the main thread).
+ *
+ * [askedAt] tells when an address was requested, for one the page names after its request went by unrecognised.
  */
-class FoundTracker(private val cap: Int = FoundClassifier.MAX_ITEMS) {
+class FoundTracker(
+    private val cap: Int = FoundClassifier.MAX_ITEMS,
+    private val askedAt: (String) -> Long? = { null },
+) {
     private val items = LinkedHashMap<String, FoundItem>()
     private val pending = ArrayList<FoundItem>()
     // An id has owners here only while frames are its sole evidence. A network or main page hit is durable.
@@ -304,6 +314,8 @@ class FoundTracker(private val cap: Int = FoundClassifier.MAX_ITEMS) {
     // evidence even when a later request adds no headers and needs no new row.
     private val requestedStreams = mutableSetOf<String>()
     private val removed = mutableSetOf<String>()
+    // What the app's list holds. Only a row it holds needs withdrawing.
+    private val sent = mutableSetOf<String>()
     // UAs seen on each item's own requests, in arrival order. The item's candidate list is built from these.
     private val requestUas = HashMap<String, List<String>>()
     private var frameUa: String? = null
@@ -333,11 +345,12 @@ class FoundTracker(private val cap: Int = FoundClassifier.MAX_ITEMS) {
     }
 
     /**
-     * Adds [item] unless its id is already known. When a known item lacks `referer` or `userAgent` (for example from
+     * Adds [hit] unless its id is already known. When a known item lacks `referer` or `userAgent` (for example from
      * an earlier page scan) and the new hit brings them, merges them into the stored entry and queues it for flush.
      */
     @Synchronized
-    fun add(item: FoundItem, frame: Any? = null, slot: Int = 0): Boolean {
+    fun add(hit: FoundItem, frame: Any? = null, slot: Int = 0): Boolean {
+        val item = if (hit.asked != null) hit else hit.copy(asked = askedAt(hit.url))
         if (item.source == "network" && item.stream != null) requestedStreams.add(item.id)
         val prev = items[item.id]
         val owners = frameOwners[item.id]
@@ -363,13 +376,14 @@ class FoundTracker(private val cap: Int = FoundClassifier.MAX_ITEMS) {
             val playerTitle = prev.playerTitle ?: item.playerTitle
             // A later idle declaration cannot undo independent confirmation of this URL.
             val provisional = prev.provisional && item.provisional
+            val asked = listOfNotNull(prev.asked, item.asked).minOrNull()
             if (!promote && provisional == prev.provisional && playerTitle == prev.playerTitle &&
-                nextNoReferer == prev.noReferer && nextReferer == prev.referer &&
+                nextNoReferer == prev.noReferer && nextReferer == prev.referer && asked == prev.asked &&
                 list == prev.userAgents && nextUserAgent == prev.userAgent) return false
             val base = if (promote) prev.copy(kind = item.kind, ext = item.ext, stream = item.stream, mime = item.mime ?: prev.mime, source = item.source) else prev
             val merged = base.copy(
                 provisional = provisional, playerTitle = playerTitle, noReferer = nextNoReferer,
-                referer = nextReferer, userAgent = nextUserAgent, userAgents = list,
+                referer = nextReferer, userAgent = nextUserAgent, userAgents = list, asked = asked,
             )
             items[item.id] = merged
             pending.removeAll { it.id == item.id }
@@ -381,15 +395,22 @@ class FoundTracker(private val cap: Int = FoundClassifier.MAX_ITEMS) {
         val stored = if (list.isEmpty()) item else item.copy(userAgent = list.first(), userAgents = list)
         items[item.id] = stored
         pending.add(stored)
-        while (items.size > cap) {
-            val oldest = items.keys.iterator().next()
-            items.remove(oldest)
-            requestedStreams.remove(oldest)
-            frameOwners.remove(oldest)
-            requestUas.remove(oldest)
-            pending.removeAll { it.id == oldest }
-        }
+        while (items.size > cap) makeRoom()
         return true
+    }
+
+    /**
+     * A main playlist is found before the hundreds of pictures a long page goes on to load. Dropping it as the oldest
+     * would leave one of its qualities in its place, so files go first.
+     */
+    private fun makeRoom() {
+        val id = (items.values.firstOrNull { it.stream == null } ?: items.values.first()).id
+        items.remove(id)
+        requestedStreams.remove(id)
+        frameOwners.remove(id)
+        requestUas.remove(id)
+        pending.removeAll { it.id == id }
+        if (sent.remove(id)) removed.add(id)
     }
 
     /** Withdraw a row only after the last frame and slot that declared it have gone. */
@@ -405,6 +426,7 @@ class FoundTracker(private val cap: Int = FoundClassifier.MAX_ITEMS) {
                 owners.remove()
                 items.remove(id)
                 requestUas.remove(id)
+                sent.remove(id)
                 gone.add(id)
             } else {
                 val current = items.getValue(id)
@@ -433,6 +455,7 @@ class FoundTracker(private val cap: Int = FoundClassifier.MAX_ITEMS) {
         if (pending.isEmpty()) return emptyList()
         val out = ArrayList(pending)
         pending.clear()
+        out.forEach { sent.add(it.id) }
         return out
     }
 
@@ -460,14 +483,15 @@ class FoundTracker(private val cap: Int = FoundClassifier.MAX_ITEMS) {
         }
         frameOwners.clear()
         removed.clear()
+        sent.clear()
         pending.clear()
         pending.addAll(items.values)
         return pending.isNotEmpty()
     }
 }
 
-/** What a page request carried, kept so a playlist found later by its type gets the request's real headers. */
-data class SeenHeaders(val referer: String?, val userAgent: String?)
+/** What a page request carried, kept so a playlist found later by its type gets the request's real headers and place. */
+data class SeenHeaders(val referer: String?, val userAgent: String?, val asked: Long? = null)
 
 /**
  * The headers of the last [cap] page requests that weren't classified, by normalized address. A playlist with a fake
@@ -487,9 +511,11 @@ class RecentRequestHeaders(cap: Int = 256, rangedCap: Int = 64) {
 
     /** Kept even with no Referer: a request seen without one must not get one made up later. */
     @Synchronized
-    fun put(url: String, referer: String?, userAgent: String?, hasRange: Boolean = false) {
+    fun put(url: String, referer: String?, userAgent: String?, hasRange: Boolean = false, asked: Long? = null) {
         val key = FoundClassifier.normalize(url) ?: return
-        val headers = SeenHeaders(referer?.trim()?.takeIf { it.isNotEmpty() }, userAgent?.trim()?.takeIf { it.isNotEmpty() })
+        // A player asks for a live playlist again and again. Its first request is the one that says what came first.
+        val first = map[key]?.asked ?: ranged[key]?.asked ?: asked
+        val headers = SeenHeaders(referer?.trim()?.takeIf { it.isNotEmpty() }, userAgent?.trim()?.takeIf { it.isNotEmpty() }, first)
         map[key] = headers
         if (hasRange) ranged[key] = headers
     }

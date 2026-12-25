@@ -19,6 +19,16 @@ A page that says where its video is lists it in Files before play: in the main p
 - An element the scan cannot reach (never added to the page, or inside a web component) is known from the page's own list of loaded media, reported by `StreamSniff`. The page's word is only a hint: a row needs a request Maglev let through with a Range header in the same document, which a blocked file, a poster and a made-up address all lack. An address whose ending already says what it is stays with its request, and nothing is taken once a playlist was seen, because it would be a piece of it. The browser lists a load when it ends, so a file of more than a few megabytes shows up once it has loaded or the player moves on. One frame reports at most 50 for each page it shows, and nothing is read from the network.
 - The main frame also reports the UA, DRM and blob notes. Scan again asks every committed frame to report current declarations, including previously shown items. The [delivery model](../video-sites-quick/FrameDelivery.tla) covers the reset and history races. A reset does not refill a subframe’s script or item allowance.
 
+## A stream and its parts
+
+[StreamParts](StreamParts.tla) follows a main playlist, one of its qualities and one piece. The player asks for them in
+that order, but each can be recognised at any later moment: an address that hides its type is known only by its reply.
+The list goes by when each was asked for, so the main playlist stands for its qualities whichever row came first, and a
+piece folds into its stream even when it was sent as a row before. A piece no playlist claims stays a file, and one held
+back returns when the playlist that claimed it is withdrawn. Arrival goes by the order rows came in, Sticky never takes a
+sent row back, Always drops every piece and AnyPage accepts the batch of the page before. Two playlists of one folder
+with no request seen and neither called "master" both stay in the list: the address alone cannot say which is the main one.
+
 ## Legacy child declarations
 
 On WebViews without isolated injection, the existing StreamSniff page-world
