@@ -488,7 +488,7 @@ check('the APK carries the nine filter lists, eight fetched at build time, one c
   // Before it is used it must be the text that passed its checks. When it only can't be put in the staging folder (a full
   // disk), it stays for the next try; a damaged one is downloaded, by the rules of a download.
   assert(/sha256\(it\) \} == aside\.sha/.test(fetched) && fetched.indexOf('== aside.sha') < fetched.indexOf('Staged(aside'), 'a text set aside is checked before it is compiled');
-  assert(/target\.delete\(\)\s+synchronized\(lock\) \{ if \(id in kept\) waiting = waiting \+ id \}/.test(fetched) && /synchronized\(lock\) \{ loseTextLocked\(id\) \}\s+if \(downloadHeld\(user\)\)/.test(fetched), 'a full disk keeps the text, a damaged one is downloaded');
+  assert(/target\.delete\(\)\s+synchronized\(lock\) \{ if \(id in kept\) waiting = waiting \+ id \}/.test(fetched) && /synchronized\(lock\) \{ loseTextLocked\(id\) \}\s+if \(!mayDownloadAside\(user\)\)/.test(fetched), 'a full disk keeps the text, a damaged one is downloaded');
   // What nothing uses any more goes: files the manifest doesn't name, a text whose list the loaded engine has, and the
   // generation before, which at start is not the one in use.
   assert(/listFiles\(\)\?\.forEach \{ if \(it\.name !in named\) it\.delete\(\) \}/.test(fn('loadKeptLocked')) && /dropKeptLocked\(gen\.have\)\s+afterLiveLocked\(\)/.test(fn('startUp')) && /it\.name\.startsWith\("gen-"\) && it != promoted\.dir\) it\.deleteRecursively\(\)/.test(swapped), 'left-over texts are deleted');

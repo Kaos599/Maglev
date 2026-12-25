@@ -64,13 +64,6 @@ object FilterStore {
     private const val DEBOUNCE_MS = 500L
     /** Starts whose compile never finished before the APK's texts are used instead. */
     private const val MAX_TRIES = 2
-    /**
-     * Compiles of a list not on the phone yet (a first download, or one an update brought) that ended for a reason other
-     * than the list itself: they ran out of time, hit a file error (a full disk) or Android closed Maglev during them.
-     * After this many in a row its download waits a day ([Retry]). Each is counted when it starts and saved at once, so
-     * one Android cut off counts too, and a slow phone can't download and compile the same list at every start.
-     */
-    private const val LIST_TRIES = 2
     /** The share of unreadable lines a catalog list's first download may have. */
     private const val FIRST_CATALOG_UNREADABLE = 0.25
     private const val DAY_MS = 24 * 60 * 60 * 1000L
@@ -166,12 +159,14 @@ object FilterStore {
      * saved, and goes only when that list is switched on again or goes live; the others last for this process.
      */
     private var failedFirst: Map<String, String> = emptyMap()
-    /** The compiles counted against [LIST_TRIES] for one list, and the time before which its download waits (0: none). */
-    private class Retry(val tries: Int, val after: Long)
-    /** Per list not on the phone: its unfinished compiles ([LIST_TRIES]). Saved; cleared when it goes live or is tapped on. */
-    private var retry: Map<String, Retry> = emptyMap()
-    /** The epoch whose compile counted a try, and each list's [Retry] before it, so a switch that cancels it can take it back. */
-    private var counted: Pair<Long, Map<String, Retry?>>? = null
+    /**
+     * Per list not in the engine: its compiles that ended for a reason other than the list itself, and how long it waits.
+     * Each is counted when it starts and saved at once, so a slow phone can't download and compile the same list at every
+     * start. Cleared when the list goes live or is tapped on.
+     */
+    private var retry: Map<String, SetAside.Tries> = emptyMap()
+    /** The epoch whose compile counted a try, and each list's [retry] before it, so a switch that cancels it can take it back. */
+    private var counted: Pair<Long, Map<String, SetAside.Tries?>>? = null
     private var failedUpdate: Set<String> = emptySet()
     /**
      * Switched-on lists the APK doesn't carry, which were in use until the APK's texts took over at start: each stays
@@ -180,6 +175,8 @@ object FilterStore {
      */
     private var kept: Map<String, Meta?> = emptyMap()
     private var keptRead = false
+    /** The lists in [kept] that Update now was tapped for and that weren't tried since: they don't wait. */
+    private var asked: Set<String> = emptySet()
     /** Lists switched on whose first download is held back by Wi-Fi only, VPN only or "Update lists automatically". */
     private var waiting: Set<String> = emptySet()
     private var reverted: List<String>? = null
@@ -291,8 +288,7 @@ object FilterStore {
             listOfNotNull(newest, checked).any { it <= now && now - it < DAY_MS }
         }
         if (fresh) return
-        val cm = c.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
-        if (cm == null || cm.isActiveNetworkMetered) return
+        if (metered(c)) return
         ListsUpdater.markRun(c, true)
         try {
             update(c, background = true)
@@ -1009,14 +1005,45 @@ object FilterStore {
     }
 
     /**
-     * Compiles the lists in [kept] again when nothing else runs (the model's StartAside). They get a job of their own: a
-     * list too big for this phone would fail an update or a new list compiled together with it, every time. [again]:
-     * Update now was tapped, so they don't wait out their day.
+     * Compiles the lists in [kept] again when nothing else runs (the model's StartAside), as far as [SetAside.next] lets
+     * them. They get a job of their own: a list too big for this phone would fail an update or a new list compiled
+     * together with it, every time. [tried]: the ones this run already tried; when one fails, the next gets its turn.
      */
-    private fun startAsideLocked(again: Boolean = false) {
+    private fun startAsideLocked(tried: Set<String> = emptySet()) {
+        val c = app ?: return
         val a = active ?: return
-        val ids = (kept.keys intersect enabled) - a.have - failedFirst.keys
-        if (job == "idle" && ids.isNotEmpty()) startFetchLocked("download", ids, user = false, again = again)
+        val ids = (kept.keys intersect enabled) - a.have - failedFirst.keys - tried
+        if (job != "idle" || ids.isEmpty()) return
+        val phone = SetAside.Phone(
+            mayStop = false,
+            batteryLow = batteryLow(c),
+            blocked = downloadHeld(asked = true),
+            mayDownload = mayDownloadAside(asked = false),
+        )
+        val next = SetAside.next(ids.map { SetAside.Aside(it, retry[it], kept[it]?.rules, it in asked) }, System.currentTimeMillis(), phone)
+        if (next.isEmpty()) return
+        val again = next.any { it in asked }
+        asked = asked - next
+        startFetchLocked("download", next, user = false, again = again, tried = tried)
+    }
+
+    /** An update takes in the lists set aside that failed in this process; Update now ([byHand]) doesn't let any wait. */
+    private fun retryAsideLocked(byHand: Boolean) {
+        // A row that says "tries again with the next update" means this one.
+        failedFirst = failedFirst - kept.keys
+        if (byHand) asked = kept.keys
+    }
+
+    /**
+     * The engine refused the texts of [ids], lists set aside, or a canary failed with them. Alone, the list's text is no
+     * use and a new one is downloaded; of several nobody knows which it was, so each keeps its text and is tried alone.
+     */
+    private fun asideRefusedLocked(ids: Set<String>) {
+        if (ids.isEmpty()) return
+        ids.singleOrNull()?.let { loseTextLocked(it) }
+        val now = System.currentTimeMillis()
+        retry = retry + ids.associateWith { SetAside.refused(retry[it], now) }
+        saveMarksLocked()
     }
 
     /** The hash of the APK's copy of a list, read once per process: the APK can't change while it runs. */
@@ -1066,18 +1093,16 @@ object FilterStore {
                     // The lists a first download or an update brought that aren't on the phone go back off with the
                     // switches. When the engine refused them, their rows say they couldn't be loaded, so none is
                     // dropped without a word. Out of time or a file error is no verdict on the list: it is tried again
-                    // at a later start, and after LIST_TRIES such compiles once a day. A list set aside at start stays
-                    // on whatever the reason (revertLocked). One the engine refused is downloaded anew in a day, as the
-                    // same text gets the same answer.
+                    // later (SetAside). A list set aside at start stays on whatever the reason (revertLocked).
                     if (hadStaged && (jobKind == "download" || jobKind == "update" || jobKind == "quickFix")) {
                         val notLoaded = (jobStagedIds ?: emptySet()) - (a?.have ?: emptySet())
                         val aside = notLoaded intersect kept.keys
                         if (notLoaded.isNotEmpty() && listAtFault) {
-                            aside.forEach { loseTextLocked(it) }
                             Log.w(TAG, "couldn't load $notLoaded on this phone")
                             failedFirst = failedFirst + (notLoaded - aside).associateWith { "load" }
-                            retry = retry - notLoaded + aside.associateWith { Retry(LIST_TRIES, System.currentTimeMillis() + DAY_MS) }
+                            retry = retry - (notLoaded - aside)
                             saveMarksLocked()
+                            asideRefusedLocked(aside)
                         } else if (notLoaded.isNotEmpty()) {
                             Log.w(TAG, "the compile with $notLoaded didn't finish; tried again later")
                         }
@@ -1149,6 +1174,7 @@ object FilterStore {
             }
             job = "fetch"
             jobKind = "update"
+            retryAsideLocked(byHand = !background)
             // The lists set aside come after it, on their own.
             fetching = enabled - kept.keys
             epoch to (enabled - kept.keys)
@@ -1165,9 +1191,7 @@ object FilterStore {
         synchronized(lock) {
             if (!outcome.stale) lastUpdate = result
             if (!outcome.stale && outcome.reached) c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putLong("checkedAt", System.currentTimeMillis()).apply()
-            // A row that says "tries again with the next update" means this one.
-            failedFirst = failedFirst - kept.keys
-            startAsideLocked(again = !background)
+            startAsideLocked()
         }
         emit()
         return mapOf("ok" to true, "result" to result)
@@ -1264,8 +1288,11 @@ object FilterStore {
         else -> mapOf("kind" to "upToDate", "lists" to emptyList<String>(), "hosts" to emptyList<String>())
     }
 
-    /** A first download of lists switched on that aren't on the phone, on its own thread. */
-    private fun startFetchLocked(kind: String, all: Set<String>, user: Boolean, again: Boolean = false) {
+    /**
+     * A first download of lists switched on that aren't on the phone, on its own thread. [again]: Update now asked for
+     * these, though nobody just switched them on. [tried]: see [startAsideLocked].
+     */
+    private fun startFetchLocked(kind: String, all: Set<String>, user: Boolean, again: Boolean = false, tried: Set<String> = emptySet()) {
         // A download obeys the network rules like an update does. One nobody tapped (a list that came with the
         // migration, say) also waits for "Update lists automatically". The list stays switched on and is fetched by
         // the next daily update or Update now. A bundled list the phone has no copy of comes from the APK, which needs
@@ -1275,17 +1302,17 @@ object FilterStore {
         // at every start.
         val setAside = if (kind == "download") (all - local).filter { kept[it] != null }.toSet() else emptySet()
         val held = kind == "download" && downloadHeld(user || again)
-        // A list whose last compiles didn't finish waits out its day (LIST_TRIES); the next update or Update now still
-        // takes it, as for a list held by the rules above.
+        // A list whose last compiles didn't finish waits (SetAside); the next update or Update now still takes it, as for
+        // a list held by the rules above.
         val now = System.currentTimeMillis()
-        val later = if (kind == "download" && !again) (all - local).filter { (retry[it]?.after ?: 0L) > now }.toSet() else emptySet()
+        val later = if (kind == "download" && !again) (all - local).filter { !SetAside.due(retry[it], now) }.toSet() else emptySet()
         val ids = (if (held) local + setAside else all) - later
         if (held) {
             Log.i(TAG, "download of ${all - local - setAside} waits for the network rules")
             waiting = waiting + (all - local - setAside)
         }
         if (later.isNotEmpty()) {
-            Log.i(TAG, "download of $later waits a day: its last compiles didn't finish")
+            Log.i(TAG, "download of $later waits: its last compiles didn't finish")
             waiting = waiting + later
         }
         if (ids.isEmpty()) {
@@ -1310,8 +1337,7 @@ object FilterStore {
             }
             synchronized(lock) {
                 downloading = downloading - remote
-                // This job didn't bring the lists set aside, and none that did follows it: their turn.
-                if ((ids intersect kept.keys).isEmpty()) startAsideLocked()
+                startAsideLocked(tried + ids)
                 lock.notifyAll()
             }
             emit()
@@ -1323,6 +1349,15 @@ object FilterStore {
         val c = app ?: return true
         return BrowserGovernance.blockedReason(c) != null || (!asked && !ListsUpdater.autoOn(c))
     }
+
+    /** Whether the lost text of a list set aside may be downloaded now. Nobody just switched it on, so by itself not on a metered link. */
+    private fun mayDownloadAside(asked: Boolean): Boolean {
+        val c = app ?: return false
+        return !downloadHeld(asked) && (asked || !metered(c))
+    }
+
+    private fun metered(c: Context): Boolean =
+        (c.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager)?.isActiveNetworkMetered != false
 
     /** A fetch job threw something unexpected: its files go and the store is idle again, so nothing waits on it for ever. */
     private fun abortFetch(e: Long, t: Throwable) {
@@ -1385,7 +1420,7 @@ object FilterStore {
                 }
                 Log.w(TAG, "$id: the text set aside is damaged; it needs a download")
                 synchronized(lock) { loseTextLocked(id) }
-                if (downloadHeld(user)) {
+                if (!mayDownloadAside(user)) {
                     synchronized(lock) { if (id in kept) waiting = waiting + id }
                     continue
                 }
@@ -1522,9 +1557,11 @@ object FilterStore {
                 // A downloaded list whose engine failed its canary is still off the phone. After any other failure a new
                 // list is off again, and one set aside is tried again: neither says anything about the file.
                 val bad = (staged.keys intersect enabled) - (active?.have ?: emptySet())
+                val aside = bad intersect kept.keys
                 if (bad.isNotEmpty()) {
-                    failedFirst = failedFirst + bad.associateWith { "refused" }
-                    bad.forEach { loseTextLocked(it) }
+                    // Of several set aside nobody knows which it was, so no row says that its file was no good.
+                    failedFirst = failedFirst + (if (aside.size > 1) bad - aside else bad).associateWith { "refused" }
+                    asideRefusedLocked(aside)
                     if (user) switchOffLocked(bad)
                 }
             }
@@ -1802,7 +1839,7 @@ object FilterStore {
                 val o = JSONObject(s)
                 retry = o.keys().asSequence().mapNotNull { id ->
                     val r = o.optJSONObject(id) ?: return@mapNotNull null
-                    id to Retry(r.optInt("tries"), r.optLong("after"))
+                    id to SetAside.Tries(r.optInt("tries"), r.optLong("after"))
                 }.toMap()
             }
         } catch (_: Exception) {
@@ -1817,22 +1854,19 @@ object FilterStore {
     private fun saveMarksLocked(now: Boolean = false) {
         val c = app ?: return
         val r = JSONObject()
-        for ((id, v) in retry) r.put(id, JSONObject().put("tries", v.tries).put("after", v.after))
+        for ((id, v) in retry) r.put(id, JSONObject().put("tries", v.count).put("after", v.after))
         val ed = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString("loadFailed", JSONArray(failedFirst.filterValues { it == "load" }.keys.toList()).toString())
             .putString("retry", r.toString())
         if (now) ed.commit() else ed.apply()
     }
 
-    /** A compile of [ids], lists not on the phone yet, starts: one more try each ([LIST_TRIES]), saved at once. */
+    /** A compile of [ids], lists not on the phone yet, starts: one more try each ([retry]), saved at once. */
     private fun countTriesLocked(ids: Set<String>) {
         if (ids.isEmpty()) return
         val now = System.currentTimeMillis()
         counted = epoch to ids.associateWith { retry[it] }
-        retry = retry + ids.associateWith { id ->
-            val t = (retry[id]?.tries ?: 0) + 1
-            Retry(t, if (t >= LIST_TRIES) now + DAY_MS else 0L)
-        }
+        retry = retry + ids.associateWith { SetAside.counted(retry[it], now) }
         saveMarksLocked(now = true)
     }
 
