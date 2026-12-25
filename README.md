@@ -56,6 +56,8 @@
 
 Needs Android 7.0 or later. Not sure which one? Take the first. You can also see [all releases](https://github.com/Kaos599/Maglev/releases) or let [harshdayal.dev/maglev](https://harshdayal.dev/maglev) pick for your phone.
 
+> Official free GPL-3.0 APK built by GitHub Actions — **no ads, no analytics, no account**. To check your file, open **Verify APK signature and SHA-256 checksums** below.
+
 | APK | For | Link |
 | --- | --- | --- |
 | `Maglev-v1.7-arm64-v8a.apk` | Most phones (recommended) | [Download](https://github.com/Kaos599/Maglev/releases/download/v1.7/Maglev-v1.7-arm64-v8a.apk) |
@@ -164,7 +166,7 @@ Yes, from Instagram, X, Bluesky, Pinterest, Tumblr and Flickr posts. Share the p
 <details>
 <summary><strong>Can Maglev download torrents and magnet links?</strong></summary>
 
-Yes. Open a magnet link or a torrent file, pick the files, and it downloads in the background.
+Yes. Open a magnet link or a torrent file, pick the files, and it downloads in the background. See the [torrent downloader guide](https://harshdayal.dev/maglev/torrent-downloader-android) for setup details and streaming options.
 
 </details>
 

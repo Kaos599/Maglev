@@ -387,6 +387,18 @@ async function main() {
   check('sheet: a new clearance still on the check page does not close it', ch.solveVerdict('cf_clearance=NEW', 'OLD', true) === null && ch.solveVerdict('cf_clearance=NEW', null, null) === null);
   check('sheet: a new clearance on a finished page closes it', ch.solveVerdict('cf_clearance=NEW', 'OLD', false) === 'new-clearance' && ch.solveVerdict('x=1; cf_clearance=NEW', null, false) === 'new-clearance');
   check('sheet: no clearance keeps it open; check page titles are told apart', ch.solveVerdict('a=1', null, false) === null && ch.isCheckPageTitle('Just a moment...') && !ch.isCheckPageTitle('1337x - Home'));
+  const sheetSrc = require('fs').readFileSync(require('path').join(__dirname, '..', 'components/search/CloudflareSolverSheet.tsx'), 'utf8');
+  const readPage = new Function(`return ${/const READ_PAGE =\s*('.*');\n/.exec(sheetSrc)[1]};`)();
+  const sees = (title, window = {}, element = null) => {
+    let said;
+    window.ReactNativeWebView = { postMessage: (m) => (said = JSON.parse(m)) };
+    new Function('window', 'document', 'navigator', readPage)(window, { title, querySelector: () => element }, { userAgent: 'ua' });
+    return said.box || ch.isCheckPageTitle(said.title);
+  };
+  check('sheet: a translated check page is still a check', sees('Cierpliwości...', { _cf_chl_opt: { cType: 'managed' } }));
+  // A normal page may carry Cloudflare's passive script, which is no check.
+  check('sheet: a normal page is no check', !sees('1337x - Home') && !sees('1337x - Home', { _cf_chl_opt: {} }));
+
   const headersFrom = (file) => {
     const h = new Headers();
     for (const line of fx(file).split(/\r?\n/).slice(1)) {
@@ -478,6 +490,222 @@ async function main() {
   check('one retry: a failed rerun makes exactly one request and does not loop', hits === 1, String(hits));
   const lateMerged = agg.mergeInto([{ ...goodRow[0], sources: ['knaben'], seeders: 5 }], goodRow, ['knaben', 'cftest']);
   check('late rows: mergeInto joins an existing hash and keeps max seeders', lateMerged.length === 1 && lateMerged[0].sources.join() === 'knaben,cftest' && lateMerged[0].seeders === 5);
+
+  // A check that doesn't help must not be asked for again and again (specs/search-site-checks).
+  {
+    const sc = await import('../utils/search/siteCheck.ts');
+    const json = (rows) => new Response(JSON.stringify(rows), { status: 200, headers: { 'content-type': 'application/json' } });
+    const two = [cfProvider(), cfProvider({ id: 'cftwo', name: 'CF Two', mirrors: ['https://two.test'], cloudflare: { solverUrl: 'https://two.test/' } })];
+    const byId = new Map(two.map((p) => [p.id, p]));
+    const run = (id, opts = {}) => agg.rerunProvider(id, 'ubuntu', 'all', { enabled: two.map((p) => p.id), extraProviders: two, waitSeconds: 2, ...opts });
+    const fresh = () => {
+      clr.clearAllClearances();
+      sc.forgetRefusals();
+      health.resetHealth();
+    };
+    const states = {};
+    const waiting = () => [...byId.keys()].filter((id) => states[id] === 'challenge' && !sc.refusesAfterCheck(id, byId.get(id).mirrors[0]));
+    /** One tap on Fix by someone who passes every check that opens. Stops after 20 so a loop shows as a failure. */
+    const tapFix = async () => {
+      const opened = new Set();
+      const order = [];
+      for (let id = sc.nextToFix(waiting(), opened); id && order.length < 20; ) {
+        order.push(id);
+        const page = sc.checkPage(byId.get(id));
+        clr.setClearance(ch.hostOf(page), WEBVIEW_UA);
+        sc.notePassed(id, page);
+        states[id] = 'searching';
+        const next = sc.nextToFix(waiting(), opened);
+        states[id] = (await run(id)).status.state;
+        id = next ?? sc.nextToFix(waiting(), opened);
+      }
+      return order.join();
+    };
+    const searchBoth = async () => {
+      for (const id of byId.keys()) states[id] = (await run(id)).status.state;
+    };
+
+    fresh();
+    globalThis.fetch = async () => challengeRes();
+    await searchBoth();
+    check('fix: two sources that refuse Maglev open once each, then it ends', (await tapFix()) === 'cftest,cftwo');
+    check('fix: after the refusals there is nothing left to fix', waiting().length === 0 && (await tapFix()) === '');
+    await searchBoth();
+    check('fix: a new search in the same session does not bring Fix back', states.cftest === 'challenge' && waiting().length === 0);
+    check('fix: a source asked at another address starts afresh', sc.refusesAfterCheck('cftest', 'https://cf.test') && !sc.refusesAfterCheck('cftest', 'https://mirror.test'));
+
+    globalThis.fetch = async () => json(goodRow);
+    await searchBoth();
+    check('fix: a source that answers after all is no longer refused', states.cftest === 'done' && !sc.refusesAfterCheck('cftest', 'https://cf.test'));
+
+    fresh();
+    globalThis.fetch = async (url, init) => (init.credentials === 'include' ? json(goodRow) : challengeRes());
+    await searchBoth();
+    check('fix: a site that accepts the pass answers, and nothing is refused', (await tapFix()) === 'cftest,cftwo' && states.cftest === 'done' && states.cftwo === 'done' && !sc.refusesAfterCheck('cftest', 'https://cf.test'));
+    globalThis.fetch = async () => challengeRes();
+    await searchBoth();
+    check('fix: a pass that worked and ran out may be asked for again', waiting().join() === 'cftest,cftwo');
+
+    fresh();
+    globalThis.fetch = async () => new Response('<html><body>No</body></html>', { status: 403, headers: { 'content-type': 'text/html' } });
+    clr.setClearance('cf.test', WEBVIEW_UA);
+    sc.notePassed('cftest', 'https://cf.test');
+    out = await run('cftest');
+    check('fix: a plain 403 right after the check is a refusal too', out.status.state === 'blocked' && sc.refusesAfterCheck('cftest', 'https://cf.test'));
+
+    fresh();
+    globalThis.fetch = async () => { throw new TypeError('Network request failed'); };
+    clr.setClearance('cf.test', WEBVIEW_UA);
+    sc.notePassed('cftest', 'https://cf.test');
+    await run('cftest');
+    check('fix: no connection after the check says nothing about it', !sc.refusesAfterCheck('cftest', 'https://cf.test'));
+    globalThis.fetch = async () => challengeRes();
+    await run('cftest');
+    check('fix: the next answer then decides', sc.refusesAfterCheck('cftest', 'https://cf.test'));
+
+    // Cloudflare lets a pass count for half an hour. After that, being asked again is no refusal, also when nothing had
+    // answered with that pass yet.
+    fresh();
+    globalThis.fetch = async () => { throw new TypeError('Network request failed'); };
+    clr.setClearance('cf.test', WEBVIEW_UA);
+    sc.notePassed('cftest', 'https://cf.test');
+    await run('cftest');
+    const realNow = Date.now;
+    Date.now = () => realNow() + 45 * 60_000;
+    globalThis.fetch = async () => challengeRes();
+    out = await run('cftest');
+    Date.now = realNow;
+    check('fix: a pass from 45 minutes ago ran out, so the source is asked for a check and not called refusing', out.status.state === 'challenge' && !sc.refusesAfterCheck('cftest', 'https://cf.test'));
+
+    // A source with two addresses: the check was passed on the second while the first was down. The first is back and
+    // asks for its own check, to a request that had no pass for it.
+    fresh();
+    const pair = cfProvider({ id: 'cfpair', name: 'CF Pair', mirrors: ['https://one.test', 'https://two.test'], cloudflare: { solverUrl: 'https://one.test/' } });
+    const runPair = () => agg.rerunProvider('cfpair', 'ubuntu', 'all', { enabled: ['cfpair'], extraProviders: [pair], waitSeconds: 2 });
+    globalThis.fetch = async (url) => {
+      if (String(url).startsWith('https://one.test')) throw new TypeError('Network request failed');
+      return challengeRes();
+    };
+    out = await runPair();
+    clr.setClearance(ch.hostOf(out.status.checkPage), WEBVIEW_UA);
+    sc.notePassed('cfpair', out.status.checkPage);
+    globalThis.fetch = async (url) => (String(url).startsWith('https://one.test') ? challengeRes() : json(goodRow));
+    out = await runPair();
+    check('fix: a check at an address the pass is not for is no refusal, and the pass stays', out.status.state === 'challenge' && out.status.checkPage.startsWith('https://one.test/') && !sc.refusesAfterCheck('cfpair', 'https://one.test') && !!clr.clearanceFor('https://two.test/'));
+
+    // The other way round: the second address refused after its check, then the first one is back with a check of its
+    // own that was never passed. That is another site, so the refusal is not its fault.
+    fresh();
+    globalThis.fetch = async (url) => {
+      if (String(url).startsWith('https://one.test')) throw new TypeError('Network request failed');
+      return challengeRes();
+    };
+    out = await runPair();
+    clr.setClearance(ch.hostOf(out.status.checkPage), WEBVIEW_UA);
+    sc.notePassed('cfpair', out.status.checkPage);
+    await runPair();
+    await runPair();
+    check('fix: the site that refused asking again keeps the refusal', sc.refusesAfterCheck('cfpair', 'https://one.test'));
+    globalThis.fetch = async () => challengeRes();
+    out = await runPair();
+    check('fix: another site of the source asking for its own check is offered it', out.status.state === 'challenge' && out.status.checkPage.startsWith('https://one.test/') && !sc.refusesAfterCheck('cfpair', 'https://one.test'));
+
+    // A request sent before the check was passed can't say the pass is refused, nor take the new pass away.
+    fresh();
+    clr.setClearance('cf.test', WEBVIEW_UA);
+    let release;
+    globalThis.fetch = () => new Promise((resolve) => { release = () => resolve(challengeRes()); });
+    const early = run('cftest');
+    await new Promise((resolve) => setImmediate(resolve));
+    clr.setClearance('cf.test', WEBVIEW_UA + ' new');
+    sc.notePassed('cftest', 'https://cf.test');
+    release();
+    await early;
+    check('fix: an answer from before the check neither refuses nor drops the new pass', !sc.refusesAfterCheck('cftest', 'https://cf.test') && clr.clearanceFor('https://cf.test/')?.userAgent.endsWith(' new') === true);
+
+    // Some sources show the magnet only on the result's own page, and a site may guard that page and not its search.
+    fresh();
+    const deep = cfProvider({ async resolveMagnet(r, signal) { return JSON.parse(await httpMod.httpText(r.detailUrl, { signal, accept: 'text/html' })); } });
+    const deepRow = { ...goodRow[0], magnet: '', detailUrl: 'https://cf.test/torrent/1/', sources: ['cftest'] };
+    clr.setClearance('cf.test', WEBVIEW_UA);
+    sc.notePassed('cftest', 'https://cf.test');
+    globalThis.fetch = async (url, init) => (init.credentials === 'include' && !String(url).includes('/torrent/') ? json(goodRow) : challengeRes());
+    const turns = [];
+    for (let i = 0; i < 2; i++) {
+      turns.push((await run('cftest')).status.state);
+      turns.push(await agg.resolveResult(deepRow, new AbortController().signal, [deep]).then(() => 'added', (e) => e.kind));
+    }
+    turns.push((await run('cftest')).status.state);
+    check('add: a check on the page of a result keeps the pass that works for the search', turns.join() === 'done,challenge,done,challenge,done' && !sc.refusesAfterCheck('cftest', 'https://cf.test'), turns.join());
+    globalThis.fetch = async () => challengeRes();
+    out = await run('cftest');
+    check('add: a search that is asked for a check still drops the pass it used', out.status.state === 'challenge' && !clr.clearanceFor('https://cf.test/'));
+    const { addErrorNotice } = await import('../utils/addErrorNotice.ts');
+    let went = 0;
+    const page = { source: 'CF Test', open: () => went++ };
+    const pageCheck = addErrorNotice(new httpMod.ProviderError('challenge', 'Needs a quick check', 403), undefined, page).notice;
+    pageCheck.onAction?.();
+    check('add: a check on the page of a result offers that page in the browser', pageCheck.title === 'CF Test asks for a check. Open the result in the browser.' && !pageCheck.body && pageCheck.actionLabel === 'Open CF Test' && went === 1, JSON.stringify(pageCheck));
+    check('add: another failure offers no page', !addErrorNotice(new Error('No connection'), undefined, page).notice.actionLabel);
+
+    // Plain refusals after the check leave the source as it is: resting it would hide why it doesn't answer.
+    fresh();
+    clr.setClearance('cf.test', WEBVIEW_UA);
+    sc.notePassed('cftest', 'https://cf.test');
+    globalThis.fetch = async () => new Response('No', { status: 403 });
+    const plain = [];
+    for (let i = 0; i < 4; i++) plain.push((await run('cftest')).status.state);
+    check('fix: a source known to refuse is not paused as well', plain.join() === 'blocked,blocked,blocked,blocked', plain.join());
+    // Two failures from before, then the refusal: that third one must not rest the source either.
+    fresh();
+    globalThis.fetch = async () => { throw new TypeError('Network request failed'); };
+    await run('cftest');
+    await run('cftest');
+    clr.setClearance('cf.test', WEBVIEW_UA);
+    sc.notePassed('cftest', 'https://cf.test');
+    globalThis.fetch = async () => new Response('No', { status: 403 });
+    await run('cftest');
+    out = await run('cftest');
+    check('fix: the refusal itself does not rest a source that failed twice before', out.status.state === 'blocked', out.status.message);
+    const oneKey = sc.refusalKey(two[0]);
+    check('refused line: a key stands while its source refuses, and not after the passes are cleared', sc.stillRefused?.(oneKey) === true && sc.stillRefused?.(sc.refusalKey(two[1])) === false);
+    sc.forgetRefusals();
+    check('refused line: closed lines of forgotten refusals are dropped', sc.stillRefused?.(oneKey) === false);
+    check('refused line: closed for a source at one address, it shows again at another', sc.refusalKey?.(two[0]) === sc.refusalKey?.(two[0], 'https://cf.test') && sc.refusalKey?.(two[0]) !== sc.refusalKey?.(two[0], 'https://mirror.test') && sc.refusalKey?.(two[0]) !== sc.refusalKey?.(two[1]));
+
+    // The check opens on the page the search really asked.
+    fresh();
+    const asked = [];
+    globalThis.fetch = async (url) => {
+      asked.push(String(url));
+      return challengeRes();
+    };
+    const typed = { mirrorOverride: { cftest: 'https://mirror.test' } };
+    check('check page: before any search, the typed address and not the built-in one', sc.checkPage(byId.get('cftest'), 'https://mirror.test') === 'https://mirror.test' && sc.checkPage({ ...byId.get('cftwo'), id: 'notasked' }) === 'https://two.test/');
+    out = await run('cftest', typed);
+    check('check page: the page that answered with the check', out.status.checkPage === asked.at(-1) && asked.at(-1).startsWith('https://mirror.test/') && sc.checkPage(byId.get('cftest'), 'https://mirror.test') === asked.at(-1), out.status.checkPage);
+    check('check page: another address forgets it', sc.checkPage(byId.get('cftest')) === 'https://cf.test/');
+    globalThis.fetch = async (url) => (String(url).startsWith('https://mirror.test') ? new Response(null, { status: 302, headers: { location: 'https://www.moved.test/s?q=ubuntu' } }) : challengeRes());
+    out = await run('cftest', typed);
+    check('check page: after a redirect, the page it led to', out.status.checkPage === 'https://www.moved.test/s?q=ubuntu', out.status.checkPage);
+
+    // Settings asks the source before it takes the mark away.
+    const tested = await agg.testProvider('cftest', { extraProviders: two, waitSeconds: 2 });
+    check('testProvider says which state the source is in', tested.state === 'challenge' && !tested.ok);
+
+    clr.setClearance('cf.test', WEBVIEW_UA);
+    sc.notePassed('cftest', 'https://cf.test');
+    globalThis.fetch = async () => challengeRes();
+    await run('cftest');
+    check('Clear site checks: a refusal leaves no pass, and is still something to clear', clr.listClearances().length === 0 && sc.hasRefusals?.() === true);
+    prefsMod.clearSiteChecks();
+    check('Clear site checks: refusals are forgotten too, so the check is offered again', !sc.refusesAfterCheck('cftest', 'https://cf.test') && sc.hasRefusals?.() === false);
+    // A site that refused once and takes passes again: after clearing, one check brings its results.
+    globalThis.fetch = async (url, init) => (init.credentials === 'include' ? json(goodRow) : challengeRes());
+    await searchBoth();
+    check('Clear site checks: a source that refused once is back after the next check', waiting().includes('cftest') && (await tapFix()) === 'cftest,cftwo' && states.cftest === 'done');
+    fresh();
+  }
 
   // Prefs keep clearances (host, userAgent, at) and ignore junk.
   const pc = prefsMod.normalizeSearchPrefs({ clearances: [{ host: 'CF.test', userAgent: 'UA', at: 5 }, { host: 'x' }, 7] }, []).clearances;

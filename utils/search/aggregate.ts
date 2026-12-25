@@ -5,6 +5,8 @@
 import { PROVIDERS } from './providers/index.ts';
 import { createTorznabProvider } from './providers/torznab.ts';
 import { ProviderError } from './http.ts';
+import { dropClearance } from './clearance.ts';
+import { newPass, noteCheckPage, refusesAfterCheck, searchAddress, settleCheck } from './siteCheck.ts';
 import { normalizeInfoHash, privateFileSource, withTorrentSource } from './magnet.ts';
 import { pausedFor, recordFailure, recordSuccess } from './health.ts';
 import { CATEGORY_ORDER } from './types.ts';
@@ -492,11 +494,19 @@ async function runProvider(a: RunArgs): Promise<RunOutcome> {
   const { provider: p } = a;
   const started = Date.now();
   const publicSource = isPublicProvider(p, a.mirrorOverride);
-  const finish = (state: SourceStatus['state'], results: SearchResult[], message?: string): RunOutcome => ({
-    status: { providerId: p.id, state, count: results.length, ms: Date.now() - started, message },
-    results,
-    publicSource,
-  });
+  const address = searchAddress(p, a.mirrorOverride);
+  const pass = newPass(p.id);
+  const finish = (state: SourceStatus['state'], results: SearchResult[], message?: string, refusal?: ProviderError): RunOutcome => {
+    const page = refusal?.page;
+    if (page) noteCheckPage(p.id, address, page);
+    // Settled here and not by a screen, so the answer counts even when a newer search no longer waits for it.
+    settleCheck(p.id, address, pass, state, refusal?.cleared, page);
+    return {
+      status: { providerId: p.id, state, count: results.length, ms: Date.now() - started, message, ...(page ? { checkPage: page } : {}) },
+      results,
+      publicSource,
+    };
+  };
 
   const left = pausedFor(p.id);
   if (left > 0) return finish('error', [], `Paused after repeated failures. Retrying in ${Math.ceil(left / 60000)} min.`);
@@ -565,12 +575,17 @@ async function runProvider(a: RunArgs): Promise<RunOutcome> {
       if (e.kind === 'cancelled') return finish('error', [], 'Canceled');
       // A check page is not a failure of the source: no health penalty. Without a solver URL it stays 'blocked'.
       if (e.kind === 'challenge') {
-        return p.cloudflare ? finish('challenge', [], 'Needs a quick check') : finish('blocked', [], 'Blocked by a bot check');
+        // The site no longer takes the pass this search used, so the check is needed again. Never a newer pass: the user
+        // may have got one while this was out.
+        if (e.cleared) dropClearance(e.cleared);
+        return p.cloudflare ? finish('challenge', [], 'Needs a quick check', e) : finish('blocked', [], 'Blocked by a bot check', e);
       }
-      recordFailure(p.id);
-      if (e.kind === 'timeout') return finish('timeout', [], e.message);
-      if (e.kind === 'blocked') return finish('blocked', [], e.message);
-      return finish('error', [], e.message);
+      const out =
+        e.kind === 'timeout' ? finish('timeout', [], e.message) : e.kind === 'blocked' ? finish('blocked', [], e.message, e) : finish('error', [], e.message);
+      // A source known to refuse Maglev is not paused as well: the pause would hide the reason. Asked after finish,
+      // which is what learns of this refusal.
+      if (e.kind !== 'blocked' || !refusesAfterCheck(p.id, address)) recordFailure(p.id);
+      return out;
     }
     recordFailure(p.id);
     return finish('error', [], e instanceof Error ? e.message : 'Unexpected error');
@@ -670,7 +685,8 @@ export interface RerunOptions extends ProviderPrefs {
 
 /**
  * Re-runs one provider after the user solved its Cloudflare check. Exactly one attempt: if the host answers
- * with a challenge again it stays 'challenge' (the HTTP layer drops the clearance) and nothing loops.
+ * with a challenge again it stays 'challenge' (and the pass it used is dropped), and siteCheck.ts remembers that the
+ * check doesn't help, so the screens stop offering it.
  */
 export async function rerunProvider(
   id: string,
@@ -706,9 +722,9 @@ export interface TestOptions {
 export async function testProvider(
   id: string,
   opts: TestOptions = {},
-): Promise<{ ok: boolean; ms: number; count: number; message: string }> {
+): Promise<{ ok: boolean; state: SourceStatus['state']; ms: number; count: number; message: string }> {
   const p = lookup(id, opts.extraProviders);
-  if (!p) return { ok: false, ms: 0, count: 0, message: 'Unknown source' };
+  if (!p) return { ok: false, state: 'error', ms: 0, count: 0, message: 'Unknown source' };
   const category: Category = p.categories.every((c) => c === 'adult') ? 'adult' : 'all';
   const out = await runProvider({
     provider: p,
@@ -723,7 +739,7 @@ export async function testProvider(
     cancel: opts.signal,
   });
   const { state, count, ms, message } = out.status;
-  if (state === 'done') return { ok: true, ms, count, message: `Working. ${count} result${count === 1 ? '' : 's'}.` };
-  if (state === 'empty') return { ok: true, ms, count: 0, message: 'Reachable. No results for the test search.' };
-  return { ok: false, ms, count: 0, message: message ?? 'Failed' };
+  if (state === 'done') return { ok: true, state, ms, count, message: `Working. ${count} result${count === 1 ? '' : 's'}.` };
+  if (state === 'empty') return { ok: true, state, ms, count: 0, message: 'Reachable. No results for the test search.' };
+  return { ok: false, state, ms, count: 0, message: message ?? 'Failed' };
 }

@@ -98,6 +98,81 @@ function check(name, fn) {
   const BUSY = { ok: false, code: 'PW_BUSY' };
 
   console.log('typing, leaving and trying again');
+  await later('the recent apps take the saved password out of the Edit box, but not what was typed', async () => {
+    const p = await edit([]);
+    p.app.lookAway();
+    assert.deepEqual([p.box().value, p.box().placeholder, p.box().help], ['', copy.dots, copy.entry.unchanged]);
+    p.box().onChangeText('new-1');
+    p.app.lookAway();
+    assert.deepEqual([p.box().value, p.box().help], ['new-1', copy.entry.unchanged]);
+    await p.tap(copy.save);
+    assert.deepEqual(p.sent, [{ username: 'anna', password: 'new-1' }]);
+  });
+  await later('the recent apps also take a saved password that was only changed a little, and say so', async () => {
+    const p = await edit([]);
+    p.box().onChangeText('saved-12');
+    p.app.lookAway();
+    assert.deepEqual([p.box().value, p.box().help], ['', copy.entry.cleared]);
+    const first = await edit([]);
+    first.box().onChangeText('aved-1');
+    first.box().onChangeText('aved-');
+    first.app.lookAway();
+    assert.equal(first.box().value, '');
+    // Emptied first, or typed over as a whole: nothing of the saved one is in it.
+    for (const steps of [['', 'saved-2'], ['x', 'x-new']]) {
+      const own = await edit([]);
+      steps.forEach((t) => own.box().onChangeText(t));
+      own.app.lookAway();
+      assert.equal(own.box().value, steps.at(-1));
+    }
+  });
+  await later('the recent apps over an unlock that is closing leave no saved password in the Edit box', async () => {
+    let reply, clock = 0;
+    const timed = { front: { backInFront: (from, _now, watch) => backInFront(from, () => clock, watch), onLeave, watchFocus } };
+    const answer = async (r) => { reply(r); await settle(); };
+    const page = (api) => open('app/settings/passwords-entry.tsx', { passwordEditBegin: async () => ({ ok: true, ticket: 't', username: 'anna', password: 'saved-1' }), passwordEditDrop: async () => ({ ok: true }), ...api }, { modules: timed });
+    for (const [away, box] of [[300, 'saved-1'], [60_000, '']]) {
+      const p = page({ passwordEditBegin: () => new Promise((done) => { reply = done; }) });
+      await p.tap(copy.entry.edit);
+      p.app.lookAway();
+      await answer({ ok: true, ticket: 't', username: 'anna', password: 'saved-1' });
+      assert.equal(p.all('PasswordField').length, 0, 'nothing is drawn before the window has the focus');
+      clock += away;
+      p.app.lookBack();
+      await settle();
+      assert.equal(p.one('PasswordField').value, box);
+      assert.equal(p.ears.box.size, 1, 'only the Edit box still listens');
+    }
+    for (const typed of ['saved-12', null]) {
+      const p = page({ passwordEditSave: () => new Promise((done) => { reply = done; }) });
+      await p.tap(copy.entry.edit);
+      if (typed) p.one('PasswordField').onChangeText(typed);
+      else p.one('NameField').onChangeText('ben');
+      await p.tap(copy.save);
+      p.app.lookAway();
+      await answer({ ok: false, code: 'PW_UNLOCK_CANCELLED' });
+      clock += 60_000;
+      p.app.lookBack();
+      await settle();
+      assert.equal(p.one('PasswordField').value, '');
+    }
+  });
+  await later('the unlock for a late save takes nothing out of the Edit box', async () => {
+    let reply;
+    const p = open('app/settings/passwords-entry.tsx', {
+      passwordEditBegin: async () => ({ ok: true, ticket: 't', username: 'anna', password: 'saved-1' }),
+      passwordEditDrop: async () => ({ ok: true }),
+      passwordEditSave: () => new Promise((done) => { reply = done; }),
+    });
+    await p.tap(copy.entry.edit);
+    p.one('PasswordField').onChangeText('saved-12');
+    await p.tap(copy.save);
+    p.app.lookAway();
+    p.app.lookBack();
+    reply({ ok: false, code: 'PW_BUSY' });
+    await settle();
+    assert.equal(p.one('PasswordField').value, 'saved-12');
+  });
   await later('the Edit box that was emptied looks empty, and TalkBack hears why once Maglev is back', async () => {
     const p = await edit([]);
     assert.equal(p.box().value, 'saved-1');
@@ -176,6 +251,20 @@ function check(name, fn) {
     p.failures[1].retry();
     await settle();
     assert.equal(sent.length, 2);
+  });
+  await later('answering one save question leaves the next one, which came before the answer was back, on screen', async () => {
+    const ask = (id) => ({ offerId: id, origin: 'https://a.example', username: id, kind: 'save', accounts: [] });
+    const p = open('components/passwords/PasswordDock.tsx', { passwordOffer: async () => ({ ok: true, offer: ask('o1') }) },
+      { name: 'PasswordDock', props: { fill: undefined, charge: undefined, onLeft() {}, focused: true, visible: true },
+        modules: { useKeyboardInset: { useKeyboardInset: () => ({ ref: null, inset: 0 }) }, FillRow: names, SaveBar: names, usePasswords: { usePasswordsStatus: () => ({ data: null }), useChargeLine: () => null, moveOldSignIns: async () => {} } } });
+    await settle();
+    const first = p.one('SaveBar');
+    p.say('passwords', { offer: ask('o2') });
+    first.onEnd();
+    assert.equal(p.one('SaveBar').offer.offerId, 'o2');
+    p.one('SaveBar').onEnd();
+    assert.throws(() => p.one('SaveBar'), /no SaveBar/);
+    p.close();
   });
   await later('the small sign-in box drops a typed password when Maglev is left, but not for the phone\'s own unlock screen', async () => {
     let reply;
@@ -362,6 +451,16 @@ function check(name, fn) {
     p.inFront(true);
     await settle();
     assert.equal(p.asked.length, 3);
+  });
+  await later('a link that the download took is asked for names while there are none', async () => {
+    const p = await signIns([NOBODY, NAMES], { linksTaken: 0 });
+    assert.deepEqual([p.asked.length, p.rows()], [1, []]);
+    p.gets({ linksTaken: 1 });
+    await settle();
+    assert.deepEqual([p.asked.length, p.rows()], [2, ['anna']]);
+    p.gets({ linksTaken: 2 });
+    await settle();
+    assert.deepEqual([p.asked.length, p.rows()], [2, ['anna']]);
   });
   await later('the page hears when a saved name is on it, and when none is left', async () => {
     const said = [];
@@ -744,6 +843,10 @@ function check(name, fn) {
     assert.equal(signInLine({ ok: false, code: 'PERMISSION', message: 'raw engine text' }, true), "Maglev can't write to that folder.");
     assert(/signInLine\(await passwordsApi\.passwordSignInDownload\(id, entryId\), d\?\.linkUnproven === true\)/.test(read('app/download/[id].tsx')));
   });
+  check('a link added with a saved password makes way like every other add, so a link shared meanwhile is not covered', () => {
+    const add = read('app/add-download.tsx');
+    assert(/passwordSignInDownload\([\s\S]{0,160}if \(!own\(\)\) return;\s+leave\(\(\) => router\.replace\(\{ pathname: '\/download\/\[id\]'/.test(add));
+  });
   check('a link that was taken while the site still asks is never silent', () => {
     assert(/if \(linkOpen \|\| ownPage \|\| waitsForSignIn\(d\)\) showNotice\(/.test(read('app/download/[id].tsx')), 'the form on the page empties, so a line has to say why');
   });
@@ -842,7 +945,7 @@ function check(name, fn) {
   });
   check('an answer that arrives after Maglev was left is not shown, and the phone\'s own unlock screen is no leave', () => {
     assert.deepEqual(front, { there: true, soon: true, left: 0, late: false });
-    assert(/backInFront\(AppState, Date\.now, watch\)/.test(read('utils/passwords/useSecret.ts')) && /backInFront\(AppState\)/.test(read('app/settings/passwords-entry.tsx')));
+    assert(/backInFront\(AppState, Date\.now, watch\)/.test(read('utils/passwords/useSecret.ts')) && (read('app/settings/passwords-entry.tsx').match(/backInFront\(AppState, Date\.now, watch\)/g) ?? []).length === 2);
   });
   check('the Edit page empties its password box when Maglev leaves the front, says so, and keeps no second copy', () => {
     const entry = read('app/settings/passwords-entry.tsx');

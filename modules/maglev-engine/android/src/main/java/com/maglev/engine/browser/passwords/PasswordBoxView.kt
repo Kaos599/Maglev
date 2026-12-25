@@ -6,6 +6,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.View
+import android.view.ViewGroup
 import android.view.ViewStructure
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
@@ -67,6 +68,33 @@ class PasswordBoxView(context: Context, appContext: AppContext) : ExpoView(conte
     override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
         super.onWindowFocusChanged(hasWindowFocus)
         onWindowFocus(mapOf("focused" to hasWindowFocus))
+        if (hasWindowFocus && site != null && onAndroid8) nameScreen()
+    }
+
+    /**
+     * Android 8 tells the phone's password app only about windows that say which screen (activity) they belong to
+     * (WindowManagerGlobal.getRootViews), and finds the boxes to fill in the same way. It notes that in a copy of a
+     * dialog's settings (Dialog.show). React Native changes the settings right after it opened the dialog, and the
+     * originals, which say nothing, take the copy's place: the app heard of a sign-in with no boxes. Android 9 makes no
+     * copy. This runs before the boxes hear of the focus, which is when Android asks the app
+     * (https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-8.0.0_r36/core/java/android/app/Dialog.java).
+     */
+    private fun nameScreen() {
+        val params = rootView.layoutParams as? WindowManager.LayoutParams ?: return
+        if (params.token == null) params.token = appContext.currentActivity?.window?.attributes?.token
+    }
+
+    /**
+     * Android tells the phone's password app nothing of what is inside a view that wasn't laid out since it came into its
+     * window, on every version: 8.0 leaves out the view itself, later ones what is in it. React Native lays a dialog out
+     * before that, see [requestChildFocus], and afterwards only what changes its size or place. So the app was told the
+     * site, but no boxes, unless something in here happened to move once the dialog was open
+     * (dispatchProvideAutofillStructure,
+     * https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-16.0.0_r1/core/java/android/view/ViewGroup.java#3652).
+     */
+    private fun layOutInPlace(view: View) {
+        if (!view.isLaidOut) view.layout(view.left, view.top, view.right, view.bottom)
+        if (view is ViewGroup) for (i in 0 until view.childCount) layOutInPlace(view.getChildAt(i))
     }
 
     /**
@@ -74,10 +102,19 @@ class PasswordBoxView(context: Context, appContext: AppContext) : ExpoView(conte
      * it tells the keyboard about the box (View.handleFocusGainInternal). The flag is there from Android 8, and it is a
      * request: it depends on the keyboard. React Native has no way to set it, and its "visible-password" keyboard takes
      * the text class away from a box, so the keyboard would no longer be told that it types text.
+     *
+     * The phone's password app is asked when the cursor comes into a box, but Android holds that back until the box has
+     * been laid out since it came into its window (notifyEnterOrExitForAutoFillIfNeeded). React Native lays out what is
+     * in a dialog before the dialog has a window, and not again, so the app was never asked there. Laying the box out
+     * where it already is changes nothing on screen. This runs before Android looks (handleFocusGainInternal,
+     * https://android.googlesource.com/platform/frameworks/base/+/refs/heads/android16-release/core/java/android/view/View.java).
      */
     override fun requestChildFocus(child: View?, focused: View?) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && focused is TextView) {
             focused.imeOptions = focused.imeOptions or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+            if (site != null && !focused.isLaidOut) {
+                focused.layout(focused.left, focused.top, focused.right, focused.bottom)
+            }
         }
         super.requestChildFocus(child, focused)
     }
@@ -127,6 +164,7 @@ class PasswordBoxView(context: Context, appContext: AppContext) : ExpoView(conte
 
     override fun dispatchProvideAutofillStructure(structure: ViewStructure, flags: Int) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        if (site != null) layOutInPlace(this)
         if (site != null) {
             super.dispatchProvideAutofillStructure(structure, flags)
         } else {
@@ -148,5 +186,8 @@ class PasswordBoxView(context: Context, appContext: AppContext) : ExpoView(conte
         val later = Handler(Looper.getMainLooper())
 
         const val DOTS_DRAWN_MS = 100L
+
+        /** 8.0 and 8.1. */
+        val onAndroid8 = Build.VERSION.SDK_INT in Build.VERSION_CODES.O..Build.VERSION_CODES.O_MR1
     }
 }

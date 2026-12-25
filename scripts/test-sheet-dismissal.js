@@ -12,7 +12,7 @@ const js = ts.transpileModule(read(file), {
 }).outputText;
 
 /** Minimal hook slots for explicit renders, dependency changes and synchronous unmount. */
-function mount(available = true) {
+function mount(available = true, passed = true) {
   const slots = [], calls = [], effects = [];
   let index, timer, readResult = async () => null;
   const slot = init => slots[index++] ??= init();
@@ -39,13 +39,13 @@ function mount(available = true) {
     useEffect: effect, useLayoutEffect: effect,
   };
   const deps = {
-    '../../constants/copy': { noWebView: { solver: 'Unavailable' } },
+    '../../constants/copy': { noWebView: { solver: 'Unavailable' }, sourceCheckCopy: { noCheck: s => 'No check at ' + s }, refusedSourceCopy: { open: s => 'Open ' + s } },
     react, 'react-native': { StyleSheet: { create: x => x } },
     'react-native-webview': { WebView: 'web' },
     'maglev-engine': { useWebViewAvailable: () => available, getCookies: () => readResult() },
     '../../context/ThemeContext': { useTheme: () => ({ colors: {} }) },
     '../../constants/theme': { type: { size: {} }, spacing: {} },
-    '../../utils/search/challenge': { clearanceValue: () => null, isCheckPageTitle: () => false, solveVerdict: () => true, hostOf: () => '' },
+    '../../utils/search/challenge': { clearanceValue: () => null, isCheckPageTitle: () => false, solveVerdict: () => passed, hostOf: () => '' },
     '../../utils/search/clearance': { setClearance: () => calls.push('stored') },
   };
   const exports = {};
@@ -57,7 +57,7 @@ function mount(available = true) {
     index = 0;
     const tree = exports.CloudflareSolverSheet({
       visible, solverUrl, providerName: solverUrl,
-      onClose: () => calls.push('closed'), onSolved: () => calls.push('solved'),
+      onClose: () => calls.push('closed'), onSolved: () => calls.push('solved'), onOpenSite: () => calls.push('opened'),
     });
     effects.splice(0).forEach(run => run());
     return tree;
@@ -74,7 +74,8 @@ function mount(available = true) {
 }
 
 const flush = () => new Promise(resolve => setImmediate(resolve));
-const message = { nativeEvent: { data: '{"ua":"fixture"}' } };
+const page = shown => ({ nativeEvent: { data: JSON.stringify({ ua: 'fixture', title: 'Page', box: shown }) } });
+const message = page(true);
 const web = tree => tree.children[0].children[0];
 const buttons = tree => tree.footer.children.at(-1);
 
@@ -115,7 +116,40 @@ async function scenario(action) {
   }
 }
 
+/** The minute is over and no pass came. [shown]: whether the page had a check on it. */
+async function outOfTime(shown) {
+  const ui = mount(true, false);
+  ui.render();
+  await flush();
+  web(ui.render()).onMessage(page(shown));
+  await flush();
+  assert.equal(ui.render().footer.children.filter(Boolean).length, 1, 'nothing to choose from before the minute is over');
+  ui.timeout();
+  const tree = ui.render();
+  const all = node => [node, ...(node?.children ?? []).flatMap(all)];
+  const labels = all(tree.footer).filter(n => n?.label);
+  return { ui, tree, labels: labels.map(n => n.label), tap: label => labels.find(n => n.label === label).onPress(), filled: labels.filter(n => (n.variant ?? 'primary') === 'primary').map(n => n.label) };
+}
+
 (async () => {
+  {
+    // A site may ask only Maglev's own request for a check: the web page then has none, and no pass will ever come.
+    const none = await outOfTime(false);
+    assert.deepEqual(none.labels, ['Try again', 'Open first', 'Close']);
+    assert.deepEqual(none.filled, ['Open first']);
+    // The pair is last, and draws its first button on the right or at the bottom.
+    assert.equal(buttons(none.tree).children.filter(Boolean)[0].label, 'Open first');
+    none.tap('Open first');
+    none.tap('Close');
+    assert.deepEqual(none.ui.calls, ['opened']);
+    const again = await outOfTime(false);
+    again.tap('Try again');
+    again.ui.render();
+    assert.deepEqual([again.ui.calls, again.ui.render().footer.children.filter(Boolean).length], [[], 1]);
+    // With a check on the page the person may only have been slow, so the browser is not the way out.
+    assert.deepEqual((await outOfTime(true)).labels, ['Try again', 'Close']);
+    console.log('PASS out of time with and without a check on the page');
+  }
   const unavailable = mount(false);
   const fallback = unavailable.render();
   buttons(fallback).onPress();
