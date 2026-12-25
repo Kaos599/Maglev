@@ -884,6 +884,15 @@ function judgeFooterList(allow, found) {
   const guard = (f, has) => (/\bguardKey=/.test(button(src(f), has)) ? [] : [`${f}  ${has} takes a tap in its first half second`]);
   check('Start over, which takes the place of Use link, ignores a double tap', guard('components/transfers/RelinkChoice.tsx', 'label={RELINK.startOver}'));
   check('Remove on the files sheet ignores the second tap on the Remove that opened it', guard('components/detail/sheets.tsx', 'onPress={onConfirm}'));
+
+  const add = src('app/add-download.tsx');
+  const problems = [];
+  const footers = add.split(/\n    const footer = /).slice(1).map((s) => s.split('\n    return (')[0]);
+  const pages = add.split('footer={footer}>').slice(1).map((s) => s.split('</Screen>')[0]);
+  if (footers.length !== 2 || pages.length !== 2) problems.push(`expected 2 pages with a footer, found ${footers.length} and ${pages.length}`);
+  footers.forEach((s, i) => { if (/Banner/.test(s)) problems.push(`page ${i + 1} pins a warning above its buttons`); });
+  pages.forEach((s, i) => { if (!/<NoSpaceBanner /.test(s)) problems.push(`page ${i + 1} has no warning in the part that scrolls`); });
+  check('Add a link keeps its warnings in the page, so the pinned buttons stay on screen above the keyboard', problems);
 }
 
 console.log(failed === 0 ? '\ndesign-system: all checks passed' : `\ndesign-system: ${failed} check(s) failed`);

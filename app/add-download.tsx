@@ -932,21 +932,6 @@ export default function AddDownloadScreen() {
     const siteExt = picked.ext ? `.${picked.ext}` : '';
     const footer = (
       <>
-        <NoSpaceBanner admission={space} />
-        {addError ? (
-          addStopped ? (
-            <Banner
-              tone="danger"
-              title={empty.engineStopped.title}
-              body={addError}
-              actionLabel={START_ENGINE_LABEL}
-              onAction={() => void restartEngine().then((ok) => { if (ok) void startSite(queuedAdd); })}
-              actionBeside
-            />
-          ) : (
-            <Banner tone="danger" title={addError} />
-          )
-        ) : null}
         <FooterExtras>
           <Text style={styles.picked} accessibilityLiveRegion="polite">{picked.label}</Text>
           <Button label={queueCopy.addToQueue} variant="secondary" size="lg" fullWidth loading={adding && queuedAdd} disabled={(adding && !queuedAdd) || nameInvalid || save.blocked} onPress={() => void startSite(true)} />
@@ -1029,6 +1014,21 @@ export default function AddDownloadScreen() {
         </View>
         <SaveToCard save={save} disabled={adding} />
         {mobileNote ? <Banner tone="info" title={mobileNote} /> : null}
+        <NoSpaceBanner admission={space} />
+        {addError ? (
+          addStopped ? (
+            <Banner
+              tone="danger"
+              title={empty.engineStopped.title}
+              body={addError}
+              actionLabel={START_ENGINE_LABEL}
+              onAction={() => void restartEngine().then((ok) => { if (ok) void startSite(queuedAdd); })}
+              actionBeside
+            />
+          ) : (
+            <Banner tone="danger" title={addError} />
+          )
+        ) : null}
       </Screen>
     );
   }
@@ -1041,15 +1041,8 @@ export default function AddDownloadScreen() {
     const probeExt = splitName(probe.name).ext;
     // A stopped downloader or a file that is already there has its own answers in the page, in place of Start.
     const asking = addStopped || !!duplicate.recovery || !!duplicate.hit;
-    const problems = (
-      <>
-        <NoSpaceBanner admission={space} />
-        {addError && !addStopped ? <Banner tone="danger" title={addError} /> : null}
-      </>
-    );
     const footer = asking ? null : (
       <>
-        {problems}
         <FooterExtras>
           <Button label={queueCopy.addToQueue} variant="secondary" size="lg" fullWidth loading={adding && queuedAdd} disabled={(adding && !queuedAdd) || nameInvalid || save.blocked || duplicate.slow} held={duplicate.checking} onPress={() => void start(false, true)} />
         </FooterExtras>
@@ -1086,7 +1079,8 @@ export default function AddDownloadScreen() {
         {subs.node}
         <PartsRow defaultParts={linkPrefs.downloadParts} picked={partsOverride} onPick={setPartsOverride} decided={partsDecidedByFile(probe)} disabled={adding} />
         {mobileNote ?<Banner tone="info" title={mobileNote} /> : null}
-        {asking ? problems : null}
+        <NoSpaceBanner admission={space} />
+        {addError && !addStopped ? <Banner tone="danger" title={addError} /> : null}
         {addStopped ? (
           <StoppedProbe error={{ engineStopped: true }} reason={addError ?? undefined} retry={() => {
             // Transfers may have changed while the downloader was off, so the file is checked again and Start is the user's.
