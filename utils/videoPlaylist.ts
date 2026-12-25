@@ -251,11 +251,11 @@ export function entryResultLabel(
 /**
  * Entries that "Try again" starts over: the ones that failed or took too long, and the ones the list stopped itself
  * before reaching (they never ran, so dropping them would lose most of a playlist that stopped at its first video).
- * A stopped queue retries every entry that wasn't added.
+ * A queue the person stopped, or that filled the storage, starts over with every entry that wasn't added.
  */
 export function retryableEntries<T extends QueueEntryLike>(entries: T[], queueState?: string): T[] {
-  // A queue the user stopped: whatever didn't get added (including entries that never started) can run again.
-  if (queueState === 'stopped') return entries.filter((e) => e.result !== 'added' && e.result !== 'duplicate' && !blocksRetry(e.code));
+  // The new list takes the old one's place, so an entry left out here would be lost.
+  if (queueState === 'stopped' || queueState === 'full') return entries.filter((e) => e.result !== 'added' && e.result !== 'duplicate' && !blocksRetry(e.code));
   return entries.filter((e) => (e.result === 'failed' || e.result === 'timeout' || e.result === 'listStopped') && !blocksRetry(e.code));
 }
 
@@ -276,16 +276,21 @@ export function failedCount(entries: QueueEntryLike[], stoppedWhy?: string | nul
   return entries.filter((e) => (e.result === 'failed' || e.result === 'timeout') && !blocksRetry(e.code) && !(stoppedWhy === 'account' && asksForAccount(e))).length;
 }
 
-/** The entries of an ended list that its site stopped before their turn. They say Waiting, so the list stays until the person goes on with it or removes it. */
-export function waitingCount(q: QueueLike & { batch?: boolean }): number {
-  return q.batch ? 0 : q.entries.filter((e) => e.result === 'listStopped').length;
+/** The entries of an ended list that its site stopped before their turn. They say Waiting. None in a batch, or in an old post list that only Choose again helps: nothing goes on with those. */
+export function waitingCount(q: VideoQueue): number {
+  return q.batch || reselectPost(q) ? 0 : q.entries.filter((e) => e.result === 'listStopped').length;
+}
+
+/** Whether a list stays for the entries that wait in it. One from a private tab doesn't: it leaves no title or link behind. */
+export function keepsWaiting(q: VideoQueue): boolean {
+  return !q.noSite && waitingCount(q) > 0;
 }
 
 /**
  * The entries a finished playlist never reached because its site stopped it, which one tap on Resume goes on with. None
  * when it stopped for want of an account: Try these with my account goes on with those. Mirrors `BatchRules.restGoesOn`.
  */
-export function unreachedCount(q: QueueLike & { batch?: boolean }): number {
+export function unreachedCount(q: VideoQueue): number {
   return q.state !== 'done' || q.stoppedWhy === 'account' ? 0 : waitingCount(q);
 }
 
@@ -316,7 +321,7 @@ export function needAccountCount(q: QueueLike): number {
  * the list (or the list didn't stop itself). A list that stopped for want of an account keeps it for the entries that
  * wait, whatever has become of the one that asked: no other button goes on with them.
  */
-export function canTryWithAccount(q: QueueLike & { batch?: boolean }): boolean {
+export function canTryWithAccount(q: VideoQueue): boolean {
   const waits = q.state === 'done' && q.stoppedWhy === 'account' && waitingCount(q) > 0;
   if (q.state === 'running' || (needAccountCount(q) === 0 && !waits)) return false;
   return !q.listStoppedBy || q.stoppedWhy === 'account';

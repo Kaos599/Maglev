@@ -66,8 +66,11 @@ class VideoNoticesTest {
 
     /** The notice says why a list stopped, with the site that stopped it. */
     @Test fun aStoppedListSaysWhy() {
-        fun line(by: String?, site: String? = null, batch: Boolean = false) =
-            QueueText.stoppedLine(JSONObject().put("listStoppedBy", by).put("listStoppedSite", site).put("batch", batch))
+        fun line(by: String?, site: String? = null, batch: Boolean = false, state: String = "done", code: String? = by) =
+            QueueText.stoppedLine(
+                JSONObject().put("state", state).put("listStoppedBy", by).put("listStoppedSite", site).put("batch", batch)
+                    .put("entries", JSONArray(listOf(JSONObject().put("result", if (code == null) "added" else "failed").put("code", code), JSONObject().put("result", "listStopped")))),
+            )
         assertEquals("The list stopped. pinterest.com is limiting your account or connection for now.", line("SITE_RATE_LIMITED", "pinterest.com"))
         assertEquals("The list stopped. YouTube is limiting your account for up to an hour.", line("SITE_RATE_LIMITED"))
         assertEquals("The list stopped. Maglev isn't signed in to pinterest.com.", line("SIGN_IN_MISSING", "pinterest.com"))
@@ -75,6 +78,12 @@ class VideoNoticesTest {
         assertEquals("The list stopped. Private browsing is on.", line("SIGN_IN_PRIVATE"))
         assertNull(line(null))
         assertNull(line("SITE_RATE_LIMITED", "pinterest.com", batch = true))
+        // The entry that gave the reason went in since, tried alone, or failed on something else.
+        assertEquals("The list stopped", line("SIGN_IN_MISSING", "pinterest.com", code = null))
+        assertEquals("The list stopped", line("SITE_RATE_LIMITED", "pinterest.com", code = "SITE_FAILED"))
+        // You stopped it, or the disk filled, while one entry ran alone: the result says that already.
+        assertNull(line("SITE_RATE_LIMITED", "pinterest.com", state = "stopped"))
+        assertNull(line("SITE_RATE_LIMITED", "pinterest.com", state = "full"))
     }
 
     /** What a list never reached has not failed: 1 of 31 failed, not 27, and the list isn't "all added" either. */

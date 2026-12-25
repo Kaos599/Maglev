@@ -244,11 +244,17 @@ object QueueText {
 
     /**
      * Why a list stopped itself, in the words its screen and Transfers use (`listStoppedLine`), so the entries the result
-     * leaves out are explained. Null for a list that didn't, and for a batch, whose sites stop one by one.
+     * leaves out are explained. Null for a list that didn't, for a batch, whose sites stop one by one, and for one whose
+     * last run ended on Stop adding or full storage. No reason once the entry that gave it went in or failed on something else.
      */
     fun stoppedLine(q: JSONObject): String? {
         val by = q.optString("listStoppedBy")
-        if (by.isEmpty() || q.optBoolean("batch")) return null
+        if (by.isEmpty() || q.optBoolean("batch") || q.optString("state") != "done") return null
+        val entries = q.optJSONArray("entries")
+        val holds = (0 until (entries?.length() ?: 0)).any { i ->
+            entries?.optJSONObject(i)?.let { it.optString("result") == "failed" && it.optString("code") == by } == true
+        }
+        if (!holds) return "The list stopped"
         val site = q.optString("listStoppedSite").ifEmpty { null }
         val why = when (by) {
             "SIGN_IN_MISSING" -> site?.let { "Maglev isn't signed in to $site." }

@@ -21,7 +21,7 @@ import { isMusicLink, isPostLink, isVideoSiteErrorCode, videoSiteErrorAction, vi
 import { openBrowser } from '../utils/browser/openBrowser';
 import {
   PLAYLIST_QUALITIES, addedCount, alreadyCount, buildVideoPlaylistInfo, canTryWithAccount, defaultPlaylistQuality, needAccountCount, entryResultLabel, formatPlaylistDuration,
-  blocksRetry, failedCount, notAddedCount, reselectPost, playlistNumber, rangeIndexes, retryableEntries, unreachedCount, waitingCount, type PlaylistQuality, type VideoPlaylistEntry,
+  blocksRetry, failedCount, notAddedCount, keepsWaiting, reselectPost, playlistNumber, rangeIndexes, retryableEntries, unreachedCount, type PlaylistQuality, type VideoPlaylistEntry,
 } from '../utils/videoPlaylist';
 import { batchDone, listStoppedLine } from '../components/transfers/useVideoWork';
 
@@ -602,8 +602,16 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
   const done = async () => {
     if (busy) return;
     setBusy(true);
-    // Entries that wait are only in this list, so Done just closes it. Remove in Transfers forgets it.
-    if (!queue || waitingCount(queue) === 0) await maglevEngine.videoWorkDismiss(id);
+    // Entries that wait are only in this list, so Done just closes it. Remove forgets it.
+    if (queue && keepsWaiting(queue)) await maglevEngine.videoWorkSeen(id);
+    else await maglevEngine.videoWorkDismiss(id);
+    onClose();
+  };
+
+  const remove = async () => {
+    if (busy) return;
+    setBusy(true);
+    await maglevEngine.videoWorkDismiss(id);
     onClose();
   };
 
@@ -726,7 +734,7 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
             <View style={[styles.resultRow, canRetryOne && !narrow && styles.resultRowInline]}>
               <View style={narrow ? undefined : styles.resultText}>
               <Text style={styles.rowTitle} numberOfLines={2}>{`${index + 1}. ${item.title}`}</Text>
-              <Text style={[styles.rowMeta, failed && styles.failed]}>{isBatch && failed ? batchFailureLabel(item.code) ?? entryResultLabel(item, BC.results, BC.failedByKind) : entryResultLabel(item, isBatch ? BC.results : C.results)}</Text>
+              <Text style={[styles.rowMeta, failed && styles.failed]}>{reopen && item.result === 'listStopped' ? signInCopy.queueListStopped : isBatch && failed ? batchFailureLabel(item.code) ?? entryResultLabel(item, BC.results, BC.failedByKind) : entryResultLabel(item, isBatch ? BC.results : C.results)}</Text>
               </View>
               {canRetryOne ? <Button label={C.tryAgain} variant="secondary" disabled={busy} onPress={() => void retryFailedHere(item.id)} /> : null}
             </View>
@@ -738,6 +746,7 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
           {reopen ? <Button label={C.chooseAgain} variant="secondary" size="lg" fullWidth disabled={busy} onPress={() => router.push({ pathname: '/download-options', params: reopen })} /> : null}
           {!reopen && canTryWithAccount(queue) ? <Button label={signInCopy.queueTryWithAccount} variant="secondary" size="lg" fullWidth disabled={busy} onPress={() => void tryWithAccount()} /> : null}
           {retryable > 0 ? <Button label={queue.state !== 'done' ? C.tryAgain : unreached > 0 ? workRowCopy.resume : C.tryAgainFailed(retryable)} variant="secondary" size="lg" fullWidth disabled={busy} onPress={() => void retry()} /> : null}
+          {keepsWaiting(queue) ? <Button label={workRowCopy.remove} variant="ghost" size="lg" fullWidth disabled={busy} onPress={() => void remove()} /> : null}
           <Button label={C.done} size="lg" fullWidth disabled={busy} onPress={() => void done()} />
         </View>
       ) : null}

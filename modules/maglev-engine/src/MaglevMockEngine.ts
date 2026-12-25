@@ -1279,6 +1279,9 @@ export class MaglevMockEngine implements MaglevEngineApi {
     this.batches.delete(id);
     return Promise.resolve({ ok: true });
   }
+  public videoWorkSeen(_id: string): Promise<EngineResult<{}>> {
+    return Promise.resolve({ ok: true });
+  }
   public setTransfersOnScreen(_onScreen: boolean): Promise<void> {
     return Promise.resolve();
   }
