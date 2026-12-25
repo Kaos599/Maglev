@@ -488,12 +488,23 @@ check('the APK carries the nine filter lists, eight fetched at build time, one c
   // Before it is used it must be the text that passed its checks. When it only can't be put in the staging folder (a full
   // disk), it stays for the next try; a damaged one is downloaded, by the rules of a download.
   assert(/sha256\(it\) \} == aside\.sha/.test(fetched) && fetched.indexOf('== aside.sha') < fetched.indexOf('Staged(aside'), 'a text set aside is checked before it is compiled');
-  assert(/target\.delete\(\)\s+synchronized\(lock\) \{ if \(id in kept\) waiting = waiting \+ id \}/.test(fetched) && /synchronized\(lock\) \{ loseTextLocked\(id\) \}\s+if \(!mayDownloadAside\(user\)\)/.test(fetched), 'a full disk keeps the text, a damaged one is downloaded');
+  assert(/target\.delete\(\)\s+synchronized\(lock\) \{ if \(id in kept\) waiting = waiting \+ id \}/.test(fetched) && /synchronized\(lock\) \{ loseTextLocked\(id\) \}\s+if \(!mayDownloadAside\(byHand\)\)/.test(fetched) && /runFetch\(e, ids, kind, user, byHand = user \|\| again\)/.test(start), 'a full disk keeps the text, a damaged one is downloaded, by one tap of Update now');
   // What nothing uses any more goes: files the manifest doesn't name, a text whose list the loaded engine has, and the
   // generation before, which at start is not the one in use.
   assert(/listFiles\(\)\?\.forEach \{ if \(it\.name !in named\) it\.delete\(\) \}/.test(fn('loadKeptLocked')) && /dropKeptLocked\(gen\.have\)\s+afterLiveLocked\(\)/.test(fn('startUp')) && /it\.name\.startsWith\("gen-"\) && it != promoted\.dir\) it\.deleteRecursively\(\)/.test(swapped), 'left-over texts are deleted');
   // Staying on, it would fail the daily update every day if it were compiled together with it.
   assert(/epoch to \(enabled - kept\.keys\)/.test(bare) && /failedFirst = failedFirst - kept\.keys\s+if \(byHand\) asked = kept\.keys/.test(fn('retryAsideLocked')) && (fn('update').match(/retryAsideLocked\(byHand = !background\)/g) || []).length === 1 && /startAsideLocked\(\)/.test(fn('update')) && /val others = missing - kept\.keys/.test(live), 'an update leaves it out, and it is tried on its own afterwards');
+  // An update waits for the job that runs, then goes before the lists set aside. On a 2 GB phone the daily one waits the
+  // same way, or a try that takes two minutes to fail would take its place at every start.
+  const turn = fn('awaitTurnLocked');
+  assert(/updatesWaiting\+\+/.test(turn) && /finally \{\s+updatesWaiting--/.test(turn) && /budget = 2 \* BACKGROUND_BUDGET_MS \+ 3 \* BUDGET_MS/.test(turn) && /if \(!awaitTurnLocked\(\)\)/.test(fn('update')) && /if \(!awaitTurnLocked\(\)\) return/.test(fn('deferredUpdate')) && /job != "idle" \|\| updatesWaiting > 0/.test(tryAside), 'a list set aside never takes the turn of an update');
+  // Update now can't say "Up to date" beside a list that is on and blocks nothing; and it tries those lists even when
+  // Wi-Fi only or VPN only forbids the update, as a text on the phone needs no request.
+  assert(/unused\.isNotEmpty\(\) -> mapOf\("kind" to "waiting", "lists" to unused\.toList\(\)/.test(fn('resultOf')) && fn('resultOf').indexOf('"waiting"') < fn('resultOf').indexOf('"upToDate"') && /resultOf\(outcome, enabled - \(active\?\.have \?: emptySet\(\)\)\)/.test(fn('update')), 'lists that are on and not in use are not up to date');
+  assert(/if \(!background\) synchronized\(lock\) \{\s+retryAsideLocked\(byHand = true\)\s+startAsideLocked\(\)/.test(fn('update')), 'a blocked Update now still tries the texts on the phone');
+  // Leaving Maglev in the middle of a compile lets Android stop it, which is not the list's fault.
+  assert(/mayStop = !keptRunning\(c\)/.test(tryAside) && /NoticeGate\.appInFront\(c\) \|\| MaglevTorrentService\.instance\?\.isForeground == true/.test(fn('keptRunning')) && /SetAside\.cutOff\(/.test(fn('leftScreen')) && /MaglevTorrentService\.instance\?\.isForeground == true\) return/.test(fn('leftScreen')), 'a try Android cut off is not counted');
+  assert(/OnActivityEntersForeground \{[^}]*FilterStore\.onScreen\(\)/.test(mod) && /OnActivityEntersBackground \{[^}]*FilterStore\.leftScreen\(\)/.test(mod) && /startAsideLocked\(\)/.test(fn('onScreen')), 'coming back on screen gives the lists set aside a turn');
   // Three days in a row: both ways a host says the copy in use is current end the wait of a held change, so one short
   // answer now and another next week is not three days of the same answer.
   const fetchJob = (/private fun runFetch\([\s\S]*?\n    \}\n/.exec(store) || [''])[0];
