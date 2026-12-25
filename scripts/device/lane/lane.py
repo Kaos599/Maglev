@@ -83,6 +83,7 @@ class Served:
         self.attachment = ''          # the Content-Disposition header
         self.refused = []             # the queries that got that 403
         self.wait = 0                 # seconds before any request is answered, the first look at a file too
+        self.gate = None              # called with each request: None to let it in, or the (status, headers, body) it gets
         self.cuts = 0                 # raised by cut(): every open connection is reset
         self.requests = []
         self.seen = set()
@@ -147,6 +148,7 @@ class Served:
 class Server:
     def __init__(self, port, host, log_path, bind='127.0.0.1'):
         self.files, self.pages, self.hits = {}, {}, []
+        self.routes = {}  # path to a function that is called with the request and its query and gives (status, headers, body)
         self.log = open(log_path, 'a', buffering=1)
         self.log_lock = threading.Lock()
         outer = self
@@ -180,8 +182,21 @@ class Server:
         with self.log_lock:
             self.log.write(json.dumps(record) + '\n')
 
+    def reply(self, h, head, status, headers, body):
+        h.send_response(status)
+        for name, value in headers:
+            h.send_header(name, value)
+        h.send_header('Content-Length', str(len(body)))
+        h.end_headers()
+        if not head:
+            h.wfile.write(body)
+
     def answer(self, h, head):
         path, _, query = h.path.partition('?')
+        if path in self.routes:
+            self.hits.append((path, query))
+            self.reply(h, head, *self.routes[path](h, query))
+            return
         if path in self.pages:
             self.hits.append((path, query))
             kind, body = self.pages[path]
@@ -194,6 +209,11 @@ class Server:
                 h.wfile.write(body)
             return
         f = self.files.get(path[3:]) if path.startswith('/f/') else None
+        said = f.gate(h) if f and f.gate else None
+        if said:
+            self.note({'t': time.time(), 'path': path, 'status': said[0]})
+            self.reply(h, head, *said)
+            return
         if not f or f.status:
             h.send_response(f.status if f else 404)
             h.send_header('Content-Length', '0')
@@ -3688,14 +3708,376 @@ def found_without_the_tab(run):
         p.action('set_setting', {'key': 'tabs.browser', 'value': True}, must=False)
 
 
+
+# ---- a download that goes on after what its site asks for, since 1.8
+
+# Paths that ad lists block on any site. Which of them the lists of this build do block is found out first.
+AD_PATHS = ('/pagead/js/adsbygoogle.js', '/ads/ads.js', '/adserver/ad.js', '/prebid-ads.js', '/show_ads.js', '/ad-manager/ad.js', '/banner-ads/ad.js', '/advertisement.js')
+HTML = ('Content-Type', 'text/html; charset=utf-8')
+FRESH = ('Cache-Control', 'no-store')
+
+
+class CheckSite:
+    """A made-up site of this server with one file and a page. Once it is shut it refuses both until a person has tapped
+    the page: that is this script, on a page of its own, and no real check is ever involved."""
+
+    ANSWERS = {'check': (503, [('cf-mitigated', 'challenge'), ('Retry-After', '1')]), 'refused': (403, []), 'signin': (401, [])}
+
+    def __init__(self, run, name, ads=False):
+        self.server, self.name, self.ads = run.server, name, ads
+        self.shut = None        # None, or which of ANSWERS it gives
+        self.no_cookie = False  # a tap lets the phone in, and the browser gets no cookie it could show for it
+        self.never = False      # it says no whatever the browser shows
+        self.least = 0          # sessions up to this number are no good any more
+        self.busy = 0           # seconds: the first request with a good session gets 503 with this as Retry-After
+        self.hold = 0           # seconds before a request with a good session is answered
+        self.passes, self.let_in, self.busy_since = 0, False, None
+        self.asked = []         # every request for the file while the site is shut: time, status, whether it had a good session
+        self.waiting = self.most_waiting = 0
+        self.lock = threading.Lock()
+        self.f = run.server.add('lane-v-%s.bin' % name, 40 * MB, rate=400 * KB)
+        self.f.gate = self.gate
+        self.path = '/lane-v/%s.html' % name
+        self.url = run.server.base + self.path
+        run.server.routes[self.path] = self.page
+        run.server.routes[self.path + '/pass'] = self.passed
+        for path in AD_PATHS if ads else ():
+            run.server.routes[path] = lambda h, query: (200, [('Content-Type', 'text/javascript'), FRESH], b'window.lane=1')
+
+    def good(self, h):
+        m = re.search(r'\blane_v_%s=ok-(\d+)' % re.escape(self.name), h.headers.get('Cookie') or '')
+        return not self.never and (self.let_in or bool(m and int(m[1]) > self.least))
+
+    def page(self, h, query):
+        ads = ''.join('<script src="%s?%d"></script>' % (path, len(self.server.hits)) for path in AD_PATHS) if self.ads else ''
+        if self.shut and not self.good(h):
+            word = 'Sign in' if self.shut == 'signin' else 'I am a person'
+            body = '<a href="%s/pass" style="position:fixed;left:0;top:0;right:0;bottom:0;background:#dde;font:28px sans-serif;text-align:center;padding-top:20vh">%s<br>(a page of the test)</a>' % (self.path, word)
+            status, extra = (200, []) if self.shut == 'signin' else self.ANSWERS[self.shut]
+        else:
+            body, status, extra = '<h1>Lane %s</h1>%s' % (self.name, links_to(self.server, [self.f])), 200, []
+        return status, [HTML, FRESH] + extra, ('<!doctype html><meta name="viewport" content="width=device-width"><title>Lane %s</title>%s%s' % (self.name, body, ads)).encode()
+
+    def passed(self, h, query):
+        self.passes += 1
+        self.let_in = self.let_in or self.no_cookie
+        cookie = [] if self.no_cookie else [('Set-Cookie', 'lane_v_%s=ok-%d; Path=/; HttpOnly' % (self.name, self.passes))]
+        return 303, [('Location', self.path), FRESH] + cookie, b''
+
+    def gate(self, h):
+        if not self.shut:
+            return None
+        good, at = self.good(h), time.time()
+        if not good:
+            status, extra = self.ANSWERS[self.shut]
+            self.asked.append((at, status, False))
+            return status, [HTML, FRESH] + extra, b'<!doctype html><title>Stop</title>Stop'
+        if self.busy:
+            with self.lock:
+                self.busy_since = self.busy_since or at
+            if at < self.busy_since + self.busy:
+                self.asked.append((at, 503, True))
+                return 503, [('Content-Type', 'text/plain'), ('Retry-After', str(self.busy))], b'busy'
+        self.asked.append((at, 200, True))
+        if self.hold:
+            with self.lock:
+                self.waiting += 1
+                self.most_waiting = max(self.most_waiting, self.waiting)
+            time.sleep(self.hold)
+            with self.lock:
+                self.waiting -= 1
+        return None
+
+
+def continue_after_a_check(run):
+    """A download the site stopped goes on after a check, a sign-in or a tap; waits, the last no, leaving, no network, ads"""
+    p = run.phone
+    if not p.build_says('Try the download again'):
+        raise Skipped('this build does not carry a stopped download on')
+    try:
+        for name, work, *args in (
+                ('a check with 503', stopped_and_on, 'check', 'SITE_CHECK', 'Open page', "This site wants to check that you're a person", 'Do the check on this page'),
+                ('a refusal with 403', stopped_and_on, 'refused', 'LINK_REFUSED', 'Open page', 'Site refused', 'Do what the site asks on this page'),
+                ('a sign-in with 401', stopped_and_on, 'signin', 'AUTH_REQUIRED', 'Sign in', 'You need to be signed in', 'Sign in on this page'),
+                ('Try the download again', try_again_by_hand), ('the wait after Retry-After', wait_as_told), ('the last no', last_no),
+                ('leaving during a slow answer', leave_and_come_back), ('airplane mode', no_network_at_the_tap),
+                ('ads on the page of a check', ads_at_a_check), ('ads on the page of a refusal', ads_at_a_refusal)):
+            run.part('after a stop, ' + name, work, *args)
+    finally:
+        airplane(p, False)
+
+
+def stop_half_way(run, site, how='check', code='SITE_CHECK'):
+    """Starts the file from the site's page, and shuts the site once a few MB are here. Gives the row and the bytes it kept."""
+    p, f = run.phone, site.f
+    clean_start(p)
+    p.open_page(site.url, 1)
+    row = start_found(run, f)
+    run.sent(f, 4 * MB, 60)
+    site.shut = how
+    f.cut()
+    row = p.wait_row(lambda d: d['state'] == 'needs_link', 120, 'stop of ' + f.name, id=row['id'])
+    time.sleep(2)  # the last write of the position can come just after the stop
+    row = p.row(id=row['id'])
+    run.check(row.get('errorCode') == code and (row['progressBytes'] or 0) > MB, 'the download waits with what it has and knows why', brief(row))
+    site.asked.clear()
+    return row
+
+
+def open_the_page(run, site, row, button='Open page'):
+    """From the download's own page to the site's page in the browser."""
+    p = run.phone
+    p.action('open', {'route': '/download/' + row['id']}, must=False)
+    p.see(button, 60)
+    before = len(run.server.hits)
+    p.tap(button)
+    p.wait(lambda: any(path == site.path for path, _ in run.server.hits[before:]), 60, 'request for the page of the site')
+    time.sleep(3)
+
+
+def tap_the_page(run, site):
+    """Does what the page asks: the whole page is one link, so its middle does."""
+    p, before = run.phone, site.passes
+    width, height = (int(n) for n in re.search(r'(\d+)x(\d+)', p.sh('wm size')).groups())
+    for _ in range(6):
+        p.sh('input tap %d %d' % (width // 2, height // 2))
+        try:
+            p.wait(lambda: site.passes > before, 5, 'tap on the page', every=0.3)
+            p.step('did what the page of the test asks')
+            return time.time()
+        except Failed:
+            pass
+    raise Failed('six taps on the page of the test did nothing')
+
+
+def reads(run, rule, want, seconds=30):
+    """A check that this text is on the screen. Android 8 can't read one that changes every second: then a note and no check."""
+    p, read, end = run.phone, False, time.monotonic() + seconds
+    while time.monotonic() < end:
+        nodes = p.nodes()
+        read = read or nodes is not None
+        node = p.find(want, nodes or [])
+        if node:
+            return run.check(True, rule, node.text or node.desc)
+        time.sleep(1)
+    if not read:
+        run.note('%s: not checked, the screen changes too often to be read' % rule)
+        return None
+    return run.check(False, rule, labels(p.nodes())[:12])
+
+
+def goes_on(run, site, row, since):
+    """The download runs again with the bytes it had, to a whole file."""
+    p, f, held = run.phone, site.f, row['progressBytes']
+    now = p.wait_row(lambda d: d['state'] in ('downloading', 'finished'), 60, 'download that goes on', id=row['id'])
+    run.check(True, 'the download goes on by itself', brief(now))
+    f.rate = 8 * MB
+    p.wait_row(lambda d: d['state'] == 'finished', 120, 'finished ' + f.name, id=row['id'])
+    run.check_file(f)
+    again = f.reached_since(since) - (f.size - held)
+    run.check(again <= MB, 'it went on from the bytes it had', '%d bytes asked for again of the %d kept' % (max(again, 0), held))
+
+
+def stopped_and_on(run, how, code, button, title, strip):
+    p, site = run.phone, CheckSite(run, how)
+    row = stop_half_way(run, site, how, code)
+    p.action('open', {'route': '/download/' + row['id']}, must=False)
+    reads(run, how + ': the page of the download says what happened', title)
+    picture(run, 'v-%s-1-stopped' % how, 'the download the site stopped: ' + title)
+    open_the_page(run, site, row, button)
+    reads(run, how + ': the strip over the page says what to do', re.compile('^' + strip))
+    picture(run, 'v-%s-2-page' % how, 'the page of the site (made for this test) with the strip over it')
+    time.sleep(5)
+    run.check(not site.asked, how + ': nothing is asked of the site before you did something there', site.asked)
+    since = tap_the_page(run, site)
+    p.wait_row(lambda d: d['state'] in ('downloading', 'finished'), 60, 'download that goes on', id=row['id'])
+    picture(run, 'v-%s-3-on' % how, 'the strip and the tray once the download goes on')
+    reads(run, how + ': the strip says that it goes on', re.compile(re.escape(site.f.name) + r' is downloading again\.'), 15)
+    p.action('press', {'button': 'Back to download'}, must=False)
+    run.check(p.wait(lambda: '/download' in route_of(p), 20, 'page of the download'), how + ': Back to download leads there')
+    refused = [a for a in site.asked if not a[2]]
+    run.check(not refused, how + ': the first request already had what the site gave you', refused)
+    goes_on(run, site, row, since)
+
+
+def try_again_by_hand(run):
+    """The site lets the phone in without a cookie, so Maglev can't see that anything changed."""
+    p, site = run.phone, CheckSite(run, 'by-hand')
+    site.no_cookie = True
+    row = stop_half_way(run, site)
+    open_the_page(run, site, row)
+    since = tap_the_page(run, site)
+    time.sleep(10)
+    run.check(not site.asked and p.row(id=row['id'])['state'] == 'needs_link', 'no cookie: nothing starts by itself', '%s, %s' % (site.asked, brief(p.row(id=row['id']))))
+    picture(run, 'v-by-hand', 'the strip with Try the download again')
+    p.tap('Try the download again')
+    goes_on(run, site, row, since)
+
+
+def wait_as_told(run):
+    p, site = run.phone, CheckSite(run, 'busy')
+    site.busy = 40
+    row = stop_half_way(run, site)
+    open_the_page(run, site, row)
+    since = tap_the_page(run, site)
+    p.wait(lambda: site.asked, 30, 'request with the new session', every=0.2)
+    run.check(site.asked[0][1] == 503, 'busy: the site answered 503 with Retry-After %d' % site.busy, site.asked)
+    p.tap('Try the download again')
+    reads(run, 'busy: a tap says how long to wait', re.compile(r"^The site can't answer yet\. Try again in \d+ seconds?\."), 20)
+    picture(run, 'v-busy', 'the strip while the site wants to be left alone', settle=0)
+    p.wait(lambda: len(site.asked) > 1, 90, 'request after the wait', every=0.2)
+    gap = site.asked[1][0] - site.asked[0][0]
+    run.check(gap >= site.busy - 1, 'busy: the site is left alone for as long as it said, also after a tap', '%.1f s between the first two requests' % gap)
+    goes_on(run, site, row, since)
+
+
+def last_no(run):
+    p, site = run.phone, CheckSite(run, 'no')
+    site.never = True
+    row = stop_half_way(run, site)
+    open_the_page(run, site, row)
+    for n in range(1, 4):
+        tap_the_page(run, site)
+        p.wait(lambda: len(site.asked) >= n, 30, 'request number %d' % n, every=0.3)
+        time.sleep(4)
+    tap_the_page(run, site)
+    time.sleep(10)
+    run.check(len(site.asked) == 3, 'the last no: after three of them Maglev stops asking, whatever the page gives you', site.asked)
+    reads(run, 'the last no: the strip says so', re.compile(r'^The site still says no\. Tap the file on this page'))
+    picture(run, 'v-last-no-strip', 'the strip after the last no')
+    p.tap('Try the download again')
+    p.wait(lambda: len(site.asked) == 4, 30, 'request after the tap')
+    run.check(True, 'the last no: a tap still asks once')
+    p.action('open', {'route': '/download/' + row['id']}, must=False)
+    reads(run, 'the last no: the page of the download says so', re.compile(r'^The site still says no\. Paste a new link'))
+    picture(run, 'v-last-no', 'the download after the last no')
+    # What the browser holds from before stays no good: only a new tap on the page helps.
+    site.never, site.least = False, site.passes
+    kept = p.row(id=row['id'])
+    run.check(kept['progressBytes'] == row['progressBytes'], 'the last no: it still has its bytes', brief(kept))
+    open_the_page(run, site, row, 'Find it on the page')
+    since = tap_the_page(run, site)
+    goes_on(run, site, row, since)
+
+
+def leave_and_come_back(run):
+    p, site = run.phone, CheckSite(run, 'slow')
+    site.hold = 25
+    row = stop_half_way(run, site)
+    open_the_page(run, site, row)
+    since = tap_the_page(run, site)
+    p.wait(lambda: site.waiting, 30, 'request that waits for its answer', every=0.2)
+    p.action('open', {'route': '/'}, must=False)
+    time.sleep(2)
+    open_the_page(run, site, row)
+    picture(run, 'v-slow', 'the page opened again while an earlier try waits for its answer')
+    time.sleep(4)
+    run.check(site.most_waiting == 1, 'slow answer: coming back does not ask a second time', '%d at once, %s' % (site.most_waiting, site.asked))
+    p.wait_row(lambda d: d['state'] in ('downloading', 'finished'), 60, 'download that goes on after the slow answer', id=row['id'])
+    site.hold = 0
+    goes_on(run, site, row, since)
+
+
+def airplane(p, on):
+    """Airplane mode, as its switch does it."""
+    if (p.sh('settings get global airplane_mode_on').strip() == '1') == on:
+        return
+    if p.api >= 30:
+        p.sh('cmd connectivity airplane-mode ' + ('enable' if on else 'disable'))
+    else:
+        p.sh('settings put global airplane_mode_on %d; su 0 am broadcast -a android.intent.action.AIRPLANE_MODE --ez state %s' % (on, str(on).lower()))
+    p.step('airplane mode ' + ('on' if on else 'off'))
+    time.sleep(5)
+
+
+def no_network_at_the_tap(run):
+    p, site = run.phone, CheckSite(run, 'airplane')
+    site.no_cookie = True
+    row = stop_half_way(run, site)
+    open_the_page(run, site, row)
+    since = tap_the_page(run, site)
+    time.sleep(4)
+    airplane(p, True)
+    try:
+        p.tap('Try the download again')
+        time.sleep(8)
+        picture(run, 'v-airplane', 'after a tap on Try the download again in airplane mode', settle=0)
+        nodes = p.nodes() or []
+        run.check(not p.find(re.compile('^The site still says no'), nodes), 'airplane mode: no network is not taken for a no of the site', labels(nodes)[:10])
+        now = p.row(id=row['id'])
+        run.check(now['state'] == 'needs_link' and now['progressBytes'] == row['progressBytes'] and now.get('errorCode') == row.get('errorCode'), 'airplane mode: the download waits as before', brief(now))
+        run.check(not site.asked, 'airplane mode: the site was not asked', site.asked)
+    finally:
+        airplane(p, False)
+
+    def on():
+        if (p.row(id=row['id']) or {}).get('state') in ('downloading', 'finished'):
+            return True
+        # The network needs a moment to come back, so a tap that is too early is made again.
+        p.action('press', {'button': 'Try the download again'}, must=False)
+        return False
+    p.wait(on, 120, 'download that goes on with the network back', every=5)
+    goes_on(run, site, row, since)
+
+
+def ads_asked(run, since):
+    """The ad scripts the browser fetched since then: what Maglev blocks never gets here."""
+    return {path for path, _ in run.server.hits[since:] if path in AD_PATHS}
+
+
+def ads_blocked(run, site):
+    """The ad scripts Maglev blocks on this page in a tab of your own."""
+    p = run.phone
+    clean_start(p)
+    before = len(run.server.hits)
+    p.open_page(site.url, 1)
+    time.sleep(6)
+    blocked = set(AD_PATHS) - ads_asked(run, before)
+    if not blocked:
+        raise Skipped('no ad list of this build blocks any of the made-up ad addresses')
+    p.step('blocked on the page: %s' % sorted(blocked))
+    return blocked
+
+
+def ads_at_a_check(run):
+    p, site = run.phone, CheckSite(run, 'ads', ads=True)
+    blocked = ads_blocked(run, site)
+    row = stop_half_way(run, site)
+    before = len(run.server.hits)
+    open_the_page(run, site, row)
+    time.sleep(4)
+    run.check(blocked <= ads_asked(run, before), 'a check: blocking is off on its page while the download waits', 'blocked before %s, fetched now %s' % (sorted(blocked), sorted(ads_asked(run, before))))
+    since = tap_the_page(run, site)
+    goes_on(run, site, row, since)
+    before = len(run.server.hits)
+    p.open_page(site.url, 1)
+    time.sleep(6)
+    run.check(not blocked & ads_asked(run, before), 'a check: once the download went on, the same page has its ads blocked again', sorted(ads_asked(run, before)))
+    picture(run, 'v-ads-after', 'the page of the site in a tab of your own afterwards')
+
+
+def ads_at_a_refusal(run):
+    site = CheckSite(run, 'ads-refused', ads=True)
+    blocked = ads_blocked(run, site)
+    row = stop_half_way(run, site, 'refused', 'LINK_REFUSED')
+    before = len(run.server.hits)
+    open_the_page(run, site, row)
+    time.sleep(4)
+    run.check(not blocked & ads_asked(run, before), 'a plain refusal: blocking stays on', sorted(ads_asked(run, before)))
+    since = tap_the_page(run, site)
+    goes_on(run, site, row, since)
+
+
+
 SCENARIOS = {'a': first_run, 'b': pause_kill_resume, 'c': start_over_ignoring_ranges, 'd': keep_both, 'e': reboot_in_the_middle,
              'f': open_folder, 'g': sd_card, 'h': large_text, 'i': browser_media, 'j': private_trackers, 'k': pictures,
              'l': tab_names, 'm': files_list, 'n': links_with_a_space, 'o': five_hundred, 'p': video_pages,
-             'q': link_hand_offs, 'r': update_from_old, 's': found_button}
+             'q': link_hand_offs, 'r': update_from_old, 's': found_button,
+             'v': continue_after_a_check}
 # It takes the new build off the phone first, so it runs alone, and only with an old APK.
 ALONE = 'r'
 # Minutes a scenario can take beyond the 14 that are left after --minutes. It has to start that much sooner, or first.
-LONGER = {'o': 24, 's': 10}
+LONGER = {'o': 24, 's': 10, 'v': 12}
 
 
 def in_order(ids):
