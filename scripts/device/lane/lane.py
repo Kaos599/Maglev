@@ -4324,7 +4324,17 @@ def video_for_another_app(run):
         p.action('open', {'route': '/download-options', 'params': {'url': base + path}}, must=False)
         p.tap('Read this video', 60)  # the page names the site and reads nothing before this
         button = re.compile('^Open in another app$')
-        found = p.offered(button, 150)
+        old = re.compile('^Video support needs an update$')
+        found = p.offered(re.compile('^(Open in another app|Video support needs an update)$'), 150)
+        if found and found.matches(old):
+            # A phone that had no Wi-Fi yet still reads with the reader inside the app, and Maglev then blames that one.
+            # Its words name a button that gets the new reader and reads the link again.
+            picture(run, 't-video-old-reader', 'a read that failed with the reader that came with the app')
+            update = re.compile('^Update now$')
+            if not run.check(p.offered(update, 5), 'Update now is there where the words name it', labels(p.nodes())[:12]):
+                return
+            p.tap(update)
+            found = p.offered(button, 390)  # 4 minutes for the update, then the read
         picture(run, 't-video-failed', 'a video that could not be read, with Open in another app')
         if not run.check(found, 'a video Maglev could not read can go to another app', labels(p.nodes())[:12]):
             return
