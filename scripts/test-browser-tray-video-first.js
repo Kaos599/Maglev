@@ -131,10 +131,10 @@ async function filesListRules() {
   console.log('size lookups');
   {
     const list = [...many(100, () => ({ kind: 'image', ext: 'jpg' })), ...Array.from({ length: 80 }, (_, i) => mk(`v${i}`)), mk('zip', { kind: 'other', ext: 'zip' })];
-    const base = { sort: 'largest', sizeLimited: false, types: new Set(), metered: false, asked: 0 };
-    const plan = l.lookupPlan(list, base);
+    const base = { sort: 'largest', sizeLimited: false, types: new Set(), metered: false };
+    const plan = l.lookupsLeft(list, () => false, new Set(), base);
     check('largest: no images, at most 60 a page', plan.length === 60 && plan.every((i) => i.kind !== 'image'));
-    check('the cap counts what was already asked', l.lookupPlan(list, { ...base, asked: 58 }).length === 2);
+    check('the cap counts what was already asked', l.lookupsLeft(list, () => false, new Set(many(58).map((i) => i.id + '-gone')), base).length === 2);
     check('video before archives', l.lookupPlan([mk('z', { kind: 'other', ext: 'zip' }), mk('v')], base).map((i) => i.id).join() === 'v,z');
     check('mobile data or another sort: nothing in the background', l.lookupPlan(list, { ...base, metered: true }).length === 0 && l.lookupPlan(list, { ...base, sort: 'name' }).length === 0);
     const asked = new Set(['v0', 'v1']);

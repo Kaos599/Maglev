@@ -323,28 +323,29 @@ const NOT_FOR_SORT: ReadonlySet<FileType> = new Set(['image', 'subtitle']);
 
 /**
  * The files to look up in the background, in order (rows on screen ask for their own first). With a size limit:
- * every file of the chosen types. Sorted by size: no pictures, SORT_LOOKUP_CAP a page, and nothing on mobile data.
+ * every file of the chosen types. Sorted by size: no pictures, and nothing on mobile data.
  */
 export function lookupPlan(
   items: readonly FoundItem[],
-  o: { sort: FileSort; sizeLimited: boolean; types: ReadonlySet<FileType>; metered: boolean; asked: number },
+  o: { sort: FileSort; sizeLimited: boolean; types: ReadonlySet<FileType>; metered: boolean },
 ): FoundItem[] {
   const inOrder = (types: readonly FileType[]) => types.flatMap((type) => items.filter((i) => fileTypeOf(i) === type));
   if (o.sizeLimited) return inOrder(LOOKUP_TYPES.filter((t) => !o.types.size || o.types.has(t)));
   if (o.sort !== 'largest' || o.metered) return [];
-  return inOrder(LOOKUP_TYPES.filter((t) => !NOT_FOR_SORT.has(t))).slice(0, Math.max(0, SORT_LOOKUP_CAP - o.asked));
+  return inOrder(LOOKUP_TYPES.filter((t) => !NOT_FOR_SORT.has(t)));
 }
 
 /**
- * What is left of that plan. `asked` counts against the cap, but does not mean the size is known: an answer can be
- * forgotten (other pages needed the room), and then the file is asked about again.
+ * What is left of that plan, at most SORT_LOOKUP_CAP a page to sort by size. `asked` counts against the cap, but does
+ * not mean the size is known: an answer can be forgotten (other pages needed the room), and then the file is asked
+ * about again.
  */
 export function lookupsLeft(
   items: readonly FoundItem[],
   settled: (item: FoundItem) => boolean,
   asked: ReadonlySet<string>,
-  o: { sort: FileSort; sizeLimited: boolean; types: ReadonlySet<FileType>; metered: boolean },
+  o: Parameters<typeof lookupPlan>[1],
 ): FoundItem[] {
   let room = o.sizeLimited ? Infinity : SORT_LOOKUP_CAP - asked.size;
-  return lookupPlan(items.filter((i) => !settled(i)), { ...o, asked: -Infinity }).filter((i) => asked.has(i.id) || room-- > 0);
+  return lookupPlan(items.filter((i) => !settled(i)), o).filter((i) => asked.has(i.id) || room-- > 0);
 }
