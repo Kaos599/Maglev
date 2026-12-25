@@ -143,8 +143,6 @@ object FilterStore {
     private var jobKind = ""
     /** The running compile is of the APK's texts alone, which CI proved build (the model's FloorCompile). */
     private var jobFloor = false
-    /** True when the pending floor compile is a startup crash fallback, so missing non-bundled lists aren't re-fetched at once. */
-    private var floorFallback = false
     /** The APK's texts themselves failed to compile (only a broken build can do that): pages show "Blocking couldn't start". */
     private var floorFailed = false
     /**
@@ -317,7 +315,6 @@ object FilterStore {
                     // First launch has only the APK's texts; after two starts that never finished compiling, the stored
                     // texts are left alone and the APK's are used.
                     if (gen == null) writeTries(c, minOf(tries + 1, MAX_TRIES))
-                    floorFallback = gen != null
                     startCompileLocked("start", floor = true)
                 } else {
                     writeTries(c, tries + 1)
@@ -418,7 +415,6 @@ object FilterStore {
                 }
                 // PageTimeOut at start: the APK's texts, and one more budget.
                 giveUpLocked()
-                floorFallback = true
                 startCompileLocked("start", floor = true)
                 deadline = System.currentTimeMillis() + BUDGET_MS
             }
@@ -918,9 +914,7 @@ object FilterStore {
                     // Switched during the first compile: that engine is live, now build the switches.
                     startCompileLocked("rebuild", floor = false, base = promoted)
                 } else {
-                    val skipDownloads = floorFallback
-                    floorFallback = false
-                    afterLiveLocked(skipMissingDownloads = skipDownloads)
+                    afterLiveLocked()
                 }
                 lock.notifyAll()
             }
@@ -946,23 +940,15 @@ object FilterStore {
             idleLocked()
             floorFailed = true
         } else {
-            floorFallback = true
             startCompileLocked("start", floor = true)
         }
     }
 
     /** After an engine went live: rebuild if the switches moved ahead of it, fetch any missing lists, else go idle. */
-    private fun afterLiveLocked(skipMissingDownloads: Boolean = false) {
+    private fun afterLiveLocked() {
         val a = active ?: return
         if (a.engine != (enabled intersect a.have)) {
             startCompileLocked("rebuild", floor = false, base = a)
-            return
-        }
-        if (skipMissingDownloads) {
-            // Startup crash fallback to APK lists: don't immediately re-download missing non-bundled lists and
-            // risk another compile crash loop. Manual toggles and scheduled updates can still fetch them later.
-            Log.i(TAG, "skipping automatic downloads after startup fallback to APK lists")
-            idleLocked()
             return
         }
         // A list that already failed to download waits for the daily update instead of being fetched at every start.
@@ -1010,7 +996,6 @@ object FilterStore {
                 a == null -> {
                     // At start: the APK's texts, which CI compiled with this adblock-rust.
                     if (!overBudget) giveUpLocked()
-                    floorFallback = true
                     startCompileLocked("start", floor = true)
                 }
                 canary && hadStaged -> {
