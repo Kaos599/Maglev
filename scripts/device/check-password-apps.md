@@ -36,6 +36,9 @@ What the script does about a slow, new emulator, so that a failure is about the 
   Android says so about Maglev, the check fails.
 - It taps a suggestion only once Android hands taps to it. Android makes the window before it draws it, and a tap in between
   lands on the page. A person can't tap what isn't there yet.
+- It looks whether Android heard a tap on the suggestion, or on the "save" question of Android 8. A new Android 8 emulator lost
+  both taps once: the window stayed, and the page behind it heard nothing. Only a window that is still open is tapped again, twice at
+  most, and that is printed with the windows that lie there. The check passes only when the boxes are filled or the save arrives.
 - It types letter by letter. `input text` sends a word as key presses at once, and some get lost.
 - It stops Google's settings from being fetched during the run (Android 12 and later). Android ends every open suggestion when they arrive.
 - Android 8 puts the cursor into the small sign-in box by itself, so there the suggestion can open before any tap. The script
@@ -52,6 +55,7 @@ a page only from 61 on. The check still runs there, and counts as soon as the te
 | The phone's app | Fills in a page | The test app is told `localhost`, and one tap on its suggestion fills both boxes |
 | | Offers to save | Android's "save" question shows after signing in with another password, and the save reaches the test app |
 | | Fills in the small box | The test app is told `localhost` for a site that asks with HTTP sign-in, the sign-in works, and Maglev shows no Save switch |
+| | Fills in a later small box | The same once Maglev has said which app is in charge. It says that once, and the first box is laid out anew when the line comes in |
 | Maglev | A page | Tapping, typing and signing in tell the test app about no password box, and Android asks nothing |
 | | The small box | The same for Maglev's own boxes |
 

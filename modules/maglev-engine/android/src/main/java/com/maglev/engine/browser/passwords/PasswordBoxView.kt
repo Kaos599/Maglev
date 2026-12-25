@@ -84,7 +84,14 @@ class PasswordBoxView(context: Context, appContext: AppContext) : ExpoView(conte
         if (params.token == null) params.token = appContext.currentActivity?.window?.attributes?.token
     }
 
-    /** Android 8 describes nothing of a view that wasn't laid out in its window, see [requestChildFocus]. */
+    /**
+     * Android tells the phone's password app nothing of what is inside a view that wasn't laid out since it came into its
+     * window, on every version: 8.0 leaves out the view itself, later ones what is in it. React Native lays a dialog out
+     * before that, see [requestChildFocus], and afterwards only what changes its size or place. So the app was told the
+     * site, but no boxes, unless something in here happened to move once the dialog was open
+     * (dispatchProvideAutofillStructure,
+     * https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-16.0.0_r1/core/java/android/view/ViewGroup.java#3652).
+     */
     private fun layOutInPlace(view: View) {
         if (!view.isLaidOut) view.layout(view.left, view.top, view.right, view.bottom)
         if (view is ViewGroup) for (i in 0 until view.childCount) layOutInPlace(view.getChildAt(i))
@@ -157,7 +164,7 @@ class PasswordBoxView(context: Context, appContext: AppContext) : ExpoView(conte
 
     override fun dispatchProvideAutofillStructure(structure: ViewStructure, flags: Int) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        if (site != null && onAndroid8) layOutInPlace(this)
+        if (site != null) layOutInPlace(this)
         if (site != null) {
             super.dispatchProvideAutofillStructure(structure, flags)
         } else {
