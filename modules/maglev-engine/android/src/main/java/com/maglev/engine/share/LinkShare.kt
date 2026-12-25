@@ -83,8 +83,8 @@ object LinkShare {
     fun sweep(c: Context) {
         try {
             val cutoff = System.currentTimeMillis() - MAX_AGE_MS
-            val held = ShareHandoff.heldLink(c)
-            dir(c).listFiles()?.forEach { if (it.lastModified() < cutoff && held?.endsWith("=" + it.nameWithoutExtension) != true) it.delete() }
+            val held = ShareHandoff.heldLinks(c)
+            dir(c).listFiles()?.forEach { f -> if (f.lastModified() < cutoff && held.none { it.endsWith("=" + f.nameWithoutExtension) }) f.delete() }
         } catch (t: Throwable) {
             // The next start tries again.
         }

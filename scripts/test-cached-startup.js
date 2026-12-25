@@ -82,10 +82,11 @@ function layout({ cache = true, pathname = '/', onboarded = true, access = 'unav
     if (!node || typeof node !== 'object') return undefined;
     return predicate(node) ? node : node.children?.map((child) => find(child, predicate)).find(Boolean);
   }
-  const handoff = parse('components/ShareHandoff.tsx').statements.find(ts.isFunctionDeclaration);
+  const functions = parse('components/ShareHandoff.tsx').statements.filter(ts.isFunctionDeclaration);
+  const handoff = ['routeFor', 'ShareHandoff'].map((name) => functions.find((f) => f.name.text === name).getText().replace(/^export /, ''));
   const navigate = (to) => { handoffs.push(to); pathname = to.split('?')[0]; };
   const router = { navigate, push: navigate };
-  const mountShare = evaluate(`${handoff.getText().replace(/^export /, '')}\nShareHandoff;`, {
+  const mountShare = evaluate(`${handoff.join('\n')}\nShareHandoff;`, {
     useRouter: () => router,
     useEngineStatus: () => ({ engineStatus: status }),
     useEffect: (work, deps) => {

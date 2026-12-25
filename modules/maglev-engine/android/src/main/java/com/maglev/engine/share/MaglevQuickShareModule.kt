@@ -31,9 +31,14 @@ class MaglevQuickShareModule : Module() {
             true
         }
 
-        // A link that reached the app itself while the access to all files is off: it waits in the store like a share.
-        Function("holdPendingShare") { link: String, replace: Boolean ->
-            appContext.reactContext?.let { ShareHandoff.hold(it, link, replace) } ?: false
+        // A link that reached the app itself while the access to all files is off: it waits in the queue like a share.
+        Function("holdPendingShare") { link: String ->
+            appContext.reactContext?.let { ShareHandoff.put(it, link) } ?: false
+        }
+
+        // The next link that waited for the access, once. Null while the access is off or a newer link is about to open.
+        Function("takeHeldShare") {
+            appContext.reactContext?.let { ShareHandoff.takeHeld(it) }
         }
 
         // Clears the entry without reading it (a newer link arrived another way). No trusted mark is recorded.

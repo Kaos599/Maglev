@@ -1,4 +1,4 @@
-import { dropPendingShare as dropNativeShare, holdPendingShare, keepPendingShare as keepNativeShare, takePendingShare } from '../modules/maglev-engine/src/MaglevQuickShare';
+import { dropPendingShare as dropNativeShare, holdPendingShare, keepPendingShare as keepNativeShare, takeHeldShare, takePendingShare } from '../modules/maglev-engine/src/MaglevQuickShare';
 import { noteLinkArrived } from './linkArrivals';
 
 // Every link that opens an Add screen (a share, a magnet or .torrent from another app, a Watch notification's Download
@@ -48,13 +48,21 @@ export function clearSharedLaunch(): void {
   sharedLaunch = false;
 }
 
-/** A link left for the running app in the last minute, or null. Tells the listeners, so the What's New decision can wait. */
-export function takeSharedLink(): string | null {
-  const link = takePendingShare(false);
+function arrived(link: string | null): string | null {
   // Not every link goes on through redirectSystemPath, which counts the rest.
   if (link) noteLinkArrived();
   if (link) listeners.forEach((l) => l());
   return handoffRoute(link);
+}
+
+/** A link left for the running app in the last minute, or null. Tells the listeners, so the What's New decision can wait. */
+export function takeSharedLink(): string | null {
+  return arrived(takePendingShare(false));
+}
+
+/** The next link that waited for the access to all files, or null. */
+export function takeHeldLink(): string | null {
+  return arrived(takeHeldShare());
 }
 
 /** The app can't open links yet. Whatever waits now stays until it can, however long the downloader takes to start. */
@@ -62,9 +70,9 @@ export function keepPendingShare(): void {
   keepNativeShare();
 }
 
-/** A link reached the app while the access to all files is off: it waits in the store. False when it could not. */
-export function holdLink(link: string, replace: boolean): boolean {
-  return holdPendingShare(link, replace);
+/** A link reached the app while the access to all files is off: it waits for it. False when it could not be kept. */
+export function holdLink(link: string): boolean {
+  return holdPendingShare(link);
 }
 
 /** A link arrived another way while the app runs; it is newer than anything waiting, so what waits is dropped. */

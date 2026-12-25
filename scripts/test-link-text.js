@@ -104,7 +104,7 @@ async function main() {
     let room = true;
     const held = [];
     const { redirectSystemPath } = load('app/+native-intent.tsx', {
-      '../utils/shareHandoff': { isRepickHandoff: () => false, takeStartLink: () => 'https://x.test/waiting.zip', holdLink: (link, replace) => { if (room || replace) held.push([link, replace]); return room || replace; } },
+      '../utils/shareHandoff': { isRepickHandoff: () => false, takeStartLink: () => 'https://x.test/waiting.zip', holdLink: (...args) => { held.push(args); return true; } },
       '../modules/maglev-engine/src/MaglevAllFiles': { allFilesState: () => access },
       '../modules/maglev-engine/src/MaglevSettingsStore': { settingsStore: { getSettings: () => ({ onboarded }) } },
       '../components/tabs/tabPrefs': { visibleTabs: () => [] },
@@ -113,14 +113,49 @@ async function main() {
     const go = (p, initial) => redirectSystemPath({ path: p, initial });
     check('a start leaves the waiting link in the store', go('maglev://', true) !== '/add-download?url=https%3A%2F%2Fx.test%2Fwaiting.zip&from=share' && held.length === 0);
     check('a start on a page keeps that page for later', go('maglev://torrent/dl_1a', true) === '/download/dl_1a' && held.length === 0);
-    check('a link that arrives while the question is up waits in the store', go('maglev://add-torrent?source=abc', false) === null && JSON.stringify(held.pop()) === '["maglev://add-torrent?source=abc",true]');
+    check('a link that arrives while the question is up waits in the store', go('maglev://add-torrent?source=abc', false) === null && JSON.stringify(held.pop()) === '["maglev://add-torrent?source=abc"]');
     check('the page of updates still opens', go('maglev://settings/updates', false) === '/settings/updates' && go('maglev://settings/updates', true) === '/settings/updates' && held.length === 0);
     onboarded = false;
-    check('a link that started setup waits for its end', go('maglev://add-torrent?source=abc', true) === '/' && JSON.stringify(held.pop()) === '["maglev://add-torrent?source=abc",false]');
+    check('a link that started setup waits for its end', go('maglev://add-torrent?source=abc', true) === '/' && JSON.stringify(held.pop()) === '["maglev://add-torrent?source=abc"]');
     check('a plain start of setup holds nothing', go('maglev://', true) !== null && go('', true) !== null && held.length === 0);
     onboarded = true;
     access = 'on';
     check('with the access the waiting link opens', go('maglev://', true).startsWith('/add-download?url=https%3A%2F%2Fx.test%2Fwaiting.zip'));
+  }
+
+  console.log('everything that waited arrives, one page at a time');
+  {
+    const queue = ['maglev://from/tile', 'magnet:?xt=urn:btih:abc', 'maglev-internal-repick:queue', 'https://x.test/b.zip'];
+    const map = { 'maglev-internal-repick:queue': '/add-torrent?repick=queue' };
+    const { nextHeldRoute } = load('components/ShareHandoff.tsx', {
+      react: { useEffect() {} },
+      'react-native': {},
+      'expo-router': {},
+      '../context/EngineContext': {},
+      '../modules/maglev-engine/src/MaglevQuickShare': {},
+      '../utils/browserUrl': { appPath: (r) => r },
+      '../app/+native-intent': { redirectSystemPath: ({ path: p }) => (p.startsWith('maglev://from') ? '/' : `/page?${p}`) },
+      '../utils/shareHandoff': { isRepickHandoff: (l) => l.startsWith('/add-torrent?repick='), takeHeldLink: () => { const l = queue.shift() ?? null; return map[l] ?? l; } },
+    });
+    const got = [nextHeldRoute(), nextHeldRoute(), nextHeldRoute(), nextHeldRoute()];
+    check('each in the order it was handed over, and a tap with no page of its own is passed by', JSON.stringify(got) === JSON.stringify(['/page?magnet:?xt=urn:btih:abc', '/add-torrent?repick=queue', '/page?https://x.test/b.zip', null]), got);
+    const home = read('app/(tabs)/index.tsx');
+    check('Transfers opens the next one each time it is back in front, after the files shared together', /takeNextShared\(\);[\s\S]{0,200}return;[\s\S]{0,200}if \(!ready\) return;\s+const held = nextHeldRoute\(\);\s+if \(held\) router\.push\(held\);/.test(home));
+  }
+  {
+    let now = 'off';
+    let kept = 0;
+    const { readAllFilesAccess } = load('utils/allFilesAccess.ts', {
+      react: {},
+      'react-native': {},
+      '../modules/maglev-engine/src/MaglevAllFiles': { allFilesState: () => now },
+      '../modules/maglev-engine/src/MaglevQuickShare': { keepPendingShare: () => { kept++; } },
+    });
+    readAllFilesAccess();
+    check('finding the access off takes a link still waiting out of its time limit', kept === 1);
+    now = 'on';
+    readAllFilesAccess();
+    check('with the access the link keeps its limit', kept === 1);
   }
 
   console.log('handed over by another app');

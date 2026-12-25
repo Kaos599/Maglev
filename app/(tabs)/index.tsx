@@ -52,13 +52,14 @@ import * as Clipboard from 'expo-clipboard';
 import * as DocumentPicker from 'expo-document-picker';
 import { maglevEngine, openQuickShare, type DownloadSnapshot, type VideoQueue } from 'maglev-engine';
 import { haptic } from '../../constants/haptics';
-import { useEngineActions, useEngineState, useEngineTelemetryWhile, type TransferTelemetry } from '../../context/EngineContext';
+import { useEngineActions, useEngineState, useEngineStatus, useEngineTelemetryWhile, type TransferTelemetry } from '../../context/EngineContext';
 import { useSettings } from '../../context/SettingsContext';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
 import { pickMainFile } from '../../utils/mainFile';
 import { openWithHelp } from '../../utils/openFile';
 import { takeNextShared } from '../../utils/shareQueue';
+import { nextHeldRoute } from '../../components/ShareHandoff';
 import type { DownloadAction } from '../../utils/downloadCopy';
 import { BulkVerb, bulkSummary, selectionKey, splitSelection } from '../../utils/bulkSummary';
 import { useSearchPrefs } from '../../utils/prefs/search';
@@ -682,12 +683,21 @@ export default function TransfersScreen() {
     [bulk, deleteTorrent, removeTransfers, removeDownload, selectedIds, exitSelection, debrid, debridRows],
   );
 
-  // Files shared together: when this screen is focused again (the add flow closed), open the next one.
+  // Files shared together, and then whatever waited for the access to all files: when this screen is focused again (the
+  // add flow closed), open the next one.
+  const { engineStatus } = useEngineStatus();
+  const ready = engineStatus.kind === 'ready';
   useFocusEffect(
     useCallback(() => {
       const next = takeNextShared();
-      if (next) router.push({ pathname: '/add-torrent', params: { source: next } });
-    }, [router]),
+      if (next) {
+        router.push({ pathname: '/add-torrent', params: { source: next } });
+        return;
+      }
+      if (!ready) return;
+      const held = nextHeldRoute();
+      if (held) router.push(held);
+    }, [router, ready]),
   );
 
   // + opens a menu of every way in (paste, type, file, Search, Browser), not the torrent screen directly.

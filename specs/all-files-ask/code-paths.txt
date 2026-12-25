@@ -6,6 +6,7 @@ components/ShareHandoff.tsx
 utils/allFilesAccess.ts
 utils/accessRules.ts
 utils/shareHandoff.ts
+app/(tabs)/index.tsx
 modules/maglev-engine/android/src/main/java/com/maglev/engine/permissions/PermissionHelper.kt
 modules/maglev-engine/android/src/main/java/com/maglev/engine/share/AccessHold.kt
 modules/maglev-engine/android/src/main/java/com/maglev/engine/share/ShareHandoff.kt

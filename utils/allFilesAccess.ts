@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import { AppState } from 'react-native';
 import { allFilesState, type AllFilesState } from '../modules/maglev-engine/src/MaglevAllFiles';
+import { keepPendingShare } from '../modules/maglev-engine/src/MaglevQuickShare';
 
 /**
  * Whether Android lets Maglev write in every folder, for the screens. Always Android's own answer, never a saved one: it
@@ -13,6 +14,8 @@ const returns = new Set<(now: AllFilesState) => void>();
 /** Asks Android again and tells the screens. */
 export function readAllFilesAccess(): AllFilesState {
   const now = allFilesState();
+  // A link stored while the access was on and not opened yet must not run out of time while the question is up.
+  if (now === 'off') keepPendingShare();
   if (now !== state) {
     state = now;
     readers.forEach((fn) => fn());

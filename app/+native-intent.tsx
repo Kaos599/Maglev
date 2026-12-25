@@ -33,8 +33,8 @@ function isTorrentLocation(url: string): boolean {
 }
 
 /**
- * Without Android's access to all files the app shows only the question, so a link waits in the one-shot store and
- * components/ShareHandoff.tsx opens it once the access is there, even in a new process. The start link of an app that is
+ * Without Android's access to all files the app shows only the question, so a link waits in the native queue and
+ * Transfers opens it once the access is there (components/ShareHandoff.tsx `nextHeldRoute`), even in a new process. The start link of an app that is
  * set up stays the route it was: the navigator keeps it behind the question, and Android repeats it after a kill.
  * Undefined when the link goes on its way as usual.
  */
@@ -42,11 +42,11 @@ function waitForAccess(link: string, initial: boolean): string | null | undefine
   const page = plainRoute(link);
   if (/^(maglev:)?\/*$/i.test(link) || (page && opensWithoutAccess(page))) return undefined;
   if (initial && settingsStore.getSettings().onboarded) return undefined;
-  if (!holdLink(link, !initial)) return undefined;
+  if (!holdLink(link)) return undefined;
   return initial ? '/' : null;
 }
 
-/** Null: nothing opens now, because the link waits in the store (`waitForAccess`). */
+/** Null: nothing opens now, because the link waits (`waitForAccess`). */
 export function redirectSystemPath({ path, initial }: { path: string; initial: boolean }): string | null {
   // Before the router hears of it, so a screen that is about to close knows a link is on its way.
   if (!initial) noteLinkArrived();

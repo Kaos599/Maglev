@@ -47,14 +47,24 @@ export function keepPendingShare(): void {
 }
 
 /**
- * Leaves a link that reached the app itself in the store while the access to all files is off. [replace] false: only when
- * nothing else waits. False when it was not kept, so the caller must keep it another way.
+ * Puts a link that reached the app itself behind what already waits for the access to all files. False when it was not
+ * kept, so the caller must keep it another way.
  */
-export function holdPendingShare(link: string, replace: boolean): boolean {
+export function holdPendingShare(link: string): boolean {
   try {
-    return Native?.holdPendingShare?.(link, replace) === true;
+    return Native?.holdPendingShare?.(link) === true;
   } catch {
     return false;
+  }
+}
+
+/** The next link that waited for the access to all files, once, or null. */
+export function takeHeldShare(): string | null {
+  try {
+    const link = Native?.takeHeldShare?.();
+    return typeof link === 'string' && link.length > 0 ? link : null;
+  } catch {
+    return null;
   }
 }
 
