@@ -44,6 +44,7 @@ class MaglevTorrentService : Service() {
         const val EXTRA_BY_USER = "com.maglev.engine.extra.BY_USER"
         /** Boot, package update or app-open check: start the engine headless. */
         const val ACTION_RESTART = "com.maglev.engine.action.RESTART"
+        const val ACTION_CARD_BACK = "com.maglev.engine.action.CARD_BACK"
         /** Hourly worker or network change: clear no_peers tags. */
         const val ACTION_RESOLVE_RETRY = "com.maglev.engine.action.RESOLVE_RETRY"
         const val ACTION_DEBRID_WAIT = "com.maglev.engine.action.DEBRID_WAIT"
@@ -169,6 +170,7 @@ class MaglevTorrentService : Service() {
         }
         when (intent.action) {
             ACTION_RESTART -> EngineHost.headlessStart(countKill = false)
+            ACTION_CARD_BACK -> EngineHost.headlessStart(countKill = false, cardBack = true)
             ACTION_RESOLVE_RETRY -> EngineHost.resolveRetry()
             ACTION_DEBRID_WAIT -> EngineHost.debridWaitRound()
             ACTION_PAUSE_ALL -> EngineHost.pauseAllFromNotification()

@@ -7,6 +7,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class StorageHealthTest {
+    // A card can stay out for good. The access is given in the phone's settings, and a card that is in means work.
+    @Test
+    fun onlyACardThatIsOutLetsTheServiceStop() {
+        assertTrue(StorageHealth.waitsForCard(StorageHealth.UNAVAILABLE, null, cardIn = false))
+        assertFalse(StorageHealth.waitsForCard(StorageHealth.UNAVAILABLE, null, cardIn = true))
+        assertFalse(StorageHealth.waitsForCard(StorageHealth.UNAVAILABLE, StorageHealth.ACCESS_OFF, cardIn = false))
+        assertFalse(StorageHealth.waitsForCard(StorageHealth.FULL, null, cardIn = false))
+    }
+
     private val mb = 1024L * 1024
     private fun t(
         id: String,
