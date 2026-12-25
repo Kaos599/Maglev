@@ -154,6 +154,8 @@ function EditEntry({ start, row, onRead, onClose }: { start: Edit; row: Password
   // Null: the saved one, not read into the box any more.
   const [typed, setTyped] = useState<string | null>(start.password);
   const touched = useRef(false);
+  /** What is in the box started as the saved one and was only changed since: the eye would show most of it. */
+  const ofSaved = useRef(true);
   /** Something typed was dropped. Said under the box, or Save would seem to take it. */
   const [cleared, setCleared] = useState(false);
   /** The unlock for a late save covers Maglev on older phones. That is no leave. */
@@ -167,6 +169,7 @@ function EditEntry({ start, row, onRead, onClose }: { start: Edit; row: Password
   useEffect(() => onRead(), []);
   const empty = () => {
     if (touched.current) setCleared(true);
+    ofSaved.current = false;
     touched.current = false;
     setTyped(null);
   };
@@ -174,9 +177,9 @@ function EditEntry({ start, row, onRead, onClose }: { start: Edit; row: Password
     const sub = AppState.addEventListener('change', (s) => {
       if (s !== 'active' && !saving.current) empty();
     });
-    // The recent apps keep Maglev "active". The notification shade looks the same, so what was typed stays.
+    // The recent apps keep Maglev "active". The notification shade looks the same, so a password of its own stays.
     const stop = onWindowFocus((focused) => {
-      if (!focused && !touched.current) setTyped(null);
+      if (!focused && ofSaved.current && !saving.current) empty();
     });
     return () => {
       sub.remove();
@@ -196,6 +199,14 @@ function EditEntry({ start, row, onRead, onClose }: { start: Edit; row: Password
     });
     return () => sub.remove();
   }, [cleared, help]);
+  const change = (t: string) => {
+    // One change leaves the start or the end of what was there, unless it was typed over as a whole.
+    if (!t || !typed || (t[0] !== typed[0] && t.at(-1) !== typed.at(-1))) ofSaved.current = false;
+    touched.current = t !== '';
+    setTyped(t);
+    setCleared(false);
+    setWrong(null);
+  };
   const close = useRef(onClose);
   close.current = onClose;
   // Back leaves the edit, not the password's page under it.
@@ -251,8 +262,7 @@ function EditEntry({ start, row, onRead, onClose }: { start: Edit; row: Password
       <PasswordBox secure={readable} style={{ gap: spacing.lg }}>
         <Text selectable style={{ ...type.body, fontSize: type.size.md, color: colors.text }}>{hostText(row.origin)}</Text>
         <NameField value={username} onChangeText={(t) => { setUsername(t); setWrong(null); }} error={wrong?.field === 'name' ? wrong.text : undefined} />
-        <PasswordField value={typed ?? ''} placeholder={typed === null && !row.lost && !cleared ? c.dots : undefined} help={help} error={wrong?.field === 'word' ? wrong.text : undefined} onReadable={setReadable}
-          onChangeText={(t) => { touched.current = t !== ''; setTyped(t); setCleared(false); setWrong(null); }} />
+        <PasswordField value={typed ?? ''} placeholder={typed === null && !row.lost && !cleared ? c.dots : undefined} help={help} error={wrong?.field === 'word' ? wrong.text : undefined} onReadable={setReadable} onChangeText={change} />
       </PasswordBox>
       <Text style={{ ...type.body, fontSize: type.size.sm, color: colors.textMuted }}>{c.entry.editLine}</Text>
     </PasswordPage>

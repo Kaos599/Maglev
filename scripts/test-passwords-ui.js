@@ -108,6 +108,40 @@ function check(name, fn) {
     await p.tap(copy.save);
     assert.deepEqual(p.sent, [{ username: 'anna', password: 'new-1' }]);
   });
+  await later('the recent apps also take a saved password that was only changed a little, and say so', async () => {
+    const p = await edit([]);
+    p.box().onChangeText('saved-12');
+    p.app.lookAway();
+    assert.deepEqual([p.box().value, p.box().help], ['', copy.entry.cleared]);
+    const first = await edit([]);
+    first.box().onChangeText('aved-1');
+    first.box().onChangeText('aved-');
+    first.app.lookAway();
+    assert.equal(first.box().value, '');
+    // Emptied first, or typed over as a whole: nothing of the saved one is in it.
+    for (const steps of [['', 'saved-2'], ['x', 'x-new']]) {
+      const own = await edit([]);
+      steps.forEach((t) => own.box().onChangeText(t));
+      own.app.lookAway();
+      assert.equal(own.box().value, steps.at(-1));
+    }
+  });
+  await later('the unlock for a late save takes nothing out of the Edit box', async () => {
+    let reply;
+    const p = open('app/settings/passwords-entry.tsx', {
+      passwordEditBegin: async () => ({ ok: true, ticket: 't', username: 'anna', password: 'saved-1' }),
+      passwordEditDrop: async () => ({ ok: true }),
+      passwordEditSave: () => new Promise((done) => { reply = done; }),
+    });
+    await p.tap(copy.entry.edit);
+    p.one('PasswordField').onChangeText('saved-12');
+    await p.tap(copy.save);
+    p.app.lookAway();
+    p.app.lookBack();
+    reply({ ok: false, code: 'PW_BUSY' });
+    await settle();
+    assert.equal(p.one('PasswordField').value, 'saved-12');
+  });
   await later('the Edit box that was emptied looks empty, and TalkBack hears why once Maglev is back', async () => {
     const p = await edit([]);
     assert.equal(p.box().value, 'saved-1');
@@ -386,6 +420,16 @@ function check(name, fn) {
     p.inFront(true);
     await settle();
     assert.equal(p.asked.length, 3);
+  });
+  await later('a link that the download took is asked for names while there are none', async () => {
+    const p = await signIns([NOBODY, NAMES], { linksTaken: 0 });
+    assert.deepEqual([p.asked.length, p.rows()], [1, []]);
+    p.gets({ linksTaken: 1 });
+    await settle();
+    assert.deepEqual([p.asked.length, p.rows()], [2, ['anna']]);
+    p.gets({ linksTaken: 2 });
+    await settle();
+    assert.deepEqual([p.asked.length, p.rows()], [2, ['anna']]);
   });
   await later('the page hears when a saved name is on it, and when none is left', async () => {
     const said = [];
