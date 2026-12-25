@@ -4188,6 +4188,20 @@ def save_to_pdf(p, screen):
     p.tap(button, package=screen)
 
 
+def save_here(p, files):
+    """Taps Save on Android's file screen. A slow phone still has its list of places open then, and a tap beside an open
+    list only closes it, so Save is tapped again while that screen stays in front."""
+    save = re.compile('(?i)^save$')
+    p.tap(save, package=files)
+    for _ in range(3):
+        try:
+            p.wait(lambda: p.front() not in ('', files), 10, 'end of the file screen')
+            return
+        except Failed:
+            if p.find(save, package=files):
+                p.tap(save, package=files)
+
+
 def page_as_pdf(run):
     p = run.phone
     if not p.build_says("Opens Android's print screen."):
@@ -4213,11 +4227,10 @@ def page_as_pdf(run):
     field = p.wait(lambda: next((n for n in p.nodes() or [] if 'EditText' in n.kind and n.text), None), 30, 'field with the file name')
     run.check(field.text == title + '.pdf', 'the file is named after the page', field.text)
     picture(run, 't-place', 'where the PDF goes, with its name')
-    save = re.compile('(?i)^save$')
-    if not p.find(save, package=files):
+    if not p.find(re.compile('(?i)^save$'), package=files):
         p.tap(re.compile('^Show roots$'), package=files)
         p.tap(re.compile('^Downloads$'), package=files)
-    p.tap(save, package=files)
+    save_here(p, files)
     where = p.wait(lambda: p.sh('find /sdcard/ -name %s 2>/dev/null' % shlex.quote(title + '.pdf')).split('\n')[0].strip(), 40, 'saved PDF')
     data = p.wait(lambda: (lambda d: d if b'%%EOF' in d[-2000:] else None)(p.adb('exec-out', 'cat ' + shlex.quote(where))), 30, 'whole PDF')
     pages, drawn = pdf_facts(data)
