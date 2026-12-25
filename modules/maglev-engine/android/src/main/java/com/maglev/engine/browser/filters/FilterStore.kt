@@ -909,6 +909,8 @@ object FilterStore {
                     want = enabled intersect have2
                     return "behind"
                 }
+                // The compile ended, whether its engine goes live or not: leaving Maglev can't cut it off any more.
+                counted = null
                 val now = System.currentTimeMillis()
                 val finalMetas = metas.mapValues { (id, m) -> staged[id]?.let { m.copy(updatedAt = it.at ?: now) } ?: m }
                 if (a == null && floor && staged.isEmpty()) keepTextsLocked(c)
@@ -949,7 +951,6 @@ object FilterStore {
                 val marked = staged.keys.any { it in retry || failedFirst[it] == "load" }
                 failedFirst = failedFirst - staged.keys
                 retry = retry - staged.keys
-                counted = null
                 if (marked) saveMarksLocked()
                 // By name: at start the generation before is not the one in use.
                 root(c).listFiles()?.forEach { if (it.name.startsWith("gen-") && it != promoted.dir) it.deleteRecursively() }
