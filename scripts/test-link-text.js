@@ -162,7 +162,9 @@ async function main() {
       [SIGNED, SIGNED_OUT],
       [`Get it here: ${SIGNED} thanks`, SIGNED_OUT],
       ['https://gofile.io/d/AbC123 Show.S01E01.mkv', 'https://gofile.io/d/AbC123'],
-      ['https://me:my pass@x.test/a.zip', 'https://me:my%20pass@x.test/a.zip'],
+      ['https://me:my pass@x.test/a.zip', 'https://me:my'],
+      ['Server: https://nas.example.org:8443, login admin@corp.example', 'https://nas.example.org:8443'],
+      ['https://x.test/watch?v=abc (use &t=30 to skip)', 'https://x.test/watch?v=abc'],
       ["https://x.test/a?d=attachment;filename*=UTF-8''App.apk&k=1", 'https://x.test/a?d=attachment;filename*=UTF-8%27%27App.apk&k=1'],
       ['https://x.test/a.zip and the notes.pdf', 'https://x.test/a.zip'],
     ]) {
@@ -175,6 +177,63 @@ async function main() {
     const { recognisedLink } = await import('../utils/linkRecognised.ts');
     check('the field says what it recognised', recognisedLink(SIGNED) !== null && recognisedLink(SIGNED) === recognisedLink(SIGNED_OUT) && recognisedLink('https://example.org is this site down') === null);
     check('the add screen for links and torrents joins what it is given', /const input = fromFile \? raw\.trim\(\) : joinLinks\(raw\)\.trim\(\)/.test(read('app/add-torrent.tsx')));
+  }
+
+  console.log('the site of a link');
+  {
+    // Joining may add to a link, but never decide which site it goes to: that is always the one the plain reader finds,
+    // which ends a link at the first space, quote or angle bracket.
+    const { normalizeIncoming, extractHttpUrl } = await import('../modules/maglev-engine/src/downloadLink.ts');
+    const { classifyShare } = await import('../modules/maglev-engine/src/shareClassify.ts');
+    const { extractLinks } = await import('../utils/linkBatch.ts');
+    const { toBrowserUrl } = await import('../utils/browserUrl.ts');
+    const PLAIN = /https?:\/\/[^\s"'<>]+/gi;
+    const bare = (name) => lt.trimEnding(lt.trimUnseen(name));
+    const site = (url) => bare(bare(/^https?:\/\/([^/?#]*)/i.exec(url)?.[1] ?? '')).toLowerCase();
+    const sites = (text) => (text.match(PLAIN) ?? []).map(site);
+    const wrong = (text) => {
+      const all = sites(text);
+      const bad = [];
+      const same = (who, url) => { if (url !== null && site(url) !== all[0]) bad.push([who, url]); };
+      const known = (who, url) => { if (url !== null && !all.includes(site(url))) bad.push([who, url]); };
+      const joined = lt.joinLinks(text);
+      if (all.length > 0) {
+        same('joinLinks', joined.match(PLAIN)[0]);
+        same('extractHttpUrl', extractHttpUrl(text));
+        if (extractHttpUrl(text) !== null && !/^\s*magnet:/i.test(text)) same('normalizeIncoming', normalizeIncoming(text));
+      }
+      for (const url of joined.match(PLAIN) ?? []) known('joinLinks', url);
+      same('linkFromApp', lt.linkFromApp(text));
+      known('typedLink', lt.typedLink(text));
+      const typed = toBrowserUrl(text);
+      if (/\s/.test(lt.trimUnseen(text)) && typed.kind === 'url' && !typed.url.startsWith('https://html.duckduckgo.com/')) known('toBrowserUrl', typed.url);
+      const shared = classifyShare(text, null);
+      // A share ends a torrent link at its ".torrent", also inside a site's name.
+      const torrents = all.map((a) => /^.*\.torrent/.exec(a)?.[0]);
+      if (shared.kind !== 'magnet' && /^https?:/i.test(shared.source ?? '') && !torrents.includes(site(shared.source))) known('classifyShare', shared.source);
+      for (const l of extractLinks(text)) if (/^https?:/i.test(l.url)) known('extractLinks', l.url);
+      return bad;
+    };
+    const rows = [...fixture.join, ...fixture.typed, ...fixture.app].map((v) => v.text);
+    const off = rows.map((t) => [t, wrong(t)]).filter(([, bad]) => bad.length > 0);
+    check(`all ${rows.length} rows keep their site`, off.length === 0, off.slice(0, 5));
+    // Hostile text: pieces that end a site, hide one or look like more of a link, in any order. The same every run.
+    const PIECES = ['https://a.test', 'https://a.test/x?d=attachment', 'http://b.test/y', 'https://nas.test:8443', 'https://me:my', 'https://u:p@c.test/', 'https://[2001:db8::1]', 'HTTPS://d.test/f.torrent',
+      '@evil.test/', '@', 'me@evil.test', 'evil.test/x', '//evil.test', '\\', '/', '?', '?a=1', '&', '&b=2', '=', ';', '; c=', '%', '%2', '%3B', '5@', 'k=v', '"', '="', "'", '<', '>', '(', ')', '#', ',', '.', ':',
+      'attachment', 'filename=', "*=UTF-8''", 'App.apk', '.torrent', 'word', 'magnet:', ' ', ' ', ' ', ' ', '\n', '\n', '\r\n', '\t', '\xa0', String.fromCodePoint(0x200e)];
+    let seed = 1137;
+    const next = (n) => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return (seed >>> 8) % n; };
+    const caught = [];
+    let joins = 0;
+    for (let i = 0; i < 40000; i++) {
+      let text = next(3) ? PIECES[next(8)] : '';
+      for (let k = 3 + next(9); k > 0; k--) text += PIECES[next(PIECES.length)];
+      if (lt.joinLinks(text) !== text) joins++;
+      const bad = wrong(text);
+      if (bad.length > 0) caught.push([text, bad[0]]);
+    }
+    check('40,000 hostile texts keep their site', caught.length === 0, caught.slice(0, 5));
+    check('the hostile texts do join links', joins > 500, joins);
   }
 
   console.log('long text');

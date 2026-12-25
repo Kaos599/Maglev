@@ -7,15 +7,16 @@
  * Pure. The Kotlin twin is android/.../share/LinkText.kt. Both are tested against linkText.fixture.json, which is the
  * table of cases for the rule below. Keep the two in step.
  *
- * A space belongs to a link only when what follows continues it:
- * - `filename=...`, or `key=` after a `;`, in a link that has a query
- * - the rest of a quoted value, or of a file name, up to its closing quote or its file ending
- * - words before a `&key=` (the query goes on) or before a `?key=` (the path went on)
- * - the rest of a password (`https://me:my pass@host`), up to its `@`
- * A path with a space in it is never joined on its own: "https://site/d/AbC Movie.mkv" is far more often a link and the
- * name of its file. An app that hands over an address says where it ends, so there every space counts (`linkFromApp`).
- * A line break belongs to a link only when the next line goes on with its query. Another link, a torrent hash or a
- * second address without a scheme always ends it. Everything else is words, as before.
+ * An app that hands over an address says where it ends, so there every space counts (`linkFromApp`). In any other text a
+ * link ends at its first space or line break, unless what follows clearly continues it:
+ * - a value after a `;` ("attachment; filename=...")
+ * - the rest of a quoted value, up to its closing quote
+ * - the rest of an attachment's file name, up to its file ending or the next `&key=`
+ * - a link alone on its line, or in quotes, whose last word goes on with its query ("?q=two words&page=2")
+ * - a next line that goes on with the query
+ * In doubt the link ends. "https://site/d/AbC Movie.mkv" is far more often a link and the name of its file.
+ * Nothing is joined before the site's name has ended, so the site is always the one before the first space: a name, a
+ * password or a mail address further on ("https://nas:8443, ask me@mail.test") can never become part of it.
  */
 
 /** Endings that finish a file name. Longer than the share card's list: here a match only decides where a name stops. */
@@ -30,13 +31,13 @@ const WORD = /[^ \t\r\n\f\v\xa0]+/g;
 const LINK_START = /https?:\/\/[^/?#"'<>]/gi;
 const BARE_HASH = /^(?:[0-9a-f]{40}|[a-z2-7]{32})$/i;
 const NO_SCHEME_LINK = /^[a-z0-9-]+(?:\.[a-z0-9-]+){1,20}(?::\d+)?\//i;
-const NEXT_VALUE = /&[a-z0-9_.*[\]%-]+=/i;
-const FIRST_VALUE = /\?[a-z0-9_.*[\]%-]+=/i;
-const NAME_VALUE = /^filename\*?(?:=|%3D)/i;
+/** A site's name that has ended: only what comes after it can grow. */
+const SITE_DONE = /^https?:\/\/[^\s/?#"'<>]+[/?]/i;
+/** A `?` before the `&` is another link's query. */
+const NEXT_VALUE = /^[^?]*?&[a-z0-9_.*[\]%-]+=/i;
+const FIRST_VALUE = /[^?]\?[a-z0-9_.*[\]%-]+=/i;
 const ANY_VALUE = /^[a-z0-9_*-]+(?:=|%3D)/i;
 const KEY_VALUE = /^[a-z0-9_.*[\]%-]+=/i;
-/** A name and the start of a password. Digits alone are a port. Such an address has no host yet, so joining it can't change one. */
-const OPEN_PASSWORD = /^https?:\/\/[^\s/?#@:]+:(?!\d{1,5}$)[^\s/?#@]+$/i;
 const FILE_END = new RegExp(`\\.(?:${NAME_ENDINGS.join('|')})$`, 'i');
 /** Words looked at past a space. A file name with more words than this is not told apart from a sentence. */
 const MAX_WORDS = 12;
@@ -47,8 +48,15 @@ const MAX_GAP = 8;
 const MAX_JOINS = 64;
 
 const escapeQuotes = (s: string): string => s.replace(/"/g, '%22').replace(/'/g, '%27').replace(/</g, '%3C').replace(/>/g, '%3E');
-/** `filename*=UTF-8''name`: every reader takes a quote as the end of a link, so these two are escaped even when nothing is joined. */
-const escapeLongName = (s: string): string => s.replace(/(\*(?:=|%3D)[a-z0-9-]{1,20})''/gi, '$1%27%27');
+/**
+ * `filename*=UTF-8''name`: every reader takes a quote as the end of a link, so these two are escaped even when nothing is
+ * joined. Only the first quotes in a link, and only in its query: after any other quote the link has ended.
+ */
+const escapeLongName = (s: string): string => {
+  const at = s.search(/["'<>]/);
+  if (at < 0 || !s.startsWith("''", at) || !s.slice(0, at).includes('?') || !/\*(?:=|%3D)[a-z0-9-]{1,20}$/i.test(s.slice(0, at))) return s;
+  return `${s.slice(0, at)}%27%27${s.slice(at + 2)}`;
+};
 const endsLikeFile = (s: string): boolean => FILE_END.test(trimEnding(s));
 
 /** Where the last link in a word starts, or -1. A link inside another link's path or query is part of that link. */
@@ -61,14 +69,15 @@ function linkStart(word: string): number {
   return at;
 }
 
-/** How many of the words after a link belong to it. `words` are the ones left on its line. */
-function sameLine(link: string, words: readonly string[]): number {
+/** A `;` at the end of a link: another part of the same value follows. */
+const goesOnAfterSemicolon = (link: string, word: string): boolean => /(?:;|%3B)$/i.test(link) && ANY_VALUE.test(word);
+
+/**
+ * How many of the words after a link belong to it. `words` are the ones left on its line. `whole`: the link and these
+ * words are all there is on the line, or between the quotes.
+ */
+function sameLine(link: string, words: readonly string[], whole: boolean): number {
   if (words.length === 0) return 0;
-  if (OPEN_PASSWORD.test(link)) {
-    const at = words.findIndex((w) => /[@/?#]/.test(w));
-    if (at >= 0 && /^[^/?#@]*@[^/?#@]/.test(words[at])) return at + 1;
-  }
-  const lower = link.toLowerCase();
   const query = link.includes('?');
   const quoted = query ? link.lastIndexOf('="') : -1;
   if (quoted >= 0 && !link.includes('"', quoted + 2)) {
@@ -77,31 +86,29 @@ function sameLine(link: string, words: readonly string[]): number {
   }
   // A quote or bracket that opened no value is the end of the link.
   if (/["<>]/.test(quoted >= 0 ? link.slice(0, link.indexOf('="')) : link)) return 0;
-  if (query && (NAME_VALUE.test(words[0]) || (link.endsWith(';') && ANY_VALUE.test(words[0])))) return 1;
-  const next = words.findIndex((w) => (query ? NEXT_VALUE : FIRST_VALUE).test(w));
-  const hasPath = /^https?:\/\/[^/?#]+\/[^?#]/i.test(link) && !link.includes('#');
-  if (next >= 0 && (query ? !words.slice(0, next + 1).some((w) => w.includes('?')) : hasPath)) return next + 1;
-  if (endsLikeFile(link)) return 0;
+  if (query && goesOnAfterSemicolon(link, words[0])) return 1;
+  if (link.includes('#') || endsLikeFile(link)) return 0;
+  const lower = link.toLowerCase();
   const name = lower.lastIndexOf('filename');
-  if (query && name >= 0 && /^filename\*?(?:=|%3d)[^&]*$/.test(lower.slice(name))) {
-    const end = words.findIndex(endsLikeFile);
-    if (end >= 0) return end + 1;
+  if (query && lower.includes('attachment') && name >= 0 && /^filename\*?(?:=|%3d)[^&]*$/.test(lower.slice(name))) {
+    const end = words.findIndex((w) => w.includes('?') || NEXT_VALUE.test(w) || endsLikeFile(w));
+    if (end >= 0 && !words[end].includes('?')) return end + 1;
   }
-  return 0;
+  if (!whole || words.some((w) => /^[([{?&]/.test(w)) || words.slice(0, -1).some((w) => w.includes('?'))) return 0;
+  const last = words[words.length - 1];
+  return (query ? NEXT_VALUE : FIRST_VALUE).test(last) && (query || /^https?:\/\/[^/?#]+\/[^?#]/i.test(link)) ? words.length : 0;
 }
 
-/** Whether the first word of the next line goes on with the link. `alone`: it is the only word on that line. */
-function nextLine(link: string, word: string, alone: boolean): boolean {
+/** Whether the first word of the next line goes on with the link. A lone word never does: it may be a password or a name. */
+function nextLine(link: string, word: string): boolean {
   if (/["<>]/.test(link)) return false;
-  if (/^[?&][a-z0-9_.*[\]%-]+=/i.test(word)) return true;
-  if (!link.includes('?')) return false;
+  if (!link.includes('?')) return /^\?[a-z0-9_.*[\]%-]+=/i.test(word);
   if (NEXT_VALUE.test(word)) return true;
   if (link.endsWith('&')) return KEY_VALUE.test(word);
-  // The link stopped inside an escape (the next word must finish it) or at an empty value. A `=` after a value is the end
-  // of a token, and nothing follows it.
+  // The link stopped inside an escape, and the next word finishes it.
   const cut = /%[0-9a-f]?$/i.exec(link);
-  if (cut ? /^[0-9a-f]{2}/i.test(cut[0].slice(1) + word) : /[?&][^?&=]*=$/.test(link)) return alone || /[=&%]/.test(word);
-  return link.endsWith(';') && ANY_VALUE.test(word);
+  if (cut) return /^[0-9a-f]{2}/i.test(cut[0].slice(1) + word) && /[=&%]/.test(word);
+  return goesOnAfterSemicolon(link, word);
 }
 
 const lineBreaks = (gap: string): number => gap.replace(/\r\n?/g, '\n').split('\n').length - 1;
@@ -137,12 +144,12 @@ export function joinLinks(text: string): string {
     let rest = first.slice(link.length);
     let closed = rest !== '';
     let last = i;
-    for (let n = 0; n < MAX_JOINS && !closed && last + 1 < words.length && link.length < MAX_LINK; n++) {
+    for (let n = 0; n < MAX_JOINS && !closed && SITE_DONE.test(link) && last + 1 < words.length && link.length < MAX_LINK; n++) {
       const wrapped = newLine(last + 1);
       let take = 0;
       if (wrapped) {
         const w = words[last + 1];
-        if (lineBreaks(gaps[last + 1]) === 1 && !endsLink(w) && nextLine(link, cut(w), newLine(last + 2))) take = 1;
+        if (lineBreaks(gaps[last + 1]) === 1 && !endsLink(w) && nextLine(link, cut(w))) take = 1;
       } else {
         const ahead: string[] = [];
         let shut = false;
@@ -152,7 +159,8 @@ export function joinLinks(text: string): string {
           shut = cut(words[k]) !== words[k];
           k++;
         }
-        take = sameLine(link, ahead);
+        const alone = before === '' && (i === 0 || newLine(i)) && newLine(k);
+        take = sameLine(link, ahead, shut || alone);
       }
       if (take === 0) break;
       for (let k = last + 1; k <= last + take; k++) {
@@ -170,7 +178,7 @@ export function joinLinks(text: string): string {
   return out.join('');
 }
 
-const WEB_LINK = /^https?:\/\/([^\s/?#]+)([^\s]*)/i;
+const WEB_LINK = /^https?:\/\/[^\s/?#"'<>]+([/?#])?/i;
 
 /** Spaces, and the marks nobody sees that chat apps and copied right-to-left text put around a link. */
 const UNSEEN = /[\s\u{ad}\u{200b}-\u{200f}\u{202a}-\u{202e}\u{2060}-\u{2069}\u{feff}]/u;
@@ -214,18 +222,27 @@ const MAY_HOLD_KEY = /^https?:\/\/(?:[^/?#]*@|[^?#]*[?#].)/i;
  */
 export function typedLink(text: string): string | null {
   const joined = joinLinks(trimUnseen(text ?? ''));
-  const links = [...joined.matchAll(/https?:\/\/[^\s/?#]+[^\s]*/gi)];
+  const links = [...joined.matchAll(/https?:\/\/[^\s/?#"'<>]+(?:[/?#]\S*)?/gi)];
   if (links.length === 0) return null;
   const [first] = links;
   if (first[0].length === joined.length) return joined;
   const written = (m: RegExpExecArray): string => inSentence(m[0], trimUnseen(joined.slice(Math.max(0, m.index - 8), m.index)).slice(-1));
   const before = trimUnseen(joined.slice(0, first.index));
-  // "https://me:123 456@host" reads as a port and words, but may be a password.
-  const holdsKey = (url: string): boolean => MAY_HOLD_KEY.test(url) || (/:\d+$/.test(url) && joined.includes('@'));
-  if (before !== '' && !(before.length === 1 && before in CLOSERS)) return links.map(written).find(holdsKey) ?? null;
+  // "https://name:text" with an @ somewhere after it may be a name and a password with a space in it. It opens as far as
+  // the space, which gives nothing away. A port and a mail address look the same, and there that is the right link.
+  const lastAt = joined.lastIndexOf('@');
+  const named = /https?:\/\/[^/?#:@]*:/iy;
+  const holdsKey = (m: RegExpExecArray): boolean => {
+    named.lastIndex = m.index;
+    return MAY_HOLD_KEY.test(written(m)) || (lastAt > m.index && named.test(joined));
+  };
+  if (before !== '' && !(before.length === 1 && before in CLOSERS)) {
+    const kept = links.find(holdsKey);
+    return kept ? written(kept) : null;
+  }
   const url = written(first);
   const alone = first.index + first[0].length === joined.length;
-  return alone || links.length > 1 || holdsKey(url) || !/^https?:\/\/[^/?#]+\/?$/i.test(url) ? url : null;
+  return alone || links.length > 1 || holdsKey(first) || !/^https?:\/\/[^/?#]+\/?$/i.test(url) ? url : null;
 }
 
 /** A link another app handed over as a link: all of it is the link, whatever is in it. Null when it is no web link. */
@@ -233,8 +250,8 @@ export function linkFromApp(raw: string): string | null {
   const t = (raw ?? '').trim();
   const m = WEB_LINK.exec(t);
   if (!m) return null;
-  // Words after a bare site: there is no path they could be in, unless the site is a name and half a password.
-  if (m[2] === '' && m[0].length < t.length && !(OPEN_PASSWORD.test(m[0]) && /^[^/?#@]*@[^\s/?#@]/.test(t.slice(m[0].length)))) return m[0];
+  // What follows a bare site is words: there is no path or query they could be in.
+  if (!m[1]) return trimEnding(m[0], '.,;:!?');
   return escapeQuotes(t.replace(/[\t\r\n]+/g, '').replace(/\s/g, '%20'));
 }
 
