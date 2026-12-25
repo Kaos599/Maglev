@@ -23,3 +23,6 @@ native/maglev-core/src/http_dl/driver/publication.rs
 native/maglev-core/src/engine/add.rs
 native/maglev-core/src/engine/gate.rs
 modules/maglev-engine/android/src/main/java/com/maglev/engine/MoveOnTurns.kt
+native/maglev-core/src/engine/changed.rs
+native/maglev-core/src/file_health.rs
+native/maglev-core/vendor/librqbit/src/torrent_state/initializing.rs

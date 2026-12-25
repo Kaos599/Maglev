@@ -194,3 +194,41 @@ A torrent from before there was a record gets one at the start (`recover` in `en
 Android ends Maglev when the access goes, so the model has no refusal while a download runs. The code treats one the same way as a start: the download is held (`Event::AccessOff` for a link, `hold_for_access` for a torrent).
 
 The model frees the first copy in two parts, and treats the last look at the saved file and the delete of one part as one step. The code looks at each file right before it deletes that file's first copy, and stops at the first one that changed. A saved copy without a proof that Maglev made it (an earlier version kept none) takes the same steps. It moves on only when no file was last changed more than 3 seconds before the torrent finished (a small torrent is copied as it finishes, and a card rounds the time down), and from then on the torrent only reads it (`read_only_files` in its saved row). So `TheirFile` holds for it whoever made it, and Remove with files leaves it. The model leaves the date out: a file that is too old never reaches `Read`. It leaves out free space, a read that rests and goes on, removing a torrent without its files (its first copy goes only after the saved one was read; a record on disk lets that go on after a start), which file of a torrent changed, cloud folders (always staged) and the time a copy takes. A third way of saving, through file handles for people without the access, would be another value of `mode` chosen in `Add`.
+
+## A finished file that somebody changed (ChangedFile.tla)
+
+The rule. When a torrent finishes, Maglev notes size and date of each of its files: this is the file whose every piece was
+right. The note stays with the torrent, also when it is no longer finished. After every check, and before anything is
+downloaded, each noted file that is not whole is compared with it:
+
+| Size and date | What it is | What Maglev does |
+|---|---|---|
+| as noted | the storage lost bytes, nobody touched the file | downloads them again, no question |
+| different | the person changed or replaced it | writes nothing, asks as for any file here that is different |
+| different, but empty or only zeros | nothing to lose | downloads it again, no question |
+| gone | deleted | the question about missing files, as before |
+
+A date may be up to two seconds older than noted, because FAT rounds down. Every other new date only means that the file is
+read: when all its pieces are right it was the media scanner, a player or another time zone, and the new date is noted without
+a word. A torrent that never finished has no notes, so a stop in the middle of a download never asks. A torrent that starts,
+or goes on, is not shared before its files with a new date were read. While it is shared, the look every now and then finds
+them.
+
+Rejected: download what isn't whole (ChangedNever, as it was), ask only when no piece is right (ChangedPieces: an edited song
+has many right ones), take a new date as it is (ChangedBelieves), ask about every file that isn't whole (ChangedAlways: also
+for a fault of the storage).
+
+Not covered: a program that changes a file and puts back both its size and its old date can't be told from a fault of the
+storage, and its change is downloaded over.
+
+## A file that was unticked and then deleted by hand (LeftFile.tla)
+
+An unticked file stays Maglev's, so that Remove with files takes it along. Its size and date are noted. When it is gone, or is
+another one than noted, its name is the person's from then on. Looked at every now and then, at the start before librqbit opens
+anything, and always right before a tick, a Move and a removal. Rejected: trust the name (LeftTrusts, as it was), only the look
+every now and then (LeftScans).
+
+## A path that another download needs
+
+A file of zeros has nothing to lose, unless another torrent or link has the same path: it only waits for its turn, and would
+write there later. The second torrent is asked about it like about any other file that is different.
