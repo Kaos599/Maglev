@@ -185,3 +185,22 @@ async fn a_link_with_its_own_user_name_is_not_answered_a_second_time() {
     assert_eq!(resp.status().as_u16(), 401);
     assert_eq!(log.lock().len(), 1);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_check_for_a_person_that_names_the_area_gets_nothing() {
+    // By its header, and by its page alone.
+    for (more, body) in [("cf-mitigated: challenge\r\n", ""), ("Content-Type: text/html\r\n", "<script>window._cf_chl_opt={}</script>")] {
+        let answer = format!(
+            "HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"Media\"\r\n{more}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let (port, log) = serve(move |_, a| if a.is_some() { ok() } else { answer.clone() }).await;
+        assert_eq!(get(port, "/f", &picker(port, "secret")).await, 401);
+        assert_eq!(auths(&log), [None], "{more}");
+    }
+    // An ordinary page with the 401 is no check.
+    let plain = "HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"Media\"\r\nContent-Type: text/html\r\nContent-Length: 16\r\nConnection: close\r\n\r\n<h1>Sign in</h1>".to_string();
+    let (port, log) = serve(move |_, a| if a.is_some() { ok() } else { plain.clone() }).await;
+    assert_eq!(get(port, "/f", &picker(port, "secret")).await, 200);
+    assert_eq!(auths(&log), [None, Some(GOOD.into())]);
+}

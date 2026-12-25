@@ -12,6 +12,7 @@ const PASSWORD: &str = "Vq7RuneMothKiln";
 /// "ann:" and [`PASSWORD`], as the site gets it.
 const GOOD: &str = "Basic YW5uOlZxN1J1bmVNb3RoS2lsbg==";
 const FILE: &[u8] = b"the whole file";
+const CHECK_PAGE: &[u8] = b"<html><script>window._cf_chl_opt={}</script></html>";
 
 type Seen = Arc<Mutex<Vec<Option<String>>>>;
 
@@ -26,6 +27,8 @@ enum Asks {
     Closed,
     /// 401 for "Media" from a check that a person is there.
     Check,
+    /// The same from a check that only its page names.
+    MarkedCheck,
     /// Too busy to answer anyone.
     Busy,
 }
@@ -75,10 +78,12 @@ async fn changing_site(wait: Duration) -> (u16, Seen, Arc<Mutex<Asks>>) {
                     Asks::Area(area) => Some(format!("401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"{area}\"")),
                     Asks::Closed => Some("403 Forbidden".to_string()),
                     Asks::Check => Some("401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"Media\"\r\ncf-mitigated: challenge".to_string()),
+                    Asks::MarkedCheck => Some("401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"Media\"\r\nContent-Type: text/html".to_string()),
                     Asks::Busy => Some("503 Service Unavailable\r\nRetry-After: 60".to_string()),
                 };
                 let (head, body) = if let Some(refusal) = refusal {
-                    (format!("HTTP/1.1 {refusal}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"), &FILE[..0])
+                    let page: &[u8] = if matches!(asks, Asks::MarkedCheck) { CHECK_PAGE } else { &[] };
+                    (format!("HTTP/1.1 {refusal}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", page.len()), page)
                 } else if field("range").as_deref() == Some("bytes=0-0") {
                     (format!("HTTP/1.1 206 Partial Content\r\nContent-Length: 1\r\nContent-Range: bytes 0-0/{}\r\n{kind}\r\n\r\n", FILE.len()), &FILE[..1])
                 } else {
@@ -353,4 +358,20 @@ async fn a_download_marked_by_a_private_tab_says_so_with_the_answer() {
     let (d, id) = waiting(port, &dir, r#"{"segments":1,"private_tab":true}"#).await;
     assert_eq!(answer(&d, &id, port, PASSWORD).await.unwrap(), json!({ "private": true, "taken": true }));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_check_that_comes_after_the_tap_gets_no_password() {
+    for (tag, now) in [("check-header", Asks::Check), ("check-page", Asks::MarkedCheck)] {
+        let dir = tmpdir(tag);
+        let (port, seen, asks) = changing_site(Duration::ZERO).await;
+        let (d, id) = waiting(port, &dir, r#"{"segments":1}"#).await;
+        *asks.lock() = now;
+        // It names the very area, so only the check itself says that nobody takes a password here.
+        assert_eq!(answer(&d, &id, port, PASSWORD).await.unwrap_err().code, ErrorCode::SiteCheck, "{tag}");
+        assert_eq!(seen.lock().iter().flatten().count(), 0, "{tag}");
+        assert_eq!(d.state_of(&id), Some(State::NeedsLink));
+        assert!(!holds_one(&d, &id));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
