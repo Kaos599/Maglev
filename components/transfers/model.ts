@@ -857,7 +857,8 @@ export function debridStatus(
     case 'ask':
       return mk(debridRowCopy.ask(svc, job.onService), 'muted');
     case 'limit':
-      return mk(debridRowCopy.limit(svc), 'danger');
+      // A used allowance stops the job too, and the account isn't full then.
+      return mk(job.error?.code === 'DEBRID_QUOTA' ? debridErrorCopy(job.error.code, svc).title : debridRowCopy.limit(svc), 'danger');
     case 'cloud':
       if (job.error?.code === 'DEBRID_CHOOSE_ON_SERVICE') return mk(debridRowCopy.chooseOnService(svc), 'muted');
       if (job.noPeers) return mk(debridRowCopy.noPeers(svc), 'muted');

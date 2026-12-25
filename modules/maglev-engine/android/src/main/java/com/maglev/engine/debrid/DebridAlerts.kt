@@ -16,13 +16,13 @@ object DebridAlerts {
 
     /**
      * The status line of a phase that needs the user, or null when nothing is asked of them. [onService]: the torrent
-     * already is on the account, in a copy Maglev leaves there. [code] is the error of a failed job.
+     * already is on the account, in a copy Maglev leaves there. [code] is the error of a job that stopped.
      */
     fun line(service: String?, phase: String?, onService: Boolean = false, code: String? = null): String? {
         val n = serviceName(service)
         return when (phase) {
             "choose" -> "Ready on $n · Choose files"
-            "limit" -> "Your $n account is full"
+            "limit" -> if (code == "DEBRID_QUOTA") "You've used today's $n download allowance" else "Your $n account is full"
             "sign_in" -> "Sign in to $n again"
             // The service did nothing wrong here: the copy belongs to an account this one can't be matched with.
             "failed" -> when (code) {

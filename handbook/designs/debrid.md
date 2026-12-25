@@ -383,7 +383,7 @@ A debrid row keeps its file-type icon and starts its status line with a 16 dp cl
 |---|---|---|---|
 | `checking`, `adding`, `removing` before a question | Checking TorBox / Sending to TorBox. After an add with no answer, the row says Maglev is waiting to see whether it arrived | indeterminate | Remove |
 | `ask` | TorBox doesn't have this yet. "TorBox has this, but it isn't ready yet" when the torrent is on the account | none | Fetch it on TorBox, Download directly, Remove |
-| `limit` | Your TorBox account is full | none | Try again, Download directly |
+| `limit` | Your TorBox account is full (a used allowance: You've used today's TorBox download allowance) | none | Try again, Download directly |
 | `cloud` | TorBox is fetching it · 42% (`accent2` while it moves). "TorBox can't find anyone sharing this yet" when TorBox reports no seeds | service progress | Download directly, Remove |
 | `choose` | Ready on TorBox · Choose files | none | Choose files, Download all |
 | `ready` | Getting a link from TorBox | indeterminate | Remove |

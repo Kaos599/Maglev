@@ -291,13 +291,16 @@ async function main() {
     /doesn't apply to Premiumize/.test(debridSettingsCopy.removeDoneSubtitle) && !/AllDebrid|Offcloud/.test(debridSettingsCopy.removeDoneSubtitle));
   check('a create without an answer says when Maglev checks',
     st(job('x', 'adding', { addCheckAtMs: 60_000, retryAtMs: 5_000, error: { code: 'DEBRID_UNAVAILABLE', message: '' } })).lead === 'Waiting to hear from TorBox. Checking in 1 min.');
+  check('a used allowance has its own words on the row, a full account keeps its own',
+    st(job('x', 'limit', { error: { code: 'DEBRID_QUOTA', message: '' } })).lead === "You've used today's TorBox download allowance" &&
+    st(job('x', 'limit', { error: { code: 'DEBRID_LIMIT', message: '' } })).lead === 'Your TorBox account is full');
   check('a cancel that waits says for what', st(job('x', 'removing', { waitingForAnswer: true })).lead === 'Waiting for TorBox to answer before removing');
   check('an uncertain Premiumize send names steps the screen has',
     /remove it here and add it again/.test(dc.debridErrorCopy('DEBRID_UNKNOWN', 'premiumize').body) && dc.debridErrorCopy('DEBRID_UNKNOWN', 'premiumize').actions.includes('remove'));
   const ownerless = job('x', 'failed', { error: { code: 'DEBRID_ACCOUNT_UNKNOWN', message: '' } });
   check('a job from an older version admits its account is unknown and can be sent again',
     st(ownerless).lead === "Maglev can't tell which TorBox account this was sent with" && acts(ownerless) === 'resend,remove');
-  check('notifications use the same words as the row', ["isn't ready yet", "can't tell which"].every((s) => kotlin('debrid/DebridAlerts').includes(s)));
+  check('notifications use the same words as the row', ["isn't ready yet", "can't tell which", "You've used today's $n download allowance"].every((s) => kotlin('debrid/DebridAlerts').includes(s)));
   check('removing offers nothing', acts(job('x', 'removing')) === '');
   check('archives are named when a job holds them', m.debridArchiveLine(job('x', 'done', { files: [file('a.rar', 1), file('b.rar', 1), file('c.rar', 1)] })) === 'Saved as they came: 3 .rar files.');
 
