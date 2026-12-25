@@ -238,6 +238,8 @@ function SheetContent({
     if (snapBackTimer.current) clearTimeout(snapBackTimer.current);
     // The owner removed the sheet while its window was up (no slide-out ran): hand focus back now.
     if (windowUp.current) returnFocusTo(focusTarget(returnRef.current, openerRef.current), overlayRef.current);
+    // Removed before its window ever came up: it took no focus, but it must not count as open for good.
+    else if (overlayRef.current !== null) returnFocusTo(false, overlayRef.current);
   }, []);
 
   const open = useCallback(() => {
