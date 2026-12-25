@@ -114,7 +114,7 @@ export interface SizeProber {
 const NOTIFY_MS = 150;
 
 /** Limits how many size tasks run at once, gives up on slow ones, and remembers answers per key. */
-export function createSizeProber({ concurrency = PROBE_CONCURRENCY, timeoutMs = PROBE_TIMEOUT_MS * 2 }: { concurrency?: number; timeoutMs?: number } = {}): SizeProber {
+export function createSizeProber({ concurrency = PROBE_CONCURRENCY, timeoutMs = PROBE_TIMEOUT_MS * 2, limit = CACHE_LIMIT }: { concurrency?: number; timeoutMs?: number; limit?: number } = {}): SizeProber {
   const cache = new Map<string, unknown>();
   const inflight = new Map<string, Promise<unknown>>();
   const wanting = new Map<string, (() => boolean)[]>();
@@ -147,7 +147,15 @@ export function createSizeProber({ concurrency = PROBE_CONCURRENCY, timeoutMs = 
   };
 
   return {
-    peek: <T,>(key: string) => cache.get(key) as T | undefined,
+    peek: <T,>(key: string) => {
+      const value = cache.get(key) as T | undefined;
+      // Read last, forgotten last: the files of the open list keep their sizes however many pages were seen before.
+      if (value !== undefined) {
+        cache.delete(key);
+        cache.set(key, value);
+      }
+      return value;
+    },
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => {
@@ -156,7 +164,7 @@ export function createSizeProber({ concurrency = PROBE_CONCURRENCY, timeoutMs = 
     },
     version: () => version,
     forgetUnknown() {
-      for (const [key, value] of cache) {
+      for (const [key, value] of [...cache]) {
         const v = value as { size?: number | null; page?: boolean } | null;
         if (!v || (v.size == null && !v.page)) cache.delete(key);
       }
@@ -185,7 +193,7 @@ export function createSizeProber({ concurrency = PROBE_CONCURRENCY, timeoutMs = 
           if (born !== era || !askers.some((ask) => ask())) return undefined as T;
           const value = await Promise.race([task(), new Promise<null>((r) => setTimeout(() => r(null), timeoutMs))]);
           if (born !== era) return undefined as T;
-          if (cache.size >= CACHE_LIMIT) cache.delete(cache.keys().next().value as string);
+          if (cache.size >= limit) cache.delete(cache.keys().next().value as string);
           cache.set(key, value);
           changed();
           return value as T;

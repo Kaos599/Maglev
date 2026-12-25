@@ -94,6 +94,7 @@ export function FoundRows({ shown, nameOf, transfers, playingIds, refused, picke
       onViewableItemsChanged={onViewable}
       onTouchStart={onTouch}
       onScrollBeginDrag={onTouch}
+      onFocus={onTouch}
       // The first tap on a row counts while the search keyboard is up.
       keyboardShouldPersistTaps="handled"
       ListHeaderComponent={header}
