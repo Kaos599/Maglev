@@ -779,7 +779,7 @@ check('a password box tells about the focus of its own window, since a dialog ha
 
 check('screenshots stay blocked until the dots are drawn, and still are if a box asked again meanwhile', () => {
   const box = stripKotlinComments(read(`${BROWSER}/passwords/PasswordBoxView.kt`));
-  assert(/postDelayed\(\{ if \(secureViews\[root\] == null\) setSecure\(root, false\) \}, DOTS_DRAWN_MS\)/.test(box));
+  assert(/removeCallbacksAndMessages\(root\)\s*later\.postAtTime\(\{ if \(secureViews\[root\] == null\) setSecure\(root, false\) \}, root, SystemClock\.uptimeMillis\(\) \+ DOTS_DRAWN_MS\)/.test(box), 'one wait for each window');
   assert.equal((box.match(/setSecure\(root, false\)/g) ?? []).length, 1, 'no other way takes the block off at once');
 });
 

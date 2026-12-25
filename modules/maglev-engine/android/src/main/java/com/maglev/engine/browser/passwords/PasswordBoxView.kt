@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.View
 import android.view.ViewStructure
 import android.view.WindowManager
@@ -100,7 +101,9 @@ class PasswordBoxView(context: Context, appContext: AppContext) : ExpoView(conte
         } else {
             secureViews.remove(root)
             // The dots are drawn a frame after this. Until then a recording would still see the password.
-            later.postDelayed({ if (secureViews[root] == null) setSecure(root, false) }, DOTS_DRAWN_MS)
+            // One wait for each window, counted from the last time: an earlier one would end this one too soon.
+            later.removeCallbacksAndMessages(root)
+            later.postAtTime({ if (secureViews[root] == null) setSecure(root, false) }, root, SystemClock.uptimeMillis() + DOTS_DRAWN_MS)
         }
     }
 
