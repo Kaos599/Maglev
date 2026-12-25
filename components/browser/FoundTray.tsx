@@ -25,7 +25,7 @@ import { useFoundList } from './useFoundList';
 /** "Looking for files" gives way to the empty list after this long. */
 const LOOKING_MS = 3000;
 /** The sheet's own parts, and the least room for rows, in dp at the default text size. Below it the chips scroll away with the rows. */
-const CHROME_DP = 250;
+const CHROME_DP = 270;
 const THREE_ROWS_DP = 168;
 
 const NO_TRANSFERS: ReadonlyMap<string, string> = new Map();
@@ -311,6 +311,7 @@ export function FoundTray({ visible, tab, items, playingIds = NONE_PLAYING, refu
         subtitle={subtitle}
         scroll={false}
         fixedHeight
+        steadyHeader
         footer={footer}
         titleSlot={
           searching && !testing ? (

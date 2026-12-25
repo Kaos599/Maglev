@@ -411,7 +411,7 @@ async function main() {
     check('says what to do first', l.selectedText([], 0, size) === 'Tap the files you want');
     check('count and total', l.selectedText([a, b], 0, size) === '2 selected · 8.0 MB', l.selectedText([a, b], 0, size));
     check('ticked files a filter hides are said', l.selectedText([a, b], 1, size) === '2 selected, 1 not shown · 8.0 MB');
-    check('unknown sizes are not left out in silence', l.selectedText([a, u], 0, size) === '2 selected · 3.0 MB, plus files of unknown size' && l.selectedText([u], 0, size) === '1 selected · Size unknown');
+    check('unknown sizes are not left out in silence', l.selectedText([a, u], 0, size) === '2 selected · over 3.0 MB' && l.selectedText([u], 0, size) === '1 selected · Size unknown');
     check('25 is the most, and the line says so', /^25 selected, the most at once · /.test(l.selectedText(Array.from({ length: 25 }, () => a), 0, size)));
     check('the order and the filters in one line', l.orderText('largest', l.NO_FILTERS) === 'Largest first' && l.orderText('name', { ...l.NO_FILTERS, size: { minBytes: MB }, formats: new Set(['MP4']), hideInTransfers: true }) === 'By name · over 1 MB · MP4 · not in Transfers', l.orderText('name', { ...l.NO_FILTERS, size: { minBytes: MB }, formats: new Set(['MP4']), hideInTransfers: true }));
     const view = { ...l.newFilesView(), picked: new Set(['a', 'b', 'u']) };
@@ -494,7 +494,7 @@ async function main() {
     const sheet = read('components/ui/Sheet.tsx');
     const filterSheet = src('FoundFilterSheet.tsx');
     check('the Files sheet has one height while open, so a new file never moves the rows above it', /\bfixedHeight\b/.test(tray) && !/stableHeight/.test(tray) && (sheet.match(/fixedHeight \? \{ height: maxSheetH \}/g) ?? []).length === 2);
-    check('the count under the title can wrap and unwrap without moving the rows', /setTitleH\(\(last\) => \(h > last \? h : last\)\)/.test(sheet));
+    check('the count under the title can wrap and unwrap without moving the rows', /\bsteadyHeader\b/.test(tray) && /steadyHeader \?/.test(sheet));
     check('chips and the line are there from the first file, so a second file or type pushes nothing down', /\{some \? <FoundChips /.test(tray) && !/list\.types\.length > 1/.test(tray) && /: some\s*\? \{\s*text: orderText/.test(tray));
     check('late marks stand in the size line, not in a line of their own that would push the next rows', /<Text style=\{styles\.meta\}>\s*\{alone \? foundTray\.streamAlone : meta\.text\}/.test(rowSrc) && /styles\.mark/.test(rowSrc) && !/\{small \? <Text style=\{styles\.tag\}/.test(rowSrc));
     check('the size slider stays where it is when a limit brings more under it', /\bfixedHeight\b/.test(filterSheet) && /readout: \{[^}]*flex: 1/.test(filterSheet));

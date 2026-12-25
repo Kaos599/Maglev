@@ -33,6 +33,11 @@ export interface SheetProps {
    * fills the room below its rows, where `stableHeight` would still push them up. Not for the `full` variant.
    */
   fixedHeight?: boolean;
+  /**
+   * For a subtitle that changes while the sheet is open: the title keeps to one line and the subtitle to two, with room
+   * for both from the start, so new words move nothing under them. Text that needs more room is drawn smaller.
+   */
+  steadyHeader?: boolean;
   /** Hide the title and subtitle. The title stays as the TalkBack heading on the drag handle. */
   hideTitle?: boolean;
   /** Icon buttons at the end of the title row. */
@@ -72,6 +77,9 @@ export interface SheetProps {
 }
 
 const MAX_NAME = 120;
+/** One line of title and two of subtitle at the default text size, in the font style with the tallest lines. */
+const STEADY_TEXT_DP = 26 + 2 * 17;
+const fitLines = (lines: number) => ({ numberOfLines: lines, adjustsFontSizeToFit: true });
 
 /**
  * A file name with a zero-width space after . - _ [ ] ( ) + so a line can end anywhere in it, and cut in the middle
@@ -121,6 +129,7 @@ function SheetContent({
   subtitleBreakAnywhere,
   stableHeight,
   fixedHeight = false,
+  steadyHeader,
   hideTitle,
   headerActions,
   titleSlot,
@@ -137,7 +146,7 @@ function SheetContent({
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const insets = useSafeAreaInsets();
-  const { height } = useWindowDimensions();
+  const { height, fontScale } = useWindowDimensions();
   const m = useMotion();
   const isFloating = variant === 'floating';
   const isFull = variant === 'full';
@@ -168,8 +177,6 @@ function SheetContent({
   const sheetH = useSharedValue(0);
   const pendingOpen = useRef(true);
   const [lockedH, setLockedH] = useState(0);
-  // In a sheet of fixed height a subtitle that wraps and unwraps must not move what is under it either.
-  const [titleH, setTitleH] = useState(0);
   // The scrollbar stays visible only when rows are hidden below, so a sheet that fits shows none.
   const [viewH, setViewH] = useState(0);
   const [contentH, setContentH] = useState(0);
@@ -250,7 +257,6 @@ function SheetContent({
   const unmount = useCallback(() => {
     pendingOpen.current = true;
     setLockedH(0);
-    setTitleH(0);
     windowShown.current = false;
     slideDone.current = false;
     openedSent.current = false;
@@ -403,17 +409,9 @@ function SheetContent({
             <View style={styles.grabber} />
             <View style={headerActions ? styles.titleRow : undefined}>
               <View
-                style={[headerActions ? styles.titleText : undefined, fixedHeight && { minHeight: titleH }]}
-                onLayout={
-                  fixedHeight
-                    ? (e) => {
-                        const h = Math.ceil(e.nativeEvent.layout.height);
-                        setTitleH((last) => (h > last ? h : last));
-                      }
-                    : undefined
-                }
+                style={[headerActions ? styles.titleText : undefined, steadyHeader ? { minHeight: Math.ceil(STEADY_TEXT_DP * fontScale) + spacing.xs } : undefined]}
               >
-                <Text ref={titleRef} style={styles.title} accessibilityRole="header">
+                <Text ref={titleRef} style={styles.title} accessibilityRole="header" {...(steadyHeader ? fitLines(1) : null)}>
                   {title}
                 </Text>
                 {subtitle ? (
@@ -423,7 +421,7 @@ function SheetContent({
                       {breakable(subtitle)}
                     </Text>
                   ) : (
-                    <Text style={styles.subtitle}>{subtitle}</Text>
+                    <Text style={styles.subtitle} {...(steadyHeader ? fitLines(2) : null)}>{subtitle}</Text>
                   )
                 ) : null}
               </View>

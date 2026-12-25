@@ -183,7 +183,8 @@ export function selectedText(picked: readonly FoundItem[], hidden: number, sizeO
   const t = batchTotals(picked, sizeOf);
   const count = [foundTray.selectedLabel(n), n >= BATCH_CAP ? foundTray.selectedCap : '', hidden > 0 ? foundTray.selectedHidden(hidden) : ''].filter(Boolean).join(', ');
   if (t.knownCount === 0) return `${count} · ${foundTray.sizeUnknown}`;
-  return `${count} · ${formatBytes(t.knownBytes)}${t.unknownCount > 0 ? `, ${foundTray.plusUnknown}` : ''}`;
+  const size = formatBytes(t.knownBytes);
+  return `${count} · ${t.unknownCount > 0 ? foundTray.overSize(size) : size}`;
 }
 
 /** The line under the chips while no other message needs it: the order, then the filters. */
