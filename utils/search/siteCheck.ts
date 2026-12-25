@@ -96,6 +96,9 @@ export function refusesAfterCheck(id: string, address: string): boolean {
   return refusals.get(id) === address;
 }
 
+/** True while any source is remembered as refusing Maglev, so Settings can offer to forget it. */
+export const hasRefusals = (): boolean => refusals.size > 0;
+
 /** Forgets the refusals and unconfirmed passes: the user cleared the checks they passed. */
 export function forgetRefusals(): void {
   passes.clear();

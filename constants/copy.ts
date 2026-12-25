@@ -289,6 +289,8 @@ export const sourceCheckCopy = {
   asking: 'Asking the source…',
   answered: (source: string | number): string => `${toName(source)} answered`,
   noAnswer: "Passed, but it didn't answer. Tap ? to try again.",
+  /** Under "Clear robot-check passes". A source that refuses Maglev leaves no pass, only the refusal to forget. */
+  clear: (sites: number): string => `Forget ${sites === 0 ? 'which sources refused Maglev' : `the checks you passed on ${sites} ${sites === 1 ? 'site' : 'sites'}`}. You'll be asked again.`,
 };
 export const offSourcesSentence = (k: number): string => (k === 1 ? '1 more source is off.' : `${k} more sources are off.`);
 

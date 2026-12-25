@@ -618,8 +618,13 @@ async function main() {
     sc.notePassed('cftest', 'https://cf.test');
     globalThis.fetch = async () => challengeRes();
     await run('cftest');
+    check('Clear site checks: a refusal leaves no pass, and is still something to clear', clr.listClearances().length === 0 && sc.hasRefusals?.() === true);
     prefsMod.clearSiteChecks();
-    check('Clear site checks: refusals are forgotten too, so the check is offered again', !sc.refusesAfterCheck('cftest', 'https://cf.test'));
+    check('Clear site checks: refusals are forgotten too, so the check is offered again', !sc.refusesAfterCheck('cftest', 'https://cf.test') && sc.hasRefusals?.() === false);
+    // A site that refused once and takes passes again: after clearing, one check brings its results.
+    globalThis.fetch = async (url, init) => (init.credentials === 'include' ? json(goodRow) : challengeRes());
+    await searchBoth();
+    check('Clear site checks: a source that refused once is back after the next check', waiting().includes('cftest') && (await tapFix()) === 'cftest,cftwo' && states.cftest === 'done');
     fresh();
   }
 

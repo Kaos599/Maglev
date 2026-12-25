@@ -16,7 +16,7 @@ import { empty, listsCopy, refusedSourceCopy, sourceCheckCopy } from '../../cons
 import { useListsVersion } from '../../utils/lists/hooks';
 import { CloudflareSolverSheet } from '../../components/search/CloudflareSolverSheet';
 import { testProvider } from '../../utils/search/aggregate';
-import { checkPage, notePassed, refusesAfterCheck, searchAddress } from '../../utils/search/siteCheck';
+import { checkPage, hasRefusals, notePassed, refusesAfterCheck, searchAddress } from '../../utils/search/siteCheck';
 import { useRefusalsVersion } from '../../components/search/useRefusals';
 import { openBrowser } from '../../utils/browser/openBrowser';
 import { returnFocusTo } from '../../utils/lastPressed';
@@ -287,11 +287,11 @@ export default function SearchProvidersSettings() {
             subtitle="Mark results from sources known for fake or harmful uploads."
             accessory={<Toggle value={prefs.warnUnsafe} onValueChange={(warnUnsafe) => update({ warnUnsafe })} accessibilityLabel="Warn about risky sources" />}
           />
-          {prefs.clearances.length > 0 ? (
+          {prefs.clearances.length > 0 || hasRefusals() ? (
             <ListRow
               icon="trash"
               title="Clear robot-check passes"
-              subtitle={`Forget the checks you passed on ${prefs.clearances.length} ${prefs.clearances.length === 1 ? 'site' : 'sites'}. You'll be asked again.`}
+              subtitle={sourceCheckCopy.clear(prefs.clearances.length)}
               onPress={() => {
                 const hosts = clearSiteChecks();
                 void clearCookies(hosts.map((h) => `https://${h.host}/`));

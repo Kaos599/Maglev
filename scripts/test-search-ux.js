@@ -138,6 +138,8 @@ function check(name, cond, extra) {
   check('sources: opens the solver', /CloudflareSolverSheet/.test(sp) && /solverUrl=\{solving\.page\}/.test(sp));
   const onSolved = sp.slice(sp.indexOf('onSolved={'), sp.indexOf('/>', sp.indexOf('onSolved={')));
   check('sources: a passed check asks the source, and only an answer takes the mark away', /askAfterCheck\(/.test(onSolved) && !/needsCheck/.test(onSolved) && /if \(r\.ok\) update\(\(p\) => \(\{ needsCheck:/.test(sp));
+  check('sources: the row that clears passes also shows while a refusal is held, and says what it forgets', /prefs\.clearances\.length > 0 \|\| hasRefusals\(\) \?/.test(sp) && /subtitle=\{sourceCheckCopy\.clear\(prefs\.clearances\.length\)\}/.test(sp) &&
+    copy.sourceCheckCopy.clear?.(2) === "Forget the checks you passed on 2 sites. You'll be asked again." && copy.sourceCheckCopy.clear?.(1) === "Forget the checks you passed on 1 site. You'll be asked again." && copy.sourceCheckCopy.clear?.(0) === "Forget which sources refused Maglev. You'll be asked again.");
   const pr = read('components/search-providers/ProviderRow.tsx');
   check('provider row: a ? button', /onCheck/.test(pr) && /\?/.test(pr));
 
