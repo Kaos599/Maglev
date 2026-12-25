@@ -2113,6 +2113,8 @@ mod timing_tests;
 
 #[cfg(test)]
 mod link_refused_tests;
+#[cfg(test)]
+mod session_tests;
 
 #[cfg(test)]
 mod relink_tests;
