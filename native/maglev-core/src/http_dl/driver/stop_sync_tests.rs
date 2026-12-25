@@ -9,19 +9,25 @@ use super::*;
 const LONG: Duration = Duration::from_secs(5);
 
 /// `gap_download` (`dl_a`, 1000 bytes, 600 held) whose last periodic write, long synced, claims 100 bytes. With
-/// `split`, its 600 bytes are in two parts that run right now, and the record on disk has the same two.
+/// `split`, its 600 bytes are in three parts that run right now, and the record on disk is from before the third one took
+/// over the tail of the first.
 fn stopped_download(tag: &str, split: bool) -> (tokio::runtime::Runtime, PathBuf, Arc<Downloads>) {
     let (rt, dir, d, file) = gap_download(tag);
     let mut side = Sidecar::new("https://x.test/a.bin", "a.bin", Some(1000), Some("\"v\"".into()));
     side.set_single_pos(100);
     if split {
-        let at = |a, b| vec![Segment { start: 0, end: 499, pos: a }, Segment { start: 500, end: 999, pos: b }];
-        side.segments = at(50, 550);
-        let shared = PartsShared::new(file, at(400, 700), 1000, "\"v\"".into(), 0, Arc::default());
+        side.segments = vec![Segment { start: 0, end: 499, pos: 50 }, Segment { start: 500, end: 999, pos: 550 }];
+        let shared = PartsShared::new(file, after_a_takeover(), 1000, "\"v\"".into(), 0, Arc::default());
         d.update("dl_a", |_, live| live.parts = Some(Arc::new(shared)));
     }
     side.save(&sidecar_path(&dir, "a.bin")).unwrap();
     (rt, dir, d)
+}
+
+/// 600 bytes, 50 of them in a tail that has changed hands.
+fn after_a_takeover() -> Vec<Segment> {
+    let at = |start, end, pos| Segment { start, end, pos };
+    vec![at(0, 299, 250), at(500, 999, 800), at(300, 499, 350)]
 }
 
 fn saved(dir: &Path) -> Option<u64> {
@@ -72,6 +78,10 @@ fn every_stop_syncs_the_part_file_before_it_saves_the_position() {
                 .unwrap_or_else(|_| panic!("{stop}, split {split}: 600 bytes were saved and the part file was never synced"));
             assert_eq!(before, Some(100), "{stop}, split {split}: saved before the sync");
             assert!(unlocked, "{stop}, split {split}: the sync held the list");
+            if split {
+                let segments = Sidecar::load(&sidecar_path(&dir, "a.bin")).unwrap().segments;
+                assert_eq!(segments, after_a_takeover(), "{stop}: the tail that changed hands is not in the record");
+            }
             assert_eq!(temp_files(&dir), Vec::<String>::new());
             let _ = std::fs::remove_dir_all(&dir);
         }

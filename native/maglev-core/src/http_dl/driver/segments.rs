@@ -3427,7 +3427,7 @@ mod tests {
         let (dir, killed) = (tmpdir("tail-pause"), tmpdir("tail-kill"));
         let data = Arc::new(sample(16 * 1024 * 1024 + 5));
         let total = data.len() as u64;
-        let (port, _stats) = serve(data.clone(), Mode::SlowFirst).await;
+        let (port, stats) = serve(data.clone(), Mode::SlowFirst).await;
         let url = format!("http://127.0.0.1:{port}/big.bin");
         let d = manager(&dir);
         let id = d.add(&url, r#"{"segments":2}"#).unwrap().id;
@@ -3442,11 +3442,20 @@ mod tests {
         std::fs::copy(part_path(&dir, "big.bin"), part_path(&killed, "big.bin")).unwrap();
         d.pause(&id).unwrap();
         wait_for(&d, "paused").await;
+        // The row is paused at once; the position is saved when the part file is synced.
+        super::super::tests::stop_saved(&d, &id);
         let saved = Sidecar::load(&sidecar_path(&dir, "big.bin")).expect("sidecar after a pause");
         assert!(valid_layout(&saved.segments, total) && saved.segments.len() == 3, "{:?}", saved.segments);
+        let before = stats.ranges.lock().len();
         d.resume(&id).unwrap();
         wait_for(&d, "finished").await;
         assert_eq!(std::fs::read(dir.join("big.bin")).unwrap(), *data);
+        // No byte the pause saved is asked for again.
+        for range in stats.ranges.lock()[before..].iter() {
+            let (a, b) = range.split_once('-').unwrap();
+            let (a, b): (u64, u64) = (a.parse().unwrap(), b.parse().unwrap_or(total - 1));
+            assert!(saved.segments.iter().any(|s| s.pos <= a && b <= s.end), "{range} after {:?}", saved.segments);
+        }
 
         let segs = Sidecar::load(&sidecar_path(&killed, "big.bin")).unwrap().segments;
         assert!(valid_layout(&segs, total));
