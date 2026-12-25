@@ -8493,6 +8493,8 @@ def one_copy(run):
         run.part('link', one_copy_link)
         run.part('access taken away', without_a_crash, 'access taken away', access_taken)
         run.part('card', one_copy_card)
+        # Last: it takes the new build off the phone and puts it back.
+        run.part('moving on', without_a_crash, 'moving on', moving_on)
     finally:
         p.all_files()
 
@@ -8627,6 +8629,103 @@ def one_copy_card(run):
         run.check(used < 0.3, 'a download to a card takes no room on the phone', 'peak %.2f copies, %.2f of them without the card\'s own file' % (phone_space['peak'], used))
         run.check(staged_kb(p) <= before + 1024, 'nothing of it is in Maglev\'s own folder')
         whole_in(run, '/mnt/media_rw/%s/Lane' % uuid, f.name, f.sha256(), 'the file on the card is whole')
+
+
+STAGED = '/data/media/0/Android/data/%s/files/Download/Staging' % PKG
+
+
+def free_bytes(p):
+    said = p.sh('stat -f -c "%a %S" /data').split()
+    return int(said[0]) * int(said[1])
+
+
+def kill_at_the_note(p, said):
+    """Ends Maglev the moment its note about a torrent that moves on is on disk, which is before the first copy goes. The
+    phone looks by itself, since a question from here takes longer than the whole step."""
+    look = ('i=0; while [ $i -lt 30000 ]; do for n in %s/move-on/*.json; do if [ -e "$n" ]; then kill -9 $(pidof %s); echo killed "$n"; exit; fi; done; '
+            'i=$((i+1)); usleep 10000; done' % (SESSION_DIR, PKG))
+    said.append(p.sh('su 0 sh -c ' + shlex.quote(look), timeout=420).strip())
+
+
+def moving_on(run):
+    """Torrents an older build saved twice, then the update and the access: each goes on from its saved copy, and the first
+    one goes. The first to move is killed in the middle. One has a changed saved copy, and keeps both."""
+    p = run.phone
+    if not p.old_apk:
+        raise Skipped('no old_run_id, so there is no older Maglev that saves a torrent twice')
+    new_apk = p.apk
+    size = {'on-one.bin': 120 * MB, 'on-two.bin': 120 * MB, 'on-changed.bin': 40 * MB}
+    try:
+        p.adb('uninstall', PKG)
+        p.apk = p.code = None
+        p.install(p.old_apk, access=False)
+        run.note('from %s' % package_facts(p)['versionName'])
+        p.sh('su 0 find %s -type f -name "on-*" -delete' % OWN)
+        p.ready()
+        p.action('open', {'route': '/settings/storage'})
+        p.tap(re.compile('^Change folder$'))
+        pick_own_folder(p, 'Torrents')
+        p.wait(lambda: p.front() == PKG, 20, 'return to Maglev')
+        peers, want = {}, {}
+        for name, count in size.items():
+            body = file_bytes(name, 0, count)
+            peers[name], want[name] = HalfPeers(run.server, name, body, 20 * MB), hashlib.sha256(body).hexdigest()
+            p.action('add_torrent', {'source': peers[name].link}, must=False)
+            p.wait_row(torrent_whole, 180, 'whole torrent', name=name)
+            p.wait(lambda: sha_in(p, OWN, name) == want[name], 120, 'saved copy of ' + name, every=3)
+        run.check(all(sha_in(p, STAGED, name) == want[name] for name in size), 'the old build keeps a second copy of each')
+        p.sh('input keyevent KEYCODE_HOME')
+        time.sleep(3)
+        p.install(new_apk, access=False)
+        p.apk = new_apk
+        # The same size and other bytes, as an editor of tags leaves a file.
+        changed = found_in(p, OWN, 'on-changed.bin')[0]
+        p.sh('su 0 sh -c ' + shlex.quote('printf LANE | dd of=%s bs=1 seek=70000 conv=notrunc' % shlex.quote(changed)))
+        theirs = sha_in(p, OWN, 'on-changed.bin')
+        run.check(re.fullmatch('[0-9a-f]{64}', theirs) and theirs != want['on-changed.bin'], 'one saved copy is changed', theirs[:80])
+        before = free_bytes(p)
+        p.launch()
+        p.see(ALL_FILES, 120)
+        said = []
+        killer = threading.Thread(target=kill_at_the_note, args=(p, said), daemon=True)
+        killer.start()
+        p.pass_all_files()
+        killer.join(420)
+        run.check(said and said[0].startswith('killed'), 'Maglev is killed between its note and the delete', said)
+        for name in size:
+            run.check(want[name] in (sha_in(p, OWN, name), sha_in(p, STAGED, name)), 'after the kill a whole copy is there: ' + name)
+        p.launch()
+        moving = ('on-one.bin', 'on-two.bin')
+        try:
+            p.wait(lambda: not any(found_in(p, STAGED, name) for name in moving), 420, 'the first copies to go', every=5)
+        except Failed as e:
+            run.note(str(e))
+        for name in moving:
+            left = found_in(p, STAGED, name)
+            run.check(not left, 'the first copy is gone: ' + name, left)
+            whole_in(run, OWN, name, want[name], 'the saved copy is whole: ' + name)
+        grown = free_bytes(p) - before
+        run.check(grown > 0.9 * 240 * MB, 'the space is free again', '%d MB of 240 MB' % (grown // MB))
+        # A new process has only the saved copy to share from, and each peer asks again when it connects anew.
+        p.sh('am force-stop ' + PKG)
+        got = {name: peers[name].got for name in moving}
+        p.ready()
+        for name in moving:
+            try:
+                p.wait(lambda: peers[name].got > got[name], 150, 'a piece of %s from the phone' % name, every=3)
+            except Failed as e:
+                run.note(str(e))
+            run.check(peers[name].got > got[name] and not peers[name].bad, 'it shares from the saved copy: ' + name,
+                      '%d KB, %d wrong' % ((peers[name].got - got[name]) // KB, peers[name].bad))
+        run.check(sha_in(p, OWN, 'on-changed.bin') == theirs, 'the changed copy is left as it is')
+        run.check(sha_in(p, STAGED, 'on-changed.bin') == want['on-changed.bin'], 'the first copy of the changed one stays')
+        rows = {name: p.row(name=name) for name in size}
+        run.check(all(d and torrent_whole(d) for d in rows.values()), 'all three are still whole in the list', {name: brief(d) for name, d in rows.items()})
+    finally:
+        if p.apk != new_apk:  # what follows tests the new build
+            p.adb('uninstall', PKG)
+            p.install(new_apk)
+            p.apk, p.code = new_apk, None
 
 
 # ---- the check of a search source
@@ -9299,7 +9398,7 @@ SCENARIOS = {'1c': one_copy, 'a': first_run, 'b': pause_kill_resume, 'c': start_
 # They take the new build off the phone first, so each runs alone, and only with an old APK.
 ALONE = ('r', 'ad')
 # Minutes a scenario can take beyond the 14 that are left after --minutes. It has to start that much sooner, or first.
-LONGER = {'ab': 14, 'ac': 12, 'ad': 12, 'ae': 10, 'af': 8, 'aq': 24, 'o': 24, 's': 16, 't': 8, 'u': 12, 'v': 12, 'x': 20, 'y': 20, 'z': 18}
+LONGER = {'1c': 16, 'ab': 14, 'ac': 12, 'ad': 12, 'ae': 10, 'af': 8, 'aq': 24, 'o': 24, 's': 16, 't': 8, 'u': 12, 'v': 12, 'x': 20, 'y': 20, 'z': 18}
 
 
 def in_order(ids):

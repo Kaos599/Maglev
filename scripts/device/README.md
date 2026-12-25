@@ -18,6 +18,10 @@ The scenarios GitHub's emulators run (workflow **E2E**). It refuses a real phone
 every install and every clearing of data (`appops set <package> MANAGE_EXTERNAL_STORAGE allow`), in one place,
 `Phone.all_files`.
 
+Scenario `1c` measures the space a download into a picked folder takes. With `old_run_id` it also has the old build save
+torrents twice, updates, gives the access and checks by hash that each goes on from its saved copy. It kills Maglev in
+the middle, and one torrent whose saved copy was changed has to keep both.
+
 Scenario `aq` is the one that leaves it off: a fresh install, a shared link while it is off, the access taken away with
 downloads running, the update from 1.7 (needs `old_run_id`), and pictures of the page. Each case fails on a crash or a
 hang. What Android leaves running after it ends Maglev is only written down, in `aq-after-the-end.txt`. On Android 10

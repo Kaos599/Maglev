@@ -14,7 +14,7 @@ on:
         required: false
         default: 'a,b,c'
       old_run_id:
-        description: 'For scenario r, and the update part of aq: CI run id that built Maglev 1.7 as com.maglev.pr with an x86_64 APK'
+        description: 'For scenario r, the update part of aq and the moving on part of 1c: CI run id that built Maglev 1.7 as com.maglev.pr with an x86_64 APK'
         required: false
         default: ''
       newest:
