@@ -177,7 +177,7 @@ Utilisez la zone de recherche en haut de l’onglet **Réglages** dans Maglev po
 |---|---|---|
 | Hide small files in Find videos | Found files | Masque les vidéos et sons de moins de 1 MB et les images de moins de 50 KB dans la liste des fichiers trouvés. Par défaut : Activé. |
 | Name found files after the page | Found files | Nomme un fichier trouvé d’après la page quand le site lui donne un nom insignifiant. Par défaut : Activé. |
-| Show Files button | Found files | Affiche un bouton Fichiers sur les pages web. Maintenez et faites-le glisser pour le déplacer ; Fichiers est toujours dans le menu ⋮ de la page aussi. Par défaut : Activé. |
+| Show Found button | Found files | Affiche un bouton Found sur les pages web. Maintenez et faites-le glisser pour le déplacer ; Found est toujours dans le menu ⋮ de la page aussi. Par défaut : Activé. |
 | Use https when possible | Security | Essaie l’adresse https sécurisée d’une page avant celle en http simple. Par défaut : Activé. |
 
 ## Browser · General

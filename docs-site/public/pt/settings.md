@@ -177,7 +177,7 @@ Use a caixa de busca no topo da aba **Settings** do Maglev para ir direto a qual
 |---|---|---|
 | Hide small files in Find videos | Found files | Oculta vídeos e áudios abaixo de 1 MB e imagens abaixo de 50 KB na lista de arquivos encontrados. Padrão: On. |
 | Name found files after the page | Found files | Nomeia um arquivo encontrado com o nome da página quando o site dá a ele um nome sem sentido. Padrão: On. |
-| Show Files button | Found files | Mostra um botão Files sobre as páginas web. Mantenha pressionado e arraste para movê-lo; Files também fica sempre no menu ⋮ da página. Padrão: On. |
+| Show Found button | Found files | Mostra um botão Found sobre as páginas web. Mantenha pressionado e arraste para movê-lo; Found também fica sempre no menu ⋮ da página. Padrão: On. |
 | Use https when possible | Security | Tenta o endereço https seguro de uma página antes do http simples. Padrão: On. |
 
 ## Browser · General

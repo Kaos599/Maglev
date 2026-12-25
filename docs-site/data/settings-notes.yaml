@@ -199,13 +199,15 @@ browser-gpc:
     share your data.
   default: On
 browser-files-button:
-  summary: Shows a Files button over web pages. Hold and drag it to move it, or
-    choose its place; Files is always in the page's ⋮ menu too.
+  summary: Shows a download button over web pages, with the number of files the
+    page has. Its sign shows how the downloads you started from the page are
+    doing. Hold and drag it to move it, or choose its place; Found is always in
+    the page's ⋮ menu too.
   default: On
 browser-files-button-place:
-  summary: Puts the Files button at the top, middle or bottom of the left or right
-    side, without dragging it. It also moves the downloading chip, even with the
-    button off.
+  summary: Puts the Found button at the top, middle or bottom of the left or right
+    side, without dragging it. The note about found files shows there too, even
+    with the button off.
   default: Bottom right
 browser-group-annoyances:
   summary: The Annoyances group of lists that hide cookie notices, social widgets
@@ -318,7 +320,7 @@ browser-save-history:
   default: On
 browser-say-files-found:
   summary: Says in a short note how many files a page has, once it has loaded. Only
-    while the Files button is off, since the button already shows the count.
+    while the Found button is off, since the button already shows the count.
   default: On
 browser-site-list:
   summary: Every site where you set pop-up or redirect rules just for that site.

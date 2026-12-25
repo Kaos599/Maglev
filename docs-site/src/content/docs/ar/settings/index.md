@@ -208,7 +208,7 @@ head:
 |---|---|---|
 | <span id="setting-browser-hide-small">Hide small files in Find videos</span> | Found files | يخفي الفيديو والصوت دون 1 MB والصور دون 50 KB في قائمة الملفات المكتشفة. الافتراضي: On. |
 | <span id="setting-browser-name-after-page">Name found files after the page</span> | Found files | يسمّي الملف المكتشف باسم الصفحة عندما يعطيه الموقع اسمًا بلا معنى. الافتراضي: On. |
-| <span id="setting-browser-files-button">Show Files button</span> | Found files | يعرض زر Files فوق صفحات الويب. اضغط مطولًا واسحب لتحريكه؛ وFiles موجود دائمًا في قائمة ⋮ للصفحة أيضًا. الافتراضي: On. |
+| <span id="setting-browser-files-button">Show Found button</span> | Found files | يعرض زر Found فوق صفحات الويب. اضغط مطولًا واسحب لتحريكه؛ وFound موجود دائمًا في قائمة ⋮ للصفحة أيضًا. الافتراضي: On. |
 | <span id="setting-browser-https-first">Use https when possible</span> | Security | يجرّب عنوان https الآمن للصفحة قبل عنوان http العادي. الافتراضي: On. |
 
 ## Browser · General
