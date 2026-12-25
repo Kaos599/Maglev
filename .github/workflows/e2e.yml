@@ -10,9 +10,13 @@ on:
         description: 'CI run id to take the apks artifact from'
         required: true
       scenarios:
-        description: 'Scenarios to run, in this order (a to q, see scripts/device/lane/lane.py). i and k bring p, the pages with a video, which always runs last. Start o, 500 files, first or alone.'
+        description: 'Scenarios to run, in this order (a to r, see scripts/device/lane/lane.py). r, the update from 1.7, runs alone and needs old_run_id. i and k bring p, the pages with a video, which always runs last. Start o, 500 files, first or alone.'
         required: false
         default: 'a,b,c'
+      old_run_id:
+        description: 'For scenario r only: CI run id that built Maglev 1.7 as com.maglev.pr with an x86_64 APK'
+        required: false
+        default: ''
       newest:
         description: 'System image of the newest entry (google_apis, x86_64). Newer than 36 brings a newer WebView.'
         required: false
@@ -56,6 +60,18 @@ jobs:
           gh run download "$RUN_ID" --name apks --dir ci-apks
           test -f ci-apks/app-x86_64-release.apk || { echo "::error::CI run $RUN_ID built no x86_64 APK"; exit 1; }
 
+      - name: Download the x86_64 APK of Maglev 1.7
+        if: inputs.old_run_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ inputs.old_run_id }}
+        run: |
+          set -euo pipefail
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]] || { echo "::error::old_run_id must be a number"; exit 1; }
+          gh run download "$RUN_ID" --name apks --dir old-apks
+          test -f old-apks/app-x86_64-release.apk || { echo "::error::CI run $RUN_ID built no x86_64 APK"; exit 1; }
+
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -81,6 +97,7 @@ jobs:
         timeout-minutes: 50
         env:
           SCENARIOS: ${{ inputs.scenarios }}
+          OLD_APK: ${{ inputs.old_run_id != '' && 'old-apks/app-x86_64-release.apk' || '' }}
         with:
           api-level: ${{ matrix.api }}
           arch: x86_64
@@ -94,7 +111,7 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
           script: |
             adb shell dumpsys webviewupdate | grep -E 'Current WebView package' || echo 'WebView version unknown'
-            python3 -I scripts/device/lane/lane.py run --apk ci-apks/app-x86_64-release.apk --scenarios "$SCENARIOS" --out lane-out
+            python3 -I scripts/device/lane/lane.py run --apk ci-apks/app-x86_64-release.apk --old-apk "$OLD_APK" --scenarios "$SCENARIOS" --out lane-out
 
       - name: See whether the emulator went away
         id: lost
@@ -108,6 +125,7 @@ jobs:
         timeout-minutes: 25
         env:
           SCENARIOS: ${{ steps.lost.outputs.ids }}
+          OLD_APK: ${{ inputs.old_run_id != '' && 'old-apks/app-x86_64-release.apk' || '' }}
         with:
           api-level: ${{ matrix.api }}
           arch: x86_64
@@ -120,7 +138,7 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
           script: |
             adb shell dumpsys webviewupdate | grep -E 'Current WebView package' || echo 'WebView version unknown'
-            python3 -I scripts/device/lane/lane.py run --apk ci-apks/app-x86_64-release.apk --scenarios "$SCENARIOS" --out lane-out/second --minutes 15
+            python3 -I scripts/device/lane/lane.py run --apk ci-apks/app-x86_64-release.apk --old-apk "$OLD_APK" --scenarios "$SCENARIOS" --out lane-out/second --minutes 15
 
       - name: Write the job summary
         if: always()

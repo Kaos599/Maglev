@@ -2,6 +2,7 @@
 """Drives a pull request build of Maglev on a GitHub emulator and checks what really happened.
 
     lane.py run --apk app-x86_64-release.apk --scenarios a,b,c --out lane-out
+    lane.py run --apk app-x86_64-release.apk --old-apk old/app-x86_64-release.apk --scenarios r --out lane-out
     lane.py summary --results lane-out/results.json      (a Markdown table for the job summary)
 
 A file server runs in this process; the emulator reaches it at 10.0.2.2. Every file's bytes depend on its seed and
@@ -14,7 +15,7 @@ action, which calls the same handler, and the step is marked "pressed by action"
 Only com.maglev.pr, only on an emulator: anything else is refused before the first command that changes something.
 Standard library only.
 """
-import argparse, contextlib, hashlib, json, os, re, shlex, shutil, socket, struct, subprocess, sys, tempfile, threading, time, traceback, urllib.parse, zipfile, zlib
+import argparse, contextlib, hashlib, json, os, re, shlex, shutil, socket, sqlite3, struct, subprocess, sys, tempfile, threading, time, traceback, urllib.parse, zipfile, zlib
 import xml.etree.ElementTree as ET
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -331,6 +332,7 @@ class Phone:
         self.last_time = None
         self.logcat = None
         self.apk, self.code = None, None
+        self.old_apk = None  # Maglev 1.7 as com.maglev.pr, for the scenario that updates over it
         self.logcat_path = os.path.join(out, 'logcat.txt')
         os.makedirs(os.path.join(out, 'screens'), exist_ok=True)
 
@@ -376,12 +378,16 @@ class Phone:
                         'svc power stayon true', 'input keyevent KEYCODE_WAKEUP', 'wm dismiss-keyguard'):
             self.sh(command)
         if apk:
-            said = self.adb('install', '-r', apk, timeout=300).decode('utf-8', 'replace')
-            if 'Success' not in said:
-                raise Failed('adb install: ' + said.strip()[-300:])
+            self.install(apk)
         if 'package:' + PKG not in self.sh('pm list packages ' + PKG).split():
             raise Failed(PKG + ' is not installed')
         self.apk = apk
+
+    def install(self, apk):
+        """Installs this APK, over the installed Maglev if there is one: its data stays."""
+        said = self.adb('install', '-r', apk, timeout=300).decode('utf-8', 'replace')
+        if 'Success' not in said:
+            raise Failed('adb install: ' + said.strip()[-300:])
 
     def build_says(self, text):
         """True when the installed build has this text in its code. A control a build should have and does not show is a
@@ -1213,6 +1219,11 @@ def card_folder(p):
         p.tap(re.compile('^Show roots$'), package=picker)
         p.tap(re.compile(r'(?i)virtual|sd ?card'), package=picker)
     p.tap(lane, package=picker)
+    use_folder(p, picker, lane)
+
+
+def use_folder(p, picker, lane):
+    """The picker is about to show the folder lane: takes it, and allows Maglev to use it."""
     use = re.compile(r'(?i)^(use this folder|select|allow access.*)$')
     try:
         p.wait(lambda: p.find(use, package=picker), 10, 'the button that picks this folder')
@@ -2102,25 +2113,30 @@ def tab_names(run):
 
 def turn(p, label, on):
     """Sets the switch with this label on the settings page that is open."""
-    want = re.compile('^%s$' % re.escape(label))
+    node = the_switch(p, label)
+    if node.checked != on:
+        shot = p.shot('switch ' + label)
+        p.sh('input tap %d %d' % node.middle)
+        p.step('turn %s %s' % (label, 'on' if on else 'off'), screen=shot)
+    p.wait(lambda: (lambda n: n and n.checked == on)(switch_now(p, label)), 30, '%s turned %s' % (label, 'on' if on else 'off'))
 
-    def switch(nodes=None):
-        return next((n for n in (p.nodes() if nodes is None else nodes) or [] if n.package == PKG and n.desc == label and 'Switch' in n.kind), None)
-    p.scroll_to(want, PKG, 120)
+
+def switch_now(p, label):
+    return next((n for n in p.nodes() or [] if n.package == PKG and n.desc == label and 'Switch' in n.kind), None)
+
+
+def the_switch(p, label):
+    """The switch with this label on the settings page that is open, scrolled to."""
+    p.scroll_to(re.compile('^%s$' % re.escape(label)), PKG, 120)
 
     def reach():
-        node = switch()
+        node = switch_now(p, label)
         if not node:
             # With large text the label can show while its switch is still below the edge.
             width, height = (int(n) for n in re.search(r'(\d+)x(\d+)', p.sh('wm size')).groups())
             p.sh('input swipe %d %d %d %d 400' % (width // 2, height * 7 // 10, width // 2, height * 5 // 10))
         return node
-    node = p.wait(reach, 30, 'switch ' + label)
-    if node.checked != on:
-        shot = p.shot('switch ' + label)
-        p.sh('input tap %d %d' % node.middle)
-        p.step('turn %s %s' % (label, 'on' if on else 'off'), screen=shot)
-    p.wait(lambda: (lambda n: n and n.checked == on)(switch()), 30, '%s turned %s' % (label, 'on' if on else 'off'))
+    return p.wait(reach, 30, 'switch ' + label)
 
 
 def feed_with_new_items(run):
@@ -2653,10 +2669,565 @@ def start_all_and_check(run, files, name, seconds):
     run.check(saved and not bad, '%s: every saved file has the server\'s SHA-256' % name, '%d of %d differ %s' % (len(bad), len(saved), bad[:5]))
 
 
+# ---- an update over Maglev 1.7
+
+KEPT_STORES = {'maglev_settings': 'settings', 'maglev.browser.prefs.v1': 'browser settings', 'maglev.tabs.prefs.v1': 'tabs of the bar',
+               'maglev.browser.bookmarks.v1': 'bookmarks', 'maglev.feeds.list.v1': 'feeds', 'maglev.feeds.seen.v1': 'feed items already seen'}
+# Not chosen by anyone: what Maglev measures, when a feed was last read, and the number of the format.
+MEASURED = {'isCharging', 'batteryPercentage', 'networkType', 'portForwardingStatus', 'mappedPort', 'ipFilterRulesCount', 'version'}
+# None of these is what 1.7 starts with, so a setting that fell back to its default shows.
+CHOSEN = {'appearance.mode': 'light', 'appearance.accent': 'cyan', 'appearance.fontStyle': 'mono', 'bandwidth.maxActiveDownloads': 1,
+          'bandwidth.seedingRatioLimit': 2, 'notifications.downloads': 'each', 'browser.hideSmallFiles': False, 'browser.nameFilesAfterPage': False,
+          'tabs.feeds': True, 'tabs.search': False}
+# Settings that came after 1.7, with what someone who never saw them must get.
+NEW_SETTINGS = {'browser.filesSort': 'largest', 'browser.sayFilesFound': True}
+
+
+class Seeder:
+    """One peer that has the whole file of a torrent, so a torrent downloads with no other machine. It speaks plain
+    BitTorrent only: Maglev tries an encrypted connection first and then a plain one."""
+
+    def __init__(self, info, body, rate, bind='127.0.0.1'):
+        self.body, self.piece, self.rate = body, info['piece length'], rate
+        self.hash, self.count = hashlib.sha1(bencode(info)).digest(), len(info['pieces']) // 20
+        self.sent = []
+        self.sock = socket.create_server((bind, 0))
+        self.port = self.sock.getsockname()[1]
+        threading.Thread(target=self.listen, daemon=True).start()
+
+    def peers(self, host):
+        """The compact list a tracker answers with."""
+        return socket.inet_aton(host) + struct.pack('>H', self.port)
+
+    def sent_since(self, t0):
+        return sum(n for t, n in list(self.sent) if t >= t0)
+
+    def listen(self):
+        while True:
+            try:
+                connection = self.sock.accept()[0]
+            except OSError:
+                return
+            threading.Thread(target=self.serve, args=(connection,), daemon=True).start()
+
+    def serve(self, connection):
+        def take(count):
+            got = b''
+            while len(got) < count:
+                part = connection.recv(count - len(got))
+                if not part:
+                    raise ConnectionError('closed')
+                got += part
+            return got
+        hello = b'\x13BitTorrent protocol'
+        with connection:
+            try:
+                connection.settimeout(180)
+                if take(1) != hello[:1] or take(19) != hello[1:] or take(28)[8:] != self.hash:
+                    return
+                take(20)
+                connection.sendall(hello + bytes(8) + self.hash + b'-LN0001-lane-r-seed1')
+                have = ('1' * self.count).ljust(-(-self.count // 8) * 8, '0')
+                field = int(have, 2).to_bytes(len(have) // 8, 'big')
+                connection.sendall(struct.pack('>IB', 1 + len(field), 5) + field)
+                while True:
+                    size = struct.unpack('>I', take(4))[0]
+                    message = take(size)
+                    if message[:1] == b'\x02':  # interested: unchoke it
+                        connection.sendall(struct.pack('>IB', 1, 1))
+                    elif message[:1] == b'\x06':
+                        index, begin, length = struct.unpack('>III', message[1:13])
+                        data = self.body[index * self.piece + begin:][:length]
+                        if self.rate:
+                            time.sleep(length / self.rate)
+                        connection.sendall(struct.pack('>IBII', 9 + len(data), 7, index, begin) + data)
+                        self.sent.append((time.time(), len(data)))
+            except OSError:
+                pass
+
+
+def database(p, name, *queries):
+    """The rows of each query on one of Maglev's own databases, read from a copy."""
+    def read():
+        with tempfile.TemporaryDirectory() as here:
+            path = os.path.join(here, 'copy.db')
+            for end in ('', '-wal'):
+                there = shlex.quote('/data/data/%s/files/SQLite/%s%s' % (PKG, name, end))
+                data = p.adb('exec-out', 'su 0 sh -c ' + shlex.quote('test ! -s {0} || cat {0}'.format(there)))
+                if data:
+                    with open(path + end, 'wb') as f:
+                        f.write(data)
+            try:
+                with contextlib.closing(sqlite3.connect(path)) as db:
+                    return [db.execute(q).fetchall() for q in queries]
+            except sqlite3.DatabaseError as e:  # copied while Maglev was writing
+                p.step('%s could not be read: %s' % (name, e))
+                return None
+    return p.wait(read, 40, 'readable copy of ' + name, every=2)
+
+
+def stored(p):
+    """Everything in the store that holds the settings, bookmarks and feeds, by key."""
+    def value(text):
+        try:
+            return json.loads(text)
+        except (TypeError, ValueError):
+            return text
+    return {k: value(v) for k, v in database(p, 'ExpoSQLiteStorage', 'SELECT key, value FROM storage')[0]}
+
+
+def pages_and_tabs(p):
+    pages, tabs, active = database(p, 'maglev-history.db', 'SELECT url, title FROM pages', 'SELECT id, url, title, position, group_id FROM tabs ORDER BY position',
+                                   "SELECT value FROM meta WHERE key = 'active_tab'")
+    return {'pages': sorted(pages), 'tabs': tabs, 'active': active}
+
+
+def in_stats(p):
+    """The finished transfers the Stats screen counts."""
+    return {row[0] for row in database(p, 'maglev-stats.db', 'SELECT id FROM stats')[0]}
+
+
+def lost_from(before, after, path=''):
+    """What of before is not in after any more. A new field, or a new entry in a list, is fine: updates add them."""
+    if isinstance(before, dict):
+        now = after if isinstance(after, dict) else {}
+        return [x for k, v in before.items() if k not in MEASURED for x in lost_from(v, now.get(k), path + '.' + k)]
+    if isinstance(before, list):
+        now = after if isinstance(after, list) else []
+        return ['%s: %s' % (path, json.dumps(v)[:120]) for v in before if not any(not lost_from(v, w) for w in now)]
+    return [] if before == after else ['%s: %r, now %r' % (path, before, after)]
+
+
+def setting(state, key):
+    """What the running app has for a setting, as its own dump says."""
+    settings = (state or {}).get('appSettings') or {}
+    at = settings if key.split('.')[0] in ('browser', 'tabs') else settings.get('app')
+    for part in key.split('.'):
+        at = at.get(part) if isinstance(at, dict) else None
+    return at
+
+
+def settings_in_use(p):
+    return p.wait(lambda: (lambda s: s if s and setting(s, 'appearance.mode') is not None else None)(p.state()), 60, 'settings in the state dump')
+
+
+def not_started(p):
+    """The rows with the mark Not started, which Android keeps apart from the list itself."""
+    raw = p.sh('su 0 cat /data/data/%s/shared_prefs/maglev_engine.xml 2>/dev/null' % PKG)
+    try:
+        return {s.text for s in ET.fromstring(raw).findall("set[@name='not_started']/string")}
+    except ET.ParseError:
+        return set()
+
+
+def package_facts(p):
+    said = p.sh('dumpsys package ' + PKG)
+    return {k: (re.findall(r'\b%s=(.+?)(?: minSdk|$)' % k, said, re.M) or ['?'])[0].strip() for k in ('versionName', 'versionCode', 'firstInstallTime', 'lastUpdateTime')}
+
+
+def all_rows(p, names, seconds=120):
+    """The transfers by name, once every one of these is listed."""
+    rows = []
+
+    def look():
+        nonlocal rows
+        rows = p.rows()
+        return set(names) <= {d.get('name') for d in rows}
+    try:
+        p.wait(look, seconds, 'complete list', every=2)
+    except Failed:
+        raise Failed('missing after %d s: %s' % (seconds, sorted(set(names) - {d.get('name') for d in rows})))
+    return {d['name']: d for d in rows}, sorted(d['name'] for d in rows)
+
+
+def file_facts(p, name):
+    return [(path, p.sh('stat -c "%s bytes, written %Y" ' + shlex.quote(path)).strip()) for path in p.saved(name)]
+
+
+def at_transfers(p):
+    """Maglev on Transfers, from whatever screen the part before left open."""
+    if p.pid():
+        p.action('open', {'route': '/'}, must=False)
+    p.ready()
+
+
+def add_by_action(run, f):
+    """Adds the link through the Add a link screen, with the action both versions have."""
+    run.phone.action('add_link', {'url': run.server.url(f)})
+
+
+def folder_on_the_phone(p):
+    """Picks Download/Maglev/Lane as the download folder in Android's own picker."""
+    p.sh('mkdir -p %s/Lane' % SAVE_DIR)
+    p.action('open', {'route': '/settings/storage'})
+    p.tap('Change folder')
+    picker = p.wait(lambda: p.front() not in ('', PKG) and p.front(), 20, 'folder picker')
+    whole = lambda name: re.compile('^%s$' % re.escape(name))
+    rooted = False
+    for _ in range(8):
+        time.sleep(2)
+        nodes = p.nodes() or []
+        # The deepest one on screen: the line on top repeats the folders above this one.
+        step = next((name for name in ('Lane', 'Maglev', 'Download') if p.find(whole(name), nodes, package=picker)), None)
+        if step:
+            p.tap(whole(step), package=picker)
+            if step == 'Lane':
+                use_folder(p, picker, whole('Lane'))
+                return
+        elif not rooted:
+            rooted = True
+            p.tap(whole('Show roots'), package=picker)
+            p.tap(whole(p.sh('getprop ro.product.model').strip()), package=picker)
+    raise Failed('the picker never showed the folder Lane')
+
+
+def tour(run, when):
+    """The same six screens before and after the update."""
+    p = run.phone
+    for n, (name, route) in enumerate((('transfers', '/'), ('feeds', '/feeds'), ('browser', '/browse'), ('bookmarks', '/browser-bookmarks'), ('interface', '/settings/interface'), ('storage', '/settings/storage')), 1):
+        p.action('open', {'route': route}, must=False)
+        picture(run, 'r-%d-%s-%s' % (n, name, when), '%s %s the update' % (name, when), settle=3)
+    p.action('open', {'route': '/'}, must=False)
+
+
+def update_from_old(run):
+    """Update from Maglev 1.7: everything a person has stays"""
+    p = run.phone
+    if not p.old_apk:
+        raise Failed('this scenario needs --old-apk, the APK of Maglev 1.7 as ' + PKG)
+    new_apk = p.apk
+    # The new build is on the phone already, and Android refuses to put a lower version over it.
+    p.adb('uninstall', PKG)
+    p.apk = p.code = None
+    p.install(p.old_apk)
+    old = package_facts(p)
+    run.note('from %s (%s)' % (old['versionName'], old['versionCode']))
+    run.check(old['versionName'].startswith('1.7'), 'the old build is Maglev 1.7', old)
+    had = {}
+    settings_and_first_file(run, had)
+    folder_feed_and_browser(run, had)
+    unfinished_transfers(run, had)
+    remember(run, had)
+    tour(run, 'before')
+    for f in had['running'], had['queued']:
+        run.check(p.row(name=f.name)['state'] == had['rows'][f.name]['state'], 'before the update: %s is still %s' % (f.name, had['rows'][f.name]['state']))
+
+    # As an update goes: Maglev is behind another app, and Android ends it to put the new one in place.
+    p.sh('input keyevent KEYCODE_HOME')
+    time.sleep(3)
+    had['sent'], had['at'] = had['running'].sent_since(0), time.time()
+    p.install(new_apk)
+    p.apk = new_apk
+    new = package_facts(p)
+    p.step('updated to %s' % new)
+    run.note('to %s (%s)' % (new['versionName'], new['versionCode']))
+    run.check(new['firstInstallTime'] == old['firstInstallTime'] and new['lastUpdateTime'] != old['lastUpdateTime'], 'Android put it over the old one', '%s, then %s' % (old, new))
+    try:
+        p.wait(p.pid, 20, 'Maglev process')
+        run.note('Android started Maglev by itself after the update')
+    except Failed:
+        run.note('Maglev did not run until it was opened')
+    p.launch()
+    first = p.see(re.compile('^(Get started|Transfers)$'), 120)
+    picture(run, 'r-0-first-screen-after', 'the first screen after the update')
+    if not run.check(first.matches('Transfers'), 'setup is not shown again'):
+        return
+    for name, work in (('rows', rows_after), ('settings, bookmark and feed', settings_after), ('browser', browser_after), ('new settings', new_settings_after)):
+        run.part(name + ' after the update', work, had)
+    tour(run, 'after')
+    for name, work in (('running and queued', running_goes_on), ('paused', paused_goes_on), ('paused without ranges', paused_without_ranges_goes_on), ('torrent', torrent_goes_on),
+                       ('not started', not_started_goes_on), ('new download', new_download_after), ('second restart', second_restart)):
+        run.part(name + ' after the update', work, had)
+
+
+def settings_and_first_file(run, had):
+    p, s = run.phone, run.server
+    p.ready()
+    for key, value in CHOSEN.items():
+        p.action('set_setting', {'key': key, 'value': value})
+    state = settings_in_use(p)
+    wrong = {k: setting(state, k) for k, v in CHOSEN.items() if setting(state, k) != v}
+    run.check(not wrong, 'before the update: the settings were changed', wrong)
+    had['done'] = f = s.add('lane-r-done.bin', 3 * MB)
+    add_by_action(run, f)
+    p.wait_row(lambda d: d['state'] == 'finished', 60, 'finished ' + f.name, name=f.name)
+    run.check_file(f)
+
+
+def folder_feed_and_browser(run, had):
+    p, s = run.phone, run.server
+    had['folder'] = False
+    try:
+        folder_on_the_phone(p)
+        p.wait(lambda: 'Lane' in json.dumps(((stored(p).get('maglev_settings') or {}).get('settings') or {}).get('downloadFolder')), 30, 'saved download folder', every=2)
+        had['folder'] = True
+    except Failed as e:
+        run.left_out = True
+        run.note('download folder, not tested: %s' % e)
+        p.sh('am force-stop ' + PKG)
+        at_transfers(p)
+    feed_with_new_items(run)
+    for name in ('saved', 'open'):
+        s.pages['/lane-r-%s.html' % name] = ('text/html', ('<!doctype html><title>Lane %s page</title><p>Lane %s page' % (name, name)).encode())
+    had['saved'], had['open'] = s.base + '/lane-r-saved.html', s.base + '/lane-r-open.html'
+    p.open_page(had['saved'], 0)
+    p.wait(lambda: any(url == had['saved'] and title for url, title in pages_and_tabs(p)['pages']), 60, 'page with its title in the history', every=2)
+    p.tap('More')
+    p.tap('Bookmark')
+    p.wait(lambda: any(b.get('url') == had['saved'] for b in stored(p).get('maglev.browser.bookmarks.v1') or []), 30, 'saved bookmark', every=2)
+    p.open_page(had['open'], 0)
+    p.wait(lambda: {had['saved'], had['open']} <= {t[1] for t in pages_and_tabs(p)['tabs']}, 60, 'two saved tabs', every=2)
+    p.action('open', {'route': '/'}, must=False)
+
+
+def unfinished_transfers(run, had):
+    p, s = run.phone, run.server
+    # The setting lets one download at a time, so each is paused before the next is added.
+    for key, name, ranges in (('paused', 'lane-r-paused.bin', True), ('whole', 'lane-r-no-ranges.bin', False)):
+        had[key] = f = s.add(name, 32 * MB if ranges else 24 * MB, rate=700 * KB, ranges=ranges)
+        at_transfers(p)
+        add_by_action(run, f)
+        row = run.sent(f, 5 * MB, 60)
+        p.action('transfer', {'id': row['id'], 'op': 'pause'})
+        p.wait_row(lambda d: d['state'] == 'paused', 20, 'pause of ' + f.name, name=f.name)
+
+    body = file_bytes('lane-r-torrent', 0, 12 * MB)
+    had['torrent'] = Served('lane-r-torrent.bin', len(body), data=body)
+    had['seeder'] = seeder = Seeder(torrent_info('lane-r-torrent.bin', body, True), body, 400 * KB)
+    host = urllib.parse.urlsplit(s.base).hostname
+    s.pages['/announce-r'] = ('text/plain', bencode({'interval': 60, 'peers': seeder.peers(host)}))
+    s.pages['/t/lane-r.torrent'] = ('application/x-bittorrent', torrent('lane-r-torrent.bin', body, [s.base + '/announce-r'], private=True))
+    p.action('add_torrent', {'source': s.base + '/t/lane-r.torrent', 'anyway': True})
+    row = p.wait_row(lambda d: True, 40, 'torrent in the list', name='lane-r-torrent.bin')
+    try:
+        p.wait_row(lambda d: (d['progressBytes'] or 0) >= 3 * MB, 120, 'torrent under way', id=row['id'])
+    except Failed as e:
+        run.left_out = True
+        run.note('the torrent goes into the update without data: %s; the peer sent %d bytes' % (e, seeder.sent_since(0)))
+    p.action('transfer', {'id': row['id'], 'op': 'pause'})
+    p.wait_row(lambda d: d['state'] == 'paused', 30, 'pause of the torrent', id=row['id'])
+
+    had['later'] = f = s.add('lane-r-later.bin', 2 * MB)
+    p.action('add_links', {'urls': [s.url(f)], 'paused': True})
+    p.wait_row(lambda d: d['state'] == 'paused', 40, 'row added with Add to queue', name=f.name)
+    # Slow enough to be still under way when the new build is in place.
+    had['running'] = f = s.add('lane-r-running.bin', 150 * MB, rate=100 * KB)
+    at_transfers(p)
+    add_by_action(run, f)
+    run.sent(f, MB, 60)
+    had['queued'] = f = s.add('lane-r-queued.bin', 4 * MB)
+    add_by_action(run, f)
+    p.wait_row(lambda d: d['state'] == 'queued', 40, 'place in the queue for ' + f.name, name=f.name)
+
+
+def remember(run, had):
+    p = run.phone
+    names = [had[k].name for k in ('done', 'paused', 'whole', 'torrent', 'later', 'running', 'queued')]
+    time.sleep(3)  # the last write of a position can come just after the pause
+    had['rows'], had['names'] = all_rows(p, names)
+    run.check(had['names'] == sorted(names), 'before the update: seven transfers are listed', {n: brief(d) for n, d in had['rows'].items()})
+    run.check(had['rows']['lane-r-running.bin']['state'] == 'downloading', 'before the update: one of them is running', brief(had['rows']['lane-r-running.bin']))
+    run.check(0 < (had['rows']['lane-r-paused.bin']['progressBytes'] or 0) < had['paused'].size, 'before the update: one is paused in the middle', brief(had['rows']['lane-r-paused.bin']))
+    had['marks'] = p.wait(lambda: not_started(p), 30, 'mark Not started', every=2)
+    had['stored'], had['browser'] = stored(p), pages_and_tabs(p)
+    missing = [what for key, what in KEPT_STORES.items() if not had['stored'].get(key)]
+    run.check(not missing, 'before the update: 1.7 saved settings, bookmark and feed', missing)
+    had['file'] = file_facts(p, had['done'].name)
+    had['stats'] = in_stats(p)
+    run.check(had['stats'], 'before the update: Stats has the finished download', had['stats'])
+    p.step('before the update', stored={k: had['stored'].get(k) for k in KEPT_STORES}, browser=had['browser'], file=had['file'])
+
+
+def rows_after(run, had):
+    p = run.phone
+    rows, names = all_rows(p, had['names'])
+    run.check(names == had['names'], 'every transfer is there once, and no other', names)
+    for key in ('done', 'paused', 'whole', 'torrent', 'later', 'queued'):
+        name = had[key].name
+        was = had['rows'][name]
+        try:
+            # A torrent is looked through for a moment first.
+            now = p.wait_row(lambda d: d['state'] == was['state'], 60, 'state %s of %s' % (was['state'], name), name=name)
+        except Failed:
+            now = p.row(name=name) or {}
+        same = all(now.get(k) == was.get(k) for k in ('id', 'state', 'pausedBy'))
+        # Without ranges nothing of the bytes can be used again, so what the row says about them is no promise. A size
+        # nobody had asked for yet may be known by now.
+        if key != 'whole':
+            same = same and (now.get('progressBytes') or 0) == (was.get('progressBytes') or 0) and was.get('totalBytes') in (None, 0, now.get('totalBytes'))
+        run.check(same, '%s: same state and bytes' % name, 'was %s, now %s' % (brief(was), brief(now)))
+    run.check(had['marks'] <= not_started(p), 'the row added with Add to queue still waits as Not started', not_started(p))
+    f = had['running']
+    now = p.wait_row(lambda d: d['state'] == 'downloading', 90, 'running ' + f.name, name=f.name)
+    run.check(now['id'] == had['rows'][f.name]['id'], 'the running download goes on by itself', brief(now))
+    run.check(file_facts(p, had['done'].name) == had['file'] and not had['done'].sent_since(had['at']), 'the finished file was not touched or fetched again', '%s, then %s' % (had['file'], file_facts(p, had['done'].name)))
+    run.check_file(had['done'])
+
+
+def check_settings(run, had, when):
+    p = run.phone
+    state = settings_in_use(p)
+    wrong = {k: setting(state, k) for k, v in CHOSEN.items() if setting(state, k) != v}
+    run.check(not wrong, '%s: Maglev uses the settings that were chosen' % when, wrong)
+    engine = (state.get('settings') or {}).get('max_active_downloads')
+    run.check(engine == 1, '%s: the engine has the number of simultaneous downloads' % when, engine)
+    now = stored(p)
+    for key, what in KEPT_STORES.items():
+        before = had['stored'].get(key) or []
+        if key == 'maglev.feeds.list.v1':
+            before = [{k: f[k] for k in ('id', 'url', 'name')} for f in before]
+        gone = lost_from(before, now.get(key))
+        run.check(not gone, '%s: nothing of the saved %s is lost' % (when, what), '; '.join(gone)[:600])
+    return now
+
+
+def settings_after(run, had):
+    p = run.phone
+    at_transfers(p)
+    now = check_settings(run, had, 'after the update')
+    gone = sorted(set(had['stored']) - set(now))
+    if gone:
+        run.note('keys 1.7 saved that are gone: ' + ', '.join(gone))
+    run.check(had['stats'] <= in_stats(p), 'Stats still has what 1.7 counted', in_stats(p))
+    p.action('open', {'route': '/browser-bookmarks'}, must=False)
+    run.check(p.offered(re.compile('Lane saved page'), 40), 'the bookmark is on the Bookmarks screen')
+    p.action('open', {'route': '/feeds'}, must=False)
+    run.check(p.offered(re.compile('^1 feed · 3 new$'), 60), 'the feed is there with its three new items')
+    height = int(re.search(r'\d+x(\d+)', p.sh('wm size'))[1])
+    p.action('open', {'route': '/settings/interface'}, must=False)
+    time.sleep(2)
+    colour = p.pixel(3, height // 2)
+    run.check(sum(colour) / 3 > 180, 'the screen is still light', colour)
+
+
+def browser_after(run, had):
+    p = run.phone
+    # Read before the browser opens: what the update itself did to the saved tabs.
+    now = pages_and_tabs(p)
+    run.check(now['tabs'] == had['browser']['tabs'] and now['active'] == had['browser']['active'], 'the open tabs are saved as they were', '%s, then %s' % (had['browser'], now))
+    run.check(set(had['browser']['pages']) <= set(now['pages']), 'the history is kept', now['pages'])
+    at_transfers(p)
+    p.action('open', {'route': '/browse'}, must=False)
+    p.wait(lambda: ((p.state() or {}).get('browser') or {}).get('pageUrl') == had['open'], 90, 'page of the open tab')
+    run.check(True, 'the browser opens on the tab that was open')
+    now = pages_and_tabs(p)
+    run.check([t[1] for t in now['tabs']] == [t[1] for t in had['browser']['tabs']], 'the browser has the same tabs', now['tabs'])
+
+
+def new_settings_after(run, had):
+    p = run.phone
+    at_transfers(p)
+    state = settings_in_use(p)
+    for key, value in NEW_SETTINGS.items():
+        run.check(setting(state, key) == value, '%s starts at its default' % key, setting(state, key))
+    for route, label, on in (('/settings/interface', 'Show tab names', True), ('/settings/notifications', 'Reminders', False)):
+        p.action('open', {'route': route}, must=False)
+        run.check(the_switch(p, label).checked == on, '%s is %s' % (label, 'on' if on else 'off'))
+        p.shot(label)
+
+
+def running_goes_on(run, had):
+    p, f, queued = run.phone, had['running'], had['queued']
+    at_transfers(p)
+    f.rate = 12 * MB
+    p.wait_row(lambda d: d['state'] == 'finished', 180, 'finished ' + f.name, name=f.name)
+    run.check_file(f)
+    again = f.reached_since(had['at']) - (f.size - had['sent'])
+    run.check(again <= 4 * MB, 'the running download went on from its saved position', '%d bytes asked for again of the %d sent before' % (max(again, 0), had['sent']))
+    p.wait_row(lambda d: d['state'] == 'finished', 90, 'finished ' + queued.name, name=queued.name)
+    run.check(True, 'the queued one started by itself when its turn came')
+    run.check_file(queued)
+
+
+def resume_and_finish(run, f):
+    """Resumes a row the way a person does. Gives the moment before."""
+    p = run.phone
+    at_transfers(p)
+    resumed = time.time()
+    f.rate = 6 * MB
+    p.tap('Resume ' + f.name)
+    p.wait_row(lambda d: d['state'] == 'finished', 150, 'finished ' + f.name, name=f.name)
+    run.check_file(f)
+    left = [path.rsplit('/', 1)[1] for path in p.saved(f.name.rsplit('.', 1)[0] + '*')]
+    run.check(left == [f.name], '%s: one file and nothing beside it' % f.name, left)
+    return resumed
+
+
+def paused_goes_on(run, had):
+    f, held = had['paused'], had['rows'][had['paused'].name]['progressBytes']
+    resumed = resume_and_finish(run, f)
+    again = f.reached_since(resumed) - (f.size - held)
+    run.check(again <= MB, 'the paused download went on from the position 1.7 saved', '%d bytes asked for again of the %d kept' % (max(again, 0), held))
+    run.check(f.sent_since(had['at']) - f.sent_since(resumed) < KB, 'nothing of it was fetched before it was resumed')
+
+
+def paused_without_ranges_goes_on(run, had):
+    resume_and_finish(run, had['whole'])
+
+
+def torrent_goes_on(run, had):
+    p, f, seeder = run.phone, had['torrent'], had['seeder']
+    held, resumed, seeder.rate = had['rows'][f.name]['progressBytes'] or 0, time.time(), 0
+    at_transfers(p)
+    p.action('transfer', {'id': had['rows'][f.name]['id'], 'op': 'resume'})
+    try:
+        p.wait_row(lambda d: d['progressBytes'] == f.size and d['state'] != 'paused', 150, 'whole torrent', name=f.name)
+    except Failed as e:
+        if held:
+            raise
+        raise Skipped('the lane\'s peer never got through, before the update or after it: %s' % e)
+    run.check_file(f)
+    again = seeder.sent_since(resumed) - (f.size - held)
+    run.check(again <= 2 * MB, 'the torrent went on from the pieces it had', '%d bytes asked for again of the %d kept' % (max(again, 0), held))
+
+
+def not_started_goes_on(run, had):
+    p, f = run.phone, had['later']
+    row = p.row(name=f.name) or {}
+    run.check(row.get('state') == 'paused' and had['marks'] <= not_started(p), 'the row added with Add to queue did not start by itself', brief(row))
+    at_transfers(p)
+    p.action('transfer', {'id': row.get('id'), 'op': 'resume'})
+    p.wait_row(lambda d: d['state'] == 'finished', 60, 'finished ' + f.name, name=f.name)
+    run.check_file(f)
+
+
+def new_download_after(run, had):
+    p = run.phone
+    had['new'] = f = run.server.add('lane-r-new.bin', 2 * MB)
+    at_transfers(p)
+    add_by_action(run, f)
+    p.wait_row(lambda d: d['state'] == 'finished', 60, 'finished ' + f.name, name=f.name)
+    run.check_file(f)
+    if had['folder']:
+        run.check(all('/Lane/' in path for path in p.saved(f.name)), 'a new download goes to the folder chosen in 1.7', p.saved(f.name))
+
+
+def second_restart(run, had):
+    p = run.phone
+    at_transfers(p)
+    before, names = all_rows(p, had['names'])
+    p.kill()
+    p.launch()
+    first = p.see(re.compile('^(Get started|Transfers)$'), 90)
+    run.check(first.matches('Transfers'), 'the second start goes straight to Transfers')
+    _, again = all_rows(p, names)
+    run.check(again == names, 'the second start lists the same transfers', again)
+    for name, was in before.items():
+        try:
+            now = p.wait_row(lambda d: d['state'] == was['state'] and d['progressBytes'] == was['progressBytes'], 60, 'same row for ' + name, name=name)
+        except Failed:
+            now = p.row(name=name)
+        run.check(now and now['state'] == was['state'] and now['progressBytes'] == was['progressBytes'], '%s: the same after the second start' % name, 'was %s, now %s' % (brief(was), brief(now)))
+    check_settings(run, had, 'after the second start')
+    picture(run, 'r-7-second-start', 'Transfers after the second start')
+
+
 SCENARIOS = {'a': first_run, 'b': pause_kill_resume, 'c': start_over_ignoring_ranges, 'd': keep_both, 'e': reboot_in_the_middle,
              'f': open_folder, 'g': sd_card, 'h': large_text, 'i': browser_media, 'j': private_trackers, 'k': pictures,
              'l': tab_names, 'm': files_list, 'n': links_with_a_space, 'o': five_hundred, 'p': video_pages,
-             'q': link_hand_offs}
+             'q': link_hand_offs, 'r': update_from_old}
+# It takes the new build off the phone first, so it runs alone, and only with an old APK.
+ALONE = 'r'
 # Minutes a scenario can take beyond the 14 that are left after --minutes. It has to start that much sooner, or first.
 LONGER = {'o': 24}
 
@@ -2785,7 +3356,8 @@ def main():
     sub = ap.add_subparsers(dest='what', required=True)
     r = sub.add_parser('run')
     r.add_argument('--apk')
-    r.add_argument('--scenarios', default=','.join(SCENARIOS))
+    r.add_argument('--old-apk', help='Maglev 1.7 as %s, for scenario %s' % (PKG, ALONE))
+    r.add_argument('--scenarios', default=','.join(k for k in SCENARIOS if k != ALONE))
     r.add_argument('--out', default='lane-out')
     r.add_argument('--port', type=int, default=8799)
     r.add_argument('--minutes', type=int, default=36, help='start no scenario after this many minutes')
@@ -2806,9 +3378,12 @@ def main():
     unknown = [i for i in ids if i not in SCENARIOS]
     if unknown or not ids:
         raise SystemExit('Unknown scenarios %s; there are %s' % (unknown, ', '.join(SCENARIOS)))
+    if ALONE in ids and (len(ids) > 1 or not args.old_apk or not args.apk):
+        raise SystemExit('Scenario %s runs alone, with --apk and --old-apk' % ALONE)
     os.makedirs(args.out, exist_ok=True)
     server = Server(args.port, '10.0.2.2', os.path.join(args.out, 'server.jsonl'))
     phone = Phone(args.out)
+    phone.old_apk = args.old_apk
     try:
         return 0 if run_all(phone, server, ids, args.out, time.monotonic() + args.minutes * 60, args.apk) else 1
     finally:
