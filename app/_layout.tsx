@@ -78,7 +78,19 @@ function VideoSiteRefresher() {
   return null;
 }
 
+/**
+ * Follows the open page. It draws on every page that opens, so nothing else is drawn here: the navigator and the hosts
+ * around it only hear about the page while the downloader starts, when it decides what the first screen may show.
+ */
 function AppNavigation() {
+  const pathname = usePathname();
+  useEffect(() => setCurrentRoute(pathname ?? ''), [pathname]);
+  const starting = useEngineStatus().engineStatus.kind === 'starting';
+  return <AppScreens engineFirst={starting && ENGINE_FIRST_ROUTE.test(pathname ?? '')} />;
+}
+
+/** [engineFirst] is true while the downloader starts under a page that needs it as soon as it opens. */
+const AppScreens = React.memo(function AppScreens({ engineFirst }: { engineFirst: boolean }) {
   const { colors, dark } = useTheme();
   const screenOptions = useMemo(
     () => ({
@@ -96,15 +108,13 @@ function AppNavigation() {
   const [timedOut, setTimedOut] = useState(false);
   const [stuck, setStuck] = useState(false);
   const [restartFailed, setRestartFailed] = useState(false);
-  const pathname = usePathname();
-  useEffect(() => setCurrentRoute(pathname ?? ''), [pathname]);
 
   // The bridge reports 'starting' until init settles to 'ready' or 'unavailable'.
   const starting = engineStatus.kind === 'starting';
   // UI spec S10.3: an onboarded user with a saved list (even an empty one) sees it at once while the
   // engine starts; EngineProvider starts the engine right after that first frame.
   const cachedBoot = starting && settings.onboarded && hasCachedList;
-  const cachedRouteVisible = cachedBoot && !ENGINE_FIRST_ROUTE.test(pathname ?? '');
+  const cachedRouteVisible = cachedBoot && !engineFirst;
   const resolved = !starting || timedOut || cachedRouteVisible;
   const unavailable = engineStatus.kind === 'unavailable';
   const onboarding = !settings.onboarded;
@@ -335,7 +345,7 @@ function AppNavigation() {
       {main ? <ShareHandoff /> : null}
     </>
   );
-}
+});
 
 export default function RootLayout() {
   // Fonts are embedded at build time (expo-font config plugin in app.json), so there is nothing to wait for here.

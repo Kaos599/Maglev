@@ -33,9 +33,10 @@ function makeContainer() {
  * A fresh app: its own module cache, so two checks never share a store. `stubs` replaces modules by path from the root
  * without extension ('components/add/SaveToCard') or by package name. `engine` is laid over the stand-in engine.
  * `sheets` names components drawn as a primitive, so a check can answer them. `firstRows` draws only the rows a list
- * starts with, as on a phone that has not scrolled; without it every row is drawn, so a check can read them all.
+ * starts with, as on a phone that has not scrolled; without it every row is drawn, so a check can read them all. With
+ * `realUi` the app's own components/ui and icons are drawn too, down to Android's View and Text, so a check can count those.
  */
-function createApp({ stubs = {}, engine = {}, params = {}, sheets = [], firstRows = false } = {}) {
+function createApp({ stubs = {}, engine = {}, params = {}, sheets = [], firstRows = false, realUi = false } = {}) {
   globalThis.window ??= { HTMLIFrameElement: class {} };
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   globalThis.__DEV__ = false;
@@ -87,12 +88,53 @@ function createApp({ stubs = {}, engine = {}, params = {}, sheets = [], firstRow
   const asides = [];
   // Whether the screen (or the tab bar it sits in) is the one in front, as the router tells it.
   const front = { on: true, listeners: new Set() };
-  const useFront = () => React.useSyncExternalStore((fn) => { front.listeners.add(fn); return () => front.listeners.delete(fn); }, () => front.on);
+  // The screens `openPage` put over each other, by name. Empty when a check draws one screen on its own.
+  const pages = { open: [], built: {} };
+  const Level = React.createContext(-1);
+  const inFront = (level) => front.on && (level < 0 || level === pages.open.length - 1);
+  const watchFront = (fn) => { front.listeners.add(fn); return () => front.listeners.delete(fn); };
+  const tellFront = () => front.listeners.forEach((fn) => fn());
+  const useFront = () => { const level = React.useContext(Level); return React.useSyncExternalStore(watchFront, () => inFront(level)); };
+  const usePages = () => React.useSyncExternalStore(watchFront, () => pages.open);
+  // Like the router's: it runs when the screen comes to the front and cleans up when it leaves, and draws nothing again.
+  const useFocusEffect = (effect) => {
+    const level = React.useContext(Level);
+    React.useEffect(() => {
+      let on = false;
+      let clean;
+      const look = () => {
+        if (inFront(level) === on) return;
+        on = !on;
+        if (on) clean = effect();
+        else { clean?.(); clean = undefined; }
+      };
+      look();
+      const stop = watchFront(look);
+      return () => { stop(); clean?.(); };
+    }, [effect, level]);
+  };
   const routes = [];
   const router = { push: (to) => routes.push(['push', to]), replace: (to) => routes.push(['replace', to]), navigate: (to) => routes.push(['navigate', to]),
     back: () => routes.push(['back']), canGoBack: () => true, dismissTo: (to) => routes.push(['dismissTo', to]), setParams: noop, prefetch: (to) => routes.push(['prefetch', to]) };
   const route = { key: 'screen', name: 'screen', params };
   const navigation = { addListener: () => noop, isFocused: () => true, getState: () => ({ index: 0, routes: [route] }), setOptions: noop };
+  // Like the native stack: every open page stays drawn, and the navigator drawing again does not draw a page again.
+  const Page = React.memo(({ name }) => { draws[name] = (draws[name] ?? 0) + 1; return React.createElement(pages.built[name]); });
+  const PlainStack = primitive('Stack');
+  const Stack = (props) => {
+    const open = usePages();
+    if (open.length === 0) return React.createElement(PlainStack, props);
+    draws.Stack = (draws.Stack ?? 0) + 1;
+    return open.map((name, level) => {
+      const page = React.createElement(Level.Provider, { value: level }, React.createElement(Page, { name }));
+      return React.createElement(React.Fragment, { key: name }, props.screenLayout ? props.screenLayout({ route: { name }, children: page }) : page);
+    });
+  };
+  /** What a chain of calls like Gesture.Pan().onEnd() or FadeIn.duration() answers: itself. */
+  const chain = new Proxy(function () {}, { get: (_t, k) => (typeof k !== 'string' || k === 'then' ? undefined : () => chain) });
+  // What a page asks of Android while it opens, and the style sheets it builds, by the line that built them.
+  const asked = [];
+  const sheetsBuilt = [];
   /** Any other name of a stubbed package: a component when it reads like one, else a function that does nothing. */
   const loose = (known) => new Proxy(known, { get: (t, k) => (k in t ? t[k] : typeof k !== 'string' || k === 'then' ? undefined : /^[A-Z]/.test(k) ? primitive(k) : /^use[A-Z]/.test(k) ? () => undefined : noop), has: () => true });
 
@@ -110,22 +152,24 @@ function createApp({ stubs = {}, engine = {}, params = {}, sheets = [], firstRow
   const packages = {
     'react-native': loose({
       FlatList, Easing, Animated, Platform: { OS: 'android', Version: 34, select: (o) => o.android ?? o.default },
-      StyleSheet: { create: (s) => s, flatten: (s) => s, hairlineWidth: 1, absoluteFill: {}, absoluteFillObject: {} },
+      StyleSheet: { create: (s) => { if (realUi) sheetsBuilt.push(/app:\/\/([^)\s]+)/.exec(new Error().stack)?.[1]); return s; }, flatten: (s) => (realUi && Array.isArray(s) ? Object.assign({}, ...s.flat(9).filter(Boolean)) : s), hairlineWidth: 1, absoluteFill: {}, absoluteFillObject: {} },
       AppState: { get currentState() { return appState.currentState; }, addEventListener: (_e, fn) => { appState.listeners.add(fn); return { remove: () => appState.listeners.delete(fn) }; } },
-      AccessibilityInfo: { getRecommendedTimeoutMillis: async (ms) => ms, isScreenReaderEnabled: async () => false, isReduceMotionEnabled: async () => false, addEventListener: subscription, announceForAccessibility: (text) => asides.push(['said', text]), setAccessibilityFocus: () => asides.push(['focus']) },
-      BackHandler: { addEventListener: subscription }, Keyboard: { addListener: subscription, dismiss: noop }, Linking: { addEventListener: subscription },
+      AccessibilityInfo: { getRecommendedTimeoutMillis: async (ms) => ms, isScreenReaderEnabled: async () => { asked.push('isScreenReaderEnabled'); return false; }, isReduceMotionEnabled: async () => { asked.push('isReduceMotionEnabled'); return false; }, addEventListener: (event) => { asked.push(event); return subscription(); }, announceForAccessibility: (text) => asides.push(['said', text]), setAccessibilityFocus: () => asides.push(['focus']) },
+      BackHandler: { addEventListener: subscription }, Keyboard: { addListener: subscription, dismiss: noop }, Linking: { addEventListener: subscription, getInitialURL: async () => null },
       Dimensions: { get: () => ({ width: 400, height: 800, scale: 2, fontScale: 1 }), addEventListener: subscription },
-      useWindowDimensions: () => ({ width: 400, height: 800, scale: 2, fontScale: 1 }), PixelRatio: { getFontScale: () => 1, get: () => 2 },
+      useWindowDimensions: () => ({ width: 400, height: 800, scale: 2, fontScale: 1 }), PixelRatio: { getFontScale: () => 1, get: () => 2, roundToNearestPixel: (n) => n },
       NativeModules: {}, InteractionManager: { runAfterInteractions: (fn) => { fn?.(); return { cancel: noop }; } },
     }),
     'expo-router': loose({
       router, useRouter: () => router, useLocalSearchParams: () => params, useGlobalSearchParams: () => params, useRoute: () => route, useNavigation: () => navigation,
-      useIsFocused: useFront, useFocusEffect: (fn) => { const on = useFront(); React.useEffect(() => (on ? fn() : undefined), [fn, on]); }, usePathname: () => '/',
-      Stack: Object.assign(primitive('Stack'), { Screen: () => null }), Tabs: Object.assign(primitive('Tabs'), { Screen: () => null }),
+      useIsFocused: useFront, useFocusEffect, usePathname: () => { const open = usePages(); return open.length > 1 ? `/${open[open.length - 1]}` : '/'; }, useSegments: () => { const open = usePages(); return (open[open.length - 1] ?? '').split('/'); },
+      SplashScreen: { preventAutoHideAsync: async () => {}, hideAsync: async () => {} },
+      Stack: Object.assign(Stack, { Screen: () => null, Protected: () => null }), Tabs: Object.assign(primitive('Tabs'), { Screen: () => null }),
     }),
     'expo-modules-core': loose({ Platform: { OS: 'android' }, requireOptionalNativeModule: () => null, requireNativeModule: () => ({}), requireNativeViewManager: () => 'View' }),
     'expo-sqlite/kv-store': { __esModule: true, default: kvStore() },
-    'react-native-reanimated': loose({ __esModule: true, default: loose({}), Easing, useSharedValue: (value) => React.useRef({ value }).current, useAnimatedStyle: () => ({}), useReducedMotion: () => false }),
+    'react-native-gesture-handler': loose({ __esModule: true, Gesture: chain }),
+    'react-native-reanimated': loose({ __esModule: true, default: loose({ createAnimatedComponent: (C) => C }), LinearTransition: chain, FadeIn: chain, FadeOut: chain, Easing, useSharedValue: (value) => React.useRef({ value }).current, useAnimatedStyle: () => ({}), useReducedMotion: () => false }),
     'expo-secure-store': loose({ getItemAsync: async () => null, setItemAsync: async () => {}, deleteItemAsync: async () => {}, getItem: () => null }),
     'react-native-svg': loose({ __esModule: true, default: primitive('Svg') }),
     'react-native-safe-area-context': loose({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }),
@@ -135,7 +179,7 @@ function createApp({ stubs = {}, engine = {}, params = {}, sheets = [], firstRow
 
   const cache = new Map();
   const ui = new Proxy({}, { get: (_t, k) => (typeof k !== 'string' || k === 'then' ? undefined : k === '__esModule' ? true : k === 'useMorphSettle' ? () => async () => {} : k === 'useNarrowText' ? () => false : k === 'useBottomBarPadding' ? () => 0 : /^use[A-Z]/.test(k) ? () => undefined : /^[A-Z][A-Z_]+$/.test(k) ? [] : primitive(k)) });
-  const local = {
+  const local = realUi ? { ...stubs } : {
     'components/ui/index': ui,
     'components/ui/ArrivalSlide': { ArrivalSlide: (p) => p.children, useArrival: () => false, useArrivalClock: () => () => false },
     'components/PixelIcon': { PixelIcon: () => null },
@@ -152,7 +196,7 @@ function createApp({ stubs = {}, engine = {}, params = {}, sheets = [], firstRow
     cache.set(file, module);
     if (file.endsWith('.json')) return (module.exports = JSON.parse(fs.readFileSync(file, 'utf8')));
     const js = ts.transpileModule(fs.readFileSync(file, 'utf8'), {
-      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React, esModuleInterop: true }, fileName: file,
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: realUi ? ts.JsxEmit.ReactJSX : ts.JsxEmit.React, esModuleInterop: true }, fileName: file,
     }).outputText;
     const req = (name) => {
       if (name in stubs) return stubs[name];
@@ -168,7 +212,8 @@ function createApp({ stubs = {}, engine = {}, params = {}, sheets = [], firstRow
       }
       return loose({ __esModule: true, default: loose({}) });
     };
-    new Function('require', 'module', 'exports', js)(req, module, module.exports);
+    // Named, so a style sheet can say which line built it.
+    new Function('require', 'module', 'exports', `${js}\n//# sourceURL=app://${key.replace(/[()[\]]/g, '_')}`)(req, module, module.exports);
     return module.exports;
   }
 
@@ -205,7 +250,9 @@ function createApp({ stubs = {}, engine = {}, params = {}, sheets = [], firstRow
   const reactRoot = createRoot(container);
   const use = (file) => load(find(path.join(root, file)));
   return {
-    React, use, draws, routes, calls, asides, appState, primitive, rows,
+    React, use, draws, routes, calls, asides, appState, primitive, rows, asked, sheetsBuilt,
+    /** The app's own files loaded so far. */
+    get files() { return [...cache.keys()].map((f) => path.relative(root, f)); },
     get text() { return container.textContent; },
     /** Draws `element` under the app's own providers and lets the engine's first list in. */
     async mount(element) {
@@ -215,6 +262,19 @@ function createApp({ stubs = {}, engine = {}, params = {}, sheets = [], firstRow
       const Shown = () => { const [now, set] = React.useState(element); shown.set = set; return now; };
       await act(async () => reactRoot.render([SettingsProvider, ThemeProvider, EngineProvider].reduceRight((inner, P) => React.createElement(P, null, inner), React.createElement(Shown))));
       await act(async () => {});
+    },
+    /** Draws the app's real root layout with the page `file` in it. */
+    async mountApp(name, file) {
+      pages.built[name] = use(file).default;
+      pages.open = [name];
+      const Root = use('app/_layout.tsx').default;
+      await act(async () => reactRoot.render(React.createElement(Root)));
+      await act(async () => {});
+    },
+    /** Puts the page `file` over the open one, as a tap that pushes it does. */
+    async openPage(name, file) {
+      pages.built[name] = use(file).default;
+      await act(async () => { pages.open = [...pages.open, name]; tellFront(); });
     },
     /** Puts `element` in place of the one drawn, under the same providers. */
     show: (element) => act(async () => shown.set(element)),
@@ -226,7 +286,7 @@ function createApp({ stubs = {}, engine = {}, params = {}, sheets = [], firstRow
       });
     },
     /** The router brings the screen to the front, or puts another one over it. */
-    setFront: (on) => act(async () => { front.on = on; front.listeners.forEach((fn) => fn()); }),
+    setFront: (on) => act(async () => { front.on = on; tellFront(); }),
     run: (fn) => act(async () => { await fn(); }),
     /** The props of the drawn primitives of that name, in the order they came. */
     all: (name) => [...live].filter((e) => e.name === name).map((e) => e.props),

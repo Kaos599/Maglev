@@ -45,7 +45,7 @@ function layout({ cache = true, pathname = '/', onboarded = true } = {}) {
     'Screen', 'EmptyBlock'];
   const bindings = Object.fromEntries(names.map((name) => [name, name]));
   const render = evaluate(local.join('\n') + '\nAppNavigation;', {
-    ...bindings, exports: {}, React: { createElement, Fragment: 'Fragment' }, Stack, empty, RESTART_MAGLEV,
+    ...bindings, exports: {}, React: { createElement, Fragment: 'Fragment', memo: (component) => component }, Stack, empty, RESTART_MAGLEV,
     useMemo: (work) => work(), useCallback: (work) => work,
     useState: (initial) => {
       const index = slot++;
@@ -106,7 +106,9 @@ function layout({ cache = true, pathname = '/', onboarded = true } = {}) {
   });
   function frame() {
     slot = 0;
-    const tree = render();
+    // AppNavigation follows the open page and hands the rest to one component, drawn here in its place.
+    const screens = render();
+    const tree = screens.type(screens.props);
     const share = find(tree, (node) => node.type === 'ShareHandoff');
     if (share) {
       const highlight = tree.children.findIndex((node) => node?.type === 'HighlightSheet');

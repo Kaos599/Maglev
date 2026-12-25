@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
+import { perTheme } from '../../constants/perTheme';
 import { PressableScale, StepSlider } from '../ui';
 import { FocusAnchor, rowKey } from './settingsFocus';
 import { Caption, InputSheet } from './SettingsParts';
@@ -141,7 +142,7 @@ export function SliderSetting({
   );
 }
 
-const makeStyles = (c: ThemeColors) =>
+const makeStyles = perTheme((c: ThemeColors) =>
   StyleSheet.create({
     group: { paddingHorizontal: spacing.lg, paddingTop: spacing.md, paddingBottom: spacing.sm, gap: spacing.xs },
     head: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: spacing.md },
@@ -151,4 +152,5 @@ const makeStyles = (c: ThemeColors) =>
     customText: { ...type.bodyStrong, fontSize: type.size.base, color: c.accentText },
     valueTap: { color: c.accentText },
     valueText: { ...type.mono, fontSize: type.size.base, color: c.text },
-  });
+  }),
+);

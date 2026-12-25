@@ -56,6 +56,7 @@ Rules that follow from it:
 
 - Write no hex, `rgb()` or `rgba()` outside `constants/` and `components/brand/`. Use `colors.*` and `alpha(colors.accent, 0.15)` for tints.
 - Build `StyleSheet.create` inside `makeStyles(colors)`, not at module level. `type.*` is read at call time, so a module-level style would keep the font style it was created with.
+- A part that a screen draws many times (a row, chip, button or tile) wraps its maker, `const makeStyles = perTheme((c: ThemeColors) => …)` from `constants/perTheme.ts`, so all of them share one sheet per theme.
 - A module-level `StyleSheet` is fine only when it uses no colour and no `type.*`.
 - Surfaces are flat: a 1px `colors.border` hairline, no `shadow*`, no `elevation`.
 

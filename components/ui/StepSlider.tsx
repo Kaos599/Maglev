@@ -5,6 +5,7 @@ import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-na
 import { useTheme } from '../../context/ThemeContext';
 import { haptic } from '../../constants/haptics';
 import { touch, type, type ThemeColors } from '../../constants/theme';
+import { perTheme } from '../../constants/perTheme';
 import { useMotion } from './useMotion';
 
 export interface StepSliderProps {
@@ -154,7 +155,7 @@ export function StepSlider({ steps, index, nearestIndex, onChange, label, valueT
   );
 }
 
-const makeStyles = (c: ThemeColors) =>
+const makeStyles = perTheme((c: ThemeColors) =>
   StyleSheet.create({
     root: { justifyContent: 'flex-start', overflow: 'visible' },
     track: { position: 'absolute', height: TRACK_H, borderRadius: TRACK_H / 2, backgroundColor: c.border },
@@ -163,4 +164,5 @@ const makeStyles = (c: ThemeColors) =>
     thumb: { width: THUMB, height: THUMB, borderRadius: THUMB / 2, backgroundColor: c.accent, borderWidth: 2, borderColor: c.bg },
     stopLabel: { position: 'absolute', textAlign: 'center', ...type.mono, fontSize: type.size.xs, color: c.textMuted },
     stopLabelOn: { color: c.text },
-  });
+  }),
+);
