@@ -168,7 +168,7 @@ function createApp({ stubs = {}, engine = {}, params = {}, sheets = [], realUi =
     'expo-modules-core': loose({ Platform: { OS: 'android' }, requireOptionalNativeModule: () => null, requireNativeModule: () => ({}), requireNativeViewManager: () => 'View' }),
     'expo-sqlite/kv-store': { __esModule: true, default: kvStore() },
     'react-native-gesture-handler': loose({ __esModule: true, Gesture: chain }),
-    'react-native-reanimated': loose({ __esModule: true, default: loose({ createAnimatedComponent: (C) => C }), LinearTransition: chain, FadeIn: chain, FadeOut: chain, Easing, useSharedValue: (value) => ({ value }), useAnimatedStyle: () => ({}), useReducedMotion: () => false }),
+    'react-native-reanimated': loose({ __esModule: true, default: loose({ createAnimatedComponent: (C) => C }), LinearTransition: chain, FadeIn: chain, FadeOut: chain, Easing, useSharedValue: (value) => React.useRef({ value }).current, useAnimatedStyle: () => ({}), useReducedMotion: () => false }),
     'expo-secure-store': loose({ getItemAsync: async () => null, setItemAsync: async () => {}, deleteItemAsync: async () => {}, getItem: () => null }),
     'react-native-svg': loose({ __esModule: true, default: primitive('Svg') }),
     'react-native-safe-area-context': loose({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }),

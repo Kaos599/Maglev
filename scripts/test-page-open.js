@@ -48,13 +48,15 @@ const TRANSFERS = 'app/(tabs)/index.tsx';
 /**
  * `redraw` is how much of the page may be drawn a second time before it settles, as a share of what is on it. A page that
  * already has its data needs none. Stats and a torrent read theirs, and draw the part that shows it once more.
+ * `BEHIND` is what the screen left behind may draw: Transfers draws its frame, not its list, once to stop its train and polls.
  */
+const BEHIND = { [SETTINGS]: 0, [TRANSFERS]: 70 };
 const PAGES = [
   { name: 'stats', file: 'app/stats.tsx', from: SETTINGS, redraw: 0.6 },
   { name: 'settings/updates', file: 'app/settings/updates.tsx', from: SETTINGS, redraw: 0 },
   { name: 'settings/speed', file: 'app/settings/speed.tsx', from: SETTINGS, redraw: 0.05 },
   { name: 'settings/browser', file: 'app/settings/browser.tsx', from: SETTINGS, redraw: 0 },
-  { name: 'download/[id]', file: 'app/download/[id].tsx', from: TRANSFERS, params: { id: 'd1' }, redraw: 0.25 },
+  { name: 'download/[id]', file: 'app/download/[id].tsx', from: TRANSFERS, params: { id: 'd1' }, redraw: 0.15 },
   { name: 'torrent/[id]', file: 'app/torrent/[id].tsx', from: TRANSFERS, params: { id: ID }, redraw: 0.25 },
 ];
 const PIECES = ['View', 'Text', 'Pressable', 'ScrollView', 'Svg'];
@@ -83,7 +85,7 @@ const PIECES = ['View', 'Text', 'Pressable', 'ScrollView', 'Svg'];
     const page = onScreen() - before.onScreen;
     const again = drawn() - before.drawn - page;
     check('the page is drawn', page > 40, page);
-    check(`no more than ${Math.round(redraw * 100)}% of it is drawn twice`, again <= page * redraw, { page, again });
+    check(`no more than ${Math.round(redraw * 100)}% of it is drawn twice`, again <= page * redraw + BEHIND[from], { page, again, behind: BEHIND[from] });
     check('the app around it is not drawn again', app.draws.StatusBar === before.root, app.draws.StatusBar - before.root);
     const repeats = app.sheetsBuilt.filter((f, i, all) => all.indexOf(f) !== i);
     check('no part builds the same style sheet twice', repeats.length === 0, repeats.reduce((n, f) => ({ ...n, [f]: (n[f] ?? 1) + 1 }), {}));
