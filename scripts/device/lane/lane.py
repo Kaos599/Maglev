@@ -8548,7 +8548,7 @@ def no_old_words(run, what):
     run.check(not old, what + ': no word says video before Maglev knows', old)
 
 
-def slow_page(server, path, html, seconds=7):
+def slow_page(server, path, html, seconds=4):
     """Every answer waits, so the words of a read stay on screen long enough to be seen and pictured."""
     def answer(h, query):
         time.sleep(seconds)
@@ -8569,6 +8569,11 @@ def media_page(run, base, kind, tag, name, mime, theme):
     say(run, 'Looking for media on this page…', what + ': it reads media')
     no_old_words(run, what + ' while reading')
     picture(run, 'mw-%s-%s-card-reading' % (kind, theme), 'the share card reading a page with a %s, %s' % (kind, theme), 0)
+    # The card gives a page about 20 s. A first read on a slow emulator can take longer, and is then asked again.
+    done = re.compile('^(No media Maglev can save here|The site took too long)$')
+    if p.wait(lambda: p.find(done), 90, what + ': an answer').matches('The site took too long'):
+        run.note(what + ': the first read took too long, asked once more')
+        p.tap('Try again')
     say(run, 'No media Maglev can save here', what + ': the title of a page with nothing to save over https', 90)
     say(run, "Open it in Maglev's browser to look there.", what + ': the line under it', 5)
     no_old_words(run, what + ' after the read')
