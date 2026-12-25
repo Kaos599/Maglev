@@ -6,7 +6,7 @@ pub use crate::http_dl::rules::Admitted;
 use crate::http_dl::driver::Writer;
 
 /// The answer to a tap on a torrent whose files are being looked at after its folder was closed.
-fn being_read() -> EngineError {
+pub(super) fn being_read() -> EngineError {
     EngineError::new(ErrorCode::InvalidState, "Wait until the torrent has been checked.")
 }
 
@@ -134,19 +134,19 @@ impl MaglevEngine {
         self.retry_saved_with_ticket(id, hash, replacement, None)
     }
 
-    /// `retry_saved` that, with `keep_missing`, makes no file again that is gone.
+    /// `retry_saved` that, with `keep_missing`, makes no file again that is gone, and that says what the folder refused.
     pub(super) fn retry_saved_keeping(&self, id: &str, hash: Id20, keep_missing: bool) -> Result<(), EngineError> {
-        self.load_saved(id, hash, None, None, keep_missing)
+        self.load_saved(id, hash, None, None, Some(keep_missing))
     }
 
     pub(super) fn retry_saved_with_ticket(
         &self, id: &str, hash: Id20, replacement: Option<Bytes>, ticket: Option<&str>,
     ) -> Result<(), EngineError> {
-        self.load_saved(id, hash, replacement, ticket, false)
+        self.load_saved(id, hash, replacement, ticket, None)
     }
 
     fn load_saved(
-        &self, id: &str, hash: Id20, replacement: Option<Bytes>, ticket: Option<&str>, keep_missing: bool,
+        &self, id: &str, hash: Id20, replacement: Option<Bytes>, ticket: Option<&str>, keep_missing: Option<bool>,
     ) -> Result<(), EngineError> {
         let runtime = self.runtime.try_lock().ok_or_else(|| EngineError::internal("Try again in a moment."))?;
         if self.shutting_down.load(Ordering::SeqCst) || runtime.is_none() {
@@ -181,7 +181,7 @@ impl MaglevEngine {
                 }
             }
         }
-        let saved_pause = self.handle.block_on(self.session.retry_restore(hash, replacement, keep_missing)).map_err(|err| {
+        let saved_pause = self.handle.block_on(self.session.retry_restore(hash, replacement, keep_missing == Some(true))).map_err(|err| {
             if ticket.is_some() {
                 let mut meta = self.meta.lock();
                 // The original deferred row still owns the saved torrent.
@@ -194,6 +194,16 @@ impl MaglevEngine {
             }
             if err.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == std::io::ErrorKind::FileTooLarge) {
                 return longer_saved_file_error();
+            }
+            // The torrent's own record is there, so it was the folder that said no: read-only, full, or not ready yet.
+            let refused = err.chain().any(|e| e.downcast_ref::<std::io::Error>().is_some());
+            if keep_missing.is_some() && refused && saved_torrent_reads(&self.session_dir, id) {
+                let (code, message) = classify_runtime_error(&format!("{err:#}"));
+                return if matches!(code, ErrorCode::DiskFull | ErrorCode::Permission) {
+                    EngineError::new(code, message)
+                } else {
+                    folder_error()
+                };
             }
             EngineError::new(ErrorCode::MetadataTimeout, "Couldn’t load this torrent. Retry or open its .torrent file.")
         })?;
@@ -240,6 +250,7 @@ impl MaglevEngine {
 
     fn resume_with(self: &Arc<Self>, id: &str, allow: bool) -> Result<Admitted, EngineError> {
         let (id, hash) = Self::parse_id(id)?;
+        self.wait_for_reading(&id, hash);
         if self.meta.lock().get(&id).is_some_and(waits_for_storage) {
             let went = self.let_go(&id, hash)?;
             // You asked for it, so it goes on by itself: once the folder opens, or once its files have been read.
@@ -264,7 +275,7 @@ impl MaglevEngine {
                 LetGo::Goes => {}
             }
         } else if self.session.is_restore_deferred(&id) {
-            self.retry_saved(&id, hash, None)?;
+            self.retry_outside(&id, hash)?;
         }
         self.reject_if_moving(&id)?;
         // Recheck replaces the handle under the tick lock. Wait for the current
@@ -434,7 +445,7 @@ impl MaglevEngine {
                     if longer_file_in(h.output_folder(), &super::health::included_files(&h)) {
                         return Err(longer_saved_file_error());
                     }
-                    if let Err(e) = self.session.unpause(&h).await {
+                    if let Err(e) = self.start_after_error(&id, &h).await {
                         let (code, message) = classify_runtime_error(&format!("{e:#}"));
                         return Err(EngineError::new(code, message));
                     }
@@ -666,7 +677,7 @@ impl MaglevEngine {
                 return Ok(());
             }
         } else if user && self.session.is_restore_deferred(&id) {
-            self.retry_saved(&id, hash, None)?;
+            self.retry_outside(&id, hash)?;
         }
         self.reject_if_moving(&id)?;
         let h = self.find(hash).ok_or_else(EngineError::not_found)?;
@@ -722,6 +733,10 @@ impl MaglevEngine {
                 longer_saved_file_error()
             });
         }
+        // The record of these goes with the check below. Missing files that were asked about are answered by it.
+        let had = if picked { Vec::new() } else { files_with_data(&self.session_dir, id, h.output_folder()) };
+        self.meta.lock().update(id, |m| super::gate::remember_had(m, had));
+        self.save_meta();
         // Let any old checksum writer finish before invalidating its fast resume data.
         while !Session::recheck_ready(h) {
             tokio::time::sleep(Duration::from_millis(100)).await;

@@ -25,6 +25,29 @@ pub struct FileStamp {
     pub mtime_ms: i64,
 }
 
+/// How much older than Maglev saw it a file's date can be after a card was pulled out: Android writes the newest date to a
+/// card up to half a minute late, and FAT keeps only every second one.
+const DATE_LATE_MS: i64 = 37_000;
+/// FAT rounds a date down to two seconds.
+const DATE_STEP_MS: i64 = 2_000;
+/// How long after the last saved look Maglev may have written on. A look is due every ten seconds and is saved within
+/// thirty.
+const WRITES_ON_MS: i64 = 45_000;
+
+/// Is this the file Maglev wrote last? Asked of a file with no checked piece, after its card was out. `mark` is its size and
+/// date as of the last look that found a change, `seen_ms` the last look at all, `closed_ms` when Maglev knew that the folder
+/// was closed. Anything Maglev can't recognise is somebody else's. The inode is no help: FAT has none, and Android's own
+/// view of a card makes them up anew.
+pub fn is_own(now: &FileStamp, mark: Option<&FileStamp>, seen_ms: i64, closed_ms: i64, len: u64) -> bool {
+    let Some(mark) = mark else { return false };
+    if now.mtime_ms <= 0 || now.size < mark.size || now.size > len {
+        return false;
+    }
+    let until = if closed_ms > seen_ms { closed_ms.min(seen_ms + WRITES_ON_MS) } else { seen_ms + WRITES_ON_MS };
+    (mark.mtime_ms - DATE_LATE_MS..=mark.mtime_ms).contains(&now.mtime_ms)
+        || (seen_ms - DATE_STEP_MS..=until).contains(&now.mtime_ms)
+}
+
 /// What a look at one path found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OnDisk {
@@ -266,6 +289,7 @@ pub fn start_missing_recheck(m: &mut TorrentMeta) -> bool {
     }
     m.health = None;
     m.lost_files.clear();
+    m.had.clear();
     m.missing.clear();
     release_for_download(m);
     true
@@ -441,6 +465,29 @@ pub fn lost_while_closed(files: &[StartFile], bitfield: &[u8], bitfield_ok: bool
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_the_size_and_date_maglev_wrote_last_make_a_file_its_own() {
+        let at = |size, mtime_ms| FileStamp { size, mtime_ms };
+        let mark = at(100, 1_000_001_500);
+        let own = |now: FileStamp| is_own(&now, Some(&mark), 1_000_300_000, 1_000_310_000, 100);
+        assert!(own(mark));
+        assert!(own(at(100, 1_000_000_000)), "FAT rounds down to two seconds");
+        assert!(own(at(100, 999_970_000)), "the last date never reached the card");
+        assert!(own(at(100, 1_000_309_000)), "written between the last look and the pull");
+        assert!(own(at(100, 1_000_298_000)));
+        assert!(!own(at(100, 1_000_310_001)), "written after the card went");
+        assert!(!own(at(100, 1_000_100_000)), "Maglev looked after that and saw another date");
+        assert!(!own(at(100, 1_000_001_501)));
+        assert!(!own(at(99, 1_000_001_500)) && !own(at(101, 1_000_001_500)));
+        assert!(!own(at(100, 0)), "a date nobody can read");
+        assert!(!is_own(&mark, None, 1_000_300_000, 0, 100), "never seen by Maglev");
+        // Nobody could tell when the card went: Maglev was ended with it, and starts with the card in.
+        assert!(is_own(&at(100, 1_000_345_000), Some(&mark), 1_000_300_000, 0, 100));
+        assert!(!is_own(&at(100, 1_000_345_001), Some(&mark), 1_000_300_000, 0, 100));
+        // One that grew since is Maglev's too, up to its full length.
+        assert!(is_own(&at(80, 1_000_301_000), Some(&at(50, 1_000_001_500)), 1_000_300_000, 0, 100));
+    }
+
     #[test]
     fn files_deleted_while_closed_are_the_absent_ones_with_verified_pieces() {
         let stamp = OnDisk::Present(FileStamp { size: 1, mtime_ms: 0 });

@@ -238,6 +238,15 @@ impl MaglevEngine {
         if !waits_for_storage(m) {
             return;
         }
+        if let Some(e) = m.last_error.clone().filter(|_| !waits_for_access(m)) {
+            // The folder is there and refused the load. It is tried again, and the row says what is wrong.
+            row.state = TorrentState::Error;
+            row.health = None;
+            row.paused_by = None;
+            row.resolving_secs = None;
+            row.error = Some(e);
+            return;
+        }
         row.state = TorrentState::Paused;
         row.paused_by = m.paused_by.clone().or_else(|| m.health.clone());
         row.resolving_secs = None;

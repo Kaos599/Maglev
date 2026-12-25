@@ -4852,6 +4852,9 @@ fn a_card_pulled_during_a_download_asks_nothing_when_it_is_back() {
     let mut half = vec![0u8; 16_384];
     half[..4096].fill(2);
     std::fs::write(show.join("b.bin"), &half).unwrap();
+    // Maglev looks at what it wrote every few seconds.
+    engine.mark_own_files();
+    assert!(engine.meta.lock().get(&id).unwrap().own.contains_key(&1));
     card.pull();
     stop_with_an_error(&engine, &id);
     // Android tells about the card twice.
@@ -4967,8 +4970,12 @@ fn start_without_the_card(
     saved.update(id, change).unwrap();
     saved.save().unwrap();
     card.pull();
+    // Nothing can be made where a card was, as on a phone.
+    let mode = |m: u32| std::fs::set_permissions(base.join("cards"), std::os::unix::fs::PermissionsExt::from_mode(m)).unwrap();
+    mode(0o555);
     let engine = start_again(base);
     until_row(&engine, id, "waits", |r| r["health"] == HEALTH_STORAGE_UNAVAILABLE);
+    mode(0o755);
     engine
 }
 
@@ -5012,6 +5019,32 @@ fn a_file_put_at_an_unfinished_name_while_the_card_was_out_is_asked_about() {
         until_row(&engine, &id, "asks", |r| r["health"] == HEALTH_FILES_MISMATCH);
         assert_eq!(engine.meta.lock().get(&id).unwrap().mismatch, vec![2]);
         assert_eq!(std::fs::read(show.join("c.bin")).unwrap(), vec![99u8; 16_384]);
+        engine.shutdown().unwrap();
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+// The card went during a reading, which had already deleted the record of checked pieces. A film moved off it since then
+// is asked about, whether the card is in when Maglev starts or not.
+#[test]
+fn a_film_deleted_after_a_reading_was_cut_off_is_asked_about() {
+    for card_in in [false, true] {
+        let (engine, base, card, id, show) = on_a_card(if card_in { "card-cut-in" } else { "card-cut-out" });
+        let record = base.join("session").join(format!("{id}.bitv"));
+        let mut engine = start_without_the_card(engine, &base, &card, &id, |m| {
+            std::fs::remove_file(&record).unwrap();
+            m.had = vec![0];
+        });
+        card.put_back();
+        std::fs::remove_file(show.join("a.bin")).unwrap();
+        if card_in {
+            engine.shutdown().unwrap();
+            drop(engine);
+            engine = start_again(&base);
+        }
+        engine.set_health(&id, "").unwrap();
+        until_row(&engine, &id, "asks", |r| r["health"] == HEALTH_FILES_MISSING);
+        assert!(!show.join("a.bin").exists(), "never made again without an answer");
         engine.shutdown().unwrap();
         let _ = std::fs::remove_dir_all(&base);
     }

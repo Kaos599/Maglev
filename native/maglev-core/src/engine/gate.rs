@@ -38,10 +38,25 @@ pub(super) fn judge_gate(
     v
 }
 
+/// Adds files to those a check has to be asked about. The list is never replaced: a file can be on it that nothing else
+/// remembers, because a check deletes the record of checked pieces before it reads.
+pub(super) fn add_to_gate(m: &mut TorrentMeta, files: impl IntoIterator<Item = u32>) {
+    m.gate.extend(files);
+    m.gate.sort_unstable();
+    m.gate.dedup();
+}
+
+/// Keeps which files had checked pieces, before a reading that deletes the record of them (`TorrentMeta::had`).
+pub(super) fn remember_had(m: &mut TorrentMeta, files: impl IntoIterator<Item = u32>) {
+    m.had.extend(files);
+    m.had.sort_unstable();
+    m.had.dedup();
+}
+
 /// By torrent: the gate that is looked at, and the verdict once there is one.
 pub(super) type GateLooks = Arc<Mutex<HashMap<String, (Vec<u32>, Option<GateVerdict>)>>>;
 
-/// How long a pass waits for files to be read. A big file of zeros is read to its end, which takes minutes on a card: the
+/// How long a pass waits for files to be read, for all torrents together. A big file of zeros is read to its end, which takes minutes on a card: the
 /// pass goes on without that torrent then, and a later one finds the verdict.
 const GATE_WAIT: Duration = Duration::from_millis(300);
 
@@ -69,7 +84,7 @@ impl MaglevEngine {
 
     /// The verdict on a gate, or `None` while its files are still being read.
     async fn look_for_gate(
-        &self, id: &str, gate: &[u32], verified: Vec<u64>, lengths: Vec<u64>, paths: Vec<PathBuf>,
+        &self, id: &str, gate: &[u32], verified: Vec<u64>, lengths: Vec<u64>, paths: Vec<PathBuf>, until: Instant,
     ) -> Option<GateVerdict> {
         let length = move |i: u32| lengths.get(i as usize).copied().unwrap_or(0);
         if gate.iter().all(|i| verified.get(*i as usize).copied().unwrap_or(0) > 0) {
@@ -96,7 +111,7 @@ impl MaglevEngine {
                 look.1 = Some(verdict);
             }
         });
-        match tokio::time::timeout(GATE_WAIT, reading).await {
+        match tokio::time::timeout(until.saturating_duration_since(Instant::now()), reading).await {
             Ok(Ok(())) => take(&mut self.gate_looks.lock()),
             Ok(Err(_)) => {
                 self.gate_looks.lock().remove(id);
@@ -118,6 +133,12 @@ impl MaglevEngine {
         // Sample after taking the handle snapshot. Anything still being added stays
         // visible to metadata cleanup, but neither file checks nor rules may start it.
         let mut waiting: HashSet<String> = self.admitting.lock().keys().cloned().collect();
+        let until = Instant::now() + GATE_WAIT;
+        if !self.gate_looks.lock().is_empty() {
+            // The same torrent added again is looked at anew.
+            let there: HashSet<String> = handles.iter().map(|h| h.info_hash().as_string()).collect();
+            self.gate_looks.lock().retain(|id, _| there.contains(id));
+        }
         {
             let meta = self.meta.lock();
             for h in handles {
@@ -136,15 +157,16 @@ impl MaglevEngine {
                 waiting.insert(id);
                 continue;
             }
-            let Some((gate, check_first, closed)) =
-                self.meta.lock().get(&id).map(|m| (m.gate.clone(), m.check_first, waits_for_storage(m)))
-            else {
+            let Some((gate, check_first, closed)) = self.meta.lock().get(&id).map(|m| {
+                // A reading that could not begin has judged nothing. Retry begins it again.
+                (m.gate.clone(), m.check_first, waits_for_storage(m) || (m.check_first && m.last_error.is_some()))
+            }) else {
                 continue;
             };
             if gate.is_empty() && !check_first {
                 continue;
             }
-            // Its files can't be judged in a folder that is closed for now.
+            // Its files can't be judged in a folder that is closed for now, or that refused the reading.
             if closed {
                 waiting.insert(id);
                 continue;
@@ -167,7 +189,7 @@ impl MaglevEngine {
                 .unwrap_or_default();
             let of = included_file_count(h);
             let paths: Vec<PathBuf> = files.iter().map(|f| folder.join(&f.0)).collect();
-            let Some(verdict) = self.look_for_gate(&id, &gate, stats.file_progress, files.into_iter().map(|f| f.1).collect(), paths.clone()).await else {
+            let Some(verdict) = self.look_for_gate(&id, &gate, stats.file_progress, files.into_iter().map(|f| f.1).collect(), paths.clone(), until).await else {
                 waiting.insert(id);
                 continue;
             };
@@ -200,6 +222,7 @@ impl MaglevEngine {
         meta.update(&id, |m| {
             m.gate.clear();
             m.check_first = false;
+            m.had.clear();
             m.ready = Some(ReadyFiles { ready: verdict.ready, of });
             // Joined with another app's files a take-over left (set at the add), so one answer covers both.
             m.mismatch.extend(verdict.mismatch.iter().copied());

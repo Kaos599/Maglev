@@ -116,13 +116,25 @@ pub struct TorrentMeta {
     /// on, across restarts: a file that has turned up or changed by then is asked about before anything is written.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub closed_files: Option<std::collections::BTreeMap<u32, crate::file_health::FileStamp>>,
-    /// When `closed_files` was taken.
+    /// When `closed_files` was taken, or Maglev found the folder closed.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub closed_at_ms: i64,
     /// The folder is open again and the files are being read, which decides what is asked. Until that has ended with the
     /// folder open all the way, nothing is started and no file is judged.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub check_first: bool,
+    /// Files that had checked pieces when a reading began. librqbit deletes its record of them first, so without this a
+    /// file deleted after a reading that was cut off would be downloaded again unasked. Gone once a check has ended.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub had: Vec<u32>,
+    /// Size and date of each unfinished file as Maglev wrote it last (`file_health::is_own`), and when Maglev last looked.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub own: std::collections::BTreeMap<u32, crate::file_health::FileStamp>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub own_seen_ms: i64,
+    /// The `health` a wait at the start of Maglev took the place of. It is back once the torrent is loaded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag_before: Option<String>,
     /// The torrent's name, for its row while Android refuses its files and it can't be loaded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub saved_name: Option<String>,

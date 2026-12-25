@@ -695,7 +695,7 @@ impl MaglevEngine {
             std::thread::sleep(super::health::LOOK_AGAIN);
             lost = lost_of(&self.session_dir, id, &row);
         }
-        let had = files_with_data(&self.session_dir, id, &folder);
+        let there = files_there(&self.session_dir, id, &folder);
         if let Some(why) = closed() {
             self.still_waits(id, why, None);
             return Ok(LetGo::Waits(why));
@@ -703,15 +703,40 @@ impl MaglevEngine {
         if crate::folder_access::stay_of(&folder) != stay {
             return Ok(LetGo::NotYet);
         }
+        // Saved before the load, which can delete the record they come from. A file with nothing of the torrent in it is
+        // Maglev's only when it knows it again.
+        let only = saved_selection(&self.session_dir, id);
+        let ticked = |i: &u32| only.as_ref().is_none_or(|o| o.contains(&(*i as usize)));
+        let had: Vec<u32> = there.iter().filter(|f| f.had).map(|f| f.index).collect();
+        let look: Vec<u32> = there.iter()
+            .filter(|f| f.stamp.size > 0
+                && (f.had || !crate::file_health::is_own(&f.stamp, row.own.get(&f.index), row.own_seen_ms, row.closed_at_ms, f.len)))
+            .map(|f| f.index)
+            .filter(|i| ticked(i))
+            .collect();
+        let waited = waits_for_storage(&row);
+        self.gate_looks.lock().remove(id);
+        self.meta.lock().update(id, |m| {
+            super::gate::add_to_gate(m, look);
+            super::gate::remember_had(m, had);
+        });
+        self.save_meta();
         // The wait stays on the row until the torrent is loaded, so that nothing starts it before its question is there.
         if let Err(e) = self.retry_saved_keeping(id, hash, !lost.is_empty()) {
             if let Some(why) = closed() {
                 self.still_waits(id, why, None);
                 return Ok(LetGo::Waits(why));
             }
+            let longer = e.message == super::control::longer_saved_file_error().message;
+            // The folder said no. It may not in a moment, so the wait goes on, and the row says why.
+            if !longer && (matches!(e.code, ErrorCode::DiskFull | ErrorCode::Permission) || e.message == folder_error().message) {
+                self.meta.lock().update(id, |m| m.last_error = Some(ErrorInfo { code: e.code, message: e.message.clone() }));
+                self.save_meta();
+                return Err(e);
+            }
             // Both are about the torrent itself. Anything else has it for a moment, and it is asked about again.
-            if !matches!(e.code, ErrorCode::MetadataTimeout | ErrorCode::Permission) {
-                return Ok(LetGo::NotYet);
+            if !waited || !matches!(e.code, ErrorCode::MetadataTimeout | ErrorCode::Permission) {
+                return if waited { Ok(LetGo::NotYet) } else { Err(e) };
             }
             self.meta.lock().update(id, |m| {
                 m.health = None;
@@ -724,16 +749,20 @@ impl MaglevEngine {
             self.save_meta();
             return Err(e);
         }
-        let only = self.find(hash).and_then(|h| h.only_files());
-        let had: Vec<u32> = had.into_iter().filter(|i| only.as_ref().is_none_or(|o| o.contains(&(*i as usize)))).collect();
         self.read_in.lock().insert(id.to_string(), stay);
         self.meta.lock().update(id, |m| {
             m.access_off = false;
             m.closed_files = None;
-            if lost.is_empty() {
-                m.health = None;
+            m.last_error = None;
+            // What it said before the wait, or says now if it did not wait.
+            let tag = m.tag_before.take().or_else(|| m.health.take().filter(|_| !waited));
+            if lost.is_empty() || matches!(tag.as_deref(), Some(HEALTH_FILES_MISMATCH | HEALTH_FILES_FOREIGN)) {
+                m.lost_files = lost;
+                m.health = tag;
                 m.check_first = true;
-                m.gate = had;
+                if m.health.is_some() && m.paused_by.as_deref() == Some(HEALTH_STORAGE_UNAVAILABLE) {
+                    m.paused_by = m.health.clone();
+                }
             } else {
                 m.health = Some(HEALTH_FILES_MISSING.to_string());
                 grow_missing(m, &lost);

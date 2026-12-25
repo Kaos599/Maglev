@@ -55,10 +55,18 @@ impl MaglevEngine {
                 // The file health scan runs on its own thread, outside the tick lock, because fixing a torrent can
                 // mean a recheck. Not awaited; while one still runs, the next is skipped before it takes a thread
                 // (`scan_file_health` also refuses to overlap itself).
+                if passes % MARK_EVERY_PASSES == 0 && !me.marking.swap(true, Ordering::SeqCst) {
+                    let e = me.clone();
+                    drop(handle.spawn_blocking(move || {
+                        let _reset = ScanReset(&e.marking);
+                        e.mark_own_files();
+                    }));
+                }
                 if passes % FILE_SCAN_EVERY_PASSES == 0 && !me.scanning.load(Ordering::SeqCst) {
                     let e = me.clone();
                     drop(off_workers(&handle, move || async move {
                         e.settle_move_ons();
+                        e.settle_failed_loads();
                         e.scan_file_health().await;
                     }));
                 }

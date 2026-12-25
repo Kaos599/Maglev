@@ -105,6 +105,8 @@ const SOFT_SAVE_INTERVAL: Duration = Duration::from_secs(30);
 const ORPHAN_GRACE_SECS: i64 = 180;
 /// The file health scan runs every this many one-second passes.
 const FILE_SCAN_EVERY_PASSES: u64 = 30;
+/// Passes between two looks at the size and date of the files Maglev is writing (`file_health::is_own` counts on it).
+const MARK_EVERY_PASSES: u64 = 10;
 
 /// Clears the "a scan is running" flag when the scan ends, however it ends.
 struct ScanReset<'a>(&'a AtomicBool);
@@ -613,6 +615,11 @@ pub struct MaglevEngine {
     takeovers: Mutex<HashMap<String, Arc<takeover::TakeoverRun>>>,
     /// Torrents whose files are read again because their folder was closed: the stay of the card the reading began in.
     read_in: Mutex<HashMap<String, crate::folder_access::Stay>>,
+    /// The stay of the card in which a torrent's files were last seen as Maglev's own (`mark_own_files`).
+    own_in: Mutex<HashMap<String, crate::folder_access::Stay>>,
+    /// True while the files are looked at for their marks, and while failed loads are tried again.
+    marking: AtomicBool,
+    reloading: AtomicBool,
     /// Files being read for a gate, outside every lock, and what was found.
     gate_looks: gate::GateLooks,
 }
@@ -864,7 +871,9 @@ fn lost_in(session_dir: &Path, one: Option<&str>, row: impl Fn(&str) -> Option<T
         }
         let Some(m) = row(&id) else { continue };
         // A question that a closed folder has put off is still open.
-        let known_missing = m.health.as_deref() == Some(HEALTH_FILES_MISSING) || (waits_for_storage(&m) && !m.lost_files.is_empty());
+        let known_missing = m.health.as_deref() == Some(HEALTH_FILES_MISSING) || (waits_for_storage(&m) && !m.lost_files.is_empty()) || !m.had.is_empty();
+        // Files that had data before a reading that was cut off are no longer in the record either.
+        let counted: Vec<u32> = m.lost_files.iter().chain(&m.had).copied().collect();
         if m.max_progress_bytes == 0 && !known_missing {
             continue;
         }
@@ -893,7 +902,7 @@ fn lost_in(session_dir: &Path, one: Option<&str>, row: impl Fn(&str) -> Option<T
             })
             .filter(|(i, fd)| {
                 may_have_had_data(&bitfield, bitfield_ok, fd.pieces.clone())
-                    || (known_missing && m.lost_files.contains(&(*i as u32)))
+                    || (known_missing && counted.contains(&(*i as u32)))
             })
             .map(|(i, fd)| (i as u32, fd.pieces.clone(), folder.join(fd.details.filename.to_pathbuf())))
             .collect();
@@ -919,7 +928,7 @@ fn lost_in(session_dir: &Path, one: Option<&str>, row: impl Fn(&str) -> Option<T
         // Files an earlier run already found gone had their pieces cleared by that run's check, so the
         // bitfield no longer shows them; they are still gone until the user chooses.
         if known_missing {
-            for i in &m.lost_files {
+            for i in &counted {
                 let absent = files.iter().any(|f| f.index == *i && f.on_disk == OnDisk::Absent);
                 if absent && !lost.contains(i) {
                     lost.push(*i);
@@ -937,18 +946,54 @@ fn lost_in(session_dir: &Path, one: Option<&str>, row: impl Fn(&str) -> Option<T
 /// The files that the saved record of checked pieces gives bytes of the torrent, and that are there. Empty when the record
 /// is not whole: then nobody can say.
 fn files_with_data(session_dir: &Path, id: &str, folder: &Path) -> Vec<u32> {
+    files_there(session_dir, id, folder).into_iter().filter(|f| f.had).map(|f| f.index).collect()
+}
+
+/// The files ticked in a saved torrent, or `None` for all of them.
+fn saved_selection(session_dir: &Path, id: &str) -> Option<Vec<usize>> {
+    let db: serde_json::Value = serde_json::from_slice(&std::fs::read(session_dir.join("session.json")).ok()?).ok()?;
+    let row = db.get("torrents")?.as_object()?.values().find(|st| {
+        st.get("info_hash").and_then(|v| v.as_str()).is_some_and(|hash| hash.eq_ignore_ascii_case(id))
+    })?;
+    serde_json::from_value(row.get("only_files")?.clone()).ok()
+}
+
+/// Whether the saved `.torrent` of a torrent can be read, so that a load that failed failed at its folder.
+fn saved_torrent_reads(session_dir: &Path, id: &str) -> bool {
+    std::fs::read(session_dir.join(format!("{id}.torrent"))).is_ok_and(|bytes| librqbit::torrent_from_bytes(&bytes).is_ok())
+}
+
+/// The folder refused a torrent's files for no reason that has words of its own.
+fn folder_error() -> EngineError {
+    let (code, message) = classify_runtime_error("");
+    EngineError::new(code, message)
+}
+
+/// A file of a saved torrent that is in its folder.
+struct There {
+    index: u32,
+    len: u64,
+    stamp: crate::file_health::FileStamp,
+    /// The saved record gives it bytes of the torrent.
+    had: bool,
+}
+
+fn files_there(session_dir: &Path, id: &str, folder: &Path) -> Vec<There> {
     let bits = std::fs::read(session_dir.join(format!("{id}.bitv"))).unwrap_or_default();
     let Ok(bytes) = std::fs::read(session_dir.join(format!("{id}.torrent"))) else { return Vec::new() };
     let Ok(t) = librqbit::torrent_from_bytes(&bytes) else { return Vec::new() };
     let Ok(info) = t.info.data.validate() else { return Vec::new() };
-    if !bitfield_complete(&bits, info.iter_file_details_ext().map(|fd| fd.pieces.end).max().unwrap_or(0)) {
-        return Vec::new();
-    }
+    let whole = bitfield_complete(&bits, info.iter_file_details_ext().map(|fd| fd.pieces.end).max().unwrap_or(0));
     info.iter_file_details_ext()
         .enumerate()
-        .filter(|(_, fd)| !fd.details.attrs().padding && fd.details.len > 0 && may_have_had_data(&bits, true, fd.pieces.clone()))
-        .filter(|(_, fd)| matches!(stat_path(&folder.join(fd.details.filename.to_pathbuf())), OnDisk::Present(_)))
-        .map(|(i, _)| i as u32)
+        .filter(|(_, fd)| !fd.details.attrs().padding && fd.details.len > 0)
+        .filter_map(|(i, fd)| match stat_path(&folder.join(fd.details.filename.to_pathbuf())) {
+            OnDisk::Present(stamp) => Some(There {
+                index: i as u32, len: fd.details.len, stamp,
+                had: whole && may_have_had_data(&bits, true, fd.pieces.clone()),
+            }),
+            _ => None,
+        })
         .collect()
 }
 
@@ -1043,6 +1088,10 @@ fn hold_for_storage(m: &mut TorrentMeta, why: Shut) {
 /// What an earlier wait noted says nothing about a new one.
 fn forget_closed(m: &mut TorrentMeta) {
     m.closed_files = None;
+    // Maglev has written nothing since the earliest of these.
+    if m.closed_at_ms <= m.own_seen_ms {
+        m.closed_at_ms = now_ms();
+    }
     if m.health.as_deref() != Some(HEALTH_FILES_MISSING) {
         m.lost_files.clear();
     }
@@ -1262,24 +1311,34 @@ impl MaglevEngine {
                 hold.insert(*hash);
             }
             meta.update(id, |m| {
-                // A torrent that already waits for a choice keeps it.
-                if m.health.as_deref().is_none_or(|h| [HEALTH_FILES_MISSING, HEALTH_STORAGE_FULL, HEALTH_STORAGE_UNAVAILABLE].contains(&h)) {
-                    // Files already found gone are asked about again once the folder is open.
-                    if !waits_for_storage(m) {
-                        forget_closed(m);
+                let waited = waits_for_storage(m);
+                // Files already found gone are asked about again once the folder is open.
+                if !waited {
+                    forget_closed(m);
+                    // Whatever else it says, it can't be loaded before the folder is open, and only a torrent that waits is
+                    // let go then. An open question is back after that.
+                    if m.health.as_deref().is_some_and(|h| ![HEALTH_FILES_MISSING, HEALTH_STORAGE_FULL].contains(&h)) {
+                        m.tag_before = m.health.take();
                     }
-                    m.health = Some(HEALTH_STORAGE_UNAVAILABLE.to_string());
-                    m.access_off = *why == Shut::Access;
-                    // A refused write before this start must not keep it stopped once the folder opens.
-                    if m.last_error.as_ref().is_some_and(|e| e.code == ErrorCode::Permission) {
-                        m.last_error = None;
-                    }
+                }
+                m.health = Some(HEALTH_STORAGE_UNAVAILABLE.to_string());
+                m.access_off = *why == Shut::Access;
+                // A refused write or load before this start must not keep it stopped once the folder opens.
+                if m.last_error.as_ref().is_some_and(|e| e.code == ErrorCode::Permission) || waited || m.tag_before.is_some() {
+                    m.last_error = None;
                 }
                 if m.paused_by.is_none() {
                     m.paused_by = Some(HEALTH_STORAGE_UNAVAILABLE.to_string());
                 }
                 m.queued = false;
             });
+        }
+        // The folder is open again for these, so they are loaded now, with the question the wait had covered.
+        for (id, row) in meta.data.torrents.iter_mut() {
+            if row.tag_before.is_some() && !waits_for_storage(row) && !waiting.iter().any(|(w, ..)| w == id) {
+                let tag = row.tag_before.take();
+                row.health = row.health.take().or(tag);
+            }
         }
         let mut lost = lost_while_closed_all(&session_dir, &meta);
         lost.retain(|(id, ..)| !waiting.iter().any(|(w, ..)| w == id));
@@ -1490,6 +1549,9 @@ impl MaglevEngine {
             peer_diag: Mutex::new(Default::default()),
             takeovers: Mutex::new(HashMap::new()),
             read_in: Mutex::new(HashMap::new()),
+            own_in: Mutex::new(HashMap::new()),
+            marking: AtomicBool::new(false),
+            reloading: AtomicBool::new(false),
             gate_looks: Arc::default(),
         });
 

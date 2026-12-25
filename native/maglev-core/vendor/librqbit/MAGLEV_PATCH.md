@@ -580,6 +580,10 @@ them, whatever is asked of the torrent, so the storage itself refuses.
 
 Tests (in maglev-core): `engine::move_on::tests::files_taken_without_proof_*`.
 
+## A check that was cut off (forget_checked)
+
+`forget_checked` in `torrent_state/mod.rs` also takes a torrent whose initial check a pause ended. Its files were opened before the folder closed, so `check_again` opens them anew and reads from the start.
+
 ## Files that aren't Maglev's (hunk 36)
 
 Why: a file the user left out of a torrent can be their own. A piece that a wanted file shares with it was written into it,

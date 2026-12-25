@@ -496,6 +496,12 @@ impl ManagedTorrent {
     /// What was checked before no longer counts: the next start reads every piece again.
     pub(crate) fn forget_checked(&self) -> anyhow::Result<()> {
         let mut g = self.locked.write();
+        // A check that a pause cut off stays here, with files it opened before the folder was closed.
+        let cut_off = matches!(&g.state, ManagedTorrentState::Initializing(check) if check.try_start_check());
+        if cut_off {
+            g.state = ManagedTorrentState::Error(anyhow::anyhow!("to be checked again"));
+            return Ok(());
+        }
         match &g.state {
             ManagedTorrentState::Paused(_) => g.state = ManagedTorrentState::Error(anyhow::anyhow!("to be checked again")),
             ManagedTorrentState::Error(_) => {}
