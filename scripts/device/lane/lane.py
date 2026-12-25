@@ -8593,7 +8593,7 @@ def access_taken(run):
     peers = HalfPeers(run.server, 'one-taken.bin', body, 1500 * KB)
     f = run.server.add('one-taken-link.bin', 60 * MB, rate=1 * MB)
     # The part file carries the name too; the notes beside it may change, the bytes may not.
-    sizes = lambda name: sorted(p.sh('su 0 stat -c %s ' + shlex.quote(path)).strip() + ' ' + path for path in found_in(p, OWN, name + '*') if '.json' not in path)
+    sums = lambda name: sorted(p.sh('su 0 sha256sum ' + shlex.quote(path), timeout=120).strip() for path in found_in(p, OWN, name + '*') if '.json' not in path)
     p.ready()
     p.action('add_torrent', {'source': peers.link}, must=False)
     p.add_link(run.server.url(f))
@@ -8601,8 +8601,8 @@ def access_taken(run):
     p.wait(lambda: peers.sent > 30 * MB, 90, 'a quarter of the torrent')
     take_all_files(p)
     time.sleep(5)
-    held = {name: sizes(name) for name in ('one-taken.bin', 'one-taken-link.bin')}
-    run.check(all(held.values()), 'both files are in the picked folder when the access goes', str(held))
+    held = {name: sums(name) for name in ('one-taken.bin', 'one-taken-link.bin')}
+    run.check(all(held.values()) and all(re.match('[0-9a-f]{64} ', s) for got in held.values() for s in got), 'both files are in the picked folder when the access goes', str(held))
     p.launch()
     given = peers.sent
     time.sleep(25)
@@ -8615,7 +8615,8 @@ def access_taken(run):
         run.check(code == 'ALL_FILES_ACCESS_OFF', '%s says that it needs the access' % name, brief(d) if d else None)
         run.check((d or {}).get('state') not in ('ERROR', 'error'), '%s waits and has not failed' % name)
     run.check(peers.sent - given < 2 * MB, 'nothing is fetched again meanwhile', '%d KB' % ((peers.sent - given) // KB))
-    run.check({name: sizes(name) for name in held} == held, 'both files are untouched', str(held))
+    now = {name: sums(name) for name in held}
+    run.check(now == held, 'every byte of both files is as it was', '%s, before %s' % (now, held))
     p.all_files()
     p.launch()
     p.wait(lambda: sha_in(p, OWN, 'one-taken.bin') == hashlib.sha256(body).hexdigest(), 180, 'whole torrent after the access came back', every=4)
@@ -8714,6 +8715,14 @@ def moving_on(run):
             left = found_in(p, STAGED, name)
             run.check(not left, 'the first copy is gone: ' + name, left)
             whole_in(run, OWN, name, want[name], 'the saved copy is whole: ' + name)
+        left = staged_kb(p)
+        run.check(40 * 1024 <= left <= 42 * 1024, 'only the copy of the changed one takes room in Maglev\'s own folder', '%d KB' % left)
+        # Android gives the room back a little after a delete, and not while a process has the file open.
+        give_back = lambda: p.sh('sync') is not None and free_bytes(p) - before > 0.9 * 240 * MB
+        try:
+            p.wait(give_back, 60, 'the space of the first copies', every=5)
+        except Failed as e:
+            run.note(str(e))
         grown = free_bytes(p) - before
         run.check(grown > 0.9 * 240 * MB, 'the space is free again', '%d MB of 240 MB' % (grown // MB))
         # A new process has only the saved copy to share from, and each peer asks again when it connects anew.
@@ -8729,6 +8738,7 @@ def moving_on(run):
                 run.note(str(e))
             run.check(peers[name].got > got[name] and not peers[name].bad, 'it shares from the saved copy: ' + name,
                       '%d KB, %d wrong' % ((peers[name].got - got[name]) // KB, peers[name].bad))
+            whole_in(run, OWN, name, want[name], 'and is still whole after it: ' + name)
         run.check(sha_in(p, OWN, 'on-changed.bin') == theirs, 'the changed copy is left as it is')
         run.check(sha_in(p, STAGED, 'on-changed.bin') == want['on-changed.bin'], 'the first copy of the changed one stays')
         rows = {name: p.row(name=name) for name in size}
