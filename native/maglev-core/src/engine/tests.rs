@@ -4259,6 +4259,7 @@ fn startup_restore_confirm_recheck_cleanup_respects_storage() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+mod card_stay;
 mod move_files;
 mod recheck_publication;
 mod skipped_files;
@@ -4916,7 +4917,12 @@ fn a_check_the_card_left_is_done_again() {
     });
     engine.read_in.lock().insert(id.clone(), Some((0, 0, 0)));
     engine.run(OP_TIMEOUT, engine.tick()).unwrap();
-    assert_eq!(engine.meta.lock().get(&id).unwrap().health.as_deref(), Some(HEALTH_STORAGE_UNAVAILABLE), "it waits again");
+    {
+        let meta = engine.meta.lock();
+        let row = meta.get(&id).unwrap();
+        assert_eq!(row.health, None, "the card is in, so nobody is told that it is missing");
+        assert!(row.check_first && row.gate == vec![0], "nothing is judged by what was read");
+    }
     engine.set_health(&id, "").unwrap();
     until_row(&engine, &id, "goes on", |r| r["health"].is_null() && r["state"] == "DOWNLOADING");
     engine.shutdown().unwrap();

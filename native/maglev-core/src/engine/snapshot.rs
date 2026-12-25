@@ -10,21 +10,31 @@ impl MaglevEngine {
         let rq = rq_state(stats);
         let error = if let Some(e) = &m.last_error {
             Some(e.clone())
-        } else if rq == RqState::Error && m.health.as_deref() != Some(HEALTH_STORAGE_FULL) && !waits_for_storage(m) {
-            // A full disk is a health state, not an error, and so is a folder that is closed for now.
+        } else if rq == RqState::Error && m.health.as_deref() != Some(HEALTH_STORAGE_FULL) && !waits_for_storage(m) && !self.reads_anew_soon(id, h, m) {
+            // A full disk is a health state, not an error, and so is a folder that is closed for now. A reading that the card
+            // left in the middle begins again by itself.
             let (code, message) = classify_runtime_error(stats.error.as_deref().unwrap_or(""));
             Some(ErrorInfo { code, message })
         } else {
             None
         };
-        let state = derive_state(StateInputs {
-            rq,
-            finished,
-            paused_by: m.paused_by.as_deref(),
-            queued: m.queued,
-            has_error: error.is_some(),
-            resolving: false,
-        });
+        // The wait for a folder is over and the files are being read, so the row says that, not that a card is missing.
+        let reading = error.is_none()
+            && super::gate::to_be_read(m)
+            && m.paused_by.as_deref().is_none_or(|t| t == HEALTH_STORAGE_UNAVAILABLE);
+        let paused_by = m.paused_by.clone().filter(|_| !reading);
+        let state = if reading {
+            TorrentState::Checking
+        } else {
+            derive_state(StateInputs {
+                rq,
+                finished,
+                paused_by: paused_by.as_deref(),
+                queued: m.queued,
+                has_error: error.is_some(),
+                resolving: false,
+            })
+        };
         // It waits, and is no failed torrent, so this comes after the state.
         let error = if waits_for_access(m) {
             let e = access_off_error();
@@ -95,7 +105,7 @@ impl MaglevEngine {
             id: id.to_string(),
             name: h.name().unwrap_or_else(|| "Unnamed torrent".to_string()),
             state,
-            paused_by: m.paused_by.clone(),
+            paused_by,
             // The finished edge never fires while files are missing.
             finished: finished && m.health.as_deref() != Some(HEALTH_FILES_MISSING),
             progress_bytes,

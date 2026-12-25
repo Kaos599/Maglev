@@ -251,8 +251,14 @@ impl MaglevEngine {
     fn resume_with(self: &Arc<Self>, id: &str, allow: bool) -> Result<Admitted, EngineError> {
         let (id, hash) = Self::parse_id(id)?;
         self.wait_for_reading(&id, hash);
-        if self.meta.lock().get(&id).is_some_and(waits_for_storage) {
+        let reads = |m: &TorrentMeta| self.find(hash).is_some_and(|h| self.reads_anew_soon(&id, &h, m));
+        let waits = self.meta.lock().get(&id).filter(|&m| waits_for_storage(m) || reads(m)).map(|m| m.user_gen);
+        if let Some(tapped) = waits {
             let went = self.let_go(&id, hash)?;
+            // That can take seconds. A Pause tapped meanwhile is the later word.
+            if self.meta.lock().get(&id).is_some_and(|m| m.user_gen != tapped && m.paused_by.as_deref() == Some(PAUSED_BY_USER)) {
+                return Ok(Admitted::GO);
+            }
             // You asked for it, so it goes on by itself: once the folder opens, or once its files have been read.
             let reading = self.meta.lock().update(&id, |m| {
                 // A question about its files is answered first, so a tap on Resume is refused below like any other.

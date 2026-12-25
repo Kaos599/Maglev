@@ -26,8 +26,11 @@ object StorageHealthDriver {
     private var lastFreePollAt = 0L
     private var lastMountCheckAt = 0L
     private const val MOUNT_CHECK_MS = 10_000L
-    /** A round can take seconds for each torrent, and the next one waits for its end. */
+    /** Looking at the folders can take a moment, and the next look waits for its end. */
     @Volatile private var mountCheckRuns = false
+    private val calls = FolderCalls({ round -> EngineHost.ioScope.launch { round() } }) { id, open ->
+        EngineHost.setHealth(id, if (open) "" else StorageHealth.UNAVAILABLE)
+    }
     private var shownFull = -1
     private var shownGone = -1
     private val seenState = HashMap<String, String?>()
@@ -68,15 +71,14 @@ object StorageHealthDriver {
 
     private fun onMedia(c: Context, action: String?, volumeRoot: String?) {
         val torrents = latest
-        val ids = when (action) {
-            Intent.ACTION_MEDIA_UNMOUNTED, Intent.ACTION_MEDIA_EJECT -> StorageHealth.unmountTargets(torrents, volumeRoot)
-            Intent.ACTION_MEDIA_MOUNTED -> StorageHealth.mountTargets(torrents, volumeRoot)
-            else -> emptyList()
+        when (action) {
+            Intent.ACTION_MEDIA_UNMOUNTED, Intent.ACTION_MEDIA_EJECT -> calls.closed(StorageHealth.unmountTargets(torrents, volumeRoot))
+            Intent.ACTION_MEDIA_MOUNTED -> calls.opened(StorageHealth.mountTargets(torrents, volumeRoot))
         }
-        if (ids.isEmpty()) return
-        val tag = if (action == Intent.ACTION_MEDIA_MOUNTED) "" else StorageHealth.UNAVAILABLE
-        EngineHost.scope.launch { ids.forEach { EngineHost.setHealth(it, tag) } }
     }
+
+    /** True for a torrent that waits for its folder: a tap on Resume lets it go first, which can take seconds. */
+    fun waitsForFolder(id: String): Boolean = latest.any { it.id == id && it.health == StorageHealth.UNAVAILABLE }
 
     /** Called from the poll thread with the raw snapshot maps (snake_case). */
     fun onTelemetry(c: Context, raw: List<Map<String, Any?>>) {
@@ -199,8 +201,7 @@ object StorageHealthDriver {
         }
         EngineHost.ioScope.launch {
             try {
-                val ids = StorageHealth.remountTargets(torrents, ::accessBack, ::folderMounted)
-                if (ids.isNotEmpty()) EngineHost.scope.launch { ids.forEach { EngineHost.setHealth(it, "") } }.join()
+                calls.opened(StorageHealth.remountTargets(torrents, ::accessBack, ::folderMounted))
             } finally {
                 mountCheckRuns = false
             }

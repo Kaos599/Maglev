@@ -88,6 +88,25 @@ stateDiagram-v2
 | `QuestionCovers.cfg` | Let the question about the film take the place of the open one at a start. | `AsksFirst` breaks. |
 | `TwoQuestions.cfg` | The design. | All rules hold. |
 
+`CutReading.tla` is the reading of such a torrent's pieces: the card can leave during it, another drive can come or go, and Android can end Maglev.
+
+| Config | What the design did | Result |
+|---|---|---|
+| `CutForgets.cfg` | Did not note at a start that loading a torrent with no record of checked pieces is the reading it waits for. | `NeverToldWrong` breaks: the card is in, and the person is told that it is missing. Then everything is read a second time. |
+| `CutAnyDrive.cfg` | Told a card's stay by the date of the folder that holds all drives. | `NeverForNothing` breaks: a USB stick comes, and a good reading is thrown away. |
+| `CutDevice.cfg` | Told it by the card's device number alone. | `JudgedTrue` breaks: Android gives the next stay the same number, so a reading that the card left counts. |
+| `CutLate.cfg` | Deleted the record of checked pieces before the list of files with data was saved. | `Remembers` breaks: an end in between leaves neither. |
+| `CutReading.cfg` | The design. | All rules hold. |
+
+| Step | Code |
+|---|---|
+| `Mark` | `stay_of` in `folder_access.rs`: the card's device number, and which watch on its root is alive. The kernel ends the watch as it takes the drive's file system down, and only after that is the number free again. |
+| `LetGo`, `Read` | `let_go` in `engine/health.rs`, which saves the row before `check_again`. |
+| `Start` | `readings_at_start` and `unread_while_waiting` in `engine/gate.rs`. A torrent that still waited, and has no record left, is not loaded until it is let go. |
+| `Look` | `closed_meanwhile` in `engine/gate.rs`. `again` is a row with `check_first` and no hold; `read_anew_all` lets it go every 10 seconds. |
+
+The model leaves out: the phone's own storage, which has no stay. An end in the moment between the last piece and the verdict costs one more reading.
+
 `NotOurs.tla` is a torrent with a file the person downloads and two they leave out, each of which shares a piece with it. A file of theirs can be at either name, at the add, later, or after Maglev's own copy was removed, and the second one can be ticked while the first is still being checked. It leaves out a file that matches the torrent when it is ticked: that one is taken without a question, as at an add.
 
 | Config | What the design did | Result |

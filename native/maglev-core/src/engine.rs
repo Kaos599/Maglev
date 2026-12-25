@@ -1361,6 +1361,9 @@ impl MaglevEngine {
                 waiting.push((u.id.clone(), u.hash, why));
             }
         }
+        let mut unread = gate::unread_while_waiting(&session_dir, &meta);
+        unread.retain(|(id, ..)| !waiting.iter().any(|(w, ..)| w == id) && !unfinished.iter().any(|u| u.id == *id));
+        waiting.extend(unread.iter().cloned());
         for (id, hash, why) in &waiting {
             // With the card out no file can be read, and a torrent restored all the same would count its pieces as lost.
             // Left out here it isn't restored, and it is loaded when the card is back.
@@ -1420,6 +1423,7 @@ impl MaglevEngine {
                 warn!("could not save maglev meta: {e}");
             }
         }
+        let readings = gate::readings_at_start(&session_dir, &meta);
         // Nothing runs until Kotlin's first governance pass has released this hold.
         let mut blocked = meta.data.blocked.clone();
         if !blocked.iter().any(|r| r == STARTUP_HOLD) {
@@ -1447,7 +1451,7 @@ impl MaglevEngine {
 
         let start = |c: &NativeConfig, ipv6: bool| {
             let mut opts = build_options(c, &session_dir, network_off, ipv6, &hold);
-            opts.defer_on_restore = unfinished.iter().map(|u| u.hash).collect();
+            opts.defer_on_restore = unfinished.iter().map(|u| u.hash).chain(unread.iter().map(|(_, hash, _)| *hash)).collect();
             let news = meta.news.clone();
             let staging = staging.clone();
             opts.maglev_verified = Some(Arc::new(move |hash, folder, restoring, recheck_key| {
@@ -1613,7 +1617,7 @@ impl MaglevEngine {
             boost_seen: Mutex::new(HashMap::new()),
             peer_diag: Mutex::new(Default::default()),
             takeovers: Mutex::new(HashMap::new()),
-            read_in: Mutex::new(HashMap::new()),
+            read_in: Mutex::new(readings),
             own_in: Mutex::new(HashMap::new()),
             marking: AtomicBool::new(false),
             reloading: AtomicBool::new(false),
