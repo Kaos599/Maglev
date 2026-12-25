@@ -63,9 +63,46 @@ pub(super) type GateLooks = Mutex<HashMap<String, GateLook>>;
 /// takes minutes on a card: the pass goes on without that torrent then, and a later one finds the verdict.
 const GATE_WAIT: Duration = Duration::from_millis(300);
 
+/// Is every piece still to be read, or being read, before this torrent may go on? Its row waits for no folder then.
+pub(super) fn to_be_read(m: &TorrentMeta) -> bool {
+    m.check_first && m.health.is_none() && m.last_error.is_none() && m.pending.is_none()
+}
+
+fn has_record(session_dir: &Path, id: &str) -> bool {
+    session_dir.join(format!("{id}.bitv")).is_file()
+}
+
+/// The torrents whose reading was cut off as Maglev ended, with the stay of their card. The record of checked pieces is gone,
+/// so librqbit reads all of it as it loads them, and that is the reading they wait for. Asked before the session is opened.
+pub(super) fn readings_at_start(session_dir: &Path, meta: &MetaStore) -> HashMap<String, crate::folder_access::Stay> {
+    let open = |folder: &Path| {
+        let stay = crate::folder_access::stay_of(folder);
+        (!crate::http_dl::rules::card_is_out(folder)).then_some(stay)
+    };
+    waiting_for_folder(session_dir, open)
+        .into_iter()
+        .filter(|(id, ..)| !has_record(session_dir, id) && meta.get(id).is_some_and(to_be_read))
+        .map(|(id, _, stay)| (id, stay))
+        .collect()
+}
+
+/// The saved torrents that still waited for their folder as Maglev ended and have no record of checked pieces. Loaded now they
+/// would be read to the end while their row says that the card is out, and then again when they are let go. So they are
+/// left out until then.
+pub(super) fn unread_while_waiting(session_dir: &Path, meta: &MetaStore) -> Vec<(String, Id20, Shut)> {
+    let mut out = waiting_for_folder(session_dir, |_| Some(Shut::Card));
+    out.retain(|(id, ..)| !has_record(session_dir, id) && meta.get(id).is_some_and(waits_for_storage));
+    for (id, _, why) in &mut out {
+        if meta.get(id).is_some_and(waits_for_access) {
+            *why = Shut::Access;
+        }
+    }
+    out
+}
+
 impl MaglevEngine {
-    /// Did the folder close since the reading of this torrent's files began? What was read then says nothing, also when the
-    /// card is back by now, so the torrent waits again and is read again when it is let go.
+    /// Did the card go since the reading of this torrent's files began, or did none begin? What was read then says nothing,
+    /// also when the card is back by now, so everything is read anew.
     fn closed_meanwhile(&self, id: &str, h: &Handle20) -> bool {
         let folder = h.output_folder();
         let stay = crate::folder_access::stay_of(folder);
@@ -73,16 +110,39 @@ impl MaglevEngine {
         if stay.is_none() || (!crate::http_dl::rules::card_is_out(folder) && self.read_in.lock().get(id) == Some(&stay)) {
             return false;
         }
-        self.hold_again(id, h);
+        self.read_anew(id, h);
         true
     }
 
-    fn hold_again(&self, id: &str, h: &Handle20) {
-        let why = shut(h.output_folder()).unwrap_or(Shut::Card);
+    /// A torrent on a card whose reading has yet to begin, or has to begin anew.
+    pub(super) fn reads_anew_soon(&self, id: &str, h: &Handle20, m: &TorrentMeta) -> bool {
+        to_be_read(m) && !self.read_in.lock().contains_key(id) && crate::http_dl::rules::card_root(h.output_folder()).is_some()
+    }
+
+    /// Begins the readings that are due. The torrents were stopped all the time, and nobody was told anything.
+    pub(super) fn read_anew_all(self: &Arc<Self>) {
+        for h in self.handles() {
+            let id = h.info_hash().as_string();
+            if self.shutting_down.load(Ordering::SeqCst) {
+                return;
+            }
+            if self.meta.lock().get(&id).is_some_and(|m| self.reads_anew_soon(&id, &h, m)) {
+                if let Err(e) = self.let_go(&id, h.info_hash()) {
+                    warn!("could not read {id} again: {}", e.message);
+                }
+            }
+        }
+    }
+
+    /// Forgets a reading. With the folder closed the torrent waits for it again. With the folder open nothing is missing, so
+    /// the row says nothing of the kind, and `read_anew_all` begins the next reading.
+    fn read_anew(&self, id: &str, h: &Handle20) {
         self.read_in.lock().remove(id);
         self.gate_looks.lock().remove(id);
-        self.meta.lock().update(id, |m| hold_for_storage(m, why));
-        self.save_meta();
+        if let Some(why) = shut(h.output_folder()) {
+            self.meta.lock().update(id, |m| hold_for_storage(m, why));
+            self.save_meta();
+        }
     }
 
     /// The verdict on a gate, or `None` while its files are still being read.
@@ -185,6 +245,10 @@ impl MaglevEngine {
             }
             let folder = h.output_folder().to_path_buf();
             if check_first && self.closed_meanwhile(&id, h) {
+                // Nothing may write before the files are judged.
+                if matches!(rq_state(&h.stats()), RqState::Live) {
+                    self.ensure_paused(h).await;
+                }
                 waiting.insert(id);
                 continue;
             }
@@ -210,7 +274,7 @@ impl MaglevEngine {
                 && (self.closed_meanwhile(&id, h)
                     || verdict.mismatch.iter().any(|i| paths.get(*i as usize).is_none_or(|p| !p.is_file())))
             {
-                self.hold_again(&id, h);
+                self.read_anew(&id, h);
                 waiting.insert(id);
                 continue;
             }

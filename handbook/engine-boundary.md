@@ -1110,7 +1110,7 @@ Rust sends snake_case; TS sees the camelCase names below. The TS types in `Magle
 | `peersMobile` | Of `peersLive`, the extra download-only peers Boost reached over mobile data. Missing means 0. Their piece bytes count in `bytesMobile` and `boostMobileBytes`. |
 | `etaSecs` | `-1` when unknown. |
 | `ratio`, `seedingSecs`, `addedAt`, `outputFolder` | |
-| `error` | `null` or `{code, message}` with `code` one of `DISK_FULL`, `PERMISSION`, `FILES_MISSING`, `TRACKER`, `INTERNAL`, `ALL_FILES_ACCESS_OFF` (then `health` is `storage_unavailable` and the state is not `ERROR`; a torrent whose card refused to load it is `ERROR` with the reason and no `health`, still waits, and is tried again every 30 s) (a failed move can leave its own code: `DISK_FULL`, `PERMISSION` or `INTERNAL`). |
+| `error` | `null` or `{code, message}` with `code` one of `DISK_FULL`, `PERMISSION`, `FILES_MISSING`, `TRACKER`, `INTERNAL`, `ALL_FILES_ACCESS_OFF` (then `health` is `storage_unavailable` and the state is not `ERROR`; a torrent whose card refused to load it is `ERROR` with the reason and no `health`, still waits, and is tried again every 30 s) (a failed move can leave its own code: `DISK_FULL`, `PERMISSION` or `INTERNAL`). While the files of a torrent that waited for its card are read again, `state` is `CHECKING`, with no `health` and no `paused_by`: the card is in. |
 | `downLimitBps`, `upLimitBps` | Per-torrent limits, 0 = none. |
 | `moveProgress` | 0 to 1 while `MOVING`, else `null`. |
 | `health` | `null` or a `HealthTag`. |
