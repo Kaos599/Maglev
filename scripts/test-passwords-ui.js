@@ -5,6 +5,7 @@ process.removeAllListeners('warning');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
+const { screen, settle } = require('./lib/screen.js');
 const root = path.join(__dirname, '..');
 const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
 
@@ -22,6 +23,7 @@ function check(name, fn) {
 (async () => {
   const { failure } = await import('../utils/passwords/errors.ts');
   const { accountLine, chargeLine, importCount, leftOutLines, searchRows, splitNames, offerAnswer, importFacts } = await import('../utils/passwords/logic.ts');
+  const { hostText } = await import('../utils/passwords/logic.ts');
   const { passwordCopy: copy } = await import('../constants/passwordCopy.ts');
   const { backInFront } = await import('../utils/passwords/front.ts').catch(() => ({}));
 
@@ -46,6 +48,132 @@ function check(name, fn) {
     away.go('active');
     front.late = await late;
   }
+
+  // The pages themselves, with the phone, the store and the notices played here.
+  const names = new Proxy({}, { get: (_, k) => k });
+  const open = (file, api, { name, props } = {}) => {
+    const app = phone('active'), notices = [], spoken = [], failures = [], gone = [];
+    const row = { id: 'p1', origin: 'https://a.example', host: 'a.example', username: 'anna', realm: null, lost: false, hasPrevious: false, worked: true };
+    const list = { data: { entries: [row], never: [] }, error: null, reload() {} };
+    const s = screen(file, { name, props, modules: {
+      'react-native': { AppState: app, BackHandler: { addEventListener: () => ({ remove() {} }) }, StyleSheet: { create: (x) => x }, Text: 'Text', View: 'View',
+        AccessibilityInfo: { announceForAccessibility: (t) => spoken.push([app.currentState, t]) } },
+      'expo-router': { Stack: { Screen: 'Screen' }, useLocalSearchParams: () => ({ id: 'p1' }), useRouter: () => ({ back: () => gone.push('back'), push() {}, replace() {} }) },
+      'expo-clipboard': {}, 'maglev-engine': { PasswordBox: 'PasswordBox', finishPhoneSignIn: async () => {} },
+      passwordCopy: { passwordCopy: copy }, haptics: { haptic() {} }, theme: { radius: {}, spacing: {}, type: { body: {}, size: {} } },
+      ThemeContext: { useTheme: () => ({ colors: {} }) }, EngineContext: { useEngineActions: () => ({ showNotice: (n) => notices.push(n.message) }) },
+      ui: names, SettingsParts: names, PasswordField: names, PasswordPage: names, useTell: { useTell: () => (reply, actions) => failures.push(actions) },
+      bridge: { passwordsApi: api }, errors: { failure }, front: { backInFront }, logic: { hostText, accountLine, splitNames },
+      usePasswords: { usePasswordsList: () => list, usePasswordsStatus: () => ({ data: null }), useChargeLine: () => null },
+      useSecret: { useSecret: () => ({ secret: null, ask() {}, hide() {} }) }, useNewest: { file: 'utils/passwords/useNewest.ts' },
+    } });
+    return { ...s, app, notices, spoken, failures, gone, tap: async (label) => { s.one('Button', { label }).onPress(); await settle(); } };
+  };
+  const later = async (name, fn) => {
+    let wrong;
+    await fn().catch((e) => { wrong = e; });
+    check(name, () => { if (wrong) throw wrong; });
+  };
+  const edit = async (answers) => {
+    const sent = [];
+    const p = open('app/settings/passwords-entry.tsx', {
+      passwordEditBegin: async () => ({ ok: true, ticket: 't', username: 'anna', password: 'saved-1' }),
+      passwordEditDrop: async () => ({ ok: true }),
+      passwordEditSave: async (_t, e) => { sent.push(e); return answers.shift() ?? { ok: true }; },
+    });
+    await p.tap(copy.entry.edit);
+    return { ...p, sent, box: () => p.one('PasswordField'), leave: () => { p.app.go('background'); p.app.go('active'); } };
+  };
+  const BUSY = { ok: false, code: 'PW_BUSY' };
+
+  console.log('typing, leaving and trying again');
+  await later('the Edit box that was emptied looks empty, and TalkBack hears why once Maglev is back', async () => {
+    const p = await edit([]);
+    assert.equal(p.box().value, 'saved-1');
+    p.leave();
+    assert.deepEqual([p.box().value, p.box().placeholder, p.box().help], ['', copy.dots, copy.entry.unchanged], 'nothing typed: the saved one is still there');
+    assert.deepEqual(p.spoken, []);
+    p.box().onChangeText('new-1');
+    p.leave();
+    assert.deepEqual([p.box().value, p.box().placeholder, p.box().help], ['', undefined, copy.entry.cleared]);
+    assert.deepEqual(p.spoken, [['active', copy.entry.cleared]]);
+    p.leave();
+    assert.equal(p.spoken.length, 1);
+  });
+  await later('Save after that never says that a password was saved', async () => {
+    const same = await edit([]);
+    same.box().onChangeText('new-1');
+    same.leave();
+    await same.tap(copy.save);
+    assert.deepEqual(same.sent, [], 'there is nothing to save');
+    assert.deepEqual(same.notices, ['Nothing changed. The password is still the old one.']);
+    const renamed = await edit([]);
+    renamed.box().onChangeText('new-1');
+    renamed.leave();
+    renamed.one('NameField').onChangeText('ben');
+    await renamed.tap(copy.save);
+    assert.deepEqual(renamed.sent, [{ username: 'ben', password: null }]);
+    assert.deepEqual(renamed.notices, ['Username saved. The password is still the old one.']);
+    const typed = await edit([]);
+    typed.box().onChangeText('new-1');
+    typed.leave();
+    typed.box().onChangeText('new-2');
+    await typed.tap(copy.save);
+    assert.deepEqual([typed.sent, typed.notices], [[{ username: 'anna', password: 'new-2' }], [copy.entry.saved]]);
+  });
+  await later('Try again saves what is on the Edit page now, and nothing once it is closed', async () => {
+    const p = await edit([BUSY, BUSY]);
+    p.box().onChangeText('new-1');
+    await p.tap(copy.save);
+    p.box().onChangeText('new-2');
+    p.one('NameField').onChangeText('ben');
+    p.failures[0].retry();
+    await settle();
+    assert.deepEqual(p.sent, [{ username: 'anna', password: 'new-1' }, { username: 'ben', password: 'new-2' }]);
+    await p.tap(copy.cancel);
+    p.failures[1].retry();
+    await settle();
+    assert.equal(p.sent.length, 2);
+  });
+  await later('Try again saves what is on the Add page now, and nothing once it is closed', async () => {
+    const sent = [], answers = [BUSY, BUSY];
+    const p = open('app/settings/passwords-add.tsx', { passwordAdd: async (e) => { sent.push(e); return answers.shift(); } });
+    const fill = (address, name, word) => { p.one('TextField').onChangeText(address); p.one('NameField').onChangeText(name); p.one('PasswordField').onChangeText(word); };
+    fill('a.example', 'anna', 'new-1');
+    await p.tap(copy.save);
+    fill('b.example', 'ben', 'new-2');
+    p.failures[0].retry();
+    await settle();
+    assert.deepEqual(sent, [{ address: 'a.example', username: 'anna', password: 'new-1' }, { address: 'b.example', username: 'ben', password: 'new-2' }]);
+    p.close();
+    p.failures[1].retry();
+    await settle();
+    assert.equal(sent.length, 2);
+  });
+  await later('the small sign-in box drops a typed password when Maglev is left, but not for the phone\'s own unlock screen', async () => {
+    let reply;
+    const browser = { current: { answerHttpAuth: () => new Promise((done) => { reply = done; }) } };
+    const request = { id: 'h1', origin: 'https://a.example', realm: 'Media', reuse: true, inCharge: 'maglev', privateMode: false };
+    const p = open('components/browser/HttpAuthDialog.tsx', { passwordsForSite: async () => ({ ok: true, names: [], canSave: true }) }, { name: 'HttpAuthDialog', props: { visible: true, request, browser, close: () => {} } });
+    await settle();
+    const word = () => p.one('PasswordField').value;
+    p.one('NameField').onChangeText('anna');
+    p.one('PasswordField').onChangeText('typed-1');
+    p.app.go('background');
+    assert.equal(word(), '', 'at once, not on return');
+    p.app.go('active');
+    assert.equal(p.one('NameField').value, 'anna');
+    p.one('PasswordField').onChangeText('typed-2');
+    await p.tap(copy.box.signIn);
+    p.app.go('background');
+    reply({ ok: false, code: 'PW_UNLOCK_CANCELLED' });
+    await settle();
+    p.app.go('active');
+    await settle();
+    assert.deepEqual([word(), p.one('Dialog').visible], ['typed-2', true], 'the unlock screen of an older phone');
+    p.app.go('background');
+    assert.equal(word(), '', 'and the next leave counts again');
+  });
 
   console.log('errors');
   const page = read('handbook/engine-boundary.md');

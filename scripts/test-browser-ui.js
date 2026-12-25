@@ -21,7 +21,7 @@ function checkHttpAuthScreens() {
   const dialog = read('components/browser/HttpAuthDialog.tsx');
   const tab = read('components/browser/TabWebView.tsx');
   const copy = read('constants/copy.ts');
-  check('a prompt hidden by another app keeps what was typed', /\{auth && auth\.privateMode === !!privateMode \? \(\s*<HttpAuthDialog[^>]*visible=\{active\}/.test(tab) &&
+  check('a prompt hidden by another app stays open', /\{auth && auth\.privateMode === !!privateMode \? \(\s*<HttpAuthDialog[^>]*visible=\{active\}/.test(tab) &&
     /<Dialog\s+visible=\{visible && !waiting\}/.test(dialog));
   check('TalkBack hears a rejected sign-in and a failed save', /<Note alert>\{c\.box\.refused\}/.test(dialog) && /<Note alert>\{error\}/.test(dialog) &&
     /accessibilityRole=\{alert \? 'alert' : undefined\}[\s\S]*accessibilityLiveRegion=\{alert \? 'assertive' : 'none'\}/.test(dialog));
