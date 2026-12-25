@@ -56,14 +56,14 @@ function check(name, fn) {
     const row = { id: 'p1', origin: 'https://a.example', host: 'a.example', username: 'anna', realm: null, lost: false, hasPrevious: false, worked: true };
     const list = { data: { entries: [row], never: [] }, error: null, reload() {} };
     const s = screen(file, { name, props, modules: {
-      'react-native': { AppState: app, BackHandler: { addEventListener: () => ({ remove() {} }) }, StyleSheet: { create: (x) => x }, Text: 'Text', View: 'View',
+      'react-native': { AppState: app, BackHandler: { addEventListener: () => ({ remove() {} }) }, StyleSheet: { create: (x) => x }, Text: 'Text', View: 'View', ScrollView: 'ScrollView', useWindowDimensions: () => ({ height: 800 }),
         AccessibilityInfo: { announceForAccessibility: (t) => spoken.push([app.currentState, t]) } },
       'expo-router': { Stack: { Screen: 'Screen' }, useLocalSearchParams: () => ({ id: 'p1' }), useRouter: () => ({ back: () => gone.push('back'), push() {}, replace() {} }) },
       'expo-clipboard': {}, 'maglev-engine': { PasswordBox: 'PasswordBox', finishPhoneSignIn: async () => {} },
-      passwordCopy: { passwordCopy: copy }, haptics: { haptic() {} }, theme: { radius: {}, spacing: {}, type: { body: {}, size: {} } },
+      passwordCopy: { passwordCopy: copy }, haptics: { haptic() {} }, theme: { radius: {}, spacing: {}, touch: {}, type: { body: {}, size: {} } },
       ThemeContext: { useTheme: () => ({ colors: {} }) }, EngineContext: { useEngineActions: () => ({ showNotice: (n) => notices.push(n.message) }) },
       ui: names, SettingsParts: names, PasswordField: names, PasswordPage: names, useTell: { useTell: () => (reply, actions) => failures.push(actions) },
-      bridge: { passwordsApi: api }, errors: { failure }, front: { backInFront }, logic: { hostText, accountLine, splitNames },
+      bridge: { passwordsApi: api }, errors: { failure }, front: { backInFront }, logic: { hostText, accountLine, splitNames, offerAnswer },
       usePasswords: { usePasswordsList: () => list, usePasswordsStatus: () => ({ data: null }), useChargeLine: () => null },
       useSecret: { useSecret: () => ({ secret: null, ask() {}, hide() {} }) }, useNewest: { file: 'utils/passwords/useNewest.ts' },
     } });
@@ -145,6 +145,22 @@ function check(name, fn) {
     p.failures[0].retry();
     await settle();
     assert.deepEqual(sent, [{ address: 'a.example', username: 'anna', password: 'new-1' }, { address: 'b.example', username: 'ben', password: 'new-2' }]);
+    p.close();
+    p.failures[1].retry();
+    await settle();
+    assert.equal(sent.length, 2);
+  });
+  await later('Try again saves what is in the save bar now, and nothing once it is closed', async () => {
+    const sent = [], answers = [BUSY, BUSY];
+    const offer = { offerId: 'o1', origin: 'https://a.example', username: 'anna', kind: 'save', accounts: [] };
+    const p = open('components/passwords/SaveBar.tsx', { passwordOfferSeen: async () => ({ ok: true }), passwordOfferAnswer: async (_id, a) => { sent.push(a); return answers.shift(); } },
+      { name: 'SaveBar', props: { offer, onEnd() {}, onTyping() {} } });
+    await p.tap(copy.offer.yes);
+    await p.tap(copy.offer.details);
+    p.one('NameField').onChangeText('ben');
+    p.failures[0].retry();
+    await settle();
+    assert.deepEqual(sent, [{ answer: 'save', username: 'anna' }, { answer: 'save', username: 'ben' }]);
     p.close();
     p.failures[1].retry();
     await settle();

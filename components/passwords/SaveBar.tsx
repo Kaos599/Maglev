@@ -11,6 +11,7 @@ import { Button, ButtonPair, IconButton, ListRow } from '../ui';
 import { passwordsApi as api } from '../../utils/passwords/bridge';
 import { hostText, offerAnswer } from '../../utils/passwords/logic';
 import type { OfferAnswer, PasswordOffer } from '../../utils/passwords/types';
+import { useNewest } from '../../utils/passwords/useNewest';
 import { useSecret } from '../../utils/passwords/useSecret';
 import { NameField } from './PasswordField';
 import { useTell } from './useTell';
@@ -52,7 +53,7 @@ export function SaveBar({ offer, onEnd, onTyping }: { offer: PasswordOffer; onEn
     setBusy(false);
     if (!reply.ok) {
       if (reply.code === 'PW_OFFER_GONE' || reply.code === 'PW_NOT_IN_CHARGE') onEnd();
-      return tell(reply, { retry: () => void send(answer) });
+      return tell(reply, { retry: answer.answer === 'save' ? again : () => void send(answer) });
     }
     hide();
     onEnd();
@@ -69,6 +70,8 @@ export function SaveBar({ offer, onEnd, onTyping }: { offer: PasswordOffer; onEn
     setOpen(true);
     tell({ ok: false, code: 'PW_PICK_ACCOUNT' });
   };
+  // The name can be corrected, or another account picked, while Try again is on screen.
+  const again = useNewest(save);
   const manage = () => router.push('/settings/passwords' as never);
   const show = () => ask(async () => {
     const reply = await api.passwordOfferShow(offer.offerId);
