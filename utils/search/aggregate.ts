@@ -500,7 +500,7 @@ async function runProvider(a: RunArgs): Promise<RunOutcome> {
     const page = refusal?.page;
     if (page) noteCheckPage(p.id, address, page);
     // Settled here and not by a screen, so the answer counts even when a newer search no longer waits for it.
-    settleCheck(p.id, address, pass, state, refusal?.cleared);
+    settleCheck(p.id, address, pass, state, refusal?.cleared, page);
     return {
       status: { providerId: p.id, state, count: results.length, ms: Date.now() - started, message, ...(page ? { checkPage: page } : {}) },
       results,
@@ -580,11 +580,12 @@ async function runProvider(a: RunArgs): Promise<RunOutcome> {
         if (e.cleared) dropClearance(e.cleared);
         return p.cloudflare ? finish('challenge', [], 'Needs a quick check', e) : finish('blocked', [], 'Blocked by a bot check', e);
       }
-      // A source known to refuse Maglev is not paused as well: the pause would hide the reason.
+      const out =
+        e.kind === 'timeout' ? finish('timeout', [], e.message) : e.kind === 'blocked' ? finish('blocked', [], e.message, e) : finish('error', [], e.message);
+      // A source known to refuse Maglev is not paused as well: the pause would hide the reason. Asked after finish,
+      // which is what learns of this refusal.
       if (e.kind !== 'blocked' || !refusesAfterCheck(p.id, address)) recordFailure(p.id);
-      if (e.kind === 'timeout') return finish('timeout', [], e.message);
-      if (e.kind === 'blocked') return finish('blocked', [], e.message, e);
-      return finish('error', [], e.message);
+      return out;
     }
     recordFailure(p.id);
     return finish('error', [], e instanceof Error ? e.message : 'Unexpected error');

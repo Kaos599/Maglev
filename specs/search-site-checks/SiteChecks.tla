@@ -18,8 +18,8 @@ VARIABLES
   pass,      \* the pass Maglev holds: "none", "new" (nothing answered with it yet), "stale" (still nothing after
              \* half an hour, when Cloudflare no longer takes it) or "worked"
   refused,   \* sources Maglev remembers as refusing it after the check; in memory
-  told,      \* sources that really did refuse a request carrying a pass that was still good, since they last answered
-             \* or you cleared the passes
+  told,      \* sources whose site really did refuse a request carrying a pass that was still good, since they last
+             \* answered or asked from another of their sites, or you cleared the passes
   marked,    \* sources with the "Needs a quick check" mark; saved
   behind,    \* sources whose last word was a check, not an answer
   sheet,     \* the source whose check is open, or "none"
@@ -162,8 +162,9 @@ FirstWord(r) == r.had \in Unsettled /\ pass[r.src] = r.had
 
 \* The site answers with a check. It may do that whatever it did before. carried: whether this very request had the pass.
 \* A source has several addresses, and a pass is only good for the site it was given on, so a request that ended up at
-\* another one went without.
-Check(r, carried) ==
+\* another one went without. elsewhere: the check comes from another site than the one that refused, so it is that
+\* site's own, and the refusal says nothing about it.
+Check(r, carried, elsewhere) ==
   LET s == r.src
       refusal == carried /\ FirstWord(r) /\ r.had = "new"
       noted == CASE DESIGN = "expiredCounts" -> carried
@@ -171,10 +172,12 @@ Check(r, carried) ==
                  [] DESIGN = "oldPassCounts" -> carried /\ FirstWord(r)
                  [] DESIGN = "anyRequest" -> FirstWord(r) /\ r.had = "new"
                  [] OTHER -> refusal
+      stays == IF elsewhere /\ DESIGN # "stickyRefusal" THEN refused \ {s} ELSE refused
   IN /\ carried => r.had # "none"
+     /\ elsewhere => ~carried
      /\ requests' = IF carried /\ FirstWord(r) THEN Settled(r, "old") ELSE requests \ {r}
-     /\ told' = IF refusal THEN told \cup {s} ELSE told
-     /\ refused' = IF noted THEN refused \cup {s} ELSE refused
+     /\ told' = IF refusal THEN told \cup {s} ELSE IF elsewhere THEN told \ {s} ELSE told
+     /\ refused' = IF noted THEN refused \cup {s} ELSE stays
      /\ pass' = IF carried /\ r.had = pass[s] THEN [pass EXCEPT ![s] = "none"] ELSE pass
      /\ last' = IF r.shown THEN [last EXCEPT ![s] = "check"] ELSE last
      /\ marked' = IF r.shown THEN marked \cup {s} ELSE marked
@@ -205,7 +208,7 @@ Next ==
   \/ Clear
   \/ Pass
   \/ NewSearch
-  \/ \E r \in requests : (\E carried \in BOOLEAN : Check(r, carried)) \/ Answer(r) \/ Silence(r)
+  \/ \E r \in requests : (\E carried, elsewhere \in BOOLEAN : Check(r, carried, elsewhere)) \/ Answer(r) \/ Silence(r)
   \/ (sheet = "none" /\ requests = {} /\ UNCHANGED vars)
 
 Spec == Init /\ [][Next]_vars /\ WF_vars(Pass)

@@ -387,6 +387,18 @@ async function main() {
   check('sheet: a new clearance still on the check page does not close it', ch.solveVerdict('cf_clearance=NEW', 'OLD', true) === null && ch.solveVerdict('cf_clearance=NEW', null, null) === null);
   check('sheet: a new clearance on a finished page closes it', ch.solveVerdict('cf_clearance=NEW', 'OLD', false) === 'new-clearance' && ch.solveVerdict('x=1; cf_clearance=NEW', null, false) === 'new-clearance');
   check('sheet: no clearance keeps it open; check page titles are told apart', ch.solveVerdict('a=1', null, false) === null && ch.isCheckPageTitle('Just a moment...') && !ch.isCheckPageTitle('1337x - Home'));
+  const sheetSrc = require('fs').readFileSync(require('path').join(__dirname, '..', 'components/search/CloudflareSolverSheet.tsx'), 'utf8');
+  const readPage = new Function(`return ${/const READ_PAGE =\s*('.*');\n/.exec(sheetSrc)[1]};`)();
+  const sees = (title, window = {}, element = null) => {
+    let said;
+    window.ReactNativeWebView = { postMessage: (m) => (said = JSON.parse(m)) };
+    new Function('window', 'document', 'navigator', readPage)(window, { title, querySelector: () => element }, { userAgent: 'ua' });
+    return said.box || ch.isCheckPageTitle(said.title);
+  };
+  check('sheet: a translated check page is still a check', sees('Cierpliwości...', { _cf_chl_opt: { cType: 'managed' } }));
+  // A normal page may carry Cloudflare's passive script, which is no check.
+  check('sheet: a normal page is no check', !sees('1337x - Home') && !sees('1337x - Home', { _cf_chl_opt: {} }));
+
   const headersFrom = (file) => {
     const h = new Headers();
     for (const line of fx(file).split(/\r?\n/).slice(1)) {
@@ -581,6 +593,23 @@ async function main() {
     out = await runPair();
     check('fix: a check at an address the pass is not for is no refusal, and the pass stays', out.status.state === 'challenge' && out.status.checkPage.startsWith('https://one.test/') && !sc.refusesAfterCheck('cfpair', 'https://one.test') && !!clr.clearanceFor('https://two.test/'));
 
+    // The other way round: the second address refused after its check, then the first one is back with a check of its
+    // own that was never passed. That is another site, so the refusal is not its fault.
+    fresh();
+    globalThis.fetch = async (url) => {
+      if (String(url).startsWith('https://one.test')) throw new TypeError('Network request failed');
+      return challengeRes();
+    };
+    out = await runPair();
+    clr.setClearance(ch.hostOf(out.status.checkPage), WEBVIEW_UA);
+    sc.notePassed('cfpair', out.status.checkPage);
+    await runPair();
+    await runPair();
+    check('fix: the site that refused asking again keeps the refusal', sc.refusesAfterCheck('cfpair', 'https://one.test'));
+    globalThis.fetch = async () => challengeRes();
+    out = await runPair();
+    check('fix: another site of the source asking for its own check is offered it', out.status.state === 'challenge' && out.status.checkPage.startsWith('https://one.test/') && !sc.refusesAfterCheck('cfpair', 'https://one.test'));
+
     // A request sent before the check was passed can't say the pass is refused, nor take the new pass away.
     fresh();
     clr.setClearance('cf.test', WEBVIEW_UA);
@@ -627,6 +656,21 @@ async function main() {
     const plain = [];
     for (let i = 0; i < 4; i++) plain.push((await run('cftest')).status.state);
     check('fix: a source known to refuse is not paused as well', plain.join() === 'blocked,blocked,blocked,blocked', plain.join());
+    // Two failures from before, then the refusal: that third one must not rest the source either.
+    fresh();
+    globalThis.fetch = async () => { throw new TypeError('Network request failed'); };
+    await run('cftest');
+    await run('cftest');
+    clr.setClearance('cf.test', WEBVIEW_UA);
+    sc.notePassed('cftest', 'https://cf.test');
+    globalThis.fetch = async () => new Response('No', { status: 403 });
+    await run('cftest');
+    out = await run('cftest');
+    check('fix: the refusal itself does not rest a source that failed twice before', out.status.state === 'blocked', out.status.message);
+    const oneKey = sc.refusalKey(two[0]);
+    check('refused line: a key stands while its source refuses, and not after the passes are cleared', sc.stillRefused?.(oneKey) === true && sc.stillRefused?.(sc.refusalKey(two[1])) === false);
+    sc.forgetRefusals();
+    check('refused line: closed lines of forgotten refusals are dropped', sc.stillRefused?.(oneKey) === false);
     check('refused line: closed for a source at one address, it shows again at another', sc.refusalKey?.(two[0]) === sc.refusalKey?.(two[0], 'https://cf.test') && sc.refusalKey?.(two[0]) !== sc.refusalKey?.(two[0], 'https://mirror.test') && sc.refusalKey?.(two[0]) !== sc.refusalKey?.(two[1]));
 
     // The check opens on the page the search really asked.

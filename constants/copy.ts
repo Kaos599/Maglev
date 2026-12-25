@@ -291,7 +291,7 @@ export const sourceCheckCopy = {
   answered: (source: string | number): string => `${toName(source)} answered`,
   noAnswer: "Passed, but it didn't answer. Tap ? to try again.",
   /** In the check itself, after a minute on a page that shows no check. */
-  noCheck: (source: string | number): string => `No check came up. Try again, or search ${toName(source)} in the browser.`,
+  noCheck: (source: string | number): string => `No check on this page? Try again, or search ${toName(source)} in the browser.`,
   /** Under "Clear robot-check passes". A source that refuses Maglev leaves no pass, only the refusal to forget. */
   clear: (sites: number): string => `Forget ${sites === 0 ? 'which sources refused Maglev' : `the checks you passed on ${sites} ${sites === 1 ? 'site' : 'sites'}`}. You'll be asked again.`,
 };
