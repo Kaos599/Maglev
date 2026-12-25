@@ -41,6 +41,16 @@ Saving is `SaveOffers`, filling is `FillDesk`. Both are plain Kotlin with no And
 | `Tap`, `SayYes` | `PasswordDesk.fill`, first `FillDesk.spot` |
 | `Unlocked`, `Fill`, `Drop` (fill) | `PasswordDesk.fill`, second `FillDesk.spot`, then `Spot.fill` |
 
+What a page does is seen by a script that runs apart from it, and by the Kotlin end of that script. Both are in `modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/passwords/page/`:
+
+| Action | Code |
+|---|---|
+| `TypeName`, `Send` | `PasswordScript` `deliver`, then `PasswordPage.sent` or `PageDesk.named` |
+| `LetIn`, `Refuse` | `PasswordScript` `verdict` for the form and for the page after it; `PasswordPage.failed` for a page that failed or answered with an error, `PasswordPage.started` for a load the person began |
+| `Go` | `PasswordPage.started` |
+| `Focus`, `Load` | `PasswordPage.showBox`, `PasswordPage.closeBox` |
+| `Fill` | `PasswordPage.put`, then `PasswordScript` `fill`, which looks at the box once more |
+
 ## Designs tried
 
 | Design | What it did | Result |
