@@ -53,7 +53,16 @@ pub(super) fn unfinished_moves(session_dir: &Path) -> Vec<Unfinished> {
     open
 }
 
-/// The files that don't fit into `folder`, when they have to be copied there.
+/// Whether another try can end with all files in one folder: the rest fits into the new one and its names are free, or what
+/// was moved fits back.
+fn has_room(note: &MoveNote) -> bool {
+    let (moved, left): (Vec<&PathBuf>, Vec<&PathBuf>) = note.plan.files.iter().map(|(rel, _)| rel).partition(|rel| note.holds(rel));
+    let at = |folder: &Path, rels: &[&PathBuf]| rels.iter().map(|rel| folder.join(rel)).collect::<Vec<_>>();
+    let forward = !lacks_room(&at(&note.plan.from, &left), &note.plan.to) && !at(&note.plan.to, &left).iter().any(|p| is_taken(p));
+    forward || !lacks_room(&at(&note.plan.to, &moved), &note.plan.from)
+}
+
+/// Whether one of the files doesn't fit into `folder`, when they have to be copied there.
 fn lacks_room(files: &[PathBuf], folder: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
     let near = folder.ancestors().find_map(|d| d.metadata().ok()).map(|m| m.dev());
@@ -295,8 +304,7 @@ impl MaglevEngine {
                 }
                 continue;
             }
-            let left: Vec<PathBuf> = note.plan.files.iter().filter(|(rel, _)| !note.holds(rel)).map(|(rel, _)| note.plan.from.join(rel)).collect();
-            if lacks_room(&left, &note.plan.to) && self.meta.lock().get(&id).is_some_and(|m| m.health.as_deref() == Some(HEALTH_STORAGE_FULL)) {
+            if self.meta.lock().get(&id).is_some_and(|m| m.health.as_deref() == Some(HEALTH_STORAGE_FULL)) && !has_room(&note) {
                 continue;
             }
             let Some(guard) = self.mark_unfinished(&id, &note) else { continue };
