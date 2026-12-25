@@ -125,6 +125,19 @@ let webView = 0;
 
 /** What uiautomator said instead of a screen, for the message of a check that failed. */
 let unread = '';
+/**
+ * Android's question about an app that hangs lies over every app. A new emulator's home screen can hang before this script
+ * switches such questions off. It gets "Wait". One about Maglev is a failure and stays.
+ */
+async function answerHang(now) {
+  const waitButton = now.find((n) => n.id === 'android:id/aerr_wait');
+  if (!waitButton) return false;
+  const about = now.filter((n) => n.app === waitButton.app).map((n) => n.text).filter(Boolean).join(' | ');
+  must(!/maglev/i.test(about), `Android says that Maglev hangs (${about})`);
+  console.log(`Answered Wait: ${about}`);
+  await press(waitButton);
+  return true;
+}
 /** What is on screen, or null when it could not be read: that is not the same as an empty screen. */
 async function screen() {
   const file = '/data/local/tmp/password-apps.xml';
@@ -134,11 +147,14 @@ async function screen() {
     return null;
   }
   unread = '';
-  return [...raw.matchAll(/<node ([^>]*)>/g)].map(([, node]) => {
+  const now = [...raw.matchAll(/<node ([^>]*)>/g)].map(([, node]) => {
     const get = (name) => (new RegExp(`(?:^| )${name}="([^"]*)"`).exec(node)?.[1] ?? '').replace(/&amp;/g, '&');
     const [left, top, right, bottom] = (get('bounds').match(/-?\d+/g) ?? [0, 0, 0, 0]).map(Number);
     return { text: get('text'), label: get('content-desc'), id: get('resource-id'), kind: get('class'), app: get('package'), on: get('checked') === 'true', cursor: get('focused') === 'true', left, top, right, bottom };
   });
+  if (!(await answerHang(now))) return now;
+  unread = 'a question about another app that hangs lay over it';
+  return null;
 }
 const says = (words) => (n) => words.test(n.text) || words.test(n.label);
 const typedIn = (n) => /EditText/.test(n.kind);

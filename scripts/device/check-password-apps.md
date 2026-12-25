@@ -32,6 +32,8 @@ remembers about that very process. The processes WebView makes for Maglev end wi
 
 What the script does about a slow, new emulator, so that a failure is about the app:
 
+- It answers "Wait" when Android says that another app hangs, such as the emulator's home screen, and prints that. When
+  Android says so about Maglev, the check fails.
 - It taps a suggestion only once Android hands taps to it. Android makes the window before it draws it, and a tap in between
   lands on the page. A person can't tap what isn't there yet.
 - It types letter by letter. `input text` sends a word as key presses at once, and some get lost.
