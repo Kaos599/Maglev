@@ -7,7 +7,13 @@ import { useEngineActions, useEngineState } from '../../context/EngineContext';
 import { choiceRows, choices, lookupRecovery, pendingConflict, type DuplicateChoice } from '../../utils/downloadDuplicate';
 import { Banner, Button, ButtonPair } from '../ui';
 
-/** Hide the previous answer synchronously whenever the link, name or destination changes. */
+/** A check this slow says so. Most answers are in sooner, and words that come and go with every letter only distract. */
+const SLOW_CHECK_MS = 400;
+
+/**
+ * A new name or folder asks again. The last answer for the same link stays on screen meanwhile, so no button moves, but
+ * `checking` is true at once and there is no plan: whatever draws the answer turns off everything except Cancel.
+ */
 export function useDownloadConflict(url: string, name: string, target: DownloadOptions, mime?: string | null) {
   const { restartEngine } = useEngineActions();
   const { removingDl } = useEngineState();
@@ -31,6 +37,7 @@ export function useDownloadConflict(url: string, name: string, target: DownloadO
     return () => { live = false; clearTimeout(timer); };
   }, [request, url]);
   const current = answer?.request === request ? answer : null;
+  const kept = url && answer?.request.url === url ? answer : null;
   // Undo restores the row immediately. A successful removal may finish without
   // another state update, so re-probe only while the engine reports a hidden row.
   const waiting = pendingConflict(current?.hit, removingDl);
@@ -41,36 +48,54 @@ export function useDownloadConflict(url: string, name: string, target: DownloadO
   }, [waiting]);
   const recovery = useMemo(() => {
     const recheck = () => setRevision(v => v + 1);
-    return current && !current.plan ? lookupRecovery(current.error, restartEngine, recheck) : null;
-  }, [current, restartEngine]);
-  return { hit: waiting ? null : current?.hit, checking: !!url && (!current || waiting), plan: current?.plan, recovery, request,
-    recheck: () => setRevision(v => v + 1) };
+    return kept && !kept.plan ? lookupRecovery(kept.error, restartEngine, recheck) : null;
+  }, [kept, restartEngine]);
+  const checking = !!url && (!current || waiting);
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    if (!checking) return;
+    const timer = setTimeout(() => setSlow(true), SLOW_CHECK_MS);
+    return () => { clearTimeout(timer); setSlow(false); };
+  }, [checking]);
+  const hit = pendingConflict(kept?.hit, removingDl) ? null : kept?.hit ?? null;
+  return { hit, checking, slow, plan: current?.plan, recovery, request, recheck: () => setRevision(v => v + 1) };
 }
 
 /** A failed restart keeps its explicit action available. Never retry an add from this prompt. */
-export function LookupRecovery({ recovery }: { recovery: ReturnType<typeof lookupRecovery> }) {
+export function LookupRecovery({ recovery, reason, checking = false, onCancel }: {
+  recovery: ReturnType<typeof lookupRecovery>;
+  /** Why the downloader stopped, when the engine said. */
+  reason?: string;
+  checking?: boolean;
+  onCancel?: () => void;
+}) {
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
-  if (!recovery.stopped) return <Button label={recovery.label} onPress={recovery.onPress} />;
   const retry = async () => {
+    if (!recovery.stopped) return recovery.onPress();
     setBusy(true);
     setFailed(await recovery.onPress() === false);
     setBusy(false);
   };
   return (
     <View style={{ gap: spacing.sm }}>
-      <Banner tone="danger" title={empty.engineStopped.title} body={failed ? empty.engineStopped.noReason : undefined} />
-      <Button label={recovery.label} loading={busy} onPress={() => void retry()} />
+      {recovery.stopped
+        ? <Banner tone="danger" title={empty.engineStopped.title} body={failed ? empty.engineStopped.noReason : reason} />
+        : <Banner tone="danger" title={notices.inline.transfersNotChecked} />}
+      <ButtonPair>
+        <Button label={recovery.label} fullWidth loading={busy} disabled={checking} onPress={() => void retry()} />
+        {onCancel ? <Button label="Cancel" variant="ghost" fullWidth onPress={onCancel} /> : null}
+      </ButtonPair>
     </View>
   );
 }
 
 /** Retry the probe only while the screen that requested the restart is still open. */
-export function StoppedProbe({ error, retry }: { error: unknown; retry: () => void }) {
+export function StoppedProbe({ error, retry, reason, onCancel }: { error: unknown; retry: () => void; reason?: string; onCancel?: () => void }) {
   const { restartEngine } = useEngineActions();
   const live = useRef(false);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
-  return <LookupRecovery recovery={lookupRecovery(error, restartEngine, () => { if (live.current) retry(); })} />;
+  return <LookupRecovery recovery={lookupRecovery(error, restartEngine, () => { if (live.current) retry(); })} reason={reason} onCancel={onCancel} />;
 }
 
 const labels: Record<DuplicateChoice, string> = {
@@ -84,6 +109,8 @@ type Props = {
   request: ReturnType<typeof useDownloadConflict>['request'];
   headers: () => Promise<DownloadOptions>;
   blocked: boolean;
+  /** This is the last answer, for a name or folder that has changed since. Only Cancel works. */
+  checking: boolean;
   unverified?: boolean;
   onStart: (decision: DownloadOptions) => void;
   onView: (id: string) => void;
@@ -92,7 +119,7 @@ type Props = {
 };
 
 /** No mutation is sent until a choice. A failed comparison never becomes an automatic restart. */
-export function DuplicateChoices({ hit, plan, request, headers, blocked, unverified, onStart, onView, onCancel, onRecheck }: Props) {
+export function DuplicateChoices({ hit, plan, request, headers, blocked, checking, unverified, onStart, onView, onCancel, onRecheck }: Props) {
   const [step, setStep] = useState<'ask' | 'confirm' | 'mismatch'>('ask');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -101,7 +128,7 @@ export function DuplicateChoices({ hit, plan, request, headers, blocked, unverif
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   const available = choices(hit);
   const act = async (choice: DuplicateChoice) => {
-    if (running.current || !available.includes(choice)) return;
+    if (running.current || (checking && choice !== 'cancel') || !available.includes(choice)) return;
     setError('');
     if (choice === 'cancel') return onCancel();
     if (choice === 'transfer' && hit.id) return onView(hit.id);
@@ -146,7 +173,7 @@ export function DuplicateChoices({ hit, plan, request, headers, blocked, unverif
   const { above, main } = choiceRows(hit);
   const choiceButton = (c: DuplicateChoice, variant: 'primary' | 'secondary') => (
     <Button key={c} fullWidth label={labels[c]} variant={variant}
-      disabled={busy || (blocked && (c === 'keep' || c === 'replace'))}
+      disabled={busy || (checking && c !== 'cancel') || (blocked && (c === 'keep' || c === 'replace'))}
       loading={busy && (c === 'update' || c === 'open')} onPress={() => void act(c)} />
   );
   return (
@@ -169,7 +196,7 @@ export function DuplicateChoices({ hit, plan, request, headers, blocked, unverif
               : 'This discards the saved progress and starts the new download from zero.'} />
           <ButtonPair>
             {available.includes('replace') ? <Button label={step === 'mismatch' ? 'Start over…' : 'Replace and start over'} fullWidth
-              variant={step === 'mismatch' ? 'danger' : 'dangerFilled'} disabled={blocked} onPress={() => void act('replace')} /> : null}
+              variant={step === 'mismatch' ? 'danger' : 'dangerFilled'} disabled={blocked || checking} onPress={() => void act('replace')} /> : null}
             <Button label={step === 'mismatch' ? 'Keep old link' : 'Cancel'} fullWidth variant="secondary" onPress={() => setStep('ask')} />
           </ButtonPair>
         </>
@@ -185,7 +212,7 @@ export function ExistingAfterError({ url, name, target, onView }: {
   target: DownloadOptions;
   onView: (id: string) => void;
 }) {
-  const { hit, request, recheck } = useDownloadConflict(url, name, target);
+  const { hit, checking, request, recheck } = useDownloadConflict(url, name, target);
   const [failed, setFailed] = useState(false);
   if (!hit || hit.state === 'staging') return null;
   const open = hit.state === 'finished' || hit.state === 'file';
@@ -202,7 +229,7 @@ export function ExistingAfterError({ url, name, target, onView }: {
     <View style={{ gap: spacing.sm }}>
       <Banner tone="info" title={open ? 'File already exists' : 'Already in Transfers'} body={hit.name} />
       {failed ? <Banner tone="danger" title={notices.inline.openFileFailed} /> : null}
-      <Button fullWidth variant="secondary" label={open ? labels.open : labels.transfer} onPress={() => void view()} />
+      <Button fullWidth variant="secondary" label={open ? labels.open : labels.transfer} disabled={checking} onPress={() => void view()} />
     </View>
   );
 }

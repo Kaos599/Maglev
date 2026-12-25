@@ -365,7 +365,7 @@ export function FoundDownloadSheet({
           editable={phase === 'ready'}
           accessibilityLabel="File name"
         />
-        <Text style={styles.meta}>{phase === 'probing' ? 'Checking the file' : size != null ? formatBytes(size) : 'Size unknown'}</Text>
+        <Text style={styles.meta} accessibilityLiveRegion={duplicate.slow ? 'polite' : 'none'}>{phase === 'probing' ? 'Checking the file' : duplicate.slow ? 'Checking Transfers…' : size != null ? formatBytes(size) : 'Size unknown'}</Text>
         <SaveToCard save={save} disabled={adding} />
         {mobileNote ? <NoteRow text={mobileNote} /> : null}
         {installer ? <Banner tone="warning" title={banners.browser.installer.title} body={banners.browser.installer.body} /> : null}
@@ -380,11 +380,11 @@ export function FoundDownloadSheet({
             <StoppedProbe key={url} error={stoppedProbe} retry={() => setTries(n => n + 1)} />
             <Button label="Cancel" variant="ghost" onPress={dismiss} />
           </View>
-        ) : duplicate.checking ? <Text style={styles.meta}>Checking Transfers…</Text> : duplicate.recovery ? (
-          <LookupRecovery recovery={duplicate.recovery} />
+        ) : duplicate.recovery ? (
+          <LookupRecovery recovery={duplicate.recovery} checking={duplicate.checking} onCancel={dismiss} />
         ) : duplicate.hit ? (
           <DuplicateChoices key={duplicate.hit.ticket} hit={duplicate.hit} request={duplicate.request} plan={duplicate.plan}
-            blocked={doesntFit || save.blocked} onRecheck={duplicate.recheck}
+            blocked={doesntFit || save.blocked} checking={duplicate.checking} onRecheck={duplicate.recheck}
             headers={async () => ({ headers: await downloadHeaders(t), ...lanOption(t.url), ...pageUrlOption(t.pageUrl) })}
             onStart={decision => void start(false, decision)} onCancel={dismiss}
             onView={id => { dismiss(); afterSheetCloses(() => onView?.(id)); }} />
@@ -397,7 +397,7 @@ export function FoundDownloadSheet({
               variant="secondary"
               fullWidth
               loading={adding && queuedAdd}
-              disabled={(phase !== 'ready' && !(adding && queuedAdd)) || save.blocked || relinking}
+              disabled={(phase !== 'ready' && !(adding && queuedAdd)) || save.blocked || relinking || duplicate.checking}
               onPress={() => void start(true)}
             />
           )}
@@ -411,7 +411,7 @@ export function FoundDownloadSheet({
                 label="Start"
                 fullWidth
                 loading={adding && !queuedAdd}
-                disabled={(phase !== 'ready' && !(adding && !queuedAdd)) || doesntFit || save.blocked || relinking}
+                disabled={(phase !== 'ready' && !(adding && !queuedAdd)) || doesntFit || save.blocked || relinking || duplicate.checking}
                 onPress={() => void start()}
               />
             )}

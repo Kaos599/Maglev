@@ -2,6 +2,72 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const read = name => fs.readFileSync(name, 'utf8');
+/** Runs the real hook: a new name keeps the last answer on screen, but nothing can act on it until the new one is in. */
+async function lookupKeepsPlace(source) {
+  const ts = require('typescript');
+  const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, jsx: ts.JsxEmit.React } }).outputText;
+  const slots = [], timers = [], asked = [];
+  let at = 0, effects = [];
+  const same = (a, b) => a && b && a.length === b.length && a.every((x, i) => Object.is(x, b[i]));
+  const slot = make => { const i = at++; return slots[i] ??= make(); };
+  const react = {
+    useState: initial => { const s = slot(() => ({ v: initial })); return [s.v, next => { s.v = typeof next === 'function' ? next(s.v) : next; }]; },
+    useRef: initial => slot(() => ({ current: initial })),
+    useMemo: (make, deps) => { const s = slot(() => ({})); if (!same(s.deps, deps)) { s.v = make(); s.deps = deps; } return s.v; },
+    useEffect: (run, deps) => { const s = slot(() => ({})); if (!same(s.deps, deps)) effects.push(() => { s.off?.(); s.off = run(); s.deps = deps; }); },
+  };
+  const deps = {
+    react: { ...react, default: react }, '../../constants/copy': { empty: {}, notices: {} },
+    '../../context/EngineContext': { useEngineActions: () => ({ restartEngine: async () => true }), useEngineState: () => state },
+    'maglev-engine': { maglevEngine: { downloadConflict: (url, options) => new Promise(done => asked.push({ name: options.name, done })) } },
+    '../../utils/downloadDuplicate': await import('../utils/downloadDuplicate.ts'),
+  };
+  const state = { removingDl: [] };
+  const exports = {};
+  const clock = { setTimeout: (run, ms) => timers.push({ run, ms }) , clearTimeout: id => { if (id) timers[id - 1].run = null; } };
+  require('vm').runInNewContext(js, { exports, ...clock, require: key => deps[key] ?? {} });
+  const target = {};
+  let url = 'https://files.test/a.bin', name = 'a.bin';
+  const draw = () => {
+    let out;
+    for (let i = 0; i < 4; i++) { at = 0; effects = []; out = exports.useDownloadConflict(url, name, target); effects.forEach(run => run()); }
+    return out;
+  };
+  const tick = ms => timers.filter(t => t.run && t.ms === ms).forEach(t => { const run = t.run; t.run = null; run(); });
+  const answer = async res => { tick(100); asked.at(-1).done(res); await new Promise(setImmediate); };
+  const hit = { id: 'dl-1', ticket: 't1', state: 'paused', name: 'a.bin' };
+  assert.equal(draw().checking, true, 'the first check runs');
+  await answer({ ok: true, conflict: hit, plan: 'p1' });
+  let seen = draw();
+  assert.deepEqual([seen.checking, seen.hit, seen.plan], [false, hit, 'p1']);
+  name = 'ab.bin';
+  seen = draw();
+  assert.deepEqual([seen.checking, seen.hit, seen.plan], [true, hit, undefined], 'the last answer stays, with no plan to act on');
+  await answer({ ok: true, conflict: null, plan: 'p2' });
+  seen = draw();
+  assert.deepEqual([seen.checking, seen.hit, seen.plan], [false, null, 'p2']);
+  name = 'abc.bin';
+  seen = draw();
+  assert.deepEqual([seen.checking, seen.hit, seen.slow], [true, null, false], 'a quick check says nothing');
+  tick(400);
+  assert.equal(draw().slow, true, 'a slow one does');
+  await answer({ ok: false, code: 'INVALID_STATE' });
+  seen = draw();
+  assert.equal(seen.recovery.stopped, false);
+  assert.equal(seen.slow, false);
+  seen.recheck();
+  seen = draw();
+  assert.ok(seen.checking && seen.recovery, 'the failed check stays in place while it runs again');
+  url = 'https://files.test/other.bin';
+  seen = draw();
+  assert.ok(seen.checking && !seen.recovery && !seen.hit, 'another link starts with no answer');
+  await answer({ ok: true, conflict: hit, plan: 'p3' });
+  state.removingDl = ['dl-1'];
+  assert.equal(draw().hit, null, 'a transfer on its way out is no match');
+  assert.equal(draw().checking, true);
+  console.log('PASS a new name keeps the buttons and the last answer in place');
+}
+
 async function checkDuplicates() {
   const { MockDownloads } = await import('../modules/maglev-engine/src/MaglevMockDownloads.ts');
   const m = new MockDownloads({ blockedReason: () => null, folder: () => '/a', changed: () => {} });
@@ -142,7 +208,8 @@ async function checkDuplicates() {
   await retry.onPress();
   assert.deepEqual(calls, ['restart', 'restart', 'poll', 'poll']);
   const panel = read('components/add/DuplicateChoices.tsx');
-  assert.match(panel, /lookupRecovery\(current\.error, restartEngine, recheck\)/);
+  assert.match(panel, /lookupRecovery\(kept\.error, restartEngine, recheck\)/);
+  await lookupKeepsPlace(panel);
   assert.match(panel, /plan: res\.plan/);
   const panelUi = panel.slice(panel.indexOf("{step === 'ask' ? ("), panel.indexOf('/** An expired URL'));
   const askUi = panelUi.slice(0, panelUi.indexOf(') : ('));
@@ -154,7 +221,6 @@ async function checkDuplicates() {
     'replacing is on the right and the way back on the left');
   assert.ok(panel.includes("if (!hit || hit.state === 'staging') return null"));
   assert.ok(panel.includes('pendingConflict(current?.hit, removingDl)'));
-  assert.ok(panel.includes('hit: waiting ? null : current?.hit'));
   assert.ok(panel.includes('if (!waiting) return'));
   assert.ok(panel.includes("if (choice === 'cancel') return onCancel()"));
   assert.ok(panel.includes("if (step !== 'confirm') return setStep('confirm')"));
@@ -234,6 +300,11 @@ async function checkDuplicates() {
     assert.match(s, /probeUrl\([^;]*passiveProbe: true/);
     assert.ok(s.includes('<StoppedProbe'));
     assert.ok(s.includes('<LookupRecovery recovery={duplicate.recovery}'));
+    assert.doesNotMatch(s, /duplicate\.checking \?[^:]*: duplicate\.recovery/, file + ' keeps its buttons while a name is checked');
+    assert.match(s, /label=\{queueCopy\.addToQueue\}[^>]*?duplicate\.checking/, file + ' waits for the answer before Add to queue');
+    assert.match(s, /label="Start"[^>]*?duplicate\.checking/, file + ' waits for the answer before Start');
+    assert.ok(!/label="Cancel"[^>]*duplicate\.checking/.test(s), file + ' can always be canceled');
+    assert.match(s, /<LookupRecovery recovery=\{duplicate\.recovery\}[^>]*onCancel=/, file + ' offers Cancel when the check fails');
     assert.ok(!s.includes('if (ok) void start(false, queuedAdd)'));
     assert.match(s, /await startDownload\((?:urlRef\.current|t\.url), \{[^;]*duplicateAction: 'check'/);
     assert.ok(!s.includes('maglevEngine.addDownload('));

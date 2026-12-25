@@ -71,6 +71,7 @@ export const notices = {
     clipboardEmpty: 'Your clipboard is empty.',
     clipboardNoLink: "What you copied isn't a link.",
     startDownloadFailed: "Couldn't start this download.",
+    transfersNotChecked: "Couldn't check Transfers.",
     folderPickerFailed: "Couldn't open the folder picker. Try again.",
     defaultFolderFailed: "Couldn't reset the download folder. Try again.",
     folderNotDirect: "Can't keep access to this folder. Pick it again or choose another.",
