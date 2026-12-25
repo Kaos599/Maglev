@@ -80,7 +80,7 @@ internal object FileAddresses {
     }
 
     /** The https origin as WebView writes it, or null for a host or port no browser would open. */
-    private fun secureOrigin(url: String): String? {
+    fun secureOrigin(url: String): String? {
         val origin = HttpAuthRules.originOf(url) ?: return null
         val written = hostOf(origin)
         val host = asciiHost(written) ?: return null

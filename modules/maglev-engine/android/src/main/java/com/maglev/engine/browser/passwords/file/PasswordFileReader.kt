@@ -276,7 +276,7 @@ internal object PasswordFileReader {
                 return if (why.reason == LeftOutReason.HTTP) leave(line, why.reason, name, why.label.ifEmpty { null })
                 else leave(line, why.reason, name.ifEmpty { why.label })
             }
-            if (username.length > MAX_NAME || password.length > MAX_PASSWORD) {
+            if (username.length > MAX_NAME || password.length > MAX_PASSWORD || (realm?.length ?: 0) > MAX_NAME) {
                 return leave(line, LeftOutReason.TOO_LONG, name, sites.first())
             }
             for (site in sites) {
