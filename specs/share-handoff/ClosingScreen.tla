@@ -14,7 +14,7 @@
                   With another screen on top only the finished one is removed.
                   This is what the code does (utils/useLeaveScreen.ts).       *)
 
-EXTENDS Sequences
+EXTENDS Naturals, Sequences
 
 CONSTANTS
   First,   \* the link the add screen is open for at the start
