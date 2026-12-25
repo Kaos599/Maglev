@@ -234,6 +234,18 @@ async function main() {
   check('a renamed installer still warns', ff.warnsInstaller(true, ['notes.txt']) === true);
   check('the sheet and the single download share the rule', /warnsInstaller\(/.test(read('components/browser/BatchSheet.tsx')) && /warnsInstaller\(/.test(read('components/browser/FoundDownload.tsx')));
 
+  console.log('batch installer warning uses the type the server gave');
+  {
+    const line = /const installers = (.*);\n/.exec(read('components/browser/BatchSheet.tsx'))[1];
+    const sheetWarns = new Function('list', 'server', 'shown', 'isInstaller', 'warnsInstaller', `return ${line};`);
+    const bin = item('b', { name: 'payload.bin', ext: 'bin', kind: 'other', mime: '' });
+    const appType = { b: { name: 'payload.bin', contentType: 'application/vnd.android.package-archive' } };
+    const warns = (server, name) => sheetWarns([bin], server, () => name, ff.isInstaller, ff.warnsInstaller);
+    check('payload.bin served as an app warns', warns(appType, 'payload.bin') === true);
+    check('and still warns under a typed name', warns(appType, 'holiday.jpg') === true);
+    check('a plain content type does not', warns({ b: { name: 'payload.bin', contentType: 'application/octet-stream' } }, 'payload.bin') === false);
+  }
+
   console.log('batch rename copy');
   check('rename labels come from the copy file', !/accessibilityLabel=(?:"|\{`)(?:File name|Done renaming|Rename )/.test(read('components/browser/BatchSheet.tsx')));
   check('each name field says which file it renames', copy.foundTray.nameField('a.pdf') === 'File name for a.pdf');
@@ -540,7 +552,8 @@ async function main() {
   check('each item goes through probeUrl then addDownload', /startFound\(/.test(scr) && /probeUrl/.test(read('components/browser/startFound.ts')) && /startDownload/.test(read('components/browser/startFound.ts')));
   check('the summary notice offers Retry for failures', /batchDone\(/.test(scr) && /actionLabel:\s*['"]Retry['"]/.test(scr));
   check('the batch sheet has a pencil rename button and inline TextField', /name="pencil"/.test(sheet) && /<TextField\b/.test(sheet) && /name="check"/.test(sheet));
-  check('the batch sheet bounds the file list in a nested ScrollView', /<ScrollView\b/.test(sheet) && /nestedScrollEnabled/.test(sheet) && /maxHeight:\s*260/.test(sheet));
+  check('the sheet is the only scroller: no list scrolls inside it', !/ScrollView|FlatList/.test(sheet));
+  check('the card hands its pinned part to the sheet', /footer=\{footer\}/.test(read('components/browser/FloatingSheet.tsx')));
   check('the batch sheet asks the server for names and sends what it shows', /askServer\(/.test(sheet) && /probeUrl,/.test(sheet) && /savedBatchName\(/.test(sheet) && /onStart\(list,\s*queued,\s*finalNames,\s*saveOptions\(save\.target\),\s*save\.remember\)/.test(sheet));
   check('browser forwards page and custom names into runBatchFor', /<BatchSheet\b[^>]*page=/.test(scr) && /onStart=\{\(items,\s*queued,\s*names,\s*to,\s*accepted\)\s*=>\s*void runBatchFor\(items,\s*queued,\s*names,\s*to,\s*\[\],\s*accepted\)\}/.test(scr));
   check('the batch sheet shows the one Save to card', /useSaveTo\(\{ batch: true \}\)/.test(sheet) && /<SaveToCard save=\{save\}/.test(sheet));

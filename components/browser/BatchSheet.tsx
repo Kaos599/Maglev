@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { AccessibilityInfo, StyleSheet, Text, View } from 'react-native';
 import { sanitizeFileName, type FoundItem } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { useEngineActions, useEngineState } from '../../context/EngineContext';
@@ -123,7 +123,7 @@ export function BatchSheet({
     if (items && wasHeld.current && !gate.held && !doesntFit) AccessibilityInfo.announceForAccessibility(foundTray.startReady);
     wasHeld.current = !!items && gate.held;
   }, [items, gate.held, doesntFit]);
-  const installers = list.some((i) => warnsInstaller(isInstaller(i), [server[i.id]?.name, shown(i)]));
+  const installers = list.some((i) => warnsInstaller(isInstaller(i) || isInstaller({ ext: null, name: '', mime: server[i.id]?.contentType }), [server[i.id]?.name, shown(i)]));
   const mobileNote = mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, totals.unknownCount > 0 ? null : totals.knownBytes);
 
   const pinned = pinnedReason({ blocked: save.blocked, doesntFit, held: gate.held, installers, unchecked: gate.unchecked, mobile: !!mobileNote });
@@ -153,13 +153,9 @@ export function BatchSheet({
     <FloatingSheet visible={items != null} onClose={onClose} title={foundTray.batchTitle(list.length)} footer={actions}>
       <View style={styles.body}>
         <Text style={styles.meta}>{totals.knownCount > 0 ? foundTray.batchKnown(formatBytes(totals.knownBytes)) : 'Size unknown'}</Text>
+        {installers && pinned !== 'installer' ? <Banner tone="warning" title={banners.browser.installer.title} body={banners.browser.installer.body} /> : null}
         {list.length > 0 ? (
-          <ScrollView
-            style={[styles.list, list.length > 4 && styles.listBounded]}
-            nestedScrollEnabled
-            keyboardShouldPersistTaps="handled"
-            showsVerticalScrollIndicator={list.length > 4}
-          >
+          <View style={styles.list}>
             {list.map((item, idx) => {
               const rawCustom = customNames[item.id];
               const shownName = shown(item);
@@ -212,14 +208,13 @@ export function BatchSheet({
                 </View>
               );
             })}
-          </ScrollView>
+          </View>
         ) : null}
         <SaveToCard save={save} />
         {totals.unknownCount > 0 && totals.knownCount > 0 ? <NoteRow text={foundTray.unknownSizes(totals.unknownCount)} /> : null}
         {mobileNote && pinned !== 'mobile' ? <NoteRow text={mobileNote} /> : null}
         {gate.held && pinned !== 'checking' ? <NoteRow text={foundTray.checking} /> : null}
         {gate.unchecked > 0 && pinned !== 'unchecked' ? <NoteRow text={foundTray.unchecked(gate.unchecked)} /> : null}
-        {installers && pinned !== 'installer' ? <Banner tone="warning" title={banners.browser.installer.title} body={banners.browser.installer.body} /> : null}
         <NoSpaceBanner admission={space} leave={(go) => { onClose(); afterSheetCloses(go); }} />
       </View>
     </FloatingSheet>
@@ -231,7 +226,6 @@ const makeStyles = (c: ThemeColors) =>
     body: { gap: spacing.sm },
     meta: { ...type.mono, fontSize: type.size.sm, color: c.textMuted },
     list: { marginTop: spacing.xs },
-    listBounded: { maxHeight: 260 },
     row: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingVertical: spacing.xs, minHeight: touch.min },
     rowBorder: { borderTopWidth: 1, borderTopColor: c.border },
     rowText: { flex: 1, minWidth: 0, gap: 2 },
