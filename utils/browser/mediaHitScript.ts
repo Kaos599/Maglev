@@ -8,6 +8,10 @@
  * its own long-press fires and which returns the last hit as a JSON string, or '' when there is none).
  * Injecting it twice does nothing the second time.
  *
+ * A picture often lies under something else: a clear link or an empty box above it, or inside a component. The script
+ * walks everything painted at the finger, topmost first, and takes the first real picture. Whatever hides the picture
+ * from the person (a dialog, words, a filled box) ends the walk: what they hold is then not a picture.
+ *
  * Channel: `window.ReactNativeWebView.postMessage` when it exists, else the page bridge `window.MaglevScan.report`
  * with the per-page nonce (see PageScan.kt). It calls preventDefault on `contextmenu` only when it found media,
  * so selecting plain text keeps working. It never touches touch events' default action.
@@ -69,10 +73,196 @@ const SOURCE = String.raw`
       return m && (m.tagName === 'IMG' || m.tagName === 'VIDEO') ? m : null;
     }
 
+    // ---- The picture under the finger
+    // The page shares this world and can replace any function. The ones used here are taken from the browser once, when the
+    // script starts. A page that was faster can only name another address, and Kotlin checks every address again.
+    function natives() {
+      try {
+        var w = window, N = w.Node.prototype, E = w.Element.prototype, I = w.HTMLImageElement.prototype, D = w.Document.prototype;
+        var un = function (f) { return Function.prototype.call.bind(f); };
+        var get = function (proto, name) { return un(Object.getOwnPropertyDescriptor(proto, name).get); };
+        var style = un(w.getComputedStyle), value = un(w.CSSStyleDeclaration.prototype.getPropertyValue);
+        return {
+          docStack: un(D.elementsFromPoint), rootStack: un(w.ShadowRoot.prototype.elementsFromPoint),
+          rootOf: un(N.getRootNode), contains: un(N.contains), type: get(N, 'nodeType'), parent: get(N, 'parentNode'),
+          first: get(N, 'firstChild'), next: get(N, 'nextSibling'), data: get(N, 'nodeValue'), words: get(N, 'textContent'),
+          tag: get(E, 'tagName'), space: get(E, 'namespaceURI'), shadow: get(E, 'shadowRoot'), slot: get(E, 'assignedSlot'),
+          host: get(w.ShadowRoot.prototype, 'host'), attr: un(E.getAttribute), box: un(E.getBoundingClientRect),
+          current: get(I, 'currentSrc'), wide: get(I, 'naturalWidth'), high: get(I, 'naturalHeight'), done: get(I, 'complete'),
+          range: un(D.createRange), select: un(w.Range.prototype.selectNodeContents), lines: un(w.Range.prototype.getClientRects),
+          css: function (el, which) { var st = style(w, el, which || null); return function (name) { return s(value(st, name)); }; }
+        };
+      } catch (e) { return null; }
+    }
+    var dom = natives();
+    var DEEPEST = 100;    // boxes looked at under one finger
+    var SMALLEST = 48;    // CSS pixels a side: smaller is an icon
+    var SPACER = 8;       // image pixels a side: smaller is a stretched spacer or a tracking pixel
+    var HIDDEN = 0.5;     // how much of the picture may be covered by colour before the person no longer sees it
+    var LONGEST = 4096;   // the longest address the app takes
+    var STOP = {};        // something other than a picture is what the person sees here
+
+    function inBox(r, x, y, slack) { return x >= r.left - slack && x <= r.right + slack && y >= r.top - slack && y <= r.bottom + slack; }
+
+    // The raw list names a component once for every layer of it that is at the point. This puts the layers of each open
+    // component in its place, so the order stays the painted one also when something lies between two layers.
+    function unfold(list, scope, x, y, depth) {
+      var hosts = [], runs = [], out = [], i, j, k, el, root, raw, full, run;
+      for (i = 0; i < list.length; i++) {
+        el = list[i];
+        root = dom.rootOf(el) === scope ? dom.shadow(el) : null;
+        if (!root) { out.push([el]); continue; }
+        k = hosts.indexOf(el);
+        if (k < 0) {
+          if (depth > 8) throw 0;
+          raw = dom.rootStack(root, x, y);
+          full = unfold(raw, root, x, y, depth + 1);
+          k = hosts.push(el) - 1; runs[k] = []; run = null;
+          for (j = 0; j < raw.length; j++) {
+            if (raw[j] !== el && dom.rootOf(raw[j]) !== root) { run = null; continue; }
+            if (!run) runs[k].push(run = []);
+            run.push.apply(run, raw[j] === el ? [el] : full[j]);
+          }
+        }
+        if (!runs[k].length) throw 0;
+        out.push(runs[k].shift());
+      }
+      // A layer left over means the two lists disagree. Then the order is a guess, and no picture is better than a wrong one.
+      for (i = 0; i < runs.length; i++) if (runs[i].length) throw 0;
+      return out;
+    }
+
+    // How solid a colour is, 0 to 1. A form not known here counts as solid.
+    function alphaOf(c) {
+      if (!c || c === 'none' || c === 'transparent') return 0;
+      if (!/^rgba\(|\//.test(c)) return 1;
+      var m = /[,\/]\s*([\d.]+)(%?)\s*\)$/.exec(c);
+      return m ? parseFloat(m[1]) / (m[2] ? 100 : 1) : 1;
+    }
+
+    // How solid the colour of a box is, with its gradients. A gradient counts as its clearest part.
+    function paintOf(css) {
+      if (css('background-clip') === 'text') return 0;
+      var a = alphaOf(css('background-color')), image = css('background-image'), least = 1;
+      if (image && image !== 'none' && image.indexOf('url(') < 0) {
+        (image.match(/[a-z]+\([^()]*\)/g) || []).forEach(function (c) { least = Math.min(least, alphaOf(c)); });
+        a = 1 - (1 - a) * (1 - least);
+      }
+      return a;
+    }
+
+    // How much of an element shows: its own opacity and that of everything it sits in.
+    function shownOf(el, css) {
+      if (css('visibility') !== 'visible') return 0;
+      var o = 1, at = el, p, v;
+      for (var i = 0; at && dom.type(at) === 1 && i < 300; i++) {
+        v = parseFloat(at === el ? css('opacity') : dom.css(at)('opacity'));
+        if (v < 1) o *= v;
+        if (o < 0.1) return 0;
+        p = dom.slot(at) || dom.parent(at);
+        at = p && dom.type(p) === 11 ? dom.host(p) : p;
+      }
+      return o;
+    }
+
+    // The element's own words at the point. A few pixels around a line count too: between two lines is still the text.
+    function wordsAt(el, x, y) {
+      var n = dom.first(el), range = null, lines, i, seen = 0;
+      for (; n; n = dom.next(n)) {
+        if (++seen > 300) return true;
+        if (dom.type(n) !== 3 || !/\S/.test(s(dom.data(n)))) continue;
+        range = range || dom.range(document);
+        dom.select(range, n);
+        lines = dom.lines(range);
+        for (i = 0; i < lines.length; i++) if (inBox(lines[i], x, y, 4)) return true;
+      }
+      return false;
+    }
+
+    // ::before and ::after are painted by the page's styles and have no box to ask for, so what they paint counts everywhere.
+    function extraOf(el, which) {
+      var css = dom.css(el, which), what = css('content');
+      if (!what || what === 'none' || what === 'normal' || css('visibility') === 'hidden' || css('display') === 'none') return 0;
+      if (parseFloat(css('width')) === 0 || parseFloat(css('height')) === 0) return 0;
+      var o = parseFloat(css('opacity'));
+      return (/^(""|"\s*")$/.test(what) && css('background-image').indexOf('url(') < 0 ? paintOf(css) : 1) * (o < 1 ? o : 1);
+    }
+
+    // What lies over the element's own background: words, and what its styles add.
+    function overOf(el, x, y) { return wordsAt(el, x, y) ? 1 : Math.max(extraOf(el, '::before'), extraOf(el, '::after')); }
+
+    // The address of the picture this element shows, '' when it shows none, STOP when it shows something Maglev can't offer.
+    function pictureOf(el, tag, svg, css, box) {
+      var src = '', m;
+      if (box.width < SMALLEST || box.height < SMALLEST) return '';
+      if (tag === 'IMG') {
+        var w = dom.wide(el), h = dom.high(el);
+        if (dom.done(el) && !(w > 0 && h > 0)) return '';
+        src = imageSrc(el);
+        if (w > 0 && w <= SPACER && h <= SPACER && src === dom.current(el)) return '';
+      } else if (svg && tag === 'IMAGE') {
+        src = s(dom.attr(el, 'href')) || s(dom.attr(el, 'xlink:href'));
+        if (src) src = abs(src);
+      } else {
+        var image = css('background-image');
+        if (image.indexOf('url(') < 0) return '';
+        m = /^url\("([^"\\]+)"\)$/.exec(image);
+        // Only a picture that fills its box. A sign in a corner or a pattern says nothing about what is at the point.
+        if (!m || !/^(cover|contain)$|(^|\s)100%/.test(css('background-size'))) return STOP;
+        // The background of the page is not what a link on it shows.
+        if (tag === 'BODY' || tag === 'HTML' || css('background-attachment') === 'fixed' || pageSized(box)) return STOP;
+        src = m[1];
+      }
+      return /^https?:\/\//i.test(src) && src.length <= LONGEST ? src : STOP;
+    }
+
+    function pageSized(box) { return box.width >= window.innerWidth * 0.9 && box.height >= window.innerHeight * 0.9; }
+
+    // How much an element that is no picture hides of what lies below it, 0 to 1.
+    function coverOf(el, tag, svg, css, box, x, y, before) {
+      if (svg && tag !== 'SVG') {
+        if (/^(G|A|IMAGE|FOREIGNOBJECT)$/.test(tag)) return 0;
+        var fill = alphaOf(css('fill')) * parseFloat(css('fill-opacity')), line = alphaOf(css('stroke')) * parseFloat(css('stroke-opacity'));
+        return Math.max(fill, line);
+      }
+      // Nobody can tell from here what these show.
+      if (/^(IFRAME|FRAME|OBJECT|EMBED|CANVAS|VIDEO|INPUT|TEXTAREA|SELECT)$/.test(tag)) return 1;
+      // A component closed to scripts, with nothing of the page at the point: what it shows is unknown as well.
+      if (tag.indexOf('-') > 0 && !dom.shadow(el) && !before.some(function (b) { return dom.contains(el, b); })) return 1;
+      return inBox(box, x, y, 0) ? paintOf(css) : 0;
+    }
+
+    function pictureAt(x, y) {
+      if (!dom || typeof x !== 'number' || typeof y !== 'number') return null;
+      var groups = unfold(dom.docStack(document, x, y), document, x, y, 0), before = [], left = 1, linkWords = false;
+      for (var g = 0; g < groups.length; g++) {
+        for (var i = 0; i < groups[g].length; i++) {
+          var el = groups[g][i];
+          if (before.indexOf(el) >= 0) continue;
+          if (before.length >= DEEPEST) return null;
+          var tag = s(dom.tag(el)).toUpperCase(), svg = /svg$/.test(s(dom.space(el))), css = dom.css(el), shown = shownOf(el, css);
+          if (shown) {
+            var box = dom.box(el), src = '';
+            left *= 1 - shown * overOf(el, x, y);
+            if (left <= HIDDEN) return null;
+            if (inBox(box, x, y, 0)) src = pictureOf(el, tag, svg, css, box);
+            // A link with words on a picture as large as the page is a link on a background.
+            if (src === STOP || (src && linkWords && pageSized(box))) return null;
+            if (src) return { el: el, src: src };
+            left *= 1 - shown * coverOf(el, tag, svg, css, box, x, y, before);
+            if (!(left > HIDDEN)) return null;
+            if (tag === 'A' && /\S/.test(s(dom.words(el)))) linkWords = true;
+          }
+          before.push(el);
+        }
+      }
+      return null;
+    }
+
     function find(t, x, y) {
       var m = mediaOf(t);
       if (m) return m;
-      // A transparent overlay often sits on top of the picture: look through the stack under the finger.
+      // A transparent overlay often sits on top of a video: look through the stack under the finger.
       if (document.elementsFromPoint && typeof x === 'number') {
         var stack = document.elementsFromPoint(x, y) || [];
         for (var i = 0; i < stack.length && i < 8; i++) { m = mediaOf(stack[i]); if (m) return m; }
@@ -82,7 +272,13 @@ const SOURCE = String.raw`
 
     function hitFor(t, x, y) {
       try {
-        var m = find(t, x, y);
+        var m = find(t, x, y), p = null;
+        if (!m || m.tagName !== 'VIDEO') {
+          p = pictureAt(x, y);
+          // A picture held directly that has no address to offer keeps its answer, so no other menu opens on it.
+          if (p) m = p.el;
+          else if (m && (m !== mediaOf(t) || (dom && /^https?:/i.test(imageSrc(m))))) m = null;
+        }
         if (!m) return null;
         var link = m.closest ? m.closest('a[href]') : null;
         var o = { type: TYPE, kind: 'image', src: '', pageUrl: location.href };
@@ -93,7 +289,7 @@ const SOURCE = String.raw`
           if (p) o.poster = abs(p);
           o.alt = s(m.getAttribute('aria-label')) || s(m.title);
         } else {
-          o.src = imageSrc(m);
+          o.src = p ? p.src : imageSrc(m);
           o.alt = s(m.getAttribute('alt')) || s(m.title);
         }
         if (!o.src && !o.poster) return null;

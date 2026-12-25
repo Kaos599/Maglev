@@ -3061,20 +3061,36 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         }
     }
 
-    /** Calls window.__maglevMediaHit() and emits onMediaHit when it returns a maglev-media-hit payload. */
+    /**
+     * The long press over something the hit test can't name. A video gets its media menu. A picture with no link under
+     * the finger lies below an empty box of the page, so it gets the image menu a picture held directly would get.
+     */
     private fun askMediaHit(w: WebView) {
+        val bare = w.hitTestResult.type == WebView.HitTestResult.UNKNOWN_TYPE
+        readMediaHit(w) { payload ->
+            if (payload == null) return@readMediaHit
+            selectionHold = false
+            val picture = HeldPicture.address(payload)
+            if (bare && picture != null) emitLongPress("image", null, picture, null)
+            else onMediaHit(mapOf("json" to payload))
+        }
+    }
+
+    /**
+     * Calls window.__maglevMediaHit() and gives its maglev-media-hit payload, or null when the page has none. A view that
+     * is gone or no longer the current one gets no call at all.
+     */
+    private fun readMediaHit(w: WebView, then: (String?) -> Unit) {
         w.evaluateJavascript("window.__maglevMediaHit && window.__maglevMediaHit()") { value ->
-            if (destroyed || w !== webView || value.isNullOrEmpty() || value == "null") return@evaluateJavascript
-            try {
+            if (destroyed || w !== webView) return@evaluateJavascript
+            val payload = try {
                 // The callback value is a JSON string literal: decode it once to get the payload text.
-                val payload = JSONTokener(value).nextValue() as? String ?: return@evaluateJavascript
-                if (payload.isEmpty() || payload.length > MAX_MEDIA_HIT_CHARS) return@evaluateJavascript
-                if (JSONObject(payload).optString("type") != "maglev-media-hit") return@evaluateJavascript
-                selectionHold = false
-                onMediaHit(mapOf("json" to payload))
+                (JSONTokener(value ?: "").nextValue() as? String)
+                    ?.takeIf { it.length <= MAX_MEDIA_HIT_CHARS && JSONObject(it).optString("type") == "maglev-media-hit" }
             } catch (_: Throwable) {
-                // Not a payload: nothing to show.
+                null // Not a payload: nothing to show.
             }
+            then(payload)
         }
     }
 
@@ -3085,12 +3101,18 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     }
 
     /**
-     * Asks the WebView for the focused link's url and title (requestFocusNodeHref, "url" key). Emits once: from the
-     * answer, or after 400 ms from what the hit test already gave.
+     * Asks the WebView for the focused link's url and title (requestFocusNodeHref, "url" key). For a link with no picture
+     * in the hit test, also asks the page script for a picture under it (a clear link laid over a picture). Emits once:
+     * when the answers are in, or after 400 ms from what has arrived by then.
      */
     private fun requestLinkDetails(w: WebView, kind: String, fallbackUrl: String?, imageUrl: String?) {
         val emitted = AtomicBoolean(false)
-        fun emit(url: String?, title: String?, src: String?) {
+        var url: String? = null
+        var title: String? = null
+        var src: String? = null
+        var picture: String? = null
+        var waiting = if (kind == "link") 2 else 1
+        fun emit() {
             if (!emitted.compareAndSet(false, true) || destroyed) return
             val href = url?.takeIf { isLongPressUrl(it, allowMagnet = true) } ?: fallbackUrl?.takeIf { isLongPressUrl(it, allowMagnet = true) }
             val image = imageUrl ?: src?.takeIf { isLongPressUrl(it, allowMagnet = false) }
@@ -3098,16 +3120,27 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             when {
                 kind == "imageLink" && href == null -> if (image != null) emitLongPress("image", null, image, null)
                 kind == "imageLink" -> emitLongPress("imageLink", href, image, text)
+                href != null && picture != null -> emitLongPress("imageLink", href, picture, text)
                 href != null -> emitLongPress("link", href, null, text)
             }
         }
+        fun arrived() {
+            if (--waiting == 0) emit()
+        }
         val reply = Handler(Looper.getMainLooper()) { m ->
             val data = m.data
-            emit(data?.getString("url"), data?.getString("title"), data?.getString("src"))
+            url = data?.getString("url")
+            title = data?.getString("title")
+            src = data?.getString("src")
+            arrived()
             true
         }
-        mainHandler.postDelayed({ emit(null, null, null) }, 400L)
+        mainHandler.postDelayed({ emit() }, 400L)
         w.requestFocusNodeHref(reply.obtainMessage())
+        if (kind == "link") readMediaHit(w) { payload ->
+            picture = HeldPicture.address(payload)
+            arrived()
+        }
     }
 
     private fun emitLongPress(kind: String, url: String?, imageUrl: String?, text: String?) {
