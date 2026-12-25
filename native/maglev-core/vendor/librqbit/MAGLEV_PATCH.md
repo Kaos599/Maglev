@@ -268,7 +268,7 @@ its own edits in `<sessionDir>/maglev-trackers.json` (`native/maglev-core/src/tr
 (`engine.rs` `apply_saved_trackers`). The session-wide `SessionOptions.trackers` still apply on top (`make_peer_rx`, `src/session.rs:1588`).
 A private torrent uses only one tracker, picked from its file before the set is filled (see "Restricted discovery"), so Maglev refuses to edit the list of a private torrent.
 
-To rebase on a new librqbit version: re-apply the twelve hunks above and T1-T4 (`grep -rn "MAGLEV PATCH" src`), hunk 27 and hunks 28-30 below.
+To rebase on a new librqbit version: re-apply the twelve hunks above and T1-T4 (`grep -rn "MAGLEV PATCH" src`), hunk 27, hunks 28-30 and hunk 34 below.
 
 ## Keep files deleted while the app was closed (hunk 27)
 
