@@ -35,6 +35,9 @@ internal interface PasswordCrypto {
     fun newKey(): String
     fun keyState(id: String): KeyState
 
+    /** ALIVE proves nothing for this key, so nothing new may be sealed with it. */
+    fun mayBeDead(id: String): Boolean
+
     /** With the public half: no unlock. */
     fun wrap(id: String, key: ByteArray): ByteArray
 

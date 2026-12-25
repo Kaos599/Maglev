@@ -130,6 +130,17 @@ class OldKeystoreTest {
         }
     }
 
+    @Test fun aKeyFromBeforeAndroid12ProvesNothingAfterTheUpdate() {
+        val alias = "maglev_passwords_key_0123456789abcdef"
+        for (api in everyAndroid) {
+            val answers = KeyAnswers(api, LIST, { true }, Phone(api))
+            for (madeOn in everyAndroid.filter { it <= api }) {
+                assertEquals("made on $madeOn, now $api", api >= 31 && madeOn < 31, answers.mayBeDead(KeyAnswers.name(alias, madeOn)))
+            }
+            assertEquals("a name that doesn't say, now $api", api >= 31, answers.mayBeDead(alias))
+        }
+    }
+
     @Test fun aMissingKeyIsGoneOnlyWhenTheListOfAllKeysSaysSo() {
         val phone = Phone(34)
         phone.removeLock()

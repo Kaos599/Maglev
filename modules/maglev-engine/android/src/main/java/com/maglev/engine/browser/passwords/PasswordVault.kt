@@ -387,11 +387,13 @@ internal class PasswordVault(
 
     /**
      * The key new passwords are sealed with. A lost one is replaced, since what it seals could never be read again. So is one
-     * without a clear answer: on some phones that answer never gets clearer. The old key stays for what it sealed.
+     * without a clear answer: on some phones that answer never gets clearer. And so is one that can be dead while it answers
+     * like a working one. The old key stays for what it sealed.
      */
     private fun sealingKey(d: Doc): String {
         if (!crypto.hasScreenLock()) fail(PwCode.NO_SCREEN_LOCK)
         val id = d.keyId?.takeIf { it !in d.lostKeys } ?: return crypto.newKey()
+        if (crypto.mayBeDead(id)) return provenKey(d)
         return when (crypto.keyState(id)) {
             KeyState.ALIVE -> id
             KeyState.LOST -> crypto.newKey()

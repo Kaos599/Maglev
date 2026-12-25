@@ -17,6 +17,8 @@ internal class FakeCrypto : PasswordCrypto {
     var ofNewKeys = KeyState.ALIVE
     /** What happens on the phone right after a key was made. */
     var afterNewKey = {}
+    /** Keys from before the phone was updated to Android 12 or later. */
+    val fromOldAndroid = HashSet<String>()
     /** After this many unwraps the phone wants the unlock again. */
     var tiresAfter = Int.MAX_VALUE
 
@@ -52,6 +54,8 @@ internal class FakeCrypto : PasswordCrypto {
     }
 
     override fun keyState(id: String) = if (busy) KeyState.UNKNOWN else states[id] ?: KeyState.LOST
+
+    override fun mayBeDead(id: String) = id in fromOldAndroid
 
     /** Works with a lost key too, as the public half does. */
     override fun wrap(id: String, key: ByteArray) = Aead.seal(keys.getValue(id), key, id)

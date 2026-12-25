@@ -68,7 +68,7 @@ internal class KeystoreCrypto(private val context: Context) : PasswordCrypto {
 
     override fun newKey(): String {
         if (!hasScreenLock()) fail(PwCode.NO_SCREEN_LOCK)
-        val id = PREFIX + Hex.of(Aead.random(8))
+        val id = KeyAnswers.name(PREFIX + Hex.of(Aead.random(8)), Build.VERSION.SDK_INT)
         try {
             val spec = KeyGenParameterSpec.Builder(id, KeyProperties.PURPOSE_DECRYPT)
                 .setKeySize(2048)
@@ -91,6 +91,7 @@ internal class KeystoreCrypto(private val context: Context) : PasswordCrypto {
     }
 
     override fun keyState(id: String): KeyState = answers.state(id)
+    override fun mayBeDead(id: String): Boolean = answers.mayBeDead(id)
 
     override fun wrap(id: String, key: ByteArray): ByteArray = try {
         val half = keyStore().getCertificate(id).publicKey

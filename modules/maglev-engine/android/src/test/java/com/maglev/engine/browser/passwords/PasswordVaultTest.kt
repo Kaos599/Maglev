@@ -318,6 +318,35 @@ class PasswordVaultTest {
         assertEquals("two", word(ben))
     }
 
+    /** On Android 12 and later a key from before that asks for the unlock also when no unlock can ever open it. */
+    @Test fun afterAnUpdateToAndroid12NothingNewIsSealedWithTheOldKey() {
+        val id = save("one").id
+        val key = crypto.states.keys.single()
+        crypto.fromOldAndroid += key
+        restart()
+        val ben = vault.add(Account(shop, null, "ben"), Secret("two"))
+        val made = (crypto.states.keys - key).single()
+        val saved = Envelope.open(crypto, file.bytes!!)
+        fun keyOf(row: String) = saved.wraps.getValue(saved.rows.single { it.id == row }.current.wrap).keyId
+        assertEquals("the new password", made, keyOf(ben))
+        assertEquals("the old one stays with its key", key, keyOf(id))
+        assertEquals("one", word(id))
+        assertEquals("two", word(ben))
+        vault.add(Account(shop, null, "cleo"), Secret("three"))
+        assertEquals("one new key is enough", setOf(key, made), crypto.states.keys.toSet())
+    }
+
+    @Test fun afterAnUpdateToAndroid12ANewKeyThatDoesNotAnswerSealsNothing() {
+        save("one")
+        val key = crypto.states.keys.single()
+        val before = file.bytes
+        crypto.fromOldAndroid += key
+        crypto.ofNewKeys = KeyState.UNKNOWN
+        assertEquals(PwCode.BUSY, codeOf { save("two") })
+        assertArrayEquals(before, file.bytes)
+        assertEquals(setOf(key), crypto.states.keys.toSet())
+    }
+
     @Test fun nothingIsSealedWithANewKeyThatGivesNoAnswerEither() {
         val id = save("one").id
         val key = crypto.states.keys.single()

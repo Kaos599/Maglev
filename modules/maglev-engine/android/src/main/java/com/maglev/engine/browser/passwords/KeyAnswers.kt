@@ -35,6 +35,12 @@ internal class KeyAnswers(
         return if (lock || state == KeyState.LOST) state else KeyState.SEEMS_LOST
     }
 
+    /**
+     * A key from before Android 12, on a phone that was updated to it or later. Android asks for the unlock there before it
+     * tries to unseal the key. So a dead one says "not unlocked" like a working one, and says it after every unlock.
+     */
+    fun mayBeDead(id: String): Boolean = api >= Build.VERSION_CODES.S && madeOn(id) < Build.VERSION_CODES.S
+
     private fun answer(id: String, lock: Boolean): KeyState = try {
         if (ask.open(id)) KeyState.ALIVE else missing(id)
     } catch (e: Exception) {
@@ -86,6 +92,16 @@ internal class KeyAnswers(
         false
     } catch (e: Exception) {
         cantUnseal(e)
+    }
+
+    companion object {
+        private const val MADE_ON = "_on"
+
+        /** The name says which Android made the key: nothing else does later. */
+        fun name(alias: String, api: Int) = alias + MADE_ON + api
+
+        /** 0 for a key that doesn't say, so it counts as an old one. */
+        private fun madeOn(id: String): Int = id.substringAfterLast(MADE_ON, "").toIntOrNull() ?: 0
     }
 }
 
