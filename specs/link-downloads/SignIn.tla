@@ -19,7 +19,7 @@ EXTENDS Naturals
 CONSTANTS
   DESIGN  \* "askEachTime" (SignIn.cfg), or a rejected one: "triesAgain", "allAtOnce",
           \* "readsAtTap", "followsMoves", "keptInRecord", "answersItself", "bindsLate",
-          \* "yesIsProof", "blamesPassword", "answersCheck", "keepsSaying", "forgetsBusy"
+          \* "yesIsProof", "blamesPassword", "answersCheck", "keepsSaying", "marksAll", "forgetsBusy"
 
 VARIABLES
   dl,       \* the download: "waiting" (for a sign-in), "check" (for you, on the site's page), "running", "paused", "done", "removed"
@@ -43,9 +43,12 @@ VARIABLES
   alone,    \* the site was busy, and the time it wants to be left alone still runs
   hurried,  \* the site was asked before that time was over
   toCheck,  \* the password went to a check
-  unsaid    \* the site answered with a check, and the download still says that it wants a sign-in
+  unsaid,   \* the site answered with a check that the person can pass for this download, and it still says that it wants a sign-in
+  opens,    \* the browser's session can go with this download, so the site's page is a way on. Not for one from a private
+            \* tab, nor for a link with a user name of its own
+  barred    \* a check took the sign-in away from a waiting download that has no way past it
 
-met == <<alone, hurried, toCheck, unsaid>>
+met == <<alone, hurried, toCheck, unsaid, opens, barred>>
 vars == <<dl, ui, early, opened, held, disk, saved, site, asks, session, unlocked, taps, wrong, away, stale, guessed, blamed, met>>
 
 Passwords == {"none", "old", "new"}
@@ -64,6 +67,7 @@ TypeOK ==
   /\ wrong \in 0..(2 * MaxTaps + 2)
   /\ away \in BOOLEAN /\ stale \in BOOLEAN /\ guessed \in BOOLEAN /\ blamed \in BOOLEAN
   /\ alone \in BOOLEAN /\ hurried \in BOOLEAN /\ toCheck \in BOOLEAN /\ unsaid \in BOOLEAN
+  /\ opens \in BOOLEAN /\ barred \in BOOLEAN
 
 (* An unlock for filling in a page may have started the five minutes already. *)
 Init ==
@@ -74,15 +78,18 @@ Init ==
   /\ taps = 0 /\ wrong = 0
   /\ away = FALSE /\ stale = FALSE /\ guessed = FALSE /\ blamed = FALSE
   /\ alone = FALSE /\ hurried = FALSE /\ toCheck = FALSE /\ unsaid = FALSE
+  /\ opens \in BOOLEAN /\ barred = FALSE
 
 (* A busy site is asked nothing before its time is over, also when the person taps. *)
 MayAsk == ~alone \/ DESIGN = "forgetsBusy"
 
 (* What a waiting download takes from an answer without the file. A check is done on the site's own page, so the download
-   says that from then on. The time of a busy site starts. *)
+   says that from then on. One that no session can go with keeps waiting for its sign-in: nothing would lead it back there
+   once the check is gone. The time of a busy site starts. *)
 Learns ==
-  /\ dl' = IF asks = "check" /\ dl = "waiting" /\ DESIGN # "keepsSaying" THEN "check" ELSE dl
-  /\ unsaid' = (unsaid \/ (asks = "check" /\ dl' = "waiting"))
+  /\ dl' = IF asks = "check" /\ dl = "waiting" /\ DESIGN # "keepsSaying" /\ (opens \/ DESIGN = "marksAll") THEN "check" ELSE dl
+  /\ unsaid' = (unsaid \/ (asks = "check" /\ dl' = "waiting" /\ opens))
+  /\ barred' = (barred \/ (dl = "waiting" /\ dl' = "check" /\ ~opens))
   /\ alone' = (alone \/ asks = "busy")
   /\ hurried' = (hurried \/ alone)
 
@@ -91,7 +98,7 @@ Learns ==
 Look ==
   /\ dl = "waiting" /\ ui = "none" /\ asks \in {"check", "busy"} /\ MayAsk
   /\ Learns
-  /\ UNCHANGED <<ui, early, opened, held, disk, saved, site, asks, session, unlocked, taps, wrong, away, stale, guessed, blamed, toCheck>>
+  /\ UNCHANGED <<ui, early, opened, held, disk, saved, site, asks, session, unlocked, taps, wrong, away, stale, guessed, blamed, toCheck, opens>>
 
 (* The person taps a saved name of this address and area. Who asks is looked up again at that moment. *)
 Tap ==
@@ -99,7 +106,7 @@ Tap ==
   /\ ui' = "opening" /\ taps' = taps + 1
   /\ early' = IF DESIGN = "readsAtTap" THEN saved ELSE "none"
   /\ hurried' = (hurried \/ alone)
-  /\ UNCHANGED <<dl, opened, held, disk, saved, site, asks, session, unlocked, wrong, away, stale, guessed, blamed, alone, toCheck, unsaid>>
+  /\ UNCHANGED <<dl, opened, held, disk, saved, site, asks, session, unlocked, wrong, away, stale, guessed, blamed, alone, toCheck, unsaid, opens, barred>>
 
 (* The saved password is opened after the unlock, so an edit made meanwhile counts, and a deleted one opens nothing. *)
 Open ==
@@ -147,10 +154,10 @@ Answer ==
   /\ guessed' = (guessed \/ (counts /\ ~took))
   /\ blamed' = (blamed \/ (blames /\ ~refused))
   /\ IF goesOn /\ dl = "waiting"
-     THEN dl' = "running" /\ held' = opened /\ UNCHANGED <<alone, hurried, unsaid>>
+     THEN dl' = "running" /\ held' = opened /\ UNCHANGED <<alone, hurried, unsaid, barred>>
      ELSE Learns /\ held' = IF goesOn /\ DESIGN = "bindsLate" THEN opened ELSE held
   /\ toCheck' = (toCheck \/ (asks = "check" /\ DESIGN = "answersCheck"))
-  /\ UNCHANGED <<early, disk, saved, site, asks, session, unlocked, taps, away, stale>>
+  /\ UNCHANGED <<early, disk, saved, site, asks, session, unlocked, taps, away, stale, opens>>
 
 (* The next request of a running download. When the site asks here, it gets the password this download holds, if any. A busy
    site is asked again later, and a check stops the download. *)
@@ -179,19 +186,19 @@ Fetch(elsewhere) ==
           /\ away' = away
   /\ disk' = IF DESIGN = "keptInRecord" THEN held' ELSE "none"
   /\ toCheck' = (toCheck \/ (asks = "check" /\ held # "none" /\ DESIGN = "answersCheck"))
-  /\ UNCHANGED <<ui, early, opened, saved, site, asks, session, unlocked, taps, stale, guessed, blamed, alone, hurried, unsaid>>
+  /\ UNCHANGED <<ui, early, opened, saved, site, asks, session, unlocked, taps, stale, guessed, blamed, alone, hurried, unsaid, opens, barred>>
 
 (* You do the check on the site's page, and the download asks once more with what the site gave you (PassedCheck.tla). The
    site may want its sign-in after that. *)
 PassCheck ==
-  /\ dl = "check" /\ asks \in {"here", "other", "nobody"} /\ MayAsk
+  /\ dl = "check" /\ opens /\ asks \in {"here", "other", "nobody"} /\ MayAsk
   /\ dl' = IF asks = "nobody" THEN "running" ELSE "waiting"
   /\ hurried' = (hurried \/ alone)
-  /\ UNCHANGED <<ui, early, opened, held, disk, saved, site, asks, session, unlocked, taps, wrong, away, stale, guessed, blamed, alone, toCheck, unsaid>>
+  /\ UNCHANGED <<ui, early, opened, held, disk, saved, site, asks, session, unlocked, taps, wrong, away, stale, guessed, blamed, alone, toCheck, unsaid, opens, barred>>
 
 TimePasses ==
   /\ alone /\ alone' = FALSE
-  /\ UNCHANGED <<dl, ui, early, opened, held, disk, saved, site, asks, session, unlocked, taps, wrong, away, stale, guessed, blamed, hurried, toCheck, unsaid>>
+  /\ UNCHANGED <<dl, ui, early, opened, held, disk, saved, site, asks, session, unlocked, taps, wrong, away, stale, guessed, blamed, hurried, toCheck, unsaid, opens, barred>>
 
 Pause ==
   /\ dl = "running" /\ dl' = "paused"
@@ -229,7 +236,7 @@ DeleteSaved ==
 Close ==
   /\ ui' = "none" /\ early' = "none" /\ opened' = "none" /\ held' = disk
   /\ session' = FALSE /\ unlocked' = FALSE /\ alone' = FALSE
-  /\ UNCHANGED <<dl, disk, saved, site, asks, taps, wrong, away, stale, guessed, blamed, hurried, toCheck, unsaid>>
+  /\ UNCHANGED <<dl, disk, saved, site, asks, taps, wrong, away, stale, guessed, blamed, hurried, toCheck, unsaid, opens, barred>>
 
 Next ==
   \/ Look \/ Tap \/ Unlock \/ StillOpen \/ CloseUnlock \/ SessionEnds \/ Answer
@@ -260,8 +267,11 @@ WorkedIsProven == ~guessed
 RefusedWasSent == ~blamed
 (* A check that a person is there gets no password, also when it asks for one. *)
 NoneToCheck == ~toCheck
-(* Once the site has answered a waiting download with a check, the download says so and offers the site's page. *)
+(* Once the site has answered a waiting download with a check, the download says so and offers the site's page, when that
+   page is a way on for it. *)
 CheckIsSaid == ~unsaid
+(* Where it is none, the check changes nothing, so the saved name is offered again once the check is gone. *)
+NameComesBack == ~barred
 (* A busy site is not asked again before its time is over. *)
 BusyLeftAlone == ~hurried
 =============================================================================

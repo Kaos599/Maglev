@@ -86,8 +86,8 @@ A site can refuse a download with an HTTP sign-in (401). The download then waits
 
 - **Where it is offered.** On the download's own page, and on Add a link when the site refuses the link. There a tap adds the download first, then asks for the unlock, and the download's page shows what came of it. Only an entry saved for that very address and area is offered: `www.` and the bare address are two addresses here.
 - **What it stands beside.** Such a download has no **Sign in** button: signing in on the site's page can't get it through ([below](#a-site-that-stops-the-download-for-you-passedchecktla)). While a saved name is on the download's page, the words that send you to the site for a new link are gone; the field for a new link stays. A list saved before Maglev noted who asks is put right by the same question that looks for a name.
-- **When a check comes in front.** A site can put a check that a person is there before its sign-in, with a 403 or with a 401 that still names the area. It is known by the marks named [below](#a-site-that-stops-the-download-for-you-passedchecktla). It never gets the password: not after a tap, and not from a download that runs with one. The question that looks for a name, and the try after a tap, tell the waiting download, which then offers **Open page**. With nothing saved in Maglev nobody asks, and the download goes on saying that it needs a sign-in.
-- **When the site is busy.** A busy answer to that question or to the try starts the same wait as one to the browser's session. Until it is over nothing is asked, also when you tap.
+- **When a check comes in front.** A site can put a check that a person is there before its sign-in, with a 403 or with a 401 that still names the area. It is known by the marks named [below](#a-site-that-stops-the-download-for-you-passedchecktla). It never gets the password: not after a tap, and not from a download that runs with one. The question that looks for a name, and the try after a tap, tell the waiting download, which then offers **Open page**. The browser's session can't go with a download from a private tab, nor with a link that has a user name of its own, so for those that page is no way on. They go on waiting for the sign-in, and the name is offered again once the check is gone. (One that meets the check while it runs waits for a new link.) With nothing saved in Maglev nobody asks, and the download goes on saying that it needs a sign-in.
+- **When the site is busy.** A busy answer to that question or to the try starts the same wait as one to the browser's session. Until it is over nothing is asked, also when you tap: the page then says how long is left. On Add a link, where nothing is a download yet, the same wait goes with the link. A busy answer names nobody, so the name is looked for again as after any other question without an answer, when something changes and never on a timer.
 - **What is left out.** Video streams and share links. They wait for a new link, as before.
 - **Where it goes.** Only to the scheme, host and port that asked, on https, and only when that server names the same area (realm) again. Each request goes out without the password first and gets it as the answer to the 401. So a redirect to another address, to plain http, or to another area of the same server gets nothing.
 - **How often.** One answer at a time for all connections of a download. The first refusal (401, or 403 before it ever worked) ends the password for that download, and nothing sends it again without a new tap. So a wrong password goes out at most once for each tap, never by itself. While the five minutes run, a new tap needs no new unlock.
@@ -106,7 +106,8 @@ A site can refuse a download with an HTTP sign-in (401). The download then waits
 | `WorkedIsProven` | Only a password the site has taken counts as one that works, so the one before it is never erased on a guess. |
 | `RefusedWasSent` | A password is called refused only when the site got it and refused it. |
 | `NoneToCheck` | A check for a person gets no password, also when it asks for one. |
-| `CheckIsSaid` | Once the site has answered a waiting download with a check, the download says so. |
+| `CheckIsSaid` | Once the site has answered a waiting download with a check, the download says so, when the site's page is a way on for it. |
+| `NameComesBack` | Where that page is no way on, the check changes nothing, so the saved name is offered again once the check is gone. |
 | `BusyLeftAlone` | A busy site is not asked again before its time is over, also when you tap. |
 
 | Design | What it did | Result |
@@ -123,6 +124,7 @@ A site can refuse a download with an HTTP sign-in (401). The download then waits
 | `SignInBlamesPassword.cfg` | Every 401 after a tap is told as a wrong password. | `RefusedWasSent` breaks: the site asks for another area by then, so nothing was sent. |
 | `SignInAnswersCheck.cfg` | A check that names the area of the sign-in gets the password. | `NoneToCheck` breaks. |
 | `SignInKeepsSaying.cfg` | A check in front of the sign-in changes nothing on the download. | `CheckIsSaid` breaks: the page says to sign in and has no **Open page**. |
+| `SignInMarksAll.cfg` | A check in front of the sign-in is noted on every download. | `NameComesBack` breaks: a private tab's download has no **Open page**, and nothing leads it back to its sign-in once the check is gone. |
 | `SignInForgetsBusy.cfg` | A busy answer to the question or to the password starts no wait. | `BusyLeftAlone` breaks: the next tap asks at once. |
 
 | Action | Code |
@@ -131,7 +133,7 @@ A site can refuse a download with an HTTP sign-in (401). The download then waits
 | `SessionEnds` | `UnlockSession.kt` |
 | `Look` | `driver/sign_in.rs` `sign_in_asking`, when the page opens and first in `DownloadSignIn.kt` `signIn` |
 | `Answer` | `driver/sign_in.rs` `sign_in`: a probe with the password, then the `dispatch_if` step that gives it to the download. `taken` in its reply is the model's `took`; `DownloadSignIn.kt` calls `signInWorked` for nothing else |
-| `Learns` | `driver/sign_in.rs` `now_a_check`, and `driver/session.rs` `note_busy`, which sets `SessionAsks.not_before`. `MayAsk` is `SessionAsks::left_alone` |
+| `Learns` | `driver/sign_in.rs` `now_a_check`, and `driver/session.rs` `note_busy`, which sets `SessionAsks.not_before`. `opens` is `driver/session.rs` `takes_session`. `MayAsk` is `SessionAsks::left_alone` |
 | `Fetch` | `http_dl/sign_in.rs` `SignIn::answer`, from `redirect.rs` `follow`; a check stops the download in `driver/session.rs` `wait_for_you` |
 | `PassCheck` | `driver/session.rs` `refresh_session` ([below](#a-site-that-stops-the-download-for-you-passedchecktla)) |
 | `Pause`, `Resume`, `End` | `driver/actions.rs`; the password goes in `driver/dispatch.rs` |
