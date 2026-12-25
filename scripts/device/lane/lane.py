@@ -22,6 +22,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 PKG = 'com.maglev.pr'
 MAIN = PKG + '/com.maglev.MainActivity'
 DEBUG_DIR = '/sdcard/Android/data/' + PKG + '/files/debug'
+# The same folder where Android itself keeps it, below the file system that /sdcard is since Android 11.
+DEBUG_BELOW = DEBUG_DIR.replace('/sdcard', '/data/media/0', 1)
 SESSION_DIR = '/data/data/' + PKG + '/files/session'
 SAVE_DIR = '/sdcard/Download/Maglev'
 ASK_DUMP = 'am broadcast -a %s.DEBUG_DUMP -n %s/com.maglev.engine.debug.DebugDumpReceiver' % (PKG, PKG)
@@ -764,20 +766,39 @@ class Phone:
         self.wait(lambda: self.pid() != pid, 10, 'end of process ' + pid, every=0.3)
         self.step('killed process ' + pid)
 
-    def action(self, name, args=None, must=True, seconds=110):
+    def action_line(self, name, args=None):
+        """The id of a new action, and the command that asks Maglev for it."""
         self.ids += 1
         action_id = 'lane%d-%d' % (os.getpid(), self.ids)
-        self.sh('am broadcast -a %s.DEBUG_ACTION -n %s/com.maglev.engine.debug.DebugActionReceiver --es action %s --es args %s --es id %s'
-                % (PKG, PKG, name, shlex.quote(json.dumps(args or {})), action_id))
+        return action_id, ('am broadcast -a %s.DEBUG_ACTION -n %s/com.maglev.engine.debug.DebugActionReceiver --es action %s --es args %s --es id %s'
+                           % (PKG, PKG, name, shlex.quote(json.dumps(args or {})), action_id))
+
+    def debug_file(self, name):
+        """What a file of the debug hooks holds now, or None. An app on Android 11 writes in its own folder past the file
+        system that /sdcard is there. That one goes on giving the shell what it read the first time: an action that was read
+        while it ran never became done, and each one took its whole wait. So Android 11 to 13, built the same way, are read
+        below it. Android 14 and newer give the new text through /sdcard."""
+        below = 30 <= self.api < 34
+        return read_json(self.sh('%scat %s/%s 2>/dev/null' % ('su 0 ' if below else '', DEBUG_BELOW if below else DEBUG_DIR, name)))
+
+    def answer(self, action_id):
+        """What Maglev has said to an action so far: its status is running, then done. Empty before that."""
+        return self.debug_file('action-%s.json' % action_id) or {}
+
+    def action(self, name, args=None, must=True, seconds=110):
+        action_id, line = self.action_line(name, args)
+        self.sh(line)
         said = {}
 
         def done():
             nonlocal said
-            said = read_json(self.sh('cat %s/action-%s.json 2>/dev/null' % (DEBUG_DIR, action_id))) or {}
+            said = self.answer(action_id)
             return said.get('status') == 'done'
         try:
             self.wait(done, seconds, 'answer to the action ' + name, every=0.3)
         except Failed as e:
+            # Told here too: a caller that goes on without the answer would hide where the minutes went.
+            self.step('%s; it said last: %s' % (e, said.get('status') or 'nothing'))
             said = {'ok': False, 'error': str(e)}
         if must and not said.get('ok'):
             raise Failed('action %s: %s' % (name, said.get('error')))
@@ -792,7 +813,7 @@ class Phone:
         """The dump that was asked for just now."""
         end = time.monotonic() + 8
         while time.monotonic() < end:
-            got = read_json(self.sh('cat %s/state.json 2>/dev/null' % DEBUG_DIR))
+            got = self.debug_file('state.json')
             if got and got.get('time') != self.last_time:
                 self.last_time = got.get('time')
                 return got
@@ -1423,6 +1444,21 @@ def card_folder(p):
         p.tap(re.compile(r'(?i)virtual|sd ?card'), package=picker)
     p.tap(lane, package=picker)
     use_folder(p, picker, lane)
+
+
+def press_until(p, want, picker, done, tries=4):
+    """Android 11's picker now and then ignores a tap that goes down and up in the same moment: press like a finger, and
+    again until the picker answers. done tells that it did."""
+    for n in range(tries):
+        node = p.wait(lambda: p.find(want, package=picker), 25, label_of(want) + ' in the picker')
+        shot = p.shot('press ' + label_of(want))
+        p.sh('input swipe %d %d %d %d 90' % (node.middle * 2))
+        p.step('press %r in the picker, try %d' % (label_of(want), n + 1), screen=shot)
+        try:
+            return p.wait(done, 8, 'an answer of the picker')
+        except Failed:
+            pass
+    raise Failed('the picker ignored %r %d times' % (label_of(want), tries))
 
 
 def use_folder(p, picker, lane):
@@ -3822,7 +3858,8 @@ def stream_with_choices(server):
         lines.append('#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",LANGUAGE="%s",NAME="%s",DEFAULT=%s,AUTOSELECT=YES,URI="/lane-s-part.m3u8"' % (code, name, 'NO' if n else 'YES'))
     for high in (1080, 720, 540, 480, 360, 240):
         lines += ['#EXT-X-STREAM-INF:BANDWIDTH=%d,RESOLUTION=%dx%d,CODECS="avc1.4d401f,mp4a.40.2",AUDIO="a"' % (high * 4000, high * 16 // 18 * 2, high), '/lane-s-part.m3u8']
-    return server.add('lane-s-choices.m3u8', 0, data='\n'.join(lines + ['']).encode(), kind='application/vnd.apple.mpegurl')
+    text = '\n'.join(lines + ['']).encode()
+    return server.add('lane-s-choices.m3u8', len(text), data=text, kind='application/vnd.apple.mpegurl')
 
 
 def found_looks(run):
@@ -3846,7 +3883,8 @@ def found_looks(run):
         found_page(run, 'lane-s-look-stream', [stream])
         p.action('set_setting', {'key': 'appearance.mode', 'value': mode})
         p.tap(p.files_button())
-        p.tap(re.compile(r'^lane-s-choices(\.m3u8)?, '))
+        # The file never gets the name of the playlist, so the row has the title of the page, as the saved file will.
+        p.tap(re.compile('^Lane files, .*HLS'))
         p.see('Video stream', 60)
         p.see(re.compile('1080p'), 60)
         time.sleep(3)
@@ -5307,7 +5345,8 @@ def trust(run, site, pages=True):
         picture(run, 'no-webview', 'the browser on an Android without a WebView')
         if pages:
             raise Skipped('this image has no WebView that Android can load, so no page opens')
-        run.note('this image has no WebView that Android can load, so nothing that needs a page was tested')
+        run.left_out = True
+        run.note('this image has no WebView that Android can load, so the sign-ins in web pages were not tested. Copied passwords are read back in a box of Maglev instead')
         return
     give_authority(p, site.paper, (SHOP, TWIN, ELSEWHERE))
     p.ready()
@@ -5658,6 +5697,8 @@ def passwords_ready(run, pages=True):
     p = run.phone
     if not p.build_says('Ask to save passwords'):
         raise Skipped('this build saves no passwords')
+    if p.api < 26 and p.sh('command -v locksettings || echo none').strip() == 'none':
+        raise Skipped('this Android has no locksettings command, so the script can set no screen lock, and Maglev saves no password without one')
     p.locked, p.copied = False, {}
     app = p.sh('settings get secure autofill_service').strip()
     p.sh('settings delete secure autofill_service')
@@ -5947,14 +5988,32 @@ def small_box(run, site):
 
 # -- the pages under Settings, Browser, Passwords
 
+def paste_in_maglev(run):
+    """What Paste puts into a box of Maglev itself: the name on Add password, the one box there that shows what it holds and
+    takes any text. Cancel leaves the page, so nothing is saved."""
+    p, box = run.phone, re.compile('^Username$')
+    passwords_page(p, 'passwords-add')
+    p.focus(box)
+    p.delete(len(p.held(box) or ''))
+    # An empty box can read as its hint, so what it reads as now is what a pasted text has to differ from.
+    empty = p.wait(lambda: [text for text in [p.held(box)] if text is not None], 45, 'empty box to paste into')[0]
+    p.sh('input keyevent 279')  # Paste
+    got = p.wait(lambda: next((text for text in [p.held(box)] if text not in (None, empty)), None), 20, 'pasted text in a box of Maglev')
+    hide_keyboard(p)
+    p.tap('Cancel')
+    return got
+
+
 def saved_word(run, site, row, why='copy this password'):
     """The password Maglev has for a row, by the way a person would take it: Copy, the unlock, and Paste into the
-    password box of a page, which tells the server."""
+    password box of a page, which tells the server. Without a WebView it is pasted into a box of Maglev."""
     p = run.phone
     open_entry(p, row)
     p.tap('Copy password')
     unlock(run, why)
     time.sleep(1)
+    if not site.pages:
+        return paste_in_maglev(run)
     doc = look_at(run, site, '/one')
     tap_in_page(run, site, doc, 'word')
     p.sh('input keyevent 279')  # Paste
@@ -6107,6 +6166,9 @@ def pick_file(p, name):
         p.tap(re.compile('^Show roots$'), package=picker)
         p.tap(re.compile('^Downloads?$'), package=picker)
         p.wait(lambda: p.find(file, package=picker), 30, 'the file in Downloads')
+    if p.api >= 30:
+        press_until(p, file, picker, lambda: p.front() == PKG)
+        return
     p.tap(file, package=picker)
     p.wait(lambda: p.front() == PKG, 25, 'return to Maglev')
 
@@ -6218,16 +6280,19 @@ def pick_own_folder(p, name):
         own = [p.sh('getprop ro.product.model').strip(), p.sh('settings get global device_name').strip(), 'Internal storage']
         p.tap(re.compile('^(%s)$' % '|'.join(map(re.escape, filter(None, own)))), package=picker)
         p.wait(lambda: p.find(lane, package=picker), 30, 'the folder ' + name)
-    p.tap(lane, package=picker)
+    if p.api >= 30:
+        # Android doesn't let an app have the top of the storage, so the button can be tapped only inside the folder.
+        press_until(p, lane, picker, lambda: p.find(re.compile(r'(?i)^use this folder$'), package=picker))
+    else:
+        p.tap(lane, package=picker)
     use_folder(p, picker, lane)
 
 
 def export_them(run, site):
     p, folder = run.phone, 'LaneExport'
     p.sh('mkdir -p /sdcard/' + folder)
-    # Two at most where the parts before could not end, without web pages.
     kept = len(saved_rows(p))
-    run.check(kept == 1 or not site.pages and kept, 'the passwords left by the parts before are in the list', kept)
+    run.check(kept == 1, 'the one password left by the parts before is in the list', kept)
     passwords_page(p)
     p.scroll_to(re.compile('^Export passwords'), PKG)
     p.tap(re.compile('^Export passwords'))
@@ -6479,34 +6544,50 @@ def guarded(run, what, name):
     run.check(count <= 2, what + ': a screenshot of it is blank', '%d colours' % count)
 
 
-def on_the_card(data, box, margin):
-    """Where a box of Maglev's page is on its card among the recent apps, or None when no card as wide and as high as a
-    small screen is found. The card is as far as the page's own colour goes in the middle of the picture."""
+def recent_card(data):
+    """The card of Maglev's page among the recent apps: its box, and for each of its lines the first and the last point, as
+    its corners are round. None when no card as wide and as high as a small screen is found. The card is as far as the
+    page's own colour goes in the middle of the picture. A line without that colour goes from edge to edge."""
     width, height, head = raw_size(data)
     point = lambda x, y: data[head + (y * width + x) * 4:head + (y * width + x) * 4 + 3]
     page = point(width // 2, height // 2)
     across = [x for x in range(width) if point(x, height // 2) == page]
     down = [y for y in range(height) if point(width // 2, y) == page]
-    wide, high = (across[-1] - across[0] + 1) / width, (down[-1] - down[0] + 1) / height
+    left, right, top, low = across[0], across[-1], down[0], down[-1]
+    wide, high = (right - left + 1) / width, (low - top + 1) / height
     if not 0.4 < wide < 0.95 or abs(wide - high) > 0.01:
         return None
-    return (across[0] + (box[0] - margin) * wide, down[0] + (box[1] - margin) * high,
-            across[0] + (box[2] + margin) * wide, down[0] + (box[3] + margin) * high)
+    lines = {}
+    for y in range(top, low + 1):
+        first = next((x for x in range(left, right + 1) if point(x, y) == page), left)
+        last = next((x for x in range(right, left - 1, -1) if point(x, y) == page), right)
+        lines[y] = (first, last)
+    return (left, top, right, low), lines
 
 
-def stains(before, after, but=()):
+def on_recent_card(data, card, box, margin):
+    """Where a box of Maglev's page is on its card among the recent apps."""
+    (left, top, right, low), _ = card
+    width, height, _ = raw_size(data)
+    wide, high = (right - left + 1) / width, (low - top + 1) / height
+    return (left + (box[0] - margin) * wide, top + (box[1] - margin) * high, left + (box[2] + margin) * wide, top + (box[3] + margin) * high)
+
+
+def stains(before, after, but=(), card=None):
     """The points in which two pictures differ, and how much of them has one colour in the second one. A blank card is one
-    colour; letters that were not there before are not. but: boxes of the picture that are not looked at."""
+    colour; letters that were not there before are not. but: boxes of the picture that are not looked at. card: only what
+    is on this card counts, as the launcher can draw a frame around it and fade its own buttons."""
     width, height = struct.unpack('<II', before[:8])
     if before[:8] != after[:8] or len(before) != len(after):
         raise Failed('two pictures of different size')
     head, tally = len(before) - width * height * 4, {}
     for y in range(int(height * 0.06), height, 3):
+        first, last = card[1].get(y, (width, 0)) if card else (0, width)
         a, b = before[head + y * width * 4:head + (y + 1) * width * 4], after[head + y * width * 4:head + (y + 1) * width * 4]
         if a == b:
             continue
         for x in range(0, width * 4, 12):
-            if any(left <= x // 4 <= right and top <= y <= low for left, top, right, low in but):
+            if not first <= x // 4 <= last or any(left <= x // 4 <= right and top <= y <= low for left, top, right, low in but):
                 continue
             if any(abs(a[x + i] - b[x + i]) > 24 for i in range(3)):
                 tone = tuple(v // 16 for v in b[x:x + 3])
@@ -6639,14 +6720,16 @@ def not_in_recent_apps(run, site):
             # the ring, and never one that reaches the height of the password.
             more = 6 * dp_of(p)
             clear = [b for b in buttons_at if b[3] + more < hidden[1] or b[1] - more > hidden[3]] if live else []
-            skip = [b for b in (on_the_card(before, b, more) for b in clear) if b]
-            count, one = stains(before, after, skip)
+            # A password can only be on the card. Without a card that is found the whole picture is compared.
+            card = recent_card(before)
+            skip = [on_recent_card(before, card, b, more) for b in clear] if card else []
+            count, one = stains(before, after, skip, card)
             if home and count >= 60 and one <= 0.95:
                 # A slow emulator can still be without the card. The first look stays among the pictures for a person.
                 run.note('the first look at the recent apps, home first, differs in %d points: see the picture z-recent-home' % count)
                 time.sleep(8)
                 picture(run, 'z-recent-home-later', 'the same recent apps a little later', settle=0)
-                count, one = stains(before, raw_screen(p), skip)
+                count, one = stains(before, raw_screen(p), skip, card)
             run.check(count < 60 or one > 0.95, 'the recent apps show no password, ' + name, '%d points differ from the picture with dots, %d percent of them in one colour' % (count, one * 100))
         else:
             seen_from_outside(run, 'z-recent-outside-' + ('home' if home else 'straight'), 'the recent apps as the person sees them, taken outside the phone')
@@ -7298,6 +7381,8 @@ FIXTURE_CHANGES = (
 )
 # Pages whose result needs a script of Maglev that runs apart from the page's, and those that need only its start script.
 APART_PAGES, START_PAGES = ('/frames', '/many', '/strict'), ('/storage', '/sockets', '/requests')
+# A blank frame has no page start of its own, so its sockets are not judged there, as in Maglev 1.7.
+BLANK_SOCKETS = {'GET /from-blank', 'GET /from-written', 'GET /from-query'}
 ASKS_ADS = ('/frames', '/sockets', '/requests')  # with blocking off these reach the ad server
 # From this WebView on a missing start script is Maglev's fault. The first one that has it is older.
 START_SCRIPT = 100
@@ -7412,7 +7497,8 @@ def finds(run, site, path, since, word, when, seconds=60):
     run.check(said == word, '%s: %s says %s' % (when, path, word), '%s %s' % (said, json.dumps(got)))
     reached = site.ads(since)
     if word == 'BLOCKING ON':
-        run.check(not reached, '%s: nothing of %s got to the ad server' % (when, path), reached[:5])
+        more = [r for r in reached if not (path == '/frames' and r in BLANK_SOCKETS)]
+        run.check(not more, '%s: nothing of %s got to the ad server%s' % (when, path, ' but the sockets of its blank frames' if path == '/frames' else ''), more[:5])
     elif path in ASKS_ADS:
         run.check(reached, '%s: %s reaches the ad server' % (when, path), reached[:5])
     return got
@@ -8122,22 +8208,36 @@ def failed_add_then_a_link(run, kind):
     p = run.phone
     said = re.compile("^Couldn't start this download\\.")
     away = SAVE_DIR + '-lane-away'
-    heard = False
-    # The tap and Home have to meet: a start that fails before Maglev is left is read there, and a tap after it is none. The
-    # notice stays for four seconds, and a slow emulator can take longer to read its screen. So several tries.
-    for turn, gap in enumerate((0.15, 0, 0.3, 0.05, 0.5, 0.2), 1):
+    heard, behind = False, []
+    # Maglev only owes the notice when the start failed after it was left, and on a fast phone it fails within 50 ms of a tap.
+    # So Start is pressed by Maglev itself once Home is in front (None). An older Android takes no press then: there a tap and
+    # Home come together, and it is luck which is first. The notice stays for four seconds, and a slow emulator can take
+    # longer to read its screen. So several tries of both.
+    for turn, gap in enumerate((None, 0, None, 0, None, 0.05), 1):
         name = 'fail-%s-%d' % (kind, turn)
         clean_start(p)
         p.action('set_setting', {'key': 'storage.sortByType.enabled', 'value': True})
         p.sh('mkdir -p ' + SAVE_DIR)
         first, start = open_first(run, name)
         then, link, shows, route = next_link(run, name, kind)
+        press = None
         try:
-            p.sh('mv %s %s && echo lane > %s; (input tap %d %d &); sleep %s; input keyevent KEYCODE_HOME' % ((SAVE_DIR, away, SAVE_DIR) + start.middle + (gap,)))
+            if gap is None:
+                press, line = p.action_line('press', {'button': 'Start'})
+                # In one command: Android calls Maglev gone a moment after Home, and then it takes no press.
+                leave = 'input keyevent KEYCODE_HOME; sleep 0.2; ' + line
+            else:
+                leave = '(input tap %d %d &); sleep %s; input keyevent KEYCODE_HOME' % (*start.middle, gap)
+            p.sh('mv %s %s && echo lane > %s; %s' % (SAVE_DIR, away, SAVE_DIR, leave))
             p.wait(lambda: p.front() != PKG, 20, 'home screen')
+            # A refusal comes after 2.5 s. A press that was taken says so at once, and is done when Maglev is back in front.
+            refused = press and p.wait(lambda: p.answer(press), 10, 'answer to the press behind the home screen', every=0.3).get('ok') is False
             time.sleep(2)
         finally:
             p.sh('[ -d {1} ] && rm {0} && mv {1} {0}'.format(SAVE_DIR, away))
+        if refused:
+            p.step('try %d: Maglev took no press behind the home screen: %s' % (turn, p.answer(press).get('error')))
+            continue
         if p.front() == PKG:
             raise Failed('Maglev came to the front before the next link')
         p.share(link)
@@ -8155,10 +8255,13 @@ def failed_add_then_a_link(run, kind):
         picture(run, 'ae-' + name, 'a %s shared after a start that failed in the back' % kind, settle=0)
         if rows_like(p, first.name):
             raise Failed('the start did not fail: %s' % rows_like(p, first.name))
+        if press and p.answer(press).get('ok'):
+            behind.append(turn)
         if heard:
             break
         p.step('no notice was read in try %d: %s' % (turn, labels(nodes)[:12]))
-    run.check(heard, 'after a failed start in the back, a %s that comes next does not hide the failure' % kind, 'last read: %s' % labels(nodes)[:12])
+    run.check(heard, 'after a failed start in the back, a %s that comes next does not hide the failure' % kind,
+              'tries in which the start is known to have failed in the back: %s; last read: %s' % (behind or 'none', labels(nodes)[:12]))
     time.sleep(6)
     run.check(route_of(p) == route and p.offered(shows, 30), 'the new link is on screen', route_of(p))
     run.check(not p.find(said), 'and its screen keeps no word of the failure', labels(p.nodes() or [])[:12])
@@ -8457,16 +8560,298 @@ def one_copy_card(run):
         run.check(sha_in(p, '/mnt/media_rw/%s/Lane' % uuid, f.name) == f.sha256(), 'the file on the card is whole')
 
 
+# ---- the check of a search source
+
+STILL_REFUSES = ' still refuses Maglev after the check. You can search it in the browser.'
+FIX = 'Fix sources that need a quick check'
+SEARCH_PREFS = 'maglev.search.prefs.v2'
+# On after an install. They are real websites, so they are off before the first search.
+FIRST_SOURCES = {'archive': 'Internet Archive', 'gutenberg': 'Project Gutenberg', 'knaben': 'Knaben', 'librivox': 'LibriVox', 'nyaa': 'Nyaa', 'yts': 'YTS'}
+SITE_TEST = 'ubuntu'  # what Settings asks a source to see whether it answers
+
+
+class CheckedSource:
+    """A made-up search site behind a check, at the address typed for one of Maglev's own sources: only those can have a
+    check that Fix opens. It asks everyone for the check. A web page passes it by itself after a few seconds; Maglev's own
+    request is refused with or without the pass, unless takes_pass is set. No real check and no real site is involved."""
+
+    def __init__(self, run, id, source, host):
+        self.id, self.source = id, source
+        self.server = Server(0, host, os.path.join(run.phone.out, 'site-checks.jsonl'))
+        self.base = self.server.base
+        self.takes_pass = False
+        self.passes = self.least = 0  # passes up to least are no good any more
+        self.asks = []                # every request: when, whether a web page made it, whether it had a good pass, status, address
+        self.server.routes['/'] = self.answer
+        self.server.routes['/pass'] = self.passed
+
+    def page_of(self, words):
+        words = urllib.parse.quote(words)
+        return '/browse/?q=' + words if self.id == 'ext' else '/search/%s/1/' % words
+
+    def know(self, words):
+        """The search page for these words. An address the site does not know gets 404."""
+        self.server.routes[self.page_of(words).partition('?')[0]] = self.answer
+
+    def answer(self, h, query):
+        # A web page says which languages it wants and Maglev's search does not. The User-Agent tells nothing: after a check
+        # the search sends the one of the web page, since a real pass is only good with it.
+        page = 'Accept-Language' in h.headers
+        m = re.search(r'\bcf_clearance=lane-(\d+)', h.headers.get('Cookie') or '')
+        good = bool(m and int(m[1]) > self.least)
+        let_in = good and (page or self.takes_pass)
+        ask = {'t': time.time(), 'page': page, 'pass': good, 'status': 200 if let_in else 403, 'path': h.path, 'agent': h.headers.get('User-Agent')}
+        self.asks.append(ask)
+        self.server.note(dict(ask, source=self.id))
+        if let_in:
+            return 200, [HTML, FRESH], self.results(h.path).encode()
+        there = json.dumps('/pass?to=' + urllib.parse.quote(h.path, safe=''))
+        return 403, [HTML, FRESH, ('cf-mitigated', 'challenge')], (
+            '<!doctype html><html><head><meta name="viewport" content="width=device-width"><title>Just a moment...</title></head><body style="font:20px sans-serif">'
+            '<p>A check of the test. It passes by itself.</p><script>setTimeout(function () { location.replace(%s) }, 4000)</script></body></html>' % there).encode()
+
+    def passed(self, h, query):
+        self.passes += 1
+        to = urllib.parse.parse_qs(query).get('to', ['/'])[0]
+        return 303, [('Location', to), FRESH, ('Set-Cookie', 'cf_clearance=lane-%d; Path=/; HttpOnly' % self.passes)], b''
+
+    def results(self, path):
+        """One result named after the words, in the shape each source's own page has."""
+        words = urllib.parse.unquote(path.partition('?q=')[2] or (path.split('/') + ['', ''])[2])
+        name = '%s sample' % words.capitalize()
+        if self.id == 'ext':
+            table = ('<table class="table search-table"><tr><td><a href="/lane-1/" class="torrent-title-link"><b>%s</b></a><a class="search-magnet-btn" data-id="1"></a>'
+                     '<span class="add-block">Size</span> <span>1.5 GB</span><span class="add-block">Seeds</span> <span>12</span>'
+                     '<span class="add-block">Leechs</span> <span>3</span></td></tr></table>' % name)
+        else:
+            table = ('<table><tr><td class="coll-1 name"><a href="/torrent/2/lane/">%s</a></td><td class="coll-2 seeds">11</td><td class="coll-3 leeches">2</td>'
+                     '<td class="coll-4 size">1.5 GB</td></tr></table>' % name)
+        return '<!doctype html><html><head><meta name="viewport" content="width=device-width"><title>Lane results</title></head><body>%s</body></html>' % table
+
+    def opened(self, since):
+        """How often a web page opened the check since then. A pass loads the page once more, which is no new opening."""
+        return sum(a['page'] and not a['pass'] for a in list(self.asks) if a['t'] >= since)
+
+    def loaded(self, since):
+        """The addresses web pages asked since then, whatever they got."""
+        return [a['path'] for a in list(self.asks) if a['page'] and a['t'] >= since]
+
+    def asked(self, since, with_pass=None):
+        """Maglev's own requests since then: all, or only those with a good pass, or without one."""
+        return [a for a in list(self.asks) if a['t'] >= since and not a['page'] and with_pass in (None, a['pass'])]
+
+    def told(self, since):
+        return ', '.join('%s %s %s%s' % (time.strftime('%H:%M:%S', time.localtime(a['t'])), 'page' if a['page'] else 'search', a['status'], ' with the pass' if a['pass'] else '')
+                         for a in list(self.asks) if a['t'] >= since) or 'no request'
+
+    def close(self):
+        self.server.httpd.shutdown()
+        self.server.httpd.server_close()
+
+
+def search_prefs(p):
+    return stored(p).get(SEARCH_PREFS) or {}
+
+
+def use_sources(run, sites, on):
+    """Maglev newly started, so it remembers no refusal, with these sources on at the addresses of this run and no other
+    source on. It reads that back before anything is searched: no real site may ever be asked."""
+    p = run.phone
+    p.sh('am force-stop ' + PKG)
+    p.ready()
+    p.action('open', {'route': '/settings/search-providers'})
+    prefs = p.wait(lambda: search_prefs(p) if 'enabled' in search_prefs(p) else None, 60, 'saved list of sources')
+    for site in sites:
+        if prefs['mirrorOverride'].get(site.id) == site.base:
+            continue
+        field = re.compile('^%s address$' % re.escape(site.source))
+        p.action('press', {'button': site.source + ','})
+        p.type_into(field, site.base, clear=40)
+        p.shot('address of ' + site.source)
+        p.tap('Done')
+        p.wait(lambda: not p.find(field, field=True), 30, 'end of the page of ' + site.source)
+    names = dict(FIRST_SOURCES, **{s.id: s.source for s in sites})
+    want = {s.id for s in on}
+    for id in sorted(want ^ set(prefs['enabled'])):
+        if id not in names:
+            raise Failed('the source %s is on, and this script does not know its name to turn it off' % id)
+        p.action('press', {'button': 'Use %s for search' % names[id]})
+    time.sleep(1)
+    prefs = search_prefs(p)
+    here = {s.id: prefs['mirrorOverride'].get(s.id) for s in sites}
+    if set(prefs['enabled']) != want or here != {s.id: s.base for s in sites}:
+        raise Failed('nothing was searched, since the sources are not those of this run: on %s, addresses %s' % (prefs['enabled'], here))
+
+
+def search_words(run, sites, words):
+    """Searches for the words, and gives the moment before."""
+    for site in sites:
+        site.know(words)
+    since = time.time()
+    run.phone.action('open', {'route': '/search', 'params': {'q': words}})
+    for site in sites:
+        run.phone.wait(lambda: site.asked(since), 60, 'search at ' + site.source)
+    return since
+
+
+def tap_fix(run, sites):
+    """Taps Fix once and waits until every check it opens has been passed and its source asked again. Gives the moment before."""
+    p = run.phone
+    p.see(FIX, 60)
+    since = time.time()
+    p.tap(FIX)
+    for site in sites:
+        p.wait(lambda: site.opened(since), 60, 'check of ' + site.source, every=0.3)
+        picture(run, 'af-check-' + site.id, 'the check of %s in Maglev, a page of the test' % site.source, settle=1)
+        p.wait(lambda: site.asked(since, True), 60, 'search with the pass at ' + site.source, every=0.3)
+    return since
+
+
+def refusal_shows(run, sites, when):
+    """The line and the button of each source that still refuses, and no Fix beside them."""
+    p = run.phone
+    for site in sites:
+        p.see(re.compile(re.escape(site.source + STILL_REFUSES)), 60)
+        run.check(p.offered('Open ' + site.source, 20), '%s: the line about %s has the button Open %s' % (when, site.source, site.source))
+    nodes = p.wait(p.nodes, 60, 'readable screen')
+    run.check(not p.find(FIX, nodes), when + ': Fix is not offered')
+
+
+def nothing_for_a_minute(run, sites, since, when):
+    """After the refusal nothing goes on by itself: no check opens again and no source is asked again."""
+    before = {s.id: len(s.asks) for s in sites}
+    time.sleep(60)
+    for site in sites:
+        run.check(site.opened(since) == 1, '%s: one tap on Fix opened the check of %s once' % (when, site.source), site.told(since))
+        run.check(len(site.asked(since)) == 1, '%s: %s was asked once more after its check' % (when, site.source), site.told(since))
+        run.check(len(site.asks) == before[site.id], '%s: nothing asks %s in the minute after' % (when, site.source), site.told(since))
+
+
+def both_themes(run, name, text):
+    p = run.phone
+    for mode, word in (('light', 'light'), ('oled', 'dark')):
+        p.action('set_setting', {'key': 'appearance.mode', 'value': mode})
+        picture(run, '%s-%s' % (name, word), '%s, %s theme' % (text, word), settle=2)
+
+
+def opens_in_browser(run, site, path):
+    """Taps the button under the line. The browser may already hold the pass of the check: then the page comes at once."""
+    p, since = run.phone, time.time()
+    p.tap('Open ' + site.source)
+    p.wait(lambda: site.loaded(since), 60, 'page of %s in the browser' % site.source)
+    p.wait(lambda: 'brows' in route_of(p), 30, 'browser in front')
+    time.sleep(6)
+    run.check(site.loaded(since)[0] == path, 'Open %s opens %s in the browser' % (site.source, path), site.told(since))
+    run.check(len(site.loaded(since)) <= 2 and not site.asked(since), 'the browser stays on the page of %s' % site.source, site.told(since))
+    picture(run, 'af-browser' + ('' if '?' in path else '-settings'), '%s in the browser, a page of the test' % site.source)
+
+
+def one_source_refuses(run, sites):
+    p, site = run.phone, sites[0]
+    site.takes_pass = False
+    use_sources(run, sites, [site])
+    first = search_words(run, [site], 'lane alpha')
+    p.see(FIX, 60)
+    run.check(not site.opened(first), 'no check opens before Fix is tapped', site.told(first))
+    since = tap_fix(run, [site])
+    refusal_shows(run, [site], 'after the refusal')
+    both_themes(run, 'af-refused', 'the line after a source refused Maglev right after its check')
+    nothing_for_a_minute(run, [site], since, 'one source')
+    again = search_words(run, [site], 'lane beta')
+    refusal_shows(run, [site], 'with other words')
+    run.check(not site.opened(again), 'other words open no check', site.told(again))
+    opens_in_browser(run, site, site.page_of('lane beta'))
+
+
+def two_sources_refuse(run, sites):
+    for site in sites:
+        site.takes_pass = False
+    use_sources(run, sites, sites)
+    search_words(run, sites, 'lane gamma')
+    run.phone.see('2 sources need a quick check', 60)
+    since = tap_fix(run, sites)
+    refusal_shows(run, sites, 'two sources')
+    both_themes(run, 'af-two-refused', 'the lines after two sources refused Maglev right after their checks')
+    nothing_for_a_minute(run, sites, since, 'two sources')
+
+
+def check_in_settings(run, sites):
+    """The mark in Settings goes when the source answers, not when its check was passed."""
+    p, site = run.phone, sites[0]
+    ask = 'Open %s once to pass its check' % site.source
+    marked = lambda: site.id in search_prefs(p)['needsCheck']
+    site.know(SITE_TEST)
+    site.takes_pass, site.least = False, site.passes
+    use_sources(run, sites, [site])
+    if not marked():
+        search_words(run, [site], 'lane delta')
+        p.wait(marked, 60, 'mark of ' + site.source)
+    for takes in (False, True):
+        site.takes_pass = takes
+        p.sh('am force-stop ' + PKG)
+        p.ready()
+        p.action('open', {'route': '/settings/search-providers'})
+        since = time.time()
+        p.tap(ask)
+        p.wait(lambda: site.asked(since, True), 60, 'question to %s after its check' % site.source, every=0.3)
+        if takes:
+            p.wait(lambda: not marked(), 30, 'end of the mark of ' + site.source)
+            run.check(p.offered(re.compile('^%s, priority ' % re.escape(site.source)), 30), 'in Settings: the source is under On once it answered')
+        else:
+            p.see(re.compile(re.escape(site.source + STILL_REFUSES)), 60)
+            run.check(marked(), 'in Settings: the mark stays while the source refuses')
+            run.check(not p.find(ask, p.wait(p.nodes, 60, 'readable screen')), 'in Settings: the check is not offered again after the refusal')
+            both_themes(run, 'af-settings-refused', 'a source in Settings that refused Maglev right after its check')
+        run.check(site.opened(since) == 1 and len(site.asked(since)) == 1, 'in Settings: one tap opens the check once and asks the source once', site.told(since))
+        if not takes:
+            opens_in_browser(run, site, '/')
+
+
+def source_takes_the_pass(run, sites):
+    p, site = run.phone, sites[0]
+    site.takes_pass, site.least = True, site.passes  # whatever pass Maglev still has is no good any more
+    use_sources(run, sites, [site])
+    search_words(run, [site], 'lane epsilon')
+    since = tap_fix(run, [site])
+    run.check(p.offered(re.compile('^Lane epsilon sample'), 60), 'a source that takes the pass shows its results')
+    picture(run, 'af-results', 'the results after a check that helped')
+    nodes = p.wait(p.nodes, 60, 'readable screen')
+    run.check(not p.find(FIX, nodes) and not p.find(re.compile(re.escape(STILL_REFUSES)), nodes), 'after the results neither Fix nor the line about a refusal shows')
+    run.check(site.opened(since) == 1, 'a check that helps opens once too', site.told(since))
+
+
+def source_checks(run):
+    """Search sources behind a check: one tap opens each once, a source that still refuses says so and opens in the browser"""
+    p = run.phone
+    if not p.build_says(STILL_REFUSES):
+        raise Skipped('this build does not stop at a source that refuses after its check')
+    if no_webview(p):
+        raise Skipped('this Android has no WebView, so no check can be opened')
+    # Two hosts, since cookies and passes belong to a host and not to its port. adb carries the second one.
+    sites = [CheckedSource(run, 'ext', 'Ext', '10.0.2.2'), CheckedSource(run, 'x1337', '1337x', '127.0.0.1')]
+    port = 'tcp:' + sites[1].base.rsplit(':', 1)[1]
+    p.adb('reverse', port, port)
+    try:
+        for name, work in (('one source refuses', one_source_refuses), ('two sources refuse', two_sources_refuse), ('the check in Settings', check_in_settings),
+                           ('a source that takes the pass', source_takes_the_pass)):
+            run.part(name, work, sites)
+    finally:
+        p.adb('reverse', '--remove', port)
+        p.sh('am force-stop ' + PKG)
+        for site in sites:
+            site.close()
+
+
 SCENARIOS = {'1c': one_copy, 'a': first_run, 'b': pause_kill_resume, 'c': start_over_ignoring_ranges, 'd': keep_both, 'e': reboot_in_the_middle,
              'f': open_folder, 'g': sd_card, 'h': large_text, 'i': browser_media, 'j': private_trackers, 'k': pictures,
              'l': tab_names, 'm': files_list, 'n': links_with_a_space, 'o': five_hundred, 'p': video_pages,
              'q': link_hand_offs, 'r': update_from_old, 's': found_button,
              't': pages_and_apps, 'u': cookies_and_sign_ins, 'v': continue_after_a_check, 'w': failed_add, 'x': saving_and_filling, 'y': saved_passwords_page, 'z': nothing_leaks, 'c2': post_pictures,
-             'aa': boost_and_heat, 'ab': ad_blocking, 'ac': filter_lists, 'ad': lists_after_update, 'ae': links_while_adding}
+             'aa': boost_and_heat, 'ab': ad_blocking, 'ac': filter_lists, 'ad': lists_after_update, 'ae': links_while_adding, 'af': source_checks}
 # They take the new build off the phone first, so each runs alone, and only with an old APK.
 ALONE = ('r', 'ad')
 # Minutes a scenario can take beyond the 14 that are left after --minutes. It has to start that much sooner, or first.
-LONGER = {'ab': 14, 'ac': 12, 'ad': 12, 'ae': 10, 'o': 24, 's': 16, 't': 8, 'u': 12, 'v': 12, 'x': 20, 'y': 20, 'z': 18}
+LONGER = {'ab': 14, 'ac': 12, 'ad': 12, 'ae': 10, 'af': 8, 'o': 24, 's': 16, 't': 8, 'u': 12, 'v': 12, 'x': 20, 'y': 20, 'z': 18}
 
 
 def in_order(ids):
