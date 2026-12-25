@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Build
 import com.maglev.engine.appicon.AppIconManager
 import com.maglev.engine.browser.filters.FilterStore
+import com.maglev.engine.browser.passwords.Passwords
 import com.maglev.engine.browser.BrowserData
 import com.maglev.engine.browser.PrivateProfiles
 import com.maglev.engine.share.LinkSignIn
@@ -223,7 +224,7 @@ class MaglevEngineModule : Module() {
     override fun definition() = ModuleDefinition {
         Name("MaglevEngine")
 
-        Events("onTelemetry", "onTorrentCompleted", "onNotificationAction", "onStorageStatus", "onFilesLeft", "onUpdateProgress", "onUpdateResult", "onBlocksChanged", "onNetworkChanged", "onFilterStatus", "onWebViewChanged")
+        Events("onTelemetry", "onTorrentCompleted", "onNotificationAction", "onStorageStatus", "onFilesLeft", "onUpdateProgress", "onUpdateResult", "onBlocksChanged", "onNetworkChanged", "onFilterStatus", "onWebViewChanged", "onPasswordsChanged", "onPasswordOffer")
 
         // Network changes are pushed only while JS listens for them.
         OnStartObserving("onNetworkChanged") {
@@ -250,6 +251,8 @@ class MaglevEngineModule : Module() {
             WebViewSupport.settledListener = { ok -> sendEvent("onWebViewChanged", mapOf("available" to ok)) }
             WebViewSupport.warmWhenIdle()
             FilterStore.listener = { body -> sendEvent("onFilterStatus", body) }
+            Passwords.emitter = { name, body -> sendEvent(name, body) }
+            Passwords.activity = { appContext.currentActivity }
             // Not on a phone without a WebView (no browser to block for), nor with little memory: there it loads when the
             // browser first opens.
             context?.let { FilterStore.warmAtStart(it) }
@@ -260,6 +263,7 @@ class MaglevEngineModule : Module() {
             context?.let { AppIconManager.applyPending(it) }
             EngineHost.emitter = null
             FilterStore.listener = null
+            Passwords.emitter = null
             WebViewSupport.settledListener = null
             pendingPick?.resolve(mapOf("ok" to true, "cancelled" to true))
             pendingPick = null
@@ -268,6 +272,7 @@ class MaglevEngineModule : Module() {
         // "Clear history when I close Maglev": only when the activity is really finishing, not on a rotation.
         OnActivityDestroys {
             val a = appContext.currentActivity
+            Passwords.activityDestroyed(finishing = a != null && a.isFinishing)
             if (a != null && a.isFinishing) {
                 context?.let { HistoryWipe.wipeIfArmed(it) }
                 // Maglev is closing; drop the slept tabs' page states saved so far.
@@ -277,12 +282,14 @@ class MaglevEngineModule : Module() {
 
         OnActivityEntersForeground {
             AppUpdater.inForeground = true
+            Passwords.front(true)
             EngineHost.onForeground()
         }
 
         // The launcher icon switch waits until the app is out of sight.
         OnActivityEntersBackground {
             AppUpdater.inForeground = false
+            Passwords.front(false)
             EngineHost.onBackground()
             context?.let { AppIconManager.applyPending(it) }
         }
@@ -306,6 +313,8 @@ class MaglevEngineModule : Module() {
         browserViewFunctions()
         // After the browser view: the first view registered is the module's default one.
         passwordBoxFunctions { appContext.currentActivity }
+        passwordListFunctions { context }
+        passwordUseFunctions { context }
         updateFunctions()
         boostFunctions()
         governanceFunctions()
@@ -685,6 +694,7 @@ class MaglevEngineModule : Module() {
 
         OnActivityResult { _, payload ->
             if (payload.requestCode == REQ_PICK_FOLDER) handlePickResult(payload.resultCode, payload.data)
+            else Passwords.answered(payload.requestCode, payload.resultCode)
         }
     }
 

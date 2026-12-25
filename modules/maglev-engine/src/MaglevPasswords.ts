@@ -1,0 +1,124 @@
+import { Platform, requireOptionalNativeModule } from 'expo-modules-core';
+
+// Maglev's own saved passwords (handbook/engine-boundary.md, "Saved passwords"). Native side: PasswordModulePart.kt.
+// Every call resolves. A failure's text is one of the fixed lines there and never an exception's own message. Only the
+// calls that say so carry a password; nothing here keeps or logs one.
+
+export type PasswordCharge = 'phone' | 'maglev';
+export type PasswordFailure = { ok: false; code: string; message?: string; details?: Record<string, unknown> };
+export type PasswordReply<T = object> = ({ ok: true } & T) | PasswordFailure;
+
+let Native: any = null;
+try {
+  Native = Platform.OS === 'android' ? requireOptionalNativeModule('MaglevEngine') : null;
+} catch {
+  Native = null;
+}
+
+const UNAVAILABLE: PasswordFailure = { ok: false, code: 'PW_NOT_AVAILABLE', message: 'Saved passwords need the Android app.' };
+const BUSY: PasswordFailure = { ok: false, code: 'PW_BUSY', message: "Your phone didn't open the passwords. Try again." };
+
+async function callNative<T = object>(name: string, ...args: unknown[]): Promise<PasswordReply<T>> {
+  if (typeof Native?.[name] !== 'function') return UNAVAILABLE;
+  try {
+    return (await Native[name](...args)) as PasswordReply<T>;
+  } catch {
+    // Expo rejects an argument of the wrong type with a message that can quote it, so the message goes no further.
+    return BUSY;
+  }
+}
+
+export type PasswordsStatus = {
+  inCharge: PasswordCharge;
+  chosen: PasswordCharge | null;
+  phoneApp: { set: boolean; name: string | null };
+  canSave: boolean;
+  whyNot: string | null;
+  asking: boolean;
+  firstLine: boolean;
+  saved: number;
+  lost: number;
+  never: number;
+  undo: { at: number; added: number; replaced: number } | null;
+  revision: number;
+};
+export type PasswordRow = {
+  id: string;
+  origin: string;
+  host: string;
+  username: string;
+  realm: string | null;
+  lost: boolean;
+  hasPrevious: boolean;
+  worked: boolean;
+  addedBy: 'page' | 'box' | 'hand' | 'import';
+  changedAt: number;
+  usedAt: number | null;
+};
+export type PasswordFillName = { id: string; username: string; origin: string; realm: string | null; lost: boolean };
+export type PasswordFillEvent = { fillId: string; origin: string; names: PasswordFillName[] } | { fillId: null };
+export type PasswordOffer = {
+  offerId: string;
+  kind: 'save' | 'update' | 'new';
+  origin: string;
+  username: string;
+  accounts: { id: string; username: string }[];
+};
+export type PasswordImportPreview = {
+  importId: string;
+  new: number;
+  same: number;
+  differs: { origin: string; username: string; realm: string | null }[];
+  differsCount: number;
+  leftOut: { line: number; why: string; origin: string | null; title: string }[];
+  leftOutCounts: Record<string, number>;
+  repeated: number;
+  severalAccounts: number;
+  alsoHas: Record<string, number>;
+  cut: boolean;
+};
+
+export const passwordsStatus = () => callNative<PasswordsStatus>('passwordsStatus');
+export const passwordsSetCharge = (who: PasswordCharge) => callNative<PasswordsStatus>('passwordsSetCharge', who);
+export const passwordsSetAsking = (on: boolean) => callNative('passwordsSetAsking', on);
+export const passwordsLineShown = () => callNative('passwordsLineShown');
+export const passwordsList = () => callNative<{ entries: PasswordRow[]; never: string[] }>('passwordsList');
+/** Carries the password the person typed. */
+export const passwordAdd = (e: { address: string; username: string; password: string }) =>
+  callNative<{ id: string }>('passwordAdd', e.address, e.username, e.password);
+/** Answers with one password, after an unlock. */
+export const passwordShow = (id: string) => callNative<{ password: string }>('passwordShow', id);
+export const passwordCopy = (id: string) => callNative('passwordCopy', id);
+/** Answers with one password, after an unlock. */
+export const passwordEditBegin = (id: string) =>
+  callNative<{ ticket: string; username: string; password: string | null }>('passwordEditBegin', id);
+/** Carries the password the person typed, or null to keep the saved one. */
+export const passwordEditSave = (ticket: string, e: { username: string; password: string | null }) =>
+  callNative('passwordEditSave', ticket, e.username, e.password);
+export const passwordEditDrop = (ticket: string) => callNative('passwordEditDrop', ticket);
+export const passwordRestorePrevious = (id: string) => callNative('passwordRestorePrevious', id);
+export const passwordDelete = (id: string) => callNative('passwordDelete', id);
+export const passwordsNeverRemove = (origin: string) => callNative('passwordsNeverRemove', origin);
+export const passwordsClear = () => callNative<{ removed: number }>('passwordsClear');
+
+export const passwordOffer = () => callNative<{ offer: PasswordOffer | null }>('passwordOffer');
+export const passwordOfferSeen = (offerId: string) => callNative('passwordOfferSeen', offerId);
+/** Answers with what the person typed into the page a moment ago. */
+export const passwordOfferShow = (offerId: string) => callNative<{ password: string }>('passwordOfferShow', offerId);
+export const passwordOfferAnswer = (offerId: string, a: { answer: 'save' | 'notNow' | 'never'; username?: string; entryId?: string }) =>
+  callNative<{ id?: string; result?: 'saved' | 'updated' | 'same' }>('passwordOfferAnswer', offerId, a.answer, a.username ?? null, a.entryId ?? null);
+export const passwordFill = (fillId: string, entryId: string, otherAddress = false) =>
+  callNative('passwordFill', fillId, entryId, otherAddress);
+export const passwordsForSite = (origin: string) =>
+  callNative<{ names: PasswordFillName[]; canSave: boolean; inCharge: PasswordCharge }>('passwordsForSite', origin);
+
+export const passwordsImportOpen = (uri: string) => callNative<PasswordImportPreview>('passwordsImportOpen', uri);
+export const passwordsImportApply = (importId: string, differs: 'keep' | 'replace') =>
+  callNative<{ added: number; replaced: number; kept: number; same: number; keepFileFirst: boolean }>('passwordsImportApply', importId, differs);
+export const passwordsImportDeleteFile = (importId: string) =>
+  callNative<{ result: 'deleted' | 'notAllowed' | 'failed' }>('passwordsImportDeleteFile', importId);
+export const passwordsImportDrop = (importId: string) => callNative('passwordsImportDrop', importId);
+export const passwordsImportUndo = () => callNative<{ removed: number; restored: number; kept: number }>('passwordsImportUndo');
+export const passwordsExport = (folderUri: string) => callNative<{ name: string; count: number; lost: number }>('passwordsExport', folderUri);
+/** Hands over the text an early test build kept in SecureStore, unread. */
+export const passwordsMoveOld = (raw: string) => callNative<{ moved: number; kept: number }>('passwordsMoveOld', raw);
