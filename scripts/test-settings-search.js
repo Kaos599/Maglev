@@ -557,6 +557,17 @@ async function main() {
   ]) {
     check(`audit: '${q}' finds ${id} first`, top(q, 1)[0] === id, top(q, 3).join(","));
   }
+  // Someone who saves music looks a setting up by the site's name. Save as is left out: a music link starts on Audio
+  // whatever it says.
+  for (const site of ["SoundCloud", "Bandcamp", "Mixcloud", "Audiomack"]) {
+    const found = searchSettings(site).map((x) => x.id);
+    const wanted = ["video-sites-page", "video-sites-audio-quality", "video-sites-audio-format", "video-sites-playlist-folders"];
+    check(
+      `music sites: '${site}' finds the Video sites page, Audio quality, Audio format and the playlist folder`,
+      wanted.every((id) => found.includes(id)),
+      found.join(",") || "nothing",
+    );
+  }
   const typo = searchSettings("downlaod")[0];
   check("audit: 'downlaod' finds a row with download in its title", !!typo && /download/i.test(typo.title), typo && typo.title);
   // Two words, one of them weak: the other word alone qualifies; two strong words still both need to match.

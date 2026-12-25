@@ -88,6 +88,7 @@ function PickerView({ url, onClose }: { url: string; onClose: () => void }) {
   const [title, setTitle] = useState('');
   const [entries, setEntries] = useState<VideoPlaylistEntry[]>([]);
   const [total, setTotal] = useState<number | null>(null);
+  const [noLink, setNoLink] = useState(0);
   const [more, setMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [moreFailed, setMoreFailed] = useState(false);
@@ -160,6 +161,7 @@ function PickerView({ url, onClose }: { url: string; onClose: () => void }) {
     setTitle(info.title);
     setEntries(info.entries);
     setTotal(info.total);
+    setNoLink(info.noLink);
     setMore(info.truncated);
     setMoreFailed(false);
     setPicked(new Set(info.entries.filter((e) => !e.unavailable).map((e) => e.url)));
@@ -218,6 +220,7 @@ function PickerView({ url, onClose }: { url: string; onClose: () => void }) {
       for (const e of fresh) if (!e.unavailable) next.add(e.url);
       return next;
     });
+    setNoLink((n) => n + info.noLink);
     setMore(info.truncated);
   };
 
@@ -361,6 +364,7 @@ function PickerView({ url, onClose }: { url: string; onClose: () => void }) {
     <View style={styles.header}>
       <Text style={styles.listTitle} numberOfLines={2} accessibilityRole="header">{title}</Text>
       {more && total ? <Text style={styles.meta}>{C.showingFirst(entries.length, total)}</Text> : null}
+      {noLink > 0 ? <Text style={styles.meta}>{C.noLink(noLink)}</Text> : null}
       <Text style={styles.count} accessibilityLiveRegion="polite">{C.picked(count, entries.length)}</Text>
       <View style={styles.actions}>
         <Button label={C.selectAll} variant="secondary" onPress={selectAll} />
