@@ -239,7 +239,7 @@ export type MaglevBrowserRef = {
   /** For a URL the user typed. Blocked hosts and local addresses may open when typed. */
   loadUrl(url: string): void;
   scan(): void;
-  /** Forget the files this page reported and scan it again. Rejects with VIEW_GONE once the view is destroyed. */
+  /** Scan this page again and report every file once more. Nothing found is forgotten. Rejects with VIEW_GONE once the view is destroyed. */
   resetFound(): Promise<void>;
   /** Cookies and web storage (`cookies`), cache and form data (`cache`). History is not part of it. */
   clearData(options: BrowserClearOptions): void;

@@ -392,9 +392,9 @@ class FoundTracker(
     private val pending = ArrayList<FoundItem>()
     // An id has owners here only while frames are its sole evidence. A network or main page hit is durable.
     private val frameOwners = mutableMapOf<String, MutableMap<Pair<Any, Int>, String?>>()
-    // The first hit may have been a DOM declaration. Remember independent network
-    // evidence even when a later request adds no headers and needs no new row.
-    private val requestedStreams = mutableSetOf<String>()
+    // Files that made room for newer ones. Scan again reports them once more, and taking one back would push out
+    // another, so on a full page a scan would swap files the person can see.
+    private val madeRoom = LinkedHashSet<String>()
     private val removed = mutableSetOf<String>()
     // What the app's list holds. Only a row it holds needs withdrawing.
     private val sent = mutableSetOf<String>()
@@ -440,8 +440,8 @@ class FoundTracker(
     @Synchronized
     fun add(hit: FoundItem, frame: Any? = null, slot: Int = 0): Boolean {
         val item = if (hit.asked != null) hit else hit.copy(asked = askedAt(hit.url))
-        if (item.source == "network" && item.stream != null) requestedStreams.add(item.id)
         val prev = items[item.id]
+        if (prev == null && item.source != "network" && item.stream == null && items.size >= cap && item.id in madeRoom) return false
         val returns = (item.source != "network" || frame != null) && own.add(item.id) && item.id in pieces
         val owners = frameOwners[item.id]
         if (frame == null) frameOwners.remove(item.id)
@@ -498,8 +498,10 @@ class FoundTracker(
         items.remove(id)
         own.remove(id)
         pieces.remove(id)
-        requestedStreams.remove(id)
         frameOwners.remove(id)
+        madeRoom.remove(id)
+        madeRoom.add(id)
+        if (madeRoom.size > MAX_NAMED) madeRoom.remove(madeRoom.first())
         requestUas.remove(id)
         pending.removeAll { it.id == id }
         if (sent.remove(id)) removed.add(id)
@@ -595,31 +597,33 @@ class FoundTracker(
     @Synchronized
     fun snapshot(): List<FoundItem> = items.values.toList()
 
-    /** Return true when Scan again needs a flush even if no script reports anything. */
+    /**
+     * Scan again: every row held goes out once more, so the app's list is whole even when no script answers. Nothing is
+     * forgotten: a row a frame declared is still withdrawn when that frame goes. True when there is something to send.
+     */
     @Synchronized
-    fun clear(forRescan: Boolean = false): Boolean {
-        if (forRescan) {
-            // Players need not fetch their playlists twice. Keep only requests
-            // still in this document's bounded tracker, with their original UAs.
-            items.keys.retainAll(requestedStreams)
-            requestUas.keys.retainAll(requestedStreams)
-        } else {
-            items.clear()
-            requestUas.clear()
-            requestedStreams.clear()
-            mainOf.clear()
-            frameUa = null
-            settingsUa = null
-        }
+    fun rescan(): Boolean {
+        pending.clear()
+        pending.addAll(items.values)
+        return pending.isNotEmpty()
+    }
+
+    /** Another document: nothing of the last one stays. */
+    @Synchronized
+    fun clear() {
+        items.clear()
+        requestUas.clear()
+        madeRoom.clear()
+        mainOf.clear()
+        frameUa = null
+        settingsUa = null
         frameOwners.clear()
         removed.clear()
         sent.clear()
         pieces.clear()
         counted.clear()
-        own.retainAll(items.keys)
+        own.clear()
         pending.clear()
-        pending.addAll(items.values)
-        return pending.isNotEmpty()
     }
 
     private companion object {
