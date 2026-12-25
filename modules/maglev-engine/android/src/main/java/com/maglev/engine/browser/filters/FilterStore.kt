@@ -1045,11 +1045,12 @@ object FilterStore {
     /**
      * Maglev left the screen. With no download keeping it running, Android may now stop a compile of lists set aside half
      * way, by freezing or closing Maglev. That says nothing about them, so the try is taken back ([SetAside.cutOff]); if
-     * the compile ends well all the same, they go live as usual.
+     * the compile ends well all the same, they go live as usual. Off the main thread, as [lock] is held while an engine
+     * loads.
      */
     fun leftScreen() {
         if (MaglevTorrentService.instance?.isForeground == true) return
-        synchronized(lock) { cutOffLocked() }
+        pool.execute { synchronized(lock) { cutOffLocked() } }
     }
 
     private fun cutOffLocked() {
@@ -1063,6 +1064,8 @@ object FilterStore {
 
     /** An update takes in the lists set aside that failed in this process; Update now ([byHand]) doesn't let any wait. */
     private fun retryAsideLocked(byHand: Boolean) {
+        // Update now may come before the engine, and [kept] with it, is loaded.
+        app?.let { loadKeptLocked(it) }
         // A row that says "tries again with the next update" means this one.
         failedFirst = failedFirst - kept.keys
         if (byHand) asked = kept.keys
