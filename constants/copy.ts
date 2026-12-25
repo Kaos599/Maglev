@@ -117,7 +117,7 @@ export const notices = {
     insecureLink: "This link isn't secure, so Maglev won't download it.",
     following: (title: string | number) => `Following ${toName(title)}.`,
     alreadyFollowing: (title: string | number) => `Already following ${toName(title)}.`,
-    pageCheck: (source: string | number) => `${toName(source)} asks for a check on this result's page. Open it in the browser.`,
+    pageCheck: (source: string | number) => `${toName(source)} asks for a check. Open the result in the browser.`,
   },
   /** An add from Search or Feeds that didn't go through (utils/addErrorNotice.ts). */
   addError: {

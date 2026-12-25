@@ -616,7 +616,7 @@ async function main() {
     const page = { source: 'CF Test', open: () => went++ };
     const pageCheck = addErrorNotice(new httpMod.ProviderError('challenge', 'Needs a quick check', 403), undefined, page).notice;
     pageCheck.onAction?.();
-    check('add: a check on the page of a result offers that page in the browser', pageCheck.title === "CF Test asks for a check on this result's page. Open it in the browser." && !pageCheck.body && pageCheck.actionLabel === 'Open CF Test' && went === 1, JSON.stringify(pageCheck));
+    check('add: a check on the page of a result offers that page in the browser', pageCheck.title === 'CF Test asks for a check. Open the result in the browser.' && !pageCheck.body && pageCheck.actionLabel === 'Open CF Test' && went === 1, JSON.stringify(pageCheck));
     check('add: another failure offers no page', !addErrorNotice(new Error('No connection'), undefined, page).notice.actionLabel);
 
     // The check opens on the page the search really asked.
