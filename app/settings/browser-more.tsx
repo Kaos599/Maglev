@@ -32,6 +32,11 @@ export default function BrowserMoreSettings() {
             subtitle={c.filesButtonSubtitle}
             accessory={<Toggle value={prefs.showFilesButton} onValueChange={(showFilesButton) => setPrefs({ showFilesButton })} accessibilityLabel={c.filesButton} />}
           />
+          <ListRow
+            title={c.sayFound}
+            subtitle={c.sayFoundSubtitle}
+            accessory={<Toggle value={prefs.sayFilesFound} onValueChange={(sayFilesFound) => setPrefs({ sayFilesFound })} accessibilityLabel={c.sayFound} />}
+          />
         </Card>
       </Section>
 

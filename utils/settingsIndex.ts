@@ -2729,6 +2729,14 @@ const ALL_SETTINGS: SettingEntry[] = [
     "Found files",
   ),
   e(
+    "browser-say-files-found",
+    "Say when files are found",
+    "browser-more",
+    "Browser · Found files and security",
+    ["found files", "files found", "note", "message", "toast", "popup", "notice", "hide", "count", "files button"],
+    "Found files",
+  ),
+  e(
     "browser-name-after-page",
     "Name found files after the page",
     "browser-more",

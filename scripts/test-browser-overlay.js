@@ -126,6 +126,8 @@ for (const f of ['FoundDownload', 'StreamSheet']) {
   check('on by default, bottom right', d.showFilesButton === true && d.filesButtonSpot.side === 'right' && d.filesButtonSpot.y === 1);
   check('a missing or bad value reads as on, bottom right', prefs.normalizeBrowserPrefs({ filesButtonSpot: { side: 'up', y: 'x' } }).showFilesButton === true && JSON.stringify(prefs.normalizeBrowserPrefs({ filesButtonSpot: { side: 'up', y: 'x' } }).filesButtonSpot) === '{"side":"right","y":1}');
   check('off and a left spot survive a parse', prefs.normalizeBrowserPrefs({ showFilesButton: false, filesButtonSpot: { side: 'left', y: 0.25 } }).showFilesButton === false && prefs.normalizeBrowserPrefs({ filesButtonSpot: { side: 'left', y: 0.25 } }).filesButtonSpot.y === 0.25);
+  check('Say when files are found: on by default, a missing or bad value reads as on, off survives a parse', d.sayFilesFound === true && prefs.normalizeBrowserPrefs({}).sayFilesFound === true && prefs.normalizeBrowserPrefs({ sayFilesFound: 'x' }).sayFilesFound === true && prefs.normalizeBrowserPrefs({ sayFilesFound: false }).sayFilesFound === false);
+  check('Say when files are found has a row in Found files', /value=\{prefs\.sayFilesFound\}/.test(read('app/settings/browser-more.tsx')) && /setPrefs\(\{ sayFilesFound \}\)/.test(read('app/settings/browser-more.tsx')));
   check('a height outside 0..1 is clamped', s.normalizeFilesButtonSpot({ side: 'left', y: 7 }).y === 1 && s.normalizeFilesButtonSpot({ y: -2 }).y === 0);
   const br = s.spotToPoint({ side: 'right', y: 1 }, area, size, 12);
   check('bottom right sits 12 px in from both edges', br.x === 400 - 120 - 12 && br.y === 600 - 44 - 12);

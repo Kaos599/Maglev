@@ -1,8 +1,8 @@
 # Maglev settings reference
 
-_Complete index of all 39 Settings screens and 245 options in Maglev for Android, with plain-English explanations and defaults._
+_Complete index of all 39 Settings screens and 246 options in Maglev for Android, with plain-English explanations and defaults._
 
-Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 245 options across 39 screens.
+Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 246 options across 39 screens.
 
 ## About
 
@@ -176,6 +176,7 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | Option | Section | Notes |
 |---|---|---|
 | Hide small files in Find videos | Found files | Hides video and audio under 1 MB and images under 50 KB in the list of found files. Default: On. |
+| Say when files are found | Found files | Says in a short note how many files a page has, once it has loaded. Only while the Files button is off, since the button already shows the count. Default: On. |
 | Name found files after the page | Found files | Names a found file after the page when the site gives it a meaningless name. Default: On. |
 | Show Files button | Found files | Shows a Files button over web pages. Hold and drag it to move it; Files is always in the page's ⋮ menu too. Default: On. |
 | Use https when possible | Security | Tries the secure https address of a page before the plain http one. Default: On. |

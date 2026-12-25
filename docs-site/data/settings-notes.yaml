@@ -306,6 +306,10 @@ browser-redirect-toggle:
 browser-save-history:
   summary: Keeps the pages you open on this phone.
   default: On
+browser-say-files-found:
+  summary: Says in a short note how many files a page has, once it has loaded. Only
+    while the Files button is off, since the button already shows the count.
+  default: On
 browser-site-list:
   summary: Every site where you set pop-up or redirect rules just for that site.
 browser-site-popup-control:
