@@ -4977,8 +4977,9 @@ cp $D/%(file)s $S/; chown root:root $S $S/*; chmod 755 $S; chmod 644 $S/*; chcon
 if [ -d $A ]; then
   for z in 1 $(pidof zygote zygote64); do nsenter --mount=/proc/$z/ns/mnt -- mount --bind $S $A; done
 fi
-chown root:root $D/hosts; chmod 644 $D/hosts; chcon u:object_r:system_file:s0 $D/hosts
-grep -q lane-shop /system/etc/hosts || mount --bind $D/hosts /system/etc/hosts
+# A copy: the pushed file has to stay the shell's own, or it can't be pushed again after a restart.
+cp $D/hosts $D/hosts-used; chown root:root $D/hosts-used; chmod 644 $D/hosts-used; chcon u:object_r:system_file:s0 $D/hosts-used
+grep -q lane-shop /system/etc/hosts || mount --bind $D/hosts-used /system/etc/hosts
 ls $S | wc -l; ls $A/%(file)s; grep -c lane- /system/etc/hosts
 '''
 SWITCHES = '/data/local/tmp/webview-command-line'
@@ -5174,6 +5175,10 @@ def offers(run, rule, want, seconds=20):
 # -- the screen lock
 
 def set_lock(p, on):
+    if on and p.api < 29:
+        # As a person who answers no to "Require PIN to start device?". The emulator encrypts its whole disk, and with a yes
+        # Android stops at that question after a restart, with an empty /data and no app to test.
+        p.sh('settings put global require_password_to_decrypt 0')
     said = p.sh('locksettings set-pin ' + PIN if on else 'locksettings clear --old ' + PIN).strip()
     p.step('screen lock %s: %s' % ('on' if on else 'off', said[-80:]))
     p.locked = on
@@ -6242,7 +6247,8 @@ def enter_android(p):
     def inside():
         return 'RUNNING_UNLOCKED' in p.sh('dumpsys user | grep State')
     for _ in range(5):
-        if inside():
+        # An older image, whose whole disk is encrypted, has its files open before anybody has typed the PIN.
+        if inside() and not re.search(r'\bshowing=true', p.sh('dumpsys window policy')):
             break
         p.sh('input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard')
         time.sleep(3)
