@@ -45,7 +45,7 @@ import java.nio.ByteBuffer
  */
 object StreamMuxer {
     /** A failure with a message that is safe to hand to Rust (no paths, no links). */
-    class MuxException(message: String) : Exception(message)
+    open class MuxException(message: String) : Exception(message)
 
     /**
      * A last step on a finished join before it takes the real name: writes [to] from the join [from], whole and synced to
@@ -285,8 +285,15 @@ object StreamMuxer {
      */
     internal fun roomForDirect(need: Long, free: Long?): Boolean = free == null || free >= need + need / 100 + SPACE_MARGIN
 
-    private fun freeBytes(folder: File?): Long? =
-        try { folder?.let { StatFs(it.path).availableBytes } } catch (_: IllegalArgumentException) { null }
+    /** True when the index of a join of [need] bytes fits where [free] bytes are free, for a save folder on another volume. */
+    internal fun roomForIndex(need: Long, free: Long): Boolean = free >= need / 100 + SPACE_MARGIN
+
+    private val space = JoinSpace(
+        volumeOf = { folder ->
+            try { StatFs(folder.path).let { JoinSpace.Volume(it.availableBytes, it.totalBytes) } } catch (_: IllegalArgumentException) { null }
+        },
+        pause = { Thread.sleep(1000) },
+    )
 
     /** A file name that is safe whatever the download id holds. */
     internal fun workName(id: String): String = id.replace(Regex("[^A-Za-z0-9_-]"), "_").take(80) + ".mp4"
@@ -373,38 +380,41 @@ object StreamMuxer {
         finish: Finisher? = null,
         write: (dest: File, durable: Boolean) -> Unit,
     ): JoinReport {
-        val folder = output.parentFile ?: return direct(output, "no folder", bytes, extractAudio, finish, write)
-        if (isAppStorage(context, folder)) return direct(output, "parts in app storage", bytes, extractAudio, finish, write)
+        // The writer keeps a join's index in the cache folder until the end (Mp4FileWriter).
+        val index = context.cacheDir
+        val folder = output.parentFile ?: return direct(output, "no folder", bytes, index, extractAudio, finish, write)
+        if (isAppStorage(context, folder)) return direct(output, "parts in app storage", bytes, index, extractAudio, finish, write)
         val dir = workDir(context)
         dir.mkdirs()
-        val fits = try {
-            val w = StatFs(dir.path)
-            val d = StatFs(folder.path)
-            roomForWork(bytes, w.availableBytes, w.totalBytes, d.availableBytes, d.totalBytes)
-        } catch (_: IllegalArgumentException) {
-            false
-        }
-        if (!fits) return direct(output, "not enough free space for a copy", bytes, extractAudio, finish, write)
-        return viaWork(output, File(dir, workName(id)), bytes, extractAudio, finish, write)
+        val work = File(dir, workName(id))
+        val tmp = File(folder, output.name + ".mux.tmp")
+        // What an earlier try left behind would count against this one.
+        work.delete()
+        tmp.delete()
+        val room = space.forTwo(work, tmp, bytes)
+            ?: return direct(output, "not enough free space for a copy", bytes, index, extractAudio, finish, write)
+        return room.use { viaWork(output, work, bytes, extractAudio, finish, write) }
     }
 
     private fun direct(
         output: File,
         reason: String,
         bytes: Long,
-        extractAudio: Boolean = false,
-        finish: Finisher? = null,
+        index: File,
+        extractAudio: Boolean,
+        finish: Finisher?,
         write: (dest: File, durable: Boolean) -> Unit,
     ): JoinReport {
         // Looked at before a byte is written: a 10 GB join that runs out of room has worked for minutes for nothing and has
         // taken the last free space from everything else on the phone. Sound alone is far smaller than its source, so
         // [bytes] says nothing about it. What an earlier try left behind goes first, or it would count against this one.
-        if (!extractAudio) {
-            File(output.parentFile, output.name + ".mux.tmp").delete()
-            if (!roomForDirect(bytes, freeBytes(output.parentFile))) throw MuxException(STORAGE_FULL)
+        val room = if (extractAudio) null else {
+            val tmp = File(output.parentFile, output.name + ".mux.tmp")
+            tmp.delete()
+            space.forOne(tmp, bytes, index) ?: throw MuxException(STORAGE_FULL)
         }
         val t0 = SystemClock.elapsedRealtime()
-        writeDirect(output, extractAudio, finish, write)
+        room.use { writeDirect(output, extractAudio, finish, write) }
         return JoinReport("save folder", reason, SystemClock.elapsedRealtime() - t0, 0L, bytes)
     }
 
