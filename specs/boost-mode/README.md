@@ -140,8 +140,8 @@ stateDiagram-v2
 | `PartStarts`, `PartEnds`, `ConnectionBreaks` | `run_parts` and `segment_loop`: a waiting part gets a free connection; the task ends when its position passes the end the part has *now*. A broken connection asks again in place, which is the same two steps. |
 | `PartRefused`, `TakerRefused`, `RoomAgain` | `Room`: `refused` and `one_more`. The waits between tries only delay a step the model has. |
 | `resting`, `RestEnds` | `Room::refused` says whether the server refused the download itself: no other Wi-Fi connection is open, and none brought bytes since the refused request was sent. `run_parts` then starts nothing on Wi-Fi before `resume_at`. |
-| `PartAnsweredOddly` | `SegEnd::Fallback`, then `fall_back` once every task has ended. For a taken tail only when no other part is left. |
-| `PartStopsTheRun` | `SegEnd::Page`, `SegEnd::Expired`, `SegEnd::Exhausted` and a refused redirect: every task ends and the layout is kept. For a taken tail only when no other part is left; there a 401, 403, 404 or 410 is asked for a few times more and then ends in `Event::Auth`, so the download waits for a new link and stays split. |
+| `PartAnsweredOddly` | `SegEnd::Fallback`, then `fall_back` once every task has ended. A 401, 403 or 410, or a check that a person is there (`SegEnd::Check`), goes through `refused_alone` first: with every task ended and the layout saved, one byte is asked for, and only when that is served or answered oddly itself does the split end. For a taken tail only when no other part is left. |
+| `PartStopsTheRun` | `SegEnd::Page`, `SegEnd::Expired`, `SegEnd::Exhausted` and a refused redirect, and a 401, 403, 410 or check that `refused_alone` gets as well: every task ends and the layout is kept. While `refused_alone` asks and waits, nothing runs and the layout is saved, as after `NetworkChanges`. For a taken tail only when no other part is left; there a check stops the download at once, and a 401, 403, 404 or 410 is asked for a few times more and then ends in `Event::Auth`, so the download waits for a new link and stays split. |
 | `TailSetAside`, `AsideAgain` | `run_parts`, for any end that would end the split or stop the download: `PartsShared::is_taken` knows the tails, and the part goes to the `aside` list until no task runs and no part waits. |
 | `PartClaims` | `PartsShared::claim`, called by the task before every write, under the layout's lock. |
 | `WriteLands` | The write itself, then `publish` under the same lock. |
@@ -153,7 +153,7 @@ stateDiagram-v2
 | `YouPause`, `AndroidKillsMaglev`, `RunStarts` | The transfer task is dropped with its tasks, and with it what `Room` knew about the server; the next run reads the resume file (`choose_parts`). A change to another network is both steps at once (`Downloads::network_changed`). |
 | `Finishes` | `Outcome::AllDone`. |
 
-It leaves out how big a tail is and which part loses it (speed, not safety), the parts on mobile data (`BoostMode.tla`; only a Wi-Fi part is cut this way), and a download that starts a new run while a write of the old one is still landing: that write puts the same bytes of the same file in the same place.
+It leaves out a server that refuses only the connections beside the first with a 401, 403, 410 or a check: the code then ends the split while the server still gives ranges, where `PartAnsweredOddly` needs one that stopped giving them. It also leaves out how big a tail is and which part loses it (speed, not safety), the parts on mobile data (`BoostMode.tla`; only a Wi-Fi part is cut this way), and a download that starts a new run while a write of the old one is still landing: that write puts the same bytes of the same file in the same place.
 
 ## A stream never waits for itself
 

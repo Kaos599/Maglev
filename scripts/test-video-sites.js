@@ -1692,6 +1692,104 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     check('Add preserves a network hold without diagnosing a reader failure',
       errors.at(-1) === copy.videoSitesCopy.notices.blocked && lookups === 0);
 
+    // Download options shows the same words, so its card has the button they name, and a tap reads the link again.
+    const optionsSrc = read('app/download-options.tsx');
+    const between = (from, to) => (optionsSrc.includes(from) ? optionsSrc.slice(optionsSrc.indexOf(from), optionsSrc.indexOf(to)) : '');
+    const optionsJs = ts.transpileModule(between('  const updateReader = useCallback(', '  // Back from the sign-in tab with') +
+      'function renderError() { const { phase, errorCode, errorText } = state; ' +
+      between("  if (phase === 'error' || !info ||", '  const switchKinds = modeOptions(') + '}\nrenderError', {
+      compilerOptions: { target: ts.ScriptTarget.ES2020, jsx: ts.JsxEmit.React },
+    }).outputText;
+    const card = { phase: 'error', errorCode: 'VIDEO_SITES_OUTDATED', errorText: null }, freshReads = [];
+    const optionsToken = { current: 0 }, optionsTimer = { current: null };
+    const dropLimit = () => { timers.delete(optionsTimer.current); optionsTimer.current = null; };
+    const renderOptions = require('node:vm').runInNewContext(optionsJs, {
+      ...V, ...copy, ...modules['maglev-engine'], state: card, info: null, picked: null, itemMode: false, url: 'https://example.test/video-page',
+      Promise, useCallback: fn => fn, token: optionsToken, limitTimer: optionsTimer, dropLimit,
+      cancelRead() { optionsToken.current++; dropLimit(); }, startRead(...args) { freshReads.push(args); },
+      setPhase: p => { card.phase = p; }, setErrorText: t => { card.errorText = t; },
+      setTimeout: (fn, ms) => { timers.set(fn, ms); return fn; }, videoReadErrorTitle: () => 'title', C: { close: 'Close', tryAgain: 'Try again' }, close() {}, router: {},
+      React: { createElement: (type, props, ...children) => ({ type, props, children }) }, Screen: 'Screen', EmptyBlock: 'EmptyBlock',
+    });
+    const optionsButton = () => renderOptions().children[0].props.primary;
+    const named = optionsButton().label === copy.videoSitesCopy.add.updateNow;
+    check('Download options has the Update now its words name', V.videoSiteErrorMessage('VIDEO_SITES_OUTDATED').includes(copy.videoSitesCopy.add.updateNow) && named);
+    if (named) {
+      update = async () => ({ ok: true, status: 'failed', failure: 'blocked' });
+      optionsButton().onPress();
+      await settle();
+      check('a failed update on Download options says why and keeps the button', card.phase === 'error' &&
+        card.errorText === copy.videoSitesCopy.notices.blocked && optionsButton().label === copy.videoSitesCopy.add.updateNow && !freshReads.length && !timers.size);
+      update = async () => ({ ok: true, status: 'updated', version: '2026.12.06' });
+      optionsButton().onPress();
+      await settle();
+      check('after the update Download options reads the link again', card.phase === 'reading' && freshReads.length === 1 && freshReads[0][0] === true && !timers.size);
+      update = () => new Promise(() => {});
+      optionsButton().onPress();
+      await settle();
+      for (const expire of [...timers.keys()]) expire();
+      await settle();
+      check('a stalled update releases Download options', card.phase === 'error' && card.errorText === copy.videoSitesCopy.add.updateFailed && !timers.size);
+      update = () => new Promise(resolve => { late = resolve; });
+      optionsButton().onPress();
+      optionsToken.current++;
+      late({ ok: true, status: 'updated' });
+      await settle();
+      check('leaving Download options during an update starts no read', freshReads.length === 1);
+      timers.clear();
+    }
+
+    // Choose videos shows them too, for a playlist. Its card has the same button, and a tap reads the playlist again.
+    const chooseSource = read('app/choose-videos.tsx');
+    const inChoose = (from, to) => (chooseSource.includes(from) ? chooseSource.slice(chooseSource.indexOf(from), chooseSource.indexOf(to)) : '');
+    const chooseJs = ts.transpileModule(inChoose('  const updateReader = useCallback(', '  const loadMore = async') +
+      'function renderError() { const { phase, errorCode, error } = state; ' +
+      inChoose("  if (phase === 'error') {", '  const header = (') + '}\nrenderError', {
+      compilerOptions: { target: ts.ScriptTarget.ES2020, jsx: ts.JsxEmit.React },
+    }).outputText;
+    const list = { phase: 'error', errorCode: 'VIDEO_SITES_OUTDATED', error: '' }, listReads = [], listToken = { current: 0 };
+    let stoppedReads = 0, wentBack = 0;
+    const renderList = require('node:vm').runInNewContext(chooseJs, {
+      ...V, ...copy, ...modules['maglev-engine'], state: list, url: 'https://example.test/playlist', Promise, useCallback: fn => fn,
+      token: listToken, modeRef: { current: 'on' }, stopRead() { stoppedReads++; }, read(mode) { listReads.push(mode); },
+      setPhase: p => { list.phase = p; }, setError: t => { list.error = t; },
+      setTimeout: (fn, ms) => { timers.set(fn, ms); return fn; }, clearTimeout: fn => timers.delete(fn),
+      videoReadErrorTitle: () => 'title', C: { title: 'Choose videos', back: 'Back', tryAgain: 'Try again', readFailedTitle: 'title' }, onClose() { wentBack++; }, router: {},
+      React: { createElement: (type, props, ...children) => ({ type, props, children }) }, Screen: 'Screen', EmptyBlock: 'EmptyBlock',
+    });
+    const listButtons = () => renderList().children[0].props;
+    const listNamed = listButtons().primary.label === copy.videoSitesCopy.add.updateNow;
+    check('Choose videos has the Update now its words name, and Back', listNamed && listButtons().secondary.label === 'Back');
+    if (listNamed) {
+      update = async () => ({ ok: true, status: 'failed', failure: 'blocked' });
+      listButtons().primary.onPress();
+      check('Update now on Choose videos stops a read still on its way and shows that it works', stoppedReads === 1 && list.phase === 'reading');
+      await settle();
+      check('a failed update on Choose videos says why and keeps the button', list.phase === 'error' && list.error === copy.videoSitesCopy.notices.blocked &&
+        listButtons().primary.label === copy.videoSitesCopy.add.updateNow && !listReads.length && !timers.size);
+      update = async () => ({ ok: true, status: 'updated', version: '2026.12.06' });
+      listButtons().primary.onPress();
+      await settle();
+      check('after the update Choose videos reads the playlist again, with the account choice of the read that failed',
+        list.phase === 'reading' && listReads.join() === 'on' && !timers.size);
+      list.phase = 'error';
+      update = () => new Promise(() => {});
+      listButtons().primary.onPress();
+      await settle();
+      for (const expire of [...timers.keys()]) expire();
+      await settle();
+      check('a stalled update releases Choose videos', list.phase === 'error' && list.error === copy.videoSitesCopy.add.updateFailed && !timers.size);
+      update = () => new Promise(resolve => { late = resolve; });
+      listButtons().primary.onPress();
+      listToken.current++;
+      late({ ok: true, status: 'updated' });
+      await settle();
+      check('leaving Choose videos during an update starts no read', listReads.length === 1 && !timers.size);
+      list.phase = 'error';
+      listButtons().secondary.onPress();
+      check('Back on that card closes Choose videos', wentBack === 1);
+    }
+
     // Run the actual two Add callbacks and the error card they select. Supply only the screen and bridge edges.
     const { empty } = await import('../constants/copy.ts');
     const { isSignInCode, privateReadMode } = await import('../utils/signIn.ts');
