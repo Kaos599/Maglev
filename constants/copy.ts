@@ -1394,6 +1394,9 @@ export const quickShareCopy = {
   tryAgain: 'Try again',
   /** A cloud share link with no file behind it (a folder, a private or deleted file): opens Add a link. */
   pasteAnother: 'Paste another link',
+  /** The server refused a signed link whose own date has passed. Add a link shows the same words. */
+  linkExpired: 'Link expired',
+  linkExpiredBody: 'This link has stopped working. Open the page it came from and copy a new link.',
   noLink: 'No link in what you shared',
   copyDetails: 'Copy details',
   detailsCopied: 'Copied. Paste it into your bug report.',

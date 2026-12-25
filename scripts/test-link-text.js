@@ -145,6 +145,29 @@ async function main() {
     check('the add screen for links and torrents joins what it is given', /const input = fromFile \? raw\.trim\(\) : joinLinks\(raw\)\.trim\(\)/.test(read('app/add-torrent.tsx')));
   }
 
+  console.log('a link that has run out');
+  {
+    const { probeErrorView } = await import('../utils/downloadCopy.ts');
+    const { quickShareCopy } = await import('../constants/copy.ts');
+    const old = 'https://x.test/a?Expires=1700000000&Signature=a';
+    const good = 'https://x.test/a?Expires=4000000000&Signature=a';
+    const view = (code, status, url, where = 'add') => probeErrorView(code, 'engine words', status, where, url);
+    for (const [code, status] of [['LINK_REFUSED', 403], ['AUTH_REQUIRED', 401], ['HTTP_STATUS', 400], ['HTTP_STATUS', 410]]) {
+      const v = view(code, status, old);
+      check(`refused with ${status}, the link says it expired`, v.expired === true && v.title === quickShareCopy.linkExpired && v.body === quickShareCopy.linkExpiredBody && v.primary === 'pasteAnother', JSON.stringify(v));
+      check(`refused with ${status} and still in time, it does not`, !view(code, status, good).expired && !view(code, status).expired);
+    }
+    // The phone's clock may be wrong, so the link's own date never beats what the server said or didn't say.
+    for (const [code, status] of [['NETWORK', null], ['HTTP_STATUS', 503], ['HTTP_STATUS', 429], ['NOT_A_FILE', 200], ['BLOCKED', null]]) check(`${code} ${status} is not blamed on the link's date`, !view(code, status, old).expired);
+    check('a browser sheet keeps its own words', !view('LINK_REFUSED', 403, old, 'file').expired);
+    const add = read('app/add-download.tsx');
+    check('Add a link passes the link, and looks for no video behind an expired one', /probeErrorView\(res\.code, res\.debugMessage, res\.httpStatus, 'add', input\)/.test(add) && /pageGuess = !cloudShare && !view\.expired &&/.test(add));
+    const act = read(`${SHARE_KT}/QuickShareActivity.kt`);
+    const adds = read(`${SHARE_KT}/QuickShareAdd.kt`);
+    check('the card asks the date only after a refusal', /if \(refused\(probe\) && LinkText\.expired\(url, System\.currentTimeMillis\(\)\)\) Answer\.Expired/.test(adds));
+    check('the card says so, with Paste another link', /info\.expired -> CardState\([\s\S]{0,240}LINK_EXPIRED_BODY[\s\S]{0,120}PASTE_ANOTHER/.test(act) && /QuickShareAdd\.Answer\.Expired ->/.test(act));
+  }
+
   if (failed) {
     console.error(`${failed} failed`);
     process.exit(1);

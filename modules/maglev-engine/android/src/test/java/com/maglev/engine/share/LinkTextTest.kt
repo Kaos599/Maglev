@@ -47,6 +47,21 @@ class LinkTextTest {
         }
     }
 
+    @Test fun knowsALinkPastItsOwnDate() {
+        val now = fixture.getLong("now")
+        for (o in rows("expired")) assertEquals(o.getString("label"), o.getBoolean("expired"), LinkText.expired(o.getString("url"), now))
+    }
+
+    @Test fun onlyARefusalIsExplainedByTheDate() {
+        fun probe(code: String, status: Int? = null): Map<String, Any?> = mapOf("ok" to false, "code" to code, "http_status" to status)
+        for (p in listOf(probe("LINK_REFUSED", 403), probe("AUTH_REQUIRED", 401), probe("HTTP_STATUS", 400), probe("HTTP_STATUS", 410))) {
+            assertTrue(p.toString(), QuickShareAdd.refused(p))
+        }
+        for (p in listOf(probe("NETWORK"), probe("HTTP_STATUS", 503), probe("HTTP_STATUS", 429), probe("HTTP_STATUS"), probe("NOT_A_FILE", 200), mapOf<String, Any?>("ok" to true))) {
+            assertTrue(p.toString(), !QuickShareAdd.refused(p))
+        }
+    }
+
     @Test fun nullTextHoldsNothing() {
         assertEquals("", LinkText.join(null))
         assertEquals(null, LinkText.fromApp(null))

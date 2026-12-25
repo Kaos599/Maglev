@@ -412,12 +412,14 @@ export default function AddDownloadScreen() {
       // A web page that isn't a known video site may still hold a video: try it before giving up. A 403 is the same
       // guess (many pages refuse a plain request) and so is a page; a busy server (429, 503) is left alone.
       // The engine reports a 403 as LINK_REFUSED (a 403 on a link with a login is AUTH_REQUIRED, which is not guessed).
+      // A link that has expired is no page either, so nothing is looked for behind it.
       const code = (res.code ?? '').toUpperCase();
-      const pageGuess = !cloudShare && (code === 'NOT_A_FILE' || code === 'LINK_REFUSED');
+      const view = probeErrorView(res.code, res.debugMessage, res.httpStatus, 'add', input);
+      const pageGuess = !cloudShare && !view.expired && (code === 'NOT_A_FILE' || code === 'LINK_REFUSED');
       if (pageGuess && (await readSite(input, mine, true, fresh, signIn))) return;
       if (mine !== token.current) return;
       setNotAFile((res.code ?? '').toUpperCase() === 'NOT_A_FILE');
-      setErrorView(probeErrorView(res.code, res.debugMessage, res.httpStatus));
+      setErrorView(view);
       setPhase('error');
     },
     [probeUrl, probeStream, router, readSite, resetState, privateOpen],

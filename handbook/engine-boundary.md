@@ -935,6 +935,7 @@ Feeds adds in one tap and uses a short notice instead of a screen. Search never 
 | `BLOCKED` | Blocked by your Wi-Fi-only or VPN setting. | Open settings, Retry |
 | `AUTH_REQUIRED` | This link needs you to sign in again. Paste the link again. | Paste new link |
 | `LINK_REFUSED` (state `error`) | The site refused this link. Open its page again, then retry. | Paste new link |
+| `LINK_REFUSED`, `AUTH_REQUIRED` or a final 4xx while Add a link or the share card checks a signed link whose own date has passed (`isExpiredLink`, `LinkText.expired`) | Link expired. This link has stopped working. Open the page it came from and copy a new link. The date only explains a refusal: a link the server still answers is never called expired, because the phone's clock may be wrong. | Paste another link |
 | `STALLED` | The server stopped sending data. | Retry |
 | `SHARE_PRIVATE` | This file is private. Ask the owner to share it with anyone who has the link. | Retry (it reads the share link again once the owner shares it) |
 | `SHARE_QUOTA` | Google says too many people downloaded this today. Try later. | Retry |

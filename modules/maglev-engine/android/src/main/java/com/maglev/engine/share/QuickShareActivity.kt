@@ -696,6 +696,10 @@ class QuickShareActivity : Activity() {
                 when {
                     engineFailed -> CardState(Glyph.WARNING, title, detail, null, QuickShareText.ENGINE_FAILED, close, open)
                     e != null -> CardState(glyph, title, "${QuickShareText.ALREADY_IN} · ${e.percent}% done", null, null, open, null)
+                    info.expired -> CardState(
+                        Glyph.WARNING, QuickShareText.LINK_EXPIRED, source, null, QuickShareText.LINK_EXPIRED_BODY,
+                        CardButton(CardAction.PASTE_ANOTHER, QuickShareText.PASTE_ANOTHER), close,
+                    )
                     // Add to queue downloads nothing, so a full phone still allows it.
                     low != null -> CardState(
                         Glyph.WARNING, title, detail, folderName(), QuickShareText.notEnoughSpace(size(low.shortfallBytes), low.othersPending),
@@ -811,6 +815,13 @@ class QuickShareActivity : Activity() {
                 }
             }
             is QuickShareAdd.Answer.Share -> { Log.i(TAG, "the share link has no file: ${answer.code}"); shareProblem = answer }
+            // A page's address carries no signature and end date, so this was a file: the file card says the link ran out.
+            QuickShareAdd.Answer.Expired -> {
+                Log.i(TAG, "the server refused a link that has expired")
+                cls = ShareClass(ShareKind.FILE_LINK, url, null, null)
+                info = QuickShareAdd.Info(null, null, null, null, expired = true)
+                loaded = true
+            }
             // A page, or a 403 on a link with no file extension, gets a quiet read of the shared link. A cloud share link
             // is a file link the read for video can't help (and the engine reads it to a SHARE_* code), so an odd answer
             // there is "couldn't check" instead.

@@ -23,7 +23,8 @@ object QuickShareAdd {
     private const val MAX_TORRENT_BYTES = 10 * 1024 * 1024
     private val BUSY_STATUSES = setOf(429, 503)
 
-    data class Info(val name: String?, val sizeBytes: Long?, val fileCount: Int?, val infoHash: String?)
+    /** [expired]: the server refused the link and the link's own date has passed ([Answer.Expired]). */
+    data class Info(val name: String?, val sizeBytes: Long?, val fileCount: Int?, val infoHash: String?, val expired: Boolean = false)
     data class Existing(val percent: Int)
     /** [shortfallBytes]: what the user must free for the share to fit. [othersPending]: unfinished downloads hold part of the space. */
     data class LowSpace(val shortfallBytes: Long, val othersPending: Boolean)
@@ -104,7 +105,10 @@ object QuickShareAdd {
                 (meta["info_hash"] as? String)?.lowercase() ?: cls.infoHash,
             )
         }
-        ShareKind.FILE_LINK -> (askServer(cls.source ?: "", PROBE_MS) as? Answer.File)?.info ?: Info(null, null, null, null)
+        ShareKind.FILE_LINK -> when (val answer = askServer(cls.source ?: "", PROBE_MS)) {
+            is Answer.File -> answer.info
+            else -> Info(null, null, null, null, expired = answer == Answer.Expired)
+        }
         else -> Info(null, null, null, null)
     }
 
@@ -116,6 +120,8 @@ object QuickShareAdd {
         object Page : Answer()
         /** HTTP 403 on a link with no file extension: often a page that refuses plain requests. It gets a quiet read. */
         object Forbidden : Answer()
+        /** The server refused a signed link whose own date has passed. A fresh link is the only way on. */
+        object Expired : Answer()
         /** The server is overloaded: HTTP 429 or 503. Asking again in a moment may work. */
         object Busy : Answer()
         /** Any other failure: another HTTP status, no network, a blocked request, or the engine's own timeout. */
@@ -148,7 +154,18 @@ object QuickShareAdd {
      */
     fun askServer(url: String, timeoutMs: Long): Answer {
         if (url.isEmpty() || timeoutMs <= 0) return Answer.Failed
-        return answerOf(EngineHost.probeUrl(url, emptyMap(), timeoutMs))
+        val probe = EngineHost.probeUrl(url, emptyMap(), timeoutMs)
+        return if (refused(probe) && LinkText.expired(url, System.currentTimeMillis())) Answer.Expired else answerOf(probe)
+    }
+
+    /**
+     * True when the server itself turned the link down for good: a 401, a 403 or another 4xx that waiting won't change. The
+     * phone's clock may be wrong, so a link's own date only explains such an answer.
+     */
+    internal fun refused(probe: Map<String, Any?>): Boolean = when (probe["code"] as? String) {
+        "LINK_REFUSED", "AUTH_REQUIRED" -> true
+        "HTTP_STATUS" -> ((probe["http_status"] as? Number)?.toInt() ?: -1).let { it in 400..499 && it != 408 && it != 429 }
+        else -> false
     }
 
     /** Download options holding the browser's sign-in for [url], or none. */
