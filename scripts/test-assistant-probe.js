@@ -94,6 +94,30 @@ async function main() {
   check('caller abort -> null (nothing to report)', (await pending) === null);
   check('already aborted signal -> null without a request', (await probeModel(INPUT, async () => { throw new Error('should not run'); }, ctl.signal)) === null);
 
+  // The app's fetch hands the reply over as a stream, which is read up to a limit. A real Response is read the same way.
+  console.log('probe streamed replies');
+  const streamed = await probeModel(INPUT, async () => new Response(JSON.stringify(toolReply()), { status: 200 }));
+  check('a streamed reply is read like any other', streamed.type === 'PROBE_OK' && streamed.toolCallsWork === true, JSON.stringify(streamed));
+  const MB = 1024 * 1024;
+  for (const [status, want] of [[200, 400], [503, 503]]) {
+    let sent = 0;
+    let request = null;
+    const endless = new ReadableStream({
+      pull(c) {
+        // Ends by itself at 8 MB, so a missing limit fails here instead of filling memory.
+        if (sent >= 8 * MB) return c.close();
+        sent += 64 * 1024;
+        c.enqueue(new Uint8Array(64 * 1024).fill(0x20));
+      },
+    });
+    const big = await probeModel(INPUT, async (u, init) => {
+      request = init.signal;
+      return new Response(endless, { status });
+    });
+    check(`an endless ${status} reply -> PROBE_ERR ${want}`, big.type === 'PROBE_ERR' && big.status === want, JSON.stringify(big));
+    check(`an endless ${status} reply is dropped near 1 MB and the request ended`, sent <= 2 * MB && request.aborted === true, `${sent / MB} MB, aborted ${request.aborted}`);
+  }
+
   // ---- probe results drive providerMachine 1:1 ----
   console.log('probe -> providerMachine');
   const testing = { kind: 'testing', preset: 'openai', key: 'sk-1' };

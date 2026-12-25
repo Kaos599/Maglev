@@ -1134,6 +1134,13 @@ const ALL_SETTINGS: SettingEntry[] = [
     ["pop-up exception", "allow popups", "block popups"],
   ),
   e(
+    "browser-site-cookies",
+    "Allow cookies from other sites",
+    "browser-site-list",
+    "Browser · Sites with their own setting",
+    ["third-party cookies", "third party", "cross-site", "embedded player", "player does not work", "sign-in does not work", "cookie exception", "this site", "per site"],
+  ),
+  e(
     "browser-redirect-add-site",
     "Add site",
     "browser-site-list",
@@ -2767,7 +2774,7 @@ const ALL_SETTINGS: SettingEntry[] = [
     "Say when files are found",
     "browser-more",
     "Browser · Found files and security",
-    ["found files", "files found", "note", "message", "toast", "popup", "notice", "hide", "count", "files button"],
+    ["found files", "files found", "note", "message", "toast", "popup", "notice", "hide", "count", "found button", "files button"],
     "Found files",
   ),
   e(
@@ -2791,10 +2798,11 @@ const ALL_SETTINGS: SettingEntry[] = [
   ),
   e(
     "browser-files-button",
-    "Show Files button",
+    "Show Found button",
     "browser-more",
     "Browser · Found files and security",
     [
+      "found button",
       "files button",
       "floating button",
       "found files",
@@ -2812,10 +2820,10 @@ const ALL_SETTINGS: SettingEntry[] = [
   ),
   e(
     "browser-files-button-place",
-    "Files button place",
+    "Found button place",
     "browser-more",
     "Browser · Found files and security",
-    ["files button", "floating button", "position", "corner", "side", "left", "right", "top", "bottom", "move button"],
+    ["found button", "files button", "floating button", "position", "corner", "side", "left", "right", "top", "bottom", "move button"],
     "Found files",
   ),
   e(
@@ -3168,6 +3176,14 @@ const ALL_SETTINGS: SettingEntry[] = [
       "other sites",
     ],
     "Cookies and site data", { lead: ["cookies"] },
+  ),
+  e(
+    "browser-sign-ins",
+    "Saved sign-ins",
+    "browser-privacy",
+    "Browser · Privacy and site data",
+    ["username", "password", "credentials", "http authentication", "basic auth", "login", "site"],
+    "Cookies and site data",
   ),
   e(
     "browser-gpc",

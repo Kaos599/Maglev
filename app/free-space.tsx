@@ -143,7 +143,7 @@ export default function FreeSpaceScreen() {
           <Button
             label={storageCopy.removeSelected(selected.size)}
             icon="trash"
-            variant="danger"
+            variant="dangerFilled"
             fullWidth
             onPress={() => {
               haptic('warn');

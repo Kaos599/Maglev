@@ -167,7 +167,7 @@ picture and matching video duration within 1 ms. Use a constant frame rate fixtu
 
 Use a short, unencrypted local HLS video with H.264 and AAC in MPEG-TS segments.
 Serve a page with a video element pointing to its master playlist. Give the page
-a distinct title. In Maglev PR, play it, open Files, select the master and choose
+a distinct title. In Maglev PR, play it, open Found, select the master and choose
 a video quality. Check the suggested name and wait for the transfer to finish.
 Use a fresh master URL for each run. An entry marked In Transfers reopens its
 existing transfer even if the page title changed.

@@ -96,8 +96,15 @@ export function SignInSiteSheet({ site, status, onClose, onChanged }: Props) {
       <Sheet visible={site !== null && step === 'sheet'} onClose={close} title={shown}>
         <View style={s.body}>
           {word ? <SiteStatusLine label={signInStatusLabel(word)} warning={isSignInWarning(word)} /> : null}
-          {fresh?.canSignIn ? <Button label={signInCopy.signInTo(shown)} icon="lock" variant="primary" fullWidth onPress={signIn} /> : null}
           <Button label={signInCopy.stopUsing} variant="secondary" fullWidth onPress={() => setStep('stop')} />
+          {fresh?.canSignIn ? (
+            <ButtonPair>
+              <Button label={signInCopy.signIn} accessibilityLabel={signInCopy.signInTo(shown)} icon="lock" variant="primary" fullWidth onPress={signIn} />
+              <Button label={signInCopy.close} variant="secondary" fullWidth onPress={close} />
+            </ButtonPair>
+          ) : (
+            <Button label={signInCopy.close} variant="secondary" fullWidth onPress={close} />
+          )}
         </View>
       </Sheet>
 
@@ -107,27 +114,27 @@ export function SignInSiteSheet({ site, status, onClose, onChanged }: Props) {
         title={signInCopy.removeTitle(shown)}
         actions={
           <>
-            {/* Sign out too is the main action (right); its caption under the pair says what it also does. */}
+            {/* The caption says what Sign out too also does, above the buttons it belongs to. */}
+            <Text style={s.caption}>{shown === 'youtube.com' ? signInCopy.removeSignOutCaptionGoogle : signInCopy.removeSignOutCaption(shown)}</Text>
+            <Button
+              label={signInCopy.removeKeep}
+              accessibilityLabel={signInCopy.removeKeepLabel}
+              variant="secondary"
+              fullWidth
+              disabled={busy}
+              onPress={() => stop(false)}
+            />
             <ButtonPair>
               <Button
                 label={signInCopy.removeSignOut}
                 accessibilityLabel={signInCopy.removeSignOutLabel}
-                variant="danger"
+                variant="dangerFilled"
                 fullWidth
                 disabled={busy}
                 onPress={() => stop(true)}
               />
-              <Button
-                label={signInCopy.removeKeep}
-                accessibilityLabel={signInCopy.removeKeepLabel}
-                variant="secondary"
-                fullWidth
-                disabled={busy}
-                onPress={() => stop(false)}
-              />
+              <Button label={signInCopy.cancel} variant="secondary" fullWidth onPress={close} />
             </ButtonPair>
-            <Text style={s.caption}>{shown === 'youtube.com' ? signInCopy.removeSignOutCaptionGoogle : signInCopy.removeSignOutCaption(shown)}</Text>
-            <Button label={signInCopy.cancel} variant="ghost" fullWidth onPress={close} />
           </>
         }
       />

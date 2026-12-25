@@ -17,6 +17,8 @@ pub struct Headers {
     pub last_modified: Option<String>,
     pub content_disposition: Option<String>,
     pub retry_after: Option<String>,
+    /// The answer is clearly a check that a person is there. It only picks the words and the button.
+    pub check: bool,
 }
 
 /// What the `Range: bytes=0-0` probe taught us.
@@ -43,6 +45,8 @@ pub enum ProbeVerdict {
     /// Any other failing status.
     Status(u16),
     Html,
+    /// The site checks for a person first.
+    Check,
     /// An HLS or DASH playlist: a video to save as a stream, not a text file.
     Stream,
 }
@@ -111,6 +115,22 @@ pub fn is_page(content_type: Option<&str>) -> bool {
         .unwrap_or(false)
 }
 
+/// Is this the start of a known check page? Cloudflare, DataDome, Imperva, DDoS-Guard and SiteGround. A page that only
+/// has a check inside a form (a sign-in) is not one, and an unknown check stays a plain refusal.
+///
+/// Imperva puts a script from `/_Incapsula_Resource` in pages it lets through as well. Its block page shows a frame from
+/// the same path, and only that address says so (`SWUDNSAI`, with an `incident_id`).
+pub fn is_check_page(start: &str) -> bool {
+    const MARKS: [&str; 4] = ["_cf_chl_opt", "captcha-delivery.com", "/.well-known/ddos-guard/", "/.well-known/sgcaptcha/"];
+    const IMPERVA: &str = "/_incapsula_resource";
+    let start = start.to_ascii_lowercase();
+    MARKS.iter().any(|m| start.contains(m))
+        || start.match_indices(IMPERVA).any(|(at, m)| {
+            let query = start[at + m.len()..].split(['"', '\'', '<', '>', ' ', '\n']).next().unwrap_or("");
+            query.contains("swudnsai=") || query.contains("incident_id=")
+        })
+}
+
 /// An answer that does not look like file bytes: a page, any text, JSON (an API's `{"error": ...}`), XML (an S3 or
 /// CDN error), or no type at all. Only used on an answer to a resume, where the probe already said what the file is: a host whose link ran
 /// out answers with one of these, often as 200 and often with no length or validator.
@@ -140,6 +160,9 @@ fn is_playlist(content_type: Option<&str>, url: &str) -> bool {
 
 /// Reads the answer to the `Range: bytes=0-0` probe.
 pub fn classify_probe(status: u16, h: &Headers, url: &str) -> ProbeVerdict {
+    if h.check {
+        return ProbeVerdict::Check;
+    }
     match status {
         200 | 206 => {
             // A web page is never the file, whatever the URL looks like (an HTML file download is rare).
@@ -1053,6 +1076,17 @@ mod tests {
 
     fn inside(slice: (u64, u64), ranges: &[(u64, u64)]) -> bool {
         ranges.iter().any(|r| slice.0 >= r.0 && slice.0 + slice.1 <= r.1)
+    }
+
+    #[test]
+    fn an_imperva_page_that_was_let_through_is_no_check() {
+        let through = r#"<html><head><script src="/_Incapsula_Resource?SWJIYLWA=719d34d31c8e3a6e6fffd425f7e032f3"></script></head><body>News</body></html>"#;
+        assert!(!is_check_page(through));
+        let block = r#"<html><iframe src="/_Incapsula_Resource?SWUDNSAI=31&xinfo=1-2&incident_id=77-1&edet=12"></iframe></html>"#;
+        assert!(is_check_page(block));
+        // The words elsewhere on the page don't count.
+        assert!(!is_check_page(&format!("{through}<a href=\"/help?incident_id=1\">Help</a>")));
+        assert!(is_check_page("<script>window._cf_chl_opt={}</script>"));
     }
 
     #[test]

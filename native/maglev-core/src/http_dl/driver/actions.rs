@@ -144,6 +144,7 @@ impl Downloads {
                 // Only meaningful with a page to read again; without one there is nothing to mark.
                 from_read,
                 photo_suffix: opts.photo_suffix && from_read,
+                private_tab: opts.private_tab,
                 origin: Some(clip_text(opts.origin.as_deref(), 200)).filter(|o| !o.is_empty()),
                 sound: opts.sound,
                 stats: opts.stats.clone().and_then(StatsTag::cleaned),
@@ -576,6 +577,15 @@ impl Downloads {
         self: &Arc<Self>, id: &str, url: &str, options_json: &str, current: &(dyn Fn() -> bool + Sync),
     ) -> Result<(), EngineError> {
         let opts = parse_options(options_json)?;
+        if opts.session {
+            return self.refresh_session(id, opts, current).await;
+        }
+        self.refresh_with(id, url, opts, current).await
+    }
+
+    pub(super) async fn refresh_with(
+        self: &Arc<Self>, id: &str, url: &str, opts: DownloadOptions, current: &(dyn Fn() -> bool + Sync),
+    ) -> Result<(), EngineError> {
         let (clean, auth) = parse_http_url(url)?;
         let decision = opts.duplicate_ticket.as_ref().map(|_| self.decision_folder(&opts));
         let valid = |inner: &Inner| decision.as_ref().is_none_or(|dir| {
@@ -656,7 +666,7 @@ impl Downloads {
         let h = opts.headers.clone().unwrap_or_default();
         let (reply, found) = probe_any(&client, clean.as_str(), auth.as_ref(), &LinkHeaders::from_options(&h))
             .await
-            .map_err(probe_error)?;
+            .map_err(|f| session::answer_error(f, opts.session))?;
         // The overlap slices of a share link go to the file's address it was just read to, never to its page.
         let (slice_url, slice_hdrs) = match &found {
             Some(d) => (d.url.clone(), LinkHeaders::from_options(&h).for_direct(d)),
@@ -674,6 +684,11 @@ impl Downloads {
         if state == State::NeedsLink && decision.is_none() {
             // As it always was: the old comparison, the record's facts untouched.
             let same = link_matches(size, validator.as_deref(), &reply.info);
+            if opts.session && !same {
+                // You gave it no other link: the download's own answered with something else, perhaps a page of a sign-in
+                // that isn't done. It goes on waiting with its bytes.
+                return Err(EngineError::new(ErrorCode::FileChanged, FILE_CHANGED_MSG));
+            }
             if same && unproven && clean.as_str() == old_url {
                 // The same link that sent the file whole with nothing to prove it: resuming would only meet the same
                 // answer and wait again, so it starts over from 0 on it. A link that sent a real page keeps the bytes.
@@ -694,6 +709,10 @@ impl Downloads {
             let mut refused = None;
             self.dispatch_if(id, None, None, |rec, live| {
                 if rec.state != State::NeedsLink || !current() {
+                    return None;
+                }
+                // A session goes with the link it was asked for. One you gave meanwhile stays.
+                if opts.session && rec.url != clean.as_str() {
                     return None;
                 }
                 // A kept link given back is checked again in the step that takes it: the wait it was kept for and the
@@ -1097,6 +1116,8 @@ impl Downloads {
                     "debrid_batch_id": r.debrid_batch_id,
                     "secret_link": r.secret_link,
                     "unproven_whole": starts_over_in_place(r),
+                    // The browser's session may be tried ("open"), or was tried three times ("over").
+                    "session_wait": session::session_wait(r),
                     // You paused it before the restart that lost its link: the link it takes leaves it paused.
                     "keeps_pause": r.state == State::NeedsLink && r.resume_paused,
                     // A restart couldn't give back the whole link of a link whose only secret was its query.

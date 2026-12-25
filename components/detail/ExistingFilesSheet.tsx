@@ -3,7 +3,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
 import { PixelIcon } from '../PixelIcon';
-import { Button, ProgressBar, Sheet } from '../ui';
+import { Button, ButtonPair, ProgressBar, Sheet } from '../ui';
 import { Collapsible } from '../assistant/Collapsible';
 import { maglevEngine, type DownloadSnapshot, type ExistingAnswer } from 'maglev-engine';
 import { useEngineActions } from '../../context/EngineContext';
@@ -34,6 +34,9 @@ export function ExistingFilesSheet({ sheet, onClose, onButton, error, busy }: Pr
   const [detailsOpen, setDetailsOpen] = useState(false);
   // Details start closed for every new question.
   useEffect(() => setDetailsOpen(false), [sheet?.title]);
+  const main = sheet?.buttons.find((b) => b.variant === 'primary');
+  const later = sheet?.buttons.find((b) => b.id === 'notNow');
+  const others = sheet?.buttons.filter((b) => b !== main && b !== later) ?? [];
   return (
     <Sheet visible={!!sheet} onClose={onClose} title={sheet?.title ?? ''} testID="existing-files-sheet">
       {sheet?.line ? (
@@ -79,9 +82,14 @@ export function ExistingFilesSheet({ sheet, onClose, onButton, error, busy }: Pr
         </Collapsible>
       ) : null}
       <View style={styles.buttons}>
-        {sheet?.buttons.map((b) => (
-          <Button key={b.id} label={b.label} variant={b.variant} fullWidth disabled={busy} onPress={() => onButton(b.id)} testID={`existing-${b.id}`} />
+        {others.map((b) => (
+          <Button key={b.id} label={b.label} variant={b.variant === 'danger' ? 'danger' : 'secondary'} fullWidth disabled={busy} onPress={() => onButton(b.id)} testID={`existing-${b.id}`} />
         ))}
+        {/* The main answer sits bottom right. A question with no "Not now" still gets a Cancel, which only closes. */}
+        <ButtonPair>
+          {main ? <Button label={main.label} fullWidth disabled={busy} onPress={() => onButton(main.id)} testID={`existing-${main.id}`} /> : null}
+          <Button label={later?.label ?? 'Cancel'} variant="secondary" fullWidth disabled={busy} onPress={later ? () => onButton(later.id) : onClose} testID={later ? `existing-${later.id}` : 'existing-cancel'} />
+        </ButtonPair>
       </View>
       {error ? <Text style={styles.error}>{error}</Text> : null}
     </Sheet>

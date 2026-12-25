@@ -622,12 +622,12 @@ async fn the_download_json_carries_the_page_url() {
     std::fs::create_dir_all(&dir).unwrap();
     let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
     // Paused, so nothing reaches the network.
-    let tag = r#""stats":{"via":"video","format":"1080p","duration_sec":212,"batch":"0123456789ab","site":"site.test","no_site":true}"#;
+    let tag = r#""stats":{"via":"video","format":"1080p","duration_sec":212,"batch":"0123456789ab","site":"site.test","no_site":true,"account":true}"#;
     d.add("http://127.0.0.1:9/a.bin", &format!(r#"{{"paused":true,"page_url":"https://site.test/p?token=zz",{tag}}}"#)).unwrap();
     let snap = d.snapshots();
     assert_eq!(snap[0]["page_url"], "https://site.test/p?token=zz");
     // The Stats tag comes back as it went in, and survives a save and a reload.
-    let want = json!({ "via": "video", "format": "1080p", "duration_sec": 212, "batch": "0123456789ab", "site": "site.test", "no_site": true });
+    let want = json!({ "via": "video", "format": "1080p", "duration_sec": 212, "batch": "0123456789ab", "site": "site.test", "no_site": true, "account": true });
     assert_eq!(snap[0]["stats"], want);
     let saved = std::fs::read_to_string(dir.join(STORE_FILE)).unwrap_or_default();
     assert_eq!(parse_store(saved.as_bytes()).records[0].stats.as_ref().map(|t| serde_json::to_value(t).unwrap()), Some(want));
@@ -2761,6 +2761,36 @@ fn the_start_sweeps_stale_sidecar_temp_files_from_download_folders() {
     assert!(!old_default.exists() && !old_other.exists());
     assert!(young.exists(), "a young temp file may be a write still running");
     assert!(users.exists(), "only staged sidecars are Maglev's to delete");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// A finished download whose first name could not be settled: closed there once, and storage made no folder at the next try.
+#[test]
+fn the_start_settles_a_name_a_finished_download_left_reserved() {
+    let (rt, dir) = (rt(), tmp("start_settles"));
+    let folder = dir.join("Films");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("f (1).mkv"), b"film").unwrap();
+    std::fs::write(folder.join(".maglev-name-dl_f"), "f.mkv\n").unwrap();
+    std::fs::write(folder.join("f.mkv"), b"").unwrap();
+    // Nothing leads here from the note of another row.
+    std::fs::write(folder.join("theirs.mkv"), b"").unwrap();
+    let rec = DlRecord {
+        id: "dl_f".into(),
+        url: "https://x.test/f.mkv".into(),
+        name: "f (1).mkv".into(),
+        folder: folder.to_string_lossy().into_owned(),
+        state: State::Finished,
+        size: Some(4),
+        held: 4,
+        ..DlRecord::default()
+    };
+    let file = StoreFile { version: 1, downloads: vec![rec] };
+    std::fs::write(dir.join(STORE_FILE), serde_json::to_vec(&file).unwrap()).unwrap();
+    let _d = manager(&rt, &dir, &[]);
+    assert!(!folder.join("f.mkv").exists() && !folder.join(".maglev-name-dl_f").exists());
+    assert_eq!(std::fs::read(folder.join("f (1).mkv")).unwrap(), b"film");
+    assert!(folder.join("theirs.mkv").exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
 

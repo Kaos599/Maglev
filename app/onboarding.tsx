@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BackHandler, Platform, StyleSheet, Text, View } from 'react-native';
 import { maglevEngine } from 'maglev-engine';
-import { Banner, Button, ListRow, Screen } from '../components/ui';
+import { Banner, Button, ButtonPair, ListRow, Screen, Toggle } from '../components/ui';
 import { PixelIcon, PixelIconName } from '../components/PixelIcon';
 import { BrandMark } from '../components/onboarding/BrandMark';
 import { ProgressSquares } from '../components/onboarding/ProgressSquares';
@@ -64,6 +64,8 @@ export default function OnboardingScreen() {
   const [folderNote, setFolderNote] = useState<string | null>(null);
   // Wi-Fi only starts off, like the setting. It changes only when the user taps Continue.
   const [wifiOnly, setWifiOnly] = useState(false);
+  // Reminders start off too: a habit tap on Continue turns nothing on.
+  const [remind, setRemind] = useState(false);
   const step = STEPS[index];
 
   // A first install never sees the new-feature sheet: remember the installed version.
@@ -170,7 +172,7 @@ export default function OnboardingScreen() {
       ? 'App storage'
       : DEFAULT_FOLDER_LABEL;
 
-  // A previous opt-in may have reached Android before setup was interrupted, so both ways to skip ask for off.
+  // A previous opt-in may have reached Android before setup was interrupted, so leaving it off saves off.
   // Setup ends even when that can't be saved: a full or damaged store must never lock someone out of the app, and
   // Settings has the same switch. Only turning reminders on needs the save, so only that one can fail here.
   const saveReminders = async (enabled: boolean) => {
@@ -180,7 +182,11 @@ export default function OnboardingScreen() {
     setBusy(true);
     try {
       const saved = await inTime(maglevEngine.setNewsEnabled(enabled));
-      if (enabled && (saved.locked || !saved.enabled)) return setNewsError(saved.locked ? remindersCopy.locked : remindersCopy.failed);
+      if (enabled && (saved.locked || !saved.enabled)) {
+        // A locked choice can't be turned on again, so the switch goes back off and Continue can leave.
+        if (saved.locked) setRemind(false);
+        return setNewsError(saved.locked ? remindersCopy.locked : remindersCopy.failed);
+      }
     } catch {
       if (enabled) return setNewsError(remindersCopy.failed);
     } finally {
@@ -202,10 +208,10 @@ export default function OnboardingScreen() {
         detail={copy.welcome.detail}
         extra={reminderError}
         actions={
-          <>
+          <ButtonPair>
             <Button label="Get started" size="lg" fullWidth disabled={busy} onPress={next} />
-            <Button label="Skip setup" variant="ghost" fullWidth loading={busy} onPress={Platform.OS === 'android' ? () => saveReminders(false) : finish} />
-          </>
+            <Button label="Skip setup" variant="secondary" size="lg" fullWidth loading={busy} onPress={Platform.OS === 'android' ? () => saveReminders(false) : finish} />
+          </ButtonPair>
         }
       />
     );
@@ -216,10 +222,10 @@ export default function OnboardingScreen() {
         title={copy.notifications.title}
         body={copy.notifications.body}
         actions={
-          <>
+          <ButtonPair>
             <Button label="Allow" size="lg" fullWidth loading={busy} onPress={allowNotifications} />
-            <Button label="Not now" variant="ghost" fullWidth disabled={busy} onPress={next} />
-          </>
+            <Button label="Not now" variant="secondary" size="lg" fullWidth disabled={busy} onPress={next} />
+          </ButtonPair>
         }
       />
     );
@@ -245,9 +251,11 @@ export default function OnboardingScreen() {
         }
         actions={
           <>
-            <Button label="Use this folder" size="lg" fullWidth loading={busy} onPress={useFolder} />
             <Button label="Choose another…" variant="secondary" fullWidth disabled={busy} onPress={chooseFolder} />
-            <Button label="Skip" variant="ghost" fullWidth disabled={busy} onPress={next} />
+            <ButtonPair>
+              <Button label="Use this folder" size="lg" fullWidth loading={busy} onPress={useFolder} />
+              <Button label="Skip" variant="secondary" size="lg" fullWidth disabled={busy} onPress={next} />
+            </ButtonPair>
           </>
         }
       />
@@ -259,10 +267,10 @@ export default function OnboardingScreen() {
         title={copy.background.title}
         body={copy.background.body}
         actions={
-          <>
+          <ButtonPair>
             <Button label="Allow" size="lg" fullWidth loading={busy} onPress={allowBackground} />
-            <Button label="Skip" variant="ghost" fullWidth disabled={busy} onPress={next} />
-          </>
+            <Button label="Skip" variant="secondary" size="lg" fullWidth disabled={busy} onPress={next} />
+          </ButtonPair>
         }
       />
     );
@@ -304,13 +312,18 @@ export default function OnboardingScreen() {
         title={remindersCopy.title}
         body={remindersCopy.body}
         detail={remindersCopy.stop}
-        extra={reminderError}
-        actions={
-          <>
-            <Button label={remindersCopy.skip} size="lg" fullWidth disabled={busy} onPress={() => saveReminders(false)} />
-            <Button label={remindersCopy.enable} variant="secondary" fullWidth disabled={busy || newsError === remindersCopy.locked} onPress={() => saveReminders(true)} />
-          </>
+        extra={
+          <View style={styles.optionWrap}>
+            <ListRow
+              title={remindersCopy.choose}
+              accessory={
+                <Toggle value={remind} disabled={busy || newsError === remindersCopy.locked} onValueChange={setRemind} accessibilityLabel={remindersCopy.choose} />
+              }
+            />
+            {reminderError}
+          </View>
         }
+        actions={<Button label="Continue" size="lg" fullWidth disabled={busy} onPress={() => saveReminders(remind)} />}
       />
     );
   }

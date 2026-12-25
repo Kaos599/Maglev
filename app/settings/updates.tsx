@@ -459,11 +459,10 @@ function UpdateCard({ state, notes, onClose }: { state: UpdateState; notes: stri
       else if (r === 'failed') setRecheckNote(c.checkAgainFailed);
     });
   };
-  // The size is on the button, so a download on mobile data starts only after a tap that showed it.
-  const downloadLabel = info && info.size > 0 ? c.downloadSize(formatBytes(info.size)) : c.download;
-
   return (
     <View style={s.cardBody}>
+      {/* The size is shown before the tap, so a download on mobile data never starts unseen. */}
+      {info && info.size > 0 ? <Caption>{formatBytes(info.size)}</Caption> : null}
       <Text style={s.label}>{c.whatsNew}</Text>
       <ScrollView style={s.notes} nestedScrollEnabled>
         <Text style={s.notesText}>{text || c.noNotes}</Text>
@@ -475,52 +474,54 @@ function UpdateCard({ state, notes, onClose }: { state: UpdateState; notes: stri
       {info && !signed ? <Caption>{c.unsigned}</Caption> : null}
       {recheckNote && canRecheck ? <Caption>{recheckNote}</Caption> : null}
       <View style={s.actions}>
-        {state.kind === 'needsPermission' ? (
-          <Button label={c.allowInstalls} onPress={() => void openInstallPermission()} />
-        ) : null}
-        {canInstall ? <Button label={state.kind === 'installFailed' ? c.retry : c.install} onPress={() => void installNow()} /> : null}
-        {canDownload ? <Button label={downloadLabel} onPress={() => void downloadNow()} /> : null}
-        {blockedBy ? <Button label={c.openNetwork} variant="secondary" onPress={openNetwork} /> : null}
-        {state.kind === 'downloadFailed' && !dropsFind(state.code) ? (
-          <Button
-            label={c.retry}
-            onPress={() => {
-              void downloadNow();
-            }}
-          />
-        ) : null}
-        <Button
-          label={c.later}
-          variant="ghost"
-          onPress={() => {
-            if (failed) dismissFailure();
-            onClose();
-          }}
-        />
-        {failed && dropsFind(state.code) ? (
-          <Button
-            label={c.checkAgain}
-            variant="ghost"
-            onPress={() => {
-              dismissFailure();
-              onClose();
-              void checkNow({ manual: true });
-            }}
-          />
-        ) : null}
+        {state.kind === 'needsPermission' && canInstall ? <Button label={c.install} variant="secondary" onPress={() => void installNow()} /> : null}
+        {blockedBy && !waitingOnRule ? <Button label={c.openNetwork} variant="secondary" onPress={openNetwork} /> : null}
         {canRecheck ? (
-          <Button label={c.checkAgain} variant="ghost" loading={rechecking} disabled={rechecking} onPress={recheck} />
+          <Button label={c.checkAgain} variant="secondary" loading={rechecking} disabled={rechecking} onPress={recheck} />
         ) : null}
         {canSkip ? (
           <Button
             label={c.skip}
-            variant="ghost"
+            variant="secondary"
             onPress={() => {
               skipThisVersion();
               onClose();
             }}
           />
         ) : null}
+        {/* One main button, the one that moves this state on, with Later on its left. */}
+        <ButtonPair>
+          {state.kind === 'needsPermission' ? (
+            <Button label={c.allowInstalls} fullWidth onPress={() => void openInstallPermission()} />
+          ) : canInstall ? (
+            <Button label={state.kind === 'installFailed' ? c.retry : c.install} fullWidth onPress={() => void installNow()} />
+          ) : canDownload ? (
+            <Button label={c.download} fullWidth onPress={() => void downloadNow()} />
+          ) : state.kind === 'downloadFailed' && !dropsFind(state.code) ? (
+            <Button label={c.retry} fullWidth onPress={() => void downloadNow()} />
+          ) : failed && dropsFind(state.code) ? (
+            <Button
+              label={c.checkAgain}
+              fullWidth
+              onPress={() => {
+                dismissFailure();
+                onClose();
+                void checkNow({ manual: true });
+              }}
+            />
+          ) : waitingOnRule ? (
+            <Button label={c.openNetwork} fullWidth onPress={openNetwork} />
+          ) : null}
+          <Button
+            label={c.later}
+            variant="secondary"
+            fullWidth
+            onPress={() => {
+              if (failed) dismissFailure();
+              onClose();
+            }}
+          />
+        </ButtonPair>
       </View>
     </View>
   );

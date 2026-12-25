@@ -133,7 +133,7 @@
     "guide.torrent-downloader-android.faq.2.q": "آیا می‌توانم فقط فایل‌های مشخصی را داخل یک تورنت دانلود کنم؟",
     "guide.torrent-downloader-android.faq.2.a": "بله. Maglev هر فایل داخل تورنت را فهرست می‌کند تا پیش از دانلود یا در حین آن فقط فایل‌های دلخواه را تیک بزنید.",
     "guide.torrent-downloader-android.faq.3.q": "آیا Maglev می‌تواند فقط روی Wi-Fi یا VPN محدود بماند؟",
-    "guide.torrent-downloader-android.faq.3.a": "بله. در تنظیمات ← شبکه و داده می‌توانید «فقط Wi-Fi» و قاعده‌های «فقط VPN» را روشن کنید تا انتقال‌ها هنگام تغییر اتصال خودکار متوقف شوند.",
+    "guide.torrent-downloader-android.faq.3.a": "بله. در تنظیمات ← شبکه می‌توانید «فقط Wi-Fi» و قاعده‌های «فقط VPN» را روشن کنید تا انتقال‌ها هنگام تغییر اتصال خودکار متوقف شوند.",
     "guide.torrent-downloader-android.faq.4.q": "آیا می‌توانم یک ویدیوی تورنت را پیش از پایانش پخش کنم؟",
     "guide.torrent-downloader-android.faq.4.a": "بله. Maglev فایل را به‌صورت محلی استریم می‌کند تا در حین دانلود آن را در یک پخش‌کننده ویدیو یا صدای نصب‌شده مثل VLC تماشا کنید.",
     "guide.torrent-downloader-android.faq.5.q": "فایل‌های دانلودشده از تورنت کجا ذخیره می‌شوند؟",

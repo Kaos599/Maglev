@@ -2,7 +2,9 @@
 # A pull request that changes one of these gets a warning naming this model: check the action table still holds.
 app/download/[id].tsx
 components/browser/FoundDownload.tsx
+components/browser/SessionBar.tsx
 components/browser/useRelinkHandOff.ts
+components/browser/useSessionHandOff.ts
 components/transfers/RelinkChoice.tsx
 components/transfers/useVideoSiteRefresh.ts
 modules/maglev-engine/android/src/main/java/com/maglev/engine/EngineHost.kt
@@ -14,10 +16,12 @@ native/maglev-core/src/http_dl/driver/files.rs
 native/maglev-core/src/http_dl/driver/manager.rs
 native/maglev-core/src/http_dl/driver/publication.rs
 native/maglev-core/src/http_dl/driver/segments.rs
+native/maglev-core/src/http_dl/driver/session.rs
 native/maglev-core/src/http_dl/driver/stream_run.rs
 native/maglev-core/src/http_dl/driver/transfer.rs
 native/maglev-core/src/http_dl/machine.rs
 native/maglev-core/src/http_dl/rules.rs
 native/maglev-core/src/moves.rs
 utils/browser/openBrowser.ts
+utils/browser/sessionHandOff.ts
 utils/downloadCopy.ts

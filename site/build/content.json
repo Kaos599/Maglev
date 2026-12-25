@@ -297,11 +297,11 @@
     ],
     [
       "How do I download videos from websites on Android?",
-      "Paste or share the page's link to Maglev (or select the link in another app and choose Download with Maglev), pick a quality, and Maglev saves the video. If the site isn't read directly, open the page in Maglev's browser and play the video. Maglev lists it in the Files tray with the page's other files. Tap it to download with the page's cookies and referrer."
+      "Paste or share the page's link to Maglev (or select the link in another app and choose Download with Maglev), pick a quality, and Maglev saves the video. If the site isn't read directly, open the page in Maglev's browser and play the video. Maglev lists it in the Found list with the page's other files. Tap it to download with the page's cookies and referrer."
     ],
     [
       "How do I save an HLS or m3u8 stream on Android?",
-      "Play the video in Maglev's browser, then tap the stream in the Files tray. Choose the quality and audio language and tap Start. Maglev downloads the pieces and saves one video file, an MP4 whenever the video allows it. It saves on-demand HLS and DASH streams, including HLS with standard AES-128 encryption."
+      "Play the video in Maglev's browser, then tap the stream in the Found list. Choose the quality and audio language and tap Start. Maglev downloads the pieces and saves one video file, an MP4 whenever the video allows it. It saves on-demand HLS and DASH streams, including HLS with standard AES-128 encryption."
     ],
     [
       "What is a good m3u8 or HLS downloader for Android?",

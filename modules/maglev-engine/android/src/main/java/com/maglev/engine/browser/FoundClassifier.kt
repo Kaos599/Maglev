@@ -1,5 +1,6 @@
 package com.maglev.engine.browser
 
+import java.net.IDN
 import java.security.MessageDigest
 
 /** One file the page loads or links to (`FoundItem`). */
@@ -83,7 +84,12 @@ object FoundClassifier {
      */
     fun normalize(url: String?): String? = address(url?.trim(), navigation = false)
 
-    /** WebView can rewrite the authority. Navigation still needs the exact path and query. */
+    /**
+     * WebView can rewrite the authority. Navigation still needs the exact path and query. A typed address can hold
+     * letters outside ASCII; it is written close to the way WebView reports it, or the two would never match. Two cases still
+     * don't: ASCII that WebView rewrites itself (`/a/../b.zip`, a `{` in the path), and a host whose letters the newer
+     * rules for names keep (WebView goes to `xn--strae-oqa.example` for `straße.example`, [IDN] makes it `strasse.example`).
+     */
     internal fun navigationAddress(url: String): String =
         address(url, navigation = true) ?: url.substringBefore('#')
 
@@ -98,8 +104,8 @@ object FoundClassifier {
         if (hostPort.isEmpty()) return null
         val path = m.groupValues[3].ifEmpty { "/" }
         if (navigation) {
-            val host = hostPort.removeSuffix(if (scheme == "https") ":443" else ":80")
-            return "$scheme://$userinfo$host$path${m.groupValues[4]}"
+            val host = asciiHost(hostPort.removeSuffix(if (scheme == "https") ":443" else ":80"))
+            return "$scheme://${escaped(userinfo)}$host${escaped(path)}${escaped(m.groupValues[4])}"
         }
         val query = m.groupValues[4].removePrefix("?")
         val kept = if (query.isEmpty()) emptyList() else query.split('&').filter { part ->
@@ -107,6 +113,21 @@ object FoundClassifier {
         }
         val q = if (kept.isEmpty()) "" else "?" + kept.joinToString("&")
         return "$scheme://$userinfo$hostPort$path$q"
+    }
+
+    private val notAscii = Regex("[^\\x00-\\x7F]+")
+
+    private fun escaped(part: String): String = notAscii.replace(part) { m ->
+        m.value.toByteArray(Charsets.UTF_8).joinToString("") { "%%%02X".format(it) }
+    }
+
+    private fun asciiHost(host: String): String {
+        if (!notAscii.containsMatchIn(host)) return host
+        return try {
+            IDN.toASCII(host, IDN.ALLOW_UNASSIGNED)
+        } catch (_: IllegalArgumentException) {
+            host
+        }
     }
 
     /** A stable id for a normalized URL: the first 16 hex digits of its SHA-256. */
@@ -213,6 +234,21 @@ object FoundClassifier {
         if (hlsSeen || normalize(url) == null) return null
         val ext = extensionOf(url)
         return if (byExtension(ext) == null) Classified(media, ext, null, false) else null
+    }
+
+    private val wholeTypes = mapOf(
+        "video/mp4" to "mp4", "video/quicktime" to "mov", "video/webm" to "webm", "video/x-matroska" to "mkv",
+        "audio/mp4" to "m4a", "audio/webm" to "webm", "audio/mpeg" to "mp3", "audio/flac" to "flac", "audio/ogg" to "ogg", "audio/wav" to "wav",
+    )
+
+    /**
+     * A whole file a script loaded for a player, named [mime] after its first bytes. Only one without an ending the
+     * browser knows: [classifyNetwork] already judged the rest by their request.
+     */
+    fun classifyWhole(url: String, mime: String): Classified? {
+        val ext = wholeTypes[mime] ?: return null
+        if (normalize(url) == null || byExtension(extensionOf(url)) != null) return null
+        return Classified(mime.substringBefore('/'), ext, null, false)
     }
 
     private val hlsMimes = setOf("application/vnd.apple.mpegurl", "application/x-mpegurl", "audio/mpegurl", "audio/x-mpegurl")
@@ -442,6 +478,8 @@ class FoundTracker(
         val item = if (hit.asked != null) hit else hit.copy(asked = askedAt(hit.url))
         val prev = items[item.id]
         if (prev == null && item.source != "network" && item.stream == null && items.size >= cap && item.id in madeRoom) return false
+        // A small picture that only "Show all images" lists never takes a file's place, and one page adds only so many.
+        if (prev == null && item.source == MORE && (items.size >= cap || items.values.count { it.source == MORE } >= MAX_MORE)) return false
         val returns = (item.source != "network" || frame != null) && own.add(item.id) && item.id in pieces
         val owners = frameOwners[item.id]
         if (frame == null) frameOwners.remove(item.id)
@@ -467,10 +505,14 @@ class FoundTracker(
             // A later idle declaration cannot undo independent confirmation of this URL.
             val provisional = prev.provisional && item.provisional
             val asked = listOfNotNull(prev.asked, item.asked).minOrNull()
-            if (!promote && provisional == prev.provisional && playerTitle == prev.playerTitle &&
+            // A picture that was only a background is now on the page itself, so it stays when "Show all images" goes off.
+            val shown = prev.source == MORE && item.source != MORE
+            if (!promote && !shown && provisional == prev.provisional && playerTitle == prev.playerTitle &&
                 nextNoReferer == prev.noReferer && nextReferer == prev.referer && asked == prev.asked &&
                 list == prev.userAgents && nextUserAgent == prev.userAgent) return returns
-            val base = if (promote) prev.copy(kind = item.kind, ext = item.ext, stream = item.stream, mime = item.mime ?: prev.mime, source = item.source) else prev
+            val base = if (promote) prev.copy(kind = item.kind, ext = item.ext, stream = item.stream, mime = item.mime ?: prev.mime, source = item.source)
+                else if (shown) prev.copy(source = item.source, width = item.width ?: prev.width, height = item.height ?: prev.height)
+                else prev
             val merged = base.copy(
                 provisional = provisional, playerTitle = playerTitle, noReferer = nextNoReferer,
                 referer = nextReferer, userAgent = nextUserAgent, userAgents = list, asked = asked,
@@ -491,10 +533,12 @@ class FoundTracker(
 
     /**
      * A main playlist is found before the hundreds of pictures or pieces a long page goes on to load. Dropping it as the
-     * oldest would leave one of its qualities in its place, so pieces go first, then files.
+     * oldest would leave one of its qualities in its place, so pieces go first, then the small pictures that only
+     * "Show all images" lists, then files.
      */
     private fun makeRoom() {
-        val id = pieces.firstOrNull() ?: (items.values.firstOrNull { it.stream == null } ?: items.values.first()).id
+        val id = pieces.firstOrNull() ?: (items.values.firstOrNull { it.source == MORE }
+            ?: items.values.firstOrNull { it.stream == null } ?: items.values.first()).id
         items.remove(id)
         own.remove(id)
         pieces.remove(id)
@@ -506,6 +550,24 @@ class FoundTracker(
         pending.removeAll { it.id == id }
         if (sent.remove(id)) removed.add(id)
     }
+
+    /** Drops files that turned out to be pieces. One the page itself names or a player loaded stays. True when a row goes. */
+    @Synchronized
+    fun takeBack(ids: Collection<String>): Boolean {
+        val gone = ids.filter { it in items && it !in own && items[it]?.stream == null }
+        for (id in gone) {
+            items.remove(id)
+            requestUas.remove(id)
+            pieces.remove(id)
+            if (sent.remove(id)) removed.add(id)
+        }
+        pending.removeAll { it.id in gone }
+        return gone.isNotEmpty()
+    }
+
+    /** Whether the file with this [id] is still in the list. */
+    @Synchronized
+    operator fun contains(id: String): Boolean = id in items
 
     /** A video or audio element loaded this address by itself, so it is a whole file. True when a row returns. */
     @Synchronized
@@ -628,11 +690,20 @@ class FoundTracker(
 
     private companion object {
         const val MAX_NAMED = 2048
+        /** The source of what only "Show all images" lists, and how many of those one page adds (PageScan.toItem). */
+        const val MORE = "page-more"
+        const val MAX_MORE = 200
     }
 }
 
-/** What a page request carried, kept so a playlist found later by its type gets the request's real headers and place. */
-data class SeenHeaders(val referer: String?, val userAgent: String?, val asked: Long? = null)
+/**
+ * What a page request carried, kept so a playlist found later by its type gets the request's real headers and place.
+ * [whole] says that one of the requests asked for everything ([FoundClassifier.asksForAll]), and [byGet] that one was a
+ * GET, which is how a download asks.
+ */
+data class SeenHeaders(
+    val referer: String?, val userAgent: String?, val asked: Long? = null, val whole: Boolean = false, val byGet: Boolean = true,
+)
 
 /**
  * The headers of the last [cap] page requests that weren't classified, by normalized address. A playlist with a fake
@@ -652,11 +723,12 @@ class RecentRequestHeaders(cap: Int = 256, rangedCap: Int = 64) {
 
     /** Kept even with no Referer: a request seen without one must not get one made up later. */
     @Synchronized
-    fun put(url: String, referer: String?, userAgent: String?, hasRange: Boolean = false, asked: Long? = null) {
+    fun put(url: String, referer: String?, userAgent: String?, hasRange: Boolean = false, asked: Long? = null, whole: Boolean = false, byGet: Boolean = true) {
         val key = FoundClassifier.normalize(url) ?: return
         // A player asks for a live playlist again and again. Its first request is the one that says what came first.
         val first = map[key]?.asked ?: ranged[key]?.asked ?: asked
-        val headers = SeenHeaders(referer?.trim()?.takeIf { it.isNotEmpty() }, userAgent?.trim()?.takeIf { it.isNotEmpty() }, first)
+        val all = whole || ranged[key]?.whole == true
+        val headers = SeenHeaders(referer?.trim()?.takeIf { it.isNotEmpty() }, userAgent?.trim()?.takeIf { it.isNotEmpty() }, first, all, byGet || map[key]?.byGet == true)
         map[key] = headers
         if (hasRange) ranged[key] = headers
     }
@@ -672,6 +744,35 @@ class RecentRequestHeaders(cap: Int = 256, rangedCap: Int = 64) {
     fun clear() {
         map.clear()
         ranged.clear()
+    }
+}
+
+/**
+ * The last [cap] addresses the page asked for with something sent along (a form), by normalized address. Asking for one
+ * again without that gives another file. Thread-safe: requests arrive on WebView's threads.
+ */
+class SentRequests(private val cap: Int = 256) {
+    private val keys = LinkedHashSet<String>()
+
+    @Synchronized
+    fun note(method: String?, url: String) {
+        // A viewer can ask how big a file is (HEAD) before it gets it, and WebView asks another site whether the page may
+        // get it at all (OPTIONS). A form that follows is noted by itself.
+        if (method == null || method.uppercase() in SENDS_NOTHING) return
+        val key = FoundClassifier.normalize(url) ?: return
+        keys.remove(key)
+        keys.add(key)
+        if (keys.size > cap) keys.remove(keys.first())
+    }
+
+    @Synchronized
+    operator fun contains(url: String): Boolean = FoundClassifier.normalize(url)?.let { it in keys } ?: false
+
+    @Synchronized
+    fun clear() = keys.clear()
+
+    private companion object {
+        val SENDS_NOTHING = setOf("GET", "HEAD", "OPTIONS")
     }
 }
 

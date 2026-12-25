@@ -160,6 +160,9 @@ pub struct StatsTag {
     pub site: Option<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub no_site: bool,
+    /// The video page of a private add was read with your account, because you asked for it: fresh links may be too.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub account: bool,
 }
 
 /// Reads a length in seconds from any JSON value. A whole or fractional positive number is rounded; anything else
@@ -183,6 +186,7 @@ impl StatsTag {
             batch: text(self.batch, STATS_TEXT_MAX),
             site: text(self.site, STATS_SITE_MAX),
             no_site: self.no_site,
+            account: self.account,
         };
         (tag != StatsTag::default()).then_some(tag)
     }

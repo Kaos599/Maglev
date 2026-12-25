@@ -236,8 +236,9 @@ object QuickShareAdd {
         return when (code) {
             // A bare playlist is not a file either, and the read for video is what can save it.
             "NOT_A_FILE", "IS_STREAM" -> Answer.Page
-            // A 403 with no sign-in details is reported as LINK_REFUSED, never as HTTP_STATUS.
-            "LINK_REFUSED" -> Answer.Forbidden
+            // A 403 with no sign-in details is reported as LINK_REFUSED, never as HTTP_STATUS. SITE_CHECK is the same answer
+            // where the site says it is a check for a person, which only the person can pass, on the page.
+            "LINK_REFUSED", "SITE_CHECK" -> Answer.Forbidden
             "HTTP_STATUS" -> when ((probe["http_status"] as? Number)?.toInt() ?: -1) {
                 in BUSY_STATUSES -> Answer.Busy
                 403 -> Answer.Forbidden
@@ -300,6 +301,10 @@ object QuickShareAdd {
         return LowSpace((shortfall + mib - 1) / mib * mib, pending > 0)
     }
 
+    /** A link shared while private browsing holds the sign-in back never gets the normal session later either. */
+    private fun heldMark(c: Context): Map<String, Any?> =
+        if (LinkSignIn.heldBack(c)) mapOf("privateTab" to true) else emptyMap()
+
     /**
      * Adds the source. Starts the engine and the foreground service first (the card is on screen, so Android allows it).
      * A refused service start is reported, not hidden: the add still happens.
@@ -344,7 +349,7 @@ object QuickShareAdd {
                 restorePauseEpoch = restorePauseEpoch,
             )
         } else if (cls.kind == ShareKind.FILE_LINK) {
-            EngineHost.addDownload(url, login + mapOf(
+            EngineHost.addDownload(url, login + heldMark(c) + mapOf(
                 "stats" to mapOf("via" to "share"), "duplicateAction" to "check",
                 "name" to file?.name, "duplicateMime" to file?.mime, "duplicatePlan" to file?.plan,
             ) + hold)

@@ -58,7 +58,7 @@ export function NewFeedSheet({ visible, onClose, onSubmit }: NewFeedSheetProps) 
       <View style={styles.actions}>
         <ButtonPair>
           <Button label={busy ? 'Checking' : 'Add feed'} fullWidth onPress={submit} loading={busy} disabled={url.trim().length === 0} />
-          <Button label="Cancel" variant="ghost" fullWidth onPress={onClose} />
+          <Button label="Cancel" variant="secondary" fullWidth onPress={onClose} />
         </ButtonPair>
       </View>
     </Sheet>

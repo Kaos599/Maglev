@@ -246,12 +246,15 @@ async function main() {
   console.log('batch naming: a name nobody can see counts as empty');
   const cp = String.fromCodePoint;
   const shy = cp(0xad);
-  const unseen = [shy, shy + shy + '.' + shy, cp(0x200b) + cp(0x200d), cp(0x3164), cp(0x34f), cp(0x2800), cp(0x180e), ' . ' + cp(0xa0) + ' . ', shy + '.pdf'];
+  const unseen = [shy, shy + shy + '.' + shy, cp(0x200b) + cp(0x200d), cp(0x3164), cp(0x34f), cp(0x2800), cp(0x180e), cp(0xfe0f), cp(0xe0100), cp(0xe01ef), cp(0x2065), cp(0xfe0f) + '.pdf', cp(0xe0100) + '.pdf', ' . ' + cp(0xa0) + ' . ', shy + '.pdf'];
   for (const bad of unseen) {
     const got = b.resolveBatchName(item('a'), { a: bad }, 'a.pdf', clean);
     check(`invisible name ${[...bad].map((c) => c.codePointAt(0)).join()} falls back to the original`, got === undefined || (bad.endsWith('.pdf') && got === 'pdf.pdf'), got);
   }
   check('invisible characters around a name are trimmed off', b.resolveBatchName(item('a'), { a: shy + 'report' + shy }, 'a.pdf', clean) === 'report.pdf');
+  const kanji = cp(0x845b) + cp(0xe0100);
+  check('a selector before the first character is trimmed off', b.resolveBatchName(item('a'), { a: cp(0xfe0f) + 'report' }, 'a.pdf', clean) === 'report.pdf');
+  check('a character keeps the selector that picks its form', b.resolveBatchName(item('a'), { a: kanji }, 'a.pdf', clean) === kanji + '.pdf');
   check('a joined emoji stays whole', b.resolveBatchName(item('a'), { a: '👨‍👩‍👧' }, 'a.pdf', clean) !== undefined);
 
   console.log('batch naming: the name shown is the name saved');
@@ -520,7 +523,7 @@ async function main() {
       const deps = {
         useCallback: (f) => f, page: null, downloadHeaders: null, probeUrl: null, startDownload: null, getBrowserPrefs: () => ({ privateBrowsing: privateOn }), sanitizeFileName: clean,
         ...batchDeps, batchJournal: createBatchJournal(store), say: (n) => { notice = n; }, startBatchFile: async (_d, plan) => { plans.push(plan.private); privateOn = false; return { ok: false, code: 'NETWORK' }; },
-        statsOption: (tag) => ({ stats: tag }), browserTag: (on) => { tags.push(on); return {}; }, haptic() {}, notices: copy.notices, tabData: new Map(), activeId: 't', patch() {}, noteRefused: b.noteRefused,
+        statsOption: (tag) => ({ stats: tag }), browserTag: (on) => { tags.push(on); return {}; }, visitOf: () => 1, haptic() {}, notices: copy.notices, tabData: new Map(), activeId: 't', patch() {}, noteRefused: b.noteRefused,
         allowDeviceText: () => '', ALLOW_DEVICE_LABEL: 'Allow', screenUp: { current: true }, setRetryNames() {}, setRetryAllowed() {}, setBatchItems() {},
       };
       const run = new Function(...Object.keys(deps), transpileModule(body, { compilerOptions: { target: ScriptTarget.ES2022 } }).outputText + '\nreturn runBatchFor;')(...Object.values(deps));
@@ -611,7 +614,7 @@ async function main() {
   const scr8 = read('app/browser.tsx');
   check('one notice: the summary, the reason and the button', /\[done, allowDeviceText\(ask\.name\)\]/.test(scr8) && /message: question,/.test(scr8) && /actionLabel: ALLOW_DEVICE_LABEL/.test(scr8));
   check('the tap adds that device to the ones allowed for the batch', /runBatchFor\(result\.failed, queued, names, to, \[\.\.\.allowed, ask\.address\], accepted\)/.test(scr8));
-  // The Files list clears what was allowed before it opens the sheet; only a Retry of the same batch hands it on.
+  // The Found list clears what was allowed before it opens the sheet; only a Retry of the same batch hands it on.
   check('a new batch starts with nothing allowed', /onDownloadSelected=\{openBatch\}/.test(scr8) && (scr8.match(/setBatchItems\((?!null)/g) ?? []).length === 2 && /const NO_DEVICES: readonly string\[\] = \[\];/.test(scr8) && /allowed: readonly string\[\] = \[\]/.test(scr8));
 
   console.log('the reason once the question is gone');
@@ -619,7 +622,7 @@ async function main() {
   check('a file added after the tap has none', !(nas[0].url in second.refused) && second.refused[other.url] === 'box.test');
   const kept = b.noteRefused({ 'https://old.test/a': 'old.test', [nas[0].url]: 'nas.test:8080' }, nas, {});
   check('a new try replaces what was noted for its files only', JSON.stringify(kept) === JSON.stringify({ 'https://old.test/a': 'old.test' }), JSON.stringify(kept));
-  check('the Files list says why', copy.foundTray.needsOk('nas.test:8080') === "Needs your OK. It's on nas.test:8080, a device on your network.");
+  check('the Found list says why', copy.foundTray.needsOk('nas.test:8080') === "Needs your OK. It's on nas.test:8080, a device on your network.");
   check('on the row, and to a screen reader', (read('components/browser/FoundRow.tsx').match(/foundTray\.needsOk\(device\)/g) ?? []).length === 2 && /refused=\{data\.refusedDevices\}/.test(scr8));
 
   console.log('wiring');

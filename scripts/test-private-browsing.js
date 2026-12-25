@@ -26,11 +26,44 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   // ---- pure host logic ----
   const ph = require(path.join(root, 'utils/browser/privateHosts.ts'));
   check('hostOf strips scheme, port and path but keeps www', ph.hostOf('https://www.Example.com:8080/a?b#c') === 'www.example.com');
+  check('hostOf keeps an IPv6 address whole, with its brackets', ph.hostOf('http://[FD00::12]:8080/admin') === '[fd00::12]' && ph.hostOf('https://u:p@[fd00::12]/') === '[fd00::12]' && ph.hostOf('[fd00::12]') === '[fd00::12]', ph.hostOf('http://[fd00::12]:8080/admin'));
+  check('hostsToWipe skips IPv6 addresses', ph.hostsToWipe(['http://[fd00::12]/', 'http://[::ffff:10.0.0.1]/'], []).length === 0);
   check('hostOf ignores non-web addresses', ['about:blank', 'data:text/html,x', 'magnet:?xt=1', 'file:///a', ''].every((u) => ph.hostOf(u) === ''));
   check('hostsToWipe adds parent domains', same(ph.hostsToWipe(['https://a.b.example.com/x'], []).sort(), ['a.b.example.com', 'b.example.com', 'example.com']));
   check('hostsToWipe keeps the www host itself and its parent', same(ph.hostsToWipe(['https://www.site.com/'], []).sort(), ['site.com', 'www.site.com']));
   check('hostsToWipe never targets a bare public suffix', same(ph.hostsToWipe(['https://www.shop.co.uk/'], []).sort(), ['shop.co.uk', 'www.shop.co.uk']), ph.hostsToWipe(['https://www.shop.co.uk/'], []).join(','));
   check('hostsToWipe skips IPs and single labels', ph.hostsToWipe(['http://192.168.1.2/', 'http://localhost/'], []).length === 0);
+  const toClear = ph.hostsToClear ?? (() => []);
+  check('clearing one site covers its own host, also one without a name', same(toClear('http://10.0.2.2:8799/a', []), ['10.0.2.2']) && same(toClear('http://nas/', []), ['nas']) &&
+    same([...toClear('https://www.site.com/x', [])].sort(), ['site.com', 'www.site.com']), JSON.stringify(toClear('http://10.0.2.2:8799/a', [])));
+  check('clearing one site leaves a host of Search alone, also one without a name', toClear('http://192.168.1.2/', ['http://192.168.1.2:9117/api']).length === 0 && toClear('https://nyaa.si/', ['nyaa.si']).length === 0 &&
+    toClear('about:blank', []).length === 0);
+  check('clearing one site covers an IPv6 address, and leaves the one Search uses alone', same(toClear('http://[fd00::12]:8080/a', []), ['[fd00::12]']) && toClear('http://[fd00::12]:8080/a', ['http://[fd00::12]:9117/api']).length === 0, JSON.stringify(toClear('http://[fd00::12]:8080/a', [])));
+  {
+    // "Clear this site's data" in a normal tab.
+    const clearSite = ph.clearNormalSite ?? (async () => 'missing');
+    const asked = [];
+    const looked = [];
+    const site = (left, keep = []) => ({ clearCookies: async (urls) => { asked.push(urls); return 1; }, keepHosts: () => keep, cookiesLeft: async (u) => { looked.push(u); return left; } });
+    check('the page\'s own path is asked too, on its own host only', (await clearSite('https://www.site.com/admin/login?next=1#top', site(false))) === 'cleared' &&
+      same([...(asked[0] ?? [])].sort(), ['https://site.com/', 'https://www.site.com/', 'https://www.site.com/admin/login']) && same(looked, ['https://www.site.com/admin/login']), JSON.stringify([asked, looked]));
+    asked.length = 0;
+    await clearSite('http://192.168.1.1:8080/admin/login', site(false));
+    await clearSite('http://[fd00::12]:8080/admin/', site(false));
+    await clearSite('http://nas?x=/y', site(false));
+    check('a router\'s path is asked without its port, by name, number or IPv6 address',
+      same(asked, [['https://192.168.1.1/', 'https://192.168.1.1/admin/login'], ['https://[fd00::12]/', 'https://[fd00::12]/admin/'], ['https://nas/']]), JSON.stringify(asked));
+    asked.length = looked.length = 0;
+    check('a cookie that stayed is never called cleared', (await clearSite('https://www.site.com/', site(true))) === 'kept');
+    check('the site is cleared twice at most', asked.length === 2 && same(asked[0], asked[1]) && looked.length === 2, JSON.stringify([asked, looked]));
+    asked.length = 0;
+    const answersOf = [true, false];
+    check('a cookie the open page wrote meanwhile goes too, and the site is then called cleared',
+      (await clearSite('https://www.site.com/', { ...site(), cookiesLeft: async () => answersOf.shift() })) === 'cleared' && asked.length === 2 && answersOf.length === 0, JSON.stringify(asked));
+    asked.length = 0;
+    check('a host kept for Search is never called cleared, and nothing of it is', (await clearSite('http://192.168.1.2:8080/', site(false, ['http://192.168.1.2:9117/api']))) === 'kept' && asked.length === 0);
+    check('a clear that fails is never called cleared', (await clearSite('https://site.com/', { ...site(false), clearCookies: async () => { throw new Error('x'); } })) === 'kept');
+  }
   const kept = ph.hostsToWipe(['https://nyaa.si/', 'https://www.nyaa.si/x', 'https://cdn.nyaa.si/', 'https://www.other.org/'], ['nyaa.si']);
   check('search hosts and their subdomains are never wiped', same(kept.sort(), ['other.org', 'www.other.org']), kept.join(','));
   check('a parent of a search host is not wiped either', same(ph.hostsToWipe(['https://x.example.com/'], ['mirror.example.com']), ['x.example.com']));
@@ -181,6 +214,26 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   const kt2 = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/MaglevEngineModule.kt');
   check('native clearCookies expires host-only and Domain forms with Max-Age=0 and path variants', /Max-Age=0; Path=\$path; Secure/.test(kt2) && /Domain=\.\$host; Max-Age=0; Path=\$path/.test(kt2));
 
+  // "Allow cookies from other sites" in a private tab belongs to that tab and is written nowhere.
+  {
+    const c = require(path.join(root, 'utils/browser/crossSiteCookies.ts'));
+    const saved = ['shop.test'];
+    check('a normal tab uses the saved list, a private tab does not', c.crossSiteHosts('n1', false, saved) === saved && c.crossSiteHosts('p1', true, saved).length === 0);
+    c.toggleInPrivateTab('p1', 'www.player.test');
+    check('a private tab allows a site for itself only', c.crossSiteHosts('p1', true, saved).join() === 'player.test' && c.crossSiteHosts('p2', true, saved).length === 0 && saved.join() === 'shop.test');
+    check('the list keeps its identity between renders', c.crossSiteHosts('p1', true, saved) === c.crossSiteHosts('p1', true, saved) && c.crossSiteHosts('p2', true, saved) === c.crossSiteHosts('p3', true, saved));
+    c.forgetPrivateTabs((id) => id !== 'p1');
+    check('closing the tab ends it', c.crossSiteHosts('p1', true, saved).length === 0);
+    c.toggleInPrivateTab('p2', 'player.test');
+    c.toggleInPrivateTab('p2', 'm.player.test');
+    check('switching it off again', c.crossSiteHosts('p2', true, saved).length === 0);
+    const src = fs.readFileSync(path.join(root, 'utils/browser/crossSiteCookies.ts'), 'utf8');
+    check('nothing about a private tab is stored', !/updateBrowserPrefs|kvStore|kv-store|setItem|storage/i.test(src));
+    const screen = fs.readFileSync(path.join(root, 'app/browser.tsx'), 'utf8');
+    const toggle = /const toggleSiteCookies = \(\) => \{[\s\S]*?\n  \};/.exec(screen)?.[0] ?? '';
+    check('the switch writes the saved list only in a normal tab', /if \(privateTab\) \{?\s*toggleInPrivateTab\([\s\S]*else updateBrowserPrefs\(/.test(toggle));
+  }
+
   // Site choices made in a private tab go back as they were when the session ends, unless the owner keeps them.
   {
     const sc = require(path.join(root, 'utils/browser/privateSiteChoices.ts'));
@@ -226,6 +279,316 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     const always = /const popupAlways = useCallback\(\(\) => \{[\s\S]*?\n  \}, \[/.exec(browserTsx);
     check('Always allow on a pop-up records the site before changing the lists', !!always && /beforeSiteChoice\([\s\S]*updateBrowserPrefs/.test(always[0]));
     check('the restore runs wherever the private wipe runs', (browserTsx.match(/endPrivateSiteChoices\(\)/g) || []).length === 2 && /endPrivateSiteChoices\(\)/.test(fs.readFileSync(path.join(root, 'app/_layout.tsx'), 'utf8')));
+  }
+
+  // A download from a private tab never carries the normal session: no request of it reads the Default jar, the only jar
+  // the app can read, and no request of it lets Android add that jar's cookies by itself.
+  {
+    const { buildDownloadHeaders } = await import('../components/browser/downloadHeaders.ts');
+    const { probeStreamWithAgents } = await import('../components/browser/streamProbe.ts');
+    // Its imports carry no file ending, so node can't load it as it is; the two helpers it uses play no part here.
+    const ts = require('typescript');
+    const loaded = { exports: {} };
+    require('node:vm').runInNewContext(
+      ts.transpileModule(read('components/browser/startFound.ts'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText,
+      { module: loaded, exports: loaded.exports, require: () => ({ mediaName: (n) => n, pageUrlOption: () => ({}) }) },
+    );
+    const { startFound } = loaded.exports;
+    const { selectStream } = await import('../components/browser/foundFilter.ts');
+    const { createBatchJournal } = await import('../utils/browser/batchJournal.ts');
+    const asked = [];
+    const normalJar = async (u) => { asked.push(u); return 'session=me'; };
+    const file = { url: 'https://cdn.site.test/a.zip', pageUrl: 'https://www.site.test/p', referer: 'https://player.test/e', userAgent: 'UA/1' };
+    for (const [what, opts] of [['file', {}], ['stream', { stream: true }]]) {
+      const h = await buildDownloadHeaders({ ...file, isPrivate: true }, normalJar, opts);
+      check(`a private ${what} asks for no cookie and sends none`, asked.length === 0 && !('Cookie' in h) && !('Cookies' in h), JSON.stringify(h));
+      check(`a private ${what} keeps its Referer and user agent`, h.Referer === file.referer && h['User-Agent'] === 'UA/1');
+      asked.length = 0;
+    }
+    // With the session its page belonged to, only that session's jar is asked: the plain reader knows the normal jar alone.
+    {
+      const jarCalls = [];
+      const answer = { cookie: 'private=1', cookies: [{ host: 'site.test', cookie: 'private=1', hostOnly: false, path: '/', secure: true }] };
+      const jarFor = (res) => async (...a) => { jarCalls.push(a); return res; };
+      const mine = { ...file, isPrivate: true, session: 'private-1-x-2' };
+      const h = await buildDownloadHeaders(mine, normalJar, { stream: true, jarFor: jarFor(answer) });
+      check('a private stream carries the cookies of its own private session', h.Cookie === 'private=1' && h.Cookies.length === 1 && asked.length === 0 &&
+        JSON.stringify(jarCalls) === JSON.stringify([[[file.url, file.referer, file.pageUrl], file.pageUrl, 'private-1-x-2']]), JSON.stringify([h, jarCalls]));
+      for (const [what, res] of [['closed', { cookie: '', cookies: [], closed: true }], ['can\'t be read', null]]) {
+        const gone = await buildDownloadHeaders(mine, normalJar, { jarFor: jarFor(res) });
+        check(`a private session that ${what} gives nothing and the normal jar is not asked`, asked.length === 0 && !('Cookie' in gone) && !('Cookies' in gone) && !('closed' in gone));
+      }
+      jarCalls.length = 0;
+      await buildDownloadHeaders({ ...mine, isPrivate: false }, normalJar, { jarFor: jarFor(answer) });
+      check('a session never goes along for a normal tab', jarCalls.length === 1 && jarCalls[0][2] === undefined);
+      asked.length = 0;
+      await buildDownloadHeaders({ ...mine, session: null }, normalJar, { jarFor: jarFor(answer) });
+      check('a private file without a session asks no jar', jarCalls.length === 1 && asked.length === 0);
+    }
+    check('a normal tab still sends its session', (await buildDownloadHeaders({ ...file, isPrivate: false }, normalJar)).Cookie === 'session=me');
+    asked.length = 0;
+
+    // The player page read once after every user agent was refused.
+    const reads = [];
+    const flags = [];
+    await probeStreamWithAgents({
+      headersFor: async (t) => { flags.push(t.isPrivate); return {}; },
+      probeStream: async () => ({ ok: false, code: 'LINK_REFUSED', httpStatus: 403 }),
+      resolveFreshStreamLink: async (frame, url, ua, o) => { reads.push(o.cookie); return { ok: true, url: 'https://cdn.site.test/2.m3u8', userAgent: ua }; },
+      cookieFor: normalJar,
+    }, { url: 'https://cdn.site.test/1.m3u8', pageUrl: file.pageUrl, referer: file.referer, isPrivate: true, userAgents: ['UA/1'], settingsUa: 'UA/1' });
+    check('a private stream reads its player page again without a cookie', asked.length === 0 && reads.length === 1 && reads[0] === null, JSON.stringify([asked, reads]));
+    {
+      const seen = [];
+      await probeStreamWithAgents({
+        headersFor: async (t) => { seen.push(t.session); return {}; },
+        probeStream: async () => ({ ok: false, code: 'LINK_REFUSED', httpStatus: 403 }),
+        resolveFreshStreamLink: async (frame, url, ua, o) => { seen.push(o.cookie); return { ok: false, code: 'NOT_FOUND' }; },
+        cookieFor: async (u, session) => `${session}@${u}`,
+      }, { url: 'https://cdn.site.test/1.m3u8', pageUrl: file.pageUrl, referer: file.referer, isPrivate: true, session: 's1', userAgents: ['UA/1'], settingsUa: 'UA/1' });
+      check('a private stream hands its session to every try and to the page read', JSON.stringify(seen) === JSON.stringify(['s1', `s1@${file.referer}`]), JSON.stringify(seen));
+    }
+    check('every try of a private stream is built as private', flags.length === 2 && flags.every((f) => f === true), JSON.stringify(flags));
+
+    {
+      let seen;
+      await startFound({ headersFor: async (t) => { seen = t.isPrivate; return {}; }, probeUrl: async () => ({ ok: true, name: 'a.zip' }), startDownload: async () => ({ ok: true, id: 'd' }) }, { ...file, isPrivate: true });
+      check('a ticked file tells the header builder it is private', seen === true);
+    }
+    const stream = { id: 's', url: 'https://cdn.site.test/1.m3u8', kind: 'video', stream: 'hls', pageUrl: file.pageUrl };
+    check('a stream picked on a private page stays private after the page is gone',
+      selectStream(stream, 't', { url: file.pageUrl, private: true }).private === true &&
+      selectStream({ ...stream, private: true }, 't', null).private === true &&
+      selectStream(stream, 't', { url: file.pageUrl, private: false }).private === false);
+    {
+      const kept = new Map();
+      const disk = createBatchJournal({ getItemSync: (k) => kept.get(k) ?? null, setItemSync: (k, v) => kept.set(k, v), removeItemSync: (k) => kept.delete(k) });
+      disk.begin([{ id: 'a', url: 'https://cdn.site.test/a.zip', private: true, session: 'private-1-x-2' }], {}, true);
+      check('a private batch writes down no address and no session', kept.size === 1 && ![...kept.values()].some((v) => /site\.test|private-1/.test(v)));
+      const journal = createBatchJournal({ get: () => null, set: () => {} });
+      check('a batch with a file found in a private tab is private', journal.wasPrivate([{ id: 'a', private: true }]) && !journal.wasPrivate([{ id: 'b' }]));
+    }
+
+    // The size check goes out through the app's own fetch, which adds the Default jar's cookies unless told not to.
+    const { fetchFileInfo } = await import('../utils/foundSize.ts');
+    const realFetch = globalThis.fetch;
+    const inits = [];
+    globalThis.fetch = async (url, init) => { inits.push({ url, ...init }); return { ok: false, status: 404, url, headers: new Headers(), body: null }; };
+    await fetchFileInfo('https://cdn.site.test/a.zip', { 'User-Agent': 'UA/1' });
+    // A Cookie header set by hand must not follow a redirect to another site.
+    globalThis.fetch = async (url, init) => {
+      inits.push({ url, ...init });
+      return url.startsWith('https://cdn.') ? { ok: false, status: 302, url, headers: new Headers({ location: 'https://other.test/f' }), body: null } : { ok: true, status: 200, url, headers: new Headers({ 'content-length': '9' }), body: null };
+    };
+    await fetchFileInfo('https://cdn.site.test/a.zip', { Cookie: 'session=me' });
+    globalThis.fetch = realFetch;
+    check('a size check never lets Android add the normal cookies', inits.length >= 4 && inits.every((i) => i.credentials === 'omit'), JSON.stringify(inits.map((i) => i.credentials)));
+    const hop = inits.find((i) => i.url === 'https://other.test/f');
+    check('a size check keeps its cookie off another site after a redirect', !!hop && !Object.keys(hop.headers).some((k) => k.toLowerCase() === 'cookie'), JSON.stringify(hop?.headers));
+
+    // A .torrent link is read with the page's cookie set by hand: a redirect to another site must not take it along.
+    {
+      const sent = [];
+      const mod = { exports: {} };
+      const guarded = await import('../utils/guardedFetch.ts');
+      const linkRules = await import('../components/browser/torrentLink.ts');
+      globalThis.fetch = async (url, init) => {
+        sent.push({ url, ...init });
+        return url.startsWith('https://cdn.') ? { ok: false, status: 302, url, headers: new Headers({ location: 'https://other.test/f' }), body: null } : { ok: false, status: 404, url, headers: new Headers(), body: null };
+      };
+      const stubs = {
+        'expo-file-system': { File: class {}, Paths: { cache: { uri: 'file:///cache' } } }, 'expo/fetch': { fetch: (...a) => globalThis.fetch(...a) },
+        './downloadHeaders': { buildDownloadHeaders }, './torrentLink': linkRules, '../../utils/guardedFetch': guarded,
+      };
+      require('node:vm').runInNewContext(
+        ts.transpileModule(read('components/browser/torrentFile.ts'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText,
+        { module: mod, exports: mod.exports, require: (n) => stubs[n] },
+      );
+      await mod.exports.fetchTorrentToCache({ ...file, url: 'https://cdn.site.test/a.torrent', isPrivate: false }, async () => 'session=me');
+      globalThis.fetch = realFetch;
+      const cookieOf = (r) => Object.entries(r?.headers ?? {}).find(([k]) => k.toLowerCase() === 'cookie')?.[1];
+      check('a .torrent read sends the cookie to its own site only', sent.length === 2 && cookieOf(sent[0]) === 'session=me' && cookieOf(sent[1]) === undefined && sent.every((r) => r.credentials === 'omit'), JSON.stringify(sent));
+    }
+
+    // Wiring that only runs on a phone.
+    check('the view marks what it reports from a private page',
+      /private fun fromPrivate\(\): Boolean = privateMode \|\| privateDocument/.test(kt) &&
+      (kt.match(/"private" to fromPrivate\(\)/g) || []).length === 4);
+    check('the browser hands the mark on to every kind of save',
+      /const openTarget = useCallback\(\s*\(raw: [\s\S]{0,500}isPrivate: known \? raw\.isPrivate === true : tabIsPrivate\(activeIdRef\.current\)/.test(br) &&
+      (br.match(/isPrivate: tabIsPrivate\(id, e\.private\)/g) || []).length === 2 && /isPrivate: item\.private,/.test(br) && /isPrivate: t\.isPrivate/.test(br));
+    check('size checks, the batch sheet, the stream sheet and the connection test pass it on',
+      ['components/browser/useFoundSize.ts', 'components/browser/BatchSheet.tsx', 'components/browser/ConnectionTestPanel.tsx'].every((f) => /isPrivate: item\.private === true/.test(read(f))) &&
+      /isPrivate: item\.private === true/.test(read('components/browser/StreamSheet.tsx')) && /isPrivate: it\.private === true/.test(read('components/browser/StreamSheet.tsx')));
+
+    check('the view says which private session a page belongs to, noted when the page started',
+      (kt.match(/"session" to pageSession\(\)/g) || []).length === 4 && /private fun pageSession\(\): String\? = if \(fromPrivate\(\)\) documentSession else null/.test(kt) &&
+      /privateDocument = privateMode\s+documentSession = if \(privateMode\) privateSession else null/.test(kt));
+    const sessionKt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/PrivateProfiles.kt');
+    const closing = /fun viewClosed\([\s\S]*?\n    \}\n/.exec(sessionKt)?.[0] ?? '';
+    const emptying = /private fun empty\([\s\S]*?\n    \}\n/.exec(sessionKt)?.[0] ?? '';
+    check('the last private view ends the session first, then its cookies, storage and cache are emptied and written to disk',
+      /if \(open == 0\) \{\s*used = profile\s*profile = null\s*\}/.test(closing) && /if \(last && name != null\) onMain \{ empty\(name, used\) \}/.test(closing) &&
+      /removeAllCookies \{ jar\.flush\(\) \}/.test(emptying) && /WebStorageCompat\.deleteBrowsingData\(/.test(emptying) && /\.deleteAllData\(\)/.test(emptying) && /geolocationPermissions\.clearAll\(\)/.test(emptying));
+    check('the cookies of a closed private session are removed a second time, for a page that was still ending',
+      /postDelayed\(\{\s*part\("cookies"\) \{[\s\S]*?removeAllCookies \{ jar\.flush\(\) \}[\s\S]*?\}, COOKIES_AGAIN_MS\)/.test(emptying));
+    check('a private profile is opened by name only to empty one that this run used already',
+      (sessionKt.match(/ProfileStore\.getInstance\(\)\.getProfile\(/g) || []).length === 1 && /ProfileStore\.getInstance\(\)\.getProfile\(name\)/.test(emptying) && !/getOrCreateProfile\(/.test(sessionKt));
+    check('the page cache of the last private view goes while its WebView is still there',
+      (kt.match(/^ +emptyPrivateCache\(\)$/gm) || []).length === 2 && /PrivateProfiles\.isLastView\(\)[\s\S]{0,80}webView\.clearCache\(true\)/.test(kt) && /emptyPrivateCache\(\)\n\s*tearDown\(webView\)/.test(kt));
+    check('a private page that outlived its session adds nothing to its media addresses',
+      /val listed = if \(session == null\) !fromPrivate\(\) else session == privateSession/.test(kt) && /@Volatile private var privateSession/.test(kt));
+    const jarKt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/DownloadCookies.kt');
+    const readPrivate = /fun readPrivate\([\s\S]*?\n    \}\n/.exec(jarKt)?.[0] ?? '';
+    check('a private read asks its own jar, checks the session again at the end, and never returns null',
+      /if \(!sessionOpen\(session\)\) return closed\(\)/.test(readPrivate) && /return if \(sessionOpen\(session\)\) got else closed\(\)/.test(readPrivate) && (readPrivate.match(/unreadable\(\)/g) || []).length === 2 && !/null/.test(readPrivate) && !/WebViewSupport\.cookies\(/.test(readPrivate));
+    check('every private save hands its session on',
+      ['components/browser/useFoundSize.ts', 'components/browser/BatchSheet.tsx', 'components/browser/ConnectionTestPanel.tsx', 'components/browser/startBatch.ts'].every((f) => /session: item\.session/.test(read(f))) &&
+      /session: item\.session/.test(read('components/browser/StreamSheet.tsx')) && /session: it\.session/.test(read('components/browser/StreamSheet.tsx')) && /session: known \? raw\.session : /.test(br) && /isPrivate: known \? raw\.isPrivate === true : tabIsPrivate\(/.test(br) && /const known = raw\.isPrivate !== undefined;/.test(br));
+    {
+      const { selectStream } = await import('../components/browser/foundFilter.ts');
+      const open = { url: 'https://p.test/', private: true, session: 'private-1-x-2' };
+      const it = { id: 's', url: 'https://cdn.site.test/1.m3u8', pageUrl: 'https://site.test/' };
+      const normal = selectStream({ ...it, private: false, session: null }, 't', open);
+      const mine = selectStream({ ...it, private: true, session: 'private-1-x-1' }, 't', open);
+      const unknown = selectStream(it, 't', open);
+      check('a stream of a normal tab stays normal and without a private session, whatever tab is on screen',
+        normal.private === false && !normal.session && mine.session === 'private-1-x-1' && unknown.private === true && unknown.session === 'private-1-x-2', JSON.stringify([normal, mine, unknown]));
+    }
+    // "Clear this site's data" in a private tab signs that session out and no other (specs/private-download-cookies, ClearSite).
+    {
+      const calls = [];
+      const left = [];
+      const answers = (res, stays = false) => ({ clearCookies: async (...a) => { calls.push(a); return res; }, keepHosts: () => ['site.test'], cookiesLeft: async (...a) => { left.push(a); return stays; } });
+      const clear = ph.clearPrivateSite ?? (async () => 'missing');
+      const page = 'https://www.site.test/account?x=1';
+      check('a private tab clears the site in its own session, a site Search uses too',
+        (await clear(page, 'private-1-x-2', answers({ removed: 2 }))) === 'cleared' && calls.length === 1 && calls[0][1] === 'private-1-x-2' &&
+        same([...(calls[0]?.[0] ?? [])].sort(), ['https://site.test/', 'https://www.site.test/', 'https://www.site.test/account']) &&
+        same(left, [['https://www.site.test/account', 'private-1-x-2']]), JSON.stringify([calls, left]));
+      calls.length = 0;
+      check('a cookie that stayed in a private session is never called cleared', (await clear(page, 'private-1-x-2', answers({ removed: 2 }, true))) === 'kept');
+      check('a private session is cleared twice at most, both times in its own jar', calls.length === 2 && same(calls[0], calls[1]) && calls[1][1] === 'private-1-x-2', JSON.stringify(calls));
+      // The page writes a cookie during the first clear. `second` is what the second one answers.
+      const again = (second) => {
+        const said = [{ removed: 2 }, second];
+        const stays = [true, false];
+        return { ...answers(), clearCookies: async () => said.shift(), cookiesLeft: async () => stays.shift() };
+      };
+      check('a cookie the open private page wrote meanwhile goes too', (await clear(page, 'private-1-x-2', again({ removed: 1 }))) === 'cleared');
+      check('a private session that closes before the second clear is said to be over', (await clear(page, 'private-1-x-2', again({ removed: 0, closed: true }))) === 'closed');
+      check('a jar that can\'t be reached for the second clear leaves the site not cleared', (await clear(page, 'private-1-x-2', again({ removed: 0, unreadable: true }))) === 'kept');
+      calls.length = 0;
+      const heldBack = await clear(page, 'marker-4', answers({ removed: 0 }));
+      check('without profiles the private tab uses the one jar, where a site Search uses is left alone and not called cleared', same(calls, [[[], 'marker-4']]) && heldBack === 'kept', JSON.stringify([calls, heldBack]));
+      calls.length = 0;
+      await clear('http://192.168.1.1/admin', 'private-1-x-2', answers({ removed: 1 }));
+      check('an address without a name is cleared in a private session too', same(calls, [[['https://192.168.1.1/', 'https://192.168.1.1/admin'], 'private-1-x-2']]), JSON.stringify(calls));
+      calls.length = 0;
+      await clear('http://192.168.1.1/admin', 'marker-4', answers({ removed: 1 }));
+      check('an address without a name is cleared without profiles too', same(calls, [[['https://192.168.1.1/', 'https://192.168.1.1/admin'], 'marker-4']]), JSON.stringify(calls));
+      check('a private session that closed meanwhile is said to be over', (await clear(page, 'private-1-x-2', answers({ removed: 0, closed: true }))) === 'closed');
+      check('a jar that can\'t be reached is never called cleared', (await clear(page, 'private-1-x-2', answers({ removed: 0, unreadable: true }))) === 'failed' &&
+        (await clear(page, 'private-1-x-2', { ...answers(null), clearCookies: async () => { throw new Error('x'); } })) === 'failed');
+      calls.length = 0;
+      check('a private page without a session clears nothing', (await clear(page, null, answers({ removed: 1 }))) === 'failed' && calls.length === 0);
+
+      const bridge = (native) => {
+        const mod = { exports: {} };
+        require('node:vm').runInNewContext(
+          ts.transpileModule(read('modules/maglev-engine/src/MaglevCookies.ts'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText,
+          { module: mod, exports: mod.exports, require: () => ({ Platform: { OS: 'android' }, requireOptionalNativeModule: () => native }) },
+        );
+        return { clearPrivateCookies: async () => ({}), cookiesLeft: async () => 'missing', ...mod.exports };
+      };
+      const sent = [];
+      const kept = bridge({ clearCookies: async (...a) => { sent.push(a); return a[1] ? { removed: 1 } : 3; } });
+      check('the bridge hands the session on, and names none for a normal tab',
+        (await kept.clearCookies(['https://a.test/'])) === 3 && (await kept.clearPrivateCookies(['https://a.test/'], 'private-1-x-2')).removed === 1 &&
+        same(sent, [[['https://a.test/'], null], [['https://a.test/'], 'private-1-x-2']]), JSON.stringify(sent));
+      const lost = [bridge(null), bridge({ clearCookies: async () => { throw new Error('x'); } }), bridge({ clearCookies: async () => null })];
+      check('a call that fails says that nothing was cleared',
+        (await Promise.all(lost.map((b) => b.clearPrivateCookies(['https://a.test/'], 'private-1-x-2')))).every((r) => r.unreadable === true && r.removed === 0));
+
+      const jar = (cookie, more) => bridge({ getCookies: async (...a) => { sent.push(a); return cookie; }, getDownloadCookies: async (...a) => { sent.push(a); return { cookie, cookies: [], ...more }; } });
+      sent.length = 0;
+      check('what is left is read from the jar that was cleared', (await jar('a=1').cookiesLeft('https://a.test/x')) === true && (await jar('').cookiesLeft('https://a.test/x')) === false &&
+        (await jar('a=1').cookiesLeft('https://a.test/x', 'private-1-x-2')) === true && (await jar('').cookiesLeft('https://a.test/x', 'private-1-x-2')) === false &&
+        same(sent, [['https://a.test/x'], ['https://a.test/x'], [['https://a.test/x'], null, 'private-1-x-2'], [['https://a.test/x'], null, 'private-1-x-2']]), JSON.stringify(sent));
+      check('a jar that can\'t be read counts as not empty, and a session that is over has none', (await jar('', { unreadable: true }).cookiesLeft('https://a.test/', 'private-1-x-2')) === true &&
+        (await jar('', { closed: true }).cookiesLeft('https://a.test/', 'private-1-x-2')) === false && (await bridge(null).cookiesLeft('https://a.test/')) === true && (await bridge(null).cookiesLeft('https://a.test/', 'private-1-x-2')) === true);
+
+      const clearing = /const clearSiteData = useCallback\([\s\S]*?\n  \}, \[/.exec(br)?.[0] ?? '';
+      check('the screen clears a private tab through its session, and the storage only while the tab is still in it',
+        /if \(tabIsPrivate\(id\)\) \{[\s\S]*?clearPrivateSite\(url, session, \{ clearCookies: clearPrivateCookies, keepHosts, cookiesLeft \}\)[\s\S]*?getBrowserPrefs\(\)\.privateBrowsing && getData\(id\)\.page\?\.session === session[\s\S]*?clearSiteEnded : [\s\S]*?clearSiteFailed[\s\S]*?return;[\s\S]*?\} else \{[\s\S]*?clearNormalSite\(url, \{ clearCookies, keepHosts, cookiesLeft \}\)[\s\S]*?clearSiteStorage\(\)/.test(clearing));
+      check('Kotlin: a private profile is cleared in its own jar, without the record of your normal sign-in',
+        /if \(PrivateProfiles\.isPrivateName\(session\)\) SignInCookies\.expireIn\(jar, hosts\) \+ expireByPath\(jar, urls\) else normal\(\)/.test(kt2) &&
+        !/SignInStore|cookieManager\(\)/.test(/fun expireIn\([\s\S]*?\n    \}\n/.exec(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/signin/SignInCookies.kt'))?.[0] ?? 'SignInStore'));
+    }
+    const { privateRefusal } = await import('../components/browser/privateRefusal.ts');
+    check('a refused private file says that the sign-in is gone, or that none was used, and stays quiet otherwise',
+      privateRefusal({ code: 'LINK_REFUSED', httpStatus: 403 }, 'closed') === 'closed' && privateRefusal({ code: 'AUTH_REQUIRED' }, 'none') === 'none' &&
+      privateRefusal({ code: 'LINK_REFUSED' }, 'open') === null && privateRefusal({ code: 'NETWORK' }, 'closed') === null);
+
+    // A video page read from a private tab: never with the account by itself, only when the person taps to use it.
+    const { privateReadMode } = await import('../utils/signIn.ts');
+    check('a private read leaves your account out unless you ask for it',
+      privateReadMode(undefined, true) === 'off' && privateReadMode('auto', true) === 'off' && privateReadMode('off', true) === 'off' && privateReadMode('on', true) === 'on' &&
+      privateReadMode(undefined, false) === undefined && privateReadMode('auto', false) === 'auto');
+    const add = read('app/add-download.tsx');
+    const options = read('app/download-options.tsx');
+    const choose = read('app/choose-videos.tsx');
+    check('every screen that reads a video page uses that rule', [add, options, choose].every((s) => /privateReadMode\(/.test(s)));
+    check('Add a link asks for no browser session for a private link', /privateOpen \? \{ private: true \} : await getLinkHeaders\(input\)/.test(add) && (add.match(/private: privateLink,/g) || []).length === 2);
+    check('a private playlist is saved without your account unless you asked for it', /const signIn = privateReadMode\(modeRef\.current, privateOpen\);[\s\S]*privateOpen && signIn === 'off' \? \{ signIn \}/.test(choose));
+    check('fresh links for a private download are read without your account', /const signIn = privateReadMode\(null, d\.stats\?\.noSite === true && d\.stats\.account !== true\);[\s\S]*videoSitesResolve\(readUrl, undefined, true, signIn\)/.test(read('components/transfers/useVideoSiteRefresh.ts')));
+
+    const eng = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/';
+    check('a pasted or shared link gets no session while a private tab is open',
+      /fun anyOpen\(\): Boolean = synchronized\(lock\) \{ open > 0 \}/.test(read(eng + 'browser/PrivateProfiles.kt')) &&
+      /privateNow: Boolean = PrivateProfiles\.anyOpen\(\)/.test(read(eng + 'share/LinkSignIn.kt')) &&
+      /if \(privateNow \|\| PrivateMarker\.isDirty\(c\)\) ""/.test(read(eng + 'share/LinkSignIn.kt')));
+    // React Native's <Image> reads the normal session's jar for every web address and saves what the site sets back into it.
+    const row = read('components/browser/FoundRow.tsx');
+    check('no picture of a private page is loaded: the Files list shows its icon',
+      /item\.private !== true && item\.kind === 'image' && isProbeable\(item\.url\)/.test(row) && (row.match(/<Image\b/g) || []).length === 1);
+    check('no picture of a video page read from a private tab is loaded',
+      /peek\.thumbnail && !privateOpen && failedThumb/.test(add) && (add.match(/<Image\b/g) || []).length === 1 &&
+      /<RowThumb uri=\{privateOpen \? null : item\.thumbnail\}/.test(choose) && (choose.match(/<Image\b/g) || []).length === 1 &&
+      /const thumbUri = privateOpen \? null :/.test(options) && /tile=\{privateOpen \? \{ \.\.\.item, preview: null \} : item\}/.test(options) &&
+      /preview\?\.preview && !privateOpen \?/.test(options) && (options.match(/<Image\b/g) || []).length === 3);
+
+    // A link pasted while a private view is open gets no session on the first check, and none on the quality sheet after it.
+    check('a pasted link keeps what was true when its session was held back',
+      /const \{ private: held, \.\.\.linkHeaders \} = privateOpen \? \{ private: true \} : await getLinkHeaders\(input\);/.test(add) && /const privateLink = held === true;/.test(add) &&
+      /fun heldBack\(c: Context\?\): Boolean = PrivateProfiles\.anyOpen\(\) \|\| \(c != null && PrivateMarker\.isDirty\(c\)\)/.test(read(eng + 'share/LinkSignIn.kt')) &&
+      /if \(LinkSignIn\.heldBack\(context\)\) mapOf\("private" to true\)/.test(read(eng + 'MaglevEngineModule.kt')));
+
+    // "Try again with my account" on a private video: its fresh links may use the account too.
+    const Tag = await import('../utils/stats/tag.ts');
+    check('the add keeps that a private read used your account', Tag.statsTag({ via: 'video', noSite: true, account: true }, true).account === true && Tag.statsTag({ via: 'video', noSite: true }, true).account === undefined &&
+      [add, options].every((s) => /noSite: true, \.\.\.\([^)]*? \? \{ account: true \} : \{\}\)/.test(s)) && /pub account: bool/.test(read('native/maglev-core/src/types.rs')));
+
+    // A browser asks a page for its media wherever the page says; which cookies may follow is decided per site.
+    const jar = read(eng + 'browser/DownloadCookies.kt');
+    check('a host a page only named gets cookies when it is the page\'s own site, or when its cookies are open to other sites and the tab allows them',
+      /MediaHosts\.seenOn\(page/.test(jar) && /RegistrableHost\.sameSite\(/.test(jar) && /MediaHosts\.note\(curUrl, url, others = siteCookies\.lets\(curUrl\), /.test(kt));
+    check('the one read of a player page sends its cookie to that page\'s host only', /cookieGoesTo\(owner, u\)/.test(read(eng + 'browser/StreamLinkRefresh.kt')));
+
+    const queue = read(eng + 'videosites/PlaylistQueue.kt');
+    check('a private queue keeps that its videos and photos were read with your account',
+      /val account = hidden && \(q\.optBoolean\("useAccount", false\) \|\| read\.signIn\.used\)/.test(queue) && (queue.match(/noSite = hidden, account = account/g) || []).length === 4);
+    check('a list of links added during private browsing is read without your account too, and so are its later fresh links',
+      /if \(LinkSignIn\.heldBack\(c\)\) q\.put\("noSession", true\)\.put\("signIn", VideoSites\.SIGN_IN_OFF\)\.put\("noSite", true\)/.test(queue));
+    check('with Stats off a private download is still marked, and nothing else is kept',
+      JSON.stringify(Tag.statsTag({ via: 'video', format: '1080p', site: 'a.test', noSite: true, account: true }, false)) === '{"noSite":true,"account":true}' &&
+      JSON.stringify(Tag.statsTag({ via: 'browser', noSite: true }, false)) === '{"noSite":true}' && Tag.statsTag({ via: 'video', account: true }, false) === undefined);
+    {
+      const refusal = read('components/browser/FoundDownload.tsx');
+      check('the words for a refused private file say "ended" only when that session is over', /jar\.closed \? 'closed' : jar\.unreadable \? 'none' : 'open'/.test(refusal));
+    }
+    check('a list of links added during private browsing keeps that for its whole run',
+      /if \(LinkSignIn\.heldBack\(c\)\) q\.put\("noSession", true\)/.test(queue) && !/remove\("noSession"\)/.test(queue) && /LinkSignIn\.headersFor\(c, url, q\.optBoolean\("noSession", false\)\)/.test(queue));
   }
 
   if (failed) { console.error(`\n${failed} check(s) failed`); process.exit(1); }

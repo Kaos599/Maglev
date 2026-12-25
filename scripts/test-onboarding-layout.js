@@ -38,6 +38,11 @@ check('the extra Chunk gets a style', !!stretchKey);
 const stretchRule = stretchKey && new RegExp(`\\b${stretchKey}:\\s*\\{[^}]*alignSelf:\\s*'stretch'`).test(src);
 check("that style stretches it to the column width (alignSelf: 'stretch')", !!stretchRule);
 
+check(
+  'the buttons are pinned under the scrolling text, and end it only in a low window',
+  /\{pinned \? null : buttons\}\s*<\/ScrollView>\s*\{pinned \? buttons : null\}/.test(src) && /height >= MIN_PINNED_HEIGHT/.test(src),
+);
+
 if (failed) {
   console.error(`\n${failed} onboarding layout check(s) failed`);
   process.exit(1);

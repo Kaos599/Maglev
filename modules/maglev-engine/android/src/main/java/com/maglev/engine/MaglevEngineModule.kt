@@ -10,6 +10,7 @@ import com.maglev.engine.appicon.AppIconManager
 import com.maglev.engine.browser.filters.FilterStore
 import com.maglev.engine.browser.BrowserData
 import com.maglev.engine.browser.PrivateProfiles
+import com.maglev.engine.share.LinkSignIn
 import com.maglev.engine.browser.HistoryWipe
 import com.maglev.engine.browser.MaglevBrowserView
 import com.maglev.engine.browser.StreamLinkRefresh
@@ -231,6 +232,10 @@ class MaglevEngineModule : Module() {
         }
         OnStopObserving("onNetworkChanged") { networkWatcher?.stop() }
 
+        // One whole list at a time: the next leaves once JS took this one, however busy its thread is (TelemetryGate).
+        OnStartObserving("onTelemetry") { EngineHost.telemetryListening() }
+        Function("telemetryTaken") { seq: Double -> EngineHost.telemetryTaken(seq.toLong()) }
+
         OnCreate {
             context?.let {
                 // Pull request builds only: WebView inspection over USB for every WebView of the app.
@@ -301,7 +306,8 @@ class MaglevEngineModule : Module() {
         filterFunctions { context }
         siteCheckFunctions()
         subtitleFunctions()
-        browserFunctions()
+        browserDataFunctions()
+        browserViewFunctions()
         updateFunctions()
         boostFunctions()
         governanceFunctions()
@@ -796,6 +802,15 @@ class MaglevEngineModule : Module() {
             promise.resolve(WebViewSupport.cookies(url))
         }
 
+        // The same jar for a download: {cookie, cookies: [{host, cookie, hostOnly, path, secure}]}, or null when this WebView
+        // can't tell what each cookie was set for (DownloadCookies).
+        // [session]: the private session of a private tab's file. Then only that session's jar is read, and never null:
+        // {closed: true} once it is over.
+        AsyncFunction("getDownloadCookies") { urls: List<String>, page: String?, session: String?, promise: Promise ->
+            val jar = com.maglev.engine.browser.DownloadCookies
+            promise.resolve(if (session != null) jar.readPrivate(urls, page, session) else jar.read(context, urls, page))
+        }
+
         // False when this phone has no working WebView (Chrome and Android System WebView both off or broken): the
         // browser, browser sign-in and the Cloudflare check are hidden. Sync, so a screen can decide before it renders.
         Function("webViewAvailable") { WebViewSupport.available(context) }
@@ -862,9 +877,13 @@ class MaglevEngineModule : Module() {
         }
 
         // The browser's sign-in for a pasted link: {Cookie, User-Agent}, or {} when the jar holds no cookie for that exact
-        // URL, the link is not http(s), or a private session may have used the jar.
+        // URL or the link is not http(s). {private: true} while private browsing holds the sign-in back.
         AsyncFunction("getLinkHeaders") { url: String, promise: Promise ->
-            promise.resolve(runCatching { com.maglev.engine.share.LinkSignIn.headersFor(context, url) }.getOrNull() ?: emptyMap<String, Any?>())
+            promise.resolve(
+                runCatching {
+                    if (LinkSignIn.heldBack(context)) mapOf("private" to true) else LinkSignIn.headersFor(context, url, privateNow = false)
+                }.getOrNull() ?: emptyMap<String, Any?>(),
+            )
         }
 
         // Expires every cookie the jar returns for each URL (hosts the user passed a check on, or a private session
@@ -872,43 +891,64 @@ class MaglevEngineModule : Module() {
         // CookieManager.setCookie(url, value): "Any existing cookie with the same host, path and name will be replaced";
         // an already-expired value (Max-Age=0) is how the Chromium jar deletes. getCookie(url) only returns cookies that
         // match that URL (host-only cookies of www.site.com are NOT returned for https://site.com/), so callers pass
-        // each host they care about. Per name this expires the host-only form and the Domain=.host form, each at "/" and
-        // at every directory of the URL's own path, with Secure set so __Secure-/__Host- cookies are accepted.
+        // each host they care about, and a page's own path for the cookies set below "/". Where the WebView tells how a cookie
+        // was set, exactly that one is expired. Otherwise, per name, the host-only form and the Domain=.host form go, each at
+        // "/" and at every step of the URL's own path, with Secure set so __Secure-/__Host- cookies are accepted.
         // https://developer.android.com/reference/android/webkit/CookieManager#setCookie(java.lang.String,%20java.lang.String)
-        AsyncFunction("clearCookies") { urls: List<String>, promise: Promise ->
-            var removed = 0
-            // First through SignInCookies.expire, which also drops the "signed in here" record of each site it touches (the
-            // jar those records vouched for is being cleared). It holds no lock while it touches CookieManager.
-            runCatching {
-                val c = context
-                val hosts = urls.mapNotNull { SignInSites.hostOf(it) }.distinct()
-                if (c != null && hosts.isNotEmpty()) removed += SignInCookies.expire(c, hosts)
-            }
-            // Then the page-path pass below, which also reaches cookies on the directories of each link's own path.
-            runCatching {
-                val cm = WebViewSupport.cookieManager() ?: return@runCatching
-                for (url in urls) {
-                    val parsed = Uri.parse(url)
-                    val host = parsed.host ?: continue
-                    val names = cm.getCookie(url)?.split(";")?.map { it.substringBefore("=").trim() }?.filter { it.isNotEmpty() }?.distinct() ?: continue
-                    val paths = linkedSetOf("/")
-                    var dir = ""
-                    for (seg in (parsed.path ?: "").split("/").filter { it.isNotEmpty() }.dropLast(1)) {
-                        dir += "/$seg"
-                        paths.add(dir)
-                    }
-                    for (name in names) {
-                        for (path in paths) {
-                            cm.setCookie(url, "$name=; Max-Age=0; Path=$path; Secure")
-                            cm.setCookie(url, "$name=; Domain=.$host; Max-Age=0; Path=$path; Secure")
-                        }
-                        removed++
-                    }
+        // [session]: the private session of a private tab's page. Then only that session's jar is touched, and the answer is
+        // {removed}, with closed: true once it is over and unreadable: true when its jar can't be reached.
+        AsyncFunction("clearCookies") { urls: List<String>, session: String?, promise: Promise ->
+            val hosts = urls.mapNotNull { SignInSites.hostOf(it) }.distinct()
+            // The normal jar, which a private session without a profile uses too.
+            val normal = {
+                var removed = 0
+                // First through SignInCookies.expire, which also drops the "signed in here" record of each site it touches (the
+                // jar those records vouched for is being cleared). It holds no lock while it touches CookieManager.
+                runCatching {
+                    val c = context
+                    if (c != null && hosts.isNotEmpty()) removed += SignInCookies.expire(c, hosts)
                 }
-                cm.flush()
+                runCatching {
+                    val cm = WebViewSupport.cookieManager()
+                    if (cm != null) removed += expireByPath(cm, urls)
+                }
+                removed
             }
-            promise.resolve(removed)
+            if (session == null) {
+                promise.resolve(normal())
+            } else {
+                promise.resolve(
+                    com.maglev.engine.browser.DownloadCookies.clearPrivate(session) { jar ->
+                        if (PrivateProfiles.isPrivateName(session)) SignInCookies.expireIn(jar, hosts) + expireByPath(jar, urls) else normal()
+                    },
+                )
+            }
         }
+    }
+
+    /**
+     * `clearCookies`, the page-path pass: also reaches cookies set for a path of each link, on an address without a name too.
+     * What a link can see of a host that is not in [urls] stays.
+     */
+    private fun expireByPath(cm: android.webkit.CookieManager, urls: List<String>): Int {
+        var removed = 0
+        val hosts = urls.mapNotNull { Uri.parse(it).host?.lowercase() }.toSet()
+        for (url in urls) {
+            val parsed = Uri.parse(url)
+            val host = parsed.host ?: continue
+            removed += SignInCookies.expireSeenBy(cm, url, host, hosts)
+            val names = cm.getCookie(url)?.split(";")?.map { it.substringBefore("=").trim() }?.filter { it.isNotEmpty() }?.distinct() ?: continue
+            val paths = SignInCookies.cookiePaths(parsed.encodedPath ?: "")
+            for (name in names) {
+                for (path in paths) {
+                    cm.setCookie(url, "$name=; Max-Age=0; Path=$path; Secure")
+                    cm.setCookie(url, "$name=; Domain=.$host; Max-Age=0; Path=$path; Secure")
+                }
+                removed++
+            }
+        }
+        cm.flush()
+        return removed
     }
 
     /** Subtitles. */
@@ -945,8 +985,8 @@ class MaglevEngineModule : Module() {
         }
     }
 
-    /** Browser: data, history wipe, tab states and the browser view. */
-    private fun ModuleDefinitionBuilder.browserFunctions() {
+    /** Browser: data, history wipe and tab states. */
+    private fun ModuleDefinitionBuilder.browserDataFunctions() {
         // Checks a signed list file against the key embedded in the app. Never throws.
         AsyncFunction("verifyListSignature") { body: String, sigB64: String, promise: Promise ->
             promise.resolve(com.maglev.engine.lists.ListSignature.verify(body, sigB64))
@@ -1014,12 +1054,16 @@ class MaglevEngineModule : Module() {
             TabStates.clear()
             promise.resolve(null)
         }
+    }
 
+    /** The browser view. */
+    private fun ModuleDefinitionBuilder.browserViewFunctions() {
         View(MaglevBrowserView::class) {
-            Events("onPage", "onFound", "onPlayingMedia", "onBlockedCount", "onDownloadRequest", "onMagnet", "onRefused", "onCrashed", "onPageNote",
+            Events("onPage", "onFound", "onPlayingMedia", "onBlockedCount", "onHttpAuth", "onDownloadRequest", "onMagnet", "onRefused", "onCrashed", "onPageNote",
                 "onNewWindow", "onPopupRequest", "onPopupBlocked", "onLongPress", "onFindResult", "onMediaHit",
                 "onReloadState", "onBlockedPage", "onLoadError", "onNoWebView")
 
+            Prop("httpAuthEnabled") { view: MaglevBrowserView, enabled: Boolean -> view.httpAuthEnabled = enabled }
             Prop("url") { view: MaglevBrowserView, url: String -> view.setUrl(url) }
             Prop("urlSource") { view: MaglevBrowserView, source: String -> view.setUrlSource(source) }
             Prop("referrer") { view: MaglevBrowserView, value: String? -> view.setReferrer(value) }
@@ -1033,11 +1077,13 @@ class MaglevEngineModule : Module() {
             Prop("popupBlockHosts") { view: MaglevBrowserView, hosts: List<String> -> view.setPopupBlockHosts(hosts) }
             Prop("redirectBlockHosts") { view: MaglevBrowserView, hosts: List<String> -> view.setRedirectBlockHosts(hosts) }
             Prop("redirectAllowPairs") { view: MaglevBrowserView, pairs: List<List<String>> -> view.setRedirectAllowPairs(pairs) }
+            Prop("allImages") { view: MaglevBrowserView, value: Boolean -> view.setAllImages(value) }
             Prop("textZoom") { view: MaglevBrowserView, value: Int -> view.setTextZoom(value) }
             Prop("mediaInspection") { view: MaglevBrowserView, value: Boolean -> view.mediaInspection = value }
             Prop("privateMode") { view: MaglevBrowserView, value: Boolean -> view.setPrivateMode(value) }
             Prop("pullToRefresh") { view: MaglevBrowserView, value: Boolean -> view.setPullToRefresh(value) }
             Prop("blockThirdPartyCookies") { view: MaglevBrowserView, value: Boolean -> view.setBlockThirdPartyCookies(value) }
+            Prop("crossSiteAllowHosts") { view: MaglevBrowserView, hosts: List<String> -> view.setCrossSiteAllowHosts(hosts) }
             Prop("httpsFirst") { view: MaglevBrowserView, value: Boolean -> view.setHttpsFirst(value) }
             Prop("globalPrivacyControl") { view: MaglevBrowserView, value: Boolean -> view.setGlobalPrivacyControl(value) }
             Prop("refreshColor") { view: MaglevBrowserView, value: String -> view.setRefreshColor(value) }
@@ -1046,6 +1092,9 @@ class MaglevEngineModule : Module() {
             Prop("darkPages") { view: MaglevBrowserView, value: Boolean -> view.setDarkPages(value) }
             Prop("mediaHitScript") { view: MaglevBrowserView, value: String -> view.setMediaHitScript(value) }
 
+            AsyncFunction("answerHttpAuth") { view: MaglevBrowserView, id: Int, username: String?, password: String, promise: Promise ->
+                view.answerHttpAuth(id, username, password, promise)
+            }
             AsyncFunction("goBack") { view: MaglevBrowserView -> view.goBack() }
             AsyncFunction("goForward") { view: MaglevBrowserView -> view.goForward() }
             AsyncFunction("reload") { view: MaglevBrowserView -> view.reload() }
@@ -1066,6 +1115,7 @@ class MaglevEngineModule : Module() {
             AsyncFunction("clearSiteStorage") { view: MaglevBrowserView -> view.clearSiteStorage() }
             AsyncFunction("findInPage") { view: MaglevBrowserView, query: String, promise: Promise -> view.findInPage(query, promise) }
             AsyncFunction("findNext") { view: MaglevBrowserView, forward: Boolean, promise: Promise -> view.findNext(forward, promise) }
+            AsyncFunction("savePage") { view: MaglevBrowserView -> view.savePage() }
             AsyncFunction("clearFind") { view: MaglevBrowserView, promise: Promise -> view.clearFind(promise) }
 
             OnViewDidUpdateProps { view: MaglevBrowserView -> view.applyProps() }
@@ -1157,7 +1207,7 @@ class MaglevEngineModule : Module() {
         AsyncFunction("signInAddSite") { siteOrUrl: String, promise: Promise ->
             signInWork(promise) { c ->
                 val s = site(siteOrUrl)
-                SignInStore.addSite(c, s)
+                SignInStore.addSite(c, s, restamp = true)
                 mapOf("site" to s)
             }
         }

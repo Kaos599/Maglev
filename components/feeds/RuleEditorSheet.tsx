@@ -3,7 +3,7 @@ import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { FeedRule } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
-import { Button, Chip, ListRow, Sheet, TextField, Toggle } from '../ui';
+import { Button, ButtonPair, Chip, ListRow, Sheet, TextField, Toggle } from '../ui';
 import type { Feed, FeedItem } from '../../utils/feeds';
 import { isInvalidPattern, matchItem } from '../../utils/feedRules';
 
@@ -149,14 +149,16 @@ export function RuleEditorSheet({ visible, rule, isNew, feeds, itemsByFeed, onCl
         <Text style={styles.hint}>New items are added when feeds are checked. Items already in the feed now are not downloaded.</Text>
 
         <View style={styles.actions}>
-          {onDelete && !isNew ? <Button label="Delete" variant="danger" onPress={onDelete} /> : null}
-          <View style={styles.spacer} />
-          <Button label="Cancel" variant="ghost" onPress={onClose} />
-          <Button
-            label="Save"
-            disabled={!canSave}
-            onPress={() => onSave({ ...draft, name: draft.name.trim() || draft.include.trim().slice(0, 40) })}
-          />
+          {onDelete && !isNew ? <Button label="Delete rule" variant="danger" fullWidth onPress={onDelete} /> : null}
+          <ButtonPair>
+            <Button
+              label="Save"
+              fullWidth
+              disabled={!canSave}
+              onPress={() => onSave({ ...draft, name: draft.name.trim() || draft.include.trim().slice(0, 40) })}
+            />
+            <Button label="Cancel" variant="secondary" fullWidth onPress={onClose} />
+          </ButtonPair>
         </View>
       </ScrollView>
     </Sheet>
@@ -173,6 +175,5 @@ const makeStyles = (c: ThemeColors) =>
     preview: { gap: spacing.xs, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: c.border, backgroundColor: c.bg },
     previewCount: { ...type.bodyStrong, fontSize: type.size.md, color: c.accentText },
     previewItem: { ...type.mono, fontSize: type.size.sm, color: c.text },
-    actions: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginTop: spacing.xl },
-    spacer: { flex: 1 },
+    actions: { gap: spacing.sm, marginTop: spacing.xl },
   });

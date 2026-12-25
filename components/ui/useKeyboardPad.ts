@@ -22,5 +22,5 @@ export function useKeyboardPad() {
     else pad.value = withTiming(kb, { duration: m.fast, easing: m.easing });
   }, [kb, m, pad]);
   const style = useAnimatedStyle(() => ({ paddingBottom: pad.value }));
-  return { ref, style };
+  return { ref, style, open: kb > 0 };
 }

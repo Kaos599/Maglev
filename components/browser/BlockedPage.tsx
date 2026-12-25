@@ -41,17 +41,19 @@ export function BlockedPage({ url, reason, list, onGoBack, onOpenAnyway, onTryAg
 
   if (reason === 'couldntStart') {
     return (
-      <ScrollView style={s.root} contentContainerStyle={s.content}>
-        <PixelIcon name="warning" size={48} color={colors.warning} />
-        <Text style={s.title} accessibilityRole="header">
-          {c.couldntStartTitle}
-        </Text>
-        <Text style={s.body}>{c.couldntStartBody}</Text>
-        <View style={s.actions}>
-          <Button label={c.tryAgain} icon="retry" fullWidth onPress={onTryAgain} />
+      <View style={s.root}>
+        <ScrollView contentContainerStyle={s.content}>
+          <PixelIcon name="warning" size={48} color={colors.warning} />
+          <Text style={s.title} accessibilityRole="header">
+            {c.couldntStartTitle}
+          </Text>
+          <Text style={s.body}>{c.couldntStartBody}</Text>
+        </ScrollView>
+        <View style={s.footer}>
           <Button label={c.goBack} variant="secondary" fullWidth onPress={onGoBack} />
+          <Button label={c.tryAgain} icon="retry" fullWidth onPress={onTryAgain} />
         </View>
-      </ScrollView>
+      </View>
     );
   }
 
@@ -65,23 +67,25 @@ export function BlockedPage({ url, reason, list, onGoBack, onOpenAnyway, onTryAg
         ? c.scamBody(host, name)
         : c.adBody(host, name);
   return (
-    <ScrollView style={s.root} contentContainerStyle={s.content}>
-      <PixelIcon name="shield" size={48} color={colors.accentText} />
-      <Text style={s.title} accessibilityRole="header">
-        {tracker ? c.linkTitle : c.siteTitle}
-      </Text>
-      <Text style={s.body}>{body}</Text>
-      <View style={s.urlBox}>
-        <Text style={s.url} selectable>
-          {url}
+    <View style={s.root}>
+      <ScrollView contentContainerStyle={s.content}>
+        <PixelIcon name="shield" size={48} color={colors.accentText} />
+        <Text style={s.title} accessibilityRole="header">
+          {tracker ? c.linkTitle : c.siteTitle}
         </Text>
-      </View>
-      <Text style={s.body}>{c.openOnce}</Text>
-      <View style={s.actions}>
-        <Button label={c.goBack} icon="back" fullWidth onPress={onGoBack} />
+        <Text style={s.body}>{body}</Text>
+        <View style={s.urlBox}>
+          <Text style={s.url} selectable>
+            {url}
+          </Text>
+        </View>
+        <Text style={s.body}>{c.openOnce}</Text>
+      </ScrollView>
+      <View style={s.footer}>
         <Button label={c.openAnyway} variant="secondary" fullWidth onPress={onOpenAnyway} />
+        <Button label={c.goBack} icon="back" fullWidth onPress={onGoBack} />
       </View>
-    </ScrollView>
+    </View>
   );
 }
 
@@ -99,5 +103,5 @@ const makeStyles = (c: ThemeColors) =>
       padding: spacing.md,
     },
     url: { ...type.mono, fontSize: type.size.sm, color: c.text },
-    actions: { gap: spacing.sm, marginTop: spacing.sm },
+    footer: { gap: spacing.sm, paddingHorizontal: spacing.xl, paddingTop: spacing.sm, paddingBottom: spacing.lg },
   });

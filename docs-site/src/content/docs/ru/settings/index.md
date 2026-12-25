@@ -208,7 +208,7 @@ head:
 |---|---|---|
 | <span id="setting-browser-hide-small">Hide small files in Find videos</span> | Found files | Скрывает видео и звук меньше 1 МБ и изображения меньше 50 КБ в списке найденных файлов. По умолчанию: вкл. |
 | <span id="setting-browser-name-after-page">Name found files after the page</span> | Found files | Называет найденный файл по странице, когда сайт даёт ему бессмысленное имя. По умолчанию: вкл. |
-| <span id="setting-browser-files-button">Show Files button</span> | Found files | Показывает кнопку Files поверх веб-страниц. Удерживайте и перетаскивайте её, чтобы переместить; Files всегда есть и в меню ⋮ страницы. По умолчанию: вкл. |
+| <span id="setting-browser-files-button">Show Found button</span> | Found files | Показывает кнопку Found поверх веб-страниц. Удерживайте и перетаскивайте её, чтобы переместить; Found всегда есть и в меню ⋮ страницы. По умолчанию: вкл. |
 | <span id="setting-browser-https-first">Use https when possible</span> | Security | Сначала пробует защищённый https-адрес страницы, а затем обычный http. По умолчанию: вкл. |
 
 ## Browser · General

@@ -2,7 +2,7 @@ import React, { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
-import { Button, TextField } from '../ui';
+import { Button, ButtonPair, TextField } from '../ui';
 import { RELINK } from './relink';
 import { recognisedLink } from '../../utils/linkRecognised';
 import { recognisedCopy } from '../../constants/copy';
@@ -20,6 +20,7 @@ export function LinkFields({
   onPaste,
   onUse,
   onFromPage,
+  onCancel,
   onSurface = false,
 }: {
   value: string;
@@ -31,6 +32,8 @@ export function LinkFields({
   onPaste: () => void;
   onUse: () => void;
   onFromPage: () => void;
+  /** Given by a sheet: Cancel then sits beside Use link. A form written into a page has none. */
+  onCancel?: () => void;
   /** The form sits on a sheet's surface: the field fills with the background so it stays visible. */
   onSurface?: boolean;
 }) {
@@ -62,8 +65,15 @@ export function LinkFields({
           {RELINK.checking}
         </Text>
       ) : null}
-      <Button label={RELINK.use} fullWidth loading={busy} disabled={!value.trim() || busy} onPress={onUse} testID="link-use" />
       {canFromPage ? <Button label={RELINK.fromPage} icon="external" variant="secondary" fullWidth disabled={busy} onPress={onFromPage} testID="link-from-page" /> : null}
+      {onCancel ? (
+        <ButtonPair>
+          <Button label={RELINK.use} fullWidth loading={busy} disabled={!value.trim() || busy} onPress={onUse} testID="link-use" />
+          <Button label="Cancel" variant="secondary" fullWidth disabled={busy} onPress={onCancel} />
+        </ButtonPair>
+      ) : (
+        <Button label={RELINK.use} fullWidth loading={busy} disabled={!value.trim() || busy} onPress={onUse} testID="link-use" />
+      )}
     </View>
   );
 }
