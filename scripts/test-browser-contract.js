@@ -1577,6 +1577,77 @@ check('both scripts, put together, work in a sandboxed frame that may not have s
   assert(page.wrapped(), 'its sockets are checked');
 });
 
+// A page with frames in it as the isolated world of the page around sees them. Each frame is {src, sandbox, srcdoc, doc}.
+function pageWithFrames(frames, answer) {
+  const p = { asked: [], sheets: [], observers: [], loads: [] };
+  const url = 'https://shop.test/a';
+  const root = (inner = []) => ({ nodeType: 1, localName: 'html', id: '', classList: [], querySelectorAll: (sel) => (sel === 'iframe' ? inner : []) });
+  p.docOf = (name, address, inner) => ({
+    URL: address, readyState: 'complete', documentElement: root(inner), adoptedStyleSheets: [], addEventListener() {}, removeEventListener() {}, querySelectorAll: () => [], root,
+    defaultView: { CSSStyleSheet: class { replaceSync(css) { p.sheets.push([name, css]); } } },
+  });
+  p.frame = ({ doc = null, sandbox = null, ...attrs }) => ({
+    nodeType: 1, localName: 'iframe', id: '', classList: [], querySelectorAll: () => [], contentDocument: doc, sandbox: { contains: (t) => sandbox.split(' ').includes(t) },
+    hasAttribute: (k) => (k === 'sandbox' ? sandbox !== null : k in attrs), getAttribute: (k) => (k in attrs ? attrs[k] : null),
+  });
+  const win = frameWindow({ href: url, origin: 'https://shop.test' });
+  runWhole(win, assembled('isolated'), () => {
+    win.document = p.docOf('page', url, frames(p));
+    win.document.addEventListener = (t, f) => { if (t === 'load') p.loads.push(f); };
+    win.CSSStyleSheet = win.document.defaultView.CSSStyleSheet;
+    win.MutationObserver = class { constructor(cb) { this.cb = cb; } observe(on) { p.observers.push({ on, cb: this.cb }); } disconnect() {} };
+    const h = { postMessage(text) {
+      const m = JSON.parse(text);
+      if (m.t === 'init') p.asked.push(m);
+      h.onmessage({ data: JSON.stringify(m.t === 'init' ? { t: 'init', ...answer(m) } : { t: 'ids', n: m.n, selectors: [] }) });
+    } };
+    win.maglevHider = h;
+  });
+  p.styled = () => p.sheets.map(([name]) => name).sort();
+  return p;
+}
+const siteRules = (m) => ({ generichide: true, ...(m.borrowed ? { css: ['.ad'] } : {}) });
+
+check('the isolated world of the page hides ads in the blank frames no script of Maglev reaches', () => {
+  // WebView sends its scripts to a new frame by a message, and the empty document a frame begins with is there before it.
+  const p = pageWithFrames((q) => [
+    q.frame({ doc: q.docOf('blank', 'about:blank') }),
+    q.frame({ doc: q.docOf('written', 'https://shop.test/a') }),
+    q.frame({ src: 'about:blank?x', doc: q.docOf('query', 'about:blank?x') }),
+    q.frame({ srcdoc: '', sandbox: 'allow-same-origin', doc: q.docOf('still', 'about:srcdoc') }),
+    q.frame({ doc: q.docOf('outer', 'about:blank', [q.frame({ doc: q.docOf('inner', 'about:blank') })]) }),
+  ], siteRules);
+  assert.deepStrictEqual(p.styled(), ['blank', 'inner', 'outer', 'query', 'still', 'written']);
+  assert.deepStrictEqual(p.asked.map((m) => [m.url, m.borrowed]), [['https://shop.test/a', false], ['https://shop.test/a', true]], 'one question for all of them');
+});
+
+check('a frame that has Maglev\'s scripts, or that the page may not read, is left alone', () => {
+  const p = pageWithFrames((q) => [
+    q.frame({ srcdoc: '', doc: q.docOf('srcdoc', 'about:srcdoc') }),
+    q.frame({ srcdoc: '', sandbox: 'allow-same-origin allow-scripts', doc: q.docOf('boxed', 'about:srcdoc') }),
+    q.frame({ src: '/own.html', doc: q.docOf('own', 'https://shop.test/own.html') }),
+    q.frame({ src: 'https://ads.test/frame', doc: q.docOf('not loaded yet', 'about:blank') }),
+    q.frame({ src: 'https://ads.test/frame' }),
+  ], siteRules);
+  assert.deepStrictEqual([p.styled(), p.asked.length], [[], 1], 'and nothing is asked for them');
+  const off = pageWithFrames((q) => [q.frame({ doc: q.docOf('blank', 'about:blank') })], () => ({}));
+  assert.deepStrictEqual([off.styled(), off.observers.length], [[], 0], 'blocking off');
+});
+
+check('a blank frame that comes later, or is written anew, gets its styles too', () => {
+  const p = pageWithFrames(() => [], siteRules);
+  const doc = p.docOf('late', 'about:blank');
+  const late = p.frame({ doc });
+  p.observers.filter((o) => o.on.URL === 'https://shop.test/a').forEach((o) => o.cb([{ type: 'childList', addedNodes: [late] }]));
+  assert.deepStrictEqual(p.styled(), ['late']);
+  doc.documentElement = doc.root();
+  p.observers.filter((o) => o.on === doc).forEach((o) => o.cb([{ type: 'childList', addedNodes: [doc.documentElement] }]));
+  assert.deepStrictEqual(p.styled(), ['late', 'late'], 'document.open() made another root');
+  late.contentDocument = p.docOf('loaded', 'about:blank?x');
+  p.loads.forEach((f) => f({ target: late }));
+  assert.deepStrictEqual(p.styled(), ['late', 'late', 'loaded']);
+});
+
 check('both worlds tell the hider when Maglev had no room for its question', () => {
   // On one page: the first question is refused, and the names are hidden all the same.
   const turns = (script, extra) => {
