@@ -138,12 +138,13 @@ export function FoundFilterSheet({ visible, onClose, sort, onSort, filters, onFi
 
 const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({
-    scroll: { flexGrow: 0, flexShrink: 1 },
+    // Rows and section titles bring their own side padding: without this they stand in from the sheet's title.
+    scroll: { flexGrow: 0, flexShrink: 1, marginHorizontal: -spacing.lg },
     section: { marginTop: spacing.md },
     chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, paddingHorizontal: spacing.lg },
     sizeRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: touch.min, paddingLeft: spacing.lg },
     readout: { ...type.mono, flex: 1, minWidth: 0, fontSize: type.size.base, color: c.text },
     slider: { paddingHorizontal: spacing.md, direction: 'ltr' },
     footer: { gap: spacing.sm },
-    count: { ...type.body, fontSize: type.size.sm, color: c.textMuted, paddingHorizontal: spacing.lg },
+    count: { ...type.body, fontSize: type.size.sm, color: c.textMuted },
   });
