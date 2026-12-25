@@ -3,6 +3,7 @@
  * The Kotlin twin is android/.../share/ShareClassify.kt. Both are tested against shareClassify.fixture.json.
  * Keep the two in step: same regexes, same order, same extension list.
  */
+import { joinLinks, linkAttachment } from './linkText.ts';
 
 export type ShareKind = 'magnet' | 'torrent_file' | 'file_link' | 'web_page' | 'none';
 
@@ -17,7 +18,7 @@ export interface ShareClass {
 }
 
 const MAGNET = /magnet:\?[^\s"'<>]+/i;
-const TORRENT_URL = /https?:\/\/[^\s"'<>]+\.torrent(?:\?[^\s"'<>]*)?/i;
+const TORRENT_URL = /https?:\/\/[^\s"'<>]+\.torrent(?:[?&#][^\s"'<>]*)?/i;
 const WEB_URL = /https?:\/\/[^\s"'<>]+/i;
 const LOCAL_URI = /^(?:content|file):\/\/[^\s"'<>]+/i;
 const TRAILING = /[.,;:!?)\]}]+$/;
@@ -94,7 +95,8 @@ function none(): ShareClass {
  * @param mime the type the sender declared, or null
  */
 export function classifyShare(text: string | null | undefined, mime?: string | null): ShareClass {
-  const t = (text ?? '').trim();
+  // A link with raw spaces is made one plain link first; everything below stops at a space.
+  const t = joinLinks(text ?? '').trim();
   if (!t) return none();
   const type = (mime ?? '').split(';')[0].trim().toLowerCase();
 
@@ -108,7 +110,8 @@ export function classifyShare(text: string | null | undefined, mime?: string | n
   const torrentUrl = TORRENT_URL.exec(t)?.[0];
   if (torrentUrl) {
     const source = torrentUrl.replace(TRAILING, '');
-    const name = lastSegment(source).replace(/\.torrent$/i, '') || null;
+    const seg = lastSegment(source);
+    const name = (/\.torrent$/i.test(seg) ? seg : linkAttachment(source)?.name ?? seg).replace(/\.torrent$/i, '') || null;
     return { kind: 'torrent_file', source, name, infoHash: null };
   }
 
@@ -128,8 +131,11 @@ export function classifyShare(text: string | null | undefined, mime?: string | n
   if (PAGE_MIME.test(type)) return { kind: 'web_page', source: url, name: null, infoHash: null };
   const seg = lastSegment(url);
   const known = (FILE_EXTENSIONS as readonly string[]).includes(extensionOf(seg));
+  // A signed link says it answers with a file, and which one, whatever its path looks like.
+  const attached = linkAttachment(url);
+  const name = known ? seg : attached?.name ?? null;
   // A type a browser attaches to a download. Not text/: shared text arrives as text/plain, and that is not a file.
-  if (/^(?:application|video|audio|image|font|binary)\//.test(type)) return { kind: 'file_link', source: url, name: known ? seg : null, infoHash: null };
-  if (known) return { kind: 'file_link', source: url, name: seg, infoHash: null };
+  if (/^(?:application|video|audio|image|font|binary)\//.test(type)) return { kind: 'file_link', source: url, name, infoHash: null };
+  if (known || attached) return { kind: 'file_link', source: url, name, infoHash: null };
   return { kind: 'web_page', source: url, name: null, infoHash: null };
 }

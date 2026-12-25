@@ -14,7 +14,7 @@ data class ShareClass(val kind: ShareKind, val source: String?, val name: String
 object ShareClassify {
     private val I = setOf(RegexOption.IGNORE_CASE)
     private val MAGNET = Regex("magnet:\\?[^\\s\"'<>]+", I)
-    private val TORRENT_URL = Regex("https?://[^\\s\"'<>]+\\.torrent(?:\\?[^\\s\"'<>]*)?", I)
+    private val TORRENT_URL = Regex("https?://[^\\s\"'<>]+\\.torrent(?:[?&#][^\\s\"'<>]*)?", I)
     private val WEB_URL = Regex("https?://[^\\s\"'<>]+", I)
     private val LOCAL_URI = Regex("^(?:content|file)://[^\\s\"'<>]+", I)
     private val TRAILING = Regex("[.,;:!?)\\]}]+$")
@@ -88,7 +88,8 @@ object ShareClassify {
     private fun none() = ShareClass(ShareKind.NONE, null, null, null)
 
     fun classify(text: String?, mime: String?): ShareClass {
-        val t = (text ?: "").trim()
+        // A link with raw spaces is made one plain link first; everything below stops at a space.
+        val t = LinkText.join(text).trim()
         if (t.isEmpty()) return none()
         val type = (mime ?: "").substringBefore(';').trim().lowercase()
 
@@ -102,8 +103,10 @@ object ShareClassify {
         val torrentUrl = TORRENT_URL.find(t)?.value
         if (torrentUrl != null) {
             val source = torrentUrl.replace(TRAILING, "")
-            val name = lastSegment(source).replace(Regex("\\.torrent$", I), "").ifEmpty { null }
-            return ShareClass(ShareKind.TORRENT_FILE, source, name, null)
+            val seg = lastSegment(source)
+            val torrentExt = Regex("\\.torrent$", I)
+            val named = if (torrentExt.containsMatchIn(seg)) seg else LinkText.attachment(source)?.name ?: seg
+            return ShareClass(ShareKind.TORRENT_FILE, source, named.replace(torrentExt, "").ifEmpty { null }, null)
         }
 
         val local = LOCAL_URI.find(t)?.value
@@ -122,15 +125,18 @@ object ShareClassify {
         if (PAGE_MIME.matches(type)) return ShareClass(ShareKind.WEB_PAGE, url, null, null)
         val seg = lastSegment(url)
         val known = FILE_EXTENSIONS.contains(extensionOf(seg))
-        if (TYPED_MIME.containsMatchIn(type)) return ShareClass(ShareKind.FILE_LINK, url, if (known) seg else null, null)
-        if (known) return ShareClass(ShareKind.FILE_LINK, url, seg, null)
+        // A signed link says it answers with a file, and which one, whatever its path looks like.
+        val attached = LinkText.attachment(url)
+        val name = if (known) seg else attached?.name
+        if (TYPED_MIME.containsMatchIn(type) || known || attached != null) return ShareClass(ShareKind.FILE_LINK, url, name, null)
         return ShareClass(ShareKind.WEB_PAGE, url, null, null)
     }
 
     /**
      * A link that came through "Open with" (the browser alias): the link is the whole address, not text to search, so it is
      * judged stricter than a share. A magnet in the query is not a magnet, and `?f=a.torrent` or `?f=a.zip` is a page:
-     * only the path says what the link is. A type or a file name a download manager sent with it counts as a file.
+     * only the path says what the link is. A type or a file name a download manager sent with it counts as a file, and so
+     * does a signed link that says it answers with one ([LinkText.attachment]).
      * Never returns [ShareKind.MAGNET] or [ShareKind.NONE].
      */
     fun classifyWebLink(url: String, mime: String?, fileName: String?): ShareClass {
@@ -141,11 +147,12 @@ object ShareClassify {
         fun torrent(name: String?) = ShareClass(ShareKind.TORRENT_FILE, link, name?.replace(torrentExt, "")?.ifEmpty { null }, null)
         if (TORRENT_MIME.matches(type) || torrentExt.containsMatchIn(seg)) return torrent(if (torrentExt.containsMatchIn(seg)) seg else null)
         if (PAGE_MIME.matches(type)) return ShareClass(ShareKind.WEB_PAGE, link, null, null)
-        val named = (fileName ?: "").replace('\\', '/').substringAfterLast('/').trim()
+        val attached = LinkText.attachment(link)
+        val named = (fileName ?: "").replace('\\', '/').substringAfterLast('/').trim().ifEmpty { attached?.name ?: "" }
         if (torrentExt.containsMatchIn(named)) return torrent(named)
         val known = FILE_EXTENSIONS.contains(extensionOf(seg))
         if (known) return ShareClass(ShareKind.FILE_LINK, link, seg, null)
-        if (TYPED_MIME.containsMatchIn(type) || named.isNotEmpty()) return ShareClass(ShareKind.FILE_LINK, link, named.ifEmpty { null }, null)
+        if (TYPED_MIME.containsMatchIn(type) || named.isNotEmpty() || attached != null) return ShareClass(ShareKind.FILE_LINK, link, named.ifEmpty { null }, null)
         return ShareClass(ShareKind.WEB_PAGE, link, null, null)
     }
 

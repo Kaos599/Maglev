@@ -137,4 +137,15 @@ class ShareClassifyTest {
         assertEquals(ShareKind.TORRENT_FILE, open("https://x.example/dl?id=5", name = "a.torrent").kind)
         assertEquals(ShareKind.WEB_PAGE, open("https://x.example/news", mime = "text/html").kind)
     }
+
+    @Test fun openWithASignedLinkIsTheFileItNames() {
+        val link = "https://x.example/get/1?sig=a%2Bb&rscd=attachment%3B%20filename%3DMy%20App.apk"
+        val c = open(link)
+        assertEquals(ShareKind.FILE_LINK, c.kind)
+        assertEquals(link, c.source)
+        assertEquals("My App.apk", c.name)
+        assertEquals(ShareKind.FILE_LINK, open("https://x.example/get/1?rscd=attachment").kind)
+        assertEquals(ShareKind.TORRENT_FILE, open("https://x.example/get/1?rscd=attachment%3B%20filename%3Da.torrent").kind)
+        assertEquals(ShareKind.WEB_PAGE, open("https://x.example/get/1?rscd=inline%3B%20filename%3Da.pdf").kind)
+    }
 }

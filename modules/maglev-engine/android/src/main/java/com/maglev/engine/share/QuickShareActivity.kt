@@ -128,8 +128,9 @@ class QuickShareActivity : Activity() {
         // explicit intent, so this never earns trust: it only makes the card stricter, like a BROWSABLE VIEW.
         val viaAlias = original.action == Intent.ACTION_VIEW &&
             (componentName.className == OPEN_WEB_LINK || original.component?.className == OPEN_WEB_LINK)
-        // The link of an alias hand-off is its data, and only that: an alias link is an address, not text to search.
-        val aliasLink = if (viaAlias) original.dataString?.takeIf { WEB_LINK.matches(it) } else null
+        // The link of an alias hand-off is its data, and only that: an alias link is an address, not text to search. Some
+        // apps leave raw spaces in it ("...; filename=App.apk"), and those are part of the address too.
+        val aliasLink = if (viaAlias) original.dataString?.let { if (WEB_LINK.matches(it)) it else LinkText.fromApp(it) } else null
         val (texts, mime) = candidates(original)
         cls = if (aliasLink != null) ShareClassify.classifyWebLink(aliasLink, original.type, handOffName(original))
         else ShareClassify.classifyFirst(texts, mime)
@@ -312,7 +313,8 @@ class QuickShareActivity : Activity() {
         fun plain(key: String) = try { i.extras?.get(key)?.toString() } catch (e: Exception) { null }
         when (i.action) {
             Intent.ACTION_SEND -> { out += uri(Intent.EXTRA_STREAM); out += text(Intent.EXTRA_TEXT) }
-            Intent.ACTION_VIEW -> out += i.dataString
+            // All of a VIEW's data is the link, raw spaces included.
+            Intent.ACTION_VIEW -> out += i.dataString?.let { LinkText.fromApp(it) ?: it }
             // Text-selection menu: the selected text, read only. We never return replacement text, so the selection stays as it was.
             Intent.ACTION_PROCESS_TEXT -> return listOf(text(Intent.EXTRA_PROCESS_TEXT)) to null
             else -> return emptyList<String?>() to null

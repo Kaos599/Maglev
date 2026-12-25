@@ -8,6 +8,7 @@ const fs = require('fs');
 const path = require('path');
 const root = path.join(__dirname, '..');
 const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
+const SHARE_KT = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/share';
 
 let failed = 0;
 function check(name, cond, extra) {
@@ -109,6 +110,9 @@ async function main() {
     }
     const quote = "https://x.test/it's.zip?a=%27";
     check('the browser route does not touch a quote', url(go(`maglev://browser?url=${encodeURIComponent(quote)}`)) === quote);
+    const card = read(`${SHARE_KT}/QuickShareActivity.kt`);
+    check('the card reads the whole address of an Open with and of a VIEW', /WEB_LINK\.matches\(it\)\) it else LinkText\.fromApp\(it\)/.test(card) && /ACTION_VIEW -> out \+= i\.dataString\?\.let \{ LinkText\.fromApp\(it\) \?: it \}/.test(card));
+    check('LinkTextTest runs this fixture', /linkText\.fixture\.json/.test(read('modules/maglev-engine/android/src/test/java/com/maglev/engine/share/LinkTextTest.kt')));
   }
 
   if (failed) {
