@@ -111,13 +111,13 @@ stateDiagram-v2
 
 | Rule | In plain words |
 |---|---|
-| `FitsComesBack` (property) | A list that fits on this phone is in use again in the end, whatever else was set aside with it, and with nobody tapping Update now. |
-| `WaitGrows` | After two compiles that didn't finish, a list waits before Maglev tries it by itself again, and longer after every further one. |
+| `FitsComesBack` (property) | A list that fits on this phone is in use again in the end, whatever else was set aside with it, even when none of your visits is long enough for a compile with the list that doesn't fit, and with nobody tapping Update now. |
+| `WaitGrows` | After two compiles that didn't finish, a list waits before Maglev tries it by itself again, and longer after every further one. After one that was cut off, it waits at least an hour. |
 | `SparesPhone` | Maglev never tries one by itself on a low battery, nor downloads one by itself on a metered link. |
 | `GoodTextStays` | A good text is never thrown away because another list in the same compile was refused. |
 | `TypeOK` | As above. |
 
-`FitsComesBack` is checked under `LiveSpec`: every compile ends, days pass, the phone is charged and on Wi-Fi now and then, and a list that may be compiled again and again is compiled at some point. Trouble that isn't the lists' (Android closing Maglev, a slow moment) is bounded to one, as Android's kills are in `FilterLists.cfg`.
+`FitsComesBack` is checked under `LiveSpec`: every compile ends, hours and days pass, the phone is charged and on Wi-Fi now and then, and a list that may be compiled again and again is compiled at some point. Trouble that isn't the lists' (Android closing Maglev, a slow moment) is bounded to one for a compile without the list that doesn't fit, as Android's kills are in `FilterLists.cfg`. A compile with that list in it may fail or be cut off every time.
 
 `PageBlocking.tla`:
 
@@ -163,8 +163,8 @@ Decisions in the rules:
 - **A failed rebuild after a switch puts the switches back** to the lists the engine in use was built from, and says "Couldn't apply that change".
 - **A fall back to the APK's texts loses no list.** The texts of switched-on lists the APK doesn't carry are set aside in `kept/` as the APK's texts go live, and are then compiled again beside that engine with a download's limit, with no request and no page waiting. The files are moved, not copied, so it needs no space, and each is checked against its checksum before it is used. A list whose text is lost all the same stays on and is downloaded. Giving the compile at start that longer limit instead would hold pages: one that asks while it runs would wait for it, where today the APK's texts are already compiling or in use.
 - **A list set aside stays on until it is live again.** It was in use before, so a compile that fails says nothing about your choice. Its row says it is waiting whenever nothing is bringing it. An update never takes it along: it is compiled after the update, on its own.
-- **One list that doesn't fit can't keep the others out.** Lists set aside are compiled together, which is one compile instead of several. After two that didn't finish they go one at a time, the one whose wait ended first before the others, and the next follows when one fails. When the engine refuses such a compile, only a list that was alone in it loses its text.
-- **The wait grows.** After two compiles that didn't finish a list waits a day, then 2, 4, 8 and 16 days, and 30 at most, as a list too big for the phone costs two minutes of work each time. By itself Maglev also doesn't try one on a low battery, download one on a metered link, or start one with neither a screen of Maglev in front nor a download running, since Android may then stop it half way. One that is cut off because you left isn't counted, and is tried again after an hour. Update now tries every list, whatever its wait, the battery or the link, but not against Wi-Fi only or VPN only.
+- **One list that doesn't fit can't keep the others out.** Lists set aside are compiled together, which is one compile instead of several. Once one of them has had a wait (after two that didn't finish, a refusal or a cut-off) they go one at a time, the one whose wait ended first before the others, and the next follows when one fails. When the engine refuses such a compile, only a list that was alone in it loses its text.
+- **The wait grows.** After two compiles that didn't finish a list waits a day, then 2, 4, 8 and 16 days, and 30 at most, as a list too big for the phone costs two minutes of work each time. By itself Maglev also doesn't try one on a low battery, download one on a metered link, or start one with neither a screen of Maglev in front nor a download running, since Android may then stop it half way. One that is cut off because you left isn't counted, and is tried again after an hour, or when its longer wait is over. From then on the lists go one at a time: someone who only opens Maglev for a moment never stays for a compile of all of them, but may for one that fits. Update now tries every list, whatever its wait, the battery or the link, but not against Wi-Fi only or VPN only.
 - **The texts in the APK are the floor.** CI compiles them with the same adblock-rust and runs the canaries, so they always build, and phase 1 measures that they fit a 2 GB phone's budget. The model assumes it: a compile of the APK's texts alone never fails and never takes the process down. After two starts in a row whose compile never finished, Maglev uses them.
 - **A switch during the first compile doesn't restart it.** That engine goes live, and the rebuild for the switch follows, so repeated taps can't keep a fresh install from ever getting an engine.
 
@@ -191,8 +191,9 @@ Decisions in the rules:
 | `AsideInUpdate.cfg` | An update takes the lists set aside along. | `AsideAlone` breaks in 20 steps: the daily update fetches a newer list and the one set aside, and compiles them together. If that is too much for the phone, it fails every day and no list gets newer. |
 | `RowFromText.cfg` | The code before `RowTellsTruth`: a row shows its rules and "Updated" time whenever the text is on the phone. | `RowTellsTruth` breaks in 17 steps: the text is set aside, it can't be staged, nothing runs any more, and the row looks like that of a list that blocks. |
 | `LeavesCancelled.cfg` | The code before `CancelledComesBack`: a rebuild that fails, or that a page stops waiting for, ends with nothing running. | `CancelledComesBack` breaks in 8 steps: you switch a list off, then one on that isn't on the phone, and a page stops waiting for the rebuild. The list is on and nothing fetches it before the next start. |
-| `SetAside.cfg` | Lists set aside at start go together at first and one at a time after two compiles that didn't finish, each waits longer after every further one, and nothing runs by itself on a low battery or downloads on a metered link. | All rules and properties hold in all 19,388 reachable states. |
+| `SetAside.cfg` | Lists set aside at start go together at first and one at a time after two compiles that didn't finish or one that was cut off, each waits longer after every further one, and nothing runs by itself on a low battery or downloads on a metered link. | All rules and properties hold in all 101,637 reachable states. |
 | `AsideTogether.cfg` | This pull request's code before the rule: always all of them in one compile. | `FitsComesBack` breaks: one list is too big for the phone, so every compile fails, and the one that fits never comes back. |
+| `AsideByCount.cfg` | The same code with a count: one at a time after two compiles that didn't finish, where one that was cut off isn't counted. | `FitsComesBack` breaks: every visit is shorter than a compile of both lists, so each one is cut off, the count stays at 0, and the list that fits never gets its turn alone. |
 | `AsideDaily.cfg` | The same code: after two failures, once a day for ever. | `WaitGrows` breaks in 8 steps: a list fails its third compile, and Maglev tries it again after one day, not two. |
 | `AsideAnyPhone.cfg` | The same code: no look at the battery or the link. | `SparesPhone` breaks in 2 steps: the battery is low, and the compile starts. |
 | `AsideThrowsAll.cfg` | The same code: a refused compile drops every text in it. | `GoodTextStays` breaks in 2 steps: two lists are compiled together, one is refused, and both have to be downloaded again. |
@@ -256,14 +257,14 @@ An earlier draft model for the same feature (`specs/adblock-lists/` on the `spec
 
 | Action | Code |
 |---|---|
-| `aside`, `text`, `tries`, `rested`, `asked` | `FilterStore.kept` (a list without a text there: `"none"`), `retry` (the count, and the time its wait ends) and `asked`. |
+| `aside`, `text`, `tries`, `rested`, `cut`, `asked` | `FilterStore.kept` (a list without a text there: `"none"`), `retry` (the count, and the time its wait ends: `HadWait` is a time that was set) and `asked`. |
 | `Wait`, `Ready`, `Picks`, `Start` | `SetAside.next`, asked by `startAsideLocked`. Of several, it takes the one whose wait ended first, then the one with the fewest rules. A list tried just before in the same run is left out, so each run tries a list once. |
 | `UpdateNow` | `retryAsideLocked`, from `FilterStore.update` when it isn't a background run. |
 | `Live` | `swap`, which drops the list from `kept` and its count. |
 | `Fails` | `SetAside.counted`, saved by `countTriesLocked` as the compile starts. |
 | `Refused` | `asideRefusedLocked`, for an engine that refuses the texts (`compileFailed`) and a failed canary (`runFetch`). |
 | `CutOff` | `leftScreen`, when Maglev leaves the screen and no download keeps it running: `SetAside.cutOff`. |
-| `Day`, `PhoneBecomes` | No code: time, the battery and the link. |
+| `Hour`, `Day`, `PhoneBecomes` | No code: time, the battery and the link. |
 
 `PageBlocking.tla`:
 
