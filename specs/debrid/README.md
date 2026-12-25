@@ -798,7 +798,9 @@ WaitingLink covers a file that waits for a fresh link it can't use yet. Ask is
 `DebridJobs::step_links`, which reads the network rule (`Host::network_blocked`) before
 any call to the service. Give is `Host::refresh_child`. asksFirst asked for the link and
 only then met the rule. noPause dropped the wait after a link that couldn't be used, so
-the poller asked again five seconds later. The minute is `LOCAL_LINK_WAIT_MS`. See
+the poller asked again five seconds later. The minute is `LOCAL_LINK_WAIT_MS`. Maglev can
+read the rule, but not whether the file server answers, so while only the server is away
+it still asks for one link a minute. See
 a_held_file_asks_for_no_link_until_the_rule_lifts and
 a_link_that_cannot_be_used_is_not_asked_for_again_at_once.
 

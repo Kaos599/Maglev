@@ -12,7 +12,7 @@ VARIABLES
   step,     \* "adding", "looking", "done" (the job has its copy), "failed" or "limit"
   counted,  \* disk: unknown answers since the job last had a copy
   noes,     \* ghost: creates in a row that were turned down in any way
-  there,     \* ghost: the last create's answer said the service has the torrent
+  there,    \* ghost: the last create's answer said the service has the torrent
   unsure,   \* ghost: a copy may be on the service, and no lookup has answered since
   blind     \* ghost: a create went out while that was so
 vars == <<step, counted, noes, there, unsure, blind>>
