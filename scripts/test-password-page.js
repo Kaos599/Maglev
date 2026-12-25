@@ -343,6 +343,26 @@ const typeBoth = (p, name = 'anna@example.org', pw = 'made-up-1') => { p.type(p.
   fake.submit(fake.form); fake.pass(10);
   check('nor is text from execCommand, whose input event is trusted', !fake.last('sent'));
 
+  // A key was pressed, and the page's own handler puts something else in before the key's text arrives.
+  const ride = open({ build: login });
+  ride.focus(ride.pw);
+  ride.trusted(ride.pw, 'beforeinput', ride.InputEvent, { inputType: 'insertText', data: 'x' });
+  ride.pw.value = 'planted-1';
+  ride.trusted(ride.pw, 'input', ride.InputEvent, { inputType: 'insertText', data: 'planted-1' });
+  ride.submit(ride.form); ride.pass(10);
+  check('nor when it rides on a key', !ride.last('sent'));
+
+  // WebView names the pasted text in one of the two events, in both or in neither.
+  for (const [a, b] of [['made-up-1', null], [null, null], ['made-up-1', 'made-up-1'], [null, 'made-up-1']]) {
+    const paste = open({ build: login });
+    paste.focus(paste.pw);
+    paste.trusted(paste.pw, 'beforeinput', paste.InputEvent, { inputType: 'insertFromPaste', data: a });
+    paste.pw.value = 'made-up-1';
+    paste.trusted(paste.pw, 'input', paste.InputEvent, { inputType: 'insertFromPaste', data: b });
+    paste.submit(paste.form); paste.pass(10);
+    check('a pasted password counts as typed (' + a + ', ' + b + ')', paste.last('sent') && paste.last('sent').p === 'made-up-1');
+  }
+
   const lie = open({ build: login });
   typeBoth(lie);
   lie.form.dispatchEvent(new lie.Event('submit', { bubbles: true })); lie.form.dispatchEvent(new lie.Event('formdata', { bubbles: true })); lie.pass(10);

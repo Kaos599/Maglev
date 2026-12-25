@@ -306,7 +306,8 @@ internal object PasswordScript {
       var el = e.composedPath()[0], b = before;
       before = null;
       if (boxKind(el) !== 'password') return;
-      if (b && b.el === el && b.type === e.inputType && b.data === e.data) {
+      // Only typed text is named alike in both events. For pasted text WebView may leave it out of one.
+      if (b && b.el === el && b.type === e.inputType && (b.type !== 'insertText' || b.data === e.data)) {
         typed.set(el, el.value);
         // A second try says that the first one failed.
         if (watch && !watch.fresh) end('no');
