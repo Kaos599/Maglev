@@ -65,6 +65,7 @@ pub mod maglev_diag;
 /// MAGLEV PATCH: extra download-only peers over mobile data (Boost).
 pub mod maglev_mobile;
 /// MAGLEV PATCH (hunk 36): files of a torrent that Maglev never took.
+pub mod maglev_names; // MAGLEV PATCH (hunk 38)
 pub mod maglev_not_ours;
 /// MAGLEV PATCH: the builder every HTTP client starts from, which picks the TLS provider.
 pub mod maglev_tls;

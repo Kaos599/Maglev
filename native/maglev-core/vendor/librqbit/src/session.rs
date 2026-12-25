@@ -322,6 +322,10 @@ pub struct AddTorrentOptions {
     /// None keeps the record saved for this torrent, so only a first add gives it.
     #[serde(default)]
     pub not_ours: Option<Vec<usize>>,
+    /// MAGLEV PATCH (hunk 38): the names the files get in `output_folder`, where these are not the torrent's own. Saved for
+    /// this folder. None keeps what is saved for it, so only an add that brings the torrent to a folder gives them.
+    #[serde(skip)]
+    pub disk_names: Option<crate::maglev_names::Names>,
     /// The output folder for the torrent. If not set, the session's default one will be used.
     pub output_folder: Option<String>,
     /// Sub-folder within session's default output folder. Will error if "output_folder" if also set.
@@ -1678,7 +1682,7 @@ impl Session {
 
         let mut seen_peers = Vec::new();
 
-        let (metadata, peer_rx) = {
+        let (mut metadata, peer_rx) = {
             match metadata {
                 Some(metadata) => {
                     let mut peer_rx = None;
@@ -1754,6 +1758,15 @@ impl Session {
             }));
         }
 
+        // MAGLEV PATCH (hunk 38): from here on every path is built with the name on the disk.
+        let names_dir = self.persistence.as_ref().and_then(|p| p.maglev_not_ours_dir(&info_hash));
+        let disk_names = match (&opts.disk_names, &names_dir) {
+            (Some(names), _) => names.clone(),
+            (None, Some(dir)) => crate::maglev_names::read(dir, &output_folder).context("could not read the names of the files")?,
+            (None, None) => Default::default(),
+        };
+        crate::maglev_names::apply(&mut metadata.file_infos, &disk_names)?;
+
         let storage_factory = opts
             .storage_factory
             .take()
@@ -1825,6 +1838,10 @@ impl Session {
                 let files = metadata.file_infos.iter().enumerate().filter(|(_, f)| !f.attrs.padding);
                 files.map(|(i, _)| i).filter(skipped).collect()
             })?);
+            // MAGLEV PATCH (hunk 38): after the line above, which empties the folder at a first add, and before a file is made.
+            if let (Some(names), Some(dir)) = (&opts.disk_names, &names_dir) {
+                crate::maglev_names::write(dir, &output_folder, names).context("could not save the names of the files")?;
+            }
             let minfo = Arc::new(ManagedTorrentShared {
                 id,
                 span,

@@ -268,7 +268,7 @@ its own edits in `<sessionDir>/maglev-trackers.json` (`native/maglev-core/src/tr
 (`engine.rs` `apply_saved_trackers`). The session-wide `SessionOptions.trackers` still apply on top (`make_peer_rx`, `src/session.rs:1588`).
 A private torrent uses only one tracker, picked from its file before the set is filled (see "Restricted discovery"), so Maglev refuses to edit the list of a private torrent.
 
-To rebase on a new librqbit version: re-apply the twelve hunks above and T1-T4 (`grep -rn "MAGLEV PATCH" src`), hunk 27, hunks 28-30, hunk 34 and hunk 37 below.
+To rebase on a new librqbit version: re-apply the twelve hunks above and T1-T4 (`grep -rn "MAGLEV PATCH" src`), hunk 27, hunks 28-30, hunk 34, hunk 37 and hunk 38 below.
 
 ## Keep files deleted while the app was closed (hunk 27)
 
@@ -615,6 +615,22 @@ maglev-core): `engine::tests::skipped_files`.
 `SessionOptions::defer_on_restore` in `src/session.rs` names saved torrents that the session doesn't load at the start, and
 `Session::deferred_id` gives the ID of a row that isn't loaded. Maglev uses both for a Move that Android cut off: the files
 are in two folders, so the torrent is added once they are in one. Test (in maglev-core): `engine::tests::move_files`.
+
+## Names on a card (hunk 38)
+
+Why: a card (FAT32, exFAT) refuses names a torrent can have, and the add failed. Maglev writes into the folder itself, so no
+folder provider cleans the names on the way.
+
+- `src/maglev_names.rs` (new): the record of the names in each folder the torrent was in, by file index
+  (`<session>/parts/<hash>/names.json`, beside the record of hunk 36, and deleted with it).
+- `src/session.rs`: `AddTorrentOptions::disk_names` gives the names at an add that brings the torrent to a folder. None reads
+  the record for that folder. `add_torrent_internal` puts them into `TorrentMetadata::file_infos`, so everything that uses
+  `relative_filename` has the name on the disk, and saves them before a file is made. The info dictionary, the saved
+  `.torrent` and the addresses of web seeds keep the torrent's names. A record that can't be read is an error.
+- `src/storage/filesystem/fs.rs`: `Made` removes the empty files and folders `init` made when a later one can't be made.
+
+The rule for the names is in `native/maglev-core/src/disk_names.rs`. Model: `specs/all-files-access/CardNames.tla`. Tests (in
+maglev-core): `engine::tests::card_names`.
 
 ### Verified download receipts
 

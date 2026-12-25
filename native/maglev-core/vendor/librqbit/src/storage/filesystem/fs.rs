@@ -24,6 +24,55 @@ pub const READ_ONLY_FILES: &str = "the files of this torrent are only read";
 #[derive(Default, Clone, Copy)]
 pub struct FilesystemStorageFactory {}
 
+/// MAGLEV PATCH (hunk 38): what `init` made in the user's folder. It goes again when a later file can't be made, so an add
+/// that fails leaves nothing behind.
+#[derive(Default)]
+struct Made {
+    files: Vec<PathBuf>,
+    folders: Vec<PathBuf>,
+}
+
+impl Made {
+    fn folder(&mut self, path: &Path) -> anyhow::Result<()> {
+        let gone = |p: &&Path| {
+            std::fs::symlink_metadata(p).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        };
+        let missing: Vec<PathBuf> = path.ancestors().take_while(gone).map(Path::to_path_buf).collect();
+        self.folders.extend(missing.into_iter().rev());
+        std::fs::create_dir_all(path).with_context(|| format!("error making folder {path:?}"))
+    }
+
+    /// Opens the file, and makes it when it isn't there.
+    fn file(&mut self, path: &Path) -> std::io::Result<std::fs::File> {
+        let mut options = OpenOptions::new();
+        options.read(true).write(true);
+        if let Ok(f) = options.clone().create_new(true).open(path) {
+            self.files.push(path.to_path_buf());
+            return Ok(f);
+        }
+        options.create(true).truncate(false).open(path)
+    }
+
+    fn keep(mut self) {
+        self.files.clear();
+        self.folders.clear();
+    }
+}
+
+impl Drop for Made {
+    fn drop(&mut self) {
+        for f in &self.files {
+            if std::fs::symlink_metadata(f).is_ok_and(|m| m.is_file() && m.len() == 0) {
+                let _ = std::fs::remove_file(f);
+            }
+        }
+        // Only an empty folder can be removed this way.
+        for d in self.folders.iter().rev() {
+            let _ = std::fs::remove_dir(d);
+        }
+    }
+}
+
 impl StorageFactory for FilesystemStorageFactory {
     type Storage = FilesystemStorage;
 
@@ -234,6 +283,7 @@ impl TorrentStorage for FilesystemStorage {
         metadata: &TorrentMetadata,
     ) -> anyhow::Result<()> {
         let mut files = Vec::<OpenedFile>::new();
+        let mut made = Made::default(); // MAGLEV PATCH (hunk 38)
         // MAGLEV PATCH (hunk 25): only included files are created and opened here.
         let only_files: Option<Vec<usize>> = shared.init_only_files.lock().clone();
         for (idx, file_details) in metadata.file_infos.iter().enumerate() {
@@ -268,14 +318,9 @@ impl TorrentStorage for FilesystemStorage {
                 files.push(OpenedFile::new_lazy(full_path));
                 continue;
             }
-            std::fs::create_dir_all(full_path.parent().context("bug: no parent")?)?;
+            made.folder(full_path.parent().context("bug: no parent")?)?; // MAGLEV PATCH (hunk 38)
             let f = if shared.options.allow_overwrite {
-                OpenOptions::new()
-                    .create(true)
-                    .truncate(false)
-                    .read(true)
-                    .write(true)
-                    .open(&full_path)
+                made.file(&full_path) // MAGLEV PATCH (hunk 38)
                     .with_context(|| format!("error opening {full_path:?} in read/write mode"))?
             } else {
                 // create_new does not seem to work with read(true), so calling this twice.
@@ -295,6 +340,7 @@ impl TorrentStorage for FilesystemStorage {
         }
 
         self.opened_files = files;
+        made.keep(); // MAGLEV PATCH (hunk 38)
         Ok(())
     }
 }
