@@ -107,7 +107,7 @@ export function qualityScreen(D) {
   const F = 'app/add-download.tsx';
   // utils/videoSites.ts labelFor: "<prefix> · <size>", the size marked "~" when it is an estimate (constants/format.ts sizeLabel).
   const row = (label, bytes, ic, on) =>
-    `<div class="rc${on ? ' on' : ''}"><div class=ibox>${icon(ic, 20)}</div><div class=main><div class=rt>${label} · ${sizeLabel(bytes, false)}</div><div class=rd></div></div><div class=radio></div></div>`;
+    `<div class="rc short${on ? ' on' : ''}"><div class=ibox>${icon(ic, 20)}</div><div class=main><div class=rt>${label} · ${sizeLabel(bytes, false)}</div></div><div class=radio></div></div>`;
   return {
     // add-download.tsx "Ready: a video page": content padding 16, gap 12; the option cards gap 8.
     css: `.content{padding:16px;display:flex;flex-direction:column;gap:12px}
