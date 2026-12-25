@@ -970,7 +970,7 @@ async fn extract_audio_waits_in_verifying_survives_retry_and_cleans_part_on_fini
     assert_eq!(d2.snapshots()[0]["mux_needed"], true);
     assert_eq!(d2.snapshots()[0]["extract_audio"], true);
 
-    std::fs::write(dir.join("clip.m4a"), vec![7u8; 123]).unwrap();
+    std::fs::write(dir.join(format!(".maglev-joined-{id}")), vec![7u8; 123]).unwrap();
     d2.finish_mux(&id, true, None).unwrap();
     assert_eq!(d2.state_of(&id), Some(State::Finished));
     assert!(!dir.join("clip.m4a.part").exists());

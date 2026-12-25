@@ -251,6 +251,8 @@ impl Downloads {
                 if ex.own {
                     // The file is Maglev's own: it shows as done.
                     self.update(id, |r, _| {
+                        // Remove with files deletes this file, and not one that gets its name later.
+                        r.saved_file = super::files::describe(&final_path(&folder, &name), &name).ok();
                         r.existing = None;
                         r.size = ex.size;
                         r.held = ex.size.unwrap_or(0);

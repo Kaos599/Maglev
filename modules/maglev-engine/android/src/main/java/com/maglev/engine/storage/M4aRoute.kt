@@ -39,7 +39,7 @@ internal object M4aRoute {
 
     private const val COPY_BUFFER = 1 shl 20
 
-    private const val NAME_TAKEN = "A file with that name appeared in the folder. Try again."
+    const val NAME_TAKEN = "A file with that name appeared in the folder. Try again."
 
     /**
      * What goes into the tags: [cover] is a JPEG already sized for a tag (see [Mp3Converter.prepareCover]), empty for none.

@@ -998,6 +998,24 @@ async fn a_finished_file_that_matches_the_link_waits_for_keep_or_download_again(
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn remove_deletes_a_kept_file_but_not_one_that_got_its_name_later() {
+    for swapped in [false, true] {
+        let (dir, port) = (tmp(if swapped { "fin-swapped" } else { "fin-removed" }), serve().await);
+        let file = dir.join("same.bin");
+        std::fs::write(&file, vec![7u8; LEN]).unwrap();
+        let d = build(&dir, &[]);
+        d.add(&format!("http://127.0.0.1:{port}/same.bin"), &format!(r#"{{"folder":"{}"}}"#, dir.display())).unwrap();
+        let r = wait_until(&d, |r| r.existing.is_some()).await;
+        wait_for_paused(&d).await;
+        d.resolve_existing(&r.id, "keep").unwrap();
+        if swapped { std::fs::write(&file, b"theirs").unwrap(); }
+        d.remove(&r.id, true).unwrap();
+        assert_eq!(std::fs::read(&file).ok(), swapped.then(|| b"theirs".to_vec()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
 async fn wait_for_paused(d: &Arc<Downloads>) {
     wait_until(d, |r| matches!(r.state, State::Paused(_))).await;
 }

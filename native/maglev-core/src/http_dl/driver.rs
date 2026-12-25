@@ -128,7 +128,7 @@ pub use conn_test::ConnTest;
 use existing_run::Inspect;
 
 pub use self::options::{AudioConvert, DownloadOptions, ExpectedHash, HeaderOptions};
-pub use self::record::{DlErrInfo, DlRecord};
+pub use self::record::{DlErrInfo, DlRecord, SavedFile};
 // Code moved out of this file names `super::stream` and `super::content_disposition`; these keep both
 // paths pointing at the http_dl modules they meant before the move.
 use super::{content_disposition, stream};

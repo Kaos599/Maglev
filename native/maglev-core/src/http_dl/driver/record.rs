@@ -11,6 +11,14 @@ pub struct DlErrInfo {
     pub http_status: Option<u16>,
 }
 
+/// A finished file by its name, its size and a sum of its last bytes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedFile {
+    pub name: String,
+    pub size: u64,
+    pub tail: Option<String>,
+}
+
 /// A checkpointed move of a legacy inode into a private recovery directory.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(super) struct LegacyRecovery {
@@ -47,6 +55,10 @@ pub struct DlRecord {
     /// A sum of the finished file's last bytes, for when a card gives it another number.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tail: Option<String>,
+    /// The finished file of a row that has no number for it: a video Kotlin joined, or a file that was there before and was
+    /// kept. For a join it is saved before the file takes its name, so that a restart knows whose it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saved_file: Option<SavedFile>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) legacy_recovery: Option<LegacyRecovery>,
     /// Maglev made the part: this version by exclusive creation, or an older one by the proof in `publication::look`. Only
@@ -259,6 +271,7 @@ impl Default for DlRecord {
             keep_generation: None,
             part_identity: None,
             tail: None,
+            saved_file: None,
             legacy_recovery: None,
             part_created: false,
             part_migrated: false,

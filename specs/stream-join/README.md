@@ -24,7 +24,7 @@ The chart shows the design that ships (`StreamJoin.cfg`). "Closed" can happen fr
 stateDiagram-v2
   state "Finishing, waiting for the join" as Waiting
   state "Joining in app storage" as JoinWork
-  state "Joining in the save folder (name.mux.tmp)" as JoinDirect
+  state "Joining in the save folder (a temp file)" as JoinDirect
   state "Copying to name.mux.tmp" as Copying
   state "Renamed to its real name" as Placed
   state "Done, parts deleted" as Done

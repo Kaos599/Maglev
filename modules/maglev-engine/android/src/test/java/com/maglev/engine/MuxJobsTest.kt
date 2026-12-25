@@ -1,6 +1,7 @@
 package com.maglev.engine
 
 import android.app.ApplicationExitInfo
+import com.maglev.engine.storage.M4aRoute
 import com.maglev.engine.storage.StreamMuxer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -34,7 +35,7 @@ class MuxJobsTest {
         assertEquals("a", jobs[0].id)
         assertEquals(File("/dl", "clip 720p.mp4.video.part"), jobs[0].video)
         assertEquals(File("/dl", "clip 720p.mp4.audio.part"), jobs[0].audio)
-        assertEquals(File("/dl", "clip 720p.mp4"), jobs[0].output)
+        assertEquals(File("/dl", ".maglev-joined-a"), jobs[0].output)
     }
 
     // ---- MP4 rewrap of a single MPEG-TS stream -------------------------------------------------------------
@@ -45,7 +46,7 @@ class MuxJobsTest {
         val job = tracker.claim(listOf(row)).single()
         assertTrue(job.remux)
         assertEquals(File("/dl", "clip.mp4.part"), job.source)
-        assertEquals(File("/dl", "clip.mp4"), job.output)
+        assertEquals(File("/dl", ".maglev-joined-r"), job.output)
         assertTrue(tracker.claim(listOf(row)).isEmpty())
         // A join, and a download saved before the flag existed, are not rewraps.
         assertFalse(MuxTracker().claim(listOf(dl("j"))).single().remux)
@@ -85,6 +86,7 @@ class MuxJobsTest {
     @Test fun aRewrapFinishedBeforeTheAppDiedIsReportedWithoutRewrappingAgain() {
         val j = MuxJob("r", tmp.newFolder().path, "clip.mp4", remux = true)
         j.source.writeText("ts bytes")
+        j.note.writeText("")
         j.output.writeText("mp4 from before")
         val told = Told()
         assertEquals(MuxOutcome.JOINED, MuxRunner.run(j, { _, _, _ -> }, told::finish, remux = { _, _ -> throw AssertionError("rewrapped twice") }))
@@ -204,6 +206,7 @@ class MuxJobsTest {
         // The app died after the muxer renamed its temp file and before nativeFinishMux. The output is there,
         // the parts are still there, and the muxer would refuse with "already exists" on every retry.
         val j = job()
+        j.note.writeText("")
         j.output.writeText("joined earlier")
         var muxed = false
         val told = Told()
@@ -214,8 +217,46 @@ class MuxJobsTest {
         assertEquals("joined earlier", j.output.readText())
     }
 
+    @Test fun aFileThatGotTheVideosNameIsNeitherTakenNorTouched() {
+        val j = job()
+        val theirs = File(j.folder, j.name).also { it.writeText("theirs") }
+        val told = Told()
+        assertEquals(MuxOutcome.JOINED, MuxRunner.run(j, { _, _, o -> assertTrue("noted first", j.note.isFile); o.writeText("joined") }, told::finish))
+        assertEquals("joined", j.output.readText())
+        assertEquals("theirs", theirs.readText())
+    }
+
+    @Test fun aFileWithoutTheNoteIsNotMaglevsJoin() {
+        for (bytes in listOf("somebody's", "")) {
+            val j = job()
+            j.output.writeText(bytes)
+            val stopped = ArrayList<String>()
+            val r = MuxRunner.run(j, { _, _, _ -> throw AssertionError("must not join over it") }, { _, _, _ -> throw AssertionError("nothing was tried") },
+                notTried = { _, message -> stopped.add(message) })
+            assertEquals(MuxOutcome.FAILED_REPORTED, r)
+            assertEquals(listOf(M4aRoute.NAME_TAKEN), stopped)
+            assertEquals(bytes, j.output.readText())
+            assertFalse(j.note.exists())
+            assertTrue(j.video.isFile && j.audio.isFile)
+        }
+    }
+
+    @Test fun theNoteGoesWithTheResultAndAfterAFailure() {
+        val failed = job()
+        MuxRunner.run(failed, { _, _, _ -> throw StreamMuxer.MuxException("no") }, Told()::finish)
+        assertFalse(failed.note.exists())
+        val refused = job()
+        MuxRunner.run(refused, writeOutput, { _, _, _ -> false })
+        assertFalse(refused.note.exists())
+        // The engine gives the result its name, and the note has nothing left to say.
+        val done = job()
+        MuxRunner.run(done, writeOutput, { _, _, _ -> done.output.renameTo(File(done.folder, done.name)) })
+        assertFalse(done.note.exists())
+    }
+
     @Test fun anEmptyLeftoverOutputIsReplacedByANewJoin() {
         val j = job()
+        j.note.writeText("")
         j.output.writeText("")
         val told = Told()
         assertEquals(MuxOutcome.JOINED, MuxRunner.run(j, writeOutput, told::finish))
@@ -233,6 +274,7 @@ class MuxJobsTest {
 
     @Test fun ifRustCannotBeToldAFileFromBeforeTheRestartIsKept() {
         val j = job()
+        j.note.writeText("")
         j.output.writeText("joined earlier")
         val told = Told().also { it.accept = false }
         assertEquals(MuxOutcome.NOT_REPORTED, MuxRunner.run(j, writeOutput, told::finish))
@@ -437,6 +479,7 @@ class MuxJobsTest {
 
     @Test fun aFinishedFileIsReportedHoweverOftenMaglevClosed() {
         val j = job()
+        j.note.writeText("")
         j.output.writeText("joined earlier")
         val phone = Phone()
         phone.disk = JoinMarks(crashes = mapOf("a" to JoinTries.MAX))
@@ -462,7 +505,7 @@ class MuxJobsTest {
         assertEquals(1, jobs.size)
         assertTrue(jobs[0].extractAudio)
         assertEquals(File("/dl", "clip.m4a.part"), jobs[0].source)
-        assertEquals(File("/dl", "clip.m4a"), jobs[0].output)
+        assertEquals(File("/dl", ".maglev-joined-e"), jobs[0].output)
     }
 
     @Test fun extractAudioWritesOutputAndReportsOk() {
@@ -498,6 +541,7 @@ class MuxJobsTest {
         assertFalse(j.output.exists())
 
         // Simulate restart after output was written before Rust heard about it.
+        j.note.writeText("")
         j.output.writeText("extracted earlier")
         var ran = false
         val okRes = MuxRunner.run(j, { _, _, _ -> }, told::finish, extract = { _, _ -> ran = true })

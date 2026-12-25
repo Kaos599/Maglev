@@ -463,7 +463,7 @@ object StreamMuxer {
             // The last step writes the save folder's copy itself, in the same large writes; without it, a plain copy.
             if (finish == null || !finishSafely(finish, work, tmp)) copyDurably(work, tmp)
             work.delete()
-            if (!tmp.renameTo(output)) throw MuxException(moveMsg)
+            if (!place(tmp, output)) throw MuxException(moveMsg)
             return JoinReport("app storage", "save folder is shared storage", t1 - t0, SystemClock.elapsedRealtime() - t1, bytes)
         } catch (e: MuxException) {
             work.delete()
@@ -474,6 +474,17 @@ object StreamMuxer {
             tmp.delete()
             throw failureFor(t, stage).also { logFailure(t, stage) }
         }
+    }
+
+    /**
+     * Renames [tmp] to [output]. The look at the name before the join is minutes old, so the name is claimed first in one step
+     * that fails if anything took it meanwhile: the rename only ever replaces our own empty placeholder, as in Mp3Route.
+     */
+    private fun place(tmp: File, output: File): Boolean {
+        if (!output.createNewFile()) throw MuxException(M4aRoute.NAME_TAKEN)
+        if (tmp.renameTo(output)) return true
+        output.delete()
+        return false
     }
 
     /** Copies [from] to [to] in large writes and syncs it, so a rename after this never shows an empty file. */
@@ -522,13 +533,13 @@ object StreamMuxer {
             // The finished copy takes the name only once it is whole; the plain join is kept until then, and is the
             // result whenever the step gives up.
             if (finish != null && finishSafely(finish, tmp, finished)) {
-                if (finished.renameTo(output)) {
+                if (place(finished, output)) {
                     tmp.delete()
                     return
                 }
                 finished.delete()
             }
-            if (!tmp.renameTo(output)) throw MuxException(moveMsg)
+            if (!place(tmp, output)) throw MuxException(moveMsg)
         } catch (e: MuxException) {
             tmp.delete()
             finished.delete()
