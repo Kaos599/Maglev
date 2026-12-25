@@ -7754,12 +7754,17 @@ def own_list(run):
         page = AdPage(run, '/lane-ac-list.html', 'Lane list', tuple(scripts.values()))
         asked = []
         for host in scripts:
-            run.server.routes['/lane-ac-%s.js' % host.split('.')[0]] = lambda h, query, host=host: asked.append((time.time(), host)) or (200, [('Content-Type', 'text/javascript'), FRESH], b'window.lane=1')
+            run.server.routes['/lane-ac-%s.js' % host.split('.')[0]] = lambda h, query, host=host: asked.append((time.time(), host, h.path.partition('?')[2])) or (200, [('Content-Type', 'text/javascript'), FRESH], b'window.lane=1')
 
         def through():
             since = visit(run, page.url)
             page.loaded(run, since)
-            return {host for t, host in list(asked) if t >= since}
+            got = [a for a in list(asked) if a[0] >= since]
+            # Maglev loads the tabs that are open again too, so a script that gets through can be another tab's. The number
+            # in its address says which load of the page asked for it.
+            loads = ['load %d of the page after %.2f s' % (n, t - since) for n, (t, path) in enumerate(list(page.asks), 1) if path == page.path and t >= since]
+            through.told = '; '.join(loads + ['%s for load %s after %.2f s' % (host, n, t - since) for t, host, n in got])
+            return {host for _, host, _ in got}
         if through() != {AD_ONE, AD_TWO}:
             raise Skipped('this image does not find the made-up names, so nothing served here can be told apart')
         lists_page(p)
@@ -7778,7 +7783,7 @@ def own_list(run):
         run.check(True, 'an added list is downloaded and in use')
         p.scroll_to(re.compile('^%s$' % re.escape(lists.shown(LIST_HOST))), PKG)
         picture(run, 'ac-list-on', 'Filter lists with an added list that is on')
-        run.check(through() == {AD_TWO}, 'its rule blocks at the next page, and nothing else is blocked')
+        run.check(through() == {AD_TWO}, 'its rule blocks at the next page, and nothing else is blocked', through.told)
         updates(run, lists, through)
         missing_list(run, lists)
     finally:
@@ -7796,13 +7801,13 @@ def updates(run, lists, through):
     lists.hosts.append(AD_TWO)
     update_now(run)
     p.wait(lambda: (filter_state(p) or {}).get('gen') not in (None, old), 60, 'engine with the new version', every=2)
-    run.check(through() == set(), 'Update now takes a new version into use')
+    run.check(through() == set(), 'Update now takes a new version into use', through.told)
     lists.status = 503
     update_now(run)
     swipes(p, 12, down=False)  # what failed is told at the top
     run.check(p.offered("Couldn't update 1 list", 30), 'a list that fails is named by Update now')
     picture(run, 'ac-update-failed', 'Filter lists after an update that failed')
-    run.check(through() == set(), 'and blocking goes on with the copy on the phone')
+    run.check(through() == set(), 'and blocking goes on with the copy on the phone', through.told)
     lists.status = 200
 
 
