@@ -3026,7 +3026,8 @@ def unfinished_transfers(run, had):
         run.left_out = True
         run.note('the torrent goes into the update without data: %s; the peer sent %d bytes' % (e, seeder.sent_since(0)))
     p.action('transfer', {'id': row['id'], 'op': 'pause'})
-    p.wait_row(lambda d: d['state'] == 'paused', 30, 'pause of the torrent', id=row['id'])
+    # A torrent's state is in capitals.
+    p.wait_row(lambda d: d['state'].lower() == 'paused', 30, 'pause of the torrent', id=row['id'])
 
     had['later'] = f = s.add('lane-r-later.bin', 2 * MB)
     p.action('add_links', {'urls': [s.url(f)], 'paused': True})
@@ -3192,7 +3193,7 @@ def torrent_goes_on(run, had):
     at_transfers(p)
     p.action('transfer', {'id': had['rows'][f.name]['id'], 'op': 'resume'})
     try:
-        p.wait_row(lambda d: d['progressBytes'] == f.size and d['state'] != 'paused', 150, 'whole torrent', name=f.name)
+        p.wait_row(lambda d: d['progressBytes'] == f.size and d['state'].lower() != 'paused', 150, 'whole torrent', name=f.name)
     except Failed as e:
         if held:
             raise
