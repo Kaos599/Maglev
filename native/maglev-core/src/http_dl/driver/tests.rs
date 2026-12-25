@@ -2168,3 +2168,62 @@ fn post_photo_preserves_unmarked_names_and_unknown_types() {
     rec.page_url = None;
     assert_eq!(proposed(&rec, Some("image/png")), "Garden.jpeg");
 }
+
+/// With one download at once, the next one starts when the one before it ends. No engine runs here, so nothing but the
+/// end itself can start it: waiting for the engine's pass costs every small file of a long list up to a second.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_download_that_ends_gives_its_slot_to_the_next_one_at_once() {
+    use std::sync::atomic::AtomicUsize;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let dir = tmp("next-in-line");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (open, most) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+    let (open2, most2) = (open.clone(), most.clone());
+    tokio::spawn(async move {
+        while let Ok((mut s, _)) = listener.accept().await {
+            let (open, most) = (open2.clone(), most2.clone());
+            tokio::spawn(async move {
+                let mut head = Vec::new();
+                let mut b = [0u8; 1024];
+                while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match s.read(&mut b).await {
+                        Ok(n) if n > 0 => head.extend_from_slice(&b[..n]),
+                        _ => return,
+                    }
+                }
+                let head = String::from_utf8_lossy(&head).to_ascii_lowercase();
+                let body = vec![head.split(' ').nth(1).and_then(|p| p.bytes().nth(2)).unwrap_or(0); 5000];
+                if head.contains("bytes=0-0") {
+                    let _ = s.write_all(b"HTTP/1.1 206 OK\r\nContent-Range: bytes 0-0/5000\r\nETag: \"v\"\r\nContent-Type: application/octet-stream\r\nContent-Length: 1\r\nConnection: close\r\n\r\n").await;
+                    let _ = s.write_all(&body[..1]).await;
+                    return;
+                }
+                most.fetch_max(open.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                open.fetch_sub(1, Ordering::SeqCst);
+                let _ = s.write_all(b"HTTP/1.1 200 OK\r\nETag: \"v\"\r\nContent-Type: application/octet-stream\r\nContent-Length: 5000\r\nConnection: close\r\n\r\n").await;
+                let _ = s.write_all(&body).await;
+            });
+        }
+    });
+    let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, vec![]);
+    d.set_max_active(1);
+    for i in 0..4 {
+        d.add(&format!("http://127.0.0.1:{port}/f{i}.bin"), "{}").unwrap();
+    }
+    let t0 = Instant::now();
+    loop {
+        let left = d.inner.lock().records.values().filter(|r| r.state != State::Finished).count();
+        if left == 0 {
+            break;
+        }
+        assert!(t0.elapsed() < Duration::from_secs(20), "{left} of 4 never started");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(most.load(Ordering::SeqCst), 1, "more than one download at once");
+    for i in 0..4u8 {
+        assert_eq!(std::fs::read(dir.join(format!("f{i}.bin"))).unwrap(), vec![b'0' + i; 5000]);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

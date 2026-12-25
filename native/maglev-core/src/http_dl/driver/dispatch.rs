@@ -197,12 +197,16 @@ impl Downloads {
     pub(super) fn start_task(self: &Arc<Self>, live: &mut Live, id: &str, probe: bool) {
         let (me, id, turn) = (self.clone(), id.to_string(), live.turn.clone());
         let jh = self.handle.spawn(async move {
-            let _turn = turn.lock().await;
+            let held = turn.lock().await;
             if probe {
-                me.run_probe(id).await
-            } else {
-                me.transfer(id).await
+                me.run_probe(id).await;
+                return;
             }
+            me.clone().transfer(id).await;
+            drop(held);
+            // Its slot is free now, so the next waiting download starts here and not at the engine's next pass, up to a
+            // second later. On the blocking pool, like that pass, which reads the free space.
+            tokio::task::spawn_blocking(move || me.pump());
         });
         if let Some(old) = live.task.replace(jh) {
             old.abort();
