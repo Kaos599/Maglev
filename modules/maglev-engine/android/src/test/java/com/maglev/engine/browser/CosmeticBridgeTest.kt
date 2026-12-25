@@ -13,6 +13,7 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -216,6 +217,21 @@ class CosmeticBridgeTest {
         assertFalse(page.has("script_calls"))
         assertEquals("run()", page.getString("script"))
         assertTrue(CosmeticBridge.worldReply(a, startScript = true).has("script_calls"))
+    }
+
+    // A page with dozens of blank ad frames asks for the same answer in each one.
+    @Test fun theStartScriptsAnswerIsWrittenOnceForAllFramesWithOneAddress() {
+        val cache = CosmeticCache(maxSize = 4, maxChars = 10_000L)
+        val json = JSONObject().put("generichide", true).put("script", "run()").put("script_calls", calls("removeAttr")).toString()
+        val first = CosmeticBridge.startAnswer(json, cache, 1L, address)
+        assertFalse(JSONObject(first).has("script_calls"))
+        assertEquals("run()", JSONObject(first).getString("script"))
+        assertSame(first, CosmeticBridge.startAnswer(json, cache, 1L, address))
+        assertNull("not taken for the whole answer, which the isolated world gets", cache.get(1L, address))
+        // Most sites have no such calls, and their answer is kept already.
+        val plain = JSONObject().put("generichide", true).toString()
+        assertSame(plain, CosmeticBridge.startAnswer(plain, cache, 1L, "https://news.example/"))
+        assertEquals(1, cache.size())
     }
 
     private fun callsSent(given: Boolean, refused: Boolean = false, startScript: Boolean = true, script: Boolean = true): List<String> {

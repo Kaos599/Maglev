@@ -178,6 +178,7 @@ class CosmeticBridge(
             stylesGiven = cache.given.has(serial, key),
             notYet = reply == null,
             scriptsRefused = cache.given.wasRefused(serial, key),
+            start = if (bucket == LookupBucket.URL && reply != null) startAnswer(reply, cache, serial, key) else null,
         )
     }
 
@@ -385,13 +386,28 @@ class CosmeticBridge(
         /**
          * What the start script gets for [a]. A page can spend the allowance itself and then open an address of its own that
          * was never looked up: its sockets must still be asked about there. The page's world has the scriptlets themselves, so
-         * it doesn't get the calls the isolated world runs. Few pages have any, so few answers are read and written again.
+         * it doesn't get the calls the isolated world runs.
          */
         internal fun startReply(a: UrlAnswer): String = when {
             a.notYet -> CHECKS_ONLY
-            "\"script_calls\"" !in a.json -> a.json
-            else -> JSONObject(a.json).apply { remove("script_calls") }.toString()
+            else -> a.start ?: withoutCalls(a.json)
         }
+
+        /**
+         * [reply] as the start script gets it. Every blank frame of a page asks for the same one again, up to 256 KB of it, so
+         * it is written once and kept in [cache] beside the whole answer.
+         */
+        internal fun startAnswer(reply: String, cache: CosmeticCache, serial: Long, key: String): String {
+            if (!hasCalls(reply)) return reply
+            // No address begins like this, so it is never taken for the answer itself.
+            val own = "start $key"
+            return cache.get(serial, own) ?: withoutCalls(reply).also { cache.put(serial, own, it) }
+        }
+
+        private fun hasCalls(reply: String): Boolean = "\"script_calls\"" in reply
+
+        private fun withoutCalls(reply: String): String =
+            if (hasCalls(reply)) JSONObject(reply).apply { remove("script_calls") }.toString() else reply
 
         /**
          * What the isolated world is sent for [a]. Without the scriptlets, which only work in the page's own world. The styles
@@ -428,13 +444,14 @@ class CosmeticBridge(
 /**
  * The answer for one address. [stylesGiven]: the start script got it too, from the same engine. [notYet]: [json] is empty
  * only because nothing could be looked up at that moment: no allowance left, no engine, or no page in the view.
- * [scriptsRefused]: the page's policy let none of its scriptlets run.
+ * [scriptsRefused]: the page's policy let none of its scriptlets run. [start]: [json] as the start script gets it.
  */
 internal class UrlAnswer(
     val json: String,
     val stylesGiven: Boolean,
     val notYet: Boolean,
     val scriptsRefused: Boolean = false,
+    val start: String? = null,
 ) {
     companion object {
         val NONE = UrlAnswer(CosmeticBridge.EMPTY, stylesGiven = false, notYet = false)
