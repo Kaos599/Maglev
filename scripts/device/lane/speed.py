@@ -21,7 +21,9 @@ from lane import KB, MB, PKG, MAIN, SAVE_DIR, Failed, Lost  # noqa: E402
 
 OLD, NEW = '1.7', '1.8'
 SLOW, VERY_SLOW = 16.7, 50.0  # ms: a frame over these missed one refresh at 60 Hz, or three
-GAP = 1.0  # s without a frame that ends the burst a tap started; longer than half a cursor blink
+# s without a frame that ends the burst a tap started. Longer than half a cursor blink, and shorter than the second or so a
+# new page stands still before Android fades its scroll bar out: that fade is not the app at work.
+GAP = 0.7
 MIN_ROUNDS_FOR_A_VERDICT = 3
 TABS = ('Search', 'Browser', 'Feeds', 'Assistant', 'Settings', 'Transfers')
 FILES_ON_PAGE = (300, 1000)
@@ -53,7 +55,8 @@ def parse_framestats(text):
             flags, start, end = int(row['Flags']), int(row['IntendedVsync']), int(row['FrameCompleted'])
         except (KeyError, ValueError):
             continue
-        if not flags & 8 and 0 < start < end < 2 ** 62:
+        # Android can list a frame before it is done, with whatever its last field held: years, at times. No frame takes a minute.
+        if not flags & 8 and 0 < start < end < start + 60 * 10 ** 9:
             frames[start] = end
     return sorted(frames.items())
 
@@ -444,7 +447,8 @@ def add_tap(res, what, frames, t0, changing):
         # A screen that never stands still has no last changed frame to time.
         res.note('%s: the screen was still changing after 15 s, so there is no time for it' % what)
     else:
-        res.add(what + ': tap to last changed frame', round((end - t0) / 1e6), 'ms')
+        # until_ms counts everything, a scroll bar that fades out as well, so the gap above can be checked.
+        res.add(what + ': tap to last changed frame', round((end - t0) / 1e6), 'ms', until_ms=round((max(e for _, e in frames) - t0) / 1e6))
     res.add(what + ': longest frame', numbers['longest_ms'], 'ms', table=False, durations_ms=durations)
     for key, label in (('slow16', 'frames over 16.7 ms'), ('slow50', 'frames over 50 ms')):
         res.add('%s: %s' % (what, label), numbers[key], 'frames', table=False, of=numbers['frames'])
