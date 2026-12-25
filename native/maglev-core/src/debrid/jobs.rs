@@ -900,16 +900,16 @@ impl DebridJobs {
                         retained.push(receipt);
                     }
                 }
-                // The service said this transfer is gone, so an older record of it must not be picked up again. With no
-                // files read yet its own list said so, and the record goes. A file it no longer hands out says nothing
-                // about the rest, so then the record stays on show.
+                // The service said this transfer is gone, so an older record of it must not be picked up again. When its
+                // own list said so, the record goes. A file it no longer hands out says nothing about the transfer, so
+                // then the record stays on show.
                 if !j.still_on_service && j.service_id.is_some() && j.error.as_ref().is_some_and(|e| e.code == "DEBRID_GONE") {
                     let owner = Self::job_owner(j);
-                    let listed = j.files.is_empty();
+                    let transfer_gone = j.transfer_gone;
                     retained.retain_mut(|c| {
                         let same = c.service_id == j.service_id && c.account_id.as_deref() == owner;
                         c.spent |= same;
-                        !(same && listed)
+                        !(same && transfer_gone)
                     });
                 }
                 // A create that may still land on this account keeps its minute.
@@ -1139,6 +1139,15 @@ impl DebridJobs {
     /// account or a refused network is a question; everything else is the job's reason to stop. `sent` is never touched
     /// here: only the add itself can prove that nothing was added (`on_add_error`).
     pub fn on_error(&self, id: &str, e: DebridError, now_ms: i64, used: Option<&Token>) {
+        self.settle_error(id, e, now_ms, used, false);
+    }
+
+    /// A failed status call. It reads the account's own list, so `Gone` here is about the transfer itself.
+    fn on_status_error(&self, id: &str, e: DebridError, now_ms: i64, tok: &Token) {
+        self.settle_error(id, e, now_ms, Some(tok), true);
+    }
+
+    fn settle_error(&self, id: &str, e: DebridError, now_ms: i64, used: Option<&Token>, from_list: bool) {
         let svc = e.service;
         let mut je = job_error(&e);
         if e.code == DebridCode::SignIn {
@@ -1176,7 +1185,9 @@ impl DebridJobs {
                 }
             }
             _ => {
-                j.apply(Event::Fail(je), pol);
+                if j.apply(Event::Fail(je), pol) {
+                    j.transfer_gone = from_list && e.code == DebridCode::Gone;
+                }
             }
         });
     }
@@ -1786,7 +1797,11 @@ impl DebridJobs {
                 self.ok_call(&job.id, &tok);
                 self.on_error(&job.id, DebridError::new(job.service, code, None, None), now, Some(&tok));
             }
-            Err(e) => self.on_error(&job.id, e, now, Some(&tok)),
+            Ok(Status::FilesGone) => {
+                self.ok_call(&job.id, &tok);
+                self.on_error(&job.id, DebridError::new(job.service, DebridCode::Gone, None, None), now, Some(&tok));
+            }
+            Err(e) => self.on_status_error(&job.id, e, now, &tok),
         }
     }
 
@@ -1903,7 +1918,8 @@ impl DebridJobs {
                 }
                 Ok(Status::Working { .. }) | Ok(Status::NeedsSelection { .. }) => {}
                 Ok(Status::Failed(code)) => self.on_error(&job.id, DebridError::new(job.service, code, None, None), now, Some(&tok)),
-                Err(e) => self.on_error(&job.id, e, now, Some(&tok)),
+                Ok(Status::FilesGone) => self.on_error(&job.id, DebridError::new(job.service, DebridCode::Gone, None, None), now, Some(&tok)),
+                Err(e) => self.on_status_error(&job.id, e, now, &tok),
             }
             return;
         }
@@ -3679,6 +3695,53 @@ mod tests {
         ticks(&r, 2).await;
         assert_eq!(only_job(&r).service_id.as_deref(), Some("second"));
         assert_eq!(r.jobs.snapshots(1)[0]["still_on_service"], true);
+    }
+
+    // The account's list still has the transfer, but its file or folder was deleted. Only a transfer that is missing from
+    // that list is gone.
+    #[tokio::test]
+    async fn a_listed_transfer_without_its_files_stays_on_show_after_send_again() {
+        let svc = Service::Premiumize;
+        let not_found = r#"{"status":"error","code":"not_found"}"#;
+        let listed = |field: &str| format!(r#"{{"status":"success","transfers":[{{"id":"t","status":"finished","{field}":"x"}}]}}"#);
+        for phase in [Phase::Cloud, Phase::Ready] {
+            for (list, files, left) in [
+                (listed("file_id"), "premiumize.item_details", 1),
+                (listed("folder_id"), "premiumize.folder_list", 1),
+                (PM_EMPTY.to_string(), "", 0),
+            ] {
+                let r = rig("pm-files-gone");
+                r.jobs.restore_account(svc, KEY, "101").unwrap();
+                let id = r.jobs.add(MAGNET, svc, AddOptions { approved: true, ..Default::default() }, 100).unwrap();
+                r.jobs.with(&id, |j, _| {
+                    j.phase = phase;
+                    j.service_id = Some("t".into());
+                    j.premiumize_account = Some("101".into());
+                    j.retained_copies = vec![super::super::machine::RetainedCopy { account_id: Some("101".into()), service_id: Some("t".into()), spent: false }];
+                });
+                r.net.on("premiumize.account", PM_A);
+                r.net.on("premiumize.transfer_list", &list);
+                if left == 1 { r.net.on(files, not_found); }
+                ticks(&r, 1).await;
+                assert_eq!(only_job(&r).error.unwrap().code, "DEBRID_GONE", "{phase:?} {files}");
+                // What the list said outlives a restart.
+                let r = rig_in(r.dir, Settings::default());
+                r.jobs.restore_account(svc, KEY, "101").unwrap();
+                r.jobs.resend(&id).unwrap();
+                assert_eq!(r.jobs.snapshots(1)[0]["still_on_service"], left == 1, "{phase:?} {files}");
+                assert_eq!(r.jobs.account_states().iter().find(|a| a["service"] == "premiumize").unwrap()["still_on_service"], left);
+                // The transfer has nothing to give, so it is not picked up again.
+                r.net.on("premiumize.cache_check", PM_MISS);
+                ticks(&r, 1).await;
+                r.jobs.approve(&id).unwrap();
+                r.net.on("premiumize.account", PM_A);
+                r.net.on("premiumize.transfer_list", &list);
+                r.net.on("premiumize.transfer_create", r#"{"status":"success","id":"second"}"#);
+                ticks(&r, 2).await;
+                assert_eq!(only_job(&r).service_id.as_deref(), Some("second"), "{phase:?} {files}");
+                assert_eq!(r.net.count("premiumize.transfer_delete"), 0);
+            }
+        }
     }
 
     #[tokio::test]

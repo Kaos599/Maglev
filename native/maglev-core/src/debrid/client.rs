@@ -119,6 +119,9 @@ pub enum Status {
     /// Real-Debrid waits for someone to pick the files. Maglev picks for a copy it added (`select_all`); a copy the user
     /// had is theirs to pick.
     NeedsSelection { name: String, size: u64 },
+    /// The account's list still has the transfer, but its file or folder was deleted. An error with `Gone` instead says
+    /// that the transfer itself is no longer there.
+    FilesGone,
     Failed(DebridCode),
 }
 
@@ -882,7 +885,10 @@ impl Client {
                         Ok(Status::Working { progress: t.progress, no_peers: false, name: t.name, size: 0 })
                     }
                     premiumize::Phase::Ready => {
-                        let files = self.premiumize_files(key, &t).await?;
+                        let files = match self.premiumize_files(key, &t).await {
+                            Err(e) if e.code == DebridCode::Gone => return Ok(Status::FilesGone),
+                            files => files?,
+                        };
                         let size = files.iter().map(|f| f.size).sum();
                         Ok(Status::Ready { files, name: t.name, size, held_back: 0 })
                     }

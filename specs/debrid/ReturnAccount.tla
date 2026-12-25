@@ -36,9 +36,11 @@ Add ==
        ELSE /\ step' = (IF receipt = "id" THEN "using" ELSE "stopped")
             /\ UNCHANGED second
   /\ UNCHANGED <<receipt, first, seenGone>>
+\* The list still has a transfer whose file was deleted, so that one is not gone.
 Poll ==
   /\ step = "using"
-  /\ step' = (IF first = "none" THEN "gone" ELSE "linking") /\ seenGone' = (first = "none")
+  /\ LET missing == first = "none" \/ (Design = "fileIsGone" /\ first = "noFile")
+     IN step' = (IF missing THEN "gone" ELSE "linking") /\ seenGone' = missing
   /\ UNCHANGED <<receipt, first, second>>
 GetLink ==
   /\ step = "linking" /\ step' = (IF first = "whole" THEN "done" ELSE "linkGone")

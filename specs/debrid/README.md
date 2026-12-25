@@ -806,11 +806,15 @@ account is stopped by a sign-in to another. The user returns to the first
 account and taps Send again. Add is `DebridJobs::reuse_earlier_transfer`: a kept
 ID is used again, and a create with no answer stops the job. SendAgainAfterGone
 is `DebridJobs::resend`, which drops the receipt once the account's own list says
-the transfer is gone. SendAgainAfterLinkGone is the same call after only a file's
-link was refused as gone: the receipt stays on show, marked `spent`, and a new
+the transfer is gone (`Job.transfer_gone`, set by `on_status_error`).
+SendAgainAfterLinkGone is the same call after only a file is gone, whether its
+link was refused or a listed transfer's file or folder is missing
+(`Status::FilesGone`): the receipt stays on show, marked `spent`, and a new
 transfer starts. forget creates a second transfer. keepGone returns to the
-missing transfer forever. dropOnLink hides what is left on the account. See
-premiumize_returning_to_an_account_never_creates_a_second_transfer and
+missing transfer forever. dropOnLink hides what is left on the account, and so
+does fileIsGone, which reads a missing file as a missing transfer. See
+premiumize_returning_to_an_account_never_creates_a_second_transfer,
+a_listed_transfer_without_its_files_stays_on_show_after_send_again and
 send_again_after_a_refused_link_still_shows_what_is_left_on_the_account.
 
 ### Removal receipts
