@@ -473,6 +473,14 @@ class Phone:
             f.seek(offset)
             return words.encode() in f.read()
 
+    def killed_with_play_services(self, offset):
+        """The log line of Android stopping Maglev because Play services went away while Maglev had its fonts open. Play
+        services does that when it updates itself soon after a first start, whatever the app does."""
+        with open(self.logcat_path, 'rb') as f:
+            f.seek(offset)
+            said = re.search(rb'Killing \d+:%s/[^\n]*depends on provider com\.google\.android\.gms/[^\n]* in dying proc com\.google\.android\.gms[^\n]*' % re.escape(PKG.encode()), f.read())
+        return said and said[0].decode('utf-8', 'replace').strip()
+
     def most_memory_since(self, offset):
         """The most Java memory Maglev still used after a collection, in MB. Phones allow an app 128 MB and up."""
         with open(self.logcat_path, 'rb') as f:
@@ -964,16 +972,26 @@ class Run:
 
     def part(self, name, work, *args):
         """One part of a scenario. When it breaks, the failure is kept and the next part starts from a fresh app. A part
-        this Android can't do leaves out only itself, and the scenario says so."""
-        try:
-            work(self, *args)
-        except Skipped as e:
-            self.left_out = True
-            self.note('%s, not tested: %s' % (name, e))
-        except Lost:
-            raise
-        except Exception as e:
-            self.broke(name, e)
+        this Android can't do leaves out only itself, and the scenario says so. A part Android itself cut short, with Play
+        services, is done once more; what its first try had already found wrong stays."""
+        p = self.phone
+        for first in (True, False):
+            since = os.path.getsize(p.logcat_path)
+            try:
+                work(self, *args)
+            except Skipped as e:
+                self.left_out = True
+                self.note('%s, not tested: %s' % (name, e))
+            except Lost:
+                raise
+            except Exception as e:
+                killed = first and not p.lost() and p.killed_with_play_services(since)
+                if killed:
+                    self.note('%s, done once more, since Android stopped Maglev along with Play services: %s; the first try ended with: %s' % (name, killed, e))
+                    p.sh('am force-stop ' + PKG)
+                    continue
+                self.broke(name, e)
+            return
 
     def broke(self, name, e):
         p = self.phone
@@ -4641,6 +4659,7 @@ class Library:
         """there: the address of the server the link leads to. A page can't send Maglev to an address of the own network or
         of the phone itself (mainFrameRefusal, "local"), so it has to be one from outside."""
         self.asked, self.wait = [], wait
+        self.body = b''  # the page the site sends with its question; many send none, and WebView treats the two differently
         run.server.routes['/lane-u/library'] = self.answer
         run.server.pages['/lane-u/links.html'] = ('text/html', one_link('Lane links', there + '/lane-u/library', 'Library'))
 
@@ -4651,7 +4670,7 @@ class Library:
         time.sleep(self.wait)
         if good:
             return 200, [HTML, FRESH], b'<!doctype html><title>Books</title><h1>Signed in</h1>'
-        return 401, [HTML, FRESH, ('WWW-Authenticate', 'Basic realm="Library"')], b''
+        return 401, [HTML, FRESH, ('WWW-Authenticate', 'Basic realm="Library"')], self.body
 
 
 def fill_sign_in(p, password):
@@ -4667,17 +4686,26 @@ def sign_in_from_another_site(run, there):
     p, area = run.phone, re.compile('^Area: Library')
     if not p.build_says('This connection is not secure. Others may see your password.'):
         raise Skipped('this build does not ask for a sign-in')
-    lib, asked = Library(run, there), 0
-    for n in range(1, 6):
+    lib = Library(run, there)
+
+    def follow_the_link():
+        """Whether the question came, and how often the site was asked for its page: twice is once for the link and once more
+        by Maglev, after the site's answer took the place of the page with the link."""
         clean_start(p)  # WebView remembers a sign-in until the app stops
         p.open_page(run.server.base + '/lane-u/links.html', 0)
         before = len(lib.asked)
         tap_middle(p, lambda: len(lib.asked) > before, 'request for the library')
-        if p.offered(area, 15):
-            asked += 1
-            if n < 5:
-                p.tap('Cancel')
-    run.check(asked == 5, 'a link from another site to a page with a sign-in asks each time', '%d of 5' % asked)
+        return bool(p.offered(area, 15)), len(lib.asked) - before
+    lib.body = b'<!doctype html><title>Members</title><h1>Members only</h1>'
+    came, requests = follow_the_link()
+    run.check(came, 'a link from another site to a page with a sign-in asks when the site sends a page of its own with it', '%d requests' % requests)
+    lib.body, tries = b'', []
+    for _ in range(5):
+        if p.find(area):
+            p.tap('Cancel')
+        tries.append(follow_the_link())
+    run.check(all(came for came, _ in tries), 'a link from another site to a page with a sign-in asks each time',
+              '%d of 5, requests per try: %s' % (sum(came for came, _ in tries), [n for _, n in tries]))
     if not p.find(area):
         raise Failed('without the question there is nothing to fill in')
     picture(run, 'u-sign-in', 'the question of a site that wants a sign-in first')
@@ -4698,8 +4726,13 @@ def leave_before_the_sign_in(run, there):
     if not p.build_says('This connection is not secure. Others may see your password.'):
         raise Skipped('this build does not ask for a sign-in')
     lib = Library(run, there, wait=6)
+    # Back leaves the browser from the first page of a tab, also while the next one is on its way. So this tab gets one more.
+    start, links = '/lane-u/start.html', '/lane-u/links.html'
+    run.server.pages[start] = ('text/html', one_link('Lane start', run.server.base + links, 'Links'))
     clean_start(p)
-    p.open_page(run.server.base + '/lane-u/links.html', 0)
+    p.open_page(run.server.base + start, 0)
+    before = len(run.server.hits)
+    tap_middle(p, lambda: any(path == links for path, _ in run.server.hits[before:]), 'request for the page of links')
     tap_middle(p, lambda: lib.asked, 'request for the library')
     p.sh('input keyevent KEYCODE_BACK')
     time.sleep(15)
