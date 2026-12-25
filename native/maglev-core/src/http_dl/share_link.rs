@@ -750,11 +750,11 @@ fn is_drive_host(host: &str) -> bool {
 fn hop_cookie(given: Option<&CookiePicker>, link: &ShareLink, jar: &Jar, url: &Url) -> Option<String> {
     let host = url.host_str().unwrap_or("").to_ascii_lowercase();
     let own = given.and_then(|p| {
-        if let Some(v) = p.for_host(&host) {
+        if let Some(v) = p.for_url(url) {
             return v.to_str().ok().map(str::to_string);
         }
         let drive = matches!(link, ShareLink::DriveFile(..)) && is_drive_host(&host) && is_drive_host(&p.link_host);
-        if drive {
+        if drive && (url.scheme() == "https" || !p.link_https) {
             p.link_cookie.clone()
         } else {
             None

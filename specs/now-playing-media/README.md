@@ -1,6 +1,6 @@
 # What plays now
 
-The browser's Files tray marks the row whose file plays on the page. A page can hold players in several frames, change its address without loading again, and fetch many playlists and segments for one video. The model checks that the mark sits on a file that really plays, stays there while it plays, and goes when it stops.
+The browser's Found list marks the row whose file plays on the page. A page can hold players in several frames, change its address without loading again, and fetch many playlists and segments for one video. The model checks that the mark sits on a file that really plays, stays there while it plays, and goes when it stops.
 
 Check it:
 

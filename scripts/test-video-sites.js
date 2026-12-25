@@ -330,6 +330,25 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   // A site that keeps programs out with a check page (Bandcamp's "Client Challenge") answers a second read the same way:
   // the card ends on Close with the browser second, never a Try again that can only fail again, and it's never blamed on an old reader.
   check('a site blocking the reader ends on Close with the browser second, never Try again', V.videoSiteErrorAction('SITE_BLOCKS_READER').primary === 'close' && V.videoSiteErrorAction('SITE_BLOCKS_READER').secondary === 'browser' && /isn't letting Maglev read this page/.test(M.SITE_BLOCKS_READER) && !/video|try again/i.test(M.SITE_BLOCKS_READER));
+  {
+    // Open in another app (#741): only beside Try again on a read that failed, never where Maglev knows why.
+    check('Open in another app shows only where a failed read also offers Try again and the browser',
+      ['SITE_FAILED', 'READ_TIMEOUT', undefined, '???'].every((c) => V.offersOtherApps(c)) &&
+        ['SITE_PROTECTED', 'SITE_NEEDS_LOGIN', 'SITE_UNAVAILABLE', 'SITE_BLOCKS_READER', 'STREAM_LIVE', 'NETWORK', 'LAN_ADDRESS'].every((c) => !V.offersOtherApps(c)));
+    const failed = read('components/videoSites/VideoReadFailed.tsx');
+    const order = ['{C.openElsewhere}', `{"Open in Maglev's browser"}`, '{C.tryAgain}'].map((label) => failed.indexOf(`label=${label}`));
+    check('Open in another app sits above the browser, Try again stays the main button at the bottom',
+      order.every((at, i) => at > 0 && (i === 0 || at > order[i - 1])) && (failed.match(/variant="secondary"/g) || []).length === 2, order.join());
+    check('Download options and Add a link both show it for a failed read',
+      ['app/download-options.tsx', 'app/add-download.tsx'].every((p) => /offersOtherApps\([\s\S]{0,400}<VideoReadFailed/.test(read(p))));
+    const apps = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/LinkToApps.kt');
+    check('the share sheet gets the link and nothing else',
+      (apps.match(/putExtra\(/g) || []).length === 2 && /putExtra\(Intent\.EXTRA_TEXT, link\)/.test(apps) && !/cookie|referer|user-?agent/i.test(apps.replace(/\/\*[\s\S]*?\*\//g, '')));
+    check('Maglev is left out of the choices, and no other app gives an answer instead of an empty sheet',
+      /putExtra\(Intent\.EXTRA_EXCLUDE_COMPONENTS, own/.test(apps) && /it\.packageName == context\.packageName/.test(apps) && /if \(others\.isEmpty\(\)\) return NO_APP/.test(apps));
+    check('Android lets Maglev see which apps take a shared link',
+      /<queries>[\s\S]*android\.intent\.action\.SEND"[\s\S]*?text\/plain[\s\S]*<\/queries>/.test(read('modules/maglev-engine/android/src/main/AndroidManifest.xml')));
+  }
   check('no jargon in any message', Object.values(M).every((m) => !/yt-dlp|python|codec|format|extractor|ffmpeg/i.test(m)));
 
   // ---- wiring (source checks)
@@ -976,6 +995,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     const deps = {
       '../../utils/videoSites': V, '../../utils/videoSiteRefresh': RF,
       '../../utils/playbackSupport': {loadPlaybackSupport: async () => undefined},
+      '../../utils/signIn': await import('../utils/signIn.ts'),
       'maglev-engine': {maglevEngine: {videoSitesResolve: async link => {
         reads.push(link);
         if (videoReply) return {ok:true,json:JSON.stringify(videoReply)};
@@ -1092,7 +1112,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     check('options: Photo saves one photo as a file and a carousel through the queue, each with its place', /photos\.length === 1[\s\S]{0,300}startDownload\(p\.url, \{ pageUrl: photoPage\(url, p\.position, photos\.length\)/.test(opts) && /videoQueueStart\(\{[\s\S]{0,200}quality: all \? allQueueQuality\(videoPrefs\.streamQuality\) : 'photo'/.test(opts));
     check('options: All lists every photo and video to pick, and marks each photo in the queue', DO.postEntries(grid, 'https://www.instagram.com/p/example/', 'Garden', true).map(e => e.kind).join() === 'video,photo,photo' && opts.includes('entries: postEntries(itemTiles, url, base, all)') && /activeModeOf\(mode, choices, modeTouched\)/.test(opts) && /modeChoices\(displayed, photos\.length, videoItems\.length\)/.test(opts));
     check('queue grant: a read that used your account sends its site and the yes with the All and Photo queues, from the screen and from the card', /\.\.\.\(accountSite && accountOn \? \{ usedSite: accountSite, useAccount: true \} : \{\}\)/.test(opts) && /spec \+ mapOf\("usedSite" to askSite, "useAccount" to true\)/.test(flow) && /PlaylistQueue\.start\(app, granted\)/.test(flow));
-    check('queue names: an All video is saved under the entry title, a playlist video under the site title', /e\.optString\("kind"\) == "video"\) e\.optString\("title"\)\.ifEmpty \{ null \} else null/.test(pq) && /addOptions\(info, row, url, folder, (?:batch|tag), named = named(?:, noSite = hidden)?\)/.test(pq) && /cleanTitle\(named \?: info\.title\)/.test(read(`${KT}videosites/VideoSiteInfo.kt`)));
+    check('queue names: an All video is saved under the entry title, a playlist video under the site title', /e\.optString\("kind"\) == "video"\) e\.optString\("title"\)\.ifEmpty \{ null \} else null/.test(pq) && /addOptions\(info, row, url, folder, (?:batch|tag), named = named, noSite = hidden, account = account\)/.test(pq) && /cleanTitle\(named \?: info\.title\)/.test(read(`${KT}videosites/VideoSiteInfo.kt`)));
     check('queue retry: each entry keeps its kind from the engine to the retry request, so a retried photo stays a photo', /"kind" to \(if \(e\.has\("kind"\)\) e\.optString\("kind"\) else null\)/.test(pq) && /kind\?: 'photo' \| 'video' \| null/.test(read('modules/maglev-engine/src/MaglevEngine.types.ts')) && /url: e\.url, \.\.\.\(e\.kind === 'photo' \|\| e\.kind === 'video' \? \{ kind: e\.kind \} : \{\}\)/.test(read('app/choose-videos.tsx')));
     check('a read of a pasted link with a place that holds a photo opens the post; only a queue read fails when its video is gone', /read\.queueId != null && requestedVideoMissing\(raw, position\)/.test(vs));
     check('queue guide: the boundary guide names the photo quality and the entry kinds', read('handbook/engine-boundary.md').includes("`quality` is `photo` for a queue of one post's photos") && read('modules/maglev-engine/src/MaglevEngine.types.ts').includes("kind?: 'photo' | 'video'"));
@@ -1333,7 +1353,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('long-press on a YouTube video offers Download this video for the page, no dead-end note', ytMenu.note === null && ytMenu.items[0]?.id === 'download-page-video' && ytMenu.items[0]?.url === ytHit.pageUrl);
   const otherMenu = mh.buildMediaMenu({ ...ytHit, pageUrl: 'https://example.com/v' });
   check('other blob videos keep the files-found note', otherMenu.note === mh.mediaMenuCopy.videoBlob && !otherMenu.items.some((i) => i.id === 'download-page-video'));
-  check('browser sends the page to the add sheet', /onDownloadPage=\{\(u\) => router\.push\(\{ pathname: '\/add-download', params: \{ url: u, \.\.\.privateParam\(\) \} \}\)\}/.test(read('app/browser.tsx')));
+  check('browser sends the page to the add sheet', /onDownloadPage=\{\(u\) => router\.push\(\{ pathname: '\/add-download', params: \{ url: u, foundOn: page\?\.url \?\? '', \.\.\.privateParam\(page\?\.private\) \} \}\)\}/.test(read('app/browser.tsx')));
   {
     const br = read('app/browser.tsx');
     check('browser warms one video page\'s read after 2 s, plain, capped per site, and leaves with the page',
@@ -1399,7 +1419,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   const ytGone = dl({ id: 'ytgone' });
   check('refresh: a failed try on a listed host keeps Update (a yt-dlp update can fix it)', (R.noteRefreshFailed(ytGone), R.offersFreshLink(ytGone)));
   const hookSrc = read('components/transfers/useVideoSiteRefresh.ts');
-  check('refresh: the page is read with the default sign-in mode (never forced on or off) and a playlist on an unlisted page is not guessed at', hookSrc.includes('videoSitesResolve(readUrl, undefined, true)') && !/videoSitesResolve\([^)]*'(on|off)'/.test(hookSrc) && /!listed && \(raw\?\._type === 'playlist'/.test(hookSrc));
+  check('refresh: the page is read with the default sign-in mode (never forced on or off, and never your account for a private download) and a playlist on an unlisted page is not guessed at', hookSrc.includes('videoSitesResolve(readUrl, undefined, true, signIn)') && hookSrc.includes('const signIn = privateReadMode(null, d.stats?.noSite === true && d.stats.account !== true);') && !/videoSitesResolve\([^)]*'(on|off)'/.test(hookSrc) && /!listed && \(raw\?\._type === 'playlist'/.test(hookSrc));
   const ENGINE_KT2 = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/';
   check('mark: Kotlin addOptions (job, queue, streams) and both screens set fromRead; the browser adds do not', read(ENGINE_KT2 + 'videosites/VideoSiteInfo.kt').includes('opts["fromRead"] = true')
     && read('app/add-download.tsx').includes('fromRead: true') && read('app/download-options.tsx').includes('fromRead: true')
@@ -1674,7 +1694,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
 
     // Run the actual two Add callbacks and the error card they select. Supply only the screen and bridge edges.
     const { empty } = await import('../constants/copy.ts');
-    const { isSignInCode } = await import('../utils/signIn.ts');
+    const { isSignInCode, privateReadMode } = await import('../utils/signIn.ts');
     const { isEngineStopped } = await import('../utils/addErrorNotice.ts');
     const pageCallbacks = addReader.slice(addReader.indexOf('const readSite = useCallback('), addReader.indexOf('  // Update now:'));
     const errorCards = addReader.slice(addReader.indexOf("  if (phase === 'error' && noVideo)"), addReader.indexOf('  // ---------- Ready: a video page'));
@@ -1697,7 +1717,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
             if (key === 'Phase') phases.push(value);
           }]));
         const add = require('node:vm').runInNewContext(pageJs, {
-          ...V, ...setters, state, empty, isSignInCode, isEngineStopped, probeErrorView: DC.probeErrorView,
+          ...V, ...setters, state, empty, isSignInCode, privateReadMode, isEngineStopped, probeErrorView: DC.probeErrorView,
           token: { current: 0 }, urlRef: {}, readIdRef: {}, linkHeadersRef: {}, allowLanRef: {},
           Promise, setTimeout: readerCode === 'timeout' ? fn => setTimeout(fn, 0) : setTimeout, clearTimeout, useCallback: fn => fn, resetState() {
             Object.assign(state, { noVideo: false, notAFile: false, siteCode: null, errorView: null });

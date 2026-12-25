@@ -177,7 +177,7 @@ _Maglev for Android 全部 39 个设置界面与 245 个选项的完整索引，
 |---|---|---|
 | Hide small files in Find videos | Found files | 在已找到文件列表中隐藏小于 1 MB 的视频和音频，以及小于 50 KB 的图片。默认：开启。 |
 | Name found files after the page | Found files | 当网站给出的文件名没有意义时，以页面标题命名找到的文件。默认：开启。 |
-| Show Files button | Found files | 在网页上显示文件按钮。长按并拖动可移动它；页面的 ⋮ 菜单中也始终有“文件”。默认：开启。 |
+| Show Found button | Found files | 在网页上显示 Found 按钮。长按并拖动可移动它；页面的 ⋮ 菜单中也始终有“Found”。默认：开启。 |
 | Use https when possible | Security | 先尝试页面的安全 https 地址，再尝试普通 http 地址。默认：开启。 |
 
 ## Browser · General

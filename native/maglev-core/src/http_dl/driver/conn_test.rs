@@ -207,7 +207,7 @@ impl Downloads {
             headers.push(("Origin".into(), v.clone()));
         }
         if let Some(v) = link.cookie_for_url(clean.as_str()) {
-            headers.push(("Cookie".into(), v.to_string()));
+            headers.push(("Cookie".into(), v));
         }
         // A value reqwest won't send (a control character, say) is reported by name and left out for all four clients.
         let (headers, refused): (Vec<_>, Vec<_>) = headers.into_iter().partition(|(_, v)| HeaderValue::from_str(v).is_ok());

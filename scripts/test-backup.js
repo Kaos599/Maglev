@@ -54,7 +54,7 @@ async function main() {
     'maglev.assistant.prefs.v1': { presetId: 'openrouter', baseUrl: 'https://openrouter.ai/api/v1', model: 'm', keyRef: 'assistant.openrouter', tokensUsed: { input: 5, output: 6 }, enabled: true, apiKey: 'sk-LEAK' },
     'maglev.schedule.v1': { enabled: true, rules: [] },
     'maglev.tabs.prefs.v1': { order: ['index'], hidden: [], showNames: false },
-    'maglev.browser.prefs.v1': { blockThirdPartyCookies: false, cookieNote: 'x', showFilesButton: false, sayFilesFound: false },
+    'maglev.browser.prefs.v1': { blockThirdPartyCookies: false, cookieNote: 'x', showFilesButton: false, sayFilesFound: false, allowAdsHosts: ['shop.example'], crossSiteAllowHosts: ['player.example'] },
     'maglev.browser.bookmarks.v1': [{ id: 'bm-1', url: 'https://a.example/x', title: 'A', host: 'a.example', addedAt: 5 }, { id: 'bm-2', url: 'https://b.example/', title: 'B', host: 'b.example', addedAt: 6 }],
     'maglev.browser.history.v1': [{ url: 'https://secret.example/' }],
   };
@@ -124,7 +124,8 @@ async function main() {
   check('a boolean named like a secret survives (Block cookies from other sites off stays off)', b.prefs['maglev.browser.prefs.v1'].blockThirdPartyCookies === false);
   const { normalizeBrowserPrefs } = await import('../utils/prefs/browser.ts');
   const browserBack = normalizeBrowserPrefs(b.prefs['maglev.browser.prefs.v1']);
-  check('Show Files button and Say when files are found come back as they were saved', browserBack.showFilesButton === false && browserBack.sayFilesFound === false);
+  check('Show Found button and Say when files are found come back as they were saved', browserBack.showFilesButton === false && browserBack.sayFilesFound === false);
+  check('sites with cookies from other sites allowed come back like Allowed sites do', browserBack.allowAdsHosts.join() === 'shop.example' && browserBack.crossSiteAllowHosts.join() === 'player.example');
   check('a string named like a secret is still dropped', b.prefs['maglev.browser.prefs.v1'].cookieNote === undefined);
   check('scrubSecrets keeps booleans and numbers, drops strings and objects', JSON.stringify(F.scrubSecrets({ blockThirdPartyCookies: false, maxTokens: 5, apiKey: 'k', tokensUsed: { a: 1 } })) === '{"blockThirdPartyCookies":false,"maxTokens":5}');
   check('torznab URL keeps its non-secret query', text.includes('t.example/api?t=search'));
@@ -577,6 +578,7 @@ async function main() {
   // ---- Wiring -------------------------------------------------------------------------------
   const screen = read('app/settings/backup.tsx');
   check('screen reads copy from constants/copy.ts', /backupCopy/.test(screen));
+  check('the restore confirm is Cancel then a filled red button that ignores a tap in its first half second', /<ButtonPair>\s*<Button\s+label=\{step\.confirming[\s\S]*?variant=\{step\.confirming \? 'dangerFilled' : 'primary'\}\s+guardKey=\{step\.confirming \? 'confirm' : undefined\}[\s\S]*?label="Cancel" variant="secondary"/.test(screen));
   check('screen has no raw colours', !/#[0-9a-fA-F]{3,8}\b/.test(screen));
   check('copy says secrets are never saved', /never saved/.test(read('constants/copy.ts')));
 

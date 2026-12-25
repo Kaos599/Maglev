@@ -208,7 +208,7 @@ Maglevの**Settings**タブ上部にある検索ボックスを使うと、任�
 |---|---|---|
 | <span id="setting-browser-hide-small">Hide small files in Find videos</span> | Found files | 見つかったファイルの一覧で、1 MB未満の動画・音声と50 KB未満の画像を隠します。デフォルト：オン。 |
 | <span id="setting-browser-name-after-page">Name found files after the page</span> | Found files | サイトが意味のない名前を付けた場合、見つかったファイルにページにちなんだ名前を付けます。デフォルト：オン。 |
-| <span id="setting-browser-files-button">Show Files button</span> | Found files | Webページの上にFilesボタンを表示します。長押ししてドラッグすると移動でき、Filesはページの⋮メニューにも常にあります。デフォルト：オン。 |
+| <span id="setting-browser-files-button">Show Found button</span> | Found files | Webページの上にFoundボタンを表示します。長押ししてドラッグすると移動でき、Foundはページの⋮メニューにも常にあります。デフォルト：オン。 |
 | <span id="setting-browser-https-first">Use https when possible</span> | Security | ページを開くとき、平文のhttpより先に安全なhttpsのアドレスを試します。デフォルト：オン。 |
 
 ## Browser · General

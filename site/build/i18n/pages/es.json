@@ -133,7 +133,7 @@
     "guide.torrent-downloader-android.faq.2.q": "¿Puedo descargar solo archivos concretos dentro de un torrent?",
     "guide.torrent-downloader-android.faq.2.a": "Sí. Maglev muestra cada archivo del torrent para que marques solo los que quieras antes o durante la descarga.",
     "guide.torrent-downloader-android.faq.3.q": "¿Maglev puede mantenerse restringido a Wi-Fi o a una VPN?",
-    "guide.torrent-downloader-android.faq.3.a": "Sí. En Ajustes → Red y datos puedes activar solo Wi-Fi y reglas solo VPN para que las transferencias se pausen automáticamente cuando cambie tu conexión.",
+    "guide.torrent-downloader-android.faq.3.a": "Sí. En Ajustes → Red puedes activar solo Wi-Fi y reglas solo VPN para que las transferencias se pausen automáticamente cuando cambie tu conexión.",
     "guide.torrent-downloader-android.faq.4.q": "¿Puedo reproducir un video de un torrent antes de que termine?",
     "guide.torrent-downloader-android.faq.4.a": "Sí. Maglev transmite el archivo de forma local para que lo veas en un reproductor de video o audio instalado, como VLC, mientras se descarga.",
     "guide.torrent-downloader-android.faq.5.q": "¿Dónde se guardan los archivos de torrent descargados?",

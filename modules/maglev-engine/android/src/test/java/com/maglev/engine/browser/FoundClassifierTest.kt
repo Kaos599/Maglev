@@ -173,6 +173,15 @@ class FoundClassifierTest {
         assertEquals("https://e.com/live?_HLS_msn=1", FoundClassifier.navigationAddress("https://e.com/live?_HLS_msn=1"))
     }
 
+    @Test fun navigationAddressIsWrittenTheWayWebViewReportsIt() {
+        assertEquals(
+            "https://xn--bcher-kva.example/gr%C3%B6%C3%9Fe?q=%C3%BC",
+            FoundClassifier.navigationAddress("https://Bücher.example:443/größe?q=ü#teil"),
+        )
+        val reported = "https://xn--bcher-kva.example/gr%C3%B6%C3%9Fe?q=%C3%BC"
+        assertEquals(reported, FoundClassifier.navigationAddress(reported))
+    }
+
     @Test fun normalizeKeepsOtherQueryParametersInOrder() =
         assertEquals("https://e.com/a.mp4?b=2&a=1", FoundClassifier.normalize("https://e.com/a.mp4?b=2&a=1"))
 
@@ -729,6 +738,61 @@ class FoundClassifierTest {
         assertEquals(listOf(frame.id), tracker.drainRemoved())
     }
 
+    @Test fun aFileThatAnsweredAFormIsKnown() {
+        val sent = SentRequests(cap = 2)
+        val pdf = "https://site.test/statement?id=5"
+        sent.note("GET", pdf)
+        sent.note("HEAD", pdf)
+        sent.note("OPTIONS", pdf)
+        sent.note(null, pdf)
+        assertFalse("a viewer that looks first, or a browser that asks another site first, sends nothing along", pdf in sent)
+        sent.note("POST", "$pdf#page=2")
+        assertTrue(pdf in sent)
+        sent.note("POST", "https://site.test/a")
+        sent.note("PUT", "https://site.test/b")
+        assertTrue("the newest are kept", "https://site.test/b" in sent)
+        assertFalse(pdf in sent)
+        sent.clear()
+        assertFalse("https://site.test/b" in sent)
+    }
+
+    private fun small(i: Int) = it(i).copy(id = "small$i", kind = "image", source = "page-more")
+
+    @Test fun aSmallPictureNeverTakesAFilesPlace() {
+        val t = FoundTracker(cap = 3)
+        (1..3).forEach { n -> t.add(it(n).copy(source = "page")) }
+        assertFalse("a full list takes no small picture", t.add(small(1)))
+        assertEquals(listOf(it(1).id, it(2).id, it(3).id), t.drain().map { row -> row.id })
+        assertTrue(t.drainRemoved().isEmpty())
+
+        t.clear()
+        t.add(it(1).copy(source = "page"))
+        t.add(small(1))
+        t.add(small(2))
+        t.drain()
+        t.add(it(2).copy(source = "page"))
+        assertEquals("the older file stays", listOf("small1"), t.also { x -> x.drain() }.drainRemoved())
+        assertFalse("and the picture does not come back while the list is full", t.add(small(1)))
+    }
+
+    @Test fun aPageAddsOnlySoManySmallPictures() {
+        val t = FoundTracker()
+        for (n in 1..250) t.add(small(n))
+        assertEquals(200, t.size())
+        assertTrue("files still get in", t.add(it(1)))
+    }
+
+    @Test fun aBackgroundThePageThenShowsIsAPictureLikeAnyOther() {
+        val t = FoundTracker()
+        t.add(small(1).copy(width = null, height = null))
+        t.drain()
+        assertTrue(t.add(small(1).copy(source = "page", width = 1600, height = 900)))
+        val row = t.drain().single()
+        assertEquals(listOf("page", 1600, 900), listOf(row.source, row.width, row.height))
+        assertFalse("and stays one", t.add(small(1).copy(width = null, height = null)))
+        assertEquals("page", t.snapshot().single().source)
+    }
+
     @Test fun rescanOfAFullPageChangesNothing() {
         val tracker = FoundTracker(cap = 2)
         val page = (1..3).map { n -> it(n).copy(source = "page") }
@@ -891,6 +955,81 @@ class FoundClassifierTest {
         assertNull(StreamSniff.parse("""{"n":"A","t":"v","u":"https://cdn.test/${"x".repeat(2050)}"}""", "A"))
     }
 
+    @Test fun aWholeFileAScriptLoadedIsNamedByItsBytes() {
+        val film = FoundClassifier.classifyWhole("https://cdn.test/rawn/9v", "video/mp4")!!
+        assertEquals(Classified("video", "mp4", null, false), film)
+        assertEquals(Classified("audio", "m4a", null, false), FoundClassifier.classifyWhole("https://cdn.test/get.php?id=9", "audio/mp4"))
+        assertNull("its request already listed it", FoundClassifier.classifyWhole("https://cdn.test/a.mp4", "video/mp4"))
+        assertNull(FoundClassifier.classifyWhole("https://cdn.test/a", "video/mp2t"))
+        assertNull(FoundClassifier.classifyWhole("blob:https://cdn.test/1", "video/mp4"))
+    }
+
+    @Test fun wholeFileMessagesAreValidated() {
+        fun parse(fields: String) = StreamSniff.parse("""{"n":"A","t":"f",$fields}""", "A")
+        val m = parse(""""u":"https://cdn.test/file/551","m":"video/mp4","z":900000""")!!
+        assertEquals(900000L, m.whole)
+        assertEquals("video/mp4", m.mime)
+        assertNull(m.media)
+        assertEquals(0L, parse(""""u":"https://cdn.test/file/551","m":"video/mp4","z":0""")!!.whole)
+        assertNull("no size said", parse(""""u":"https://cdn.test/file/551","m":"video/mp4""""))
+        assertNull(parse(""""u":"https://cdn.test/file/551","m":"text/html","z":9"""))
+        assertNull(parse(""""u":"https://cdn.test/file/551.mp4","m":"video/mp4","z":9"""))
+        assertNull(StreamSniff.parse("""{"n":"B","t":"f","u":"https://cdn.test/1","m":"video/mp4","z":9}""", "A"))
+    }
+
+    @Test fun aFoundPieceIsItsOwnMessage() {
+        assertTrue(StreamSniff.parse("""{"n":"A","t":"d"}""", "A")!!.piece)
+        assertFalse(StreamSniff.parse("""{"n":"A","t":"d"}""", "A")!!.locked)
+        assertTrue(StreamSniff.parse("""{"n":"A","t":"d","x":1}""", "A")!!.locked)
+        assertNull(StreamSniff.parse("""{"n":"B","t":"d"}""", "A"))
+        val plays = StreamSniff.parse("""{"n":"A","t":"p","u":["https://cdn.test/1"],"s":[]}""", "A")!!
+        assertFalse("what plays now is another message", plays.piece)
+        assertEquals(setOf("https://cdn.test/1"), plays.playing!!.urls)
+        assertFalse(StreamSniff.parse("""{"n":"A","t":"b"}""", "A")!!.piece)
+    }
+
+    @Test fun askingAboutProtectionIsNoProtectedPlayback() {
+        val page = "https://site.test/w"
+        fun report(fields: String) = PageScan.parse("""{"n":"A","documentUrl":"$page","items":[],$fields}""", "A", page)!!
+        assertTrue(report(""""eme":true""").eme)
+        assertFalse(report(""""eme":true""").locked)
+        assertTrue(report(""""eme":true,"locked":true""").locked)
+    }
+
+    @Test fun aRequestThatSentSomethingIsNoGet() {
+        val h = RecentRequestHeaders()
+        h.put("https://cdn.test/a", null, "UA", byGet = false)
+        assertFalse(h.get("https://cdn.test/a")!!.byGet)
+        h.put("https://cdn.test/a", null, "UA")
+        h.put("https://cdn.test/a", null, "UA", byGet = false)
+        assertTrue("one of them was a GET", h.get("https://cdn.test/a")!!.byGet)
+    }
+
+    @Test fun aFileTakenBackLeavesTheListUnlessThePageNamedIt() {
+        val t = FoundTracker()
+        fun film(name: String, source: String = "network") =
+            FoundClassifier.item("https://cdn.test/$name", Classified("video", "mp4", null, false), source, "https://e.com/", "P")!!
+        t.add(film("s1"))
+        t.add(film("own"))
+        t.add(film("own", "page"))
+        t.drain()
+        assertTrue(t.takeBack(listOf(film("s1").id, film("own").id)))
+        assertEquals(listOf(film("s1").id), t.drainRemoved())
+        assertEquals(listOf(film("own").id), t.snapshot().map { it.id })
+        assertTrue("the page's own file can still be saved", film("own").id in t)
+        assertFalse(film("s1").id in t)
+        assertFalse(t.takeBack(listOf(film("s1").id)))
+    }
+
+    @Test fun aRequestForEverythingIsRemembered() {
+        val h = RecentRequestHeaders()
+        h.put("https://cdn.test/9v", null, "UA", hasRange = true, whole = FoundClassifier.asksForAll("bytes=0-"))
+        h.put("https://cdn.test/9v", null, "UA", hasRange = true, whole = FoundClassifier.asksForAll("bytes=500-900"))
+        assertTrue(h.get("https://cdn.test/9v")!!.whole)
+        h.put("https://cdn.test/9a", null, "UA", hasRange = true, whole = FoundClassifier.asksForAll("bytes=0-900"))
+        assertFalse(h.get("https://cdn.test/9a")!!.whole)
+    }
+
     @Test fun aPlaylistTypeInPageSettingsMakesAStream() {
         val page = "https://site.test/w"
         fun rows(item: String) = PageScan.parse("""{"n":"A","documentUrl":"$page","items":[$item]}""", "A", page)!!
@@ -907,6 +1046,14 @@ class FoundClassifierTest {
         val file = rows("""{"u":"https://cdn.test/720.mp4","t":"video","m":"application/vnd.apple.mpegurl"}""").single()
         assertNull("a named file stays that file", file.stream)
         assertEquals("mp4", file.ext)
+        val pdf = rows("""{"u":"https://cdn.test/view?id=5","t":"pdf"}""").single()
+        assertEquals("a PDF by its type", listOf("document", "pdf", "application/pdf"), listOf(pdf.kind, pdf.ext, pdf.mime))
+        val app = rows("""{"u":"https://cdn.test/setup.exe","t":"pdf"}""").single()
+        assertTrue("an app called a PDF keeps its warning", app.installer && app.mime == null)
+        val icon = rows("""{"u":"https://cdn.test/icon.png","t":"more-image","w":64,"h":64}""").single()
+        assertEquals("a small picture is marked, so the screen can leave it out", listOf("image", "page-more"), listOf(icon.kind, icon.source))
+        assertEquals("pdf", StreamSniff.parse("""{"n":"A","t":"c","u":"https://cdn.test/view?id=5"}""", "A")!!.media)
+        assertNull(StreamSniff.parse("""{"n":"A","t":"c","u":"blob:https://cdn.test/9"}""", "A"))
         assertTrue("a link takes no type from the page", rows("""{"u":"https://cdn.test/9921","t":"link","m":"application/dash+xml"}""").isEmpty())
     }
 

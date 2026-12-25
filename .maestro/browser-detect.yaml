@@ -1,4 +1,4 @@
-# Open the Browser on a public test page with direct MP4 links, see the Files list with sizes,
+# Open the Browser on a public test page with direct MP4 links, see the Found list with sizes,
 # download one file, find it in Transfers, then remove it and its files.
 # Test page: https://test-videos.co.uk/bigbuckbunny/mp4-h264 (Big Buck Bunny, CC BY 3.0).
 appId: com.maglev
@@ -10,12 +10,12 @@ name: browser-detect
 - extendedWaitUntil:
     visible: "Address.*"
     timeout: 30000
-# Found-files indicator: "Files · N", accessibilityLabel "Files, N found".
+# The Found button has no words. Its accessibilityLabel is "Found, N files", then the downloads of the page.
 - extendedWaitUntil:
-    visible: "Files . [1-9][0-9]*"
+    visible: "Found, [1-9][0-9]* files?.*"
     timeout: 90000
-- tapOn: "Files . [1-9][0-9]*"
-- assertVisible: "Files"
+- tapOn: "Found, [1-9][0-9]* files?.*"
+- assertVisible: "Found"
 # A small media file (under 1 MiB) can be hidden by "Hide small files": show them when the tray says so.
 - runFlow:
     when:

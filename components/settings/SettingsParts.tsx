@@ -231,7 +231,7 @@ export function InputSheet({
       <View style={s.sheetActions}>
         <ButtonPair>
           <Button label={submitLabel} fullWidth onPress={submit} disabled={!!error} />
-          <Button label="Cancel" variant="ghost" fullWidth onPress={onClose} />
+          <Button label="Cancel" variant="secondary" fullWidth onPress={onClose} />
         </ButtonPair>
       </View>
     </Sheet>

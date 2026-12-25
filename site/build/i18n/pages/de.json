@@ -133,7 +133,7 @@
     "guide.torrent-downloader-android.faq.2.q": "Kann ich nur bestimmte Dateien in einem Torrent herunterladen?",
     "guide.torrent-downloader-android.faq.2.a": "Ja. Maglev listet jede Datei im Torrent auf, damit du vor oder während des Downloads nur die gewünschten anhaken kannst.",
     "guide.torrent-downloader-android.faq.3.q": "Kann Maglev auf Wi-Fi oder ein VPN beschränkt bleiben?",
-    "guide.torrent-downloader-android.faq.3.a": "Ja. Unter Einstellungen → Netzwerk und Daten kannst du Nur Wi-Fi und Nur über VPN einschalten, sodass Übertragungen automatisch pausieren, wenn sich deine Verbindung ändert.",
+    "guide.torrent-downloader-android.faq.3.a": "Ja. Unter Einstellungen → Netzwerk kannst du Nur Wi-Fi und Nur über VPN einschalten, sodass Übertragungen automatisch pausieren, wenn sich deine Verbindung ändert.",
     "guide.torrent-downloader-android.faq.4.q": "Kann ich ein Torrent-Video vor dem Ende ansehen?",
     "guide.torrent-downloader-android.faq.4.a": "Ja. Maglev streamt die Datei lokal, sodass du sie während des Downloads in einem installierten Video- oder Audioplayer wie VLC ansehen kannst.",
     "guide.torrent-downloader-android.faq.5.q": "Wo werden heruntergeladene Torrent-Dateien gespeichert?",

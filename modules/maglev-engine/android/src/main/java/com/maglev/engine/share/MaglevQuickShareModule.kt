@@ -48,6 +48,11 @@ class MaglevQuickShareModule : Module() {
             appContext.reactContext?.let { OpenLinks.state(it) }
         }
 
+        // "Open in another app" on a video link that couldn't be read: "opened", "noApp" or "failed".
+        Function("openLinkElsewhere") { url: String ->
+            (appContext.currentActivity ?: appContext.reactContext)?.let { LinkToApps.open(it, url) } ?: LinkToApps.FAILED
+        }
+
         Function("open") { url: String ->
             val activity = appContext.currentActivity
             val context = activity ?: appContext.reactContext

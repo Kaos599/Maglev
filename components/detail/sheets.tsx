@@ -12,34 +12,6 @@ import { banners, notices } from '../../constants/copy';
 import { entrySubtitle, type EntryMode } from '../subtitles/flow';
 import { FIND_SUBTITLES } from '../../utils/subtitles/copy';
 
-interface DeleteSheetProps {
-  visible: boolean;
-  name: string;
-  busy: boolean;
-  error: string | null;
-  onClose: () => void;
-  onRemove: () => void;
-  onDeleteFiles: () => void;
-  /** The SD card is gone, so deleting files is off. */
-  storageGone?: boolean;
-}
-
-export function DeleteSheet({ visible, name, busy, error, onClose, onRemove, onDeleteFiles, storageGone = false }: DeleteSheetProps) {
-  const { colors } = useTheme();
-  const styles = useMemo(() => makeStyles(colors), [colors]);
-  return (
-    <Sheet visible={visible} onClose={onClose} title="Delete torrent?" subtitle={name}>
-      {error ? <Banner tone="danger" title={banners.detail.deleteFailed.title} body={error} /> : null}
-      <View style={styles.stack}>
-        <Button label="Remove from list" variant="secondary" fullWidth loading={busy} onPress={onRemove} />
-        <Button label="Delete with files" variant="danger" fullWidth disabled={busy || storageGone} onPress={onDeleteFiles} />
-        {storageGone ? <Text style={styles.hint}>The SD card isn't there.</Text> : null}
-        <Button label="Cancel" variant="ghost" fullWidth disabled={busy} onPress={onClose} />
-      </View>
-    </Sheet>
-  );
-}
-
 interface RemoveFilesSheetProps {
   visible: boolean;
   /** How many files will be removed. */
@@ -64,8 +36,8 @@ export function RemoveFilesSheet({ visible, count, bytes, busy, error, onClose, 
       </Text>
       <View style={styles.stack}>
         <ButtonPair>
-          <Button label="Remove" icon="trash" variant="danger" fullWidth loading={busy} onPress={onConfirm} />
-          <Button label="Cancel" variant="ghost" fullWidth disabled={busy} onPress={onClose} />
+          <Button label="Remove" icon="trash" variant="dangerFilled" guardKey="remove-files" fullWidth loading={busy} onPress={onConfirm} />
+          <Button label="Cancel" variant="secondary" fullWidth disabled={busy} onPress={onClose} />
         </ButtonPair>
       </View>
     </Sheet>
@@ -105,8 +77,8 @@ export function SavedTorrentSheet({ saved, onClose }: SavedTorrentSheetProps) {
       <Text style={styles.hint}>The file keeps this torrent's current trackers.</Text>
       <View style={styles.stack}>
         <ButtonPair>
-          <Button label="Share" icon="share" variant="secondary" fullWidth onPress={share} />
-          <Button label="Done" variant="ghost" fullWidth onPress={onClose} />
+          <Button label="Share" icon="share" fullWidth onPress={share} />
+          <Button label="Done" variant="secondary" fullWidth onPress={onClose} />
         </ButtonPair>
       </View>
     </Sheet>

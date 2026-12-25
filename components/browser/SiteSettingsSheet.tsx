@@ -31,6 +31,10 @@ export interface SiteSettingsSheetProps {
   onToggleAds: () => void;
   /** Ends the current visit-only exemption without adding the site to Allowed sites. */
   onEndVisitExempt?: () => void;
+  /** The site "Allow cookies from other sites" is on for here, if any. */
+  cookieSite?: string;
+  /** Left out where the switch would do nothing. */
+  onToggleCookies?: () => void;
   popupMode: SitePopupMode;
   onPopupMode: (mode: SitePopupMode) => void;
   popupsBlockedCount: number;
@@ -59,6 +63,8 @@ export function SiteSettingsSheet({
   adsBlockedCount,
   onToggleAds,
   onEndVisitExempt,
+  cookieSite,
+  onToggleCookies,
   popupMode,
   onPopupMode,
   popupsBlockedCount,
@@ -114,6 +120,20 @@ export function SiteSettingsSheet({
                 accessibilityLabel={c.adsToggle}
               />
             }
+          />
+        </>
+      ) : null}
+
+      {onToggleCookies ? (
+        <>
+          <Text style={styles.section} accessibilityRole="header">
+            {c.cookiesSection}
+          </Text>
+          <ListRow
+            icon="browser"
+            title={pageMenuCopy.siteCookies}
+            subtitle={cookieSite ? pageMenuCopy.siteCookiesOn(cookieSite) : pageMenuCopy.siteCookiesOff}
+            accessory={<Toggle value={!!cookieSite} onValueChange={onToggleCookies} accessibilityLabel={pageMenuCopy.siteCookies} />}
           />
         </>
       ) : null}

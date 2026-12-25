@@ -228,6 +228,7 @@ async function main() {
     'components/transfers/resumeRules.ts': 'the file-health hold shows the engine\'s own sentence',
     'components/browser/foundBatch.ts': 'carries the add error of a batch item',
     'components/browser/StreamSheet.tsx': 'stream probe and add errors (Rust)',
+    'utils/browser/sessionHandOff.ts': 'the link check error of Try the download again (Rust, plain English), for the browser\'s notice',
     'components/browser/startFound.ts': 'carries the probe or add error to its caller',
     'components/browser/FoundDownload.tsx': 'link probe and add errors (Rust)',
     'components/detail/DoneActions.tsx': 'Rust message of a file action',

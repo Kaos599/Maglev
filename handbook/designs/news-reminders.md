@@ -4,7 +4,7 @@
 
 ## Decisions
 
-1. **Start off.** Offer one optional invitation in setup, separate from Android permission. “Want occasional reminders?” Offer **Keep off** and **Turn on reminders**. Skipping keeps it off. Existing installs stay off and can use Settings. This trades reach for less risk to download notices.
+1. **Start off.** Offer one optional invitation in setup, separate from Android permission. “Want occasional reminders?” A switch that starts off, then **Continue**. Continue with the switch off keeps it off. Existing installs stay off and can use Settings. This trades reach for less risk to download notices.
 2. **Retire the automatic star prompt.** The previous prompt could appear after three completions and seven days and could ask again. Keeping both would allow two requests on different clocks. Keep the voluntary [star ticket](../../components/settings/StarTicket.tsx). Import the old starred, never and prior dismissal signals to suppress the support message. Never interpret an old dismissal as consent or a news strike.
 3. **Offer one feature ever.** Try Browser first because it accepts a page, then video links for a specific download, then Watches for recurring searches. Skip unavailable or already used choices. Skip the whole opportunity if none qualify.
 4. **Let missed moments expire.** No morning catch-up or backlog. One release note per distinct installed upgrade with bundled changes, even if earlier versions also had notes. If a milestone and upgrade arrive together, check the milestone first. The first eligible post consumes the slot. A skipped milestone never shifts another message forward.

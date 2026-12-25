@@ -25,7 +25,7 @@ export type FoundItem = {
   width: number | null;
   height: number | null;
   /** `stream-sniff`: a playlist the page fetched, found by the type the server sent rather than by its address. */
-  source: 'network' | 'page' | 'download' | 'stream-sniff';
+  source: 'network' | 'page' | 'page-more' | 'download' | 'stream-sniff';
   stream: null | 'hls' | 'dash';
   /** An idle child player declared this playlist. Wait for selection or independent confirmation before probing. */
   provisional?: boolean;
@@ -49,6 +49,10 @@ export type FoundItem = {
   asked?: number | null;
   /** The `id` of the main playlist that names this one as a quality, sound or subtitles. Null: none is known to. */
   partOf?: string | null;
+  /** Found on a page of a private tab. It stays set when private browsing ends. */
+  private?: boolean;
+  /** The private session that page belongs to, open or closed by now (`getDownloadCookies`). In memory only, never saved. */
+  session?: string | null;
 };
 
 export type BrowserClearOptions = { cookies: boolean; cache: boolean };
@@ -77,6 +81,10 @@ export type BrowserPageEvent = {
   loadFailed?: boolean;
   /** The current load has a page on screen. False from the start of a load, and for a failed one. */
   committed?: boolean;
+  /** The page was loaded in private browsing. True until a new page replaces it, also once the setting is off. */
+  private?: boolean;
+  /** The private session that page belongs to, open or closed by now (`getDownloadCookies`). In memory only, never saved. */
+  session?: string | null;
 };
 
 /**
@@ -112,6 +120,10 @@ export type BrowserDownloadRequestEvent = {
   handed?: boolean;
   /** The file is an installer or script, so the save sheet warns. Set for page-built files only. */
   installer?: boolean;
+  /** Asked for by a page of a private tab (see `FoundItem.private`). */
+  private?: boolean;
+  /** The private session that page belongs to, open or closed by now (`getDownloadCookies`). In memory only, never saved. */
+  session?: string | null;
 };
 export type BrowserMagnetEvent = { uri: string };
 export type BrowserRefusedEvent = { url: string; reason: BrowserRefusalReason };
@@ -156,9 +168,16 @@ export type BrowserMediaHitEvent = { json: string };
 export type BrowserReloadStateEvent = { state: 'start' | 'end' };
 /** `active` is 0-based. `total` is 0 when nothing matches. `done` is false while the page is still being counted. */
 export type BrowserFindResultEvent = { active: number; total: number; done: boolean };
+/** What Save as PDF did: `opened` is Android's print screen; the others say why it didn't open. */
+export type SavePageAnswer = 'opened' | 'noPage' | 'loading' | 'busy' | 'noPrint' | 'failed';
 export type OpenAppResult = { opened: boolean; fallbackUrl: string | null; fallbackBlocked?: boolean };
 
+export type BrowserHttpAuthEvent =
+  | { id: number; cancelled: true }
+  | { id: number; cancelled?: false; origin: string; realm: string; privateMode: boolean; reuse: boolean };
+
 export type MaglevBrowserProps = {
+  onHttpAuth?: (e: BrowserHttpAuthEvent) => void;
   url?: string;
   /**
    * Where `url` came from. 'typed': the address bar, loaded as typed (blocked and LAN hosts allowed).
@@ -188,6 +207,8 @@ export type MaglevBrowserProps = {
   adBlock?: boolean;
   allowAdsHosts?: string[];
   desktopMode?: boolean;
+  /** Report small pictures and CSS backgrounds too, as `source: 'page-more'`. Default false. */
+  allImages?: boolean;
   /** Page text size in percent, 50 to 200. Default 100. Pinch zoom is separate. */
   textZoom?: number;
   /** Private browsing: the page cache is bypassed while true. */
@@ -197,6 +218,8 @@ export type MaglevBrowserProps = {
   pullToRefresh?: boolean;
   /** Refuse third-party cookies ("Block cookies from other sites"). Default true. */
   blockThirdPartyCookies?: boolean;
+  /** Sites whose pages may use third-party cookies all the same, matched on the page host by suffix. */
+  crossSiteAllowHosts?: string[];
   /** Try the https:// twin of an http:// address first ("Try https first"). Default true. */
   httpsFirst?: boolean;
   /** Send Global Privacy Control (the Sec-GPC header and navigator.globalPrivacyControl). Default true. */
@@ -232,6 +255,7 @@ export type MaglevBrowserProps = {
 };
 
 export type MaglevBrowserRef = {
+  answerHttpAuth(id: number, username: string | null, password: string): Promise<boolean>;
   goBack(): void;
   goForward(): void;
   reload(): void;
@@ -257,6 +281,8 @@ export type MaglevBrowserRef = {
   findNext(forward: boolean): Promise<void>;
   /** Removes the highlights. Rejects with VIEW_GONE once the view is destroyed. */
   clearFind(): Promise<void>;
+  /** Save as PDF: opens Android's print screen for this page. Never rejects. */
+  savePage(): Promise<SavePageAnswer>;
   /** Clears this page's localStorage and sessionStorage (main frame only). Reload afterwards. Rejects with VIEW_GONE once the view is destroyed. */
   clearSiteStorage(): Promise<void>;
   /** "Reload without blocking" (true) or "Reload with blocking" (false) for this tab's visit, then reloads. */
@@ -269,6 +295,8 @@ export type MaglevBrowserRef = {
 
 type NativeEvent<T> = { nativeEvent: T };
 type NativeProps = {
+  httpAuthEnabled?: boolean;
+  onHttpAuth?: (e: NativeEvent<BrowserHttpAuthEvent>) => void;
   url?: string;
   urlSource?: 'typed' | 'link';
   referrer?: string;
@@ -282,11 +310,14 @@ type NativeProps = {
   adBlock?: boolean;
   allowAdsHosts?: string[];
   desktopMode?: boolean;
+  /** Report small pictures and CSS backgrounds too, as `source: 'page-more'`. Default false. */
+  allImages?: boolean;
   textZoom?: number;
   privateMode?: boolean;
   mediaInspection?: boolean;
   pullToRefresh?: boolean;
   blockThirdPartyCookies?: boolean;
+  crossSiteAllowHosts?: string[];
   httpsFirst?: boolean;
   /** Send Global Privacy Control (the Sec-GPC header and navigator.globalPrivacyControl). Default true. */
   globalPrivacyControl?: boolean;
@@ -478,13 +509,14 @@ export async function openWebViewSettings(): Promise<boolean> {
 }
 
 export const MaglevBrowser = React.forwardRef<MaglevBrowserRef, MaglevBrowserProps>(function MaglevBrowser(
-  { onPage, onFound, onPlayingMedia, onBlockedCount, onDownloadRequest, onMagnet, onRefused, onCrashed, onPageNote, onNewWindow, onPopupRequest, onPopupBlocked, onLongPress, onFindResult, onMediaHit, onReloadState, onBlockedPage, onLoadError, ...rest },
+  { onHttpAuth, onPage, onFound, onPlayingMedia, onBlockedCount, onDownloadRequest, onMagnet, onRefused, onCrashed, onPageNote, onNewWindow, onPopupRequest, onPopupBlocked, onLongPress, onFindResult, onMediaHit, onReloadState, onBlockedPage, onLoadError, ...rest },
   ref,
 ) {
   const nativeRef = React.useRef<MaglevBrowserRef | null>(null);
   React.useImperativeHandle(
     ref,
     () => ({
+      answerHttpAuth: (id, username, password) => nativeRef.current?.answerHttpAuth(id, username, password) ?? Promise.resolve(false),
       goBack: () => nativeRef.current?.goBack(),
       goForward: () => nativeRef.current?.goForward(),
       reload: () => nativeRef.current?.reload(),
@@ -499,6 +531,13 @@ export const MaglevBrowser = React.forwardRef<MaglevBrowserRef, MaglevBrowserPro
       findInPage: (query: string) => nativeRef.current?.findInPage(query) ?? Promise.resolve(),
       findNext: (forward: boolean) => nativeRef.current?.findNext(forward) ?? Promise.resolve(),
       clearFind: () => nativeRef.current?.clearFind() ?? Promise.resolve(),
+      savePage: async (): Promise<SavePageAnswer> => {
+        try {
+          return (await nativeRef.current?.savePage()) ?? 'failed';
+        } catch {
+          return 'failed';
+        }
+      },
       clearSiteStorage: () => nativeRef.current?.clearSiteStorage() ?? Promise.resolve(),
       setVisitExempt: (on: boolean) => nativeRef.current?.setVisitExempt(on),
       openAnyway: (url: string) => nativeRef.current?.openAnyway(url) ?? Promise.resolve(false),
@@ -528,6 +567,8 @@ export const MaglevBrowser = React.forwardRef<MaglevBrowserRef, MaglevBrowserPro
     <NativeBrowser
       {...rest}
       ref={nativeRef}
+      httpAuthEnabled={!!onHttpAuth}
+      onHttpAuth={onHttpAuth ? (e) => onHttpAuth(e.nativeEvent) : undefined}
       onPage={onPage ? (e) => onPage(e.nativeEvent) : undefined}
       onFound={onFound ? (e) => onFound(e.nativeEvent) : undefined}
       onPlayingMedia={onPlayingMedia ? (e) => onPlayingMedia(e.nativeEvent) : undefined}

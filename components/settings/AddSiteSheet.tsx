@@ -4,7 +4,7 @@ import { maglevEngine } from 'maglev-engine';
 import { spacing } from '../../constants/theme';
 import { signInCopy } from '../../constants/copy';
 import { haptic } from '../../constants/haptics';
-import { Button, Sheet, TextField } from '../ui';
+import { Button, ButtonPair, Sheet, TextField } from '../ui';
 import type { TextFieldRef } from '../ui/TextField';
 import { SIGN_IN_SETTINGS_FAILED } from '../../utils/signInSettings';
 
@@ -74,7 +74,10 @@ export function AddSiteSheet({ visible, onClose, listed, onAdded, onOpenExisting
           returnKeyType="done"
           onSubmitEditing={add}
         />
-        <Button label={signInCopy.add} variant="primary" fullWidth disabled={!text.trim() || busy} onPress={add} />
+        <ButtonPair>
+          <Button label={signInCopy.add} variant="primary" fullWidth disabled={!text.trim() || busy} onPress={add} />
+          <Button label={signInCopy.cancel} variant="secondary" fullWidth onPress={onClose} />
+        </ButtonPair>
       </View>
     </Sheet>
   );

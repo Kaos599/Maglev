@@ -101,13 +101,16 @@ test-watch|watch|Watch for a title: matching, new vs seen, schedule, store, noti
 test-manifest-permissions|build|The release manifest declares only permissions Maglev uses on purpose.
 test-browser-tray-video-first|browser|Found-files tray shows videos first, with the page title and size sort.
 test-browser-found-lifecycle|browser|Found list resets on navigation, native and TypeScript sides.
-test-browser-transfers|browser,downloads|Downloads chip and In Transfers tag in the browser.
+test-browser-transfers|browser,downloads|Found button: sign, progress, what it remembers. In Transfers tag in the browser.
 test-browser-batch|browser,downloads|Batch download from the tray: select, one admission check, cap of 25.
 test-browser-saveto|browser,downloads|Save to for one download reaches addDownload and never changes the engine target.
 test-browser-history|browser|History store, prefs, wiring and the Kotlin side.
 test-browser-tabs|browser|Tab and pop-up state machines, tab persistence, prefs.
 test-browser-tabs-ui|browser|Tabs, link menu, pop-up card and settings on the screens.
 test-browser-find|browser|Find in page and text size, Kotlin to screens.
+test-all-images|browser|Show all images lists small pictures and CSS backgrounds only while it is on.
+test-found-pdf|browser|A PDF inside a page joins the Found list when its address doesn't end in .pdf.
+test-save-page|browser|Save as PDF: the menu row, its messages and the native rules of the model.
 test-tab-swipe|browser|Address bar swipe between tabs and its pref.
 test-browser-history-ui|browser|History screens are wired to the store.
 test-sheet-dismissal|browser|Closing or retrying a sheet retires late results and canceled drags keep it open.
@@ -172,12 +175,14 @@ test-off-sources|search|No-results hint points to sources that are off, with the
 test-subtitle-season|subtitles|Subtitles for a season: rows per file, best match rule, bulk save.
 test-engine-context|engine,ui|A telemetry tick does not re-render the app; fonts are embedded at build time.
 test-power-budget|engine|Lock policy while seeding, background poll rate, key renaming.
+test-telemetry-queue|engine,transfers|One whole list at a time travels to the screen, and JavaScript names each one it took.
 test-bundle-slim|build|The mock engine is folded out of release bundles.
 test-transfers-hooks|transfers|Transfers screens read only the engine slices they show.
 test-stream-headers|engine|Stream downloads send Referer, Origin, user agent and cookies, and Rust applies them to every request.
 test-network-change|engine|A default-network change reaches Rust.
 test-design-system|ui|Code follows DESIGN.md and DESIGN.md follows code.
 test-textfield|ui|The TextField component keeps its source contract.
+test-session-hand-off|downloads,browser|A download a site stopped goes on after you do its check or sign in on its page: one try per changed session, never from a private tab.
 test-link-refused|downloads,engine|A 403 with no sign-in is "site refused this link", with its copy and action.
 test-private-browsing|browser|Private browsing stops history and saved tabs and wipes site cookies on exit.
 test-share-tabs|browser,downloads|Share to Find videos opens the Browser tab; a cold link keeps the tabs.

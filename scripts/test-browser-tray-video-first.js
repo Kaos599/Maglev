@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The Files list of the browser: order (video first), filters, search, small files, select mode, row text.
+// The Found list of the browser: order (video first), filters, search, small files, select mode, row text.
 // Needs Node 22.18+ (runs TypeScript source directly).
 process.removeAllListeners('warning');
 const fs = require('fs');
@@ -21,7 +21,7 @@ const mk = (id, over = {}) => ({
   size: null, width: null, height: null, source: 'network', stream: null, pageUrl: 'https://www.site.test/a', pageTitle: 'A film', ...over,
 });
 
-// The Files list's pure rules (#1062): types, order, filters, search, Select all, late sizes and size lookups.
+// The Found list's pure rules (#1062): types, order, filters, search, Select all, late sizes and size lookups.
 async function filesListRules() {
   const l = await import('../components/browser/foundList.ts');
   const size = await import('../components/search/sizeRange.ts');
@@ -572,7 +572,7 @@ async function main() {
   check('a row takes its words from one place, without the CDN host', /foundRowMeta\(/.test(rowSrc) && /foundRowName\(/.test(hook) && !/hostOf\(item\.url\)/.test(rowSrc + hook));
   check('tray reads and writes the pref', /useBrowserPrefs/.test(tray) && /updateBrowserPrefs\(\{ hideSmallFiles \}\)/.test(tray) && /updateBrowserPrefs\(\{ filesSort \}\)/.test(tray));
   check('tray hides small files by what the rows looked up (sizes, web pages), not only the size the page gave', /splitSmall\(items, known\.sizeOf, known\.pageOf\)/.test(hook) && /useKnownFiles\(\)/.test(hook));
-  check('tray title gives the same count as the Files button, and says small files still shown', /foundTray\.count\(list\.listed\)/.test(tray) && /listed: hideSmallFiles \? small\.shown\.length : items\.length/.test(hook) && /foundTray\.countWithSmall\(list\.listed, smallShown\)/.test(tray) && !/foundTray\.count\(items\.length\)/.test(tray));
+  check('tray title gives the same count as the Found button, and says small files still shown', /foundTray\.count\(list\.listed\)/.test(tray) && /listed: hideSmallFiles \? small\.shown\.length : items\.length/.test(hook) && /foundTray\.countWithSmall\(list\.listed, smallShown\)/.test(tray) && !/foundTray\.count\(items\.length\)/.test(tray));
   check('small and outside marks are shown and read aloud', ['smallTag', 'outsideSize'].every((k) => (rowSrc.match(new RegExp('foundTray\\.' + k, 'g')) ?? []).length === 2) && /accessibilityLabel=\{spoken\}/.test(rowSrc));
   check('a touch on the chips, the line or a row, a scroll, focus, Sort and filter and Clear all each end the wait for the timed sort',
     /<View style=\{styles\.body\} onTouchStart=\{list\.noteTouch\} /.test(tray) && ['onScrollBeginDrag', 'onFocus'].every((k) => rows.includes(k + '={onTouch}')) &&
@@ -582,7 +582,7 @@ async function main() {
   {
     const sheet = read('components/ui/Sheet.tsx');
     const filterSheet = src('FoundFilterSheet.tsx');
-    check('the Files sheet has one height while open, so a new file never moves the rows above it', /\bfixedHeight\b/.test(tray) && !/stableHeight/.test(tray) && (sheet.match(/fixedHeight \? \{ height: maxSheetH \}/g) ?? []).length === 2);
+    check('the Found sheet has one height while open, so a new file never moves the rows above it', /\bfixedHeight\b/.test(tray) && !/stableHeight/.test(tray) && (sheet.match(/fixedHeight \? \{ height: maxSheetH \}/g) ?? []).length === 2);
     check('the count under the title can wrap and unwrap without moving the rows', /\bsteadyHeader\b/.test(tray) && /steadyHeader \?/.test(sheet));
     check('where chips, line and hint go is measured, not guessed from the text size', /onLayout=\{\(e\) => measure\(\{ body: e\.nativeEvent\.layout\.height \}\)\}/.test(tray) && /onLayout=\{\(e\) => measure\(\{ top: e\.nativeEvent\.layout\.height \}\)\}/.test(tray) && /tooTight\(/.test(tray) && !/height \* 0\.85/.test(tray));
     check('with little room the hint is short, stands above the chips and scrolls with them', /const hint = tight && !searching \? /.test(tray) && /foundTray\.tapShort/.test(tray) && /subtitle=\{tight \? undefined : subtitle\}/.test(tray) && /header=\{tight \? top : undefined\}/.test(tray) && /style=\{styles\.hint\} numberOfLines=\{1\} adjustsFontSizeToFit/.test(tray));
@@ -609,7 +609,7 @@ async function main() {
   {
     const scr = read('app/browser.tsx');
     check('one count: the screen counts what the list shows by default (Hide small files, looked-up sizes)', /const foundCount = useListedCount\(found, prefs\.hideSmallFiles\)/.test(scr) && !/useKnownFiles\(\)/.test(scr));
-    check('one count: the Files button, its label and the found note all use it', /Files · \$\{foundCount\}/.test(scr) && /Files, \$\{foundCount\} found/.test(scr) && /foundHintText\(foundCount\)/.test(scr) && !/found\.length/.test(scr));
+    check('one count: the Found button, its label and the found note all use it', /found=\{foundCount\}/.test(scr) && /pageMenuCopy\.files\(foundCount\)/.test(scr) && /foundHintText\(foundCount\)/.test(scr) && !/found\.length/.test(scr));
     const size = read('components/browser/useFoundSize.ts');
     check('looked-up sizes re-render the list and the count', /useSyncExternalStore\(prober\.subscribe, prober\.version/.test(size) && /export function useKnownFiles/.test(size) && /export function useListedCount/.test(size) && /listedFound\(items, hideSmall, knownSizeOf, knownPageOf\)\.shown\.length/.test(size));
     check('a direct file lookup reports a web page answer', /fetchFileInfo\(/.test(size) && /page: info\.page/.test(size));

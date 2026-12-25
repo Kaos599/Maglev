@@ -112,7 +112,7 @@ const phoneMove = host.split('fun moveToPhoneStorage(')[1].split('\n    }\n')[0]
 check('a phone move killed in the middle is cleared at start, before a new try and on removal',
   /putString\(MOVE_SCRATCH_PREFIX \+ id, scratch\)[\s\S]{0,40}\.commit\(\)/.test(storageMgr) &&
   /fun clearMovedTo\([\s\S]{0,80}if \(!settleCutOffMove\(context, id\)\) return/.test(storageMgr) &&
-  /settleCutOffMove\(c, key\)[\s\S]*reservePhoneFile\([\s\S]*phoneMoveDone\(c, key\)/.test(phoneMove) &&
+  /if \(!StorageManager\.settleCutOffMove\(c, key\)\) return Json\.failure\([\s\S]*reservePhoneFile\([\s\S]*phoneMoveDone\(c, key\)/.test(phoneMove) &&
   /cutOffMoves\(c\)[\s\S]{0,300}changeFile\([\s\S]{0,120}settleCutOffMove\(c, key\)/.test(
     host.split('private fun startSafTempSweep(')[1].split('\n    }\n')[0]));
 check('a phone move saves the reserved name before the empty file exists',

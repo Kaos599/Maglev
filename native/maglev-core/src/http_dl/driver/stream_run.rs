@@ -409,6 +409,7 @@ impl Downloads {
         let client = self.client_for_id(id).map_err(|_| ProbeFail::Net)?;
         self.update(id, |r, l| ReqCtx {
             client,
+            asked_password: l.asked_password.clone(),
             user_agent: l.user_agent.clone(),
             referer: l.referer.clone(),
             origin: l.origin.clone(),
@@ -416,6 +417,8 @@ impl Downloads {
             host_cookies: l.host_cookies.clone(),
             auth: l.auth.clone(),
             origin_host: host_of(&r.url),
+            origin_https: is_https(&r.url),
+            origin_port: fetch::port_of(&r.url),
         })
         .ok_or(ProbeFail::Net)
     }
@@ -540,6 +543,7 @@ impl Downloads {
         let host = host_of(clean.as_str());
         let ctx = ReqCtx {
             client,
+            asked_password: h.asked_password,
             user_agent: h.user_agent,
             referer: h.referer,
             origin: h.origin,
@@ -547,6 +551,8 @@ impl Downloads {
             host_cookies,
             auth,
             origin_host: host.clone(),
+            origin_https: is_https(clean.as_str()),
+            origin_port: fetch::port_of(clean.as_str()),
         };
         stream::probe(&ctx, clean.as_str(), opts.list_stream_qualities).await.map_err(|e| probe_error(probe_fail_of(e, &host)))
     }
@@ -663,22 +669,29 @@ impl Downloads {
         auth: Option<(String, String)>,
         opts: DownloadOptions,
     ) -> Result<(), EngineError> {
-        let (spec, known_total, holds, other) = self
+        let (spec, known_total, holds, other, lan) = self
             .update(id, |r, _| {
                 let s = r.stream.as_ref();
-                (s.map(|s| s.spec()), s.map(|s| s.segments_total).unwrap_or(0), s.is_some_and(|s| s.segments_done > 0) || r.held > 0, another_video(r, &opts))
+                // A session asks the link it already has, so a device on your network you allowed for it stays allowed.
+                let lan = (opts.session && r.allow_lan).then(|| r.lan_pinned.clone());
+                (s.map(|s| s.spec()), s.map(|s| s.segments_total).unwrap_or(0), s.is_some_and(|s| s.segments_done > 0) || r.held > 0, another_video(r, &opts), lan)
             })
             .ok_or_else(EngineError::not_found)?;
         let spec = spec.ok_or_else(EngineError::not_found)?;
         if holds && other {
             return Err(EngineError::new(ErrorCode::FileChanged, FILE_CHANGED_MSG));
         }
-        let (client, pinned) = self.scoped_client(clean.as_str(), opts.allow_lan).await?;
+        let allow_lan = opts.allow_lan || lan.is_some();
+        let (client, pinned) = match lan {
+            Some(pinned) if !pinned.is_empty() => (self.client_for(clean.as_str(), true, &pinned)?, pinned),
+            _ => self.scoped_client(clean.as_str(), allow_lan).await?,
+        };
         let h = opts.headers.clone().unwrap_or_default();
         let host_cookies = h.host_cookies();
         let host = host_of(clean.as_str());
         let ctx = ReqCtx {
             client,
+            asked_password: h.asked_password.clone(),
             user_agent: h.user_agent.clone(),
             referer: h.referer.clone(),
             origin: h.origin.clone(),
@@ -686,6 +699,8 @@ impl Downloads {
             host_cookies: host_cookies.clone(),
             auth: auth.clone(),
             origin_host: host.clone(),
+            origin_https: is_https(clean.as_str()),
+            origin_port: fetch::port_of(clean.as_str()),
         };
         if let Some(p) = opts.parts.as_ref() {
             parse_http_url(&p.audio.url)?;
@@ -693,8 +708,12 @@ impl Downloads {
         let resolved = self
             .resolve_stream(id, &ctx, clean.as_str(), &spec, opts.parts.as_ref())
             .await
-            .map_err(|e| probe_error(with_link_login(probe_fail_of(e, &host), auth.is_some())))?;
+            .map_err(|e| session::answer_error(with_link_login(probe_fail_of(e, &host), auth.is_some()), opts.session))?;
         let same = known_total == 0 || resolved.total_items() == known_total;
+        if opts.session && holds && !same {
+            // Another video behind the same link: nothing changes, the saved pieces included.
+            return Err(EngineError::new(ErrorCode::FileChanged, FILE_CHANGED_MSG));
+        }
         let needs_login = auth.is_some() || h.cookie.is_some() || !host_cookies.is_empty() || has_secret_query(clean.as_str());
         // Added again with Add to queue (`paused`): it takes the link and stays paused, as in `refresh_url`. The hold,
         // the new link and the pause run under `start_lock`, so the queue can't start it in between. The link, the hold
@@ -705,6 +724,10 @@ impl Downloads {
             // Only while it still waits for a link (as in `refresh_url`): a concurrent Add to queue relink that already
             // took the link and paused it must not be overwritten, in the hold or in the link.
             if rec.state != State::NeedsLink {
+                return None;
+            }
+            // A session goes with the link it was asked for. One you gave meanwhile stays.
+            if opts.session && rec.url != clean.as_str() {
                 return None;
             }
             // The separate audio link is stored here, with the video link and not before: a relink that loses the race
@@ -729,7 +752,13 @@ impl Downloads {
             rec.status = None;
             rec.needs_login = needs_login;
             rec.link_login = auth.is_some();
-            rec.allow_lan = opts.allow_lan;
+            rec.link_cut = false;
+            // As for a file: the mark of a private tab never comes off, and a link you gave starts the count again.
+            rec.private_tab |= opts.private_tab;
+            if !opts.session {
+                rec.session_tries = 0;
+            }
+            rec.allow_lan = allow_lan;
             rec.lan_pinned = pinned;
             if let Some(p) = clean_page_url(opts.page_url.as_deref()) {
                 rec.page_url = Some(p);
@@ -743,6 +772,7 @@ impl Downloads {
             live.host_cookies = host_cookies;
             live.attempts = 0;
             live.denied = 0;
+            live.session.done();
             Some(Event::NewLink { matches: true })
         });
         if stepped.is_none() {
@@ -855,7 +885,7 @@ impl Downloads {
                             return;
                         }
                     }
-                    Err(ProbeFail::Auth(s)) | Err(ProbeFail::Refused(s)) => {
+                    Err(ProbeFail::Auth(s)) | Err(ProbeFail::Refused(s)) | Err(ProbeFail::Check(s)) => {
                         if !self.handle_status(&id, s, None).await {
                             return;
                         }
@@ -882,7 +912,9 @@ impl Downloads {
                         return;
                     }
                     Err(ProbeFail::Html) | Err(ProbeFail::Playlist) => {
-                        self.dispatch(&id, Event::NotAFile);
+                        if !self.page_waits(&id) {
+                            self.dispatch(&id, Event::NotAFile);
+                        }
                         return;
                     }
                     // A stream is never a share link; kept so every way a probe ends is handled.
@@ -921,7 +953,7 @@ impl Downloads {
                             return;
                         }
                     }
-                    ProbeFail::Auth(s) | ProbeFail::Refused(s) => {
+                    ProbeFail::Auth(s) | ProbeFail::Refused(s) | ProbeFail::Check(s) => {
                         if !self.handle_status(&id, s, None).await {
                             return;
                         }
@@ -952,7 +984,9 @@ impl Downloads {
                         return;
                     }
                     ProbeFail::Html | ProbeFail::Playlist => {
-                        self.dispatch(&id, Event::NotAFile);
+                        if !self.page_waits(&id) {
+                            self.dispatch(&id, Event::NotAFile);
+                        }
                         return;
                     }
                 },
@@ -1135,7 +1169,8 @@ impl Downloads {
                         // download may stop it.
                         if matches!(self.flush_stream_side(&c, &runs), Some(Err(_))) {
                             self.sync_failed(&id, ev);
-                        } else {
+                        } else if ev != Event::StreamRefused(DlError::NotAFile) || !self.page_waits(&id) {
+                            // A web page in place of a piece waits for you instead, with the pieces saved so far.
                             self.dispatch(&id, ev);
                         }
                         return;
@@ -1811,6 +1846,7 @@ mod tests {
         let Ok((client, _)) = m.scoped_client(&url, false).await else { panic!("no client") };
         let ctx = ReqCtx {
             client,
+            asked_password: Default::default(),
             user_agent: None,
             referer: None,
             origin: None,
@@ -1818,6 +1854,8 @@ mod tests {
             host_cookies: Vec::new(),
             auth: None,
             origin_host: "127.0.0.1".into(),
+            origin_https: false,
+            origin_port: None,
         };
         // The open request ends without a byte, so only the key says that the server serves the stream.
         let open = tokio::spawn(async {

@@ -170,7 +170,7 @@ browser-blocking-this-site:
     again.
 browser-clear-data:
   summary: Clears history, cookies, site data and cached pages, each with its own
-    checkbox.
+    checkbox. Saved sign-ins stay.
   when: Use it when you want to sign out of sites or free space.
 browser-clear-history:
   summary: Removes saved history for a range you choose, from the last hour to all time.
@@ -194,18 +194,23 @@ browser-engine-google:
   summary: Searches with Google when you type words instead of an address.
 browser-export-bookmarks:
   summary: Saves your bookmarks as an HTML file that other browsers can import.
+browser-sign-ins:
+  summary: Edit or remove a username and password saved for a site. Private tabs
+    and pages using plain HTTP cannot save or reuse these sign-ins.
 browser-gpc:
   summary: Sends the Global Privacy Control signal that asks sites not to sell or
     share your data.
   default: On
 browser-files-button:
-  summary: Shows a Files button over web pages. Hold and drag it to move it, or
-    choose its place; Files is always in the page's ⋮ menu too.
+  summary: Shows a download button over web pages, with the number of files the
+    page has. Its sign shows how the files and videos you started from the page
+    are doing, not torrents. Hold and drag it to move it, or choose its place;
+    Found is always in the page's ⋮ menu too.
   default: On
 browser-files-button-place:
-  summary: Puts the Files button at the top, middle or bottom of the left or right
-    side, without dragging it. It also moves the downloading chip, even with the
-    button off.
+  summary: Puts the Found button at the top, middle or bottom of the left or right
+    side, without dragging it. The note about found files shows there too, even
+    with the button off.
   default: Bottom right
 browser-group-annoyances:
   summary: The Annoyances group of lists that hide cookie notices, social widgets
@@ -309,7 +314,7 @@ browser-private-browsing:
   when: Turn it on for browsing you don't want saved.
 browser-redirect-add-site:
   summary: Opens a site's own settings after you type its address.
-  when: Use it when one site needs its own pop-up or redirect rules.
+  when: Use it when one site needs its own pop-up, redirect or cookie rules.
 browser-redirect-toggle:
   summary: Stops this site from moving you to another site by itself.
   default: Off
@@ -319,10 +324,18 @@ browser-save-history:
   default: On
 browser-say-files-found:
   summary: Says in a short note how many files a page has, once it has loaded. Only
-    while the Files button is off, since the button already shows the count.
+    while the Found button is off, since the button already shows the count.
   default: On
+browser-site-cookies:
+  summary: Lets other sites use cookies on this site's pages, for a player or sign-in
+    that comes from another site. When you go there from another page, that page can
+    use them too for a moment, ten seconds at most. When you send a form from there to
+    another site, the page that opens can use them until it starts to show. The same
+    switch is in the page's ⋮ menu.
+  default: Off
+  when: Turn it on for a site whose player or sign-in doesn't work.
 browser-site-list:
-  summary: Every site where you set pop-up or redirect rules just for that site.
+  summary: Every site where you set pop-up, redirect or cookie rules just for that site.
 browser-site-popup-control:
   summary: "Chooses this site's pop-ups: browser default, always allow or always block."
   default: Use browser default
