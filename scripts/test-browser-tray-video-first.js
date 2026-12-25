@@ -337,6 +337,15 @@ async function main() {
   check('one more sort after opening, never after a touch or with a screen reader on', /settling !== before && settling !== 'first' && visible && outOfDate && !touched && !reader/.test(hook) && /onTouchStart=\{onTouch\}/.test(rows) && /onScrollBeginDrag=\{onTouch\}/.test(rows));
   check('a list the person has touched, scrolled or focused is not sorted again by itself', ['onTouchStart', 'onScrollBeginDrag', 'onFocus'].every((k) => rows.includes(k + '={onTouch}')));
   check('the sort knows a size that is still being asked for from one nobody would tell', /lookup: lookupOf/.test(hook) && /sizeSettled\(i\) \? 'done' : planned\.has\(i\.id\) \? 'asking' : 'later'/.test(hook));
+  {
+    const sheet = read('components/ui/Sheet.tsx');
+    const filterSheet = src('FoundFilterSheet.tsx');
+    check('the Files sheet has one height while open, so a new file never moves the rows above it', /\bfixedHeight\b/.test(tray) && !/stableHeight/.test(tray) && (sheet.match(/fixedHeight \? \{ height: maxSheetH \}/g) ?? []).length === 2);
+    check('the count under the title can wrap and unwrap without moving the rows', /setTitleH\(\(last\) => \(h > last \? h : last\)\)/.test(sheet));
+    check('chips and the line are there from the first file, so a second file or type pushes nothing down', /\{some \? <FoundChips /.test(tray) && !/list\.types\.length > 1/.test(tray) && /: some\s*\? \{\s*text: orderText/.test(tray));
+    check('late marks stand in the size line, not in a line of their own that would push the next rows', /<Text style=\{styles\.meta\}>\s*\{alone \? foundTray\.streamAlone : meta\.text\}/.test(rowSrc) && /styles\.mark/.test(rowSrc) && !/\{small \? <Text style=\{styles\.tag\}/.test(rowSrc));
+    check('the size slider stays where it is when a limit brings more under it', /\bfixedHeight\b/.test(filterSheet) && /readout: \{[^}]*flex: 1/.test(filterSheet));
+  }
   check('the first tap on a row counts while the keyboard is up', /keyboardShouldPersistTaps="handled"/.test(rows));
   check('background lookups stop with the sheet and count against the page', /return on;/.test(hook) && /on = false/.test(hook) && /asked\.add\(id\)/.test(hook));
   {

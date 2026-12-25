@@ -169,12 +169,14 @@ export const FoundRow = memo(function FoundRow({ item, name, userAgent, inTransf
           <Text style={styles.name} numberOfLines={1}>
             {name}
           </Text>
-          <Text style={styles.meta}>{meta.text}</Text>
+          <Text style={styles.meta}>
+            {alone ? foundTray.streamAlone : meta.text}
+            {/* These two can come after the row was listed: in this line they push no other row. */}
+            {small ? <Text style={styles.mark}> · {foundTray.smallTag}</Text> : null}
+            {outside ? <Text style={styles.mark}> · {foundTray.outsideSize}</Text> : null}
+          </Text>
           {inTransfers ? <Text style={styles.tag}>{foundTray.inTransfers}</Text> : null}
           {device ? <Text style={styles.tag}>{foundTray.needsOk(device)}</Text> : null}
-          {small ? <Text style={styles.tag}>{foundTray.smallTag}</Text> : null}
-          {outside ? <Text style={styles.tag}>{foundTray.outsideSize}</Text> : null}
-          {alone ? <Text style={styles.meta}>{foundTray.streamAlone}</Text> : null}
           {installer ? (
             <Text style={styles.warning}>
               {banners.browser.installer.title}. {banners.browser.installer.body}
@@ -236,6 +238,7 @@ const makeStyles = (c: ThemeColors) =>
     main: { flex: 1, minWidth: 0 },
     name: { ...type.mono, fontSize: type.size.md, color: c.text },
     meta: { ...type.mono, fontSize: type.size.sm, color: c.textMuted, marginTop: 2 },
+    mark: { color: c.accentText },
     tag: { ...type.mono, fontSize: type.size.sm, color: c.accentText, marginTop: 2 },
     warning: { ...type.body, fontSize: type.size.sm, lineHeight: 17, color: c.warning, marginTop: 2 },
   });

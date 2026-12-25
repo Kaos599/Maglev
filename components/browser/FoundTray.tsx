@@ -245,10 +245,11 @@ export function FoundTray({ visible, tab, items, playingIds = NONE_PLAYING, refu
       }
     : undo
       ? { text: undo.message, live: true, end: { label: foundTray.undo, onPress: undoNow, nodeRef: undoNode } }
-      : many
+      : some
         ? {
             text: orderText(list.sort, filters),
-            onText: { label: foundTray.sortAndFilter, spoken: `${orderText(list.sort, filters)}. ${foundTray.sortAndFilter}`, onPress: () => setFilterOpen(true), nodeRef: lineNode },
+            // One file has nothing to sort: the words only hold the place.
+            onText: !many ? undefined : { label: foundTray.sortAndFilter, spoken: `${orderText(list.sort, filters)}. ${foundTray.sortAndFilter}`, onPress: () => setFilterOpen(true), nodeRef: lineNode },
             end: list.stale ? { label: list.fresh > 0 ? foundTray.showNew(list.fresh) : foundTray.sortAgain, onPress: list.sortNow }
               : filterCount(filters) > 0 || filters.types.size > 0 ? { label: foundTray.reset, spoken: foundTray.resetFilters, onPress: resetFilters }
               : smallLink,
@@ -258,7 +259,7 @@ export function FoundTray({ visible, tab, items, playingIds = NONE_PLAYING, refu
   const compact = height * 0.85 < (CHROME_DP + THREE_ROWS_DP) * Math.max(1, fontScale);
   const top = (
     <View style={styles.top}>
-      {many && (list.types.length > 1 || filters.types.size > 0) ? <FoundChips types={list.types} counts={list.counts} all={list.all} chosen={filters.types} onChange={setTypes} /> : null}
+      {some ? <FoundChips types={list.types} counts={list.counts} all={list.all} chosen={filters.types} onChange={setTypes} /> : null}
       {line && !keyboardUp ? <FoundLine {...line} /> : null}
     </View>
   );
@@ -302,7 +303,7 @@ export function FoundTray({ visible, tab, items, playingIds = NONE_PLAYING, refu
         title={selecting ? foundTray.selectTitle : foundTray.title}
         subtitle={subtitle}
         scroll={false}
-        stableHeight
+        fixedHeight
         footer={footer}
         titleSlot={
           searching && !testing ? (
