@@ -135,6 +135,7 @@ class Served:
             time.sleep(wait)
 
     def sent_since(self, t0):
+        """What the connections opened since t0 have carried. An older one that still runs is not in it."""
         return sum(r['sent'] for r in list(self.requests) if r['t'] >= t0)
 
     def lost_to_cuts(self, t0):
@@ -6819,6 +6820,22 @@ def paused_for_heat(run, what, degrees):
     run.check(said == want, what + ': the notification says so', said)
 
 
+def runs_on(run, f, what):
+    """The download goes on, by the server's count and by Maglev's own. Its connections can be older than this check, and
+    sent_since counts a connection from the moment it was opened: so all that was sent is read twice."""
+    p = run.phone
+
+    def counts():
+        return f.sent_since(0), (p.row(name=f.name) or {}).get('progressBytes') or 0
+    before = counts()
+    try:
+        p.wait(lambda: all(b - a >= 256 * KB for a, b in zip(before, counts())), 30, 'download that goes on')
+    except Failed:
+        pass
+    now = counts()
+    run.check(all(b - a >= 256 * KB for a, b in zip(before, now)), what + ': the download itself goes on over Wi-Fi', '%d bytes sent and %d counted by the app meanwhile' % tuple(b - a for a, b in zip(before, now)))
+
+
 def boost_and_heat(run):
     """Boost mode on a warm and on a hot phone: pauses above 42 degrees, runs again at 40, and SEVERE alone never pauses it"""
     p = run.phone
@@ -6839,13 +6856,12 @@ def boost_and_heat(run):
         paused_for_heat(run, 'battery at 43', 43)
         at_transfers(p)
         picture(run, 'aa-hot', 'Transfers with Boost mode paused on a hot phone', settle=6)
-        since = time.time()
-        time.sleep(5)
-        run.check(f.sent_since(since) > 0, 'battery at 43: the download itself goes on over Wi-Fi', f.sent_since(since))
+        runs_on(run, f, 'battery at 43')
 
         p.kill()
         p.launch()
         paused_for_heat(run, 'after a restart at 43', 43)
+        runs_on(run, f, 'after a restart at 43')
         run.check(not p.log_since(log_from, BOOST_ASKS), 'at 43 Boost mode never asked for mobile data, also not at the start')
 
         warmth(p, 410, 0)
