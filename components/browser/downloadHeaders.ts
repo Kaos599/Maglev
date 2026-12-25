@@ -53,8 +53,11 @@ function isSameLink(a: string, b: string): boolean {
 }
 
 type CookieReader = (url: string) => Promise<string | null | undefined>;
-/** The browser's cookies for some addresses, each with its scope, and the plain header of the first address. Null: this WebView can't tell. */
-export type JarReader = (urls: string[]) => Promise<{ cookie: string; cookies: HostCookie[] } | null | undefined>;
+/**
+ * The browser's cookies for some addresses, each with its scope, and the plain header of the first address. Null: this
+ * WebView can't tell. `page` adds the hosts the browser loaded media from while it showed that page.
+ */
+export type JarReader = (urls: string[], page?: string) => Promise<{ cookie: string; cookies: HostCookie[] } | null | undefined>;
 type HeaderOptions = { stream?: boolean; isStale?: () => boolean; jarFor?: JarReader };
 
 /**
@@ -83,7 +86,8 @@ export async function buildDownloadHeaders(
   const cookieFor: CookieReader = t.isPrivate ? async () => null : readJar;
   // Include the request's own referer host (for example an embedded player iframe) alongside url and pageUrl.
   const asked = [t.url, t.referer, t.pageUrl].filter((u): u is string => !!u);
-  const jar = t.isPrivate ? null : await opts.jarFor?.(asked);
+  // A stream's pieces and keys can lie on hosts its playlist's address says nothing about.
+  const jar = t.isPrivate ? null : await opts.jarFor?.(asked, opts.stream ? t.pageUrl : undefined);
   if (opts.isStale?.()) return null;
   const cookie = jar ? jar.cookie : await cookieFor(t.url);
   if (opts.isStale?.()) return null;

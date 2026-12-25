@@ -29,13 +29,16 @@ object DownloadCookies {
     /**
      * `{cookie, cookies}` for [urls]: the plain header of the first one, and every entry the jar has for any of them. Null when
      * this WebView can't tell a cookie's scope, so the caller keeps each cookie on the host it asked for.
+     *
+     * [page]: also the hosts the browser loaded media from on that page ([MediaHosts]). Each gets only what the jar holds for
+     * it, and only if the stream really asks there.
      */
-    fun read(c: Context?, urls: List<String>): Map<String, Any?>? {
+    fun read(c: Context?, urls: List<String>, page: String? = null): Map<String, Any?>? {
         if (c == null || PrivateMarker.isDirty(c)) return answer("", emptyList())
         if (!SignInCookies.browserSupported()) return null
         return try {
             val cm = WebViewSupport.cookieManager() ?: return null
-            val answers = urls.map { it.trim() }.filter(::isWeb).distinct().map { it to CookieManagerCompat.getCookieInfo(cm, it) }
+            val answers = (urls + MediaHosts.urlsFor(page)).map { it.trim() }.filter(::isWeb).distinct().map { it to CookieManagerCompat.getCookieInfo(cm, it) }
             val first = urls.firstOrNull()?.trim().orEmpty()
             answer(if (isWeb(first)) WebViewSupport.cookies(first) else "", entries(answers, System.currentTimeMillis() / 1000))
         } catch (_: Throwable) {

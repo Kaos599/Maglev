@@ -178,7 +178,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     // "Try https first". Off: http:// addresses load as they are, with no https try.
     private var httpsFirst = true
     // Private browsing: the page cache is bypassed (LOAD_NO_CACHE). Cookies are wiped from JS when the browser is left.
-    private var privateMode = false
+    // Volatile: noteNetwork reads it on WebView's background threads.
+    @Volatile private var privateMode = false
     // The private profile this view's WebView uses (WebViewCompat.setProfile), or null for the Default profile. Its cookies
     // never enter the Default jar a read with your account looks at. Main thread only.
     private var profileName: String? = null
@@ -340,7 +341,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     private val declarations = LegacyPlaylists<JavaScriptReplyProxy>()
     private var legacySniff = false
     // A WebView without profiles can retain its private document when the setting changes.
-    private var privateDocument = false
+    @Volatile private var privateDocument = false
     private val sniffers = mutableMapOf<JavaScriptReplyProxy, Boolean>()
     // Retain issued slots until the document changes. Replacing iframes cannot replenish this budget.
     private val inspections = mutableSetOf<JavaScriptReplyProxy>()
@@ -3451,6 +3452,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         val hasRange = range != null
         val asked = requestsSeen.incrementAndGet()
         val c = FoundClassifier.classifyNetwork(url, accept, hasRange, hlsSeen)
+        if (!mainFrame && !loadFailed && !fromPrivate() && MediaHosts.isMedia(url, hasRange, c?.kind)) MediaHosts.note(curUrl, url)
         if (c == null) {
             // Kept for StreamSniff: a playlist behind a fake extension looks like this until its response type is known.
             // Images, styles and documents are never playlists, so they don't push the player's requests out.

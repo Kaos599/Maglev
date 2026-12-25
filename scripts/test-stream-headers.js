@@ -130,6 +130,20 @@ check('the jar that knows each cookie\'s scope is used as it answers, and the pl
   assert(!('Cookie' in secret) && !('Cookies' in secret) && asked.length === 0 && plain.length === 0);
 });
 
+check('a stream also asks for the hosts its page really loaded media from; a direct file does not', async () => {
+  const { buildDownloadHeaders } = await import('../components/browser/downloadHeaders.ts');
+  const t = { url: 'https://media.site.test/a.m3u8', pageUrl: 'https://www.site.test/v', userAgent: 'UA/1', isPrivate: false };
+  const pages = [];
+  const jarFor = async (_urls, page) => { pages.push(page); return { cookie: '', cookies: [] }; };
+  await buildDownloadHeaders(t, async () => null, { stream: true, jarFor });
+  await buildDownloadHeaders(t, async () => null, { jarFor });
+  await buildDownloadHeaders({ ...t, isPrivate: true }, async () => null, { stream: true, jarFor });
+  assert.deepStrictEqual(pages, [t.pageUrl, undefined]);
+  const K = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/';
+  assert(/\(urls \+ MediaHosts\.urlsFor\(page\)\)/.test(read(K + 'browser/DownloadCookies.kt')), 'the jar is not asked for the media hosts');
+  assert(/if \(!mainFrame && !loadFailed && !fromPrivate\(\) && MediaHosts\.isMedia\(url, hasRange, c\?\.kind\)\) MediaHosts\.note\(curUrl, url\)/.test(read(K + 'browser/MaglevBrowserView.kt')), 'the view does not note them, or notes them for a private tab');
+});
+
 check('a WebView that hides the scope: each cookie stays on the host that was asked, and off plain http', async () => {
   const { buildDownloadHeaders } = await import('../components/browser/downloadHeaders.ts');
   const t = { url: 'http://media.site.test/a.mp4', pageUrl: 'https://www.site.test/v', userAgent: 'UA/1', isPrivate: false };

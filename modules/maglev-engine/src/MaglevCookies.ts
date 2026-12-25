@@ -30,11 +30,12 @@ export type JarCookies = {
 /**
  * The jar's cookies for a download's addresses, each with its scope. Null when this WebView can't tell the scope (then
  * `getCookies` is all there is). Empty while a private session may have used the jar.
+ * `page`: also ask for the hosts the browser loaded media from on that page, for the pieces of a stream found there.
  */
-export async function getDownloadCookies(urls: string[]): Promise<JarCookies | null> {
+export async function getDownloadCookies(urls: string[], page?: string): Promise<JarCookies | null> {
   try {
     if (typeof Native?.getDownloadCookies !== 'function') return null;
-    return (await Native.getDownloadCookies(urls)) ?? null;
+    return (await Native.getDownloadCookies(urls, page ?? null)) ?? null;
   } catch {
     return null;
   }
