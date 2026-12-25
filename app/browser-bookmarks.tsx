@@ -83,6 +83,8 @@ export default function BrowserBookmarksScreen() {
     return [...top, ...shown.map((bookmark) => ({ bookmark }))];
   }, [bookmarks, folders, current, searching, shown]);
   const nothingSaved = bookmarks.length === 0 && folders.length === 0;
+  /** The bar with New folder. The menu offers it wherever the bar doesn't. */
+  const folderBar = !selecting && !nothingSaved && !current && !searching;
 
   const M = bookmarkCopy.menu;
   const T = bookmarkCopy.transfer;
@@ -304,21 +306,23 @@ export default function BrowserBookmarksScreen() {
             <Button label={S.remove} variant="danger" fullWidth onPress={removeSelected} />
           </ButtonPair>
         </BottomBar>
-      ) : !nothingSaved && !current && !searching ? (
+      ) : folderBar ? (
         <BottomBar style={[styles.footer, styles.footerEnd]}>
           <Button label={F.newFolder} icon="folder" variant="secondary" onPress={() => setNaming('')} />
         </BottomBar>
       ) : null}
 
       <Sheet visible={optionsOpen} onClose={() => setOptionsOpen(false)} title={bookmarkCopy.screenTitle}>
-        <ListRow
-          icon="folder"
-          title={F.newFolder}
-          onPress={() => {
-            setOpenName('');
-            runAfterClose(() => setNaming(''));
-          }}
-        />
+        {folderBar ? null : (
+          <ListRow
+            icon="folder"
+            title={F.newFolder}
+            onPress={() => {
+              setOpenName('');
+              runAfterClose(() => setNaming(''));
+            }}
+          />
+        )}
         <ListRow icon="download" title={T.importRow} subtitle={T.importSubtitle} onPress={() => runAfterClose(() => void importBookmarksFromFile(showNotice))} />
         {bookmarks.length > 0 ? (
           <ListRow icon="upload" title={T.exportRow} subtitle={T.exportSubtitle} onPress={() => runAfterClose(() => void exportBookmarksToFile(showNotice))} />
