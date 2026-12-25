@@ -539,8 +539,10 @@ async function main() {
           check(world + ' a playlist with no other beside it is not read', !alone.calls.length);
           const late = await masked(world, typed('snd.m3u8', 'list?id=5', 'hi.m3u8?t=1'), [], body);
           check(world + ' the main playlist is still read when its sound was asked for first', said(late).length === (own ? 1 : 0) && late.calls.length === (own ? 2 : 0));
-          const masked1 = await masked(world, [txt], typed('hi.m3u8?t=1'), () => text);
+          const masked1 = await masked(world, [[at + 'list.txt', 'text/plain', 'fetch']], typed('hi.m3u8?t=1'), () => text);
           check(world + ' a disguised main playlist needs no second read', masked1.calls.length === 1 && said(masked1).length === (own ? 1 : 0));
+          const second = await masked(world, typed('list?id=5'), [txt], url => (url === txt[0] ? piece : text));
+          check(world + ' the main playlist is read when the second one was disguised', second.hits.length === 2 && second.calls.length === (own ? 2 : 1) && said(second).length === (own ? 1 : 0), second.calls.map(c => c.url).join(' '));
           const flood = await masked(world, [], typed(...Array.from({ length: 30 }, (_, i) => 'x' + i)), () => piece);
           check(world + ' reads eight playlists of a page at most', flood.calls.length === (own ? 8 : 0) && !said(flood).length);
           const later = await masked(world, typed(...Array.from({ length: 10 }, (_, i) => 'x' + i)), [txt], url => (url === txt[0] ? master : piece));

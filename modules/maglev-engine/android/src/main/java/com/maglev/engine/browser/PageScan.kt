@@ -1070,10 +1070,9 @@ object StreamSniff {
         clearTimeout(timer);
         if (c) c.abort();
         inFlight--;
-        if (job.list) {
-          reading = false;
-          read();
-        }
+        if (job.list) reading = false;
+        // After any job: a check may just have proved the second playlist, the one the first waits for.
+        read();
         if (inspect && candidates.length) drain();
         else pump();
       }
