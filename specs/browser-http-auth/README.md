@@ -2,7 +2,7 @@
 
 A site can ask for a username and password before it shows a page. Maglev can remember a sign-in on this phone for the same HTTPS origin and realm. A private tab or an HTTP page always asks and cannot save.
 
-Two models check it. `BrowserHttpAuth.tla` follows one sign-in from the site's request to the saved entry. `CallbackOrder.tla` follows WebView's callbacks when a protected page is opened from a tab that still shows another site.
+Two models check it. `BrowserHttpAuth.tla` follows one sign-in from the site's request to the saved entry. `CallbackOrder.tla` follows WebView's callbacks when a protected page is opened from a tab that still shows another site, until the sign-in is saved.
 
 Run `npm run models -- specs/browser-http-auth` and `node scripts/test-browser-ui.js`.
 
@@ -14,13 +14,14 @@ Run `npm run models -- specs/browser-http-auth` and `node scripts/test-browser-u
 | AskAgain | HttpAuthTurn.committed and finished, MaglevBrowserView.askAgain | The site's own 401 page has replaced the other page, so the same GET address loads once more and may ask. `CallbackOrder.tla` checks that this always happens. |
 | Lookup | httpAuthStore.lookup | An exact match can answer once. A rejected sign-in, a storage error or a missing match opens the prompt. |
 | Submit | HttpAuthDialog and answerHttpAuth | Send the answer without changing storage. |
-| Accept | HttpAuthTurn.shown and settle | Save only on request after the matching page commits or becomes a download, also when Maglev is behind another app by then. A redirect on the same origin moves the wait to its target (`carryHttpAuth`). A retry, error or navigation away discards the attempt. |
+| Accept | HttpAuthTurn.started, committed, shown and settle | Save only on request, once the matching page commits or becomes a download. The commit needs no drawn frame, so it also counts behind another app and for a page that jumps away at once. A redirect on the same origin moves the wait to its target (`HttpAuthTurn.carry`). A retry, error or navigation away discards the attempt. |
+| Jump | HttpAuthTurn.jumped, MaglevBrowserView.cancelHttpAuth | A page goes elsewhere by itself. The save is given up only after the callbacks WebView has already posted, because the commit of that page can be one of them. |
 | Cancel | cancelHttpAuth or a null username | Cancel on dismissal, navigation, a tab change or teardown. Going to another app keeps the prompt and what was typed. Stale IDs cannot answer another request. |
 | Finish | TabWebView | Retire the prompt for that ID. |
 | Manage | SavedSignIns | Edit or forget one entry, or remove all of them when they can't be read. This page is the only place that deletes a saved sign-in. An existing WebView session may last until restart. |
 | Clear | BrowserData.clear | Clearing cookies ends every sign-in WebView holds in memory (on a WebView with DELETE_BROWSING_DATA) and keeps the saved ones, so a site with a saved sign-in opens again without asking. |
 
-Clear this site's data removes the site's cookies and storage and keeps its saved sign-ins. WebView has no call that ends the live sign-in of one origin only, so that one can last until Maglev restarts. The dialog says so.
+Clear this site's data removes the site's cookies and storage and keeps its saved sign-ins. WebView has no call that ends the live sign-in of one origin only, so that one can last until Maglev restarts. The dialog says so on every page, plain http and private tabs too. It says that saved sign-ins stay only on an https page outside private browsing. Clear browsing data says that a few sites may stay signed in, because a WebView without DELETE_BROWSING_DATA keeps its live sign-ins.
 
 ## Rules
 
@@ -45,6 +46,9 @@ Read in Chromium's source at 41361f70cbe528f6d93c8cf333115ae07fec3cac (main, Dec
 
 - With no body in the 401: onReceivedHttpError, onPageStarted, onPageFinished, doUpdateVisitedHistory. `didFinishNavigationInPrimaryMainFrame` calls `processFailedLoad`, which posts the start and the finish, before it posts the history callback: [AwWebContentsObserver.java](https://github.com/chromium/chromium/blob/41361f70cbe528f6d93c8cf333115ae07fec3cac/android_webview/java/src/org/chromium/android_webview/AwWebContentsObserver.java). An empty body becomes ERR_HTTP_RESPONSE_CODE_FAILURE in [http_error_navigation_throttle.cc](https://github.com/chromium/chromium/blob/41361f70cbe528f6d93c8cf333115ae07fec3cac/content/browser/renderer_host/http_error_navigation_throttle.cc). WebView does not report that error to onReceivedError: Chromium's own test `testOnPageStartedAndFinishedEmpty` counts one finish ([ClientOnReceivedHttpErrorTest.java](https://github.com/chromium/chromium/blob/41361f70cbe528f6d93c8cf333115ae07fec3cac/android_webview/javatests/src/org/chromium/android_webview/test/ClientOnReceivedHttpErrorTest.java)), and a reported error would add another.
 - With a body: onReceivedHttpError, onPageStarted, doUpdateVisitedHistory, and onPageFinished when the page has loaded.
+- A page that opens normally: onPageStarted, doUpdateVisitedHistory, and onPageFinished when it has loaded. `history.replaceState` gives doUpdateVisitedHistory only. So a start after the answer tells the page behind the sign-in from the 401 page that is still there. Tag 74 can post the start before the request when Maglev itself opened the address (`AwFeatureList.pageStartedOnCommitEnabled`). There the save waits for onPageCommitVisible.
+- A failed load gives onPageStarted, onReceivedError and onPageFinished before doUpdateVisitedHistory, so the error is known first.
+- shouldOverrideUrlLoading is called directly and is not in that queue either, so a script's jump can overtake the commit of its own page.
 - onPageCommitVisible is not in that queue. The same method asks for it in a later task, and it comes when the page has been drawn, so it can arrive after onPageFinished and even after the next load has started.
 
 So the page that runs, and the end of a navigation, are taken from doUpdateVisitedHistory. Maglev loads again at whichever of onPageFinished and doUpdateVisitedHistory comes last.
@@ -62,11 +66,16 @@ So the page that runs, and the end of a navigation, are taken from doUpdateVisit
 | `EndsWhenShown.cfg` | onPageCommitVisible ends the navigation. | `AskedAgain` breaks: the 401 page's late callback ends the new navigation, and its challenge is refused. |
 | `CountsOldPage.cfg` | Take every onPageCommitVisible of the address as the page that was asked for. | `SavedAfterEntry` breaks: the 401 page's late callback saves a sign-in the site has not accepted. |
 | `ShownNamesPage.cfg` | Let onPageCommitVisible say which page runs. | `AskedAgain` breaks: the other site's late callback puts it back after it is gone. |
+| `SavesWhenShown.cfg` | Save only in onPageCommitVisible. | `SaveLands` breaks: a page that jumps by script is gone before it is drawn. |
+| `JumpDropsSave.cfg` | Give the save up as soon as a page jumps. | `SaveLands` breaks: the jump can overtake the commit. |
+| `SavesOnAnyCommit.cfg` | Take every doUpdateVisitedHistory of the address as the site's yes. | `SavedAfterEntry` breaks: the 401 page calls `history.replaceState` while the site still checks the answer. |
 
 ## Known limits
 
 - A page of the same origin can hold a frame from another site, and that frame can still ask on the same host while the tab loads another page of the origin. The check does not see frames.
 - A form that another site posts to a protected address is never sent twice, so the person gets the site's 401 page and no prompt. Opening the address again, by typing or tapping it, asks.
+- Loading the same address twice within a moment can end on the 401 page with no prompt. WebView also sends onPageFinished for the load it dropped, and that finish can end the second one. Opening the address again asks.
+- `CallbackOrder.tla` lets the 401 page change its own history only after it was drawn. If it does so earlier, while the site checks the answer, its late onPageCommitVisible can still count as the page behind the sign-in.
 - `CallbackOrder.tla` leaves out Stop, Back and a new address. Each of them drops the retry (`cancelHttpAuth`) and changes the page generation the posted load checks.
 
 ## Check on Android
@@ -82,6 +91,8 @@ The first scenario, with a local test server, is in [scripts/device/check-http-s
 7. With the prompt open, switch to another app and back. The prompt and the typed text must still be there. Then switch tabs and back: the prompt is gone.
 8. Sign in with Save on at an address that redirects to its slash address. The sign-in must be in Settings.
 9. Sign in with Save on at a page that takes 10 seconds to answer, and go to the home screen at once. Come back after 15 seconds. The sign-in must be in Settings.
-10. Sign in without Save, clear cookies and site data, then open the protected page without restarting. Expect a prompt on a current WebView.
+10. Sign in with Save on at a page that holds only `<script>location.replace('/ui/')</script>`. The sign-in must be in Settings.
+11. Sign in at a plain HTTP address, then in a private tab. In both, open Clear this site's data. The dialog must say that you may stay signed in until you restart Maglev, and must not mention saved sign-ins.
+12. Sign in without Save, clear cookies and site data, then open the protected page without restarting. Expect a prompt on a current WebView.
 
 These checks cover WebView authentication. The separate download engine does not receive the password.

@@ -28,7 +28,12 @@ class HttpAuthTurnTest {
         fun again(retry: HttpAuthTurn.Retry?) {
             if (retry != null) open(retry.url)
         }
-        fun history(url: String = main) = again(turn.committed(url, main))
+        fun history(url: String = main, loaded: Boolean = true) = again(turn.committed(url, main, loaded))
+        /** What WebView posts when a new page commits. */
+        fun commits(url: String = main) {
+            turn.started(url)
+            history(url)
+        }
         fun finished(url: String = main) = again(turn.finished(url, main))
         fun shown(url: String = main) = turn.shown(url, main, loaded = true)
         fun submit() = turn.submit(main) { saves += it }
@@ -192,6 +197,82 @@ class HttpAuthTurnTest {
         tab.history()
         tab.shown()
         assertEquals(listOf(false), tab.saves)
+    }
+
+    private fun tabThatSentAnAnswer() = tabOn(books).apply {
+        open(books)
+        assertTrue(asks())
+        submit()
+    }
+
+    @Test fun aPageThatJumpsBeforeItIsDrawnKeepsTheSave() {
+        val tab = tabThatSentAnAnswer()
+        tab.commits()
+        assertEquals(listOf(true), tab.saves)
+        tab.turn.jumped()()
+        assertEquals("reported once", listOf(true), tab.saves)
+    }
+
+    @Test fun aJumpThatOvertakesTheCommitKeepsTheSave() {
+        val tab = tabThatSentAnAnswer()
+        val giveUp = tab.turn.jumped()
+        tab.main = "https://files.example/ui/"
+        tab.turn.requested()
+        tab.commits(books)
+        giveUp()
+        assertEquals(listOf(true), tab.saves)
+    }
+
+    @Test fun aJumpBeforeTheSiteAnsweredSavesNothing() {
+        val tab = tabThatSentAnAnswer()
+        tab.turn.jumped()()
+        assertEquals(listOf(false), tab.saves)
+        tab.commits()
+        assertEquals(listOf(false), tab.saves)
+    }
+
+    @Test fun anOldJumpDoesNotGiveUpALaterAnswer() {
+        val tab = tabThatSentAnAnswer()
+        val giveUp = tab.turn.jumped()
+        tab.turn.settle(null, false, tab.main)
+        tab.submit()
+        giveUp()
+        assertEquals(listOf(false), tab.saves)
+        tab.commits()
+        assertEquals(listOf(false, true), tab.saves)
+    }
+
+    @Test fun aPageThatChangesItsOwnHistoryIsNotTheSitesYes() {
+        val tab = tabOn(books)
+        tab.open(books)
+        tab.turn.started(books)
+        tab.asks()
+        tab.submit()
+        // history.replaceState with its own address: a history callback and no page start.
+        tab.history()
+        assertEquals(emptyList<Boolean>(), tab.saves)
+        tab.turn.started("https://files.example/other")
+        tab.history()
+        assertEquals(emptyList<Boolean>(), tab.saves)
+        tab.turn.settle(books, false, tab.main)
+        assertEquals(listOf(false), tab.saves)
+    }
+
+    @Test fun anErrorPageThatCommitsSavesNothing() {
+        val tab = tabThatSentAnAnswer()
+        tab.turn.started(books)
+        tab.history(loaded = false)
+        assertEquals(listOf(false), tab.saves)
+    }
+
+    @Test fun aRedirectWaitsForTheCommitOfItsTarget() {
+        val tab = tabThatSentAnAnswer()
+        assertTrue(tab.turn.carry("$books/"))
+        tab.main = "$books/"
+        tab.commits(books)
+        assertEquals(emptyList<Boolean>(), tab.saves)
+        tab.commits()
+        assertEquals(listOf(true), tab.saves)
     }
 
     @Test fun aNewWebViewHasNoPage() {
