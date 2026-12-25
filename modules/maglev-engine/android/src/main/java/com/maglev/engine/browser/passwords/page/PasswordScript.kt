@@ -238,14 +238,16 @@ internal object PasswordScript {
       if (auto(el, 'username') || auto(el, 'webauthn')) return { name: el, secret: null };
       return r.score >= 50 && LOGIN.test(formWords(scope) + ' | ' + plain(w.location.pathname)) && !SIGNUP.test(formWords(scope)) ? { name: el, secret: null } : null;
     }
+    function place() { return w.location.href.split('#')[0]; }
     function look() {
       w.clearTimeout(focusTimer);
       focusTimer = 0;
       if (off) return;
-      var el = active(), same = shown && shown.el === el && visible(el);
+      // Another address in the same document is another page to the person, so its box is announced anew.
+      var el = active(), same = shown && shown.el === el && shown.at === place() && visible(el);
       var f = !same && el instanceof HTMLInputElement ? fillable(el) : null;
       if (f) {
-        shown = { el: el, n: ++count, name: f.name, secret: f.secret };
+        shown = { el: el, n: ++count, name: f.name, secret: f.secret, at: place() };
         tell({ t: 'box', n: shown.n, p: !!f.secret, u: !!f.name });
       }
       // A box that is taken out or hidden may leave without an event.
@@ -272,7 +274,7 @@ internal object PasswordScript {
     }
     function fill(m) {
       var s = shown, ok = false;
-      if (s && s.n === m.n && active() === s.el && usable(s.el)) {
+      if (!off && s && s.n === m.n && s.at === place() && active() === s.el && usable(s.el)) {
         var named = false;
         if (typeof m.u === 'string' && m.u && s.name && usable(s.name)) {
           if (s.name.value !== m.u) put(s.name, m.u);
@@ -461,12 +463,14 @@ internal object PasswordScript {
     port.onmessage = function (event) {
       try {
         var m = JSON.parse(event.data);
-        if (m.t === 'go') {
-          var first = off;
+        if (m.t === 'who') tell({ t: 'hi' });
+        else if (m.t === 'go') {
           off = false;
           save = m.save === true;
-          if (first && !roots.has(d)) { roots.add(d); listen(w, 'focusin', onFocus, true); listen(w, 'pageshow', onShow, true); }
-          if (first) meet(active());
+          if (!roots.has(d)) { roots.add(d); listen(w, 'focusin', onFocus, true); listen(w, 'pageshow', onShow, true); }
+          // Maglev may have closed what it showed when a page started, so the box is announced again.
+          shown = null;
+          meet(active());
           if (m.watch === true) follow(true, null);
         } else if (m.t === 'stop') {
           off = true;

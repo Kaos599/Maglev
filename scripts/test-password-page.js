@@ -78,6 +78,13 @@ const typeBoth = (p, name = 'anna@example.org', pw = 'made-up-1') => { p.type(p.
   away.trusted(away.pw, 'focusout'); away.pass(100);
   check('the unlock takes the focus of the window, not of the box', !away.last('blur'));
 
+  p.focus(p.pw); p.pass(100);
+  const before = p.last('box').n;
+  p.answer({ t: 'who' });
+  check('asked who it is, a page says hello and keeps what it knows', p.last('hi') && p.of('hi').length === 2 && p.last('box').n === before);
+  p.answer({ t: 'go', save: true }); p.pass(100);
+  check('and announces its box again', p.last('box').n === before + 1);
+
   const taken = open({ build: login });
   taken.focus(taken.pw); taken.pass(100); taken.form.remove(); taken.document.focused = null; taken.pass(1100);
   check('a box taken out without an event', !!taken.last('blur') && taken.timers.length === 0);
@@ -281,6 +288,7 @@ const typeBoth = (p, name = 'anna@example.org', pw = 'made-up-1') => { p.type(p.
   refuse('a fake box lies over it', q => { q.document.hit = q.make('input', { type: 'text' }); });
   refuse('a frame lies over it', q => { q.document.hit = q.make('iframe'); });
   refuse('the box was made into a code box', q => { q.pw.at.autocomplete = 'one-time-code'; });
+  refuse('the address changed', q => { q.window.location = new URL('https://shop.test/account/other'); });
   refuse('an older number', q => { q.n = 0; });
   refuse('Maglev is no longer in charge', q => q.answer({ t: 'stop' }));
   refuse('the page swaps the password box while the name goes in', q => q.name.addEventListener('input', () => { q.pw.remove(); q.form.append(q.make('input', { type: 'password' })); }));
@@ -338,6 +346,22 @@ const typeBoth = (p, name = 'anna@example.org', pw = 'made-up-1') => { p.type(p.
   const stop = open({ build: login });
   typeBoth(stop); stop.answer({ t: 'stop' }); stop.click(stop.button); stop.pass(5000);
   check('after "stop" nothing is said', !stop.last('sent') && !stop.last('in'));
+}
+
+// ---- How it is put into a page ----
+{
+  const dir = path.join(__dirname, '../modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/');
+  const read = f => fs.readFileSync(path.join(dir, f), 'utf8').replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, '');
+  const link = read('passwords/page/PasswordPageLink.kt'), view = read('MaglevBrowserView.kt');
+  const pageKt = ['PasswordPageLink', 'PasswordPage', 'PageSays', 'PageDesk'].map(f => read('passwords/page/' + f + '.kt')).join('\n');
+  check('the listener and the script are in the isolated world only',
+    /addWebMessageListener\(w, PasswordScript\.WORLD_OBJECT, rules, world\)/.test(link) && /addJavaScriptOnEvent\(w, PasswordScript\.SCRIPT, [\w.]+, rules, world\)/.test(link) &&
+    !/addJavascriptInterface|addDocumentStartJavaScript|evaluateJavascript|loadUrl/.test(pageKt));
+  check('it goes in only while Maglev is in charge', (view.match(/passwordLink\.sync\(/g) || []).length === 4 && !/passwordLink\.sync\([^,]+, true\)/.test(view));
+  check('nothing of it is logged but the kind of a failure', (pageKt.match(/Log\./g) || []).length === 1 && /Log\.w\("PasswordPage", "[^"$]*\$\{t\.javaClass\.simpleName\}"\)/.test(pageKt));
+  check('and the script writes nothing to the console or the page', !/console\.|setAttribute|innerHTML|localStorage|sessionStorage|CustomEvent|postMessage\((?!JSON)/.test(SCRIPT));
+  const part = (from, to) => view.slice(view.indexOf(from), view.indexOf(to, view.indexOf(from)));
+  check('a page that fails ends the wait', ['onReceivedError', 'onReceivedHttpError', 'onReceivedSslError'].every(f => part('override fun ' + f, 'override fun onRender').split('override fun ')[1].includes('passwordPage.failed()')));
 }
 
 console.log(good + ' checks passed' + (bad ? ', ' + bad + ' failed' : ''));

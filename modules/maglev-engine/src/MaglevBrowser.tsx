@@ -171,7 +171,16 @@ export type BrowserHttpAuthEvent =
       inCharge: 'phone' | 'maglev';
     };
 
+/**
+ * A sign-in box of the page has the focus and this site has something saved. Names only, never a password. fillId stands
+ * for one tab, one document and one box; null when the box lost the focus or the page went away.
+ */
+export type BrowserPasswordFillEvent =
+  | { fillId: null }
+  | { fillId: string; origin: string; names: { id: string; username: string; origin: string; realm: string | null; lost: boolean }[] };
+
 export type MaglevBrowserProps = {
+  onPasswordFill?: (e: BrowserPasswordFillEvent) => void;
   onHttpAuth?: (e: BrowserHttpAuthEvent) => void;
   url?: string;
   /**
@@ -285,6 +294,7 @@ export type MaglevBrowserRef = {
 type NativeEvent<T> = { nativeEvent: T };
 type NativeProps = {
   httpAuthEnabled?: boolean;
+  onPasswordFill?: (e: NativeEvent<BrowserPasswordFillEvent>) => void;
   onHttpAuth?: (e: NativeEvent<BrowserHttpAuthEvent>) => void;
   url?: string;
   urlSource?: 'typed' | 'link';
@@ -495,7 +505,7 @@ export async function openWebViewSettings(): Promise<boolean> {
 }
 
 export const MaglevBrowser = React.forwardRef<MaglevBrowserRef, MaglevBrowserProps>(function MaglevBrowser(
-  { onHttpAuth, onPage, onFound, onPlayingMedia, onBlockedCount, onDownloadRequest, onMagnet, onRefused, onCrashed, onPageNote, onNewWindow, onPopupRequest, onPopupBlocked, onLongPress, onFindResult, onMediaHit, onReloadState, onBlockedPage, onLoadError, ...rest },
+  { onHttpAuth, onPasswordFill, onPage, onFound, onPlayingMedia, onBlockedCount, onDownloadRequest, onMagnet, onRefused, onCrashed, onPageNote, onNewWindow, onPopupRequest, onPopupBlocked, onLongPress, onFindResult, onMediaHit, onReloadState, onBlockedPage, onLoadError, ...rest },
   ref,
 ) {
   const nativeRef = React.useRef<MaglevBrowserRef | null>(null);
@@ -548,6 +558,7 @@ export const MaglevBrowser = React.forwardRef<MaglevBrowserRef, MaglevBrowserPro
       ref={nativeRef}
       httpAuthEnabled={!!onHttpAuth}
       onHttpAuth={onHttpAuth ? (e) => onHttpAuth(e.nativeEvent) : undefined}
+      onPasswordFill={onPasswordFill ? (e) => onPasswordFill(e.nativeEvent) : undefined}
       onPage={onPage ? (e) => onPage(e.nativeEvent) : undefined}
       onFound={onFound ? (e) => onFound(e.nativeEvent) : undefined}
       onPlayingMedia={onPlayingMedia ? (e) => onPlayingMedia(e.nativeEvent) : undefined}
