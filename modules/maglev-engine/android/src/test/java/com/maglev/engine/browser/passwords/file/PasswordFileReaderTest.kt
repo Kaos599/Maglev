@@ -53,6 +53,11 @@ class PasswordFileReaderTest {
         assertEquals(listOf(LeftOutReason.NOT_A_SITE), file.reasons())
     }
 
+    @Test fun spacesAroundAnAreaDoNotCount() {
+        val file = ok("url,username,password,httpRealm\nhttps://a.example,anna,one, Media \nhttps://a.example,ben,two,\"  \"\n")
+        assertEquals(listOf("Media", null), file.logins.map { it.realm })
+    }
+
     @Test fun bitwardenCsv() {
         val file = ok("folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp\n" +
             "Social,1,login,Forum,,,0,\"https://forum.example/,https://www.forum.example,androidapp://com.example.forum\",anna,paper-lantern-08,OTPSEED\n" +

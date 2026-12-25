@@ -84,6 +84,30 @@ class SaveOffersTest {
         assertNotNull(offers.current())
     }
 
+    @Test fun whatWasTypedCountsAsJustTypedOnlyInFrontAndForTwoRealMinutes() {
+        val first = asked()
+        assertTrue(offers.justTyped(first))
+        clock += 110_000
+        offers.take(first.id)
+        clock += 10_000
+        assertNotNull("the tap gave the question its time back", offers.current())
+        assertFalse(offers.justTyped(first))
+        offers.close(first.id)
+
+        val second = asked()
+        offers.front(false)
+        offers.front(true)
+        assertFalse("somebody else may have the phone", offers.justTyped(second))
+        offers.close(second.id)
+
+        val late = form()
+        offers.front(false)
+        offers.sent(late)
+        offers.front(true)
+        offers.ask(offers.accepted(1)!!, OfferKind.SAVE)
+        assertFalse("sent as Maglev was being left", offers.justTyped(offers.current()!!))
+    }
+
     @Test fun theSecondPageAfterItWasSeenEndsTheQuestion() {
         val offer = asked()
         repeat(5) { offers.pageChanged(1) }

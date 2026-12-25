@@ -44,13 +44,14 @@ class PasswordDeskTest {
     private val settings = Settings()
     private val files = Files()
     private var asks = 0
+    private val whys = mutableListOf<UnlockFor>()
     /** What happens while the prompt is open. The default is a yes. */
     private var during: () -> Unit = { crypto.fresh = true }
     private val heard = mutableListOf<Map<String, Any?>?>()
     private val desk = PasswordDesk(
         vault = vault,
         files = files,
-        unlock = Unlock { asks++; during() },
+        unlock = Unlock { why -> asks++; whys += why; during() },
         settings = settings,
         inCharge = { charge },
         hasScreenLock = { crypto.screenLock },
@@ -103,6 +104,19 @@ class PasswordDeskTest {
             step()
             assertEquals("step $n", n + 2, asks)
         }
+        assertEquals(
+            listOf(
+                UnlockFor.FILL, UnlockFor.SHOW, UnlockFor.COPY, UnlockFor.EDIT, UnlockFor.RESTORE, UnlockFor.EXPORT, UnlockFor.DELETE,
+                UnlockFor.DELETE_ALL,
+            ),
+            whys,
+        )
+    }
+
+    @Test fun everyPromptSaysWhatItIsFor() {
+        val texts = UnlockFor.entries.map { it.text }
+        assertEquals(texts.size, texts.toSet().size)
+        for (text in texts) assertTrue(text, text.startsWith("Maglev needs this to ") && text.endsWith("."))
     }
 
     @Test fun nothingIsShownWhenThePersonSaysNo() {
@@ -178,6 +192,25 @@ class PasswordDeskTest {
         assertEquals(listOf("anna:one"), filled)
     }
 
+    @Test fun anotherAddressAsksEveryTimeAndStartsNoFiveMinutes() = run {
+        val id = saved()
+        val elsewhere: suspend () -> Unit = { desk.fill(desk.fills.show(spot("https://login.example", document = "d2")), id, true) }
+        elsewhere()
+        assertEquals("it opens nothing for the fills after it", 1, asks)
+        desk.fill(desk.fills.show(spot()), id, false)
+        assertEquals(2, asks)
+        desk.fill(desk.fills.show(spot()), id, true)
+        assertEquals("its own address, whatever the caller says", 2, asks)
+        elsewhere()
+        elsewhere()
+        assertEquals(4, asks)
+        assertEquals(listOf(UnlockFor.FILL_ELSEWHERE, UnlockFor.FILL, UnlockFor.FILL_ELSEWHERE, UnlockFor.FILL_ELSEWHERE), whys)
+        during = { fail(PwCode.UNLOCK_CANCELLED) }
+        val before = filled.size
+        assertEquals(PwCode.UNLOCK_CANCELLED, code { elsewhere() })
+        assertEquals(before, filled.size)
+    }
+
     @Test fun theNamesAboveTheKeyboardHoldNoPassword() = run {
         assertNull(desk.boxShown(spot()))
         saved("secret-word", realm = "Media")
@@ -231,6 +264,25 @@ class PasswordDeskTest {
         assertEquals("updated", desk.offerAnswer(id, "save", null, null)["result"])
         assertNull(desk.offer())
         assertTrue(vault.list().single().hasPrevious)
+    }
+
+    @Test fun showInTheBarAsksOnceMaglevWasLeftOrTwoMinutesWentBy() = run {
+        signedIn("typed")
+        val id = offerId()
+        assertEquals("typed", desk.offerShow(id)["password"])
+        assertEquals(0, asks)
+        desk.front(false)
+        clock += 3_600_000
+        desk.front(true)
+        during = { fail(PwCode.UNLOCK_CANCELLED) }
+        assertEquals(PwCode.UNLOCK_CANCELLED, code { desk.offerShow(id) })
+        assertNotNull("a no at the prompt leaves the question", desk.offer())
+        during = {}
+        repeat(2) { assertEquals("typed", desk.offerShow(id)["password"]) }
+        assertEquals("every time", 3, asks)
+        assertEquals(setOf(UnlockFor.SHOW_TYPED), whys.toSet())
+        during = { vault.clear(); desk.setCharge {} }
+        assertEquals(PwCode.OFFER_GONE, code { desk.offerShow(id) })
     }
 
     @Test fun aFormWithNoNameAsksWhichAccount() = run {
@@ -358,7 +410,10 @@ class PasswordDeskTest {
         val second = desk.importOpen("content://file")["importId"] as String
         assertEquals(1, desk.importApply(second, true)["replaced"])
         assertEquals(1, asks)
+        assertEquals(1, (desk.status(true)["undo"] as Map<*, *>)["replaced"])
         assertEquals(1, desk.importUndo()["restored"])
+        assertEquals(listOf(UnlockFor.REPLACE, UnlockFor.UNDO_IMPORT), whys)
+        assertNull(desk.status(true)["undo"])
     }
 
     @Test fun anImportThatNoLongerFitsShowsItselfAgain() = run {
@@ -412,7 +467,10 @@ class PasswordDeskTest {
             {"origin":"http://plain.example","realm":"","username":"x","password":"y"}, 7]"""
         assertEquals(mapOf("moved" to 1, "kept" to 1), desk.moveOld(raw))
         assertEquals(mapOf("moved" to 0, "kept" to 2), desk.moveOld(raw))
-        assertEquals(mapOf("moved" to 0, "kept" to 0), desk.moveOld("not json"))
+        assertEquals(mapOf("moved" to 0, "kept" to 0), desk.moveOld("[]"))
+        for (damaged in listOf("not json", raw.dropLast(9), "{}")) {
+            assertEquals("the caller keeps the old list", PwCode.STORE_UNREADABLE, code { desk.moveOld(damaged) })
+        }
         crypto.screenLock = false
         val more = """[{"origin":"https://b.example","realm":"r","username":"u","password":"p"}]"""
         assertEquals(PwCode.NO_SCREEN_LOCK, code { desk.moveOld(more) })
