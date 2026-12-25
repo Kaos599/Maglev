@@ -329,6 +329,42 @@ async function main() {
     f.play(video);
     assert.deepStrictEqual(f.last(), [[], [cdn + 'v/list.m3u8?id=1']]);
   });
+  const atRoot = (playlists, requests, type = HLS) => {
+    const f = openFrame(assemble), video = media('VIDEO', '');
+    f.open(video, 'blob:https://site.test/root');
+    for (const name of playlists) f.load([cdn + name, type]);
+    for (const name of requests) f.load([cdn + name]);
+    f.play(video);
+    return f.last() ?? [[], []];
+  };
+  check('a playlist at the root of its host is named by segments that carry its name', () => {
+    for (const name of ['live0.ts', 'live_001.ts', 'live-1700000000.m4s', 'live/12.ts']) assert.deepStrictEqual(atRoot(['live.m3u8'], [name]), [[], [cdn + 'live.m3u8']], name);
+    assert.deepStrictEqual(atRoot(['cam1.m3u8?t=1'], ['cam1-7.ts?t=1']), [[], [cdn + 'cam1.m3u8?t=1']]);
+    assert.deepStrictEqual(atRoot(['live.mpd'], ['live_1.m4s'], 'application/dash+xml'), [[cdn + 'live.mpd'], []]);
+  });
+  check('at the root, what belongs to another stream or to the page proves nothing', () => {
+    const others = ['other0.ts', 'other/1.ts', 'seg1.ts', 'lively1.ts', 'live-2-1.ts', 'live%20two1.ts', 'live/other/1.ts', 'live/status.json', 'live1.json', 'live.ts', 'LIVE1.ts'];
+    for (const name of others) assert.deepStrictEqual(atRoot(['live.m3u8'], [name]), [[], []], name);
+    assert.deepStrictEqual(atRoot(['cam1.m3u8'], ['cam123.ts']), [[], []], 'segment 3 of cam12, or 23 of cam1');
+    assert.deepStrictEqual(atRoot(['.m3u8'], ['1.ts']), [[], []]);
+  });
+  check('asking for a playlist again is no segment of it', () => {
+    const f = openFrame(assemble), video = media('VIDEO', '');
+    f.open(video, 'blob:https://site.test/plain');
+    f.load([cdn + 'v/plain', HLS]);
+    f.load([cdn + 'v/plain?again=1']);
+    f.play(video);
+    assert.deepStrictEqual(f.last() ?? [[], []], [[], []]);
+  });
+  check('two playlists at the root: neither takes a segment both could own, nor the name while the other is open', () => {
+    assert.deepStrictEqual(atRoot(['live.m3u8', 'live2.m3u8'], ['live21.ts']), [[], []]);
+    assert.deepStrictEqual(atRoot(['live.m3u8', 'other.m3u8'], ['live1.ts']), [[], []]);
+    assert.deepStrictEqual(atRoot(['live.m3u8', 'live/master.m3u8'], ['live/1.ts']), [[], []]);
+  });
+  check('a playlist at the root still folds no other playlist, as in the tray', () => {
+    assert.deepStrictEqual(atRoot(['live.m3u8', 'v/master.m3u8'], ['v/720/1.ts']), [[], []]);
+    assert.deepStrictEqual(atRoot(['live.m3u8', 'live/1.m3u8'], []), [[], []]);
+  });
   check('a playlist with no request below it is not guessed, even when it is the only one', () => {
     const f = openFrame(assemble), video = media('VIDEO', '');
     f.load([cdn + 'preview/x.m3u8', HLS]);
