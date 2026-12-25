@@ -372,15 +372,34 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
       (kt.match(/"session" to pageSession\(\)/g) || []).length === 4 && /private fun pageSession\(\): String\? = if \(fromPrivate\(\)\) documentSession else null/.test(kt) &&
       /privateDocument = privateMode\s+documentSession = if \(privateMode\) privateSession else null/.test(kt));
     const sessionKt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/PrivateProfiles.kt');
-    check('the private jar is let go before its profile is deleted, and no profile is opened by name',
-      /if \(open == 0\) jar = null[\s\S]*?if \(last && name != null\) onMain \{ deleteIfUnused\(name\) \}/.test(sessionKt) && !/\.(getProfile|getOrCreateProfile)\(/.test(sessionKt.replace(/WebViewCompat\.getProfile\(/g, '')));
+    const closing = /fun viewClosed\([\s\S]*?\n    \}\n/.exec(sessionKt)?.[0] ?? '';
+    const emptying = /private fun empty\([\s\S]*?\n    \}\n/.exec(sessionKt)?.[0] ?? '';
+    check('the last private view ends the session first, then its cookies, storage and cache are emptied and written to disk',
+      /if \(open == 0\) \{\s*used = profile\s*profile = null\s*\}/.test(closing) && /if \(last && name != null\) onMain \{ empty\(name, used\) \}/.test(closing) &&
+      /removeAllCookies \{ jar\.flush\(\) \}/.test(emptying) && /WebStorageCompat\.deleteBrowsingData\(/.test(emptying) && /\.deleteAllData\(\)/.test(emptying) && /geolocationPermissions\.clearAll\(\)/.test(emptying));
+    check('a private profile is opened by name only to empty one that this run used already',
+      (sessionKt.match(/ProfileStore\.getInstance\(\)\.getProfile\(/g) || []).length === 1 && /ProfileStore\.getInstance\(\)\.getProfile\(name\)/.test(emptying) && !/getOrCreateProfile\(/.test(sessionKt));
+    check('the page cache of the last private view goes while its WebView is still there',
+      (kt.match(/^ +emptyPrivateCache\(\)$/gm) || []).length === 2 && /PrivateProfiles\.isLastView\(\)[\s\S]{0,80}webView\.clearCache\(true\)/.test(kt) && /emptyPrivateCache\(\)\n\s*tearDown\(webView\)/.test(kt));
+    check('a private page that outlived its session adds nothing to its media addresses',
+      /val listed = if \(session == null\) !fromPrivate\(\) else session == privateSession/.test(kt) && /@Volatile private var privateSession/.test(kt));
     const jarKt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/DownloadCookies.kt');
     const readPrivate = /fun readPrivate\([\s\S]*?\n    \}\n/.exec(jarKt)?.[0] ?? '';
     check('a private read asks its own jar, checks the session again at the end, and never returns null',
-      /jarOf\(session\) \?: return closed\(\)/.test(readPrivate) && /if \(sessionOpen\(session\)\)/.test(readPrivate) && !/null/.test(readPrivate) && !/WebViewSupport\.cookies\(/.test(readPrivate));
+      /if \(!sessionOpen\(session\)\) return closed\(\)/.test(readPrivate) && /return if \(sessionOpen\(session\)\) got else closed\(\)/.test(readPrivate) && (readPrivate.match(/unreadable\(\)/g) || []).length === 2 && !/null/.test(readPrivate) && !/WebViewSupport\.cookies\(/.test(readPrivate));
     check('every private save hands its session on',
       ['components/browser/useFoundSize.ts', 'components/browser/BatchSheet.tsx', 'components/browser/ConnectionTestPanel.tsx', 'components/browser/startBatch.ts'].every((f) => /session: item\.session/.test(read(f))) &&
-      /session: item\.session/.test(read('components/browser/StreamSheet.tsx')) && /session: it\.session/.test(read('components/browser/StreamSheet.tsx')) && /session: raw\.session \?\? /.test(br));
+      /session: item\.session/.test(read('components/browser/StreamSheet.tsx')) && /session: it\.session/.test(read('components/browser/StreamSheet.tsx')) && /session: known \? raw\.session : /.test(br) && /isPrivate: known \? raw\.isPrivate === true : tabIsPrivate\(/.test(br) && /const known = raw\.isPrivate !== undefined;/.test(br));
+    {
+      const { selectStream } = await import('../components/browser/foundFilter.ts');
+      const open = { url: 'https://p.test/', private: true, session: 'private-1-x-2' };
+      const it = { id: 's', url: 'https://cdn.site.test/1.m3u8', pageUrl: 'https://site.test/' };
+      const normal = selectStream({ ...it, private: false, session: null }, 't', open);
+      const mine = selectStream({ ...it, private: true, session: 'private-1-x-1' }, 't', open);
+      const unknown = selectStream(it, 't', open);
+      check('a stream of a normal tab stays normal and without a private session, whatever tab is on screen',
+        normal.private === false && !normal.session && mine.session === 'private-1-x-1' && unknown.private === true && unknown.session === 'private-1-x-2', JSON.stringify([normal, mine, unknown]));
+    }
     const { privateRefusal } = await import('../components/browser/privateRefusal.ts');
     check('a refused private file says that the sign-in is gone, or that none was used, and stays quiet otherwise',
       privateRefusal({ code: 'LINK_REFUSED', httpStatus: 403 }, 'closed') === 'closed' && privateRefusal({ code: 'AUTH_REQUIRED' }, 'none') === 'none' &&
@@ -432,8 +451,19 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     check('the one read of a player page sends its cookie to that page\'s host only', /cookieGoesTo\(owner, u\)/.test(read(eng + 'browser/StreamLinkRefresh.kt')));
 
     const queue = read(eng + 'videosites/PlaylistQueue.kt');
+    check('a private queue keeps that its videos and photos were read with your account',
+      /val account = hidden && \(q\.optBoolean\("useAccount", false\) \|\| read\.signIn\.used\)/.test(queue) && (queue.match(/noSite = hidden, account = account/g) || []).length === 4);
+    check('a list of links added during private browsing is read without your account too',
+      /if \(LinkSignIn\.heldBack\(c\)\) q\.put\("noSession", true\)\.put\("signIn", VideoSites\.SIGN_IN_OFF\)/.test(queue));
+    check('with Stats off a private download is still marked, and nothing else is kept',
+      JSON.stringify(Tag.statsTag({ via: 'video', format: '1080p', site: 'a.test', noSite: true, account: true }, false)) === '{"noSite":true,"account":true}' &&
+      JSON.stringify(Tag.statsTag({ via: 'browser', noSite: true }, false)) === '{"noSite":true}' && Tag.statsTag({ via: 'video', account: true }, false) === undefined);
+    {
+      const refusal = read('components/browser/FoundDownload.tsx');
+      check('the words for a refused private file say "ended" only when that session is over', /jar\.closed \? 'closed' : jar\.unreadable \? 'none' : 'open'/.test(refusal));
+    }
     check('a list of links added during private browsing keeps that for its whole run',
-      /if \(LinkSignIn\.heldBack\(c\)\) q\.put\("noSession", true\)/.test(queue) && /LinkSignIn\.headersFor\(c, url, q\.optBoolean\("noSession", false\)\)/.test(queue));
+      /if \(LinkSignIn\.heldBack\(c\)\) q\.put\("noSession", true\)/.test(queue) && !/remove\("noSession"\)/.test(queue) && /LinkSignIn\.headersFor\(c, url, q\.optBoolean\("noSession", false\)\)/.test(queue));
   }
 
   if (failed) { console.error(`\n${failed} check(s) failed`); process.exit(1); }

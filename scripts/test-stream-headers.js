@@ -140,8 +140,8 @@ check('a stream also asks for the hosts its page really loaded media from; a dir
   await buildDownloadHeaders({ ...t, isPrivate: true }, async () => null, { stream: true, jarFor });
   assert.deepStrictEqual(pages, [t.pageUrl, undefined]);
   const K = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/';
-  assert(/MediaHosts\.seenOn\(page/.test(read(K + 'browser/DownloadCookies.kt')), 'the jar is not asked for the media hosts');
-  assert(/if \(!mainFrame && !loadFailed && \(session != null \|\| !fromPrivate\(\)\) && MediaHosts\.isMedia\(url, hasRange, c\?\.kind\)\) \{\s*MediaHosts\.note\(curUrl, url, others = !blockThirdPartyCookies, session = session\)/.test(read(K + 'browser/MaglevBrowserView.kt')), 'the view does not note them, or notes them for a private tab outside its session');
+  assert(/MediaHosts\.seenOn\(page/.test(read(K + 'browser/DownloadCookies.kt')) && /\(asked \+ more\.keys\)\.map \{ it to CookieManagerCompat\.getCookieInfo\(cm, it\) \}/.test(read(K + 'browser/DownloadCookies.kt')), 'the jar is not asked for the media hosts');
+  assert(/if \(!mainFrame && !loadFailed && listed && MediaHosts\.isMedia\(url, hasRange, c\?\.kind\)\) \{\s*MediaHosts\.note\(curUrl, url, others = !blockThirdPartyCookies, session = session\)/.test(read(K + 'browser/MaglevBrowserView.kt')), 'the view does not note them, or notes them for a private tab outside its session');
 });
 
 check('a WebView that hides the scope: each cookie stays on the host that was asked, and off plain http', async () => {

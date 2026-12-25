@@ -85,6 +85,26 @@ class VideoSiteInfoTest {
         assertEquals("Post.jpg", VideoSiteInfo.withExt("Post", "jpg"))
     }
 
+    /** Later fresh reads may use your account only for a private save that already did, so every add of a queue has to say so. */
+    @Test fun aPrivateSaveRemembersThatYourAccountReadIt() {
+        val info = VideoSiteInfo.build(fixture("youtube"))
+        val row = info.options.first()
+        val page = "https://example.org/v"
+        fun stats(o: Map<String, Any?>) = (o["stats"] as? Map<*, *>).orEmpty()
+        val photo = VideoSiteInfo.Photo("https://example.test/1.jpg", null, null, "jpg", 1, null)
+        val withAccount = listOf(
+            VideoSiteInfo.addOptions(info, row, page, null, noSite = true, account = true),
+            VideoSiteInfo.photoAddOptions(photo, page, "a.jpg", null, noSite = true, account = true),
+        )
+        for (o in withAccount) assertEquals(true, stats(o)["account"])
+        val without = listOf(
+            VideoSiteInfo.addOptions(info, row, page, null, noSite = true),
+            VideoSiteInfo.addOptions(info, row, page, null),
+            VideoSiteInfo.photoAddOptions(photo, page, "a.jpg", null, noSite = true),
+        )
+        for (o in without) assertFalse("account" in stats(o))
+    }
+
     /** The choices match the post: a sound (SoundCloud) or a video (YouTube, X) never gets Photo or All, whatever its cover. */
     @Test fun aSoundOrAVideoHasNoPhotos() {
         for (name in listOf("soundcloud", "youtube", "x", "instagram")) {
