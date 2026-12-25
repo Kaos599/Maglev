@@ -180,7 +180,8 @@ object StorageHealthDriver {
      */
     private fun accessBack(folder: String): Boolean = try {
         Environment.getExternalStorageState(File(folder)) in setOf(Environment.MEDIA_MOUNTED, Environment.MEDIA_MOUNTED_READ_ONLY) &&
-            !com.maglev.engine.storage.AllFilesAccess.closed(folder)
+            // Where nobody can give the access, waiting for it would never end: the torrent runs and says what is wrong.
+            !(EngineHost.allFilesOff() && com.maglev.engine.storage.AllFilesAccess.closed(folder))
     } catch (_: Exception) {
         false
     }

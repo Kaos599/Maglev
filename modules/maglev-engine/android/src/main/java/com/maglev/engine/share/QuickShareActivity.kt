@@ -23,11 +23,15 @@ import com.maglev.engine.EngineHost
 import com.maglev.engine.NativeCore
 import com.maglev.engine.debrid.DebridService
 import com.maglev.engine.permissions.PermissionHelper
+import com.maglev.engine.storage.AllFilesAccess
 import com.maglev.engine.storage.StorageManager
 import com.maglev.engine.videosites.VideoHosts
 import com.maglev.engine.videosites.VideoJobs
 import com.maglev.engine.videosites.VideoNotices
-import java.util.concurrent.Executors
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.SynchronousQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import kotlin.math.ln
 import kotlin.math.pow
 
@@ -40,7 +44,12 @@ import kotlin.math.pow
  */
 class QuickShareActivity : Activity() {
     private val ui = Handler(Looper.getMainLooper())
-    private val worker = Executors.newCachedThreadPool() // inspect() can wait 10 s; Download must not queue behind it
+    // As many threads as it takes: inspect() can wait 10 s, and Download must not queue behind it.
+    private val worker: ExecutorService = object : ThreadPoolExecutor(0, Int.MAX_VALUE, 60L, TimeUnit.SECONDS, SynchronousQueue()) {
+        override fun execute(command: Runnable) = super.execute(Runnable {
+            AllFilesAccess.catchingFileFailure({ ui.post { workFailed() } }) { command.run() }
+        })
+    }
 
     private lateinit var original: Intent
     private lateinit var cls: ShareClass
@@ -1082,6 +1091,14 @@ class QuickShareActivity : Activity() {
                 render()
             }
         }
+    }
+
+    /** A file call failed under the card's work. The card would wait for an answer that never comes, so it says so and closes. */
+    private fun workFailed() {
+        // The bar shows only what is already saved.
+        if (recoveryInvalidated || isFinishing || isDestroyed || bar != null) return
+        toast(QuickShareText.COULD_NOT_ADD)
+        finish()
     }
 
     private fun toast(text: String) {

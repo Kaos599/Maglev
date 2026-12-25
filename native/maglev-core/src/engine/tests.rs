@@ -4655,10 +4655,45 @@ fn a_new_torrent_for_a_closed_folder_waits_for_the_access() {
         assert!(std::fs::read_dir(&dl).unwrap().next().is_none());
         shared.open();
         engine.set_health(&id, "").unwrap();
-        until_row(&engine, &id, "goes on", |r| r["health"].is_null() && r["error"].is_null() && dl.join("Show").is_dir());
+        // Its files are made by the first bytes, and there is no peer to send any.
+        until_row(&engine, &id, "goes on", |r| r["health"].is_null() && r["error"].is_null() && r["state"] == "DOWNLOADING");
+
+        // A torrent with an empty file is refused as a whole, with the reason, and leaves nothing behind.
+        shared.close();
+        let file = base.join("empty.torrent");
+        let mut bytes = b"d4:infod5:filesld6:lengthi0e4:pathl5:e.bineed6:lengthi16384e4:pathl5:f.bineee4:name5:Empty12:piece lengthi16384e6:pieces20:".to_vec();
+        bytes.extend_from_slice(&sha1_of(&[7; 16_384]));
+        bytes.extend_from_slice(b"ee");
+        std::fs::write(&file, bytes).unwrap();
+        assert_eq!(engine.add_torrent(&file.to_string_lossy(), &opts).unwrap_err().code, ErrorCode::AllFilesAccessOff);
+        assert_eq!(engine.list().unwrap()["torrents"].as_array().unwrap().len(), 1);
     }
     engine.shutdown().unwrap();
     drop(shared);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// Files go one by one, so a refusal can come after some are gone, and then the answer must not read as if nothing happened.
+#[test]
+fn a_refused_delete_says_when_some_files_are_already_gone() {
+    use std::os::unix::fs::PermissionsExt;
+    let base = std::env::temp_dir().join(format!("maglev-part-delete-{}", std::process::id()));
+    let (open, shut) = (base.join("open"), base.join("shut"));
+    for dir in [&open, &shut] {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join("a.bin"), b"a").unwrap();
+    }
+    std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o555)).unwrap();
+    // Root may delete anywhere: there is nothing to test then.
+    if std::fs::write(shut.join("probe"), b"").is_err() {
+        let (gone, stays) = (open.join("a.bin"), shut.join("a.bin"));
+        let first = super::control::delete_until_refused(vec![stays.clone(), gone.clone()]).unwrap_err();
+        assert!(gone.exists() && !first.message.contains("deleted some"), "{}", first.message);
+        let later = super::control::delete_until_refused(vec![gone.clone(), stays.clone()]).unwrap_err();
+        assert_eq!(later.code, ErrorCode::AllFilesAccessOff);
+        assert!(!gone.exists() && stays.exists() && later.message.contains("deleted some"), "{}", later.message);
+    }
+    std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o755)).unwrap();
     let _ = std::fs::remove_dir_all(&base);
 }
 

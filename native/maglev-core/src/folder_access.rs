@@ -6,11 +6,20 @@
 
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
 
 use crate::error::{EngineError, ErrorCode, ALL_FILES_ACCESS_OFF_MSG};
+
+/// True while Android has this access, this build can be given it and it is off. Kotlin knows and says so. Until it does,
+/// and wherever nobody can give the access, a refused write is about something else and keeps its own error.
+static ACCESS_OFF: AtomicBool = AtomicBool::new(cfg!(test));
+
+pub fn set_access_off(off: bool) {
+    ACCESS_OFF.store(off, Ordering::SeqCst);
+}
 
 /// The root of the drive, for a folder in Android's shared storage where new files need access to all files.
 fn closed_root(folder: &Path) -> Option<PathBuf> {
@@ -52,7 +61,11 @@ pub fn write_refused(folder: &Path) -> bool {
 /// A folder that must wait for the access. Only folders that need it are tried, so others cost nothing. With the card out
 /// there is no folder to try, and that is a missing card.
 pub fn must_wait(folder: &Path) -> bool {
-    closed_root(folder).is_some_and(|root| root.is_dir()) && write_refused(folder)
+    waits(folder, ACCESS_OFF.load(Ordering::SeqCst))
+}
+
+fn waits(folder: &Path, access_off: bool) -> bool {
+    access_off && closed_root(folder).is_some_and(|root| root.is_dir()) && write_refused(folder)
 }
 
 /// How long `must_wait_lately` keeps an answer. Each try is a file that Android's media library sees.
@@ -61,7 +74,7 @@ const KEPT: Duration = if cfg!(test) { Duration::ZERO } else { Duration::from_se
 /// `must_wait` for a pass that comes by every second.
 pub fn must_wait_lately(folder: &Path) -> bool {
     static ANSWERS: Mutex<Vec<(PathBuf, Instant, bool)>> = Mutex::new(Vec::new());
-    if !needs_access(folder) {
+    if !ACCESS_OFF.load(Ordering::SeqCst) || !needs_access(folder) {
         return false;
     }
     let mut answers = ANSWERS.lock();
@@ -141,6 +154,7 @@ pub(crate) mod tests {
         assert!(!must_wait_lately(&dir.join("A")));
         if shared.close() {
             assert!(must_wait_lately(&dir.join("A")));
+            assert!(!waits(&dir, false), "refused for another reason: Android 10, or the access is on");
             std::fs::write(dir.join("old"), b"2").unwrap();
             assert!(std::fs::write(dir.join("new"), b"2").is_err());
             let other = || EngineError::new(ErrorCode::Permission, "x");

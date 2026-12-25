@@ -3277,6 +3277,76 @@ async fn a_download_that_ends_gives_its_slot_to_the_next_one_at_once() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// A row that is gone can't be asked to delete its file again, so it stays, with its file, while Android refuses.
+#[test]
+fn a_link_stays_in_the_list_while_android_refuses_to_delete_its_file() {
+    let (rt, dir) = (rt(), tmp("refused-delete"));
+    let folder = dir.join("Films");
+    std::fs::create_dir_all(&folder).unwrap();
+    let d = manager(&rt, &dir, &["wifi_only"]);
+    let rows = [
+        ("dl_done", State::Finished, "done.bin", "done.bin"),
+        ("dl_kept", State::Finished, "kept.bin", "kept.bin"),
+        ("dl_part", State::Paused(PauseReason::User), "part.mp4", "part.mp4.part"),
+        ("dl_lost", State::Finished, "lost.bin", ""),
+    ];
+    for (id, state, name, file) in rows {
+        if !file.is_empty() { std::fs::write(folder.join(file), b"bytes").unwrap(); }
+        put(&d, id, state, |r| {
+            r.folder = folder.to_string_lossy().into_owned();
+            r.name = name.into();
+            if id == "dl_part" {
+                r.stream = Some(StreamRec {
+                    kind: StreamKind::Hls,
+                    variant_id: "v1".into(),
+                    audio_id: None,
+                    segments_done: 1,
+                    segments_total: 9,
+                    chunks: 0,
+                });
+            }
+        });
+    }
+    let shared = crate::folder_access::tests::Shared::new(&folder);
+    if shared.close() {
+        for id in ["dl_done", "dl_part"] {
+            assert_eq!(d.remove(id, true).unwrap_err().code, ErrorCode::AllFilesAccessOff, "{id}");
+        }
+        assert_eq!(d.cancel_unfinished("dl_part").unwrap_err().code, ErrorCode::AllFilesAccessOff);
+        assert_eq!(d.state_of("dl_done"), Some(State::Finished));
+        assert_eq!(d.state_of("dl_part"), Some(State::Paused(PauseReason::User)));
+        assert!(folder.join("done.bin").exists() && folder.join("part.mp4.part").exists());
+        // Nothing to delete, or nothing asked to be: the row goes as ever.
+        d.remove("dl_lost", true).unwrap();
+        d.remove("dl_kept", false).unwrap();
+        assert!(folder.join("kept.bin").exists());
+        shared.open();
+        for id in ["dl_done", "dl_part"] {
+            d.remove(id, true).unwrap();
+            assert_eq!(d.state_of(id), None, "{id}");
+        }
+        assert!(!folder.join("done.bin").exists() && !folder.join("part.mp4.part").exists());
+    }
+    drop(shared);
+    // Refused for another reason than this access: the row stays all the same, and the answer is a plain refusal.
+    std::fs::write(folder.join("done.bin"), b"bytes").unwrap();
+    put(&d, "dl_other", State::Finished, |r| {
+        r.folder = folder.to_string_lossy().into_owned();
+        r.name = "done.bin".into();
+    });
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555)).unwrap();
+    if std::fs::write(folder.join("probe"), b"").is_err() {
+        assert_eq!(d.remove("dl_other", true).unwrap_err().code, ErrorCode::Permission);
+        assert_eq!(d.state_of("dl_other"), Some(State::Finished));
+        assert!(folder.join("done.bin").exists());
+    }
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+    d.remove("dl_other", true).unwrap();
+    assert!(!folder.join("done.bin").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 // Android can take the access to a folder away while a download writes there: files that are there can still be read and
 // written, a new one is refused. The download waits for the access and goes on by itself, it never fails.
 #[test]

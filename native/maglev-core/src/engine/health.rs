@@ -450,8 +450,10 @@ impl MaglevEngine {
         // torrent goes on waiting, for that.
         let waited = self.meta.lock().get(&id).is_some_and(|m| m.health.as_deref() == Some(HEALTH_STORAGE_UNAVAILABLE));
         if tag.is_empty() && waited && h.as_ref().is_some_and(|hh| crate::folder_access::must_wait(hh.output_folder())) {
-            self.meta.lock().update(&id, |m| m.access_off = true);
-            self.save_meta();
+            // Asked every few seconds while it waits: saved only when it is news.
+            if self.meta.lock().update(&id, |m| !std::mem::replace(&mut m.access_off, true)) == Some(true) {
+                self.save_meta();
+            }
             return Ok(Admitted::GO);
         }
         let previous: Option<String> = self

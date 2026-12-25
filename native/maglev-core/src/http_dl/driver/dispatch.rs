@@ -553,7 +553,8 @@ impl Downloads {
         let live = inner.live.entry(id.to_string()).or_default();
         let ev = prepare(rec, live)?;
         // The access can go at any moment: a refused open, rename or write then holds the download and doesn't fail it.
-        let ev = if matches!(ev, Event::Eacces | Event::StorageGone | Event::MuxFailed) && crate::folder_access::must_wait(Path::new(&rec.folder)) {
+        // The list is locked here, so a folder tried a moment ago is not tried again.
+        let ev = if matches!(ev, Event::Eacces | Event::StorageGone | Event::MuxFailed) && crate::folder_access::must_wait_lately(Path::new(&rec.folder)) {
             Event::AccessOff
         } else {
             ev
@@ -579,7 +580,7 @@ impl Downloads {
         match next {
             State::Paused(PauseReason::User) => rec.paused_tag = Some("user".to_string()),
             State::Paused(PauseReason::Storage) => {
-                let closed = ev == Event::AccessOff || crate::folder_access::must_wait(Path::new(&rec.folder));
+                let closed = ev == Event::AccessOff || crate::folder_access::must_wait_lately(Path::new(&rec.folder));
                 self.note_storage_hold(rec, tag, closed);
             }
             State::Paused(_) => {

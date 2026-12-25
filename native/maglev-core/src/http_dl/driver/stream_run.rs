@@ -572,7 +572,10 @@ impl Downloads {
             self.dispatch(id, Event::HashOk);
             return Ok(());
         }
-        if self.keep_as_ts(id, message) {
+        // In a folder Android closed the rewrap failed for that alone, and the `.ts` could not take its name either. It
+        // waits for the access and rewraps then.
+        let closed = self.update(id, |r, _| crate::folder_access::must_wait(Path::new(&r.folder))).unwrap_or(false);
+        if !closed && self.keep_as_ts(id, message) {
             return Ok(());
         }
         if let Some(m) = message {
@@ -2107,6 +2110,28 @@ mod tests {
         let m = Downloads::build(rt.handle().clone(), None, &d, &d, None, vec![]);
         assert_eq!(m.state_of("dl_r"), Some(State::Finished));
         assert_eq!(m.snapshots()[0]["name"], "Film 1080p (1).ts");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    // Without the access no new file can be made, the `.ts` neither. That says nothing about the stream, which stays an MP4.
+    #[test]
+    fn a_rewrap_in_a_folder_android_closed_waits_and_does_not_become_a_ts() {
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+        let d = dir("rewrap-closed");
+        let folder = d.join("Films");
+        std::fs::create_dir_all(&folder).unwrap();
+        let part = folder.join("Film 1080p.mp4.part");
+        std::fs::write(&part, b"transport stream").unwrap();
+        let shared = crate::folder_access::tests::Shared::new(&folder);
+        let m = manager_with(&rt, &d, vec![rewrap_record("dl_r", &folder)]);
+        if shared.close() {
+            m.finish_mux("dl_r", false, Some("no new file")).unwrap();
+            assert_eq!(m.state_of("dl_r"), Some(State::Paused(PauseReason::Storage)));
+            let snap = m.snapshots();
+            assert_eq!((snap[0]["name"].clone(), snap[0]["remux_to_mp4"].clone()), ("Film 1080p.mp4".into(), true.into()));
+            assert!(part.exists());
+        }
+        drop(shared);
         let _ = std::fs::remove_dir_all(&d);
     }
 

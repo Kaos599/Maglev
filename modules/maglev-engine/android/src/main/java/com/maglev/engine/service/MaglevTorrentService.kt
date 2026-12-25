@@ -18,6 +18,7 @@ import com.maglev.engine.EngineHost
 import com.maglev.engine.RestartEntry
 import com.maglev.engine.RestartEntryKind
 import com.maglev.engine.browser.HistoryWipe
+import com.maglev.engine.storage.AllFilesAccess
 
 /**
  * Foreground service (specialUse on API 34+, dataSync below) that keeps the process alive while torrents run.
@@ -175,16 +176,16 @@ class MaglevTorrentService : Service() {
             ACTION_NOTICE_PAUSE, ACTION_NOTICE_RESUME, ACTION_NOTICE_CANCEL ->
                 parseNotice(intent.data)?.let { (verb, key) -> EngineHost.noticeAction(verb, key) }
             // Native calls: never on the main thread.
-            ACTION_STOP_BOOST -> Thread({ EngineHost.boostStop() }, "maglev-boost-stop").start()
+            ACTION_STOP_BOOST -> Thread({ AllFilesAccess.catchingFileFailure { EngineHost.boostStop() } }, "maglev-boost-stop").start()
             ACTION_SCHEDULE_RESUME -> EngineHost.scheduleResume()
             ACTION_DRAIN_FEED_ADDS -> EngineHost.drainFeedAdds(byUser = intent.getBooleanExtra(EXTRA_BY_USER, false))
             ACTION_STOP_QUEUE -> intent.getStringExtra(EXTRA_QUEUE_ID)?.let { id ->
                 val c = applicationContext
-                Thread({ com.maglev.engine.videosites.PlaylistQueue.stop(c, id) }, "maglev-queue-stop").start()
+                Thread({ AllFilesAccess.catchingFileFailure { com.maglev.engine.videosites.PlaylistQueue.stop(c, id) } }, "maglev-queue-stop").start()
             }
             ACTION_RETRY_JOB -> intent.getStringExtra(EXTRA_JOB_ID)?.let { id ->
                 val c = applicationContext
-                Thread({ com.maglev.engine.videosites.VideoJobs.retry(c, id) }, "maglev-job-retry").start()
+                Thread({ AllFilesAccess.catchingFileFailure { com.maglev.engine.videosites.VideoJobs.retry(c, id) } }, "maglev-job-retry").start()
             }
             else -> Unit
         }

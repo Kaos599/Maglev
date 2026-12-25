@@ -612,6 +612,17 @@ object EngineHost {
         return startEngine(Json.toJson(snake))
     }
 
+    /** What the engine last heard about the access to all files. */
+    @Volatile private var allFilesTold: Boolean? = null
+
+    /** True while the access to all files can be given and is off. The engine hears of every change. */
+    fun allFilesOff(): Boolean {
+        val c = ctx ?: return false
+        val off = com.maglev.engine.permissions.PermissionHelper.allFilesOff(c)
+        if (NativeCore.loaded && off != allFilesTold && isOk(call { NativeCore.nativeSetAllFilesAccessOff(off) })) allFilesTold = off
+        return off
+    }
+
     /** Starts the native session. [configJson] of "" makes Rust load its last persisted config. */
     private fun startEngine(configJson: String): Map<String, Any?> {
         val c = requireCtx() ?: return Json.failure("ENGINE_UNAVAILABLE", "Module is not attached")
@@ -627,6 +638,8 @@ object EngineHost {
         startGovernanceWatchers(c)
         val networkOff = vpnBlockedNow()
         call { NativeCore.nativeSetNetworkOff(networkOff) }
+        allFilesTold = null
+        allFilesOff()
         call { NativeCore.nativeSetLowMemory(com.maglev.engine.browser.WebViewSupport.lowMemory(c)) }
         // Links whose only secret is their query come back whole from the phone's encrypted store, before Rust reads the
         // list, so those downloads go on instead of waiting for their link.
@@ -1382,6 +1395,7 @@ object EngineHost {
 
     private fun pollLocked() {
         if (!initialized) return abortNewsPoll()
+        if (allFilesTold != false) allFilesOff()
         val addsBefore = NotStarted.addsSoFar()
         // Read before the list, so an answer about an account changed meanwhile is not used.
         val revisions = DebridAccounts.captureRevisions()
@@ -5671,6 +5685,11 @@ object EngineHost {
                     reservation = copying.reserveCleanup(null, paths, awaitWork = key)
                         ?: return@changeRows cleanupBusy()
                     if (deleteFiles && !onlyUnfinished && c != null) {
+                        // Asked while the download is still in the list, as the engine does for a file of its own.
+                        val moved = StorageManager.movedTo(c, key)?.let { File(it) }?.takeIf { it.isFile }?.parent
+                        if (moved != null && allFilesOff() && com.maglev.engine.storage.AllFilesAccess.closed(moved)) {
+                            return@changeRows Json.failure("ALL_FILES_ACCESS_OFF", "Maglev needs access to your files to delete this one. Allow it, then try again.")
+                        }
                         val uri = StorageManager.copiedUri(c, key)
                         cleanupRequired = key in copying || uri != null || StorageManager.pendingFinal(c, key) != null
                         if (cleanupRequired && !StorageManager.rememberCancelledCopyDelete(c, key, uri)) {
@@ -5709,7 +5728,7 @@ object EngineHost {
                 dropFinishedNotice(markKey, id)
                 // Its MP3 cover picture goes too, not only after a finished conversion.
                 c?.let { Mp3Converter.deleteCover(it, coverByDownload.remove(id)) }
-                movedFile?.let { if (!File(it).delete()) Log.w(TAG, "could not delete the moved file") }
+                val fileStays = movedFile?.let { File(it) }?.let { !it.delete() && it.exists() } == true
                 val publishedUri = copyUri
                 if (cleanupRecorded && publishedUri != null && c != null) {
                     val removed = SafStorageManager.deleteDocument(c, android.net.Uri.parse(publishedUri))
@@ -5732,6 +5751,10 @@ object EngineHost {
                 ctx?.let { com.maglev.engine.videosites.LyricsStaging.discard(it, id) }
                 ctx?.let { com.maglev.engine.videosites.LyricsStaging.removePlaced(it, id, deleteFiles) }
                 dropPausedByAll(markKey)
+                if (fileStays) {
+                    pollNow()
+                    return@changeFile Json.failure("PERMISSION", "The download was removed, but its file couldn't be deleted")
+                }
             }
             pollNow()
             res
@@ -6153,6 +6176,8 @@ object EngineHost {
                     // The previous worker may have committed between lookup and reservation.
                     if (StorageManager.publishedTree(c, id, folder) != null) return@launch
                     admitting { copyOne(c, tree, id, folder, sortedInto, work) }
+                } catch (e: Throwable) {
+                    copyThrew(c, id, tree, folder, work, e, DownloadNoticeModel.keyOfTorrent(id), id, t["name"] as? String ?: id)
                 } finally {
                     val stale = synchronized(selectionLock) { selectionVersion.remove(id) == null }
                     copying.finish(work)
@@ -6346,6 +6371,24 @@ object EngineHost {
         emitStorageStatus()
     }
 
+    /** A copy ended by a file call that failed is said once and waits like any other: the next poll would start it again at once. */
+    private fun copyThrew(
+        c: Context, key: String, tree: Uri, folder: String, work: CopyOwners.Work, e: Throwable, noticeKey: String, id: String, name: String,
+    ) {
+        if (!com.maglev.engine.storage.AllFilesAccess.isFileFailure(e)) throw e
+        Log.w(TAG, "copy into the folder failed (${e.javaClass.simpleName})")
+        if (work.retired) return
+        val firstFailure = copyFailures.note(
+            key, SystemClock.elapsedRealtime() + COPY_RETRY_MS, if (grantRevoked(c, tree)) tree.toString() else null,
+            oneOff = StorageManager.pickedKey(c, folder) != null,
+        )
+        noteCopyFailure(key, tree, null)
+        lastCopyError = "Copy failed"
+        forceEmit = true
+        if (firstFailure) announceCopyFailed(c, noticeKey, id, name, copyFailedWhy[key])
+        emitStorageStatus()
+    }
+
     /** Older builds recorded only the child document and its actual relative parent. */
     private fun priorBatchRoots(c: Context, downloads: List<Map<String, Any?>>): Map<String, Pair<String, String>> {
         val roots = mutableMapOf<String, Pair<String, String>>()
@@ -6442,6 +6485,8 @@ object EngineHost {
                             requireTree, job, previousRoot, claimed, work,
                         )
                     }
+                } catch (e: Throwable) {
+                    copyThrew(c, key, tree, folder, work, e, DownloadNoticeModel.keyOfDownload(id), id, name)
                 } finally {
                     copyProgress.remove(key)
                     try {

@@ -7,6 +7,7 @@ import android.os.Environment
 import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
+import android.util.Log
 import java.io.File
 
 /**
@@ -69,6 +70,22 @@ object AllFilesAccess {
     /** A file call that failed, by path or through a folder's app. */
     internal fun isFileFailure(e: Throwable): Boolean = generateSequence(e) { it.cause }.take(5)
         .any { it is SecurityException || it is java.io.IOException || it is ErrnoException }
+
+    /**
+     * Runs [work] where nothing above it catches what it throws. A folder can close between a check and the call: a failed
+     * file call then ends only this work, after [failed]. Anything else is a bug and still shows as one. Caught here and
+     * not by a thread's own handler, because Android counts what reaches that one as a crash.
+     */
+    internal inline fun catchingFileFailure(failed: () -> Unit = {}, work: () -> Unit) {
+        try {
+            work()
+        } catch (e: Throwable) {
+            if (!isFileFailure(e)) throw e
+            // The class only: a read's own text can hold the account's cookies.
+            Log.w("AllFilesAccess", "a file call failed: ${e.javaClass.simpleName}")
+            failed()
+        }
+    }
 
     private const val EPERM = 1
     private const val EACCES = 13

@@ -503,26 +503,32 @@ impl Downloads {
     }
 
     pub fn remove(self: &Arc<Self>, id: &str, delete_files: bool) -> Result<(), EngineError> {
-        if self.state_of(id).is_none() {
-            return Err(EngineError::not_found());
+        self.remove_if(id, delete_files, |_| Ok(()))
+    }
+
+    /// Removes a download, or leaves its row and its files as they are when `allowed` or Android says no. All under one lock.
+    fn remove_if(self: &Arc<Self>, id: &str, delete_files: bool, allowed: impl FnOnce(&DlRecord) -> Result<(), EngineError>) -> Result<(), EngineError> {
+        let mut refused = None;
+        let done = self.dispatch_if(id, None, None, |rec, _| {
+            refused = allowed(rec).and_then(|()| if delete_files { delete_or_refuse(rec) } else { Ok(()) }).err();
+            refused.is_none().then_some(Event::Remove { delete_files })
+        });
+        match refused {
+            Some(why) => Err(why),
+            None => done.map(|_| ()).ok_or_else(EngineError::not_found),
         }
-        self.dispatch(id, Event::Remove { delete_files });
-        Ok(())
     }
 
     /// Cancel on a download's own notification: removes it with its unfinished file, and refuses one that has finished,
     /// whose file is the user's now. A notification can still offer Cancel a moment after the finish, so the check and
     /// the removal run under the one lock a finish also takes: nothing can finish between them.
     pub fn cancel_unfinished(self: &Arc<Self>, id: &str) -> Result<(), EngineError> {
-        let mut finished = false;
-        let done = self.dispatch_if(id, None, None, |rec, _| {
-            finished = rec.state == State::Finished;
-            (!finished).then_some(Event::Remove { delete_files: true })
-        });
-        if finished {
-            return Err(EngineError::new(ErrorCode::InvalidState, "This download has finished"));
-        }
-        done.map(|_| ()).ok_or_else(EngineError::not_found)
+        self.remove_if(id, true, |rec| {
+            if rec.state == State::Finished {
+                return Err(EngineError::new(ErrorCode::InvalidState, "This download has finished"));
+            }
+            Ok(())
+        })
     }
 
     pub fn set_limits(&self, id: &str, json: &str) -> Result<(), EngineError> {

@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.os.Build
 import com.maglev.engine.EngineHost
+import com.maglev.engine.storage.AllFilesAccess
 
 /**
  * Receives the PackageInstaller session status.
@@ -100,14 +101,17 @@ class UpdateInstallReceiver : BroadcastReceiver() {
         val pending = goAsync()
         Thread {
             try {
-                val res = AppUpdater.install(app, path, false, sha)
-                UpdateAudit.record(app, "notification", "install", "readyAsk", (res["status"] as? String) ?: "failed", res["code"] as? String)
-                if (res["ok"] != true) {
-                    emit(app, (res["sessionId"] as? Number)?.toInt() ?: -1, res)
-                    // After these the file is gone and the release is no longer offered: no notice to tap again.
-                    if (res["code"] in DROPS_FILE) UpdateNotices.clear(app, "ready") else UpdateNotices.show(app, "ready", version)
-                } else if (res["status"] == "needs_permission") {
-                    UpdateNotices.show(app, "ready", version)
+                // The notice comes back, so a tap can try again.
+                AllFilesAccess.catchingFileFailure({ UpdateNotices.show(app, "ready", version) }) {
+                    val res = AppUpdater.install(app, path, false, sha)
+                    UpdateAudit.record(app, "notification", "install", "readyAsk", (res["status"] as? String) ?: "failed", res["code"] as? String)
+                    if (res["ok"] != true) {
+                        emit(app, (res["sessionId"] as? Number)?.toInt() ?: -1, res)
+                        // After these the file is gone and the release is no longer offered: no notice to tap again.
+                        if (res["code"] in DROPS_FILE) UpdateNotices.clear(app, "ready") else UpdateNotices.show(app, "ready", version)
+                    } else if (res["status"] == "needs_permission") {
+                        UpdateNotices.show(app, "ready", version)
+                    }
                 }
             } finally {
                 pending.finish()

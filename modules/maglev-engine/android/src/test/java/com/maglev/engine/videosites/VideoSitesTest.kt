@@ -1233,6 +1233,23 @@ class VideoSitesTest {
         assertFalse(commitCalled)
     }
 
+    @Test fun undoEndsWhenAndroidWontDeleteAFileAndWaitsWhileTheAccessIsOff() {
+        for ((code, ends) in listOf("PERMISSION" to true, "ALL_FILES_ACCESS_OFF" to false)) {
+            val q = makeQueue("queue-undo-$code", batch = true, entryCount = 1, kind = "file", state = "undoing")
+            q.getJSONArray("entries").getJSONObject(0).put("result", "added").put("downloadId", "dl-1")
+            val asked = ArrayList<Boolean>()
+            val done = PlaylistQueue.finishUndoWith(
+                q = q,
+                snap = mapOf("ok" to true, "downloads" to listOf(mapOf("id" to "dl-1"))),
+                remove = { _, _, withFiles -> asked += withFiles; if (withFiles) mapOf("ok" to false, "code" to code) else mapOf("ok" to true) },
+                retryDelay = {},
+                commit = { _, _ -> },
+            )
+            assertEquals(code, ends, done)
+            assertEquals(code, ends, asked.contains(false))
+        }
+    }
+
     @Test fun settleTreatsRefreshedFlagAsDuplicateEvenWithEmptySnap() {
         val fileEntry = JSONObject().put("id", "f0").put("kind", "file").put("result", "adding")
         assertFalse(

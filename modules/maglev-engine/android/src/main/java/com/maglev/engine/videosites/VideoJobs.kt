@@ -15,6 +15,7 @@ import com.maglev.engine.share.QuickVideoFlow
 import com.maglev.engine.share.QuickShareText
 import com.maglev.engine.share.VideoErrorSteps
 import com.maglev.engine.share.backgroundPostSpec
+import com.maglev.engine.storage.AllFilesAccess
 import com.maglev.engine.util.Json
 import org.json.JSONObject
 import java.util.Collections
@@ -252,7 +253,8 @@ object VideoJobs {
                 // Something unexpected still ends on a notification, never on a silent stop.
                 // The class only: a read's own text can be yt-dlp's, which can hold the account's cookies.
                 Log.w(TAG, "job failed: ${(t as? VideoSites.VideoSitesException)?.code ?: t.javaClass.simpleName}")
-                fail(c, id, VideoSites.FAILED)
+                // Saving the failure can fail too, on full storage. The job stays on disk as it was and runs at the next start.
+                AllFilesAccess.catchingFileFailure { fail(c, id, VideoSites.FAILED) }
             } finally {
                 running.remove(id)
                 synchronized(readSlots) { readSlots.remove(id) }
