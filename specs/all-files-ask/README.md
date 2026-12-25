@@ -25,7 +25,7 @@ stateDiagram-v2
 | Rule | What it says |
 |---|---|
 | `NeverWithout` | No page of the app shows while the access is off. |
-| `AllKept` | Everything handed over waits, has been shown, or the person was told there is no room. |
+| `AllKept` | Everything handed over waits on disk, has been on the screen, or the person was told there is no room. |
 | `InOrder` | What waits stays in the order it came. |
 | `NobodyLockedOut` | Where Android has no such access to give, the question is not shown. |
 | `OpensAfter` | Nothing that waited opens while the access is off. |
@@ -40,6 +40,7 @@ stateDiagram-v2
 | `TenMinutes.cfg` | Gave what waits the ten minutes any other shared link has. | `AllKept` breaks: the person gives the access later than that. |
 | `KeepsLimit.cfg` | Left a link that was not opened yet in its slot when the access was taken away. | `AllKept` breaks: its ten minutes end while the question is up. |
 | `OnePlace.cfg` | Kept one waiting thing; the newer one took its place. | `AllKept` breaks: the first one is gone. |
+| `TakenEarly.cfg` | Took a waiting thing off the disk when it was handed out. | `AllKept` breaks: Android can end Maglev before its page is on the screen. |
 | `LockAll.cfg` | Asked everyone who lacks the access. | `NobodyLockedOut` breaks: Android 10 has no such access. |
 | `ReadOnce.cfg` | Asked Android only when Maglev starts. | `OpensByItself` breaks: giving the access doesn't restart Maglev, so the question stays. |
 | `AllFilesAsk.cfg` | The design. | All rules hold. |
@@ -54,7 +55,7 @@ stateDiagram-v2
 | `Share` | `ShareHandoff.put` while the access is on. |
 | `Carry` | `ShareHandoff.keep`, called by `utils/allFilesAccess.ts` whenever it finds the access off; also by `put` and `take`. |
 | `OpenSlot` | `components/ShareHandoff.tsx` in a running app, `takeStartLink` at a start. |
-| `Take`, `Back` | Transfers, each time it is in front: `nextHeldRoute` and `ShareHandoff.takeHeld`. |
+| `Take`, `Shows`, `Back` | Transfers, each time it is in front: `nextHeldRoute` and `ShareHandoff.takeHeld`. What was handed out stays first in the queue until Transfers is in front again (`AccessHold.afterShown`). |
 | `Grant`, `Revoke` | Android's page. Android ends the app when the access is taken away, not when it is given. |
 | `Open`, `Leave`, `Die` | The person or Android. |
 | `TenMinutes` | Only in the rejected designs. The queue has no time limit. |
@@ -66,6 +67,7 @@ What the model leaves out:
 - Files shared together. They are one thing in the queue and come out one file at a time (`AccessHold.pop`).
 - A link handed over while the access is on. Apart from the access being taken away, it follows [share-handoff](../share-handoff/).
 - A `maglev://` link that starts Maglev once setup is done. It stays with its page behind the question, and Android repeats it after ending Maglev.
+- A page that was on the screen when Maglev ended. It is still first in the queue, so it opens once more.
 - Settings > Updates, the one page that opens without the access, so an installed app can always be updated.
 - Downloads. What a running one does without the access is [all-files-access](../all-files-access/).
 - An Android update that brings the missing page. Maglev remembers "no page" for one build of Android only and asks again after it.
