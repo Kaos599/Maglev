@@ -1481,7 +1481,7 @@ impl MaglevEngine {
     }
 
     pub fn refresh_download_url(&self, id: &str, url: &str, options_json: &str) -> Result<(), EngineError> {
-        self.run(Duration::from_secs(60), self.downloads.refresh_url(id, url, options_json))?
+        self.run(crate::http_dl::driver::GIVEN_LINK_TIMEOUT, self.downloads.refresh_url(id, url, options_json))?
     }
 
     /// Who asks for the sign-in a waiting download needs (`specs/link-downloads/SignIn.tla`).
@@ -1497,7 +1497,7 @@ impl MaglevEngine {
         username: &str,
         password: &str,
     ) -> Result<crate::http_dl::driver::SignedIn, EngineError> {
-        self.run(Duration::from_secs(60), self.downloads.sign_in(id, at, username, password))?
+        self.run(crate::http_dl::driver::GIVEN_LINK_TIMEOUT, self.downloads.sign_in(id, at, username, password))?
     }
 
     /// Who asks for a sign-in at a link that isn't a download yet. Nothing is stored.

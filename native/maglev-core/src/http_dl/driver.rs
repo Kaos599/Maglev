@@ -1281,6 +1281,9 @@ fn validators_agree(stored: Option<&str>, info: &ProbeInfo) -> bool {
 
 /// The most time the slices of one overlap check may take in all.
 const OVERLAP_TIMEOUT: Duration = Duration::from_secs(60);
+/// The most time that giving a download a link or a saved password may take: a minute for the site's first answer, as every
+/// question to a link has, and then the time for the slices. With one limit for both, a slow server never got through.
+pub const GIVEN_LINK_TIMEOUT: Duration = Duration::from_secs(60 + OVERLAP_TIMEOUT.as_secs());
 
 /// What an overlap check reads and what it must still find when it decides: the part file's complete ranges as they
 /// were when the old link had stopped writing, and the record facts they belong to.
