@@ -143,7 +143,7 @@ object NativeCore {
     @JvmStatic external fun nativeReleaseToHealth(id: String): String
     @JvmStatic external fun nativeScanFileHealth(): String
     @JvmStatic external fun nativeFileHealth(id: String): String
-    @JvmStatic external fun nativeResolveFiles(id: String, action: String, indicesJson: String, dir: String): String
+    @JvmStatic external fun nativeResolveFiles(id: String, action: String, indicesJson: String, dir: String, savedElsewhere: String): String
     @JvmStatic external fun nativeStreamUrl(id: String, fileIndex: Int): String
     // URL downloads
     @JvmStatic external fun nativeProbeUrl(url: String, optionsJson: String, timeoutMs: Long): String

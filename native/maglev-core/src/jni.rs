@@ -845,16 +845,22 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeResolveFiles(
     action: JString,
     indices_json: JString,
     dir: JString,
+    saved_elsewhere: JString,
 ) -> jstring {
     let args = (
         read_str(&mut env, &id),
         read_str(&mut env, &action),
         read_str(&mut env, &indices_json),
         read_str(&mut env, &dir),
+        read_str(&mut env, &saved_elsewhere),
     );
     let out = match args {
-        (Some(id), Some(action), Some(ix), Some(dir)) => guarded(|| {
-            with_engine(|e| result_envelope(e.resolve_files(&id, &action, &ix, &dir)))
+        (Some(id), Some(action), Some(ix), Some(dir), Some(saved)) => guarded(|| {
+            with_engine(|e| {
+                result_envelope(
+                    parse_saved_elsewhere(&saved).and_then(|saved| e.resolve_unshared_files(&id, &action, &ix, &dir, &saved)),
+                )
+            })
         }),
         _ => bad_argument(),
     };

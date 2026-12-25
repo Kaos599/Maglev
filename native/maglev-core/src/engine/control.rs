@@ -1023,9 +1023,6 @@ impl MaglevEngine {
 
     // ---- remove a file's data -----------------------------------------------------------------------
 
-    /// `nativeRemoveFiles`: the files stop downloading, their data is deleted
-    /// from disk and the pieces that overlap them lose their have bits. Returns the verified bytes freed.
-    ///
     /// Remove files, for files that are only read or that another download needs: they are skipped and stay on the phone.
     /// Their pieces are kept too, since one they share with a file that goes on being shared could not be written again.
     fn untick_only(
@@ -1048,15 +1045,19 @@ impl MaglevEngine {
         Ok(serde_json::json!({ "freed_bytes": 0 }))
     }
 
-    /// librqbit can only rewrite the chunk tracker and delete files safely while the torrent is paused, so a
-    /// live torrent is paused first and started again afterwards. The tick lock is held for the whole round
-    /// trip, as in `reannounce`, so the governance pass never sees the torrent paused. `paused_by`, `queued`
-    /// and `added_at` are not touched. A torrent that is checking or in error is refused with `UNSUPPORTED`.
+    #[cfg(test)]
     pub fn remove_files(&self, id: &str, indices_json: &str) -> Result<serde_json::Value, EngineError> {
         self.remove_unshared_files(id, indices_json, &SavedElsewhere::new())
     }
 
-    /// `remove_files`, where a file another download needs is only skipped. `saved`: see `SavedElsewhere`.
+    /// `nativeRemoveFiles`: the files stop downloading, their data is deleted
+    /// from disk and the pieces that overlap them lose their have bits. Returns the verified bytes freed. A file another
+    /// download needs is only skipped. `saved`: see `SavedElsewhere`.
+    ///
+    /// librqbit can only rewrite the chunk tracker and delete files safely while the torrent is paused, so a
+    /// live torrent is paused first and started again afterwards. The tick lock is held for the whole round
+    /// trip, as in `reannounce`, so the governance pass never sees the torrent paused. `paused_by`, `queued`
+    /// and `added_at` are not touched. A torrent that is checking or in error is refused with `UNSUPPORTED`.
     pub fn remove_unshared_files(
         &self, id: &str, indices_json: &str, saved: &SavedElsewhere,
     ) -> Result<serde_json::Value, EngineError> {

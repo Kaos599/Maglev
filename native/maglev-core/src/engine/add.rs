@@ -1345,15 +1345,23 @@ impl MaglevEngine {
         })
     }
 
+    #[cfg(test)]
+    pub fn resolve_files(
+        self: &Arc<Self>, id: &str, action: &str, indices_json: &str, dir: &str,
+    ) -> Result<(), EngineError> {
+        self.resolve_unshared_files(id, action, indices_json, dir, &SavedElsewhere::new())
+    }
+
     /// `nativeResolveFiles`: what the user chose for files that went missing or changed, and the
     /// Needs your choice answers. `stop`, `again` (Use same folder), `folder` (Pick a folder),
     /// `recheck` (for changed files) and `skip_mismatch` / `replace_mismatch` (files that were there and don't match). A torrent held before it was added takes only `folder`.
-    pub fn resolve_files(
+    pub fn resolve_unshared_files(
         self: &Arc<Self>,
         id: &str,
         action: &str,
         indices_json: &str,
         dir: &str,
+        saved: &SavedElsewhere,
     ) -> Result<(), EngineError> {
         let (id, hash) = Self::parse_id(id)?;
         let Some(h) = self.find(hash) else {
@@ -1376,10 +1384,10 @@ impl MaglevEngine {
         };
         match action {
             "stop" => {
-                // The remove-file path; a file that is already gone is not an error.
+                // The remove-file path; a file that is already gone is not an error, and one another download needs stays.
                 let indices = parse_indices()?;
                 let json = serde_json::to_string(&indices).map_err(|_| bad_indices())?;
-                self.remove_files(&id, &json)?;
+                self.remove_unshared_files(&id, &json, saved)?;
                 let stats = h.stats();
                 let judged = self.judge_files(&id, &h, &stats).map(|(_, states)| states);
                 let found = judged.as_deref().and_then(rollup);
@@ -1555,6 +1563,9 @@ impl MaglevEngine {
                     })??;
                 } else {
                     super::move_on::folder_is_read_only(&h)?;
+                    if !self.files_to_keep(&id, &h, Some(&set), saved).is_empty() {
+                        return Err(super::move_on::old_files_stay());
+                    }
                     // The torrent forgets what it held of them and lets go of the files; the old bytes are then deleted
                     // here, so nothing of the file that matched nothing is left to be mistaken for a download.
                     let folder = h.output_folder().to_path_buf();

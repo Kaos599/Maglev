@@ -4861,7 +4861,7 @@ object EngineHost {
         }
         resolvesInFlight.incrementAndGet()
         val res = try {
-            call { NativeCore.nativeResolveFiles(id, action, Json.toJson(indices), target) }
+            call { NativeCore.nativeResolveFiles(id, action, Json.toJson(indices), target, savedElsewhere(id)) }
         } finally {
             resolvesInFlight.decrementAndGet()
         }
@@ -5777,7 +5777,7 @@ object EngineHost {
      * [onlyUnfinished]: Cancel from a download's own notification, which may still show a moment after the download
      * finished. The engine then refuses, under the same lock the finish takes, and the finished file stays.
      */
-    private fun removeDownload(id: String, withFiles: Boolean, onlyUnfinished: Boolean): Map<String, Any?> = changeFile(id) {
+    private fun removeDownload(id: String, deleteFiles: Boolean, onlyUnfinished: Boolean): Map<String, Any?> = changeFile(id) {
         val c = ctx
         val key = DL_PREFIX + id
         val markKey = DownloadNoticeModel.keyOfDownload(id)
@@ -5788,7 +5788,7 @@ object EngineHost {
         var reservation: CopyOwners.Cleanup? = null
         var retired = false
         // False too when another download needs the saved file. Removing this one then leaves it.
-        var deleteFiles = withFiles
+        @Suppress("NAME_SHADOWING") var deleteFiles = deleteFiles
         try {
             // A poll with the old row must reserve its copy before removal checks for a worker.
             val res = synchronized(pollLock) {
@@ -5805,8 +5805,7 @@ object EngineHost {
                     }
                     reservation = copying.reserveCleanup(null, paths, awaitWork = key)
                         ?: return@changeRows cleanupBusy()
-                    if (withFiles && !onlyUnfinished && c != null) {
-                        val saved = listOfNotNull(StorageManager.movedTo(c, key), StorageManager.copiedUri(c, key)?.let {
+                    if (deleteFiles && !onlyUnfinished && c != null) {                        val saved = listOfNotNull(StorageManager.movedTo(c, key), StorageManager.copiedUri(c, key)?.let {
                             SafStorageManager.documentToPosixPath(Uri.parse(it), android.os.Environment.getExternalStorageDirectory().absolutePath)
                         })
                         deleteFiles = filesInUse(id, saved, savedElsewhere(id)).isEmpty()

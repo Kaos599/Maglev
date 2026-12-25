@@ -98,7 +98,7 @@ function checkGuardedFolderChoice(source) {
   assert.match(entry, /val extra = when \{\s*dir\.startsWith\("content:\/\/"\) -> SafStorageManager\.treeToPosixPath\(Uri\.parse\(dir\)\)\s*\?\.let \{ copyTargets\(it\) \} \?: setOf\("\*"\)\s*dir\.isNotBlank\(\) -> copyTargets\(dir\)\s*else -> emptySet\(\)\s*\}/);
   assert.match(entry, /return admitting \{\s*copying\.startRows\(transferTargets\(id\) \+ extra\) \{ resolveFilesOwned\(id, action, indices, dir\) \} \?: cleanupBusy\(\)\s*\}/);
   assert.match(choice, /val foreignChoice = if \(isImporting && action == "folder"\) \{[\s\S]*?snapshot\?\.get\("health"\) == "files_foreign"\s*\} else false\s*if \(isImporting && !foreignChoice\) stagedImportBusy\(id, recoverUntracked = false\)\?\.let \{ return it \}/);
-  assert.match(choice, /if \(foreignChoice\) \{\s*NotStarted\.held \{\s*if \(hostPauseAll\.importIsActive\(key\)\) return@held false\s*hostPauseAll\.releaseImportForChoice\(key\)\s*\}\.let \{ allowed -> if \(!allowed\) return importSaveFailure\(\) \}\s*\}[\s\S]*?NativeCore\.nativeResolveFiles\(id, action, Json\.toJson\(indices\), target\)/);
+  assert.match(choice, /if \(foreignChoice\) \{\s*NotStarted\.held \{\s*if \(hostPauseAll\.importIsActive\(key\)\) return@held false\s*hostPauseAll\.releaseImportForChoice\(key\)\s*\}\.let \{ allowed -> if \(!allowed\) return importSaveFailure\(\) \}\s*\}[\s\S]*?NativeCore\.nativeResolveFiles\(id, action, Json\.toJson\(indices\), target, savedElsewhere\(id\)\)/);
   assert.equal((choice.match(/\bNativeCore\.nativeResolveFiles\(/g) || []).length, 1);
 }
 

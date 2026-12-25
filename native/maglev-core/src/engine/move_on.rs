@@ -277,9 +277,13 @@ pub(super) fn waits_for_answer(h: &Handle20, stats: &TorrentStats) -> bool {
 /// The folder has files Maglev may not write over, so a new download needs another one.
 pub(super) fn folder_is_read_only(h: &Handle20) -> Result<(), EngineError> {
     if h.maglev_read_only() {
-        return Err(EngineError::new(ErrorCode::Permission, "That folder holds the old files. Pick a different folder."));
+        return Err(old_files_stay());
     }
     Ok(())
+}
+
+pub(super) fn old_files_stay() -> EngineError {
+    EngineError::new(ErrorCode::Permission, "That folder holds the old files. Pick a different folder.")
 }
 
 /// Two folders that hold one another, however they are spelled.
@@ -1286,7 +1290,7 @@ mod tests {
     // them as saved. Its staged copy was then freed, so what the first one shares is all it has.
     #[test]
     fn files_another_torrent_took_as_saved_stay_when_this_one_goes() {
-        for how in ["remove", "some files", "move", "alone"] {
+        for how in ["remove", "some files", "stop", "move", "alone"] {
             let f = Fixture::new(&format!("move-on-shared-{how}"));
             let mut bytes = three_file_torrent(&std::array::from_fn(|n| vec![n as u8 + 1; 16_384]));
             let at = bytes.windows(6).position(|w| w == b"4:Show").unwrap();
@@ -1305,6 +1309,7 @@ mod tests {
                 "some files" => {
                     assert_eq!(f.engine.remove_unshared_files(&f.id, "[1]", &saved).unwrap()["freed_bytes"], 0);
                 }
+                "stop" => f.engine.resolve_unshared_files(&f.id, "stop", "[1]", "", &saved).unwrap(),
                 "move" => {
                     let dest = f.base.join("elsewhere");
                     std::fs::create_dir_all(&dest).unwrap();
