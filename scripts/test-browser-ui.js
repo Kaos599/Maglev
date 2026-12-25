@@ -622,7 +622,7 @@ async function main() {
       && /const blocking = siteBlocking\(adsAllowed, visitExempt\);[\s\S]*value=\{blocking\.on\}\s+onValueChange=\{blocking\.tap === 'visit' \? onEndVisitExempt : onToggleAds\}/.test(read('components/browser/SiteSettingsSheet.tsx')));
     // One reload for both switches: the site they were flipped on is the one looked up, once the new lists reached the view.
     const close = (/const closeSiteSettings = [\s\S]*?\n  \};/.exec(screen) || [''])[0];
-    check('blocking: closing Site settings reloads once for a changed ads or cookies switch, of the site it was changed on', /allowAdsHosts, r\.host\) !== r\.wasAllowed/.test(close) && /pageHost === r\.host && cookiesAllowedIn\(r\.id\) !== r\.cookies/.test(close) && (close.match(/\.reload\(\)/g) || []).length === 1
+    check('blocking: closing Site settings reloads once for a changed ads or cookies switch, of the site it was changed on', /allowAdsHosts, r\.host\) !== r\.wasAllowed/.test(close) && /pageHost === r\.host && cookiesAllowedIn\(r\.id\) !== r\.cookies/.test(close) && /if \(!adsChanged && !cookiesChanged\) return;/.test(close) && (close.match(/\.reload\(\)/g) || []).length === 1
       && /id: activeId, host: pageHost,/.test((/const noteSiteSwitch = [\s\S]*?\n  \};/.exec(screen) || [''])[0]));
   }
 
