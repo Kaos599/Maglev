@@ -49,6 +49,7 @@ async function main() {
 
   console.log('native rules');
   const save = between(view, 'fun savePage(', '\n    }\n');
+  check('the print screen never gets the title of a private page, also one that stayed open after private browsing was turned off', /SavePage\.jobName\(name, fromPrivate\(\)\)/.test(save));
   check('a page still loading, gone or already being saved is refused before anything opens', /SavePage\.refusal\([^\n]*canScan\(webView\)[^\n]*loading[\s\S]*return[\s\S]*createPrintDocumentAdapter/.test(save));
   check('a phone without printing is told so', /FEATURE_PRINTING[\s\S]*SavePage\.NO_PRINT/.test(save));
   check('Maglev watches its own screen before the print screen opens', /val watch = SavePageWatch\(activity, save\)[\s\S]*watch\.start\(\)[\s\S]*prints\.print\(/.test(save) && /saving = saving\?\.open == true/.test(save));

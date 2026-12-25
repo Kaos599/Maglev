@@ -1017,7 +1017,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             watch.start()
             val name = SavePage.fileName(if (titleStale) null else webView.title, webView.url)
             val adapter = SavePageAdapter(webView.createPrintDocumentAdapter(name), save)
-            val job = prints.print(SavePage.jobName(name, privateMode), adapter, PrintAttributes.Builder().build())
+            val job = prints.print(SavePage.jobName(name, fromPrivate()), adapter, PrintAttributes.Builder().build())
             if (job != null) return SavePage.OPENED
             watch.stop()
             save.ended()
