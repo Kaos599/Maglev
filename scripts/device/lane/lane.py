@@ -6082,6 +6082,7 @@ def kept_secret(p):
 
 def guarded(run, what, name):
     p = run.phone
+    run.check(is_shown(p), what + ': the password shows')  # the tap needs a moment, and before it there is nothing to protect
     run.check(kept_secret(p), what + ': the screen is marked as protected')
     count = colours(raw_screen(p))
     picture(run, name, 'a screenshot while a password shows: it has to be blank (%s)' % what, settle=0)
@@ -6200,10 +6201,12 @@ def no_screenshots(run, site):
 
 def not_in_recent_apps(run, site):
     p, row = run.phone, row_of(site, ADA)
-    open_entry(p, row)
-    time.sleep(3)
-    before = recent_apps(run, 'z-recent-dots', 'the recent apps with the page of a password, never shown')
-    p.launch()
+    # The first look can carry a hint of Android's own, which would count as a difference to the next one.
+    for name, text in (('first', 'the first look at the recent apps'), ('dots', 'the recent apps with the page of a password, never shown')):
+        open_entry(p, row)
+        time.sleep(3)
+        before = recent_apps(run, 'z-recent-' + name, text)
+        p.launch()
     for name, home in (('straight to the recent apps', False), ('home first', True)):
         open_entry(p, row)
         p.tap('Show password')
@@ -6214,8 +6217,18 @@ def not_in_recent_apps(run, site):
             p.sh('input keyevent KEYCODE_HOME')
             time.sleep(3)
         after = recent_apps(run, 'z-recent-' + ('home' if home else 'straight'), 'the recent apps right after a password was on screen, %s: blank or dots' % name)
-        count, one = stains(before, after)
-        run.check(count < 60 or one > 0.95, 'the recent apps show no password, ' + name, '%d points differ from the picture with dots, %d percent of them in one colour' % (count, one * 100))
+        # Newer Android keeps the app running as its card there. A dump tells what is on it even where a picture is refused.
+        buttons = ((p.state() or {}).get('ui') or {}).get('buttons')
+        if buttons is None:
+            run.note('what Maglev had on its page behind the recent apps could not be read, %s: only the picture was checked' % name)
+        else:
+            run.check('Hide password' not in buttons, 'behind the recent apps the page has its dots back, ' + name, buttons[:12])
+        if raw_size(after)[2] in (12, 16):
+            count, one = stains(before, after)
+            run.check(count < 60 or one > 0.95, 'the recent apps show no password, ' + name, '%d points differ from the picture with dots, %d percent of them in one colour' % (count, one * 100))
+        else:
+            seen_from_outside(run, 'z-recent-outside-' + ('home' if home else 'straight'), 'the recent apps as the person sees them, taken outside the phone')
+            run.check(False, 'the recent apps show no password, ' + name, 'Android gives no picture of them: a protected window is still among them')
         p.launch()
         run.check(p.offered('Password, hidden', 20), 'back in Maglev the password is hidden again, ' + name)
 
