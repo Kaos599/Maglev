@@ -85,3 +85,9 @@ export function usableFree(fs: { freeBytes: number; targetFreeBytes?: number | n
   const t = fs.targetFreeBytes;
   return typeof t === 'number' && Number.isFinite(t) && t >= 0 ? Math.min(fs.freeBytes, t) : fs.freeBytes;
 }
+
+/** Nothing more can be saved: what is free is no more than the reserve. False when the engine did not say. */
+export function noRoomLeft(fs: { freeBytes: number; totalBytes?: number; targetFreeBytes?: number | null } | null | undefined): boolean {
+  const free = usableFree(fs);
+  return free !== null && free <= guardReserveOf(fs);
+}

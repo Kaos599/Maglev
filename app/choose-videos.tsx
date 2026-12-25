@@ -8,7 +8,7 @@ import { useTheme } from '../context/ThemeContext';
 import { useEngineActions } from '../context/EngineContext';
 import { ThemeColors, radius, spacing, touch, type } from '../constants/theme';
 import { haptic } from '../constants/haptics';
-import { PLAYLIST_COPY as C, playlistCopy, linkBatchCopy as BC, signInCopy, videoReadErrorTitle, workRowCopy } from '../constants/copy';
+import { PLAYLIST_COPY as C, playlistCopy, linkBatchCopy as BC, notices, signInCopy, videoReadErrorTitle, workRowCopy } from '../constants/copy';
 import { readerStartHelp, videoSitesCopy } from '../constants/selfUpdateCopy';
 import { ArrivalSlide, useArrival } from '../components/ui/ArrivalSlide';
 import { Button, ButtonPair, EmptyBlock, ListRow, MorphButton, PressableScale, ProgressBar, Screen, Sheet, TextField, Toggle, useMorphSettle, useNarrowText } from '../components/ui';
@@ -23,7 +23,8 @@ import {
   PLAYLIST_QUALITIES, addedCount, alreadyCount, buildVideoPlaylistInfo, canTryWithAccount, defaultPlaylistQuality, needAccountCount, entryResultLabel, formatPlaylistDuration,
   blocksRetry, failedCount, notAddedCount, keepsWaiting, reselectPost, playlistNumber, rangeIndexes, retryableEntries, unreachedCount, type PlaylistQuality, type VideoPlaylistEntry,
 } from '../utils/videoPlaylist';
-import { batchDone, listStoppedLine } from '../components/transfers/useVideoWork';
+import { batchDone, listStoppedLine, queuePaused } from '../components/transfers/useVideoWork';
+import { noRoomLeft } from '../components/transfers/freeSpace';
 
 /** The playlist's own page size: Kotlin reads 100 entries from `start`. */
 const PAGE = 100;
@@ -522,6 +523,7 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
   const [stopping, setStopping] = useState(false);
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState(false);
+  const [noRoom, setNoRoom] = useState(false);
   const reload = useRef<() => void>(() => {});
   const narrow = useNarrowText();
 
@@ -611,8 +613,11 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
   const remove = async () => {
     if (busy) return;
     setBusy(true);
-    await maglevEngine.videoWorkDismiss(id);
-    onClose();
+    const res = await maglevEngine.videoWorkDismiss(id);
+    if (res.ok) return onClose();
+    // Refused because the list runs again since this screen read it: show it as it is.
+    setBusy(false);
+    reload.current();
   };
 
   // A finished list runs its failed videos again where it is, so the ones that went in keep their place in the list.
@@ -640,6 +645,17 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
     const again = retryableEntries(queue.entries, queue.state).map((e) => ({ id: e.id, title: e.title, url: e.url, ...(e.kind === 'photo' || e.kind === 'video' ? { kind: e.kind } : {}), ...(e.number ? { number: e.number } : {}), ...(e.trackNumber ? { trackNumber: e.trackNumber } : {}), ...(e.totalTracks ? { totalTracks: e.totalTracks } : {}) }));
     if (again.length === 0) return;
     setBusy(true);
+    setNoRoom(false);
+    // With no room left the new list would end at once the same way. A failed read of the free space decides nothing.
+    if (queue.state === 'full') {
+      const space = await maglevEngine.getFreeSpace(queue.folder ?? null).catch(() => null);
+      if (space?.ok && noRoomLeft(space)) {
+        haptic('fail');
+        setNoRoom(true);
+        setBusy(false);
+        return;
+      }
+    }
     // The queue hands back what it started with; the Video quality setting only covers a queue that predates that.
     const res = await maglevEngine.videoQueueStart({
       title: queue.title,
@@ -745,8 +761,9 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
         <View style={styles.bottom}>
           {reopen ? <Button label={C.chooseAgain} variant="secondary" size="lg" fullWidth disabled={busy} onPress={() => router.push({ pathname: '/download-options', params: reopen })} /> : null}
           {!reopen && canTryWithAccount(queue) ? <Button label={signInCopy.queueTryWithAccount} variant="secondary" size="lg" fullWidth disabled={busy} onPress={() => void tryWithAccount()} /> : null}
+          {noRoom ? <Text style={styles.error} accessibilityRole="alert">{notices.engine.retryNoSpace}</Text> : null}
           {retryable > 0 ? <Button label={queue.state !== 'done' ? C.tryAgain : unreached > 0 ? workRowCopy.resume : C.tryAgainFailed(retryable)} variant="secondary" size="lg" fullWidth disabled={busy} onPress={() => void retry()} /> : null}
-          {keepsWaiting(queue) ? <Button label={workRowCopy.remove} variant="ghost" size="lg" fullWidth disabled={busy} onPress={() => void remove()} /> : null}
+          {keepsWaiting(queue) && !queuePaused(queue) ? <Button label={workRowCopy.remove} variant="ghost" size="lg" fullWidth disabled={busy} onPress={() => void remove()} /> : null}
           <Button label={C.done} size="lg" fullWidth disabled={busy} onPress={() => void done()} />
         </View>
       ) : null}
