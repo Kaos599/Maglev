@@ -4189,26 +4189,114 @@ def one_link(title, href, word):
 
 def pages_and_apps(run):
     """Save as PDF, links that lead to an app, a video for another app, media a page hides"""
-    for name, work in (('Save as PDF', page_as_pdf), ('Save as PDF, private', private_page_as_pdf), ('link to an app', link_to_an_app),
+    for name, work in (('Save as PDF', page_as_pdf), ('Save as PDF, dark style', dark_style_as_pdf), ('Save as PDF, private', private_page_as_pdf),
+                       ('link to an app', link_to_an_app),
                        ('app that is not there', link_to_no_app), ('Open in another app', video_for_another_app), ('hidden media', hidden_media)):
         run.part(name, work)
 
 
 def pdf_facts(data):
-    """The pages of a PDF, and how many of its streams draw text."""
-    drawn = 0
+    """The pages of a PDF, how many of its streams draw text, and how many of those lie on a dark page."""
+    box = re.search(rb'/MediaBox\s*\[\s*\S+\s+\S+\s+([\d.]+)\s+([\d.]+)', data)
+    page = float(box[1]) * float(box[2]) if box else 612 * 792
+    drawn = dark = 0
     for m in re.finditer(rb'stream\r?\n', data):
         try:
-            drawn += bool(re.search(rb'\bT[jJ]\b', zlib.decompressobj().decompress(data[m.end():])))
+            words = zlib.decompressobj().decompress(data[m.end():])
         except zlib.error:
+            continue
+        if re.search(rb'\bT[jJ]\b', words):
+            drawn += 1
+            dark += dark_page(words, page)
+    return len(re.findall(rb'/Type\s*/Page\b', data)), drawn, dark
+
+
+def dark_page(words, page):
+    """Whether the last thing that fills more than half of this page is dark. WebView writes a background as a plain
+    rectangle in a plain colour (AppendRectangle and emit_pdf_color in https://skia.googlesource.com/skia/+/refs/heads/main/src/pdf/)."""
+    size, colour, kept, area, dark, numbers = 1.0, [0.0], [], 0.0, False, []
+    for word in words.split():
+        try:
+            numbers.append(float(word))
+            continue
+        except ValueError:
             pass
-    return len(re.findall(rb'/Type\s*/Page\b', data)), drawn
+        if word == b'q':
+            kept.append((size, colour))
+        elif word == b'Q' and kept:
+            size, colour = kept.pop()
+        elif word == b'cm' and len(numbers) >= 6:
+            a, b, c, d = numbers[-6:-2]
+            size *= abs(a * d - b * c)
+        elif word in (b'rg', b'g'):
+            colour = numbers[-3 if word == b'rg' else -1:]
+        elif word == b're' and len(numbers) >= 4:
+            area = abs(numbers[-2] * numbers[-1]) * size
+        elif word in (b'f', b'f*', b'n'):
+            if word != b'n' and area > page / 2:
+                dark = max(colour) < 0.5
+            area = 0.0
+        numbers = []
+    return dark
 
 
-def letter_page(run, title):
+def page_tones(data):
+    """How much of the middle of the screen is light and how much is dark, 0 to 1 each. data: a raw screencap. The box is
+    inside the first page on Android's print screen, and inside the page in Maglev's browser."""
+    width, height, head = raw_size(data)
+    if head not in (12, 16):
+        raise Failed('no tones: the picture has %d bytes for %d by %d' % (len(data), width, height))
+    # Green stands for how bright a point is.
+    green = b''.join(data[head + (y * width + width * 13 // 100) * 4 + 1:head + (y * width + width * 87 // 100) * 4:4]
+                     for y in range(height * 28 // 100, height * 62 // 100))
+    return sum(g > 200 for g in green) / len(green), sum(g < 60 for g in green) / len(green)
+
+
+def on_light_paper(run, what):
+    """The preview is Android's own drawing of the PDF, so a page nobody can read is as unreadable in the file. A black
+    page has its text too, black on black."""
+    p, tones = run.phone, (0, 0)
+
+    def readable():
+        nonlocal tones
+        tones = page_tones(p.raw_screen())
+        return tones[0] > 0.8 and tones[1] > 0.005
+    try:
+        p.wait(readable, 15, 'readable page')
+    except Failed:
+        pass
+    run.check(tones[0] > 0.8 and tones[1] > 0.005, what + ': dark text on light paper', '%.3f light, %.3f dark' % tones)
+
+
+def look_of_page(run):
+    """The tones of the page in the browser, and whether they are those of Maglev's dark theme (clean_start sets it) where
+    WebView can show a page dark at all: from 101 on (ALGORITHMIC_DARKENING)."""
+    time.sleep(2)  # the page menu slides away
+    look, version = page_tones(run.phone.raw_screen()), webview_in_use(run.phone)
+    if version and int(version.split('.')[0]) >= 101:
+        run.check(look[1] > 0.5, "the page is dark on screen in Maglev's dark theme", '%.3f light, %.3f dark' % look)
+    return look
+
+
+def has_its_look(run, look, when):
+    p, now = run.phone, None
+
+    def same():
+        nonlocal now
+        now = page_tones(p.raw_screen())
+        return abs(now[0] - look[0]) < 0.1 and abs(now[1] - look[1]) < 0.1
+    try:
+        p.wait(same, 15, 'the look of before')
+        ok = True
+    except Failed:
+        ok = False
+    run.check(ok, when + ' the page looks as it did before', '%.3f light, %.3f dark, now %.3f and %.3f' % (look + now))
+
+
+def letter_page(run, title, style=''):
     path = '/lane-t/letter.html'
     lines = ''.join('<p>Line %d of a letter that has to be in the PDF.</p>' % n for n in range(1, 90))
-    run.server.pages[path] = ('text/html', ('<!doctype html><title>%s</title><h1>%s</h1>%s' % (title, title, lines)).encode())
+    run.server.pages[path] = ('text/html', ('<!doctype html><title>%s</title>%s<h1>%s</h1>%s' % (title, style, title, lines)).encode())
     return run.server.base + path
 
 
@@ -4260,12 +4348,15 @@ def page_as_pdf(run):
     p.see(re.compile('^Save as PDF'))
     picture(run, 't-menu', 'the page menu with Save as PDF')
     p.sh('input keyevent KEYCODE_BACK')
+    look = look_of_page(run)
     screen = print_screen(run)
     run.check('print' in screen, "Save as PDF opens Android's print screen", screen)
+    on_light_paper(run, 'a page without colours of its own')
     picture(run, 't-print', "Android's print screen with the page")
     p.sh('input keyevent KEYCODE_BACK')
     run.check(p.wait(lambda: p.front() == PKG, 15, 'return to Maglev'), 'one Back leads to Maglev again')
     run.check(p.offered(re.compile('^Address, '), 20), 'the page is still open after it')
+    has_its_look(run, look, 'after going back')
     time.sleep(2)
     print_screen(run)
     run.check(True, 'the same page opens the print screen a second time')
@@ -4280,9 +4371,29 @@ def page_as_pdf(run):
     save_here(p, files)
     where = p.wait(lambda: p.sh('find /sdcard/ -name %s 2>/dev/null' % shlex.quote(title + '.pdf')).split('\n')[0].strip(), 40, 'saved PDF')
     data = p.wait(lambda: (lambda d: d if b'%%EOF' in d[-2000:] else None)(p.adb('exec-out', 'cat ' + shlex.quote(where))), 30, 'whole PDF')
-    pages, drawn = pdf_facts(data)
+    with open(os.path.join(p.out, 'pictures', 't-print.pdf'), 'wb') as f:
+        f.write(data)
+    pages, drawn, dark = pdf_facts(data)
     run.check(data.startswith(b'%PDF') and pages > 1 and drawn >= pages, 'the PDF has the whole page and is not blank', '%d bytes, %d pages, %d parts with text' % (len(data), pages, drawn))
+    run.check(not dark, 'no page of the PDF is filled with a dark colour', '%d of %d' % (dark, drawn))
     run.check(p.wait(lambda: p.front() == PKG, 30, 'return to Maglev'), 'after saving Maglev is in front again')
+    has_its_look(run, look, 'after saving')
+
+
+def dark_style_as_pdf(run):
+    """A page that has a dark style of its own for a dark theme. Paper gets its light one."""
+    p = run.phone
+    if not p.build_says("Opens Android's print screen."):
+        raise Skipped('this build has no Save as PDF')
+    clean_start(p)
+    p.open_page(letter_page(run, 'Lane night letter', '<style>@media (prefers-color-scheme: dark){body{background:#101418;color:#e8eaed}}</style>'), 0)
+    look = look_of_page(run)
+    print_screen(run)
+    on_light_paper(run, 'a page with a dark style of its own')
+    picture(run, 't-print-dark-style', "Android's print screen for a page with a dark style of its own")
+    p.sh('input keyevent KEYCODE_BACK')
+    p.wait(lambda: p.front() == PKG, 15, 'return to Maglev')
+    has_its_look(run, look, 'with a dark style of its own, after going back')
 
 
 def private_page_as_pdf(run):
@@ -4304,6 +4415,7 @@ def private_page_as_pdf(run):
         p.wait(lambda: run.server.hits[before:], 60, 'request for the page')
         time.sleep(4)
         print_screen(run)
+        on_light_paper(run, 'a page of a %s tab' % ('private' if private else 'normal'))
         jobs = re.findall(r'\blabel(?:: |=)([^,\n]*)', p.sh('dumpsys print'))
         picture(run, 't-print-%s' % ('private' if private else 'normal'), "Android's print screen for a page of a %s tab" % ('private' if private else 'normal'))
         p.sh('input keyevent KEYCODE_BACK')
@@ -7000,7 +7112,7 @@ SCENARIOS = {'a': first_run, 'b': pause_kill_resume, 'c': start_over_ignoring_ra
 # It takes the new build off the phone first, so it runs alone, and only with an old APK.
 ALONE = 'r'
 # Minutes a scenario can take beyond the 14 that are left after --minutes. It has to start that much sooner, or first.
-LONGER = {'o': 24, 's': 10, 't': 4, 'u': 12, 'v': 12, 'x': 20, 'y': 20, 'z': 18}
+LONGER = {'o': 24, 's': 10, 't': 6, 'u': 12, 'v': 12, 'x': 20, 'y': 20, 'z': 18}
 
 
 def in_order(ids):
