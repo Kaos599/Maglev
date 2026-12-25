@@ -1014,7 +1014,14 @@ def card_folder(p):
         p.tap(re.compile('^Show roots$'), package=picker)
         p.tap(re.compile(r'(?i)virtual|sd ?card'), package=picker)
     p.tap(lane, package=picker)
-    p.tap(re.compile(r'(?i)^(use this folder|select|allow access.*)$'), package=picker)
+    use = re.compile(r'(?i)^(use this folder|select|allow access.*)$')
+    try:
+        p.wait(lambda: p.find(use, package=picker), 10, 'the button that picks this folder')
+    except Failed:
+        # The second time the picker opens inside Lane, and before Android 11 a tap on its title opens a list of the
+        # folders above it: Lane is in that list too.
+        p.tap(lane, package=picker)
+    p.tap(use, package=picker)
     if p.api >= 29:
         p.tap(re.compile('(?i)^allow$'), package=None)
     p.wait(lambda: p.front() == PKG, 20, 'return to Maglev')
@@ -1523,9 +1530,11 @@ def private_trackers(run):
         return {path for path, query in s.hits[since:] if path.startswith('/announce-') and urllib.parse.parse_qs(query, encoding='latin-1').get('info_hash', [''])[0].encode('latin-1') == want}
 
     def listed(when):
+        # The page of a running torrent has a clock, and Android reads a screen only once it is still: paused, it is.
+        # Who was asked has been checked before this.
+        p.action('transfer', {'id': row['id'], 'op': 'pause'})
         p.action('open', {'route': '/torrent/' + row['id']})
         p.tap('Trackers')
-        # The page has a running clock, so many readings of the screen fail: Android waits for it to be still.
         p.scroll_to('1 tracker', PKG, 240)
         # A private torrent's row names only the host: its address can hold the user's passkey. Which of the two it is shows
         # in what the server was asked.
@@ -1534,6 +1543,7 @@ def private_trackers(run):
         p.shot('trackers ' + when)
         run.check(True, '%s: one tracker is listed' % when, host)
         run.check('/announce' not in p.last_dump, '%s: its address is not on the screen' % when)
+        p.action('transfer', {'id': row['id'], 'op': 'resume'})
     p.ready()
     p.action('add_torrent', {'source': s.base + '/t/lane-j.torrent', 'anyway': True})
     row = p.wait_row(lambda d: True, 40, 'torrent in the list', name='lane-j.bin')
