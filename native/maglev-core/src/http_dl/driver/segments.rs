@@ -2220,6 +2220,13 @@ mod tests {
         /// The first request for the last of three parts gets 429 with this many seconds as `Retry-After`. The first part
         /// comes at 64 KiB per 20 ms, everything else at full speed.
         LastBusy(u64),
+        /// Four parts. The first and the last are served, and only then do the two between them get this status (with any
+        /// headers after it). The next requests for one byte get `alone` in turn, 206 serving it. After the first of them
+        /// this many requests for a part get the status again, and later ones are served.
+        Midway { line: &'static str, alone: &'static [u16], again: usize },
+        /// Like TailBreaks, but this many requests for what is left of the tail get a check that a person is there, each
+        /// answered only once no body is being sent.
+        TailChecked(usize),
     }
 
     #[derive(Default)]
@@ -2247,8 +2254,11 @@ mod tests {
         refused_after_silence: std::sync::atomic::AtomicBool,
         /// `LastBusy`, `BusyAfterFirst`: when a part was last refused.
         refused_at: Mutex<Option<Instant>>,
-        /// `ExtraRefused`: range and time of every request after the first refusal that was not for a part.
+        /// `ExtraRefused`: range and time of every request after the first refusal that was not for a part. `Midway`: of
+        /// every request for one byte after it.
         alone: Mutex<Vec<(String, Instant)>>,
+        /// `Midway`: requests for a part since the first one for one byte.
+        refused_again: AtomicUsize,
     }
 
     struct Admitted(Arc<Stats>);
@@ -2368,6 +2378,38 @@ mod tests {
                 }
             }
         }
+        if let Mode::Midway { line, alone, again } = mode {
+            let plan = plan_split(total, 4);
+            let status = match parsed {
+                Some((a, b, true)) if a == b && a > 0 => {
+                    let mut asked = st.alone.lock();
+                    asked.push((range.clone().unwrap_or_default(), Instant::now()));
+                    let status = alone.get(asked.len() - 1).copied().unwrap_or(206);
+                    (status != 206).then(|| format!("{status} No"))
+                }
+                Some((a, b, true)) if b > a => {
+                    let asked_alone = !st.alone.lock().is_empty();
+                    if !asked_alone && (a == plan[1].start || a == plan[2].start) {
+                        let sent = |start: u64| st.windows.lock().iter().any(|w| w.0 == start);
+                        while !(sent(plan[0].start) && sent(plan[3].start)) {
+                            pause(&mut sock, Duration::from_millis(20)).await?;
+                        }
+                        // Time for the client to write the last bytes of both.
+                        pause(&mut sock, Duration::from_millis(500)).await?;
+                        Some(line.to_string())
+                    } else {
+                        (asked_alone && st.refused_again.fetch_add(1, Ordering::SeqCst) < again).then(|| line.to_string())
+                    }
+                }
+                _ => None,
+            };
+            if let Some(status) = status {
+                st.refused.fetch_add(1, Ordering::SeqCst);
+                let head = format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                sock.write_all(head.as_bytes()).await?;
+                return sock.shutdown().await;
+            }
+        }
         let busy = match mode {
             Mode::Limit(n) | Mode::LimitFor(n, _) => Some(n),
             Mode::LimitAtFirst(n, ms) if part => {
@@ -2400,6 +2442,22 @@ mod tests {
                     st.refused.fetch_add(1, Ordering::SeqCst);
                     let head = format!("HTTP/1.1 {status} No\r\nContent-Type: text/html\r\nContent-Length: 4\r\nConnection: close\r\n\r\npage");
                     sock.write_all(head.as_bytes()).await?;
+                    return sock.shutdown().await;
+                }
+            }
+        }
+        if let Mode::TailChecked(checks) = mode {
+            let slow_end = plan_split(total, 2)[0].end;
+            if matches!(parsed, Some((a, b, true)) if a > 0 && b == slow_end) {
+                breaks = !st.tail_broke.swap(true, Ordering::SeqCst);
+                if !breaks && st.refused.load(Ordering::SeqCst) < checks {
+                    st.refused.fetch_add(1, Ordering::SeqCst);
+                    while st.inflight.load(Ordering::SeqCst) > 0 {
+                        pause(&mut sock, Duration::from_millis(20)).await?;
+                    }
+                    // Time for the client to see that its other part is done.
+                    pause(&mut sock, Duration::from_millis(500)).await?;
+                    sock.write_all(b"HTTP/1.1 403 No\r\ncf-mitigated: challenge\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await?;
                     return sock.shutdown().await;
                 }
             }
@@ -2516,7 +2574,7 @@ mod tests {
             if slow || (mode == Mode::Gap && !gapped) {
                 pause(&mut sock, Duration::from_millis(50)).await?;
             }
-            if matches!(mode, Mode::NoTail(_) | Mode::TailBreaks(..) | Mode::TailBusy(_)) && part && start == 0 {
+            if matches!(mode, Mode::NoTail(_) | Mode::TailBreaks(..) | Mode::TailChecked(_) | Mode::TailBusy(_)) && part && start == 0 {
                 pause(&mut sock, Duration::from_millis(100)).await?;
             }
             if matches!(mode, Mode::LimitFor(..)) && part {
@@ -2663,8 +2721,9 @@ mod tests {
         range.split_once('-').is_some_and(|(a, b)| a == b)
     }
 
-    /// A 403 or 410 to a part whose link still serves one connection is no refusal of the download: one byte, asked for
-    /// with nothing beside it, tells, and the download goes on by itself.
+    /// A 403, 404 or 410 to a part whose link still serves one connection is no refusal of the download: one byte, asked for
+    /// with nothing beside it, tells, and the download goes on by itself. No byte is saved behind the first gap here, so one
+    /// plain connection takes the rest.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_refused_segment_ends_the_split_when_one_connection_is_served() {
         let one = |status: &'static str| async move {
@@ -2681,7 +2740,119 @@ mod tests {
             assert!(d.inner.lock().records.values().all(|r| r.split_off), "{status}");
             let _ = std::fs::remove_dir_all(&dir);
         };
-        tokio::join!(one("403 Forbidden"), one("410 Gone"));
+        tokio::join!(one("403 Forbidden"), one("404 Not Found"), one("410 Gone"));
+    }
+
+    /// The parts that asked for more than one byte, in file order.
+    fn part_ranges(stats: &Stats) -> Vec<(u64, u64)> {
+        closed_ranges(stats).into_iter().filter(|(a, b)| b > a).collect()
+    }
+
+    /// Two of four parts are refused when the first and the last are saved, and the one byte asked for alone is served. No
+    /// saved byte is fetched again: the two missing parts come one after the other, whatever the refusal was.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_refused_part_costs_no_saved_byte_when_one_connection_is_served() {
+        let one = |tag: &'static str, line: &'static str| async move {
+            let dir = tmpdir(&format!("midway-{tag}"));
+            let data = Arc::new(sample(BIG));
+            let (port, stats) = serve(data.clone(), Mode::Midway { line, alone: &[], again: 0 }).await;
+            let d = manager(&dir);
+            d.add(&format!("http://127.0.0.1:{port}/big.bin"), r#"{"segments":4}"#).unwrap();
+            wait_for(&d, "finished").await;
+            assert_eq!(std::fs::read(dir.join("big.bin")).unwrap(), *data, "{tag}");
+            let plan: Vec<(u64, u64)> = plan_split(BIG as u64, 4).iter().map(|s| (s.start, s.end)).collect();
+            let alone = stats.alone.lock().clone();
+            assert_eq!(alone.len(), 1, "{tag}: {alone:?}");
+            assert_eq!(alone[0].0, format!("{0}-{0}", plan[1].0), "{tag}");
+            assert_eq!(part_ranges(&stats), [plan[0], plan[1], plan[1], plan[2], plan[2], plan[3]], "{tag}");
+            assert!(!stats.ranges.lock().iter().any(|r| r.ends_with('-')), "{tag} fell back to one connection");
+            let mut late: Vec<_> = stats.windows.lock().iter().filter(|w| w.1 > w.0 && (w.0 == plan[1].0 || w.0 == plan[2].0)).copied().collect();
+            late.sort_by_key(|w| w.2);
+            assert_eq!(late.len(), 2, "{tag}");
+            assert!(late[0].3 <= late[1].2, "{tag}: two connections at once");
+            assert!(d.inner.lock().records.values().all(|r| !r.split_off), "{tag} ended the split");
+            let _ = std::fs::remove_dir_all(&dir);
+        };
+        tokio::join!(
+            one("403", "403 Forbidden"),
+            one("404", "404 Not Found"),
+            one("410", "410 Gone"),
+            one("check", "503 Service Unavailable\r\ncf-mitigated: challenge"),
+        );
+    }
+
+    /// The first and the last of four parts are saved, and nothing else.
+    fn assert_two_parts_saved(dir: &Path, data: &[u8], snap: &Value, tag: &str) {
+        let saved = Sidecar::load(&sidecar_path(dir, "big.bin")).expect("sidecar").segments;
+        assert!(saved.len() == 4 && valid_layout(&saved, BIG as u64), "{tag}: {saved:?}");
+        let whole: Vec<bool> = saved.iter().map(|s| s.pos > s.end).collect();
+        assert_eq!(whole, [true, false, false, true], "{tag}: {saved:?}");
+        assert_eq!(snap["downloaded"].as_u64(), Some(held_of(&saved)), "{tag}");
+        let part = std::fs::read(part_path(dir, "big.bin")).unwrap();
+        for s in &saved {
+            let (a, b) = (s.start as usize, s.pos as usize);
+            assert!(part[a..b] == data[a..b], "{tag}: wrong bytes in {s:?}");
+        }
+    }
+
+    /// The file is gone: the one byte asked for alone gets a 404 as well. The download ends with that error after this one
+    /// request and keeps every part, so when the file is back, Try again fetches only what is missing.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_file_that_goes_away_keeps_every_part_for_a_later_try() {
+        let dir = tmpdir("gone");
+        let data = Arc::new(sample(BIG));
+        let (port, stats) = serve(data.clone(), Mode::Midway { line: "404 Not Found", alone: &[404], again: 0 }).await;
+        let d = manager(&dir);
+        let id = d.add(&format!("http://127.0.0.1:{port}/big.bin"), r#"{"segments":4}"#).unwrap().id;
+        let snap = wait_for(&d, "error").await;
+        assert_eq!((snap["error"]["code"].as_str(), snap["error"]["http_status"].as_u64()), (Some("HTTP_STATUS"), Some(404)), "{snap}");
+        assert_eq!(stats.alone.lock().len(), 1, "asked again");
+        assert!(d.inner.lock().records.values().all(|r| !r.split_off), "the split was given up");
+        assert_two_parts_saved(&dir, &data, &snap, "404");
+
+        let before = stats.ranges.lock().len();
+        d.retry(&id).unwrap();
+        wait_for(&d, "finished").await;
+        assert_eq!(std::fs::read(dir.join("big.bin")).unwrap(), *data);
+        let plan = plan_split(BIG as u64, 4);
+        let mut asked: Vec<String> = stats.ranges.lock()[before..].iter().filter(|r| r.as_str() != "0-0").cloned().collect();
+        asked.sort();
+        let mut missing: Vec<String> = plan[1..3].iter().map(|s| format!("{}-{}", s.start, s.end)).collect();
+        missing.sort();
+        assert_eq!(asked, missing, "saved bytes were fetched again");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The one byte is served, and then the parts are refused again with one connection open. That is about the download, so
+    /// nothing is asked for alone a second time: it ends as over one connection, with every byte. Once or twice may pass.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_refusal_of_the_only_connection_ends_the_download_with_every_byte() {
+        let one = |tag: &'static str, line: &'static str, again: usize, ends: &'static str, code: Option<&'static str>, most: usize| async move {
+            let dir = tmpdir(&format!("midway-again-{tag}"));
+            let data = Arc::new(sample(BIG));
+            let (port, stats) = serve(data.clone(), Mode::Midway { line, alone: &[], again }).await;
+            let d = manager(&dir);
+            d.add(&format!("http://127.0.0.1:{port}/big.bin"), r#"{"segments":4}"#).unwrap();
+            let snap = wait_for(&d, ends).await;
+            assert_eq!(stats.alone.lock().len(), 1, "{tag}: asked alone again");
+            // The first two are the parts that were open beside each other.
+            let refused = stats.refused.load(Ordering::SeqCst);
+            assert!(refused <= 2 + most, "{tag}: refused {refused} times");
+            assert!(d.inner.lock().records.values().all(|r| !r.split_off), "{tag} ended the split");
+            if ends == "finished" {
+                assert_eq!(std::fs::read(dir.join("big.bin")).unwrap(), *data, "{tag}");
+            } else {
+                assert_eq!(snap["error"]["code"].as_str(), code, "{tag}: {snap}");
+                assert_two_parts_saved(&dir, &data, &snap, tag);
+            }
+            let _ = std::fs::remove_dir_all(&dir);
+        };
+        tokio::join!(
+            one("404", "404 Not Found", usize::MAX, "error", Some("HTTP_STATUS"), 4),
+            one("410", "410 Gone", usize::MAX, "needs_link", Some("LINK_EXPIRED"), 4),
+            one("check", "403 Forbidden\r\ncf-mitigated: challenge", usize::MAX, "needs_link", Some("SITE_CHECK"), 1),
+            one("twice", "404 Not Found", 2, "finished", None, 2),
+        );
     }
 
     /// The one request alone gets the same 401 or 410: the link is over. The download waits for a new one at once, still
@@ -3777,7 +3948,8 @@ mod tests {
     }
 
     /// The same with a link that has run out for good: the download waits for a new link with every byte it has,
-    /// still split, so the new link only has to bring the rest of the tail.
+    /// still split, so the new link only has to bring the rest of the tail. A file that is gone (404) ends it with that
+    /// error, as over one connection, and with the same bytes kept.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn a_taken_tail_that_stays_refused_waits_for_a_new_link_with_every_byte() {
         let one = |status: u16| async move {
@@ -3787,7 +3959,7 @@ mod tests {
             let (port, stats) = serve(data.clone(), Mode::TailBreaks(status, usize::MAX)).await;
             let d = manager(&dir);
             d.add(&format!("http://127.0.0.1:{port}/big.bin"), r#"{"segments":2}"#).unwrap();
-            let snap = wait_for(&d, "needs_link").await;
+            let snap = wait_for(&d, if status == 404 { "error" } else { "needs_link" }).await;
             // A web page has no status of its own to show.
             if status != 200 {
                 assert_eq!(snap["error"]["http_status"].as_u64(), Some(u64::from(status)), "{snap}");
@@ -3807,7 +3979,37 @@ mod tests {
             }
             let _ = std::fs::remove_dir_all(&dir);
         };
-        tokio::join!(one(403), one(410), one(200));
+        tokio::join!(one(403), one(404), one(410), one(200));
+    }
+
+    /// A taken tail is asked for beside the last other part, and the check it gets is read only once that part is done. It may
+    /// have been about the second connection, so the tail is asked for once more with nothing beside it. A check on that
+    /// waits for you with every byte.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_check_on_a_tail_sent_beside_another_part_stops_nothing() {
+        let one = |checks: usize| async move {
+            let dir = tmpdir(&format!("tail-check-{checks}"));
+            let data = Arc::new(sample(16 * 1024 * 1024 + 5));
+            let (port, stats) = serve(data.clone(), Mode::TailChecked(checks)).await;
+            let d = manager(&dir);
+            d.add(&format!("http://127.0.0.1:{port}/big.bin"), r#"{"segments":2}"#).unwrap();
+            if checks == 1 {
+                wait_for(&d, "finished").await;
+                assert_eq!(std::fs::read(dir.join("big.bin")).unwrap(), *data);
+            } else {
+                let snap = wait_for(&d, "needs_link").await;
+                assert_eq!(snap["error"]["code"].as_str(), Some("SITE_CHECK"), "{snap}");
+                let saved = Sidecar::load(&sidecar_path(&dir, "big.bin")).expect("sidecar").segments;
+                assert!(valid_layout(&saved, data.len() as u64), "{saved:?}");
+                assert_eq!((saved.len(), saved.iter().filter(|s| s.pos <= s.end).count()), (3, 1), "{saved:?}");
+                assert_eq!(snap["downloaded"].as_u64(), Some(held_of(&saved)));
+            }
+            assert_eq!(stats.refused.load(Ordering::SeqCst), checks.min(2), "checks sent");
+            assert!(!stats.ranges.lock().iter().any(|r| r.ends_with('-')), "fell back to one connection");
+            assert!(d.inner.lock().records.values().all(|r| !r.split_off));
+            let _ = std::fs::remove_dir_all(&dir);
+        };
+        tokio::join!(one(1), one(usize::MAX));
     }
 
     /// A pause and a kill just after a tail changed hands: both go on from the resume file, and the file is right.
