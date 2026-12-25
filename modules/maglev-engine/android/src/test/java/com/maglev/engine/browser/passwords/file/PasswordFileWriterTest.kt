@@ -1,5 +1,6 @@
 package com.maglev.engine.browser.passwords.file
 
+import com.maglev.engine.browser.passwords.Account
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -35,8 +36,10 @@ class PasswordFileWriterTest {
         assertEquals(awkward, file.logins.map { it.password })
         assertEquals(awkward.map { "user $it" }, file.logins.map { it.username })
         assertEquals(out.map { it.origin }, file.logins.map { it.origin })
-        // An area of nothing but spaces reads as none.
-        assertEquals(out.map { login -> login.realm?.takeIf { it.isNotBlank() } }, file.logins.map { it.realm })
+        // Spaces around an area don't count, and one of nothing but spaces is none. The store reads it the same way, so
+        // the sign-in still fits the small box it was saved from.
+        assertEquals(out.map { login -> login.realm?.trim()?.ifEmpty { null } }, file.logins.map { it.realm })
+        assertEquals(out.map { Account(it.origin, it.realm, it.username).realm }, file.logins.map { Account(it.origin, it.realm, it.username).realm })
         assertEquals(0, file.leftOut.size)
         assertFalse(file.cut)
     }
