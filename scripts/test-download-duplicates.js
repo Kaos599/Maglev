@@ -310,6 +310,12 @@ async function checkDuplicates() {
     assert.ok(!s.includes('maglevEngine.addDownload('));
     assert.ok(s.includes('<ExistingAfterError'));
   }
+  const addLink = read('app/add-download.tsx');
+  const ready = addLink.slice(addLink.indexOf('// ---------- Ready ----------'));
+  assert.match(ready, /addStopped \? \(\s*<StoppedProbe[^>]*reason=\{addError \?\? undefined\}[\s\S]*?duplicate\.recheck\(\);[\s\S]*?onCancel=\{close\}/,
+    'a stopped downloader names itself, offers its start button and only checks again');
+  assert.match(ready, /addError && !addStopped \?/, 'the reason is not a second banner');
+  assert.doesNotMatch(ready.slice(ready.indexOf('<StoppedProbe'), ready.indexOf('onCancel={close}')), /start\(|startSite\(/, 'the start button never adds');
   console.log('PASS state-specific choices and Add, browser and Quick Share wiring');
 }
 

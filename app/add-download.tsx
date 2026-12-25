@@ -1057,8 +1057,15 @@ export default function AddDownloadScreen() {
         <PartsRow defaultParts={linkPrefs.downloadParts} picked={partsOverride} onPick={setPartsOverride} decided={partsDecidedByFile(probe)} disabled={adding} />
         {mobileNote ?<Banner tone="info" title={mobileNote} /> : null}
         <NoSpaceBanner admission={space} />
-        {addError ? <Banner tone="danger" title={addError} /> : null}
-        {duplicate.recovery ? (
+        {addError && !addStopped ? <Banner tone="danger" title={addError} /> : null}
+        {addStopped ? (
+          <StoppedProbe error={{ engineStopped: true }} reason={addError ?? undefined} retry={() => {
+            // Transfers may have changed while the downloader was off, so the file is checked again and Start is the user's.
+            setAddStopped(false);
+            setAddError(null);
+            duplicate.recheck();
+          }} onCancel={close} />
+        ) : duplicate.recovery ? (
           <LookupRecovery recovery={duplicate.recovery} checking={duplicate.checking} onCancel={close} />
         ) : duplicate.hit ? (
           <DuplicateChoices key={duplicate.hit.ticket} hit={duplicate.hit} request={duplicate.request} plan={duplicate.plan}
