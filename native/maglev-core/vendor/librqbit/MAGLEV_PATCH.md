@@ -268,7 +268,7 @@ its own edits in `<sessionDir>/maglev-trackers.json` (`native/maglev-core/src/tr
 (`engine.rs` `apply_saved_trackers`). The session-wide `SessionOptions.trackers` still apply on top (`make_peer_rx`, `src/session.rs:1588`).
 A private torrent uses only one tracker, picked from its file before the set is filled (see "Restricted discovery"), so Maglev refuses to edit the list of a private torrent.
 
-To rebase on a new librqbit version: re-apply the twelve hunks above and T1-T4 (`grep -rn "MAGLEV PATCH" src`), hunk 27 and hunks 28-30 below.
+To rebase on a new librqbit version: re-apply the twelve hunks above and T1-T4 (`grep -rn "MAGLEV PATCH" src`), hunk 27, hunks 28-30 and hunk 34 below.
 
 ## Keep files deleted while the app was closed (hunk 27)
 
@@ -536,7 +536,8 @@ free the save always fails, and Remove, which would free the room, was refused.
 
 Model: `specs/torrent-removal/FullRemoval.tla`. Tests (in maglev-core, Linux only, a save into `/dev/full`):
 `engine::tests::a_torrent_is_removed_with_its_files_on_a_full_phone_and_stays_removed`,
-`a_note_of_an_earlier_removal_never_takes_the_torrent_added_again`, `only_remove_goes_on_without_a_saved_session`.
+`a_note_of_an_earlier_removal_never_takes_the_torrent_added_again`, `only_remove_goes_on_without_a_saved_session`,
+`a_torrent_that_couldnt_load_is_removed_on_a_full_phone_and_stays_removed` (for `forget_deferred`).
 
 ### Verified download receipts
 

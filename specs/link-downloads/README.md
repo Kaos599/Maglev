@@ -85,7 +85,7 @@ Which key seals a link is a model of its own, `KeptKey.tla`. A Keystore key that
 A download writes to a part file and takes its final name at the end. Two things about a phone's shared storage shape this. The device and inode numbers saved for the part file change when the phone restarts or a memory card is mounted again, though the file is the same. And shared storage has neither hard links nor a rename that refuses to replace, so a name can't be taken in one call.
 
 - **Resume** is refused only when a part is there and the saved record speaks against it. With the card out it says so and the download stays paused. With the part deleted, no saved record, or a server that can't go on from the middle, the download starts from 0, and an old part stays where it is, unless it is proven (next line).
-- **A part an older version left** has no numbers on its row, and up to 1.7 a server that can't go on from the middle left no saved record either. Maglev goes on in that very file, and Remove may delete it, only when all of this holds: the row was saved by an older version, the file has exactly the row's size (1.7 gave every part its full size at once), and it was last written before this version first read the row. With a saved record, the record must fit too. Without one, the older version must have begun the transfer and must have been one that kept no record, no record may lie there, the file must have been written after the row was added, and its end must still be blank. Anything else is treated as another app's file: a part with a fitting record is copied and the first file is kept in a hidden folder, one without a record stays and the download takes a free name. That folder goes when the download finishes or is removed, when the file in it passes the same proof and starts with the same bytes as the download. What stays possible: another app's unfinished file of the same name and exact size, written in that time, looks the same.
+- **A part an older version left** has no numbers on its row, and up to 1.7 a server that can't go on from the middle left no saved record either. Maglev goes on in that very file, and Remove and Start over may delete it, only when all of this holds: the row was saved by an older version, the file has exactly the row's size (1.7 gave every part its full size at once), and it was last written before this version first read the row. With a saved record, the record must fit too, and the file must have been written no later than a minute after it: 1.7 saved the record every two seconds and at every stop. Without one, the older version must have begun the transfer and must have been one that kept no record, no record may lie there, the file must have been written after the row was added, and its end must still be blank. A part that isn't proven but has a fitting record with only blank space after its positions is gone on in too, and Start over leaves it. Anything else is treated as another app's file: a part with a fitting record is copied and the first file is kept in a hidden folder (`.maglev-legacy-…`) for good, because nothing shows that Maglev made it; one without a record stays and the download takes a free name. What stays possible: another app's file of the same name and exact size that carries a time from before the record, or an unfinished one with a blank end, looks the same.
 - **The same file under other numbers** goes on when the saved record describes it: its position, the file's length and the server's ETag or date. Maglev then gives up the right to delete it, because the record can't tell a copy from the original.
 - **The final name** is reserved first, by creating an empty file that fails when the name is taken, and the part then moves over that empty file. Another app that puts its own bytes there is noticed at the last look, which comes right before the move. Between that look and the move nothing can stop it, and `PublishLateWriter.cfg` keeps that gap on record. An empty file that another app has just created at the name, and not written to yet, looks the same as Maglev's reservation, so when it takes the reservation's place in that moment it is replaced too. A stop between the two calls leaves the empty file, and the next try takes the next number.
 
@@ -95,7 +95,7 @@ A download writes to a part file and takes its final name at the end. Two things
 | `OnlyOurs` | Nothing is written into another app's file. |
 | `RightEnds` | A file known only by its record is never deleted by Maglev. |
 | `InPlace` | An older version's part that is proven goes on where it is, with no second copy. |
-| `NothingHidden` | No proven copy of it stays in a hidden folder. |
+| `NothingLeft` | An older version's part that is proven doesn't stay behind after Start over or Remove. |
 | `NeverReplaces` | Another app's file at the final name is never lost. |
 | `BytesKept` | The downloaded bytes are under one name or the other at every moment. |
 | `Finishes` | A finished download gets a name. |
@@ -109,7 +109,8 @@ A download writes to a part file and takes its final name at the end. Two things
 | `OlderPart.cfg` | The design above, for an older version's part. | All rules hold. |
 | `OlderPartLengthOnly.cfg` | The full size alone is the proof. | `OnlyOurs` breaks: another app made a file of that size after the update. |
 | `OlderPartNever.cfg` | Without a record no older part is Maglev's (the first version). | `InPlace` breaks: the download starts again under another name and the old part stays. |
-| `OlderPartKeepsCopy.cfg` | What was copied stays in the hidden folder (the first version). | `NothingHidden` breaks. |
+| `OlderPartNoRecordTime.cfg` | A fitting record is enough, whenever the file was written. | `OnlyOurs` breaks: another app's whole file of that size took the part's place before the update. |
+| `OlderPartKeepsOld.cfg` | Start over leaves an older version's part (the first version). | `NothingLeft` breaks: its room is lost for good. |
 | `OlderPartCleansAll.cfg` | The hidden folder always goes. | `OnlyOurs` breaks: it can hold another app's file. |
 | `PublishNoFallback.cfg` | Only a link or a flagged rename. | `Finishes` breaks: every download stops at 100%. |
 | `PublishNoCheck.cfg` | Reserve the name, then move without the last look. | `NeverReplaces` breaks: another app wrote into the empty file first. |
@@ -119,8 +120,8 @@ A download writes to a part file and takes its final name at the end. Two things
 | Action | Code |
 |---|---|
 | `Resume` | `driver/publication.rs` `claim_part`, `open_download_part` (`whose`) |
-| `StartOver` | `driver/actions.rs` `reset_partial` |
-| `Begin`, `End` (`OlderPart`) | `driver/publication.rs` `look` (`from_older`, `begun_by_older`), `isolate_legacy`, `drop_copied_original`; the mark is set in `driver.rs` `parse_store` |
+| `StartOver` (both) | `driver/actions.rs` `reset_partial` |
+| `Begin`, `Remove` (`OlderPart`) | `driver/publication.rs` `look` (`from_older`, `begun_by_older`, `RECORD_LAG`), `open_download_part`, `isolate_legacy`; `driver/files.rs` `delete_files`; the mark is set in `driver.rs` `parse_store` |
 | `Reserve`, `Check`, `Move` | `native/maglev-core/src/moves.rs` `reserve_and_rename` |
 | `Numbered` | `driver/files.rs` `finish_files_with` |
 | `Die` | `driver/files.rs` `recover_final_part` at the next start, and before a transfer goes on (`claim_part` in `driver/publication.rs`) |

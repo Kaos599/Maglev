@@ -44,12 +44,14 @@ With no free byte the session can't be saved again, and Remove is how a person f
 
 Every save of the session has a number, and a note counts only for the save it names. Without that, Android closing Maglev right after the same torrent was added again, with the note still there, would lose the new one. A note that names another save is deleted at the start.
 
+A magnet still looking for its torrent has no row in the session, only one in Maglev's own list (`maglev_meta.json`). When that list can't be saved after a removal, an empty file `<hash>.<second it was added>.dropped` names the row. A start leaves the row out, so the magnet isn't looked up again, and the next save that works deletes the file. The same magnet added again has another time, so the note never takes it. The model doesn't cover this note. An empty file needs no room for bytes, but where the storage refuses even that, the magnet can come back.
+
 Only Remove does this. A move takes the torrent out of the session and puts it back, so there a failed save still leaves everything as it was. Any other error than a full disk is also as above.
 
 | Rule | In plain words |
 | --- | --- |
 | `StaysRemoved` | A removed torrent never comes back, over deleted files or without them. |
-| `NothingLost` | The same torrent added again stays. |
+| `NothingLost` | The same torrent added again stays. The model has one torrent; rows of others are left alone because a row is dropped by its hash. |
 | `FilesThere` | A torrent in the list has its files. |
 | `WorksWhenFull` | Remove isn't refused for lack of room. |
 
@@ -66,5 +68,6 @@ Only Remove does this. A move takes the torrent out of the session and puts it b
 | Unlink | `session.rs` `delete_with`, after the store answered |
 | AddAgain, OtherSave, Clear | `session_persistence/json.rs` `flush` |
 | Start | `session_persistence/json.rs` `JsonSessionPersistenceStore::new` |
+| (not in the model) | `meta.rs` `settle_removed`, `drop_removed` |
 
 Run the model with `node scripts/check-models.js specs/torrent-removal`.

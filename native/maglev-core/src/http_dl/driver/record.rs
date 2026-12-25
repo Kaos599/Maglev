@@ -49,7 +49,8 @@ pub struct DlRecord {
     pub tail: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) legacy_recovery: Option<LegacyRecovery>,
-    /// Only exclusive creation grants permission to delete the part on reset.
+    /// Maglev made the part: this version by exclusive creation, or an older one by the proof in `publication::look`. Only
+    /// that grants permission to delete it on reset.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub part_created: bool,
     /// An exclusively created copy of a legacy part, retained on reset.
@@ -58,10 +59,11 @@ pub struct DlRecord {
     /// When this version first read the row, in Unix seconds, for a row that a version up to 1.7 saved. It marks every row
     /// of its own with nothing here (`parse_store`). Gone once the row starts over under names of its own.
     pub from_older: Option<i64>,
-    /// That version had begun the transfer, on a server that can't go on from the middle: it made the part and kept no
-    /// record of it.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub older_unrecorded: bool,
+    /// How many bytes that version had counted, when it had begun the transfer on a server that can't go on from the
+    /// middle: it made the part and kept no record of it. `held` goes back to 0 before the part is opened again, and
+    /// where the blank end of the part begins must still be known then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub older_held: Option<u64>,
     pub folder: String,
     pub state: State,
     pub paused_tag: Option<String>,
@@ -225,7 +227,7 @@ impl Default for DlRecord {
             part_created: false,
             part_migrated: false,
             from_older: None,
-            older_unrecorded: false,
+            older_held: None,
             folder: String::new(),
             state: State::Resolving,
             paused_tag: None,

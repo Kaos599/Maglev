@@ -71,7 +71,7 @@ Spec == Init /\ [][Next]_vars
 
 \* A removed torrent never comes back.
 StaysRemoved == (up /\ want = "none" /\ stage # "owed") => live = "none"
-\* No other torrent goes with it, the same one added again included.
+\* The same torrent added again stays. Other torrents are not in this model: the code leaves rows out by their hash.
 NothingLost == (up /\ want # "none") => live = want
 \* A torrent in the list has its files.
 FilesThere == (up /\ live # "none" /\ stage # "owed") => files = live
