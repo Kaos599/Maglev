@@ -78,7 +78,7 @@ stateDiagram-v2
 | `WaitTagged.cfg` | Left a torrent with an open question out of the wait. | `Returns` breaks: it is never loaded, and its question can't be answered. |
 | `Wait.cfg` | The design. | All rules hold. |
 
-`NotOurs.tla` is a torrent of two files that share a piece. The person downloads one and leaves the other out, and a file of theirs can be at the other one's name, at the add or later. It leaves out a file that matches the torrent when it is ticked: that one is taken without a question, as at an add.
+`NotOurs.tla` is a torrent with a file the person downloads and two they leave out, each of which shares a piece with it. A file of theirs can be at either name, at the add, later, or after Maglev's own copy was removed, and the second one can be ticked while the first is still being checked. It leaves out a file that matches the torrent when it is ticked: that one is taken without a question, as at an add.
 
 | Config | What the design did | Result |
 |---|---|---|
@@ -86,12 +86,15 @@ stateDiagram-v2
 | `SkipDrops.cfg` | Threw the bytes for that file away. | `PieceHeld` breaks: the piece counts as there and can't be read. |
 | `SkipDeletes.cfg` | Removed every name of the torrent with its files. | `TheirsStays` breaks. |
 | `SkipTakes.cfg` | Took the file as its own when it was ticked. | `TheirsStays` breaks. |
+| `SkipForgets.cfg` | Went on counting a file as its own after Remove file had deleted it. | `TheirsStays` breaks: the file the person puts there is written, or goes with the torrent. |
+| `SkipReplaces.cfg` | Asked only about the file that was ticked last. | `TheirsStays` breaks for the one before. |
 | `NotOurs.cfg` | The design. | All rules hold. |
 
 | Action | Code |
 |---|---|
 | `Piece` | `maglev_not_ours.rs` in the vendored librqbit, asked by its file storage at every read and write. |
-| `TickEmpty`, `TickThere` | `take_files` in `engine/not_ours.rs`. A file that is there is checked by `recheck_async` and judged by `engine/gate.rs`. |
+| `TickEmpty`, `TickThere` | `make_files` and `take_files` in `engine/not_ours.rs`. A file that is there is checked by `recheck_async` and joins the others in `engine/gate.rs` (`add_to_gate`), which is `Judge`. |
+| `RemoveFile` | `remove_unshared_files` in `engine/control.rs`, then `leave_gone_files`. |
 | `Skip`, `Replace` | `resolve_files` in `engine/add.rs`. |
 | `Remove` | `delete_unshared` in `engine/control.rs`. |
 
@@ -175,4 +178,4 @@ A torrent from before there was a record gets one at the start (`recover` in `en
 
 Android ends Maglev when the access goes, so the model has no refusal while a download runs. The code treats one the same way as a start: the download is held (`Event::AccessOff` for a link, `hold_for_access` for a torrent).
 
-The model frees the first copy in two parts, and treats the last look at the saved file and the delete of one part as one step. The code looks at each file right before it deletes that file's first copy, and stops at the first one that changed. A saved copy without a proof that Maglev made it (an earlier version kept none) takes the same steps. It moves on only when every file was last changed after the torrent finished, and from then on the torrent only reads it (`read_only_files` in its saved row). So `TheirFile` holds for it whoever made it, and Remove with files leaves it. The model leaves the date out: a file that is too old never reaches `Read`. It leaves out free space, a read that rests and goes on, removing a torrent without its files (its first copy goes only after the saved one was read; a record on disk lets that go on after a start), which file of a torrent changed, cloud folders (always staged) and the time a copy takes. A third way of saving, through file handles for people without the access, would be another value of `mode` chosen in `Add`.
+The model frees the first copy in two parts, and treats the last look at the saved file and the delete of one part as one step. The code looks at each file right before it deletes that file's first copy, and stops at the first one that changed. A saved copy without a proof that Maglev made it (an earlier version kept none) takes the same steps. It moves on only when no file was last changed more than 3 seconds before the torrent finished (a small torrent is copied as it finishes, and a card rounds the time down), and from then on the torrent only reads it (`read_only_files` in its saved row). So `TheirFile` holds for it whoever made it, and Remove with files leaves it. The model leaves the date out: a file that is too old never reaches `Read`. It leaves out free space, a read that rests and goes on, removing a torrent without its files (its first copy goes only after the saved one was read; a record on disk lets that go on after a start), which file of a torrent changed, cloud folders (always staged) and the time a copy takes. A third way of saving, through file handles for people without the access, would be another value of `mode` chosen in `Add`.

@@ -96,6 +96,9 @@ impl MaglevEngine {
         let own_folder = subfolder_for(&name, file_count).is_some();
         check_destination(&dest, &old_folder, &new_folder, own_folder)?;
 
+        // A skipped file that is gone here has nothing in the new folder either: what has its name there is the person's.
+        self.leave_gone_files(&id, &h, 0..file_count);
+
         // Only files that exist move. One that is ticked and gone counts for the names too: the torrent makes it again in
         // the new folder, and would take what is there for its own.
         let wanted: HashSet<&PathBuf> = files.iter().filter(|(_, ticked)| *ticked).map(|(rel, _)| rel).collect();

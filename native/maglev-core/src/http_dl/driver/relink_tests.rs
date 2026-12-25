@@ -3535,8 +3535,14 @@ async fn a_try_again_with_the_card_out_changes_nothing_and_the_next_one_works() 
             assert_eq!(r.state, State::Paused(PauseReason::Storage), "{what}");
             assert_eq!((&r.validator, &r.final_url, r.size, r.held, &r.name), (&home.validator, &home.final_url, home.size, 1000, &home.name), "{what}");
             d.update("dl_a", |r, _| r.folder = home.folder.clone());
-            d.retry("dl_a").unwrap_or_else(|e| panic!("{what}: {}", e.message));
-            let r = ended(&d).await;
+            // It waits, so it goes on with Resume. Try again is for one that failed: here when the link has another file by
+            // its ETag, whose bytes don't go on from the ones that are kept.
+            d.resume("dl_a").unwrap_or_else(|e| panic!("{what}: {}", e.message));
+            let mut r = ended(&d).await;
+            if r.state == State::Error(DlError::FileChanged) {
+                d.retry("dl_a").unwrap_or_else(|e| panic!("{what}: {}", e.message));
+                r = ended(&d).await;
+            }
             assert_eq!((r.state, r.name.as_str()), (State::Finished, "a.bin"), "{what} {:?}", r.error);
             assert!(std::fs::read(dir.join("a.bin")).unwrap() == vec![7; LEN], "{what}");
             assert!(left_beside(&dir, "a.bin").is_empty(), "{what}: {:?}", left_beside(&dir, "a.bin"));

@@ -44,6 +44,7 @@ pub(super) fn add_to_gate(m: &mut TorrentMeta, files: impl IntoIterator<Item = u
     m.gate.extend(files);
     m.gate.sort_unstable();
     m.gate.dedup();
+    m.ready = None;
 }
 
 /// Keeps which files had checked pieces, before a reading that deletes the record of them (`TorrentMeta::had`).
@@ -56,8 +57,8 @@ pub(super) fn remember_had(m: &mut TorrentMeta, files: impl IntoIterator<Item = 
 /// By torrent: the gate that is looked at, and the verdict once there is one.
 pub(super) type GateLooks = Arc<Mutex<HashMap<String, (Vec<u32>, Option<GateVerdict>)>>>;
 
-/// How long a pass waits for files to be read, for all torrents together. A big file of zeros is read to its end, which takes minutes on a card: the
-/// pass goes on without that torrent then, and a later one finds the verdict.
+/// How long a pass waits for files to be read, for all torrents together. A big file of zeros is read to its end, which
+/// takes minutes on a card: the pass goes on without that torrent then, and a later one finds the verdict.
 const GATE_WAIT: Duration = Duration::from_millis(300);
 
 impl MaglevEngine {

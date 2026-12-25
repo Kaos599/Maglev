@@ -204,6 +204,35 @@ impl<'a> FileOps<'a> {
         self.try_adopt_piece(piece).unwrap_or(false)
     }
 
+    /// MAGLEV PATCH (hunk 36): the pieces of `have` that hold bytes of a file that isn't Maglev's, or that have bytes apart
+    /// from the files, and that can't be read back whole. One whose bytes are right in the file at that name is copied to the
+    /// kept pieces instead, as `adopt_piece` does: a torrent saved before there was a record has none of them. What was
+    /// copied stays when Maglev is stopped in the middle, so the next start goes on from there.
+    pub(crate) fn maglev_unproven(&self, have: &BF) -> Vec<usize> {
+        let kept = self.files.maglev_kept_pieces();
+        let theirs = |i: usize| self.files.maglev_not_ours(i);
+        let mut look: std::collections::BTreeSet<usize> = kept.iter().filter_map(|p| usize::try_from(*p).ok()).collect();
+        for (idx, fi) in self.file_infos.iter().enumerate() {
+            if !fi.attrs.padding && theirs(idx) {
+                look.extend(fi.piece_range_usize());
+            }
+        }
+        let lengths = self.torrent.lengths();
+        let mut unproven = Vec::new();
+        for at in look.into_iter().filter(|p| have.get(*p).is_some_and(|b| *b)) {
+            let Some(piece) = u32::try_from(at).ok().and_then(|p| lengths.validate_piece_index(p)) else { continue };
+            let files: Vec<usize> = (0..self.file_infos.len()).filter(|i| self.file_infos[*i].piece_range_usize().contains(&at)).collect();
+            // Wholly inside files that aren't Maglev's, and nothing is kept of it: not worth a read.
+            let inside = files.iter().all(|i| theirs(*i) || self.file_infos[*i].attrs.padding);
+            if inside && !kept.contains(&(at as u64)) {
+                unproven.push(at);
+            } else if !self.check_piece(piece).unwrap_or(false) && !self.adopt_piece(piece, &files) {
+                unproven.push(at);
+            }
+        }
+        unproven
+    }
+
     fn try_adopt_piece(&self, piece: ValidPieceIndex) -> anyhow::Result<bool> {
         let lengths = self.torrent.lengths();
         let start = lengths.piece_offset(piece);

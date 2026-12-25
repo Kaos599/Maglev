@@ -173,6 +173,10 @@ impl TorrentStorage for FilesystemStorage {
         self.not_ours.contains(file_id)
     }
 
+    fn maglev_kept_pieces(&self) -> std::collections::BTreeSet<u64> {
+        self.not_ours.kept()
+    }
+
     fn maglev_read_theirs(&self, file_id: usize, offset: u64, buf: &mut [u8]) -> anyhow::Result<()> {
         let name = &self.files.get(file_id).context("no such file")?.1;
         std::fs::File::open(self.output_folder.join(name))?.pread_exact(offset, buf)

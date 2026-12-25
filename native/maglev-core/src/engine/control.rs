@@ -712,7 +712,8 @@ impl MaglevEngine {
             .map_err(|_| EngineError::internal("This torrent has no info to check yet"))?;
         let only_files = only_files_override.or_else(|| h.only_files());
         let picked = folder.is_some();
-        let read_only_files = h.maglev_read_only() && folder.as_deref().is_none_or(|f| Path::new(f) == h.output_folder());
+        let elsewhere = folder.as_deref().is_some_and(|f| Path::new(f) != h.output_folder());
+        let read_only_files = h.maglev_read_only() && !elsewhere;
         let folder = folder.unwrap_or_else(|| h.output_folder().to_string_lossy().into_owned());
         // The add below sets every included file to the torrent's length before checking a piece, so a longer
         // file of the same name would lose its end. Refused before the torrent is forgotten, so it stays as it was.
@@ -737,6 +738,10 @@ impl MaglevEngine {
         let had = if picked { Vec::new() } else { files_with_data(&self.session_dir, id, h.output_folder()) };
         self.meta.lock().update(id, |m| super::gate::remember_had(m, had));
         self.save_meta();
+        let wanted: HashSet<usize> = match &only_files {
+            Some(only) => only.iter().copied().collect(),
+            None => (0..h.with_metadata(|m| m.file_infos.len()).unwrap_or(0)).collect(),
+        };
         // Let any old checksum writer finish before invalidating its fast resume data.
         while !Session::recheck_ready(h) {
             tokio::time::sleep(Duration::from_millis(100)).await;
@@ -773,8 +778,12 @@ impl MaglevEngine {
             #[cfg(test)]
             super::tests::pause_recheck_after_detach().await;
             // Files ticked just now that are there: checked with the rest, and asked about when they match nothing.
-            let wanted = only_files.clone().unwrap_or_else(|| (0..h.with_metadata(|m| m.file_infos.len()).unwrap_or(0)).collect());
-            self.take_files(id, h, &wanted)?;
+            let other = if elsewhere {
+                Some(self.look_elsewhere(id, h, Path::new(&folder), &wanted)?)
+            } else {
+                self.take_files(id, h, &wanted)?;
+                None
+            };
             let at = PathBuf::from(&folder);
             // The file may not say it is private, so the restriction has to come from the torrent's record.
             let private = self.meta.lock().get(id).is_some_and(|m| m.private_discovery);
@@ -786,6 +795,10 @@ impl MaglevEngine {
             };
             let added = self.session.add_torrent(AddTorrent::from_bytes(bytes), Some(opts)).await
                 .inspect_err(|_| {
+                    // It stays with its old folder, and with what was known there.
+                    if let Some(other) = &other {
+                        self.stay_here(id, h, other);
+                    }
                     // The folder closed in the middle: it waits like any other and is loaded once the folder is open.
                     if let Some(why) = shut(&at) {
                         self.meta.lock().update(id, |m| hold_for_storage(m, why));
@@ -802,11 +815,13 @@ impl MaglevEngine {
                 return Err(membership_busy());
             };
             self.apply_readd_settings(id, &replacement);
+            // A file that couldn't be made there: the torrent stops with the reason, and Recheck tries again.
+            let refused = other.and_then(|other| self.settle_elsewhere(id, h, &replacement, other, &wanted).err());
             // A later Recheck may publish as soon as we release the tick lock.
             self.forget_file_snapshot(id);
             let _admission = self.downloads.admission();
             let candidate = self.meta.lock().update(id, |m| {
-                m.last_error = None;
+                m.last_error = refused.map(|e| ErrorInfo { code: e.code, message: e.message });
                 m.max_progress_bytes = 0;
                 m.user_gen = m.user_gen.wrapping_add(1);
                 if asked {
@@ -979,16 +994,15 @@ impl MaglevEngine {
         let indices: Vec<u32> = serde_json::from_str(indices_json)
             .map_err(|_| EngineError::internal("The file selection couldn't be read"))?;
         let set: HashSet<usize> = indices.into_iter().map(|i| i as usize).collect();
-        if self.wants_a_file_that_is_there(&h, &set)? {
+        if self.make_files(&h, &set)? {
             let only: Vec<usize> = set.iter().copied().collect();
             return self.run(DELETE_TIMEOUT, self.recheck_async(&id, hash, &h, None, Some(only), false))?;
         }
         let admission = self.downloads.admission();
         let stats = h.stats();
         let was_finished = stats.finished;
-        self.check_expansion(&id, &h, h.only_files().as_deref(), &set, &stats)?;
-        let ticked: Vec<usize> = set.iter().copied().collect();
-        self.take_files(&id, &h, &ticked)?;
+        self.check_expansion(&id, &h, h.only_files().as_deref(), &set, &stats).inspect_err(|_| h.maglev_unmake_files())?;
+        self.take_files(&id, &h, &set)?;
         self.run(OP_TIMEOUT, async {
             self.session.update_only_files(&h, &set).await.map_err(|e| {
                 let raw = format!("{e:#}");
@@ -1088,7 +1102,7 @@ impl MaglevEngine {
             .map_err(|_| EngineError::not_found())?;
         // Nothing is changed until the whole list has been checked.
         let plan = plan_priorities(&entries, &valid, file_count)?;
-        if self.wants_a_file_that_is_there(&h, &plan.included)? {
+        if self.make_files(&h, &plan.included)? {
             let only: Vec<usize> = plan.included.iter().copied().collect();
             self.run(DELETE_TIMEOUT, self.recheck_async(&id, hash, &h, None, Some(only), false))??;
             // The handle is new, and the order goes on it.
@@ -1100,9 +1114,8 @@ impl MaglevEngine {
         let stats = h.stats();
         let was_finished = stats.finished;
         if include_set_changed(current.as_deref(), &valid, &plan.included) {
-            self.check_expansion(&id, &h, current.as_deref(), &plan.included, &stats)?;
-            let ticked: Vec<usize> = plan.included.iter().copied().collect();
-            self.take_files(&id, &h, &ticked)?;
+            self.check_expansion(&id, &h, current.as_deref(), &plan.included, &stats).inspect_err(|_| h.maglev_unmake_files())?;
+            self.take_files(&id, &h, &plan.included)?;
             self.run(OP_TIMEOUT, async {
                 self.session
                     .update_only_files(&h, &plan.included)
@@ -1257,6 +1270,8 @@ impl MaglevEngine {
                 })?;
             }
             let removed = self.session.remove_files_data(&h, &remove).await;
+            // Before the torrent runs again: a piece they share with a wanted file would be written at their names.
+            self.leave_gone_files(&id, &h, remove.iter().copied());
             // A torrent left with nothing selected has nothing to download: it stays paused, and the planner
             // leaves it alone until a file is ticked again.
             if was_live && !nothing_selected(&h) {

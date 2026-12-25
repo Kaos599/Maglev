@@ -593,13 +593,16 @@ and removing the torrent with its files deleted it.
   share, one file per piece in the same folder. `AddTorrentOptions::not_ours` gives the record at the first add; every
   later add of the hash (restart, Recheck, Move) finds it on disk. `ManagedTorrentShared::not_ours` holds it, and
   `SessionPersistenceStore::maglev_not_ours_dir` names the folder.
-- `src/torrent_state/mod.rs`: `maglev_not_ours`, `maglev_leave_files`, `maglev_take_file` (makes the file and copies what
-  was kept into it) and `maglev_take_as_they_are`.
+- `src/torrent_state/mod.rs`: `maglev_not_ours`, `maglev_leave_files`, `maglev_make_files` (makes files and copies what
+  was kept into them, before anybody waits for a lock), `maglev_take_files` (makes them Maglev's in one step),
+  `maglev_unmake_files` and `maglev_take_as_they_are`. Without a readable record every skipped file is the user's.
 - `src/storage/filesystem/fs.rs`: such a file is never opened, made, cut or deleted; its reads and writes go to the kept
   pieces. `src/storage/mod.rs` has the three questions the check asks.
 - `src/file_ops.rs`: a missing kept piece doesn't spoil the next one, and `adopt_piece` copies a shared piece whose bytes
   in the user's file are right, so the wanted file needs no download.
-- `src/torrent_state/initializing.rs`: a file that holds data and no right piece is not made longer by the check.
+- `src/torrent_state/initializing.rs`: a file that holds data and no right piece is not made longer by the check. At a
+  fast start a claimed piece of such a file that can't be read back loses only its own claim (`FileOps::maglev_unproven`),
+  so a torrent saved before there was a record isn't read whole.
 
 The embedder deletes the folder when a torrent is removed for good. Model: `specs/all-files-access/NotOurs.tla`. Tests (in
 maglev-core): `engine::tests::skipped_files`.
