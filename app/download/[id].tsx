@@ -112,7 +112,6 @@ export default function DownloadScreen() {
   const [limitOpen, setLimitOpen] = useState(false);
   // The Speed row folds open a chart; each telemetry sample appends one bar (the same rule as the torrent page's).
   const [speedOpen, setSpeedOpen] = useState(false);
-  const [sampleId, setSampleId] = useState(0);
   const [subtitleTarget, setSubtitleTarget] = useState<SubtitleTarget | null>(null);
   const [subtitleStart, setSubtitleStart] = useState<SheetStart>('results');
   const [link, setLink] = useState('');
@@ -145,10 +144,10 @@ export default function DownloadScreen() {
     settings.notifications.downloads !== 'each' && d != null && d.state !== 'finished' && d.state !== 'error' && d.state !== 'needs_link';
   const [followed, setFollowed] = useFollowToggle(d ? `d:${d.id}` : null, moreOpen && canFollow);
 
-  // One chart sample per telemetry update of this download, and only while it downloads: a finished page never re-renders for it.
-  useEffect(() => {
-    if (d?.state === 'downloading') setSampleId((n) => n + 1);
-  }, [d]);
+  // One chart sample per telemetry update of this download, and only while it downloads. Counted while drawing: as state it
+  // would draw the whole page a second time on every update, the first one while the page is still sliding in.
+  const samples = useRef<{ of: DownloadSnapshot | null; count: number }>({ of: null, count: 0 });
+  if (d !== samples.current.of) samples.current = { of: d, count: samples.current.count + (d?.state === 'downloading' ? 1 : 0) };
 
   // A new page for another download starts with a clean field.
   useEffect(() => {
@@ -678,7 +677,7 @@ export default function DownloadScreen() {
           {/* Kept mounted while folded, and through a pause or reconnect, so the chart keeps its history. */}
           {d.state !== 'finished' && d.state !== 'error' && d.state !== 'needs_link' ? (
             <View style={speedOpen && d.state === 'downloading' ? styles.speedChart : styles.hidden}>
-              <SpeedChart key={d.id} downBps={d.downBps} upBps={0} showUp={false} sampleId={sampleId} />
+              <SpeedChart key={d.id} downBps={d.downBps} upBps={0} showUp={false} sampleId={samples.current.count} />
             </View>
           ) : null}
           {/* In Compact the Speed limit row moves into the ⋮ menu. Detailed keeps the row. */}
