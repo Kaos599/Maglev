@@ -297,9 +297,9 @@ A sheet scrolls when its content is taller than the screen allows, and shows its
 
 ### The pictures of a post
 
-The share card (`PostPicker.kt`, plain Android views, colours from `CardPalette`) shows a post's pictures in two ways. Ten or fewer open on the **carousel**: one whole picture at a time, never cropped, the next one peeking in at the side, "2 / 4" on it, and a row of small ones below to jump. More open on the **album**: three squares in a row that scroll inside the card. The icon button beside Select all switches between them; the place and the ticks stay.
+The share card (`PostPicker.kt`, plain Android views, colours from `CardPalette`) shows a post's pictures in two ways. Ten or fewer open on the **carousel**: one picture at a time, shown whole and never cropped by the card, the next one peeking in at the side, "2 / 4" on it, and a row of small ones below to jump. More open on the **album**: three squares in a row that scroll inside the card. The icon button beside Select all switches between them; the place and the ticks stay.
 
-- The carousel and the whole screen load a size of the picture that is about 1080 pixels long and not cropped. The squares and the small ones load the site's thumbnail. Neither ever loads the file that is saved.
+- The carousel and the whole screen load a size of the picture that is about 1080 pixels long and has its shape. Reddit cuts every size of a picture taller than about twice its width, so there the card shows a cut picture; the saved file is whole. If the larger size doesn't come, the small one is shown in its place. The squares and the small ones load the site's thumbnail. Neither ever loads the file that is saved.
 - A tap on a picture shows it on the whole screen. A tap on the tick in its corner (48 dp) picks it or leaves it out. A picture left out is drawn faint as well as unticked.
 - The whole-screen picture says "Photo 5 of 24", has a close button and one outlined button: "Don't save this one" or "Pick this one". Back closes it, then the card.
 - Words and marks on a picture sit on a plate of the card's own colour, so they read over any picture and in every theme.
