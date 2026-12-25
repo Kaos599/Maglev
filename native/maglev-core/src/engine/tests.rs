@@ -4662,6 +4662,30 @@ fn a_new_torrent_for_a_closed_folder_waits_for_the_access() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+// Files go one by one, so a refusal can come after some are gone, and then the answer must not read as if nothing happened.
+#[test]
+fn a_refused_delete_says_when_some_files_are_already_gone() {
+    use std::os::unix::fs::PermissionsExt;
+    let base = std::env::temp_dir().join(format!("maglev-part-delete-{}", std::process::id()));
+    let (open, shut) = (base.join("open"), base.join("shut"));
+    for dir in [&open, &shut] {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join("a.bin"), b"a").unwrap();
+    }
+    std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o555)).unwrap();
+    // Root may delete anywhere: there is nothing to test then.
+    if std::fs::write(shut.join("probe"), b"").is_err() {
+        let (gone, stays) = (open.join("a.bin"), shut.join("a.bin"));
+        let first = super::control::delete_until_refused(vec![stays.clone(), gone.clone()]).unwrap_err();
+        assert!(gone.exists() && !first.message.contains("deleted some"), "{}", first.message);
+        let later = super::control::delete_until_refused(vec![gone.clone(), stays.clone()]).unwrap_err();
+        assert_eq!(later.code, ErrorCode::AllFilesAccessOff);
+        assert!(!gone.exists() && stays.exists() && later.message.contains("deleted some"), "{}", later.message);
+    }
+    std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 // The scan, Remove with files, Delete files and Save .torrent in a closed folder: each is an answer, and nothing is lost.
 #[test]
 fn a_closed_folder_answers_the_scan_and_every_delete() {

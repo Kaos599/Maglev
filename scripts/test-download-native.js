@@ -86,9 +86,20 @@ check('a cut-off copy over 4 GB waits for a new pick unless freeing space can fi
   && /val waitForPick = error == SafStorageManager\.UNPROVEN_TORRENT_COPY \|\|\s+cutOffBig && error != SafCopyTemp\.NO_SPACE/.test(host)
   && host.includes('key, SystemClock.elapsedRealtime() + COPY_RETRY_MS, if (waitForPick) tree.toString() else null,')
   && host.includes('id, SystemClock.elapsedRealtime() + COPY_RETRY_MS, if (waitForPick) treeStr else null,')
-  && host.split('oneOff = StorageManager.pickedKey(c, folder) != null').length === 3
+  && host.split('oneOff = StorageManager.pickedKey(c, folder) != null').length === 4
   && /short = after == Landed\.SHORT/.test(saf)
   && (read(kt + 'MaglevEngineModule.kt').match(/EngineHost\.forgetCopyNoAutoRetry\(\)/g) || []).length === 2);
+
+check('a copy ended by a failed file call is noted by both workers, so it waits, is said, and is not started again at once',
+  /admitting \{ copyOne\([^\n]*\n\s+\} catch \(e: Throwable\) \{\n\s+copyThrew\(c, id,/.test(host)
+  && /copyOneDownload\(\n[\s\S]{0,260}\n\s+\} catch \(e: Throwable\) \{\n\s+copyThrew\(c, key,/.test(host)
+  && /fun copyThrew\([\s\S]*?isFileFailure\(e\)\) throw e[\s\S]*?copyFailures\.note\([\s\S]*?announceCopyFailed\(/.test(host));
+
+check('removing a download with its files asks about a moved file while the row is still there, and says when the file stays',
+  /AllFilesAccess\.closed\(moved\)[\s\S]*?ALL_FILES_ACCESS_OFF[\s\S]*?nativeRemoveDownload\(id, deleteFiles\)[\s\S]*?if \(fileStays\)[\s\S]{0,160}"PERMISSION"/.test(host));
+
+check('the engine hears about the access to all files before it starts',
+  /allFilesOff\(\)[\s\S]{0,900}NativeCore\.nativeInit\(configJson/.test(host));
 
 check('both copy workers reject a lost grant before opening the picked tree',
   host.includes('!StorageManager.pickedWritable(c, folder)') &&

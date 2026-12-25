@@ -11,8 +11,12 @@ fn longer_saved_file_error() -> EngineError {
     )
 }
 
-fn delete_needs_access() -> EngineError {
-    EngineError::new(ErrorCode::AllFilesAccessOff, "Maglev needs access to your files to delete these. Allow it, then try again.")
+fn delete_needs_access(some_gone: bool) -> EngineError {
+    EngineError::new(ErrorCode::AllFilesAccessOff, if some_gone {
+        "Maglev deleted some of these files, but needs access to your files to delete the rest. Allow it, then try again."
+    } else {
+        "Maglev needs access to your files to delete these. Allow it, then try again."
+    })
 }
 
 /// Android can refuse to delete too while it keeps a folder closed. Tried while the torrent is still in the list, because
@@ -33,9 +37,17 @@ fn delete_from_closed_folder(h: &Handle20, only: Option<&HashSet<usize>>) -> Res
                 .collect()
         })
         .unwrap_or_default();
+    delete_until_refused(files)
+}
+
+/// Files go one by one, so some can be gone when Android refuses one. The answer says which it is.
+pub(super) fn delete_until_refused(files: Vec<PathBuf>) -> Result<(), EngineError> {
+    let mut some_gone = false;
     for file in files {
-        if std::fs::remove_file(&file).is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied) {
-            return Err(delete_needs_access());
+        match std::fs::remove_file(&file) {
+            Ok(()) => some_gone = true,
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => return Err(delete_needs_access(some_gone)),
+            Err(_) => {}
         }
     }
     Ok(())

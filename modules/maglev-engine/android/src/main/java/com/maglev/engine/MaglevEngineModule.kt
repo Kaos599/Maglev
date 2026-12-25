@@ -1689,6 +1689,7 @@ class MaglevEngineModule : Module() {
         if (now != com.maglev.engine.storage.AllFilesAccess.ON) return
         com.maglev.engine.service.StorageHealthDriver.accessGiven()
         EngineHost.scope.launch {
+            EngineHost.allFilesOff()
             if (StorageManager.adoptAllFilesAccess(c)) {
                 com.maglev.engine.storage.GalleryHide.apply(c)
                 EngineHost.emitStorageStatus(probeTypes = true)
@@ -1741,39 +1742,46 @@ class MaglevEngineModule : Module() {
         }
         // Probing touches the disk, so leave the main thread.
         EngineHost.scope.launch {
-            val persisted = SafStorageManager.takePersistablePermission(c, tree) &&
-                runCatching { SafStorageManager.hasPersistedPermission(c, tree) }.getOrDefault(false)
-            val path = SafStorageManager.treeToPosixPath(tree)
-            // Asked afresh: the access may have been given since this folder was last tried.
-            val direct = path != null && StorageManager.probeNow(File(path))
-            // A temporary grant can disappear before the staged file is ready to copy.
-            if (saves && !direct && !persisted) {
-                promise.resolve(mapOf("cancelled" to true, "permissionPersisted" to false))
-                return@launch
+            // A folder that fails halfway still answers, or the button that asked would wait for ever.
+            var answered = false
+            com.maglev.engine.storage.AllFilesAccess.catchingFileFailure({
+                if (!answered) promise.resolve(Json.failure("PERMISSION", "Maglev can't open that folder. Pick another one."))
+            }) {
+                val persisted = SafStorageManager.takePersistablePermission(c, tree) &&
+                    runCatching { SafStorageManager.hasPersistedPermission(c, tree) }.getOrDefault(false)
+                val path = SafStorageManager.treeToPosixPath(tree)
+                // Asked afresh: the access may have been given since this folder was last tried.
+                val direct = path != null && StorageManager.probeNow(File(path))
+                // A temporary grant can disappear before the staged file is ready to copy.
+                if (saves && !direct && !persisted) {
+                    promise.resolve(mapOf("cancelled" to true, "permissionPersisted" to false))
+                    return@launch
+                }
+                val mode = if (direct) "direct" else "staging"
+                val name = SafStorageManager.displayName(c, tree)
+                if (saves) StorageManager.saveCustomFolder(c, tree.toString(), if (direct) path else null, mode, name)
+                // Picking a folder, even the same one again, is how a copy that failed gets tried again.
+                val stagingPath = if (!saves && !direct && persisted) {
+                    try { StorageManager.bindPicked(c, tree) } catch (_: Exception) { null }
+                } else null
+                if (saves) EngineHost.forgetCopyNoAutoRetry()
+                // Settings can restore the same persisted grant used by a one-off copy.
+                if (persisted && (saves || direct || stagingPath != null)) EngineHost.retryPickedCopies(tree.toString())
+                if (saves) com.maglev.engine.storage.GalleryHide.apply(c) // the folder changed: re-check the .nomedia
+                answered = true
+                promise.resolve(
+                    linkedMapOf(
+                        "ok" to true,
+                        "uri" to tree.toString(),
+                        "displayName" to name,
+                        "mode" to mode,
+                        "path" to (if (direct) path else null),
+                        "permissionPersisted" to persisted,
+                        "stagingPath" to stagingPath,
+                    ),
+                )
+                if (saves) EngineHost.emitStorageStatus(probeTypes = true)
             }
-            val mode = if (direct) "direct" else "staging"
-            val name = SafStorageManager.displayName(c, tree)
-            if (saves) StorageManager.saveCustomFolder(c, tree.toString(), if (direct) path else null, mode, name)
-            // Picking a folder, even the same one again, is how a copy that failed gets tried again.
-            val stagingPath = if (!saves && !direct && persisted) {
-                try { StorageManager.bindPicked(c, tree) } catch (_: Exception) { null }
-            } else null
-            if (saves) EngineHost.forgetCopyNoAutoRetry()
-            // Settings can restore the same persisted grant used by a one-off copy.
-            if (persisted && (saves || direct || stagingPath != null)) EngineHost.retryPickedCopies(tree.toString())
-            if (saves) com.maglev.engine.storage.GalleryHide.apply(c) // the folder changed: re-check the .nomedia
-            promise.resolve(
-                linkedMapOf(
-                    "ok" to true,
-                    "uri" to tree.toString(),
-                    "displayName" to name,
-                    "mode" to mode,
-                    "path" to (if (direct) path else null),
-                    "permissionPersisted" to persisted,
-                    "stagingPath" to stagingPath,
-                ),
-            )
-            if (saves) EngineHost.emitStorageStatus(probeTypes = true)
         }
     }
 

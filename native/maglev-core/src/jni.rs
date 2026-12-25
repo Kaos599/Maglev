@@ -119,6 +119,20 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeInit(
     reply(&mut env, &out)
 }
 
+/// Whether access to all files can be given on this phone and is off. Process-wide.
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeSetAllFilesAccessOff(
+    mut env: JNIEnv,
+    _class: JClass,
+    off: jni::sys::jboolean,
+) -> jstring {
+    let out = guarded(|| {
+        crate::folder_access::set_access_off(off != 0);
+        ok_empty()
+    });
+    reply(&mut env, &out)
+}
+
 /// Whether Android calls this phone low on memory, for the engine the next `nativeInit` starts. Process-wide.
 #[no_mangle]
 pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeSetLowMemory(
