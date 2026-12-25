@@ -434,7 +434,7 @@ function PickerView({ url, privateOpen, onClose }: { url: string; privateOpen: b
         ) : null}
         {count > C.addLimit ? <Text style={styles.meta}>{C.capNote(C.addLimit, count)}</Text> : null}
         {startError ? <Text style={styles.error} accessibilityRole="alert">{startError}</Text> : null}
-        <Text style={styles.picked} accessibilityLiveRegion="polite">{count === 0 ? C.pickAtLeastOne : C.picked(Math.min(count, C.addLimit))}</Text>
+        <Text style={styles.picked}>{count === 0 ? C.pickAtLeastOne : C.toDownload(Math.min(count, C.addLimit))}</Text>
         <ButtonPair>
           <MorphButton label={C.download} morphed={starting} disabled={count === 0} onPress={() => void start()} />
           <Button label="Cancel" variant="secondary" size="lg" fullWidth disabled={starting} onPress={onClose} />
