@@ -7352,6 +7352,8 @@ FIXTURE_CHANGES = (
 )
 # Pages whose result needs a script of Maglev that runs apart from the page's, and those that need only its start script.
 APART_PAGES, START_PAGES = ('/frames', '/many', '/strict'), ('/storage', '/sockets', '/requests')
+# A blank frame has no page start of its own, so its sockets are not judged there, as in Maglev 1.7.
+BLANK_SOCKETS = {'GET /from-blank', 'GET /from-written', 'GET /from-query'}
 ASKS_ADS = ('/frames', '/sockets', '/requests')  # with blocking off these reach the ad server
 # From this WebView on a missing start script is Maglev's fault. The first one that has it is older.
 START_SCRIPT = 100
@@ -7466,7 +7468,8 @@ def finds(run, site, path, since, word, when, seconds=60):
     run.check(said == word, '%s: %s says %s' % (when, path, word), '%s %s' % (said, json.dumps(got)))
     reached = site.ads(since)
     if word == 'BLOCKING ON':
-        run.check(not reached, '%s: nothing of %s got to the ad server' % (when, path), reached[:5])
+        more = [r for r in reached if not (path == '/frames' and r in BLANK_SOCKETS)]
+        run.check(not more, '%s: nothing of %s got to the ad server%s' % (when, path, ' but the sockets of its blank frames' if path == '/frames' else ''), more[:5])
     elif path in ASKS_ADS:
         run.check(reached, '%s: %s reaches the ad server' % (when, path), reached[:5])
     return got
