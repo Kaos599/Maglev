@@ -103,6 +103,7 @@ impl Downloads {
             metered: AtomicBool::new(false),
             last_save: Mutex::new(Instant::now()),
             sort_config: Mutex::new(crate::config::SortByTypeConfig::default()),
+            segment_memory: stream::SegmentMemory::for_this_phone(),
             #[cfg(test)]
             boost_test: AtomicBool::new(false),
             #[cfg(test)]
@@ -113,6 +114,8 @@ impl Downloads {
             list_writes_test: AtomicU32::new(0),
             #[cfg(test)]
             stop_sync_test: Mutex::new(None),
+            #[cfg(test)]
+            sync_fails_test: Mutex::new(None),
             admission: Mutex::new(()),
             // Unknown until Kotlin's first figure. Unit tests have no Kotlin to send one, so they start as not staging.
             targets: Mutex::new(TargetSpaces::default()),

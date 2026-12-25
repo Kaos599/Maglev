@@ -163,7 +163,7 @@ impl Flight {
 
     /// Ends its request and waits until it has ended. A body that was all there by then is kept, with its place in the
     /// `budget`, and so is a refusal, for `Window::settle`: the server said how long to wait. Anything else is asked for
-    /// again later, over Wi-Fi.
+    /// again later, over Wi-Fi, and only its bytes are given back.
     async fn stop(&mut self, budget: &stream::ByteBudget) {
         if let Some(h) = self.handle.take() {
             h.abort();
@@ -174,7 +174,7 @@ impl Flight {
         }
         self.result = None;
         self.mobile = false;
-        budget.release(self.seq);
+        budget.ask_again(self.seq);
     }
 }
 
@@ -242,9 +242,10 @@ impl Window {
     /// Ends with one open Wi-Fi request less, for something the segment next to write needs now: one that only waits
     /// for memory, else the first to end by itself, else the newest after `AHEAD_DROP`.
     async fn make_way(&mut self, room: &mut Room, budget: &stream::ByteBudget) {
-        let since = Instant::now();
+        let (since, open) = (Instant::now(), self.open_wifi());
         while !self.free_idle(budget).await {
-            if tokio::time::timeout(FRONT_WAITS_TICK, self.arrival(room, budget)).await.is_ok() {
+            // A segment over mobile data that ends takes nothing off what the Wi-Fi server counts.
+            if tokio::time::timeout(FRONT_WAITS_TICK, self.arrival(room, budget)).await.is_ok() && self.open_wifi() < open {
                 return;
             }
             if since.elapsed() >= AHEAD_DROP {
@@ -270,7 +271,7 @@ impl Window {
         for f in self.0.iter_mut() {
             let Some((status, retry_after)) = f.refusal() else { continue };
             f.result = None;
-            budget.release(f.seq);
+            budget.ask_again(f.seq);
             if room.refused(running, f.asked, retry_after, Instant::now()) {
                 itself = Some(status);
             }
@@ -288,13 +289,47 @@ impl Window {
     /// cost the bytes that waited behind it. A refusal among them was about a request beside the one the track stopped
     /// for: the next run asks for that one, and for no more than it before the server's `Retry-After` is over.
     async fn give_back(&mut self, next: usize, budget: &stream::ByteBudget, room: &mut Room) {
+        // One that brought bytes and then went silent was served until now, whatever was refused beside it.
+        if self.0.iter().any(|f| !f.mobile && f.handle.is_some() && budget.got(f.seq) > 0) {
+            room.served(Instant::now());
+        }
         for f in self.0.iter_mut() {
             f.stop(budget).await;
         }
         self.settle(room, budget, 1);
         if self.0.front().is_some_and(|f| f.seq > next) {
-            budget.release(next);
+            budget.ask_again(next);
             self.0.push_front(Flight { seq: next, handle: None, weight: stream::UNKNOWN_SEGMENT_BYTES, mobile: false, result: None, lane: 0, asked: Instant::now() });
+        }
+    }
+}
+
+/// The key of the segment next to write. Beside open segments this may be one request more than the server takes, so
+/// after a refusal it is asked for again with one of them less, until it is the only one.
+async fn fetch_key(
+    ctx: &ReqCtx,
+    uri: &str,
+    window: &mut Window,
+    room: &mut Room,
+    budget: &stream::ByteBudget,
+) -> Result<[u8; 16], TrackEnd> {
+    loop {
+        let asked = Instant::now();
+        match fetch::fetch_vec(ctx, uri, None, 64).await {
+            Ok(v) => {
+                let unsupported = |_| TrackEnd::Fatal(Event::StreamRefused(DlError::StreamUnsupported));
+                let key = <[u8; 16]>::try_from(v).map_err(unsupported)?;
+                room.served(Instant::now());
+                return Ok(key);
+            }
+            Err(FetchFail::Status(s @ (429 | 503), ra)) => {
+                let open = window.open_wifi();
+                if room.refused(open, asked, ra, Instant::now()) || open == 0 {
+                    return Err(TrackEnd::Status(s, ra));
+                }
+                window.make_way(room, budget).await;
+            }
+            Err(f) => return Err(end_of_fail(f)),
         }
     }
 }
@@ -754,13 +789,14 @@ impl Downloads {
         }
     }
 
-    /// Saves where every track stands, once its bytes are on storage: after a failed sync the older record stays. None
-    /// when an event came in between or the download was removed.
-    fn flush_stream_side(&self, c: &StreamCtx<'_>, runs: &[TrackRun]) -> Option<io::Result<()>> {
+    /// Saves where every track stands, once its bytes are on storage. None when an event came in between or the download
+    /// was removed. The outer error is a failed sync: the older record stays, and it is the event to stop with
+    /// (`sync_failed`), because the bytes since that record may be gone. The inner one is about the record alone.
+    fn flush_stream_side(&self, c: &StreamCtx<'_>, runs: &[TrackRun]) -> Option<Result<io::Result<()>, Event>> {
         let (ticket, origin) = self.side_ticket(c.id, |r| r.video.as_ref().and_then(|v| v.sidecar_origin()))?;
         tokio::task::block_in_place(|| {
             for r in runs {
-                if let Err(e) = r.file.sync_data() { return Some(Err(e)); }
+                if let Err(ev) = self.sync_bytes(c.id, || r.file.sync_data()) { return Some(Err(ev)); }
             }
             let mut sc = Sidecar::new(c.url, c.name, c.est, None);
             sc.stream = Some(StreamSide {
@@ -771,8 +807,20 @@ impl Downloads {
                     .collect(),
             });
             sc.origin = origin;
-            self.put_side(c.id, ticket, &sc, &sidecar_path(c.folder, c.name))
+            self.put_side(c.id, ticket, &sc, &sidecar_path(c.folder, c.name)).map(Ok)
         })
+    }
+
+    /// `flush_stream_side` where a record that wasn't written doesn't matter, since the older one stays true. False when
+    /// a sync failed: the download has been stopped, and so must the transfer.
+    fn stream_kept(self: &Arc<Self>, c: &StreamCtx<'_>, runs: &[TrackRun]) -> bool {
+        match self.flush_stream_side(c, runs) {
+            Some(Err(ev)) => {
+                self.sync_failed(c.id, ev);
+                false
+            }
+            _ => true,
+        }
     }
 
     /// The transfer task of a stream download.
@@ -956,11 +1004,13 @@ impl Downloads {
         });
         while behind {
             match self.flush_stream_side(&c, &runs) {
-                Some(Ok(())) => break,
-                Some(Err(e)) => {
-                    let ev = io_event(&e, 0);
-                    // Storage that gives no reason of its own is still storage, not the network.
-                    self.dispatch(&id, if matches!(ev, Event::Transient { .. }) { Event::StorageGone } else { ev });
+                Some(Ok(Ok(()))) => break,
+                Some(Ok(Err(e))) => {
+                    self.dispatch(&id, storage_event(&e));
+                    return;
+                }
+                Some(Err(ev)) => {
+                    self.sync_failed(&id, ev);
                     return;
                 }
                 // Paused or removed meanwhile, or only a rule that let it go on: then once more.
@@ -1017,11 +1067,11 @@ impl Downloads {
         // next one knows.
         let mut room = Room::new(self.stream_chunks(&id).clamp(1, stream::MAX_IN_FLIGHT as u32) as usize);
         for ti in 0..tracks.len() {
-            let mut window = Window(VecDeque::new());
             // The estimates of `may_open_next` only decide how many requests to open; this counts the real bytes of
-            // every body.
+            // every body, in the one memory all streams share. Made before the window, so it ends after the bytes do.
             let chunks = self.stream_chunks(&id);
-            let budget = Arc::new(stream::ByteBudget::new(stream::in_flight_bytes_cap(chunks)));
+            let budget = Arc::new(self.segment_memory.budget(stream::in_flight_bytes_cap(chunks)));
+            let mut window = Window(VecDeque::new());
             loop {
                 if runs[ti].done >= tracks[ti].items.len() {
                     break;
@@ -1032,7 +1082,9 @@ impl Downloads {
                     TrackEnd::Done => break,
                     TrackEnd::Stopped => return,
                     TrackEnd::Broken => {
-                        self.flush_stream_side(&c, &runs);
+                        if !self.stream_kept(&c, &runs) {
+                            return;
+                        }
                         if !self.after_break(&id, &mut clock).await {
                             return;
                         }
@@ -1043,7 +1095,9 @@ impl Downloads {
                         }
                     }
                     TrackEnd::Status(s, ra) => {
-                        self.flush_stream_side(&c, &runs);
+                        if !self.stream_kept(&c, &runs) {
+                            return;
+                        }
                         let waiting_since = Instant::now();
                         if !self.handle_status(&id, s, ra).await {
                             return;
@@ -1052,7 +1106,9 @@ impl Downloads {
                         clock.excuse(waiting_since.elapsed(), Instant::now());
                     }
                     TrackEnd::Send(e) => {
-                        self.flush_stream_side(&c, &runs);
+                        if !self.stream_kept(&c, &runs) {
+                            return;
+                        }
                         if let Some(r) = refusal(&e, &typed_host) {
                             self.dispatch(&id, refusal_event(r));
                             return;
@@ -1062,20 +1118,25 @@ impl Downloads {
                         }
                     }
                     TrackEnd::Fatal(ev) => {
-                        self.flush_stream_side(&c, &runs);
-                        self.dispatch(&id, ev);
+                        // Its own reason is the one to show. After a failed sync, only the transfer that still has the
+                        // download may stop it.
+                        if matches!(self.flush_stream_side(&c, &runs), Some(Err(_))) {
+                            self.sync_failed(&id, ev);
+                        } else {
+                            self.dispatch(&id, ev);
+                        }
                         return;
                     }
                 }
             }
         }
 
-        // Every segment of every track is on disk.
-        tokio::task::block_in_place(|| {
-            for r in &runs {
-                let _ = r.file.sync_all();
-            }
-        });
+        // Every segment of every track is written. The stream is whole only once all of it is on storage.
+        let synced = tokio::task::block_in_place(|| runs.iter().try_for_each(|r| self.sync_bytes(&id, || r.file.sync_all())));
+        if let Err(ev) = synced {
+            self.sync_failed(&id, ev);
+            return;
+        }
         let held: u64 = runs.iter().map(|r| r.bytes).sum();
         // The sound is copied (or converted) out of the one part file by Kotlin, so an audio save waits like a join.
         // So does a single MPEG-TS track that Kotlin rewraps into an MP4.
@@ -1145,7 +1206,7 @@ impl Downloads {
             let Some(miss) = f.result.as_ref().and_then(mobile_miss) else { continue };
             f.result = None;
             f.mobile = false;
-            budget.release(f.seq);
+            budget.ask_again(f.seq);
             match miss {
                 MobileMiss::Refused => refused = true,
                 MobileMiss::Busy(ra) => busy = Some(ra),
@@ -1180,8 +1241,8 @@ impl Downloads {
         }
     }
 
-    /// Fetches the rest of one track: up to `chunks` requests at once, the segments (at most `in_flight_bytes_cap` of
-    /// them in memory) written strictly in order. `window` holds what an earlier run of the same track had fetched.
+    /// Fetches the rest of one track: up to `chunks` requests at once, the segments (as many in memory as
+    /// `budget` allows) written strictly in order. `window` holds what an earlier run of the same track had fetched.
     #[allow(clippy::too_many_arguments)]
     async fn run_track(
         self: &Arc<Self>,
@@ -1288,7 +1349,8 @@ impl Downloads {
         let mut front_counted: u64 = 0;
         let most = chunks.clamp(1, stream::MAX_IN_FLIGHT as u32) as usize;
         // Set when the server refused the stream itself: what has arrived is still written, then the track waits.
-        let mut refused: Option<u16> = None;
+        // So does a run that starts within that time, after a stall say.
+        let mut refused: Option<u16> = room.resting(Instant::now()).then_some(429);
 
         loop {
             if self.state_of(c.id) != Some(State::Downloading) {
@@ -1306,7 +1368,7 @@ impl Downloads {
                 let open = |f: &Flight| !f.mobile && f.handle.as_ref().is_some_and(|h| !h.is_finished());
                 loop {
                     let flying: Vec<u64> = window.0.iter().filter(|f| open(f)).map(|f| f.weight).collect();
-                    if stream::may_start(&flying, window.0[0].weight, chunks) {
+                    if stream::may_start(&flying, window.0[0].weight, chunks, stream::in_flight_bytes_cap(chunks)) {
                         break;
                     }
                     let Some(f) = window.0.iter_mut().rev().find(|f| open(f)) else { break };
@@ -1342,7 +1404,7 @@ impl Downloads {
                 }
                 let flying: Vec<u64> = window.0.iter().filter(|f| !f.mobile && f.handle.is_some()).map(|f| f.weight).collect();
                 let place = window.0.iter().take(i).filter(|f| !f.mobile).count();
-                if i != 0 && ((place >= most && !ahead) || !stream::may_start(&flying, f.weight, chunks)) {
+                if i != 0 && ((place >= most && !ahead) || !stream::may_start(&flying, f.weight, chunks, budget.cap())) {
                     break;
                 }
                 let seq = f.seq;
@@ -1356,7 +1418,7 @@ impl Downloads {
                 let weight = stream::segment_weight(items[next].range, biggest_seen);
                 let flying: Vec<u64> = window.0.iter().filter(|f| !f.mobile && f.handle.is_some()).map(|f| f.weight).collect();
                 let arrived: Vec<u64> = window.0.iter().filter(|f| !f.mobile).filter_map(Flight::arrived).collect();
-                if !stream::may_open_next(&flying, &arrived, weight, chunks, ahead) {
+                if !stream::may_open_next(&flying, &arrived, weight, chunks, budget.cap(), ahead) {
                     break;
                 }
                 let l = free_lane(window, false, lanes.len());
@@ -1373,7 +1435,7 @@ impl Downloads {
                     continue;
                 }
             }
-            if let Some(status) = refused.filter(|_| window.0.front().is_some_and(Flight::waits)) {
+            if let Some(status) = refused.filter(|_| window.0.front().map_or(next < total, Flight::waits)) {
                 return TrackEnd::Status(status, room.rest_left(Instant::now()));
             }
             // Mobile data takes the next new segments on top of the Wi-Fi slots.
@@ -1434,8 +1496,7 @@ impl Downloads {
                     looked = Instant::now();
                     let advanced = wrote.is_some_and(|t| t.elapsed() < STALL_WINDOW);
                     if self.check_body_stall(c.id, limit, clock, advanced) {
-                        self.flush_stream_side(c, runs);
-                        return TrackEnd::Stalled;
+                        return self.end_track(c, runs, TrackEnd::Stalled);
                     }
                 }
                 continue;
@@ -1457,27 +1518,12 @@ impl Downloads {
                     let cached = keys.get(&k.uri).copied();
                     let key = match cached {
                         Some(v) => v,
-                        None => loop {
-                            let asked = Instant::now();
-                            match fetch::fetch_vec(c.ctx, &k.uri, None, 64).await {
-                                Ok(v) if v.len() == 16 => {
-                                    let mut a = [0u8; 16];
-                                    a.copy_from_slice(&v);
-                                    keys.insert(k.uri.clone(), a);
-                                    break a;
-                                }
-                                Ok(_) => return TrackEnd::Fatal(Event::StreamRefused(DlError::StreamUnsupported)),
-                                // Beside open segments this may be one request more than the server takes, so it is asked
-                                // for again with one of them less, until it is the only one.
-                                Err(FetchFail::Status(s @ (429 | 503), ra)) => {
-                                    let open = window.open_wifi();
-                                    if room.refused(open, asked, ra, Instant::now()) || open == 0 {
-                                        return TrackEnd::Status(s, ra);
-                                    }
-                                    window.make_way(room, budget).await;
-                                }
-                                Err(f) => return end_of_fail(f),
+                        None => match fetch_key(c.ctx, &k.uri, window, room, budget).await {
+                            Ok(v) => {
+                                keys.insert(k.uri.clone(), v);
+                                v
                             }
+                            Err(end) => return end,
                         },
                     };
                     match tokio::task::block_in_place(|| fetch::decrypt_aes128_cbc(&key, &k.iv, &bytes)) {
@@ -1555,21 +1601,21 @@ impl Downloads {
                 });
             }
             if self.stall_step(c.id, limit, clock) {
-                self.flush_stream_side(c, runs);
-                return TrackEnd::Stalled;
+                return self.end_track(c, runs, TrackEnd::Stalled);
             }
             // The final size is unknown: stop when the free space drops below the reserve.
             if last_space.elapsed() >= SIDECAR_FLUSH {
                 last_space = Instant::now();
                 let free = tokio::task::block_in_place(|| free_space(c.folder));
                 if !fits(None, 0, free) {
-                    self.flush_stream_side(c, runs);
                     return TrackEnd::Fatal(Event::Enospc);
                 }
             }
             if last_flush.elapsed() >= SIDECAR_FLUSH {
                 last_flush = Instant::now();
-                self.flush_stream_side(c, runs);
+                if let Some(Err(ev)) = self.flush_stream_side(c, runs) {
+                    return TrackEnd::Fatal(ev);
+                }
             }
             if limit > 0 {
                 let got = runs[ti].bytes;
@@ -1581,8 +1627,16 @@ impl Downloads {
                 }
             }
         }
-        self.flush_stream_side(c, runs);
-        TrackEnd::Done
+        self.end_track(c, runs, TrackEnd::Done)
+    }
+
+    /// Saves where every track stands and ends the run of this one with `end`, or with the storage's error when what was
+    /// written can't be put there.
+    fn end_track(&self, c: &StreamCtx<'_>, runs: &[TrackRun], end: TrackEnd) -> TrackEnd {
+        match self.flush_stream_side(c, runs) {
+            Some(Err(ev)) => TrackEnd::Fatal(ev),
+            _ => end,
+        }
     }
 }
 
@@ -1667,6 +1721,104 @@ mod tests {
         assert!(room.one_more(1, true, t0 + Duration::from_secs(660)));
         drop(w);
         rt.shutdown_background();
+    }
+
+    /// The server refuses later requests with ten minutes while it serves the segment next to write, and then that one
+    /// goes silent. It was served after the refusals, so a refusal of its own counts alone. Without a byte it was not.
+    #[test]
+    fn a_request_that_brought_bytes_and_then_stalled_ends_the_wait_of_older_refusals() {
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+        for (got, rests) in [(10, false), (0, true)] {
+            let open = rt.spawn(std::future::pending::<Fetched>());
+            let front = Flight { seq: 0, handle: Some(open), weight: 1, mobile: false, result: None, lane: 0, asked: Instant::now() };
+            let mut w = Window(VecDeque::from([front]));
+            let (budget, mut room, t0) = (stream::ByteBudget::new(1024), Room::new(4), Instant::now());
+            budget.open(0, None);
+            budget.came(0, got);
+            room.refused(1, t0, Some(Duration::from_secs(600)), t0);
+            rt.block_on(w.give_back(0, &budget, &mut room));
+            assert_eq!(room.rest_left(Instant::now()).is_some(), rests, "{got} bytes came");
+        }
+        rt.shutdown_background();
+    }
+
+    /// The server refused the stream over Wi-Fi with ten minutes while the segment next to write came over mobile data,
+    /// and that one stalled. The next run asks nothing over Wi-Fi before the ten minutes are over.
+    #[test]
+    fn a_new_run_of_a_track_waits_out_the_last_ones_refusal() {
+        let (rt, dir, d, file) = super::super::tests::gap_download("stream_rest");
+        let Ok(ctx) = d.req_ctx("dl_a") else { panic!("no request context") };
+        // Nothing listens there: a request would end the run in another way.
+        let items = (0..3).map(|n| stream::Segment::plain(format!("http://127.0.0.1:1/{n}.ts"))).collect();
+        let tracks = [TrackPlan { role: crate::http_dl::stream::TrackRole::Main, items, fmp4: false }];
+        let c = StreamCtx { id: "dl_a", ctx: &ctx, folder: &dir, name: "a.bin", url: "http://127.0.0.1:1/index.m3u8", est: None, tracks: &tracks };
+        let mut runs = vec![TrackRun { file: Arc::new(file), done: 0, bytes: 0, last_len: 0 }];
+        let (budget, mut room, t0) = (Arc::new(stream::ByteBudget::new(1024)), Room::new(4), Instant::now());
+        assert!(room.refused(0, t0, Some(Duration::from_secs(600)), t0));
+        let (mut keys, mut clock, mut boost, mut window) = (HashMap::new(), StallClock::new(t0), None, Window(VecDeque::new()));
+        let end = rt.block_on(d.run_track(&c, 0, &mut runs, &mut keys, &mut clock, &mut boost, 4, &mut window, &budget, &mut room));
+        assert!(matches!(end, TrackEnd::Status(429, Some(left)) if left > Duration::from_secs(500)), "it asked the server");
+        drop(window);
+        rt.shutdown_background();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A mobile segment that arrives takes nothing off what the Wi-Fi server counts, so the key isn't asked for again
+    /// before a Wi-Fi request has ended.
+    #[test]
+    fn a_segment_over_mobile_data_that_arrives_makes_no_way_for_a_key() {
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+        let mobile = rt.spawn(async { Ok(vec![7u8; 3]) as Fetched });
+        while !mobile.is_finished() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let wifi = rt.spawn(async {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            Ok(vec![7u8; 3]) as Fetched
+        });
+        let flight = |seq, mobile, handle| Flight { seq, handle: Some(handle), weight: 1, mobile, result: None, lane: 0, asked: Instant::now() };
+        let mut w = Window(VecDeque::from([flight(1, true, mobile), flight(2, false, wifi)]));
+        let (budget, mut room) = (stream::ByteBudget::new(1024), Room::new(4));
+        rt.block_on(w.make_way(&mut room, &budget));
+        assert_eq!(w.open_wifi(), 0, "as many Wi-Fi requests as before");
+        assert!(w.0.iter().all(|f| f.arrived() == Some(3)), "nothing that arrived is lost");
+        drop(w);
+        rt.shutdown_background();
+    }
+
+    /// A key is refused with ten minutes beside an open request, and then given: the server serves the stream, so the
+    /// ten minutes don't count for a later refusal.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_key_that_comes_ends_the_wait_of_older_refusals() {
+        let d = dir("hls-key-served");
+        let (port, stats) = serve_hls(false).await;
+        stats.refuse_key.store(1, Ordering::SeqCst);
+        let m = Downloads::build(tokio::runtime::Handle::current(), None, &d, &d, None, vec![]);
+        let url = format!("http://127.0.0.1:{port}/key");
+        let Ok((client, _)) = m.scoped_client(&url, false).await else { panic!("no client") };
+        let ctx = ReqCtx {
+            client,
+            user_agent: None,
+            referer: None,
+            origin: None,
+            cookie: None,
+            host_cookies: Vec::new(),
+            auth: None,
+            origin_host: "127.0.0.1".into(),
+        };
+        // The open request ends without a byte, so only the key says that the server serves the stream.
+        let open = tokio::spawn(async {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            Err(FetchFail::Short) as Fetched
+        });
+        let behind = Flight { seq: 1, handle: Some(open), weight: 1, mobile: false, result: None, lane: 0, asked: Instant::now() };
+        let mut w = Window(VecDeque::from([behind]));
+        let (budget, mut room) = (stream::ByteBudget::new(1024), Room::new(4));
+        let key = fetch_key(&ctx, &url, &mut w, &mut room, &budget).await;
+        assert!(matches!(key, Ok(k) if k == PIECE_KEY));
+        assert_eq!(stats.refused.load(Ordering::SeqCst), 1, "the key was not refused");
+        assert_eq!(room.rest_left(Instant::now()), None, "the refusal still counts");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
@@ -2377,8 +2529,7 @@ mod tests {
 
     /// One slow segment holds one request, not all of them: the ones behind it that have arrived wait in memory, and
     /// their requests go to the next segments. The file is still written in order, and no more requests than the
-    /// setting are ever open. (Below four chunks the byte budget may hold nothing beside a segment whose size the
-    /// server has not stated yet, 48 MiB at worst, so there the memory limit decides and not the requests.)
+    /// setting are ever open.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn segments_that_arrived_behind_a_slow_one_free_their_requests() {
         slow_second("hls-slow-second", false).await;
@@ -2416,18 +2567,54 @@ mod tests {
 
     /// The test stream, four segments at once, from a server set up by `set`.
     async fn stream_from(tag: &str, set: impl FnOnce(&HlsStats)) -> Arc<HlsStats> {
+        stream_within(tag, stream::MAX_IN_FLIGHT_BYTES, set).await
+    }
+
+    /// The same on a phone with `memory` bytes for the segments of all streams.
+    async fn stream_within(tag: &str, memory: u64, set: impl FnOnce(&HlsStats)) -> Arc<HlsStats> {
         let _g = crate::boost::test_lock();
         boost_reset();
         let d = dir(tag);
         let (port, stats) = serve_hls(false).await;
         set(&*stats);
         let m = Downloads::build(tokio::runtime::Handle::current(), None, &d, &d, None, vec![]);
+        m.segment_memory.set_cap(memory);
         let opts = r#"{"stream":{"kind":"hls","variantId":"v0"},"stream_chunks":4}"#;
         m.add(&format!("http://127.0.0.1:{port}/index.m3u8"), opts).unwrap();
         let snap = stream_finished(&m, Duration::from_secs(60)).await;
         assert!(std::fs::read(d.join(snap["name"].as_str().unwrap())).unwrap() == whole_stream(), "{tag}: wrong bytes");
         let _ = std::fs::remove_dir_all(&d);
         stats
+    }
+
+    /// The storage can't keep what was written. The next sync works, but Android dropped the bytes of the failed one, so
+    /// the stream isn't finished with them: it stops with the storage's error, and Retry fetches them again.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_stream_whose_sync_failed_is_not_finished_and_a_retry_fetches_it_again() {
+        let _g = crate::boost::test_lock();
+        boost_reset();
+        let d = dir("hls-sync-failed");
+        let (port, stats) = serve_hls(false).await;
+        let m = Downloads::build(tokio::runtime::Handle::current(), None, &d, &d, None, vec![]);
+        *m.sync_fails_test.lock() = Some(libc::EIO);
+        let opts = r#"{"stream":{"kind":"hls","variantId":"v0"},"stream_chunks":4}"#;
+        m.add(&format!("http://127.0.0.1:{port}/index.m3u8"), opts).unwrap();
+        let t0 = Instant::now();
+        let id = loop {
+            let cur = m.snapshots().first().cloned().unwrap_or(Value::Null);
+            if cur["state"] == "error" {
+                break cur["id"].as_str().unwrap().to_string();
+            }
+            assert!(cur["state"] != "verifying" && cur["state"] != "finished", "it was taken for whole: {cur}");
+            assert!(t0.elapsed() < Duration::from_secs(60), "timed out: {cur}");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        };
+        assert_eq!(m.state_of(&id), Some(State::Error(DlError::StorageUnavailable)));
+        m.retry(&id).unwrap();
+        let snap = stream_finished(&m, Duration::from_secs(60)).await;
+        assert!(std::fs::read(d.join(snap["name"].as_str().unwrap())).unwrap() == whole_stream(), "wrong bytes");
+        assert!(stats.nets.lock().iter().filter(|(p, _)| p == "/seg0.ts").count() > 1, "the lost bytes were not fetched again");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// A server that allows one connection and tells every other one to come back in ten minutes: the next segment is
@@ -2448,12 +2635,14 @@ mod tests {
         }
     }
 
-    /// With no `Content-Length` a segment counts as 48 MiB until it is written, so of these four only one fits in memory
-    /// at a time. The first is refused twice. By then the second has arrived and holds the memory, and the other two hold
-    /// both requests the server takes and wait for memory, which is free only once the first is written.
+    /// Memory for three segments of unstated size, which count as 8 MiB each until they are written.
+    const ROOM_FOR_THREE: u64 = 3 * stream::UNKNOWN_SEGMENT_BYTES;
+
+    /// The first segment is refused twice. By then the next two have arrived and hold the memory it leaves, and the
+    /// fourth holds the only request the server takes and waits for memory, which is free only once the first is written.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn requests_that_wait_for_memory_make_way_for_the_segment_next_to_write() {
-        let stats = stream_from("hls-memory-front", |s| {
+        let stats = stream_within("hls-memory-front", ROOM_FOR_THREE, |s| {
             s.no_length.store(true, Ordering::SeqCst);
             s.refuse_first.store(2, Ordering::SeqCst);
         })
@@ -2461,17 +2650,58 @@ mod tests {
         assert_eq!(stats.refused.load(Ordering::SeqCst), 2, "the first segment was not refused twice");
     }
 
-    /// The same for the key of the first segment, which is asked for while the others wait for that one's memory. A
-    /// refusal beside them is no reason to leave the server alone for ten minutes.
+    /// The same for the key of the first segment: the second, a slow one, is answered when the ones around it hold the
+    /// memory, so it waits for the first to be written while that one waits for its key. A refusal beside it is no reason
+    /// to leave the server alone for ten minutes.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn requests_that_wait_for_memory_make_way_for_a_key() {
-        let stats = stream_from("hls-memory-key", |s| {
+        let stats = stream_within("hls-memory-key", ROOM_FOR_THREE, |s| {
             s.no_length.store(true, Ordering::SeqCst);
             s.keyed.store(true, Ordering::SeqCst);
+            s.slow_second.store(true, Ordering::SeqCst);
             s.refuse_key.store(2, Ordering::SeqCst);
         })
         .await;
         assert_eq!(stats.refused.load(Ordering::SeqCst), 2, "the key was not refused twice");
+    }
+
+    /// Two streams on a phone with memory for two segments in all. Each goes on one segment at a time at worst, and
+    /// together they never hold more than that and the segment next to write of each.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn two_streams_share_the_memory_and_both_finish() {
+        let _g = crate::boost::test_lock();
+        boost_reset();
+        let d = dir("hls-shared-memory");
+        let m = Downloads::build(tokio::runtime::Handle::current(), None, &d, &d, None, vec![]);
+        let one = stream::UNKNOWN_SEGMENT_BYTES;
+        m.segment_memory.set_cap(2 * one);
+        for i in 0..2 {
+            let (port, stats) = serve_hls(false).await;
+            stats.no_length.store(true, Ordering::SeqCst);
+            let opts = json!({ "folder": d.join(i.to_string()), "stream": { "kind": "hls", "variantId": "v0" }, "stream_chunks": 4 });
+            m.add(&format!("http://127.0.0.1:{port}/index.m3u8"), &opts.to_string()).unwrap();
+        }
+        let (t0, mut most) = (Instant::now(), 0);
+        loop {
+            most = most.max(m.segment_memory.held());
+            let all = m.snapshots();
+            for cur in all.iter().filter(|c| c["state"] == "verifying" && c["mux_needed"] == true) {
+                m.finish_mux(cur["id"].as_str().unwrap(), false, None).unwrap();
+            }
+            if all.len() == 2 && all.iter().all(|c| c["state"] == "finished") {
+                for cur in &all {
+                    let file = PathBuf::from(cur["folder"].as_str().unwrap()).join(cur["name"].as_str().unwrap());
+                    assert!(std::fs::read(file).unwrap() == whole_stream(), "wrong bytes");
+                }
+                break;
+            }
+            assert!(all.iter().all(|c| c["state"] != "error"), "a stream failed: {all:?}");
+            assert!(t0.elapsed() < Duration::from_secs(60), "timed out: {all:?}");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(most <= 4 * one, "{most} bytes held at once");
+        assert_eq!(m.segment_memory.held(), 0, "the streams ended and still hold memory");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// Without a request of its own the front segment waits for the ones behind it, so their bytes are what the stall

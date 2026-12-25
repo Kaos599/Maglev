@@ -116,7 +116,7 @@ class SavedKeyCheckTest {
         assertEquals(DebridTokenStore.LastCheck("DEBRID_CONFIRM", 10 * hour), DebridTokenStore.lastCheck(p, service, 11 * hour))
         assertEquals(5 * hour, SavedKeyCheck.waitLeft("DEBRID_CONFIRM", 10 * hour, 11 * hour))
         assertEquals(0L, SavedKeyCheck.waitLeft("DEBRID_CONFIRM", 10 * hour, 17 * hour))
-        // Nothing is emailed for these, so they are asked again as often as before.
+        // Nothing is emailed for these, so the first wait is short.
         assertEquals(CheckPacer.LONGEST_WAIT_MS, SavedKeyCheck.waitLeft("DEBRID_UNKNOWN", hour, hour))
         assertEquals(0L, SavedKeyCheck.waitLeft("DEBRID_UNKNOWN", hour, 2 * hour))
 
@@ -124,6 +124,20 @@ class SavedKeyCheckTest {
         pacer.resume(1_000, 5 * hour)
         assertFalse(pacer.due(1_000 + 5 * hour - 1))
         assertTrue("opening the app does not wait", pacer.due(1_001, skipWait = true))
+    }
+
+    // A check only the user can end would go on every 5 minutes for as long as Maglev is installed.
+    @Test fun everyAnswerThatSettlesNothingDoublesTheWaitUpToSixHours() {
+        val minute = 60_000L
+        val waits = (1..10).map { SavedKeyCheck.waitLeft("DEBRID_UNKNOWN", 0, 0, it) / minute }
+        assertEquals(listOf(5L, 10L, 20L, 40L, 80L, 160L, 320L, 360L, 360L, 360L), waits)
+        assertEquals(360 * minute, SavedKeyCheck.waitLeft("DEBRID_CONFIRM", 0, 0, 1))
+        // The background work starts a new process every 15 minutes: the wait must not start again at 5 there.
+        val disk = DebridPreferenceDisk(legacy)
+        disk.open().let { DebridTokenStore.saveCheck(it, service, "DEBRID_UNKNOWN", 100, 4); it.edit().commit() }
+        assertEquals(DebridTokenStore.LastCheck("DEBRID_UNKNOWN", 100, 4), DebridTokenStore.lastCheck(disk.open(), service, 200))
+        // Set back, the clock moves the time and not the count.
+        assertEquals(DebridTokenStore.LastCheck("DEBRID_UNKNOWN", 50, 4), DebridTokenStore.lastCheck(disk.open(), service, 50))
     }
 
     @Test fun aRememberedAnswerBelongsToThatKeyOnly() {

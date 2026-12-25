@@ -205,7 +205,7 @@ async function main() {
       useState(initial) {
         const i = cursor++;
         if (!(i in slots)) slots[i] = initial;
-        return [slots[i], value => { writes++; slots[i] = value; }];
+        return [slots[i], value => { writes++; slots[i] = typeof value === 'function' ? value(slots[i]) : value; }];
       },
       useEffect(fn, deps) {
         const i = cursor++, old = slots[i];
@@ -564,6 +564,45 @@ async function main() {
     await before;
     cursor = 0;
     check('a pre-disconnect list cannot restore the account in Settings', accountHooks.useDebridAccounts().accounts.length === 0);
+
+    // A check that needs the user may never end: the screens must not read and draw it every 3 seconds for ever.
+    {
+      const timers = new Map(), listeners = new Set();
+      let ticks = 0, asked = 0, stored = [];
+      modules['react-native'].AppState = {
+        addEventListener: (_, fn) => { listeners.add(fn); return { remove: () => listeners.delete(fn) }; },
+      };
+      modules['maglev-engine'].maglevEngine.debridAccounts = async () => { asked++; return { ok: true, accounts: structuredClone(stored) }; };
+      const live = {};
+      require('node:vm').runInNewContext(source, {
+        exports: live, require: id => modules[id] ?? {},
+        setInterval: fn => { timers.set(++ticks, fn); return ticks; }, clearInterval: id => timers.delete(id),
+      });
+      slots.length = 0;
+      const draw = () => { cursor = 0; return live.useDebridAccounts(); };
+      const settle = () => new Promise(resolve => setImmediate(resolve));
+      const checkingAccount = { service: 'alldebrid', connected: true, state: 'checking', checkError: null };
+      stored = [checkingAccount];
+      await draw().reload();
+      const first = draw().accounts;
+      await draw().reload();
+      check('an equal answer about the accounts draws nothing again', draw().accounts === first && timers.size === 1);
+      stored = [{ ...checkingAccount, checkError: 'DEBRID_CONFIRM' }];
+      await draw().reload();
+      draw();
+      check('a check that waits for you is not read every 3 seconds', timers.size === 0);
+      asked = 0;
+      for (const fn of listeners) fn('active');
+      await settle();
+      check('coming back to Maglev reads the accounts again', asked === 1);
+      for (let i = 0; i < 100 && timers.size; i++) { for (const fn of [...timers.values()]) fn(); await settle(); }
+      check('and only for a short while', timers.size === 0 && asked > 1 && asked < 20);
+      stored = [{ ...checkingAccount, state: 'ok' }];
+      for (const fn of listeners) fn('active');
+      await settle();
+      draw();
+      check('an account whose check ended is left alone', timers.size === 0 && listeners.size === 0);
+    }
     const host = read('native/maglev-core/src/debrid/host.rs');
     const candidates = host.split('async fn poll_candidate(')[1].split('\n#[test]')[0];
     const validation = host.split('pub fn debrid_signin_poll')[1].split('pub fn debrid_account')[0];

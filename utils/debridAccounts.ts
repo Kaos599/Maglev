@@ -3,6 +3,7 @@
  * The key never reaches this file: `debridAccounts()` answers names, plan and state only.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AppState } from 'react-native';
 import { maglevEngine } from 'maglev-engine';
 import type { DebridAccount, DebridPhase, DebridService } from 'maglev-engine';
 import { debridSettingsCopy as copy } from '../constants/debridSettingsCopy';
@@ -84,6 +85,8 @@ export async function activeJobCount(service: DebridService): Promise<number> {
 const REFRESH_EVERY_MS = 10 * 60 * 1000;
 const lastRefresh = new Map<DebridService, number>();
 const CHECKING_READ_MS = 3000;
+/** How many reads follow after you come back to Maglev: opening it asks the service again, and that takes a moment. */
+const READS_AFTER_OPENING = 10;
 
 /**
  * The accounts as Kotlin saved them (no network). `refresh` asks each connected service for fresh details, at most once
@@ -109,12 +112,16 @@ export function useDebridAccounts(): {
     };
   }, []);
   // The check of a saved account ends in native code. Read again until it has, so the screens go on by themselves.
-  const checking = accounts.some((a) => a.connected && a.state === 'checking');
+  // Not one the service has answered: that waits for you and may never end, so it is read only when you come back.
+  const checking = accounts.some((a) => a.connected && a.state === 'checking' && !a.checkError);
+  const waitsForYou = accounts.some((a) => a.connected && a.state === 'checking' && !!a.checkError);
   const reload = useCallback(async () => {
     const read = ++latestRead.current;
     const res = await maglevEngine.debridAccounts();
     if (!alive.current || read !== latestRead.current) return;
-    setAccounts(res.ok ? res.accounts.filter((a) => DEBRID_SERVICES.includes(a.service)) : []);
+    const next = res.ok ? res.accounts.filter((a) => DEBRID_SERVICES.includes(a.service)) : [];
+    // An equal answer keeps the old list, so the screens that show it aren't drawn again.
+    setAccounts((old) => (JSON.stringify(old) === JSON.stringify(next) ? old : next));
     setFailed(!res.ok);
     setLoaded(true);
   }, []);
@@ -123,6 +130,28 @@ export function useDebridAccounts(): {
     const timer = setInterval(() => void reload(), CHECKING_READ_MS);
     return () => clearInterval(timer);
   }, [checking, reload]);
+  useEffect(() => {
+    if (!waitsForYou) return;
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const stop = () => {
+      if (timer !== undefined) clearInterval(timer);
+      timer = undefined;
+    };
+    const sub = AppState.addEventListener('change', (next) => {
+      stop();
+      if (next !== 'active') return;
+      let left = READS_AFTER_OPENING;
+      void reload();
+      timer = setInterval(() => {
+        if (--left <= 0) stop();
+        void reload();
+      }, CHECKING_READ_MS);
+    });
+    return () => {
+      stop();
+      sub.remove();
+    };
+  }, [waitsForYou, reload]);
   const refresh = useCallback(async () => {
     const res = await maglevEngine.debridAccounts();
     if (!res.ok) return;

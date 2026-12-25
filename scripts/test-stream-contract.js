@@ -195,7 +195,7 @@ check('AES-128: pinned crates, keys in memory only, 16 byte keys, PKCS#7 CBC', (
   assert(/^aes = "=\d+\.\d+\.\d+"/m.test(cargo) && /^cbc = \{ version = "=\d+\.\d+\.\d+"/m.test(cargo), 'aes and cbc pinned exactly');
   assert(/^roxmltree = "=\d+\.\d+\.\d+"/m.test(cargo), 'roxmltree pinned exactly');
   const run = read('native/maglev-core/src/http_dl/driver/stream_run.rs');
-  assert(/v\.len\(\) == 16/.test(run), 'keys must be exactly 16 bytes');
+  assert(/<\[u8; 16\]>::try_from\(v\)\.map_err\(unsupported\)/.test(run), 'keys must be exactly 16 bytes');
   assert(/HashMap<String, \[u8; 16\]>/.test(run), 'key cache is an in-memory map');
   assert(!/(info|warn|debug|error)!\([^)]*(k\.uri|key)/.test(run), 'keys and key links are never logged');
   const fetch = read('native/maglev-core/src/http_dl/stream/fetch.rs');
