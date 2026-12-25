@@ -47,30 +47,48 @@ Sticky never takes a sent row back, Always drops every piece and AnyPage accepts
 
 A script can feed a player whole files or load one as a blob. An address with no ending then says nothing, so a player
 frame that may inspect reads the first 4 KB: three files a page at most, out of its eight checks, and none once the page
-has a playlist or one look found a piece of a stream. The bytes have to name an unprotected film or song. The start of a
-stream looks the same but is short: 128 KB or less is no file, and one of unknown size counts only when the player asked
-for everything. FileAlone in [ManifestEvidence](ManifestEvidence.tla) covers the order with a playlist.
+has a playlist or one look found a piece of a stream. The bytes have to name a film or song and show that it is not
+protected: an MP4 whose `moov` box, or a WebM whose track list, is not in those 4 KB is left out.
+
+The first piece of a stream can carry the same start as a whole file. So a row needs more than 128 KB, and a size that
+its bytes agree with. Without that (a fragmented MP4, a WebM or WAV of another length than it states, an MP3 with no tag,
+an Ogg file, a size nobody told) it counts only when the player asked for everything (`Range: bytes=0-`). A piece found
+later takes the other rows back. Once the page plays something protected, no such file is listed. FileAlone and
+PieceAlone in [ManifestEvidence](ManifestEvidence.tla) cover the order.
 
 What a web worker fetches is in no list the page keeps, and what a service worker answers never passes the app as a
-request of the page. [HiddenRequests](HiddenRequests.tla) follows one such request:
+request of the page. The app sees such a request but not who made it, and the page's own list names a request only once
+it has ended. Asking again for a request that is still open can break a chat session or use up a link, so the app hands
+an address out only when nothing speaks against it. [HiddenRequests](HiddenRequests.tla) follows one:
 
 | Action | Code |
 | --- | --- |
-| Join, Gone | `frameSites` and `sitesSeen` in `MaglevBrowserView.onSniffMessage` |
-| Ask | `HiddenRequests.put`, from `noteNetwork` or `noteWorker` |
-| Offer | `offerHidden`, 1.5 s after the request so the page's own list is complete |
-| Judge, Answer | `offered` and `manifest` in `StreamSniff` |
+| Join, Gone | `FrameSites`, filled in `MaglevBrowserView.onSniffMessage` |
+| Ask | `HiddenRequests.put`, from `noteNetwork` or `noteWorker`: a GET without a Range header |
+| Feed | `HiddenRequests.put`: the third numbered media piece from below the address, asked for after it by the same site |
+| Age | `HiddenRequests.take`: 30 s, longer than a chat keeps one request open (about 25 s) |
+| Offer | `offerHidden` |
+| Listed, Judge, Answer | `check`, `offered` and `manifest` in `StreamSniff` |
 | Navigate | `newNonce` |
 
-OwnSite: a frame is handed only what its own site asked for. A worker made from a blob sends no Referer, and then the
-page must never have held a frame of another site: HiddenAnyFrame hands it to any player frame, and HiddenLiveOnly
-forgets a frame that has left. NoPrivate, AskedOnce and Current reject offers in a private tab, a second request for what
-the page asked for itself, and offers kept for the next page (HiddenPrivate, HiddenAgain, HiddenKeep).
+- **Finished**: a player asks for pieces once it has read the playlist, so a request with pieces after it has ended.
+  HiddenOpen and HiddenEarly offer without that and ask beside an open request.
+- **AskedOnce**: the frame takes what its list has not delivered yet before it judges (HiddenAgain does not), and a site
+  that ever had two frames here gets no offer, because one frame's list says nothing about the other (HiddenSibling).
+  A frame of unknown origin counts as every site.
+- **OwnSite**: a worker made from a blob sends no Referer, so then the page must have held one frame in all.
+  HiddenAnyFrame hands it to any player frame, and HiddenLiveOnly forgets a frame that has left.
+- **NoPrivate** and **Current** reject offers in a private tab and offers kept for the next page (HiddenPrivate,
+  HiddenKeep).
 
-A service worker belongs to no tab. Its request is noted only when one open tab of its profile holds a frame of that
-site and none of them is private. Noting makes no row: the frame's look, or the page's own list, has to confirm it. The
-model leaves out two things. A request a service worker makes for the page just left can be noted for the next page of
-the same site, and a request still open after 1.5 s looks like a worker's and is asked for once more, without cookies.
+An address asked for twice, or whose path was asked for with another query, is a poll or a live list and is never
+offered. Nor is one that calls itself good for one use (`once`, `otp`, `nonce`, `ticket`, `sid`), and no file with such an
+address is read either. When the page's own list names an offered address after all, the frame judges it like any other
+request of the page, from the bytes it already has.
+
+A service worker belongs to no tab. Its request is noted only when one open tab of its profile ever held a frame of that
+site and none is private. On a WebView without profiles nothing is noted once a private tab has been open, until the app
+starts again. Noting makes no row: the frame's look, or the page's own list, has to confirm it.
 
 Not covered, by choice: a playlist written inside a JSON reply. It has no address, so nothing could be saved from it, and
 reading the reply again repeats the page's own request, which may work only once.
