@@ -443,7 +443,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
               size="lg"
               fullWidth
               loading={adding && queuedAdd}
-              disabled={(phase !== 'ready' && !(adding && queuedAdd)) || !variant || !selection || save.blocked}
+              disabled={(phase !== 'ready' && !(adding && queuedAdd)) || !variant || !selection || save.blocked || relinking}
               onPress={() => void start(true)}
             />
           )}
@@ -454,7 +454,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
               {phase === 'error' ? (
                 <Button label="Try again" fullWidth onPress={() => setTries((n) => n + 1)} />
               ) : (
-                <MorphButton label="Start" morphed={adding && !queuedAdd} disabled={phase !== 'ready' || !variant || !selection || doesntFit || save.blocked} onPress={() => void start()} />
+                <MorphButton label="Start" morphed={adding && !queuedAdd} disabled={phase !== 'ready' || !variant || !selection || doesntFit || save.blocked || relinking} onPress={() => void start()} />
               )}
               <Button label="Cancel" variant="secondary" size="lg" fullWidth disabled={adding} onPress={closeSheet} />
             </ButtonPair>
