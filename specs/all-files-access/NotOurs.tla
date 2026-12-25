@@ -2,6 +2,7 @@
 \* One torrent of two files that share a piece. The person downloads the first and leaves the second out. A file of
 \* theirs can be at the second one's name, now or later. The shared piece is needed for the first file, so its bytes
 \* for the second one have to go somewhere.
+CONSTANT Design  \* "good", or a way that was tried and rejected
 VARIABLES
   file,    \* at the second file's name: "none", "person", "maglev", or "mixed" (theirs, with the torrent's bytes in it)
   ours,    \* Maglev took the second file: it was ticked and made by Maglev, or the person said Replace
@@ -10,9 +11,6 @@ VARIABLES
   have,    \* the shared piece is counted as there, so it is shared and trusted after a restart
   lost,    \* Maglev changed or deleted a file of the person that nobody gave it
   state    \* "run", "asks" (waiting for Replace or Skip them), "gone"
-
-CONSTANT Design  \* "good", or a way that was tried and rejected
-ASSUME Design \in {"good", "writes", "drops", "deletes", "takes"}
 
 vars == <<file, ours, ticked, parts, have, lost, state>>
 
@@ -36,12 +34,12 @@ Piece ==
           /\ parts' = parts
      ELSE /\ file' = file
           /\ lost' = lost
-          /\ parts' = (Design /= "drops")
+          /\ parts' = (Design # "drops")
   /\ UNCHANGED <<ours, ticked, state>>
 
 \* The person puts a file of their own at the name.
 Appear ==
-  /\ state /= "gone"
+  /\ state # "gone"
   /\ file = "none"
   /\ ~ours
   /\ file' = "person"
@@ -85,7 +83,7 @@ Replace ==
 
 \* Remove with files.
 Remove ==
-  /\ state /= "gone"
+  /\ state # "gone"
   /\ state' = "gone"
   /\ parts' = FALSE
   /\ IF ours \/ Design = "deletes"
@@ -102,7 +100,7 @@ Spec == Init /\ [][Next]_vars
 \* A file of the person's is never written, taken or deleted.
 TheirsStays == ~lost
 \* A piece that counts as there can be read back.
-PieceHeld == (have /\ state /= "gone") => (parts \/ (file \in {"maglev", "mixed"}))
+PieceHeld == (have /\ state # "gone") => (parts \/ (file \in {"maglev", "mixed"}))
 \* Nothing is left in Maglev's folder of a torrent that is gone.
 PartsGo == (state = "gone") => ~parts
 =============================================================================

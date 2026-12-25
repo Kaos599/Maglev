@@ -10,6 +10,8 @@ native/maglev-core/src/engine/health.rs
 native/maglev-core/src/engine/move_on.rs
 native/maglev-core/src/engine/shared_files.rs
 native/maglev-core/src/engine/not_ours.rs
+native/maglev-core/src/engine/storage.rs
+native/maglev-core/src/relocate.rs
 native/maglev-core/vendor/librqbit/src/maglev_not_ours.rs
 native/maglev-core/vendor/librqbit/src/storage/filesystem/fs.rs
 native/maglev-core/src/engine/control.rs

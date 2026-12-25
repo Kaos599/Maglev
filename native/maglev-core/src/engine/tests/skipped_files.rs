@@ -110,6 +110,9 @@ fn a_file_answered_with_skip_them_outlives_the_removal_with_files() {
 fn a_file_with_an_open_question_outlives_the_removal_with_files() {
     let t = Added::new("skipped-open", &[("a.bin", bytes_of(1)), ("b.bin", vec![9; 500])], &[0, 1]);
     assert_eq!(t.read("b.bin"), vec![9; 500], "a shorter file is not made longer before the answer");
+    let to = t.base.join("other");
+    let refused = t.engine.move_storage(&t.id, &to.to_string_lossy()).unwrap_err();
+    assert_eq!(refused.code, ErrorCode::Unsupported, "the answer comes before a Move");
     t.engine.delete(&t.id, true).unwrap();
     assert_eq!(t.read("b.bin"), vec![9; 500]);
     t.end();

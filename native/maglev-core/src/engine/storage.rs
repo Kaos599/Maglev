@@ -56,6 +56,13 @@ impl MaglevEngine {
                 "Wait until the torrent has been checked, then move it",
             ));
         }
+        // The answer is about files in this folder.
+        if self.meta.lock().get(&id).is_some_and(|m| m.health.as_deref() == Some(HEALTH_FILES_MISMATCH)) {
+            return Err(EngineError::new(
+                ErrorCode::Unsupported,
+                "Some files here are different. Choose what to do with them first.",
+            ));
+        }
         let dest = dest_dir.trim();
         if dest.is_empty() {
             return Err(EngineError::new(

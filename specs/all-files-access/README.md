@@ -80,6 +80,34 @@ stateDiagram-v2
 | `Skip`, `Replace` | `resolve_files` in `engine/add.rs`. |
 | `Remove` | `delete_unshared` in `engine/control.rs`. |
 
+`MoveFiles.tla` is a Move by the person: one file is renamed, one is copied, one was skipped at the add and is theirs. Another file can turn up at any free name at any moment, and the move can fail at the copy or at the switch.
+
+| Rule | What it says |
+|---|---|
+| `TheirsStay` | A file that isn't Maglev's is never written, moved or deleted. |
+| `OneWhole` | A whole copy of every moved file always exists. |
+| `Ended` | A move that ended well has all its files in the new folder. |
+| `Ends` | Every move ends. |
+
+| Config | What the design did | Result |
+|---|---|---|
+| `MoveOverwrites.cfg` | Looked at the new folder only once, before the move. | `TheirsStay` breaks: a file that turned up is replaced. |
+| `MoveRollsOver.cfg` | Put files back over whatever has the old name. | `TheirsStay` breaks. |
+| `MoveDeletesTarget.cfg` | Deleted what is at the new name after a failed copy. | `TheirsStay` breaks: the copy had never made it. |
+| `MoveTakesTheirs.cfg` | Moved every file with a name of the torrent. | `TheirsStay` breaks: the skipped file was the person's. |
+| `MoveWritesOn.cfg` | Let the torrent write at its old folder after a way back that was taken. | `TheirsStay` breaks: it downloads over the other file. |
+| `MoveFiles.cfg` | The design. | All rules hold. |
+
+| Action | Code |
+|---|---|
+| `Look` | `move_unshared` in `engine/storage.rs`, which also claims the names. |
+| `Rename`, `Create`, `Fill`, `Free`, `CopyFails` | `execute_moves` in `relocate.rs`. |
+| `Switch`, `SwitchFails` | `point_at_new_folder` in `engine/storage.rs`. |
+| `Back2`, `Back1` | `rollback` in `relocate.rs`. |
+| `GoesOn` | The end of `do_move` in `engine/storage.rs`. |
+
+A Move that Maglev's end cuts off leaves the files in two folders; the model leaves that out.
+
 A torrent from before there was a record gets one at the start (`recover` in `engine/not_ours.rs`). Its skipped files count as the person's, unless one was changed after the add and holds only what its neighbours' pieces have for it.
 
 | Action | Code |
