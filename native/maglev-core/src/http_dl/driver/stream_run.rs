@@ -24,6 +24,7 @@ use tokio::task::JoinError;
 use super::*;
 use crate::boost;
 use crate::http_dl::redirect::SendError;
+use crate::http_dl::rules::STALL_WINDOW;
 use crate::http_dl::sidecar::{StreamSide, TrackSide};
 use crate::http_dl::stream::fetch::{self, FetchFail, ReqCtx};
 use crate::http_dl::stream::{
@@ -141,6 +142,21 @@ impl Flight {
             _ => None,
         }
     }
+
+    /// Ends its request and waits until it has ended. A body that was all there by then is kept, with its place in the
+    /// `budget`; anything else is asked for again later, over Wi-Fi.
+    async fn stop(&mut self, budget: &stream::ByteBudget) {
+        if let Some(h) = self.handle.take() {
+            h.abort();
+            if let Ok(Ok(b)) = h.await {
+                self.result = Some(Ok(Ok(b)));
+                return;
+            }
+        }
+        self.result = None;
+        self.mobile = false;
+        budget.release(self.seq);
+    }
 }
 
 /// A lane of `n` that no open request of that network holds, so two requests never share one lane's connection (one
@@ -193,13 +209,7 @@ impl Window {
     /// cost the bytes that waited behind it.
     async fn give_back(&mut self, next: usize, budget: &stream::ByteBudget) {
         for f in self.0.iter_mut().filter(|f| !matches!(f.result, Some(Ok(Ok(_))))) {
-            if let Some(h) = f.handle.take() {
-                h.abort();
-                let _ = h.await;
-            }
-            f.result = None;
-            f.mobile = false;
-            budget.release(f.seq);
+            f.stop(budget).await;
         }
         if self.0.front().is_some_and(|f| f.seq > next) {
             budget.release(next);
@@ -241,6 +251,13 @@ struct StreamBoost {
     /// Kotlin keeps mobile data requested while this is held.
     want: Option<boost::Want>,
 }
+
+/// With no byte of the segment next to write for this long, no segment is fetched further ahead than there are chunks:
+/// on a full link, or at a server that shares one speed between all requests, the ones behind it may be what holds it up.
+const AHEAD_QUIET: Duration = Duration::from_secs(10);
+/// With none for this long, the requests further ahead than that end too. The stall rule would end every request at 40 s;
+/// this gives the segment next to write the link for a while before.
+const AHEAD_DROP: Duration = Duration::from_secs(25);
 
 /// Nothing starts on mobile data this long after a mobile fetch broke.
 const MOBILE_LOST_PAUSE: Duration = Duration::from_secs(5);
@@ -895,9 +912,12 @@ impl Downloads {
                     }
                     TrackEnd::Status(s, ra) => {
                         self.flush_stream_side(&c, &runs);
+                        let waiting_since = Instant::now();
                         if !self.handle_status(&id, s, ra).await {
                             return;
                         }
+                        // The wait was ours (`Retry-After`, or our own pause between tries), not silence.
+                        clock.excuse(waiting_since.elapsed(), Instant::now());
                     }
                     TrackEnd::Send(e) => {
                         self.flush_stream_side(&c, &runs);
@@ -1022,13 +1042,8 @@ impl Downloads {
             m.pause_until = Some(m.pause_until.unwrap_or(now).max(now + boost::lost_pause(MOBILE_LOST_PAUSE)));
         }
         if refused || !boost::enabled() {
-            for f in window.0.iter_mut().filter(|f| f.mobile) {
-                if let Some(h) = f.handle.take() {
-                    h.abort();
-                    let _ = h.await;
-                    f.mobile = false;
-                    budget.release(f.seq);
-                }
+            for f in window.0.iter_mut().filter(|f| f.mobile && f.handle.is_some()) {
+                f.stop(budget).await;
             }
         }
     }
@@ -1132,6 +1147,13 @@ impl Downloads {
 
         // When the stall rule last looked, or a segment was last written.
         let mut looked = Instant::now();
+        // When this run last wrote a segment.
+        let mut wrote: Option<Instant> = None;
+        // The segment next to write: how much of its body was there at the last look, and how much of it the stall clock
+        // has counted. Its bytes count as they come in, so a big segment on a slow link is not taken for a dead one.
+        let mut front_seen: Option<u64> = None;
+        let mut front_counted: u64 = 0;
+        let most = chunks.clamp(1, stream::MAX_IN_FLIGHT as u32) as usize;
 
         loop {
             if self.state_of(c.id) != Some(State::Downloading) {
@@ -1151,13 +1173,17 @@ impl Downloads {
                         break;
                     }
                     let Some(f) = window.0.iter_mut().rev().find(|f| open(f)) else { break };
-                    if let Some(h) = f.handle.take() {
-                        h.abort();
-                        let _ = h.await;
-                    }
-                    budget.release(f.seq);
+                    f.stop(budget).await;
                 }
             }
+            // Segments behind the next one to write are fetched ahead only while that one gets its bytes.
+            let quiet = clock.quiet(Instant::now());
+            if quiet >= AHEAD_DROP {
+                for f in window.0.iter_mut().filter(|f| !f.mobile).skip(most).filter(|f| f.handle.is_some()) {
+                    f.stop(budget).await;
+                }
+            }
+            let ahead = limit == 0 && self.global_down_bps().is_none() && quiet < AHEAD_QUIET;
             // Wi-Fi first: a segment that mobile data gave back, then the next new ones, as many as the setting allows
             // (the next to write is always started, or the track could never go on). Behind a segment that failed nothing
             // starts: the track ends there, and a server that refused one is not asked for more meanwhile.
@@ -1168,7 +1194,8 @@ impl Downloads {
                     continue;
                 }
                 let flying: Vec<u64> = window.0.iter().filter(|f| !f.mobile && f.handle.is_some()).map(|f| f.weight).collect();
-                if i != 0 && !stream::may_start(&flying, f.weight, chunks) {
+                let place = window.0.iter().take(i).filter(|f| !f.mobile).count();
+                if i != 0 && ((place >= most && !ahead) || !stream::may_start(&flying, f.weight, chunks)) {
                     break;
                 }
                 let seq = f.seq;
@@ -1177,7 +1204,6 @@ impl Downloads {
                 window.0[i].handle = Some(handle);
                 window.0[i].lane = l;
             }
-            let ahead = limit == 0 && self.global_down_bps().is_none();
             while failed.is_none() && next < total {
                 let weight = stream::segment_weight(items[next].range, biggest_seen);
                 let flying: Vec<u64> = window.0.iter().filter(|f| !f.mobile && f.handle.is_some()).map(|f| f.weight).collect();
@@ -1219,10 +1245,20 @@ impl Downloads {
             let Some(joined) = front.result.take() else {
                 // Any segment that arrives frees its request, so the loop goes round for it (and judges a mobile one).
                 let _ = tokio::time::timeout(slice, window.arrival()).await;
-                // The stall rule counts what is written, so it also looks while later segments go on arriving.
+                let got = budget.got(runs[ti].done);
+                let fresh = front_seen.replace(got).map_or(0, |seen| got.saturating_sub(seen));
+                if fresh > 0 {
+                    clock.on_bytes(Instant::now(), fresh);
+                    front_counted += fresh;
+                    self.update(c.id, |_, live| live.stalled = false);
+                }
+                // The stall rule counts the bytes of the segment next to write, so it also looks while later segments
+                // go on arriving. Bytes that are not written yet never forgive an earlier stall: a server that sends the
+                // same first half again and again would get tries without end.
                 if looked.elapsed() >= STALL_TICK {
                     looked = Instant::now();
-                    if self.stall_step(c.id, limit, clock) {
+                    let advanced = wrote.is_some_and(|t| t.elapsed() < STALL_WINDOW);
+                    if self.check_body_stall(c.id, limit, clock, advanced) {
                         self.flush_stream_side(c, runs);
                         return TrackEnd::Stalled;
                     }
@@ -1266,7 +1302,9 @@ impl Downloads {
 
             let slice = if c.tracks[ti].fmp4 { &data[..] } else { strip_ts_prefix(&data) };
             let len = slice.len() as u64;
-            clock.on_bytes(Instant::now(), len);
+            clock.on_bytes(Instant::now(), len.saturating_sub(front_counted));
+            front_seen = None;
+            front_counted = 0;
             // The session's limiter is shared with torrents (same code as `stream_body`).
             if let (Some(session), Some(bps)) = (self.session.as_ref(), self.global_down_bps()) {
                 let step_max = bps.get().min(16 * 1024) as usize;
@@ -1291,6 +1329,7 @@ impl Downloads {
             runs[ti].bytes += len;
             runs[ti].last_len = len;
             runs[ti].done += 1;
+            wrote = Some(Instant::now());
             // Written: its memory goes back to the segments waiting behind it.
             drop(data);
             budget.release(idx);
@@ -1393,6 +1432,28 @@ mod tests {
         w.0[0].handle = Some(open());
         w.0.push_back(flight(4, 2, false, Some(open())));
         assert_eq!(free_lane(&w, false, 3), 0);
+        drop(w);
+        rt.shutdown_background();
+    }
+
+    /// A track can stop (a stall, a broken connection) in the moment a later segment has arrived and nobody has
+    /// collected it yet. That one is there: it is kept, not fetched again.
+    #[test]
+    fn a_segment_that_had_just_arrived_when_the_track_stopped_is_kept() {
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+        let arrived = rt.spawn(async { Ok(vec![7u8; 3]) as Fetched });
+        while !arrived.is_finished() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let open = rt.spawn(std::future::pending::<Fetched>());
+        let flight = |seq, handle| Flight { seq, handle: Some(handle), weight: 1, mobile: false, result: None, lane: 0 };
+        let mut w = Window(VecDeque::from([flight(0, open), flight(1, arrived)]));
+        let budget = stream::ByteBudget::new(1024);
+        rt.block_on(w.give_back(0, &budget));
+        assert_eq!(w.0.len(), 2);
+        assert!(w.0.iter().all(|f| f.handle.is_none()));
+        assert_eq!(w.0[0].arrived(), None, "an open request ends and is asked for again");
+        assert_eq!(w.0[1].arrived(), Some(3), "the bytes that had arrived are gone");
         drop(w);
         rt.shutdown_background();
     }
@@ -1745,6 +1806,18 @@ mod tests {
         asked_behind_slow: AtomicUsize,
         /// The slow second segment then hangs up without an answer, the first time.
         slow_second_breaks: std::sync::atomic::AtomicBool,
+        /// Every body comes over one link (`one_link_answer`): 1 shares it fairly, 2 serves the first segment last.
+        one_link: AtomicUsize,
+        link: tokio::sync::Mutex<()>,
+        /// Bodies on that link, not counting the first segment's.
+        behind: AtomicUsize,
+    }
+
+    struct Behind(Arc<HlsStats>);
+    impl Drop for Behind {
+        fn drop(&mut self) {
+            self.0.behind.fetch_sub(1, Ordering::SeqCst);
+        }
     }
 
     struct WifiOne(Arc<HlsStats>);
@@ -1759,6 +1832,42 @@ mod tests {
         let mut v: Vec<u8> = (0..PIECE_LEN).map(|i| ((i * 7 + n * 13) & 0xff) as u8).collect();
         v[0] = TS_SYNC_BYTE;
         v
+    }
+
+    /// The segments of the one-link stream: the first is more than four times the size of the others.
+    fn link_piece(n: usize) -> Vec<u8> {
+        let len = if n == 0 { 640 * 1024 } else { 144 * 1024 };
+        let mut v: Vec<u8> = (0..len).map(|i| ((i * 7 + n * 13) & 0xff) as u8).collect();
+        v[0] = TS_SYNC_BYTE;
+        v
+    }
+
+    /// Every body goes over one link of 64 KiB/s whose connections take turns of 8 KiB. With `first_last` the first
+    /// segment gets no turn while any other body is on its way.
+    async fn one_link_answer(mut sock: TcpStream, st: Arc<HlsStats>, n: usize, first_last: bool) -> std::io::Result<()> {
+        let body = link_piece(n);
+        let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: video/mp2t\r\nConnection: close\r\n\r\n", body.len());
+        sock.write_all(head.as_bytes()).await?;
+        let waits = n == 0 && first_last;
+        let _behind = (n != 0).then(|| {
+            st.behind.fetch_add(1, Ordering::SeqCst);
+            Behind(st.clone())
+        });
+        if waits {
+            // The requests that start together are all in by then.
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        for part in body.chunks(8 * 1024) {
+            while waits && st.behind.load(Ordering::SeqCst) > 0 {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            {
+                let _turn = st.link.lock().await;
+                tokio::time::sleep(Duration::from_millis(125)).await;
+            }
+            sock.write_all(part).await?;
+        }
+        sock.shutdown().await
     }
 
     async fn hls_answer(mut sock: TcpStream, st: Arc<HlsStats>, refuse_mobile: bool) -> std::io::Result<()> {
@@ -1787,6 +1896,10 @@ mod tests {
         }
         let n: usize = path.trim_start_matches("/seg").trim_end_matches(".ts").parse().unwrap_or(0);
         st.nets.lock().push((path.clone(), mobile));
+        let one_link = st.one_link.load(Ordering::SeqCst);
+        if one_link > 0 {
+            return one_link_answer(sock, st, n, one_link == 2).await;
+        }
         if refuse_mobile && mobile {
             // Refused late, after the first two Wi-Fi segments were written and two more began behind it: the
             // segment it gives back is then the next to write while both of those are still open.
@@ -1961,6 +2074,51 @@ mod tests {
         assert_eq!(paths.iter().filter(|q| *q == "/seg1.ts").count(), 2, "{paths:?}");
     }
 
+    /// The only download's snapshot once it is finished. There is no Kotlin here to rewrap it, so it ends as `.ts`.
+    async fn stream_finished(m: &Arc<Downloads>, within: Duration) -> Value {
+        let t0 = Instant::now();
+        loop {
+            let cur = m.snapshots().first().cloned().unwrap_or(Value::Null);
+            if cur["state"] == "finished" {
+                return cur;
+            }
+            if cur["state"] == "verifying" && cur["mux_needed"] == true {
+                m.finish_mux(cur["id"].as_str().unwrap(), false, None).unwrap();
+                continue;
+            }
+            assert!(cur["state"] != "error", "stream failed: {cur}");
+            assert!(t0.elapsed() < within, "timed out: {cur}");
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        }
+    }
+
+    /// The segment next to write is a big one, and the ones behind it take the link: a fair share of it, so its bytes
+    /// need a minute, or all of it, so it gets none until they are done. The stall rule gives up after 40 s without a
+    /// written byte, which would throw away the big segment and every half-fetched one. Neither may happen: each segment
+    /// is asked for once. (The whole stream takes about 62 s on this link in any order.)
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_big_segment_next_to_write_is_never_cut_for_the_ones_behind_it() {
+        let one = |mode: usize| async move {
+            let d = dir(&format!("hls-one-link-{mode}"));
+            let (port, stats) = serve_hls(false).await;
+            stats.one_link.store(mode, Ordering::SeqCst);
+            let m = Downloads::build(tokio::runtime::Handle::current(), None, &d, &d, None, vec![]);
+            let opts = r#"{"stream":{"kind":"hls","variantId":"v0"},"stream_chunks":6}"#;
+            m.add(&format!("http://127.0.0.1:{port}/index.m3u8"), opts).unwrap();
+            let snap = stream_finished(&m, Duration::from_secs(180)).await;
+            let want: Vec<u8> = (0..PIECES).flat_map(link_piece).collect();
+            assert!(std::fs::read(d.join(snap["name"].as_str().unwrap())).unwrap() == want, "mode {mode}: wrong bytes");
+            let mut asked: Vec<String> = stats.nets.lock().iter().map(|(p, _)| p.clone()).collect();
+            assert_eq!(asked.iter().filter(|p| *p == "/seg0.ts").count(), 1, "mode {mode}: the first segment was cut: {asked:?}");
+            let total = asked.len();
+            asked.sort();
+            asked.dedup();
+            assert_eq!((asked.len(), total), (PIECES, PIECES), "mode {mode}: segments were fetched twice");
+            let _ = std::fs::remove_dir_all(&d);
+        };
+        tokio::join!(one(1), one(2));
+    }
+
     /// Downloads the test stream, four segments at once, with a slow second one. Returns every segment asked for.
     async fn slow_second(tag: &str, breaks: bool) -> Vec<String> {
         let _g = crate::boost::test_lock();
@@ -1972,20 +2130,7 @@ mod tests {
         let m = Downloads::build(tokio::runtime::Handle::current(), None, &d, &d, None, vec![]);
         let opts = r#"{"stream":{"kind":"hls","variantId":"v0"},"stream_chunks":4}"#;
         m.add(&format!("http://127.0.0.1:{port}/index.m3u8"), opts).unwrap();
-        let t0 = Instant::now();
-        let snap = loop {
-            let cur = m.snapshots().first().cloned().unwrap_or(Value::Null);
-            if cur["state"] == "finished" {
-                break cur;
-            }
-            if cur["state"] == "verifying" && cur["mux_needed"] == true {
-                m.finish_mux(cur["id"].as_str().unwrap(), false, None).unwrap();
-                continue;
-            }
-            assert!(cur["state"] != "error", "stream failed: {cur}");
-            assert!(t0.elapsed() < Duration::from_secs(60), "timed out: {cur}");
-            tokio::time::sleep(Duration::from_millis(15)).await;
-        };
+        let snap = stream_finished(&m, Duration::from_secs(60)).await;
         assert_eq!(std::fs::read(d.join(snap["name"].as_str().unwrap())).unwrap(), whole_stream());
         assert!(stats.wifi_max.load(Ordering::SeqCst) <= 4, "more requests open than the setting");
         // The first, the slow second, and more than the three that fit beside it.

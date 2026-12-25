@@ -115,6 +115,8 @@ struct BudgetSeg {
     size: Option<u64>,
     /// What it took; 0 until its body may be read.
     held: u64,
+    /// The bytes of its body that have come in so far.
+    got: u64,
 }
 
 impl BudgetSeg {
@@ -134,7 +136,7 @@ impl ByteBudget {
 
     /// Segment `seq` is about to be requested; `size` when its range states it. Segments are opened in order.
     pub fn open(&self, seq: usize, size: Option<u64>) {
-        self.segs.lock().insert(seq, BudgetSeg { size, held: 0 });
+        self.segs.lock().insert(seq, BudgetSeg { size, ..Default::default() });
     }
 
     /// Takes `bytes` for segment `seq` if the rule above allows it now.
@@ -168,6 +170,18 @@ impl ByteBudget {
             }
             freed.await;
         }
+    }
+
+    /// `bytes` more of segment `seq`'s body have come in.
+    pub fn came(&self, seq: usize, bytes: u64) {
+        if let Some(s) = self.segs.lock().get_mut(&seq) {
+            s.got += bytes;
+        }
+    }
+
+    /// How much of segment `seq`'s body has come in, 0 before its request.
+    pub fn got(&self, seq: usize) -> u64 {
+        self.segs.lock().get(&seq).map_or(0, |s| s.got)
     }
 
     /// Segment `seq` was written (or dropped): its bytes are free.

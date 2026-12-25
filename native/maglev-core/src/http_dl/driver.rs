@@ -263,6 +263,9 @@ fn bytes_auth(live: &Live) -> Option<&(String, String)> {
 struct Inner {
     records: BTreeMap<String, DlRecord>,
     live: HashMap<String, Live>,
+    /// The engine is shutting down. From here on a running download without a task was stopped by `shutdown` and has
+    /// not crashed, and nothing starts. `specs/sidecar-flush/ShutdownPass.tla` models this.
+    closing: bool,
 }
 
 #[derive(Serialize, Deserialize, Default)]

@@ -301,8 +301,9 @@ impl Downloads {
         self.session.as_ref().and_then(|s| s.ratelimits.get_download_bps())
     }
 
+    /// Never while the engine shuts down: what starts then would be stopped by nobody.
     pub(super) fn has_free_slot(&self, inner: &Inner) -> bool {
-        slot_free(Self::active_count(inner), self.max_active.load(Ordering::Relaxed))
+        !inner.closing && slot_free(Self::active_count(inner), self.max_active.load(Ordering::Relaxed))
     }
 
     pub fn set_proxy(&self, proxy: Option<String>) {
