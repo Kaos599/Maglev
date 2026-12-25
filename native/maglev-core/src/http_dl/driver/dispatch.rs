@@ -442,11 +442,15 @@ impl Downloads {
                 me.run_probe(id).await;
                 return;
             }
-            me.clone().transfer(id).await;
+            me.clone().transfer(id.clone()).await;
             drop(held);
             // Its slot is free now, so the next waiting download starts here and not at the engine's next pass, up to a
-            // second later. On the blocking pool, like that pass, which reads the free space.
-            tokio::task::spawn_blocking(move || me.pump());
+            // second later. On the blocking pool, like that pass, which reads the free space. Not after storage stopped
+            // this one: a pass lets it go as soon as the free space looks fine, also when a write or a sync has just
+            // failed, and it would stop and start again without a break.
+            if me.state_of(&id) != Some(State::Paused(PauseReason::Storage)) {
+                tokio::task::spawn_blocking(move || me.pump());
+            }
         });
         if let Some(old) = live.task.replace(jh) {
             old.abort();
