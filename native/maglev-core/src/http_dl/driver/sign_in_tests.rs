@@ -513,28 +513,173 @@ async fn a_check_met_while_it_runs_with_a_saved_password_leaves_the_sign_in() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_check_met_while_it_runs_still_offers_the_page_where_that_is_a_way_on() {
-    let dir = tmpdir("run-page-way");
-    let (port, _, asks) = changing_site(Duration::ZERO).await;
-    let (d, id) = waiting(port, &dir, r#"{"segments":1}"#).await;
-    d.update(&id, |r, _| r.resume_paused = true);
-    answer(&d, &id, port, PASSWORD).await.unwrap();
-    wait_for(&d, &id, State::Paused(PauseReason::User)).await;
-    *asks.lock() = Asks::ClosedCheck;
-    d.resume(&id).unwrap();
-    wait_for(&d, &id, State::NeedsLink).await;
-    assert_eq!(stopped_by(&d), "SITE_CHECK");
-    assert_eq!(offers(&d, &id).0, json!("open"));
-    let _ = std::fs::remove_dir_all(&dir);
+    // The taken password stands in for the user name in the second link, so the browser's session can go with it from then on.
+    for (tag, own) in [("run-page-way", ""), ("run-name-way", "bob:x@")] {
+        let dir = tmpdir(tag);
+        let (port, _, asks) = changing_site(Duration::ZERO).await;
+        let d = opened(&dir);
+        let id = d.add(&format!("http://{own}127.0.0.1:{port}/a.bin"), r#"{"segments":1}"#).unwrap().id;
+        wait_for(&d, &id, State::NeedsLink).await;
+        d.update(&id, |r, _| r.resume_paused = true);
+        answer(&d, &id, port, PASSWORD).await.unwrap();
+        wait_for(&d, &id, State::Paused(PauseReason::User)).await;
+        *asks.lock() = Asks::ClosedCheck;
+        d.resume(&id).unwrap();
+        wait_for(&d, &id, State::NeedsLink).await;
+        assert_eq!(stopped_by(&d), "SITE_CHECK", "{tag}");
+        assert_eq!(offers(&d, &id).0, json!("open"), "{tag}");
+        // After the check the session meets the sign-in, and the saved name is there again.
+        *asks.lock() = Asks::Area("Media");
+        let session = r#"{"session":true,"session_tap":true,"session_open":"one","headers":{"Cookie":"sid=1"}}"#;
+        assert_eq!(d.refresh_url(&id, "", session).await.unwrap_err().code, ErrorCode::AuthRequired, "{tag}");
+        assert_eq!(shown(&d, &id), (json!("AUTH_REQUIRED"), json!(401), (Value::Null, true)), "{tag}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+fn opened(dir: &Path) -> Arc<Downloads> {
+    Downloads::build(tokio::runtime::Handle::current(), None, dir, dir, None, Vec::new())
+}
+
+/// Maglev closed and started again: what was in memory only is gone.
+fn reopened(d: Arc<Downloads>, dir: &Path) -> Arc<Downloads> {
+    d.save();
+    d.shutdown();
+    drop(d);
+    opened(dir)
+}
+
+/// The error's code and status, and what is offered.
+fn shown(d: &Arc<Downloads>, id: &str) -> (Value, Value, (Value, bool)) {
+    let error = d.snapshots()[0]["error"].clone();
+    (error["code"].clone(), error["http_status"].clone(), offers(d, id))
+}
+
+/// Downloads that lose something to a restart, though their link stays whole: a private tab's cookie, the link's own user
+/// name, and a cookie of the normal browser.
+const LOSES: [(&str, &str, &str); 3] = [
+    ("private", "", r#"{"segments":1,"private_tab":true,"headers":{"Cookie":"sid=1"}}"#),
+    ("name", "bob:x@", r#"{"segments":1}"#),
+    ("cookie", "", r#"{"segments":1,"headers":{"Cookie":"sid=1"}}"#),
+];
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_restart_keeps_the_sign_in_that_the_site_asked_for() {
+    for (tag, own, options) in LOSES {
+        let dir = tmpdir(&format!("kept-over-{tag}"));
+        let (port, seen) = site(Duration::ZERO).await;
+        let d = opened(&dir);
+        let id = d.add(&format!("http://{own}127.0.0.1:{port}/a.bin"), options).unwrap().id;
+        wait_for(&d, &id, State::NeedsLink).await;
+        assert_eq!(shown(&d, &id), (json!("AUTH_REQUIRED"), json!(401), (Value::Null, true)), "{tag}");
+        let asked = seen.lock().len();
+        let d = reopened(d, &dir);
+        assert_eq!(shown(&d, &id), (json!("AUTH_REQUIRED"), json!(401), (Value::Null, true)), "{tag}");
+        assert_eq!(seen.lock().len(), asked, "{tag}: a restart asks nobody");
+        assert_eq!(d.sign_in_asking(&id).await.unwrap(), None, "{tag}");
+        answer(&d, &id, port, PASSWORD).await.unwrap();
+        wait_for(&d, &id, State::Finished).await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_same_link_brings_the_sign_in_back_after_a_restart() {
+    for (tag, own, options) in LOSES {
+        let dir = tmpdir(&format!("lost-{tag}"));
+        let (port, seen, asks) = changing_site(Duration::ZERO).await;
+        let link = format!("http://{own}127.0.0.1:{port}/a.bin");
+        let d = opened(&dir);
+        let id = d.add(&link, options).unwrap().id;
+        wait_for(&d, &id, State::NeedsLink).await;
+        d.update(&id, |r, _| r.resume_paused = true);
+        answer(&d, &id, port, PASSWORD).await.unwrap();
+        wait_for(&d, &id, State::Paused(PauseReason::User)).await;
+        let d = reopened(d, &dir);
+        assert_eq!(d.state_of(&id), Some(State::NeedsLink), "{tag}");
+        let lost = shown(&d, &id);
+        assert_eq!((lost.0.clone(), lost.1.clone()), (json!("AUTH_REQUIRED"), Value::Null), "{tag}: no 401 says so");
+        let before = sent(&seen);
+        // A check says nothing about the sign-in, and another link nothing about this one.
+        *asks.lock() = Asks::ClosedCheck;
+        assert_eq!(d.refresh_url(&id, &link, "{}").await.unwrap_err().code, ErrorCode::SiteCheck, "{tag}");
+        assert_eq!(shown(&d, &id), lost, "{tag}");
+        *asks.lock() = Asks::Area("Media");
+        assert_eq!(d.refresh_url(&id, &format!("{link}?b=2"), "{}").await.unwrap_err().code, ErrorCode::AuthRequired, "{tag}");
+        assert_eq!(shown(&d, &id), lost, "{tag}");
+        // Given twice, it is the same wait.
+        for _ in 0..2 {
+            assert_eq!(d.refresh_url(&id, &link, "{}").await.unwrap_err().code, ErrorCode::AuthRequired, "{tag}");
+            assert_eq!(shown(&d, &id), (json!("AUTH_REQUIRED"), json!(401), (Value::Null, true)), "{tag}");
+        }
+        assert_eq!(sent(&seen), before, "{tag}: no password without a tap");
+        answer(&d, &id, port, PASSWORD).await.unwrap();
+        // You had paused it.
+        wait_for(&d, &id, State::Paused(PauseReason::User)).await;
+        d.resume(&id).unwrap();
+        wait_for(&d, &id, State::Finished).await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_link_cut_by_a_restart_is_known_again_when_the_whole_one_is_given() {
+    const SECRET: &str = "Kx9MothSecret";
+    const FRESH: &str = "Zt4KilnFresh";
+    let private = LOSES[0].2;
+    // What stopped it first, and how it waits after the restart. The third is one whose link the phone keeps, but couldn't
+    // give back.
+    for (tag, options, first, code, given) in [
+        ("cut-check", private, Asks::ClosedCheck, "SITE_CHECK", SECRET),
+        ("cut-asked", private, Asks::Area("Media"), "AUTH_REQUIRED", FRESH),
+        ("cut-kept", r#"{"segments":1}"#, Asks::Area("Media"), "LINK_EXPIRED", SECRET),
+        ("cut-refused", private, Asks::Closed, "AUTH_REQUIRED", SECRET),
+    ] {
+        let dir = tmpdir(tag);
+        let (port, seen, asks) = changing_site(Duration::ZERO).await;
+        *asks.lock() = first;
+        let bare = format!("http://127.0.0.1:{port}/a.bin");
+        let d = opened(&dir);
+        let id = d.add(&format!("{bare}?id=1&token={SECRET}"), options).unwrap().id;
+        wait_for(&d, &id, State::NeedsLink).await;
+        let d = reopened(d, &dir);
+        let now = || (shown(&d, &id), d.update(&id, |r, _| (r.url.clone(), r.link_cut)).unwrap());
+        let before = now();
+        assert_eq!((before.0 .0.clone(), before.1.clone()), (json!(code), (bare.clone(), true)), "{tag}");
+        assert_ne!(before.0 .1, json!(401), "{tag}: nobody is asked about a cut link");
+        *asks.lock() = Asks::Area("Media");
+        let whole = format!("{bare}?id=1&token={given}");
+        // Another file, more or less in the query, or the cut link itself.
+        for other in [format!("?id=2&token={SECRET}"), format!("?id=1&token={SECRET}&part=2"), format!("?token={SECRET}"), "?id=1".into(), String::new()] {
+            assert_eq!(d.refresh_url(&id, &format!("{bare}{other}"), "{}").await.unwrap_err().code, ErrorCode::AuthRequired, "{tag} {other}");
+            assert_eq!(now(), before, "{tag} {other}");
+        }
+        // One that Kotlin gives back is no link you gave.
+        assert!(d.refresh_url(&id, &whole, r#"{"kept_link":true}"#).await.is_err(), "{tag}");
+        assert_eq!(now(), before, "{tag}");
+        assert_eq!(d.refresh_url(&id, &whole, "{}").await.unwrap_err().code, ErrorCode::AuthRequired, "{tag}");
+        assert_eq!(now(), ((json!("AUTH_REQUIRED"), json!(401), (Value::Null, true)), (whole.clone(), false)), "{tag}");
+        // The secret is in memory only, but for the link that the phone keeps in its encrypted store.
+        let written = std::fs::read_to_string(dir.join(STORE_FILE)).unwrap() + &Value::from(d.snapshots()).to_string();
+        assert!(!written.contains(SECRET) && !written.contains(FRESH), "{tag}");
+        let links = d.kept_links_since(-1)["links"].clone();
+        assert_eq!(links, if code == "LINK_EXPIRED" { json!({ (id.as_str()): whole }) } else { json!({}) }, "{tag}");
+        assert_eq!(sent(&seen), 0, "{tag}");
+        answer(&d, &id, port, PASSWORD).await.unwrap();
+        wait_for(&d, &id, State::Finished).await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_check_met_first_gives_way_to_the_sign_in_with_the_same_link() {
     // From a private tab, and with a user name of its own in the link.
-    // The last: a refusal that nothing marks as a check.
+    // The last two: a refusal that nothing marks as a check. With a user name in the link, that name may be the reason.
     for (tag, own, options, now, code) in [
         ("first-private", "", r#"{"segments":1,"private_tab":true}"#, Asks::ClosedCheck, "SITE_CHECK"),
         ("first-name", "bob:x@", r#"{"segments":1}"#, Asks::ClosedCheck, "SITE_CHECK"),
         ("first-refused", "", r#"{"segments":1,"private_tab":true}"#, Asks::Closed, "LINK_REFUSED"),
+        ("first-name-refused", "bob:x@", r#"{"segments":1}"#, Asks::Closed, "AUTH_REQUIRED"),
     ] {
         let dir = tmpdir(tag);
         let (port, seen, asks) = changing_site(Duration::ZERO).await;
@@ -543,14 +688,15 @@ async fn a_check_met_first_gives_way_to_the_sign_in_with_the_same_link() {
         let link = format!("http://{own}127.0.0.1:{port}/a.bin");
         let id = d.add(&link, options).unwrap().id;
         wait_for(&d, &id, State::NeedsLink).await;
-        assert_eq!((stopped_by(&d), offers(&d, &id)), (json!(code), (Value::Null, false)), "{tag}");
+        let first = shown(&d, &id);
+        assert_eq!(first, (json!(code), json!(403), (Value::Null, false)), "{tag}");
         // The check is still there.
         assert_eq!(d.refresh_url(&id, &link, "{}").await.unwrap_err().code.as_str(), code, "{tag}");
-        assert_eq!(stopped_by(&d), code, "{tag}");
+        assert_eq!(shown(&d, &id), first, "{tag}");
         *asks.lock() = Asks::Area("Media");
         // Another link says nothing about this one.
         assert_eq!(d.refresh_url(&id, &format!("{link}?b"), "{}").await.unwrap_err().code, ErrorCode::AuthRequired, "{tag}");
-        assert_eq!(stopped_by(&d), code, "{tag}");
+        assert_eq!(shown(&d, &id), first, "{tag}");
         assert_eq!(d.refresh_url(&id, &link, "{}").await.unwrap_err().code, ErrorCode::AuthRequired, "{tag}");
         assert_eq!((stopped_by(&d), d.snapshots()[0]["error"]["http_status"].clone()), (json!("AUTH_REQUIRED"), json!(401)), "{tag}");
         assert_eq!(offers(&d, &id), (Value::Null, true), "{tag}");
