@@ -1,6 +1,8 @@
 package com.maglev.engine.browser.passwords.page
 
 import com.maglev.engine.browser.passwords.Secret
+import com.maglev.engine.browser.passwords.SentForm
+import com.maglev.engine.browser.passwords.Spot
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -8,6 +10,9 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.coroutines.Continuation
+import kotlin.coroutines.EmptyCoroutineContext
+import kotlin.coroutines.startCoroutine
 
 /** The steps are those of specs/password-capture. Passwords here are made up. */
 class PasswordPageTest {
@@ -19,26 +24,29 @@ class PasswordPageTest {
         val events = mutableListOf<Map<String, Any?>>()
         val forms = mutableListOf<SentForm>()
         val timers = mutableListOf<() -> Unit>()
-        var box: PageBox? = null
+        var box: Spot? = null
         var names: Map<String, Any?>? = mapOf("fillId" to "f_1")
-        var wants = true
         var loads = 0
         var clock = 0L
-        val page = PasswordPage<String>({ this }, { c, m -> posted += c to m }, { ms, run -> if (ms == 0L) run() else timers.add(run) }, { events += it }, { loads }, { clock })
+        var empty = 0
+        val page = PasswordPage<String>(
+            this, { c, m -> posted += c to m }, { ms, run -> if (ms == 0L) run() else timers.add(run) },
+            { events += it }, { empty++ }, { loads }, { clock },
+        )
 
-        override fun wantsTyped(origin: String) = wants
-        override fun pageStarted(tab: Any, origin: String?) { said += "page $origin" }
-        override fun named(tab: Any, origin: String, username: String) { said += "named $origin $username" }
-        override fun sent(tab: Any, form: SentForm) { forms += form; said += if (form.fresh) "new" else "sent" }
-        override fun accepted(tab: Any) { said += "in" }
-        override fun refused(tab: Any) { said += "no" }
-        override fun boxShown(tab: Any, box: PageBox, names: (Map<String, Any?>?) -> Unit) { this.box = box; names(this.names) }
-        override fun boxLeft(tab: Any) { box = null }
+        override fun pageChanged(tab: Int) { box = null; said += "page" }
+        override fun named(tab: Int, page: String, username: String) { said += "named $page $username" }
+        override fun sent(form: SentForm) { forms += form; said += if (form.isNew) "new" else "sent" }
+        override fun accepted(tab: Int) { said += "in" }
+        override fun refused(tab: Int) { said += "no" }
+        override fun boxShown(spot: Spot, names: (Map<String, Any?>?) -> Unit) { box = spot; names(this.names) }
+        override fun boxGone(tab: Int) { box = null }
+        override fun closed(tab: Int) { said += "closed" }
 
         fun says(doc: String, message: String, origin: String = "https://shop.example", main: Boolean = true) = page.message(doc, origin, main, message)
         /** A page starts and says hello. */
         fun opens(doc: String, url: String = "https://shop.example/login", maglev: Boolean = true, private: Boolean = false) {
-            page.started(url, maglev, private)
+            page.started(maglev, private)
             says(doc, HI, url.substringBefore("/login"))
         }
         fun last(type: String) = posted.map { JSONObject(it.second) }.lastOrNull { it.getString("t") == type }
@@ -50,6 +58,7 @@ class PasswordPageTest {
         const val NEW = """{"t":"sent","k":"new","u":"anna","p":"made-up-1"}"""
         const val IN = """{"t":"in"}"""
         const val NO = """{"t":"no"}"""
+        const val BLUR = """{"t":"blur"}"""
         const val BOX = """{"t":"box","n":1,"p":true,"u":true}"""
     }
 
@@ -66,7 +75,7 @@ class PasswordPageTest {
         t.says("b", IN, "https://my.example")
         assertEquals(listOf("sent", "in"), t.outcomes())
         // The address is the one it was typed on.
-        assertEquals(shop, t.forms.single().origin)
+        assertEquals(shop, t.forms.single().page)
         assertEquals("made-up-1", t.forms.single().password.text())
     }
 
@@ -116,7 +125,7 @@ class PasswordPageTest {
         val t = Tab()
         t.opens("a")
         t.says("a", SENT)
-        t.page.started("$shop/home", true, false)
+        t.page.started(true, false)
         assertEquals("a" to PasswordPage.WHO, t.posted.last())
         t.says("a", HI)
         assertFalse(t.last("go")!!.getBoolean("watch"))
@@ -128,11 +137,11 @@ class PasswordPageTest {
         val t = Tab()
         t.opens("a")
         t.says("b", HI)
-        t.page.started("$shop/next", false, false)
+        t.page.started(false, false)
         assertEquals("b" to PasswordPage.STOP, t.posted.last())
         t.says("b", BOX)
         assertNull(t.box)
-        t.page.started("$shop/next", true, false)
+        t.page.started(true, false)
         t.says("b", HI)
         t.says("b", BOX)
         assertNotNull(t.box)
@@ -150,15 +159,6 @@ class PasswordPageTest {
         assertNotNull(t.box)
     }
 
-    @Test fun aSiteOnTheNeverListKeepsItsTextInThePage() {
-        val t = Tab()
-        t.wants = false
-        t.opens("a")
-        assertFalse(t.last("go")!!.getBoolean("save"))
-        t.says("a", SENT)
-        assertEquals(emptyList<String>(), t.outcomes())
-    }
-
     @Test fun framesHttpAndOldDocumentsAreNotHeard() {
         val t = Tab()
         t.opens("a")
@@ -168,11 +168,10 @@ class PasswordPageTest {
         t.says("a", SENT, main = false)
         assertEquals(emptyList<String>(), t.outcomes())
         val plain = Tab()
-        plain.page.started("http://shop.example/", true, false)
+        plain.page.started(true, false)
         plain.says("a", HI, "http://shop.example")
         plain.says("b", HI, "null")
         assertEquals(emptyList<Pair<String, String>>(), plain.posted)
-        assertEquals("page null", plain.said.single())
     }
 
     @Test fun thePhonesAppInChargeMeansSilence() {
@@ -203,17 +202,36 @@ class PasswordPageTest {
         t.names = null
         t.opens("a")
         t.says("a", BOX)
-        t.says("a", """{"t":"blur"}""")
+        t.says("a", BLUR)
         assertEquals(emptyList<Any>(), t.events)
+        assertEquals(1, t.empty)
         t.names = mapOf("fillId" to "f_2")
         t.says("a", BOX)
-        t.says("a", """{"t":"blur"}""")
+        t.says("a", BLUR)
         assertEquals(listOf(mapOf("fillId" to "f_2"), mapOf("fillId" to null)), t.events)
+        assertEquals(1, t.empty)
     }
 
-    private fun Tab.fill(b: PageBox = box!!, password: String? = "made-up-2"): MutableList<Boolean> {
+    @Test fun namesThatComeAfterTheBoxLostTheFocusAreDropped() {
+        val t = Tab()
+        var late: ((Map<String, Any?>?) -> Unit)? = null
+        val slow = object : PageDesk by t {
+            override fun boxShown(spot: Spot, names: (Map<String, Any?>?) -> Unit) { late = names }
+        }
+        val page = PasswordPage<String>(slow, { _, _ -> }, { ms, run -> if (ms == 0L) run() }, { t.events += it }, { t.empty++ }, { 0 }, { 0L })
+        page.started(true, false)
+        page.message("a", shop, true, HI)
+        page.message("a", shop, true, BOX)
+        page.message("a", shop, true, BLUR)
+        late!!(mapOf("fillId" to "f_1"))
+        assertEquals(emptyList<Any>(), t.events)
+    }
+
+    /** Runs the fill the way the desk does and collects what it returns. */
+    private fun Tab.fill(spot: Spot = box!!): MutableList<Boolean> {
         val done = mutableListOf<Boolean>()
-        b.fill("anna", password?.let { Secret(it) }) { done += it }
+        val run: suspend () -> Boolean = { spot.fill("anna", Secret("made-up-2")) }
+        run.startCoroutine(Continuation(EmptyCoroutineContext) { done += it.getOrThrow() })
         return done
     }
 
@@ -228,19 +246,36 @@ class PasswordPageTest {
         assertEquals("fill", m.getString("t"))
         assertEquals(1, m.getInt("n"))
         assertEquals("made-up-2", m.getString("p"))
-        t.says("a", """{"t":"filled","k":${m.getInt("k") + 1},"ok":true}""")
+        val number = m.getInt("k")
+        t.says("a", JSONObject().put("t", "filled").put("k", number + 1).put("ok", true).toString())
         assertEquals(emptyList<Boolean>(), done)
-        t.says("a", """{"t":"filled","k":${m.getInt("k")},"ok":true}""")
+        t.says("a", JSONObject().put("t", "filled").put("k", number).put("ok", true).toString())
         t.timers.forEach { it() }
         assertEquals(listOf(true), done)
     }
 
+    /** Maglev's prompt, its list and its question take the focus from the page, and the page is asked again when it is back. */
+    @Test fun theUnlockIsNotLeavingThePage() {
+        val t = Tab()
+        t.opens("a")
+        t.says("a", BOX)
+        val tapped = t.box!!
+        t.says("a", BLUR)
+        t.page.shown()
+        t.says("a", HI)
+        t.says("a", BOX)
+        assertTrue(tapped.same(t.box!!))
+        t.says("a", BLUR)
+        t.fill(tapped)
+        assertEquals("made-up-2", t.last("fill")!!.getString("p"))
+    }
+
     @Test fun nothingIsPostedWhenThePageOrTheBoxIsAnother() {
         val changes = listOf<(Tab) -> Unit>(
-            { it.page.started("https://shop.example/login", true, false) },
+            { it.page.started(true, false) },
             { it.opens("b") },
+            { it.opens("b"); it.says("b", BOX) },
             { it.says("a", """{"t":"box","n":2,"p":true,"u":true}""") },
-            { it.says("a", """{"t":"blur"}""") },
             { it.page.hidden() },
             { it.page.stop() },
             { it.page.gone() },
@@ -250,21 +285,19 @@ class PasswordPageTest {
             t.opens("a")
             t.says("a", BOX)
             val tapped = t.box!!
-            assertTrue(tapped.alive)
             change(t)
-            assertFalse("change $i", tapped.alive)
-            assertEquals(listOf(false), t.fill(tapped))
+            assertTrue("change $i", t.box?.same(tapped) != true)
+            assertEquals("change $i", listOf(false), t.fill(tapped))
             assertNull("change $i", t.last("fill"))
         }
     }
 
-    @Test fun aNameAloneNeverGetsAPassword() {
+    @Test fun thePageThatAsksForTheNameFirstGetsNoPassword() {
         val t = Tab()
         t.opens("a")
         t.says("a", """{"t":"box","n":1,"p":false,"u":true}""")
-        assertFalse(t.box!!.takesPassword)
-        assertEquals(listOf(false), t.fill())
-        t.fill(password = null)
+        t.fill()
+        assertEquals("anna", t.last("fill")!!.getString("u"))
         assertFalse(t.last("fill")!!.has("p"))
     }
 

@@ -9,6 +9,7 @@ import android.os.Build
 import com.maglev.engine.appicon.AppIconManager
 import com.maglev.engine.browser.filters.FilterStore
 import com.maglev.engine.browser.passwords.Passwords
+import com.maglev.engine.browser.passwords.page.PasswordPageLink
 import com.maglev.engine.browser.BrowserData
 import com.maglev.engine.browser.PrivateProfiles
 import com.maglev.engine.share.LinkSignIn
@@ -253,6 +254,7 @@ class MaglevEngineModule : Module() {
             FilterStore.listener = { body -> sendEvent("onFilterStatus", body) }
             Passwords.emitter = { name, body -> sendEvent(name, body) }
             Passwords.activity = { appContext.currentActivity }
+            Passwords.pagesWork = { PasswordPageLink.supported() }
             // Not on a phone without a WebView (no browser to block for), nor with little memory: there it loads when the
             // browser first opens.
             context?.let { FilterStore.warmAtStart(it) }
@@ -1046,7 +1048,7 @@ class MaglevEngineModule : Module() {
     /** The browser view. */
     private fun ModuleDefinitionBuilder.browserViewFunctions() {
         View(MaglevBrowserView::class) {
-            Events("onPage", "onFound", "onPlayingMedia", "onBlockedCount", "onHttpAuth", "onPasswordFill", "onDownloadRequest", "onMagnet", "onRefused", "onCrashed", "onPageNote",
+            Events("onPage", "onFound", "onPlayingMedia", "onBlockedCount", "onHttpAuth", "onPasswordFill", "onPasswordCharge", "onDownloadRequest", "onMagnet", "onRefused", "onCrashed", "onPageNote",
                 "onNewWindow", "onPopupRequest", "onPopupBlocked", "onLongPress", "onFindResult", "onMediaHit",
                 "onReloadState", "onBlockedPage", "onLoadError", "onNoWebView")
 

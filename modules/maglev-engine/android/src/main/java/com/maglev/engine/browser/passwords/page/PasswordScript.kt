@@ -211,7 +211,7 @@ internal object PasswordScript {
 
     // ---- State ----
     var off = true, save = false, typed = new WeakMap(), roots = new WeakSet();
-    var shown = null, count = 0, focusTimer = 0;
+    var shown = null, last = null, count = 0, focusTimer = 0;
     var before = null, press = null, lastName = '', lastSent = '', lastNew = '', sentAt = 0;
     var watch = null, budget = {};
 
@@ -239,6 +239,8 @@ internal object PasswordScript {
       return r.score >= 50 && LOGIN.test(formWords(scope) + ' | ' + plain(w.location.pathname)) && !SIGNUP.test(formWords(scope)) ? { name: el, secret: null } : null;
     }
     function place() { return w.location.href.split('#')[0]; }
+    // The same box of the same page keeps its number, so a name tapped before the unlock still fits it afterwards.
+    function numberOf(el) { return last && last.el === el && last.at === place() ? last.n : ++count; }
     function look() {
       w.clearTimeout(focusTimer);
       focusTimer = 0;
@@ -247,7 +249,7 @@ internal object PasswordScript {
       var el = active(), same = shown && shown.el === el && shown.at === place() && visible(el);
       var f = !same && el instanceof HTMLInputElement ? fillable(el) : null;
       if (f) {
-        shown = { el: el, n: ++count, name: f.name, secret: f.secret, at: place() };
+        shown = last = { el: el, n: numberOf(el), name: f.name, secret: f.secret, at: place() };
         tell({ t: 'box', n: shown.n, p: !!f.secret, u: !!f.name });
       }
       // A box that is taken out or hidden may leave without an event.
@@ -272,9 +274,14 @@ internal object PasswordScript {
       fire(el, new KeyboardEvent('keyup', { bubbles: true, composed: true, key: 'Unidentified' }));
       fire(el, new Event('change', { bubbles: true }));
     }
+    // The unlock and Maglev's own list take the focus from the page, so it needn't be back. No other box may have it.
+    function still(s) {
+      var el = active();
+      return s.at === place() && (el === s.el || !(el instanceof HTMLInputElement)) && usable(s.el);
+    }
     function fill(m) {
-      var s = shown, ok = false;
-      if (!off && s && s.n === m.n && s.at === place() && active() === s.el && usable(s.el)) {
+      var s = last, ok = false;
+      if (!off && s && s.n === m.n && still(s)) {
         var named = false;
         if (typeof m.u === 'string' && m.u && s.name && usable(s.name)) {
           if (s.name.value !== m.u) put(s.name, m.u);
@@ -283,7 +290,7 @@ internal object PasswordScript {
         }
         if (typeof m.p !== 'string') ok = named;
         // The page's own handlers ran just now, so everything is looked at again.
-        else if (!off && shown === s && active() === s.el && s.secret && boxKind(s.secret) === 'password' && usable(s.secret)) {
+        else if (!off && last === s && still(s) && s.secret && boxKind(s.secret) === 'password' && usable(s.secret)) {
           typed.set(s.secret, m.p);
           put(s.secret, m.p);
           ok = true;
@@ -458,7 +465,7 @@ internal object PasswordScript {
       lookSoon();
     }
     function onFocus(e) { if (!off) meet(e.composedPath()[0]); }
-    function onShow(e) { if (e.isTrusted && e.persisted) { off = true; shown = null; end(''); tell({ t: 'hi' }); } }
+    function onShow(e) { if (e.isTrusted && e.persisted) { off = true; shown = last = null; end(''); tell({ t: 'hi' }); } }
 
     port.onmessage = function (event) {
       try {
@@ -475,7 +482,7 @@ internal object PasswordScript {
         } else if (m.t === 'stop') {
           off = true;
           save = false;
-          shown = null;
+          shown = last = null;
           typed = new WeakMap();
           lastName = lastSent = lastNew = '';
           press = null;

@@ -2,11 +2,16 @@ package com.maglev.engine.browser.passwords.page
 
 import com.maglev.engine.browser.passwords.PasswordSite
 import com.maglev.engine.browser.passwords.Secret
+import com.maglev.engine.browser.passwords.SentForm
+import com.maglev.engine.browser.passwords.Spot
+import kotlinx.coroutines.suspendCancellableCoroutine
 import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.resume
 
 /**
  * The Kotlin end of [PasswordScript] for one tab: which document is on screen, which of its boxes has the focus, and whether
- * a sent sign-in is still waited for. The states are those of specs/password-capture; [PageDesk] keeps the rest of them.
+ * a sent sign-in is still waited for. The states are those of specs/password-capture; the desk keeps the rest of them.
  * Free of Android so that a unit test can drive it. Main thread only.
  *
  * [C] is WebView's reply channel. There is one for each document, and what is posted on the channel of a document that has
@@ -18,24 +23,31 @@ import org.json.JSONObject
  * start. After every start the page is asked again who it is, and only the answer counts.
  */
 internal class PasswordPage<C : Any>(
-    private val desk: () -> PageDesk,
+    private val desk: PageDesk,
     private val post: (C, String) -> Unit,
     /** Runs something on the main thread, after so many ms. */
     private val later: (Long, () -> Unit) -> Unit,
     /** Sends onPasswordFill. */
     private val tell: (Map<String, Any?>) -> Unit,
+    /** A box has the focus and this site has nothing saved. */
+    private val nothingSaved: () -> Unit,
     /** Goes up with every load the person starts: a typed address, Back, Reload. */
     private val personLoads: () -> Int,
     private val now: () -> Long,
 ) {
+    private val tab = TABS.incrementAndGet()
     private var channel: C? = null
+    /** Counts documents, so that a box of one is never taken for the same box of the next. */
+    private var document = 0
     private var origin = ""
     /** Maglev is in charge of the page that started last. */
     private var ours = false
     private var privateTab = true
     private var saves = false
+    /** The box that had the focus last. Losing it doesn't end this: the unlock and Maglev's own list take it from the page. */
     private var box: Box? = null
-    /** The screen was told about [box]. */
+    private var focused = false
+    /** The names on screen are those of a box here. */
     private var told = false
     private var waiting: Waiting<C>? = null
     private var filling: Filling? = null
@@ -47,13 +59,14 @@ internal class PasswordPage<C : Any>(
     private class Filling(val number: Int, val done: (Boolean) -> Unit)
 
     /** A page starts to load. */
-    fun started(url: String?, maglev: Boolean, isPrivate: Boolean) {
+    fun started(maglev: Boolean, isPrivate: Boolean) {
         closeBox()
         ours = maglev
         privateTab = isPrivate
-        // The person went somewhere else. The page there says nothing about the sign-in.
-        if (waiting?.let { it.loads != personLoads() } == true) refuse()
-        desk().pageStarted(this, PasswordSite.of(url))
+        document++
+        // The person went somewhere else, or the page is another app's. It says nothing about the sign-in.
+        if (!maglev || waiting?.let { it.loads != personLoads() } == true) refuse()
+        if (maglev) desk.pageChanged(tab)
         channel?.let { post(it, if (maglev) WHO else STOP) }
     }
 
@@ -65,12 +78,12 @@ internal class PasswordPage<C : Any>(
         if (from != channel || !ours) return
         when (m) {
             is PageSays.Box -> showBox(m)
-            PageSays.Blur -> closeBox()
-            is PageSays.Named -> if (saves) desk().named(this, origin, m.username)
+            PageSays.Blur -> leave()
+            is PageSays.Named -> if (saves) desk.named(tab, origin, m.username)
             is PageSays.Sent -> sent(from, m)
             PageSays.LetIn -> if (waiting != null) {
                 waiting = null
-                desk().accepted(this)
+                desk.accepted(tab)
             }
             PageSays.Refused -> refuse()
             is PageSays.Filled -> filling?.takeIf { it.number == m.fill }?.let { finish(m.ok) }
@@ -80,11 +93,14 @@ internal class PasswordPage<C : Any>(
 
     private fun hello(from: C, address: String?) {
         val site = PasswordSite.of(address) ?: return
-        if (from != channel) closeBox()
+        if (from != channel) {
+            closeBox()
+            document++
+        }
         channel = from
         origin = site
         if (!ours) return post(from, STOP)
-        saves = !privateTab && desk().wantsTyped(site)
+        saves = !privateTab
         // The document that sent the form watches itself. Another one is the page after it.
         val watch = waiting?.let { it.sender != from } == true
         post(from, JSONObject().put("t", "go").put("save", saves).put("watch", watch).toString())
@@ -93,7 +109,9 @@ internal class PasswordPage<C : Any>(
     private fun sent(from: C, m: PageSays.Sent) {
         if (!saves) return m.password.wipe()
         waiting = if (m.fresh) null else Waiting(from, personLoads())
-        desk().sent(this, SentForm(m.fresh, origin, m.username, m.password))
+        // WebView's listener said it is https, and the view shows no page whose certificate is wrong. The script sends only
+        // text that the person typed or Maglev filled in.
+        desk.sent(SentForm(tab, origin, privateTab = false, certError = false, typed = true, isNew = m.fresh, username = m.username, password = m.password))
     }
 
     /** The page failed to load, or the site answered with an error. */
@@ -102,7 +120,7 @@ internal class PasswordPage<C : Any>(
     private fun refuse() {
         if (waiting == null) return
         waiting = null
-        desk().refused(this)
+        desk.refused(tab)
     }
 
     /** The person put the phone's app in charge. The page stays quiet until its next load, and the desk closes its own. */
@@ -120,32 +138,45 @@ internal class PasswordPage<C : Any>(
     /** The page has gone for good: its tab closed, its WebView died or the start page took its place. */
     fun gone() {
         closeBox()
-        refuse()
+        if (ours) desk.closed(tab)
+        waiting = null
         channel = null
         ours = false
     }
 
     private fun showBox(m: PageSays.Box) {
-        closeBox()
-        val b = Box(m.number, m.password, origin)
+        val same = box?.takeIf { it.number == m.number }
+        if (same == null) finish(false)
+        val b = same ?: Box(m.number)
+        b.takesPassword = m.password
         box = b
-        desk().boxShown(this, b) { names ->
+        focused = true
+        desk.boxShown(Spot(tab, "d$document", "b${b.number}", origin, b::fill)) { names ->
             later(0) {
-                if (box === b && ours && names != null) {
-                    told = true
-                    tell(names)
+                if (box === b && focused && ours) {
+                    if (names != null) tell(names) else {
+                        if (told) tell(NOTHING)
+                        nothingSaved()
+                    }
+                    told = names != null
                 }
             }
         }
     }
 
+    /** No box has the focus. The last one can still be filled. */
+    private fun leave() {
+        focused = false
+        if (told) tell(NOTHING)
+        told = false
+    }
+
     private fun closeBox() {
         finish(false)
+        leave()
         if (box == null) return
         box = null
-        desk().boxLeft(this)
-        if (told) tell(mapOf("fillId" to null))
-        told = false
+        desk.boxGone(tab)
     }
 
     private fun finish(ok: Boolean) {
@@ -154,21 +185,30 @@ internal class PasswordPage<C : Any>(
         f.done(ok)
     }
 
-    private inner class Box(val number: Int, override val takesPassword: Boolean, override val origin: String) : PageBox {
-        override val alive get() = box === this && ours
+    private fun put(b: Box, username: String, password: Secret, done: (Boolean) -> Unit) {
+        val to = channel
+        if (box !== b || !ours || to == null) return done(false)
+        finish(false)
+        val number = ++fills
+        filling = Filling(number, done)
+        val m = JSONObject().put("t", "fill").put("n", b.number).put("k", number)
+        if (username.isNotEmpty()) m.put("u", username)
+        // The first page of a sign-in asks for the name only. The password stays here until its own box comes.
+        if (b.takesPassword) m.put("p", password.text())
+        post(to, m.toString())
+        // A page that hangs, or that went away without a word.
+        later(FILL_MS) { if (filling?.number == number) finish(false) }
+    }
 
-        override fun fill(username: String?, password: Secret?, done: (Boolean) -> Unit) {
-            val to = channel
-            if (!alive || to == null || (password != null && !takesPassword)) return done(false)
-            finish(false)
-            val number = ++fills
-            filling = Filling(number, done)
-            val m = JSONObject().put("t", "fill").put("n", this.number).put("k", number)
-            if (username != null) m.put("u", username)
-            if (password != null) m.put("p", password.text())
-            post(to, m.toString())
-            // A page that hangs, or that went away without a word.
-            later(FILL_MS) { if (filling?.number == number) finish(false) }
+    private inner class Box(val number: Int) {
+        /** There is a password box to fill. */
+        var takesPassword = false
+
+        /** False when the page, its address or the box is another one by now. Any thread. */
+        suspend fun fill(username: String, password: Secret): Boolean = suspendCancellableCoroutine { wait ->
+            later(0) {
+                if (wait.isActive) put(this, username, password) { ok -> if (wait.isActive) wait.resume(ok) }
+            }
         }
     }
 
@@ -183,6 +223,8 @@ internal class PasswordPage<C : Any>(
     }
 
     companion object {
+        private val TABS = AtomicInteger()
+        private val NOTHING = mapOf<String, Any?>("fillId" to null)
         const val WHO = """{"t":"who"}"""
         const val STOP = """{"t":"stop"}"""
         const val FILL_MS = 3000L

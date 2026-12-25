@@ -79,11 +79,11 @@ const typeBoth = (p, name = 'anna@example.org', pw = 'made-up-1') => { p.type(p.
   check('the unlock takes the focus of the window, not of the box', !away.last('blur'));
 
   p.focus(p.pw); p.pass(100);
-  const before = p.last('box').n;
+  const before = p.last('box').n, told = p.of('box').length;
   p.answer({ t: 'who' });
   check('asked who it is, a page says hello and keeps what it knows', p.last('hi') && p.of('hi').length === 2 && p.last('box').n === before);
   p.answer({ t: 'go', save: true }); p.pass(100);
-  check('and announces its box again', p.last('box').n === before + 1);
+  check('and announces its box again, under the same number', p.of('box').length === told + 1 && p.last('box').n === before);
 
   const taken = open({ build: login });
   taken.focus(taken.pw); taken.pass(100); taken.form.remove(); taken.document.focused = null; taken.pass(1100);
@@ -292,6 +292,19 @@ const typeBoth = (p, name = 'anna@example.org', pw = 'made-up-1') => { p.type(p.
   refuse('an older number', q => { q.n = 0; });
   refuse('Maglev is no longer in charge', q => q.answer({ t: 'stop' }));
   refuse('the page swaps the password box while the name goes in', q => q.name.addEventListener('input', () => { q.pw.remove(); q.form.append(q.make('input', { type: 'password' })); }));
+
+  // Maglev's own prompt, list and question take the focus from the page, and give it back.
+  const back = ready();
+  const first = back.last('box').n;
+  back.document.focused = back.body; back.pass(1100);
+  check('losing the focus is told', back.last('blur'));
+  check('and the tapped box can still be filled', fill(back).ok);
+  back.focus(back.pw); back.pass(100);
+  check('the same box keeps its number', back.last('box').n === first && back.said.filter(m => m.t === 'box').length === 2);
+  back.answer({ t: 'who' }); back.answer({ t: 'go', save: true }); back.pass(100);
+  check('also when Maglev comes back on screen', back.last('box').n === first && back.said.filter(m => m.t === 'box').length === 3);
+  back.focus(back.name); back.pass(100);
+  check('another box has another number', back.last('box').n !== first);
 
   const label = ready(); label.document.hit = label.make('span'); 
   check('a label drawn over the box is no reason to refuse', fill(label).ok);

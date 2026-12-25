@@ -8,9 +8,10 @@ import com.maglev.engine.browser.filters.RequestType
 import com.maglev.engine.browser.passwords.PagePasswords
 import com.maglev.engine.browser.passwords.InCharge
 import com.maglev.engine.browser.passwords.PasswordCharge
-import com.maglev.engine.browser.passwords.page.PageDesks
+import com.maglev.engine.browser.passwords.Passwords
 import com.maglev.engine.browser.passwords.page.PasswordPage
 import com.maglev.engine.browser.passwords.page.PasswordPageLink
+import com.maglev.engine.browser.passwords.page.StorePageDesk
 import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.Context
@@ -36,6 +37,7 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import org.json.JSONObject
 import org.json.JSONTokener
+import android.text.InputType
 import android.util.SparseArray
 import android.view.View
 import android.view.ViewStructure
@@ -105,6 +107,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     private val onBlockedCount by EventDispatcher<Map<String, Any?>>()
     private val onHttpAuth by EventDispatcher<Map<String, Any?>>()
     private val onPasswordFill by EventDispatcher<Map<String, Any?>>()
+    private val onPasswordCharge by EventDispatcher<Map<String, Any?>>()
     private val onDownloadRequest by EventDispatcher<Map<String, Any?>>()
     private val onMagnet by EventDispatcher<Map<String, Any?>>()
     private val onRefused by EventDispatcher<Map<String, Any?>>()
@@ -403,10 +406,11 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     internal val pagePasswords = PagePasswords()
     // The page's sign-in forms, while Maglev is in charge.
     private val passwordPage = PasswordPage<JavaScriptReplyProxy>(
-        desk = { PageDesks.desk },
+        desk = StorePageDesk(context.applicationContext),
         post = { page, message -> runCatching { page.postMessage(message) } },
         later = { ms, run -> mainHandler.postDelayed({ run() }, ms) },
         tell = { if (!destroyed) onPasswordFill(it) },
+        nothingSaved = { sayInCharge(InCharge.MAGLEV) },
         personLoads = { startToken },
         now = { SystemClock.uptimeMillis() },
     )
@@ -673,6 +677,11 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         cancelHttpAuth()
         passwordPage.stop()
         PasswordCharge.cancelPhone(webView.context)
+    }
+
+    /** A sign-in box has the focus and no names come for it. Until the screen has once said who is in charge, it can now. */
+    private fun sayInCharge(who: InCharge) {
+        if (!destroyed && Passwords.desk(context).lineWaits()) onPasswordCharge(mapOf("inCharge" to who.id))
     }
 
     private fun whoIsInCharge() = PasswordCharge.now(context, appContext.currentActivity).inCharge
@@ -1750,6 +1759,10 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
 
             override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
                 val base = super.onCreateInputConnection(outAttrs) ?: return null
+                // No script of Maglev's is in a page the phone's app is in charge of. WebView names a password box here itself.
+                // https://chromium.googlesource.com/chromium/src/+/refs/heads/main/content/public/android/java/src/org/chromium/content/browser/input/ImeUtils.java
+                val password = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
+                if (pagePasswords.inCharge == InCharge.PHONE && outAttrs.inputType and (InputType.TYPE_MASK_CLASS or InputType.TYPE_MASK_VARIATION) == password) sayInCharge(InCharge.PHONE)
                 return object : InputConnectionWrapper(base, true) {
                     override fun sendKeyEvent(event: KeyEvent): Boolean {
                         noteKey(event.keyCode)
@@ -3511,7 +3524,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             if (!currentView(view)) return
             httpAuth.started(url)
             passwordPageStarted(view)
-            passwordPage.started(url, pagePasswords.inCharge == InCharge.MAGLEV, privateMode)
+            passwordPage.started(pagePasswords.inCharge == InCharge.MAGLEV, privateMode)
             // A start that is late still says which page is in the tab.
             siteCookies.shows(url)
             if (!pageCallbacks.start(url)) return
