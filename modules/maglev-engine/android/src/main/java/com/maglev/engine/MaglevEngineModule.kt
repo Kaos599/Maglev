@@ -1033,6 +1033,7 @@ class MaglevEngineModule : Module() {
             Prop("popupBlockHosts") { view: MaglevBrowserView, hosts: List<String> -> view.setPopupBlockHosts(hosts) }
             Prop("redirectBlockHosts") { view: MaglevBrowserView, hosts: List<String> -> view.setRedirectBlockHosts(hosts) }
             Prop("redirectAllowPairs") { view: MaglevBrowserView, pairs: List<List<String>> -> view.setRedirectAllowPairs(pairs) }
+            Prop("allImages") { view: MaglevBrowserView, value: Boolean -> view.setAllImages(value) }
             Prop("textZoom") { view: MaglevBrowserView, value: Int -> view.setTextZoom(value) }
             Prop("mediaInspection") { view: MaglevBrowserView, value: Boolean -> view.mediaInspection = value }
             Prop("privateMode") { view: MaglevBrowserView, value: Boolean -> view.setPrivateMode(value) }

@@ -25,7 +25,7 @@ export type FoundItem = {
   width: number | null;
   height: number | null;
   /** `stream-sniff`: a playlist the page fetched, found by the type the server sent rather than by its address. */
-  source: 'network' | 'page' | 'download' | 'stream-sniff';
+  source: 'network' | 'page' | 'page-more' | 'download' | 'stream-sniff';
   stream: null | 'hls' | 'dash';
   /** An idle child player declared this playlist. Wait for selection or independent confirmation before probing. */
   provisional?: boolean;
@@ -190,6 +190,8 @@ export type MaglevBrowserProps = {
   adBlock?: boolean;
   allowAdsHosts?: string[];
   desktopMode?: boolean;
+  /** Report small pictures and CSS backgrounds too, as `source: 'page-more'`. Default false. */
+  allImages?: boolean;
   /** Page text size in percent, 50 to 200. Default 100. Pinch zoom is separate. */
   textZoom?: number;
   /** Private browsing: the page cache is bypassed while true. */
@@ -286,6 +288,8 @@ type NativeProps = {
   adBlock?: boolean;
   allowAdsHosts?: string[];
   desktopMode?: boolean;
+  /** Report small pictures and CSS backgrounds too, as `source: 'page-more'`. Default false. */
+  allImages?: boolean;
   textZoom?: number;
   privateMode?: boolean;
   mediaInspection?: boolean;

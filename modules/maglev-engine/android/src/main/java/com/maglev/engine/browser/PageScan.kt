@@ -47,7 +47,7 @@ object PageScan {
     const val MAX_ENTRIES = 300
     const val MAX_URL_CHARS = 2048
     const val MAX_UA_CHARS = 512
-    private val types = setOf("video", "audio", "image", "meta-image", "meta-video", "link", "pdf")
+    private val types = setOf("video", "audio", "image", "meta-image", "meta-video", "link", "pdf", "more-image")
     const val PDF_MIME = "application/pdf"
     /** What a file is when only its type, not its address, says that it is a PDF. */
     internal val PDF = Classified("document", "pdf", null, false)
@@ -398,6 +398,28 @@ $scanExtra
       // WebView has no PDF viewer, so an embedded PDF is never asked for: only the page's own word tells it is there.
       els = document.querySelectorAll('embed[type="application/pdf" i],object[type="application/pdf" i],a[type="application/pdf" i]');
       for (i = 0; i < els.length && i < 50; i++) push(list, els[i].getAttribute('src') || els[i].getAttribute('data') || els[i].getAttribute('href'), 'pdf');
+      // "Show all images": the pictures left out above as too small, and what the page paints as a background. They come
+      // last and take no place in the page's own allowance, so a page full of icons can't push out a file.
+      if (window.__maglevAllImages) {
+        var more = 0;
+        var extra = function(u, w, h){
+          var had = count;
+          if (!u || more >= 200 || sent[mediaKey('image', abs(u))] || sent[mediaKey('meta-image', abs(u))]) return;
+          push(list, u, 'more-image', w, h);
+          if (sent[mediaKey('more-image', abs(u))]) more++;
+          count = had;
+        };
+        els = document.images;
+        for (i = 0; i < els.length && i < 1000; i++) {
+          m = els[i];
+          if (m.naturalWidth > 1 && m.naturalHeight > 1 && (m.naturalWidth < 200 || m.naturalHeight < 200)) extra(best(m.srcset) || m.currentSrc || m.src, m.naturalWidth, m.naturalHeight);
+        }
+        els = document.querySelectorAll('body,body *');
+        for (i = 0; i < els.length && i < 2000 && more < 200; i++) {
+          var bg = getComputedStyle(els[i]).backgroundImage, address = /url\((["']?)(.*?)\1\)/g, hit;
+          if (bg && bg !== 'none') while ((hit = address.exec(bg))) extra(hit[2]);
+        }
+      }
     }
     if ($frame) finishFrame(list);
     else {
@@ -423,7 +445,8 @@ $after
   } catch (e) {}
 """
     }
-    fun scanScript(nonce: String): String = mainScript(nonce)
+    /** [allImages] is "Show all images": small pictures and backgrounds are reported too. Every scan of the page reads it. */
+    fun scanScript(nonce: String, allImages: Boolean = false): String = "window.__maglevAllImages = $allImages;" + mainScript(nonce)
 
     /** Runs the scan again and resends everything (new items only reach JS; the tracker dedupes). */
     const val RESCAN_JS = "if (window.__maglevScanNow) window.__maglevScanNow(true);"
@@ -479,11 +502,12 @@ $after
             "audio" -> FoundClassifier.classifyPage(e.url, "audio")
             "image" -> if (e.width >= 200 && e.height >= 200) FoundClassifier.classifyPage(e.url, "image") else null
             "meta-image" -> FoundClassifier.classifyPage(e.url, "image")
+            "more-image" -> FoundClassifier.classifyPage(e.url, "image")
             "pdf" -> FoundClassifier.classifyPage(e.url) ?: PDF
             else -> FoundClassifier.classifyPage(e.url, null)
         } ?: return null
         return FoundClassifier.item(
-            e.url, c, "page", pageUrl, pageTitle, mime = e.mime ?: PDF_MIME.takeIf { e.type == "pdf" && c.ext == "pdf" },
+            e.url, c, if (e.type == "more-image") "page-more" else "page", pageUrl, pageTitle, mime = e.mime ?: PDF_MIME.takeIf { e.type == "pdf" && c.ext == "pdf" },
             width = e.width.takeIf { it > 0 }, height = e.height.takeIf { it > 0 },
             referer = referer, name = e.name, playerTitle = e.playerTitle,
         )

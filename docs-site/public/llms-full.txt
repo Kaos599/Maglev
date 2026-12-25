@@ -1177,7 +1177,7 @@ In the **Files** list:
 - **Scan again** (the circular arrow at the top) looks for files the page added since. Nothing listed goes away, and your order, filters and ticks stay. **Show** takes you to the new files, which are marked **New**. Files you removed stay removed, unless the list is empty.
 - **Select**, then **Select all**, ticks everything your filters show. Streams, apps, files already in Transfers and, with a size limit on, files of unknown size are left out. Tap **Why?** to see how many of each.
 - **Add to queue** puts the ticked files in Transfers under **Not started**, in your usual folder. **Download** lets you check names and the folder first. Many files are fine: they start a few at a time, as set in **Downloads at once**.
-- **Sort and filter** sorts by size, newest, name or the order the files were found in.
+- **Sort and filter** sorts by size, newest, name or the order the files were found in. Turn on **All images** there to list small pictures and page backgrounds too, in this tab.
 
 One page can list 500 files. After that, new files push out the oldest.
 

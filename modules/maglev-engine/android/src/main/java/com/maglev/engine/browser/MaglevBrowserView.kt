@@ -170,6 +170,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     @Volatile private var adBlock = true
     @Volatile private var allowHosts: List<String> = emptyList()
     private var desktopMode = false
+    private var allImages = false
     // 28: text size in percent, 50..200. Applied again to every WebView this view creates.
     private var textZoom = 100
     // Third-party cookies are blocked unless the user turns "Block cookies from other sites" off.
@@ -579,6 +580,13 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         applyDesktopMode(webView)
         if (queuedTraversal == pageCallbacks.generation) return
         if (idle && historyMode.canReload(webView.copyBackForwardList().currentIndex, webView.url)) reloadMainFrame()
+    }
+
+    /** "Show all images" in the Files list. A page on screen is scanned again at once. */
+    fun setAllImages(value: Boolean) {
+        if (value == allImages) return
+        allImages = value
+        scan()
     }
 
     /** 28: text size in percent. Clamped to 50..200. Pinch zoom is separate and stays on. */
@@ -1449,7 +1457,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
 
     fun scan() {
         if (destroyed || !canScan(webView)) return
-        webView.evaluateJavascript(PageScan.scanScript(nonce.ifEmpty { newNonce() }), null)
+        webView.evaluateJavascript(PageScan.scanScript(nonce.ifEmpty { newNonce() }, allImages), null)
         if (mediaHitJs.isNotEmpty()) webView.evaluateJavascript(mediaHitJs, null)
         webView.evaluateJavascript(PageScan.RESCAN_JS, null)
     }
@@ -1991,7 +1999,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     private fun injectScripts(view: WebView) {
         applyViewport(view)
         // Main frame only: evaluateJavascript does not reach sub-frames.
-        if (canScan(view)) view.evaluateJavascript(PageScan.scanScript(nonce.ifEmpty { newNonce() }), null)
+        if (canScan(view)) view.evaluateJavascript(PageScan.scanScript(nonce.ifEmpty { newNonce() }, allImages), null)
         injectPageTools(view)
     }
 

@@ -420,23 +420,25 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   // Picking it opens the add sheet with the page link (pickFile), which reads the qualities through Video sites.
   const scanUrl = page?.url ?? '';
   const scanTitle = page?.title ?? '';
+  const allImages = data.allImages === true;
   const found = useMemo(() => {
     // A video site's own embedded player is found as its /embed/ address, named by the bare video id. On that site's video
     // page it is the page's video, so it takes the page's address and title, like the row built below.
     // Mapped before the list is built, so two players of one video become one row and a removed one stays removed.
     const onVideoPage = isVideoPageUrl(scanUrl);
+    // What only "Show all images" lists stays out while it is off; the view keeps it, so turning it on again is instant.
     const mapped = foundAll.map((f) =>
       onVideoPage && f.kind === 'video' && !f.stream && !isVideoPageUrl(f.url) && videoSiteName(f.url) !== null && videoSiteName(f.url) === videoSiteName(scanUrl)
         ? { ...f, url: scanUrl, name: scanTitle || f.name, pageUrl: scanUrl, pageTitle: scanTitle || f.pageTitle }
         : f,
     );
-    const list = visibleFound(mapped, dismissed);
+    const list = visibleFound(mapped, dismissed).filter((f) => allImages || f.source !== 'page-more');
     if (!onVideoPage || list.some((f) => f.kind === 'video')) return list;
     const id = `page-video:${scanUrl}`;
     if (dismissed.has(id)) return list;
     const own: FoundItem = { id, url: scanUrl, kind: 'video', mime: null, ext: null, name: scanTitle || 'Video on this page', size: null, width: null, height: null, source: 'page', stream: null, pageUrl: scanUrl, pageTitle: scanTitle };
     return [own, ...list];
-  }, [foundAll, dismissed, scanUrl, scanTitle]);
+  }, [foundAll, allImages, dismissed, scanUrl, scanTitle]);
   // The one count of found files: what the Files list shows by default (Hide small files applied with what the rows
   // looked up). The button, the found note and the list's title all give this number.
   const foundCount = useListedCount(found, prefs.hideSmallFiles);
@@ -615,6 +617,14 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       setFindOpen(true);
     });
   }, []);
+
+  // Most of these pictures are under the size "Small files" hides, so turning it on shows those too.
+  const showAllImages = useCallback((on: boolean) => {
+    haptic('select');
+    const id = activeIdRef.current;
+    patch(id, (d) => void (d.allImages = on));
+    updateFilesView(id, { showSmall: on });
+  }, [patch]);
 
   const savePage = () => {
     haptic('select');
@@ -1941,6 +1951,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
                     adBlock={prefs.adBlock && !signInForTab(t.id)}
                     allowAdsHosts={prefs.allowAdsHosts}
                     desktopMode={desktop}
+                    allImages={getData(t.id).allImages === true}
                     textZoom={prefs.browserTextZoom}
                     privateMode={prefs.privateBrowsing && !signInForTab(t.id)}
                     mediaInspection={!prefs.privateBrowsing && !signInForTab(t.id)}
@@ -2088,7 +2099,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       {isOwner && activeSignInSite ? <SignInBar privateOn={prefs.privateBrowsing} busy={signInBusy} onDone={() => void finishSignIn(activeSignInSite)} /> : null}
       </View>
 
-      <FoundTray key={page?.documentId ?? activeId} tab={activeId} visible={trayOpen} items={found} playingIds={playing} refused={data.refusedDevices} userAgent={page?.userAgent ?? ''} onRemove={removeOne} onClear={clearAll} onOpenTransfer={openTransfer} onScanAgain={scanAgain} onRemoveMany={removeMany} onDownloadSelected={openBatch} onQueueSelected={queueSelected} note={trayNote} onNoteEnd={endNote} onNoteSeen={noteSeen} undo={undo} onUndo={undoDismiss} onClose={() => setTrayOpen(false)} onPick={pickFile} onPickStream={(item) => { setTrayOpen(false); pickTrayStream(item); }} />
+      <FoundTray key={page?.documentId ?? activeId} tab={activeId} visible={trayOpen} items={found} playingIds={playing} refused={data.refusedDevices} userAgent={page?.userAgent ?? ''} onRemove={removeOne} onClear={clearAll} onOpenTransfer={openTransfer} onScanAgain={scanAgain} allImages={allImages} onAllImages={showAllImages} onRemoveMany={removeMany} onDownloadSelected={openBatch} onQueueSelected={queueSelected} note={trayNote} onNoteEnd={endNote} onNoteSeen={noteSeen} undo={undo} onUndo={undoDismiss} onClose={() => setTrayOpen(false)} onPick={pickFile} onPickStream={(item) => { setTrayOpen(false); pickTrayStream(item); }} />
       <BatchSheet items={batchItems} page={page ? { url: page.url, title: page.title, userAgent: page.userAgent } : null} onClose={() => setBatchItems(null)} names={retryNames} onStart={(items, queued, names, to, accepted) => void runBatchFor(items, queued, names, to, retryAllowed, accepted)} />
       <FoundDownloadSheet target={target} onClose={() => setTarget(null)} onStream={(t, kind, allowLan) => { setTarget(null); openStreamFor(t.url, kind, { pageUrl: t.pageUrl, pageTitle: t.pageTitle ?? '', referer: t.referer, noReferer: t.noReferer, userAgent: t.userAgent, allowLan }); }} onView={openTransfer} relink={relink.target} onRelinkDone={relink.end} />
 
