@@ -168,7 +168,8 @@ internal object PasswordFileReader {
                 addresses = FileAddresses.split(address),
                 username = cell(columns.username),
                 password = row.fields.getOrNull(columns.password.single()) ?: "",
-                realm = cell(columns.realm).ifEmpty { null },
+                // As the store compares areas: spaces around one don't make it another.
+                realm = cell(columns.realm).trim().ifEmpty { null },
                 note = cell(columns.note).isNotEmpty(),
                 code = cell(columns.code).isNotEmpty(),
                 passkey = false,
