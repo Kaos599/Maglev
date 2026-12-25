@@ -54,7 +54,7 @@ pub(super) enum GivenLink {
 }
 
 /// Did the site stop this download with a 401? A 401 that is a check for a person has another code.
-fn wants_sign_in(r: &DlRecord) -> bool {
+pub(super) fn wants_sign_in(r: &DlRecord) -> bool {
     r.state == State::NeedsLink && r.error.as_ref().is_some_and(|e| e.code == "AUTH_REQUIRED" && e.http_status == Some(401))
 }
 
@@ -262,6 +262,8 @@ impl Downloads {
                 r.private_tab |= private_tab;
                 // The site's noes to a session were about the link before.
                 r.session_tries = 0;
+                // That one sent the file whole. What this one sends isn't known.
+                r.unproven_whole = false;
                 // What looks like a fresh token can lead to another file, too. When the sign-in can tell, it does.
                 r.link_unproven |= !proven || knows_file(r);
             }

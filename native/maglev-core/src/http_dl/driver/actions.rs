@@ -1,6 +1,6 @@
 //! What the app asks for: add, pause, resume, retry, remove, limits, a new link, the list.
 
-use super::sign_in::GivenLink;
+use super::sign_in::{wants_sign_in, GivenLink};
 use super::*;
 
 impl Downloads {
@@ -1232,13 +1232,14 @@ pub(super) fn storage_error(ev: &Event) -> EngineError {
 /// Only when that link sent the file whole with nothing to prove it (`unproven_whole`): it answers, so the probe that
 /// follows the dropped bytes can work. Never for a link the record may hold only in part or that may have run out: a
 /// stream (its segments are proven one by one), a sign-in, cookie or secret query (`needs_login`: after a restart the
-/// saved link has lost them), a debrid link (`secret_link`) or a video-site read's link (`from_read`, signed for the
+/// saved link has lost them; or the site asks for one now), a debrid link (`secret_link`) or a video-site read's link (`from_read`, signed for the
 /// read). Those keep their bytes and wait for a new link. The snapshot's `unproven_whole` is this, so the app offers
 /// Start over exactly when the engine takes it.
 pub(super) fn starts_over_in_place(r: &DlRecord) -> bool {
     r.state == State::NeedsLink
         && r.held > 0
         && r.unproven_whole
+        && !wants_sign_in(r)
         && r.stream.is_none()
         && !r.needs_login
         && !r.secret_link
