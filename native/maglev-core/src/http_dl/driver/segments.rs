@@ -2658,18 +2658,95 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A 403 to a part whose link still serves one connection is no refusal of the download: it goes on by itself.
+    /// Was one byte asked for, and nothing else?
+    fn one_byte(range: &str) -> bool {
+        range.split_once('-').is_some_and(|(a, b)| a == b)
+    }
+
+    /// A 403 or 410 to a part whose link still serves one connection is no refusal of the download: one byte, asked for
+    /// with nothing beside it, tells, and the download goes on by itself.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_403_on_a_segment_ends_the_split_when_one_connection_is_served() {
-        let dir = tmpdir("segment-403");
+    async fn a_refused_segment_ends_the_split_when_one_connection_is_served() {
+        let one = |status: &'static str| async move {
+            let dir = tmpdir(&format!("segment-{}", &status[..3]));
+            let data = Arc::new(sample(BIG));
+            let (port, stats) = serve(data.clone(), Mode::ExtraRefused(status, &[])).await;
+            let d = manager(&dir);
+            d.add(&format!("http://127.0.0.1:{port}/big.bin"), r#"{"segments":4}"#).unwrap();
+            wait_for(&d, "finished").await;
+            assert_eq!(std::fs::read(dir.join("big.bin")).unwrap(), *data, "{status}");
+            assert!(stats.refused.load(Ordering::SeqCst) >= 1, "{status}: no part was refused");
+            let alone = stats.alone.lock().clone();
+            assert!(alone.first().is_some_and(|(r, _)| one_byte(r)), "{status}: {alone:?}");
+            assert!(d.inner.lock().records.values().all(|r| r.split_off), "{status}");
+            let _ = std::fs::remove_dir_all(&dir);
+        };
+        tokio::join!(one("403 Forbidden"), one("410 Gone"));
+    }
+
+    /// The one request alone gets the same 401 or 410: the link is over. The download waits for a new one at once, still
+    /// split, with the bytes of every part.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_segment_refused_alone_too_waits_for_a_new_link_with_every_byte() {
+        let one = |line: &'static str, status: u16, alone: &'static [u16]| async move {
+            let dir = tmpdir(&format!("refused-alone-{status}"));
+            let data = Arc::new(sample(BIG));
+            let (port, stats) = serve(data.clone(), Mode::ExtraRefused(line, alone)).await;
+            let d = manager(&dir);
+            d.add(&format!("http://127.0.0.1:{port}/big.bin"), r#"{"segments":4}"#).unwrap();
+            let snap = wait_for(&d, "needs_link").await;
+            assert_eq!(snap["error"]["http_status"].as_u64(), Some(u64::from(status)), "{snap}");
+            assert_eq!(stats.alone.lock().len(), 1, "{status}: asked again");
+            assert!(d.inner.lock().records.values().all(|r| !r.split_off), "{status} ended the split");
+            let saved = Sidecar::load(&sidecar_path(&dir, "big.bin")).expect("sidecar").segments;
+            assert!(saved.len() == 4 && valid_layout(&saved, BIG as u64), "{status}: {saved:?}");
+            assert_eq!(snap["downloaded"].as_u64(), Some(held_of(&saved)), "{status}");
+            let _ = std::fs::remove_dir_all(&dir);
+        };
+        tokio::join!(one("401 Unauthorized", 401, &[401]), one("410 Gone", 410, &[410]));
+    }
+
+    /// The one request alone meets a busy server, then a broken connection. Neither says anything about the link: the
+    /// server gets the break it named, and the request is made again.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_request_alone_waits_for_a_busy_server_and_survives_a_broken_connection() {
+        let dir = tmpdir("alone-busy");
         let data = Arc::new(sample(BIG));
-        let (port, stats) = serve(data.clone(), Mode::ExtraRefused("403 Forbidden", &[])).await;
+        let (port, stats) = serve(data.clone(), Mode::ExtraRefused("403 Forbidden", &[503, 0])).await;
         let d = manager(&dir);
         d.add(&format!("http://127.0.0.1:{port}/big.bin"), r#"{"segments":4}"#).unwrap();
         wait_for(&d, "finished").await;
         assert_eq!(std::fs::read(dir.join("big.bin")).unwrap(), *data);
-        assert!(stats.refused.load(Ordering::SeqCst) >= 1, "no part was refused");
-        assert!(d.inner.lock().records.values().all(|r| r.split_off));
+        let alone = stats.alone.lock().clone();
+        assert!(alone.len() >= 4 && alone[..3].iter().all(|(r, _)| one_byte(r)), "{alone:?}");
+        // The first wait without a Retry-After is at most 1.25 s.
+        let wait = alone[1].1 - alone[0].1;
+        assert!(wait >= Duration::from_secs(3), "asked again after {wait:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A server that stays busy for the one request alone is given up on after the usual number of tries, with the bytes of
+    /// every part kept for the next start.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_request_alone_gives_up_after_the_usual_tries_and_keeps_every_part() {
+        let dir = tmpdir("alone-limit");
+        let data = Arc::new(sample(BIG));
+        let (port, stats) = serve(data.clone(), Mode::ExtraRefused("403 Forbidden", &[503, 503, 503])).await;
+        let d = manager(&dir);
+        let id = d.add(&format!("http://127.0.0.1:{port}/big.bin"), r#"{"segments":4}"#).unwrap().id;
+        let t0 = Instant::now();
+        while stats.alone.lock().is_empty() {
+            assert!(t0.elapsed() < Duration::from_secs(20), "no request alone");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        // The tries before the last one would take minutes. No part runs now, so nothing sets the count back.
+        d.update(&id, |_, live| live.attempts = MAX_ATTEMPTS);
+        let snap = wait_for(&d, "error").await;
+        assert_eq!(snap["error"]["code"], "NETWORK", "{snap}");
+        assert!(stats.alone.lock().len() <= 2, "asked again after the last try");
+        assert!(d.inner.lock().records.values().all(|r| !r.split_off), "the split was given up");
+        let saved = Sidecar::load(&sidecar_path(&dir, "big.bin")).expect("sidecar").segments;
+        assert!(saved.len() == 4 && valid_layout(&saved, BIG as u64), "{saved:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
