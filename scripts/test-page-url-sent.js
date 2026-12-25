@@ -93,9 +93,9 @@ check('empty, undefined, about: and file: are not sent', ['', undefined, null, '
     const prefs = { privateBrowsing: false };
     const marks = load('components/browser/foundButtonMarks.ts', { '../../utils/browser/foundButton': await import('../utils/browser/foundButton.ts'), '../../utils/prefs/browser': { getBrowserPrefs: () => prefs } });
     const { startBatchFile } = load('components/browser/startBatch.ts', { './foundButtonMarks': marks, './startFound': { startFound }, './foundBatch': await import('../components/browser/foundBatch.ts'), '../../utils/browser/batchJournal': await import('../utils/browser/batchJournal.ts') });
-    const sent = async (item, page, mark, more) => {
+    const sent = async (item, page, mark, more, id = 'dl_1') => {
       let options = null;
-      const deps = { headersFor: async (t) => ({ Referer: t.pageUrl }), probeUrl: async () => ({ ok: true, name: 'a.pdf' }), startDownload: async (_u, o) => { options = o; return { ok: true, id: 'dl_1' }; } };
+      const deps = { headersFor: async (t) => ({ Referer: t.pageUrl }), probeUrl: async () => ({ ok: true, name: 'a.pdf' }), startDownload: async (_u, o) => { options = o; return { ok: true, id }; } };
       await startBatchFile(deps, { queued: true, names: {}, to: { sort: false }, page, nameFilesAfterPage: false, mark, ...more }, { id: 'a', url: 'https://cdn.test/a.pdf', name: 'a.pdf', kind: 'document', ext: 'pdf', mime: null, stream: null, ...item }, false, (raw) => raw);
       return options;
     };
@@ -107,16 +107,23 @@ check('empty, undefined, about: and file: are not sent', ['', undefined, null, '
     // The Found button's own note of the page, in memory only.
     const list = 'https://site.test/list';
     check('the Found button follows a batch on its page', marks.isFromPage('dl_1', list));
-    const noted = async (visit, meanwhile = () => {}) => {
-      marks.forgetStartedPages();
+    // The browser closes when its last screen goes, which ends a private session too.
+    const closeBrowser = marks.forgetStartedPages;
+    closeBrowser();
+    check('and still does once the browser was closed, as a start in Add a link does while the Browser tab is hidden', marks.isFromPage('dl_1', list));
+    let privateOnes = 1;
+    const noted = async (visit, meanwhile = () => {}, after = () => {}) => {
+      const id = `dl_private_${privateOnes++}`;
       const plan = { private: true, visit: visit() };
       meanwhile();
-      await sent({ pageUrl: null }, page, undefined, plan);
-      return marks.isFromPage('dl_1', list);
+      await sent({ pageUrl: null }, page, undefined, plan, id);
+      after();
+      return marks.isFromPage(id, list);
     };
     prefs.privateBrowsing = true;
     check('a private batch too, while its private session lasts', await noted(() => marks.visitOf(true)));
-    check('a private batch that is still adding when the session ends leaves no page behind, also in the next session', !(await noted(() => marks.visitOf(true), marks.forgetStartedPages)));
+    check('a private batch that is still adding when the session ends leaves no page behind, also in the next session', !(await noted(() => marks.visitOf(true), closeBrowser)));
+    check('and one that was added leaves none once the session ends', !(await noted(() => marks.visitOf(true), undefined, closeBrowser)) && marks.isFromPage('dl_1', list));
     prefs.privateBrowsing = false;
     check('nor does a Retry of its files once private browsing is off', !(await noted(() => marks.visitOf(true))));
     check('and with the batch\'s mark, when it has one', own.origin === 'files:1:a' && !('origin' in none));
