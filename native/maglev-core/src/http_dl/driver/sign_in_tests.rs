@@ -23,9 +23,11 @@ const ELSEWHERE: &str = "1700003600";
 const NO_RANGES: &str = "NoRanges";
 const FIRST_BYTE: &str = "FirstByte";
 /// The same, and what such a server says to any later range: it lets a link through once, or it is busy by then.
-const SLICE_SAYS: [(&str, &str); 4] = [
+const SLICE_SAYS: [(&str, &str); 6] = [
     ("OnceRefused", "403 Forbidden"),
     ("OnceAsked", "401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"Media\""),
+    ("OnceChecked", "403 Forbidden\r\ncf-mitigated: challenge"),
+    ("OnceCheckAsks", "401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"Media\"\r\ncf-mitigated: challenge"),
     ("OnceGone", "410 Gone"),
     ("OnceBusy", "429 Too Many Requests\r\nRetry-After: 300"),
 ];
@@ -1143,6 +1145,30 @@ async fn what_the_site_says_while_the_bytes_are_compared_is_no_network_fault() {
         assert_eq!((shown(&d, &id), link_of(&d, &id)), before, "{mark}");
         assert_eq!(d.snapshots()[0]["link_unproven"], true, "{mark}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_check_for_a_person_while_the_bytes_are_compared_is_told_as_one() {
+    for (mark, status) in [("OnceChecked", 403), ("OnceCheckAsks", 401)] {
+        for by_link in [false, true] {
+            let tag = &format!("{mark}-{by_link}");
+            let dir = tmpdir(tag);
+            let (port, asks, d, id) = given_a_bare_link(&dir, &format!("ts=1700000000&token={mark}")).await;
+            let before = (shown(&d, &id), link_of(&d, &id));
+            let e = if by_link {
+                *asks.lock() = Asks::Nobody;
+                d.refresh_url(&id, &before.1 .0, "{}").await.unwrap_err()
+            } else {
+                answer(&d, &id, port, PASSWORD).await.unwrap_err()
+            };
+            assert_eq!((e.code, e.http_status), (ErrorCode::SiteCheck, Some(status)), "{tag}");
+            // As after a check met by the first request: the tap on a name leaves the page of the site as the way on.
+            let now = if by_link { before.0 } else { (json!("SITE_CHECK"), json!(status), (json!("open"), false)) };
+            assert_eq!((shown(&d, &id), link_of(&d, &id)), (now, before.1), "{tag}");
+            assert_eq!((d.update(&id, |r, _| r.held), &d.snapshots()[0]["link_unproven"]), (Some(HELD as u64), &json!(true)), "{tag}");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 }
 
