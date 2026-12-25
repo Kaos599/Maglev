@@ -63,6 +63,25 @@ stateDiagram-v2
 | `WaitStay.cfg` | Left held downloads to the person. | `Returns` breaks. |
 | `Wait.cfg` | The design. | All rules hold. |
 
+`NotOurs.tla` is a torrent of two files that share a piece. The person downloads one and leaves the other out, and a file of theirs can be at the other one's name, at the add or later. It leaves out a file that matches the torrent when it is ticked: that one is taken without a question, as at an add.
+
+| Config | What the design did | Result |
+|---|---|---|
+| `SkipWrites.cfg` | Wrote the shared piece into the file that was left out. | `TheirsStays` breaks. |
+| `SkipDrops.cfg` | Threw the bytes for that file away. | `PieceHeld` breaks: the piece counts as there and can't be read. |
+| `SkipDeletes.cfg` | Removed every name of the torrent with its files. | `TheirsStays` breaks. |
+| `SkipTakes.cfg` | Took the file as its own when it was ticked. | `TheirsStays` breaks. |
+| `NotOurs.cfg` | The design. | All rules hold. |
+
+| Action | Code |
+|---|---|
+| `Piece` | `maglev_not_ours.rs` in the vendored librqbit, asked by its file storage at every read and write. |
+| `TickEmpty`, `TickThere` | `take_files` in `engine/not_ours.rs`. A file that is there is checked by `recheck_async` and judged by `engine/gate.rs`. |
+| `Skip`, `Replace` | `resolve_files` in `engine/add.rs`. |
+| `Remove` | `delete_unshared` in `engine/control.rs`. |
+
+A torrent from before there was a record gets one at the start (`recover` in `engine/not_ours.rs`). Its skipped files count as the person's, unless one was changed after the add and holds only what its neighbours' pieces have for it.
+
 | Action | Code |
 |---|---|
 | `Add`, for a link | `reserve_sorted_dir` in `http_dl/driver/duplicates.rs`, which adds it without a test write while the card is out. |

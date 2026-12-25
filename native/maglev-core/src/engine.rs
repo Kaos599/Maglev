@@ -88,6 +88,7 @@ mod gate;
 mod takeover;
 mod move_on;
 mod shared_files;
+mod not_ours;
 pub(crate) use shared_files::{parse_saved_elsewhere, SavedElsewhere};
 
 pub use takeover::{ProviderIo, TakeoverEnd};
@@ -1189,6 +1190,7 @@ impl MaglevEngine {
             .collect();
         // Before any look at the files: a torrent that was moving on is put back where its files are whole.
         let unsettled = move_on::recover(&session_dir);
+        not_ours::recover(&session_dir, &meta);
         // A folder Android no longer lets Maglev write in, or a card that is out: the files can look gone, so these
         // torrents wait before the check for deleted files and are not counted by it. Kotlin lets them go once the
         // folder works again.

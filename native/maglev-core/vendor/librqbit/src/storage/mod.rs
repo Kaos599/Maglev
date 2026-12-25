@@ -182,6 +182,21 @@ pub trait TorrentStorage: Send + Sync {
         Ok(())
     }
 
+    /// MAGLEV PATCH (hunk 36): the file isn't Maglev's. Its bytes are read and written elsewhere (`maglev_not_ours`).
+    fn maglev_not_ours(&self, _file_id: usize) -> bool {
+        false
+    }
+
+    /// MAGLEV PATCH (hunk 36): reads the file at the name of one that isn't Maglev's.
+    fn maglev_read_theirs(&self, _file_id: usize, _offset: u64, _buf: &mut [u8]) -> anyhow::Result<()> {
+        anyhow::bail!("not supported")
+    }
+
+    /// MAGLEV PATCH (hunk 36): the file is there and not empty.
+    fn maglev_holds_data(&self, _file_id: usize) -> bool {
+        false
+    }
+
     /// Callback called every time a piece has completed and has been validated.
     /// Default implementation does nothing, but can be override in trait implementations.
     fn on_piece_completed(&self, _piece_index: ValidPieceIndex) -> anyhow::Result<()> {
@@ -233,6 +248,19 @@ impl<U: TorrentStorage + ?Sized> TorrentStorage for Box<U> {
 
     fn on_piece_completed(&self, piece_id: ValidPieceIndex) -> anyhow::Result<()> {
         (**self).on_piece_completed(piece_id)
+    }
+
+    // MAGLEV PATCH (hunk 36)
+    fn maglev_not_ours(&self, file_id: usize) -> bool {
+        (**self).maglev_not_ours(file_id)
+    }
+
+    fn maglev_read_theirs(&self, file_id: usize, offset: u64, buf: &mut [u8]) -> anyhow::Result<()> {
+        (**self).maglev_read_theirs(file_id, offset, buf)
+    }
+
+    fn maglev_holds_data(&self, file_id: usize) -> bool {
+        (**self).maglev_holds_data(file_id)
     }
 
     fn close_file(&self, file_id: usize) -> anyhow::Result<()> {

@@ -4251,6 +4251,7 @@ fn startup_restore_confirm_recheck_cleanup_respects_storage() {
 }
 
 mod recheck_publication;
+mod skipped_files;
 
 #[test]
 fn news_legacy_restore_verifies_existing_selection_without_credit() {

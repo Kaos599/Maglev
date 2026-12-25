@@ -378,6 +378,11 @@ impl BitVFactory for JsonSessionPersistenceStore {
 
 #[async_trait]
 impl SessionPersistenceStore for JsonSessionPersistenceStore {
+    // MAGLEV PATCH (hunk 36)
+    fn maglev_not_ours_dir(&self, info_hash: &Id20) -> Option<PathBuf> {
+        Some(crate::maglev_not_ours::dir_in(&self.output_folder, &info_hash.as_string()))
+    }
+
     async fn next_id(&self) -> anyhow::Result<TorrentId> {
         Ok(self
             .db_content

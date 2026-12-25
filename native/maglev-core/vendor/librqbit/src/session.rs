@@ -318,6 +318,10 @@ pub struct AddTorrentOptions {
     /// torrent is removed with its files. Saved with the torrent.
     #[serde(default)]
     pub read_only_files: bool,
+    /// MAGLEV PATCH (hunk 36): files that are not Maglev's to write, make or delete, by index (see `maglev_not_ours`).
+    /// None keeps the record saved for this torrent, so only a first add gives it.
+    #[serde(default)]
+    pub not_ours: Option<Vec<usize>>,
     /// The output folder for the torrent. If not set, the session's default one will be used.
     pub output_folder: Option<String>,
     /// Sub-folder within session's default output folder. Will error if "output_folder" if also set.
@@ -1790,6 +1794,9 @@ impl Session {
             let span = debug_span!(parent: self.rs(), "torrent", id);
             let peer_opts = self.merge_peer_opts(opts.peer_opts);
             let metadata = Arc::new(metadata);
+            // MAGLEV PATCH (hunk 36)
+            let not_ours_dir = self.persistence.as_ref().and_then(|p| p.maglev_not_ours_dir(&info_hash));
+            let not_ours = Arc::new(crate::maglev_not_ours::NotOurs::open(not_ours_dir, opts.not_ours)?);
             let minfo = Arc::new(ManagedTorrentShared {
                 id,
                 span,
@@ -1827,6 +1834,7 @@ impl Session {
                 web_seeds: WebSeeds::new(web_seeds, opts.disable_web_seeds, self.disable_web_seeds), // MAGLEV PATCH
                 trackers_override: Default::default(), // MAGLEV PATCH (T2)
                 init_only_files: parking_lot::Mutex::new(only_files.clone()), // MAGLEV PATCH (hunk 25)
+                not_ours, // MAGLEV PATCH (hunk 36)
             });
 
             let initializing = Arc::new(TorrentStateInitializing::new(

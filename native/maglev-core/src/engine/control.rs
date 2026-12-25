@@ -700,6 +700,9 @@ impl MaglevEngine {
                 })?;
             #[cfg(test)]
             super::tests::pause_recheck_after_detach().await;
+            // Files ticked just now that are there: checked with the rest, and asked about when they match nothing.
+            let wanted = only_files.clone().unwrap_or_else(|| (0..h.with_metadata(|m| m.file_infos.len()).unwrap_or(0)).collect());
+            self.take_files(id, h, &wanted)?;
             // The file may not say it is private, so the restriction has to come from the torrent's record.
             let private = self.meta.lock().get(id).is_some_and(|m| m.private_discovery);
             let opts = AddTorrentOptions {
@@ -834,7 +837,17 @@ impl MaglevEngine {
         let mut shared = None;
         if delete_files {
             if let Some(h) = self.find(hash) {
-                let keep = if h.maglev_read_only() { HashSet::new() } else { self.files_to_keep(&id, &h, None, saved) };
+                let mut keep = if h.maglev_read_only() { HashSet::new() } else { self.files_to_keep(&id, &h, None, saved) };
+                // librqbit leaves the files that were skipped; the ones a question is open about are only known here.
+                let skipped: HashSet<usize> = h.maglev_not_ours().into_iter().collect();
+                let asked: Vec<usize> = self.not_ours(&id, &h).difference(&skipped).copied().collect();
+                if !h.maglev_read_only() {
+                    keep.extend(asked);
+                    keep.extend(self.changed_since_moved(&id, &h));
+                    if !keep.is_empty() {
+                        keep.extend(skipped);
+                    }
+                }
                 let count = h.with_metadata(|m| m.file_infos.len()).unwrap_or(0);
                 let ours: HashSet<usize> = (0..count).filter(|i| !keep.contains(i)).collect();
                 delete_from_closed_folder(&h, Some(&ours))?;
@@ -869,6 +882,7 @@ impl MaglevEngine {
         self.forget_limits(&id);
         self.forget_trackers(&id);
         self.forget_file_snapshot(&id);
+        self.forget_not_ours(&id);
         self.reannounce_limiter.lock().release(&id);
         self.peer_cache.lock().retain(|k, _| !k.starts_with(&format!("{id}|")));
         self.save_meta();
@@ -885,10 +899,16 @@ impl MaglevEngine {
         let indices: Vec<u32> = serde_json::from_str(indices_json)
             .map_err(|_| EngineError::internal("The file selection couldn't be read"))?;
         let set: HashSet<usize> = indices.into_iter().map(|i| i as usize).collect();
+        if self.wants_a_file_that_is_there(&h, &set)? {
+            let only: Vec<usize> = set.iter().copied().collect();
+            return self.run(DELETE_TIMEOUT, self.recheck_async(&id, hash, &h, None, Some(only), false))?;
+        }
         let admission = self.downloads.admission();
         let stats = h.stats();
         let was_finished = stats.finished;
         self.check_expansion(&id, &h, h.only_files().as_deref(), &set, &stats)?;
+        let ticked: Vec<usize> = set.iter().copied().collect();
+        self.take_files(&id, &h, &ticked)?;
         self.run(OP_TIMEOUT, async {
             self.session.update_only_files(&h, &set).await.map_err(|e| {
                 let raw = format!("{e:#}");
@@ -988,6 +1008,12 @@ impl MaglevEngine {
             .map_err(|_| EngineError::not_found())?;
         // Nothing is changed until the whole list has been checked.
         let plan = plan_priorities(&entries, &valid, file_count)?;
+        if self.wants_a_file_that_is_there(&h, &plan.included)? {
+            let only: Vec<usize> = plan.included.iter().copied().collect();
+            self.run(DELETE_TIMEOUT, self.recheck_async(&id, hash, &h, None, Some(only), false))??;
+            // The handle is new, and the order goes on it.
+            return self.set_file_priorities(&id, json);
+        }
 
         let _admission = self.downloads.admission();
         let current = h.only_files();
@@ -995,6 +1021,8 @@ impl MaglevEngine {
         let was_finished = stats.finished;
         if include_set_changed(current.as_deref(), &valid, &plan.included) {
             self.check_expansion(&id, &h, current.as_deref(), &plan.included, &stats)?;
+            let ticked: Vec<usize> = plan.included.iter().copied().collect();
+            self.take_files(&id, &h, &ticked)?;
             self.run(OP_TIMEOUT, async {
                 self.session
                     .update_only_files(&h, &plan.included)
@@ -1089,7 +1117,8 @@ impl MaglevEngine {
         if h.maglev_read_only() {
             return self.untick_only(&id, &h, &remove, &valid);
         }
-        let keep = self.files_to_keep(&id, &h, Some(&remove), saved);
+        let mut keep = self.files_to_keep(&id, &h, Some(&remove), saved);
+        keep.extend(self.not_ours(&id, &h).into_iter().filter(|i| remove.contains(i)));
         let remove: HashSet<usize> = remove.iter().copied().filter(|i| !keep.contains(i)).collect();
         if !keep.is_empty() {
             let skipped = self.untick_only(&id, &h, &keep, &valid)?;

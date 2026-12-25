@@ -227,6 +227,8 @@ pub struct ManagedTorrentShared {
     // `create_and_init` (`Session::add_torrent`, and the restart from the error state in `start`).
     // `None` means every file.
     pub(crate) init_only_files: parking_lot::Mutex<Option<Vec<usize>>>,
+    // MAGLEV PATCH (hunk 36): files that aren't Maglev's. Shared with the storage, which asks at every read and write.
+    pub(crate) not_ours: Arc<crate::maglev_not_ours::NotOurs>,
 }
 
 impl ManagedTorrentShared {
@@ -277,6 +279,33 @@ impl ManagedTorrent {
     /// MAGLEV PATCH (hunk 35): see `AddTorrentOptions::read_only_files`.
     pub fn maglev_read_only(&self) -> bool {
         self.shared.options.read_only_files
+    }
+
+    /// MAGLEV PATCH (hunk 36): the files that aren't Maglev's, by index.
+    pub fn maglev_not_ours(&self) -> std::collections::BTreeSet<usize> {
+        self.shared.not_ours.list()
+    }
+
+    /// MAGLEV PATCH (hunk 36): from now on these files aren't Maglev's. Call `forget_files_data` too: what was counted
+    /// of their pieces was read from the files.
+    pub fn maglev_leave_files(&self, files: &std::collections::BTreeSet<usize>) -> anyhow::Result<()> {
+        self.shared.not_ours.leave(files)
+    }
+
+    /// MAGLEV PATCH (hunk 36): makes a file Maglev's and creates it. False when a file is there already.
+    pub fn maglev_take_file(&self, file: usize) -> anyhow::Result<bool> {
+        let metadata = self.metadata.load();
+        let metadata = metadata.as_ref().context("torrent is not resolved")?;
+        let fi = metadata.file_infos.get(file).context("no such file")?;
+        let path = self.shared.options.output_folder.join(&fi.relative_filename);
+        let piece_len = u64::from(metadata.lengths().default_piece_length());
+        self.shared.not_ours.take(file, &path, piece_len, fi.offset_in_torrent, fi.len)
+    }
+
+    /// MAGLEV PATCH (hunk 36): these files are there and the user wants them. They count as Maglev's from now on; the
+    /// caller has them checked, and asks, before anything is written.
+    pub fn maglev_take_as_they_are(&self, files: &std::collections::BTreeSet<usize>) -> anyhow::Result<()> {
+        self.shared.not_ours.take_as_they_are(files)
     }
 
     /// MAGLEV PATCH: true when this torrent may use only its own tracker, because its metadata says so or because it was

@@ -157,9 +157,16 @@ impl<'a> FileOps<'a> {
                         "error reading from file {} ({:?}) at {}: {:#}",
                         current_file.index, current_file.fi.relative_filename, pos, &err
                     );
-                    current_file.is_broken = true;
+                    // MAGLEV PATCH (hunk 36): only the pieces that came are kept of such a file, so the next one can be there.
+                    current_file.is_broken = !self.files.maglev_not_ours(current_file.index);
                     some_files_broken = true;
                 }
+            }
+
+            // MAGLEV PATCH (hunk 36)
+            if some_files_broken && self.adopt_piece(piece_info.piece_index, &piece_files) {
+                have_pieces.set(piece_info.piece_index.get() as usize, true);
+                continue;
             }
 
             if some_files_broken {
@@ -177,10 +184,57 @@ impl<'a> FileOps<'a> {
                 .context("bug: either torrent info broken or we have a bug - piece index invalid")?
             {
                 have_pieces.set(piece_info.piece_index.get() as usize, true);
+            } else if self.adopt_piece(piece_info.piece_index, &piece_files) {
+                have_pieces.set(piece_info.piece_index.get() as usize, true); // MAGLEV PATCH (hunk 36)
             }
         }
 
         Ok(have_pieces)
+    }
+
+    /// MAGLEV PATCH (hunk 36): a piece that a wanted file shares with one that isn't Maglev's. When the bytes in that
+    /// other file are the right ones, they are copied to the kept pieces, so the wanted file needs no download and no
+    /// longer depends on a file somebody else can change.
+    fn adopt_piece(&self, piece: ValidPieceIndex, files: &[usize]) -> bool {
+        let theirs = |i: &usize| self.files.maglev_not_ours(*i);
+        let padding = |i: &usize| self.file_infos.get(*i).is_none_or(|fi| fi.attrs.padding);
+        if !files.iter().any(theirs) || !files.iter().any(|i| !theirs(i) && !padding(i)) {
+            return false;
+        }
+        self.try_adopt_piece(piece).unwrap_or(false)
+    }
+
+    fn try_adopt_piece(&self, piece: ValidPieceIndex) -> anyhow::Result<bool> {
+        let lengths = self.torrent.lengths();
+        let start = lengths.piece_offset(piece);
+        let end = start + u64::from(lengths.piece_length(piece));
+        let mut hash = Sha1::new();
+        let mut buf = vec![0u8; 65536];
+        let mut found = Vec::new();
+        for (idx, fi) in self.file_infos.iter().enumerate() {
+            let from = start.max(fi.offset_in_torrent);
+            let to = end.min(fi.offset_in_torrent + fi.len);
+            if from >= to {
+                continue;
+            }
+            let len: usize = (to - from).try_into()?;
+            let pos = from - fi.offset_in_torrent;
+            if !fi.attrs.padding && self.files.maglev_not_ours(idx) {
+                let mut bytes = vec![0u8; len];
+                self.files.maglev_read_theirs(idx, pos, &mut bytes)?;
+                hash.update(&bytes);
+                found.push((idx, pos, bytes));
+            } else {
+                update_hash_from_file(idx, fi, pos, self.files, &mut hash, &mut buf, len)?;
+            }
+        }
+        if self.torrent.info().compare_hash(piece.get(), hash.finish()) != Some(true) {
+            return Ok(false);
+        }
+        for (idx, pos, bytes) in found {
+            self.files.pwrite_all(idx, pos, &bytes)?;
+        }
+        Ok(true)
     }
 
     pub fn check_piece(&self, piece_index: ValidPieceIndex) -> anyhow::Result<bool> {

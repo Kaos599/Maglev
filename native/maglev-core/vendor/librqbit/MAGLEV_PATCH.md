@@ -580,6 +580,26 @@ them, whatever is asked of the torrent, so the storage itself refuses.
 
 Tests (in maglev-core): `engine::move_on::tests::files_taken_without_proof_*`.
 
+## Files that aren't Maglev's (hunk 36)
+
+Why: a file the user left out of a torrent can be their own. A piece that a wanted file shares with it was written into it,
+and removing the torrent with its files deleted it.
+
+- `src/maglev_not_ours.rs`: the record of such files (`<session>/parts/<hash>/files.json`) and the bytes of pieces they
+  share, one file per piece in the same folder. `AddTorrentOptions::not_ours` gives the record at the first add; every
+  later add of the hash (restart, Recheck, Move) finds it on disk. `ManagedTorrentShared::not_ours` holds it, and
+  `SessionPersistenceStore::maglev_not_ours_dir` names the folder.
+- `src/torrent_state/mod.rs`: `maglev_not_ours`, `maglev_leave_files`, `maglev_take_file` (makes the file and copies what
+  was kept into it) and `maglev_take_as_they_are`.
+- `src/storage/filesystem/fs.rs`: such a file is never opened, made, cut or deleted; its reads and writes go to the kept
+  pieces. `src/storage/mod.rs` has the three questions the check asks.
+- `src/file_ops.rs`: a missing kept piece doesn't spoil the next one, and `adopt_piece` copies a shared piece whose bytes
+  in the user's file are right, so the wanted file needs no download.
+- `src/torrent_state/initializing.rs`: a file that holds data and no right piece is not made longer by the check.
+
+The embedder deletes the folder when a torrent is removed for good. Model: `specs/all-files-access/NotOurs.tla`. Tests (in
+maglev-core): `engine::tests::skipped_files`.
+
 ### Verified download receipts
 
 `SessionOptions::maglev_verified` in `src/session.rs` optionally binds a callback

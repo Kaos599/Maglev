@@ -532,6 +532,7 @@ impl MaglevEngine {
         // (it keeps them, `subfolder_for` trims them) or with no name at all (it uses the longest file's name), and
         // the files must be written in the folder that was checked.
         let output_folder = Some(dir.to_string_lossy().into_owned());
+        let not_ours = super::not_ours::left_out(r.files.iter().map(|f| f.index as usize), only_files.as_deref());
         let add_opts = AddTorrentOptions {
             // Always added paused; the planner starts it when a slot is free.
             paused: true,
@@ -544,6 +545,7 @@ impl MaglevEngine {
             web_seeds: Some(web_seeds_for(&r.web_seeds, &r.torrent_bytes)),
             replace_web_seeds: true,
             keep_missing_files: opts.keep_missing_files,
+            not_ours: Some(not_ours),
             // The session saves this, so a torrent with no private flag stays off public discovery after a restart too.
             private_discovery: r.private,
             ..Default::default()
@@ -1666,6 +1668,14 @@ impl MaglevEngine {
                                 .collect()
                         })
                         .map_err(|_| busy("Wait until the torrent has been checked."))?;
+                    // Theirs from now on. What a piece had counted from these files no longer counts.
+                    self.run(
+                        DELETE_TIMEOUT,
+                        self.with_paused(&id, &h, || -> Result<(), String> {
+                            h.maglev_leave_files(&set.iter().copied().collect()).map_err(|e| format!("{e:#}"))?;
+                            h.forget_files_data(&set).map(drop).map_err(|e| format!("{e:#}"))
+                        }),
+                    )??;
                     self.run(OP_TIMEOUT, async {
                         self.session.update_only_files(&h, &keep).await.map_err(|_| {
                             EngineError::internal("Couldn't skip those files right now. Try again in a moment.")
@@ -1699,6 +1709,10 @@ impl MaglevEngine {
                         }),
                     )??;
                     // Another app's file a take-over left was kept out of the torrent; now that it is gone it downloads.
+                    let given: Vec<usize> = set.iter().copied().collect();
+                    if !self.take_files(&id, &h, &given)?.is_empty() {
+                        return Err(files_busy());
+                    }
                     let only: Option<HashSet<usize>> = h.only_files().map(|o| o.into_iter().collect());
                     if let Some(only) = only.filter(|o| !set.is_subset(o)) {
                         let all: HashSet<usize> = only.union(&set).copied().collect();

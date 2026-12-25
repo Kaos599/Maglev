@@ -88,6 +88,10 @@ impl SerializedTorrent {
 #[async_trait]
 pub trait SessionPersistenceStore: core::fmt::Debug + Send + Sync + BitVFactory {
     async fn next_id(&self) -> anyhow::Result<TorrentId>;
+    // MAGLEV PATCH (hunk 36): where a torrent's record of files that aren't Maglev's is, or None for a store with no folder.
+    fn maglev_not_ours_dir(&self, _info_hash: &Id20) -> Option<PathBuf> {
+        None
+    }
     async fn store(&self, id: TorrentId, torrent: &ManagedTorrentHandle) -> anyhow::Result<()>;
     async fn delete(&self, id: TorrentId) -> anyhow::Result<()>;
     // MAGLEV PATCH (hunk 34): `delete` that also works without room to save. Only for a torrent that doesn't come back:
