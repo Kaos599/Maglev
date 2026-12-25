@@ -18,10 +18,10 @@ on:
         required: false
         default: ''
       newest:
-        description: 'System image of the newest entry (google_apis, x86_64). Newer than 36 brings a newer WebView.'
+        description: 'System image of the newest entry (google_apis, x86_64). Newer than 36 brings a newer WebView. Scenario x, and the parts of y and z in pages, need WebView 146 or newer: 37.0 has 145, so take 37.2. The log says which one it has.'
         required: false
         type: choice
-        options: ['36', '36.1', '37.0']
+        options: ['36', '36.1', '37.0', '37.2']
         default: '36'
 
       emulators:

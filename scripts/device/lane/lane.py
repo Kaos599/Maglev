@@ -5169,13 +5169,31 @@ def is_shown(p):
     return 'Hide password' in (((p.state() or {}).get('ui') or {}).get('buttons') or [])
 
 
+# The first WebView that runs a script apart from the page (JS_INJECTION_IN_FRAME_AND_WORLD is in the list of what it can do
+# from 146.0.7680 on, and not in that of 145.0.7632).
+SCRIPT_APART = 146
+
+
+def webview_in_use(p):
+    """The version of this image's WebView as Android tells it, such as 145.0.7632.218, or None."""
+    got = re.search(r'Current WebView package[^\n]*\(\S+, (\d+\.[\d.]+)\)', p.sh('dumpsys webviewupdate'))
+    return got and got[1]
+
+
 def works_in_pages(run):
     """Whether this WebView can run Maglev's script apart from the page. Without that Maglev neither saves nor fills in
-    pages, and its page says so."""
+    pages, and its page says so. Its word is held against the version, so a Maglev that calls a new WebView too old fails."""
     p = run.phone
+    version = webview_in_use(p)
+    old = version and int(version.split('.')[0]) < SCRIPT_APART
     passwords_page(p)
     p.see('Who saves and fills', 40)
-    return not p.offered('Update Android System WebView', 4)
+    said = bool(p.offered('Update Android System WebView', 20 if old else 4))
+    if version:
+        run.check(said == old, 'the Passwords page asks for a newer WebView only where it is too old', 'WebView %s, Maglev %s' % (version, 'asks' if said else 'does not ask'))
+    else:
+        run.note("the version of this image's WebView could not be read, so Maglev's word for it was taken")
+    return not said
 
 
 @contextlib.contextmanager
@@ -5210,7 +5228,7 @@ def saving_and_filling(run):
     with passwords_ready(run) as site:
         if not works_in_pages(run):
             run.part('a WebView that is too old', too_old_for_passwords, site)
-            raise Skipped("this image's WebView is too old for Maglev to save or fill in: run it on the newest image")
+            raise Skipped("nothing of saving and filling in was tested: this image's WebView is %s and Maglev needs %d or newer" % (webview_in_use(p) or 'too old', SCRIPT_APART))
         p.unlocked_at = None
         for name, work in (('wrong sign-in', wrong_sign_in), ('Not now', not_now), ('Save', save_it), ('fill in', fill_it_in), ('two accounts', two_accounts),
                            ('another address', other_addresses), ('frames', frames_get_nothing), ('five minutes', five_minutes), ('private tab', private_tab),
