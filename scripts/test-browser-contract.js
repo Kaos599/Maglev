@@ -1672,6 +1672,23 @@ check('a blank frame that comes later, or is written anew, gets its styles too',
   assert.deepStrictEqual(p.styled(), ['late', 'late', 'loaded']);
 });
 
+check('a frame that is loaded again inside a written frame is still seen', () => {
+  // document.open() takes every listener off the document, those of an isolated world too.
+  const p = pageWithFrames(() => [], siteRules);
+  const doc = p.docOf('outer', 'about:blank'), loads = new Set();
+  doc.addEventListener = (type, f) => { if (type === 'load') loads.add(f); };
+  const changed = (on, added) => p.observers.filter((o) => o.on === on).forEach((o) => o.cb([{ type: 'childList', addedNodes: [added] }]));
+  changed(p.observers.find((o) => o.on.URL === 'https://shop.test/a').on, p.frame({ doc }));
+  assert.strictEqual(loads.size, 1);
+  loads.clear();
+  const inner = p.frame({ src: 'about:blank?x' });
+  doc.documentElement = doc.root([inner]);
+  changed(doc, doc.documentElement);
+  inner.contentDocument = p.docOf('inner', 'about:blank?x');
+  loads.forEach((f) => f({ target: inner }));
+  assert.deepStrictEqual(p.styled(), ['inner', 'outer', 'outer']);
+});
+
 check('hundreds of blank frames share the allowance of the frames, and the page keeps its own', () => {
   const bridge = read(`${BROWSER}/filters/CosmeticBridge.kt`);
   const max = Number(/MAX_ID_CALLS = (\d+)/.exec(bridge)[1]);
