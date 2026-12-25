@@ -382,6 +382,17 @@ class Phone:
         name = re.escape(PKG)
         return re.findall(r'.*(?:AndroidRuntime.*Process: %s\b|>>> %s\b|ANR in %s\b).*' % (name, name, name), text)
 
+    def save_hang(self, key):
+        """Android's own record of a hang: what every thread was doing. Gives how many files were kept."""
+        folder, count = os.path.join(self.out, 'anr-' + key), 0
+        os.makedirs(folder, exist_ok=True)
+        for name in self.sh('su 0 ls /data/anr').split():
+            if re.match('anr|trace', name):
+                with open(os.path.join(folder, re.sub(r'[^\w.-]+', '-', name)), 'wb') as f:
+                    f.write(self.adb('exec-out', 'su', '0', 'cat', '/data/anr/' + name, timeout=120))
+                count += 1
+        return count
+
     # -- the screen
     def shot(self, label):
         self.shots += 1
@@ -2382,6 +2393,8 @@ def run_all(phone, server, ids, out, end_by, apk):
             run.note(gone)
         crashes = phone.crashes_since(log_from)
         run.check(not crashes, 'no crash and no hang', ' | '.join(crashes[:3]))
+        if not gone and any('ANR in' in line for line in crashes):
+            run.note('%d files of Android\'s record of the hang are in anr-%s' % (phone.save_hang(key), key))
         entry['lost'] = bool(gone)
         entry.update(status='fail' if not all(c['ok'] for c in run.checks) else 'emulator lost' if gone else 'skipped' if skipped else 'part skipped' if run.left_out else 'pass', seconds=round(time.monotonic() - t0),
                      checks=run.checks, notes=run.notes, steps=phone.steps)
