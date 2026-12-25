@@ -510,6 +510,9 @@ function check(name, fn) {
     refused.code = 'STORAGE_UNAVAILABLE';
     await paste(p, 'LinkFields');
     assert.equal(p.one('LinkFields').error, storageFailed);
+    refused.code = 'PERMISSION';
+    await paste(p, 'LinkFields');
+    assert.equal(p.one('LinkFields').error, "Maglev can't write to that folder.");
     refused.code = 'AUTH_REQUIRED';
 
     // Where the site's page is a way on too, the link is pasted in a sheet, which would hide the name.
@@ -715,6 +718,8 @@ function check(name, fn) {
     assert.equal(signInLine({ ok: false, code: 'ADD_AGAIN' }, true), "Couldn't use that link. Remove this download and add the link again.");
     // The bytes on disk can't be read now, as with the SD card out. They may all be there, so nobody is told to remove the download.
     assert.equal(signInLine({ ok: false, code: 'STORAGE_UNAVAILABLE', message: 'raw engine text' }, true), storageFailed);
+    // Neither the link nor another try is the way on then.
+    assert.equal(signInLine({ ok: false, code: 'PERMISSION', message: 'raw engine text' }, true), "Maglev can't write to that folder.");
     assert(/signInLine\(await passwordsApi\.passwordSignInDownload\(id, entryId\), d\?\.linkUnproven === true\)/.test(read('app/download/[id].tsx')));
   });
   check('a link that was taken while the site still asks is never silent', () => {
