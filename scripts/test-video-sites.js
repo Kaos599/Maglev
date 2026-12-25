@@ -1711,7 +1711,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
         let backs = 0;
         const canceled = [];
         const setters = Object.fromEntries(['AddError', 'BaseName', 'ErrorView', 'Message', 'NoVideo', 'NotAFile',
-          'PageRead', 'Peek', 'Phase', 'Probe', 'ReaderOld', 'SiteCode', 'SiteDetails', 'StreamAllowLan', 'StreamItem']
+          'PageRead', 'Peek', 'Phase', 'Probe', 'ReaderOld', 'SignInLink', 'SiteCode', 'SiteDetails', 'StreamAllowLan', 'StreamItem']
           .map(key => ['set' + key, value => {
             state[key[0].toLowerCase() + key.slice(1)] = value;
             if (key === 'Phase') phases.push(value);
@@ -1738,6 +1738,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
           },
           React: { createElement: (type, props, ...children) => ({ type, props, children }) },
           Screen: 'Screen', EmptyBlock: 'EmptyBlock', ExistingAfterError: 'ExistingAfterError', styles: {},
+          SavedSignIn: 'SavedSignIn', signInLink: null, // these pages are refused for other reasons than a sign-in
           nameFromUrl: () => null, saveOptions: () => ({}), save: {}, close() {}, backToInput() { backs++; },
         });
         await add.submit(page);
