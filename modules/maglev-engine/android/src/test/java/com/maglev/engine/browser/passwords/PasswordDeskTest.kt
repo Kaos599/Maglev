@@ -511,13 +511,19 @@ class PasswordDeskTest {
         saved("mine", realm = "Media")
         val raw = """[{"origin":"$shop","realm":"Media","username":"anna","password":"old"},
             {"origin":"$shop","realm":"Admin","username":"anna","password":"two"},
-            {"origin":"http://plain.example","realm":"","username":"x","password":"y"}, 7]"""
+            {"origin":"http://plain.example","realm":"","username":"x","password":"y"}]"""
         assertEquals(mapOf("moved" to 1, "kept" to 1), desk.moveOld(raw))
         assertEquals(mapOf("moved" to 0, "kept" to 2), desk.moveOld(raw))
         assertEquals(mapOf("moved" to 0, "kept" to 0), desk.moveOld("[]"))
         for (damaged in listOf("not json", raw.dropLast(9), "{}")) {
             assertEquals("the caller keeps the old list", PwCode.STORE_UNREADABLE, code { desk.moveOld(damaged) })
         }
+        val good = """{"origin":"https://c.example","realm":"r","username":"u","password":"p"}"""
+        val before = vault.list().size
+        for (unread in listOf("7", "null", "{}", """{"origin":"https://d.example"}""", """{"origin":5,"password":"p"}""", """{"origin":"https://d.example","password":5}""")) {
+            assertEquals(unread, PwCode.STORE_UNREADABLE, code { desk.moveOld("[$good, $unread]") })
+        }
+        assertEquals("nothing is taken from a list that stays, or a deleted entry would come back", before, vault.list().size)
         crypto.screenLock = false
         val more = """[{"origin":"https://b.example","realm":"r","username":"u","password":"p"}]"""
         assertEquals(PwCode.NO_SCREEN_LOCK, code { desk.moveOld(more) })
