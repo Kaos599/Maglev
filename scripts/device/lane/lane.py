@@ -21,6 +21,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 PKG = 'com.maglev.pr'
 MAIN = PKG + '/com.maglev.MainActivity'
 DEBUG_DIR = '/sdcard/Android/data/' + PKG + '/files/debug'
+SESSION_DIR = '/data/data/' + PKG + '/files/session'
 SAVE_DIR = '/sdcard/Download/Maglev'
 KB, MB = 1024, 1024 * 1024
 BLOCK = 16 * KB
@@ -32,6 +33,10 @@ class Failed(Exception):
 
 class Skipped(Exception):
     """This Android version can't do what the scenario needs."""
+
+
+class Lost(Exception):
+    """The emulator itself went away: nothing after that says anything about Maglev."""
 
 
 # ---- the file server
@@ -272,6 +277,15 @@ class Phone:
     def sh(self, command, timeout=60):
         return self.adb('shell', command, timeout=timeout).decode('utf-8', 'replace').replace('\r', '')
 
+    def lost(self):
+        """True once adb has had no working emulator for 30 seconds."""
+        for turn in range(6):
+            if self.adb('get-state', timeout=10).strip() == b'device' and self.sh('getprop sys.boot_completed', timeout=10).strip() == '1':
+                return False
+            if turn < 5:
+                time.sleep(5)
+        return True
+
     def step(self, text, **more):
         self.steps.append(dict({'at': time.strftime('%H:%M:%S'), 'step': text}, **more))
         print('   ', text, flush=True)
@@ -414,10 +428,25 @@ class Phone:
         return (self.sh('pidof ' + PKG).split() or [''])[0]
 
     def launch(self):
-        said = self.sh('am start -W -n ' + MAIN, timeout=120)
-        m = re.search(r'TotalTime: (\d+)', said)
-        self.step('open Maglev' + (' (%s ms)' % m[1] if m else ''))
-        return int(m[1]) if m else None
+        """Opens Maglev and waits until it is in front. Android drops a start that comes while it still clears up a killed
+        process, so it is asked again; a crash at the start is still found in the log."""
+        for turn in range(3):
+            said = self.sh('am start -W -n ' + MAIN, timeout=120)
+            m = re.search(r'TotalTime: (\d+)', said)
+            try:
+                self.wait(lambda: self.pid() and self.front() == PKG, 20, 'Maglev in front', every=0.5)
+            except Failed:
+                self.step('Maglev did not come to the front, opening it again', screen=self.shot('not in front'))
+                continue
+            self.step('open Maglev' + (' (%s ms)' % m[1] if m else ''))
+            return int(m[1]) if m else None
+        raise Failed('Maglev did not come to the front after three starts')
+
+    def fresh(self):
+        """Maglev as after an install, so no scenario depends on what an earlier one left behind."""
+        said = self.sh('pm clear ' + PKG)
+        if 'Success' not in said:
+            raise Failed('pm clear: ' + said.strip()[-200:])
 
     def front(self):
         """The package of the screen in front."""
@@ -425,10 +454,12 @@ class Phone:
         return (re.findall(r'([A-Za-z0-9_.]+)/', said) or [''])[0]
 
     def reboot(self):
+        """Restarts Android. Gives the moment it had shut down: what the server sends after that is a new process's."""
         self.shot('before reboot')
         self.adb('reboot', timeout=60)
         self.step('reboot')
         self.wait(lambda: self.sh('getprop sys.boot_completed', timeout=15).strip() != '1', 60, 'shutdown')
+        down = time.time()
         self.adb('wait-for-device', timeout=240)
         self.wait(lambda: self.sh('getprop sys.boot_completed', timeout=15).strip() == '1', 300, 'finished start of Android', every=3)
         self.start_logcat()
@@ -436,6 +467,7 @@ class Phone:
         self.sh('input keyevent KEYCODE_WAKEUP')
         self.sh('wm dismiss-keyguard')
         self.step('Android is up again')
+        return down
 
     def kill(self, pid=None):
         """What Android does when it needs memory: the process ends at once, with nothing saved on the way out.
@@ -482,7 +514,29 @@ class Phone:
 
     def rows(self):
         t = (self.state() or {}).get('transfers') or {}
-        return (t.get('downloads') or []) + (t.get('torrents') or [])
+        downloads = t.get('downloads') or []
+        # The dump of some builds has no byte counts for link downloads. Then they come from what Maglev saved.
+        blank = [d for d in downloads if d.get('progressBytes') is None and d.get('state') != 'finished']
+        records = self.records() if blank else {}
+        for d in blank:
+            d['progressBytes'], d['totalBytes'] = self.saved_position(d, records.get(d['id']) or {})
+        return downloads + (t.get('torrents') or [])
+
+    def records(self):
+        """Maglev's own saved list of link downloads, by id."""
+        got = read_json(self.sh('su 0 cat %s/maglev-downloads.json 2>/dev/null' % SESSION_DIR)) or {}
+        return {r['id']: r for r in got.get('downloads') or []}
+
+    def saved_position(self, row, record):
+        """How many bytes a restart would go on from, and the size; None for a count nothing on disk proves."""
+        size = record.get('size')
+        if record.get('resumable'):
+            side = read_json(self.sh('su 0 cat %s 2>/dev/null' % shlex.quote('%s/%s.maglev-dl.json' % (record.get('folder'), record.get('name')))))
+            if side and side.get('segments'):
+                return sum(min(s['pos'] - s['start'], s['end'] - s['start'] + 1) for s in side['segments']), size
+        # The list is written at every change of state and otherwise every 30 seconds, so a running count in it is old.
+        saved_paused = isinstance(record.get('state'), dict) and 'Paused' in record['state']
+        return (record.get('held') if row['state'] == 'paused' and saved_paused else None), size
 
     def row(self, name=None, id=None):
         return next((d for d in self.rows() if (d.get('id') == id if id else d.get('name') == name)), None)
@@ -515,18 +569,55 @@ class Phone:
 
     def add_link(self, url):
         """Hands the link over as a share does and presses Start on the Add a link screen."""
-        self.sh('am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT %s -n %s' % (shlex.quote(url), MAIN))
+        self.share(url)
         self.tap('Start', 60)
 
+    def share(self, url):
+        self.sh('am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT %s -n %s' % (shlex.quote(url), MAIN))
+
     def open_page(self, url, files):
-        """Opens a page in Maglev's browser and waits until its Files list has found this many."""
+        """Opens a page in Maglev's browser and waits until that page's Files list has found this many."""
         self.ids += 1
         self.action('open', {'route': '/browse', 'params': {'url': url, 'open': 'lane%d' % self.ids}}, must=False)
 
-        def found():
-            node = self.find(re.compile(r'^Files, \d+ found'))
-            return node and int(re.search(r'\d+', node.desc or node.text)[0]) >= files and node
-        self.wait(found, 60, 'Files button with %d files' % files)
+        def loaded():
+            # The button of the page before can still be on screen, so the dump has to name this page.
+            b = (self.state() or {}).get('browser') or {}
+            return b.get('pageUrl') == url and len(b.get('found') or []) >= files
+        self.wait(loaded, 60, 'page with %d files' % files)
+
+    def files_button(self):
+        """The label of the button that opens the Files list. A page with a playing video can keep uiautomator from
+        reading the screen; then the label comes from the app's own list of buttons."""
+        label = re.compile(r'^Files, \d+ found')
+
+        def look():
+            node = self.find(label)
+            if node:
+                return node.desc if label.search(node.desc) else node.text
+            buttons = ((self.state() or {}).get('ui') or {}).get('buttons') or []
+            return next((b for b in buttons if label.search(b)), None)
+        return self.wait(look, 30, 'Files button')
+
+    def listed_files(self):
+        """The names of the rows on screen in the Files list."""
+        names = [re.fullmatch('Remove (.+) from the list', n.desc) for n in self.nodes() or []]
+        return [m[1] for m in names if m]
+
+    def scroll_to(self, want, package, seconds=60):
+        """Swipes up through another app's list until the label shows."""
+        width, height = (int(n) for n in re.search(r'(\d+)x(\d+)', self.sh('wm size')).groups())
+
+        def look():
+            node = self.find(want, package=package)
+            if not node:
+                self.sh('input swipe %d %d %d %d 400' % (width // 2, height * 7 // 10, width // 2, height * 4 // 10))
+            return node
+        return self.wait(look, seconds, '%r in %s' % (label_of(want), package))
+
+    def sizes(self, paths):
+        """'size name' of each file, for the detail of a check."""
+        return [self.sh('stat -c %s ' + shlex.quote(p)).strip() + ' ' + p.rsplit('/', 1)[1] for p in paths]
 
     def saved(self, name):
         # find reads [ ] * ? in a name as a pattern; the names here have none, except the * a caller puts there.
@@ -586,13 +677,15 @@ class Run:
         """One part of a scenario. When it breaks, the failure is kept and the next part starts from a fresh app."""
         try:
             work(self, *args)
-        except Skipped:
+        except (Skipped, Lost):
             raise
         except Exception as e:
             self.broke(name, e)
 
     def broke(self, name, e):
         p = self.phone
+        if p.lost():
+            raise Lost('the emulator went away during %s: %s' % (name, e))
         self.check(False, name + ' ran to its end', e if isinstance(e, Failed) else repr(e))
         if not isinstance(e, Failed):
             traceback.print_exc()
@@ -604,6 +697,12 @@ class Run:
         with open(file + '-state.json', 'w') as f:
             json.dump(p.state(), f, indent=1)
         p.sh('am force-stop ' + PKG)
+
+    def sent(self, served, count, seconds):
+        """Waits until the server has sent this much of a file and gives its row. Only a moment to act at: the server
+        counts every byte itself, whatever the app says about its progress."""
+        self.phone.wait(lambda: served.sent_since(0) >= count, seconds, '%d bytes sent of %s' % (count, served.name), every=0.2)
+        return self.phone.wait_row(lambda d: True, 20, served.name + ' in the list', name=served.name)
 
     def check_file(self, served, name=None):
         sha, size = self.phone.pull_sha(name or served.name)
@@ -660,11 +759,13 @@ def one_pause_kill_resume(run, kind, how):
     f = run.server.add('lane-b-%s.bin' % kind, 32 * MB, rate=700 * KB, **how)
     p.ready()
     p.add_link(run.server.url(f))
-    p.wait_row(lambda d: (d['progressBytes'] or 0) >= 3 * MB, 60, '3 MB of ' + f.name, name=f.name)
+    run.sent(f, 4 * MB, 60)
     p.tap('Pause ' + f.name, 8)
     d = p.wait_row(lambda d: d['state'] == 'paused', 20, 'pause of ' + f.name, name=f.name)
     run.check(d['pausedBy'] == 'user', '%s: paused by you' % kind, brief(d))
-    held = d['progressBytes'] or 0
+    time.sleep(2)  # the last write of the position can come just after the pause
+    held = p.row(name=f.name)['progressBytes'] or 0
+    run.check(0 < held <= f.sent_since(0), '%s: it kept a position the server really reached' % kind, '%d kept, %d sent' % (held, f.sent_since(0)))
     p.kill()
     p.launch()
     p.see('Transfers', 90)
@@ -697,10 +798,11 @@ def pause_after_start_over(run, f, download_id, started, seconds):
         p.action('transfer', {'id': download_id, 'op': 'pause'}, must=False)
         return False
     p.wait(paused, 40, 'pause after Start over', every=0.2)
-    sent = f.sent_since(started)
-    # A position from before Start over is larger than anything the server has sent of the new file.
     if run.check(d['state'] == 'paused', 'paused after Start over', brief(d)):
-        run.check((d['progressBytes'] or 0) <= sent, 'the kept position is the new file\'s', '%s kept, %d sent' % (d['progressBytes'], sent))
+        time.sleep(2)  # the last write of the position can come just after the pause
+        sent, kept = f.sent_since(started), (p.row(id=download_id) or {}).get('progressBytes')
+        # A position from before Start over is larger than anything the server has sent of the new file.
+        run.check(kept is not None and kept <= sent, 'the kept position is the new file\'s', '%s kept, %d sent' % (kept, sent))
         p.shot('paused after start over')
         p.tap('Resume')
     f.rate = 6 * MB
@@ -721,7 +823,7 @@ def start_over_with_new_link(run, turn, seconds):
     new = s.add('lane-c-new-%d.bin' % turn, 14 * MB, ranges=False, rate=900 * KB, delay=2)
     p.ready()
     p.add_link(s.url(old))
-    d = p.wait_row(lambda d: (d['progressBytes'] or 0) >= 5 * MB, 60, '5 MB of ' + old.name, name=old.name)
+    d = run.sent(old, 5 * MB, 60)
     download_id = d['id']
     p.tap('Pause ' + old.name, 8)
     p.wait_row(lambda d: d['state'] == 'paused', 20, 'pause of ' + old.name, id=download_id)
@@ -745,7 +847,7 @@ def start_over_on_same_link(run):
     f = s.add('lane-c-unproven.bin', 7 * MB, rate=500 * KB)
     p.ready()
     p.add_link(s.url(f))
-    d = p.wait_row(lambda d: (d['progressBytes'] or 0) >= MB, 60, '1 MB of ' + f.name, name=f.name)
+    d = run.sent(f, MB + MB // 2, 60)
     f.no_length = True
     f.cut()
     p.wait_row(lambda d: d['state'] == 'needs_link', 120, 'wait for a link', id=d['id'])
@@ -777,12 +879,21 @@ def keep_both(run):
 
 def kill_in_the_finish(run, turn, seconds, first):
     p = run.phone
-    f = run.server.add('lane-d.bin', 10 * MB, folder='copy%d/' % turn, rate=2 * MB)
+    f = run.server.add('lane-d.bin', 10 * MB, folder='copy%d/' % turn, rate=MB)
     p.ready()
     before = {d['id'] for d in p.rows()}
-    p.sh('am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT %s -n %s' % (shlex.quote(run.server.url(f)), MAIN))
-    p.tap('Keep both', 60)
-    row = p.wait(lambda: next((d for d in p.rows() if d['id'] not in before), None), 30, 'second download')
+    p.share(run.server.url(f))
+    added = lambda: next((d for d in p.rows() if d['id'] not in before), None)
+    row = None
+    for again in range(3):
+        p.tap('Keep both', 60)
+        try:
+            row = p.wait(added, 8, 'second download')
+            break
+        except Failed:
+            if again == 2 or not p.find('Keep both'):
+                raise
+            run.note('turn %d: a tap on Keep both did nothing, tapping it again' % turn)
     pid = p.pid()
     p.wait(lambda: f.sent_since(0) >= f.size, 60, 'last byte sent', every=0.02)
     time.sleep(seconds)
@@ -799,7 +910,7 @@ def kill_in_the_finish(run, turn, seconds, first):
     run.check_file(first)
     there = p.saved('*lane-d*')
     names = {r['name'] for r in p.rows() if r['name'].startswith('lane-d')}
-    run.check(len(there) == len(names), 'nothing left over beside the saved files', [t.rsplit('/', 1)[1] for t in there])
+    run.check(len(there) == len(names), 'nothing left over beside the saved files', p.sizes(there))
 
 
 def reboot_in_the_middle(run):
@@ -808,10 +919,9 @@ def reboot_in_the_middle(run):
     f = run.server.add('lane-e.bin', 60 * MB, rate=800 * KB)
     p.ready()
     p.add_link(run.server.url(f))
-    d = p.wait_row(lambda d: (d['progressBytes'] or 0) >= 8 * MB, 60, '8 MB of ' + f.name, name=f.name)
-    held = d['progressBytes']
-    p.reboot()
-    up = time.time()
+    run.sent(f, 8 * MB, 60)
+    down = p.reboot()
+    before = f.sent_since(0) - f.sent_since(down)
     f.rate = 6 * MB
     try:
         p.wait(p.pid, 60, 'Maglev process')
@@ -826,7 +936,7 @@ def reboot_in_the_middle(run):
         p.tap('Resume ' + f.name)
     p.wait_row(lambda d: d['state'] == 'finished', 150, 'finished ' + f.name, name=f.name)
     run.check_file(f)
-    again = f.sent_since(up) - (f.size - held)
+    again = f.sent_since(down) - (f.size - before)
     run.check(again <= 8 * MB, 'went on from the saved position', '%d bytes sent twice' % max(again, 0))
 
 
@@ -842,8 +952,7 @@ def open_folder(run):
     other = p.wait(lambda: p.front() not in ('', PKG) and p.front(), 20, 'other app in front')
     run.check(True, 'another app opened', other)
     if p.api >= 29:
-        seen = p.wait(lambda: p.find(re.compile(re.escape(f.name)), package=other), 30, f.name + ' in ' + other)
-        run.check(seen, 'it lists the file')
+        run.check(p.scroll_to(re.compile(re.escape(f.name)), other), 'it lists the file')
     else:
         # Before Android 10 Maglev opens the Downloads list, which only shows what Android itself downloaded.
         run.note('this Android opens Downloads, not the folder')
@@ -874,6 +983,9 @@ def sd_card(run):
     p = run.phone
     if 'set-virtual-disk' not in p.sh('sm 2>&1'):
         raise Skipped('this Android has no virtual SD card')
+    # Android's own virtual card is 512 MB and Maglev keeps 500 MB of a card free, so nothing would fit. Android uses
+    # an image that is already there; a sparse one takes no room.
+    p.sh('su 0 sh -c %s' % shlex.quote('test -e {0} || truncate -s 2G {0}; chmod 600 {0}; restorecon {0}'.format('/data/misc/vold/virtual_disk')))
     p.sh('sm set-virtual-disk true')
     try:
         disk = p.wait(lambda: p.sh('sm list-disks').split(), 30, 'virtual disk')[0]
@@ -881,11 +993,13 @@ def sd_card(run):
         volume = p.wait(lambda: re.search(r'(public:\S+) mounted (\S+)', p.sh('sm list-volumes public')), 60, 'mounted card')
         name, uuid = volume[1], volume[2]
         p.sh('su 0 mkdir -p /mnt/media_rw/%s/Lane' % uuid)
-        p.step('card %s at %s' % (name, uuid))
+        room = re.findall(r'\s(\d+)\s+\d+%', p.sh('su 0 df -k /mnt/media_rw/' + uuid))
+        p.step('card %s at %s, %s KB free' % (name, uuid, room[-1] if room else '?'))
+        if not room or int(room[-1]) < 1000 * KB:
+            raise Skipped('the virtual card has %s KB free, too little beside the 500 MB Maglev keeps free' % (room[-1] if room else 'an unknown number of'))
         run.part('card', on_the_card, name, uuid)
+        run.part('card gone before the link', link_without_the_card, name)
     finally:
-        p.launch()
-        p.action('press', {'button': 'Use default folder'}, must=False)
         p.sh('sm set-virtual-disk false')
 
 
@@ -907,7 +1021,7 @@ def on_the_card(run, volume, uuid):
     f = run.server.add('lane-g-pulled.bin', 24 * MB, rate=1200 * KB)
     p.ready()
     p.add_link(run.server.url(f))
-    p.wait_row(lambda d: (d['progressBytes'] or 0) >= 4 * MB, 60, '4 MB of ' + f.name, name=f.name)
+    run.sent(f, 5 * MB, 60)
     p.sh('sm unmount ' + volume, timeout=90)
     p.step('card pulled')
     f.rate = 6 * MB
@@ -922,6 +1036,29 @@ def on_the_card(run, volume, uuid):
     if d and d['state'] in ('paused', 'error'):
         p.action('transfer', {'id': d['id'], 'op': 'resume' if d['state'] == 'paused' else 'retry'}, must=False)
     on_card(f)
+
+
+def link_without_the_card(run, volume):
+    """The default folder is on a card that is not there, and a small link is added. The phone itself has room, so the
+    download may wait for the card or go elsewhere, but it must not say that the storage is full."""
+    p = run.phone
+    p.fresh()
+    p.ready()
+    if volume not in [v.split()[0] for v in p.sh('sm list-volumes public').splitlines() if ' mounted ' in v]:
+        p.sh('sm mount ' + volume, timeout=90)
+    card_folder(p)
+    p.sh('sm unmount ' + volume, timeout=90)
+    p.step('card pulled')
+    f = run.server.add('lane-g-no-card.bin', MB)
+    p.add_link(run.server.url(f))
+    d = p.wait_row(lambda d: d['state'] in ('paused', 'error', 'finished'), 60, 'end or stop of ' + f.name, name=f.name)
+    time.sleep(3)
+    state = p.state() or {}
+    p.shot('link with the card gone')
+    said = ['%s: %s' % (n.get('title'), n.get('text')) for n in state.get('notifications') or [] if isinstance(n, dict)]
+    run.note('with the card gone: %s, notifications %s' % (brief(d), said))
+    run.check(d['pausedBy'] != 'storage_full', 'a missing card is not called full storage', brief(d))
+    run.check(not any('almost full' in s for s in said), 'no notification says the phone is almost full', said)
 
 
 def large_text(run):
@@ -943,10 +1080,14 @@ def large_text(run):
 def fits(run, what, labels):
     """A screenshot, and every label on it whole inside the screen. Cut-off words still need an eye on the picture."""
     p = run.phone
-    for want in labels:
-        p.see(want)
+    nodes = []
+
+    def all_there():
+        nonlocal nodes
+        nodes = p.nodes() or []
+        return all(p.find(want, nodes) for want in labels)
+    p.wait(all_there, 30, 'screen with %s' % ', '.join(map(label_of, labels)))
     p.shot('320dp ' + what)
-    nodes = p.nodes() or []
     right, low = max(n.box[2] for n in nodes), max(n.box[3] for n in nodes)
     for want in labels:
         n = p.find(want, nodes)
@@ -964,19 +1105,26 @@ def stop_dialog(run):
 
 
 def torrent_folder_dialog(run):
-    """The question a torrent asks when its folder already has its files."""
+    """The question a torrent asks when its folder already has a file of its name and size with other bytes in it. Since
+    Android 11 Maglev can't open another app's file, so it asks at once; before that it checks the file first."""
     p = run.phone
     body = file_bytes('lane-h', 0, MB)
     here = os.path.join(p.out, 'lane-h.bin')
     with open(here, 'wb') as f:
-        f.write(body)
-    p.adb('push', here, SAVE_DIR + '/lane-h.bin')
+        f.write(file_bytes('lane-h-other', 0, MB))
+    # Maglev sorts by type: a .bin file goes to Other.
+    p.sh('mkdir -p %s/Other' % SAVE_DIR)
+    p.adb('push', here, SAVE_DIR + '/Other/lane-h.bin')
     os.remove(here)
     run.server.pages['/t/lane-h.torrent'] = ('application/x-bittorrent', torrent('lane-h.bin', body, [run.server.base + '/announce-h']))
     p.ready()
     p.action('add_torrent', {'source': run.server.base + '/t/lane-h.torrent'}, must=False)
-    fits(run, 'torrent folder', ['New folder', 'Not now'])
-    p.tap('Not now')
+    row = p.wait_row(lambda d: True, 40, 'torrent in the list', name='lane-h.bin')
+    if not p.offered('New folder', 20):
+        p.action('open', {'route': '/torrent/' + row['id']})
+    p.see('New folder')
+    fits(run, 'torrent folder', ['New folder', 'Skip them', 'Replace'] if p.find('Skip them') else ['New folder', 'Not now'])
+    p.sh('input keyevent KEYCODE_BACK')
 
 
 def batch_sheet(run):
@@ -985,8 +1133,7 @@ def batch_sheet(run):
     links = ''.join('<p><a href="%s">%s</a></p>' % (s.url(s.add(n, 2 * MB)), n) for n in names)
     s.pages['/batch.html'] = ('text/html', ('<!doctype html><title>Lane</title>' + links).encode())
     p.ready()
-    p.open_page(s.base + '/batch.html', 6)
-    p.tap(re.compile(r'^Files, \d+ found'))
+    open_files(run, '/batch.html', 6)
     p.tap('Select several files')
     p.tap('Select all')
     p.tap(re.compile(r'^Download \(\d+\)$'))
@@ -1034,47 +1181,210 @@ def live_list(parts):
     return ('\n'.join(lines) + '\n').encode()
 
 
-def browser_media(run):
-    """Browser Files list with a playing MP4 and HLS, rename in a batch"""
+def read_file(*path):
+    with open(os.path.join(*path), 'rb') as f:
+        return f.read()
+
+
+def serve_media(run):
+    """The clip as /f/clip.mp4 and as HLS, and one page for each way to play it. One video a page: an emulator without
+    a graphics card can go down under two."""
     p, s = run.phone, run.server
     folder = make_media(p.out)
-    read = lambda name: open(os.path.join(folder, name), 'rb').read()
-    clip = s.add('clip.mp4', os.path.getsize(os.path.join(folder, 'clip.mp4')), data=read('clip.mp4'), kind='video/mp4')
+    data = read_file(folder, 'clip.mp4')
+    clip = s.add('clip.mp4', len(data), data=data, kind='video/mp4')
     parts = [n for n in os.listdir(folder) if n.endswith('.ts')]
     for name in parts:
-        s.pages['/m/' + name] = ('video/mp2t', read(name))
-    s.pages['/m/film.m3u8'] = ('application/vnd.apple.mpegurl', read('film.m3u8'))
+        s.pages['/m/' + name] = ('video/mp2t', read_file(folder, name))
+    s.pages['/m/film.m3u8'] = ('application/vnd.apple.mpegurl', read_file(folder, 'film.m3u8'))
     s.pages['/m/live.m3u8'] = ('application/vnd.apple.mpegurl', lambda: live_list(len(parts)))
-    video = '<video src="%s" autoplay muted loop playsinline controls width="300"></video>'
-    s.pages['/film.html'] = ('text/html', ('<!doctype html><title>Lane</title>' + video % s.url(clip) + video % '/m/film.m3u8').encode())
-    s.pages['/live.html'] = ('text/html', ('<!doctype html><title>Lane live</title>' + video % '/m/live.m3u8').encode())
+    for name, src in (('film', s.url(clip)), ('stream', '/m/film.m3u8'), ('live', '/m/live.m3u8')):
+        video = '<video src="%s" autoplay muted loop playsinline controls width="300"></video>' % src
+        s.pages['/%s.html' % name] = ('text/html', ('<!doctype html><title>Lane %s</title>%s' % (name, video)).encode())
+    return clip
+
+
+def link_page(server, path, served):
+    links = ''.join('<p><a href="%s">%s</a></p>' % (server.url(f), f.name) for f in served)
+    server.pages[path] = ('text/html', ('<!doctype html><title>Lane files</title>' + links).encode())
+
+
+def plain_start(p):
+    """A newly started Maglev, so no open sheet of an earlier part is in the way, that names files as the server does and
+    lists small ones too."""
+    p.sh('am force-stop ' + PKG)
     p.ready()
-    p.open_page(s.base + '/film.html', 2)
-    p.shot('page with both videos')
+    for key in ('nameFilesAfterPage', 'hideSmallFiles'):
+        p.action('set_setting', {'key': 'browser.' + key, 'value': False})
+
+
+def open_files(run, page, count):
+    p = run.phone
+    p.open_page(run.server.base + page, count)
+    p.tap(p.files_button())
+
+
+def browser_media(run):
+    """Browser Files list: rename in a batch, the playing mark, an HLS video"""
+    clip = serve_media(run)
+    run.part('batch', rename_in_a_batch, clip)
+    for name, work in (('playing', playing_mark), ('stream', hls_video), ('live', live_stream)):
+        run.part(name, on_a_video_page, work, clip)
+
+
+def on_a_video_page(run, work, clip):
+    """Android 8.1's own image has a WebView from 2017 whose page process dies on a playing video. Maglev says so and
+    lives on; what the page would have shown can't be tested there. On any newer Android a dead page is a failure."""
+    p = run.phone
+    log_from = os.path.getsize(p.logcat_path)
+    try:
+        work(run, clip)
+    except Failed:
+        with open(p.logcat_path, 'rb') as f:
+            f.seek(log_from)
+            died = b'Renderer process crash detected' in f.read()
+        if p.api > 27 or not died:
+            raise
+        version = re.findall(r'versionName=(\S+)', p.sh('dumpsys package com.android.webview')) or ['?']
+        raise Skipped('the page process of this image\'s WebView %s died on a playing video' % version[0])
+
+
+def rename_in_a_batch(run, clip):
+    p, s = run.phone, run.server
+    other = s.add('second.zip', 3 * MB)
+    link_page(s, '/batch-i.html', [clip, other])
+    plain_start(p)
     known = {d['id'] for d in p.rows()}
-    p.tap(re.compile(r'^Files, \d+ found'))
+    open_files(run, '/batch-i.html', 2)
     p.tap('Select several files')
     p.tap('Select all')
-    p.tap(re.compile(r'^Download \(\d+\)$'))
+    p.tap('Download (2)')
     p.tap('Rename clip.mp4')
     p.type_into('File name for clip.mp4', 'lane-renamed.mp4', clear=len('clip.mp4') + 2)
     p.sh('input keyevent KEYCODE_ENTER')
     p.shot('renamed in the batch')
     p.tap('Start')
-    if p.offered('Allow this device', 8):
-        p.tap('Allow this device')
-    p.wait_row(lambda d: d['state'] == 'finished', 90, 'finished lane-renamed.mp4', name='lane-renamed.mp4')
+    p.wait(lambda: len([d for d in p.rows() if d['id'] not in known and d['state'] == 'finished']) == 2, 90, 'two finished files')
     run.check_file(clip, 'lane-renamed.mp4')
-    stream = p.wait(lambda: next((d for d in p.rows() if d['id'] not in known and d['name'] != 'lane-renamed.mp4' and d['state'] == 'finished'), None), 120, 'finished HLS video')
+    run.check_file(other)
+
+
+def playing_mark(run, clip):
+    p = run.phone
+    plain_start(p)
+    open_files(run, '/film.html', 1)
+    p.see(re.compile(r'^clip\.mp4, .*\bPlaying\b'))
+    p.shot('playing file in Files')
+    run.check(True, 'the playing file is marked')
+
+
+def hls_video(run, clip):
+    """A stream is saved from its own sheet, never in a batch."""
+    p = run.phone
+    plain_start(p)
+    known = {d['id'] for d in p.rows()}
+    open_files(run, '/stream.html', 1)
+    name = p.wait(p.listed_files, 30, 'row in Files')[0]
+    p.tap(re.compile('^%s, ' % re.escape(name)))
+    p.tap('Start', 60)
+    stream = p.wait(lambda: next((d for d in p.rows() if d['id'] not in known and d['state'] == 'finished'), None), 120, 'finished HLS video')
     where = p.wait(lambda: p.saved(stream['name']), 30, 'saved HLS video')
     here = os.path.join(p.out, 'hls-result')
     p.adb('pull', where[0], here, timeout=120)
     kinds, length = ffprobe(here)
     run.check(kinds == ['audio', 'video'] and abs(length - 12) < 1, 'the HLS video has picture, sound and its 12 seconds', '%s, %.1f s' % (kinds, length))
-    p.open_page(s.base + '/live.html', 1)
-    p.tap(re.compile(r'^Files, \d+ found'))
+
+
+def live_stream(run, clip):
+    p = run.phone
+    plain_start(p)
+    open_files(run, '/live.html', 1)
+    run.check(p.wait(p.listed_files, 30, 'row in Files'), 'the live stream is listed')
     p.shot('live stream in Files')
-    p.sh('input keyevent KEYCODE_BACK')
+
+
+# ---- pictures of new screens, at the phone's own size
+
+def pictures(run):
+    """Pictures of the Files list, the batch sheet and the small notice"""
+    clip = serve_media(run)
+    s = run.server
+    kinds = ['zip', 'pdf', 'docx', 'iso', 'epub', 'rar']
+    many = [s.add('lane-k-%02d.%s' % (n, kinds[n % len(kinds)]), (n % 9 + 2) * MB + n * 70 * KB) for n in range(1, 31)]
+    for count in (0, 4, 30):
+        link_page(s, '/files-%d.html' % count, many[:count])
+        run.part('Files with %d' % count, picture_of_files, count)
+    run.part('playing', playing_picture, clip)
+    run.part('notice', notice_picture, many[0])
+
+
+def picture(run, name, text, settle=1):
+    """Keeps a picture under its own name, with a line in index.md that says what it shows. settle: seconds for a sheet
+    that is still sliding in."""
+    p = run.phone
+    time.sleep(settle)
+    folder = os.path.join(p.out, 'pictures')
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, name + '.png'), 'wb') as f:
+        f.write(p.adb('exec-out', 'screencap', '-p'))
+    with open(os.path.join(folder, 'index.md'), 'a') as f:
+        f.write('- `%s.png`: %s (Android API %d)\n' % (name, text, p.api))
+    p.step('picture ' + name)
+
+
+def picture_of_files(run, count):
+    p = run.phone
+    plain_start(p)
+    open_files(run, '/files-%d.html' % count, count)
+    if not count:
+        p.see(re.compile('^Scan again$|scan the page again'))
+    else:
+        p.wait(p.listed_files, 30, 'rows in Files')
+        time.sleep(4)  # the sizes are looked up after the rows show
+    picture(run, 'files-%d' % count, 'the Files list with %d files' % count)
+    run.check(True, 'picture of the Files list with %d files' % count)
+    if count == 30:
+        p.tap(re.compile('^Sort and filter'))
+        p.see('Done')
+        picture(run, 'sort-and-filter', 'the sort and filter sheet')
+        p.tap('Done')
+        run.check(True, 'picture of the sort and filter sheet')
+    if count == 4:
+        p.tap('Select several files')
+        p.see('Select all')
+        for name in p.wait(lambda: [n.desc for n in p.nodes() or [] if n.desc.startswith('lane-k-')], 20, 'rows to tick')[:2]:
+            p.tap(name)
+        p.see('Download (2)')
+        picture(run, 'select-mode', 'select mode with 2 of 4 files ticked')
+        p.tap('Download (2)')
+        p.see('Start')
+        picture(run, 'batch-sheet', 'the batch sheet before a rename')
+        p.tap(re.compile('^Rename lane-k-'))
+        p.see(re.compile('^File name for lane-k-'))
+        picture(run, 'batch-rename', 'the batch sheet while a file is renamed')
+        run.check(True, 'pictures of select mode and the batch sheet')
+
+
+def playing_picture(run, clip):
+    p = run.phone
+    plain_start(p)
+    open_files(run, '/film.html', 1)
+    p.see(re.compile(r'^clip\.mp4, .*\bPlaying\b'))
+    picture(run, 'playing-mark', 'the mark on the file the page is playing')
+    run.check(True, 'picture of the playing mark')
+
+
+def notice_picture(run, served):
+    p = run.phone
+    plain_start(p)
+    open_files(run, '/files-4.html', 4)
+    p.tap(re.compile('^%s, ' % re.escape(served.name)))
+    p.tap('Start', 40)
+    p.wait(lambda: p.find(re.compile(r'^Added to Transfers')), 10, 'notice', every=0.1)
+    picture(run, 'added-to-transfers', 'the small notice after Start', settle=0)
+    if not p.find(re.compile(r'^Added to Transfers')):
+        run.note('the notice was gone right after its picture: look whether the picture still has it')
+    run.check(True, 'picture of the notice')
 
 
 def bencode(v):
@@ -1137,7 +1447,7 @@ def private_trackers(run):
 
 
 SCENARIOS = {'a': first_run, 'b': pause_kill_resume, 'c': start_over_ignoring_ranges, 'd': keep_both, 'e': reboot_in_the_middle,
-             'f': open_folder, 'g': sd_card, 'h': large_text, 'i': browser_media, 'j': private_trackers}
+             'f': open_folder, 'g': sd_card, 'h': large_text, 'i': browser_media, 'j': private_trackers, 'k': pictures}
 
 
 # ---- running them
@@ -1158,10 +1468,15 @@ def run_all(phone, server, ids, out, end_by, apk):
         save()
         return False
     results['api'], results['image'] = phone.api, phone.sh('getprop ro.build.fingerprint').strip()
+    gone = None
     for key in ids:
         work = SCENARIOS[key]
         entry = {'id': key, 'title': work.__doc__, 'status': 'skipped', 'seconds': 0, 'checks': [], 'notes': []}
         results['scenarios'].append(entry)
+        if gone:
+            entry.update(status='not run', notes=[gone])
+            save()
+            continue
         if time.monotonic() > end_by:
             entry['notes'] = ['out of time, not run']
             save()
@@ -1171,19 +1486,26 @@ def run_all(phone, server, ids, out, end_by, apk):
         log_from = os.path.getsize(phone.logcat_path)
         skipped = False
         try:
-            work(run)
+            try:
+                phone.fresh()
+                work(run)
+            except (Skipped, Lost):
+                raise
+            except Exception as e:  # one broken scenario must not lose the others
+                run.broke('scenario ' + key, e)
         except Skipped as e:
             skipped = True
             run.note(str(e))
-        except Exception as e:  # one broken scenario must not lose the others
-            run.broke('scenario ' + key, e)
+        except Lost as e:
+            gone = str(e)
+            run.note(gone)
         crashes = phone.crashes_since(log_from)
         run.check(not crashes, 'no crash and no hang', ' | '.join(crashes[:3]))
-        entry.update(status='fail' if not all(c['ok'] for c in run.checks) else 'skipped' if skipped else 'pass', seconds=round(time.monotonic() - t0),
+        entry.update(status='fail' if not all(c['ok'] for c in run.checks) else 'emulator lost' if gone else 'skipped' if skipped else 'pass', seconds=round(time.monotonic() - t0),
                      checks=run.checks, notes=run.notes, steps=phone.steps)
         print('==', key, entry['status'], '%d s' % entry['seconds'], flush=True)
         save()
-    # A scenario that ran out of time is no pass; one this Android can't do is.
+    # A scenario that ran out of time, or whose emulator went away, is no pass; one this Android can't do is.
     return all(e['status'] == 'pass' or (e['status'] == 'skipped' and e['checks']) for e in results['scenarios'])
 
 

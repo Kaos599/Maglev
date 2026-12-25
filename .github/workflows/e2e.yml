@@ -10,7 +10,7 @@ on:
         description: 'CI run id to take the apks artifact from'
         required: true
       scenarios:
-        description: 'Scenarios to run, in this order (a to j, see scripts/device/lane/lane.py)'
+        description: 'Scenarios to run, in this order (a to k, see scripts/device/lane/lane.py)'
         required: false
         default: 'a,b,c'
 
@@ -61,7 +61,7 @@ jobs:
           java-version: '17'
 
       - name: Install ffmpeg for the media scenario
-        if: contains(inputs.scenarios, 'i')
+        if: contains(inputs.scenarios, 'i') || contains(inputs.scenarios, 'k')
         run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends ffmpeg
 
       - name: Run the scenarios on the emulator
