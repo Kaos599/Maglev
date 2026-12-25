@@ -578,6 +578,7 @@ class Phone:
         """What is on screen now, or None when uiautomator could not read it (never an old dump). heard: without what the
         app hides from a screen reader, which a plain dump lists too."""
         path = '/data/local/tmp/lane-ui.xml'
+        self.last_dump = ''
         return self.read_dump(self.sh('rm -f %s; uiautomator dump %s %s >/dev/null 2>&1; cat %s' % (path, '--compressed' if heard else '', path, path), timeout=45))
 
     def tap_and_read(self, node, lead, label):
@@ -1093,7 +1094,8 @@ class Run:
         p.shot('failed ' + name)
         p.nodes()
         with open(file + '-ui.xml', 'w') as f:
-            f.write(p.last_dump)
+            # Never the screen of an earlier step: that would show a page that is long gone.
+            f.write(p.last_dump or '<!-- not read: uiautomator gave nothing for this screen, see the screenshot -->')
         with open(file + '-state.json', 'w') as f:
             json.dump(p.state(), f, indent=1)
         p.sh('am force-stop ' + PKG)
@@ -9186,17 +9188,26 @@ def start_torrent_download(run, name):
 def hold_still(p):
     """Pauses what runs, and gives the ids: uiautomator reads nothing of a screen on which a running download counts, and a
     page that is long gone would then look as if it had stayed."""
-    def on():
-        return [d['id'] for d in p.rows() if str(d.get('state')).lower() not in ('paused', 'finished', 'error')]
+    def in_state(*states):
+        return [d['id'] for d in p.rows() if str(d.get('state')).lower() in states]
     try:
-        # What waited for the access starts by itself within about ten seconds.
-        running = p.wait(on, 40, 'download that goes on by itself')
+        # What waited for the access starts by itself within about ten seconds. Pausing it before that would find nothing.
+        running = p.wait(lambda: in_state('downloading', 'seeding'), 60, 'download that goes on by itself')
     except Failed as e:
         p.step(str(e))
         return []
     for row in running:
         p.action('transfer', {'id': row, 'op': 'pause'}, must=False)
+    try:
+        p.wait(lambda: not set(running) - set(in_state('paused', 'finished')), 20, 'pause of what ran')
+    except Failed as e:
+        p.step(str(e))
     return running
+
+
+def read_screen(p):
+    """What is on the screen now. A screen that can't be read is never taken for one without what is looked for."""
+    return p.wait(p.nodes, 60, 'screen that uiautomator can read')
 
 
 def taken_while_downloading(run, name, start, state, way):
@@ -9230,10 +9241,13 @@ def taken_while_downloading(run, name, start, state, way):
     give_and_return(run)
     held = hold_still(p)
     if shared:
-        run.check(p.offered(re.compile(re.escape(shared.name)), 40), name + ': what was shared opens after the access is given')
+        opened = p.offered(re.compile(re.escape(shared.name)), 40)
+        p.shot(name + ' shared link')
+        run.check(opened, name + ': what was shared opens after the access is given')
     p.action('open', {'route': '/'}, must=False)
     p.see('Transfers', 60)
-    run.check(not p.find(ALL_FILES), name + ': the question is gone once the access is given')
+    run.check(not p.find(ALL_FILES, read_screen(p)), name + ': the question is gone once the access is given')
+    p.shot(name + ' after the access is given')
     for row in held:
         p.action('transfer', {'id': row, 'op': 'resume'}, must=False)
     finish()
