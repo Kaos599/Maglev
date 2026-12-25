@@ -56,7 +56,8 @@ function createApp({ stubs = {}, engine = {}, params = {}, sheets = [] } = {}) {
       entry.current ??= { name, props };
       entry.current.props = props;
       React.useLayoutEffect(() => { live.add(entry.current); return () => { live.delete(entry.current); }; }, []);
-      if (props.visible === false) return null;
+      // The tab bar names its tabs as children; which of them shows is the router's work, so none is drawn here.
+      if (props.visible === false || name === 'Tabs') return null;
       const words = WORDS.map((k) => props[k]).filter((v) => typeof v === 'string');
       const slots = SLOTS.map((k) => (typeof props[k] === 'function' ? null : props[k]));
       return React.createElement(React.Fragment, null, ...words, ...slots);
@@ -81,6 +82,11 @@ function createApp({ stubs = {}, engine = {}, params = {}, sheets = [] } = {}) {
   const noop = () => {};
   const subscription = () => ({ remove: noop });
   const appState = { currentState: 'active', listeners: new Set() };
+  // What reaches a person without a tap on this screen: words for the screen reader, its focus, and vibration.
+  const asides = [];
+  // Whether the screen (or the tab bar it sits in) is the one in front, as the router tells it.
+  const front = { on: true, listeners: new Set() };
+  const useFront = () => React.useSyncExternalStore((fn) => { front.listeners.add(fn); return () => front.listeners.delete(fn); }, () => front.on);
   const routes = [];
   const router = { push: (to) => routes.push(['push', to]), replace: (to) => routes.push(['replace', to]), navigate: (to) => routes.push(['navigate', to]),
     back: () => routes.push(['back']), canGoBack: () => true, dismissTo: (to) => routes.push(['dismissTo', to]), setParams: noop, prefetch: (to) => routes.push(['prefetch', to]) };
@@ -89,13 +95,23 @@ function createApp({ stubs = {}, engine = {}, params = {}, sheets = [] } = {}) {
   /** Any other name of a stubbed package: a component when it reads like one, else a function that does nothing. */
   const loose = (known) => new Proxy(known, { get: (t, k) => (k in t ? t[k] : typeof k !== 'string' || k === 'then' ? undefined : /^[A-Z]/.test(k) ? primitive(k) : /^use[A-Z]/.test(k) ? () => undefined : noop), has: () => true });
 
+  class Value {
+    constructor(value) { this.value = value; }
+    setValue(value) { this.value = value; }
+    stopAnimation() {}
+    interpolate() { return new Value(0); }
+    addListener() { return ''; }
+    removeListener() {}
+  }
+  const animation = () => ({ start: (done) => done?.({ finished: true }), stop: noop });
+  const Animated = loose({ Value, timing: animation, spring: animation, parallel: animation, sequence: animation, delay: animation, loop: animation });
   const Easing = new Proxy({}, { get: () => () => (t) => t });
   const packages = {
     'react-native': loose({
-      FlatList, Easing, Platform: { OS: 'android', Version: 34, select: (o) => o.android ?? o.default },
+      FlatList, Easing, Animated, Platform: { OS: 'android', Version: 34, select: (o) => o.android ?? o.default },
       StyleSheet: { create: (s) => s, flatten: (s) => s, hairlineWidth: 1, absoluteFill: {}, absoluteFillObject: {} },
       AppState: { get currentState() { return appState.currentState; }, addEventListener: (_e, fn) => { appState.listeners.add(fn); return { remove: () => appState.listeners.delete(fn) }; } },
-      AccessibilityInfo: { getRecommendedTimeoutMillis: async (ms) => ms, isScreenReaderEnabled: async () => false, isReduceMotionEnabled: async () => false, addEventListener: subscription, announceForAccessibility: noop },
+      AccessibilityInfo: { getRecommendedTimeoutMillis: async (ms) => ms, isScreenReaderEnabled: async () => false, isReduceMotionEnabled: async () => false, addEventListener: subscription, announceForAccessibility: (text) => asides.push(['said', text]), setAccessibilityFocus: () => asides.push(['focus']) },
       BackHandler: { addEventListener: subscription }, Keyboard: { addListener: subscription, dismiss: noop }, Linking: { addEventListener: subscription },
       Dimensions: { get: () => ({ width: 400, height: 800, scale: 2, fontScale: 1 }), addEventListener: subscription },
       useWindowDimensions: () => ({ width: 400, height: 800, scale: 2, fontScale: 1 }), PixelRatio: { getFontScale: () => 1, get: () => 2 },
@@ -103,12 +119,16 @@ function createApp({ stubs = {}, engine = {}, params = {}, sheets = [] } = {}) {
     }),
     'expo-router': loose({
       router, useRouter: () => router, useLocalSearchParams: () => params, useGlobalSearchParams: () => params, useRoute: () => route, useNavigation: () => navigation,
-      useIsFocused: () => true, useFocusEffect: (fn) => React.useEffect(fn, [fn]), usePathname: () => '/', Stack: Object.assign(primitive('Stack'), { Screen: () => null }),
+      useIsFocused: useFront, useFocusEffect: (fn) => { const on = useFront(); React.useEffect(() => (on ? fn() : undefined), [fn, on]); }, usePathname: () => '/',
+      Stack: Object.assign(primitive('Stack'), { Screen: () => null }), Tabs: Object.assign(primitive('Tabs'), { Screen: () => null }),
     }),
     'expo-modules-core': loose({ Platform: { OS: 'android' }, requireOptionalNativeModule: () => null, requireNativeModule: () => ({}), requireNativeViewManager: () => 'View' }),
     'expo-sqlite/kv-store': { __esModule: true, default: kvStore() },
     'react-native-reanimated': loose({ __esModule: true, default: loose({}), Easing, useSharedValue: (value) => ({ value }), useAnimatedStyle: () => ({}), useReducedMotion: () => false }),
     'expo-secure-store': loose({ getItemAsync: async () => null, setItemAsync: async () => {}, deleteItemAsync: async () => {}, getItem: () => null }),
+    'react-native-svg': loose({ __esModule: true, default: primitive('Svg') }),
+    'react-native-safe-area-context': loose({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }),
+    'expo-haptics': loose({ selectionAsync: async () => { asides.push(['buzz']); }, impactAsync: async () => { asides.push(['buzz']); }, notificationAsync: async () => { asides.push(['buzz']); }, ImpactFeedbackStyle: {}, NotificationFeedbackType: {} }),
     'expo-clipboard': loose({ getStringAsync: async () => '' }),
   };
 
@@ -179,20 +199,24 @@ function createApp({ stubs = {}, engine = {}, params = {}, sheets = [] } = {}) {
     return engineExports;
   }
 
+  const shown = {};
   const container = makeContainer();
   const reactRoot = createRoot(container);
   const use = (file) => load(find(path.join(root, file)));
   return {
-    React, use, draws, routes, calls, appState, primitive, rows,
+    React, use, draws, routes, calls, asides, appState, primitive, rows,
     get text() { return container.textContent; },
     /** Draws `element` under the app's own providers and lets the engine's first list in. */
     async mount(element) {
       const { EngineProvider } = use('context/EngineContext');
       const { SettingsProvider } = use('context/SettingsContext');
       const { ThemeProvider } = use('context/ThemeContext');
-      await act(async () => reactRoot.render([SettingsProvider, ThemeProvider, EngineProvider].reduceRight((inner, P) => React.createElement(P, null, inner), element)));
+      const Shown = () => { const [now, set] = React.useState(element); shown.set = set; return now; };
+      await act(async () => reactRoot.render([SettingsProvider, ThemeProvider, EngineProvider].reduceRight((inner, P) => React.createElement(P, null, inner), React.createElement(Shown))));
       await act(async () => {});
     },
+    /** Puts `element` in place of the one drawn, under the same providers. */
+    show: (element) => act(async () => shown.set(element)),
     /** The engine's next list, as it arrives once a second. */
     async tick(next) {
       Object.assign(rows, next);
@@ -200,6 +224,8 @@ function createApp({ stubs = {}, engine = {}, params = {}, sheets = [] } = {}) {
         heard.onTelemetry?.forEach((fn) => fn({ torrents: rows.torrents, downloads: rows.downloads, debridJobs: [] }));
       });
     },
+    /** The router brings the screen to the front, or puts another one over it. */
+    setFront: (on) => act(async () => { front.on = on; front.listeners.forEach((fn) => fn()); }),
     run: (fn) => act(async () => { await fn(); }),
     /** The props of the drawn primitives of that name, in the order they came. */
     all: (name) => [...live].filter((e) => e.name === name).map((e) => e.props),
