@@ -3025,6 +3025,29 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    // Android tells of a failed sync once and drops the bytes it was for. So the next sync, which works, proves nothing,
+    // and the run ends: one connection would go on behind bytes that may be gone.
+    #[test]
+    fn after_a_failed_sync_a_split_run_saves_no_layout_and_ends_with_the_storages_error() {
+        let (_rt, dir, d, file) = super::super::tests::gap_download("split_sync_failed");
+        let at = |a, b| vec![Segment { start: 0, end: 499, pos: a }, Segment { start: 500, end: 999, pos: b }];
+        let path = sidecar_path(&dir, "a.bin");
+        let mut side = Sidecar::new("https://x.test/a.bin", "a.bin", Some(1000), Some("\"v\"".into()));
+        side.segments = at(50, 550);
+        side.save(&path).unwrap();
+        let shared = PartsShared::new(file, at(400, 700), 1000, "\"v\"".into(), 0, Arc::default());
+        *d.sync_fails_test.lock() = Some(libc::ENOSPC);
+        for _ in 0..2 {
+            d.flush_parts("dl_a", &shared, &mut side, &path);
+            assert_eq!(Sidecar::load(&path).unwrap().segments, at(50, 550), "a sync after a failed one was believed");
+        }
+        let end = d.fall_back_once("dl_a", &shared, &mut side, &path);
+        assert!(matches!(end, PartsEnd::Stop), "one connection went on");
+        assert_eq!(d.state_of("dl_a"), Some(State::Paused(PauseReason::Storage)));
+        assert_eq!(Sidecar::load(&path).unwrap().segments, vec![Segment { start: 0, end: 999, pos: 50 }]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_part_that_goes_back_to_the_queue_is_cut_where_it_was_written() {
         let dir = tmpdir("putback");

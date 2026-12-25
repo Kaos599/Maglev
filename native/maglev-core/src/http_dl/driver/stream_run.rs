@@ -2554,6 +2554,36 @@ mod tests {
         stats
     }
 
+    /// The storage can't keep what was written. The next sync works, but Android dropped the bytes of the failed one, so
+    /// the stream isn't finished with them: it stops with the storage's error, and Retry fetches them again.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_stream_whose_sync_failed_is_not_finished_and_a_retry_fetches_it_again() {
+        let _g = crate::boost::test_lock();
+        boost_reset();
+        let d = dir("hls-sync-failed");
+        let (port, stats) = serve_hls(false).await;
+        let m = Downloads::build(tokio::runtime::Handle::current(), None, &d, &d, None, vec![]);
+        *m.sync_fails_test.lock() = Some(libc::EIO);
+        let opts = r#"{"stream":{"kind":"hls","variantId":"v0"},"stream_chunks":4}"#;
+        m.add(&format!("http://127.0.0.1:{port}/index.m3u8"), opts).unwrap();
+        let t0 = Instant::now();
+        let id = loop {
+            let cur = m.snapshots().first().cloned().unwrap_or(Value::Null);
+            if cur["state"] == "error" {
+                break cur["id"].as_str().unwrap().to_string();
+            }
+            assert!(cur["state"] != "verifying" && cur["state"] != "finished", "it was taken for whole: {cur}");
+            assert!(t0.elapsed() < Duration::from_secs(60), "timed out: {cur}");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        };
+        assert_eq!(m.state_of(&id), Some(State::Error(DlError::StorageUnavailable)));
+        m.retry(&id).unwrap();
+        let snap = stream_finished(&m, Duration::from_secs(60)).await;
+        assert!(std::fs::read(d.join(snap["name"].as_str().unwrap())).unwrap() == whole_stream(), "wrong bytes");
+        assert!(stats.nets.lock().iter().filter(|(p, _)| p == "/seg0.ts").count() > 1, "the lost bytes were not fetched again");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     /// A server that allows one connection and tells every other one to come back in ten minutes: the next segment is
     /// asked for as soon as the connection is free. Also when the connection of the segment next to write breaks.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
