@@ -609,6 +609,7 @@ object EngineHost {
         startGovernanceWatchers(c)
         val networkOff = vpnBlockedNow()
         call { NativeCore.nativeSetNetworkOff(networkOff) }
+        call { NativeCore.nativeSetLowMemory(com.maglev.engine.browser.WebViewSupport.lowMemory(c)) }
         // Links whose only secret is their query come back whole from the phone's encrypted store, before Rust reads the
         // list, so those downloads go on instead of waiting for their link.
         com.maglev.engine.links.KeptLinkStore.handToEngine(c, session)

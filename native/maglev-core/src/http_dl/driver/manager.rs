@@ -103,6 +103,7 @@ impl Downloads {
             metered: AtomicBool::new(false),
             last_save: Mutex::new(Instant::now()),
             sort_config: Mutex::new(crate::config::SortByTypeConfig::default()),
+            segment_memory: stream::SegmentMemory::for_this_phone(),
             #[cfg(test)]
             boost_test: AtomicBool::new(false),
             #[cfg(test)]

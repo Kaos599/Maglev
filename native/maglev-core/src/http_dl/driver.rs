@@ -1786,6 +1786,8 @@ pub struct Downloads {
     /// Runs once between a periodic sidecar write's flush and its rename, so a test can step an event in that gap.
     #[cfg(test)]
     side_gap_test: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// What the segments of all stream downloads hold in memory together.
+    segment_memory: Arc<stream::SegmentMemory>,
     /// How often the whole list was written.
     #[cfg(test)]
     list_writes_test: AtomicU32,

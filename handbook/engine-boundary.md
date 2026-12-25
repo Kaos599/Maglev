@@ -687,6 +687,7 @@ All live in `native/maglev-core/src/jni.rs` (the filter exports in `native/magle
 | Export | Arguments |
 |---|---|
 | `nativeInit` | `configJson`, `sessionDir`, `defaultDownloadDir`. An empty config means "use the last saved one" (headless restarts rely on this). |
+| `nativeSetLowMemory` | `low: Boolean`: Android calls this phone low on memory (`WebViewSupport.lowMemory`). The segments of all video streams together then hold at most 96 MiB in memory, else 192 MiB; the segment next to write of each stream may come on top. Process-wide. Kotlin calls it just before `nativeInit`, and an engine that already runs keeps the limit it started with. |
 | `nativeShutdown`, `nativeListTorrents`, `nativeGetEffectiveConfig`, `nativeScanFileHealth`, `nativeNetworkChanged`, `nativeVersion` | none |
 | `nativeSetBoostNetwork` | `handle: Long`: the mobile network Kotlin holds for Boost, 0 for none. Any change cancels every mobile connection, those still connecting too, before it returns. Process-wide, works before `nativeInit`. |
 | `nativeSetBoostLimit` | `json`: `{"enabled", "limit_bytes" (0 = no limit), "period": "day"\|"month", "month_start_day": 1-31}`. Process-wide. |

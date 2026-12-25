@@ -163,7 +163,7 @@ impl Flight {
 
     /// Ends its request and waits until it has ended. A body that was all there by then is kept, with its place in the
     /// `budget`, and so is a refusal, for `Window::settle`: the server said how long to wait. Anything else is asked for
-    /// again later, over Wi-Fi.
+    /// again later, over Wi-Fi, and only its bytes are given back.
     async fn stop(&mut self, budget: &stream::ByteBudget) {
         if let Some(h) = self.handle.take() {
             h.abort();
@@ -174,7 +174,7 @@ impl Flight {
         }
         self.result = None;
         self.mobile = false;
-        budget.release(self.seq);
+        budget.ask_again(self.seq);
     }
 }
 
@@ -270,7 +270,7 @@ impl Window {
         for f in self.0.iter_mut() {
             let Some((status, retry_after)) = f.refusal() else { continue };
             f.result = None;
-            budget.release(f.seq);
+            budget.ask_again(f.seq);
             if room.refused(running, f.asked, retry_after, Instant::now()) {
                 itself = Some(status);
             }
@@ -293,7 +293,7 @@ impl Window {
         }
         self.settle(room, budget, 1);
         if self.0.front().is_some_and(|f| f.seq > next) {
-            budget.release(next);
+            budget.ask_again(next);
             self.0.push_front(Flight { seq: next, handle: None, weight: stream::UNKNOWN_SEGMENT_BYTES, mobile: false, result: None, lane: 0, asked: Instant::now() });
         }
     }
@@ -1016,11 +1016,11 @@ impl Downloads {
         // next one knows.
         let mut room = Room::new(self.stream_chunks(&id).clamp(1, stream::MAX_IN_FLIGHT as u32) as usize);
         for ti in 0..tracks.len() {
-            let mut window = Window(VecDeque::new());
             // The estimates of `may_open_next` only decide how many requests to open; this counts the real bytes of
-            // every body.
+            // every body, in the one memory all streams share. Made before the window, so it ends after the bytes do.
             let chunks = self.stream_chunks(&id);
-            let budget = Arc::new(stream::ByteBudget::new(stream::in_flight_bytes_cap(chunks)));
+            let budget = Arc::new(self.segment_memory.budget(stream::in_flight_bytes_cap(chunks)));
+            let mut window = Window(VecDeque::new());
             loop {
                 if runs[ti].done >= tracks[ti].items.len() {
                     break;
@@ -1144,7 +1144,7 @@ impl Downloads {
             let Some(miss) = f.result.as_ref().and_then(mobile_miss) else { continue };
             f.result = None;
             f.mobile = false;
-            budget.release(f.seq);
+            budget.ask_again(f.seq);
             match miss {
                 MobileMiss::Refused => refused = true,
                 MobileMiss::Busy(ra) => busy = Some(ra),
@@ -1179,8 +1179,8 @@ impl Downloads {
         }
     }
 
-    /// Fetches the rest of one track: up to `chunks` requests at once, the segments (at most `in_flight_bytes_cap` of
-    /// them in memory) written strictly in order. `window` holds what an earlier run of the same track had fetched.
+    /// Fetches the rest of one track: up to `chunks` requests at once, the segments (as many in memory as
+    /// `budget` allows) written strictly in order. `window` holds what an earlier run of the same track had fetched.
     #[allow(clippy::too_many_arguments)]
     async fn run_track(
         self: &Arc<Self>,
@@ -1305,7 +1305,7 @@ impl Downloads {
                 let open = |f: &Flight| !f.mobile && f.handle.as_ref().is_some_and(|h| !h.is_finished());
                 loop {
                     let flying: Vec<u64> = window.0.iter().filter(|f| open(f)).map(|f| f.weight).collect();
-                    if stream::may_start(&flying, window.0[0].weight, chunks) {
+                    if stream::may_start(&flying, window.0[0].weight, chunks, stream::in_flight_bytes_cap(chunks)) {
                         break;
                     }
                     let Some(f) = window.0.iter_mut().rev().find(|f| open(f)) else { break };
@@ -1341,7 +1341,7 @@ impl Downloads {
                 }
                 let flying: Vec<u64> = window.0.iter().filter(|f| !f.mobile && f.handle.is_some()).map(|f| f.weight).collect();
                 let place = window.0.iter().take(i).filter(|f| !f.mobile).count();
-                if i != 0 && ((place >= most && !ahead) || !stream::may_start(&flying, f.weight, chunks)) {
+                if i != 0 && ((place >= most && !ahead) || !stream::may_start(&flying, f.weight, chunks, budget.cap())) {
                     break;
                 }
                 let seq = f.seq;
@@ -1355,7 +1355,7 @@ impl Downloads {
                 let weight = stream::segment_weight(items[next].range, biggest_seen);
                 let flying: Vec<u64> = window.0.iter().filter(|f| !f.mobile && f.handle.is_some()).map(|f| f.weight).collect();
                 let arrived: Vec<u64> = window.0.iter().filter(|f| !f.mobile).filter_map(Flight::arrived).collect();
-                if !stream::may_open_next(&flying, &arrived, weight, chunks, ahead) {
+                if !stream::may_open_next(&flying, &arrived, weight, chunks, budget.cap(), ahead) {
                     break;
                 }
                 let l = free_lane(window, false, lanes.len());
@@ -2376,8 +2376,7 @@ mod tests {
 
     /// One slow segment holds one request, not all of them: the ones behind it that have arrived wait in memory, and
     /// their requests go to the next segments. The file is still written in order, and no more requests than the
-    /// setting are ever open. (Below four chunks the byte budget may hold nothing beside a segment whose size the
-    /// server has not stated yet, 48 MiB at worst, so there the memory limit decides and not the requests.)
+    /// setting are ever open.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn segments_that_arrived_behind_a_slow_one_free_their_requests() {
         slow_second("hls-slow-second", false).await;
@@ -2415,12 +2414,18 @@ mod tests {
 
     /// The test stream, four segments at once, from a server set up by `set`.
     async fn stream_from(tag: &str, set: impl FnOnce(&HlsStats)) -> Arc<HlsStats> {
+        stream_within(tag, stream::MAX_IN_FLIGHT_BYTES, set).await
+    }
+
+    /// The same on a phone with `memory` bytes for the segments of all streams.
+    async fn stream_within(tag: &str, memory: u64, set: impl FnOnce(&HlsStats)) -> Arc<HlsStats> {
         let _g = crate::boost::test_lock();
         boost_reset();
         let d = dir(tag);
         let (port, stats) = serve_hls(false).await;
         set(&*stats);
         let m = Downloads::build(tokio::runtime::Handle::current(), None, &d, &d, None, vec![]);
+        m.segment_memory.set_cap(memory);
         let opts = r#"{"stream":{"kind":"hls","variantId":"v0"},"stream_chunks":4}"#;
         m.add(&format!("http://127.0.0.1:{port}/index.m3u8"), opts).unwrap();
         let snap = stream_finished(&m, Duration::from_secs(60)).await;
@@ -2447,12 +2452,14 @@ mod tests {
         }
     }
 
-    /// With no `Content-Length` a segment counts as 48 MiB until it is written, so of these four only one fits in memory
-    /// at a time. The first is refused twice. By then the second has arrived and holds the memory, and the other two hold
-    /// both requests the server takes and wait for memory, which is free only once the first is written.
+    /// Memory for three segments of unstated size, which count as 8 MiB each until they are written.
+    const ROOM_FOR_THREE: u64 = 3 * stream::UNKNOWN_SEGMENT_BYTES;
+
+    /// The first segment is refused twice. By then the next two have arrived and hold the memory it leaves, and the
+    /// fourth holds the only request the server takes and waits for memory, which is free only once the first is written.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn requests_that_wait_for_memory_make_way_for_the_segment_next_to_write() {
-        let stats = stream_from("hls-memory-front", |s| {
+        let stats = stream_within("hls-memory-front", ROOM_FOR_THREE, |s| {
             s.no_length.store(true, Ordering::SeqCst);
             s.refuse_first.store(2, Ordering::SeqCst);
         })
@@ -2460,17 +2467,58 @@ mod tests {
         assert_eq!(stats.refused.load(Ordering::SeqCst), 2, "the first segment was not refused twice");
     }
 
-    /// The same for the key of the first segment, which is asked for while the others wait for that one's memory. A
-    /// refusal beside them is no reason to leave the server alone for ten minutes.
+    /// The same for the key of the first segment: the second, a slow one, is answered when the ones around it hold the
+    /// memory, so it waits for the first to be written while that one waits for its key. A refusal beside it is no reason
+    /// to leave the server alone for ten minutes.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn requests_that_wait_for_memory_make_way_for_a_key() {
-        let stats = stream_from("hls-memory-key", |s| {
+        let stats = stream_within("hls-memory-key", ROOM_FOR_THREE, |s| {
             s.no_length.store(true, Ordering::SeqCst);
             s.keyed.store(true, Ordering::SeqCst);
+            s.slow_second.store(true, Ordering::SeqCst);
             s.refuse_key.store(2, Ordering::SeqCst);
         })
         .await;
         assert_eq!(stats.refused.load(Ordering::SeqCst), 2, "the key was not refused twice");
+    }
+
+    /// Two streams on a phone with memory for two segments in all. Each goes on one segment at a time at worst, and
+    /// together they never hold more than that and the segment next to write of each.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn two_streams_share_the_memory_and_both_finish() {
+        let _g = crate::boost::test_lock();
+        boost_reset();
+        let d = dir("hls-shared-memory");
+        let m = Downloads::build(tokio::runtime::Handle::current(), None, &d, &d, None, vec![]);
+        let one = stream::UNKNOWN_SEGMENT_BYTES;
+        m.segment_memory.set_cap(2 * one);
+        for i in 0..2 {
+            let (port, stats) = serve_hls(false).await;
+            stats.no_length.store(true, Ordering::SeqCst);
+            let opts = json!({ "folder": d.join(i.to_string()), "stream": { "kind": "hls", "variantId": "v0" }, "stream_chunks": 4 });
+            m.add(&format!("http://127.0.0.1:{port}/index.m3u8"), &opts.to_string()).unwrap();
+        }
+        let (t0, mut most) = (Instant::now(), 0);
+        loop {
+            most = most.max(m.segment_memory.held());
+            let all = m.snapshots();
+            for cur in all.iter().filter(|c| c["state"] == "verifying" && c["mux_needed"] == true) {
+                m.finish_mux(cur["id"].as_str().unwrap(), false, None).unwrap();
+            }
+            if all.len() == 2 && all.iter().all(|c| c["state"] == "finished") {
+                for cur in &all {
+                    let file = PathBuf::from(cur["folder"].as_str().unwrap()).join(cur["name"].as_str().unwrap());
+                    assert!(std::fs::read(file).unwrap() == whole_stream(), "wrong bytes");
+                }
+                break;
+            }
+            assert!(all.iter().all(|c| c["state"] != "error"), "a stream failed: {all:?}");
+            assert!(t0.elapsed() < Duration::from_secs(60), "timed out: {all:?}");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(most <= 4 * one, "{most} bytes held at once");
+        assert_eq!(m.segment_memory.held(), 0, "the streams ended and still hold memory");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     /// Without a request of its own the front segment waits for the ones behind it, so their bytes are what the stall
