@@ -4263,6 +4263,7 @@ mod move_files;
 mod recheck_publication;
 mod skipped_files;
 mod changed_files;
+mod card_names;
 
 #[test]
 fn news_legacy_restore_verifies_existing_selection_without_credit() {
