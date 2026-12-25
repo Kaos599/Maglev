@@ -4655,7 +4655,18 @@ fn a_new_torrent_for_a_closed_folder_waits_for_the_access() {
         assert!(std::fs::read_dir(&dl).unwrap().next().is_none());
         shared.open();
         engine.set_health(&id, "").unwrap();
-        until_row(&engine, &id, "goes on", |r| r["health"].is_null() && r["error"].is_null() && dl.join("Show").is_dir());
+        // Its files are made by the first bytes, and there is no peer to send any.
+        until_row(&engine, &id, "goes on", |r| r["health"].is_null() && r["error"].is_null() && r["state"] == "DOWNLOADING");
+
+        // A torrent with an empty file is refused as a whole, with the reason, and leaves nothing behind.
+        shared.close();
+        let file = base.join("empty.torrent");
+        let mut bytes = b"d4:infod5:filesld6:lengthi0e4:pathl5:e.bineed6:lengthi16384e4:pathl5:f.bineee4:name5:Empty12:piece lengthi16384e6:pieces20:".to_vec();
+        bytes.extend_from_slice(&sha1_of(&[7; 16_384]));
+        bytes.extend_from_slice(b"ee");
+        std::fs::write(&file, bytes).unwrap();
+        assert_eq!(engine.add_torrent(&file.to_string_lossy(), &opts).unwrap_err().code, ErrorCode::AllFilesAccessOff);
+        assert_eq!(engine.list().unwrap()["torrents"].as_array().unwrap().len(), 1);
     }
     engine.shutdown().unwrap();
     drop(shared);

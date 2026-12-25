@@ -535,6 +535,9 @@ impl MaglevEngine {
         // (it keeps them, `subfolder_for` trims them) or with no name at all (it uses the longest file's name), and
         // the files must be written in the folder that was checked.
         let output_folder = Some(dir.to_string_lossy().into_owned());
+        // librqbit makes every file while it adds the torrent. Where Android refuses new files that would fail the add,
+        // so nothing is made: the torrent waits for the access, and each file is made by its first write.
+        let closed = crate::folder_access::must_wait(&dir);
         let add_opts = AddTorrentOptions {
             // Always added paused; the planner starts it when a slot is free.
             paused: true,
@@ -546,7 +549,7 @@ impl MaglevEngine {
             // the only one, so an unfiltered `url-list` inside the bytes is never merged back in.
             web_seeds: Some(web_seeds_for(&r.web_seeds, &r.torrent_bytes)),
             replace_web_seeds: true,
-            keep_missing_files: opts.keep_missing_files,
+            keep_missing_files: opts.keep_missing_files || closed,
             // The session saves this, so a torrent with no private flag stays off public discovery after a restart too.
             private_discovery: r.private,
             ..Default::default()
@@ -576,6 +579,14 @@ impl MaglevEngine {
                 // Covers limits given with the add and limits stored while a magnet was still resolving.
                 self.apply_saved_limits(&r.info_hash, &handle);
                 self.apply_no_seed(&r.info_hash, &handle);
+                if closed {
+                    self.meta.lock().update(&r.info_hash.to_ascii_lowercase(), |m| {
+                        // A question about its files stands: the answer to it finds the folder closed by itself.
+                        if m.health.is_none() {
+                            hold_for_access(m);
+                        }
+                    });
+                }
                 Ok(AddOutcome::Added { sorted_into, sort_fallback })
             }
             Ok(AddTorrentResponse::AlreadyManaged(_, _)) => {
@@ -584,7 +595,11 @@ impl MaglevEngine {
             Ok(AddTorrentResponse::ListOnly(_)) => {
                 Err(EngineError::internal("Unexpected answer while adding the torrent"))
             }
-            Err(e) => Err(classify_add_error(&format!("{e:#}"))),
+            // An empty file is made with the add in any case, and so refused in a closed folder.
+            Err(e) => match classify_add_error(&format!("{e:#}")) {
+                e if e.code == ErrorCode::Permission => Err(crate::folder_access::refusal(&dir, e)),
+                e => Err(e),
+            },
         }
     }
 
@@ -1139,7 +1154,8 @@ impl MaglevEngine {
                         // `add_resolved` may just have asked about files a take-over found different (nothing of
                         // Maglev's left to check): that question must survive, or the torrent would count as done
                         // with nothing selected.
-                        if m.health.as_deref() != Some(HEALTH_FILES_MISMATCH) {
+                        // The same goes for a torrent that waits for the access to its folder.
+                        if m.health.as_deref() != Some(HEALTH_FILES_MISMATCH) && !waits_for_access(m) {
                             m.health = None;
                         }
                         // A folder the user picked for a held torrent isn't sorted again; the type folder
