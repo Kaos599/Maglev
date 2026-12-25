@@ -72,6 +72,7 @@ import { LinkFields } from '../../components/transfers/LinkFields';
 import { useRefreshMarks, refreshVideoSiteDownload, type RefreshAnswer } from '../../components/transfers/useVideoSiteRefresh';
 import { pageToRead, pastedLinkUse, pasteNeedsRead } from '../../utils/videoSiteRefresh';
 import { debridErrorCopy } from '../../utils/debridCopy';
+import { savedToFolder } from '../../utils/savedTo';
 
 
 /** The bar's colour, the same as the card's. */
@@ -706,9 +707,9 @@ export default function DownloadScreen() {
           {d.folder ? (
             <InfoRow
               label="Saved to"
-              value={friendlyPath(d.folder)}
+              value={friendlyPath(savedToFolder(d.folder, d.copyTargetPath))}
               onPress={() => actions.openFolder(d.id)}
-              accessibilityLabel={`Saved to ${friendlyPath(d.folder)}. Opens the folder.`}
+              accessibilityLabel={`Saved to ${friendlyPath(savedToFolder(d.folder, d.copyTargetPath))}. Opens the folder.`}
             />
           ) : null}
           <TimeRows addedAt={d.addedAt} finishedAt={d.finishedAt} />

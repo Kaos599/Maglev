@@ -82,6 +82,7 @@ import { dirName, setFiles, tickState, tickTotals, tickedProgress, toggleFiles, 
 import { friendlySavePath, rootFolderLeaf } from '../../utils/sortDestination';
 import { pickPlayFile, playVisible } from '../../components/detail/play';
 import { playFile } from '../../components/detail/playActions';
+import { savedToFolder } from '../../utils/savedTo';
 
 type Tab = 'files' | 'peers' | 'trackers' | 'pieces';
 
@@ -1302,9 +1303,9 @@ export default function TorrentDetailScreen() {
           {snap.outputFolder ? (
             <InfoRow
               label="Saved to"
-              value={friendlyPath(snap.outputFolder)}
+              value={friendlyPath(savedToFolder(snap.outputFolder, snap.copyTargetPath))}
               onPress={() => void openSavedFolder()}
-              accessibilityLabel={`Saved to ${friendlyPath(snap.outputFolder)}. Opens the folder.`}
+              accessibilityLabel={`Saved to ${friendlyPath(savedToFolder(snap.outputFolder, snap.copyTargetPath))}. Opens the folder.`}
             />
           ) : null}
           <TimeRows addedAt={snap.addedAt} finishedAt={snap.finishedAt} />
