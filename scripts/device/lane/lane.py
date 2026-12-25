@@ -122,6 +122,25 @@ class Served:
                 lost += min(end - min(after, key=lambda q: q['t'])['start'], 512 * KB)
         return lost, cuts
 
+    def lost_to_takeovers(self, t0):
+        """Bytes sent twice because a free connection took the tail of a slow one: the server had already written part of that
+        tail for the slow connection. Counted only for a request that has the shape of the app's own rule: it asks from inside
+        a range that has been running for three seconds up to the end that range still has, and the first connection is not
+        closed yet. 4 MB a tail at most. A position lost before t0 never looks like this, because nothing asked since t0 covers
+        it. Gives the bytes and the tails."""
+        seen = sorted((r for r in list(self.requests) if r['t'] >= t0 and not r['head'] and not r['probe']), key=lambda r: r['t'])
+        lost, tails, ends = 0, 0, {}
+        for i, q in enumerate(seen):
+            ends[i] = q['last']
+            for j in range(i - 1, -1, -1):
+                r = seen[j]
+                if r['start'] < q['start'] and q['last'] == ends[j] and q['t'] - r['t'] >= 3 and r.get('closed', r.get('cut_at', q['t'])) >= q['t']:
+                    ends[j] = q['start'] - 1
+                    lost += min(max(r['start'] + r['sent'] - q['start'], 0), q['last'] + 1 - q['start'], 4 * MB)
+                    tails += 1
+                    break
+        return lost, tails
+
     def content(self, seed, offset, length):
         return self.data[offset:offset + length] if self.data is not None else file_bytes(seed, offset, length)
 
@@ -206,7 +225,7 @@ class Server:
                 h.send_header('Content-Length', '0')
                 h.end_headers()
                 return
-        record = {'t': time.time(), 'path': path, 'head': head, 'range': asked, 'status': status, 'start': start, 'sent': 0, 'end': 'ok'}
+        record = {'t': time.time(), 'path': path, 'head': head, 'range': asked, 'status': status, 'start': start, 'last': end, 'sent': 0, 'end': 'ok'}
         probe = record['probe'] = end - start < KB
         with f.lock:
             first = start not in f.seen
@@ -250,7 +269,7 @@ class Server:
                 pos += n
                 record['sent'] += n
         except OSError:
-            record['end'] = 'client closed'
+            record['end'], record['closed'] = 'client closed', time.time()
             h.close_connection = True
         finally:
             self.note(record)
@@ -971,7 +990,9 @@ def one_pause_kill_resume(run, kind, how):
     if f.ranges:
         again = f.sent_since(resumed) - (f.size - held)
         lost, cuts = f.lost_to_cuts(resumed)
-        run.check(again - lost <= 4 * MB, '%s: went on from the saved position' % kind, '%d bytes sent twice, %d of them on their way at %d cuts' % (max(again, 0), lost, cuts))
+        taken, tails = f.lost_to_takeovers(resumed)
+        run.check(again - lost - taken <= 4 * MB, '%s: went on from the saved position' % kind,
+                  '%d bytes sent twice, %d of them on their way at %d cuts and %d at %d tails a free connection took' % (max(again, 0), lost, cuts, taken, tails))
 
 
 def pause_after_start_over(run, f, download_id, started, seconds):
@@ -1165,7 +1186,10 @@ def reboot_in_the_middle(run):
         p.tap('Resume ' + f.name)
     p.wait_row(lambda d: d['state'] == 'finished', 150, 'finished ' + f.name, name=f.name)
     run.check_file(f)
-    again = f.sent_since(down) - (f.size - before)
+    lost, tails = f.lost_to_takeovers(down)
+    if tails:
+        run.note('a free connection took the tail of a slow one %d times, %d bytes were already on their way' % (tails, lost))
+    again = f.sent_since(down) - (f.size - before) - lost
     run.check(again <= 4 * MB, 'went on from the saved position', '%d bytes sent twice' % max(again, 0))
 
 
@@ -2170,7 +2194,7 @@ def check_bar(run, what, names, rtl=False, shot=None):
     run.check(all(b[2] - b[0] >= 48 * dp - 2 for b in boxes), '%s: every tab is 48 dp wide or more' % what, ['%.1f' % ((b[2] - b[0]) / dp) for b in boxes])
     width = int(re.search(r'(\d+)x\d+', p.sh('wm size'))[1])
     run.check(boxes[0][0] >= 0 and boxes[-1][2] <= width and all(a[2] <= b[0] + 1 for a, b in zip(boxes, boxes[1:])),
-              '%s: six tabs side by side, %s' % (what, 'the first at the right' if rtl else 'the first at the left'), boxes)
+              '%s: six tabs side by side, %s' % (what, 'the first at the right' if rtl else 'the first at the left'), 'from left to right %s, %s' % (', '.join(sorted(BAR_TABS, key=lambda name: tabs[name].box[0])), boxes))
     run.check(tabs['Feeds'].desc == 'Feeds, 3 new', '%s: a screen reader hears every tab\'s name and the Feeds count' % what, [tabs[name].desc for name in BAR_TABS])
     words = [n for n in nodes if n.package == PKG and n.text in BAR_TABS and top <= n.middle[1] <= low]
     if names:
