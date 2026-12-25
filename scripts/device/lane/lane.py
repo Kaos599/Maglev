@@ -14,7 +14,7 @@ action, which calls the same handler, and the step is marked "pressed by action"
 Only com.maglev.pr, only on an emulator: anything else is refused before the first command that changes something.
 Standard library only.
 """
-import argparse, hashlib, json, os, re, shlex, shutil, socket, struct, subprocess, sys, tempfile, threading, time, traceback, urllib.parse, zipfile, zlib
+import argparse, contextlib, hashlib, json, os, re, shlex, shutil, socket, struct, subprocess, sys, tempfile, threading, time, traceback, urllib.parse, zipfile, zlib
 import xml.etree.ElementTree as ET
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -25,6 +25,7 @@ SESSION_DIR = '/data/data/' + PKG + '/files/session'
 SAVE_DIR = '/sdcard/Download/Maglev'
 KB, MB = 1024, 1024 * 1024
 BLOCK = 16 * KB
+KEYS_AT_ONCE = 16
 
 
 class Failed(Exception):
@@ -277,6 +278,11 @@ class SearchTrap:
     def since(self, t0):
         return [t for t in list(self.times) if t >= t0]
 
+    def told(self, t0):
+        """The connections since t0 with the time of each, to hold against the times of the steps."""
+        times = self.since(t0)
+        return '%d connections%s' % (len(times), ''.join(time.strftime(', %H:%M:%S', time.localtime(t)) for t in times))
+
 
 # ---- the emulator
 
@@ -513,34 +519,65 @@ class Phone:
         self.step('allow in the system dialog', screen=shot)
 
     def type_into(self, label, text, clear=0):
-        """Types text into a field and reads it back; a slow emulator can drop keys. clear: characters to delete first."""
-        for _ in range(3):
-            # The keyboard moves a sheet up while it opens, and a tap at the field's old place can land beside the sheet
-            # and close it. So wait until the field stays put, and don't tap one that already has the cursor.
-            last = [None]
-
-            def still():
-                node, before = self.find(label, field=True), last[0]
-                last[0] = node and node.box
-                return node if node and node.box == before else None
-            # Two readings that agree; one reading alone can take 45 s on a busy emulator.
-            node = self.wait(still, 120, 'field %r at rest' % label_of(label), every=0.3)
-            if not node.focused:
-                self.tap(label, field=True)
-            if clear:
-                self.sh('input keyevent KEYCODE_MOVE_END')
-                self.sh('input keyevent ' + ' '.join(['KEYCODE_DEL'] * clear))
+        """Types text into a field, a few keys at a time, and reads each part back before the next. clear: characters to
+        delete first. Android throws away a key that has waited 10 seconds for the app ("Dropped event because it is
+        stale"), and a slow emulator can take over 0.1 s for each, so a whole link in one go lost its end."""
+        typed, misses = '', 0
+        self.focus(label)
+        self.delete(clear)
+        while typed != text:
+            part = text[len(typed):len(typed) + KEYS_AT_ONCE]
             # `input` turns "%s" into a space, so the two characters go in one after the other.
-            for part in re.split('(?<=%)(?=s)', text):
-                self.sh('input text ' + shlex.quote(part))
+            for keys in re.split('(?<=%)(?=s)', part):
+                self.sh('input text ' + shlex.quote(keys))
             try:
-                self.wait(lambda: any('EditText' in n.kind and n.text == text for n in self.nodes() or []), 12, 'typed text')
-                self.step('typed ' + text)
-                return
+                # Longer than those 10 seconds: after it, no key is still on its way.
+                self.wait(lambda: self.held(label) == typed + part, 15, 'typed text')
+                typed += part
+                misses = 0
             except Failed:
-                self.step('the field does not hold the whole text, typing it again')
-                clear = len(text) + clear + 5
-        raise Failed('could not type into %r' % label_of(label))
+                misses += 1
+                held = self.held(label) or ''
+                if misses == 3:
+                    raise Failed('could not type into %r: it holds %r' % (label_of(label), held))
+                self.step('the field holds %r, going on from the part that is right' % held)
+                self.focus(label)
+                typed = os.path.commonprefix([held, text])
+                # An empty field reads as its hint; then this deletes nothing.
+                self.delete(len(held) - len(typed))
+        self.step('typed ' + text)
+
+    def focus(self, label):
+        """Puts the cursor into a field. The keyboard moves a sheet up while it opens, and a tap at the field's old place
+        can land beside the sheet and close it. So wait until the field stays put, and don't tap one that already has the
+        cursor."""
+        last = [None]
+
+        def still():
+            node, before = self.find(label, field=True), last[0]
+            last[0] = node and node.box
+            return node if node and node.box == before else None
+        # Two readings that agree; one reading alone can take 45 s on a busy emulator.
+        node = self.wait(still, 120, 'field %r at rest' % label_of(label), every=0.3)
+        if not node.focused:
+            self.tap(label, field=True)
+
+    def delete(self, count):
+        """Deletes this many characters at the end of the field with the cursor."""
+        if count:
+            self.sh('input keyevent KEYCODE_MOVE_END')
+        for at in range(0, count, KEYS_AT_ONCE):
+            self.sh('input keyevent ' + ' '.join(['KEYCODE_DEL'] * min(KEYS_AT_ONCE, count - at)))
+            self.nodes()  # reading the screen waits until the app is done with the keys
+
+    def held(self, label):
+        """The text in the field with the cursor, else in the one with this label; None when the screen can't be read."""
+        nodes = self.nodes()
+        if nodes is None:
+            return None
+        fields = [n for n in nodes if n.package == PKG and 'EditText' in n.kind]
+        node = next((n for n in fields if n.focused), None) or self.find(label, fields, field=True)
+        return node.text if node else None
 
     # -- the app
     def pid(self):
@@ -1763,6 +1800,26 @@ def search_at_the_trap(run, trap):
     type_an_address(p, 'lane words')
     run.check(p.wait(lambda: trap.since(t0), 60, 'search caught by this test'), 'words in the address bar go to the search engine of this test')
     picture(run, 'n-search', 'the address bar after a search for two words')
+    # Maglev opens the last page again after a restart. That page is the search above, and opening it would look as if the
+    # next thing typed had been searched for. So the tab gets a page of the test server, and one restart shows that opening
+    # the browser alone asks nothing of the search engine: what the trap catches later comes from the link.
+    s = run.server
+    s.pages['/lane-n/rest.html'] = ('text/html', b'<!doctype html><title>Lane rest</title>rest')
+    rest = s.base + '/lane-n/rest.html'
+    type_an_address(p, rest)
+    p.wait(lambda: page_in_browser(p) == rest, 60, 'page of the test server in the tab')
+    time.sleep(3)  # the tabs are saved half a second after a change
+    plain_start(p)
+    t0 = time.time()
+    p.action('open', {'route': '/browse'}, must=False)
+    p.wait(lambda: page_in_browser(p) == rest, 60, 'page of the test server after a restart')
+    time.sleep(5)
+    if trap.since(t0):
+        raise Failed('the browser asked the search engine before any link was given: ' + trap.told(t0))
+
+
+def page_in_browser(p):
+    return ((p.state() or {}).get('browser') or {}).get('pageUrl')
 
 
 def hand_over(p, target, *args):
@@ -1817,7 +1874,7 @@ def one_link_with_a_space(run, trap, way, last, button, give):
         run.check(False, '%s: it ends on a download card with the file\'s name' % way, 'on screen: %s' % shown[:15])
     picture(run, 'n-' + way, 'a link with a raw space, handed over by: ' + way.replace('-', ' '))
     run.check(f.requests, '%s: the server was asked for the whole link' % way, 'refused with these queries: %s' % f.refused[:3])
-    run.check(not trap.since(t0), '%s: nothing went to the search engine' % way, '%d connections' % len(trap.since(t0)))
+    run.check(not trap.since(t0), '%s: nothing went to the search engine' % way, trap.told(t0))
     run.check(not p.saved(SPACED_NAME + '*'), '%s: nothing is saved before a tap' % way)
     p.sh('input keyevent KEYCODE_BACK')
 
@@ -1918,16 +1975,46 @@ def outside_route_to_the_router(run):
     picture(run, 'q-outside-route', 'a maglev link to a device on your network')
 
 
+# An address set aside for examples (RFC 5737). It belongs to no one and is not one of a home network, so Maglev takes it for
+# a site on the internet.
+OUTSIDE = '203.0.113.7'
+
+
+@contextlib.contextmanager
+def server_from_outside(run):
+    """The test server under an address outside the own network, for what Maglev refuses to read there (a page's video).
+    Inside the emulator, Android sends what goes to that address to the test server; no name and no other site is involved."""
+    p, (host, port) = run.phone, run.server.base[len('http://'):].split(':')
+    rule = 'OUTPUT -p tcp -d %s --dport %s -j DNAT --to-destination %s:%s' % (OUTSIDE, port, host, port)
+    said = p.sh('su 0 iptables -w -t nat -A %s && echo turned' % rule)
+    if said.strip().split('\n')[-1] != 'turned':
+        raise Failed('the test server got no outside address: ' + said.strip()[-300:])
+    p.step('the test server also answers at %s:%s' % (OUTSIDE, port))
+    try:
+        yield 'http://%s:%s' % (OUTSIDE, port)
+    finally:
+        p.sh('su 0 iptables -w -t nat -D ' + rule)
+
+
 def two_query_values(run):
+    with server_from_outside(run) as base:
+        two_query_values_at(run, base)
+
+
+def two_query_values_at(run, base):
     p, s = run.phone, run.server
     clip = s.add('lane-q.mp4', MB, folder='lane-q/', kind='video/mp4')
     path = '/lane-q/watch.html'
-    s.pages[path] = ('text/html', ('<!doctype html><title>Lane q</title><video src="%s" controls></video>' % s.url(clip)).encode())
+    s.pages[path] = ('text/html', ('<!doctype html><title>Lane q</title><video src="%s/f/%s" controls></video>' % (base, clip.path)).encode())
     plain_start(p)
     p.sh('am force-stop ' + PKG)
     first = len(s.hits)
-    hand_over(p, CARD, '-a', 'android.intent.action.SEND', '-t', 'text/plain', '--es', 'android.intent.extra.TEXT', s.base + path + '?a=1&b=2')
-    p.tap('More options', 120)
+    hand_over(p, CARD, '-a', 'android.intent.action.SEND', '-t', 'text/plain', '--es', 'android.intent.extra.TEXT', base + path + '?a=1&b=2')
+    # A pattern, so that the button is tapped on the card or not at all: the press action needs Maglev's own screens.
+    try:
+        p.tap(re.compile('^More options$'), 120)
+    except Failed as e:
+        raise Failed('%s; the server was asked for %s; on screen: %s' % (e, s.hits[first:], labels(p.nodes())[:15]))
     tapped = len(s.hits)
     run.check(p.offered('Download options', 60), 'More options: Download options opens')
     # A link cut at the & would miss the card's read and be read again, so wait for the screen to have its answer.
