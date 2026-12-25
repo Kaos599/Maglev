@@ -1519,6 +1519,7 @@ object EngineHost {
         }
         ctx?.let { c -> com.maglev.engine.videosites.LyricsStaging.place(c, downloads) { StorageManager.copiedUri(c, DL_PREFIX + it) ?: StorageManager.movedTo(c, DL_PREFIX + it) } }
         freeStagedAtSeedLimit(torrents, copyPoll)
+        moveOnStaged(torrents, copyPoll)
         checkAutoExit(transfers)
         // Only while the app is on screen: nobody reads the rows in the background, and coming to the front checks.
         if (appInForeground && ++pollsSinceDownloadCheck >= DOWNLOAD_CHECK_POLLS) {
@@ -3621,6 +3622,92 @@ object EngineHost {
                     Log.w(TAG, "could not free staged files at the seed limit", e)
                 }
             }
+        }
+    }
+
+    private data class MoveOnPlan(val saved: String, val proofs: List<SafStorageManager.TorrentDocumentProof>)
+
+    /** One saved copy is read at a time: it can be many gigabytes. */
+    private val movingOn = java.util.concurrent.atomic.AtomicBoolean(false)
+    /** When a torrent is looked at again, in [SystemClock.elapsedRealtime]. */
+    private val moveOnWait = ConcurrentHashMap<String, Long>()
+    private const val MOVE_ON_AGAIN_MS = 60_000L
+    private const val MOVE_ON_REFUSED_MS = 600_000L
+
+    /**
+     * A finished torrent in app storage whose files are saved in a folder Maglev can write to goes on sharing from there,
+     * and its first copy is freed. The engine reads every piece of the saved files back before it changes anything.
+     */
+    private fun moveOnStaged(torrents: List<Map<String, Any?>>, copyPoll: Any) {
+        val c = ctx ?: return
+        if (movingOn.get()) return
+        for (t in torrents) {
+            if (!isFinished(t) || t["error"] is Map<*, *> || !(t["health"] as? String).isNullOrEmpty()) continue
+            // A torrent stopped at its seed limit is freed by [freeStagedAtSeedLimit], and moving it would let it share again.
+            if ((t["paused_by"] as? String ?: "user") != "user" || t["state"] == "MOVING") continue
+            val id = t["id"] as? String ?: continue
+            val folder = t["output_folder"] as? String ?: continue
+            if (!StorageManager.isStagingPath(c, folder) || (moveOnWait[id] ?: 0L) > SystemClock.elapsedRealtime()) continue
+            val tree = StorageManager.deliveryTree(c, id, folder) ?: continue
+            if (!copying.changeRows { copyPoll === copying.snapshot() && mayMoveOn(c, id, folder, tree) }) continue
+            if (!movingOn.compareAndSet(false, true)) return
+            moveOnWait[id] = SystemClock.elapsedRealtime() + MOVE_ON_AGAIN_MS
+            ioScope.launch {
+                try {
+                    moveOn(c, id, folder, tree)
+                } finally {
+                    movingOn.set(false)
+                }
+            }
+            return
+        }
+    }
+
+    private fun mayMoveOn(c: Context, id: String, folder: String, tree: String): Boolean {
+        if (id in copying || id in awaitingPublication || stagedNews?.settled?.contains(id) != true) return false
+        return synchronized(selectionLock) { id !in freeingAtStop && StorageManager.isCopied(c, id, folder, tree) }
+    }
+
+    /**
+     * Where the saved files are, when all of them are files Maglev made, unchanged since, with the torrent's own names, and
+     * no other torrent uses one. A file the person already had has no proof. Once the torrent writes in that folder itself,
+     * Remove with files would delete it.
+     */
+    private fun moveOnPlan(c: Context, id: String, tree: String): MoveOnPlan? {
+        val root = SafStorageManager.treeToPosixPath(Uri.parse(tree)) ?: return null
+        val detail = call { NativeCore.nativeGetDetail(id) }
+        val files = if (isOk(detail)) Json.list(detail["files"]) else emptyList()
+        val rels = files.mapNotNull { f -> (f["path"] as? String)?.takeIf { f["included"] != false } }
+        if (rels.isEmpty() || rels.size != files.size) return null
+        val written = StorageManager.copiedFilesIn(c, id, tree) ?: return null
+        val below = StorageManager.savedFolder(rels, written) ?: return null
+        val receipts = torrentCopyProofs(c, id)
+        val proofs = rels.map { rel ->
+            receipts[TorrentPublicationKey(tree, rel)]?.takeIf { it.path == written[rel] }?.proof ?: return null
+        }
+        val saved = if (below.isEmpty()) File(root) else File(root, below)
+        if (!saved.isDirectory || !StorageManager.probeNow(saved)) return null
+        if (copyUsers(c, id, tree, rels.mapNotNull { written[it] }).isNotEmpty()) return null
+        return if (proofs.all { SafStorageManager.proofHolds(c, it) }) MoveOnPlan(saved.path, proofs) else null
+    }
+
+    private fun moveOn(c: Context, id: String, folder: String, tree: String) {
+        fun again(ms: Long) { moveOnWait[id] = SystemClock.elapsedRealtime() + ms }
+        val plan = moveOnPlan(c, id, tree) ?: return again(MOVE_ON_REFUSED_MS)
+        // Nothing is held while it reads. What it saw is checked again before anything changes.
+        val read = call { NativeCore.nativeCheckSaved(id, plan.saved) }
+        if (read["result"] != "whole") return again(if (read["result"] == "differs") MOVE_ON_REFUSED_MS else MOVE_ON_AGAIN_MS)
+        val lease = copying.changeRows {
+            if (mayMoveOn(c, id, folder, tree)) copying.reserveCleanup(null, copyTargets(folder, tree) + "row:$id") else null
+        } ?: return again(MOVE_ON_AGAIN_MS)
+        try {
+            if (moveOnPlan(c, id, tree) != plan) return again(MOVE_ON_REFUSED_MS)
+            val moved = call { NativeCore.nativeShareFromSaved(id, plan.saved) }
+            again(if (isOk(moved)) MOVE_ON_AGAIN_MS else MOVE_ON_REFUSED_MS)
+            Log.i(TAG, "moving on to the saved copy: ${moved["result"] ?: moved["code"]}")
+        } finally {
+            copying.finishCleanup(lease)
+            redrawNow()
         }
     }
 
