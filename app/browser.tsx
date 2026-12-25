@@ -750,7 +750,8 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const sessionId = params.session === '1' && params.source !== 'link' && !params.signInFor && typeof params.relink === 'string' && params.relink ? params.relink : null;
   // The sheets' own words for a check that never reached the site.
   const tapFailed = useCallback(
-    (code: string | undefined) => showNotice({ message: code === 'BLOCKED' ? notices.browser.listError.BLOCKED : probeErrorView(code, undefined, null, 'sheet').body }, 4000),
+    (code: string | undefined, message: string | undefined) =>
+      showNotice({ message: code === 'BLOCKED' ? notices.browser.listError.BLOCKED : probeErrorView(code, message, null, 'sheet').body }, 4000),
     [showNotice],
   );
   const session = useSessionHandOff({

@@ -90,7 +90,7 @@ fn sent_to(r: &DlRecord, cookie: Option<&str>, jar: &[HostCookie]) -> Vec<String
 }
 
 /// Did the site itself say no to the session? Without its answer, or with one that says only that it is busy, nothing was
-/// learned about the session. Nor with a redirect into your own network: a Wi-Fi with a sign-in page answers so for the
+/// learned about the session. Nor with an address in your own network: a Wi-Fi with a sign-in page answers so for the
 /// site. The browser's strip has the same list (`saidNo` in utils/browser/sessionHandOff.ts).
 pub(super) fn is_a_no(e: &EngineError) -> bool {
     match e.code {
@@ -115,9 +115,15 @@ pub(super) fn is_a_no(e: &EngineError) -> bool {
 }
 
 /// How long the link is left alone after this answer. Too busy, or a Wi-Fi's sign-in page in between, says nothing about
-/// the session and would say the same at once. With no network, or one you ruled out, the server wasn't troubled.
-pub(super) fn wait_after(e: &EngineError) -> Option<Duration> {
-    let busy = !is_a_no(e) && matches!(e.code, ErrorCode::HttpStatus | ErrorCode::ShareQuota | ErrorCode::LocalRedirect);
+/// the session and would say the same at once. With no network, or one you ruled out, the server wasn't troubled. A server
+/// of your own (`own`: you let this download reach your network) answers for itself when it leads to another device: no
+/// wait changes that, so none is named.
+pub(super) fn wait_after(e: &EngineError, own: bool) -> Option<Duration> {
+    let busy = match e.code {
+        ErrorCode::HttpStatus | ErrorCode::ShareQuota => !is_a_no(e),
+        ErrorCode::LocalRedirect | ErrorCode::LanAddress => !own,
+        _ => false,
+    };
     busy.then(|| e.retry_after_secs.map_or(BUSY_WAIT, |s| Duration::from_secs(s).max(BUSY_LEAST)))
 }
 
@@ -161,6 +167,8 @@ struct Asked {
     user_agent: Option<String>,
     /// You tapped for it.
     tap: bool,
+    /// You let this download reach a device on your network.
+    own: bool,
 }
 
 /// Frees the one try when the call ends, also when it is dropped half way.
@@ -279,7 +287,7 @@ impl Downloads {
                 return Err(EngineError { retry_after_secs: Some(secs), ..EngineError::http_status(503, BUSY_PROBE_COPY) });
             }
             l.session.asking = true;
-            Ok(Asked { url: r.url.clone(), cookie: h.cookie.clone(), host_cookies: jar, user_agent: h.user_agent.clone(), tap })
+            Ok(Asked { url: r.url.clone(), cookie: h.cookie.clone(), host_cookies: jar, user_agent: h.user_agent.clone(), tap, own: r.allow_lan })
         })
         .unwrap_or_else(|| Err(EngineError::not_found()))
     }
@@ -290,7 +298,7 @@ impl Downloads {
     fn session_refused(&self, id: &str, asked: &Asked, e: EngineError) -> EngineError {
         let mut out = e;
         let (no, status) = (is_a_no(&out), out.http_status);
-        let wait = wait_after(&out);
+        let wait = wait_after(&out, asked.own);
         out.retry_after_secs = wait.map(|w| w.as_secs());
         if out.code == ErrorCode::NotAFile {
             out = EngineError::new(ErrorCode::PageInstead, PAGE_COPY);

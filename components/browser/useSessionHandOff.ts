@@ -3,7 +3,7 @@ import { getCookies, getDownloadCookies, type DownloadOptions, type DownloadSnap
 import { getTab } from '../../utils/browser/tabs';
 import { tabStore } from '../../utils/browser/tabStore';
 import { getTabData } from '../../utils/browser/tabData';
-import { createSessionHandOff, opensUp, sessionWhy, type SessionWhy, type TapStep } from '../../utils/browser/sessionHandOff';
+import { askEnded, createSessionHandOff, sendAsk, type SessionWhy, type TapStep } from '../../utils/browser/sessionHandOff';
 import { buildDownloadHeaders } from './downloadHeaders';
 import { keepOwnSettings, sessionDownloadOf, sessionTabOf } from './useTabs';
 
@@ -23,7 +23,7 @@ export interface SessionPage {
   /** Taken, but you or a rule keep it paused. */
   paused: boolean;
   /** What came of the last tap on Try the download again, until something else happens on the page. */
-  tap: Exclude<TapStep, { failed: unknown }> | null;
+  tap: Exclude<TapStep, { failed: unknown }>;
   /** Grows with each answer to a tap, so the same words are said again. */
   answers: number;
 }
@@ -52,8 +52,8 @@ function phaseOf(d: DownloadSnapshot, taken: boolean, more: boolean): SessionPha
  * of useRelinkHandOff.ts, started by the same open of the browser, so a file you tap on the page can still be used.
  *
  * After each finished load in the page's own tab the browser's session for the download's link is read. When it
- * changed, the engine asks the same link once with it, and counts. The only timer is the one look that is due when a busy
- * site's time is over. A tap on Try the download again (`tap`) is one request more. It ends, and closes its tab, when the
+ * changed, the engine asks the same link once with it, and counts. The only timers are due when a busy site's time is
+ * over: the one look, and the end of the words that name it. A tap on Try the download again (`tap`) is one try more. It ends, and closes its tab, when the
  * browser loses focus, another open replaces it or the tab is closed.
  */
 export function useSessionHandOff(args: {
@@ -65,8 +65,8 @@ export function useSessionHandOff(args: {
   focused: boolean;
   closePage: (download: string) => void;
   refreshDownloadUrl: (id: string, url: string, options?: DownloadOptions) => Promise<EngineResult>;
-  /** A tap that never reached the site: no network, or a rule of yours. */
-  onTapFailed: (code: string | undefined) => void;
+  /** A tap the site gave no answer to: no network, a rule of yours, a full disk. `message` is the engine's words. */
+  onTapFailed: (code: string | undefined, message: string | undefined) => void;
 }): {
   page: SessionPage | null;
   /** A page finished loading in this tab (`doc` is its id, looked at once), or a download started in it. */
@@ -112,6 +112,7 @@ export function useSessionHandOff(args: {
           if (!d || d.id !== downloadId || !tab || !st) return null;
           return { state: d.state, sessionWait: d.sessionWait, tabPrivate: isPrivateTab(tab), more: now.current?.more ?? d.sessionWait === 'over' };
         },
+        ready: () => askEnded(downloadId),
         readHeaders: async () => {
           const d = downloadRef.current;
           const tab = sessionTabOf(downloadId);
@@ -130,29 +131,32 @@ export function useSessionHandOff(args: {
             { stream: d.stream != null, jarFor: getDownloadCookies, also: [page?.url] },
           );
         },
-        ask: (headers, tapped) => refreshDownloadUrl(downloadId, '', { session: true, sessionOpen: openId, ...(tapped ? { sessionTap: true } : {}), headers }),
+        ask: (headers, tapped) =>
+          sendAsk(downloadId, () => refreshDownloadUrl(downloadId, '', { session: true, sessionOpen: openId, ...(tapped ? { sessionTap: true } : {}), headers })),
         onTaken: () => {
           const h = now.current;
           if (h?.id !== downloadId) return;
           h.taken = true;
           setPage((p) => (p && p.id === downloadId ? { ...p, phase: 'taken' } : p));
         },
-        // The one more try was it. The list may not change with it, so this says so.
+        // It ends what an earlier tap said. The one more try was it: the list may not change with it, so this says so.
         onNo: () => {
           const h = now.current;
-          if (h?.id !== downloadId || !h.more) return;
-          h.more = false;
-          setPage((p) => (p && p.id === downloadId ? { ...p, phase: 'over', tap: p.tap === 'asking' ? p.tap : null } : p));
+          if (h?.id !== downloadId) return;
+          const last = h.more === true;
+          if (last) h.more = false;
+          setPage((p) => (p && p.id === downloadId ? { ...p, phase: last ? 'over' : p.phase, tap: p.tap === 'asking' ? p.tap : null } : p));
         },
         onTap: (step) => {
           if (now.current?.id !== downloadId) return;
-          const tap = typeof step === 'object' && 'failed' in step ? null : step;
+          const failed = step !== null && typeof step === 'object' && 'failed' in step;
+          const tap = failed ? null : step;
           setPage((p) => (p && p.id === downloadId ? { ...p, tap, answers: p.answers + (tap && tap !== 'asking' ? 1 : 0) } : p));
           // The list says it when the download moved on meanwhile.
-          if (typeof step === 'object' && 'failed' in step && step.failed !== 'INVALID_STATE') onTapFailed(step.failed);
+          if (failed && step.failed !== 'INVALID_STATE') onTapFailed(step.failed, step.message);
         },
-        later: (ms, look) => {
-          const t = setTimeout(look, ms);
+        later: (ms, fn) => {
+          const t = setTimeout(fn, ms);
           return () => clearTimeout(t);
         },
       }),
@@ -167,11 +171,11 @@ export function useSessionHandOff(args: {
       if (d.state !== 'needs_link') h.taken = true;
       h.more ??= d.sessionWait === 'over';
       const phase = phaseOf(d, h.taken, h.more);
-      // After the last no a tap still asks.
-      if (phase === 'taken' || phase === 'stopped') h.ask.close();
-      if (d.state === 'needs_link' && d.error) {
-        // The site only refuses now: no check or sign-in runs here that would need more than your own settings.
-        if (!opensUp(sessionWhy(d))) keepOwnSettings(d.id);
+      // After the last no a tap still asks. A refusal can also come half way through a sign-in, so what the page lets
+      // through stays until the download no longer waits.
+      if (phase === 'taken' || phase === 'stopped') {
+        h.ask.close();
+        keepOwnSettings(d.id);
       }
       const paused = d.state === 'paused';
       setPage((p) =>

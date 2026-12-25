@@ -95,7 +95,7 @@ export const SITE_SAID_NO: ReadonlySet<string> = new Set([
   'SHARE_PRIVATE', 'SHARE_NOT_A_FILE', 'SHARE_FOLDER', 'SHARE_GONE', 'SHARE_CHANGED',
 ]);
 
-type Answer = { ok: boolean; code?: string; httpStatus?: number | null; retryAfterSecs?: number };
+type Answer = { ok: boolean; code?: string; httpStatus?: number | null; retryAfterSecs?: number; debugMessage?: string };
 
 /** The site's own no to a session. After anything else (no network, a busy server) the same one can be tried again. */
 export function saidNo({ code, httpStatus: n }: Pick<Answer, 'code' | 'httpStatus'>): boolean {
@@ -122,15 +122,37 @@ export interface SessionView {
   more?: boolean;
 }
 
+/** The tries on their way to the engine, by download. One goes on when you leave the page it came from. */
+const onTheWay = new Map<string, Promise<void>>();
+
+/** Sends a try, and notes until its answer that this download has one. */
+export function sendAsk<T>(download: string, send: () => Promise<T>): Promise<T> {
+  const sent = send();
+  const over = () => {
+    if (onTheWay.get(download) === ended) onTheWay.delete(download);
+  };
+  const ended: Promise<void> = sent.then(over, over);
+  onTheWay.set(download, ended);
+  return sent;
+}
+
+/** Resolves once no try of this download is on its way: the engine takes one at a time and refuses another meanwhile. */
+export function askEnded(download: string): Promise<void> {
+  return onTheWay.get(download) ?? Promise.resolve();
+}
+
 /**
  * What came of a tap on Try the download again: it is on its way, the site said no, the site is left alone for `wait` more
- * seconds, or it was never asked (`failed` is the code). The file itself is `onTaken`.
+ * seconds, or something else came (`failed` is the code, `message` the engine's words). The file itself is `onTaken`. Null:
+ * the wait it named is over.
  */
-export type TapStep = 'asking' | 'no' | { wait: number } | { failed: string | undefined };
+export type TapStep = 'asking' | 'no' | { wait: number } | { failed: string | undefined; message?: string } | null;
 
 export interface SessionHandOffDeps {
   /** The download and the tab now, or null while the download isn't known yet. */
   view: () => SessionView | null;
+  /** Resolves when no earlier try of this download is on its way, also one from before the page was opened again. */
+  ready?: () => Promise<void> | undefined;
   /** The headers for the download's own link, from this tab. Null when they can't be read. */
   readHeaders: () => Promise<HeaderMap | null>;
   /** One try. The engine counts it and answers `INVALID_STATE` when it asked nothing. */
@@ -141,8 +163,8 @@ export interface SessionHandOffDeps {
   onNo?: () => void;
   /** See `TapStep`. */
   onTap?: (step: TapStep) => void;
-  /** Runs `look` once after `ms`. Returns what cancels it. */
-  later?: (ms: number, look: () => void) => () => void;
+  /** Runs `fn` once after `ms`. Returns what cancels it. */
+  later?: (ms: number, fn: () => void) => () => void;
 }
 
 /**
@@ -158,8 +180,8 @@ const LOOKS: readonly Look[] = ['none', 'same', 'late', 'page'];
  * the last one sent is sent once. Never two at a time: loads during a try are one more look when it ends. When the site never
  * answered, the same session is sent again at the next load, and once by itself when a busy site's time is over.
  *
- * `tap()` is Try the download again: one request with the session of now, whatever was sent before. Taps until its answer are
- * the same one.
+ * `tap()` is Try the download again: one try with the session of now, whatever was sent before. Taps until its answer are the
+ * same one.
  */
 export function createSessionHandOff(deps: SessionHandOffDeps): { looked: (page?: string) => void; tap: () => void; known: () => void; close: () => void } {
   let busy = false;
@@ -171,6 +193,7 @@ export function createSessionHandOff(deps: SessionHandOffDeps): { looked: (page?
   let lastRead: string | null = null;
   let lastPage: string | undefined;
   let cancelLate: (() => void) | null = null;
+  let cancelWords: (() => void) | null = null;
 
   const step = (key: string | null, tapped: boolean) => {
     const v = deps.view();
@@ -190,9 +213,16 @@ export function createSessionHandOff(deps: SessionHandOffDeps): { looked: (page?
     }) ?? null;
   };
 
+  const dropWords = () => {
+    cancelWords?.();
+    cancelWords = null;
+  };
+
   /** Reads the session and asks once, or not at all. The answer, or null when nothing was asked. */
   const once = async (tapped: boolean, why: Look): Promise<Answer | null> => {
     if (step(null, tapped) !== 'ask') return null;
+    await deps.ready?.();
+    if (closed || step(null, tapped) !== 'ask') return null;
     const headers = await deps.readHeaders().catch(() => null);
     if (closed || !headers) return null;
     const key = sessionKey(headers);
@@ -227,8 +257,17 @@ export function createSessionHandOff(deps: SessionHandOffDeps): { looked: (page?
           tap = 'no';
           // Nothing asked because the download moved on: what it says now is the answer.
           const code = !res && step(null, true) !== 'ask' ? 'INVALID_STATE' : res?.code;
-          deps.onTap?.(res && answered ? 'no' : wait ? { wait } : { failed: code });
-        } else if (res && answered) deps.onNo?.();
+          deps.onTap?.(res && answered ? 'no' : wait ? { wait } : { failed: code, message: res?.debugMessage });
+          if (wait) {
+            cancelWords = deps.later?.(wait * 1000, () => {
+              cancelWords = null;
+              deps.onTap?.(null);
+            }) ?? null;
+          }
+        } else if (res && answered) {
+          dropWords();
+          deps.onNo?.();
+        }
         // The one look after the wait asks for no other.
         else if (wait && why !== 'late') lookLater(wait);
       }
@@ -251,6 +290,7 @@ export function createSessionHandOff(deps: SessionHandOffDeps): { looked: (page?
   const close = () => {
     closed = true;
     dropLate();
+    dropWords();
   };
 
   return {
@@ -264,6 +304,7 @@ export function createSessionHandOff(deps: SessionHandOffDeps): { looked: (page?
     tap: () => {
       if (closed || tap !== 'no' || step(null, true) !== 'ask') return;
       tap = 'want';
+      dropWords();
       deps.onTap?.('asking');
       start();
     },

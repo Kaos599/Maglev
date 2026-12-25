@@ -56,7 +56,8 @@ export function signInForTab(id: string): string | null {
 
 /**
  * True where a check or a sign-in runs: it can need cookies of other sites, frames an ad list blocks and a window it opens
- * on a tap, so those are let through. Not on the page of a download the site only refuses: your own settings hold there.
+ * on a tap, so those are let through. Not on a page opened for a plain refusal, nor once the download goes on: your own
+ * settings hold there.
  */
 export function isOpenedUp(id: string): boolean {
   const t = signInTabs.get(id);
@@ -138,7 +139,7 @@ function openSession(download: string, site: string, url: string, openUp: boolea
   return { id: r.id, reused: false, result: r.result };
 }
 
-/** The download's site only refuses it now: its page and the windows it opened go back to your own settings. */
+/** The download no longer waits for its site: its page and the windows it opened go back to your own settings. */
 export function keepOwnSettings(download: string): void {
   const open = [...signInTabs].filter(([, t]) => t.download === download && !t.asSet);
   for (const [id, t] of open) signInTabs.set(id, { ...t, asSet: true });
