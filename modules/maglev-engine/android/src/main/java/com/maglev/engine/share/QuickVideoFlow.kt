@@ -75,7 +75,8 @@ class QuickVideoFlow(
             /** The site to ask "Use your account automatically next time?" about, when a read with your account just worked. */
             val askSite: String? = null,
         ) : Result()
-        class Playlist(val title: String, val count: Int, val shown: Int, val unavailable: Int, val truncated: Boolean) : Result()
+        /** [unavailable] entries are private or removed; [noLink] ones came without an address. */
+        class Playlist(val title: String, val count: Int, val shown: Int, val unavailable: Int, val noLink: Int, val truncated: Boolean) : Result()
         /** [site] and [source] are the error's `details`; [snap] is what Maglev knows about [site]'s sign-in, for the block. */
         class Failed(
             val code: String, val site: String? = null, val source: String? = null, val snap: SignInSources.Snapshot? = null,
@@ -595,10 +596,11 @@ class QuickVideoFlow(
         val entries = o.optJSONArray("entries")
         val shown = entries?.length() ?: 0
         val count = o.optInt("playlist_count", shown).coerceAtLeast(shown)
+        val noLink = o.optInt("no_link", 0)
         // Entries left out as private or removed: the site's count minus what's listed, when the list isn't cut at 100.
         val truncated = o.optBoolean("truncated")
-        val unavailable = if (truncated) 0 else (count - shown).coerceAtLeast(0)
-        return Result.Playlist(o.optString("title").trim(), count, shown, unavailable, truncated)
+        val unavailable = if (truncated) 0 else (count - shown - noLink).coerceAtLeast(0)
+        return Result.Playlist(o.optString("title").trim(), count, shown, unavailable, noLink, truncated)
     }
 
     /** `ReadAnswers` for the card's read. A read the card no longer waits for, or a killed one, changes nothing. */
@@ -758,6 +760,7 @@ class QuickVideoFlow(
                 val songs = VideoHosts.isMusic(app, url)
                 if (pl != null && pl.truncated) lines += QuickShareText.firstOf(pl.shown, pl.count)
                 if (pl != null && pl.unavailable > 0) lines += QuickShareText.unavailableLine(pl.unavailable, songs)
+                if (pl != null && pl.noLink > 0) lines += QuickShareText.noLinkLine(pl.noLink, songs)
                 VideoCardState(
                     site, Icon.QUEUE, null, pl?.title?.ifEmpty { null } ?: sharedTitle ?: QuickShareText.PLAYLIST_TITLE, null, false, null,
                     pl?.let { QuickShareText.playlistMeta(it.count, songs) }, lines, emptyList(), null, folder,
