@@ -4,8 +4,10 @@
 
    That is either about one connection more, or about the download: the file is gone, the link ran out, or the site wants to
    see you. The refusal itself doesn't say which. So every part stops, the layout is saved, and one byte is asked for with
-   nothing beside it (AskAlone). A refusal of that is the server's word: the download stops and keeps every byte. When the
-   byte is served, the parts go on from where each stopped, one connection at a time, until the download is started again. A
+   nothing beside it (AskAlone): the connections of the parts that are done are closed as well, since a server may count an
+   idle one too. A refusal of that is the server's word: the download stops and keeps every byte. When the
+   byte is served, the parts go on from where each stopped, one after the other over the connection that got it, until the
+   download is started again. A
    refusal of the only connection is the server's word at once, so nothing is asked for in a circle.
 
    A tail that a finished connection took from a slow part is refused more softly: the download needed no request for it
@@ -93,10 +95,13 @@ SecondIsOut ==
 
 \* ---- One request alone, then one connection at a time ----
 
+\* "idleStays": the connections of the parts that are done stayed open, and a strict server counts them.
+IdleBeside == DESIGN = "idleStays" /\ strict /\ (first = 2 \/ second = 2)
+
 \* "servedEndsSplit": the split was given up once the byte was served. "asksAgain": every part started again.
 AskAlone ==
   /\ st = "alone" /\ asks' = (IF asks < 2 THEN asks + 1 ELSE asks)
-  /\ IF ~gives THEN Stops
+  /\ IF ~gives \/ IdleBeside THEN Stops
      ELSE IF DESIGN = "servedEndsSplit" THEN st' = "one" /\ OnlyThePrefix /\ UNCHANGED early
      ELSE st' = (IF DESIGN = "asksAgain" THEN "run" ELSE "one") /\ UNCHANGED <<bytes, lost, early>>
   /\ UNCHANGED <<tail, server, said>>
@@ -121,7 +126,8 @@ Starts == st' = "run" /\ said' = FALSE /\ asks' = 0 /\ tail' = FALSE /\ UNCHANGE
 \* Try again, and what you did in the browser. When the server still refuses, the download stays stopped.
 YouTryAgain == st = "stopped" /\ gives /\ Starts /\ UNCHANGED server
 
-\* Another link to the same file, on a server that gives it. What such a link has to prove is LinkRefresh.tla.
+\* Another link to the same file, on a server that gives it: from you, or from the page of a video site, which Maglev reads
+\* again by itself. What such a link has to prove is LinkRefresh.tla.
 YouGiveLink == st = "stopped" /\ Starts /\ gives' = TRUE /\ strict' \in BOOLEAN
 
 \* You pause and resume, or Android closes Maglev and it starts again.
