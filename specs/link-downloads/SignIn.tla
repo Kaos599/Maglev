@@ -64,7 +64,7 @@ VARIABLES
   barred,   \* a download lost its sign-in to a check or a restart, though it waited for it or ran with a password, or didn't take
             \* it back when its own link, given again, met the sign-in
   known,    \* what tells the file that a link leads to from the download's own: "tag" (its ETag or date), "bytes" (none of these,
-            \* but bytes on disk that the server can go on from, and the size of the whole file), "no"
+            \* but the size of the whole file and at least 64 KB on disk that the server can go on from), "no"
   link,     \* the link this download has: "own", "old" (its own, but the token in it ran out), "other" (one you gave that leads
             \* to another file)
   moved,    \* the download took another link while a password was on its way to the site
@@ -178,7 +178,8 @@ SessionEnds ==
    give it the right one. That goes for every link you gave, also for one that differs only in what looks like a fresh token.
    Without an ETag or a date the size is compared first, and then the bytes on disk, before the link is taken. That needs a
    server that sends ranges. One that sends the file whole shows nothing, and the download would then start over with it, so
-   its link is not taken either, also when it is the download's own. (A link that you never replaced needs no such look. The
+   its link is not taken either, also when it is the download's own. The page then says to add the download again, and calls
+   the file another one only when bytes or sizes were compared and differ. (A link that you never replaced needs no such look. The
    model lets that one wait too when no ranges come, which breaks no rule, and it goes on when they do.) *)
 Answer(sameSize, ranges) ==
   LET shows == asks = "nobody" \/ (asks = "here" /\ opened = site)
