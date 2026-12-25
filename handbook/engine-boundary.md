@@ -450,8 +450,8 @@ The view takes its look from Maglev, not the phone:
 
 | Kind | Name | Notes |
 |---|---|---|
-| Prop | `appDark` | Maglev's resolved look (light, dark, OLED; the phone's only on System). Default false. The WebView reads light or dark (`prefers-color-scheme`, plain text and JSON pages, the colour behind pages with no background) from the theme of the context it is built with, so a change builds a new WebView. The tab keeps its pages: the old view's `saveState` bundle goes into the blank new view's `restoreState` before anything loads, with the back-button flags. Only when no state can be saved does it load the current address instead. |
-| Prop | `darkPages` | Separate: whether light-only pages get algorithmic darkening. The app passes true when Maglev is dark and "Dark pages" is on. It is set on the live view and never rebuilds it. A page whose print screen is open is not darkened until that screen has closed. |
+| Prop | `appDark` | Maglev's resolved look (light, dark, OLED; the phone's only on System). Default false. The WebView reads light or dark (`prefers-color-scheme`, plain text and JSON pages) from the theme of the context it is built with, so a change builds a new WebView. The tab keeps its pages: the old view's `saveState` bundle goes into the blank new view's `restoreState` before anything loads, with the back-button flags. Only when no state can be saved does it load the current address instead. |
+| Prop | `darkPages` | Separate: whether light-only pages get algorithmic darkening. The app passes true when Maglev is dark and "Dark pages" is on. It is set on the live view and never rebuilds it. The colour behind pages with no background follows it: black only where WebView darkens the page (this prop true, Android 10 and newer, a WebView that can), otherwise white, since the text of such a page stays black. A page whose print screen is open is not darkened until that screen has closed. |
 
 ### Page script bridge (`MaglevFilters`, element hiding, phase 2)
 
