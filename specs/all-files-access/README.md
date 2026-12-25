@@ -78,6 +78,16 @@ stateDiagram-v2
 | `WaitTagged.cfg` | Left a torrent with an open question out of the wait. | `Returns` breaks: it is never loaded, and its question can't be answered. |
 | `Wait.cfg` | The design. | All rules hold. |
 
+`TwoQuestions.tla` is a torrent whose card was out while the person deleted a film of it and somebody else's file came to another name. Each needs its own answer.
+
+| Config | What the design did | Result |
+|---|---|---|
+| `QuestionSkips.cfg` | Did not look for files of somebody else when a film was gone. | `AsksFirst` breaks: the answer about the film starts the torrent, and it writes into the other file. |
+| `QuestionForgets.cfg` | Let the torrent go after the answer about the other file. | `NeverMadeAgain` breaks: the film is downloaded again without a question. |
+| `QuestionClears.cfg` | Dropped the question when somebody said that the hold was over. | `NeverMadeAgain` breaks. |
+| `QuestionCovers.cfg` | Let the question about the film take the place of the open one at a start. | `AsksFirst` breaks. |
+| `TwoQuestions.cfg` | The design. | All rules hold. |
+
 `NotOurs.tla` is a torrent with a file the person downloads and two they leave out, each of which shares a piece with it. A file of theirs can be at either name, at the add, later, or after Maglev's own copy was removed, and the second one can be ticked while the first is still being checked. It leaves out a file that matches the torrent when it is ticked: that one is taken without a question, as at an add.
 
 | Config | What the design did | Result |
