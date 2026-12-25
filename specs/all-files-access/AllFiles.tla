@@ -35,7 +35,7 @@ Touch == /\ checked /\ saved = 2 /\ changes < 4 /\ saved' \in {0, 3} /\ given' =
          /\ UNCHANGED <<access, card, alive, mode, born, phase, was, work, checked, whole, restarted, moving>>
 
 Add == /\ alive /\ card /\ mode = "none" /\ phase' = "running"
-       /\ mode' = IF access THEN "direct" ELSE "staged" /\ born' = mode'
+       /\ mode' = (IF access THEN "direct" ELSE "staged") /\ born' = mode'
        /\ UNCHANGED <<outside, alive, was, files, moving>>
 Write == /\ alive /\ phase = "running"
          /\ \/ /\ mode = "direct" /\ Open /\ saved' = saved + 1 /\ UNCHANGED work
