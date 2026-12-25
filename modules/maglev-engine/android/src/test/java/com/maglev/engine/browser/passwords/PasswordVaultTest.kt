@@ -517,6 +517,16 @@ class PasswordVaultTest {
         assertEquals("old", word(id))
     }
 
+    /** Five previous ones are kept. The page offers to delete the file next, and it may have the only copy of a sixth. */
+    @Test fun anImportWithMorePreviousPasswordsThanFitSaysToKeepTheFile() {
+        val file = { name: String, words: Int -> Array(words) { login("$name$it", name, line = it + 1) } }
+        assertFalse("all of them fit", import(false, *file("ben", 6))!!.keepFileFirst)
+        assertTrue(import(false, *file("cleo", 7))!!.keepFileFirst)
+        for (n in 1..5) save("mine$n")
+        assertFalse("nothing but the new one in the file", import(true, login("six"))!!.keepFileFirst)
+        assertTrue("the entry's own come first", import(true, login("seven", line = 1), login("eight", line = 2))!!.keepFileFirst)
+    }
+
     @Test fun aFileBringsBackALostPassword() {
         val id = save("one").id
         crypto.removeScreenLock()
@@ -525,6 +535,71 @@ class PasswordVaultTest {
         assertEquals(1, done.added)
         assertEquals(id, vault.list().single().id)
         assertEquals("one", word(id))
+    }
+
+    /** "Already in Maglev" would offer to delete the file, and nothing may open the saved one any more. */
+    @Test fun anImportSavesTheSamePasswordAgainWhenItsKeyMayOpenNothing() {
+        val id = save("one").id
+        val reasons = listOf<(String) -> Unit>({ crypto.fromOldAndroid += it }, { crypto.states[it] = KeyState.UNKNOWN })
+        for (reason in reasons) {
+            val key = crypto.states.keys.single()
+            reason(key)
+            val done = import(false, login("one"))!!
+            assertEquals(listOf(1, 0), listOf(done.added, done.same))
+            assertNull("an undo would bring back the one that may not open", vault.summary().undo)
+            assertNull("so none is offered", done.undo)
+            assertEquals("nothing needs the old key any more", 1, crypto.states.size)
+            assertFalse(key in crypto.states)
+            assertEquals("one", word(id))
+            assertFalse(vault.entry(id).hasPrevious)
+        }
+        assertEquals(1, import(false, login("one"))!!.same)
+    }
+
+    /** The old copy may open nothing any more, and the page offers to delete the file next. */
+    @Test fun anImportTakesTheFilesCopyOfAPreviousPasswordToo() {
+        save("old")
+        val id = save("new").id
+        val key = crypto.states.keys.single()
+        crypto.fromOldAndroid += key
+        crypto.alwaysAsks += key
+        val done = import(false, login("old", line = 1), login("new", line = 2))!!
+        assertEquals(listOf(1, 0), listOf(done.added, done.same))
+        assertTrue("there may be no room for every previous one", done.keepFileFirst)
+        assertFalse("nothing needs the old key any more", key in crypto.states)
+        assertEquals("new", word(id))
+        vault.restorePrevious(id)
+        assertEquals("old", word(id))
+    }
+
+    @Test fun anImportSaysWhatUndoingItWouldDo() {
+        save("one")
+        save("b1", Account(shop, null, "ben"))
+        crypto.fromOldAndroid += crypto.states.keys.single()
+        val done = import(true, login("one"), login("b2", "ben"), login("x", "cleo"))!!
+        assertEquals("the same one again counts as imported", listOf(2, 1), listOf(done.added, done.replaced))
+        assertEquals(listOf(1, 1), done.undo?.let { listOf(it.removed, it.restored) })
+        val undone = vault.importUndo()
+        assertEquals(listOf(1, 1, 0), listOf(undone.removed, undone.restored, undone.kept))
+    }
+
+    /** A change can come between the look and the save, and the page's older password must not win over it. */
+    @Test fun aPageSavesAgainOnlyWhatIsStillSaved() {
+        val id = save("one").id
+        crypto.fromOldAndroid += crypto.states.keys.single()
+        fun again(password: String) =
+            vault.saveAgain(vault.expect(anna(), Secret(password), PasswordVault.BY_PAGE), anna(), worked = true)
+        assertTrue(again("one"))
+        assertEquals("one", word(id))
+        assertFalse("with a new key, and with nothing before it", vault.entry(id).hasPrevious)
+        vault.edit(id, "anna", Secret("two"))
+        val writes = file.writes
+        assertFalse(again("one"))
+        assertEquals(writes, file.writes)
+        assertEquals("two", word(id))
+        vault.delete(id)
+        assertFalse(again("two"))
+        assertTrue(vault.list().isEmpty())
     }
 
     @Test fun undoingAnImportSurvivesARestartAndLeavesLaterChangesAlone() {

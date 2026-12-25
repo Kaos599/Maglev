@@ -34,7 +34,7 @@ internal class PhoneUnlock(private val activity: () -> Activity?) : Unlock {
             } catch (_: RuntimeException) {
                 answer.complete(PwCode.UNLOCK_FAILED)
             }
-            answer.await().also { waiting = null }
+            try { answer.await() } finally { waiting = null }
         }
         if (problem != null) fail(problem)
     }

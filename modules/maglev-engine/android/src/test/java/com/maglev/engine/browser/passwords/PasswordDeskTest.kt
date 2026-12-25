@@ -250,6 +250,22 @@ class PasswordDeskTest {
         assertTrue(vault.entry(id).worked)
     }
 
+    /** Taking it for saved would leave it with a key that may open nothing any more. */
+    @Test fun aSignInOnAPageSavesTheSamePasswordAgainWhenItsKeyMayOpenNothing() = run {
+        val id = saved()
+        val reasons = listOf<(String) -> Unit>({ crypto.fromOldAndroid += it }, { crypto.states[it] = KeyState.UNKNOWN })
+        for (reason in reasons) {
+            val key = crypto.states.keys.single()
+            reason(key)
+            signedIn()
+            assertNull(desk.offer())
+            assertFalse(key in crypto.states)
+            assertEquals("one", desk.show(id)["password"])
+            assertTrue(vault.entry(id).worked)
+            assertFalse(vault.entry(id).hasPrevious)
+        }
+    }
+
     @Test fun savingANewSignInAsksNothingAndChangingOneAsks() = run {
         signedIn()
         assertEquals("saved", desk.offerAnswer(offerId(), "save", null, null)["result"])
@@ -495,9 +511,11 @@ class PasswordDeskTest {
         assertEquals("content://file", files.deleted)
         assertEquals(PwCode.IMPORT_GONE, code { desk.importApply(id, true) })
         val second = desk.importOpen("content://file")["importId"] as String
-        assertEquals(1, desk.importApply(second, true)["replaced"])
+        val done = desk.importApply(second, true)
+        assertEquals(1, done["replaced"])
         assertEquals(1, asks)
         assertEquals(1, (desk.status(true)["undo"] as Map<*, *>)["replaced"])
+        assertEquals("the page asks with the same numbers", desk.status(true)["undo"], done["undo"])
         assertEquals(1, desk.importUndo()["restored"])
         assertEquals(listOf(UnlockFor.REPLACE, UnlockFor.UNDO_IMPORT), whys)
         assertNull(desk.status(true)["undo"])
@@ -546,6 +564,49 @@ class PasswordDeskTest {
         assertEquals(listOf(3, 0, 1), listOf(reply["count"], reply["lost"], reply["unopened"]))
         assertEquals(setOf("p1", "p2", "p3"), files.written.map { it.password }.toSet())
         assertEquals("once more for the key that still asks, and no more after that", 2, asks)
+    }
+
+    /** Home and a screen that goes off look the same as Back here, so Maglev may not be on screen to say what is missing. */
+    @Test fun anExportEndsWithNoFileWhenAnyOfItsUnlocksIsClosed() = run {
+        saved("one")
+        crypto.alwaysAsks += crypto.states.keys.single()
+        crypto.fromOldAndroid += crypto.alwaysAsks
+        for (n in 1..3) saved("p$n", "n$n")
+        for (closed in 1..2) {
+            asks = 0
+            crypto.fresh = false
+            during = { if (asks == closed) fail(PwCode.UNLOCK_CANCELLED); crypto.fresh = true }
+            assertEquals(PwCode.UNLOCK_CANCELLED, code { desk.export("folder") })
+            assertTrue(files.written.isEmpty())
+            assertEquals(closed, asks)
+        }
+    }
+
+    @Test fun closingTheSecondUnlockEndsAnExportWhoseKeyOpenedSomethingBefore() = run {
+        for (n in 1..4) saved("p$n", "n$n")
+        crypto.tiresAfter = 2
+        during = { if (asks == 2) fail(PwCode.UNLOCK_CANCELLED); crypto.fresh = true }
+        assertEquals(PwCode.UNLOCK_CANCELLED, code { desk.export("folder") })
+        assertTrue(files.written.isEmpty())
+        assertEquals(2, asks)
+    }
+
+    /** Else the only way to type it again would be to delete the entry first. */
+    @Test fun editOpensWithAnEmptyBoxWhenTheKeyMayOpenNothing() = run {
+        val id = saved()
+        val key = crypto.states.keys.single()
+        crypto.alwaysAsks += key
+        assertEquals("a key that surely works", PwCode.USE_PIN, code { desk.editBegin(id) })
+        crypto.fromOldAndroid += key
+        val edit = desk.editBegin(id)
+        assertEquals("anna", edit["username"])
+        assertNull(edit["password"])
+        desk.editSave(edit["ticket"] as String, "anna", Secret("one"))
+        assertEquals("one", desk.show(id)["password"])
+        crypto.states[crypto.states.keys.single()] = KeyState.UNKNOWN
+        assertNull(desk.editBegin(id)["password"])
+        during = { fail(PwCode.UNLOCK_CANCELLED) }
+        assertEquals("not without the unlock", PwCode.UNLOCK_CANCELLED, code { desk.editBegin(id) })
     }
 
     @Test fun oneEditTicketIsOneSave() = run {

@@ -92,7 +92,7 @@ internal class PasswordDesk(
             "canSave" to (why == null), "whyNot" to why?.wire,
             "asking" to settings.asking, "firstLine" to !settings.lineShown,
             "saved" to (summary?.saved ?: 0), "lost" to (summary?.lost ?: 0), "never" to (summary?.never ?: 0),
-            "undo" to summary?.undo?.let { mapOf("at" to it.at, "added" to it.removed, "replaced" to it.restored) },
+            "undo" to summary?.undo?.toMap(),
             "revision" to (summary?.rev ?: 0L),
         )
     }
@@ -110,9 +110,16 @@ internal class PasswordDesk(
 
     suspend fun copy(id: String, clip: suspend (Secret) -> Unit) = clip(openEach(id, UnlockFor.COPY).password)
 
+    /** No password when it is lost, and none when it doesn't open and its key may never open it: the person can type it again. */
     suspend fun editBegin(id: String): Map<String, Any?> {
         val entry = withContext(io) { vault.entry(id) }
-        val password = if (entry.lost) { unlockEach(UnlockFor.EDIT); null } else openEach(id, UnlockFor.EDIT).password.text()
+        unlockEach(UnlockFor.EDIT)
+        val password = if (entry.lost) null else try {
+            opening { vault.open(id) }.password.text()
+        } catch (e: PasswordException) {
+            if (withContext(io) { vault.opens(id) }) throw e
+            null
+        }
         val e = synchronized(this) { Editing("e_${++tickets}", id, clock() + UnlockSession.LENGTH_MS) }.also { editing = it }
         return mapOf("ticket" to e.ticket, "username" to entry.username, "password" to password)
     }
@@ -405,9 +412,13 @@ internal class PasswordDesk(
             } catch (_: NeedsUnlock) {
                 // Many keys can take longer than one unlock lasts. No progress at all means the unlock wasn't good enough, or
                 // that only a key is left which no unlock opens. The others have opened then, so once more without it.
-                if (keys.size > before) unlockEach(UnlockFor.EXPORT)
-                else if (keys.isEmpty() || unlocked) fail(PwCode.USE_PIN)
-                else unlocked = true
+                when {
+                    // Closed, it ends the export: Home and a screen that goes off look the same, and then nobody would see
+                    // that the file isn't whole.
+                    keys.size > before -> unlockEach(UnlockFor.EXPORT)
+                    keys.isEmpty() || unlocked -> fail(PwCode.USE_PIN)
+                    else -> unlocked = true
+                }
                 continue
             }
             return when (val made = withContext(io) { files.export(folderUri, logins) }) {
@@ -469,11 +480,8 @@ internal class PasswordDesk(
         val password = sent.ticket.password
         if (!hasScreenLock() || vault.isNever(account.origin)) return null
         val accounts = if (account.username.isNotEmpty()) emptyList() else vault.forSite(account.origin).filter { it.realm == null }
-        val same = (accounts.map { it.account } + account).firstOrNull { vault.look(it, password) == Saved.SAME }
-        if (same != null) {
-            if (!sent.isNew) vault.find(same)?.let { vault.worked(it.id, it.rev, sure = false) }
-            return null
-        }
+        // It is the saved one, so there is nothing to ask, also when it is written again because its key may open nothing.
+        if ((accounts.map { it.account } + account).any { vault.saveAgain(sent.ticket, it, worked = !sent.isNew) }) return null
         val changes = accounts.isNotEmpty() || vault.look(account, password) == Saved.OTHER_PASSWORD
         return when {
             sent.isNew -> OfferKind.NEW

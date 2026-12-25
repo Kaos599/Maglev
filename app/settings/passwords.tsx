@@ -12,6 +12,7 @@ import { Banner, Button, ButtonPair, Dialog, ListRow, RadioCard, Toggle } from '
 import { Caption, Card, Section, SettingsPage } from '../../components/settings/SettingsParts';
 import { UndoImport, type UndoCounts } from '../../components/passwords/UndoImport';
 import { openScreenLockSettings, useTell } from '../../components/passwords/useTell';
+import { ACTION_NOTICE_MS } from '../../utils/openFile';
 import { passwordsApi as api } from '../../utils/passwords/bridge';
 import { failure } from '../../utils/passwords/errors';
 import { phoneAppName } from '../../utils/passwords/logic';
@@ -79,7 +80,7 @@ export default function PasswordsSettings() {
     }
     if (!reply.ok) return tell(reply, { retry: () => setAsk('export'), pickFolder: () => setAsk('export') });
     haptic('done');
-    showNotice({ message: c.export.done(reply.name, reply.count, reply.unopened) }, 6000);
+    showNotice({ message: c.export.done(reply.name, reply.count, reply.unopened) }, reply.unopened ? ACTION_NOTICE_MS : 6000);
   });
 
   const phone = s ? phoneAppName(s) : c.phoneApp;

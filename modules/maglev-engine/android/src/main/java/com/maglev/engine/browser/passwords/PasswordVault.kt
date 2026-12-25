@@ -34,13 +34,17 @@ internal class Ticket(val account: Account, val password: Secret, val by: String
 internal enum class SaveResult(val wire: String) { SAVED("saved"), UPDATED("updated"), SAME("same") }
 internal class Written(val id: String, val result: SaveResult)
 internal class Opened(val entry: Entry, val password: Secret)
-internal class Imported(val added: Int, val replaced: Int, val kept: Int, val same: Int, val keepFileFirst: Boolean)
+/** [undo]: what undoing this import would do, null when it only saved the same passwords again. */
+internal class Imported(val added: Int, val replaced: Int, val kept: Int, val same: Int, val keepFileFirst: Boolean, val undo: Undone?)
 
 /**
  * What undoing the import of [at] does. [removed]: passwords that go with nothing in their place, also when the entry stays
  * with the one the screen lock erased. [restored]: entries that get their old password back. [kept]: changed since.
  */
-internal class Undone(val at: Long, val removed: Int, val restored: Int, val kept: Int)
+internal class Undone(val at: Long, val removed: Int, val restored: Int, val kept: Int) {
+    /** For the question before it. */
+    fun toMap(): Map<String, Any?> = mapOf("at" to at, "added" to removed, "replaced" to restored)
+}
 
 /** [undo]: what undoing the last import would do now, null when there is nothing left to undo. */
 internal class VaultSummary(val saved: Int, val lost: Int, val never: Int, val undo: Undone?, val rev: Long)
@@ -76,6 +80,10 @@ internal class PasswordVault(
     fun list(): List<Entry> = read { d, lost -> d.rows.map { entry(it, lost) } }
     fun never(): List<String> = read { d, _ -> d.never }
     fun entry(id: String): Entry = read { d, lost -> entry(row(d, id), lost) }
+
+    /** False when the password is lost, and when its key may open nothing any more. */
+    fun opens(id: String): Boolean = read { d, lost -> lost.opens(row(d, id).current) }
+
     fun find(account: Account): Entry? = read { d, lost -> row(d, account)?.let { entry(it, lost) } }
 
     /** Every sign-in saved for the site of [origin], also those of its small boxes. */
@@ -155,6 +163,11 @@ internal class PasswordVault(
             .let { if (worked || sure) it.copy(worked = true, usedAt = now()) else it }
         write(replaced(d, made, sealer))
         Written(made.id, if (row == null) SaveResult.SAVED else SaveResult.UPDATED)
+    }
+
+    /** [put], only while this very password is the saved one. One step, so that a change just before it is never written over. */
+    fun saveAgain(ticket: Ticket, account: Account, worked: Boolean): Boolean = synchronized(lock) {
+        (look(account, ticket.password) == Saved.SAME).also { if (it) put(ticket, account, worked) }
     }
 
     /** Typed on the "Add" page. */
@@ -260,7 +273,12 @@ internal class PasswordVault(
     /** What importing [found] would do now, and the revision that holds for. */
     fun preview(found: PasswordFile.Read): Pair<Long, ImportPreview> = read { d, lost ->
         val rows = d.rows.associateBy { it.account.key }
-        d.rev to ImportPreview.of(found) { login -> look(d, rows[account(login).key], lost, Secret(login.password)) }
+        d.rev to ImportPreview.of(found) { login ->
+            val row = rows[account(login).key]
+            val saved = look(d, row, lost, Secret(login.password))
+            // The file can be the only copy that still opens, so one that isn't saved for sure is written again.
+            if (saved == Saved.SAME && row != null && !lost.opens(row.current)) Saved.NOTHING else saved
+        }
     }
 
     /** One write: all of it or nothing. Null when something changed since [rev]: look again first. */
@@ -269,9 +287,10 @@ internal class PasswordVault(
         if (d.rev != rev) return null
         val choice = preview.choose(replace)
         val kept = if (replace) 0 else preview.differs.size
-        val done = Imported(choice.add.size, choice.replace.size, kept, preview.same.size, choice.keepFileFirst)
+        var keepFile = choice.keepFileFirst
+        fun done(undo: Undone?) = Imported(choice.add.size, choice.replace.size, kept, preview.same.size, keepFile, undo)
         val logins = choice.add + choice.replace
-        if (logins.isEmpty()) return done
+        if (logins.isEmpty()) return done(null)
         val lost = lost(d)
         val sealer = Sealer(d)
         val rows = LinkedHashMap<List<String?>, Row>()
@@ -283,10 +302,16 @@ internal class PasswordVault(
             val before = rows[account.key]
             val made = change(d, sealer, lost, account, before, Secret(login.password), BY_IMPORT, login.earlier.map { Secret(it) })
             rows[account.key] = made
-            undo += UndoRow(made.id, made.rev, before)
+            // The same password with a new key is no change to undo, and the old one may not open any more.
+            val same = look(d, before, lost, Secret(login.password)) == Saved.SAME
+            if (!same) undo += UndoRow(made.id, made.rev, before)
+            // The entry's own previous passwords come first, and there may be no room for all of the file's.
+            val own = if (before == null) 0 else 1 + before.older.size
+            if (login.earlier.isNotEmpty() && (same || own + login.earlier.size > MAX_OLDER)) keepFile = true
         }
-        write(d.with(rows = rows.values.toList(), undo = ImportUndo(now(), undo)).sealedBy(sealer))
-        done
+        val next = d.with(rows = rows.values.toList(), undo = undo.ifEmpty { null }?.let { ImportUndo(now(), it) }).sealedBy(sealer)
+        write(next)
+        done(next.undo?.let { undone(next, it, lost).second })
     }
 
     /** One write. A row that changed after the import stays as it is. */
@@ -299,7 +324,7 @@ internal class PasswordVault(
 
     // Inside. Everything below runs under the lock.
 
-    private inline fun <T> read(block: (Doc, (Sealed) -> Boolean) -> T): T = synchronized(lock) {
+    private inline fun <T> read(block: (Doc, Lost) -> T): T = synchronized(lock) {
         val d = load()
         val asked = lost(d)
         val answer = block(d, asked)
@@ -374,6 +399,13 @@ internal class PasswordVault(
             return id in d.lostKeys || states.getOrPut(id) { crypto.keyState(id) }.erased
         }
 
+        /** Not lost, and its key can be relied on: it gives a clear answer, and one that proves something. */
+        fun opens(sealed: Sealed): Boolean {
+            if (invoke(sealed)) return false
+            val id = d.wraps.getValue(sealed.wrap).keyId
+            return states[id] != KeyState.UNKNOWN && !crypto.mayBeDead(id)
+        }
+
         /** What Android has said for good since. */
         fun forGood(): Set<String> = states.filterValues { it == KeyState.LOST }.keys
     }
@@ -389,9 +421,8 @@ internal class PasswordVault(
         else -> Saved.OTHER_PASSWORD
     }
 
-    /** Not when its key can be dead: then the same password is saved again, with a key that surely works. */
-    private fun isSaved(d: Doc, row: Row, lost: (Sealed) -> Boolean, password: Secret) =
-        look(d, row, lost, password) == Saved.SAME && !crypto.mayBeDead(d.wraps.getValue(row.current.wrap).keyId)
+    /** Not when its key can't be relied on: then the same password is saved again, with a key that surely works. */
+    private fun isSaved(d: Doc, row: Row, lost: Lost, password: Secret) = look(d, row, lost, password) == Saved.SAME && lost.opens(row.current)
 
     private fun ended(ticket: Ticket, account: Account) =
         ticket.epoch < endedAt.get() || ticket.epoch < (removedAt[account.key] ?: 0L)
@@ -458,7 +489,8 @@ internal class PasswordVault(
         val current = sealer.seal(id, password)
         val had = (if (before == null) emptyList() else listOf(before.current) + before.older) + earlier.map { sealer.seal(id, it) }
         val older = had.filter { it.print != current.print }.groupBy { it.print }.values
-            .map { same -> same.firstOrNull { it.wrap == sealer.wrapId || !lost(it) } ?: same.first() }
+            // The copy sealed now surely opens. The key of an older one can be dead while it doesn't count as lost.
+            .map { same -> same.firstOrNull { it.wrap == sealer.wrapId } ?: same.firstOrNull { !lost(it) } ?: same.first() }
             .take(MAX_OLDER)
         return Row(
             id = id, origin = before?.origin ?: account.origin, realm = account.realm, username = account.username,

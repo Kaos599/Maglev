@@ -572,7 +572,7 @@ A screen keeps such a value in component state only, drops it when it closes, an
 | `passwordAdd({address, username, password})` | No | `{id}`. An address with no scheme is taken as https. An empty name is allowed. `PW_EXISTS` carries `details.id`. |
 | `passwordShow(id)` | Every time | `{password}` |
 | `passwordCopy(id)` | Every time | `{}`. Kotlin writes the clipboard with the "sensitive" mark. No promise that it is cleared later. |
-| `passwordEditBegin(id)` | Every time | `{ticket, username, password}`. `password` is null for a lost one. The ticket is good for this entry and one save. |
+| `passwordEditBegin(id)` | Every time | `{ticket, username, password}`. `password` is null for a lost one, and for one that doesn't open and whose key may never open it. An empty box keeps what is saved, and a password typed there is saved with a new key. The ticket is good for this entry and one save. |
 | `passwordEditSave(ticket, {username, password})` | The ticket is the unlock for 5 minutes. Later it asks again | `{}`. `password` null keeps the saved one. The old password becomes the previous one. The address can't be changed: that would send a password to another site. `PW_EXISTS` when another entry of the same site and area has that name; the ticket stays good. |
 | `passwordEditDrop(ticket)` | No | `{}`. The edit page closed. |
 | `passwordRestorePrevious(id)` | Every time | `{}`. Puts the previous password back; the current one is kept as a previous one, so a second tap goes on to the next and none is lost. |
@@ -635,7 +635,7 @@ The prompt says what it is for, so that nobody unlocks for one thing and gets an
   "accounts": [ { "id": "p_9f2c…", "username": "anna@example.org" } ] }   // the site's saved sign-ins when the form had no name box: the person picks one (entryId) or types a name. Empty otherwise
 ```
 
-An offer lives in Kotlin's memory only. It ends when it is answered, after the second page change once it was seen, after 2 minutes with Maglev on screen (time in the mail app for a code doesn't count), when passwords are cleared, when the choice of who is in charge changes, and when Android closes Maglev. Closing its tab does not end it. One that arrives as the browser closes waits in memory until the browser opens again. There is never one from a private tab, an http page, a frame, a page with a certificate error, a site on the never list, or for a password that is already saved.
+An offer lives in Kotlin's memory only. It ends when it is answered, after the second page change once it was seen, after 2 minutes with Maglev on screen (time in the mail app for a code doesn't count), when passwords are cleared, when the choice of who is in charge changes, and when Android closes Maglev. Closing its tab does not end it. One that arrives as the browser closes waits in memory until the browser opens again. There is never one from a private tab, an http page, a frame, a page with a certificate error, a site on the never list, or for a password that is already saved. One that is, with a key that may open nothing any more, is saved again with a new key.
 
 **Filling in**
 
@@ -696,16 +696,16 @@ The password lives in Rust's memory for that download only (`Live::sign_in`). It
 | Function | Unlock | Returns and rules |
 |---|---|---|
 | `passwordsImportOpen(uri)` | No | `ImportPreview`. Kotlin reads the file straight from its address, without a copy. The rows wait in Kotlin's memory. |
-| `passwordsImportApply(importId, differs)` | Only with `replace` | `{added, replaced, kept, same, keepFileFirst}`. `differs` is `keep` or `replace`. One write: all of it or nothing. `PW_IMPORT_CHANGED` carries a new preview in `details` when the store changed in between. A replaced password becomes the previous one. `keepFileFirst`: the file still has something Maglev didn't take (left out, a note, a code, a kept difference, a file that was cut), so **Keep** is the main button and **Delete the file** the second one. |
+| `passwordsImportApply(importId, differs)` | Only with `replace` | `{added, replaced, kept, same, keepFileFirst, undo}`. `differs` is `keep` or `replace`. One write: all of it or nothing. `PW_IMPORT_CHANGED` carries a new preview in `details` when the store changed in between. A replaced password becomes the previous one. `keepFileFirst`: the file still has something Maglev didn't take (left out, a note, a code, a kept difference, previous passwords of an entry whose password was the same, more previous passwords than Maglev keeps, a file that was cut), so **Keep** is the main button and **Delete the file** the second one. `undo` is that of `passwordsStatus`: what undoing this import would do, null for nothing, and then the page offers no undo. An entry that got the same password again with a new key counts in `added` and not in `undo`. |
 | `passwordsImportDeleteFile(importId)` | No | `{result}`: `deleted`, `notAllowed` (the file app doesn't let Maglev delete it: say so and tell the person to delete it there) or `failed`. Only `deleted` may say that the file is gone. Works only for an import that was applied, until its page closes; before that, and later, `PW_IMPORT_GONE`. Kotlin remembers which file it was, so no address is passed. |
 | `passwordsImportDrop(importId)` | No | `{}`. The page closed: the rows and the file's address are forgotten. |
 | `passwordsImportUndo()` | Every time | `{removed, restored, kept}`. One write. An entry changed after the import stays as it is and counts as `kept`; one that was only used counts as unchanged. A deleted entry is no longer part of it. Works after a restart, for one day: after that, after the next import and after a clear it answers `PW_UNDO_GONE`, and the next write takes what it kept out of the file. The screen asks first, with the counts of `undo`, and says that the passwords can't be got back: the file may be deleted by then. |
-| `passwordsExport(folderUri)` | Every time | `{name, count, lost, unopened}`. Kotlin writes a CSV file (`name,url,username,password,httpRealm`) into the picked folder. `lost` entries are left out. So are the `unopened` ones, whose key gave no clear answer while another key opened its passwords, and the screen says how many. When no key opens anything, or one stops that has opened something before, the export fails and no file is written. A file that couldn't be finished is deleted; when that fails too, `PW_EXPORT_FAILED` carries `details.leftBehind` true and its own text. |
+| `passwordsExport(folderUri)` | Every time | `{name, count, lost, unopened}`. Kotlin writes a CSV file (`name,url,username,password,httpRealm`) into the picked folder. `lost` entries are left out. So are the `unopened` ones, whose key gave no clear answer, or still asked after another unlock, while another key opened its passwords, and the screen says how many are missing from the file. When no key opens anything, or one stops that has opened something before, or a prompt is closed, the export fails and no file is written. A file that couldn't be finished is deleted; when that fails too, `PW_EXPORT_FAILED` carries `details.leftBehind` true and its own text. |
 
 ```jsonc
 // ImportPreview. Every list stops at 500 rows, since a file can have a hundred thousand; the counts are the whole
 { "ok": true, "importId": "i_3",
-  "new": 112,              // also an entry whose saved password is lost: the file brings it back
+  "new": 112,              // also an entry whose saved password is lost, or is the same and has a key that may open nothing any more: the file brings it back
   "same": 9,
   "differs": [ { "origin": "https://shop.example.org", "username": "anna@example.org", "realm": null } ],   // in Maglev with another password
   "differsCount": 1,
@@ -1413,7 +1413,7 @@ The codes come from Kotlin (`browser/passwords/PasswordError.kt`, and `passwords
 |---|---|---|
 | `PW_NO_SCREEN_LOCK` | "Your phone has no screen lock, so Maglev can't keep passwords safe. Set one first." | Open settings |
 | `PW_KEY_LOST` | "This password was erased when the screen lock was turned off. Type it again." | Edit |
-| `PW_UNLOCK_CANCELLED` | Nothing. The person closed the prompt. | |
+| `PW_UNLOCK_CANCELLED` | Nothing. The person closed the prompt, or Android took it away. | |
 | `PW_UNLOCK_FAILED` | "Couldn't check that it's you." | Try again |
 | `PW_UNLOCK_LOCKED` | "Too many tries. Lock your phone, unlock it, and try again." | Try again |
 | `PW_USE_PIN` | "Use your PIN, pattern or password this time." The unlock worked, but not in a way Android's key store accepts (some face unlocks on Android 10). | Try again |

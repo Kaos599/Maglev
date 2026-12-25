@@ -122,12 +122,12 @@ What Maglev makes of it:
 - **Gone for good, and written down:** Android's own "permanently invalidated"; no such key, while the list of all keys names Maglev's list key and not this one; and, while the phone has no lock, "Keystore not initialized" on Android 8.1 to 11, which says that the lock's secret isn't there.
 - **Looks gone, and only shown:** "Key blob corrupted" and the text of 10 and 11, which a file that couldn't be read to its end gives too, "User authentication required" on 8.0 without a lock, which a Keystore that is only locked gives too, and "System error" on 8.1. A Keystore that is down for a moment gives that last one as well, so there the first step has to fail, the list key has to open right after it, and the same step has to fail once more. The next look asks again.
 - **Anything else** says nothing about the key. The row stays as it was.
-- **A key from before Android 12, after an update to it or later,** can be dead while it answers like one that works. So its rows stay, and the next save makes a new key, whatever the old one says. The name of a key says which Android made it. If the key was only shown as gone before the update, its rows look saved again after it, and opening one keeps asking for the PIN.
+- **A key from before Android 12, after an update to it or later,** can be dead while it answers like one that works. So its rows stay, and the next save makes a new key, whatever the old one says. The same password that comes again, from a sign-in or a file, is written with the new key and not taken for saved. That also goes for a key that says nothing. The name of a key says which Android made it. If the key was only shown as gone before the update, its rows look saved again after it, and opening one keeps asking for the PIN. **Edit** opens with an empty box then, to type it again.
 
 ## What the models leave out
 
 - **A full phone.** The note that a key is gone may not get written. The row shows it all the same, and the next look tries again. If a new lock was set by then, Android 8.1 may be less plain about the key.
-- **An export with several keys.** The passwords of a key that gives no clear answer are left out and counted, as long as another key opens its own.
+- **An export with several keys.** The passwords of a key that gives no clear answer, or that still asks after another unlock, are left out and counted, as long as another key opens its own.
 - **More than one save waiting at a time.** Each has its own ticket, and a clear ends them all.
 - **The question before an undo.** The screen asks with the counts and says that the passwords can't be got back. The model starts after the yes.
 - **The clock.** The day is counted by the phone's clock. Set back by a few hours, the undo lasts that much longer; set by more than a day either way, it is over.

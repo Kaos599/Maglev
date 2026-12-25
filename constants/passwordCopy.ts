@@ -262,9 +262,9 @@ export const passwordCopy = {
     spreadsheet: "Don't open the file in a spreadsheet app and save it. That can change passwords.",
     lost: (count: number) => `${passwords(count)} erased with the screen lock can't be exported.`,
     action: 'Export',
-    /** `unopened`: the ones whose key gave no answer while others opened. They are not in the file. */
+    /** `unopened`: the ones that didn't open while others did. Someone may delete everything in Maglev after an export. */
     done: (name: string, count: number, unopened: number) =>
-      `Exported ${passwords(count)} to ${name}.${unopened ? ` Your phone didn't open ${n(unopened, 'other', 'others')}.` : ''}`,
+      `Exported ${passwords(count)} to ${name}.${unopened ? ` ${n(unopened, "other isn't", "others aren't")} in the file. Your phone didn't open ${unopened === 1 ? 'it' : 'them'}.` : ''}`,
   },
 
   clear: {

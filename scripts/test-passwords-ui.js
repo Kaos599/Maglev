@@ -26,6 +26,7 @@ function check(name, fn) {
   const { accountLine, chargeLine, importCount, leftOutLines, searchRows, splitNames, offerAnswer, importFacts } = await import('../utils/passwords/logic.ts');
   const { hostText } = await import('../utils/passwords/logic.ts');
   const { passwordCopy: copy } = await import('../constants/passwordCopy.ts');
+  const ACTION_NOTICE_MS = Number(/ACTION_NOTICE_MS = (\d+)/.exec(read('utils/openFile.ts'))[1]);
   // The words of the engine's own storage error, on every page.
   const storageFailed = "Maglev couldn't save to this folder. Try again. If it's on an SD card, check that the card is in.";
   const { backInFront, onLeave, watchFocus } = await import('../utils/passwords/front.ts').catch(() => ({}));
@@ -57,7 +58,7 @@ function check(name, fn) {
   // The pages themselves, with the phone, the store and the notices played here.
   const names = new Proxy({}, { get: (_, k) => k });
   const open = (file, api, { name, props, modules, os = 'android', app = phone('active') } = {}) => {
-    const notices = [], spoken = [], failures = [], gone = [];
+    const notices = [], stays = [], spoken = [], failures = [], gone = [];
     const ears = { network: new Set(), blocks: new Set(), passwords: new Set(), box: new Set() };
     const hear = (what) => (fn) => (ears[what].add(fn), () => ears[what].delete(fn));
     let onFocus, onBlur;
@@ -69,7 +70,7 @@ function check(name, fn) {
       'expo-router': { Stack: { Screen: 'Screen' }, useLocalSearchParams: () => ({ id: 'p1' }), useRouter: () => ({ back: () => gone.push('back'), push() {}, replace() {} }), useFocusEffect: (fn) => { onFocus = fn; } },
       'expo-clipboard': {}, 'maglev-engine': { PasswordBox: 'PasswordBox', onPasswordBoxFocus: hear('box'), finishPhoneSignIn: async () => {}, maglevEngine: { onNetworkChanged: hear('network'), addBlocksListener: hear('blocks') } },
       passwordCopy: { passwordCopy: copy }, haptics: { haptic() {} }, theme: { radius: {}, spacing: {}, touch: {}, type: { body: {}, size: {} } },
-      ThemeContext: { useTheme: () => ({ colors: {} }) }, EngineContext: { useEngineActions: () => ({ showNotice: (n) => notices.push(n.message) }) },
+      ThemeContext: { useTheme: () => ({ colors: {} }) }, EngineContext: { useEngineActions: () => ({ showNotice: (n, ms) => { notices.push(n.message); stays.push(ms); } }) }, openFile: { ACTION_NOTICE_MS },
       ui: names, SettingsParts: names, PasswordField: names, PasswordPage: names, useTell: { useTell: () => (reply, actions) => failures.push(actions) },
       bridge: { passwordsApi: api, onPasswordEvent: (_name, fn) => hear('passwords')(fn) }, errors: { failure }, front: { backInFront, onLeave, watchFocus }, windowFocus: { file: 'utils/passwords/windowFocus.ts' }, logic: { hostText, accountLine, splitNames, offerAnswer },
       usePasswords: { usePasswordsList: () => list, usePasswordsStatus: () => ({ data: null }), useChargeLine: () => null },
@@ -77,7 +78,7 @@ function check(name, fn) {
     } });
     const inFront = (on) => { if (on) onBlur = onFocus(); else onBlur(); };
     if (onFocus) inFront(true);
-    return { ...s, app, notices, spoken, failures, gone, inFront, ears, say: (what, e) => [...ears[what]].forEach((fn) => fn(e)), tap: async (label) => { s.one('Button', { label }).onPress(); await settle(); } };
+    return { ...s, app, notices, stays, spoken, failures, gone, inFront, ears, say: (what, e) => [...ears[what]].forEach((fn) => fn(e)), tap: async (label) => { s.one('Button', { label }).onPress(); await settle(); } };
   };
   const later = async (name, fn) => {
     let wrong;
@@ -313,7 +314,7 @@ function check(name, fn) {
     assert.deepEqual(await pick('smartphone', { inCharge: 'maglev', chosen: 'maglev' }), ['phone']);
   });
 
-  await later('an export says how many passwords the phone did not open, and nothing about it when there are none', async () => {
+  await later('an export says how many passwords are missing from the file, long enough to read it, and nothing about it when there are none', async () => {
     const said = async (reply) => {
       const status = { phoneApp: { set: false, name: null }, inCharge: 'maglev', chosen: 'maglev', canSave: true, whyNot: null, asking: true, saved: 5, lost: 0, never: 0, undo: null };
       const p = open('app/settings/passwords.tsx', { passwordsExport: async () => ({ ok: true, name: 'p.csv', lost: 0, ...reply }) }, { modules: {
@@ -324,11 +325,12 @@ function check(name, fn) {
       const dialog = p.all('Dialog').find((d) => d.props.title === copy.export.title);
       dialog.props.actions.props.children.flat().find((b) => b?.props?.label === copy.export.action).props.onPress();
       await settle();
-      return p.notices;
+      return [...p.notices, ...p.stays];
     };
-    assert.deepEqual(await said({ count: 5, unopened: 0 }), ['Exported 5 passwords to p.csv.']);
-    assert.deepEqual(await said({ count: 3, unopened: 2 }), ["Exported 3 passwords to p.csv. Your phone didn't open 2 others."]);
-    assert.deepEqual(await said({ count: 4, unopened: 1 }), ["Exported 4 passwords to p.csv. Your phone didn't open 1 other."]);
+    assert.deepEqual(await said({ count: 5, unopened: 0 }), ['Exported 5 passwords to p.csv.', 6000]);
+    assert.deepEqual(await said({ count: 3, unopened: 2 }), ["Exported 3 passwords to p.csv. 2 others aren't in the file. Your phone didn't open them.", ACTION_NOTICE_MS]);
+    assert.deepEqual(await said({ count: 4, unopened: 1 }), ["Exported 4 passwords to p.csv. 1 other isn't in the file. Your phone didn't open it.", ACTION_NOTICE_MS]);
+    assert(ACTION_NOTICE_MS > 6000);
   });
 
   console.log('the saved names on a waiting download');
@@ -763,6 +765,27 @@ function check(name, fn) {
 
   console.log('import');
   const preview = { new: 112, same: 9, differs: [], differsCount: 4, leftOut: [], leftOutCounts: { app: 2, noAddress: 1, notSite: 1, notLogin: 5 }, repeated: 0, severalAccounts: 0, alsoHas: { passkey: 1, note: 3 }, cut: false };
+  await later('the page offers to undo an import only when that takes or brings back something, and asks with those numbers', async () => {
+    const logic = await import('../utils/passwords/logic.ts');
+    const done = async (undo) => {
+      const p = open('app/settings/passwords-import.tsx', {
+        passwordsImportOpen: async () => ({ ok: true, importId: 'i1', ...preview }),
+        passwordsImportApply: async () => ({ ok: true, added: 9, replaced: 1, kept: 0, same: 0, keepFileFirst: false, undo }),
+        passwordsImportDrop: async () => ({ ok: true }),
+      }, { modules: { logic, UndoImport: names, LoadingDots: names, 'expo-document-picker': { getDocumentAsync: async () => ({ assets: [{ uri: 'content://file', name: 'p.csv' }] }) } } });
+      p.all('ListRow')[0].props.onPress();
+      await settle();
+      await p.tap(copy.import.run(preview.new));
+      return p;
+    };
+    const buttons = (p) => p.all('Button').filter((b) => b.props.label === copy.undoImport.action);
+    assert.equal(buttons(await done(null)).length, 0);
+    const some = await done({ at: 1, added: 2, replaced: 1 });
+    assert.equal(buttons(some).length, 1);
+    await some.tap(copy.undoImport.action);
+    const asked = some.one('UndoImport').undo;
+    assert.deepEqual([asked.added, asked.replaced], [2, 1]);
+  });
   check('the button counts what will be written', () => {
     assert.equal(importCount(preview, 'keep'), 112);
     assert.equal(importCount(preview, 'replace'), 116);
