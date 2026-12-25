@@ -23,10 +23,9 @@
 //!   about the server ends with it: on another network the phone has another address, and the server counts afresh.
 //! - A web page (or text, JSON, a 200 with no type) instead of a segment's bytes means the link now leads to a page:
 //!   every part stops, the layout is kept as it is and the download waits for a new link, which splits on from there.
-//! - A check that a person is there does the same, whatever status it has: a site that sends one with a 503 is not busy,
-//!   and asking again would never end it.
-//! - A 401, 403 or 410 on a segment is either about one connection more or about the link. One small request, alone,
-//!   tells: when that is refused as well, every part keeps its bytes and the download waits for you.
+//! - A check that a person is there, whatever status it has (a site that sends one with a 503 is not busy, and asking
+//!   again would never end it), and a 401, 403 or 410 are either about one connection more or about the download. One
+//!   small request, alone, tells: when that gets no byte either, every part keeps its bytes and the download waits for you.
 //! - Anything else unexpected on a segment (200, 416, a Content-Range that does not match, a changed
 //!   validator), or a refusal of parts by a server that does serve one connection, sets `split_off` for good and the
 //!   download goes on over ONE connection from the contiguous prefix.
@@ -554,7 +553,7 @@ enum SegEnd {
     Expired,
     /// A web page (or anything that isn't the file) came back for a part: every part stops and the layout is kept.
     Page,
-    /// The site wants to check that a person is there, and sent that with this status. The layout is kept.
+    /// The site wants to check that a person is there, and sent that with this status.
     Check(u16),
     /// A taker that got no tail. The slow part never stopped, so nothing is lost.
     NotTaken(NotTaken),
@@ -695,7 +694,8 @@ pub(super) enum PartsEnd {
 enum Outcome {
     AllDone,
     Fallback,
-    /// A part got a 401, 403 or 410. `refused_alone` finds out whether that was the link or one connection more.
+    /// A part got a 401, 403 or 410, or a check. `refused_alone` finds out whether that is what the download itself gets,
+    /// or only one connection more.
     Refused,
     Expired,
     Page,
@@ -1084,7 +1084,10 @@ impl Downloads {
                             Some(SegEnd::Fallback { .. }) => break Outcome::Fallback,
                             Some(SegEnd::Expired) => break Outcome::Expired,
                             Some(SegEnd::Page) => break Outcome::Page,
-                            Some(SegEnd::Check(status)) => break Outcome::Check(status),
+                            // A taken tail is asked for with nothing beside it, so its check is already the site's word to
+                            // one connection. Leaving the split over it would drop bytes for nothing.
+                            Some(SegEnd::Check(status)) if tail => break Outcome::Check(status),
+                            Some(SegEnd::Check(_)) => break Outcome::Refused,
                             Some(SegEnd::Fatal(ev)) => break Outcome::Event(ev),
                             Some(SegEnd::Exhausted) => break Outcome::Event(Event::Transient { attempts: MAX_ATTEMPTS }),
                             Some(SegEnd::Stopped) => break Outcome::Stopped,
@@ -1372,10 +1375,11 @@ impl Downloads {
         }
     }
 
-    /// A part got a 401, 403 or 410. Some servers answer that to a connection too many, and then one connection goes on.
-    /// Others mean the link: the sign-in ended, or the address ran out. Giving up the split first would throw away every
-    /// byte after the first gap, so with all parts stopped one byte is asked for where one connection would go on. A
-    /// refusal of that is judged as over one connection: a 403 counts after three in a row.
+    /// A part got a 401, 403 or 410, or a check. Some servers answer that to a connection too many, and then one connection
+    /// goes on. Others mean the download: the sign-in ended, the address ran out, or the site wants to see a person.
+    /// Giving up the split first would throw away every byte after the first gap, so with all parts stopped one byte is
+    /// asked for where one connection would go on. A refusal of that is judged as over one connection: a 403 counts after
+    /// three in a row, a check at once.
     async fn refused_alone(self: &Arc<Self>, id: &str, client: &Client, shared: &PartsShared, typed_host: &str) -> Outcome {
         let at = contiguous_prefix(&shared.snapshot());
         loop {
@@ -1412,7 +1416,15 @@ impl Downloads {
                                 return Outcome::Event(Event::Auth);
                             }
                         }
-                        PartReply::Body | PartReply::Fallback => return Outcome::Fallback,
+                        PartReply::Body => {
+                            // Served: the refusals before it say nothing about the next request.
+                            self.update(id, |_, live| {
+                                live.denied = 0;
+                                live.attempts = 0;
+                            });
+                            return Outcome::Fallback;
+                        }
+                        PartReply::Fallback => return Outcome::Fallback,
                     }
                 }
             }
@@ -2160,8 +2172,11 @@ mod tests {
         Normal,
         /// A closed range that does not start at 0 is answered with the whole file (a server that ignores it).
         Segment200,
-        /// A part that does not start at 0 gets 403, as from a server that refuses a second connection that way.
-        Segment403,
+        /// A part that does not start at 0 gets this status (with any headers after it), as from a server that refuses a
+        /// second connection that way. The requests that follow for anything but a part, so with nothing beside them, get
+        /// these in turn, and are served once the list is over: 206 serves one, 0 hangs up without an answer, any other is
+        /// a status, a 503 with `Retry-After: 3`.
+        ExtraRefused(&'static str, &'static [u16]),
         /// 50 ms between 64 KiB pieces, so a download can be paused while it runs.
         Slow,
         /// Like Slow, but at most this many bodies of closed ranges at once; the rest get 429 + `Retry-After: 1`
@@ -2232,6 +2247,8 @@ mod tests {
         refused_after_silence: std::sync::atomic::AtomicBool,
         /// `LastBusy`, `BusyAfterFirst`: when a part was last refused.
         refused_at: Mutex<Option<Instant>>,
+        /// `ExtraRefused`: range and time of every request after the first refusal that was not for a part.
+        alone: Mutex<Vec<(String, Instant)>>,
     }
 
     struct Admitted(Arc<Stats>);
@@ -2325,10 +2342,31 @@ mod tests {
             sock.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await?;
             return sock.shutdown().await;
         }
-        if mode == Mode::Segment403 && matches!(parsed, Some((a, b, true)) if a > 0 && b > a) {
-            st.refused.fetch_add(1, Ordering::SeqCst);
-            sock.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await?;
-            return sock.shutdown().await;
+        if let Mode::ExtraRefused(extra, alone) = mode {
+            let more_than_a_byte = matches!(parsed, Some((a, b, true)) if b > a);
+            if more_than_a_byte && matches!(parsed, Some((a, _, _)) if a > 0) {
+                st.refused.fetch_add(1, Ordering::SeqCst);
+                let head = format!("HTTP/1.1 {extra}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                sock.write_all(head.as_bytes()).await?;
+                return sock.shutdown().await;
+            }
+            if !more_than_a_byte && st.refused.load(Ordering::SeqCst) > 0 {
+                let nth = {
+                    let mut asked = st.alone.lock();
+                    asked.push((range.clone().unwrap_or_default(), Instant::now()));
+                    asked.len() - 1
+                };
+                match alone.get(nth).copied().unwrap_or(206) {
+                    206 => {}
+                    0 => return Ok(()),
+                    status => {
+                        let wait = if status == 503 { "Retry-After: 3\r\n" } else { "" };
+                        let head = format!("HTTP/1.1 {status} No\r\n{wait}Content-Length: 0\r\nConnection: close\r\n\r\n");
+                        sock.write_all(head.as_bytes()).await?;
+                        return sock.shutdown().await;
+                    }
+                }
+            }
         }
         let busy = match mode {
             Mode::Limit(n) | Mode::LimitFor(n, _) => Some(n),
@@ -2620,18 +2658,129 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A 403 to a part whose link still serves one connection is no refusal of the download: it goes on by itself.
+    /// Was one byte asked for, and nothing else?
+    fn one_byte(range: &str) -> bool {
+        range.split_once('-').is_some_and(|(a, b)| a == b)
+    }
+
+    /// A 403 or 410 to a part whose link still serves one connection is no refusal of the download: one byte, asked for
+    /// with nothing beside it, tells, and the download goes on by itself.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_403_on_a_segment_ends_the_split_when_one_connection_is_served() {
-        let dir = tmpdir("segment-403");
+    async fn a_refused_segment_ends_the_split_when_one_connection_is_served() {
+        let one = |status: &'static str| async move {
+            let dir = tmpdir(&format!("segment-{}", &status[..3]));
+            let data = Arc::new(sample(BIG));
+            let (port, stats) = serve(data.clone(), Mode::ExtraRefused(status, &[])).await;
+            let d = manager(&dir);
+            d.add(&format!("http://127.0.0.1:{port}/big.bin"), r#"{"segments":4}"#).unwrap();
+            wait_for(&d, "finished").await;
+            assert_eq!(std::fs::read(dir.join("big.bin")).unwrap(), *data, "{status}");
+            assert!(stats.refused.load(Ordering::SeqCst) >= 1, "{status}: no part was refused");
+            let alone = stats.alone.lock().clone();
+            assert!(alone.first().is_some_and(|(r, _)| one_byte(r)), "{status}: {alone:?}");
+            assert!(d.inner.lock().records.values().all(|r| r.split_off), "{status}");
+            let _ = std::fs::remove_dir_all(&dir);
+        };
+        tokio::join!(one("403 Forbidden"), one("410 Gone"));
+    }
+
+    /// The one request alone gets the same 401 or 410: the link is over. The download waits for a new one at once, still
+    /// split, with the bytes of every part.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_segment_refused_alone_too_waits_for_a_new_link_with_every_byte() {
+        let one = |line: &'static str, status: u16, alone: &'static [u16]| async move {
+            let dir = tmpdir(&format!("refused-alone-{status}"));
+            let data = Arc::new(sample(BIG));
+            let (port, stats) = serve(data.clone(), Mode::ExtraRefused(line, alone)).await;
+            let d = manager(&dir);
+            d.add(&format!("http://127.0.0.1:{port}/big.bin"), r#"{"segments":4}"#).unwrap();
+            let snap = wait_for(&d, "needs_link").await;
+            assert_eq!(snap["error"]["http_status"].as_u64(), Some(u64::from(status)), "{snap}");
+            assert_eq!(stats.alone.lock().len(), 1, "{status}: asked again");
+            assert!(d.inner.lock().records.values().all(|r| !r.split_off), "{status} ended the split");
+            let saved = Sidecar::load(&sidecar_path(&dir, "big.bin")).expect("sidecar").segments;
+            assert!(saved.len() == 4 && valid_layout(&saved, BIG as u64), "{status}: {saved:?}");
+            assert_eq!(snap["downloaded"].as_u64(), Some(held_of(&saved)), "{status}");
+            let _ = std::fs::remove_dir_all(&dir);
+        };
+        tokio::join!(one("401 Unauthorized", 401, &[401]), one("410 Gone", 410, &[410]));
+    }
+
+    /// The one request alone meets a busy server, then a broken connection. Neither says anything about the link: the
+    /// server gets the break it named, and the request is made again.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_request_alone_waits_for_a_busy_server_and_survives_a_broken_connection() {
+        let dir = tmpdir("alone-busy");
         let data = Arc::new(sample(BIG));
-        let (port, stats) = serve(data.clone(), Mode::Segment403).await;
+        let (port, stats) = serve(data.clone(), Mode::ExtraRefused("403 Forbidden", &[503, 0])).await;
         let d = manager(&dir);
         d.add(&format!("http://127.0.0.1:{port}/big.bin"), r#"{"segments":4}"#).unwrap();
         wait_for(&d, "finished").await;
         assert_eq!(std::fs::read(dir.join("big.bin")).unwrap(), *data);
-        assert!(stats.refused.load(Ordering::SeqCst) >= 1, "no part was refused");
-        assert!(d.inner.lock().records.values().all(|r| r.split_off));
+        let alone = stats.alone.lock().clone();
+        assert!(alone.len() >= 4 && alone[..3].iter().all(|(r, _)| one_byte(r)), "{alone:?}");
+        // The first wait without a Retry-After is at most 1.25 s.
+        let wait = alone[1].1 - alone[0].1;
+        assert!(wait >= Duration::from_secs(3), "asked again after {wait:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A server that stays busy for the one request alone is given up on after the usual number of tries, with the bytes of
+    /// every part kept for the next start.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_request_alone_gives_up_after_the_usual_tries_and_keeps_every_part() {
+        let dir = tmpdir("alone-limit");
+        let data = Arc::new(sample(BIG));
+        let (port, stats) = serve(data.clone(), Mode::ExtraRefused("403 Forbidden", &[503, 503, 503])).await;
+        let d = manager(&dir);
+        let id = d.add(&format!("http://127.0.0.1:{port}/big.bin"), r#"{"segments":4}"#).unwrap().id;
+        let t0 = Instant::now();
+        while stats.alone.lock().is_empty() {
+            assert!(t0.elapsed() < Duration::from_secs(20), "no request alone");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        // The tries before the last one would take minutes. No part runs now, so nothing sets the count back.
+        d.update(&id, |_, live| live.attempts = MAX_ATTEMPTS);
+        let snap = wait_for(&d, "error").await;
+        assert_eq!(snap["error"]["code"], "NETWORK", "{snap}");
+        assert!(stats.alone.lock().len() <= 2, "asked again after the last try");
+        assert!(d.inner.lock().records.values().all(|r| !r.split_off), "the split was given up");
+        let saved = Sidecar::load(&sidecar_path(&dir, "big.bin")).expect("sidecar").segments;
+        assert!(saved.len() == 4 && valid_layout(&saved, BIG as u64), "{saved:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The same with a check, whatever status it has: a site that sends one only to a connection too many gives the file
+    /// over one, so nobody has to open its page.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_check_on_an_extra_part_stops_nothing_when_one_connection_is_served() {
+        let one = |status: &'static str| async move {
+            let dir = tmpdir(&format!("extra-check-{}", &status[..3]));
+            let data = Arc::new(sample(BIG));
+            let (port, stats) = serve(data.clone(), Mode::ExtraRefused(status, &[])).await;
+            let d = manager(&dir);
+            d.add(&format!("http://127.0.0.1:{port}/big.bin"), r#"{"segments":4}"#).unwrap();
+            wait_for(&d, "finished").await;
+            assert_eq!(std::fs::read(dir.join("big.bin")).unwrap(), *data, "{status}");
+            assert!(stats.refused.load(Ordering::SeqCst) >= 1, "{status}: no part was refused");
+            assert!(d.inner.lock().records.values().all(|r| r.split_off), "{status}");
+            let _ = std::fs::remove_dir_all(&dir);
+        };
+        tokio::join!(one("503 Service Unavailable\r\ncf-mitigated: challenge"), one("403 Forbidden\r\ncf-mitigated: challenge"));
+    }
+
+    /// Only three 403s in a row mean the link. The one byte asked for alone was served in between, so a refusal after it, as
+    /// while the server still counts an old connection, is the first again.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_served_request_alone_starts_the_count_of_refusals_again() {
+        let dir = tmpdir("alone-count");
+        let data = Arc::new(sample(BIG));
+        let (port, stats) = serve(data.clone(), Mode::ExtraRefused("403 Forbidden", &[403, 403, 206, 403])).await;
+        let d = manager(&dir);
+        d.add(&format!("http://127.0.0.1:{port}/big.bin"), r#"{"segments":4}"#).unwrap();
+        wait_for(&d, "finished").await;
+        assert_eq!(std::fs::read(dir.join("big.bin")).unwrap(), *data);
+        assert!(stats.alone.lock().len() >= 5, "the fourth request was not refused");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

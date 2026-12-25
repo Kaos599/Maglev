@@ -27,6 +27,10 @@ check('with an intro the card and backdrop follow its clock; closing still fades
 check('onExited fires after the exit, and straight away with reduce motion', /exited\.current\?\.\(\)/.test(d) && /if \(m\.disabled\) \{\s*progress\.value = 0;\s*unmount\(\);/.test(d));
 check('exports its width and gutter so a caller can size to the card', /export const DIALOG_MAX_WIDTH = 360/.test(d) && /export const DIALOG_GUTTER/.test(d));
 check('hands TalkBack focus back to its opener once it is gone, unless a newer overlay is up', /recentlyPressed\(\)/.test(d) && /overlayOpened\(\)/.test(d) && /returnFocusTo\(focusTarget\(returnRef\.current, openerRef\.current\), overlayRef\.current\)/.test(d) && /returnFocusRef\?: React\.RefObject<any> \| null/.test(d) && /giveFocusBack\(\);\s*onUnmounted\(\);/.test(d));
+// The window is not resized for the keyboard, so a centred card with text fields would keep its buttons under it.
+check('the card stands centred in the room above the keyboard', /const keyboard = useKeyboardPad\(\);/.test(d) && /<View ref=\{keyboard\.ref\} style=\{styles\.fill\}>\s*<Animated\.View style=\{\[styles\.root, keyboard\.style\]\}>/.test(d));
+check('and is no taller than that room', /keyboard\.open\s*\? dialogMaxHeight\(windowHeight - keyboard\.inset, insets\.top, 0, spacing\.lg, 0\)/.test(d));
+check('the buttons stay in sight there while there is room for them and a field', /const pinned = windowHeight >= MIN_PINNED_HEIGHT && maxHeight >= DIALOG_MIN_HEIGHT;/.test(d));
 check('exported from components/ui', /export \{ Dialog \} from '\.\/Dialog'/.test(read('components/ui/index.ts')));
 console.log(failed ? `\n${failed} failed` : '\ndialog: all passed');
 process.exit(failed ? 1 : 0);
