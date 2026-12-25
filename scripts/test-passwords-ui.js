@@ -54,8 +54,8 @@ function check(name, fn) {
 
   // The pages themselves, with the phone, the store and the notices played here.
   const names = new Proxy({}, { get: (_, k) => k });
-  const open = (file, api, { name, props, modules, os = 'android' } = {}) => {
-    const app = phone('active'), notices = [], spoken = [], failures = [], gone = [];
+  const open = (file, api, { name, props, modules, os = 'android', app = phone('active') } = {}) => {
+    const notices = [], spoken = [], failures = [], gone = [];
     const ears = { network: new Set(), blocks: new Set(), passwords: new Set(), box: new Set() };
     const hear = (what) => (fn) => (ears[what].add(fn), () => ears[what].delete(fn));
     let onFocus, onBlur;
@@ -229,6 +229,43 @@ function check(name, fn) {
     p.app.lookAway();
     assert.deepEqual([p.one('TextField').secureTextEntry, readable, typed], [true, [true, false], []]);
   });
+  await later('a saved password that arrives after the window was left waits for the focus, and is dropped when that takes long', async () => {
+    let reply, clock = 0;
+    const real = Date.now;
+    Date.now = () => clock;
+    try {
+      const p = open('app/settings/passwords-entry.tsx', { passwordShow: () => new Promise((done) => { reply = done; }) }, { modules: { useSecret: { file: 'utils/passwords/useSecret.ts' } } });
+      const secure = () => p.one('PasswordBox').secure;
+      const show = () => p.one('IconButton', { accessibilityLabel: copy.showLabel }).onPress();
+      const answer = async () => { reply({ ok: true, password: 'saved-1' }); await settle(); };
+      show();
+      p.app.lookAway();
+      await answer();
+      assert.equal(secure(), false, 'the unlock is still closing');
+      clock += 300;
+      p.app.lookBack();
+      await settle();
+      assert.equal(secure(), true, 'it shows once the window has the focus');
+      p.one('IconButton', { accessibilityLabel: copy.hideLabel }).onPress();
+      show();
+      p.app.lookAway();
+      p.app.lookBack();
+      p.app.lookAway(); // the recent apps, right after the unlock
+      await answer();
+      assert.deepEqual([secure(), p.app.currentState], [false, 'active']);
+      clock += 60_000;
+      p.app.lookBack();
+      await settle();
+      assert.equal(secure(), false, 'not after a long look elsewhere');
+      show();
+      await answer();
+      assert.equal(secure(), true, 'and the next tap asks again');
+      p.close();
+      assert.equal(p.app.heard.size + p.ears.box.size, 0);
+    } finally {
+      Date.now = real;
+    }
+  });
   await later('so does a box in a window of its own, a dialog, whose focus the app state says nothing about', async () => {
     const readable = [];
     const p = open('components/passwords/PasswordField.tsx', {}, { name: 'PasswordField', props: { value: 'typed-1', onReadable: (on) => readable.push(on) } });
@@ -239,6 +276,13 @@ function check(name, fn) {
     assert.equal(p.one('TextField').secureTextEntry, false);
     p.say('box', false);
     assert.deepEqual([p.one('TextField').secureTextEntry, readable.at(-1), p.app.currentState], [true, false, 'active']);
+  });
+  await later('on the web, where the app state knows no focus, the password pages open', async () => {
+    const heard = [];
+    const app = { currentState: 'active', addEventListener: (type) => { if (type !== 'change') throw new Error('unknown event ' + type); heard.push(type); return { remove() {} }; } };
+    const p = open('components/passwords/PasswordField.tsx', {}, { name: 'PasswordField', os: 'web', app, props: { value: 'typed-1' } });
+    p.one('IconButton').onPress();
+    assert.deepEqual([p.one('TextField').secureTextEntry, heard], [false, ['change']]);
   });
   await later('a box that goes away with the eye open leaves nothing protected behind', async () => {
     const readable = [];
