@@ -3,9 +3,9 @@ import { LayoutChangeEvent, StyleSheet, View, useWindowDimensions } from 'react-
 import { spacing } from '../../constants/theme';
 
 export interface ButtonPairProps {
-  /** Two `Button`s, the main one first (it sits on the right), then Cancel or Close (on the left). */
+  /** Two `Button`s, the main one first (it is drawn on the right, or at the bottom), then Cancel or Close. */
   children: React.ReactNode;
-  /** Keep the written order: the first child on the left, and on top once stacked. Default is the main action first, on the right. */
+  /** Keep the written order: the first child on the left, and on top once stacked. For two equal actions with no main one. */
   keepOrder?: boolean;
 }
 
@@ -16,8 +16,9 @@ const MIN_HALF = 132;
  * Two short actions side by side in one row, each half the width: the main action on the right, Cancel on the left.
  * Buttons use tight side padding so a short label such as "Stay signed in" stays on one line at 360 dp.
  * When half the row is too narrow for a label (a small screen or a large font, or a label that measures as two
- * lines), the two wrap into a full-width stack with the main action on top, which is how they used to look. Screen readers meet the main action first in
- * both layouts, as before.
+ * lines), the two wrap into a full-width stack with Cancel on top and the main action at the bottom, where the thumb
+ * expects it. The buttons are drawn in the order they are seen, so TalkBack and keyboard focus meet Cancel, then the
+ * main action, in both layouts.
  */
 export function ButtonPair({ children, keepOrder = false }: ButtonPairProps) {
   const { fontScale } = useWindowDimensions();
@@ -34,16 +35,19 @@ export function ButtonPair({ children, keepOrder = false }: ButtonPairProps) {
     if (stack && width.current && w !== width.current) setWrappedAt(null);
     width.current = w;
   };
+  // Callers write the main action first; it is drawn last. Reversing the children, not the flex direction, keeps the
+  // focus order the same as what is on screen.
+  const buttons = React.Children.toArray(children);
+  if (!keepOrder) buttons.reverse();
   return (
-    <View style={[styles.row, keepOrder && styles.inOrder]} onLayout={onLayout}>
-      {React.Children.map(children, (child) => (child ? <View style={[styles.half, { flexBasis: basis }]}>{React.isValidElement(child) ? React.cloneElement(child as React.ReactElement<any>, { compact: !stack, onLabelWrap: wrap }) : child}</View> : null))}
+    <View style={styles.row} onLayout={onLayout}>
+      {React.Children.map(buttons, (child) => (child ? <View style={[styles.half, { flexBasis: basis }]}>{React.isValidElement(child) ? React.cloneElement(child as React.ReactElement<any>, { compact: !stack, onLabelWrap: wrap }) : child}</View> : null))}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  // row-reverse: the first child (the main action) lands on the right, and on top once the pair wraps.
-  row: { flexDirection: 'row-reverse', flexWrap: 'wrap', gap: spacing.sm },
-  inOrder: { flexDirection: 'row' },
-  half: { flexGrow: 1 },
+  row: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  // Never wider than the row: at large text the least width can be more than a narrow dialog has.
+  half: { flexGrow: 1, maxWidth: '100%' },
 });

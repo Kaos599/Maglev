@@ -21,7 +21,7 @@ import { useSubtitleAvailability } from '../../components/subtitles/useSubtitleE
 import { fileEntryMode, torrentEntryMode, torrentTarget, type SubtitleTarget } from '../../components/subtitles/flow';
 import { OPEN_FOLDER_FAILED_TEXT } from '../../utils/downloadCopy';
 import { friendlyPath } from '../../components/settings/SettingsParts';
-import { Banner, Button, Dialog, EDGES_NO_BOTTOM, EmptyBlock, IconButton, ListRow, LongName, ProgressBar, Screen, SegmentedControl, useBottomBarPadding, useNarrowText } from '../../components/ui';
+import { Banner, Button, ButtonPair, Dialog, EDGES_NO_BOTTOM, EmptyBlock, IconButton, ListRow, LongName, ProgressBar, Screen, SegmentedControl, useBottomBarPadding, useNarrowText } from '../../components/ui';
 import { SpeedChart } from '../../components/SpeedChart';
 import { PiecesMatrix } from '../../components/PiecesMatrix';
 import { StateBadge } from '../../components/detail/StateBadge';
@@ -1590,10 +1590,15 @@ export default function TorrentDetailScreen() {
         icon="folder"
         actions={
           <>
-            {(choice?.buttons ?? []).map((b) => (
-              <Button key={b.id} label={b.label} variant={b.variant} fullWidth onPress={() => handleBannerButton(b.id)} />
+            {(choice?.buttons ?? []).filter((b) => b.variant !== 'primary').map((b) => (
+              <Button key={b.id} label={b.label} variant="secondary" fullWidth onPress={() => handleBannerButton(b.id)} />
             ))}
-            <Button label="Cancel" variant="ghost" fullWidth onPress={() => setChoiceOpen(false)} />
+            <ButtonPair>
+              {(choice?.buttons ?? []).filter((b) => b.variant === 'primary').map((b) => (
+                <Button key={b.id} label={b.label} fullWidth onPress={() => handleBannerButton(b.id)} />
+              ))}
+              <Button label="Cancel" variant="ghost" fullWidth onPress={() => setChoiceOpen(false)} />
+            </ButtonPair>
           </>
         }
       >
