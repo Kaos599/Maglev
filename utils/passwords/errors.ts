@@ -85,6 +85,9 @@ export function signInLine(reply: Reply, gaveLink = false): string | null {
     // Nothing could be compared, so nobody knows whether that link is another file.
     case 'ADD_AGAIN':
       return RELINK.addAgain;
+    // The bytes on disk may all still be there, so nobody should remove the download.
+    case 'STORAGE_UNAVAILABLE':
+      return RELINK.storageFailed;
     default:
       return failure(reply)?.text ?? null;
   }

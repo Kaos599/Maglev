@@ -13,7 +13,7 @@ import { isVideoSiteUrl } from './videoSites.ts';
 import { scrubUrl } from './backup/format.ts';
 import { isApk } from './fileKind.ts';
 import { canInstallApks } from './installFlag.ts';
-import { BROWSER_FILE_REFUSED, BROWSER_LINK_REFUSED, audioCopy, existingFile, keptLinkCopy, queueCopy, quickShareCopy, sessionCopy, sortByTypeCopy } from '../constants/copy.ts';
+import { BROWSER_FILE_REFUSED, BROWSER_LINK_REFUSED, RELINK, audioCopy, existingFile, keptLinkCopy, queueCopy, quickShareCopy, sessionCopy, sortByTypeCopy } from '../constants/copy.ts';
 import { isExpiredLink } from '../modules/maglev-engine/src/linkText.ts';
 import { sessionOpen, sessionOver, sessionWhy } from './browser/sessionHandOff.ts';
 import { debridRowCopy } from './debridCopy.ts';
@@ -55,7 +55,7 @@ const FOLDER_GONE_CARD = 'Folder not available';
 const FOLDER_GONE_TEXT = "The folder isn't available. Is the SD card in?";
 /** A download that stopped because its folder is gone or the storage failed to keep a write, the phone's own too: the engine sends one code for both. */
 const STORAGE_FAILED_CARD = "Couldn't save the file";
-const STORAGE_FAILED_TEXT = "Maglev couldn't save to this folder. Try again. If it's on an SD card, check that the card is in.";
+const STORAGE_FAILED_TEXT = RELINK.storageFailed;
 const TOO_BIG_TEXT = "This file is bigger than the card's format allows (4 GB). Use phone storage.";
 const LOCAL_BLOCKED_TEXT = 'A redirect tried to send Maglev to a device on your network, so it stopped.';
 const LAN_ADDRESS_TEXT = 'This address points to a device on your network.';

@@ -26,6 +26,8 @@ function check(name, fn) {
   const { accountLine, chargeLine, importCount, leftOutLines, searchRows, splitNames, offerAnswer, importFacts } = await import('../utils/passwords/logic.ts');
   const { hostText } = await import('../utils/passwords/logic.ts');
   const { passwordCopy: copy } = await import('../constants/passwordCopy.ts');
+  // The words of the engine's own storage error, on every page.
+  const storageFailed = "Maglev couldn't save to this folder. Try again. If it's on an SD card, check that the card is in.";
   const { backInFront, onLeave } = await import('../utils/passwords/front.ts').catch(() => ({}));
 
   // A phone that leaves and comes back, for the answers that arrive meanwhile. lookAway: only the window loses the focus,
@@ -442,6 +444,10 @@ function check(name, fn) {
     p.one('LinkFields').onPaste();
     await settle();
     assert.equal(p.one('LinkFields').error, real.copy.RELINK.clipboardEmpty);
+    refused.code = 'STORAGE_UNAVAILABLE';
+    await paste(p, 'LinkFields');
+    assert.equal(p.one('LinkFields').error, storageFailed);
+    refused.code = 'AUTH_REQUIRED';
 
     // Where the site's page is a way on too, the link is pasted in a sheet, which would hide the name.
     const s = downloadPage({ error: lost, sessionWait: 'open', pageUrl: 'https://nas.example/' }, {}, { newLink: async () => { s.becomes(asked); return refused; } });
@@ -644,6 +650,8 @@ function check(name, fn) {
     assert.equal(signInLine({ ok: false, code: 'AUTH_REQUIRED' }, true), copy.download.refused);
     // Nothing could be compared, so nobody says that it is another file.
     assert.equal(signInLine({ ok: false, code: 'ADD_AGAIN' }, true), "Couldn't use that link. Remove this download and add the link again.");
+    // The bytes on disk can't be read now, as with the SD card out. They may all be there, so nobody is told to remove the download.
+    assert.equal(signInLine({ ok: false, code: 'STORAGE_UNAVAILABLE', message: 'raw engine text' }, true), storageFailed);
     assert(/signInLine\(await passwordsApi\.passwordSignInDownload\(id, entryId\), d\?\.linkUnproven === true\)/.test(read('app/download/[id].tsx')));
   });
   check('a link that was taken while the site still asks is never silent', () => {

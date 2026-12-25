@@ -2554,6 +2554,8 @@ export const RELINK = {
   failed: "Couldn't use that link.",
   /** The site asks for a sign-in, and nothing the download has could tell whether a new link leads to its file, or the site's answer can't be compared with it. */
   addAgain: "Couldn't use that link. Remove this download and add the link again.",
+  /** The engine has one code for a card that is out and for storage that fails, the phone's own too, so no card is blamed. */
+  storageFailed: "Maglev couldn't save to this folder. Try again. If it's on an SD card, check that the card is in.",
   blocked: "Maglev can't check a link while your Wi-Fi-only or VPN setting blocks downloads. Try again on Wi-Fi, or change it in Settings.",
 } as const;
 

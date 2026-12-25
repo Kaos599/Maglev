@@ -78,6 +78,7 @@ export function relinkOutcome(res: { ok: boolean; code?: string }, state: Downlo
   }
   if (res.code === 'BLOCKED') return { kind: 'error', message: RELINK.blocked };
   if (res.code === 'ADD_AGAIN') return { kind: 'error', message: RELINK.addAgain };
+  if (res.code === 'STORAGE_UNAVAILABLE') return { kind: 'error', message: RELINK.storageFailed };
   return { kind: 'error', message: RELINK.failed };
 }
 
