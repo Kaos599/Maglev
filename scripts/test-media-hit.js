@@ -42,14 +42,14 @@ function fakePage(build, { width = 400, height = 800 } = {}) {
       const n = this;
       return {
         getPropertyValue: (k) => (n._inline || {})[k] || '', getPropertyPriority: () => '',
-        setProperty: (k, v) => { n._inline = { ...n._inline, [k]: v }; },
+        setProperty: (k, v) => { page.writes++; n._inline = { ...n._inline, [k]: v }; },
         removeProperty: (k) => { delete (n._inline || {})[k]; },
       };
     }
     removeAttribute(k) { if (k === 'style') delete this._inline; else delete this._at[k]; }
     get href() { return this._at.href || ''; }
     getAttribute(k) { return this._at[k] === undefined ? null : this._at[k]; }
-    getBoundingClientRect() { const [l, t, w, h] = this._box; return { left: l, top: t, width: w, height: h, right: l + w, bottom: t + h }; }
+    getBoundingClientRect() { page.boxes++; const [l, t, w, h] = this._box; return { left: l, top: t, width: w, height: h, right: l + w, bottom: t + h }; }
     closest(sel) {
       const names = sel.replace(/\[href\]/g, '').toUpperCase().split(',');
       for (let n = this; n && n._type === 1; n = n._parent) if (names.includes(n._tag.toUpperCase())) return n;
@@ -67,12 +67,12 @@ function fakePage(build, { width = 400, height = 800 } = {}) {
   class ShadowRoot extends Node {
     get host() { return this._host; }
     elementsFromPoint(x, y) { return stackFor(this, x, y); }
-    querySelectorAll() { return inside(this); }
+    querySelectorAll(sel) { return named(this, sel); }
   }
   class Document extends Node {
-    querySelectorAll() { return inside(this); }
+    querySelectorAll(sel) { return named(this, sel); }
     get baseURI() { return 'https://pins.test/'; }
-    elementsFromPoint(x, y) { return stackFor(this, x, y); }
+    elementsFromPoint(x, y) { page.looks++; return stackFor(this, x, y); }
     createRange() { return new Range(); }
     addEventListener(t, f) { listeners[t] = f; }
   }
@@ -86,9 +86,10 @@ function fakePage(build, { width = 400, height = 800 } = {}) {
   const PLAIN = {
     opacity: '1', visibility: 'visible', 'background-color': 'rgba(0, 0, 0, 0)', 'background-image': 'none', 'background-size': 'auto',
     'background-attachment': 'scroll', 'background-clip': 'border-box', fill: 'rgb(0, 0, 0)', 'fill-opacity': '1', stroke: 'none', 'stroke-opacity': '1',
-    content: 'normal', width: 'auto', height: 'auto',
+    content: 'normal', width: 'auto', height: 'auto', filter: 'none',
   };
   const listeners = {};
+  const named = (n, sel) => inside(n).filter((k) => sel === '*' || k._tag === sel.toUpperCase());
   const inside = (n) => n._kids.filter((k) => k._type === 1).flatMap((k) => [k, ...inside(k)]);
   // Inherited, as in a browser: what is set on a box holds for all it holds until one says otherwise.
   const touchOf = (n) => (n && n._type === 11 ? touchOf(n._host) : n && n._type === 1 ? (n._inline || {})['pointer-events'] || n._css['pointer-events'] || touchOf(n._parent) : 'auto');
@@ -124,7 +125,8 @@ function fakePage(build, { width = 400, height = 800 } = {}) {
   const el = (tag, box, { css = {}, at = {}, z, natural = [600, 900], svg = false, before, after, reach } = {}, ...kids) =>
     adopt(init(tag === 'img' ? new HTMLImageElement() : new Element(), { _type: 1, _tag: svg ? tag : tag.toUpperCase(), _svg: svg, _box: box, _css: css, _at: at, _z: z, _natural: natural, _before: before, _after: after, _reach: reach }), kids);
   const shadow = (host, closed, ...kids) => { host._closed = closed; host._root = adopt(init(new ShadowRoot(), { _type: 11, _host: host }), kids); return host; };
-  const page = { el, text, shadow, listeners, width, height };
+  // boxes: how often a box was asked for; looks: how often the page was asked what is at a point; writes: changed styles.
+  const page = { el, text, shadow, listeners, width, height, boxes: 0, looks: 0, writes: 0 };
   const body = adopt(init(new Element(), { _type: 1, _tag: 'BODY', _box: [0, 0, width, height], _css: {} }), []);
   const html = adopt(init(new Element(), { _type: 1, _tag: 'HTML', _box: [0, 0, width, height], _css: {} }), [body]);
   const doc = adopt(init(new Document(), { _type: 9 }), [html]);
@@ -141,11 +143,14 @@ function fakePage(build, { width = 400, height = 800 } = {}) {
 function heldPictures(M, S) {
   // Starts a hold at a point and gives what Maglev is told: an address, or null.
   const start = (page) => {
-    new Function('window', 'document', 'location', 'setTimeout', 'clearTimeout', S.mediaHitScript(''))(page.window, page.document, { href: 'https://pins.test/' }, () => 1, () => {});
+    page.posts = [];
+    page.window.ReactNativeWebView = { postMessage: (m) => page.posts.push(JSON.parse(m)) };
+    new Function('window', 'document', 'location', 'setTimeout', 'clearTimeout', S.mediaHitScript(''))(page.window, page.document, { href: 'https://pins.test/' }, (f) => { page.timer = f; return 1; }, () => { page.timer = null; });
     return page;
   };
+  const touch = (page, x, y) => page.listeners.touchstart({ target: page.document.constructor.prototype.elementsFromPoint.call(page.document, x, y)[0], touches: [{ clientX: x, clientY: y }] });
   const hold = (page, x, y) => {
-    page.listeners.touchstart({ target: page.document.constructor.prototype.elementsFromPoint.call(page.document, x, y)[0], touches: [{ clientX: x, clientY: y }] });
+    touch(page, x, y);
     const raw = page.window.__maglevMediaHit();
     return raw ? M.parseMediaHit(raw) : null;
   };
@@ -211,21 +216,76 @@ function heldPictures(M, S) {
   // ---- boxes that let touches through: the browser leaves them out of what is at a point, the person still sees them
   const through = { 'pointer-events': 'none' };
   const WHITE = 'rgb(255, 255, 255)', ADVERT = 'https://ads.test/advert.jpg';
-  finds('an advert that lets touches through, over a pin: never the pin under it', ADVERT, (p) => [card(p), pic(p, ADVERT, FULL, { z: 2, css: through })]);
-  none('a notice that lets touches through, over a pin', (p) => [card(p), p.el('div', FULL, { z: 2, css: { ...through, 'background-color': WHITE } })]);
-  none('words in a box that lets touches through, over a pin', (p) => [card(p), p.el('div', FULL, { z: 2, css: { ...through, 'background-color': WHITE } }, p.el('p', [30, 90, 200, 20], {}, p.text('Log in to see more', [30, 90, 200, 20])))]);
-  none('a notice in a component that lets touches through', (p) => [card(p), p.shadow(p.el('login-box', FULL, { z: 3, css: through }), false, p.el('div', FULL, { css: { 'background-color': WHITE } }))]);
-  finds('a sharp picture that lets touches through, over its blurred copy', PIN, (p) => [pic(p, DOG, [0, 0, 400, 800]), pic(p, PIN, FULL, { z: 2, css: through }), p.el('div', FULL, { z: 3 })]);
+  // Which of the two is painted on top can't be read without changing the page, so the answer is the browser's own: what takes the touch.
+  finds('an advert that lets touches through, over a pin: the pin, which is what takes the touch', PIN, (p) => [card(p), pic(p, ADVERT, FULL, { z: 2, css: through })]);
+  finds('a notice that lets touches through, over a pin: the pin', PIN, (p) => [card(p), p.el('div', FULL, { z: 2, css: { ...through, 'background-color': WHITE } })]);
+  finds('a watermark over a picture held directly: the picture', PIN, (p) => [pic(p), pic(p, 'https://pins.test/watermark.png', FULL, { z: 2, css: through })]);
+  for (const what of ['canvas', 'div']) finds('a page-wide ' + what + ' of snow or grain that lets touches through: the picture', PIN, (p) => [pic(p), p.el(what, [0, 0, 400, 800], { z: 9, css: { ...through, 'background-image': 'url("https://pins.test/grain.png")', 'background-repeat': 'repeat' } })]);
+  const BLUR = { filter: 'blur(20px)' }, WIDE = [0, 0, 400, 500];
+  finds('a sharp picture that lets touches through, over its blurred copy', PIN, (p) => [pic(p, DOG, WIDE, { css: BLUR }), pic(p, PIN, FULL, { z: 2, css: through }), p.el('div', FULL, { z: 3 })]);
+  finds('the same when the box around the copy is what is blurred, and the copy is held directly', PIN, (p) => [p.el('div', WIDE, { css: BLUR }, pic(p, DOG, WIDE)), pic(p, PIN, FULL, { z: 2, css: through })]);
+  finds('beside the sharp picture the blurred one is held', DOG, (p) => [pic(p, DOG, WIDE, { css: BLUR }), pic(p, PIN, FULL, { z: 2, css: through })], 300, 400);
+  finds('two sharp pictures there: no guess, the one that takes the touch', DOG, (p) => [pic(p, DOG, WIDE, { css: BLUR }), pic(p, PIN, FULL, { z: 2, css: through }), pic(p, ADVERT, FULL, { z: 3, css: through })]);
+  finds('a hidden or blurred one over a blurred picture is not taken', DOG, (p) => [pic(p, DOG, WIDE, { css: BLUR }), pic(p, PIN, FULL, { z: 2, css: { ...through, opacity: '0' } }), pic(p, ADVERT, FULL, { z: 2, css: { ...through, ...BLUR } })]);
+  // A look that takes too long ends on the first answer.
+  {
+    const slow = start(fakePage((p) => [pic(p, DOG, WIDE, { css: BLUR }), ...Array.from({ length: 200 }, () => pic(p, ADVERT, [300, 700, 60, 60])), pic(p, PIN, FULL, { z: 2, css: through })]));
+    const now = Date.now;
+    let clock = 0;
+    Date.now = () => (clock += 1);
+    const got = hold(slow, 100, 100);
+    Date.now = now;
+    check('looking for a sharp picture has a short limit, and then the first answer stands', got && got.url === DOG && slow.boxes < 100, [got && got.url, slow.boxes]);
+  }
   finds('a clear box that lets touches through hides nothing', PIN, (p) => [card(p), p.el('div', FULL, { z: 2, css: through })]);
   finds('a hidden notice that lets touches through hides nothing', PIN, (p) => [card(p), p.el('div', FULL, { z: 2, css: { ...through, 'background-color': WHITE, opacity: '0' } })]);
-  let notice;
-  const left = start(fakePage((p) => [card(p), (notice = p.el('div', FULL, { z: 2, css: through }))]));
-  hold(left, 100, 100);
-  check('the page is left as it was after a look under a box that lets touches through', !notice._inline, notice._inline);
 
+  // ---- a look costs nothing until the finger has rested, and never changes the page
+  const busy = (p) => [pic(p, DOG, WIDE, { css: BLUR }), pic(p, PIN, FULL, { z: 2, css: through }), p.el('div', FULL, { z: 3, css: through })];
+  const calm = start(fakePage(busy));
+  touch(calm, 100, 100);
+  calm.looks = 0; // the test's own, to know what is touched
+  calm.listeners.touchmove({ touches: [{ clientX: 100, clientY: 140 }] });
+  check('a scroll that starts on a picture: no look at the page, and nothing held', calm.looks === 0 && calm.boxes === 0 && !calm.timer && calm.window.__maglevMediaHit() === '', [calm.looks, calm.boxes]);
+  touch(calm, 100, 100);
+  calm.looks = 0;
+  calm.listeners.touchend({});
+  check('a tap on a picture: no look at the page, and nothing held', calm.looks === 0 && calm.boxes === 0 && !calm.timer && calm.window.__maglevMediaHit() === '', [calm.looks, calm.boxes]);
+  touch(calm, 100, 100);
+  const rested = calm.timer;
+  rested();
+  check('a finger that rests: looked at once, and told to the app', calm.posts.length === 1 && calm.posts[0].src === PIN, calm.posts);
+  const looked = calm.looks;
+  check('the native side then gets the same answer without a second look', JSON.parse(calm.window.__maglevMediaHit()).src === PIN && calm.looks === looked);
+  let kept = 0;
+  calm.listeners.contextmenu({ target: calm.body, clientX: 100, clientY: 100, preventDefault: () => kept++ });
+  check('the browser\'s own long press gives it too', kept === 1);
+  check('no style of the page is ever changed', calm.writes === 0 && !/setProperty|removeProperty|removeAttribute|setAttribute|\.style\b/.test(S.mediaHitScript('')), calm.writes);
+  const two = start(fakePage(busy));
+  two.listeners.touchstart({ target: two.body, touches: [{ clientX: 1, clientY: 1 }, { clientX: 100, clientY: 100 }] });
+  check('two fingers hold nothing', !two.timer && two.window.__maglevMediaHit() === '' && two.boxes === 0);
+  finds('a picture on a page of more than 30000 elements', PIN, (p) => { const many = p.el('div', FULL); many._kids = Array.from({ length: 30001 }, () => { const e = p.el('i', [0, 900, 1, 1]); e._parent = many; e._css = { display: 'none' }; return e; }); return [many, pic(p)]; });
+
+  // ---- a picture held directly is never less than what the browser names
+  finds('a small icon', PIN, (p) => [pic(p, PIN, [90, 90, 24, 24])]);
+  finds('a picture that did not load', PIN, (p) => [pic(p, PIN, FULL, { natural: [0, 0] })]);
+  none('a stretched spacer held directly, with nothing under it', (p) => [pic(p, PIN, FULL, { natural: [1, 1] })]);
+  none('a hidden tracking picture held directly', (p) => [pic(p, PIN, FULL, { css: { opacity: '0' } })]);
+  {
+    const old = fakePage((p) => [pic(p)]);
+    delete old.window.ShadowRoot;
+    const got = hold(start(old), 100, 100);
+    check('a browser without one of the functions used still gives the picture held', got && got.url === PIN, got);
+  }
   // ---- a small sign in the middle of a thumbnail
   finds('a play sign in the middle of a thumbnail: the thumbnail', PIN, (p) => [pic(p), pic(p, 'https://pins.test/play.png', [58, 118, 64, 64], { z: 2 }), link(p)], 90, 150);
   finds('a play sign with nothing larger under it is itself the picture', 'https://pins.test/play.png', (p) => [pic(p, 'https://pins.test/play.png', [58, 118, 64, 64])], 90, 150);
+  const BANNER = [0, 0, 400, 300];
+  finds('a face in the middle of a banner is what is held', DOG, (p) => [pic(p, PIN, BANNER), pic(p, DOG, [160, 110, 80, 80], { z: 2 })], 200, 150);
+  finds('a small face with a link of its own in the middle of a banner', DOG, (p) => [link(p, BANNER, {}, pic(p, PIN, BANNER)), link(p, [170, 120, 60, 60], { z: 2 }, pic(p, DOG, [170, 120, 60, 60]))], 200, 150);
+  finds('a tiny face at the edge of a banner', DOG, (p) => [pic(p, PIN, BANNER), pic(p, DOG, [10, 250, 40, 40], { z: 2 })], 30, 270);
+  finds('a tiny play sign in the middle of a thumbnail: the thumbnail', PIN, (p) => [link(p, FULL, {}, pic(p), pic(p, DOG, [74, 134, 32, 32], { z: 2 }))], 90, 150);
+  finds('an album cover on its blurred copy', PIN, (p) => [pic(p, DOG, BANNER, { css: BLUR }), pic(p, PIN, [160, 110, 80, 80], { z: 2 })], 200, 150);
   finds('a small picture on the edge of a large one is what is held', DOG, (p) => [pic(p, PIN, [0, 0, 400, 300]), pic(p, DOG, [10, 250, 64, 64], { z: 2 })], 40, 280);
 
   // ---- open shadow roots

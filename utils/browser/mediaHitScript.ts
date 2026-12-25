@@ -10,8 +10,14 @@
  *
  * A picture often lies under something else: a clear link or an empty box above it, or inside a component. The script
  * walks everything painted at the finger, topmost first, and takes the first real picture. Whatever hides the picture
- * from the person (a dialog, words, a filled box) ends the walk: what they hold is then not a picture. A box that lets
- * touches through is left out by the browser's own answer, so it takes touches for one more look and is put back.
+ * from the person (a dialog, words, a filled box) ends the walk: what they hold is then not a picture. A picture held
+ * directly is never given up for that reason: the browser itself names it.
+ *
+ * A box that lets touches through (snow, a watermark, but also an advert) is left out by the browser's own answer, and
+ * whether it is painted on top can't be read without changing the page. So it counts for nothing, with one exception:
+ * over a blurred picture, a single sharp one is what the person sees.
+ *
+ * The page is only read, never changed, and only once the finger has rested: a scroll or a tap costs nothing.
  *
  * Channel: `window.ReactNativeWebView.postMessage` when it exists, else the page bridge `window.MaglevScan.report`
  * with the per-page nonce (see PageScan.kt). It calls preventDefault on `contextmenu` only when it found media,
@@ -24,7 +30,7 @@ const SOURCE = String.raw`
     Object.defineProperty(window, '__maglevMH', { value: 1, enumerable: false });
     var NONCE = "%NONCE%";
     var TYPE = 'maglev-media-hit';
-    var last = null, lastAt = 0, timer = 0, sx = 0, sy = 0;
+    var last = null, lastAt = 0, timer = 0, at = null, held = null;
     var LAZY = ['data-src', 'data-original', 'data-lazy-src', 'data-lazy', 'data-url'];
 
     function s(v) { return typeof v === 'string' ? v : ''; }
@@ -85,7 +91,7 @@ const SOURCE = String.raw`
         var style = un(w.getComputedStyle), value = un(w.CSSStyleDeclaration.prototype.getPropertyValue);
         return {
           docStack: un(D.elementsFromPoint), rootStack: un(w.ShadowRoot.prototype.elementsFromPoint),
-          docAll: un(D.querySelectorAll), rootAll: un(w.ShadowRoot.prototype.querySelectorAll),
+          all: un(D.querySelectorAll),
           rootOf: un(N.getRootNode), contains: un(N.contains), type: get(N, 'nodeType'), parent: get(N, 'parentNode'),
           first: get(N, 'firstChild'), next: get(N, 'nextSibling'), data: get(N, 'nodeValue'), words: get(N, 'textContent'),
           tag: get(E, 'tagName'), space: get(E, 'namespaceURI'), shadow: get(E, 'shadowRoot'), slot: get(E, 'assignedSlot'),
@@ -102,8 +108,8 @@ const SOURCE = String.raw`
     var SPACER = 8;       // image pixels a side: smaller is a stretched spacer or a tracking pixel
     var HIDDEN = 0.5;     // how much of the picture may be covered by colour before the person no longer sees it
     var LONGEST = 4096;   // the longest address the app takes
-    var SIGN = 96;        // CSS pixels a side: under this, a picture in the middle of a much larger one is a sign on it
-    var MOST = 30000;     // elements looked through for boxes that let touches through; a bigger page is not guessed at
+    var SIGN = 64;        // CSS pixels a side: up to this, a picture in the middle of a much larger one is a sign on it
+    var PATIENCE = 20;    // milliseconds to look for a sharp picture over a blurred one
     var STOP = {};        // something other than a picture is what the person sees here
 
     function inBox(r, x, y, slack) { return x >= r.left - slack && x <= r.right + slack && y >= r.top - slack && y <= r.bottom + slack; }
@@ -236,56 +242,47 @@ const SOURCE = String.raw`
       return inBox(box, x, y, 0) ? paintOf(css) : 0;
     }
 
-    // A play sign or a badge: small, and near the middle of a picture at least four times its size.
-    function signOn(small, big) {
+    // A play sign or a badge: small, near the middle of a picture at least four times its size, and with no link of its own,
+    // which a face or a cover on a banner often has.
+    function signOn(el, small, on, big) {
+      if (small.width > SIGN || small.height > SIGN) return false;
+      var link = el.closest ? el.closest('a[href]') : null;
+      if (link && !dom.contains(link, on)) return false;
       var dx = Math.abs(small.left + small.width / 2 - big.left - big.width / 2), dy = Math.abs(small.top + small.height / 2 - big.top - big.height / 2);
       return big.width * big.height >= 4 * small.width * small.height && dx <= big.width * 0.2 && dy <= big.height * 0.2;
     }
 
-    // elementsFromPoint leaves out a box that lets touches through (pointer-events: none), though the person sees it: an
-    // advert or a notice. These are the ones at the point, in the page and its open components. Null when they can't be told.
-    function ghostsAt(x, y) {
-      var out = [], roots = [null], seen = 0, r, i, all, el;
-      for (r = 0; r < roots.length; r++) {
-        all = r ? dom.rootAll(roots[r], '*') : dom.docAll(document, '*');
-        for (i = 0; i < all.length; i++) {
-          if (++seen > MOST) return null;
-          el = all[i];
-          if (dom.shadow(el)) roots.push(dom.shadow(el));
-          if (inBox(dom.box(el), x, y, 0) && dom.css(el)('pointer-events') === 'none') out.push(el);
-        }
+    // Blurred by its own style or by that of a box around it.
+    function blurred(el) {
+      for (var i = 0; el && dom.type(el) === 1 && i < 20; i++) {
+        if (dom.css(el)('filter').indexOf('blur(') >= 0) return true;
+        el = dom.parent(el);
       }
-      return out;
+      return false;
     }
 
-    // What the person sees at the point. When a picture is found and something there lets touches through, those boxes
-    // take touches for the length of one more look, so the browser names them in their painted place, and are put back.
-    function seenAt(x, y) {
-      var hit = pictureAt(x, y);
-      if (!hit) return null;
-      var ghosts = ghostsAt(x, y);
-      if (!ghosts) return null;
-      if (!ghosts.length) return hit;
-      var was = [];
+    // The one sharp picture at the point that lets touches through, for when the picture found is blurred: a page lays a
+    // picture over its own blurred copy that way. Null when there is none or more than one, or when it takes too long.
+    function sharpAt(x, y) {
       try {
-        for (var i = 0; i < ghosts.length; i++) {
-          var el = ghosts[i], st = el.style;
-          was.push([el, dom.attr(el, 'style'), st.getPropertyValue('pointer-events'), st.getPropertyPriority('pointer-events')]);
-          st.setProperty('pointer-events', 'auto', 'important');
+        var until = Date.now() + PATIENCE, all = dom.all(document, 'img'), one = null;
+        for (var i = 0; i < all.length; i++) {
+          if (Date.now() > until) return null;
+          var el = all[i], box = dom.box(el);
+          if (!inBox(box, x, y, 0) || pageSized(box)) continue;
+          var css = dom.css(el), src;
+          if (css('pointer-events') !== 'none' || !shownOf(el, css) || blurred(el)) continue;
+          src = pictureOf(el, 'IMG', false, css, box);
+          if (!src || src === STOP) continue;
+          if (one) return null;
+          one = { el: el, src: src };
         }
-        return pictureAt(x, y);
-      } finally {
-        for (var j = was.length - 1; j >= 0; j--) {
-          var w = was[j];
-          if (w[2]) w[0].style.setProperty('pointer-events', w[2], w[3]);
-          else w[0].style.removeProperty('pointer-events');
-          if (w[1] === null) w[0].removeAttribute('style');
-        }
-      }
+        return one;
+      } catch (e) { return null; }
     }
 
+    // What the person sees at the point, or null when that is no picture.
     function pictureAt(x, y) {
-      if (!dom || typeof x !== 'number' || typeof y !== 'number') return null;
       var held = null; // a small picture, kept while looking for a much larger one that it sits on
       var groups = unfold(dom.docStack(document, x, y), document, x, y, 0), before = [], left = 1, linkWords = false;
       for (var g = 0; g < groups.length; g++) {
@@ -301,9 +298,9 @@ const SOURCE = String.raw`
             if (inBox(box, x, y, 0)) src = pictureOf(el, tag, svg, css, box);
             // A link with words on a picture as large as the page is a link on a background.
             if (src === STOP || (src && linkWords && pageSized(box))) return held;
-            if (src && held) return signOn(held.box, box) ? { el: el, src: src } : held;
+            if (src && held) return signOn(held.el, held.box, el, box) ? { el: el, src: src } : held;
             if (src) {
-              if (box.width >= SIGN || box.height >= SIGN) return { el: el, src: src };
+              if (box.width > SIGN || box.height > SIGN) return { el: el, src: src };
               held = { el: el, src: src, box: box };
               before.push(el);
               continue;
@@ -329,14 +326,30 @@ const SOURCE = String.raw`
       return null;
     }
 
+    // Whether a picture held directly gives way to what the look found, or to nothing. Not when it is a real one the person
+    // sees, unless it is a sign on the picture found.
+    function givesWay(m, p) {
+      var css = dom.css(m), w = dom.wide(m), h = dom.high(m);
+      if (!shownOf(m, css) || (w > 0 && w <= SPACER && h <= SPACER && imageSrc(m) === dom.current(m))) return true;
+      return !!p && ((dom.done(m) && !(w > 0 && h > 0)) || signOn(m, dom.box(m), p.el, dom.box(p.el)));
+    }
+
+    // The browser's own answer for the touch is m. The look may find a better one, and when it can't be done, m stands.
+    function better(m, t, x, y) {
+      try {
+        var p = pictureAt(x, y);
+        if (m && m === mediaOf(t) && (!p || p.el !== m) && !givesWay(m, p)) p = { el: m, src: '' };
+        return p && blurred(p.el) ? sharpAt(x, y) || p : p;
+      } catch (e) { return m ? { el: m, src: '' } : null; }
+    }
+
     function hitFor(t, x, y) {
       try {
-        var m = find(t, x, y), p = null;
-        if (!m || m.tagName !== 'VIDEO') {
-          p = seenAt(x, y);
-          // A picture held directly that has no address to offer keeps its answer, so no other menu opens on it.
-          if (p) m = p.el;
-          else if (m && (m !== mediaOf(t) || (dom && /^https?:/i.test(imageSrc(m))))) m = null;
+        var m = find(t, x, y), src = '';
+        if (dom && typeof x === 'number' && typeof y === 'number' && !(m && m.tagName === 'VIDEO')) {
+          var p = better(m, t, x, y);
+          if (!p) return null;
+          m = p.el; src = p.src;
         }
         if (!m) return null;
         var link = m.closest ? m.closest('a[href]') : null;
@@ -344,11 +357,11 @@ const SOURCE = String.raw`
         if (m.tagName === 'VIDEO') {
           o.kind = 'video';
           o.src = videoSrc(m);
-          var p = s(m.getAttribute('poster'));
-          if (p) o.poster = abs(p);
+          var poster = s(m.getAttribute('poster'));
+          if (poster) o.poster = abs(poster);
           o.alt = s(m.getAttribute('aria-label')) || s(m.title);
         } else {
-          o.src = p ? p.src : imageSrc(m);
+          o.src = src || imageSrc(m);
           o.alt = s(m.getAttribute('alt')) || s(m.title);
         }
         if (!o.src && !o.poster) return null;
@@ -372,10 +385,16 @@ const SOURCE = String.raw`
       post(o);
     }
 
-    function clearTimer() { if (timer) { clearTimeout(timer); timer = 0; } }
+    function drop() { if (timer) { clearTimeout(timer); timer = 0; } held = null; last = null; }
+
+    // The look, once for each hold: by the timer, or by the native side when its own long press comes first.
+    function look() {
+      if (held) { var h = held; held = null; last = hitFor(h.t, h.x, h.y); }
+      return last;
+    }
 
     Object.defineProperty(window, '__maglevMediaHit', {
-      value: function () { try { return last ? JSON.stringify(last) : ''; } catch (e) { return ''; } },
+      value: function () { try { var o = look(); return o ? JSON.stringify(o) : ''; } catch (e) { return ''; } },
       enumerable: false
     });
 
@@ -383,6 +402,7 @@ const SOURCE = String.raw`
     document.addEventListener('contextmenu', function (e) {
       try {
         var o = hitFor(e.target, e.clientX, e.clientY);
+        held = null;
         if (!o) return;
         last = o;
         e.preventDefault();
@@ -390,30 +410,26 @@ const SOURCE = String.raw`
       } catch (x) {}
     }, true);
 
+    // A touch only notes where it is. Most of them are the start of a scroll.
     document.addEventListener('touchstart', function (e) {
       try {
-        clearTimer();
-        last = null;
+        drop();
         if (!e.touches || e.touches.length !== 1) return;
-        var t = e.touches[0];
-        sx = t.clientX; sy = t.clientY;
-        var o = hitFor(e.target, sx, sy);
-        if (!o) return;
-        last = o;
-        timer = setTimeout(function () { timer = 0; send(o); }, 550);
+        held = { t: e.target, x: e.touches[0].clientX, y: e.touches[0].clientY };
+        at = held;
+        timer = setTimeout(function () { timer = 0; var o = look(); if (o) send(o); }, 550);
       } catch (x) {}
     }, { capture: true, passive: true });
 
     document.addEventListener('touchmove', function (e) {
       try {
         var t = e.touches && e.touches[0];
-        if (t && (Math.abs(t.clientX - sx) > 10 || Math.abs(t.clientY - sy) > 10)) { clearTimer(); last = null; }
+        if (t && at && (Math.abs(t.clientX - at.x) > 10 || Math.abs(t.clientY - at.y) > 10)) drop();
       } catch (x) {}
     }, { capture: true, passive: true });
 
-    var end = function () { clearTimer(); last = null; };
-    document.addEventListener('touchend', end, { capture: true, passive: true });
-    document.addEventListener('touchcancel', end, { capture: true, passive: true });
+    document.addEventListener('touchend', drop, { capture: true, passive: true });
+    document.addEventListener('touchcancel', drop, { capture: true, passive: true });
   } catch (e) {}
 })();
 `;
