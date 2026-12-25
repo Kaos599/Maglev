@@ -112,7 +112,7 @@ check(/showNotice\(queuedNotice\(\)\)/.test(read('components/browser/StreamSheet
   }
   check(/noticeLooks\(/.test(host) && /keepSpans\(/.test(host) && /opacity/.test(host), 'NoticeHost measures in one go and stays unseen until it has');
   check(/noticeBottom\(/.test(host) && /noticeObstacleReads\(/.test(host), 'NoticeHost asks what floats at its height');
-  for (const f of ['components/browser/FilesButton.tsx', 'components/FloatingActionButton.tsx', 'components/transfers/BulkBar.tsx'])
+  for (const f of ['components/browser/FilesButton.tsx', 'components/FloatingActionButton.tsx', 'components/transfers/BulkBar.tsx', 'app/browser-bookmarks.tsx'])
     check(/useNoticeObstacle\(/.test(read(f)), `${f} tells the notice where it is`);
   if (failed) { console.log(`${failed} failed`); process.exit(1); }
   console.log('all ok');
