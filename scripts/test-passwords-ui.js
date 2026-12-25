@@ -54,21 +54,26 @@ function check(name, fn) {
   const names = new Proxy({}, { get: (_, k) => k });
   const open = (file, api, { name, props } = {}) => {
     const app = phone('active'), notices = [], spoken = [], failures = [], gone = [];
+    const ears = { network: new Set(), blocks: new Set(), passwords: new Set() };
+    const hear = (what) => (fn) => (ears[what].add(fn), () => ears[what].delete(fn));
+    let onFocus, onBlur;
     const row = { id: 'p1', origin: 'https://a.example', host: 'a.example', username: 'anna', realm: null, lost: false, hasPrevious: false, worked: true };
     const list = { data: { entries: [row], never: [] }, error: null, reload() {} };
     const s = screen(file, { name, props, modules: {
       'react-native': { AppState: app, BackHandler: { addEventListener: () => ({ remove() {} }) }, StyleSheet: { create: (x) => x }, Text: 'Text', View: 'View', ScrollView: 'ScrollView', useWindowDimensions: () => ({ height: 800 }),
         AccessibilityInfo: { announceForAccessibility: (t) => spoken.push([app.currentState, t]) } },
-      'expo-router': { Stack: { Screen: 'Screen' }, useLocalSearchParams: () => ({ id: 'p1' }), useRouter: () => ({ back: () => gone.push('back'), push() {}, replace() {} }) },
-      'expo-clipboard': {}, 'maglev-engine': { PasswordBox: 'PasswordBox', finishPhoneSignIn: async () => {} },
+      'expo-router': { Stack: { Screen: 'Screen' }, useLocalSearchParams: () => ({ id: 'p1' }), useRouter: () => ({ back: () => gone.push('back'), push() {}, replace() {} }), useFocusEffect: (fn) => { onFocus = fn; } },
+      'expo-clipboard': {}, 'maglev-engine': { PasswordBox: 'PasswordBox', finishPhoneSignIn: async () => {}, maglevEngine: { onNetworkChanged: hear('network'), addBlocksListener: hear('blocks') } },
       passwordCopy: { passwordCopy: copy }, haptics: { haptic() {} }, theme: { radius: {}, spacing: {}, touch: {}, type: { body: {}, size: {} } },
       ThemeContext: { useTheme: () => ({ colors: {} }) }, EngineContext: { useEngineActions: () => ({ showNotice: (n) => notices.push(n.message) }) },
       ui: names, SettingsParts: names, PasswordField: names, PasswordPage: names, useTell: { useTell: () => (reply, actions) => failures.push(actions) },
-      bridge: { passwordsApi: api }, errors: { failure }, front: { backInFront }, logic: { hostText, accountLine, splitNames, offerAnswer },
+      bridge: { passwordsApi: api, onPasswordEvent: (_name, fn) => hear('passwords')(fn) }, errors: { failure }, front: { backInFront }, logic: { hostText, accountLine, splitNames, offerAnswer },
       usePasswords: { usePasswordsList: () => list, usePasswordsStatus: () => ({ data: null }), useChargeLine: () => null },
       useSecret: { useSecret: () => ({ secret: null, ask() {}, hide() {} }) }, useNewest: { file: 'utils/passwords/useNewest.ts' },
     } });
-    return { ...s, app, notices, spoken, failures, gone, tap: async (label) => { s.one('Button', { label }).onPress(); await settle(); } };
+    const inFront = (on) => { if (on) onBlur = onFocus(); else onBlur(); };
+    if (onFocus) inFront(true);
+    return { ...s, app, notices, spoken, failures, gone, inFront, ears, say: (what, e) => [...ears[what]].forEach((fn) => fn(e)), tap: async (label) => { s.one('Button', { label }).onPress(); await settle(); } };
   };
   const later = async (name, fn) => {
     let wrong;
@@ -190,6 +195,96 @@ function check(name, fn) {
     assert.deepEqual([word(), p.one('Dialog').visible], ['typed-2', true], 'the unlock screen of an older phone');
     p.app.go('background');
     assert.equal(word(), '', 'and the next leave counts again');
+  });
+
+  console.log('the saved names on a waiting download');
+  const NAMES = { ok: true, answered: true, names: [{ id: 'p1', username: 'anna' }] };
+  const NOBODY = { ok: true, answered: true, names: [] };
+  const NO_ANSWER = { ok: true, answered: false, names: [] };
+  const signIns = async (answers, props = {}) => {
+    const asked = [];
+    const p = open('components/passwords/SavedSignIn.tsx', { passwordsForDownload: (id) => { asked.push(id); return Promise.resolve(answers.shift() ?? NO_ANSWER); } },
+      { name: 'SavedSignIn', props: { from: 'd1', onPick: async () => null, ...props } });
+    await settle();
+    return { ...p, asked, hears: async (what, e) => { p.say(what, e); await settle(); }, rows: () => p.all('ListRow').map((r) => r.props.title) };
+  };
+  await later('names that could not be looked up come once Wi-Fi is back, and are then not looked up again', async () => {
+    const p = await signIns([NO_ANSWER, NO_ANSWER, NAMES]);
+    assert.deepEqual([p.asked.length, p.rows()], [1, []]);
+    await p.hears('network', { connected: false, metered: false });
+    assert.equal(p.asked.length, 1, 'no network, no question');
+    // The network event can be ahead of the rule that still holds downloads back. The end of that rule asks again.
+    await p.hears('network', { connected: true, metered: false });
+    assert.deepEqual([p.asked.length, p.rows()], [2, []]);
+    await p.hears('blocks', []);
+    assert.deepEqual([p.asked.length, p.rows()], [3, ['anna']]);
+    await p.hears('network', { connected: true, metered: true });
+    await p.hears('blocks', [{ tag: 'wifi_only' }]);
+    p.app.go('background');
+    p.app.go('active');
+    p.inFront(false);
+    p.inFront(true);
+    await settle();
+    assert.equal(p.asked.length, 3);
+  });
+  await later('they come when the page is in front again, from another app or another screen', async () => {
+    const p = await signIns([NO_ANSWER, { ok: false, code: 'PW_BUSY' }, NAMES]);
+    p.app.go('background');
+    await p.hears('network', { connected: true, metered: false });
+    assert.equal(p.asked.length, 1, 'nothing is asked while Maglev is behind');
+    p.app.go('active');
+    await settle();
+    assert.equal(p.asked.length, 2);
+    p.inFront(false);
+    p.inFront(true);
+    await settle();
+    assert.deepEqual([p.asked.length, p.rows()], [3, ['anna']]);
+  });
+  await later('a site that gives no answer is asked once each time, never in a loop, and one that answered is left alone', async () => {
+    const p = await signIns([]);
+    for (let i = 0; i < 5; i++) await settle();
+    assert.equal(p.asked.length, 1);
+    await p.hears('blocks', [{ tag: 'battery', levelPct: 19 }]);
+    const first = p.asked.length;
+    for (const levelPct of [18, 17, 16]) await p.hears('blocks', [{ tag: 'battery', levelPct }]);
+    assert.equal(p.asked.length, first, 'the battery says nothing about the site');
+    await p.hears('network', { connected: true, metered: false });
+    for (let i = 0; i < 5; i++) await settle();
+    assert.equal(p.asked.length, first + 1);
+    const none = await signIns([NOBODY]);
+    await none.hears('network', { connected: true, metered: false });
+    none.app.go('background');
+    none.app.go('active');
+    await settle();
+    assert.equal(none.asked.length, 1);
+  });
+  await later('a network that comes back while the question is on its way asks once more, and only if that one failed', async () => {
+    let reply;
+    const p = await signIns([new Promise((done) => { reply = done; })]);
+    await p.hears('network', { connected: true, metered: false });
+    await p.hears('blocks', []);
+    assert.equal(p.asked.length, 1, 'one question at a time');
+    reply(NO_ANSWER);
+    for (let i = 0; i < 5; i++) await settle();
+    assert.equal(p.asked.length, 2);
+    p.close();
+    assert.deepEqual(Object.values(p.ears).map((s) => s.size).concat(p.app.heard.size), [0, 0, 0, 0], 'a closed page listens to nothing');
+  });
+  await later('TalkBack hears "Signing in" once for each tap', async () => {
+    let done;
+    const p = await signIns([NAMES], { onPick: () => new Promise((r) => { done = r; }) });
+    assert.deepEqual(p.spoken, []);
+    p.one('ListRow').onPress();
+    p.one('ListRow').onPress();
+    await settle();
+    assert.equal(p.one('ListRow').subtitle, copy.download.signingIn);
+    assert.deepEqual(p.spoken, [['active', copy.download.signingIn]]);
+    done(copy.download.refused);
+    await settle();
+    assert.deepEqual(p.one('Text').children, [copy.download.refused]);
+    assert.equal(p.spoken.length, 1, 'the refusal is an alert of its own');
+    p.one('ListRow').onPress();
+    assert.equal(p.spoken.length, 2);
   });
 
   console.log('errors');
@@ -335,7 +430,11 @@ function check(name, fn) {
     for (const code of ['BLOCKED', 'FILE_CHANGED', 'NETWORK', 'INVALID_STATE']) {
       const line = signInLine({ ok: false, code, message: 'raw engine text' });
       assert(line && !/raw/.test(line), code);
+      assert.notEqual(line, copy.download.refused, code + ' says nothing about the password');
     }
+    // Nobody gave a link here.
+    assert.equal(signInLine({ ok: false, code: 'FILE_CHANGED' }), copy.download.otherFile);
+    assert(copy.download.otherFile && !/link/i.test(copy.download.otherFile));
   });
   check("the download's page and Add a link show the same rows, and nothing without a name", () => {
     const rows = read('components/passwords/SavedSignIn.tsx');

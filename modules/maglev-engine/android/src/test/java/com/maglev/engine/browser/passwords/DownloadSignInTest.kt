@@ -80,11 +80,14 @@ class DownloadSignInTest {
 
     @Test fun noNamesWhenNobodyCanAnswer() = runBlocking {
         saved()
-        // A plain http address or another kind of sign-in: Rust names nobody.
+        // A plain http address or another kind of sign-in: Rust names nobody, and asking again would change nothing.
         site.asked = mapOf("ok" to true)
-        assertEquals(emptyList<String>(), names(downloads.names("d1")))
-        site.asked = mapOf("ok" to false, "code" to "NETWORK", "message" to "x")
-        assertEquals(mapOf("names" to emptyList<Any>()), downloads.names("d1"))
+        assertEquals(mapOf("names" to emptyList<Any>(), "answered" to true), downloads.names("d1"))
+        for (code in listOf("NETWORK", "BLOCKED")) {
+            site.asked = mapOf("ok" to false, "code" to code, "message" to "x")
+            assertEquals(mapOf("names" to emptyList<Any>(), "answered" to false), downloads.names("d1"))
+            assertEquals(false, downloads.namesForLink("$nas/a.bin", emptyMap())["answered"])
+        }
     }
 
     @Test fun theSiteIsNotAskedWhenMaglevHasNothingToOffer() = runBlocking {
