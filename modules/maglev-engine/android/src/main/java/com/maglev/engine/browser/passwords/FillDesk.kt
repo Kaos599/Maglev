@@ -3,13 +3,15 @@ package com.maglev.engine.browser.passwords
 /**
  * A sign-in box that can be filled: [tab], one document in it and one box in that document. [origin] is the page's own
  * https address. Never made for a frame of another address. [fill] puts the text into exactly this box and says whether it
- * was still there; it checks the document once more, since a page can change until the last moment.
+ * was still there; it checks the document once more, since a page can change until the last moment. [privateTab]: nothing
+ * about this fill is written down.
  */
 internal class Spot(
     val tab: Int,
     val document: String,
     val box: String,
     val origin: String,
+    val privateTab: Boolean = false,
     val fill: suspend (username: String, password: Secret) -> Boolean,
 ) {
     fun same(other: Spot) = tab == other.tab && document == other.document && box == other.box

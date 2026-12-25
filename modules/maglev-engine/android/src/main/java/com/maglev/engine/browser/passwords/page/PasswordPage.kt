@@ -151,7 +151,7 @@ internal class PasswordPage<C : Any>(
         b.takesPassword = m.password
         box = b
         focused = true
-        desk.boxShown(Spot(tab, "d$document", "b${b.number}", origin, b::fill)) { names ->
+        desk.boxShown(Spot(tab, "d$document", "b${b.number}", origin, privateTab, b::fill)) { names ->
             later(0) {
                 if (box === b && focused && ours) {
                     if (names != null) tell(names) else {

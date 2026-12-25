@@ -612,6 +612,8 @@ An offer lives in Kotlin's memory only. It ends when it is answered, after the s
 
 `FillName` is `{id, username, origin, realm, lost}`. A `fillId` stands for one tab, one document and one box, and stays good until one of them is another one. Losing the focus doesn't end it, since the unlock, the list of all passwords and the question with both addresses all take the focus from the page. If the document, the tab or the box is another one after the unlock, nothing is filled (`PW_PAGE_CHANGED`). Same site means https, the same port and the same host, where `www.example.org` and `example.org` count as one. Nothing goes to an http page, a page with a certificate error or a frame of another address, with or without a question. Maglev never sends the form.
 
+A private tab fills in the same way. Nothing of it is written down: `usedAt` and `worked` stay as they were, for a page and for a small box.
+
 One unlock is good for filling for 5 minutes, or until Maglev is closed. Filling, a saved answer to a small box and a download's sign-in share it. Nothing else uses it.
 
 **Sites that ask in a small box (HTTP sign-in)**

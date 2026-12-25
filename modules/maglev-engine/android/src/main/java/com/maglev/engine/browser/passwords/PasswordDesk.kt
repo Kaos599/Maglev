@@ -276,8 +276,9 @@ internal class PasswordDesk(
         } finally {
             opened.password.wipe()
         }
-        // The page has it. A date that couldn't be written is no reason to say it failed.
-        quietly { vault.used(entryId) }
+        // The page has it. A date that couldn't be written is no reason to say it failed. One from a private tab would tell
+        // that its site was visited.
+        if (!spot.privateTab) quietly { vault.used(entryId) }
     }
 
     // Sites that ask in a small box, and downloads that need a sign-in

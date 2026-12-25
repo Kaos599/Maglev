@@ -3134,7 +3134,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     fun answerHttpAuthSaved(id: Int, entryId: String, promise: Promise) = answerAuth(id, promise) { request ->
         val signIn = openForSignIn(entryId, request.url, request.realm)
         val accepted = sendAuth(request, signIn.username, signIn.password.text())
-        if (accepted) signInWorked(signIn)
+        // The store keeps the date of it, and a private tab leaves none.
+        if (accepted && !privateMode) signInWorked(signIn)
         mapOf("accepted" to accepted)
     }
 
