@@ -24,6 +24,10 @@ pub type BoxFut<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 /// covers a busy burst; past it the call backs off like a busy service.
 const MAX_PACE_WAIT_MS: u64 = 30_000;
 
+/// Uncached TorBox creates in an hour after which torrents TorBox already has are not sent again. Half of Maglev's 40
+/// (`Limiter::torbox_uncached_adds`), so new torrents always have the other half.
+const TORBOX_REASKS_AN_HOUR: usize = 20;
+
 /// How old an account's list may be when the create leaves and still say what was there just before it. Its age counts
 /// from when the request for it left: the service may have read it then, however long the reply took. Maglev spaces out
 /// its calls too, so a create can wait up to `MAX_PACE_WAIT_MS` after the list, long enough for another app to add the
@@ -212,6 +216,14 @@ impl Client {
     /// most of an hour, so the caller holds this create only and the other calls to TorBox go on.
     pub fn uncached_add_turn(&self) -> Result<(), u64> {
         self.uncached_adds.lock().acquire(self.now_ms())
+    }
+
+    /// The same turn for a torrent TorBox already has. False once `TORBOX_REASKS_AN_HOUR` creates of any kind left in
+    /// the last hour: the rest of the hour is for torrents TorBox has not heard of.
+    pub fn uncached_reask_turn(&self) -> bool {
+        let now = self.now_ms();
+        let mut adds = self.uncached_adds.lock();
+        adds.used(now) < TORBOX_REASKS_AN_HOUR && adds.acquire(now).is_ok()
     }
 
     /// One call through the limiter. A full bucket means Maglev itself is going too fast, not that the service is

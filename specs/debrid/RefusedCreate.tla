@@ -44,6 +44,12 @@ Create ==
      \/ /\ step' = IF known \/ Design = "resendsQuota" THEN "looking" ELSE "limit"
         /\ TurnedDown /\ unsure' = known /\ UNCHANGED <<counted, known, there>>
 
+\* The hour's creates are kept for torrents the service doesn't have. It has this one,
+\* so the job reads the list again and sends nothing.
+Hold ==
+  /\ step = "adding" /\ known /\ step' = "looking" /\ unsure' = TRUE
+  /\ UNCHANGED <<counted, known, noes, there, blind>>
+
 \* The copy can be there after all. Otherwise the job goes on or ends.
 Look ==
   /\ step = "looking" /\ unsure' = FALSE /\ UNCHANGED blind
@@ -73,7 +79,7 @@ Restart ==
   /\ UNCHANGED <<step, known, noes, there, unsure, blind>>
 
 Stopped == step \in {"done", "failed", "limit", "warned", "gone"}
-Next == Create \/ Look \/ Restart \/ TryAgain \/ Remove \/ (Stopped /\ UNCHANGED vars)
+Next == Create \/ Hold \/ Look \/ Restart \/ TryAgain \/ Remove \/ (Stopped /\ UNCHANGED vars)
 Spec == Init /\ [][Next]_vars /\ WF_vars(Create) /\ WF_vars(Look)
 FewCreates == noes <= Tries
 NotGivenUp == step \in {"failed", "limit"} => ~there

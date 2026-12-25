@@ -789,7 +789,10 @@ answer means wait. forgetsThere dropped it at the lookup, so the next such answe
 job whose torrent TorBox still fetched. Remove is `Event::Cancel` or `Event::UseMaglev`,
 and warned is `still_on_service`. forgetsThere lost that warning too. The model has no
 clock: the code waits 1, 2, 4, 8 and then 15 minutes between those creates
-(`queue_wait_ms`), see a_queued_torrent_is_asked_about_at_a_growing_wait.
+(`queue_wait_ms`), see a_queued_torrent_is_asked_about_at_a_growing_wait. Hold is
+`DebridJobs::step_add` when `Client::uncached_reask_turn` says no: TorBox counts creates by
+the hour, so the job only reads the list again after 15 minutes. See
+torrents_torbox_already_has_leave_the_hours_turns_to_new_ones.
 When it is not set, a full account and a used download allowance are definite answers
 (`DebridError::refuses_add`): nothing was added, and the job stops on `limit` at once.
 resendsQuota looked the copy up after a used allowance and sent the create again every

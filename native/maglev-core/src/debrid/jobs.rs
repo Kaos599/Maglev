@@ -161,10 +161,13 @@ const STALL_MS: i64 = 48 * 3600 * 1000;
 /// copy, and a lookup that comes too early reads "not there" and leads to a second add.
 const LOST_ADD_WAIT_MS: i64 = 60_000;
 
+/// The longest wait between two looks for a torrent the service has but doesn't list yet.
+const MAX_QUEUE_WAIT_MS: i64 = 900_000;
+
 /// The wait after the `n`th answer in a row that says the service has the torrent while its list doesn't show it:
 /// 1, 2, 4, 8, then 15 minutes. Each round ends in another create, and TorBox takes 60 of them an hour.
 fn queue_wait_ms(n: u32) -> i64 {
-    (60_000_i64 << n.saturating_sub(1).min(4)).min(900_000)
+    (60_000_i64 << n.saturating_sub(1).min(4)).min(MAX_QUEUE_WAIT_MS)
 }
 
 /// How long a child that waits for a link is left alone after a refresh, or one more try of the same link.
@@ -1658,7 +1661,16 @@ impl DebridJobs {
         }
         // TorBox counts uncached adds by the hour. A full hour holds this create and nothing else on TorBox.
         if svc == Service::TorBox && !only_if_cached && job.cached != super::machine::Seen::Yes {
-            if let Err(wait_ms) = self.client.uncached_add_turn() {
+            if job.there_answers > 0 {
+                // TorBox has this one, so new torrents go first. Its list is still read every 15 minutes.
+                if !self.client.uncached_reask_turn() {
+                    self.with_current(&job.id, Some(&tok), |j, _| {
+                        j.looked_up = false;
+                        j.retry_at_ms = Some(now + MAX_QUEUE_WAIT_MS);
+                    });
+                    return;
+                }
+            } else if let Err(wait_ms) = self.client.uncached_add_turn() {
                 self.with_current(&job.id, Some(&tok), |j, _| j.retry_at_ms = Some(now + wait_ms as i64));
                 return;
             }
@@ -2504,7 +2516,7 @@ impl DebridJobs {
                 let removal_held = j.phase.is_removing() && self.is_checking(j.service);
                 // A create with no answer, or whose torrent is in the service's queue, waiting for its lookup. Premiumize
                 // has none.
-                let queued = j.retry_at_ms.filter(|_| j.sent && j.there_answers > 0);
+                let queued = j.retry_at_ms.filter(|_| j.there_answers > 0);
                 let check_at = j.settle_at_ms.max(queued)
                     .filter(|at| j.phase == Phase::Adding && !in_flight && j.service != Service::Premiumize && *at > now_ms);
                 let files: Vec<Value> = j
@@ -7107,6 +7119,40 @@ mod tests {
         r.jobs.with(&id, |j, _| { j.retry_at_ms = None; j.cached = super::super::machine::Seen::Yes; });
         r.jobs.tick(1_001_000).await;
         assert_eq!(r.net.count("torbox.createtorrent"), 1);
+    }
+
+    // Asking again about a torrent TorBox has can wait. Half of the hour's creates stay for the ones it doesn't have.
+    #[tokio::test]
+    async fn torrents_torbox_already_has_leave_the_hours_turns_to_new_ones() {
+        let r = rig("reask-turns");
+        let svc = Service::TorBox;
+        r.jobs.restore_account(svc, KEY, "owner").unwrap();
+        r.jobs.note_plan_for(svc, &r.jobs.token(svc).unwrap(), Plan::Paid);
+        let approved = || AddOptions { approved: true, ..AddOptions::default() };
+        let known = r.jobs.add(MAGNET, svc, approved(), 100).unwrap();
+        r.jobs.with(&known, |j, _| { j.phase = Phase::Adding; j.looked_up = true; j.there_answers = 5; });
+        for _ in 0..20 {
+            r.jobs.client.uncached_add_turn().unwrap();
+        }
+        for _ in 0..4 {
+            r.net.on("torbox.mylist", TB_NOT_FOUND_LIST);
+        }
+        for minute in 0..=40 {
+            r.jobs.tick(1_000_000 + minute * 60_000).await;
+        }
+        let j = r.jobs.get(&known).unwrap();
+        assert_eq!((r.net.count("torbox.createtorrent"), r.net.count("torbox.mylist")), (0, 2), "{:?}", r.net.log.lock());
+        assert_eq!((j.phase, j.there_answers), (Phase::Adding, 5));
+        // The row still says when Maglev looks.
+        assert!(j.retry_at_ms > Some(3_400_000));
+        assert_eq!(r.jobs.snapshots(3_400_000)[0]["add_check_at_ms"], json!(j.retry_at_ms));
+
+        let other = r.jobs.add("magnet:?xt=urn:btih:89abcdef0123456789abcdef0123456789abcdef", svc, approved(), 100).unwrap();
+        r.jobs.with(&other, |j, _| { j.phase = Phase::Adding; j.looked_up = true; });
+        r.net.on("torbox.createtorrent", TB_CREATED);
+        r.jobs.tick(3_401_000).await;
+        assert_eq!(r.net.count("torbox.createtorrent"), 1);
+        assert_eq!(r.jobs.get(&other).unwrap().service_id.as_deref(), Some("42"));
     }
 
     // TorBox fetches a torrent from its queue when a slot frees, whatever it answers to a later create.

@@ -313,6 +313,12 @@ impl Limiter {
         Limiter::new(&[(10, 1_000), (60, 60_000)])
     }
 
+    /// How many calls are still inside the longest window.
+    pub fn used(&self, now_ms: u64) -> usize {
+        let longest = self.windows.iter().map(|w| w.1).max().unwrap_or(0);
+        self.stamps.iter().filter(|t| now_ms.saturating_sub(**t) < longest).count()
+    }
+
     /// Take a slot now (`Ok`) or say how many ms to wait (`Err`).
     pub fn acquire(&mut self, now_ms: u64) -> Result<(), u64> {
         let longest = self.windows.iter().map(|w| w.1).max().unwrap_or(0);
