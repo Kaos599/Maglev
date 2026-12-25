@@ -1364,6 +1364,8 @@ enum SliceErr {
     Status(u16, Option<Duration>),
     /// The same, but the answer is a check that a person is there.
     Check(u16),
+    /// The same, but the answer is a web page sent as a success (2xx): the link gives a page this time, not the file whole.
+    PageInstead(u16),
     /// A 206 that is not the range asked for, or whose body is not that long. Also when the answer names no total, so
     /// there is nothing to compare it with.
     Wrong,
@@ -1395,7 +1397,11 @@ async fn fetch_slice_checked(
         if is_check(&mut resp).await {
             return Err(SliceErr::Check(status));
         }
-        return Err(SliceErr::Status(status, parse_retry_after(read_headers(resp.headers()).retry_after.as_deref())));
+        let headers = read_headers(resp.headers());
+        if (200..=299).contains(&status) && super::rules::is_page(headers.content_type.as_deref()) {
+            return Err(SliceErr::PageInstead(status));
+        }
+        return Err(SliceErr::Status(status, parse_retry_after(headers.retry_after.as_deref())));
     }
     let cr = resp.headers().get(CONTENT_RANGE).and_then(|v| v.to_str().ok());
     let ct = resp.headers().get(CONTENT_TYPE).and_then(|v| v.to_str().ok());
@@ -1580,7 +1586,7 @@ impl Downloads {
             Ok(false) | Err(SliceErr::Wrong | SliceErr::Local(_)) => Recheck::Differs,
             Err(SliceErr::Net) => Recheck::Unreachable,
             Err(SliceErr::Page) => Recheck::Page,
-            Err(SliceErr::Status(s, _) | SliceErr::Check(s)) => match (strict, s) {
+            Err(SliceErr::Status(s, _) | SliceErr::Check(s) | SliceErr::PageInstead(s)) => match (strict, s) {
                 (false, _) => Recheck::Same,
                 (true, 401 | 403 | 404 | 410) => Recheck::Refused(s),
                 (true, _) => Recheck::Unreachable,
@@ -1636,7 +1642,7 @@ impl Downloads {
             Err(SliceErr::Status(403, _)) => Err(with_link_login(ProbeFail::Refused(403), auth.is_some())),
             Err(SliceErr::Status(s, wait)) => Err(ProbeFail::Status(s, wait)),
             Err(SliceErr::Check(s)) => Err(ProbeFail::Check(s)),
-            Err(SliceErr::Page) => Err(ProbeFail::Html),
+            Err(SliceErr::Page | SliceErr::PageInstead(_)) => Err(ProbeFail::Html),
             Err(SliceErr::Net) => Err(ProbeFail::Net),
         }
     }

@@ -23,13 +23,14 @@ const ELSEWHERE: &str = "1700003600";
 const NO_RANGES: &str = "NoRanges";
 const FIRST_BYTE: &str = "FirstByte";
 /// The same, and what such a server says to any later range: it lets a link through once, or it is busy by then.
-const SLICE_SAYS: [(&str, &str); 6] = [
+const SLICE_SAYS: [(&str, &str); 7] = [
     ("OnceRefused", "403 Forbidden"),
     ("OnceAsked", "401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"Media\""),
     ("OnceChecked", "403 Forbidden\r\ncf-mitigated: challenge"),
     ("OnceCheckAsks", "401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"Media\"\r\ncf-mitigated: challenge"),
     ("OnceGone", "410 Gone"),
     ("OnceBusy", "429 Too Many Requests\r\nRetry-After: 300"),
+    ("OncePage", "200 OK\r\nContent-Type: text/html"),
 ];
 const SLICE: usize = crate::http_dl::rules::OVERLAP_SLICE as usize;
 /// What is on disk of a file behind such a link: more than one slice is compared.
@@ -1129,10 +1130,12 @@ async fn given_a_bare_link(dir: &Path, given: &str) -> (u16, Arc<Mutex<Asks>>, A
 async fn what_the_site_says_while_the_bytes_are_compared_is_no_network_fault() {
     // The password is good: the site took it a moment before. So its 401 or 403 is no no to the password.
     for (mark, by_name, by_link, status, wait) in [
-        ("OnceRefused", ErrorCode::InvalidState, ErrorCode::LinkRefused, 403, None),
-        ("OnceAsked", ErrorCode::InvalidState, ErrorCode::AuthRequired, 401, None),
-        ("OnceGone", ErrorCode::HttpStatus, ErrorCode::HttpStatus, 410, None),
-        ("OnceBusy", ErrorCode::HttpStatus, ErrorCode::HttpStatus, 429, Some(300)),
+        ("OnceRefused", ErrorCode::InvalidState, ErrorCode::LinkRefused, Some(403), None),
+        ("OnceAsked", ErrorCode::InvalidState, ErrorCode::AuthRequired, Some(401), None),
+        ("OnceGone", ErrorCode::HttpStatus, ErrorCode::HttpStatus, Some(410), None),
+        ("OnceBusy", ErrorCode::HttpStatus, ErrorCode::HttpStatus, Some(429), Some(300)),
+        // Not `AddAgain`: another try can get the file, and nobody should remove good bytes for a page.
+        ("OncePage", ErrorCode::NotAFile, ErrorCode::NotAFile, None, None),
     ] {
         let dir = tmpdir(mark);
         let (port, asks, d, id) = given_a_bare_link(&dir, &format!("ts=1700000000&token={mark}")).await;
@@ -1141,7 +1144,7 @@ async fn what_the_site_says_while_the_bytes_are_compared_is_no_network_fault() {
         assert_eq!((e.code, e.retry_after_secs), (by_name, wait), "{mark}");
         *asks.lock() = Asks::Nobody;
         let e = d.refresh_url(&id, &before.1 .0, "{}").await.unwrap_err();
-        assert_eq!((e.code, e.http_status), (by_link, Some(status)), "{mark}");
+        assert_eq!((e.code, e.http_status), (by_link, status), "{mark}");
         assert_eq!((shown(&d, &id), link_of(&d, &id)), before, "{mark}");
         assert_eq!(d.snapshots()[0]["link_unproven"], true, "{mark}");
         let _ = std::fs::remove_dir_all(&dir);
