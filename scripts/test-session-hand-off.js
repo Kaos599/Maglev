@@ -25,13 +25,14 @@ function rig(H, over = {}) {
   const r = {
     view: { state: 'needs_link', sessionWait: 'open', tabPrivate: false },
     jar: { Cookie: 'a=1', 'User-Agent': 'UA' },
-    asked: [], open: [], done: 0, reads: 0, ...over,
+    asked: [], open: [], done: 0, noes: 0, reads: 0, ...over,
   };
   r.h = H.createSessionHandOff({
     view: () => r.view,
     readHeaders: async () => { r.reads++; return r.jar; },
     ask: (headers) => { r.asked.push(headers); return new Promise((resolve) => r.open.push(resolve)); },
     onTaken: () => { r.done++; },
+    onNo: () => { r.noes++; },
   });
   r.answer = async (res) => { r.open.shift()(res); await tick(); };
   r.load = async () => { r.h.looked(); await tick(); };
@@ -104,6 +105,30 @@ async function main() {
   await r.load();
   check('a call that throws neither ends nor blocks it', r.asked.length === 2 && r.done === 0);
 
+  console.log('a try the site never answered');
+  for (const code of ['BLOCKED', 'NETWORK', 'HTTP_STATUS']) {
+    r = rig(H);
+    await r.load();
+    await r.load();
+    await r.answer({ ok: false, code });
+    check(`${code}: not asked again by itself`, r.asked.length === 1);
+    await r.load();
+    check(`${code}: the same session is asked again at the next load`, r.asked.length === 2);
+  }
+
+  console.log('the page opened again after the last no');
+  const over = { state: 'needs_link', sessionWait: 'over', tabPrivate: false };
+  check('one more is asked only where the page was opened again', H.nextStep({ ...s, sessionWait: 'over', more: true }) === 'ask' && H.nextStep({ ...s, sessionWait: 'over', more: false }) === 'stop');
+  check('never from a private tab', H.nextStep({ ...s, sessionWait: 'over', more: true, tabPrivate: true }) === 'stop');
+  r = rig(H, { view: { ...over, more: true } });
+  await r.load();
+  await r.answer({ ok: false, code: 'INVALID_STATE' });
+  check('the engine still waits for a change: nothing is used up', r.asked.length === 1 && r.noes === 0);
+  r.jar = { ...r.jar, Cookie: 'a=2' };
+  await r.load();
+  await r.answer(REFUSED);
+  check('the site said no to it, and the screen hears so', r.asked.length === 2 && r.noes === 1);
+
   console.log('when it stops');
   r = rig(H, { view: { state: 'needs_link', sessionWait: 'open', tabPrivate: true } });
   await r.load();
@@ -142,7 +167,9 @@ async function main() {
     downBps: 0, eta: -1, segmentsActive: 0, resumable: true, folder: '/d', addedAt: 1, sessionWait: 'open', error: { code: 'SITE_CHECK', message: 'raw' }, ...over,
   });
   const err = (code, over) => d({ error: { code, message: 'raw' }, ...over });
-  check('the page it was found on', H.sessionPage(d({ pageUrl: 'https://site.example/p' })) === 'https://site.example/p');
+  const at = (code, pageUrl) => H.sessionPage(err(code, { pageUrl }));
+  check('the page it was found on', ['AUTH_REQUIRED', 'LINK_REFUSED', 'PAGE_INSTEAD'].every((code) => at(code, 'https://page.test/p') === 'https://page.test/p'));
+  check('for a check, the site that has it: the page on the same site, else the link\'s own', at('SITE_CHECK', 'https://www.files.example/p') === 'https://www.files.example/p' && at('SITE_CHECK', 'https://page.test/p') === 'https://files.example/');
   check('with none, the origin of its link', H.sessionPage(d()) === 'https://files.example/' && H.sessionPage(d({ pageUrl: null })) === 'https://files.example/');
   check('never another kind of address', H.sessionPage(d({ pageUrl: 'javascript:alert(1)' })) === 'https://files.example/' && H.sessionPage(d({ urlDisplay: 'files.example' })) === null);
   check('why it is opened', H.sessionWhy(d()) === 'check' && H.sessionWhy(err('AUTH_REQUIRED')) === 'signin' && H.sessionWhy(err('LINK_REFUSED')) === 'page' && H.sessionWhy(err('PAGE_INSTEAD')) === 'page');
@@ -198,6 +225,13 @@ async function main() {
   check('the same session is not asked again', (await m.refreshUrl(a, '', ses('no=1'))).code === 'INVALID_STATE');
   await m.refreshUrl(a, '', ses('no=2')); await m.refreshUrl(a, '', ses('no=3'));
   check('three tries, then over', find(a).sessionWait === 'over' && (await m.refreshUrl(a, '', ses('passed=1'))).code === 'INVALID_STATE');
+  const again = (c) => m.refreshUrl(a, '', { ...ses(c), sessionOpen: 'two' });
+  check('opened again: a changed session is asked once more', (await again('no=3')).code === 'INVALID_STATE' && (await again('no=4')).code === 'SITE_CHECK' && (await again('no=5')).code === 'INVALID_STATE');
+  check('and the next time the check is done', (await m.refreshUrl(a, '', { ...ses('passed=1'), sessionOpen: 'three' })).ok === true);
+  const o = await stopped('https://x.test/sitecheck/o.bin');
+  const other = (n) => ({ session: true, headers: { Cookie: 'no=1', Cookies: [{ host: 'ads.test', cookie: `n=${n}` }] } });
+  await m.refreshUrl(o, '', other(1));
+  check('a cookie of another site is no new session', (await m.refreshUrl(o, '', other(2))).code === 'INVALID_STATE');
   const b = await stopped('https://x.test/sitecheck/b.bin');
   check('a passed check goes on', (await m.refreshUrl(b, '', ses('passed=1'))).ok === true && find(b).state !== 'needs_link' && find(b).sessionWait === null);
   const p = await stopped('https://x.test/sitecheck/c.bin', { privateTab: true });
@@ -216,16 +250,20 @@ async function main() {
   check('the share card reads a check as it read the refusal', /"LINK_REFUSED", "SITE_CHECK" -> Answer\.Forbidden/.test(card));
   const queue = read(KT + 'videosites/PlaylistQueue.kt');
   check('so does a batch', /"NOT_A_FILE", "LINK_REFUSED", "SITE_CHECK" ->/.test(queue));
+  check('a batch from a private tab marks its downloads', /fun batchExtra[\s\S]{0,700}if \(q\.optBoolean\("noSession", false\)\) put\("privateTab", true\)/.test(queue));
+  check('and so does Add a link: a page behind a check is still read for a video', /code === 'NOT_A_FILE' \|\| code === 'LINK_REFUSED' \|\| code === 'SITE_CHECK'/.test(read('app/add-download.tsx')));
 
   console.log('wiring');
   const br = read('app/browser.tsx');
   const hook = read('components/browser/useSessionHandOff.ts');
-  check('asks its own link: an empty url with session and the headers, nothing else', /refreshDownloadUrl\(downloadId, '', \{ session: true, headers \}\)/.test(hook));
-  check('no timers', !/setTimeout|setInterval/.test(hook + read('utils/browser/sessionHandOff.ts')));
+  check('asks its own link: an empty url with session, the open it came from and the headers, nothing else', /refreshDownloadUrl\(downloadId, '', \{ session: true, sessionOpen: openId, headers \}\)/.test(hook));
+  const strip = read('components/browser/SessionBar.tsx');
+  check('with private browsing on, the strip says the tab is a normal one whatever it was opened for', /privateOn && page\.phase === 'waiting' \?[^:]*signInCopy\.tabNotPrivate/.test(strip));  check('no timers', !/setTimeout|setInterval/.test(hook + read('utils/browser/sessionHandOff.ts')));
   check('a finished load in a tab is looked at', /if \(e\.loading === false && e\.url && !e\.loadFailed\) session\.looked\(id\)/.test(br));
   check('and a download that starts in it', /onDownloadRequest: \(id, e\) => \{[\s\S]{0,200}session\.looked\(id\)/.test(br));
   check('the tab is a normal one', /function openSession[\s\S]{0,900}private: false/.test(read('components/browser/useTabs.ts')));
   const screen = read('app/download/[id].tsx');
+  check('after the last no the page can still be opened for one more', /relinkResume: resumeAfter, \.\.\.\(sessionOver\(d\) \? \{ session: sessionWhy\(d\) \} : \{\}\)/.test(screen));
   check('the page draws Paste new link above the one main button', /PASTE_NEW_LINK_LABEL[\s\S]{0,400}variant="primary"[\s\S]{0,300}testID="download-open-site"/.test(screen));
   for (const f of ['components/browser/FoundDownload.tsx', 'components/browser/StreamSheet.tsx']) {
     const src = read(f);

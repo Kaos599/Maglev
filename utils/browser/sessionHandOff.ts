@@ -6,6 +6,7 @@
  */
 import type { DownloadSnapshot } from 'maglev-engine';
 import { originOf, type HeaderMap } from '../../components/browser/downloadHeaders.ts';
+import { sameSite } from './popups.ts';
 
 /** What the page is opened for. It picks the words of the strip over the page, nothing else. */
 export type SessionWhy = 'check' | 'signin' | 'page';
@@ -17,7 +18,7 @@ export function sessionOpen(d: Waiting): boolean {
   return d.state === 'needs_link' && d.sessionWait === 'open' && !d.debridJobId;
 }
 
-/** True once the tries are used up: only a new link helps. */
+/** True once the site said no to every try: a new link helps, or its page opened again, which allows one more. */
 export function sessionOver(d: Waiting): boolean {
   return d.state === 'needs_link' && d.sessionWait === 'over' && !d.debridJobId;
 }
@@ -27,16 +28,21 @@ export function sessionWhy(d: Pick<DownloadSnapshot, 'error'>): SessionWhy {
   return d.error?.code === 'AUTH_REQUIRED' ? 'signin' : 'page';
 }
 
-/** The page the download came from or, with none, the front page of its link's site. Null when neither is a web address. */
-export function sessionPage(d: Pick<DownloadSnapshot, 'pageUrl' | 'urlDisplay'>): string | null {
-  if (d.pageUrl && /^https?:\/\//i.test(d.pageUrl)) return d.pageUrl;
+/**
+ * The page the download came from or, with none, the front page of its link's site. A check is on the link's own site, so
+ * the page of another site has none to do. Null when there is no web address.
+ */
+export function sessionPage(d: Pick<DownloadSnapshot, 'pageUrl' | 'urlDisplay' | 'error'>): string | null {
   const origin = originOf(d.urlDisplay);
+  const elsewhere = d.error?.code === 'SITE_CHECK' && !!origin && !!d.pageUrl && !sameSite(d.pageUrl, origin);
+  if (d.pageUrl && !elsewhere && /^https?:\/\//i.test(d.pageUrl)) return d.pageUrl;
   return origin ? `${origin}/` : null;
 }
 
 /**
  * What makes two sessions the same: the cookies with their scope and the user agent, never the referer or the origin.
- * Compared as a set, because the browser may hand the same cookies over in another order.
+ * Compared as a set, because the browser may hand the same cookies over in another order. It only saves a call: which of
+ * these cookies the link's site really gets, and so whether it is asked, the engine decides.
  */
 export function sessionKey(h: HeaderMap): string {
   const pairs = (cookie: string) => cookie.split(';').map((p) => p.trim()).filter(Boolean).sort();
@@ -54,14 +60,20 @@ export interface SessionStep {
   tabPrivate: boolean;
   state: DownloadSnapshot['state'];
   sessionWait: DownloadSnapshot['sessionWait'];
+  /** The page was opened again after the site's last no, and that one more try isn't used yet. */
+  more?: boolean;
 }
+
+/** The site's own no to a session. After anything else (no network, a busy server) the same one can be tried again. */
+const SITE_SAID_NO = new Set(['SITE_CHECK', 'AUTH_REQUIRED', 'LINK_REFUSED', 'PAGE_INSTEAD', 'FILE_CHANGED', 'IS_STREAM']);
 
 /**
  * What to do about the session: `ask` the engine once, `wait` for the next page load, look again `later` (when the
  * running try ends), or `stop` (a private tab, or a download that takes no more tries).
  */
 export function nextStep(s: SessionStep): 'ask' | 'wait' | 'later' | 'stop' {
-  if (s.tabPrivate || s.state !== 'needs_link' || s.sessionWait !== 'open') return 'stop';
+  const taken = s.sessionWait === 'open' || (s.sessionWait === 'over' && s.more === true);
+  if (s.tabPrivate || s.state !== 'needs_link' || !taken) return 'stop';
   if (s.busy) return 'later';
   return s.key !== null && s.key === s.lastSent ? 'wait' : 'ask';
 }
@@ -70,6 +82,8 @@ export interface SessionView {
   state: DownloadSnapshot['state'];
   sessionWait: DownloadSnapshot['sessionWait'];
   tabPrivate: boolean;
+  /** See `SessionStep.more`. */
+  more?: boolean;
 }
 
 export interface SessionHandOffDeps {
@@ -81,11 +95,14 @@ export interface SessionHandOffDeps {
   ask: (headers: HeaderMap) => Promise<{ ok: boolean; code?: string }>;
   /** The engine took the session and the download goes on. */
   onTaken: () => void;
+  /** The site said no to a session. */
+  onNo?: () => void;
 }
 
 /**
  * One open page of one download. `looked()` after each finished load in its tab: a session that differs from the last one
- * sent is sent once. Never two at a time: loads during a try are one more look when it ends. It never starts by itself.
+ * sent is sent once. Never two at a time: loads during a try are one more look when it ends. When the site never answered,
+ * the same session is sent again at the next load. It never starts by itself.
  */
 export function createSessionHandOff(deps: SessionHandOffDeps): { looked: () => void; known: () => void; close: () => void } {
   let busy = false;
@@ -101,6 +118,7 @@ export function createSessionHandOff(deps: SessionHandOffDeps): { looked: () => 
 
   const run = async () => {
     busy = true;
+    let answered = true;
     try {
       do {
         again = false;
@@ -114,15 +132,18 @@ export function createSessionHandOff(deps: SessionHandOffDeps): { looked: () => 
         if (next === 'stop') return;
         if (next === 'wait') continue;
         lastSent = key;
-        const res = await deps.ask(headers).catch(() => ({ ok: false }));
+        const res: { ok: boolean; code?: string } = await deps.ask(headers).catch(() => ({ ok: false }));
         if (closed) return;
+        answered = SITE_SAID_NO.has(res.code ?? '');
         if (res.ok) {
           closed = true;
           deps.onTaken();
           return;
         }
+        if (answered) deps.onNo?.();
       } while (again);
     } finally {
+      if (!answered) lastSent = null;
       busy = false;
     }
   };

@@ -30,12 +30,14 @@ function isPrivateTab(id: string): boolean {
   return !st || getTab(st, id)?.private !== false || getTabData(id).page?.private === true;
 }
 
-function phaseOf(d: DownloadSnapshot, taken: boolean, left: boolean): SessionPhase {
+/** Read at each change of the download in the list, and at a page load. */
+function phaseOf(d: DownloadSnapshot, taken: boolean, more: boolean): SessionPhase {
   if (d.state === 'error') return 'stopped';
   if (d.state !== 'needs_link') return 'taken';
-  // The engine's answer is a moment ahead of the list, which still says needs_link.
-  if (taken) return left ? 'stopped' : 'taken';
-  if (d.sessionWait === 'open') return 'waiting';
+  // The session was taken and the site stopped it again, perhaps before the list ever showed it running. If the list was
+  // only a moment behind, its next change says so.
+  if (taken) return 'stopped';
+  if (d.sessionWait === 'open' || (d.sessionWait === 'over' && more)) return 'waiting';
   return d.sessionWait === 'over' ? 'over' : 'stopped';
 }
 
@@ -68,7 +70,14 @@ export function useSessionHandOff(args: {
   const [page, setPage] = useState<SessionPage | null>(null);
   const downloadRef = useRef<DownloadSnapshot | null>(null);
   /** The hand-off now, for callbacks that must not close over a render. */
-  const now = useRef<{ id: string; ask: ReturnType<typeof createSessionHandOff>; taken: boolean; left: boolean; hadTab: boolean } | null>(null);
+  const now = useRef<{
+    id: string;
+    ask: ReturnType<typeof createSessionHandOff>;
+    taken: boolean;
+    /** The page was opened again after the site's last no, which allows one more. Null until the download is known. */
+    more: boolean | null;
+    hadTab: boolean;
+  } | null>(null);
 
   const end = useCallback(() => {
     const h = now.current;
@@ -81,14 +90,14 @@ export function useSessionHandOff(args: {
   }, [closePage]);
 
   const begin = useCallback(
-    (downloadId: string): ReturnType<typeof createSessionHandOff> =>
+    (downloadId: string, openId: string): ReturnType<typeof createSessionHandOff> =>
       createSessionHandOff({
         view: () => {
           const d = downloadRef.current;
           const tab = sessionTabOf(downloadId);
           const st = tabStore.getState();
           if (!d || d.id !== downloadId || !tab || !st) return null;
-          return { state: d.state, sessionWait: d.sessionWait, tabPrivate: isPrivateTab(tab) };
+          return { state: d.state, sessionWait: d.sessionWait, tabPrivate: isPrivateTab(tab), more: now.current?.more ?? d.sessionWait === 'over' };
         },
         readHeaders: async () => {
           const d = downloadRef.current;
@@ -106,12 +115,20 @@ export function useSessionHandOff(args: {
             { stream: d.stream != null, jarFor: getDownloadCookies },
           );
         },
-        ask: (headers) => refreshDownloadUrl(downloadId, '', { session: true, headers }),
+        ask: (headers) => refreshDownloadUrl(downloadId, '', { session: true, sessionOpen: openId, headers }),
         onTaken: () => {
           const h = now.current;
           if (h?.id !== downloadId) return;
           h.taken = true;
           setPage((p) => (p && p.id === downloadId ? { ...p, phase: 'taken' } : p));
+        },
+        // The one more try was it. The list may not change with it, so this says so.
+        onNo: () => {
+          const h = now.current;
+          if (h?.id !== downloadId || !h.more) return;
+          h.more = false;
+          h.ask.close();
+          setPage((p) => (p && p.id === downloadId ? { ...p, phase: 'over' } : p));
         },
       }),
     [refreshDownloadUrl],
@@ -122,11 +139,9 @@ export function useSessionHandOff(args: {
       const h = now.current;
       if (!h) return;
       if (!d || d.id !== h.id) return end();
-      if (d.state !== 'needs_link') {
-        h.taken = true;
-        h.left = true;
-      }
-      const phase = phaseOf(d, h.taken, h.left);
+      if (d.state !== 'needs_link') h.taken = true;
+      h.more ??= d.sessionWait === 'over';
+      const phase = phaseOf(d, h.taken, h.more);
       if (phase !== 'waiting') h.ask.close();
       const paused = d.state === 'paused';
       setPage((p) =>
@@ -147,7 +162,7 @@ export function useSessionHandOff(args: {
     } else end();
     if (!id) return;
     downloadRef.current = null;
-    now.current = { id, ask: begin(id), taken: false, left: false, hadTab: sessionTabOf(id) !== null };
+    now.current = { id, ask: begin(id, open), taken: false, more: null, hadTab: sessionTabOf(id) !== null };
     setPage({ id, open, why: why === 'check' || why === 'signin' ? why : 'page', phase: 'waiting', name: '', paused: false });
     // Only a new open changes the hand-off; its params arrive with it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -175,8 +190,12 @@ export function useSessionHandOff(args: {
 
   const looked = useCallback((tab: string) => {
     const h = now.current;
-    if (h && sessionDownloadOf(tab) === h.id && sessionTabOf(h.id) === tab) h.ask.looked();
-  }, []);
+    if (!h || sessionDownloadOf(tab) !== h.id || sessionTabOf(h.id) !== tab) return;
+    h.ask.looked();
+    // Refused again with the same words, the list has no change to tell: the next page load does.
+    const d = downloadRef.current;
+    if (h.taken && d?.id === h.id) onDownload(d);
+  }, [onDownload]);
 
   return useMemo(() => ({ page, looked, end, downloadRef, onDownload }), [page, looked, end, onDownload]);
 }

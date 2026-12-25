@@ -988,7 +988,10 @@ object PlaylistQueue {
     private val NOT_IN_MAGLEV = setOf("error", "gone")
 
     private fun batchExtra(q: JSONObject, qid: String, eid: String): Map<String, Any?> =
-        if (!q.optBoolean("batch")) emptyMap() else linkedMapOf("origin" to BatchRules.mark(qid, eid))
+        if (!q.optBoolean("batch")) emptyMap() else linkedMapOf<String, Any?>("origin" to BatchRules.mark(qid, eid)).apply {
+            // Links from a private tab: a download the site stops later is never asked with the normal session.
+            if (q.optBoolean("noSession", false)) put("privateTab", true)
+        }
 
     private fun folderOf(q: JSONObject): String? = q.optString("folder").ifEmpty { null }
 

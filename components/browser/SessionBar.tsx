@@ -32,7 +32,7 @@ export function SessionStrip({ page, privateOn }: { page: SessionPage; privateOn
       <PixelIcon name={good ? 'check' : bad ? 'warning' : 'download'} size={20} color={good ? colors.success : bad ? colors.danger : colors.textMuted} />
       <View style={styles.stripText}>
         <Text style={styles.line}>{stripText(page)}</Text>
-        {privateOn && page.phase === 'waiting' && page.why === 'signin' ? <Text style={styles.quiet}>{signInCopy.tabNotPrivate}</Text> : null}
+        {privateOn && page.phase === 'waiting' ? <Text style={styles.quiet}>{signInCopy.tabNotPrivate}</Text> : null}
       </View>
     </View>
   );

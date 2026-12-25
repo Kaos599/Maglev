@@ -60,9 +60,12 @@ interface Item extends Omit<DownloadSnapshot, 'downLimitBps'> {
   sawChanged: boolean;
   needsRestart: boolean;
   privateTab?: boolean;
-  /** The session last tried on a stopped link, and how many were (PassedCheck.tla: three at most). */
+  /** What the site got of the session it last said no to, and its noes (PassedCheck.tla: three at most). */
   sessionUsed?: string;
   sessionTries?: number;
+  /** The open of the page that asked last, and whether it may ask once more because the page was opened again. */
+  sessionOpen?: string;
+  sessionMore?: boolean;
   /** Milliseconds spent in `downloading`. The seconds, finish time and byte counts live on the snapshot fields. */
   activeMs: number;
 }
@@ -433,13 +436,28 @@ export class MockDownloads {
     const i = this.items.get(id);
     if (!i) return fail('NOT_FOUND', "That download isn't in your list");
     const h = options.headers ?? {};
-    const session = JSON.stringify([h.Cookie ?? '', h.Cookies ?? [], h['User-Agent'] ?? '']);
-    if (sessionWaitOf(i) !== 'open' || session === i.sessionUsed) return fail('INVALID_STATE', "This download can't be asked again with that session");
-    i.sessionUsed = session;
-    i.sessionTries = (i.sessionTries ?? 0) + 1;
-    this.hooks.changed();
+    // Only the cookies the link's own site gets make a session.
+    const host = /^https?:\/\/([^/:?#]+)/i.exec(i.url)?.[1].toLowerCase() ?? '';
+    const own = (h.Cookies ?? []).filter((c) => host === c.host || (!c.hostOnly && host.endsWith(`.${c.host}`)));
+    const session = JSON.stringify([h.Cookie ?? '', own, h['User-Agent'] ?? '']);
+    const wait = sessionWaitOf(i);
+    if (wait && options.sessionOpen && options.sessionOpen !== i.sessionOpen) {
+      i.sessionMore = i.sessionOpen !== undefined || (i.sessionTries ?? 0) > 0;
+      i.sessionOpen = options.sessionOpen;
+    }
+    const changed = session !== i.sessionUsed;
+    if (!wait || !(wait === 'over' ? changed && i.sessionMore : changed || i.sessionMore)) {
+      return fail('INVALID_STATE', "This download can't be asked again with that session");
+    }
     const f = i.probeFail;
-    if (f && !session.includes('passed')) return fail(f.code, f.message, f.httpStatus !== undefined ? { httpStatus: f.httpStatus } : {});
+    const passed = !f || session.includes('passed');
+    if (!passed) {
+      i.sessionUsed = session;
+      if (!i.sessionMore) i.sessionTries = (i.sessionTries ?? 0) + 1;
+    }
+    i.sessionMore = false;
+    this.hooks.changed();
+    if (f && !passed) return fail(f.code, f.message, f.httpStatus !== undefined ? { httpStatus: f.httpStatus } : {});
     i.probeFail = null;
     i.sessionTries = 0;
     i.error = null;

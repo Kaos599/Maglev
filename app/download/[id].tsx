@@ -58,7 +58,7 @@ import { reasonsForItem } from '../../utils/blocks/reasons';
 import { afterSheetCloses } from '../../components/browser/FloatingSheet';
 import { dismissClip } from '../../utils/prefs/clipboard';
 import { openBrowser } from '../../utils/browser/openBrowser';
-import { sessionOpen } from '../../utils/browser/sessionHandOff';
+import { sessionOpen, sessionOver, sessionPage, sessionWhy } from '../../utils/browser/sessionHandOff';
 import { RELINK, advanceSlow, canOpenPageForLink, canUpdateLink, changeHeldReason, relinkOutcome, SLOW_MS } from '../../components/transfers/relink';
 import { ChangeLinkSheet } from '../../components/transfers/ChangeLinkSheet';
 import { ExistingDownloadSheet } from '../../components/detail/ExistingFilesSheet';
@@ -319,9 +319,12 @@ export default function DownloadScreen() {
   }, [d, choice, actions]);
 
   // Get a new link from the page: the browser opens it in a new tab and offers the found file for this download.
+  // After the site's last no it also lets the download try once more with the session you have there now.
   const linkFromPage = useCallback(() => {
-    if (!d?.pageUrl) return;
-    openBrowser(router, { url: d.pageUrl, newTab: true, relink: d.id, relinkResume: resumeAfter });
+    if (!d) return;
+    const url = d.pageUrl || (sessionOver(d) ? sessionPage(d) : null);
+    if (!url) return;
+    openBrowser(router, { url, newTab: true, relink: d.id, relinkResume: resumeAfter, ...(sessionOver(d) ? { session: sessionWhy(d) } : {}) });
     // The browser runs it again after, so this page does not.
     setResumeAfter(false);
     setLinkOpen(false);
@@ -449,7 +452,7 @@ export default function DownloadScreen() {
   const privateLink = !!(d.secretLink || d.debridJobId);
   const canChange = !problem && !privateLink && canUpdateLink(d);
   const showSlow = slow && d.state === 'downloading' && canChange;
-  const fromPage = canOpenPageForLink(d);
+  const fromPage = canOpenPageForLink(d) || (sessionOver(d) && sessionPage(d) !== null);
   // A download that failed before its first byte has no file or folder contents to open.
   const noFile = (d.state === 'error' || d.state === 'needs_link') && d.downloaded <= 0;
   const host = sourceHost(d.urlDisplay);
