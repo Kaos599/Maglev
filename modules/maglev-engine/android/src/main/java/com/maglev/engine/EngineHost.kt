@@ -5805,7 +5805,8 @@ object EngineHost {
                     }
                     reservation = copying.reserveCleanup(null, paths, awaitWork = key)
                         ?: return@changeRows cleanupBusy()
-                    if (deleteFiles && !onlyUnfinished && c != null) {                        val saved = listOfNotNull(StorageManager.movedTo(c, key), StorageManager.copiedUri(c, key)?.let {
+                    if (deleteFiles && !onlyUnfinished && c != null) {
+                        val saved = listOfNotNull(StorageManager.movedTo(c, key), StorageManager.copiedUri(c, key)?.let {
                             SafStorageManager.documentToPosixPath(Uri.parse(it), android.os.Environment.getExternalStorageDirectory().absolutePath)
                         })
                         deleteFiles = filesInUse(id, saved, savedElsewhere(id)).isEmpty()
