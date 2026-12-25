@@ -53,13 +53,13 @@ check('placement is laid out left to right in every language, the side mirrored 
 check('the found-files note shows with the button turned off too', /\{hint && rest && placed && !dragging \?/.test(fb) && /const placed = showButton \? ready : !!rest;/.test(fb) && /const startDrag = useCallback\(/.test(fb) && /const dropped = useCallback\(/.test(fb) && !/hint && showButton/.test(fb));
 check('screen readers can open and move it', /name: 'activate'/.test(fb) && /name: 'moveSide'/.test(fb) && /accessibilityRole="button"/.test(fb));
 check('the screen reader hint only says how to open the list; moves are actions (side, up, down) that announce the result', !/drag|long-press/i.test(read('constants/copy.ts').match(/buttonHint: '[^']*'/)[0]) && /name: 'moveUp'/.test(fb) && /name: 'moveDown'/.test(fb) && /buttonMovedVertical\(/.test(fb) && /announceForAccessibility\(foundTray\.buttonMoved\(/.test(fb));
-check('a keyboard reaches the button once, with a focus ring, and Enter opens the list', /focusable\s+onClick=\{onOpen\}/.test(fb) && /useFocusRing\(\{ borderRadius: radius\.md \}\)/.test(fb) && /onFocus=\{ring\.onFocus\}/.test(fb) && /onBlur=\{ring\.onBlur\}/.test(fb) && /styles\.holder, ring\.focusStyle/.test(fb));
+check('a keyboard reaches the button once, with a focus ring, and Enter opens the list', /focusable\s+onClick=\{onOpen\}/.test(fb) && /useFocusRing\(\{ borderRadius: ROUND \}\)/.test(fb) && /onFocus=\{ring\.onFocus\}/.test(fb) && /onBlur=\{ring\.onBlur\}/.test(fb) && /styles\.holder, ring\.focusStyle/.test(fb));
 check('a screen reader gets one element: the holder has the name, the sign and the number inside are hidden', /<View\s+collapsable=\{false\}\s+pointerEvents="box-only"\s+accessible\s/.test(fb) && (fb.match(/<View importantForAccessibility="no-hide-descendants" accessibilityElementsHidden /g) || []).length === 2);
 check('the button is a 48 dp icon with no words, no hex and no shadow', /const FACE = 48;/.test(fb) && /holder: \{ width: FACE, height: FACE/.test(fb) && !/<Button\b/.test(fb) && !HEX.test(fb) && !/shadow|elevation/.test(fb));
 check('the sign and its colour come from one table', /<PixelIcon name=\{FOUND_SIGNS\[sign\]\.icon\} size=\{24\} color=\{colors\[FOUND_SIGNS\[sign\]\.color\]\} \/>/.test(fb) && /const sign = foundSign\(counts, found\);/.test(fb));
 {
   // The number stands over the corner, and its bottom edge never moves down.
-  const tag = fb.match(/const TAG = \{ height: (\d+), bottom: (\d+), side: (\d+), step: (\d+) \}/).slice(1).map(Number);
+  const tag = fb.match(/const TAG = \{ height: (\d+), bottom: (\d+), side: (\d+) \}/).slice(1).map(Number);
   const max = Number(fb.match(/const TAG_MAX_SCALE = ([\d.]+);/)[1]);
   const icons = read('components/icons.generated.ts');
   // The highest point of an icon's path. The icons use straight lines only.
@@ -81,7 +81,8 @@ check('the sign and its colour come from one table', /<PixelIcon name=\{FOUND_SI
   check('the "Blocking is off" note clears the button and its number at any text size', /bottom: spacing\.md \+ foundButtonHeight \+ spacing\.sm/.test(scr) && /const foundButtonHeight = useFoundButtonHeight\(\);/.test(scr) && !/visitNote: \{[^}]*bottom/.test(scr));
   check('the line height of the number is scaled once, by the phone', /lineHeight: TAG\.height/.test(fb) && !/lineHeight: height/.test(fb));
   check('"99+" at the largest size still fits the button and its margin', 3 * 0.66 * 12 * max + 10 <= 48 + tag[2]);
-  check('stepped corners are two crossed bars of the accent, so they fit any width', /tagWide: \{ position: 'absolute', left: 0, right: 0, top: TAG\.step, bottom: TAG\.step, backgroundColor: c\.accent \}/.test(fb) && /tagTall: \{ position: 'absolute', left: TAG\.step, right: TAG\.step, top: 0, bottom: 0, backgroundColor: c\.accent \}/.test(fb));
+  const styleOf = (name) => fb.match(new RegExp(`\\n    ${name}: \\{([^\\n]*)\\}`))[1];
+  check('a plain round button and a plain round grey number: no outline, no ring, no accent', ['face', 'tag', 'tagTint', 'lifted'].every((n) => !/border(Width|Color)|outline/.test(styleOf(n))) && ['face', 'tag', 'tagTint', 'tagText'].every((n) => !/accent/i.test(styleOf(n))) && /borderRadius: ROUND/.test(styleOf('face')) && /borderRadius: ROUND/.test(styleOf('tag')) && /backgroundColor: c\.surfaceRaised/.test(styleOf('tag')) && /backgroundColor: alpha\(c\.text, 0\.16\)/.test(styleOf('tagTint')) && /color: c\.text,/.test(styleOf('tagText')));
   check('the line shows only a known percent', /if \(percent === null\) return null;/.test(fb) && /sign === 'downloading' \? <ProgressLine/.test(fb));
 }
 check('the setting row exists in Found files', /prefs\.showFilesButton/.test(read('app/settings/browser-more.tsx')));
