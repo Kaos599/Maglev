@@ -1049,7 +1049,10 @@ def download(p, res, server, what, make, seconds):
         add_to_queue(p, server, jobs)
         for job in jobs:
             job.reset()
-        p.action('press', {'button': 'Start all'})
+        # The dump lists a row as soon as the engine has it, the screen a moment later, and Start all starts what the screen
+        # shows. So it is pressed by the label that counts every file, which is there once the last one is.
+        label = 'Start all %d downloads that have not started' % len(jobs)
+        p.wait(lambda: p.action('press', {'button': label}, must=False).get('ok'), 60, 'button ' + label)
     end = time.monotonic() + seconds
     while True:
         mine = [r for r in rows(p) if r['id'] not in known]
@@ -1058,7 +1061,9 @@ def download(p, res, server, what, make, seconds):
             break
         failed = [r for r in mine if r.get('errorCode') or r.get('state') in ('failed', 'error')]
         if failed or time.monotonic() > end:
-            res.fail('%s did not finish: %s' % (what, lane.brief(failed[0]) if failed else '%d of %d rows after %d s' % (len(mine), len(jobs), seconds)))
+            open_rows = [r for r in mine if r.get('state') != 'finished']
+            res.fail('%s did not finish: %s' % (what, lane.brief(failed[0]) if failed else '%d of %d finished after %d s, the first that did not: %s'
+                                                % (len(mine) - len(open_rows), len(jobs), seconds, lane.brief(open_rows[0]) if open_rows else 'not in the list')))
             p.shot('%s %s' % (res.build, what))
             clear_transfers(p)
             return
