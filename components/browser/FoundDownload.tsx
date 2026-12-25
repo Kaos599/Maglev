@@ -295,7 +295,7 @@ export function FoundDownloadSheet({
     startedRef.current = true;
     // A closed or re-probed sheet bumps the token and resets the ref itself, so a stale start must leave both alone.
     const mine = token.current;
-    const visit = visitOf(getBrowserPrefs().privateBrowsing);
+    const visit = visitOf(t.isPrivate || getBrowserPrefs().privateBrowsing);
     setQueuedAdd(queued);
     setPhase('adding');
     setMessage(null);

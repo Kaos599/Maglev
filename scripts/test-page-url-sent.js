@@ -119,6 +119,8 @@ check('empty, undefined, about: and file: are not sent', ['', undefined, null, '
     check('a private batch that is still adding when the session ends leaves no page behind, also in the next session', !(await noted(() => marks.visitOf(true), marks.forgetStartedPages)));
     prefs.privateBrowsing = false;
     check('nor does a Retry of its files once private browsing is off', !(await noted(() => marks.visitOf(true))));
+    check('nor does a file of a private page that stayed open after private browsing was turned off',
+      /const visit = visitOf\(t\.isPrivate \|\| getBrowserPrefs\(\)\.privateBrowsing\);/.test(read('components/browser/FoundDownload.tsx')) && /const visit = visitOf\(it\.private === true \|\| getBrowserPrefs\(\)\.privateBrowsing\);/.test(read('components/browser/StreamSheet.tsx')) && marks.visitOf(true) === 0);
     check('and with the batch\'s mark, when it has one', own.origin === 'files:1:a' && !('origin' in none));
     check('the browser gives the batch its page', /page: \{ url: page\?\.url, /.test(browser) && /startBatchFile\(deps, plan, item, /.test(browser));
   }

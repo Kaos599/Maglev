@@ -233,7 +233,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
     startedRef.current = true;
     // A closed or re-probed sheet bumps the token and resets the ref itself, so a stale start must leave both alone.
     const mine = token.current;
-    const visit = visitOf(getBrowserPrefs().privateBrowsing);
+    const visit = visitOf(it.private === true || getBrowserPrefs().privateBrowsing);
     const noteAdded = onAdded ?? ((id: string) => noteStarted(id, pageUrl || it.pageUrl, visit));
     setQueuedAdd(queued);
     setPhase('adding');
