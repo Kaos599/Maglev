@@ -467,11 +467,14 @@ class MaglevEngineModule : Module() {
         AsyncFunction("pause") { id: String, promise: Promise ->
             engine(promise) { EngineHost.pauseTorrent(id) }
         }
+        // One that waits for its folder is looked at file by file first, so that runs beside Pause and the detail page.
         AsyncFunction("resume") { id: String, promise: Promise ->
-            engine(promise) { EngineHost.resumeTorrent(id) }
+            if (com.maglev.engine.service.StorageHealthDriver.waitsForFolder(id)) io(promise) { EngineHost.resumeTorrent(id) }
+            else engine(promise) { EngineHost.resumeTorrent(id) }
         }
         AsyncFunction("resumeAnyway") { id: String, promise: Promise ->
-            engine(promise) { EngineHost.resumeAnyway(id) }
+            if (com.maglev.engine.service.StorageHealthDriver.waitsForFolder(id)) io(promise) { EngineHost.resumeAnyway(id) }
+            else engine(promise) { EngineHost.resumeAnyway(id) }
         }
         AsyncFunction("recheck") { id: String, promise: Promise ->
             io(promise) { EngineHost.recheckTorrent(id) }
