@@ -88,9 +88,15 @@ impl Fixture {
         socket
     }
 
+    /// The record on disk once a pause has saved where it stopped: it does that after `pause` returned.
+    fn saved(&self) -> Sidecar {
+        super::super::tests::stop_saved(&self.downloads, ID);
+        Sidecar::load(&sidecar_path(&self.dir, NAME)).unwrap()
+    }
+
     fn assert_partial(&self) {
         let bytes = std::fs::read(part_path(&self.dir, NAME)).unwrap();
-        let saved = Sidecar::load(&sidecar_path(&self.dir, NAME)).unwrap().resume_offset();
+        let saved = self.saved().resume_offset();
         let held = self.downloads.update(ID, |r, _| r.held).unwrap();
         assert_eq!((bytes.as_slice(), saved, held), (PART, PART.len() as u64, PART.len() as u64));
     }
@@ -161,7 +167,7 @@ async fn broken_replacement_resumes_from_bytes_delivered_on_the_first_get() {
         assert!(retry.contains(&format!("\r\nrange: {range}\r\n")), "{retry}");
         fixture.downloads.pause(ID).unwrap();
         let bytes = std::fs::read(part_path(&fixture.dir, NAME)).unwrap();
-        let side = Sidecar::load(&sidecar_path(&fixture.dir, NAME)).unwrap();
+        let side = fixture.saved();
         assert_eq!((&bytes[..5], side.resume_offset()), (&BODY[..5], 5));
     }
 }
@@ -193,7 +199,7 @@ async fn stopping_while_first_byte_is_delayed_keeps_the_partial() {
             let _ = tokio::time::timeout(Duration::from_secs(2), socket.read_to_end(&mut received))
                 .await.expect("stopped transfer should close its response");
             let bytes = std::fs::read(part_path(&fixture.dir, NAME)).unwrap();
-            let side = Sidecar::load(&sidecar_path(&fixture.dir, NAME)).unwrap();
+            let side = fixture.saved();
             assert_eq!((bytes.as_slice(), side.resume_offset()), (PART, PART.len() as u64));
         }
     }
@@ -298,7 +304,7 @@ async fn tight_space_counts_only_the_committed_prefix() {
         if free == 3 {
             assert_eq!(fixture.downloads.state_of(ID), Some(State::Paused(PauseReason::Storage)));
             assert_eq!(&std::fs::read(&part).unwrap()[..4], PART);
-            assert_eq!(Sidecar::load(&sidecar_path(&fixture.dir, NAME)).unwrap().resume_offset(), 4);
+            assert_eq!(fixture.saved().resume_offset(), 4);
         } else {
             assert_eq!(fixture.downloads.state_of(ID), Some(State::Finished));
             assert_eq!(std::fs::read(final_path(&fixture.dir, NAME)).unwrap(), BODY);
@@ -368,7 +374,7 @@ async fn pause_after_publish_stops_buffered_writes() {
     let _finished = tokio::time::timeout(Duration::from_secs(8), turn.lock()).await.unwrap();
     assert_eq!(fixture.downloads.state_of(ID), Some(State::Paused(PauseReason::User)));
     assert_eq!(std::fs::read(part_path(&fixture.dir, NAME)).unwrap(), b"orig\0\0\0\0");
-    assert_eq!(Sidecar::load(&sidecar_path(&fixture.dir, NAME)).unwrap().resume_offset(), 0);
+    assert_eq!(fixture.saved().resume_offset(), 0);
 }
 
 impl Fixture {
@@ -521,5 +527,5 @@ async fn pause_during_short_eof_checkpoint_keeps_the_written_prefix() {
     let _finished = tokio::time::timeout(Duration::from_secs(8), turn.lock()).await.unwrap();
     assert_eq!(fixture.downloads.state_of(ID), Some(State::Paused(PauseReason::User)));
     assert_eq!(fixture.downloads.update(ID, |rec, _| rec.held), Some(3));
-    assert_eq!(Sidecar::load(&sidecar_path(&fixture.dir, NAME)).unwrap().resume_offset(), 3);
+    assert_eq!(fixture.saved().resume_offset(), 3);
 }
