@@ -412,7 +412,11 @@ check('the APK carries the nine filter lists, eight fetched at build time, one c
   assert(floors.every((n) => n >= 200), `a quick fixes list under 200 rules is refused, got ${floors}`);
   const store = read(`${ENGINE}/android/src/main/java/com/maglev/engine/browser/filters/FilterStore.kt`);
   assert(/filterKeys \{ id -> FilterCatalog\.builtIn\(id\)\?\.fastRefresh != true \}/.test(store), 'deferredUpdate excludes fastRefresh lists');
-  assert(/jobKind = "quickFix"/.test(store) && /skipMissingDownloads/.test(store), 'quickFix jobKind and floorFallback download skip exist');
+  assert(/jobKind = "quickFix"/.test(store), 'the quick-fix check is a job of its own kind');
+  // After the APK's texts took over at start, the other lists that are on are fetched right away, as after any start:
+  // LIST_TRIES is what ends a loop of compiles that kill Maglev. Left out, their rows would say on, with nothing under it.
+  const live = (/private fun afterLiveLocked\(\) \{[\s\S]*?\n    \}\n/.exec(store) || [''])[0];
+  assert(/val missing = enabled - a\.have/.test(live) && (live.match(/idleLocked\(\)/g) || []).length === 1, 'every engine that goes live fetches the lists it misses');
   const worker = read(`${ENGINE}/android/src/main/java/com/maglev/engine/lists/ListsUpdateWorker.kt`);
   assert(/killedQuickFixRuns/.test(worker) && /UNIQUE_QUICK_FIX/.test(worker), 'quick-fix worker uses a separate kill counter and unique name');
   // Three days in a row: both ways a host says the copy in use is current end the wait of a held change, so one short
