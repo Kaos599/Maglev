@@ -160,7 +160,7 @@ fn settle_name(rec: &DlRecord) {
             let reserved = final_path(Path::new(&rec.folder), name);
             let made = reserved.symlink_metadata().and_then(|m| m.modified()).ok();
             if made.and_then(|at| at.duration_since(noted).ok()).is_some_and(|lead| lead <= NOTE_LEAD)
-                && !publication::drop_empty(&reserved)
+                && !publication::retire_empty(&reserved)
                 && crate::moves::is_reserved(&reserved)
             {
                 // Storage refused to delete it, so the note stays for the next try.
@@ -781,6 +781,33 @@ mod tests {
             assert_eq!(left_in(&folder), ["report (1).bin", "report.bin"], "{case}");
             std::fs::remove_dir_all(folder).unwrap();
         }
+    }
+
+    #[test]
+    fn the_empty_file_counts_as_maglevs_for_two_seconds_after_the_note() {
+        use std::time::{Duration, SystemTime};
+        let (folder, rec) = record("note-lead");
+        let (note, reserved) = (name_note(&rec).unwrap(), folder.join("report.bin"));
+        let noted = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        let set_time = |path: &Path, at: SystemTime| {
+            std::fs::OpenOptions::new().write(true).open(path).unwrap().set_modified(at).unwrap();
+        };
+        for (at, goes) in [
+            (noted - Duration::from_millis(100), false),
+            (noted, true),
+            (noted + Duration::from_secs(2), true),
+            (noted + Duration::from_millis(2_100), false),
+        ] {
+            std::fs::write(&note, "report.bin\n").unwrap();
+            std::fs::write(&reserved, b"").unwrap();
+            set_time(&note, noted);
+            set_time(&reserved, at);
+            settle_name(&rec);
+            assert_eq!(!reserved.exists(), goes, "{at:?} {noted:?}");
+            assert!(!note.exists());
+            let _ = std::fs::remove_file(&reserved);
+        }
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]
