@@ -144,6 +144,21 @@ export async function guardedFetch(url: string, init: GuardedInit = {}): Promise
 }
 
 /**
+ * [guardedFetch] for a small text file (a list, a catalog). `text()` stops reading past [maxBytes] and ends the request; the
+ * file then reads as empty, which no caller takes for a valid one.
+ */
+export async function cappedTextFetch(url: string, init: GuardedInit, maxBytes: number): Promise<Pick<Response, 'ok' | 'status' | 'headers' | 'text'>> {
+  const request = stoppable(init.signal ?? new AbortController().signal);
+  const res = await guardedFetch(url, { ...init, signal: request.signal });
+  return {
+    ok: res.ok,
+    status: res.status,
+    headers: res.headers,
+    text: async () => new TextDecoder().decode((await readCapped(res, maxBytes, request.stop)) ?? new Uint8Array()),
+  };
+}
+
+/**
  * A signal for one request: it aborts with the caller's `signal`, and on `stop()`. A reader that gives up on a body uses
  * `stop`, because canceling only the stream leaves Android's request open until the server sends something more.
  */

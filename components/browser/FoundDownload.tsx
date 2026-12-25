@@ -23,7 +23,7 @@ import { pageUrlOption } from './pageUrlOption';
 import { getBrowserPrefs } from '../../utils/prefs/browser';
 import { browserTag, statsOption } from '../../utils/stats/tag';
 import { foundMediaType, playlistKind, preferredFoundFileName } from './defaultName';
-import { isInstaller } from './foundFilter';
+import { warnsInstaller } from './foundFilter';
 import { RELINK, looksLikeSameFile, relinkOutcome } from '../transfers/relink';
 import { RelinkChoice } from '../transfers/RelinkChoice';
 import { partsSegments } from '../../utils/prefs/linkDownloads';
@@ -184,7 +184,7 @@ export function FoundDownloadSheet({
   const size = probe?.size ?? t?.size ?? null;
   const effectiveName = (name.trim() || probe?.name || t?.name || '').trim();
   // The check can learn the real name later than the browser did.
-  const installer = t?.installer === true || [probe?.name, effectiveName].some((n) => !!n && isInstaller({ ext: null, name: n }));
+  const installer = warnsInstaller(t?.installer, [probe?.name, effectiveName]);
   const sortEnabled = settings.storage.sortByType.enabled;
   const sortFolders = settings.storage.sortByType.folders;
 
@@ -235,7 +235,7 @@ export function FoundDownloadSheet({
       if (!restart && relink.resume && d.state === 'paused') void resumeDownload(d.id);
       onClose();
       onRelinkDone?.(true);
-      afterSheetCloses(() => showNotice({ message: RELINK.updated, actionLabel: foundTray.view, onAction: () => onView?.(d.id) }, 5000));
+      afterSheetCloses(() => showNotice({ message: RELINK.updated, actionLabel: foundTray.view, onAction: () => onView?.(d.id), brief: true }));
       return;
     }
     haptic('fail');
@@ -288,8 +288,8 @@ export function FoundDownloadSheet({
         save.remember();
         // Close first: the sheet is a Modal (its own window), so a notice raised while it is still up is hidden under it.
         onClose();
-        if (queued) afterSheetCloses(() => showNotice({ message: queueCopy.added, actionLabel: foundTray.view, onAction: () => onView?.(res.id) }, 5000));
-        else afterSheetCloses(() => showNotice({ message: notices.browser.addedToTransfers, actionLabel: foundTray.view, onAction: () => onView?.(res.id) }, 5000));
+        if (queued) afterSheetCloses(() => showNotice({ message: queueCopy.added, actionLabel: foundTray.view, onAction: () => onView?.(res.id), brief: true, added: true }));
+        else afterSheetCloses(() => showNotice({ message: notices.browser.addedToTransfers, actionLabel: foundTray.view, onAction: () => onView?.(res.id), brief: true, added: true }));
         return;
       }
       if (res.code === 'DUPLICATE') {

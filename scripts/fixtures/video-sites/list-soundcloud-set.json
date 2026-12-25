@@ -1,0 +1,43 @@
+{
+  "album": "Night Set",
+  "album_artist": "Example Artist",
+  "album_type": "album",
+  "uploader": "Example Artist",
+  "uploader_id": "77",
+  "uploader_url": "https://soundcloud.com/example-artist",
+  "thumbnails": null,
+  "id": "1234567",
+  "title": "Night Set",
+  "_type": "playlist",
+  "entries": [
+    {
+      "album": "Night Set",
+      "album_artist": "Example Artist",
+      "album_type": "album",
+      "ie_key": "Soundcloud",
+      "id": "111222333",
+      "_type": "url_transparent",
+      "url": "https://soundcloud.com/example-artist/first-light"
+    },
+    {
+      "album": "Night Set",
+      "album_artist": "Example Artist",
+      "album_type": "album",
+      "ie_key": "Soundcloud",
+      "id": "111222334",
+      "_type": "url_transparent",
+      "url": "https://api-v2.soundcloud.com/tracks/111222334"
+    }
+  ],
+  "webpage_url": "https://soundcloud.com/example-artist/sets/night-set",
+  "original_url": "https://soundcloud.com/example-artist/sets/night-set",
+  "webpage_url_basename": "night-set",
+  "webpage_url_domain": "soundcloud.com",
+  "extractor": "soundcloud:set",
+  "extractor_key": "SoundcloudSet",
+  "release_year": null,
+  "album_artists": [
+    "Example Artist"
+  ],
+  "playlist_count": 2
+}

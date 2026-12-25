@@ -1,6 +1,6 @@
 // The first screens of the store set: Transfers, Add a link (quality), Search, the browser's found-files tray,
 // the subtitle sheet and Feeds (website only). Layout numbers name the component they come from.
-import { copy, format, rates, subs, hardening, transfers, downloadCopy, cardIcon, speedHold, icon, inline, inlineKey, asset, markSvg, colors } from '../lib/app.mjs';
+import { copy, format, rates, subs, transfers, downloadCopy, cardIcon, speedHold, icon, inline, inlineKey, asset, markSvg, colors } from '../lib/app.mjs';
 import { statusBar, gesture, tabs, header, esc, alpha, VIEW_W } from '../lib/page.mjs';
 
 const { formatBytes, sizeLabel } = format;
@@ -189,10 +189,9 @@ export function browserScreen(D) {
   const b = D.browser;
   return {
     css: `${BROWSER_BAR_CSS}${WEB_CSS}
-.overlay{position:absolute;left:12px;right:12px;bottom:12px;display:flex;justify-content:flex-end;z-index:5}
-.hint{position:absolute;right:12px;bottom:64px;max-width:80%;padding:8px 12px;border-radius:10px;border:1px solid var(--border);background:var(--surface);font-size:12px;line-height:16px;color:var(--muted);z-index:5}`,
+.overlay{position:absolute;left:12px;right:12px;bottom:12px;display:flex;justify-content:flex-end;z-index:5}`,
     body: `${statusBar()}${browserBar(b.host, b.tabs)}<div class=pbody>${webPage(b)}
-<div class=hint>${hardening.foundHintText(b.found)}</div><div class=overlay><div class="btn sec">${icon('file', 20)}<span>${inline('app/browser.tsx', 'Files · ')}${b.found}</span></div></div></div>${tabs('browse')}${gesture()}`,
+<div class=overlay><div class="btn sec">${icon('file', 20)}<span>${inline('app/browser.tsx', 'Files · ')}${b.found}</span></div></div></div>${tabs('browse')}${gesture()}`,
   };
 }
 

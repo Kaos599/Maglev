@@ -10,7 +10,8 @@ import android.util.Log
 import com.maglev.engine.NativeCore
 import org.json.JSONObject
 import java.security.InvalidKeyException
-import java.security.KeyStore
+import java.security.KeyStoreException
+import java.security.UnrecoverableKeyException
 import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -35,11 +36,18 @@ import javax.crypto.spec.GCMParameterSpec
  * failed to open for a moment then is not lost: its download waits, the store keeps the link while it does, and [sync]
  * gives it back once it opens.
  *
+ * While such a link waits under a key that can't be read, a new link is sealed with a second key ([SPARE_ALIAS]): the
+ * first key may only be failing for now, so it is never replaced, and saving never stops because of it.
+ *
  * Links are never logged, and never leave this store except to Rust.
  */
 object KeptLinkStore {
     private const val TAG = "MaglevKeptLinks"
     private const val ALIAS = "maglev_links"
+    private const val SPARE_ALIAS = "maglev_links_2"
+
+    /** Starts a link sealed with [SPARE_ALIAS]. Not a base64 character, so no link sealed with [ALIAS] starts this way. */
+    private const val SPARE_MARK = "2:"
     private const val PREFS = "maglev_links"
     private const val ANDROID_KEYSTORE = "AndroidKeyStore"
     private const val TRANSFORM = "AES/GCM/NoPadding"
@@ -57,11 +65,14 @@ object KeptLinkStore {
 
     private fun prefs(c: Context) = c.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    private fun secretKey(c: Context): SecretKey =
-        KeystoreKey.obtain(ALIAS, prefs(c).all.keys.any { it.startsWith(LINK_PREFIX) }) {
+    private fun isSpare(packed: Any?) = packed is String && packed.startsWith(SPARE_MARK)
+
+    private fun secretKey(c: Context, spare: Boolean): SecretKey {
+        val alias = if (spare) SPARE_ALIAS else ALIAS
+        return KeystoreKey.obtain(alias, prefs(c).all.any { (k, v) -> k.startsWith(LINK_PREFIX) && isSpare(v) == spare }) {
             val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
             gen.init(
-                KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
                     .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
                     .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
                     .setKeySize(256)
@@ -69,6 +80,7 @@ object KeptLinkStore {
             )
             gen.generateKey()
         }
+    }
 
     /** iv (12 bytes) followed by the ciphertext, base64 without wrapping. */
     private fun encrypt(key: SecretKey, plain: String): String {
@@ -104,6 +116,17 @@ object KeptLinkStore {
         }
     }
 
+    /** Opens stored links, each with the key it was sealed with. A key that can't be read now leaves its links for later. */
+    private class Opener(private val c: Context) {
+        private val keys = mutableMapOf<Boolean, SecretKey?>()
+
+        fun open(packed: String): Open {
+            val spare = isSpare(packed)
+            if (spare !in keys) keys[spare] = try { secretKey(c, spare) } catch (_: Exception) { null }
+            return decrypt(keys[spare] ?: return Open.Later, packed.removePrefix(SPARE_MARK))
+        }
+    }
+
     /**
      * Every link that opens, by download id. A Keystore that fails for a moment gets a second try 300 ms later, like the
      * debrid keys; a link that still doesn't open is left out, and its download waits for the link again.
@@ -113,20 +136,16 @@ object KeptLinkStore {
         if (saved.isEmpty()) return emptyMap()
         val out = linkedMapOf<String, String>()
         for (attempt in 0..1) {
-            val key = try { secretKey(c) } catch (_: Exception) { null }
+            val opener = Opener(c)
             var later = false
-            if (key != null) {
-                for ((k, v) in saved) {
-                    val id = k.removePrefix(LINK_PREFIX)
-                    if (out.containsKey(id) || v !is String) continue
-                    when (val o = decrypt(key, v)) {
-                        is Open.Link -> out[id] = o.plain
-                        Open.Later -> later = true
-                        Open.Dead -> {}
-                    }
+            for ((k, v) in saved) {
+                val id = k.removePrefix(LINK_PREFIX)
+                if (out.containsKey(id) || v !is String) continue
+                when (val o = opener.open(v)) {
+                    is Open.Link -> out[id] = o.plain
+                    Open.Later -> later = true
+                    Open.Dead -> {}
                 }
-            } else {
-                later = true
             }
             if (!later || attempt == 1) break
             Thread.sleep(300)
@@ -239,11 +258,11 @@ object KeptLinkStore {
         val p = prefs(c)
         val due = waiting.filter { it !in givenBack && p.contains(LINK_PREFIX + it) && retry[it]?.due(now) != false }
         if (due.isEmpty()) return
-        val key = try { secretKey(c) } catch (_: Exception) { return keystore.failed(now) }
+        val opener = Opener(c)
         var later = false
         for (id in due) {
             val packed = p.getString(LINK_PREFIX + id, null) ?: continue
-            when (val o = decrypt(key, packed)) {
+            when (val o = opener.open(packed)) {
                 is Open.Link -> {
                     givenBack += id
                     giveBack(id, o.plain)
@@ -256,8 +275,22 @@ object KeptLinkStore {
     }
 
     /**
+     * True and the spare key when the first key can't be read while a waiting download's link still needs it. It may be
+     * gone for good or only failing for now, which look the same, so that link stays and the first key is left alone.
+     */
+    private fun sealingKey(c: Context): Pair<Boolean, SecretKey> =
+        try {
+            false to secretKey(c, spare = false)
+        } catch (_: KeyStoreException) {
+            true to secretKey(c, spare = true)
+        } catch (_: UnrecoverableKeyException) {
+            true to secretKey(c, spare = true)
+        }
+
+    /**
      * Makes the store [links], plus what it holds for [keep] (downloads waiting for a link that may only have failed to
-     * open): new and changed links are written, every other one deleted. False when it failed.
+     * open): new and changed links are written, every other one deleted. With the first key unreadable, the links it
+     * sealed that Rust still holds are written again with the spare key. False when it failed.
      */
     private fun replaceAll(c: Context, links: Map<String, String>, keep: Set<String>): Boolean {
         try {
@@ -275,11 +308,13 @@ object KeptLinkStore {
             }
             val had = written ?: readAllLocked(c)
             val edit = p.edit()
-            var key: SecretKey? = null
-            for ((id, link) in links) {
-                if (had[id] == link && p.contains(LINK_PREFIX + id)) continue
-                val k = key ?: secretKey(c).also { key = it }
-                edit.putString(LINK_PREFIX + id, encrypt(k, link))
+            val changed = links.filter { (id, link) -> had[id] != link || !p.contains(LINK_PREFIX + id) }
+            if (changed.isNotEmpty()) {
+                val (spare, key) = sealingKey(c)
+                for ((id, link) in links) {
+                    if (id !in changed && (!spare || isSpare(p.getString(LINK_PREFIX + id, null)))) continue
+                    edit.putString(LINK_PREFIX + id, (if (spare) SPARE_MARK else "") + encrypt(key, link))
+                }
             }
             // commit, not apply: the poll runs off the main thread, and a link written late is a download that waits.
             if (!edit.commit()) {

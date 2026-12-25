@@ -110,6 +110,20 @@ export const notices = {
       `${toName(verb)} ${toName(done)}. Couldn't finish ${toName(failed)}.`,
     allFailed: (failed: string | number, verb: string | number) => `Couldn't ${toName(verb)} ${toName(failed)}.`,
   },
+  /** app/(tabs)/search.tsx */
+  search: {
+    noTracker: "The source didn't supply a tracker.",
+    insecureLink: "This link isn't secure, so Maglev won't download it.",
+    following: (title: string | number) => `Following ${toName(title)}.`,
+    alreadyFollowing: (title: string | number) => `Already following ${toName(title)}.`,
+  },
+  /** An add from Search or Feeds that didn't go through (utils/addErrorNotice.ts). */
+  addError: {
+    duplicate: 'Already in Transfers.',
+    badLink: 'That link is not a valid torrent.',
+    failed: "Couldn't add the torrent.",
+    tryAgain: 'Try again in a moment.',
+  },
   browser: {
     popup: 'Blocked a pop-up.',
     scheme: 'Blocked a link that opens another app.',
@@ -649,9 +663,12 @@ export const foundTray = {
   showHidden: (n: string | number) => `Show ${n} hidden small files`,
   hideAgain: 'Hide small files again',
   smallTag: 'Small file',
+  playing: 'Playing',
   countWithSmall: (n: string | number, small: string | number) => `${n} found on this page · ${small} small shown`,
   hideNow: (n: string | number) => `Hide ${n} small`,
   inTransfers: 'In Transfers',
+  /** A file of a batch that sits on a device the person has not allowed. A tap on the row offers to allow it. */
+  needsOk: (device: string) => `Needs your OK. It's on ${device}, a device on your network.`,
   view: 'View',
   downloading: (n: string | number) => `${n} downloading`,
   downloadingLabel: (text: string) => `${text}. Open Transfers`,
@@ -669,6 +686,12 @@ export const foundTray = {
   batchTitle: (n: string | number) => `Download ${n} files`,
   batchKnown: (size: string) => `${size} in total`,
   unknownSizes: (n: string | number) => (Number(n) === 1 ? '1 file has no known size, so it is not counted.' : `${n} files have no known size, so they are not counted.`),
+  nameField: (name: string | number) => `File name for ${name}`,
+  renameFile: (name: string | number) => `Rename ${name}`,
+  doneRenaming: 'Done renaming',
+  checking: 'Checking the files…',
+  startReady: 'Start is ready.',
+  unchecked: (n: string | number) => (Number(n) === 1 ? "Couldn't check 1 file. It may be an app." : `Couldn't check ${n} files. They may be apps.`),
   scanAgain: 'Scan again',
   scanAgainLabel: 'Forget this list and scan the page again',
   undo: 'Undo',
@@ -1089,7 +1112,6 @@ export const sortByTypeCopy = {
     sortedCopiedWhenDone: 'Sorted by type. Copied here when the download finishes.',
     torrentLargestDecides: (fileName: string) => `Sorted by type. The largest file you ticked decides: ${fileName}.`,
     pickedWhenItStarts: 'Folder: picked when it starts',
-    batchSaveTo: (root: string) => `Save to ${root}, each file in its type folder.`,
     unwritableFallback: (folderName: string, rootName: string) =>
       `The ${folderName} folder can't be used, so this goes to ${rootName}.`,
   },
@@ -1148,6 +1170,13 @@ export const backupCopy = {
   expired: (n: number) => (n === 1 ? "1 download couldn't be restored because its link expired" : `${n} downloads couldn't be restored because their links expired`),
   signInAgain: (name: string) => `Sign in again to ${name}`,
   openDebrid: 'Open Debrid services',
+  /** A key or login that the restore left out, and why. */
+  secretRemoved: {
+    assistantKey: "The Assistant's saved key was removed, because this backup uses another provider or address. Add a key in Settings › Assistant.",
+    proxyLogin: 'The proxy username and password were removed, because this backup uses another proxy address. Add them in Settings › Network › Advanced.',
+    proxyLoginNoProxy: "The proxy username and password were removed, because this backup doesn't use a proxy. To use one again, set it up in Settings › Network › Advanced.",
+    feedKey: 'Feeds with a private key in their link need that link again, because keys are never saved in a backup. In Feeds, remove each one and add it with its full link.',
+  },
   defaultFolder: (n: number) => `${n} saved to the default folder, because the old folder isn't on this phone`,
   sortFoldersReset: (defaults: string[]) =>
     defaults.length === 1
@@ -2060,6 +2089,8 @@ export const PLAYLIST_COPY = {
   back: 'Back',
   picked: (n: number, total: number) => `${n} of ${total} picked`,
   showingFirst: (shown: number, total: number) => `Showing the first ${shown} of ${total}`,
+  /** List entries the site gave no address for. The video card says the same (QuickShareText.noLinkLine). */
+  noLink: (n: number) => (n === 1 ? '1 video left out. The site gave no link to it.' : `${n} videos left out. The site gave no links to them.`),
   selectAll: 'Select all',
   clear: 'Clear',
   pickRange: 'Pick a range',
@@ -2130,6 +2161,7 @@ const PLAYLIST_SONGS_COPY = {
   title: 'Choose songs',
   reading: 'Reading the list…',
   readFailedTitle: "Couldn't read this list",
+  noLink: (n: number) => (n === 1 ? '1 song left out. The site gave no link to it.' : `${n} songs left out. The site gave no links to them.`),
   pickAtLeastOne: 'Pick at least one song',  download: (n: number) => `Download ${n} ${n === 1 ? 'song' : 'songs'}`,
   capNote: (limit: number, picked: number) =>
     `Only the first ${limit.toLocaleString('en-US')} of ${picked.toLocaleString('en-US')} songs are added at once. Pick the rest again afterwards.`,

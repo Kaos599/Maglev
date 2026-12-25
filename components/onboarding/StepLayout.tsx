@@ -38,7 +38,8 @@ function Chunk({ delay, style, children }: { delay: number; style?: StyleProp<Vi
       style={[
         style,
         { opacity: v },
-        reduce ? null : { transform: [{ translateY: v.interpolate({ inputRange: [0, 1], outputRange: [8, 0] }) }] },
+        // Reduce motion holds the rise at 0 and keeps it in the style: Android would hold a rise that had already begun.
+        { transform: [{ translateY: v.interpolate({ inputRange: [0, 1], outputRange: [reduce ? 0 : 8, 0] }) }] },
       ]}
     >
       {children}

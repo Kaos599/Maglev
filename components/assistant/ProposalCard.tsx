@@ -11,8 +11,9 @@ import { Shimmer } from './Shimmer';
 export interface ProposalCardProps {
   view: ProposalCardView;
   state: CardState;
-  onConfirm: () => void;
-  onDismiss: () => void;
+  /** Both get the card's own id, so one function serves every card. */
+  onConfirm: (cardId: string) => void;
+  onDismiss: (cardId: string) => void;
 }
 
 /**
@@ -55,7 +56,7 @@ export const ProposalCard = memo(function ProposalCard({ view, state, onConfirm,
 
   const onConfirmPress = () => {
     if (view.risky) setRiskyOpen(true);
-    else onConfirm();
+    else onConfirm(view.cardId);
   };
 
   return (
@@ -123,7 +124,7 @@ export const ProposalCard = memo(function ProposalCard({ view, state, onConfirm,
           disabled={working}
           onPress={onConfirmPress}
         />
-        <Button label={view.dismissLabel} variant="secondary" disabled={working} onPress={onDismiss} />
+        <Button label={view.dismissLabel} variant="secondary" disabled={working} onPress={() => onDismiss(view.cardId)} />
       </View>
 
       {/* Same copy as the risky-source confirmation in the Search tab. */}
@@ -135,7 +136,7 @@ export const ProposalCard = memo(function ProposalCard({ view, state, onConfirm,
               fullWidth
               onPress={() => {
                 setRiskyOpen(false);
-                onConfirm();
+                onConfirm(view.cardId);
               }}
             />
             <Button label="Cancel" variant="secondary" fullWidth onPress={() => setRiskyOpen(false)} />

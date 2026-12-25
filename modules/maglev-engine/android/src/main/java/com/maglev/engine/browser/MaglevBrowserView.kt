@@ -86,6 +86,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     // Event names are the property names; they must match Events(...) in MaglevEngineModule.
     private val onPage by EventDispatcher<Map<String, Any?>>()
     private val onFound by EventDispatcher<Map<String, Any?>>()
+    private val onPlayingMedia by EventDispatcher<Map<String, Any?>>()
     private val onBlockedCount by EventDispatcher<Map<String, Any?>>()
     private val onDownloadRequest by EventDispatcher<Map<String, Any?>>()
     private val onMagnet by EventDispatcher<Map<String, Any?>>()
@@ -124,6 +125,9 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     @Volatile private var streamFound = false
     // Per page load: the items StreamSniff added. A frame reports a playlist once, so Scan again puts these back.
     private val sniffed = ArrayList<FoundItem>()
+    private val playing = PlayingFrames<JavaScriptReplyProxy>()
+    private val playingRunnable = Runnable { tellPlaying() }
+    private var playingTold = 0L
     private val blockedPage = AtomicInteger(0)
     private val blockedTotal = AtomicInteger(0)
     // Per page load: blocked requests by host (hosts only, never a path or query), so the debug log can show whether
@@ -1666,6 +1670,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         frameScanners.clear()
         sniffers.clear()
         declarations.clear()
+        playing.clear()
         legacySniff = false
         try {
             w.stopLoading()
@@ -1825,6 +1830,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     private fun newNonce(): String {
         inspections.clear()
         declarations.clear()
+        playing.clear()
         documentId = java.util.UUID.randomUUID().toString()
         val n = java.util.UUID.randomUUID().toString().replace("-", "")
         nonce = n
@@ -1994,6 +2000,19 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         }
     }
 
+    /** Main thread. However many frames report, the tray redraws at most once per wait. */
+    private fun schedulePlaying() {
+        mainHandler.removeCallbacks(playingRunnable)
+        mainHandler.postAtTime(playingRunnable, playingTold + StreamSniff.PLAYING_WAIT_MS)
+    }
+
+    private fun tellPlaying() {
+        if (destroyed) return
+        val now = playing.change() ?: return
+        playingTold = SystemClock.uptimeMillis()
+        onPlayingMedia(mapOf("urls" to now.urls.toList(), "streams" to now.streams.toList(), "documentId" to documentId))
+    }
+
     private fun bindFrameScanners(rescan: Boolean = false) {
         if (destroyed || loadFailed || privateMode || pageForgotten || nonce.isEmpty()) return
         val message = if (rescan) "rescan:$nonce" else nonce
@@ -2126,12 +2145,14 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         }
     }
 
-    /** A playlist a frame fetched, found by its response type, or a player frame's blob: video. Main thread. */
+    /** A playlist a frame fetched, found by its response type, a player frame's blob: video, or active playback. Main thread. */
     private fun onSniffMessage(sender: WebView, data: String?, origin: Uri?, isMainFrame: Boolean, reply: JavaScriptReplyProxy) {
         if (destroyed || sender !== webView || pageForgotten || loadFailed) return
         if (data == """{"gone":true}""") {
             withdrawDeclarations(reply)
             sniffers.remove(reply)
+            playing.gone(reply)
+            schedulePlaying()
             return
         }
         if (data == """{"ready":true}""") {
@@ -2156,6 +2177,14 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             return
         }
         val m = StreamSniff.parse(data, documentId) ?: return
+        if (m.playing != null) {
+            // The page's own world gets no playback part, so there such a message is the page's own.
+            if (!legacySniff && reply in sniffers) {
+                playing.report(reply, m.playing)
+                schedulePlaying()
+            }
+            return
+        }
         if (m.blob) {
             if (mediaInspection && !privateMode && !privateDocument && inspections.size < 2 && inspections.add(reply)) {
                 if (active) syncInspections()

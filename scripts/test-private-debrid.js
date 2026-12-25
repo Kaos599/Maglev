@@ -54,6 +54,9 @@ async function main() {
   const host = fs.readFileSync(path.join(__dirname, '../native/maglev-core/src/debrid/host.rs'), 'utf8');
   const lookup = host.split('pub fn debrid_check(')[1].split('fn debrid_token(')[0];
   assert.match(lookup, /check_debrid_source\(source\)\?;[\s\S]*debrid_token[\s\S]*client\(\)\.look/);
+  // The key field sits on a sheet, so it takes the sunken fill every other sheet field uses.
+  const keySheet = fs.readFileSync(path.join(__dirname, '../components/settings/DebridAccountSheet.tsx'), 'utf8');
+  assert.match(keySheet.slice(keySheet.indexOf('<TextField'), keySheet.indexOf('returnKeyType="done"')), /\n\s+onSurface\n/, 'the debrid key field uses onSurface');
   console.log('private debrid guards: ok');
 }
 main().catch((error) => { console.error(error); process.exitCode = 1; });

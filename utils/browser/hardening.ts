@@ -145,4 +145,11 @@ export type FoundHintState = 'idle' | 'shown' | 'done';
 export const foundHintDue = (count: number, state: FoundHintState, trayOpen: boolean, loading = false): boolean =>
   count > 0 && state === 'idle' && !trayOpen && !loading;
 
+/**
+ * How the note is given. With the Files button on screen its count says the same thing to the eye, so the note is only
+ * spoken, for screen readers. With the button hidden it shows, unless Say when files are found is off.
+ */
+export const foundNote = (p: { showFilesButton: boolean; sayFilesFound: boolean }): 'spoken' | 'shown' | null =>
+  p.showFilesButton ? 'spoken' : p.sayFilesFound ? 'shown' : null;
+
 export const foundHintText = (count: number): string => `Maglev found ${count} ${count === 1 ? 'file' : 'files'} on this page`;

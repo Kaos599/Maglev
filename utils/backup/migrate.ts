@@ -13,6 +13,7 @@ import {
   PREF_KEY_LIST,
   buildMagnet,
   isPlainObject,
+  scrubPref,
   scrubSecrets,
   stripDeviceBound,
   type Backup,
@@ -136,16 +137,14 @@ function migrateBackup(raw: unknown): ParseResult {
   for (const key of PREF_KEY_LIST) {
     const value = prefsIn[key];
     if (value === undefined || value === null || typeof value !== 'object') continue;
-    prefs[key] = scrubSecrets(value);
+    prefs[key] = scrubPref(key, value);
   }
   const settings = isPlainObject(raw.settings) ? stripDeviceBound(migrateSettings(scrubSecrets(raw.settings))) : null;
   let resetSortFolders: Backup['resetSortFolders'];
-  if (
-    isPlainObject(raw.settings) &&
-    isPlainObject(raw.settings.storage) &&
-    raw.settings.storage.sortByType !== undefined
-  ) {
-    const res = sanitizeSortByType(raw.settings.storage.sortByType);
+  // The file holds settings in the store's { version, settings } envelope; migrateSettings opens it the same way.
+  const saved = isPlainObject(raw.settings) && isPlainObject(raw.settings.settings) ? raw.settings.settings : raw.settings;
+  if (isPlainObject(saved) && isPlainObject(saved.storage) && saved.storage.sortByType !== undefined) {
+    const res = sanitizeSortByType(saved.storage.sortByType);
     if (res.resetCategories.length > 0) resetSortFolders = res.resetCategories;
   }
 

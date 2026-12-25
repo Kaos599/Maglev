@@ -63,22 +63,67 @@ object StreamLinkRefresh {
         return Json.failure("NOT_FOUND", "The page doesn't hold a new link for this stream.")
     }
 
-    private val iframeRe = Regex("""<iframe[^>]+?src\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
-
     /**
      * Absolute http(s) addresses of the iframes in [html] whose site is one of [sites] (default: [base]'s), ordered
      * by [sites] so the player's own site comes first.
      */
-    fun iframeSources(html: String, base: String, sites: List<String> = emptyList()): List<String> {
+    fun iframeSources(html: CharSequence, base: String, sites: List<String> = emptyList()): List<String> {
         val baseUrl = try { URL(base) } catch (_: Exception) { return emptyList() }
         val wanted = sites.ifEmpty { listOf(baseUrl.host) }
-        return iframeRe.findAll(html).mapNotNull { m ->
+        return srcValues(html).mapNotNull { src ->
             try {
-                val u = URL(baseUrl, unescape(m.groupValues[1]).trim())
+                val u = URL(baseUrl, unescape(src).trim())
                 val rank = wanted.indexOfFirst { RegistrableHost.same(u.host, it) }
                 if ((u.protocol == "http" || u.protocol == "https") && rank >= 0) rank to u.toString() else null
             } catch (_: Exception) { null }
-        }.toList().sortedBy { it.first }.map { it.second }.distinct()
+        }.sortedBy { it.first }.map { it.second }.distinct()
+    }
+
+    /**
+     * The `src` values of the iframes written in [html], as `<iframe[^>]+?src\s*=\s*["']([^"']+)["']` finds them. Read by
+     * hand: that regex searches on from every `<iframe`, so a page full of unfinished ones is read over and over.
+     */
+    private fun srcValues(html: CharSequence): List<String> {
+        val out = ArrayList<String>()
+        var from = 0
+        while (true) {
+            val start = html.indexOf("<iframe", from, ignoreCase = true)
+            if (start < 0) break
+            // At least one character stands between the tag name and `src`, and none of them is `>`.
+            var at = start + "<iframe".length + 1
+            var value: IntRange? = null
+            while (at < html.length && html[at - 1] != '>') {
+                value = srcAt(html, at)
+                if (value != null) break
+                at++
+            }
+            // Where nothing was found, a tag starting before [at] would only try the same places again.
+            if (value == null) {
+                from = at
+            } else {
+                out.add(html.substring(value.first, value.last + 1))
+                from = value.last + 2
+            }
+        }
+        return out
+    }
+
+    /** Where the value stands when `src = "value"`, in either kind of quote, starts at [at]; else null. */
+    private fun srcAt(s: CharSequence, at: Int): IntRange? {
+        if (!s.startsWith("src", at, ignoreCase = true)) return null
+        var i = at + "src".length
+        fun skipSpaces() {
+            while (i < s.length && s[i].isWhitespace()) i++
+        }
+        fun isQuote(c: Char) = c == '"' || c == '\''
+        skipSpaces()
+        if (i >= s.length || s[i] != '=') return null
+        i++
+        skipSpaces()
+        if (i >= s.length || !isQuote(s[i])) return null
+        val start = ++i
+        while (i < s.length && !isQuote(s[i])) i++
+        return if (i > start && i < s.length) start until i else null
     }
 
     /** True for an address with no path beyond "/" and no query, such as a Referer cut down to its origin. */
@@ -188,37 +233,39 @@ object StreamLinkRefresh {
  * The payload is the real script with every word swapped for its index in the word list, written in base [a].
  */
 object PackedScript {
-    // Only the short tail after the payload is matched with a regex. A regex over the quoted payload itself recurses
-    // once per character in java.util.regex and overflows the stack on a real player script (tens of KB).
-    private val argsRe = Regex("""\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*'""")
+    // Read by hand, not with a regex. One over the quoted payload recurses once per character in java.util.regex and
+    // overflows the stack on a real player script (tens of KB); a search for the arguments runs on to the end of the page
+    // for every script that has none; and on Android each new match takes the whole text again.
     private const val SPLIT = ".split('|')"
-    private val wordRe = Regex("""\b\w+\b""")
+    /** Characters all scripts of one page may unpack to. A few long words used often grow without end; a player script is far smaller. */
+    private const val MAX_UNPACKED = 4_000_000
 
-    /** Every packed script found in [text], unpacked. Never throws. */
-    fun unpackAll(text: String): List<String> {
+    /** The packed scripts found in [text], unpacked, up to [MAX_UNPACKED] characters in all. Each part of [text] is read a fixed number of times. Never throws. */
+    fun unpackAll(text: CharSequence): List<String> {
         val out = ArrayList<String>()
+        var left = MAX_UNPACKED
         var from = 0
         while (out.size < 8) {
             val start = text.indexOf("}('", from)
             if (start < 0) break
             from = start + 3
             val payloadEnd = quoteEnd(text, start + 3) ?: continue
-            val args = argsRe.find(text, payloadEnd + 1)?.takeIf { it.range.first == payloadEnd + 1 } ?: continue
-            val wordsStart = args.range.last + 1
+            val (base, count, wordsStart) = argsAt(text, payloadEnd + 1) ?: continue
             val wordsEnd = quoteEnd(text, wordsStart) ?: continue
             if (!text.startsWith(SPLIT, wordsEnd + 1)) continue
-            val base = args.groupValues[1].toIntOrNull() ?: continue
-            val count = args.groupValues[2].toIntOrNull() ?: continue
             if (base !in 2..95 || count !in 0..200_000) continue
             val words = unescapeJs(text.substring(wordsStart, wordsEnd)).split('|')
-            out.add(unpack(unescapeJs(text.substring(start + 3, payloadEnd)), base, count, words))
+            // Past the limit the rest of the page's scripts are left packed too, so many such scripts cost no more than one.
+            val script = unpack(unescapeJs(text.substring(start + 3, payloadEnd)), base, count, words, left) ?: break
+            left -= script.length
+            out.add(script)
             from = wordsEnd
         }
         return out
     }
 
     /** The index of the `'` that closes a single-quoted JS string whose body starts at [from], skipping `\` escapes. */
-    private fun quoteEnd(s: String, from: Int): Int? {
+    private fun quoteEnd(s: CharSequence, from: Int): Int? {
         var i = from
         while (i < s.length) {
             when (s[i]) {
@@ -230,6 +277,33 @@ object PackedScript {
         return null
     }
 
+    /** The base, the count and where the word list starts, when `, base, count, '` stands at [from]; else null. */
+    private fun argsAt(s: CharSequence, from: Int): Triple<Int, Int, Int>? {
+        var i = from
+        fun skipSpaces() {
+            while (i < s.length && s[i].isWhitespace()) i++
+        }
+        fun take(c: Char): Boolean {
+            skipSpaces()
+            if (i >= s.length || s[i] != c) return false
+            i++
+            return true
+        }
+        fun number(): Int? {
+            skipSpaces()
+            val start = i
+            while (i < s.length && s[i] in '0'..'9') i++
+            return s.substring(start, i).toIntOrNull()
+        }
+        if (!take(',')) return null
+        val base = number() ?: return null
+        if (!take(',')) return null
+        val count = number() ?: return null
+        return if (take(',') && take('\'')) Triple(base, count, i) else null
+    }
+
+    private fun isWordChar(c: Char): Boolean = c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c == '_'
+
     /** Index in the packer's alphabet: digits, then lowercase, then (from 36 up) the characters from code 65 on. */
     private fun encode(n: Int, base: Int): String {
         val head = if (n < base) "" else encode(n / base, base)
@@ -237,13 +311,25 @@ object PackedScript {
         return head + if (c > 35) (c + 29).toChar().toString() else c.toString(36)
     }
 
-    fun unpack(payload: String, base: Int, count: Int, words: List<String>): String {
+    /** The script [payload] stands for, or null when it is longer than [max]. Measured as it grows, before the memory is used. */
+    private fun unpack(payload: String, base: Int, count: Int, words: List<String>, max: Int): String? {
         val dict = HashMap<String, String>(count * 2)
         for (i in 0 until minOf(count, words.size)) {
             val w = words[i]
             dict[encode(i, base)] = if (w.isEmpty()) encode(i, base) else w
         }
-        return wordRe.replace(payload) { dict[it.value] ?: it.value }
+        val out = StringBuilder()
+        var i = 0
+        while (i < payload.length) {
+            val start = i
+            val inWord = isWordChar(payload[i])
+            while (i < payload.length && isWordChar(payload[i]) == inWord) i++
+            val run = payload.substring(start, i)
+            val piece = if (inWord) dict[run] ?: run else run
+            if (out.length + piece.length > max) return null
+            out.append(piece)
+        }
+        return out.toString()
     }
 
     private fun unescapeJs(s: String): String {

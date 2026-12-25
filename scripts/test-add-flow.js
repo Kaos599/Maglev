@@ -181,11 +181,17 @@ async function recognised() {
   check('recognised: a JioSaavn song', recognisedLink('https://www.jiosaavn.com/song/kesariya/ABC123') === 'JioSaavn song');
   check('recognised: JioSaavn names an artist, a featured page and an album, and only a song page is a song', recognisedLink('https://www.jiosaavn.com/artist/krsna-songs/rYLBEve2z3U_') === 'JioSaavn artist' && recognisedLink('https://www.jiosaavn.com/featured/taaza-tunes/Me5RridRfDk_') === 'JioSaavn playlist' && recognisedLink('https://www.jiosaavn.com/album/96/buIOjYZDrNA_') === 'JioSaavn album or playlist' && recognisedLink('https://www.jiosaavn.com/album/96') === 'Link to jiosaavn.com');
   check('recognised: any other site names its host', recognisedLink('https://releases.ubuntu.com/24.04/a.iso') === 'Link to releases.ubuntu.com');
+  const linksScreen = read('app/add-links.tsx');
+  check('pasted links: with large text on a narrow phone the counts and filters scroll with the list', /ListHeaderComponent=\{narrow \? summary : undefined\}/.test(linksScreen) && /\{narrow \? null : summary\}/.test(linksScreen));
+  check('pasted links: the options line wraps there instead of cutting the folder and quality off', /styles\.optionsText\} numberOfLines=\{narrow \? undefined : 1\}/.test(linksScreen));
   check('recognised: a link without a scheme still counts', recognisedLink('youtu.be/dQw4w9WgXcQ') === 'YouTube video');
   check('recognised: a channel page is just a link to the site', recognisedLink('https://www.youtube.com/@someone') === 'Link to youtube.com');
   check('recognised: empty, text and magnets say nothing', recognisedLink('') === null && recognisedLink('hello world') === null && recognisedLink('magnet:?xt=urn:btih:abc') === null && recognisedLink('foo') === null);
   check('recognised: Add a link shows it as the field help', /help=\{recognised \? recognisedCopy\.line\(recognised\) : undefined\}/.test(fs.readFileSync('app/add-download.tsx', 'utf8')));
   check('recognised: Type a link (add-torrent) shows it too, with the kinds list when nothing is recognised', /: recognised \? recognisedCopy\.line\(recognised\) : '/.test(read('app/add-torrent.tsx')) && /help=\{params\.multiple \? 'One link on each line/.test(read('app/add-torrent.tsx')));
+  const addLink = read('app/add-download.tsx');
+  const toPhotos = addLink.slice(addLink.indexOf('if (info && info.photos.length > 0) {'), addLink.indexOf('if (info && info.options.length > 0) {'));
+  check('Back from a photo post finds the link field, not a read that ended', /setPhase\('input'\);[\s\S]*router\.push\(/.test(toPhotos));
   check('Back during the button settle is not followed by a jump to Transfers', /await settleMorph\(\);\s*if \(leftRef\.current\) return;/.test(read('app/add-download.tsx')) && /await settleMorph\(\);\s*if \(leftRef\.current\) return;/.test(read('app/download-options.tsx')));
 }
 

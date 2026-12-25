@@ -162,6 +162,8 @@ async function main() {
     const cs = t('Show Complete Series 1080p BluRay');
     check('Complete Series is a pack with a clean title', cs.title === 'Show' && cs.completeSeries === true && cs.seasonPack && cs.seasons === undefined, JSON.stringify(cs.title));
     check('single season has no seasons list', t('Show S02 1080p').seasons === undefined && t('Show S02 1080p').season === 2);
+    check('a book called SQL keeps its title', t('The.Art.of.SQL').title === 'The Art of SQL', t('The.Art.of.SQL').title);
+    check('a show called Doc keeps its title', t('The.Good.Doc').title === 'The Good Doc', t('The.Good.Doc').title);
     check('S01E02 unchanged', t('Show S01E02 1080p').season === 1 && t('Show S01E02 1080p').seasons === undefined);
   }
 

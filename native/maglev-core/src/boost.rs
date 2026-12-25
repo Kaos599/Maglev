@@ -722,6 +722,8 @@ fn write_counts(dir: &Path, key: &str, used: u64, others: &BTreeMap<String, u64>
 /// Reads the count from the engine's state folder. Called on every engine start; a second call with the same folder
 /// keeps what is in memory.
 pub fn init(dir: &Path) {
+    #[cfg(test)]
+    let Some(_state) = test_state() else { return };
     let mut c = COUNT.lock();
     if c.dir.as_deref() == Some(dir) {
         return;
@@ -1159,9 +1161,27 @@ pub(crate) fn test_reset_relay() {
 }
 
 #[cfg(test)]
+static TEST_LOCK: Mutex<()> = Mutex::new(());
+
+/// The thread of the test that last took `TEST_LOCK`.
+#[cfg(test)]
+static TEST_OWNER: Mutex<Option<std::thread::ThreadId>> = Mutex::new(None);
+
+/// Held by every test that needs Boost's process-wide state (network, count, relay, the line librqbit uses).
+#[cfg(test)]
 pub(crate) fn test_lock() -> parking_lot::MutexGuard<'static, ()> {
-    static L: Mutex<()> = Mutex::new(());
-    L.lock()
+    let guard = TEST_LOCK.lock();
+    *TEST_OWNER.lock() = Some(std::thread::current().id());
+    guard
+}
+
+/// Engine tests run beside the Boost tests, and an engine writes that state at its start and on every tick: a Boost
+/// test then lost its relay, which ran on the other engine's runtime. `None` while another test holds `test_lock`, and
+/// the engine leaves the state alone. Else the guard to hold while writing, which keeps a Boost test from starting.
+#[cfg(test)]
+pub(crate) fn test_state() -> Option<parking_lot::MutexGuard<'static, Option<std::thread::ThreadId>>> {
+    let owner = TEST_OWNER.lock();
+    (!TEST_LOCK.is_locked() || *owner == Some(std::thread::current().id())).then_some(owner)
 }
 
 #[cfg(test)]

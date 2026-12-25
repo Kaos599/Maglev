@@ -111,6 +111,15 @@ check('session replacement and shutdown cancel outstanding governance retries',
 check('no fake-unvalidated hold is left', !/SWITCH_HOLD_MS|endSwitch/.test(mgr));
 check('the manager no longer reads the Wi-Fi name (it needs the location permission Maglev does not ask for)', !/currentSsid|WifiManager/.test(mgr));
 
+// Android reports the current network to every new callback at once. Taken for a gained one, it cleared no_peers the
+// moment it was set, and the ten-minute search for peers ran again without end.
+const again = read(A + 'ResolveRetryWorker.kt');
+check('a torrent that found no one is tried again on a gained network, not on the one it gave up on',
+  /val current = try \{\s*cm\.activeNetwork[\s\S]*var validated: Network\? = current[\s\S]*val gained = ok && validated != network[\s\S]*registerDefaultNetworkCallback\(cb\)/.test(again));
+check('the hourly try waits its first hour, and a second request never moves it',
+  /PeriodicWorkRequest\.Builder\(ResolveRetryWorker::class\.java, 1, TimeUnit\.HOURS\)\s*\.setInitialDelay\(1, TimeUnit\.HOURS\)/.test(again)
+    && /enqueueUniquePeriodicWork\(UNIQUE, ExistingPeriodicWorkPolicy\.KEEP, req\)/.test(again));
+
 if (failed) {
   console.log(`\n${failed} check(s) failed`);
   process.exit(1);
