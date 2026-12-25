@@ -190,6 +190,11 @@ pub struct Job {
     /// count again (`RefusedCreate.tla`).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(super) odd_adds: Vec<JobError>,
+    /// Answers in a row since the service said that it has the torrent, while its list doesn't show it. Above 0, a full
+    /// account or an answer Maglev doesn't know means wait, and Remove says that a copy may stay. Saved, and cleared
+    /// only by a copy (`RefusedCreate.tla`).
+    #[serde(skip_serializing_if = "is_zero")]
+    pub(super) there_answers: u32,
     /// Answers to this copy's removal that came from something between Maglev and the service.
     #[serde(skip_serializing_if = "is_zero")]
     pub remove_pages: u32,
@@ -244,6 +249,7 @@ impl Default for Job {
             retry_at_ms: None,
             failures: 0,
             odd_adds: Vec::new(),
+            there_answers: 0,
             remove_pages: 0,
             added_at: 0,
             cloud_progress: None,
@@ -346,7 +352,7 @@ impl Job {
 
     /// A Premiumize cache reference renews a link without creating a cloud transfer.
     pub(super) fn may_have_copy(&self) -> bool {
-        self.sent || self.service_id.as_deref().is_some_and(|id| {
+        self.sent || self.there_answers > 0 || self.service_id.as_deref().is_some_and(|id| {
             self.service != Service::Premiumize || !id.starts_with("magnet:")
         })
     }
@@ -357,13 +363,36 @@ impl Job {
         self.settle_at_ms = None;
     }
 
+    /// The job holds the service's id for its copy from here on.
+    pub(super) fn got_copy(&mut self, service_id: String) {
+        self.service_id = Some(service_id);
+        self.there_answers = 0;
+        self.create_settled();
+    }
+
+    /// Where "Try again" and a new sign-in start. A copy that may be on the service is looked up before another create.
+    fn start_again(&mut self) {
+        self.odd_adds.clear();
+        self.error = None;
+        self.failures = 0;
+        self.retry_at_ms = None;
+        if self.there_answers > 0 {
+            self.looked_up = false;
+        }
+        self.phase = if starts_with_lookup(self.service) && !self.sent && self.service_id.is_none() && self.there_answers == 0 {
+            Phase::Checking
+        } else {
+            Phase::Adding
+        };
+    }
+
     /// Forget the remote receipt without changing the phase chosen by a concurrent disconnect.
     pub(super) fn retire_copy(&mut self) {
         self.service_id = None;
         self.added_by_maglev = false;
         self.premiumize_account = None;
         self.create_settled();
-        self.still_on_service = false;
+        self.still_on_service &= self.there_answers > 0;
         self.remove_pages = 0;
     }
 
@@ -405,15 +434,7 @@ impl Job {
             // YouConnect: a job stopped on "Sign in again" goes back to the start. One that already sent an add
             // looks its copy up before anything else.
             Event::Connected if p == SignIn => {
-                self.odd_adds.clear();
-                self.error = None;
-                self.failures = 0;
-                self.retry_at_ms = None;
-                self.phase = if starts_with_lookup(self.service) && !self.sent && self.service_id.is_none() {
-                    Checking
-                } else {
-                    Adding
-                };
+                self.start_again();
                 true
             }
             // YouDisconnect: the token is gone, so the job stops. The copy stays on the service.
@@ -461,15 +482,13 @@ impl Job {
             Event::Added { service_id, ours, .. }
                 if self.sent && self.service_id.is_none() && matches!(p, Cancelling | Cancelled | Failed | SignIn) =>
             {
-                self.service_id = Some(service_id);
-                self.create_settled();
+                self.got_copy(service_id);
                 self.added_by_maglev = ours;
                 true
             }
             // Add: the service made its copy and the answer came back with the id.
             Event::Added { service_id, ready, ours } if p == Adding && self.service_id.is_none() => {
-                self.service_id = Some(service_id);
-                self.create_settled();
+                self.got_copy(service_id);
                 // Only the add's own answer decides. A copy the service already had is never marked as Maglev's.
                 self.odd_adds.clear();
                 self.added_by_maglev = ours;
@@ -528,8 +547,7 @@ impl Job {
                         // A lost answer could have been Existing. A hash match permits
                         // continuing the transfer but cannot authorize deleting the copy.
                         self.added_by_maglev = same && self.added_by_maglev;
-                        self.service_id = Some(f.service_id);
-                        self.create_settled();
+                        self.got_copy(f.service_id);
                         self.odd_adds.clear();
                         if f.ready {
                             self.cached = Seen::Yes;
@@ -559,14 +577,7 @@ impl Job {
                 true
             }
             Event::TryAgain if p == Limit => {
-                self.odd_adds.clear();
-                self.error = None;
-                self.failures = 0;
-                self.phase = if starts_with_lookup(self.service) && !self.sent && self.service_id.is_none() {
-                    Checking
-                } else {
-                    Adding
-                };
+                self.start_again();
                 true
             }
             // The service answered in a way Maglev doesn't know, so it can have the torrent after all: look it up by hash
@@ -815,6 +826,22 @@ mod tests {
         j.apply(Event::LinkGot, &POL);
         j.apply(Event::ChildrenFinished, &POL);
         assert_eq!(j.phase, Phase::Done);
+    }
+
+    #[test]
+    fn a_torrent_the_service_has_is_remembered_until_there_is_a_copy() {
+        let mut j = job(Service::TorBox);
+        j.phase = Phase::Limit;
+        j.looked_up = true;
+        j.there_answers = 1;
+        // Try again looks first: another create could make a second copy.
+        assert!(j.apply(Event::TryAgain, &POL));
+        assert_eq!((j.phase, j.looked_up), (Phase::Adding, false));
+        assert!(j.apply(Event::CopyFound(None), &POL));
+        let mut saved: Job = serde_json::from_str(&serde_json::to_string(&j).unwrap()).unwrap();
+        assert!(saved.may_have_copy() && !saved.sent);
+        assert!(saved.apply(Event::CopyFound(Some(Found { service_id: "T1".into(), ready: true })), &POL));
+        assert_eq!(saved.there_answers, 0);
     }
 
     #[test]

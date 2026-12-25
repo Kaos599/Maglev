@@ -781,7 +781,12 @@ isn't counted: the service is away, and the job waits for it. An answer that say
 torrent is already there, or already in TorBox's queue, starts the count again. The
 torrent can be missing from the list until a slot frees, so the job keeps looking.
 countsQueued counted those answers and gave up on a torrent the service then fetched.
-A full account and a used download allowance are definite answers
+known is `Job::there_answers` above 0, set by `DebridJobs::waits_in_queue` and cleared
+only by `Job::got_copy`. While it is set, a full account, a used allowance or an unknown
+answer means wait. forgetsThere dropped it at the lookup, so the next such answer ended a
+job whose torrent TorBox still fetched. Remove is `Event::Cancel` or `Event::UseMaglev`,
+and warned is `still_on_service`. forgetsThere lost that warning too.
+Without it a full account and a used download allowance are definite answers
 (`DebridError::refuses_add`): nothing was added, and the job stops on `limit` at once.
 resendsQuota looked the copy up after a used allowance and sent the create again every
 minute. TryAgain is `Event::TryAgain` on a job that failed with `DEBRID_UNKNOWN`. The service can
@@ -791,6 +796,8 @@ stays failed and the app offers no Try again. See
 a_create_refused_with_an_unknown_code_ends_after_three_tries,
 an_unknown_answer_is_counted_until_there_is_a_copy,
 a_torrent_the_service_already_has_is_never_given_up,
+a_queued_torrent_survives_a_full_account_and_unknown_answers,
+a_torrent_the_service_has_is_remembered_until_there_is_a_copy,
 a_create_refused_for_a_used_allowance_stops_at_once and
 try_again_after_an_unknown_answer_looks_the_copy_up_first.
 

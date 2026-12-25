@@ -625,7 +625,7 @@ impl Client {
     async fn existing_copy(&self, svc: Service, key: &Token, hash: &str, said: DebridError) -> Result<AddOutcome, DebridError> {
         match self.find_copy(svc, key, hash).await {
             Ok(Some(c)) => Ok(AddOutcome::Existing(c)),
-            Err(e) if matches!(e.code, DebridCode::SignIn | DebridCode::Unavailable) => Err(e),
+            Err(e) if e.code == DebridCode::SignIn => Err(e),
             Ok(None) | Err(_) => Err(said),
         }
     }
@@ -665,8 +665,8 @@ impl Client {
                 match reply.and_then(|r| torbox::parse_created(&r)) {
                     Ok(c) => match c.torrent_id {
                         Some(id) => Ok(AddOutcome::Added(Copy { id: id.to_string(), ready: false, name: String::new(), size: 0 })),
-                        // TorBox queued it: the id shows up in the list later, so treat the answer as lost.
-                        None => Err(DebridError::unreachable(svc)),
+                        // TorBox queued it: the torrent is there, and its id shows up in the list once a slot frees.
+                        None => Err(DebridError::new(svc, DebridCode::AlreadyOnService, None, None)),
                     },
                     Err(e) if e.code == DebridCode::NotCached => Ok(AddOutcome::NotCached),
                     Err(e) if e.code == DebridCode::AlreadyOnService => self.existing_copy(svc, key, hash, e).await,

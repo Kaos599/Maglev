@@ -1075,8 +1075,7 @@ impl DebridJobs {
             let current = self.tokens.is_current(j.service, tok);
             if !j.sent { return false; }
             if !current && j.phase == Phase::Adding && j.service_id.is_none() {
-                j.service_id = Some(copy.id);
-                j.create_settled();
+                j.got_copy(copy.id);
                 j.added_by_maglev = ours;
             } else if !j.apply(Event::Added { service_id: copy.id, ready: copy.ready, ours }, pol) {
                 return false;
@@ -1181,50 +1180,74 @@ impl DebridJobs {
             self.save_locked(&inner);
             return;
         }
-        self.with_current(id, used, |j, pol| match e.code {
-            DebridCode::Unavailable => self.transient(j, &e, now_ms),
-            DebridCode::Confirm | DebridCode::NetworkRefused | DebridCode::Limit | DebridCode::Quota => {
-                // A repeat confirmation request means the network itself is refused.
-                if e.code == DebridCode::Confirm && !self.confirmed.lock().insert(svc) {
-                    let n = DebridError::new(svc, DebridCode::NetworkRefused, e.http_status, e.service_code.clone());
-                    je = job_error(&n);
-                }
-                if !j.apply(Event::Refused(je), pol) {
-                    // A job with a copy, or one whose add may be on its way, tries again later.
-                    j.failures += 1;
-                    j.retry_at_ms = Some(now_ms + 60_000);
-                }
+        self.with_current(id, used, |j, pol| {
+            if Self::waits_in_queue(j, e.code, now_ms) {
+                return;
             }
-            _ => {
-                if j.apply(Event::Fail(je), pol) {
-                    j.transfer_gone = from_list && e.code == DebridCode::Gone;
+            match e.code {
+                DebridCode::Unavailable => self.transient(j, &e, now_ms),
+                DebridCode::Confirm | DebridCode::NetworkRefused | DebridCode::Limit | DebridCode::Quota => {
+                    // A repeat confirmation request means the network itself is refused.
+                    if e.code == DebridCode::Confirm && !self.confirmed.lock().insert(svc) {
+                        let n = DebridError::new(svc, DebridCode::NetworkRefused, e.http_status, e.service_code.clone());
+                        je = job_error(&n);
+                    }
+                    if !j.apply(Event::Refused(je), pol) {
+                        // A job with a copy, or one whose add may be on its way, tries again later.
+                        j.failures += 1;
+                        j.retry_at_ms = Some(now_ms + 60_000);
+                    }
+                }
+                _ => {
+                    if j.apply(Event::Fail(je), pol) {
+                        j.transfer_gone = from_list && e.code == DebridCode::Gone;
+                    }
                 }
             }
         });
     }
 
+    /// The service said that it has the torrent, but its list doesn't show it: TorBox holds it back until a slot frees.
+    /// From then on a full account, a used allowance or an answer Maglev doesn't know says nothing new, so the job waits
+    /// and looks again. `sent` stays, so the list is read before the next create. False when `code` is no such answer.
+    fn waits_in_queue(j: &mut Job, code: DebridCode, now_ms: i64) -> bool {
+        let known = j.there_answers > 0 && j.phase == Phase::Adding && j.service_id.is_none()
+            && matches!(code, DebridCode::Limit | DebridCode::Quota | DebridCode::Unknown);
+        if code != DebridCode::AlreadyOnService && !known {
+            return false;
+        }
+        j.odd_adds.clear();
+        j.there_answers = j.there_answers.saturating_add(1);
+        j.retry_at_ms = Some(now_ms + 60_000);
+        true
+    }
+
     /// An error from the add request itself. Only a definite refusal proves nothing was added and clears `sent`; a
     /// reply that could not be read, or no reply, leaves it, and the next step looks the copy up by hash.
     fn on_add_error(&self, id: &str, e: DebridError, now_ms: i64, tok: &Token) {
-        // A refusal says nothing was added. Real-Debrid's add can also refuse after its copy was made (picking the
-        // files of a torrent too big for the plan); the client takes that copy off before it reports the refusal.
-        if e.refuses_add() {
-            self.with_current(id, Some(tok), |j, _| j.create_settled());
-        } else if matches!(e.code, DebridCode::Unknown | DebridCode::AlreadyOnService) {
-            self.with_current(id, Some(tok), |j, _| {
-                j.failures += 1;
-                j.retry_at_ms = Some(now_ms + 60_000);
-                if e.code == DebridCode::AlreadyOnService {
-                    // The service has the torrent and its list doesn't show it yet, so there is nothing to give up.
-                    j.odd_adds.clear();
-                } else if j.sent {
-                    // Counted only when a create left. The lookup that finds no copy ends the job after a few.
-                    j.odd_adds.push(job_error(&e));
-                }
-            });
-            return;
+        let waits = self.with_current(id, Some(tok), |j, _| {
+            if Self::waits_in_queue(j, e.code, now_ms) {
+                return true;
+            }
+            // A refusal says nothing was added. Real-Debrid's add can also refuse after its copy was made (picking the
+            // files of a torrent too big for the plan); the client takes that copy off before it reports the refusal.
+            if e.refuses_add() {
+                j.create_settled();
+            }
+            if e.code != DebridCode::Unknown {
+                return false;
+            }
+            j.failures += 1;
+            j.retry_at_ms = Some(now_ms + 60_000);
+            if j.sent {
+                // Counted only when a create left. The lookup that finds no copy ends the job after a few.
+                j.odd_adds.push(job_error(&e));
+            }
+            true
+        });
+        if waits != Some(true) {
+            self.on_error(id, e, now_ms, Some(tok));
         }
-        self.on_error(id, e, now_ms, Some(tok));
     }
 
     /// The service did not answer, or said it is busy: keep the phase and try again after a growing wait. No job calls
@@ -6976,6 +6999,38 @@ mod tests {
         ticks(&r, 9).await;
         assert_eq!(only_job(&r).phase, Phase::Adding, "{:?}", r.net.log.lock());
         assert_eq!(r.net.count("realdebrid.add_magnet"), 4);
+    }
+
+    // TorBox fetches a torrent from its queue when a slot frees, whatever it answers to a later create.
+    #[tokio::test]
+    async fn a_queued_torrent_survives_a_full_account_and_unknown_answers() {
+        for code in ["ACTIVE_LIMIT", "COOLDOWN_LIMIT", "MONTHLY_LIMIT", "DOWNLOAD_LIMIT_REACHED", "SOMETHING_NEW"] {
+            let r = rig("queued-then-refused");
+            r.jobs.set_token(Service::TorBox, KEY);
+            let id = r.jobs.add(MAGNET, Service::TorBox, AddOptions { approved: true, ..AddOptions::default() }, 100).unwrap();
+            r.net.on("torbox.checkcached", TB_NOT_FOUND_LIST);
+            r.net.on("torbox.createtorrent", r#"{"success":true,"detail":"Queued","data":{"queued_id":7}}"#);
+            for _ in 0..3 {
+                r.net.on("torbox.createtorrent", &format!(r#"{{"success":false,"error":"{code}","detail":"x","data":null}}"#));
+            }
+            for _ in 0..5 {
+                r.net.on("torbox.mylist", TB_NOT_FOUND_LIST);
+            }
+            // An hour apart, so every wait is over. The last step is a lookup that finds nothing.
+            for n in 1..=10 {
+                r.jobs.tick(n * 3_600_000).await;
+            }
+            let j = only_job(&r);
+            assert_eq!((j.phase, j.sent), (Phase::Adding, false), "{code} {:?}", r.net.log.lock());
+            assert_eq!(r.net.count("torbox.createtorrent"), 4, "{code}");
+            assert_eq!(r.jobs.snapshots(1)[0]["on_service"], true);
+            // It is on disk: after a restart Remove still says that a copy may stay.
+            let resumed = rig_in(r.dir, Settings::default());
+            resumed.jobs.cancel(&id).unwrap();
+            resumed.jobs.tick(11 * 3_600_000).await;
+            let j = only_job(&resumed);
+            assert_eq!((j.phase, j.still_on_service), (Phase::Cancelled, true), "{code}");
+        }
     }
 
     // Neither answer carries what a refusal usually does: Offcloud sends words with a 200, Real-Debrid a 503.
