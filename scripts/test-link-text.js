@@ -68,10 +68,11 @@ async function main() {
     const { useLinkParams } = load('utils/useLinkParams.ts', { 'expo-router': { useRoute } });
     const through = (href) => {
       const route = getStateFromPath(resolveHref(href), { screens: { browser: 'browser' } }).routes[0];
-      const got = {};
+      const got = { route };
       const Screen = () => {
         got.local = useLocalSearchParams().url;
-        got.link = useLinkParams().url;
+        got.params = useLinkParams();
+        got.link = got.params.url;
         return null;
       };
       const h = React.createElement;
@@ -84,6 +85,13 @@ async function main() {
       check(`useLinkParams keeps ${url.slice(0, 40)}`, pushed.link === url && linked.link === url, pushed.link);
       check(`useLocalSearchParams would change ${url.slice(0, 40)}`, pushed.local !== url);
     }
+    // The router gives a list for a parameter that is there twice, and every screen that reads one expects text.
+    const twice = through('/browser?url=https%3A%2F%2Fa.test%2F1.zip&url=https%3A%2F%2Fa.test%2F2.zip&private=1&foundOn=a&foundOn=b');
+    check('the router gives a list for a repeated parameter', Array.isArray(twice.route.params.url) && Array.isArray(twice.route.params.foundOn));
+    check('useLinkParams leaves a repeated parameter out and keeps the rest', JSON.stringify(twice.params) === '{"private":"1"}', twice.params);
+    const once = through('/browser?url=x&open=5');
+    check('it hands over the same object when there is nothing to leave out, so a screen sees no change', once.params === once.route.params);
+    check('no parameters at all are none', JSON.stringify(through('/browser').params) === '{}');
   }
   for (const f of ['app/browser.tsx', 'app/add-download.tsx', 'app/add-torrent.tsx', 'app/download-options.tsx', 'app/choose-videos.tsx']) {
     check(`${f} reads its link with useLinkParams`, /useLinkParams</.test(read(f)) && !/useLocalSearchParams/.test(read(f)));
