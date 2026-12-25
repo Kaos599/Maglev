@@ -770,6 +770,16 @@ realdebrid_an_unreadable_row_cannot_prove_a_lost_add_absent. The model assumes a
 accepted create is listed within that minute. None of these services offers a
 create that can be repeated safely, so no client can prove it.
 
+RefusedCreate covers a create the service answers in a way Maglev doesn't know, each
+time. Create is `DebridJobs::on_add_error`, which saves the answer in `Job::odd_adds`.
+Look is `Event::CopyFound`. After the third such answer with no copy on the account the
+job fails with the service's own code. forgetsOnLookup cleared the count at every
+lookup, so the create went out once a minute for good. memory loses it on a restart. A
+new sign-in, Try again and a copy start the count again. An answer that never came
+isn't counted: the service is away, and the job waits for it. See
+a_create_refused_with_an_unknown_code_ends_after_three_tries and
+an_unknown_answer_is_counted_until_there_is_a_copy.
+
 #### Whose copy is it
 
 [AbsentBefore](AbsentBefore.tla) covers AllDebrid and Offcloud, which return an ID without saying

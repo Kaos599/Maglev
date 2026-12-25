@@ -1208,6 +1208,10 @@ impl DebridJobs {
             self.with_current(id, Some(tok), |j, _| {
                 j.failures += 1;
                 j.retry_at_ms = Some(now_ms + 60_000);
+                // Counted only when a create left. The lookup that finds no copy ends the job after a few.
+                if j.sent {
+                    j.odd_adds.push(job_error(&e));
+                }
             });
             return;
         }
@@ -6884,6 +6888,33 @@ mod tests {
         ticks(&r, 2).await;
         let j = only_job(&r);
         assert_eq!((j.phase, j.sent), (Phase::Limit, false));
+    }
+
+    // A code Maglev doesn't know proves nothing, so the copy is looked up. A service that says it each time is not asked
+    // once a minute for good, also not after a restart.
+    #[tokio::test]
+    async fn a_create_refused_with_an_unknown_code_ends_after_three_tries() {
+        let script = |r: &Rig| {
+            r.jobs.set_token(Service::AllDebrid, KEY);
+            for _ in 0..20 {
+                r.net.on("alldebrid.magnet_status", AD_EMPTY);
+                r.net.on("alldebrid.magnet_upload", r#"{"status":"error","error":{"code":"SOMETHING_NEW","message":"m"}}"#);
+            }
+        };
+        let r = rig("odd-refusal");
+        script(&r);
+        r.jobs.add(MAGNET, Service::AllDebrid, AddOptions { approved: true, ..AddOptions::default() }, 100).unwrap();
+        ticks(&r, 3).await;
+        assert_eq!(r.net.count("alldebrid.magnet_upload"), 1);
+        assert_eq!(only_job(&r).phase, Phase::Adding);
+        let r2 = rig_in(r.dir.clone(), Settings::default());
+        script(&r2);
+        ticks(&r2, 12).await;
+        assert_eq!(r2.net.count("alldebrid.magnet_upload"), 2);
+        let j = only_job(&r2);
+        assert_eq!((j.phase, j.sent), (Phase::Failed, false));
+        let e = j.error.unwrap();
+        assert_eq!((e.code.as_str(), e.service_code.as_deref()), ("DEBRID_UNKNOWN", Some("SOMETHING_NEW")));
     }
 
     // H6: a lookup that is refused while an add may be on its way must not clear `sent`.

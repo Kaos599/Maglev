@@ -32,6 +32,9 @@ use serde::{Deserialize, Serialize};
 
 use super::{Cached, Service};
 
+/// Creates the service may answer in a way Maglev doesn't know, with no copy to show for it, before the job ends.
+pub(super) const ADD_TRIES: usize = 3;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Phase {
@@ -183,6 +186,10 @@ pub struct Job {
     pub error: Option<JobError>,
     pub retry_at_ms: Option<i64>,
     pub failures: u32,
+    /// Answers to a create that Maglev doesn't know, since the job last had a copy. Saved, so a restart can't start the
+    /// count again (`RefusedCreate.tla`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) odd_adds: Vec<JobError>,
     /// Answers to this copy's removal that came from something between Maglev and the service.
     #[serde(skip_serializing_if = "is_zero")]
     pub remove_pages: u32,
@@ -236,6 +243,7 @@ impl Default for Job {
             error: None,
             retry_at_ms: None,
             failures: 0,
+            odd_adds: Vec::new(),
             remove_pages: 0,
             added_at: 0,
             cloud_progress: None,
@@ -397,6 +405,7 @@ impl Job {
             // YouConnect: a job stopped on "Sign in again" goes back to the start. One that already sent an add
             // looks its copy up before anything else.
             Event::Connected if p == SignIn => {
+                self.odd_adds.clear();
                 self.error = None;
                 self.failures = 0;
                 self.retry_at_ms = None;
@@ -462,6 +471,7 @@ impl Job {
                 self.service_id = Some(service_id);
                 self.create_settled();
                 // Only the add's own answer decides. A copy the service already had is never marked as Maglev's.
+                self.odd_adds.clear();
                 self.added_by_maglev = ours;
                 if ready {
                     self.cached = Seen::Yes;
@@ -520,6 +530,7 @@ impl Job {
                         self.added_by_maglev = same && self.added_by_maglev;
                         self.service_id = Some(f.service_id);
                         self.create_settled();
+                        self.odd_adds.clear();
                         if f.ready {
                             self.cached = Seen::Yes;
                         }
@@ -530,6 +541,11 @@ impl Job {
                         self.added_by_maglev = false;
                         self.premiumize_account = None;
                         self.create_settled();
+                        // Another create is safe now, but the service has said the same odd thing often enough.
+                        if self.odd_adds.len() >= ADD_TRIES {
+                            self.phase = Failed;
+                            self.error = self.odd_adds.pop();
+                        }
                     }
                 }
                 self.failures = 0;
@@ -542,6 +558,7 @@ impl Job {
                 true
             }
             Event::TryAgain if p == Limit => {
+                self.odd_adds.clear();
                 self.error = None;
                 self.failures = 0;
                 self.phase = if starts_with_lookup(self.service) && !self.sent && self.service_id.is_none() {
@@ -784,6 +801,29 @@ mod tests {
         j.apply(Event::LinkGot, &POL);
         j.apply(Event::ChildrenFinished, &POL);
         assert_eq!(j.phase, Phase::Done);
+    }
+
+    #[test]
+    fn an_unknown_answer_is_counted_until_there_is_a_copy() {
+        let odd = |n: usize| {
+            let mut j = job(Service::AllDebrid);
+            j.odd_adds = vec![err("DEBRID_UNKNOWN"); n];
+            j.sent = true;
+            j
+        };
+        let mut j = odd(ADD_TRIES - 1);
+        assert!(j.apply(Event::CopyFound(None), &POL));
+        assert_eq!((j.phase, j.odd_adds.len()), (Phase::Adding, ADD_TRIES - 1));
+        let saved: Job = serde_json::from_str(&serde_json::to_string(&j).unwrap()).unwrap();
+        assert_eq!(saved.odd_adds, j.odd_adds);
+        let mut j = odd(ADD_TRIES);
+        assert!(j.apply(Event::CopyFound(None), &POL));
+        assert_eq!((j.phase, j.error.clone(), j.sent), (Phase::Failed, Some(err("DEBRID_UNKNOWN")), false));
+        let mut j = odd(ADD_TRIES);
+        let found = Found { service_id: "7".into(), ready: true };
+        assert!(j.apply(Event::CopyFound(Some(found)), &POL));
+        assert_eq!(j.phase, Phase::Ready);
+        assert!(j.odd_adds.is_empty());
     }
 
     // OneCopy: a lost answer keeps `sent`, so the next step looks the copy up and never adds again.
