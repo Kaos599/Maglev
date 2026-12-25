@@ -5345,6 +5345,8 @@ def look_at(run, site, path, host=SHOP, seconds=45):
     """Opens a page of the site in the tab in front. Gives the number of its document. Its address has a mark of its own:
     older tabs with the same page can load again at the same moment, and the newest document would be one of theirs."""
     p = run.phone
+    if not getattr(site, 'pages', True):
+        raise Skipped('what came before this passed; the rest needs a web page, and this image has no WebView')
     since = len(site.docs)
     p.ids += 1
     mark = 'look%d' % p.ids
@@ -6216,6 +6218,9 @@ def pick_own_folder(p, name):
 def export_them(run, site):
     p, folder = run.phone, 'LaneExport'
     p.sh('mkdir -p /sdcard/' + folder)
+    # Two at most where the parts before could not end, without web pages.
+    kept = len(saved_rows(p))
+    run.check(kept == 1 or not site.pages and kept, 'the passwords left by the parts before are in the list', kept)
     passwords_page(p)
     p.scroll_to(re.compile('^Export passwords'), PKG)
     p.tap(re.compile('^Export passwords'))
@@ -6230,7 +6235,7 @@ def export_them(run, site):
     time.sleep(2)
     text = p.adb('exec-out', 'cat', files[0]).decode('utf-8-sig', 'replace')
     lines = text.splitlines()
-    run.check(len(files) == 1 and len(lines) == 2 and 'url' in lines[0], 'the export is one file with a head and one line for each password', '%d files, %d lines' % (len(files), len(lines)))
+    run.check(len(files) == 1 and len(lines) == 1 + kept and 'url' in lines[0], 'the export is one file with a head and one line for each password', '%d files, %d lines, %d saved' % (len(files), len(lines), kept))
     run.check(site.base() in text and ADA in text and WORD['hand'] in text, 'it has the address, the name and the password')
     for path in files:
         p.sh('rm ' + shlex.quote(path))
