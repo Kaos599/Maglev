@@ -133,7 +133,7 @@ const CRATES = {
   'arc-swap': 'MIT OR Apache-2.0',
   rustls: 'Apache-2.0 OR ISC OR MIT',
   ring: 'Apache-2.0 AND ISC',
-  // Hashes the pieces (librqbit's `sha1-ring` feature).
+  // TLS, and the hash of the pieces (librqbit's `sha1-ring` feature).
   'aws-lc-rs': 'ISC AND (Apache-2.0 OR ISC)',
   'aws-lc-sys': 'ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0)',
   'webpki-roots': 'CDLA-Permissive-2.0',
