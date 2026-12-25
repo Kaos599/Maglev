@@ -48,8 +48,17 @@ async function main() {
   const storage = fileWith('async fn do_move');
   const doMoveAt = storage.indexOf('async fn do_move');
   const doMove = storage.slice(doMoveAt, storage.indexOf('\n}\n', doMoveAt));
-  check('do_move drops tick_lock before execute_moves (#325)',
-    /\{\s*let _tick = self\.tick_lock\.lock\(\)\.await;[\s\S]*?ensure_paused[\s\S]*?\}\s*let only_files[\s\S]*?execute_moves/.test(doMove));
+  // The lock lives in a block of its own that closes before the files are moved.
+  const dropsLockFirst = (src) => {
+    const [, block = '', rest = ''] = /^ {8}\{\n( {12}let _tick = self\.tick_lock\.lock\(\)\.await;\n[\s\S]*?)^ {8}\}\n([\s\S]*)/m.exec(src) ?? [];
+    const before = rest.slice(0, rest.indexOf('execute_moves('));
+    return block.includes('ensure_paused') && !block.includes('execute_moves(') && rest.includes('execute_moves(') && !before.includes('tick_lock');
+  };
+  check('do_move drops tick_lock before execute_moves (#325)', dropsLockFirst(doMove));
+  check('a do_move that keeps the lock during the move is caught', [
+    ['        {\n            let _tick', '            let _tick'],
+    ['        // Files that may be', '        let _tick = self.tick_lock.lock().await;\n        // Files that may be'],
+  ].every(([from, to]) => doMove.includes(from) && !dropsLockFirst(doMove.replace(from, () => to))));
 
   if (failed) {
     console.error(`\n${failed} failed`);
