@@ -26,14 +26,14 @@ function check(name, fn) {
   const { accountLine, chargeLine, importCount, leftOutLines, searchRows, splitNames, offerAnswer, importFacts } = await import('../utils/passwords/logic.ts');
   const { hostText } = await import('../utils/passwords/logic.ts');
   const { passwordCopy: copy } = await import('../constants/passwordCopy.ts');
-  const { backInFront, onLeave } = await import('../utils/passwords/front.ts').catch(() => ({}));
+  const { backInFront, onLeave, watchFocus } = await import('../utils/passwords/front.ts').catch(() => ({}));
 
   // A phone that leaves and comes back, for the answers that arrive meanwhile. lookAway: only the window loses the focus,
   // as in the recent apps of Android 14, where Maglev goes on running in its card.
   const phone = (state) => {
     const heard = new Set();
     const tell = (type, ...said) => [...heard].forEach((ear) => ear.type === type && ear.fn(...said));
-    return { currentState: state, addEventListener: (type, fn) => { const ear = { type, fn }; heard.add(ear); return { remove: () => heard.delete(ear) }; }, go(to) { this.currentState = to; tell('change', to); }, lookAway: () => tell('blur'), heard };
+    return { currentState: state, addEventListener: (type, fn) => { const ear = { type, fn }; heard.add(ear); return { remove: () => heard.delete(ear) }; }, go(to) { this.currentState = to; tell('change', to); }, lookAway: () => tell('blur'), lookBack: () => tell('focus'), heard };
   };
   const front = {};
   if (backInFront) {
@@ -54,22 +54,22 @@ function check(name, fn) {
 
   // The pages themselves, with the phone, the store and the notices played here.
   const names = new Proxy({}, { get: (_, k) => k });
-  const open = (file, api, { name, props, modules } = {}) => {
+  const open = (file, api, { name, props, modules, os = 'android' } = {}) => {
     const app = phone('active'), notices = [], spoken = [], failures = [], gone = [];
-    const ears = { network: new Set(), blocks: new Set(), passwords: new Set() };
+    const ears = { network: new Set(), blocks: new Set(), passwords: new Set(), box: new Set() };
     const hear = (what) => (fn) => (ears[what].add(fn), () => ears[what].delete(fn));
     let onFocus, onBlur;
     const row = { id: 'p1', origin: 'https://a.example', host: 'a.example', username: 'anna', realm: null, lost: false, hasPrevious: false, worked: true };
     const list = { data: { entries: [row], never: [] }, error: null, reload() {} };
     const s = screen(file, { name, props, modules: {
-      'react-native': { AppState: app, BackHandler: { addEventListener: () => ({ remove() {} }) }, StyleSheet: { create: (x) => x }, Text: 'Text', View: 'View', ScrollView: 'ScrollView', useWindowDimensions: () => ({ height: 800 }),
+      'react-native': { AppState: app, Platform: { OS: os }, BackHandler: { addEventListener: () => ({ remove() {} }) }, StyleSheet: { create: (x) => x }, Text: 'Text', View: 'View', ScrollView: 'ScrollView', useWindowDimensions: () => ({ height: 800 }),
         AccessibilityInfo: { announceForAccessibility: (t) => spoken.push([app.currentState, t]) } },
       'expo-router': { Stack: { Screen: 'Screen' }, useLocalSearchParams: () => ({ id: 'p1' }), useRouter: () => ({ back: () => gone.push('back'), push() {}, replace() {} }), useFocusEffect: (fn) => { onFocus = fn; } },
-      'expo-clipboard': {}, 'maglev-engine': { PasswordBox: 'PasswordBox', finishPhoneSignIn: async () => {}, maglevEngine: { onNetworkChanged: hear('network'), addBlocksListener: hear('blocks') } },
+      'expo-clipboard': {}, 'maglev-engine': { PasswordBox: 'PasswordBox', onPasswordBoxFocus: hear('box'), finishPhoneSignIn: async () => {}, maglevEngine: { onNetworkChanged: hear('network'), addBlocksListener: hear('blocks') } },
       passwordCopy: { passwordCopy: copy }, haptics: { haptic() {} }, theme: { radius: {}, spacing: {}, touch: {}, type: { body: {}, size: {} } },
       ThemeContext: { useTheme: () => ({ colors: {} }) }, EngineContext: { useEngineActions: () => ({ showNotice: (n) => notices.push(n.message) }) },
       ui: names, SettingsParts: names, PasswordField: names, PasswordPage: names, useTell: { useTell: () => (reply, actions) => failures.push(actions) },
-      bridge: { passwordsApi: api, onPasswordEvent: (_name, fn) => hear('passwords')(fn) }, errors: { failure }, front: { backInFront, onLeave }, logic: { hostText, accountLine, splitNames, offerAnswer },
+      bridge: { passwordsApi: api, onPasswordEvent: (_name, fn) => hear('passwords')(fn) }, errors: { failure }, front: { backInFront, onLeave, watchFocus }, windowFocus: { file: 'utils/passwords/windowFocus.ts' }, logic: { hostText, accountLine, splitNames, offerAnswer },
       usePasswords: { usePasswordsList: () => list, usePasswordsStatus: () => ({ data: null }), useChargeLine: () => null },
       useSecret: { useSecret: () => ({ secret: null, ask() {}, hide() {} }) }, useNewest: { file: 'utils/passwords/useNewest.ts' }, ...modules,
     } });
@@ -205,6 +205,7 @@ function check(name, fn) {
     const secure = () => p.one('PasswordBox').secure;
     p.one('IconButton', { accessibilityLabel: copy.showLabel }).onPress();
     p.app.lookAway();
+    p.app.lookBack();
     reply({ ok: true, password: 'saved-1' });
     await settle();
     assert.equal(secure(), true, 'the window of the unlock takes the focus too');
@@ -227,6 +228,24 @@ function check(name, fn) {
     assert.equal(p.one('TextField').secureTextEntry, false);
     p.app.lookAway();
     assert.deepEqual([p.one('TextField').secureTextEntry, readable, typed], [true, [true, false], []]);
+  });
+  await later('so does a box in a window of its own, a dialog, whose focus the app state says nothing about', async () => {
+    const readable = [];
+    const p = open('components/passwords/PasswordField.tsx', {}, { name: 'PasswordField', props: { value: 'typed-1', onReadable: (on) => readable.push(on) } });
+    p.app.lookAway(); // the dialog opens
+    p.say('box', true);
+    p.one('IconButton').onPress();
+    p.say('box', true);
+    assert.equal(p.one('TextField').secureTextEntry, false);
+    p.say('box', false);
+    assert.deepEqual([p.one('TextField').secureTextEntry, readable.at(-1), p.app.currentState], [true, false, 'active']);
+  });
+  await later('a box that goes away with the eye open leaves nothing protected behind', async () => {
+    const readable = [];
+    const p = open('components/passwords/PasswordField.tsx', {}, { name: 'PasswordField', props: { value: 'typed-1', onReadable: (on) => readable.push(on) } });
+    p.one('IconButton').onPress();
+    p.close();
+    assert.deepEqual(readable, [true, false]);
   });
 
   await later('a tap on the one that is in charge only by default stores it, and one that is stored is left alone', async () => {
@@ -326,7 +345,7 @@ function check(name, fn) {
     for (let i = 0; i < 5; i++) await settle();
     assert.equal(p.asked.length, 2);
     p.close();
-    assert.deepEqual(Object.values(p.ears).map((s) => s.size).concat(p.app.heard.size), [0, 0, 0, 0], 'a closed page listens to nothing');
+    assert.deepEqual(Object.values(p.ears).map((s) => s.size).concat(p.app.heard.size), [0, 0, 0, 0, 0], 'a closed page listens to nothing');
   });
   await later('TalkBack hears "Signing in" once for each tap', async () => {
     let done;
