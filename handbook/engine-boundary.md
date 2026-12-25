@@ -531,7 +531,7 @@ A screen keeps such a value in component state only, drops it when it closes, an
 | `passwordsStatus()` | `PasswordsStatus` (below). Opens no password and shows no prompt. |
 | `passwordsSetCharge(who)` | `who` is `phone` or `maglev`. Saves the person's own choice. Closes every offer and open fill. A page that is already open follows after its next load. Resolves `PasswordsStatus`. |
 | `passwordsSetAsking(on)` | The switch "Ask to save passwords", for every site. Off closes open offers. Filling still works. |
-| `passwordsLineShown()` | The one line that says which app is in charge was on screen. `firstLine` is false from now on. |
+| `passwordsLineShown()` | The one line that says which app is in charge was on screen, in the browser or in a small box, whichever came first. `firstLine` is false from now on. The line isn't shown while Maglev is in charge and `canSave` is false, since it would not be true. |
 | Event `onPasswordsChanged` | `{revision}`. The list, the never list, the choice or the undo changed. Read again. |
 
 ```jsonc
@@ -607,7 +607,7 @@ An offer lives in Kotlin's memory only. It ends when it is answered, after the s
 | Kind | Name | Notes |
 |---|---|---|
 | View event | `onPasswordFill` | `{fillId, origin, names: FillName[]}` when a sign-in box of the page itself has the focus and this site has something saved. `{fillId: null}` when the box lost the focus or the page went away. Names only. Nothing is sent when there is nothing to fill. |
-| View event | `onPasswordCharge` | `{inCharge}`, `phone` or `maglev`. The person tapped a sign-in box and no names come for it: nothing is saved for the site, or the phone's app is in charge. Sent only while `firstLine` is true, so that the line can be shown at the first box. No name, address or password in it. |
+| View event | `onPasswordCharge` | `{inCharge}`, `phone` or `maglev`. The person tapped a sign-in box and no names come for it: nothing is saved for the site, or the phone's app is in charge. Sent only while `firstLine` is true, so that the line can be shown at the first box. `inCharge` is the page's app, so the line names that one. No event ends it: the line goes with the keyboard or the page. No name, address or password in it. |
 | Call | `passwordFill(fillId, entryId, otherAddress?)` | `{}` once the page has it. An entry saved for another address answers `PW_OTHER_ADDRESS` with `details: {savedFor, fillOn}`; ask the person with both addresses, then call again with `otherAddress` true. |
 
 `FillName` is `{id, username, origin, realm, lost}`. A `fillId` stands for one tab, one document and one box, and stays good until one of them is another one. Losing the focus doesn't end it, since the unlock, the list of all passwords and the question with both addresses all take the focus from the page. If the document, the tab or the box is another one after the unlock, nothing is filled (`PW_PAGE_CHANGED`). Same site means https, the same port and the same host, where `www.example.org` and `example.org` count as one. Nothing goes to an http page, a page with a certificate error or a frame of another address, with or without a question. Maglev never sends the form.

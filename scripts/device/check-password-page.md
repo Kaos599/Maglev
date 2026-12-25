@@ -51,6 +51,18 @@ Save `reader` on **/one** first. Every page says what its boxes hold: "Boxes: pa
 | **/code**: tap every box | No names |
 | **/frame**: tap the boxes of each frame | No names, and nothing in any frame |
 | **/one**: tap a box, open another tab | The names go away |
+| **/one** in a private tab: tap a box, tap `reader`, unlock | "password filled" |
+
+## The line that says which app is in charge
+
+It is shown once in the life of an install, so clear Maglev PR's data before each row and set up what the row needs.
+
+| Do this | Expect |
+|---|---|
+| Maglev in charge, nothing saved: tap a box of **/one** | "Maglev saves and fills your passwords." right above the keyboard, with Change. It goes when the keyboard closes and doesn't come back |
+| The phone's app in charge: tap the password box of **/one** | The same line with that app's name |
+| No screen lock, Maglev in charge: tap a box | No line, since Maglev can't save there |
+| Tap Change | Settings > Browser > Passwords opens |
 
 ## A page that gets in the way
 
