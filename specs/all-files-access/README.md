@@ -232,3 +232,29 @@ every now and then (LeftScans).
 
 A file of zeros has nothing to lose, unless another torrent or link has the same path: it only waits for its turn, and would
 write there later. The second torrent is asked about it like about any other file that is different.
+
+`CardNames.tla` is a torrent with names that a card can't hold, two of which become one when they are cleaned. It is added to the phone or to the card and moved between them, and an update can bring another rule for clean names.
+
+| Rule | What it says |
+|---|---|
+| `Taken` | The torrent can be added to the card. |
+| `Found` | Every file is looked for under the name it has on the disk. |
+| `Apart` | Two files never share a name. |
+| `PhoneKeeps` | On the phone's own storage every file has the torrent's name. |
+
+| Config | What the design did | Result |
+|---|---|---|
+| `NamesOwn.cfg` | Gave the card the torrent's names. | `Taken` breaks. |
+| `NamesEverywhere.cfg` | Cleaned the names on the phone too. | `PhoneKeeps` breaks. |
+| `NamesOne.cfg` | Cleaned each name for itself. | `Apart` breaks. |
+| `NamesAgain.cfg` | Worked the names out at every start. | `Found` breaks after an update. |
+| `NamesLate.cfg` | Saved the names after the files were made. | `Found` breaks: after a stop in between nothing says what the files are called. |
+| `NamesReplaces.cfg` | Kept one record of names, whatever the folder. | `Found` breaks: a move that fails leaves the old folder with the names of the new one. |
+| `CardNames.cfg` | The design. | All rules hold. |
+
+| Action | Code |
+|---|---|
+| `Decide` | `plan` in `disk_names.rs`. |
+| `Names` | `relative_filename` of a loaded torrent, set by `maglev_names.rs` in the vendored librqbit. `Layout::on_disk` in `takeover.rs` for one that isn't loaded. |
+| `Save`, `Make` | `add_torrent_internal` in the vendored librqbit, which saves the names before it makes a file. |
+| `Move`, `Switch`, `Back` | `do_move` and `load_at` in `engine/storage.rs`. |

@@ -26,3 +26,7 @@ modules/maglev-engine/android/src/main/java/com/maglev/engine/MoveOnTurns.kt
 native/maglev-core/src/engine/changed.rs
 native/maglev-core/src/file_health.rs
 native/maglev-core/vendor/librqbit/src/torrent_state/initializing.rs
+native/maglev-core/src/disk_names.rs
+native/maglev-core/src/takeover.rs
+native/maglev-core/vendor/librqbit/src/maglev_names.rs
+native/maglev-core/vendor/librqbit/src/session.rs
