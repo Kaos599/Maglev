@@ -343,15 +343,42 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     const options = read('app/download-options.tsx');
     const choose = read('app/choose-videos.tsx');
     check('every screen that reads a video page uses that rule', [add, options, choose].every((s) => /privateReadMode\(/.test(s)));
-    check('Add a link asks for no browser session for a private link', /privateOpen \? \{\} : await getLinkHeaders\(input\)/.test(add) && (add.match(/private: privateOpen,/g) || []).length === 2);
+    check('Add a link asks for no browser session for a private link', /privateOpen \? \{\} : await getLinkHeaders\(input\)/.test(add) && (add.match(/private: privateLink,/g) || []).length === 2);
     check('a private playlist is saved without your account unless you asked for it', /const signIn = privateReadMode\(modeRef\.current, privateOpen\);[\s\S]*privateOpen && signIn === 'off' \? \{ signIn \}/.test(choose));
-    check('fresh links for a private download are read without your account', /const signIn = privateReadMode\(null, d\.stats\?\.noSite === true\);[\s\S]*videoSitesResolve\(readUrl, undefined, true, signIn\)/.test(read('components/transfers/useVideoSiteRefresh.ts')));
+    check('fresh links for a private download are read without your account', /const signIn = privateReadMode\(null, d\.stats\?\.noSite === true && d\.stats\.account !== true\);[\s\S]*videoSitesResolve\(readUrl, undefined, true, signIn\)/.test(read('components/transfers/useVideoSiteRefresh.ts')));
 
     const eng = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/';
     check('a pasted or shared link gets no session while a private tab is open',
       /fun anyOpen\(\): Boolean = synchronized\(lock\) \{ open > 0 \}/.test(read(eng + 'browser/PrivateProfiles.kt')) &&
       /privateNow: Boolean = PrivateProfiles\.anyOpen\(\)/.test(read(eng + 'share/LinkSignIn.kt')) &&
       /if \(privateNow \|\| PrivateMarker\.isDirty\(c\)\) ""/.test(read(eng + 'share/LinkSignIn.kt')));
+    // React Native's <Image> reads the normal session's jar for every web address and saves what the site sets back into it.
+    const row = read('components/browser/FoundRow.tsx');
+    check('no picture of a private page is loaded: the Files list shows its icon',
+      /item\.private !== true && item\.kind === 'image' && isProbeable\(item\.url\)/.test(row) && (row.match(/<Image\b/g) || []).length === 1);
+    check('no picture of a video page read from a private tab is loaded',
+      /peek\.thumbnail && !privateOpen && failedThumb/.test(add) && (add.match(/<Image\b/g) || []).length === 1 &&
+      /<RowThumb uri=\{privateOpen \? null : item\.thumbnail\}/.test(choose) && (choose.match(/<Image\b/g) || []).length === 1 &&
+      /const thumbUri = privateOpen \? null :/.test(options) && /tile=\{privateOpen \? \{ \.\.\.item, preview: null \} : item\}/.test(options) &&
+      /preview\?\.preview && !privateOpen \?/.test(options) && (options.match(/<Image\b/g) || []).length === 3);
+
+    // A link pasted while a private view is open gets no session on the first check, and none on the quality sheet after it.
+    check('a pasted link keeps what was true when its session was held back',
+      /const \{ private: held, \.\.\.linkHeaders \} = privateOpen \? \{ private: true \} : await getLinkHeaders\(input\);/.test(add) && /const privateLink = held === true;/.test(add) &&
+      /fun heldBack\(c: Context\?\): Boolean = PrivateProfiles\.anyOpen\(\) \|\| \(c != null && PrivateMarker\.isDirty\(c\)\)/.test(read(eng + 'share/LinkSignIn.kt')) &&
+      /if \(LinkSignIn\.heldBack\(context\)\) mapOf\("private" to true\)/.test(read(eng + 'MaglevEngineModule.kt')));
+
+    // "Try again with my account" on a private video: its fresh links may use the account too.
+    const Tag = await import('../utils/stats/tag.ts');
+    check('the add keeps that a private read used your account', Tag.statsTag({ via: 'video', noSite: true, account: true }, true).account === true && Tag.statsTag({ via: 'video', noSite: true }, true).account === undefined &&
+      [add, options].every((s) => /noSite: true, \.\.\.\([^)]*? \? \{ account: true \} : \{\}\)/.test(s)) && /pub account: bool/.test(read('native/maglev-core/src/types.rs')));
+
+    // A browser asks a page for its media wherever the page says; which cookies may follow is decided per site.
+    const jar = read(eng + 'browser/DownloadCookies.kt');
+    check('a host a page only named gets cookies when it is the page\'s own site, or when its cookies are open to other sites and the tab allows them',
+      /MediaHosts\.seenOn\(page\)/.test(jar) && /RegistrableHost\.sameSite\(/.test(jar) && /MediaHosts\.note\(curUrl, url, others = !blockThirdPartyCookies\)/.test(kt));
+    check('the one read of a player page sends its cookie to that page\'s host only', /cookieGoesTo\(owner, u\)/.test(read(eng + 'browser/StreamLinkRefresh.kt')));
+
     const queue = read(eng + 'videosites/PlaylistQueue.kt');
     check('a list of links added during private browsing keeps that for its whole run',
       /if \(PrivateProfiles\.anyOpen\(\)\) q\.put\("noSession", true\)/.test(queue) && /LinkSignIn\.headersFor\(c, url, q\.optBoolean\("noSession", false\)\)/.test(queue));
