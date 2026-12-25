@@ -719,10 +719,14 @@ impl MaglevEngine {
         self.meta.lock().update(id, |m| {
             super::gate::add_to_gate(m, look);
             super::gate::remember_had(m, had);
+            // One that did not wait has no hold on its row. This keeps it stopped until its question is there.
+            m.check_first = true;
         });
         self.save_meta();
+        self.read_in.lock().insert(id.to_string(), stay);
         // The wait stays on the row until the torrent is loaded, so that nothing starts it before its question is there.
         if let Err(e) = self.retry_saved_keeping(id, hash, !lost.is_empty()) {
+            self.read_in.lock().remove(id);
             if let Some(why) = closed() {
                 self.still_waits(id, why, None);
                 return Ok(LetGo::Waits(why));
@@ -749,7 +753,6 @@ impl MaglevEngine {
             self.save_meta();
             return Err(e);
         }
-        self.read_in.lock().insert(id.to_string(), stay);
         self.meta.lock().update(id, |m| {
             m.access_off = false;
             m.closed_files = None;
