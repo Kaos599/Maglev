@@ -3574,7 +3574,7 @@ def found_button(run):
     try:
         for name, work in (('number', found_number), ('line, pause and check mark', found_line), ('warning for one file', found_warning), ('warning in a batch', found_batch),
                            ('Remove and Undo', found_remove), ('download removed and back', found_removed_download), ('all images', found_all_images),
-                           ('both sides', found_both_sides), ('largest text', found_large_text), ('Browser tab hidden', found_without_the_tab)):
+                           ('both sides', found_both_sides), ('largest text', found_large_text), ('light and dark', found_looks), ('Browser tab hidden', found_without_the_tab)):
             run.part('Found button, ' + name, work)
     finally:
         p.sh('settings delete secure accessibility_interactive_ui_timeout_ms')
@@ -3804,6 +3804,49 @@ def found_both_sides(run):
     run.check(again and box and max(abs(a - b) for a, b in zip(again, box)) <= 3, 'after a restart it is in the same place', '%s, then %s' % (box, again))
     p.tap(p.files_button())
     run.check(p.wait(lambda: len(p.listed_files()) == 3, 30, 'three rows'), 'on the left a tap opens the list')
+
+
+def stream_with_choices(server):
+    """A stream with six qualities and five languages: more rows than fit on its card."""
+    small = '#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\nlane-s-0.ts\n#EXTINF:4,\nlane-s-1.ts\n#EXT-X-ENDLIST\n'
+    server.pages['/lane-s-part.m3u8'] = ('application/vnd.apple.mpegurl', small.encode())
+    lines = ['#EXTM3U', '#EXT-X-VERSION:4']
+    for n, (code, name) in enumerate((('en', 'English'), ('es', 'Español'), ('fr', 'Français'), ('hi', 'हिन्दी'), ('ja', '日本語'))):
+        lines.append('#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",LANGUAGE="%s",NAME="%s",DEFAULT=%s,AUTOSELECT=YES,URI="/lane-s-part.m3u8"' % (code, name, 'NO' if n else 'YES'))
+    for high in (1080, 720, 540, 480, 360, 240):
+        lines += ['#EXT-X-STREAM-INF:BANDWIDTH=%d,RESOLUTION=%dx%d,CODECS="avc1.4d401f,mp4a.40.2",AUDIO="a"' % (high * 4000, high * 16 // 18 * 2, high), '/lane-s-part.m3u8']
+    return server.add('lane-s-choices.m3u8', 0, data='\n'.join(lines + ['']).encode(), kind='application/vnd.apple.mpegurl')
+
+
+def found_looks(run):
+    """Pictures for a person: the button, its list and the card of a stream, in the light and in the dark theme."""
+    p = run.phone
+    stream = stream_with_choices(run.server)
+    for mode, look in (('light', 'light'), ('oled', 'dark')):
+        for count in (3, 120):
+            found_page(run, 'lane-s-look-%d' % count, lane_files(run, 'look%d' % count, count, size=4 * KB, rate=0))
+            if mode == 'light':
+                path = '/lane-s-look-%d.html' % count
+                kind, page = run.server.pages[path]
+                run.server.pages[path] = (kind, page.replace(b'background:#000;color:#eee', b'background:#fff;color:#111').replace(b'#8cf', b'#15c'))
+            p.action('set_setting', {'key': 'appearance.mode', 'value': mode})
+            p.open_page(run.server.base + '/lane-s-look-%d.html' % count, min(count, 100))
+            run.check(p.wait(lambda: p.find(FILES_BUTTON), 30, 'Found button'), '%s theme, %d files: the button is there' % (look, count))
+            picture(run, 's-look-%s-%d' % (look, count), 'the Found button in the %s theme, %d files' % (look, count))
+        p.tap(p.files_button())
+        p.wait(lambda: len(p.listed_files()) > 3, 60, 'the list')
+        picture(run, 's-look-%s-list' % look, 'the list of 120 files in the %s theme' % look)
+        found_page(run, 'lane-s-look-stream', [stream])
+        p.action('set_setting', {'key': 'appearance.mode', 'value': mode})
+        p.tap(p.files_button())
+        p.tap(re.compile('^%s, ' % re.escape(stream.name)))
+        p.see('Video stream', 60)
+        p.see(re.compile('1080p'), 60)
+        time.sleep(3)
+        picture(run, 's-look-%s-stream' % look, 'the card of a stream in the %s theme, at rest' % look)
+        width, height = (int(n) for n in re.search(r'(\d+)x(\d+)', p.sh('wm size')).groups())
+        p.sh('input swipe %d %d %d %d 900' % (width // 2, height * 3 // 4, width // 2, height // 2), timeout=60)
+        picture(run, 's-look-%s-stream-moved' % look, 'the same card right after a scroll')
 
 
 def found_large_text(run):
@@ -8146,7 +8189,7 @@ SCENARIOS = {'a': first_run, 'b': pause_kill_resume, 'c': start_over_ignoring_ra
 # They take the new build off the phone first, so each runs alone, and only with an old APK.
 ALONE = ('r', 'ad')
 # Minutes a scenario can take beyond the 14 that are left after --minutes. It has to start that much sooner, or first.
-LONGER = {'ab': 14, 'ac': 12, 'ad': 12, 'ae': 10, 'o': 24, 's': 10, 't': 8, 'u': 12, 'v': 12, 'x': 20, 'y': 20, 'z': 18}
+LONGER = {'ab': 14, 'ac': 12, 'ad': 12, 'ae': 10, 'o': 24, 's': 16, 't': 8, 'u': 12, 'v': 12, 'x': 20, 'y': 20, 'z': 18}
 
 
 def in_order(ids):
