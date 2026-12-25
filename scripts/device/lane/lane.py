@@ -4816,12 +4816,13 @@ def own_certificate(names):
 
 
 # The page tells the server where its boxes are and what they hold, so nothing has to be read from a protected screen.
+# Not with sendBeacon: Maglev's ad blocker refuses the beacons a frame of another site sends, as its lists tell it to.
 SIGN_IN_PAGE = '''<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>%(title)s</title>
 <style>body{margin:0;font:18px sans-serif}input,button{display:block;box-sizing:border-box;width:90%%;height:46px;margin:6px 5%%;font-size:18px}iframe{display:block;border:0;width:100%%;height:180px;background:#dde}</style>
 %(body)s<script>(function(){var last='';function by(i){return document.getElementById(i)}
 function say(what){var v=window.visualViewport||{offsetTop:0,offsetLeft:0,scale:1},o={doc:%(doc)d,what:what,wide:innerWidth,framed:top!==self,at:{}};
 ['user','word','again','go','frame'].forEach(function(i){var e=by(i);if(!e)return;var r=e.getBoundingClientRect();o.at[i]=[(r.left-v.offsetLeft)*v.scale,(r.top-v.offsetTop)*v.scale,r.width*v.scale,r.height*v.scale];if('value' in e&&i!=='go')o[i]=e.value});
-o.box=(document.activeElement||{}).id||'';navigator.sendBeacon('/say',JSON.stringify(o))}
+o.box=(document.activeElement||{}).id||'';fetch('/say',{method:'POST',body:JSON.stringify(o),keepalive:true}).catch(function(){})}
 addEventListener('focusin',function(){setTimeout(function(){say('focus')},50)});addEventListener('load',function(){say('load')});
 setInterval(function(){var now=JSON.stringify(['user','word','again'].map(function(i){return(by(i)||{}).value}).concat(innerHeight));if(now!==last){last=now;say('holds')}},300)})()</script>'''
 BOXES = '''<form method="post" action="%s"><input id="user" name="user" autocomplete="username" autocapitalize="none" placeholder="User name">
@@ -4881,14 +4882,15 @@ class SignInSite:
     def base(self, host=SHOP):
         return 'https://%s:%d' % (host, self.port)
 
-    def page(self, host, path, title, body):
+    def page(self, host, path, title, body, lane=''):
         with self.lock:
             doc = len(self.docs)
-            self.docs.append((host, path))
+            self.docs.append((host, path, lane))
         return SIGN_IN_PAGE % {'title': title, 'body': body, 'doc': doc}
 
     def answer(self, h, body):
-        host, path = (h.headers.get('Host') or '').partition(':')[0], h.path.partition('?')[0]
+        host, (path, _, query) = (h.headers.get('Host') or '').partition(':')[0], h.path.partition('?')
+        lane = (re.search(r'\blane=(\w+)', query) or ['', ''])[1]
         status, more, page = 200, [], ''
         if path == '/say':
             try:
@@ -4910,26 +4912,26 @@ class SignInSite:
             self.asked.append('right' if good else 'wrong' if sent else 'none')
             if not good:
                 status, more = 401, [('WWW-Authenticate', 'Basic realm="Lane attic"')]
-            page = self.page(host, path, 'Lane attic' if good else 'No entry', '<h1>%s</h1>' % ('Attic' if good else 'No entry'))
+            page = self.page(host, path, 'Lane attic' if good else 'No entry', '<h1>%s</h1>' % ('Attic' if good else 'No entry'), lane)
         elif path == '/one':
-            page = self.page(host, path, 'Lane sign-in', BOXES % '/in')
+            page = self.page(host, path, 'Lane sign-in', BOXES % '/in', lane)
         elif path == '/admin/page':
             sent = sorted(re.findall(r'\blane_(\w+)=', h.headers.get('Cookie') or ''))
             self.sent.append(sent)
             if not sent:
                 more = [('Set-Cookie', 'lane_folder=1; Path=/admin; HttpOnly'), ('Set-Cookie', 'lane_partitioned=1; Path=/admin; Secure; HttpOnly; Partitioned')]
-            page = self.page(host, path, 'Lane admin', '<h1>Lane admin</h1>')
+            page = self.page(host, path, 'Lane admin', '<h1>Lane admin</h1>', lane)
         elif path == '/twin':
             # Outside /admin, so the clear that is tested there has nothing to do with these.
             self.twins.append(len(re.findall(r'\btwin=', h.headers.get('Cookie') or '')))
             if not self.twins[-1]:
                 more = [('Set-Cookie', 'twin=1; Path=/twin; Secure; HttpOnly'), ('Set-Cookie', 'twin=2; Path=/twin; Secure; HttpOnly; Partitioned')]
-            page = self.page(host, path, 'Lane twin', '<h1>Lane twin</h1>')
+            page = self.page(host, path, 'Lane twin', '<h1>Lane twin</h1>', lane)
         elif path in ('/frame', '/both'):
-            inner = '<iframe id="frame" src="%s/one"></iframe>' % self.base(ELSEWHERE if host == SHOP else SHOP)
-            page = self.page(host, path, 'Lane frames', (BOXES % '/in' if path == '/both' else '') + inner)
+            inner = '<iframe id="frame" src="%s/one?lane=%s"></iframe>' % (self.base(ELSEWHERE if host == SHOP else SHOP), lane)
+            page = self.page(host, path, 'Lane frames', (BOXES % '/in' if path == '/both' else '') + inner, lane)
         elif path == '/home':
-            page = self.page(host, path, 'Signed in', '<h1>Signed in</h1>')
+            page = self.page(host, path, 'Signed in', '<h1>Signed in</h1>', lane)
         else:
             status = 404
         data = page.encode()
@@ -4939,13 +4941,22 @@ class SignInSite:
         h.end_headers()
         h.wfile.write(data)
 
-    def last(self, doc):
-        """What this document said last, or None."""
-        return next((s for s in reversed(list(self.says)) if s.get('doc') == doc), None)
+    def same(self, one, other):
+        """Whether two documents are one page of one tab: Maglev can load a tab again, and then the page has a new number."""
+        if one == other:
+            return True
+        docs = list(self.docs)
+        return isinstance(one, int) and 0 <= one < len(docs) and docs[one] == docs[other] and docs[one][2] != ''
 
-    def newest(self, host, path, since=0):
-        """The number of the newest document of this address, or None."""
-        found = [n for n, at in enumerate(list(self.docs)) if n >= since and at == (host, path)]
+    def last(self, doc):
+        """What this page said last, or None."""
+        said = [s for s in list(self.says) if self.same(s.get('doc'), doc)]
+        newest = max((s['doc'] for s in said), default=None)
+        return next((s for s in reversed(said) if s['doc'] == newest), None)
+
+    def newest(self, host, path, since=0, lane=None):
+        """The number of the newest document of this address, or None. lane: only of the look that has this mark."""
+        found = [n for n, at in enumerate(list(self.docs)) if n >= since and at[:2] == (host, path) and lane in (None, at[2])]
         return found[-1] if found else None
 
     def held(self, doc):
@@ -5033,17 +5044,20 @@ def says(run, text, seconds=6):
 
 
 def look_at(run, site, path, host=SHOP, seconds=45):
-    """Opens a page of the site in the tab in front. Gives the number of its document."""
+    """Opens a page of the site in the tab in front. Gives the number of its document. Its address has a mark of its own:
+    older tabs with the same page can load again at the same moment, and the newest document would be one of theirs."""
     p = run.phone
     since = len(site.docs)
     p.ids += 1
+    mark = 'look%d' % p.ids
     awake(p)
-    p.action('open', {'route': '/browse', 'params': {'url': site.base(host) + path, 'open': 'lane%d' % p.ids}}, must=False)
-    p.wait(lambda: site.newest(host, path, since) is not None, seconds, 'request for %s%s' % (host, path), every=0.3)
+    p.action('open', {'route': '/browse', 'params': {'url': '%s%s?lane=%s' % (site.base(host), path, mark), 'open': mark}}, must=False)
+    mine = lambda: site.newest(host, path, since, mark)
+    p.wait(lambda: mine() is not None, seconds, 'request for %s%s' % (host, path), every=0.3)
     if path != '/attic':
-        p.wait(lambda: site.last(site.newest(host, path, since)), 30, 'word from the page %s%s' % (host, path), every=0.3)
+        p.wait(lambda: site.last(mine()), 30, 'word from the page %s%s' % (host, path), every=0.3)
     time.sleep(2)
-    return site.newest(host, path, since)
+    return mine()
 
 
 def tap_in_page(run, site, doc, name, frame=None):
@@ -5070,10 +5084,14 @@ def tap_in_page(run, site, doc, name, frame=None):
         if name == 'go':
             return True
         try:
-            return p.wait(lambda: any(s.get('doc') == doc and s.get('box') == name for s in site.says[before:]) or (site.last(doc) or {}).get('box') == name, 6, 'cursor in the box', every=0.3)
+            return p.wait(lambda: any(site.same(s.get('doc'), doc) and s.get('box') == name for s in site.says[before:]) or (site.last(doc) or {}).get('box') == name, 6, 'cursor in the box', every=0.3)
         except Failed:
             return False
-    p.wait(tapped, 60, 'cursor in the box %s of the page' % name)
+    try:
+        p.wait(tapped, 60, 'cursor in the box %s of the page' % name)
+    except Failed as e:
+        said = site.last(doc) or {}  # without what its boxes hold: that can be a password
+        raise Failed('%s; page %s of %d said last: %s, cursor in %r' % (e, doc, len(site.docs), said.get('what'), said.get('box')))
 
 
 def keys(p, text):
@@ -5480,7 +5498,7 @@ def frames_get_nothing(run, site):
     for host, inside, what in ((ELSEWHERE, SHOP, "the saved site in a frame of another site"), (SHOP, ELSEWHERE, 'another site in a frame of the saved site')):
         since = len(site.docs)
         outer = look_at(run, site, '/frame', host)
-        inner = p.wait(lambda: site.newest(inside, '/one', since), 30, 'page in the frame')
+        inner = p.wait(lambda: site.newest(inside, '/one', since, site.docs[outer][2]), 30, 'page in the frame')
         p.wait(lambda: site.last(inner), 20, 'word from the frame')
         tap_in_page(run, site, inner, 'word', frame=outer)
         offers(run, what + ': no names', [])
@@ -5492,7 +5510,7 @@ def frames_get_nothing(run, site):
         unlock(run)
         p.unlocked_at = time.monotonic()
     holds(run, site, doc, 'a page with a frame is filled in itself', (ADA, WORD['first']))
-    inner = site.newest(ELSEWHERE, '/one', since)
+    inner = site.newest(ELSEWHERE, '/one', since, site.docs[doc][2])
     time.sleep(2)
     run.check(inner is not None and site.held(inner) == ('', ''), 'the frame of the other site in it stays empty')
 
