@@ -20,7 +20,7 @@ import { FoundChips, FoundLine, type FoundLineProps } from './FoundChips';
 import { FoundFilterSheet } from './FoundFilterSheet';
 import { FoundRows, TransferMatches } from './FoundRows';
 import { allSelected, canSelect, toggleSelected } from './foundBatch';
-import { queueFits, tooTight } from './foundRoom';
+import { queueFits, reasonsRoom, tooTight } from './foundRoom';
 import { MAX_FOUND } from './foundFilter';
 import { NO_FILTERS, availableFormats, clearHiding, filterCount, isFiltered, keptFormats, leftOut, noMatchText, orderText, passes, selectMore, selectedText, type FileFilters, type FileType } from './foundList';
 import { NONE_PLAYING } from './nowPlaying';
@@ -428,9 +428,12 @@ export function FoundTray({ visible, tab, items, playingIds = NONE_PLAYING, refu
             <Text style={styles.leftOutText}>{whyOpen ? foundTray.leftOutOpen(left.total) : foundTray.leftOut(left.total)}</Text>
           </PressableScale>
           {whyOpen ? (
-            <View accessibilityLiveRegion="polite" style={styles.reasons}>
-              {left.reasons.map((r) => <Text key={r.why} style={styles.missing}>{foundTray.leftWhy[r.why](r.n)}</Text>)}
-            </View>
+            // With little room everything here scrolls with the rows already.
+            <ScrollView style={[styles.reasonsBox, tight ? null : { maxHeight: reasonsRoom({ ...room.current, fontScale }) }]} scrollEnabled={!tight}>
+              <View accessibilityLiveRegion="polite" style={styles.reasons}>
+                {left.reasons.map((r) => <Text key={r.why} style={styles.missing}>{foundTray.leftWhy[r.why](r.n)}</Text>)}
+              </View>
+            </ScrollView>
           ) : null}
         </View>
       ) : null}
@@ -619,6 +622,7 @@ const makeStyles = (c: ThemeColors) =>
     missing: { ...type.body, fontSize: type.size.md, color: c.textMuted },
     leftOut: { minHeight: touch.min, justifyContent: 'center' },
     leftOutText: { ...type.mono, fontSize: type.size.sm, color: c.accentText },
+    reasonsBox: { flexGrow: 0, flexShrink: 1 },
     reasons: { gap: spacing.xs, paddingBottom: spacing.xs },
     // The sheet's side padding is given back, so the line above the buttons runs from edge to edge.
     footer: { gap: spacing.sm, marginHorizontal: -spacing.xl, marginTop: -spacing.md, paddingHorizontal: spacing.xl, paddingTop: spacing.md, borderTopWidth: 1, borderTopColor: c.border },

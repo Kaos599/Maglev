@@ -88,7 +88,22 @@ check('empty, undefined, about: and file: are not sent', ['', undefined, null, '
   const browser = read('app/browser.tsx');
   check('FoundDownloadSheet start() sends the page (single file, long-press media menu)', /startDownload\(t\.url, \{[^}]*pageUrlOption\(t\.pageUrl\)/s.test(found));
   check('StreamSheet start() sends the page (stream sheet, media-menu manifests)', /startDownload\((?:it\.url|startUrl), \{[\s\S]*?pageUrlOption\(it\.pageUrl \|\| pageUrl\)/.test(stream));
-  check('batch sheet goes through startFound with the page', /startFound\(\s*deps,\s*\{ url: item\.url, pageUrl: item\.pageUrl \|\| page\?\.url/.test(browser));
+  // The batch adds its files in startBatch.ts, also after a restart. The browser gives it the page once, in the plan.
+  {
+    const { startBatchFile } = load('components/browser/startBatch.ts', { './startFound': { startFound }, './foundBatch': await import('../components/browser/foundBatch.ts'), '../../utils/browser/batchJournal': await import('../utils/browser/batchJournal.ts') });
+    const sent = async (item, page, mark) => {
+      let options = null;
+      const deps = { headersFor: async (t) => ({ Referer: t.pageUrl }), probeUrl: async () => ({ ok: true, name: 'a.pdf' }), startDownload: async (_u, o) => { options = o; return { ok: true, id: 'dl_1' }; } };
+      await startBatchFile(deps, { queued: true, names: {}, to: { sort: false }, page, nameFilesAfterPage: false, mark }, { id: 'a', url: 'https://cdn.test/a.pdf', name: 'a.pdf', kind: 'document', ext: 'pdf', mime: null, stream: null, ...item }, false, (raw) => raw);
+      return options;
+    };
+    const page = { url: 'https://site.test/list' };
+    const own = await sent({ pageUrl: 'https://site.test/own' }, page, 'files:1');
+    const none = await sent({ pageUrl: null }, page);
+    check('batch sheet goes through startFound with the page: the file\'s own, else the one on screen', own.pageUrl === 'https://site.test/own' && none.pageUrl === 'https://site.test/list' && none.headers.Referer === 'https://site.test/list');
+    check('and with the batch\'s mark, when it has one', own.origin === 'files:1:a' && !('origin' in none));
+    check('the browser gives the batch its page', /page: \{ url: page\?\.url, /.test(browser) && /startBatchFile\(deps, plan, item, /.test(browser));
+  }
   check('the media menu link and stream paths carry the page they were on', /pageUrl: d\.page\?\.url \?\? ''/.test(browser) && /pageUrl: hit\.pageUrl \|\| d\.page\?\.url/.test(browser));
   check('add-download (typed link, share) never invents a page', !/pageUrlOption/.test(read('app/add-download.tsx')));
 

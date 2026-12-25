@@ -8,7 +8,7 @@ import { hasSizeFilter, sizeLabel, type SizeFilter } from '../search/sizeRange.t
 import { stableOrder } from '../search/stableOrder.ts';
 import { formatBytes } from '../../constants/format.ts';
 import { batchTotals, selectAllIds } from './foundBatch.ts';
-import { foundFormat, isInstaller } from './foundFilter.ts';
+import { foundFormat, isInstaller, MAX_FOUND } from './foundFilter.ts';
 
 export type FileType = 'video' | 'audio' | 'image' | 'subtitle' | 'document' | 'archive' | 'app' | 'other';
 export const TYPE_ORDER: readonly FileType[] = ['video', 'audio', 'image', 'subtitle', 'document', 'archive', 'app', 'other'];
@@ -142,7 +142,8 @@ export const newFilesView = (): FilesView => ({ filters: NO_FILTERS, showSmall: 
 
 /**
  * A batch starts (`failed` null) or is over. None of its files stays ticked, and none is picked again by Select all,
- * also while a long batch is still being added. The ones that failed can be picked again.
+ * also while a long batch is still being added. The ones that failed can be picked again. Its end never closes select
+ * mode: the person may have started to tick other files meanwhile.
  */
 export function afterBatch(view: FilesView, items: readonly FoundItem[], failed: readonly FoundItem[] | null): FilesView {
   const ids = new Set(items.map((i) => i.id));
@@ -150,9 +151,20 @@ export function afterBatch(view: FilesView, items: readonly FoundItem[], failed:
   const bad = new Set(failed?.map((i) => i.id));
   return {
     ...view,
-    picked: left?.length ? new Set(left) : null,
+    picked: left && (left.length || failed) ? new Set(left) : null,
     started: new Set([...view.started, ...ids].filter((id) => !bad.has(id))),
   };
+}
+
+/**
+ * The files to list. A page that goes on finding files pushes the oldest out once its list is full, and a ticked file
+ * must not be taken out of a selection without a word: it stays, in its place, until it is no longer ticked.
+ */
+export function keepTicked(before: readonly FoundItem[], live: readonly FoundItem[], picked: ReadonlySet<string> | null): readonly FoundItem[] {
+  if (!picked?.size || Math.max(before.length, live.length) < MAX_FOUND) return live;
+  const listed = new Set(live.map((i) => i.id));
+  const kept = before.filter((i) => picked.has(i.id) && !listed.has(i.id));
+  return kept.length > 0 ? [...kept, ...live] : live;
 }
 
 /** The filters set in Sort and filter, for its badge. Type chips and search are on the list itself. */

@@ -68,8 +68,8 @@ let comingUntil = 0;
 export function overlayOpened(): number {
   lastOverlay += 1;
   openOverlays.add(lastOverlay);
-  overlaysChanged();
   comingUntil = 0;
+  overlaysChanged();
   // Opened right after another overlay closed (a menu row that opens a picker): when this one closes, its opener went
   // with the menu, so focus goes where the menu sent it.
   if (lastReturn && Date.now() - lastReturn.at <= WINDOW_MS) fallbacks.set(lastOverlay, lastReturn.target);

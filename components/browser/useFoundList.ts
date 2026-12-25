@@ -7,7 +7,7 @@ import { useBrowserPrefs } from '../../utils/prefs/browser';
 import { hasSizeFilter } from '../search/sizeRange';
 import { useScreenReader } from '../ui/useScreenReader';
 import { splitSmall } from './foundFilter';
-import { fileTypeOf, listFiles, lookupsLeft, whyLeftOut, type FilesView, type HeldOrder, type Lookup } from './foundList';
+import { fileTypeOf, keepTicked, listFiles, lookupsLeft, whyLeftOut, type FilesView, type HeldOrder, type Lookup } from './foundList';
 import { foundRowName } from './foundRowText';
 import { lookUpSize, restLeft, sizeSettled, useAskRound, useKnownFiles } from './useFoundSize';
 
@@ -45,9 +45,9 @@ export function useFoundList({ visible, items: live, view, transfers, userAgent,
   const known = useKnownFiles();
   // A closed list does no work: files found meanwhile are read when it opens.
   const last = useRef(live);
-  if (visible) last.current = live;
-  const items = last.current;
-  const { filters, showSmall, started, asked } = view;
+  const { filters, showSmall, started, asked, picked } = view;
+  const items = useMemo(() => (visible ? keepTicked(last.current, live, picked) : last.current), [visible, live, picked]);
+  last.current = items;
   const { filesSort: sort, hideSmallFiles, nameFilesAfterPage } = prefs;
   const hiding = hideSmallFiles && !showSmall;
 
