@@ -48,7 +48,7 @@ stateDiagram-v2
 
 | Action | Code |
 |---|---|
-| `YouPick` | `PasswordCharge.kt` `choose`, then `MaglevBrowserView.kt` `onPasswordChargeChanged` in every open tab |
+| `YouPick` | `app/settings/passwords.tsx` `choose` (a tap on any but the stored choice), `PasswordDesk.setCharge`, `PasswordCharge.kt` `choose`, then `MaglevBrowserView.kt` `onPasswordChargeChanged` in every open tab |
 | `PageStarts` | `MaglevBrowserView.kt` `passwordPageStarted`, `PasswordCharge.kt` `now` and `PagePasswords.started` |
 | `YouTapABox` | The phone's app: `MaglevBrowserView.kt` `newWebView` (`onProvideAutofillVirtualStructure`), which hands Android nothing unless the page is the phone's. Maglev: whatever it offers on a page must read `pagePasswords.inCharge`, never the setting. |
 | `YouFinish` | The person fills in, saves or closes it. |

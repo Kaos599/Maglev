@@ -531,7 +531,7 @@ A screen keeps such a value in component state only, drops it when it closes, an
 | Function | Returns and rules |
 |---|---|
 | `passwordsStatus()` | `PasswordsStatus` (below). Opens no password and shows no prompt. |
-| `passwordsSetCharge(who)` | `who` is `phone` or `maglev`. Saves the person's own choice. Closes every offer and open fill. A page that is already open follows after its next load. Resolves `PasswordsStatus`. |
+| `passwordsSetCharge(who)` | `who` is `phone` or `maglev`. Saves the person's own choice, also when it names the one that is in charge by default already. Closes every offer and open fill once the phone's app is in charge. A page that is already open follows after its next load. Resolves `PasswordsStatus`. |
 | `passwordsSetAsking(on)` | The switch "Ask to save passwords", for every site. Off closes open offers. Filling still works. |
 | `passwordsLineShown()` | The one line that says which app is in charge was on screen, in the browser or in a small box, whichever came first. `firstLine` is false from now on. The line isn't shown while Maglev is in charge and `canSave` is false, since it would not be true. |
 | Event `onPasswordsChanged` | `{revision}`. The list, the never list, the choice or the undo changed. Read again. |

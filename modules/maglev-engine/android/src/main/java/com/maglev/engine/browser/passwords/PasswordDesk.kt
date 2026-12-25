@@ -154,9 +154,13 @@ internal class PasswordDesk(
 
     // Who is in charge
 
-    /** [choose] stores the choice and tells the tabs. */
+    /**
+     * [choose] stores the choice and tells the tabs. Once the phone's app is in charge, all that Maglev has open ends. With
+     * Maglev in charge it stays: a tap that only confirms Maglev must not close a question about a new password.
+     */
     fun setCharge(choose: () -> Unit) {
         choose()
+        if (inCharge() == InCharge.MAGLEV) return
         vault.endWaiting()
         endOpen()
     }

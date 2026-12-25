@@ -36,7 +36,8 @@ export default function PasswordsSettings() {
   const go = (page: string) => () => router.push(`/settings/${page}` as never);
 
   const choose = async (who: Charge) => {
-    if (who === s?.inCharge) return;
+    // Only a stored choice is one already. The one in charge by default would give way to a password app set on the phone later.
+    if (who === s?.chosen) return;
     const reply = await api.passwordsSetCharge(who);
     if (!reply.ok) tell(reply, { retry: () => void choose(who) });
     void reload();
