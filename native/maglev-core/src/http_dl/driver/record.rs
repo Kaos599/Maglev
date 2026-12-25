@@ -229,10 +229,11 @@ pub struct DlRecord {
     /// they are whole again: the browser's session never goes with them.
     #[serde(default = "cut_unless_noted")]
     pub link_cut: bool,
-    /// While the link is cut: a checksum of what else its query held (`query_mark`), so that the whole link is known when
-    /// you give it again. None in a list from before this was noted: such a link is never taken for this one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cut_query: Option<String>,
+    /// You gave this link while the site asked for a sign-in, and only the file can tell whether it is the download's own
+    /// (`given_link`). When it turns out to be another one, the download waits on with its bytes: Start over would drop them
+    /// for that other file.
+    #[serde(default)]
+    pub link_unproven: bool,
     /// The link's only secret is its query (a TorBox direct link with `?token=`, a signed CDN link): no user name and
     /// password, no cookie, not a debrid job's link, not a video-site read, not a stream. The list still saves it
     /// without the query; Kotlin keeps the whole link in the phone's encrypted store and hands it back before the next
@@ -327,7 +328,7 @@ impl Default for DlRecord {
             session_held: 0,
             private_tab: false,
             link_cut: false,
-            cut_query: None,
+            link_unproven: false,
             keep_link: false,
         }
     }

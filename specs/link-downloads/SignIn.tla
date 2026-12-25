@@ -268,9 +268,10 @@ PasteAgain ==
   /\ barred' = (barred \/ (dl # "waiting" /\ dl' = dl /\ (~cut \/ known)))
   /\ UNCHANGED <<ui, early, opened, held, disk, saved, site, asks, session, unlocked, taps, wrong, away, stale, guessed, blamed, alone, hurried, toCheck, unsaid, way, loses, known>>
 
-(* The same with a link to another file: one that differs in its query, maybe only in a `key`, which can be a secret on one
-   site and the number of the file on another. Its 401 doesn't say so. Only a download that knows its file takes it, because
-   the sign-in then finds out. Any other one keeps what it has. A link that brings a file at once is LinkRefresh.tla. *)
+(* The same with a link to another file where the link alone doesn't say so: the download's own is cut, or they differ only in
+   a `key`, which can be a secret on one site and the number of the file on another. Its 401 doesn't say so either. Only a
+   download that knows its file takes it, because the sign-in then finds out. Any other one keeps what it has, and a link that
+   is plainly another one, as with another `id`, changes nothing. A link that brings a file at once is LinkRefresh.tla. *)
 PasteOther ==
   LET takes == \/ DESIGN = "takesOther"
                \/ known /\ (dl # "check" \/ ~Opens)

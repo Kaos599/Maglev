@@ -40,7 +40,7 @@ use super::asked_password::AskedPassword;
 use super::content_disposition::{choose_name, has_extension, sanitize_filename, sniff_extension, unique_name, with_type_extension};
 use super::machine::{step, DlError, Effect, Event, Notice, PauseReason, State, MAX_ATTEMPTS, MAX_STALL_ATTEMPTS};
 use super::rules::{
-    backoff_delay, backups_to_delete, bare_resume_holds, classify_probe, fits, has_secret_query, is_secret_key, judge_get, overruns, Pacer,
+    backoff_delay, backups_to_delete, bare_resume_holds, classify_probe, fits, has_secret_query, holds_secret, is_secret_key, judge_get, overruns, same_but_fresh, same_but_secrets, Pacer,
     is_lan_host, overlap_slices, parse_content_range, slot_free, stall_floor, waiting_for_server, Headers, LanScope, ProbeInfo, ProbeVerdict, Reply, StallCheck,
     resume_room, Admitted, Space, StallClock, SPEED_QUIET, on_removable_card, card_is_out, card_fs_type, is_fat_type, is_known_card_type, too_big_for_card,
     parse_retry_after,
@@ -729,33 +729,22 @@ fn same_link(r: &DlRecord, url: &str, folder: &str) -> bool {
     r.url == url || (r.state == State::NeedsLink && r.needs_login && safe_url(&r.url) == safe_url(url))
 }
 
-/// What the query of a link says besides its secrets, as a checksum: the names in it, and each value that isn't a secret. The
-/// list keeps it in place of the query it cuts off, because even the rest is nothing to write down. The download's id goes
-/// in first, so two downloads of one link don't look alike in the list.
-fn query_mark(id: &str, url: &str) -> String {
-    use sha1w::ISha1;
-    let mut h = sha1w::Sha1::new();
-    h.update(id.as_bytes());
-    if let Ok(u) = reqwest::Url::parse(url) {
-        for (k, v) in u.query_pairs() {
-            let v: &str = if is_secret_key(&k) { "" } else { &v };
-            for part in [&*k, v] {
-                h.update(&(part.len() as u64).to_le_bytes());
-                h.update(part.as_bytes());
-            }
-        }
+/// May `url`, which you gave and whose site answers with a 401, take the place of this download's link? `Some(true)`: it is the
+/// same link, maybe with a fresh token. `Some(false)`: only the file can tell, so the sign-in has to compare it. Stricter
+/// than `same_link`, which may send a link to a row that then sees the file at once: a 401 shows none, and with nothing
+/// known about the file another one would be saved in its place.
+/// A cut link says nothing about what it lost, and neither does the list: whether a secret names the file isn't known, and
+/// even a checksum gives a short one away.
+fn given_link(r: &DlRecord, url: &str) -> Option<bool> {
+    // An older list doesn't say whether it cut the link. What it cut it marked with `needs_login`, so any other one is whole.
+    // A link that may lead to another file says as little about the download's own as a cut one.
+    let unknown = r.link_unproven || (r.link_cut && r.needs_login);
+    if !unknown && (r.url == url || (holds_secret(url) && same_but_fresh(&r.url, url))) {
+        return Some(true);
     }
-    h.finish().iter().map(|b| format!("{b:02x}")).collect()
-}
-
-/// Is `url` the very link of this download, whole? Stricter than `same_link`, which may send a link to a row that then checks
-/// the file: here nothing but the link says that both are one. A link that a restart cut is known by its saved part and
-/// the rest of its query. Its secret may be a fresh one.
-fn is_own_link(r: &DlRecord, url: &str) -> bool {
-    match r.cut_query.as_deref().filter(|_| r.link_cut) {
-        Some(mark) => safe_url(url) == r.url && query_mark(&r.id, url) == mark,
-        None => r.url == url,
-    }
+    // The password goes to this link, so one that lost its secret is never taken.
+    let may_be = holds_secret(url) && if unknown { safe_url(&r.url) == safe_url(url) } else { same_but_secrets(&r.url, url) };
+    (may_be && r.validator.is_some()).then_some(false)
 }
 
 /// The record as it is written to disk: no query that looks like a secret, and `final_url` cut down to host and path.
@@ -768,7 +757,6 @@ fn persisted(rec: &DlRecord) -> DlRecord {
         r.final_url = r.final_url.as_deref().map(origin_only);
         r.needs_login = true;
     } else if has_secret_query(&r.url) {
-        r.cut_query = Some(query_mark(&r.id, &r.url));
         r.url = safe_url(&r.url);
         r.needs_login = true;
         r.link_cut = true;
@@ -1177,7 +1165,7 @@ impl NewLinkBind<'_> {
             || rec.secret_link;
         rec.link_login = self.auth.is_some();
         rec.link_cut = false;
-        rec.cut_query = None;
+        rec.link_unproven = false;
         // A link found in a private tab marks the download. The mark never comes off: its page was a private one.
         rec.private_tab |= self.opts.private_tab;
         if !self.opts.session {

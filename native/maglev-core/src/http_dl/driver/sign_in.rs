@@ -141,7 +141,13 @@ impl Downloads {
             // A link found in a private tab marks a download that was added outside one, too.
             private = rec.private_tab || rec.stats.as_ref().is_some_and(|s| s.no_site);
             same = link_matches(rec.size, rec.validator.as_deref(), &reply.info);
+            if !same && rec.link_unproven {
+                // You gave it a link to another file. It waits on for the right one.
+                waited = true;
+                return None;
+            }
             if same {
+                rec.link_unproven = false;
                 // As for a new link: a part nothing can be told about is never continued.
                 if rec.held > 0 && rec.size.is_none() && rec.validator.is_none() {
                     if let Err(ev) = Self::reset_partial(rec) {
@@ -208,32 +214,36 @@ impl Downloads {
         }
     }
 
-    /// The download's own link, given again, met a 401, so the download waits for its sign-in from now on. That goes for one
-    /// that only says so without a 401 (a restart lost what its link needs, or a link with a user name of its own was
-    /// refused), and for one that waits after a check, or after a refusal that may have been one, and that no session of the
-    /// browser can go with: the sign-in is its only way on. A video-site read and a debrid job get a fresh link by themselves
-    /// and stay as they are.
-    pub(super) fn now_a_sign_in(&self, id: &str, url: &str, asks_password: bool, private_tab: bool) {
+    /// A link you gave met a 401. When it can be the download's own (`given_link`), the download waits for its sign-in from
+    /// now on, with that link: the token in the old one may have run out. That goes for one that already says so, with or
+    /// without a 401 (a restart lost what its link needs, or a link with a user name of its own was refused). It also goes for
+    /// one that waits after a check, after a refusal that may have been one or after a web page, and that no session of the
+    /// browser can go with: the sign-in is its only way on. A video-site read and a debrid job get a fresh link by
+    /// themselves and stay as they are. True when it already waited for its sign-in and has the new link now: nothing is
+    /// wrong with that link then.
+    pub(super) fn now_a_sign_in(&self, id: &str, url: &str, asks_password: bool, private_tab: bool) -> bool {
+        let mut fresh = false;
         let changed = self.update(id, |r, _| {
             let Some(e) = r.error.as_ref().filter(|_| r.state == State::NeedsLink && !r.from_read && !r.secret_link) else {
                 return false;
             };
             let moves = match e.code.as_str() {
-                "AUTH_REQUIRED" => e.http_status != Some(401),
-                "SITE_CHECK" | "LINK_REFUSED" => !session::takes_session(r),
-                _ => lost_kept_link(r),
+                "AUTH_REQUIRED" => e.http_status != Some(401) || r.url != url,
+                "SITE_CHECK" | "LINK_REFUSED" | "LINK_EXPIRED" | "PAGE_INSTEAD" => !session::takes_session(r),
+                _ => false,
             };
-            if !moves || !is_own_link(r, url) {
+            let Some(proven) = given_link(r, url).filter(|_| moves) else {
                 return false;
-            }
-            if r.link_cut {
-                // The whole link takes the place of the cut one in the same step. The questions about the sign-in, and the
+            };
+            fresh = wants_sign_in(r);
+            if r.url != url {
+                // The link you gave takes the place of the old one in the same step. The questions about the sign-in, and the
                 // password, go to the link the download has, and without its secret that is another address.
                 r.url = url.to_string();
-                r.link_cut = false;
-                r.cut_query = None;
                 r.private_tab |= private_tab;
+                r.link_unproven |= !proven;
             }
+            r.link_cut = false;
             r.wait_for = None;
             r.asks_password = asks_password;
             r.error = Some(needs_link_info(Some(401), false, false, false, false));
@@ -242,6 +252,7 @@ impl Downloads {
         if changed == Some(true) {
             self.save();
         }
+        fresh
     }
 
     /// The link and headers of a download whose site answered 401. A stream and a share link have a sign-in of their own.

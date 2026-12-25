@@ -680,7 +680,7 @@ async fn a_whole_link_takes_the_place_of_one_that_a_restart_cut_when_the_file_ca
         assert_eq!(now(), before, "{tag}");
         knows_its_file(&d, &id);
         // The cut link itself, one without a secret, and another address.
-        for other in [bare.clone(), format!("{bare}?id=1"), format!("{site}/b.bin?id=1&token={SECRET}")] {
+        for other in [bare.clone(), format!("{bare}?id=1"), format!("{bare}?id=1&token="), format!("{site}/b.bin?id=1&token={SECRET}")] {
             give(&d, &id, &other, tag).await;
             assert_eq!(now(), before, "{tag} {other}");
         }
@@ -725,13 +725,16 @@ async fn a_download_that_waits_for_its_sign_in_takes_a_fresh_link() {
     assert!(answer(&d, &id, port, PASSWORD).await.is_err());
     let before = (shown(&d, &id), link_of(&d, &id));
     assert_eq!(before, ((json!("AUTH_REQUIRED"), json!(401), (Value::Null, true)), (old, false)));
-    // Another file, more or less in the query, a blank token, and another address.
+    // Another file, more or less in the query, a blank token, and another address. The whole link tells these apart, also when
+    // the file is known.
+    knows_its_file(&d, &id);
     for other in ["a.bin?id=2&token=New&expires=200", "a.bin?id=1&token=New&expires=200&part=2", "a.bin?token=New&expires=200", "a.bin?id=1&token=&expires=200", "a.bin?id=1", "a.bin", "b.bin?id=1&token=New&expires=200"] {
         give(&d, &id, &format!("http://127.0.0.1:{port}/{other}"), "fresh").await;
         assert_eq!((shown(&d, &id), link_of(&d, &id)), before, "{other}");
     }
     let fresh = format!("{bare}?id=1&token=New&expires=200");
-    give(&d, &id, &fresh, "fresh").await;
+    // Nothing is wrong with this one.
+    d.refresh_url(&id, &fresh, "{}").await.unwrap();
     assert_eq!((shown(&d, &id), link_of(&d, &id)), (before.0, (fresh, false)));
     assert_eq!(sent(&seen), 1, "no password without a tap");
     answer(&d, &id, port, PASSWORD).await.unwrap();
@@ -782,7 +785,7 @@ async fn a_key_that_may_name_another_file_never_swaps_the_file() {
     *asks.lock() = Asks::Area("Media");
     std::fs::remove_file(&part).unwrap();
     d.update(&id, |r, _| r.held = 0);
-    give(&d, &id, &link("A"), "right").await;
+    d.refresh_url(&id, &link("A"), "{}").await.unwrap();
     assert_eq!(link_of(&d, &id), (link("A"), false));
     assert_eq!(sent(&seen), 1);
     answer(&d, &id, port, PASSWORD).await.unwrap();

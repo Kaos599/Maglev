@@ -343,7 +343,6 @@ impl Downloads {
             if let Some(link) = whole {
                 rec.url = link;
                 rec.link_cut = false;
-                rec.cut_query = None;
             } else if rec.needs_login && !as_it_was && !(rec.mux_needed && rec.state == State::Verifying) {
                 let (st, _) = step(rec.state, Event::SecretsLost);
                 if st == State::NeedsLink {

@@ -5,6 +5,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::time::{Duration, Instant};
 
 use super::machine::Event;
+use super::sidecar::safe_url;
 
 /// The response headers the driver cares about, already read as text.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -1068,6 +1069,47 @@ pub fn is_secret_key(key: &str) -> bool {
         || k.starts_with("x-goog-")
         || PARTS.iter().any(|p| k.contains(p))
         || k.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| WORDS.contains(&w))
+}
+
+/// Is what this query key names only a token, a signature or the time it runs out? Narrower than `is_secret_key`: a `key`, a
+/// `session` or a `sign` is a secret on one site and names the file on another, and so can any name that isn't known here.
+fn is_fresh_key(key: &str) -> bool {
+    let k = key.to_ascii_lowercase();
+    k.starts_with("x-amz-")
+        || k.starts_with("x-goog-")
+        || k.ends_with("token")
+        || k.ends_with("signature")
+        // The short ones: Discord's `ex`, `is` and `hm`, and Azure's `st`, `se` and `sig`.
+        || matches!(k.as_str(), "sig" | "hm" | "jwt" | "policy" | "expires" | "expire" | "expiry" | "exp" | "ex" | "is" | "st" | "se" | "ts" | "timestamp")
+}
+
+/// Is `b` the same link as `a`, maybe with a fresh token, signature or time?
+pub fn same_but_fresh(a: &str, b: &str) -> bool {
+    same_but_for(a, b, is_fresh_key)
+}
+
+/// The same, but any other secret may differ too. Whether that names another file can't be seen from the link.
+pub fn same_but_secrets(a: &str, b: &str) -> bool {
+    same_but_for(a, b, |k| is_fresh_key(k) || is_secret_key(k))
+}
+
+/// Do both links have the same address and the same names in the query, and the same values but for the names that `may`
+/// differ? One that is blank in only one of them is a difference: that link lost its secret.
+fn same_but_for(a: &str, b: &str, may: fn(&str) -> bool) -> bool {
+    let parts = |url: &str| -> Option<(String, Vec<(String, Option<String>)>)> {
+        let u = reqwest::Url::parse(url).ok()?;
+        let query = u.query_pairs().map(|(k, v)| {
+            let v = if may(&k) && !v.is_empty() { None } else { Some(v.into_owned()) };
+            (k.into_owned(), v)
+        });
+        Some((safe_url(url), query.collect()))
+    };
+    parts(a).is_some_and(|a| parts(b) == Some(a))
+}
+
+/// Does this link carry a secret in its query, not only the name of one?
+pub fn holds_secret(url: &str) -> bool {
+    reqwest::Url::parse(url).is_ok_and(|u| u.query_pairs().any(|(k, v)| is_secret_key(&k) && !v.is_empty()))
 }
 
 #[cfg(test)]

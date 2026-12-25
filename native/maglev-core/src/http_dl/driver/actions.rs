@@ -664,15 +664,21 @@ impl Downloads {
             self.scoped_client(clean.as_str(), allow_lan).await?
         };
         let h = opts.headers.clone().unwrap_or_default();
-        let (reply, found) = probe_any(&client, clean.as_str(), auth.as_ref(), &LinkHeaders::from_options(&h))
-            .await
-            .map_err(|f| {
+        let probed = probe_any(&client, clean.as_str(), auth.as_ref(), &LinkHeaders::from_options(&h)).await;
+        let (reply, found) = match probed {
+            Ok(found) => found,
+            Err(f) => {
                 // Only a link you gave: one that Kotlin gives back by itself settles nothing about the sign-in.
-                if matches!(f, ProbeFail::Auth(401)) && !opts.session && !opts.kept_link {
-                    self.now_a_sign_in(id, clean.as_str(), h.asked_password.get(), opts.private_tab);
+                if matches!(f, ProbeFail::Auth(401))
+                    && !opts.session
+                    && !opts.kept_link
+                    && self.now_a_sign_in(id, clean.as_str(), h.asked_password.get(), opts.private_tab)
+                {
+                    return Ok(());
                 }
-                session::answer_error(f, opts.session)
-            })?;
+                return Err(session::answer_error(f, opts.session));
+            }
+        };
         // The overlap slices of a share link go to the file's address it was just read to, never to its page.
         let (slice_url, slice_hdrs) = match &found {
             Some(d) => (d.url.clone(), LinkHeaders::from_options(&h).for_direct(d)),
@@ -724,6 +730,10 @@ impl Downloads {
                 // A kept link given back is checked again in the step that takes it: the wait it was kept for and the
                 // saved path, so a link pasted while it was probed is never overwritten by the stored one.
                 if opts.kept_link && !(lost_kept_link(rec) && safe_url(clean.as_str()) == rec.url) {
+                    return None;
+                }
+                if !same && rec.link_unproven {
+                    waited = true;
                     return None;
                 }
                 if same {
