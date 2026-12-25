@@ -12,6 +12,10 @@ const PASSWORD: &str = "Vq7RuneMothKiln";
 /// "ann:" and [`PASSWORD`], as the site gets it.
 const GOOD: &str = "Basic YW5uOlZxN1J1bmVNb3RoS2lsbg==";
 const FILE: &[u8] = b"the whole file";
+/// What the site gives for `key=B`: as long as [`FILE`], with an ETag of its own.
+const OTHER: &[u8] = b"some other one";
+/// A token that ran out: the site looks at the password first and then gives no file.
+const STALE: &str = "StaleToken";
 const CHECK_PAGE: &[u8] = b"<html><script>window._cf_chl_opt={}</script></html>";
 
 type Seen = Arc<Mutex<Vec<Option<String>>>>;
@@ -74,10 +78,13 @@ async fn changing_site(wait: Duration) -> (u16, Seen, Arc<Mutex<Asks>>) {
                 if auth.is_some() {
                     tokio::time::sleep(wait).await;
                 }
-                let kind = "Content-Type: application/octet-stream\r\nAccept-Ranges: bytes\r\nETag: \"v1\"\r\nConnection: close";
+                let line = head.lines().next().unwrap_or_default();
+                let (tag, file) = if line.contains("key=B") { ("v2", OTHER) } else { ("v1", FILE) };
+                let kind = format!("Content-Type: application/octet-stream\r\nAccept-Ranges: bytes\r\nETag: \"{tag}\"\r\nConnection: close");
                 let asks = *now.lock();
                 let refusal = match asks {
                     Asks::Nobody => None,
+                    Asks::Area("Media") if auth.as_deref() == Some(GOOD) && line.contains(STALE) => Some("403 Forbidden".to_string()),
                     Asks::Area("Media") if auth.as_deref() == Some(GOOD) => None,
                     Asks::Area(area) => Some(format!("401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"{area}\"")),
                     Asks::BusyAfter if auth.is_none() => Some("401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"Media\"".to_string()),
@@ -91,9 +98,9 @@ async fn changing_site(wait: Duration) -> (u16, Seen, Arc<Mutex<Asks>>) {
                     let page: &[u8] = if matches!(asks, Asks::MarkedCheck) { CHECK_PAGE } else { &[] };
                     (format!("HTTP/1.1 {refusal}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", page.len()), page)
                 } else if field("range").as_deref() == Some("bytes=0-0") {
-                    (format!("HTTP/1.1 206 Partial Content\r\nContent-Length: 1\r\nContent-Range: bytes 0-0/{}\r\n{kind}\r\n\r\n", FILE.len()), &FILE[..1])
+                    (format!("HTTP/1.1 206 Partial Content\r\nContent-Length: 1\r\nContent-Range: bytes 0-0/{}\r\n{kind}\r\n\r\n", file.len()), &file[..1])
                 } else {
-                    (format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n{kind}\r\n\r\n", FILE.len()), FILE)
+                    (format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n{kind}\r\n\r\n", file.len()), file)
                 };
                 let _ = sock.write_all(head.as_bytes()).await;
                 let _ = sock.write_all(body).await;
@@ -622,8 +629,26 @@ async fn the_same_link_brings_the_sign_in_back_after_a_restart() {
     }
 }
 
+/// The link a download has, and whether it was cut.
+fn link_of(d: &Arc<Downloads>, id: &str) -> (String, bool) {
+    d.update(id, |r, _| (r.url.clone(), r.link_cut)).unwrap()
+}
+
+/// The download has met its file before: an ETag tells it from any other.
+fn knows_its_file(d: &Arc<Downloads>, id: &str) {
+    d.update(id, |r, _| {
+        r.size = Some(FILE.len() as u64);
+        r.validator = Some("\"v1\"".to_string());
+    });
+}
+
+/// Gives the download a link whose site asks for a sign-in.
+async fn give(d: &Arc<Downloads>, id: &str, link: &str, tag: &str) {
+    assert_eq!(d.refresh_url(id, link, "{}").await.unwrap_err().code, ErrorCode::AuthRequired, "{tag} {link}");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_link_cut_by_a_restart_is_known_again_when_the_whole_one_is_given() {
+async fn a_whole_link_takes_the_place_of_one_that_a_restart_cut_when_the_file_can_be_told() {
     const SECRET: &str = "Kx9MothSecret";
     const FRESH: &str = "Zt4KilnFresh";
     let private = LOSES[0].2;
@@ -638,32 +663,32 @@ async fn a_link_cut_by_a_restart_is_known_again_when_the_whole_one_is_given() {
         let dir = tmpdir(tag);
         let (port, seen, asks) = changing_site(Duration::ZERO).await;
         *asks.lock() = first;
-        let bare = format!("http://127.0.0.1:{port}/a.bin");
+        let site = format!("http://127.0.0.1:{port}");
+        let bare = format!("{site}/a.bin");
         let d = opened(&dir);
         let id = d.add(&format!("{bare}?id=1&token={SECRET}"), options).unwrap().id;
         wait_for(&d, &id, State::NeedsLink).await;
         let d = reopened(d, &dir);
-        let now = || (shown(&d, &id), d.update(&id, |r, _| (r.url.clone(), r.link_cut)).unwrap());
+        let now = || (shown(&d, &id), link_of(&d, &id));
         let before = now();
         assert_eq!((before.0 .0.clone(), before.1.clone()), (json!(code), (bare.clone(), true)), "{tag}");
         assert_ne!(before.0 .1, json!(401), "{tag}: nobody is asked about a cut link");
         *asks.lock() = Asks::Area("Media");
         let whole = format!("{bare}?id=1&token={given}");
-        // Another file, more or less in the query, or the cut link itself.
-        for other in [format!("?id=2&token={SECRET}"), format!("?id=1&token={SECRET}&part=2"), format!("?token={SECRET}"), "?id=1".into(), String::new()] {
-            assert_eq!(d.refresh_url(&id, &format!("{bare}{other}"), "{}").await.unwrap_err().code, ErrorCode::AuthRequired, "{tag} {other}");
+        // Nothing says that this is the same file, and nothing could show later that it isn't.
+        give(&d, &id, &whole, tag).await;
+        assert_eq!(now(), before, "{tag}");
+        knows_its_file(&d, &id);
+        // The cut link itself, one without a secret, and another address.
+        for other in [bare.clone(), format!("{bare}?id=1"), format!("{site}/b.bin?id=1&token={SECRET}")] {
+            give(&d, &id, &other, tag).await;
             assert_eq!(now(), before, "{tag} {other}");
         }
         // One that Kotlin gives back is no link you gave.
         assert!(d.refresh_url(&id, &whole, r#"{"kept_link":true}"#).await.is_err(), "{tag}");
         assert_eq!(now(), before, "{tag}");
-        // A list from before the rest of the query was noted can't tell, so nothing is guessed.
-        let mark = d.update(&id, |r, _| r.cut_query.take()).unwrap();
-        assert!(d.refresh_url(&id, &whole, "{}").await.is_err(), "{tag}");
-        assert_eq!(now(), before, "{tag}");
-        d.update(&id, |r, _| r.cut_query = mark);
 
-        assert_eq!(d.refresh_url(&id, &whole, "{}").await.unwrap_err().code, ErrorCode::AuthRequired, "{tag}");
+        give(&d, &id, &whole, tag).await;
         assert_eq!(now(), ((json!("AUTH_REQUIRED"), json!(401), (Value::Null, true)), (whole.clone(), false)), "{tag}");
         // The secret is in memory only, but for the link that the phone keeps in its encrypted store.
         let written = std::fs::read_to_string(dir.join(STORE_FILE)).unwrap() + &Value::from(d.snapshots()).to_string();
@@ -671,6 +696,120 @@ async fn a_link_cut_by_a_restart_is_known_again_when_the_whole_one_is_given() {
         let links = d.kept_links_since(-1)["links"].clone();
         assert_eq!(links, if code == "LINK_EXPIRED" { json!({ (id.as_str()): whole }) } else { json!({}) }, "{tag}");
         assert_eq!(sent(&seen), 0, "{tag}");
+        answer(&d, &id, port, PASSWORD).await.unwrap();
+        wait_for(&d, &id, State::Finished).await;
+        assert_eq!(std::fs::read(dir.join("a.bin")).unwrap(), FILE, "{tag}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[test]
+fn the_list_says_nothing_about_the_query_it_cuts() {
+    let saved = |query: &str| {
+        let r = DlRecord { id: "dl_a".into(), url: format!("https://nas.test/get?{query}"), ..DlRecord::default() };
+        serde_json::to_value(persisted(&r)).unwrap()
+    };
+    assert_eq!(saved("token=abc&pin=1234"), saved("key=B&pin=9&id=7"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_download_that_waits_for_its_sign_in_takes_a_fresh_link() {
+    let dir = tmpdir("fresh");
+    let (port, seen) = site(Duration::ZERO).await;
+    let bare = format!("http://127.0.0.1:{port}/a.bin");
+    let old = format!("{bare}?id=1&token={STALE}&expires=100");
+    let d = opened(&dir);
+    let id = d.add(&old, r#"{"segments":1}"#).unwrap().id;
+    wait_for(&d, &id, State::NeedsLink).await;
+    // A good password, but the link has run out.
+    assert!(answer(&d, &id, port, PASSWORD).await.is_err());
+    let before = (shown(&d, &id), link_of(&d, &id));
+    assert_eq!(before, ((json!("AUTH_REQUIRED"), json!(401), (Value::Null, true)), (old, false)));
+    // Another file, more or less in the query, a blank token, and another address.
+    for other in ["a.bin?id=2&token=New&expires=200", "a.bin?id=1&token=New&expires=200&part=2", "a.bin?token=New&expires=200", "a.bin?id=1&token=&expires=200", "a.bin?id=1", "a.bin", "b.bin?id=1&token=New&expires=200"] {
+        give(&d, &id, &format!("http://127.0.0.1:{port}/{other}"), "fresh").await;
+        assert_eq!((shown(&d, &id), link_of(&d, &id)), before, "{other}");
+    }
+    let fresh = format!("{bare}?id=1&token=New&expires=200");
+    give(&d, &id, &fresh, "fresh").await;
+    assert_eq!((shown(&d, &id), link_of(&d, &id)), (before.0, (fresh, false)));
+    assert_eq!(sent(&seen), 1, "no password without a tap");
+    answer(&d, &id, port, PASSWORD).await.unwrap();
+    wait_for(&d, &id, State::Finished).await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_key_that_may_name_another_file_never_swaps_the_file() {
+    let dir = tmpdir("key");
+    let (port, seen, asks) = changing_site(Duration::ZERO).await;
+    let link = |key: &str| format!("http://127.0.0.1:{port}/a.bin?key={key}");
+    let d = opened(&dir);
+    let id = d.add(&link("A"), LOSES[0].2).unwrap().id;
+    wait_for(&d, &id, State::NeedsLink).await;
+    give(&d, &id, &link("B"), "whole").await;
+    assert_eq!(link_of(&d, &id), (link("A"), false));
+    let d = reopened(d, &dir);
+    for key in ["B", "A"] {
+        give(&d, &id, &link(key), "cut").await;
+        assert!(link_of(&d, &id).1, "{key}: nothing is known about the file");
+    }
+    // With bytes of the file. The sign-in can tell, so the link is taken, also after a restart.
+    knows_its_file(&d, &id);
+    give(&d, &id, &link("B"), "known").await;
+    assert_eq!(link_of(&d, &id), (link("B"), false));
+    let d = reopened(d, &dir);
+    give(&d, &id, &link("B"), "known").await;
+    let part = part_path(&dir, "a.bin");
+    std::fs::write(&part, &FILE[..5]).unwrap();
+    d.update(&id, |r, _| {
+        r.name = "a.bin".to_string();
+        r.held = 5;
+    });
+    let now = || (shown(&d, &id), link_of(&d, &id), d.update(&id, |r, _| r.held).unwrap());
+    let before = now();
+    assert_eq!(before, ((json!("AUTH_REQUIRED"), json!(401), (Value::Null, true)), (link("B"), false), 5));
+    // The other file is there, with the password or for everyone.
+    assert_eq!(answer(&d, &id, port, PASSWORD).await.unwrap_err().code, ErrorCode::FileChanged);
+    assert_eq!(now(), before);
+    assert!(!holds_one(&d, &id));
+    *asks.lock() = Asks::Nobody;
+    assert_eq!(answer(&d, &id, port, PASSWORD).await.unwrap_err().code, ErrorCode::FileChanged);
+    assert_eq!(d.refresh_url(&id, &link("B"), "{}").await.unwrap_err().code, ErrorCode::FileChanged);
+    assert_eq!(now(), before);
+    assert_eq!(std::fs::read(&part).unwrap(), &FILE[..5]);
+    // The right one still gets through.
+    *asks.lock() = Asks::Area("Media");
+    std::fs::remove_file(&part).unwrap();
+    d.update(&id, |r, _| r.held = 0);
+    give(&d, &id, &link("A"), "right").await;
+    assert_eq!(link_of(&d, &id), (link("A"), false));
+    assert_eq!(sent(&seen), 1);
+    answer(&d, &id, port, PASSWORD).await.unwrap();
+    wait_for(&d, &id, State::Finished).await;
+    assert_eq!(std::fs::read(dir.join("a.bin")).unwrap(), FILE);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_same_link_leads_to_the_sign_in_after_a_web_page_and_from_an_old_list() {
+    // The last one is from a list that didn't note whether a link was cut. Nothing was cut off this one.
+    for (code, private, old_list) in [("LINK_EXPIRED", true, false), ("PAGE_INSTEAD", true, false), ("LINK_REFUSED", false, true)] {
+        let dir = tmpdir(&format!("page-{code}"));
+        let (port, _) = site(Duration::ZERO).await;
+        let (d, id) = waiting(port, &dir, r#"{"segments":1}"#).await;
+        d.update(&id, |r, _| {
+            r.private_tab = private;
+            r.link_cut = old_list;
+            r.asks_password = false;
+            let e = r.error.as_mut().unwrap();
+            e.code = code.to_string();
+            e.http_status = None;
+        });
+        let link = format!("http://127.0.0.1:{port}/a.bin");
+        give(&d, &id, &link, code).await;
+        assert_eq!(shown(&d, &id), (json!("AUTH_REQUIRED"), json!(401), (Value::Null, true)), "{code}");
+        assert_eq!(link_of(&d, &id), (link, false), "{code}");
         answer(&d, &id, port, PASSWORD).await.unwrap();
         wait_for(&d, &id, State::Finished).await;
         let _ = std::fs::remove_dir_all(&dir);

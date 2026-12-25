@@ -2114,6 +2114,33 @@ mod tests {
     }
 
     #[test]
+    fn a_fresh_link_differs_only_in_its_token_signature_or_time() {
+        for (a, b) in [
+            ("id=1&token=a", "id=1&token=b"),
+            ("access_token=a&expires=1", "access_token=b&expires=2"),
+            ("ex=65&is=64&hm=abc", "ex=75&is=74&hm=def"),
+            ("sp=r&st=1&se=2&sig=a", "sp=r&st=3&se=4&sig=b"),
+            ("X-Amz-Date=1&X-Amz-Expires=60&X-Amz-Signature=a", "X-Amz-Date=2&X-Amz-Expires=60&X-Amz-Signature=b"),
+        ] {
+            assert!(same_but_fresh(&format!("https://x.test/f?{a}"), &format!("https://x.test/f?{b}")), "{b}");
+        }
+        for (a, b) in [
+            ("id=1&token=a", "id=2&token=b"),
+            ("key=a", "key=b"),
+            ("session=a", "session=b"),
+            ("sign=a", "sign=b"),
+            ("token_id=1", "token_id=2"),
+            ("token=a", "token="),
+            ("token=a", "token=b&part=2"),
+            ("a=1&token=a", "token=a"),
+        ] {
+            assert!(!same_but_fresh(&format!("https://x.test/f?{a}"), &format!("https://x.test/f?{b}")), "{b}");
+        }
+        assert!(!same_but_fresh("https://x.test/f?token=a", "https://x.test/g?token=a"));
+        assert!(!same_but_fresh("https://x.test/f?token=a", "http://x.test/f?token=a"));
+    }
+
+    #[test]
     fn discord_and_dropbox_links_are_secrets() {
         for u in [
             "https://cdn.discordapp.com/attachments/1/2/f.zip?ex=65&is=64&hm=abcdef",
