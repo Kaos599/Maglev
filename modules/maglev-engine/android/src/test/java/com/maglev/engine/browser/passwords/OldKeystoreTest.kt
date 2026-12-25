@@ -60,7 +60,9 @@ class OldKeystoreTest {
             val phone = Phone(api)
             assertEquals("API $api", KeyState.ALIVE, phone.state())
             phone.removeLock()
-            assertEquals("API $api without a lock says it plainly", KeyState.LOST, phone.state())
+            // The words of 8.0 are also those for a Keystore that is only locked.
+            val plain = if (api == 26) KeyState.SEEMS_LOST else KeyState.LOST
+            assertEquals("API $api without a lock", plain, phone.state())
             phone.lock = true
             assertTrue("API $api with a new lock: ${phone.state()}", phone.state().erased)
         }

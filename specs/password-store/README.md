@@ -116,8 +116,8 @@ What `getKey` and the first use of the key answer. Android 8 to 11 seal the key 
 
 What Maglev makes of it:
 
-- **Gone for good, and written down:** Android's own "permanently invalidated"; no such key, while the list of all keys names Maglev's list key and not this one; and, while the phone has no lock, the two answers of Android 8 to 11 that say the lock's secret isn't there.
-- **Looks gone, and only shown:** "Key blob corrupted" and the text of 10 and 11, which a file that couldn't be read to its end gives too, and "System error" on 8.1. A Keystore that is down for a moment gives that one as well, so there the first step has to fail, the list key has to open right after it, and the same step has to fail once more. The next look asks again.
+- **Gone for good, and written down:** Android's own "permanently invalidated"; no such key, while the list of all keys names Maglev's list key and not this one; and, while the phone has no lock, "Keystore not initialized" on Android 8.1 to 11, which says that the lock's secret isn't there.
+- **Looks gone, and only shown:** "Key blob corrupted" and the text of 10 and 11, which a file that couldn't be read to its end gives too, "User authentication required" on 8.0 without a lock, which a Keystore that is only locked gives too, and "System error" on 8.1. A Keystore that is down for a moment gives that last one as well, so there the first step has to fail, the list key has to open right after it, and the same step has to fail once more. The next look asks again.
 - **Anything else** says nothing about the key. The row stays as it was.
 
 ## What the models leave out

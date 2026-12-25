@@ -61,16 +61,15 @@ internal class KeyAnswers(
         // its end is among them, and that key still works.
         val cause = e.cause ?: return if (e.message == "User changed or deleted their auth credentials") KeyState.SEEMS_LOST else KeyState.UNKNOWN
         return when {
-            !lock && cause.message == secretGone -> KeyState.LOST
+            // The secret of the lock isn't there. Android 8.0 says "User authentication required", as of a Keystore that is only
+            // locked, so there nothing is for good. A new lock gives the next answer each time.
+            !lock && api > Build.VERSION_CODES.O && cause.message == "Keystore not initialized" -> KeyState.LOST
             // Android 8.0 and 9. A file that couldn't be read to its end gives it too.
             cause.message == "Key blob corrupted" -> KeyState.SEEMS_LOST
             api == Build.VERSION_CODES.O_MR1 && cantUnseal(e) && opens(listKey) && stillCantUnseal(id) -> KeyState.SEEMS_LOST
             else -> KeyState.UNKNOWN
         }
     }
-
-    /** The secret of the lock isn't there. Android 8.0 has no words of its own for that. With a lock on it may only be locked away. */
-    private val secretGone = if (api == Build.VERSION_CODES.O) "User authentication required" else "Keystore not initialized"
 
     /**
      * Android 8.1 alone calls a key that can't be unsealed a "System error", the same as a Keystore that is down. The step
