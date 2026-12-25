@@ -48,4 +48,13 @@ class SignInCookiesTest {
         assertEquals(setOf("/", "/admin", "/admin/", "/admin/login", "/admin/login/"), SignInCookies.cookiePaths("/admin/login"))
         assertEquals(setOf("/", "/a%20b", "/a%20b/"), SignInCookies.cookiePaths("/a%20b/"))
     }
+
+    @Test fun anEndlessPathIsTriedOnlySoFarDown() {
+        fun path(levels: Int) = (1..levels).joinToString("") { "/s$it" }
+        val most = SignInCookies.MAX_PATH_LEVELS
+        val whole = SignInCookies.cookiePaths(path(most))
+        assertEquals(1 + 2 * most, whole.size)
+        assertTrue("${path(most)}/" in whole)
+        assertEquals(whole, SignInCookies.cookiePaths(path(1000)))
+    }
 }

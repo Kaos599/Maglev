@@ -30,6 +30,13 @@ data class Cookie(
  */
 object SignInCookies {
     const val MAX_COOKIES = 500
+
+    /**
+     * How many levels of a page's path [cookiePaths] goes down. Real addresses have fewer, a deep folder of source code some
+     * 20. Every level costs four calls for each cookie name, each of which waits for the jar, and a page can make its own
+     * address as deep as it likes.
+     */
+    internal const val MAX_PATH_LEVELS = 32
     private const val HEADER_HTTPONLY = "#HttpOnly_"
 
     /**
@@ -287,12 +294,13 @@ object SignInCookies {
 
     /**
      * Every path a cookie that a page at [path] can see may have been set for: each directory above it and the page itself,
-     * with and without the slash at the end, which the jar tells apart. For a WebView that can't say the path.
+     * with and without the slash at the end, which the jar tells apart. For a WebView that can't say the path. Below
+     * [MAX_PATH_LEVELS] nothing is tried.
      */
     internal fun cookiePaths(path: String): Set<String> {
         val out = linkedSetOf("/")
         var dir = ""
-        for (seg in path.split('/').filter { it.isNotEmpty() }) {
+        for (seg in path.splitToSequence('/').filter { it.isNotEmpty() }.take(MAX_PATH_LEVELS)) {
             dir += "/$seg"
             out.add(dir)
             out.add("$dir/")
