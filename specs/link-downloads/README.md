@@ -85,7 +85,9 @@ Which key seals a link is a model of its own, `KeptKey.tla`. A Keystore key that
 A site can refuse a download with an HTTP sign-in (401). The download then waits, and a [saved password](../password-store/) can answer it. The person taps the saved name and proves that it is them, unless they did so for filling in or for another download less than five minutes ago. Rust sends that password once. The download goes on when the site takes it, and also when the site no longer asks for one.
 
 - **Where it is offered.** On the download's own page, and on Add a link when the site refuses the link. There a tap adds the download first, then asks for the unlock, and the download's page shows what came of it. Only an entry saved for that very address and area is offered: `www.` and the bare address are two addresses here.
-- **What it stands beside.** Such a download has no **Sign in** button: signing in on the site's page can't get it through ([below](#a-site-that-stops-the-download-for-you-passedchecktla)). While a saved name is on the download's page, the words that send you to the site for a new link are gone; the field for a new link stays. A list saved before Maglev noted who asks is put right by the same question that looks for a name. A check for a person gets no password, and a busy server isn't asked for a name before its time is over.
+- **What it stands beside.** Such a download has no **Sign in** button: signing in on the site's page can't get it through ([below](#a-site-that-stops-the-download-for-you-passedchecktla)). While a saved name is on the download's page, the words that send you to the site for a new link are gone; the field for a new link stays. A list saved before Maglev noted who asks is put right by the same question that looks for a name.
+- **When a check comes in front.** A site can put a check that a person is there before its sign-in, with a 403 or with a 401 that still names the area. It is known by the marks named [below](#a-site-that-stops-the-download-for-you-passedchecktla). It never gets the password: not after a tap, and not from a download that runs with one. The question that looks for a name, and the try after a tap, tell the waiting download, which then offers **Open page**. With nothing saved in Maglev nobody asks, and the download goes on saying that it needs a sign-in.
+- **When the site is busy.** A busy answer to that question or to the try starts the same wait as one to the browser's session. Until it is over nothing is asked, also when you tap.
 - **What is left out.** Video streams and share links. They wait for a new link, as before.
 - **Where it goes.** Only to the scheme, host and port that asked, on https, and only when that server names the same area (realm) again. Each request goes out without the password first and gets it as the answer to the 401. So a redirect to another address, to plain http, or to another area of the same server gets nothing.
 - **How often.** One answer at a time for all connections of a download. The first refusal (401, or 403 before it ever worked) ends the password for that download, and nothing sends it again without a new tap. So a wrong password goes out at most once for each tap, never by itself. While the five minutes run, a new tap needs no new unlock.
@@ -103,6 +105,9 @@ A site can refuse a download with an HTTP sign-in (401). The download then waits
 | `SavedNow` | What goes out is what was saved when it was opened. |
 | `WorkedIsProven` | Only a password the site has taken counts as one that works, so the one before it is never erased on a guess. |
 | `RefusedWasSent` | A password is called refused only when the site got it and refused it. |
+| `NoneToCheck` | A check for a person gets no password, also when it asks for one. |
+| `CheckIsSaid` | Once the site has answered a waiting download with a check, the download says so. |
+| `BusyLeftAlone` | A busy site is not asked again before its time is over, also when you tap. |
 
 | Design | What it did | Result |
 |---|---|---|
@@ -116,16 +121,22 @@ A site can refuse a download with an HTTP sign-in (401). The download then waits
 | `SignInBindsLate.cfg` | The answer is given to the download without looking at it again. | `DroppedAtEnd` breaks: it was removed while the site checked the password. |
 | `SignInYesIsProof.cfg` | Any answer with the file counts as proof that the password works. | `WorkedIsProven` breaks: the site stopped asking during the unlock, and the store erases the previous password for one that nobody has tried. |
 | `SignInBlamesPassword.cfg` | Every 401 after a tap is told as a wrong password. | `RefusedWasSent` breaks: the site asks for another area by then, so nothing was sent. |
+| `SignInAnswersCheck.cfg` | A check that names the area of the sign-in gets the password. | `NoneToCheck` breaks. |
+| `SignInKeepsSaying.cfg` | A check in front of the sign-in changes nothing on the download. | `CheckIsSaid` breaks: the page says to sign in and has no **Open page**. |
+| `SignInForgetsBusy.cfg` | A busy answer to the question or to the password starts no wait. | `BusyLeftAlone` breaks: the next tap asks at once. |
 
 | Action | Code |
 |---|---|
 | `Tap`, `Unlock`, `StillOpen`, `CloseUnlock` | `components/passwords/SavedSignIn.tsx` on `app/download/[id].tsx` and `app/add-download.tsx`, then `DownloadSignIn.kt` `signIn` and `PasswordDesk.openForDownload` (`unlockToFill`) |
 | `SessionEnds` | `UnlockSession.kt` |
+| `Look` | `driver/sign_in.rs` `sign_in_asking`, when the page opens and first in `DownloadSignIn.kt` `signIn` |
 | `Answer` | `driver/sign_in.rs` `sign_in`: a probe with the password, then the `dispatch_if` step that gives it to the download. `taken` in its reply is the model's `took`; `DownloadSignIn.kt` calls `signInWorked` for nothing else |
-| `Fetch` | `http_dl/sign_in.rs` `SignIn::answer`, from `redirect.rs` `follow` |
+| `Learns` | `driver/sign_in.rs` `now_a_check`, and `driver/session.rs` `note_busy`, which sets `SessionAsks.not_before`. `MayAsk` is `SessionAsks::left_alone` |
+| `Fetch` | `http_dl/sign_in.rs` `SignIn::answer`, from `redirect.rs` `follow`; a check stops the download in `driver/session.rs` `wait_for_you` |
+| `PassCheck` | `driver/session.rs` `refresh_session` ([below](#a-site-that-stops-the-download-for-you-passedchecktla)) |
 | `Pause`, `Resume`, `End` | `driver/actions.rs`; the password goes in `driver/dispatch.rs` |
 | `Close` | Nothing: Android does this. `Live` is never written down. |
-| `SiteChanges`, `AsksChanges`, `EditSaved`, `DeleteSaved` | Nothing in a download. |
+| `SiteChanges`, `AsksChanges`, `EditSaved`, `DeleteSaved`, `TimePasses` | Nothing in a download. |
 
 ### A site that stops the download for you (`PassedCheck.tla`)
 
@@ -174,7 +185,7 @@ Designs tried: `CheckEveryLoad`, `CheckEveryEvent`, `CheckNoWait`, `CheckWholeJa
 | `AskBegins` | `sessionHandOff.ts` after a look or a tap, once `askEnded` says no try of this download is on its way, then `driver/session.rs` `claim_session`: still waiting, no try on its way, and a changed session, a page opened again or a tap (`session_tap`) |
 | `TapTooSoon` | `claim_session` answers with the time left (`retry_after_secs`) and asks nothing |
 | `AskEnds`, `AskLost` | `driver/actions.rs` `refresh_url_if` with `options.session` (`SaysYes`, only while the link is still the one asked), then `driver/session.rs` `session_refused`: the site's no is counted and saved, anything else changes nothing. The one more look after a busy answer is the only timer (`later` in `useSessionHandOff.ts`) |
-| `TimePasses` | `driver/session.rs` `SessionAsks.not_before`, set by `wait_after`: `BUSY_WAIT` when the server names no time |
+| `TimePasses` | `driver/session.rs` `SessionAsks.not_before`, set by `wait_after`: `BUSY_WAIT` when the server names no time. A saved password's question and try set it too (`note_busy`) |
 | `Write` | `driver/session.rs` `tries`: more saved than at the last try starts the count again |
 
 What stays, and what the model leaves out:
