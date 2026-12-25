@@ -219,7 +219,7 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | Block automatic redirects | General | Stops this site from moving you to another site by itself. Default: Off. Turn it on for a site that keeps redirecting you somewhere. |
 | Add destination | General | Adds an address that this site may redirect you to, even on its own. |
 | Pop-ups | General | Chooses this site's pop-ups: browser default, always allow or always block. Default: Use browser default. |
-| Allow cookies from other sites | General | Lets other sites use cookies on this site's pages, for a player or sign-in that comes from another site. Every other site stays blocked. The same switch is in the page's ⋮ menu. Default: Off. Turn it on for a site whose player or sign-in doesn't work. |
+| Allow cookies from other sites | General | Lets other sites use cookies on this site's pages, for a player or sign-in that comes from another site. When you go there from another page, that page can use them too for a moment, ten seconds at most. The same switch is in the page's ⋮ menu. Default: Off. Turn it on for a site whose player or sign-in doesn't work. |
 | Add site | General | Opens a site's own settings after you type its address. Use it when one site needs its own pop-up, redirect or cookie rules. |
 | Search sites | General | Filters the site list as you type part of an address. |
 
