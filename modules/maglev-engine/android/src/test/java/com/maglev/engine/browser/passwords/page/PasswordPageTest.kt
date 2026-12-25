@@ -184,6 +184,16 @@ class PasswordPageTest {
         assertEquals(listOf("a" to PasswordPage.STOP), t.posted)
     }
 
+    @Test fun theDeskHearsWhetherTheBoxIsInAPrivateTab() {
+        val t = Tab()
+        t.opens("a", private = true)
+        t.says("a", BOX)
+        assertTrue(t.box!!.privateTab)
+        t.opens("b")
+        t.says("b", BOX)
+        assertFalse(t.box!!.privateTab)
+    }
+
     @Test fun choosingThePhonesAppClosesWhatIsOpen() {
         val t = Tab()
         t.opens("a")

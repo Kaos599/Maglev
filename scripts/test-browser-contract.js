@@ -707,6 +707,7 @@ check('HTTP sign-in belongs to the active browser tab and consumes a matching ch
   assert(/httpAuth\.submit\(request\.url\) \{ accepted\.complete\(it && !destroyed\) \}/.test(answer), 'a sign-in accepted in the background is saved');
   assert(!/accepted\.complete\(true\)|"accepted" to true/.test(answer), 'submitting is not acceptance');
   assert(/val keep = save && !privateMode/.test(answer), 'a private tab saves nothing');
+  assert(/if \(accepted && !privateMode\) signInWorked\(/.test(answer), 'a saved sign-in used in a private tab leaves no date');
   assert(mod.includes('AsyncFunction("answerHttpAuthSaved")') && !/onHttpAuth\([^\n]*password/i.test(answer), 'a saved answer never passes through JavaScript');
   assert(challenge.includes('finishHttpAuth(null, false)'), 'a retry rejects the previous attempt');
   const httpErrors = view.match(/override fun onReceivedHttpError\([\s\S]*?\n        \}/g) || [];

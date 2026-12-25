@@ -62,8 +62,8 @@ class PasswordDeskTest {
 
     private val shop = "https://shop.example"
     private val filled = mutableListOf<String>()
-    private fun spot(origin: String = shop, document: String = "d1") =
-        Spot(1, document, "b1", origin) { name, password -> filled += "$name:${password.text()}"; true }
+    private fun spot(origin: String = shop, document: String = "d1", privateTab: Boolean = false) =
+        Spot(1, document, "b1", origin, privateTab) { name, password -> filled += "$name:${password.text()}"; true }
 
     private fun saved(password: String = "one", name: String = "anna", origin: String = shop, realm: String? = null) =
         vault.put(vault.expect(Account(origin, realm, name), Secret(password), PasswordVault.BY_PAGE)).id
@@ -326,6 +326,18 @@ class PasswordDeskTest {
         assertTrue(vault.entry(id).hasPrevious)
         desk.signInWorked(desk.openForSignIn(id, shop, "Media"))
         assertFalse(vault.entry(id).hasPrevious)
+    }
+
+    @Test fun aPrivateTabFillsAndLeavesNoDate() = run {
+        val id = saved()
+        val before = vault.summary().rev
+        clock = 1_000L
+        desk.fill(desk.fills.show(spot(privateTab = true)), id, false)
+        assertEquals(listOf("anna:one"), filled)
+        assertNull(vault.entry(id).usedAt)
+        assertEquals(before, vault.summary().rev)
+        desk.fill(desk.fills.show(spot(document = "d2")), id, false)
+        assertEquals(1_000L, vault.entry(id).usedAt)
     }
 
     // Files and edits
