@@ -291,12 +291,12 @@ impl Downloads {
         }
         match next {
             State::Error(e) => {
-                let message = if e == DlError::MuxFailed && rec.extract_audio {
-                    err_msg
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_string)
-                        .unwrap_or_else(|| "Couldn't take the sound from this video. Try again.".to_string())
+                // Kotlin always sends plain words here (`MuxRunner`): no room, a missing part, formats that don't fit.
+                let told = err_msg.map(str::trim).filter(|s| !s.is_empty() && e == DlError::MuxFailed);
+                let message = if let Some(m) = told {
+                    m.to_string()
+                } else if e == DlError::MuxFailed && rec.extract_audio {
+                    "Couldn't take the sound from this video. Try again.".to_string()
                 } else {
                     error_message(e, rec.status)
                 };
