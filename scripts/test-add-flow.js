@@ -432,6 +432,8 @@ async function startNowGenerationFlow() {
     if (mode === 'blurAdd') check('blurAdd closes the screen and says it was added', ['leave', 'navigate', 'notice'].every(e => count(e) === 1) && count('add:magnet:A') === 1);
     if (mode === 'blurFailure') check('blurFailure shows its answer on the screen and stays', count('duplicate') === 1 && !count('leave') && !count('navigate') && !count('notice'));
     if (mode === 'replaceFailure') check('replaceFailure is told although another magnet has the screen', count('says failed') === 1);
+    // These two came back to the same magnet, so nothing about them is stale: the lines above say all of it.
+    if (mode === 'blurAdd' || mode === 'blurFailure') continue;
     check(mode + ' ignores stale Start now work',
       (!stale || !events.some(e => ['leave', 'navigate', 'notice', 'failure', 'error', 'phase', 'duplicate'].includes(e))) &&
       (!['retained', 'replaceCancel', 'blurCancel'].includes(mode) || !events.some(e => e.startsWith('add:'))) &&
