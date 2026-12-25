@@ -83,7 +83,7 @@ class DownloadSignInTest {
         // A plain http address or another kind of sign-in: Rust names nobody, and asking again would change nothing.
         site.asked = mapOf("ok" to true)
         assertEquals(mapOf("names" to emptyList<Any>(), "answered" to true), downloads.names("d1"))
-        for (code in listOf("NETWORK", "BLOCKED")) {
+        for (code in listOf("NETWORK", "BLOCKED", "HTTP_STATUS")) {
             site.asked = mapOf("ok" to false, "code" to code, "message" to "x")
             assertEquals(mapOf("names" to emptyList<Any>(), "answered" to false), downloads.names("d1"))
             assertEquals(false, downloads.namesForLink("$nas/a.bin", emptyMap())["answered"])
@@ -119,6 +119,16 @@ class DownloadSignInTest {
         assertTrue(site.sent!!.all { it == 0.toByte() })
         assertEquals(before.worked, vault.entry(id).worked)
         assertEquals(before.usedAt, vault.entry(id).usedAt)
+    }
+
+    @Test fun aBusySiteAndACheckSayWhatTheyAreAndGetNothing() = runBlocking {
+        val id = saved()
+        site.asked = mapOf("ok" to false, "code" to "HTTP_STATUS", "message" to "x", "http_status" to 503, "retry_after_secs" to 540)
+        assertEquals(mapOf("ok" to false, "code" to "HTTP_STATUS", "retryAfterSecs" to 540), downloads.signIn("d1", id))
+        site.asked = mapOf("ok" to false, "code" to "SITE_CHECK", "message" to "x", "http_status" to 403)
+        assertEquals(mapOf("ok" to false, "code" to "SITE_CHECK"), downloads.signIn("d1", id))
+        assertTrue(whys.isEmpty())
+        assertTrue(site.answers.isEmpty())
     }
 
     @Test fun aDownloadFromPrivateBrowsingLeavesNoDateBehind() = runBlocking {
