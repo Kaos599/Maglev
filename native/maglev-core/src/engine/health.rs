@@ -271,6 +271,8 @@ impl MaglevEngine {
                 if held == Some(true) {
                     self.save_meta();
                     let _ = self.run(OP_TIMEOUT, self.enforce_transfer_holds());
+                    // The card is in again, so nobody has to wait for Android to say so.
+                    let _ = self.let_go(&id, h.info_hash());
                 }
                 continue;
             }

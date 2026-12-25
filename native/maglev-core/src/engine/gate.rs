@@ -126,7 +126,9 @@ impl MaglevEngine {
             if self.shutting_down.load(Ordering::SeqCst) {
                 return;
             }
-            if self.meta.lock().get(&id).is_some_and(|m| self.reads_anew_soon(&id, &h, m)) {
+            // The old reading has yet to end. The next pass begins the new one.
+            let busy = matches!(rq_state(&h.stats()), RqState::Initializing { .. }) && !Session::recheck_ready(&h);
+            if !busy && self.meta.lock().get(&id).is_some_and(|m| self.reads_anew_soon(&id, &h, m)) {
                 if let Err(e) = self.let_go(&id, h.info_hash()) {
                     warn!("could not read {id} again: {}", e.message);
                 }
