@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { DownloadOptions, FoundItem, StreamProbe } from 'maglev-engine';
 import { isEmbeddedVideoPage, isVideoSiteUrl } from '../../utils/videoSites';
 import { createSizeProber, fetchFileInfo, isProbeable, streamEstimate } from '../../utils/foundSize';
@@ -27,40 +27,64 @@ function sizeKey(item: Pick<FoundItem, 'stream' | 'url' | 'referer' | 'noReferer
   return `${item.stream ? 's' : 'f'}:${item.url}\0${item.referer ?? ''}\0${item.noReferer ? 'n' : ''}`;
 }
 
+/** Whether asking the server can tell this file's size. A video site's page is HTML, never the file: its size would be wrong. */
+function askable(item: FoundItem): boolean {
+  return !item.provisional && !(item.size != null && item.size > 0) && isProbeable(item.url) && !isVideoSiteUrl(item.url) && !isEmbeddedVideoPage(item.url);
+}
+
+/** True once there is nothing left to wait for: the size is known, was asked for without an answer, or can't be asked. */
+export function sizeSettled(item: FoundItem): boolean {
+  return !askable(item) || prober.peek(sizeKey(item)) !== undefined;
+}
+
+/** "Scan again": asks again for the files whose size nobody would tell. */
+export const forgetUnknownSizes = (): void => prober.forgetUnknown();
+/** The end of private browsing: forgets every address. */
+export const clearFoundSizes = (): void => prober.clear();
+
+/** Asks for a size once: a HEAD (or ranged GET) for a direct file, or the stream probe for HLS and DASH. */
+export function lookUpSize(item: FoundItem, userAgent: string, probeStream: ProbeStream, wanted: () => boolean): Promise<FoundSize | undefined> {
+  return prober.run<FoundSize>(
+    sizeKey(item),
+    async () => {
+      const headers = await downloadHeaders({ url: item.url, pageUrl: item.pageUrl, referer: item.referer, noReferer: item.noReferer, userAgent: item.userAgent || userAgent });
+      if (item.stream) {
+        const res = await probeStream(item.url, { headers });
+        const est = res.ok ? streamEstimate(res.variants ?? []) : null;
+        return est ? { size: est.bytes, estimate: true, height: est.height } : UNKNOWN;
+      }
+      // A plain fetch takes string headers only: the per-host cookie list is for the engine's stream requests.
+      const { Cookies: _perHost, ...plain } = headers;
+      const info = await fetchFileInfo(item.url, plain as Record<string, string>);
+      return { size: info.size, estimate: false, height: null, page: info.page };
+    },
+    wanted,
+  );
+}
+
 /**
- * The size of a found file. Rows ask only when they are on screen. The engine's own size wins; then a HEAD
- * (or ranged GET) for a direct file, or the stream probe for HLS and DASH. Unknown stays unknown.
+ * The size of a found file. Rows ask only when they are on screen. The engine's own size wins; then what the server
+ * says. Unknown stays unknown. `pending` while an answer may still come.
  */
-export function useFoundSize(item: FoundItem, userAgent: string, probeStream: ProbeStream): FoundSize {
-  const own = item.size != null && item.size > 0 ? item.size : null;
+export function useFoundSize(item: FoundItem, userAgent: string, probeStream: ProbeStream): FoundSize & { pending: boolean } {
+  const ask = askable(item);
   const key = sizeKey(item);
-  const [found, setFound] = useState<FoundSize>(() => item.provisional ? UNKNOWN : prober.peek<FoundSize>(key) ?? UNKNOWN);
+  const [found, setFound] = useState<FoundSize | null>(() => (ask ? prober.peek<FoundSize>(key) ?? null : null));
+  const latest = useRef(item);
+  latest.current = item;
 
   useEffect(() => {
-    // A video site's page (the tray's own "this page's video" entry) is HTML, never the file: its size would be wrong.
-    if (item.provisional || own != null || !isProbeable(item.url) || isVideoSiteUrl(item.url) || isEmbeddedVideoPage(item.url)) return;
+    if (!ask) return;
     let live = true;
-    void prober
-      .run<FoundSize>(key, async () => {
-        const headers = await downloadHeaders({ url: item.url, pageUrl: item.pageUrl, referer: item.referer, noReferer: item.noReferer, userAgent: item.userAgent || userAgent });
-        if (item.stream) {
-          const res = await probeStream(item.url, { headers });
-          const est = res.ok ? streamEstimate(res.variants ?? []) : null;
-          return est ? { size: est.bytes, estimate: true, height: est.height } : UNKNOWN;
-        }
-        // A plain fetch takes string headers only: the per-host cookie list is for the engine's stream requests.
-        const { Cookies: _perHost, ...plain } = headers;
-        const info = await fetchFileInfo(item.url, plain as Record<string, string>);
-        return { size: info.size, estimate: false, height: null, page: info.page };
-      })
-      .then((v) => live && setFound(v ?? UNKNOWN));
+    void lookUpSize(latest.current, userAgent, probeStream, () => live).then((v) => live && setFound(v ?? UNKNOWN));
     return () => {
       live = false;
     };
-  }, [key, own, item.provisional, item.url, item.pageUrl, item.referer, item.noReferer, item.userAgent, item.stream, userAgent, probeStream]);
+  }, [key, ask, userAgent, probeStream]);
 
-  if (own != null) return { size: own, estimate: false, height: null };
-  return item.provisional ? UNKNOWN : found;
+  if (item.size != null && item.size > 0) return { size: item.size, estimate: false, height: null, pending: false };
+  if (!ask) return { ...UNKNOWN, pending: item.provisional === true };
+  return { ...(found ?? UNKNOWN), pending: found === null };
 }
 
 /**

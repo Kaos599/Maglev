@@ -121,6 +121,8 @@ export function createSizeProber({ concurrency = PROBE_CONCURRENCY, timeoutMs = 
   const waiting: (() => void)[] = [];
   let active = 0;
   const listeners = new Set<() => void>();
+  // An answer to a question asked before `clear` is dropped, or it would bring back an address that was to be forgotten.
+  let era = 0;
   let version = 0;
   let notifyTimer: ReturnType<typeof setTimeout> | null = null;
   const changed = () => {
@@ -161,7 +163,10 @@ export function createSizeProber({ concurrency = PROBE_CONCURRENCY, timeoutMs = 
       changed();
     },
     clear() {
+      era++;
       cache.clear();
+      inflight.clear();
+      wanting.clear();
       changed();
     },
     run<T>(key: string, task: () => Promise<T>, wanted: () => boolean = () => true): Promise<T> {
@@ -171,24 +176,28 @@ export function createSizeProber({ concurrency = PROBE_CONCURRENCY, timeoutMs = 
         wanting.get(key)?.push(wanted);
         return open as Promise<T>;
       }
+      const born = era;
       const askers = [wanted];
       wanting.set(key, askers);
       const p = (async () => {
         await acquire();
         try {
-          if (!askers.some((ask) => ask())) return undefined as T;
+          if (born !== era || !askers.some((ask) => ask())) return undefined as T;
           const value = await Promise.race([task(), new Promise<null>((r) => setTimeout(() => r(null), timeoutMs))]);
+          if (born !== era) return undefined as T;
           if (cache.size >= CACHE_LIMIT) cache.delete(cache.keys().next().value as string);
           cache.set(key, value);
           changed();
           return value as T;
         } catch {
-          cache.set(key, null);
+          if (born === era) cache.set(key, null);
           return null as T;
         } finally {
           release();
-          inflight.delete(key);
-          wanting.delete(key);
+          if (born === era) {
+            inflight.delete(key);
+            wanting.delete(key);
+          }
         }
       })();
       inflight.set(key, p);
