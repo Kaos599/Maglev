@@ -221,7 +221,7 @@ The hard part is timing. Scriptlets must run before the page's own scripts, and 
 
 | Way | Runs before page scripts | Cost |
 |---|---|---|
-| A fixed start script that asks the app synchronously through `addJavascriptInterface` (`MaglevFilters.forUrl(location.href)`) and gets back the CSS, procedural JSON and scriptlet code | yes | The bridge object is visible to every frame's page script. It returns only public list data, but pages can detect Maglev. Cap the reply size and calls per frame. |
+| A fixed start script that asks the app synchronously through `addJavascriptInterface` (`MaglevFilters.forUrl(address)`) and gets back the CSS, procedural JSON and scriptlet code | yes | The bridge object is visible to every frame's page script. It returns only public list data, but pages can detect Maglev. Cap the reply size and calls per frame. |
 | Register a per-origin start script when a navigation starts (`shouldOverrideUrlLoading`) and remove it after | not always: the call is on the UI thread and races the new document | No bridge object. Misses redirects and iframes from other origins. |
 | A start script that asks through `addWebMessageListener` and gets the answer back by message | no, the answer is asynchronous | Fine for CSS and generic hiding, too late for most scriptlets. |
 
@@ -231,7 +231,7 @@ This needs androidx.webkit 1.16 or later (we have 1.14.0). The bump lands with p
 
 Before the phase 2 page model is approved, a spike on a phone answers what the docs don't:
 - whether the `addJavascriptInterface` object exists when the start script runs, in every frame;
-- whether `about:blank`, `srcdoc` and `data:` frames match `allowedOriginRules`, and what `location.href` gives `forUrl` in an opaque-origin frame;
+- whether `about:blank`, `srcdoc` and `data:` frames match `allowedOriginRules`, and what `location.href` gives `forUrl` in an opaque-origin frame (still open: the code covers these frames, `/frames` in `scripts/device/anti-adblock-fixture.js` shows which of them the start script reaches, and nobody has run it on a device yet);
 - whether a JavaScript interface object is reachable from an isolated world.
 
 Known and accepted: `forUrl` is the bridge's one method, and any frame can call it with any URL, so a page can read the public list data for other sites. It never returns anything else.
@@ -446,10 +446,12 @@ The bridge answers with the switch of the page the WebView shows, not of the fra
 | `EngineComes` | Maglev always gets back to an engine in use, even when a compile keeps taking the process down at start. |
 | `ScriptletsFirst` | In every frame of a page with blocking on, Maglev's CSS and scriptlets are in before the page's own scripts start. |
 | `OffMeansOff` | On a page with blocking off, no ad request is blocked and no Maglev CSS or scriptlet goes into any frame. |
+| `RightRules` | A frame gets the rules of the document that wrote it, never those of the page the view shows. |
+| `OpaqueTopGetsNothing` | A top-level `about:blank` or `data:` page gets no site's CSS or scriptlets. |
 | `PageFollowsSwitch` | The page on screen runs with what the site switch and this visit's exemption say. |
 | `OneVisitOnly` | "Reload without blocking" never changes the site switch and never follows the tab to another site. |
 
-Rejected designs, each kept as a `.cfg` that must fail: today's 3-second wait (`Today`), no lists in the APK (`DownloadFirst`), writing a download over the stored list before checking it (`SaveThenCheck`), no canaries (`NoCanary`), "Updated" at download time (`TimeAtDownload`), rules loaded into the live engine (`BuildInPlace`), texts promoted before their engine (`TextsFirst`), a switch that waits for a restart (`NeedsRestart`) or doesn't hold the next page (`NoWaitForRebuild`), this page's first draft with no time-out and a failed rebuild retried with the same lists (`NoTimeOut`), no count of tries at start (`NoTries`), no epoch on jobs (`NoEpoch`), today's late main-frame-only CSS (`OnPageStarted`), an asynchronous bridge (`AsyncReply`), frames judged by their own address (`FrameOrigin`), a site switch without a reload (`NoReload`), and "Reload without blocking" that turns the site switch off (`SiteOffOnReload`).
+Rejected designs, each kept as a `.cfg` that must fail: today's 3-second wait (`Today`), no lists in the APK (`DownloadFirst`), writing a download over the stored list before checking it (`SaveThenCheck`), no canaries (`NoCanary`), "Updated" at download time (`TimeAtDownload`), rules loaded into the live engine (`BuildInPlace`), texts promoted before their engine (`TextsFirst`), a switch that waits for a restart (`NeedsRestart`) or doesn't hold the next page (`NoWaitForRebuild`), this page's first draft with no time-out and a failed rebuild retried with the same lists (`NoTimeOut`), no count of tries at start (`NoTries`), no epoch on jobs (`NoEpoch`), today's late main-frame-only CSS (`OnPageStarted`), an asynchronous bridge (`AsyncReply`), frames judged by their own address (`FrameOrigin`), blank frames given the rules of the page the view shows (`ViewHost`), a top-level blank page that takes the site before it (`InheritOpaqueTop`), a site switch without a reload (`NoReload`), and "Reload without blocking" that turns the site switch off (`SiteOffOnReload`).
 
 ### The earlier draft (#300)
 
@@ -488,7 +490,7 @@ Kept in phase 1 though the review listed it as a possible cut: the `$document` b
 Rough size: 3 to 4 weeks.
 
 **Phase 2: element hiding (1.4.x).**
-- The opaque-frame and bridge spike above, on a phone, before the page model is approved.
+- The opaque-frame and bridge spike above, on a phone, before the page model is approved. Not done for the opaque frames: see the question above.
 - androidx.webkit 1.14 to 1.16 or later.
 - The document-start script and the `MaglevFilters` bridge for specific CSS, with a per-origin reply cache (about 64 entries), size and rate caps.
 - A stylesheet with `display:none!important`, `$generichide` and `$elemhide`.

@@ -186,7 +186,7 @@ An earlier draft model for the same feature (`specs/adblock-lists/` on the `spec
 | Action | Code |
 |---|---|
 | `Navigate` | `MaglevBrowserView` `onPageStarted` and `shouldInterceptRequest`: the view reads the site switch (`blockingOn`) and the tab's exemption for the new top page; another site (`RegistrableHost.sameSite`) clears the exemption (`PageState.shows`). |
-| `NavigateOpaque` | The same with an address that has no host: `PageState.host` is null. The network check blocks as on any page (`BlockingSwitches.blocks`), and the top page and every frame in it get `{}` from `CosmeticBridge.answerUrl`. |
+| `NavigateOpaque` | The same with an address that has no host: `PageState.host` is null. The network check blocks as on any page (`BlockSwitches.blocks`), and the top page and every frame in it get `{}` from `CosmeticBridge.answerUrl`. |
 | `ViewMoves` | `onPageStarted`, on the UI thread: `PageState.starts`. |
 | `DocCreated` | The start script (`CosmeticScripts.start`) asks `MaglevFilters.forUrl` with `frameAddress()`: the frame's own address, or for a blank frame the address of the page around it. `CosmeticBridge.answerUrl` takes the rules from that address, and from the view only whether blocking is on. A frame with no web address to go by gets `CHECKS_ONLY`. |
 | `PageScript` | No code: the page's own scripts. |
