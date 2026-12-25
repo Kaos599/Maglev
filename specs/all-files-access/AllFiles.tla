@@ -6,7 +6,7 @@ CONSTANT Design
 \* by the person. mode is the folder in the engine's saved row. read: every piece of the saved file was just read back; it
 \* is known only while Maglev runs. note is on disk: this torrent moves on, and its first copy may still be there.
 \* given: the person changed or deleted the only whole copy left, which is theirs to do. bad: a piece of the saved file can't
-\* be read. fails counts the reads that failed, on disk. other: a second torrent found the saved file and uses it as its own.
+\* be read, for a moment or for good. fails counts the reads that failed, on disk. other: a second torrent found the saved file and uses it as its own.
 VARIABLES access, card, alive, mode, born, phase, was, work, saved, checked, whole, restarted, changes, read, note, given,
           bad, fails, other
 aside == <<given, bad, fails, other>>
@@ -39,12 +39,15 @@ Touch == /\ checked /\ saved = 2 /\ changes < 4 /\ saved' \in {0, 3} /\ given' =
          /\ UNCHANGED <<access, card, alive, mode, born, phase, was, work, checked, whole, restarted, moving, bad, fails, other>>
 Rot == /\ ~bad /\ saved = 2 /\ changes < 4 /\ bad' = TRUE /\ changes' = changes + 1
        /\ UNCHANGED <<access, card, alive, mode, born, phase, was, files, moving, given, fails, other>>
+Heal == /\ bad /\ changes < 4 /\ bad' = FALSE /\ changes' = changes + 1
+        /\ UNCHANGED <<access, card, alive, mode, born, phase, was, files, moving, given, fails, other>>
 \* A second torrent of the same release finishes, finds the saved file and keeps no copy of its own.
 Borrow == /\ alive /\ checked /\ saved = 2 /\ phase # "gone" /\ other = "no" /\ other' = "uses"
           /\ UNCHANGED <<access, card, changes, alive, mode, born, phase, was, files, moving, given, bad, fails>>
-\* The person removes the torrent with its files. A saved file the person changed is not Maglev's to delete.
+\* The person removes the torrent with its files. A saved file the person changed is not Maglev's to delete. What it looked
+\* like when it was read whole is kept on disk for that, and is not renewed when the file is looked at again.
 Remove == /\ Ready /\ phase' = "gone" /\ work' = 0 /\ whole' = FALSE /\ note' = "none" /\ read' = FALSE
-          /\ saved' = IF saved = 2 /\ (other = "no" \/ Design = "noask") THEN 0 ELSE saved
+          /\ saved' = IF (saved = 2 /\ (other = "no" \/ Design = "noask")) \/ Design = "bypath" THEN 0 ELSE saved
           /\ UNCHANGED <<outside, alive, mode, born, was, checked, restarted>>
 
 Add == /\ alive /\ card /\ mode = "none" /\ phase' = "running"
@@ -67,10 +70,10 @@ Check == /\ alive /\ card /\ phase = "copying" /\ saved = 2 /\ checked' = TRUE /
 Whole == IF Design = "size" THEN saved \in {2, 3} ELSE saved = 2
 \* Reads every piece of the saved file, only to read. A file the person changed doesn't match and nothing else happens.
 \* After a stop with the note still there, the file is read once more before its first copy goes.
-Read == /\ Ready /\ (mode = "staged" \/ note = "owed") /\ checked /\ ~read /\ Whole /\ ~bad /\ read' = TRUE
+Read == /\ Ready /\ (mode = "staged" \/ note = "owed") /\ checked /\ ~read /\ Whole /\ ~bad /\ fails < 3 /\ read' = TRUE
         /\ UNCHANGED <<outside, alive, mode, born, phase, was, files, note>>
 \* A read that fails is tried again later, but not for ever: it can be many gigabytes.
-ReadFails == /\ Ready /\ mode = "staged" /\ checked /\ ~read /\ Whole /\ bad /\ fails < 3
+ReadFails == /\ Ready /\ (mode = "staged" \/ note = "owed") /\ checked /\ ~read /\ Whole /\ bad /\ fails < 3
              /\ fails' = IF Design = "again" THEN 1 - fails ELSE fails + 1
              /\ UNCHANGED <<access, card, changes, alive, mode, born, phase, was, files, moving, given, bad, other>>
 Record == /\ Design # "nonote" /\ Ready /\ mode = "staged" /\ read /\ other = "no" /\ note = "none" /\ note' = "owed"
@@ -90,9 +93,11 @@ Free == /\ alive /\ work > 0 /\ card
         /\ UNCHANGED <<outside, alive, mode, born, phase, was, saved, checked, whole, restarted, moving>>
 Done == /\ Ready /\ mode = "direct" /\ note = "owed" /\ work = 0 /\ read /\ saved = 2 /\ note' = "none"
         /\ UNCHANGED <<outside, alive, mode, born, phase, was, files, read>>
-\* The saved file changed, is gone, can't be read or got a second user before the first copy was freed: the torrent goes
-\* back to that copy. When a part of it was freed already, the person is asked about the missing files.
-Lost == saved # 2 \/ (~read /\ (bad \/ other = "uses"))
+\* The saved file changed, is gone or could not be read three times before the first copy was freed: the torrent goes back to
+\* that copy. When a part of it was freed already, the person is asked about the missing files. A second user of a whole saved
+\* file is no reason to go back: every removal asks who else uses a file.
+Lost == \/ saved # 2
+        \/ ~read /\ (fails = 3 \/ (Design = "hasty" /\ bad) \/ (Design = "halfback" /\ other = "uses"))
 Back == /\ Design # "stay" /\ Ready /\ mode = "direct" /\ note = "owed" /\ Lost /\ work > 0
         /\ mode' = "staged" /\ note' = "none" /\ read' = FALSE /\ phase' = IF work = 2 THEN phase ELSE "asking"
         /\ UNCHANGED <<outside, alive, born, was, files>>
@@ -122,7 +127,7 @@ Release == /\ Design # "sticky" /\ alive /\ phase = "held" /\ Open /\ phase' = w
 
 Work == Add \/ Write \/ Copy \/ Check \/ Read \/ ReadFails \/ Record \/ MoveOn \/ Drop \/ Free \/ Done \/ Back \/ Keep \/ Mend
         \/ Start \/ Release
-Next == Grant \/ Revoke \/ Eject \/ Insert \/ Die \/ Touch \/ Rot \/ Borrow \/ Remove \/ Work \/ UNCHANGED vars
+Next == Grant \/ Revoke \/ Eject \/ Insert \/ Die \/ Touch \/ Rot \/ Heal \/ Borrow \/ Remove \/ Work \/ UNCHANGED vars
 Spec == Init /\ [][Next]_vars /\ WF_vars(Work)
 
 OneCopy == born = "direct" => work = 0
@@ -139,8 +144,12 @@ ModeKept == [][(mode # "none" /\ mode' # mode) =>
                  \/ (mode = "staged" /\ mode' = "direct" /\ saved = 2) \/ (mode = "direct" /\ mode' = "staged" /\ work > 0)]_vars
 Returns == <>[]Open => <>[](phase # "held")
 \* A saved file that changed, can't be read or belongs to another torrent too never takes over, so the first copy stays then.
-Settles == <>[]Open => <>[](work = 0 \/ saved # 2 \/ bad \/ other = "uses")
+Settles == <>[]Open => <>[](work = 0 \/ saved # 2 \/ bad \/ fails = 3 \/ other = "uses")
 \* A note ends, and a failed read is not repeated for ever.
 NoteEnds == <>[]Open => <>[](note = "none")
 ReadsEnd == <>[][fails' = fails]_vars
+\* After the switch a saved file that is whole is given up only when three reads failed.
+Patient == [][(mode = "direct" /\ note = "owed" /\ note' = "none" /\ phase' # "gone" /\ saved = 2 /\ ~read) => fails = 3]_vars
+\* The person is asked about missing files only when the saved file is no whole copy.
+AsksForCause == [][(phase = "sharing" /\ phase' = "asking") => (saved # 2 \/ fails = 3)]_vars
 =======================================================================
