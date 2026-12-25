@@ -8243,16 +8243,298 @@ def plain_add_closes(run):
         run.note('this emulator answers too slowly to tell whether a plain add closes in under a second; ' + detail)
 
 
+# ---- the check of a search source
+
+STILL_REFUSES = ' still refuses Maglev after the check. You can search it in the browser.'
+FIX = 'Fix sources that need a quick check'
+SEARCH_PREFS = 'maglev.search.prefs.v2'
+# On after an install. They are real websites, so they are off before the first search.
+FIRST_SOURCES = {'archive': 'Internet Archive', 'gutenberg': 'Project Gutenberg', 'knaben': 'Knaben', 'librivox': 'LibriVox', 'nyaa': 'Nyaa', 'yts': 'YTS'}
+SITE_TEST = 'ubuntu'  # what Settings asks a source to see whether it answers
+
+
+class CheckedSource:
+    """A made-up search site behind a check, at the address typed for one of Maglev's own sources: only those can have a
+    check that Fix opens. It asks everyone for the check. A web page passes it by itself after a few seconds; Maglev's own
+    request is refused with or without the pass, unless takes_pass is set. No real check and no real site is involved."""
+
+    def __init__(self, run, id, source, host):
+        self.id, self.source = id, source
+        self.server = Server(0, host, os.path.join(run.phone.out, 'site-checks.jsonl'))
+        self.base = self.server.base
+        self.takes_pass = False
+        self.passes = self.least = 0  # passes up to least are no good any more
+        self.asks = []                # every request: when, whether a web page made it, whether it had a good pass, status, address
+        self.server.routes['/'] = self.answer
+        self.server.routes['/pass'] = self.passed
+
+    def page_of(self, words):
+        words = urllib.parse.quote(words)
+        return '/browse/?q=' + words if self.id == 'ext' else '/search/%s/1/' % words
+
+    def know(self, words):
+        """The search page for these words. An address the site does not know gets 404."""
+        self.server.routes[self.page_of(words).partition('?')[0]] = self.answer
+
+    def answer(self, h, query):
+        # A web page says which languages it wants and Maglev's search does not. The User-Agent tells nothing: after a check
+        # the search sends the one of the web page, since a real pass is only good with it.
+        page = 'Accept-Language' in h.headers
+        m = re.search(r'\bcf_clearance=lane-(\d+)', h.headers.get('Cookie') or '')
+        good = bool(m and int(m[1]) > self.least)
+        let_in = good and (page or self.takes_pass)
+        ask = {'t': time.time(), 'page': page, 'pass': good, 'status': 200 if let_in else 403, 'path': h.path, 'agent': h.headers.get('User-Agent')}
+        self.asks.append(ask)
+        self.server.note(dict(ask, source=self.id))
+        if let_in:
+            return 200, [HTML, FRESH], self.results(h.path).encode()
+        there = json.dumps('/pass?to=' + urllib.parse.quote(h.path, safe=''))
+        return 403, [HTML, FRESH, ('cf-mitigated', 'challenge')], (
+            '<!doctype html><html><head><meta name="viewport" content="width=device-width"><title>Just a moment...</title></head><body style="font:20px sans-serif">'
+            '<p>A check of the test. It passes by itself.</p><script>setTimeout(function () { location.replace(%s) }, 4000)</script></body></html>' % there).encode()
+
+    def passed(self, h, query):
+        self.passes += 1
+        to = urllib.parse.parse_qs(query).get('to', ['/'])[0]
+        return 303, [('Location', to), FRESH, ('Set-Cookie', 'cf_clearance=lane-%d; Path=/; HttpOnly' % self.passes)], b''
+
+    def results(self, path):
+        """One result named after the words, in the shape each source's own page has."""
+        words = urllib.parse.unquote(path.partition('?q=')[2] or (path.split('/') + ['', ''])[2])
+        name = '%s sample' % words.capitalize()
+        if self.id == 'ext':
+            table = ('<table class="table search-table"><tr><td><a href="/lane-1/" class="torrent-title-link"><b>%s</b></a><a class="search-magnet-btn" data-id="1"></a>'
+                     '<span class="add-block">Size</span> <span>1.5 GB</span><span class="add-block">Seeds</span> <span>12</span>'
+                     '<span class="add-block">Leechs</span> <span>3</span></td></tr></table>' % name)
+        else:
+            table = ('<table><tr><td class="coll-1 name"><a href="/torrent/2/lane/">%s</a></td><td class="coll-2 seeds">11</td><td class="coll-3 leeches">2</td>'
+                     '<td class="coll-4 size">1.5 GB</td></tr></table>' % name)
+        return '<!doctype html><html><head><meta name="viewport" content="width=device-width"><title>Lane results</title></head><body>%s</body></html>' % table
+
+    def opened(self, since):
+        """How often a web page opened the check since then. A pass loads the page once more, which is no new opening."""
+        return sum(a['page'] and not a['pass'] for a in list(self.asks) if a['t'] >= since)
+
+    def loaded(self, since):
+        """The addresses web pages asked since then, whatever they got."""
+        return [a['path'] for a in list(self.asks) if a['page'] and a['t'] >= since]
+
+    def asked(self, since, with_pass=None):
+        """Maglev's own requests since then: all, or only those with a good pass, or without one."""
+        return [a for a in list(self.asks) if a['t'] >= since and not a['page'] and with_pass in (None, a['pass'])]
+
+    def told(self, since):
+        return ', '.join('%s %s %s%s' % (time.strftime('%H:%M:%S', time.localtime(a['t'])), 'page' if a['page'] else 'search', a['status'], ' with the pass' if a['pass'] else '')
+                         for a in list(self.asks) if a['t'] >= since) or 'no request'
+
+    def close(self):
+        self.server.httpd.shutdown()
+        self.server.httpd.server_close()
+
+
+def search_prefs(p):
+    return stored(p).get(SEARCH_PREFS) or {}
+
+
+def use_sources(run, sites, on):
+    """Maglev newly started, so it remembers no refusal, with these sources on at the addresses of this run and no other
+    source on. It reads that back before anything is searched: no real site may ever be asked."""
+    p = run.phone
+    p.sh('am force-stop ' + PKG)
+    p.ready()
+    p.action('open', {'route': '/settings/search-providers'})
+    prefs = p.wait(lambda: search_prefs(p) if 'enabled' in search_prefs(p) else None, 60, 'saved list of sources')
+    for site in sites:
+        if prefs['mirrorOverride'].get(site.id) == site.base:
+            continue
+        field = re.compile('^%s address$' % re.escape(site.source))
+        p.action('press', {'button': site.source + ','})
+        p.type_into(field, site.base, clear=40)
+        p.shot('address of ' + site.source)
+        p.tap('Done')
+        p.wait(lambda: not p.find(field, field=True), 30, 'end of the page of ' + site.source)
+    names = dict(FIRST_SOURCES, **{s.id: s.source for s in sites})
+    want = {s.id for s in on}
+    for id in sorted(want ^ set(prefs['enabled'])):
+        if id not in names:
+            raise Failed('the source %s is on, and this script does not know its name to turn it off' % id)
+        p.action('press', {'button': 'Use %s for search' % names[id]})
+    time.sleep(1)
+    prefs = search_prefs(p)
+    here = {s.id: prefs['mirrorOverride'].get(s.id) for s in sites}
+    if set(prefs['enabled']) != want or here != {s.id: s.base for s in sites}:
+        raise Failed('nothing was searched, since the sources are not those of this run: on %s, addresses %s' % (prefs['enabled'], here))
+
+
+def search_words(run, sites, words):
+    """Searches for the words, and gives the moment before."""
+    for site in sites:
+        site.know(words)
+    since = time.time()
+    run.phone.action('open', {'route': '/search', 'params': {'q': words}})
+    for site in sites:
+        run.phone.wait(lambda: site.asked(since), 60, 'search at ' + site.source)
+    return since
+
+
+def tap_fix(run, sites):
+    """Taps Fix once and waits until every check it opens has been passed and its source asked again. Gives the moment before."""
+    p = run.phone
+    p.see(FIX, 60)
+    since = time.time()
+    p.tap(FIX)
+    for site in sites:
+        p.wait(lambda: site.opened(since), 60, 'check of ' + site.source, every=0.3)
+        picture(run, 'af-check-' + site.id, 'the check of %s in Maglev, a page of the test' % site.source, settle=1)
+        p.wait(lambda: site.asked(since, True), 60, 'search with the pass at ' + site.source, every=0.3)
+    return since
+
+
+def refusal_shows(run, sites, when):
+    """The line and the button of each source that still refuses, and no Fix beside them."""
+    p = run.phone
+    for site in sites:
+        p.see(re.compile(re.escape(site.source + STILL_REFUSES)), 60)
+        run.check(p.offered('Open ' + site.source, 20), '%s: the line about %s has the button Open %s' % (when, site.source, site.source))
+    nodes = p.wait(p.nodes, 60, 'readable screen')
+    run.check(not p.find(FIX, nodes), when + ': Fix is not offered')
+
+
+def nothing_for_a_minute(run, sites, since, when):
+    """After the refusal nothing goes on by itself: no check opens again and no source is asked again."""
+    before = {s.id: len(s.asks) for s in sites}
+    time.sleep(60)
+    for site in sites:
+        run.check(site.opened(since) == 1, '%s: one tap on Fix opened the check of %s once' % (when, site.source), site.told(since))
+        run.check(len(site.asked(since)) == 1, '%s: %s was asked once more after its check' % (when, site.source), site.told(since))
+        run.check(len(site.asks) == before[site.id], '%s: nothing asks %s in the minute after' % (when, site.source), site.told(since))
+
+
+def both_themes(run, name, text):
+    p = run.phone
+    for mode, word in (('light', 'light'), ('oled', 'dark')):
+        p.action('set_setting', {'key': 'appearance.mode', 'value': mode})
+        picture(run, '%s-%s' % (name, word), '%s, %s theme' % (text, word), settle=2)
+
+
+def opens_in_browser(run, site, path):
+    """Taps the button under the line. The browser may already hold the pass of the check: then the page comes at once."""
+    p, since = run.phone, time.time()
+    p.tap('Open ' + site.source)
+    p.wait(lambda: site.loaded(since), 60, 'page of %s in the browser' % site.source)
+    p.wait(lambda: 'brows' in route_of(p), 30, 'browser in front')
+    time.sleep(6)
+    run.check(site.loaded(since)[0] == path, 'Open %s opens %s in the browser' % (site.source, path), site.told(since))
+    run.check(len(site.loaded(since)) <= 2 and not site.asked(since), 'the browser stays on the page of %s' % site.source, site.told(since))
+    picture(run, 'af-browser' + ('' if '?' in path else '-settings'), '%s in the browser, a page of the test' % site.source)
+
+
+def one_source_refuses(run, sites):
+    p, site = run.phone, sites[0]
+    site.takes_pass = False
+    use_sources(run, sites, [site])
+    first = search_words(run, [site], 'lane alpha')
+    p.see(FIX, 60)
+    run.check(not site.opened(first), 'no check opens before Fix is tapped', site.told(first))
+    since = tap_fix(run, [site])
+    refusal_shows(run, [site], 'after the refusal')
+    both_themes(run, 'af-refused', 'the line after a source refused Maglev right after its check')
+    nothing_for_a_minute(run, [site], since, 'one source')
+    again = search_words(run, [site], 'lane beta')
+    refusal_shows(run, [site], 'with other words')
+    run.check(not site.opened(again), 'other words open no check', site.told(again))
+    opens_in_browser(run, site, site.page_of('lane beta'))
+
+
+def two_sources_refuse(run, sites):
+    for site in sites:
+        site.takes_pass = False
+    use_sources(run, sites, sites)
+    search_words(run, sites, 'lane gamma')
+    run.phone.see('2 sources need a quick check', 60)
+    since = tap_fix(run, sites)
+    refusal_shows(run, sites, 'two sources')
+    both_themes(run, 'af-two-refused', 'the lines after two sources refused Maglev right after their checks')
+    nothing_for_a_minute(run, sites, since, 'two sources')
+
+
+def check_in_settings(run, sites):
+    """The mark in Settings goes when the source answers, not when its check was passed."""
+    p, site = run.phone, sites[0]
+    ask = 'Open %s once to pass its check' % site.source
+    marked = lambda: site.id in search_prefs(p)['needsCheck']
+    site.know(SITE_TEST)
+    site.takes_pass, site.least = False, site.passes
+    use_sources(run, sites, [site])
+    if not marked():
+        search_words(run, [site], 'lane delta')
+        p.wait(marked, 60, 'mark of ' + site.source)
+    for takes in (False, True):
+        site.takes_pass = takes
+        p.sh('am force-stop ' + PKG)
+        p.ready()
+        p.action('open', {'route': '/settings/search-providers'})
+        since = time.time()
+        p.tap(ask)
+        p.wait(lambda: site.asked(since, True), 60, 'question to %s after its check' % site.source, every=0.3)
+        if takes:
+            p.wait(lambda: not marked(), 30, 'end of the mark of ' + site.source)
+            run.check(p.offered(re.compile('^%s, priority ' % re.escape(site.source)), 30), 'in Settings: the source is under On once it answered')
+        else:
+            p.see(re.compile(re.escape(site.source + STILL_REFUSES)), 60)
+            run.check(marked(), 'in Settings: the mark stays while the source refuses')
+            run.check(not p.find(ask, p.wait(p.nodes, 60, 'readable screen')), 'in Settings: the check is not offered again after the refusal')
+            both_themes(run, 'af-settings-refused', 'a source in Settings that refused Maglev right after its check')
+        run.check(site.opened(since) == 1 and len(site.asked(since)) == 1, 'in Settings: one tap opens the check once and asks the source once', site.told(since))
+        if not takes:
+            opens_in_browser(run, site, '/')
+
+
+def source_takes_the_pass(run, sites):
+    p, site = run.phone, sites[0]
+    site.takes_pass, site.least = True, site.passes  # whatever pass Maglev still has is no good any more
+    use_sources(run, sites, [site])
+    search_words(run, [site], 'lane epsilon')
+    since = tap_fix(run, [site])
+    run.check(p.offered(re.compile('^Lane epsilon sample'), 60), 'a source that takes the pass shows its results')
+    picture(run, 'af-results', 'the results after a check that helped')
+    nodes = p.wait(p.nodes, 60, 'readable screen')
+    run.check(not p.find(FIX, nodes) and not p.find(re.compile(re.escape(STILL_REFUSES)), nodes), 'after the results neither Fix nor the line about a refusal shows')
+    run.check(site.opened(since) == 1, 'a check that helps opens once too', site.told(since))
+
+
+def source_checks(run):
+    """Search sources behind a check: one tap opens each once, a source that still refuses says so and opens in the browser"""
+    p = run.phone
+    if not p.build_says(STILL_REFUSES):
+        raise Skipped('this build does not stop at a source that refuses after its check')
+    if no_webview(p):
+        raise Skipped('this Android has no WebView, so no check can be opened')
+    # Two hosts, since cookies and passes belong to a host and not to its port. adb carries the second one.
+    sites = [CheckedSource(run, 'ext', 'Ext', '10.0.2.2'), CheckedSource(run, 'x1337', '1337x', '127.0.0.1')]
+    port = 'tcp:' + sites[1].base.rsplit(':', 1)[1]
+    p.adb('reverse', port, port)
+    try:
+        for name, work in (('one source refuses', one_source_refuses), ('two sources refuse', two_sources_refuse), ('the check in Settings', check_in_settings),
+                           ('a source that takes the pass', source_takes_the_pass)):
+            run.part(name, work, sites)
+    finally:
+        p.adb('reverse', '--remove', port)
+        p.sh('am force-stop ' + PKG)
+        for site in sites:
+            site.close()
+
+
 SCENARIOS = {'a': first_run, 'b': pause_kill_resume, 'c': start_over_ignoring_ranges, 'd': keep_both, 'e': reboot_in_the_middle,
              'f': open_folder, 'g': sd_card, 'h': large_text, 'i': browser_media, 'j': private_trackers, 'k': pictures,
              'l': tab_names, 'm': files_list, 'n': links_with_a_space, 'o': five_hundred, 'p': video_pages,
              'q': link_hand_offs, 'r': update_from_old, 's': found_button,
              't': pages_and_apps, 'u': cookies_and_sign_ins, 'v': continue_after_a_check, 'w': failed_add, 'x': saving_and_filling, 'y': saved_passwords_page, 'z': nothing_leaks, 'c2': post_pictures,
-             'aa': boost_and_heat, 'ab': ad_blocking, 'ac': filter_lists, 'ad': lists_after_update, 'ae': links_while_adding}
+             'aa': boost_and_heat, 'ab': ad_blocking, 'ac': filter_lists, 'ad': lists_after_update, 'ae': links_while_adding, 'af': source_checks}
 # They take the new build off the phone first, so each runs alone, and only with an old APK.
 ALONE = ('r', 'ad')
 # Minutes a scenario can take beyond the 14 that are left after --minutes. It has to start that much sooner, or first.
-LONGER = {'ab': 14, 'ac': 12, 'ad': 12, 'ae': 10, 'o': 24, 's': 16, 't': 8, 'u': 12, 'v': 12, 'x': 20, 'y': 20, 'z': 18}
+LONGER = {'ab': 14, 'ac': 12, 'ad': 12, 'ae': 10, 'af': 8, 'o': 24, 's': 16, 't': 8, 'u': 12, 'v': 12, 'x': 20, 'y': 20, 'z': 18}
 
 
 def in_order(ids):
