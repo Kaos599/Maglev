@@ -6154,7 +6154,9 @@ def clear_browsing_data(p, passwords):
 
 def after_a_clear(run, site, works):
     p, row = run.phone, row_of(site, ADA)
-    awake(p)
+    if row not in saved_rows(p):
+        # An empty list would pass every check for a deleted password.
+        raise Failed('no password is saved, so a clear can show nothing')
     clear_browsing_data(p, False)
     picture(run, 'z-clear', 'Clear browsing data: Passwords is not ticked at first')
     p.tap('Clear')
