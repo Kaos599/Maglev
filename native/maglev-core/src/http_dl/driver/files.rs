@@ -654,6 +654,88 @@ mod tests {
         }
     }
 
+    /// Android closes Maglev after the final name was reserved and before the part moved there.
+    fn stopped_on_the_final_name(tag: &str, stream: bool, closed: bool) -> (PathBuf, DlRecord) {
+        let (folder, mut rec) = if stream { unrecorded_stream(tag) } else { record(tag) };
+        let part = part_path(&folder, &rec.name);
+        let _stop = crate::moves::refusing::stop_after_reserving(&final_path(&folder, &rec.name));
+        assert!(finish_files(&mut rec).is_err());
+        assert_eq!(std::fs::read(&part).unwrap(), b"downloaded");
+        if closed && !stream {
+            // A closed app doesn't bring the part back from the hidden folder.
+            let (dir, _) = final_recovery_dir(&rec).unwrap();
+            std::fs::create_dir(&dir).unwrap();
+            std::fs::rename(&part, dir.join("part")).unwrap();
+        }
+        assert_eq!(std::fs::metadata(folder.join("report.bin")).unwrap().len(), 0);
+        (folder, rec)
+    }
+
+    #[test]
+    fn a_stop_on_the_final_name_leaves_no_empty_file() {
+        for (stream, closed) in [(false, false), (false, true), (true, true)] {
+            let tag = format!("stop-final-{stream}-{closed}");
+            let _limits = refusing(&std::env::temp_dir().join(format!("maglev-final-{tag}-{}", std::process::id())));
+            let (folder, mut rec) = stopped_on_the_final_name(&tag, stream, closed);
+            recover_final_part(&rec);
+            finish_files(&mut rec).unwrap();
+            assert_eq!(rec.name, "report.bin");
+            assert_eq!(std::fs::read(folder.join("report.bin")).unwrap(), b"downloaded");
+            assert_eq!(left_in(&folder), ["report.bin"]);
+            std::fs::remove_dir_all(folder).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_removed_download_leaves_no_empty_file_at_its_final_name() {
+        let tag = "stop-final-removed";
+        let _limits = refusing(&std::env::temp_dir().join(format!("maglev-final-{tag}-{}", std::process::id())));
+        let (folder, rec) = stopped_on_the_final_name(tag, false, true);
+        delete_files(&rec, true, false);
+        assert!(!left_in(&folder).iter().any(|n| n == "report.bin" || n.starts_with(".maglev-name")));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn only_the_empty_file_maglev_made_is_taken_away() {
+        use std::time::{Duration, SystemTime};
+        // Another app's file: with bytes, empty and made later, empty and older than the note.
+        for (case, bytes, seconds) in [("bytes", &b"theirs"[..], 0i64), ("later", &b""[..], 60), ("earlier", &b""[..], -60)] {
+            let tag = format!("stop-final-foreign-{case}");
+            let _limits = refusing(&std::env::temp_dir().join(format!("maglev-final-{tag}-{}", std::process::id())));
+            let (folder, mut rec) = stopped_on_the_final_name(&tag, false, true);
+            let theirs = folder.join("report.bin");
+            std::fs::remove_file(&theirs).unwrap();
+            std::fs::write(&theirs, bytes).unwrap();
+            let by = Duration::from_secs(seconds.unsigned_abs());
+            let at = if seconds < 0 { SystemTime::now() - by } else { SystemTime::now() + by };
+            std::fs::OpenOptions::new().write(true).open(&theirs).unwrap().set_modified(at).unwrap();
+            recover_final_part(&rec);
+            finish_files(&mut rec).unwrap();
+            assert_eq!(std::fs::read(&theirs).unwrap(), bytes, "{case}");
+            assert_eq!(rec.name, "report (1).bin", "{case}");
+            assert_eq!(left_in(&folder), ["report (1).bin", "report.bin"], "{case}");
+            std::fs::remove_dir_all(folder).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_note_cut_short_or_naming_another_folder_takes_nothing_away() {
+        for (case, text) in [("cut", "report.bin"), ("outside", "../report.bin\n"), ("nested", "sub/report.bin\n"), ("blank", "\n")] {
+            let (folder, rec) = record(&format!("note-{case}"));
+            let inner = folder.join("inner");
+            std::fs::create_dir_all(inner.join("sub")).unwrap();
+            let rec = DlRecord { folder: inner.to_string_lossy().into_owned(), ..rec };
+            std::fs::write(name_note(&rec).unwrap(), text).unwrap();
+            let empties = [folder.join("report.bin"), inner.join("report.bin"), inner.join("sub/report.bin")];
+            for path in &empties { std::fs::write(path, b"").unwrap(); }
+            settle_name(&rec);
+            assert!(empties.iter().all(|path| path.exists()), "{case}");
+            assert!(!name_note(&rec).unwrap().exists(), "{case}");
+            std::fs::remove_dir_all(folder).unwrap();
+        }
+    }
+
     #[test]
     fn an_interrupted_finish_is_recovered_after_the_drive_was_renumbered() {
         let (folder, mut rec) = record("recover-renumbered");
