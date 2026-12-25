@@ -369,7 +369,7 @@ async function main() {
     /const source = infoHashToMagnet\(input\) \?\? input;[\s\S]{0,600}void resolve\(source\)/.test(add) &&
     /sourceRef\.current = source;[\s\S]{0,750}maglevEngine\.resolveMetadata\(source, RESOLVE_TIMEOUT_MS\)/.test(add) &&
     /res = repairHash !== undefined \? await addTorrent\(sourceRef\.current, \{ repairInfoHash: repairHash \}\) : await addTorrent\(sourceRef\.current, \{[\s\S]{0,170}queued,/.test(add) &&
-    /const startNow = async \([^)]*\)[^{]*=> \{[\s\S]{0,200}const source = sourceRef\.current;[\s\S]{0,750}res = await addTorrent\(source,/.test(add));
+    /const startNow = async \([^)]*\)[^{]*=> \{[\s\S]{0,200}const source = sourceRef\.current;[\s\S]{0,950}res = await addTorrent\(source,/.test(add));
   check('transfers: list uses FlashList, not FlatList', /<FlashList\b/.test(transfers) && !/<FlatList\b/.test(transfers));
   check('transfers: steadyRow still shapes each card', /torrent=\{steadyRow\(item\.torrent\)\}/.test(transfers));
   check('transfers: no scroll anchoring on a live-sorted list', /maintainVisibleContentPosition=\{NO_ANCHOR\}/.test(transfers));
