@@ -30,7 +30,7 @@ import { addRecentSearch, clearRecentSearches, getSearchPrefs, removeRecentSearc
 import { PROVIDERS, applySearchRetries, availableCategories, canPrefetchSearch, canShareSearchResult, directAddRoute, eligibleProviders, rerunProvider, resolveResult, resolveSearchShareResult, searchAll, searchPrefetchSource, selectResolvedResult, selectSearchShareLink, sortResults, type RunOutcome } from '../../utils/search/aggregate';
 import { CloudflareSolverSheet } from '../../components/search/CloudflareSolverSheet';
 import { asRefused, isRefusal, nextNeedsCheck, resultsSummary, shouldShowFixHint, sourcesLine, tallySources, unansweredSources } from '../../utils/search/answered';
-import { checkPage, nextToFix, notePassed, refusesAfterCheck, searchAddress } from '../../utils/search/siteCheck';
+import { checkPage, nextToFix, notePassed, refusalKey, refusesAfterCheck, searchAddress } from '../../utils/search/siteCheck';
 import { useRefusalsVersion } from '../../components/search/useRefusals';
 import { formatAgeLong } from '../../utils/search/age';
 import { CATEGORY_ORDER, type Category, type MergedResult, type SearchUpdate, type SourceStatus } from '../../utils/search/types';
@@ -150,7 +150,8 @@ export default function SearchScreen() {
   const [solving, setSolving] = useState<{ id: string; page: string } | null>(null);
   // The sources one tap on Fix has opened, while the user works through them: after one check, the next opens, each once.
   const fixRun = useRef<Set<string> | null>(null);
-  // Lines about a source that still refuses, closed by the user. They stay away until Maglev closes, like the refusal.
+  // Lines about a source that still refuses, closed by the user, by source and address. They stay away until Maglev
+  // closes, like the refusal.
   const [hiddenRefusals, setHiddenRefusals] = useState<ReadonlySet<string>>(() => new Set());
   const refusalsVersion = useRefusalsVersion();
   const [focused, setFocused] = useState(false);
@@ -606,26 +607,31 @@ export default function SearchScreen() {
     announce(fixLine);
   }, [showFix, challenged.length, fixLine]);
   // The sources that refuse Maglev after their check, each with a way into the browser.
-  const refusedShown = useMemo(() => refusing.filter((s) => !hiddenRefusals.has(s.providerId)), [refusing, hiddenRefusals]);
-  // Said once per source: the line stays through later searches, but it is news only the first time.
+  const keyOfRefusal = useCallback((id: string) => {
+    const p = providers.get(id);
+    return p ? refusalKey(p, prefs.mirrorOverride[id]) : id;
+  }, [providers, prefs.mirrorOverride]);
+  const refusedShown = useMemo(() => refusing.filter((s) => !hiddenRefusals.has(keyOfRefusal(s.providerId))), [refusing, hiddenRefusals, keyOfRefusal]);
+  // Said once per source and address: the line stays through later searches, but it is news only the first time.
   const refusalSaid = useRef(new Set<string>());
   useEffect(() => {
     for (const s of refusedShown) {
-      if (refusalSaid.current.has(s.providerId)) continue;
-      refusalSaid.current.add(s.providerId);
+      const key = keyOfRefusal(s.providerId);
+      if (refusalSaid.current.has(key)) continue;
+      refusalSaid.current.add(key);
       announce(refusedSourceCopy.line(nameOf(s.providerId)));
     }
-  }, [refusedShown, nameOf]);
+  }, [refusedShown, nameOf, keyOfRefusal]);
   const openSource = useCallback((s: SourceStatus) => {
     const p = providers.get(s.providerId);
     const url = s.checkPage ?? (p ? checkPage(p, prefs.mirrorOverride[s.providerId]) : '');
     if (url) openBrowser(router, { url });
   }, [providers, prefs.mirrorOverride, router]);
   const hideRefusal = useCallback((id: string) => {
-    setHiddenRefusals((prev) => new Set(prev).add(id));
+    setHiddenRefusals((prev) => new Set(prev).add(keyOfRefusal(id)));
     announce('Hidden');
     focusView(noteBtnRef.current ?? inputRef.current);
-  }, []);
+  }, [keyOfRefusal]);
   const showHint = showFix || refusedShown.length > 0;
   const animateFix = fixSeen.current !== reqId.current;
   useEffect(() => {

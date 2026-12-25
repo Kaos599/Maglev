@@ -96,6 +96,9 @@ export function refusesAfterCheck(id: string, address: string): boolean {
   return refusals.get(id) === address;
 }
 
+/** Names a refusal: a source asked at another address may refuse anew, and that is news again. */
+export const refusalKey = (source: Pick<CheckedSource, 'id' | 'mirrors'>, typed?: string): string => `${source.id} ${searchAddress(source, typed)}`;
+
 /** True while any source is remembered as refusing Maglev, so Settings can offer to forget it. */
 export const hasRefusals = (): boolean => refusals.size > 0;
 

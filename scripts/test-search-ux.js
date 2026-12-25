@@ -120,6 +120,7 @@ function check(name, cond, extra) {
   check('search: one tap on Fix keeps the sources it opened, and never the built-in check page', /nextToFix\(/.test(code) && /fixRun\.current = new Set\(\)/.test(code) && !/solverUrl\b(?!=\{solving\.page\})/.test(code));
   check('search: a refused source shows its line and a way into the browser', /refusedSourceCopy\.line\(name\)/.test(code) && /refusedSourceCopy\.open\(name\)/.test(code) && /openBrowser\(router, \{ url \}\)/.test(code));
   check('search: an add that meets a check offers the page of that result', /addErrorNotice\(e, undefined, detailUrl \? \{ source: [^}]*open: \(\) => openBrowser\(router, \{ url: detailUrl \}\) \} : undefined\)/.test(code));
+  check('search: a closed line about a refusal, and what was said of it, belong to the address asked', /hiddenRefusals\.has\(keyOfRefusal\(s\.providerId\)\)/.test(code) && /new Set\(prev\)\.add\(keyOfRefusal\(id\)\)/.test(code) && /refusalSaid\.current\.has\(key\)/.test(code));
   const opensSite = (src) => /onOpenSite=\{\(\) => \{\s*(?:closeCheck\(\)|setSolving\(null\));\s*openBrowser\(router, \{ url: solving\.page \}\);\s*\}\}/.test(src);
   check('check sheet: its way into the browser opens the page of that check, from Search and from Settings', opensSite(code) && opensSite(read('app/settings/search-providers.tsx')) &&
     copy.sourceCheckCopy.noCheck?.('Ext') === 'No check came up. Try again, or search Ext in the browser.');

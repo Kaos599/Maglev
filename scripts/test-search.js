@@ -619,6 +619,16 @@ async function main() {
     check('add: a check on the page of a result offers that page in the browser', pageCheck.title === 'CF Test asks for a check. Open the result in the browser.' && !pageCheck.body && pageCheck.actionLabel === 'Open CF Test' && went === 1, JSON.stringify(pageCheck));
     check('add: another failure offers no page', !addErrorNotice(new Error('No connection'), undefined, page).notice.actionLabel);
 
+    // Plain refusals after the check leave the source as it is: resting it would hide why it doesn't answer.
+    fresh();
+    clr.setClearance('cf.test', WEBVIEW_UA);
+    sc.notePassed('cftest', 'https://cf.test');
+    globalThis.fetch = async () => new Response('No', { status: 403 });
+    const plain = [];
+    for (let i = 0; i < 4; i++) plain.push((await run('cftest')).status.state);
+    check('fix: a source known to refuse is not paused as well', plain.join() === 'blocked,blocked,blocked,blocked', plain.join());
+    check('refused line: closed for a source at one address, it shows again at another', sc.refusalKey?.(two[0]) === sc.refusalKey?.(two[0], 'https://cf.test') && sc.refusalKey?.(two[0]) !== sc.refusalKey?.(two[0], 'https://mirror.test') && sc.refusalKey?.(two[0]) !== sc.refusalKey?.(two[1]));
+
     // The check opens on the page the search really asked.
     fresh();
     const asked = [];

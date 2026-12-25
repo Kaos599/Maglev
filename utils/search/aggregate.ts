@@ -6,7 +6,7 @@ import { PROVIDERS } from './providers/index.ts';
 import { createTorznabProvider } from './providers/torznab.ts';
 import { ProviderError } from './http.ts';
 import { dropClearance } from './clearance.ts';
-import { newPass, noteCheckPage, searchAddress, settleCheck } from './siteCheck.ts';
+import { newPass, noteCheckPage, refusesAfterCheck, searchAddress, settleCheck } from './siteCheck.ts';
 import { normalizeInfoHash, privateFileSource, withTorrentSource } from './magnet.ts';
 import { pausedFor, recordFailure, recordSuccess } from './health.ts';
 import { CATEGORY_ORDER } from './types.ts';
@@ -580,7 +580,8 @@ async function runProvider(a: RunArgs): Promise<RunOutcome> {
         if (e.cleared) dropClearance(e.cleared);
         return p.cloudflare ? finish('challenge', [], 'Needs a quick check', e) : finish('blocked', [], 'Blocked by a bot check', e);
       }
-      recordFailure(p.id);
+      // A source known to refuse Maglev is not paused as well: the pause would hide the reason.
+      if (e.kind !== 'blocked' || !refusesAfterCheck(p.id, address)) recordFailure(p.id);
       if (e.kind === 'timeout') return finish('timeout', [], e.message);
       if (e.kind === 'blocked') return finish('blocked', [], e.message, e);
       return finish('error', [], e.message);
