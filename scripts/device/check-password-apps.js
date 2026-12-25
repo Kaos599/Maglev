@@ -180,8 +180,8 @@ async function readScreen() {
 const press = (node) => tap(...middle(node));
 
 /**
- * A window of Android's own (uid 1000) that a dump of the screen leaves out, once it stands still and takes taps. Android
- * makes a window before it draws it, and a tap sent in between lands on the page behind it.
+ * A window of Android's own (uid 1000) that a dump of the screen leaves out, once it is drawn, stands still and takes taps.
+ * Android makes a window before it draws it, and a tap sent in between lands on the page behind it.
  */
 async function windowOfAndroid(match, seconds) {
   let before = '';
@@ -190,7 +190,7 @@ async function windowOfAndroid(match, seconds) {
     const windows = (await shell('dumpsys window windows')).split(/^\s*Window #\d+ /m);
     const mine = windows.find((w) => match(w) && /\bmOwnerUid=1000\b/.test(w) && /\bmHasSurface=true\b/.test(w));
     const frame = /(?:\bmFrame|\sframe)=\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]/.exec(mine ?? '');
-    const still = frame && frame[0] === before;
+    const still = frame && frame[0] === before && !/\bmDrawState=(?!HAS_DRAWN\b)|\bm(?:Local)?Animating=true\b/.test(mine);
     before = frame?.[0] ?? '';
     seen ||= !!frame;
     const [left, top, right, bottom] = (frame ?? []).slice(1).map(Number);
@@ -204,29 +204,52 @@ async function takesTaps(id) {
   return lines.some((l) => /\bname=/.test(l) && l.includes(id) && /\b(?:inputConfig|visible)=/.test(l) && !/\bNOT_VISIBLE\b|\bvisible=(?:false|0)\b/.test(l));
 }
 
-/** Where Android draws its suggestion. It comes a moment after the password app was asked. Android 8 gives it a popup's name. */
-async function suggestion() {
-  const { at, seen } = await windowOfAndroid((w) => /^Window\{\S+ \S+ (?:Autofill UI|PopupWindow:\S+)\}/.test(w), 15);
-  must(at, `the phone's app was asked, but Android ${seen ? 'made a suggestion that never took taps' : 'showed no suggestion'}`);
-  return at;
+/** The windows Android hands a tap at this place to, the topmost first. */
+async function windowsAt(x, y) {
+  return (await shell('dumpsys input')).split('\n').filter((l) => /\bname=/.test(l) && !/\bNOT_VISIBLE\b|\bvisible=(?:false|0)\b/.test(l) &&
+    [...(/\btouchableRegion=((?:\[-?\d+,-?\d+\])+)/.exec(l)?.[1] ?? '').matchAll(/\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]/g)]
+      .some(([, left, top, right, bottom]) => x >= +left && x < +right && y >= +top && y < +bottom))
+    .map((l) => /\bname='?([^',]*)/.exec(l)[1]);
 }
+/**
+ * Taps a window of Android's own and looks whether Android heard it. A new emulator can lose a tap: nothing hears of it and
+ * the window stays as it was. Only then it is tapped again, and that is printed. What the tap has to bring about, a
+ * filled box or a save, is for the check to see: this never says that it worked.
+ */
+async function pressWindow(what, match, place, heard) {
+  let { at, seen } = await windowOfAndroid(match, 15);
+  must(at, seen ? `${what} never took taps` : `${what} did not show`);
+  for (let turn = 1; at; turn++) {
+    const [x, y] = place(at);
+    await tap(x, y);
+    if (await until(5, heard)) return;
+    ({ at } = await windowOfAndroid(match, 3));
+    if (!at) return;
+    const there = (await windowsAt(x, y)).join(' | ') || 'no window';
+    must(turn < 3, `${what} is still open after ${turn} taps, and Android heard none (there: ${there})`);
+    console.log(`A tap on ${what} was lost (there: ${there}). Tapping again.`);
+  }
+}
+
+/** Android's suggestion. It comes a moment after the password app was asked. Android 8 gives it a popup's name. */
+const pressSuggestion = () => pressWindow('the suggestion of the phone\'s app', (w) => /^Window\{\S+ \S+ (?:Autofill UI|PopupWindow:\S+)\}/.test(w), middle,
+  () => /\bAutofillSession: autoFillApp\(/.test(log().slice(from)));
 
 /**
  * Android's question whether to save. On Android 8 a dump of the screen leaves it out. There it is the only window of
  * Android's own that lies over apps (type 2038) and is no popup:
  * https://android.googlesource.com/platform/frameworks/base/+/refs/heads/oreo-release/services/autofill/java/com/android/server/autofill/ui/SaveUi.java
  */
-const saveQuestion = (seconds) => windowOfAndroid((w) => /\bty=(?:2038|APPLICATION_OVERLAY)\b/.test(w) && !/^Window\{\S+ \S+ PopupWindow:/.test(w), seconds);
+const isSaveQuestion = (w) => /\bty=(?:2038|APPLICATION_OVERLAY)\b/.test(w) && !/^Window\{\S+ \S+ PopupWindow:/.test(w);
 async function pressSave() {
   if (api >= 28) return press(await wait('the offer to save', offersToSave, 15));
-  const { at } = await saveQuestion(15);
-  must(at, 'the offer to save did not show');
-  // Its Save button is the last one in the corner. Only the save that has to reach the test app says it was hit.
+  // Its Save button is the last one in the corner.
   const dp = Number(/(\d+)\s*$/.exec(await shell('wm density'))[1]) / 160;
-  await tap(at.right - 50 * dp, at.bottom - 40 * dp);
+  await pressWindow('the offer to save', isSaveQuestion, (at) => [at.right - 50 * dp, at.bottom - 40 * dp],
+    () => /\bAutofillSaveUi: OneTimeListener\.onSave\(/.test(log().slice(from)));
 }
 async function asksToSave() {
-  return api >= 28 ? (await readScreen()).some(offersToSave) : (await saveQuestion(3)).seen;
+  return api >= 28 ? (await readScreen()).some(offersToSave) : (await windowOfAndroid(isSaveQuestion, 3)).seen;
 }
 
 // Followed from the start and never cleared: clearing fails now and then on Android 8.
@@ -237,6 +260,8 @@ let from = 0;
 function followLog() {
   const tags = ['TestPasswords:V', 'AndroidRuntime:E', 'chromium:W', 'MaglevDebugAction:I', 'AutofillManager:V', 'AutofillManagerService:V',
     'AutofillManagerServiceImpl:V', 'AutofillSession:V', 'AutofillUI:V', 'FillUi:V', 'SaveUi:V', 'View.Autofill:V', 'cr_AutofillProvider:V',
+    // What was left out of a request because it was not laid out, and whether a tap was dropped or reached the Save button of Android 8.
+    'View:V', 'InputDispatcher:I', 'AutofillSaveUi:V',
     // Why a process ended: a crash in native code leaves nothing under AndroidRuntime.
     'libc:F', 'DEBUG:F', 'ActivityManager:I', 'lowmemorykiller:I', '*:S'];
   logcat = spawn('adb', ['logcat', '-v', 'threadtime', ...tags], { stdio: ['ignore', fs.openSync(logFile, 'w'), 'ignore'] });
@@ -317,9 +342,10 @@ async function action(name, params) {
 
 /**
  * Maglev as after an install, past its first-run setup. Before every check: a tab of the check before would come back with
- * the same boxes, and the typing would go there. Then who is in charge and the kind of tab.
+ * the same boxes, and the typing would go there. Then who is in charge and the kind of tab. lineShown: Maglev has already
+ * said which app is in charge, which it does once.
  */
-async function start(inCharge, privately) {
+async function start(inCharge, privately, lineShown) {
   pid = '';
   // A question to save that nobody answered stays over every app, and takes the taps meant for Maglev.
   await shell('cmd autofill destroy sessions; true');
@@ -327,11 +353,14 @@ async function start(inCharge, privately) {
   const permissions = api >= 33 ? ['POST_NOTIFICATIONS'] : api <= 29 ? ['READ_EXTERNAL_STORAGE', 'WRITE_EXTERNAL_STORAGE'] : [];
   for (const permission of permissions) await shell(`pm grant ${APP} android.permission.${permission}`);
   // The file PasswordCharge.kt keeps. With no file nobody has picked, so the phone's app, which is set, is in charge.
-  if (inCharge === 'maglev') {
+  const kept = [];
+  if (inCharge === 'maglev') kept.push(['maglev_password_charge', '<string name="passwordManager">maglev</string>']);
+  if (lineShown) kept.push(['maglev_password_switches', '<boolean name="lineShown" value="true" />']);
+  for (const [name, value] of kept) {
     const dir = `/data/data/${APP}/shared_prefs`;
-    const file = `${dir}/maglev_password_charge.xml`;
+    const file = `${dir}/${name}.xml`;
     const owner = await shell(`stat -c %u:%g /data/data/${APP}`);
-    await shell(`mkdir -p ${dir} && echo '<map><string name="passwordManager">maglev</string></map>' > ${file} && chown ${owner} ${dir} ${file} && chmod 771 ${dir} && chmod 660 ${file} && restorecon -R ${dir}`);
+    await shell(`mkdir -p ${dir} && echo '<map>${value}</map>' > ${file} && chown ${owner} ${dir} ${file} && chmod 771 ${dir} && chmod 660 ${file} && restorecon -R ${dir}`);
   }
   let first = null;
   // Android can drop a start that comes while it still clears up the process before.
@@ -413,10 +442,10 @@ const must = (ok, why) => { if (!ok) throw new Error(why); };
 const privately = args.includes('--private');
 const tabs = privately ? 'private tab' : 'normal tab';
 const results = [];
-async function check(inCharge, what, steps) {
+async function check(inCharge, what, steps, { lineShown = false } = {}) {
   const name = `${tabs}: ${what}`;
   try {
-    await start(inCharge, privately);
+    await start(inCharge, privately, lineShown);
     pid = await processOf();
     from = await mark();
     await steps();
@@ -442,7 +471,7 @@ async function phoneInCharge() {
     await enter(visit, NAME);
     const line = await asked(true);
     must(line.includes('sites=[localhost]'), `it was told another address: ${line}`);
-    await press(await suggestion());
+    await pressSuggestion();
     must(await until(10, () => visit.said.holds.every((x) => x === 'filled')), `a tap on the suggestion left the boxes ${visit.said.holds.join(' and ')}`);
   });
   await check('phone', "the phone's app offers to save", async () => {
@@ -452,7 +481,7 @@ async function phoneInCharge() {
     const line = await until(10, () => aboutPasswords('save').at(-1));
     must(line?.includes('filled=2'), `the save did not reach the phone's app with both boxes (${line ?? told('save').at(-1) ?? 'it heard of no save'})`);
   });
-  await check('phone', "the phone's app fills in the small sign-in box", async () => {
+  const smallBox = async () => {
     const visit = await open('/box');
     // Android 8 puts the cursor into the first box of a new window, so the suggestion can open with the small box. The
     // screen can't be read under it, and there is nothing to tap first.
@@ -463,13 +492,16 @@ async function phoneInCharge() {
     if (box) await press(box);
     const line = await asked(false).catch((e) => { throw new Error(`${e.message}${box?.cursor ? '; the name box had the cursor before the tap' : ''}`); });
     must(line.includes('localhost'), `it was not told the address: ${line}`);
-    await press(await suggestion());
+    await pressSuggestion();
     await wait('the name in the small box', (n) => nameOfSmallBox(n) && n.text === FILLED[NAME], 15);
     must(!(await readScreen()).some(says(/^Save sign-in$/)), 'Maglev offers to save too');
     await press(await wait('the Sign in button', says(/^Sign in$/)));
     must(await until(20, () => visit.letIn), 'the site was not sent the right name and password');
     await wait('the page behind the box', says(/^Box signed in$/));
-  });
+  };
+  await check('phone', "the phone's app fills in the small sign-in box", smallBox);
+  // The first small box grows when the line about who is in charge comes in, and React Native lays it out anew. No later one does.
+  await check('phone', "the phone's app fills in a small sign-in box that has nothing more to say", smallBox, { lineShown: true });
 }
 
 async function maglevInCharge() {
