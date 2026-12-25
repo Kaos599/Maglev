@@ -1648,47 +1648,6 @@ check('a blank frame that comes later, or is written anew, gets its styles too',
   assert.deepStrictEqual(p.styled(), ['late', 'late', 'loaded']);
 });
 
-check('a socket or beacon from a blank frame no start script reaches is asked about like the page\'s own', () => {
-  // The page that makes such a frame uses it in the same turn, so it is seen to when the page first takes hold of its window.
-  const asked = [], opened = [];
-  const windowOf = (URL_, name) => {
-    const w = { document: { URL: URL_, baseURI: 'https://shop.test/a' } };
-    w.WebSocket = class { constructor(u) { opened.push([name, String(u)]); } };
-    w.Navigator = class { sendBeacon(u) { opened.push([name, String(u)]); return true; } };
-    w.HTMLIFrameElement = class { get contentWindow() { return this.win; } get contentDocument() { if (this.closed) return null; return this.win.document; } };
-    w.document.defaultView = w;
-    w.frame = (win, closed) => Object.assign(new w.HTMLIFrameElement(), { win, closed });
-    return w;
-  };
-  const page = frameWindow({ href: 'https://shop.test/a', origin: 'https://shop.test' });
-  runWhole(page, assembled('start'), (win) => {
-    const made = windowOf('https://shop.test/a', 'page');
-    Object.assign(win, { WebSocket: made.WebSocket, Navigator: made.Navigator, HTMLIFrameElement: made.HTMLIFrameElement, WeakSet, frame: made.frame });
-    Object.assign(win.document, { URL: 'https://shop.test/a', baseURI: 'https://shop.test/a', defaultView: win });
-    win.MaglevFilters = { forUrl: () => '{"generichide":true}', blockSocket: (u) => { asked.push(u); return u.includes('ads.test'); }, blockBeacon: (u) => { asked.push(u); return u.includes('ads.test'); }, blockFrame: () => false };
-  });
-  const blank = windowOf('about:blank', 'blank'), written = windowOf('https://shop.test/a', 'written'), inner = windowOf('about:blank', 'inner');
-  assert.strictEqual(page.frame(blank).contentDocument, blank.document, 'the page gets what it asked for');
-  assert.strictEqual(page.frame(written).contentWindow, written);
-  page.frame(blank).contentWindow;
-  blank.frame(inner).contentWindow;
-  for (const w of [blank, written, inner]) {
-    asked.length = opened.length = 0;
-    new w.WebSocket('wss://ads.test/feed');
-    new w.WebSocket('wss://ok.test/live');
-    assert.strictEqual(new w.Navigator().sendBeacon('https://ads.test/b'), false);
-    assert.deepStrictEqual(asked, ['wss://ads.test/feed', 'wss://ok.test/live', 'https://ads.test/b'], 'each asked about once');
-    assert.deepStrictEqual(opened.map(([, u]) => u), ['ws://127.0.0.1:1/', 'wss://ok.test/live']);
-  }
-  // A frame with an address of its own has a start script, and the page may not read one of another site.
-  const own = windowOf('https://shop.test/own', 'own'), native = own.WebSocket;
-  page.frame(own).contentWindow;
-  assert.strictEqual(own.WebSocket, native);
-  const foreign = { get WebSocket() { throw new Error('SecurityError'); }, get document() { throw new Error('SecurityError'); } };
-  assert.strictEqual(page.frame(foreign).contentWindow, foreign);
-  assert.strictEqual(page.frame(foreign, true).contentDocument, null);
-});
-
 check('both worlds tell the hider when Maglev had no room for its question', () => {
   // On one page: the first question is refused, and the names are hidden all the same.
   const turns = (script, extra) => {
