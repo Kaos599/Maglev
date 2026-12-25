@@ -73,7 +73,7 @@ export const notices = {
     startDownloadFailed: "Couldn't start this download.",
     folderPickerFailed: "Couldn't open the folder picker. Try again.",
     defaultFolderFailed: "Couldn't reset the download folder. Try again.",
-    folderNotDirect: "Maglev can't save straight into that folder. Pick another one.",
+    folderNotDirect: "Can't keep access to this folder. Pick it again or choose another.",
     storageRefused: 'Storage access was refused. Files are saved in app storage instead.',
     readFileFailed: "Couldn't read that file. Pick another one.",
     removeTorrentFailed: "Couldn't remove this torrent. Try again.",
@@ -176,6 +176,7 @@ export const notices = {
   addTorrent: {
     addedWaiting: 'Added. You can choose files once its details arrive.',
     otherTorrent: "The source's file is for a different torrent. Try another result.",
+    repaired: 'Torrent details restored.',
     addFailed: 'Something went wrong. Try again.',
   },
   detail: {
@@ -201,6 +202,9 @@ export const notices = {
   storage: {
     folderUpdated: 'Download folder updated.',
     defaultFolderRestored: 'Using the default download folder.',
+    /** After Delete files, when some couldn't be shown to be Maglev's or couldn't be deleted. */
+    filesStayed: (n: number | string, folder: string) =>
+      Number(n) === 1 ? `1 file stayed in ${toName(folder)}. Delete it in a file manager.` : `${n} files stayed in ${toName(folder)}. Delete them in a file manager.`,
   },
 } as const;
 
@@ -269,6 +273,9 @@ export const SEARCH_TURN_ON_MORE = 'Turn on more sources';
 /** The button on the idle Search screen that opens Settings → Search sources. */
 export const SEARCH_ADD_SOURCES = 'Add sources';
 export const offSourcesSentence = (k: number): string => (k === 1 ? '1 more source is off.' : `${k} more sources are off.`);
+
+/** The button on empty.engineStuck, on the waiting screen and over the saved list. */
+export const RESTART_MAGLEV = 'Restart Maglev';
 
 export const empty = {
   settingsFeedRules: { title: 'No rules yet', body: 'A rule picks which new items to download.' },
@@ -356,6 +363,17 @@ export const empty = {
   },
   engineError: {
     title: "The downloader didn't start",
+  },
+  /** app/_layout.tsx, once the start outlasts the splash. A long list can take a while to load, so this is not a warning. */
+  engineStarting: {
+    title: 'Starting the downloader',
+    body: 'Loading your saved downloads.',
+  },
+  /** app/_layout.tsx and NoticeHost, when the start has gone on so long that it may never end. */
+  engineStuck: {
+    title: "The downloader hasn't started",
+    body: 'Restart Maglev to try again. Your downloads stay in the list.',
+    restartFailed: "Maglev couldn't restart. Close it from your recent apps and open it again.",
   },
   /** utils/addErrorNotice.ts, app/add-torrent.tsx, app/engine-error.tsx */
   engineStopped: {
@@ -785,6 +803,8 @@ export const saveToCard = {
   chipByType: 'By type',
   chipMore: 'More',
   noteDefault: 'Straight into your download folder',
+  noteStaged: 'Only for this download. The full download needs space on your phone before Maglev copies it here.',
+  noteUnverified: 'Couldn’t check this folder. Check that it’s available before you download.',
   noteOnlyThis: 'Only for this download',
   noteBatchByType: 'Each file goes in its type folder',
   sheetSubtitle: 'Only for this download.',
@@ -1111,7 +1131,12 @@ export const storageCopy = {
   removeSelected: (n: number) => `Remove and delete ${n} ${n === 1 ? 'item' : 'items'}`,
   confirmTitle: 'Delete files from your phone?',
   confirmBody: (count: number, size: string) =>
-    `This removes ${count} ${count === 1 ? 'item' : 'items'} and deletes ${size} from your phone. There is no undo.`,
+    `This removes ${count} ${count === 1 ? 'item' : 'items'} and deletes up to ${size} from your phone. There is no undo.`,
+  /** Where files stayed, when the folder has no name or there is more than one (notices.storage.filesStayed). */
+  yourFolder: 'your folder',
+  yourFolders: 'your folders',
+  /** Under every question that deletes files. A picked folder can hold files saved by an earlier version, or changed since. */
+  someMayStay: "Files Maglev can't confirm it saved stay in your folder.",
   removed: (count: number) => `Removed ${count} ${count === 1 ? 'item' : 'items'}.`,
   removeFailed: "Couldn't remove everything. Try again.",
   selectNone: 'Select none',
@@ -1488,6 +1513,9 @@ export const quickShareCopy = {
   addedToQueue: 'Added to queue',
   addingToQueue: 'Adding to queue',
   added: 'Added to Maglev',
+  repair: 'Restore torrent details',
+  repairNote: 'Your folder and file choices stay the same.',
+  repaired: 'Torrent details restored.',
   addedServiceLater: 'Added to Maglev. It starts when you open the app.',
   couldNotAdd: "Couldn't add that. Try again.",
   /** A magnet sent to the default debrid service without the card. The service gets it a few seconds later, so this
@@ -1813,15 +1841,17 @@ export const longNameCopy = {
 } as const;
 // endregion long names
 
-// region star prompt
-export const starCopy = {
-  title: 'Enjoying Maglev?',
-  body: 'A star on GitHub helps other people find it.',
-  star: 'Star on GitHub',
-  notNow: 'Not now',
-  never: "Don't ask again",
+export const remindersCopy = {
+  title: 'Want occasional reminders?',
+  enable: 'Turn on reminders',
+  skip: 'Keep off',
+  body: 'Tips, updates and ways to support Maglev. At most once every 14 days. Download alerts stay the same.',
+  stop: 'Choose “Not now” twice in a row to stop reminders for good.',
+  locked: 'Off · Locked. You chose “Not now” twice. Reminders have stopped for good.',
+  blocked: 'Android has blocked these reminders.',
+  unavailable: 'Couldn’t check reminders. Try again.',
+  failed: 'Couldn’t save your choice. Try again.',
 } as const;
-// endregion star prompt
 
 // region subtitle settings. Strings shared with the sheet live in utils/subtitles/copy.ts.
 export const subtitleSettingsCopy = {

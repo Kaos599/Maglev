@@ -88,6 +88,8 @@ function toneFor(t: TransferTelemetry): ProgressTone {
   // Files deleted outside Maglev: the bar still counts the bytes checked before the delete, so it never shows the
   // finished colour while it waits for the fix.
   if (hasMissingFiles(t)) return "paused";
+  if (t.copyFailed) return "error";
+  if (t.copyPending) return "download";
   switch (t.state) {
     case "SEEDING":
     case "COMPLETED":
@@ -147,7 +149,7 @@ function TransferCardImpl({
   // Boosting right now: bytes are arriving and some peers run over mobile data, as for a link download.
   const boosting = torrentBoosting(t);
   const status = boosting && baseStatus.slot === "speed" ? { ...baseStatus, bolt: true } : baseStatus;
-  const indeterminate = t.state === "INITIALIZING" || t.state === "CHECKING";
+  const indeterminate = !!t.copyPending || t.state === "INITIALIZING" || t.state === "CHECKING";
   const moving = t.state === "MOVING";
   const pct = Math.min(
     100,
@@ -161,12 +163,12 @@ function TransferCardImpl({
     const next = { id: t.id, state: t.state, pausedBy: t.pausedBy };
     const prev = seen.current;
     seen.current = next;
-    if (prev && prev.id !== t.id) {
+    if (t.copyPending || t.copyFailed || (prev && prev.id !== t.id)) {
       setFinishing(false);
       return;
     }
     if (isFinishTransition(prev, next) && !selectionMode) setFinishing(true);
-  }, [t.id, t.state, t.pausedBy, selectionMode]);
+  }, [t.id, t.state, t.pausedBy, t.copyPending, t.copyFailed, selectionMode]);
   const endFinish = useCallback(() => setFinishing(false), []);
 
   // Optimistic action in flight (or the saved list before the engine answers): the button dims
@@ -196,7 +198,8 @@ function TransferCardImpl({
   // The height follows the icon alone, so a card does not jump when its button goes or a selection starts.
   const tall = !!subtitle && !!onSubtitles;
   const heights = useMemo(() => cardMinHeights(nameLines, tall), [nameLines, tall]);
-  const a11yLabel = `${t.name}, ${status.text}, ${pct.toFixed(0)} percent${selectionMode && selected ? ", selected" : ""}`;
+  const spokenProgress = t.copyPending || t.copyFailed ? "" : `, ${pct.toFixed(0)} percent`;
+  const a11yLabel = `${t.name}, ${status.text}${spokenProgress}${selectionMode && selected ? ", selected" : ""}`;
 
   const card = (
     <View style={[styles.card, { minHeight: heights.card }, selected && styles.cardSelected]}>
@@ -358,7 +361,9 @@ function sameCard(a: TransferCardProps, b: TransferCardProps): boolean {
     x.state === y.state &&
     x.pausedBy === y.pausedBy &&
     x.notStarted === y.notStarted &&
+    x.copyPending === y.copyPending &&
     x.copyFailed === y.copyFailed &&
+    x.copyFailedReason === y.copyFailedReason &&
     x.health === y.health &&
     x.resolvingSecs === y.resolvingSecs &&
     x.peersTotal === y.peersTotal &&

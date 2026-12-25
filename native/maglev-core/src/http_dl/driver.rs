@@ -41,7 +41,7 @@ use super::machine::{step, DlError, Effect, Event, Notice, PauseReason, State, M
 use super::rules::{
     backoff_delay, backups_to_delete, bare_resume_holds, classify_probe, fits, has_secret_query, is_secret_key, judge_get, overruns, Pacer,
     is_lan_host, overlap_slices, parse_content_range, slot_free, stall_floor, waiting_for_server, Headers, LanScope, ProbeInfo, ProbeVerdict, Reply, StallCheck,
-    resume_fits_space, resume_room, Admitted, Space, StallClock, SPEED_QUIET,
+    resume_room, Admitted, Space, StallClock, SPEED_QUIET, on_removable_card, card_is_out, card_fs_type, is_fat_type, is_known_card_type, too_big_for_card,
 };
 use super::sidecar::{complete_ranges, final_path, part_path, safe_url, sidecar_path, Segment, Sidecar};
 use super::redirect::{send_following, CookiePicker};
@@ -60,13 +60,17 @@ pub const DEFAULT_MAX_ACTIVE_DOWNLOADS: u32 = 3;
 /// `nativeSetTargetFree`: a folder's own free space is all a resume counts. Maglev isn't staging, or it stages into a
 /// SAF tree whose free space can't be read, where the storage guard counts the folder's own free space too.
 pub const TARGET_NOT_STAGING: i64 = -1;
-/// The engine doesn't know yet whether Maglev stages or how full the SAF target is: the value a new engine starts
-/// with, until Kotlin's first figure. Kotlin never sends it.
+/// The engine doesn't know how full the target is: the value a new engine starts with, until Kotlin's first figure, and
+/// what Kotlin sends for a folder it can't measure, as with the card out.
 pub const TARGET_UNKNOWN: i64 = -2;
 /// How long one wait for the next chunk lasts before the stall rule looks at the clock again.
 const STALL_TICK: Duration = Duration::from_secs(5);
 const STORE_FILE: &str = "maglev-downloads.json";
 const SIDECAR_FLUSH: Duration = Duration::from_secs(2);
+/// How long the shutdown waits for the part files of the downloads it stopped to reach the storage.
+const SHUTDOWN_SYNC_WAIT: Duration = Duration::from_secs(5);
+/// How long a look for the same file waits for a download that has just stopped to save where it stopped.
+const LOOKUP_SYNC_WAIT: Duration = Duration::from_secs(2);
 const REPORT_EVERY: Duration = Duration::from_millis(250);
 const USER_AGENT_DEFAULT: &str = "Maglev";
 const WHOLE_FILE_NOTICE: &str = "Server sent the whole file again; starting over.";
@@ -104,6 +108,8 @@ mod manager;
 pub use manager::set_kept_links;
 mod dispatch;
 mod actions;
+mod duplicates;
+mod publication;
 mod govern;
 mod transfer;
 mod files;
@@ -118,7 +124,8 @@ pub use self::record::{DlErrInfo, DlRecord};
 // Code moved out of this file names `super::stream` and `super::content_disposition`; these keep both
 // paths pointing at the http_dl modules they meant before the move.
 use super::{content_disposition, stream};
-use self::files::{delete_files, delete_partial, finish_files, sniff_part, stage_name, ts_name};
+use self::publication::{sync_part, Found, Whose};
+use self::files::{delete_files, delete_partial, finish_files, sniff_part, stage_name, ts_name, CutFinish};
 
 fn clip_text(s: Option<&str>, max: usize) -> String {
     s.map(str::trim).unwrap_or("").chars().filter(|c| !c.is_control()).take(max).collect()
@@ -219,6 +226,10 @@ struct Live {
     stalls: u32,
     /// Active, but no byte for 30 s.
     stalled: bool,
+    /// A transfer has started and not yet opened its part file, so `held` is only what an earlier run or the saved list
+    /// said. The record on disk stays as it is until then (`stopped_at`): the part may be gone, or the server
+    /// may have a new version by now.
+    opening: bool,
     /// The positions of a download that runs over several connections right now.
     parts: Option<Arc<PartsShared>>,
     /// The last `held` the timing pass saw; bytes between two readings are what was downloaded.
@@ -238,6 +249,19 @@ struct Live {
     /// snapshot: anything in between has written or deleted the sidecar itself, and an older snapshot landing after
     /// it would undo that. Bumped through `Live::sidecar_changed` only. `specs/sidecar-flush` models this.
     side_epoch: u64,
+    /// Where a pause, a rule, a full disk or the shutdown stopped the transfer, while that place is not in the sidecar
+    /// yet (`Downloads::save_stop`). Whatever else writes or deletes the sidecar meanwhile clears it.
+    stopped: Option<StoppedAt>,
+}
+
+/// Where a transfer stopped, noted under the list lock.
+#[derive(Clone)]
+struct StoppedAt {
+    /// `Live::side_epoch` when it was noted: tells this stop from a later one.
+    token: u64,
+    /// The offsets of every segment, when the download ran over several connections.
+    segments: Option<Vec<Segment>>,
+    held: u64,
 }
 
 impl Live {
@@ -261,6 +285,9 @@ fn bytes_auth(live: &Live) -> Option<&(String, String)> {
 
 #[derive(Default)]
 struct Inner {
+    news: crate::news::Book,
+    news_dirty: bool,
+    news_cache: Option<Arc<crate::news::Outbox>>,
     records: BTreeMap<String, DlRecord>,
     live: HashMap<String, Live>,
     /// The engine is shutting down. From here on a running download without a task was stopped by `shutdown` and has
@@ -466,6 +493,26 @@ fn refusal_event(r: Refusal) -> Event {
     }
 }
 
+/// Is `folder` on a removable card formatted FAT32 (`rules::card_is_fat`)? Reads the mount table; false when it
+/// can't be read, so a card whose format is unknown is never refused.
+pub fn card_fat(folder: &Path) -> bool {
+    if !on_removable_card(folder) {
+        return false;
+    }
+    let Ok(mounts) = std::fs::read_to_string("/proc/self/mounts") else {
+        return false;
+    };
+    match card_fs_type(folder, &mounts) {
+        Some(kind) => {
+            if !is_known_card_type(kind) {
+                warn!("card file system not known: {kind}");
+            }
+            is_fat_type(kind)
+        }
+        None => false,
+    }
+}
+
 /// Free bytes for a normal app on the file system holding `path` (the nearest existing parent when the folder is
 /// not created yet). `None` when it can't be read; callers then let the download go on.
 pub fn free_space(path: &Path) -> Option<u64> {
@@ -527,12 +574,31 @@ pub fn same_volume(_a: &Path, _b: &Path) -> bool {
     true
 }
 
-/// What the rows `(folder, bytes still to write)` on `folder`'s volume add up to. Each row costs a stat, so callers
-/// build their rows once per pass.
-pub fn need_on_volume(rows: &[(PathBuf, u64)], folder: &Path) -> u64 {
-    rows.iter()
-        .filter(|(f, n)| *n > 0 && same_volume(f, folder))
-        .fold(0u64, |a, (_, n)| a.saturating_add(*n))
+/// Snapshot keyed by private staging root or a confirmed link tree. The empty drive key describes the default destination.
+#[derive(Default, PartialEq, Eq, serde::Deserialize)]
+pub struct TargetSpaces {
+    free: HashMap<String, i64>,
+    drives: HashMap<String, String>,
+    #[serde(default)]
+    staging: Option<PathBuf>,
+    #[serde(default)]
+    published: std::collections::HashSet<String>,
+    #[serde(default)]
+    reopened: HashMap<String, String>,
+    #[serde(default)]
+    reopened_free: HashMap<String, i64>,
+    #[serde(default)]
+    rejected: std::collections::HashSet<String>,
+}
+
+/// A writer owes the remaining bytes locally and the entire selection on a measured copy volume.
+#[derive(Clone)]
+pub(crate) struct Writer {
+    /// A fixed copy destination for a confirmed link, reopened selection or finished copy. Empty means the drive is unknown.
+    pub pending_drive: Option<String>,
+    pub folder: PathBuf,
+    pub remaining: u64,
+    pub total: u64,
 }
 
 pub fn state_name(s: State) -> &'static str {
@@ -829,22 +895,26 @@ fn persisted_page_url(url: &str) -> Option<String> {
     (!kept.trim().is_empty()).then_some(kept)
 }
 
-/// Writes the resume record of a download that stops now: one offset, or the offsets of every segment when it runs
-/// over several connections.
-fn write_record_sidecar(rec: &DlRecord, live: &Live) {
-    if !(can_resume(rec.resumable, rec.validator.as_deref(), rec.size) && !rec.name.is_empty()) {
-        return;
-    }
-    let path = sidecar_path(Path::new(&rec.folder), &rec.name);
+/// Where a download that stops now stands: one offset, or the offsets of every segment when it runs over several
+/// connections. None for one that can't go on from a position, one that hasn't opened its part yet (`Live::opening`),
+/// and a copy that waits for a name of its own: the files at its name aren't its.
+fn stopped_at(rec: &DlRecord, live: &Live) -> Option<StoppedAt> {
+    let resumes = can_resume(rec.resumable, rec.validator.as_deref(), rec.size) && !rec.name.is_empty();
+    (resumes && !live.opening && !rec.keep_pending)
+        .then(|| StoppedAt { token: live.side_epoch, segments: live.parts.as_ref().map(|p| p.snapshot()), held: rec.held })
+}
+
+/// The resume record of a download that stopped at `at`, or None to keep the one on disk: when that one is split
+/// (`single_pos_to_write`), or when another file has the part's name (`publication::describe`). It reads the part, so
+/// that is synced first.
+fn stop_sidecar(rec: &DlRecord, at: &StoppedAt, on_disk: Option<&Sidecar>) -> Option<Sidecar> {
     let mut sc = Sidecar::new(&sidecar_url(rec), &rec.name, rec.size, rec.validator.clone()).with_origin(sidecar_origin(rec));
-    match &live.parts {
-        Some(p) => sc.segments = p.snapshot(),
-        None => match single_pos_to_write(Sidecar::load(&path).as_ref(), rec.held) {
-            Some(pos) => sc.set_single_pos(pos),
-            None => return,
-        },
+    match &at.segments {
+        Some(s) => sc.segments = s.clone(),
+        None => sc.set_single_pos(single_pos_to_write(on_disk, at.held)?),
     }
-    let _ = sc.save(&path);
+    if rec.keep_started { sc.origin = Downloads::keep_stamp(rec, &sc.segments); }
+    publication::describe(rec, &mut sc).then_some(sc)
 }
 
 /// With no split run live, the single offset to record, or None to keep the sidecar on disk.
@@ -861,6 +931,7 @@ fn single_pos_to_write(existing: Option<&Sidecar>, held: u64) -> Option<u64> {
 
 /// What `maglev-downloads.json` held, entry by entry.
 struct ParsedStore {
+    news: crate::news::Book,
     records: Vec<DlRecord>,
     /// Entries that could not be read (or had no id).
     skipped: usize,
@@ -870,7 +941,7 @@ struct ParsedStore {
 
 /// One bad entry never costs the good ones. Only the id and the kind of error are logged, never the link.
 fn parse_store(bytes: &[u8]) -> ParsedStore {
-    let unreadable = ParsedStore { records: vec![], skipped: 0, unreadable: true };
+    let unreadable = ParsedStore { news: crate::news::Book::default(), records: vec![], skipped: 0, unreadable: true };
     let Ok(root) = serde_json::from_slice::<Value>(bytes) else {
         return unreadable;
     };
@@ -893,7 +964,14 @@ fn parse_store(bytes: &[u8]) -> ParsedStore {
             }
         }
     }
-    ParsedStore { records, skipped, unreadable: false }
+    // Bad receipt data must never cost a transfer or reset the baseline.
+    let mut news = root.get("news").map_or_else(crate::news::Book::default, |value| {
+        serde_json::from_value(value.clone()).unwrap_or_else(|_| crate::news::Book::unknown())
+    });
+    if skipped != 0 || !news.valid('h') {
+        news.unavailable = true;
+    }
+    ParsedStore { records, skipped, unreadable: false, news }
 }
 
 fn corrupt_backup_name(now: i64) -> String {
@@ -1021,6 +1099,11 @@ struct NewLinkBind<'a> {
 }
 
 impl NewLinkBind<'_> {
+    /// What the saved record calls this link.
+    fn record_link(&self, rec: &DlRecord) -> String {
+        if rec.secret_link { origin_only(&self.final_url.to_string()) } else { self.clean.to_string() }
+    }
+
     fn apply(&self, rec: &mut DlRecord, live: &mut Live) {
         let h = self.opts.headers.clone().unwrap_or_default();
         let host_cookies = h.host_cookies();
@@ -1131,13 +1214,17 @@ impl OverlapPlan {
     /// compared: the one run `[0, held)` of a single connection, or the finished stretch of each part of a split
     /// download (its holes are not on disk yet).
     fn take(rec: &DlRecord, live: &Live, info: &ProbeInfo) -> Option<Self> {
+        Self::for_link(rec, live, info, false)
+    }
+
+    fn for_link(rec: &DlRecord, live: &Live, info: &ProbeInfo, compare_bytes: bool) -> Option<Self> {
         let total = rec.size?;
         if rec.held == 0
             || rec.name.is_empty()
             || rec.stream.is_some()
             || info.size != Some(total)
             || !link_can_continue(info)
-            || validators_agree(rec.validator.as_deref(), info)
+            || (!compare_bytes && validators_agree(rec.validator.as_deref(), info))
         {
             return None;
         }
@@ -1410,6 +1497,14 @@ fn is_unavailable(e: &io::Error) -> bool {
     e.kind() == io::ErrorKind::NotFound || matches!(e.raw_os_error(), Some(2) | Some(5) | Some(6) | Some(19) | Some(20) | Some(116))
 }
 
+/// `io_event` where only storage can be the cause: an error with no reason of its own is not the network's.
+fn storage_event(e: &io::Error) -> Event {
+    match io_event(e, 0) {
+        Event::Transient { .. } => Event::StorageGone,
+        ev => ev,
+    }
+}
+
 fn io_event(e: &io::Error, attempts: u32) -> Event {
     if is_enospc(e) {
         Event::Enospc
@@ -1666,6 +1761,7 @@ pub struct Downloads {
     session: Option<Arc<Session>>,
     session_dir: PathBuf,
     default_dir: PathBuf,
+    staging: crate::news::Staging,
     inner: Mutex<Inner>,
     blocked: Mutex<Vec<String>>,
     proxy: Mutex<Option<String>>,
@@ -1693,6 +1789,10 @@ pub struct Downloads {
     /// How often the whole list was written.
     #[cfg(test)]
     list_writes_test: AtomicU32,
+    /// Runs once just before the part file of a stopped download is synced, so a test can look at the disk at that moment
+    /// or make the card slow.
+    #[cfg(test)]
+    stop_sync_test: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// Held by every resume admission (torrents and link downloads) from reading free space and what the other
     /// writers still need until the outcome is written, so two resumes, or a resume and a storage clear, can't both
     /// pass against the same reading and together write past the reserve. Taken after the engine's tick lock and
@@ -1700,11 +1800,13 @@ pub struct Downloads {
     admission: Mutex<()>,
     /// Free bytes of the SAF target in staging mode, as Kotlin's storage guard last read them (`nativeSetTargetFree`);
     /// `TARGET_NOT_STAGING` when not staging, `TARGET_UNKNOWN` until Kotlin says. Staged files are copied there on
-    /// completion, so the smaller free space is what a resume can count on, the same the guard reads.
+    /// completion, so this volume needs space for the entire file.
     target_free: std::sync::atomic::AtomicI64,
-    /// The torrents that will write soon, as `(folder, bytes still to write)` (the engine's `torrent_writer_rows`). Set
+    /// Private one-off staging roots, independent of the current download directory.
+    targets: Mutex<TargetSpaces>,
+    /// The torrents that will write soon, with both debts (the engine's `torrent_writer_rows`). Set
     /// by the engine once it exists; unset (unit tests) counts nothing.
-    torrent_writers: std::sync::OnceLock<Box<dyn Fn() -> Vec<(PathBuf, u64)> + Send + Sync>>,
+    torrent_writers: std::sync::OnceLock<Box<dyn Fn() -> Vec<Writer> + Send + Sync>>,
     /// Moves when a save finds the set of whole links to keep changed (`kept_links_since`).
     kept_gen: AtomicU64,
     /// The fingerprint of that set at the last save.
@@ -1981,6 +2083,9 @@ mod tests;
 
 #[cfg(test)]
 mod split_sidecar_tests;
+
+#[cfg(test)]
+mod stop_sync_tests;
 
 #[cfg(test)]
 mod resume_anyway_tests;

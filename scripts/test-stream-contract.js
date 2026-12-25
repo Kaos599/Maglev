@@ -35,6 +35,7 @@ const mod = stripKotlinComments(read(`${KT}/MaglevEngineModule.kt`));
 const host = stripKotlinComments(read(`${KT}/EngineHost.kt`));
 const muxJobs = stripKotlinComments(read(`${KT}/MuxJobs.kt`));
 const muxer = stripKotlinComments(read(`${KT}/storage/StreamMuxer.kt`));
+const mp4Writer = stripKotlinComments(read(`${KT}/storage/Mp4FileWriter.kt`));
 const types = read('modules/maglev-engine/src/MaglevEngine.types.ts');
 const bridge = read('modules/maglev-engine/src/MaglevNativeBridge.ts');
 const mock = read('modules/maglev-engine/src/MaglevMockEngine.ts');
@@ -44,6 +45,7 @@ const pkg = JSON.parse(read('package.json'));
 const CALLS = [
   { jni: 'nativeProbeStream', kotlin: /external fun nativeProbeStream\(url: String, optionsJson: String, timeoutMs: Long\): String/ },
   { jni: 'nativeFinishMux', kotlin: /external fun nativeFinishMux\(id: String, ok: Boolean, errorMessage: String\): String/ },
+  { jni: 'nativeStopMux', kotlin: /external fun nativeStopMux\(id: String, message: String\): String/ },
   { jni: 'nativeMuxProgress', kotlin: /external fun nativeMuxProgress\(id: String, permille: Int\): String/ },
   { jni: 'nativeMp3Open', kotlin: /external fun nativeMp3Open\(path: String, sampleRate: Int, channels: Int, kbps: Int, title: String, artist: String, album: String, track: Int, trackTotal: Int, lyrics: String, cover: ByteArray\): Long/ },
   { jni: 'nativeOpusOpen', kotlin: /external fun nativeOpusOpen\(path: String, head: ByteArray, title: String, artist: String, album: String, track: Int, trackTotal: Int, lyrics: String, cover: ByteArray, coverMime: String\): Long/ },
@@ -105,9 +107,11 @@ check('the mock engine never invents streams (AGENTS 4.1)', () => {
 });
 
 check('the join runs before the copy into the user folder', () => {
-  const poll = host.slice(host.indexOf('private fun pollLocked'));
+  const poll = host.match(/^    private fun pollLocked\(\) \{[\s\S]*?^    \}/m)?.[0] ?? '';
+  const snapshot = poll.indexOf('val copyPoll = copying.snapshot()');
   const mux = poll.indexOf('runPendingMuxes(downloads)');
-  const copy = poll.indexOf('copyStagedDownloads(downloads)');
+  const copy = poll.indexOf('copyStagedDownloads(downloads, copyPoll)');
+  assert(snapshot > 0 && snapshot < poll.indexOf('nativeListTorrents()'), 'claim the copy generation before reading transfer rows');
   assert(mux > 0 && copy > 0, 'both calls must be in pollLocked');
   assert(mux < copy, 'runPendingMuxes must come before copyStagedDownloads');
   const copyFn = host.slice(host.indexOf('private fun copyStagedDownloads'));
@@ -126,14 +130,16 @@ check('the join waits in verifying, once per wait, on an IO thread, then tells R
 });
 
 check('the muxer remuxes without re-encoding and writes through a temp file', () => {
-  assert(/MediaExtractorCompat/.test(muxer) && /Mp4Muxer/.test(muxer), 'Media3 extractor and Mp4Muxer');
+  assert(/MediaExtractorCompat/.test(muxer) && /= Mp4FileWriter\(/.test(muxer), 'Media3 extractor and Maglev\'s mp4 writer');
+  // Mp4Muxer keeps every sample in memory until the end; a video of many hours then closes the app.
+  assert(!/Mp4Muxer/.test(muxer) && /Mp4Muxer\.Builder\(mp4\)/.test(mp4Writer), 'Mp4Muxer only describes a format from its first sample');
   assert(!/android\.media\.MediaMuxer/.test(muxer), 'the platform MediaMuxer is not used');
   assert(!/MediaCodec\.(createEncoderByType|createDecoderByType|createByCodecName)/.test(muxer), 'no encoder or decoder');
   assert(/\.mux\.tmp/.test(muxer) && /renameTo\(output\)/.test(muxer), 'temp file then rename');
   assert(/tmp\.delete\(\)/.test(muxer), 'temp file removed on failure');
-  const hint = muxer.indexOf('Mp4OrientationData(rotation)');
+  const hint = muxer.indexOf('muxer.rotation = rotation');
   assert(hint > 0 && /containsKey\("rotation-degrees"\)/.test(muxer), 'orientation only when the format has one');
-  assert(hint < muxer.indexOf('muxer.addTrack(vFormat)'), 'orientation must be added before the first track');
+  assert(hint < muxer.indexOf('muxer.addTrack(vFormat)'), 'orientation must be set before the first track');
 });
 
 check('only AVC video pictures enter the muxer and count toward completion', () => {
@@ -223,7 +229,8 @@ check('a single MPEG-TS stream is rewrapped into MP4 and kept as .ts when that f
 check('audio extraction wires extract_audio from TS -> Rust -> Kotlin without re-encoding', () => {
   const driver = readRustModule('native/maglev-core/src/http_dl/driver.rs');
   assert(/pub extract_audio: bool/.test(driver), 'Rust DownloadOptions/DlRecord extract_audio');
-  assert(/remove_file\(part_path\(&folder, &rec\.name\)\)/.test(driver), 'Rust finish_files cleans extracted .part');
+  const muxDone = /if rec\.mux_needed \{([\s\S]*?)return Ok\(\(\)\);/.exec(driver)?.[1] ?? '';
+  assert(/whose\(rec, &part\)[\s\S]*own\.delete\(\)[\s\S]*remove_file\(&part\)/.test(muxDone), 'Rust finish_files cleans extracted .part');
   assert(/"extract_audio"/.test(muxJobs) && /\$name\.part/.test(muxJobs), 'MuxJobs reads extract_audio and .part');
   assert(/StreamMuxer\.extractAudio\(/.test(host), 'EngineHost calls StreamMuxer.extractAudio');
   assert(/fun extractAudio\(/.test(muxer) && /firstTrack\(ex, "audio\/"\)/.test(muxer), 'StreamMuxer extracts audio track cleanly');

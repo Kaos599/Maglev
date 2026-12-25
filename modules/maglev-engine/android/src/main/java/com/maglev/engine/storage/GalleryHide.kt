@@ -34,16 +34,17 @@ object GalleryHide {
     /** True while the setting is on. Callers skip every media scan then. */
     fun hidden(c: Context): Boolean = prefs(c).getBoolean(KEY_HIDE, false)
 
-    /**
-     * Makes the folder match the setting: writes `.nomedia` when on, removes ours when off. Call at engine start,
-     * when the setting changes and when the download folder changes. Blocking, call from IO.
-     */
-    @Synchronized
-    fun apply(c: Context) {
-        try {
-            if (hidden(c)) ensure(c) else cleanup(c)
-        } catch (e: Exception) {
-            Log.w(TAG, "could not update .nomedia: ${e.message}")
+    private val maintenance = GalleryMaintenance()
+
+    /** Never wait on a provider or another marker update on the engine thread. */
+    fun apply(context: Context) {
+        val c = context.applicationContext
+        maintenance.request {
+            try {
+                if (hidden(c)) ensure(c) else cleanup(c)
+            } catch (e: Exception) {
+                Log.w(TAG, "could not update .nomedia: ${e.message}")
+            }
         }
     }
 
@@ -71,6 +72,8 @@ object GalleryHide {
         if (!SafStorageManager.hasPersistedPermission(c, tree)) return
         val root = DocumentFile.fromTreeUri(c, tree) ?: return
         if (root.findFile(NOMEDIA) != null) return
+        // The folder or setting may have changed while the provider was answering.
+        if (!hidden(c) || StorageManager.customUri(c) != tree.toString()) return
         val made = root.createFile("application/octet-stream", NOMEDIA)
         if (made != null) remember(c, DOC_PREFIX + made.uri.toString())
     }

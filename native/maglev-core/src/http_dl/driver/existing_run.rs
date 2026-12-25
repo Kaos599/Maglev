@@ -22,12 +22,15 @@ pub(super) enum Inspect {
     Hold(Existing),
 }
 
-/// True when `part` is Maglev's own copy of this download's file from a Continue cut short: Maglev can write it, and
-/// its resume record names this link and size and holds exactly the bytes in it.
-fn own_leftover(part: &Path, side: &Path, side_url: &str, total: u64) -> bool {
-    let Some(rec) = Sidecar::load(side) else { return false };
-    let len = part.metadata().map(|m| m.len()).unwrap_or(u64::MAX);
-    crate::types::can_open_for_write(part) && rec.url == safe_url(side_url) && rec.total == Some(total) && rec.resume_offset() == len
+/// The number of `part` when it is Maglev's own copy of this download's file from a Continue cut short: Maglev can write
+/// it, and its resume record names this link and size and describes exactly the bytes in it.
+fn own_leftover(part: &Path, side: &Path, side_url: &str, total: u64) -> Option<publication::Identity> {
+    let rec = Sidecar::load(side)?;
+    let file = publication::read_regular(part).ok()?;
+    let own = crate::types::can_open_for_write(part) && rec.url == safe_url(side_url) && rec.total == Some(total)
+        && rec.resume_offset() == file.metadata().ok()?.len()
+        && rec.tail.is_some() && rec.tail == publication::tail_of(&file, &rec);
+    own.then(|| publication::identity(&file).ok()).flatten()
 }
 
 /// True when `side` is a resume record for this link and size.
@@ -281,14 +284,14 @@ impl Downloads {
                 let (side_url, total) = self.update(id, |r, _| (sidecar_url(r), r.size)).unwrap_or_default();
                 let (part, side) = (part_path(&folder, &name), sidecar_path(&folder, &name));
                 if let Some(total) = total.filter(|_| final_path(&folder, &name).symlink_metadata().is_ok()) {
-                    if own_leftover(&part, &side, &side_url, total) {
-                        let _ = std::fs::remove_file(&part);
-                        let _ = std::fs::remove_file(&side);
+                    if let Some(own) = own_leftover(&part, &side, &side_url, total) {
+                        super::publication::retire_path(&part, Some(own));
+                        super::publication::preserve_checkpoint(&side);
                     } else if part.symlink_metadata().is_err() && own_record(&side, &side_url, total) {
                         // Cut short after its record was saved and before the copy took the part's name: the record
                         // describes no bytes, and the copy under this download's temp name is dropped with it.
-                        let _ = std::fs::remove_file(&side);
-                        let _ = std::fs::remove_file(crate::takeover::temp_path(&part, &crate::takeover::run_tag(id)));
+                        super::publication::preserve_checkpoint(&side);
+                        super::publication::retire_path(&crate::takeover::temp_path(&part, &crate::takeover::run_tag(id)), None);
                     }
                 }
                 self.resolve_existing(id, "again_beside")
@@ -318,11 +321,12 @@ impl Downloads {
             }
             (Kind::Part, "start_over") => {
                 self.update_side(id, |r, _| {
-                    delete_partial(r);
+                    Self::reset_partial(r)?;
                     r.existing = None;
                     r.adopted = false;
                     r.held = 0;
-                });
+                    Ok(())
+                }).unwrap_or(Ok(())).map_err(|ev: Event| super::actions::storage_error(&ev))?;
                 self.save();
                 self.release_hold(id);
                 Ok(())
@@ -417,11 +421,15 @@ impl Downloads {
         // A part already at the name goes only when it is provably Maglev's own copy of this file from a Continue cut
         // short; anything else there is left alone and this Continue stops.
         if part.symlink_metadata().is_ok() {
-            if !own_leftover(&part, &side, &side_url, total) {
+            // Beside Maglev's record, an empty part is the name an earlier Continue had reserved for this copy.
+            let reserved = own_record(&side, &side_url, total) && crate::moves::is_reserved(&part);
+            let gone = if reserved { publication::drop_empty(&part) } else {
+                own_leftover(&part, &side, &side_url, total).is_some_and(|own| publication::retire_path(&part, Some(own)))
+            };
+            if !gone {
                 let _ = std::fs::remove_file(&temp);
                 return Err(EngineError::new(ErrorCode::InvalidState, "Another part of this file is already here."));
             }
-            let _ = std::fs::remove_file(&part);
             let _ = std::fs::remove_file(&side);
         }
         // The record is saved before the copy takes the part's name. Android can close Maglev between the two steps:
@@ -429,11 +437,14 @@ impl Downloads {
         // record with no part holds no bytes, and the next Continue writes it again over this download's own temp copy.
         let mut record = Sidecar::new(&side_url, &name, Some(total), validator);
         record.set_single_pos(stamp.size);
+        record.tail = std::fs::File::open(&temp).ok().and_then(|f| publication::tail_of(&f, &record));
         if record.save(&side).is_err() {
             let _ = std::fs::remove_file(&temp);
             let _ = std::fs::remove_file(&side);
             return Err(EngineError::internal("Couldn't continue this file. Try again."));
         }
+        let part_identity = std::fs::File::open(&temp).and_then(|f| super::publication::identity(&f))
+            .map_err(|_| no_access())?;
         if rename_no_replace(&temp, &part).is_err() {
             let _ = std::fs::remove_file(&temp);
             let _ = std::fs::remove_file(&side);
@@ -442,8 +453,7 @@ impl Downloads {
         // The copy is dropped only while the original still holds its bytes.
         let drop_copy = || {
             if fin.symlink_metadata().is_ok() {
-                let _ = std::fs::remove_file(&part);
-                let _ = std::fs::remove_file(&side);
+                if publication::retire_path(&part, Some(part_identity)) { let _ = std::fs::remove_file(&side); }
             }
         };
         // The other app's file goes only once Maglev's copy holds the same bytes and it hasn't changed meanwhile. The
@@ -460,6 +470,8 @@ impl Downloads {
         self.update(id, |r, _| {
             r.existing = None;
             r.adopted = true;
+            r.part_identity = Some(part_identity);
+            r.part_created = true;
             r.held = stamp.size;
         });
         self.save();
@@ -503,7 +515,9 @@ impl Downloads {
     }
 
     /// Before a stream track continues from an adopted record: segment `done - 1` is fetched again and must equal the
-    /// last `last_len` bytes of the part. False means this track starts over.
+    /// last `last_len` bytes of the part. A track that is one finished file is checked by its length, its middle and its end
+    /// instead, so it isn't fetched twice; the end alone is the same silence in many sound tracks.
+    /// False means this track starts over, also when it couldn't be checked.
     pub(super) async fn last_segment_holds(
         &self,
         ctx: &stream::fetch::ReqCtx,
@@ -514,6 +528,32 @@ impl Downloads {
     ) -> bool {
         let Some(item) = saved.done.checked_sub(1).and_then(|i| track.items.get(i)) else { return false };
         let Some(n) = saved.last_len.filter(|n| *n > 0 && *n <= bytes) else { return false };
+        // The saved lengths are held against the file before anything is fetched or a buffer is made for them.
+        if !file.metadata().is_ok_and(|m| m.len() >= bytes) {
+            return false;
+        }
+        let at = |from: u64, len: u64| {
+            use std::os::unix::fs::FileExt;
+            let mut slice = vec![0u8; len as usize];
+            file.read_exact_at(&mut slice, from).ok().map(|_| slice)
+        };
+        let on_disk = |len: u64| at(bytes - len, len);
+        if item.whole_file {
+            // The end first: it is where two files of one length differ most often. The start is left out, since it is mostly
+            // the format's own header.
+            for (from, len) in existing::sample_slices(n).into_iter().rev().take(2) {
+                match stream::fetch::fetch_slice(ctx, &item.url, n, from, len).await {
+                    Ok(theirs) if at(bytes - n + from, len).is_some_and(|ours| ours == theirs) => {}
+                    // Only whole, or with no length: small enough to compare it all, or not checked.
+                    Err(stream::fetch::FetchFail::RangeIgnored) if n <= stream::MAX_SEGMENT_BYTES => {
+                        let Ok(whole) = stream::fetch::fetch_vec(ctx, &item.url, None, n).await else { return false };
+                        return whole.len() as u64 == n && on_disk(n).is_some_and(|tail| tail == whole);
+                    }
+                    _ => return false,
+                }
+            }
+            return true;
+        }
         let Ok(raw) = stream::fetch::fetch_vec(ctx, &item.url, item.range, stream::MAX_SEGMENT_BYTES).await else { return false };
         let data = match &item.key {
             None => raw,
@@ -527,11 +567,6 @@ impl Downloads {
             }
         };
         let slice = if track.fmp4 { &data[..] } else { super::stream_run::strip_ts_prefix(&data) };
-        let mut tail = vec![0u8; n as usize];
-        let read = {
-            use std::os::unix::fs::FileExt;
-            file.read_exact_at(&mut tail, bytes - n)
-        };
-        read.is_ok() && stream::plan::last_segment_matches(saved, slice, &tail)
+        slice.len() as u64 == n && on_disk(n).is_some_and(|tail| stream::plan::last_segment_matches(saved, slice, &tail))
     }
 }

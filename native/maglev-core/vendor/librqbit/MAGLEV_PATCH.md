@@ -518,3 +518,26 @@ finishing piece on.
 Behaviour notes: downloading is untouched, and so is upload while the torrent is still downloading (`is_finished` is
 false). A chunk the writer is already sending when the last piece is verified can still go out. Maglev sets the flag when a
 torrent is added, re-added or restored at start, when the setting or the torrent's own choice changes, and on every pass.
+
+### Verified download receipts
+
+`SessionOptions::maglev_verified` in `src/session.rs` optionally binds a callback
+to each admitted handle before it can go live, including restored handles.
+`ManagedTorrentShared` in `src/torrent_state/mod.rs` keeps it across pauses.
+In `src/torrent_state/live/mod.rs` a successful incoming piece hash check
+invokes the callback only when that piece is selected and the selection is
+complete. Initial file checks, streaming unselected files and seeding cannot
+earn a receipt. The callback runs under the piece lock and only touches the
+separate receipt journal. It must never acquire engine metadata or session
+locks or call back into the torrent.
+
+For a persisted session entry, the optional restore callback receives the
+result of the first successful initial check before the handle can go live.
+Completion requires a nonempty selection with no needed bytes. Maglev uses
+this only to baseline a previously untracked generation. This check never
+creates a receipt. Incomplete checks leave later downloaded pieces eligible.
+
+An explicit recheck passes its original generation in the non-persisted
+`maglev_recheck_key` option. The same initialization hook reports whether
+the selected files verified. Only a matching staged recheck can settle
+imported files without credit. Fresh adds, moves and rollback omit the key.

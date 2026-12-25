@@ -54,6 +54,10 @@ async function main() {
   check('checksum copy', copy.downloadStatus(d({ state: 'error', error: { code: 'CHECKSUM_MISMATCH', message: 'x' } })).lead === "File doesn't match the checksum");
   check('http status shows the engine message', copy.downloadStatus(d({ state: 'error', error: { code: 'HTTP_STATUS', message: 'The server returned an error (500).' } })).lead === 'The server returned an error (500).');
   check('wifi pause copy', copy.downloadStatus(d({ state: 'paused', pausedBy: 'wifi_only' })).lead === 'Waiting for Wi-Fi');
+  const copying = d({state:'finished', copyPending:true, copyProgress:0.42});
+  check('card and TalkBack report the move', copy.downloadStatus(copying).pct === '42%' && copy.downloadProgress(copying) === 0.42 && copy.downloadProgressLabel(copying) === 'copying, 42 percent');
+  const failedProgress = copy.downloadProgressLabel(d({ state: 'finished', copyFailed: true, size: 8 * 1024 ** 3 }));
+  check('TalkBack never reports a failed copy as done', !/done/i.test(failedProgress) && /save|copy|move/i.test(failedProgress), failedProgress);
   check('done copy has the size', /^Done · /.test(copy.downloadStatus(d({ state: 'finished', downloaded: 1000 })).text) && copy.downloadStatus(d({ state: 'finished', downloaded: 1000 })).slot === 'size');
   check('downloading shows speed on the right, time left and percent on the left', /\/s$/.test(copy.downloadStatus(d({}), '8s').value) && copy.downloadStatus(d({}), '8s').lead === '8s left' && copy.downloadStatus(d({}), '8s').pct === '25%');
   check('no time left and no speed: Downloading, percent, amount on the right', (() => { const s = copy.downloadStatus(d({ downBps: 0, eta: -1 })); return s.lead === 'Downloading' && s.pct === '25%' && /^250(\.0)? B of 1000(\.0)? B$/.test(s.value) && s.slot === 'amount' && !/ of /.test(s.lead); })());
@@ -97,7 +101,25 @@ async function main() {
   check('offline pause', copy.downloadStatus(d({ state: 'paused', pausedBy: 'offline' })).lead === 'No internet connection' && copy.downloadAction(d({ state: 'paused', pausedBy: 'offline' })) === null);
   check('folder gone pause offers Pick folder again', copy.downloadStatus(d({ state: 'paused', pausedBy: 'storage_unavailable' })).lead === 'Folder not available' && copy.downloadStatus(d({ state: 'paused', pausedBy: 'storage_unavailable' })).tone === 'danger' && /SD card/.test(copy.downloadStatus(d({ state: 'paused', pausedBy: 'storage_unavailable' })).text) && kinds(d({ state: 'paused', pausedBy: 'storage_unavailable' })) === 'pickFolder');
   check('folder gone error', copy.downloadStatus(err('STORAGE_UNAVAILABLE')).lead === 'Folder not available' && /SD card/.test(copy.downloadStatus(err('STORAGE_UNAVAILABLE')).text) && kinds(err('STORAGE_UNAVAILABLE')) === 'pickFolder');
-  check('too big for the card', copy.downloadStatus(err('FILE_TOO_LARGE')).lead === "This file is bigger than the card's format allows (4 GB). Use phone storage." && kinds(err('FILE_TOO_LARGE')) === 'pickFolder');
+  // A finished file whose move to the SD card failed says why when the card is the reason.
+  const moved = (extra) => d({ state: 'finished', copyFailed: true, ...extra });
+  check('a lost one-off grant tells the person to pick the same folder without changing Settings',
+    /same folder/.test(copy.downloadCaption(moved({ folder: '/private/Staging/.picked/abc' }))) &&
+    !/settings/i.test(copy.downloadCaption(moved({ folder: '/private/Staging/.picked/abc' }))));
+  check('a move too big for the card says so and where it can go', copy.downloadCaption(moved({ copyFailedReason: 'too_big' })) === "This file is bigger than the card's format allows (4 GB), so it's kept on the phone in Maglev. Move it to phone storage to put it in Download/Maglev." && copy.downloadStatus(moved({ copyFailedReason: 'too_big' })).text.includes('(4 GB)'));
+  check('a finished file too big for the card offers Move to phone storage, then Open', kinds(moved({ copyFailedReason: 'too_big' })) === 'moveToPhone,open', kinds(moved({ copyFailedReason: 'too_big' })));
+  check('Move to phone storage is a bridge call, not a route', copy.actionRoute('moveToPhone') === null);
+  {
+    // The row, the notice and Kotlin's failure text say the same words for a file too big for the card.
+    const kt = (p) => require('fs').readFileSync(require('path').join(__dirname, '..', 'modules/maglev-engine/android/src/main/java/com/maglev/engine', p), 'utf8');
+    const want = copy.downloadCaption(moved({ copyFailedReason: 'too_big' }));
+    const quoted = (s) => JSON.stringify(want).slice(1, -1).replace(/\\"/g, '"');
+    check('too-big copy words match SafCopyTemp.TOO_BIG and the notice', kt('storage/SafCopyTemp.kt').includes(`TOO_BIG = "${quoted()}"`) && kt('service/DownloadNoticeText.kt').includes(`COPY_TOO_BIG = "${quoted()}"`));
+    check('card-full copy words match the notice', kt('service/DownloadNoticeText.kt').includes(`COPY_CARD_FULL = "${copy.downloadCaption(moved({ copyFailedReason: 'card_full' }))}"`));
+  }
+  check('a move to a full card says so', copy.downloadCaption(moved({ copyFailedReason: 'card_full' })) === 'Your SD card is full. Free up space on it and Maglev tries again.');
+  check('any other failed move keeps the general words', copy.downloadCaption(moved({})) === copy.COPY_FAILED_TEXT && copy.downloadStatus(moved({})).lead === copy.COPY_FAILED_LEAD);
+  check('too big for the card', copy.downloadStatus(err('FILE_TOO_LARGE')).lead === "This file is bigger than the card's format allows (4 GB). Use phone storage." && kinds(err('FILE_TOO_LARGE')) === 'pickFolder,remove');
   check('local redirect is blocked, Remove only', copy.downloadStatus(err('LOCAL_REDIRECT')).lead === 'A redirect tried to send Maglev to a device on your network, so it stopped.' && kinds(err('LOCAL_REDIRECT')) === 'remove');
   check('policy block opens settings', copy.downloadStatus(err('BLOCKED')).lead === 'Blocked by your Wi-Fi-only or VPN setting.' && kinds(err('BLOCKED')) === 'openNetworkSettings,retry');
   check('wifi pause offers mobile data and the setting', kinds(d({ state: 'paused', pausedBy: 'wifi_only' })) === 'resumeAnyway,openNetworkSettings' && copy.downloadActions(d({ state: 'paused', pausedBy: 'wifi_only' }))[1].route === '/settings/network');
@@ -270,6 +292,7 @@ async function main() {
   const relinkSheet = require('fs').readFileSync(require('path').join(__dirname, '../components/transfers/ChangeLinkSheet.tsx'), 'utf8');
   check('Change link: with large text on a narrow phone the host gets the full width, with Copy link under it', /styles\.current, narrow && styles\.currentStacked/.test(relinkSheet) && /currentStacked: \{[^}]*flexDirection: 'column'/.test(relinkSheet));
 
+  await require('./test-download-duplicates.js')();
   if (failed) {
     console.error(`\n${failed} failed`);
     process.exit(1);

@@ -2,6 +2,9 @@ package com.maglev.engine
 
 import com.maglev.engine.storage.StreamMuxer
 import java.io.File
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 /**
  * How the extracted sound is converted (`audio_convert` in the download's snapshot). [format] is `mp3` (decoded and
@@ -105,6 +108,110 @@ internal class MuxTracker {
     }
 }
 
+/** A join that wasn't tried. The engine keeps what was downloaded for Try again, a stream's too: no `.ts` is made of it. */
+internal class JoinNotTried(message: String) : StreamMuxer.MuxException(message)
+
+/**
+ * What outlives the app about its joins. [running]: started and not ended. [crashes]: per join that was running when
+ * Maglev crashed, how many crashes were its own; 0 when others ran beside it, so no one can tell whose it was.
+ */
+internal data class JoinMarks(val running: Set<String> = emptySet(), val crashes: Map<String, Int> = emptyMap())
+
+/**
+ * Stops a join that closes Maglev from doing it at every start (`specs/stream-join/JoinTries.tla`). Android restarts
+ * Maglev by itself after it closed in the background, and the waiting joins start again: when one of them is what closed
+ * it, the app closes forever.
+ *
+ * A join is marked on disk before it starts and unmarked when it ends, well or badly. The first call of a process looks at
+ * the marks the last one left. When Maglev [crashed] with one join running, that crash was the join's; with several, they
+ * are all suspects and none is counted. While there is a suspect joins run one at a time, so the next crash has one cause.
+ * After [MAX] of its own a join is refused with [GAVE_UP], and Try again starts over. A phone that restarted, or Android
+ * taking the memory, is nobody's fault and counts for nothing.
+ *
+ * [load] answers null while the app isn't up yet. [save] answers whether it is on disk.
+ */
+internal class JoinTries(
+    private val load: () -> JoinMarks?,
+    private val save: (JoinMarks) -> Boolean,
+    private val crashed: () -> Boolean,
+) {
+    private val lock = ReentrantLock()
+    private val ended = lock.newCondition()
+    private var marks: JoinMarks? = null
+
+    private fun marks(): JoinMarks {
+        marks?.let { return it }
+        val left = load() ?: return JoinMarks()
+        val now = when {
+            left.running.isEmpty() -> left
+            !crashed() -> JoinMarks(crashes = left.crashes)
+            else -> {
+                val own = if (left.running.size == 1) 1 else 0
+                JoinMarks(crashes = left.crashes + left.running.associateWith { (left.crashes[it] ?: 0) + own })
+            }
+        }
+        // Not saved now is no loss: the same marks give the same answer at the next start, and begin() saves again.
+        if (now != left) save(now)
+        marks = now
+        return now
+    }
+
+    /**
+     * Marks [id] as running; call it right before the work. Waits while a suspect needs joins to run one at a time, until
+     * [stillWanted] is false. Throws [JoinNotTried] when this join crashed Maglev too often, or when the mark can't be
+     * saved: unmarked, a join that closes Maglev would do it at every start.
+     */
+    fun begin(id: String, stillWanted: () -> Boolean = { true }): Unit = lock.withLock {
+        while (true) {
+            val m = marks()
+            if ((m.crashes[id] ?: 0) >= MAX) throw JoinNotTried(GAVE_UP)
+            if (m.crashes.isEmpty() || m.running.isEmpty()) break
+            if (!stillWanted()) throw JoinNotTried(NOT_WANTED)
+            ended.await(500, TimeUnit.MILLISECONDS)
+        }
+        val before = marks()
+        val after = before.copy(running = before.running + id)
+        if (!save(after)) {
+            // Take back what may be half saved; when that fails too, the next start may count one crash too many at worst.
+            save(before)
+            throw JoinNotTried(NOT_SAVED)
+        }
+        marks = after
+    }
+
+    /** The try ended, you tapped Try again, or the download is gone. */
+    fun end(id: String): Unit = lock.withLock {
+        val m = marks()
+        if (id in m.running || id in m.crashes) {
+            val after = JoinMarks(m.running - id, m.crashes - id)
+            marks = after
+            // A mark left on disk by a failed save goes with the next save that works.
+            save(after)
+            ended.signalAll()
+        }
+    }
+
+    /** Forgets suspects that no longer wait for a join, so a download that went another way never holds up the others. */
+    fun keepOnly(waiting: Set<String>): Unit = lock.withLock {
+        val m = marks()
+        val after = JoinMarks(m.running, m.crashes.filterKeys { it in waiting })
+        if (after != m) {
+            marks = after
+            save(after)
+            ended.signalAll()
+        }
+    }
+
+    companion object {
+        const val MAX = 3
+        const val GAVE_UP = "Maglev closed $MAX times while finishing this file. What was downloaded is kept. Try again."
+        const val NOT_SAVED = "Couldn't write to the phone's storage. What was downloaded is kept. Free up some space, then try again."
+
+        /** Never seen: the download is gone, and the engine refuses the report. */
+        private const val NOT_WANTED = "This download was removed"
+    }
+}
+
 /** What [MuxRunner.run] did. */
 internal enum class MuxOutcome {
     /** The join is in place (done now, or found done) and Rust was told. */
@@ -132,6 +239,9 @@ internal object MuxRunner {
      *   output holds the only bytes: it is moved back to the part instead, so the next poll starts over from the
      *   download, and kept when even that fails. When the download was removed meanwhile ([stillWanted] false) the moved
      *   output is deleted instead, since nobody owns the part any more.
+     * - Every try is marked in [tries] before it touches a file. A conversion waits in line first, so [convert] marks its
+     *   own when its turn comes. A try that is refused there goes to [notTried] (`nativeStopMux`) instead of [finish], so
+     *   a rewrap keeps its download for Retry and doesn't become a `.ts` over something that may pass.
      */
     fun run(
         job: MuxJob,
@@ -141,12 +251,15 @@ internal object MuxRunner {
         convert: (File, File, AudioConvert) -> Boolean = { _, _, _ -> throw StreamMuxer.MuxException("Audio conversion isn't configured") },
         remux: (File, File) -> Unit = { _, _ -> throw StreamMuxer.MuxException("The MP4 rewrap isn't configured") },
         stillWanted: () -> Boolean = { true },
+        tries: JoinTries? = null,
+        notTried: (id: String, message: String) -> Boolean = { id, message -> finish(id, false, message) },
     ): MuxOutcome {
         val out = job.output
         var ok = false
         var message: String? = null
         var createdNow = false
         var moved = false
+        var refused = false
         try {
             if (out.isFile && out.length() > 0) {
                 ok = true
@@ -154,6 +267,7 @@ internal object MuxRunner {
                 if (!job.source.isFile) {
                     message = "A downloaded part is missing"
                 } else {
+                    tries?.begin(job.id, stillWanted)
                     if (out.exists()) out.delete()
                     remux(job.source, out)
                     ok = true
@@ -164,13 +278,19 @@ internal object MuxRunner {
                     message = "A downloaded part is missing"
                 } else {
                     if (out.exists()) out.delete()
-                    if (job.convert != null) moved = convert(job.source, out, job.convert) else extract(job.source, out)
+                    if (job.convert != null) {
+                        moved = convert(job.source, out, job.convert)
+                    } else {
+                        tries?.begin(job.id, stillWanted)
+                        extract(job.source, out)
+                    }
                     ok = true
                     createdNow = true
                 }
             } else if (!job.video.isFile || !job.audio.isFile) {
                 message = "A downloaded part is missing"
             } else {
+                tries?.begin(job.id, stillWanted)
                 if (out.exists()) out.delete()
                 mux(job.video, job.audio, out)
                 ok = true
@@ -178,6 +298,7 @@ internal object MuxRunner {
             }
         } catch (e: StreamMuxer.MuxException) {
             message = e.message
+            refused = e is JoinNotTried
         } catch (_: Throwable) {
             // Anything the platform threw: plain words for the person, the detail was logged where it happened.
             message = when (job.convert?.format) {
@@ -186,7 +307,9 @@ internal object MuxRunner {
                 else -> StreamMuxer.failedMessage(job.extractAudio)
             }
         }
-        val told = finish(job.id, ok, message ?: "")
+        val told = if (refused) notTried(job.id, message ?: "") else finish(job.id, ok, message ?: "")
+        // A refusal the engine didn't take is refused again at the next poll, so its count stays.
+        if (told || !refused) tries?.end(job.id)
         if (told) return if (ok) MuxOutcome.JOINED else MuxOutcome.FAILED_REPORTED
         if (ok && createdNow) {
             try {

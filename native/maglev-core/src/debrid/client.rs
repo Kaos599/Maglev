@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -15,14 +15,24 @@ use parking_lot::Mutex;
 
 use super::errors::{DebridCode, DebridError};
 use super::http::{self, HttpReply, Limiter, RequestSpec};
-use super::tokens::Token;
-use super::{alldebrid, offcloud, realdebrid, torbox, AccountInfo, Cached, Service, ServiceFile};
+use super::tokens::{Token, Tokens};
+use super::{alldebrid, offcloud, premiumize, realdebrid, torbox, AccountInfo, Cached, Service, ServiceFile};
 
 pub type BoxFut<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// How long a call waits for Maglev's own rate limit before giving up. Every window is a minute or less, so this
 /// covers a busy burst; past it the call backs off like a busy service.
 const MAX_PACE_WAIT_MS: u64 = 30_000;
+
+/// How old an account's list may be when the create leaves and still say what was there just before it. Its age counts
+/// from when the request for it left: the service may have read it then, however long the reply took. Maglev spaces out
+/// its calls too, so a create can wait up to `MAX_PACE_WAIT_MS` after the list, long enough for another app to add the
+/// same torrent.
+pub(super) const LISTING_FRESH_MS: u64 = 3_000;
+
+/// How much older than the add an Offcloud request must say it is to count as an earlier one. The two times come from
+/// two clocks, and a phone's clock may be off by some seconds.
+const EARLIER_REQUEST_SECS: i64 = 60;
 
 /// Real-Debrid reads a magnet's file list (`magnet_conversion`) before it can say whether it has the torrent. For a
 /// cached torrent that takes a moment, so the add asks again this many times, a second apart, before deciding.
@@ -31,6 +41,18 @@ const RD_CONVERT_TRIES: u32 = 10;
 /// Polls of a `downloaded` torrent whose links neither match its files nor make one archive, before the job fails.
 /// Real-Debrid may still be listing the links.
 const RD_MISMATCH_POLLS: u32 = 6;
+
+/// How long the links of a `transfer/directdl` answer may start downloads. The answer lists every file of the torrent, so
+/// asking again for each one would read the whole list once per file.
+const DIRECT_LINKS_MS: u64 = 10 * 60_000;
+
+/// The most answers, and links of each, that are held at a time. A longer list is asked for again on the way.
+const DIRECT_LISTS: usize = 4;
+const DIRECT_LINKS: usize = 2_000;
+
+fn wall_secs() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
+}
 
 fn rd_gap() -> Duration {
     Duration::from_millis(if cfg!(test) { 1 } else { 1000 })
@@ -74,10 +96,16 @@ pub struct Copy {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum AddOutcome {
-    /// The add made this copy.
+    /// Premiumize explicitly declined this create. No transfer was made.
+    Busy(DebridError),
+    /// The service returned this copy on submission. On AllDebrid and Offcloud it also means that the account's complete
+    /// list, read just before, did not hold the torrent (`made_by_this_add`), which makes the copy Maglev's to remove.
+    /// Another app adding the same torrent in that same moment looks the same; that small chance is accepted.
+    /// Premiumize gives no such list, so there this result alone cannot authorize deletion.
     Added(Copy),
     /// The service said the torrent was already on the account (TorBox `DUPLICATE_ITEM`, Real-Debrid "torrent already
-    /// active", or an AllDebrid or Offcloud id that was in the list before the add). The copy is the user's: it is used and never taken off.
+    /// active", or an AllDebrid or Offcloud torrent that was in the list before the add), or Maglev can't tell because
+    /// that list had become old. The copy counts as the user's: it is used and never taken off.
     Existing(Copy),
     /// TorBox, with `add_only_if_cached`: it does not have the torrent, and nothing was added.
     NotCached,
@@ -91,6 +119,9 @@ pub enum Status {
     /// Real-Debrid waits for someone to pick the files. Maglev picks for a copy it added (`select_all`); a copy the user
     /// had is theirs to pick.
     NeedsSelection { name: String, size: u64 },
+    /// The account's list still has the transfer, but its file or folder was deleted. An error with `Gone` instead says
+    /// that the transfer itself is no longer there.
+    FilesGone,
     Failed(DebridCode),
 }
 
@@ -100,6 +131,14 @@ pub enum Link {
     Url(String),
     /// AllDebrid is preparing it; poll `link_delayed` with this id.
     Delayed(String),
+}
+
+/// The links of one torrent that one sign-in read and no download has used yet. Secrets: memory only, and no `Debug`.
+struct DirectLinks {
+    key: Token,
+    magnet: String,
+    read_ms: u64,
+    files: Vec<premiumize::Content>,
 }
 
 pub struct Client {
@@ -117,6 +156,15 @@ pub struct Client {
     rd_mismatch: Mutex<HashMap<String, u32>>,
     /// The Offcloud server answered 401 to the header and took the key as `?key=`: this client sends it that way.
     oc_query_key: AtomicBool,
+    /// Premiumize links that wait for the first download of their file. A leaf lock.
+    direct: Mutex<Vec<DirectLinks>>,
+}
+
+/// Whether an AllDebrid or Offcloud add made the copy whose ID it returned. Neither service says. Its complete list from
+/// just before (asked for at `listed_ms`) must not hold the torrent, and the create must have left (`left_ms`) while that
+/// list was fresh.
+fn made_by_this_add(was_listed: bool, listed_ms: u64, left_ms: u64) -> bool {
+    !was_listed && left_ms.saturating_sub(listed_ms) <= LISTING_FRESH_MS
 }
 
 impl Client {
@@ -126,6 +174,7 @@ impl Client {
         m.insert(Service::AllDebrid, Limiter::alldebrid_calls());
         m.insert(Service::RealDebrid, Limiter::realdebrid_calls());
         m.insert(Service::Offcloud, Limiter::offcloud_calls());
+        m.insert(Service::Premiumize, Limiter::premiumize_calls());
         Client {
             transport,
             limiters: Mutex::new(m),
@@ -135,7 +184,22 @@ impl Client {
             rd_refresh: tokio::sync::Mutex::new(()),
             rd_mismatch: Mutex::new(HashMap::new()),
             oc_query_key: AtomicBool::new(false),
+            direct: Mutex::new(Vec::new()),
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn delay_next_call(&self, svc: Service) {
+        let mut limiter = Limiter::new(&[(1, 150)]);
+        limiter.acquire(self.now_ms()).unwrap();
+        self.limiters.lock().insert(svc, limiter);
+    }
+
+    #[cfg(test)]
+    pub(super) fn delay_next_premiumize_call(&self) {
+        let mut limiter = Limiter::new(&[(1, 150)]);
+        limiter.acquire(self.now_ms()).unwrap();
+        self.limiters.lock().insert(Service::Premiumize, limiter);
     }
 
     fn now_ms(&self) -> u64 {
@@ -146,6 +210,11 @@ impl Client {
     /// down, so the call waits for a free slot. Only a wait past `MAX_PACE_WAIT_MS` answers `DEBRID_UNAVAILABLE`,
     /// with the wait as `retry_after`, so the job backs off the same way it does for a 429.
     pub async fn call(&self, spec: &RequestSpec) -> Result<HttpReply, DebridError> {
+        self.call_if(spec, || true).await
+    }
+
+    /// A key can change while a destructive request is waiting for its rate limit slot.
+    async fn call_if(&self, spec: &RequestSpec, current: impl FnOnce() -> bool) -> Result<HttpReply, DebridError> {
         let mut waited = 0u64;
         loop {
             let wait = {
@@ -166,6 +235,9 @@ impl Client {
             tokio::time::sleep(Duration::from_millis(ms)).await;
             waited += ms;
         }
+        if !current() {
+            return Err(DebridError::new(spec.service, DebridCode::OtherAccount, None, None));
+        }
         self.transport.send(spec).await
     }
 
@@ -179,7 +251,7 @@ impl Client {
     /// The Bearer for a Real-Debrid key: a pasted private token as it is, or an access token for a device-flow sign-in,
     /// fetched with the refresh token when none is held or it is about to run out. Calls that need a refresh at the
     /// same time wait for the first one and use its token, so the service sees one refresh, not one per job.
-    async fn rd_bearer(&self, key: &Token) -> Result<String, DebridError> {
+    async fn rd_bearer(&self, key: &Token, current: &(dyn Fn() -> bool + Sync)) -> Result<String, DebridError> {
         let Some(o) = realdebrid::OAuthKey::decode(key.expose()) else { return Ok(key.expose().to_string()) };
         if let Some(a) = self.rd_cached(&o.refresh_token) {
             return Ok(a);
@@ -188,7 +260,11 @@ impl Client {
         if let Some(a) = self.rd_cached(&o.refresh_token) {
             return Ok(a);
         }
-        let t = realdebrid::parse_token(&self.call(&realdebrid::token(&o.client_id, &o.client_secret, &o.refresh_token)).await?)?;
+        let spec = realdebrid::token(&o.client_id, &o.client_secret, &o.refresh_token);
+        let t = realdebrid::parse_token(&self.call_if(&spec, current).await?)?;
+        if !current() {
+            return Err(DebridError::new(Service::RealDebrid, DebridCode::OtherAccount, None, None));
+        }
         self.rd_remember(&o.refresh_token, &t.access_token, t.expires_in_sec);
         Ok(t.access_token)
     }
@@ -231,15 +307,23 @@ impl Client {
     /// One Offcloud call. The key goes as a header; a 401 is tried once more with the old `?key=` form, and if that
     /// works this client keeps using it.
     async fn oc_call(&self, spec: RequestSpec, key: &Token) -> Result<HttpReply, DebridError> {
+        self.oc_call_if(spec, key, &|| true).await
+    }
+
+    async fn oc_call_if(
+        &self, spec: RequestSpec, key: &Token, current: &(dyn Fn() -> bool + Sync),
+    ) -> Result<HttpReply, DebridError> {
         if self.oc_query_key.load(Ordering::Relaxed) {
-            return self.call(&offcloud::with_query_key(spec, key.expose())).await;
+            return self.call_if(&offcloud::with_query_key(spec, key.expose()), current).await;
         }
-        let r = self.call(&spec).await?;
-        if r.status != 401 {
+        let r = self.call_if(&spec, current).await?;
+        // A page in the service's place says nothing about the header: the key stays out of the address, and a create
+        // is not sent a second time.
+        if r.status != 401 || r.is_page() {
             return Ok(r);
         }
-        let again = self.call(&offcloud::with_query_key(spec, key.expose())).await?;
-        if again.status != 401 {
+        let again = self.call_if(&offcloud::with_query_key(spec, key.expose()), current).await?;
+        if again.status != 401 && !again.is_page() {
             self.oc_query_key.store(true, Ordering::Relaxed);
         }
         Ok(again)
@@ -251,18 +335,109 @@ impl Client {
         let explored = self.oc_call(offcloud::explore(key.expose(), id), key).await.and_then(|x| offcloud::parse_explore(&x, id));
         match explored {
             Ok(f) if !f.is_empty() => Ok(f),
-            Ok(_) | Err(DebridError { code: DebridCode::Unknown | DebridCode::Gone | DebridCode::Failed, .. }) => {
+            // An unreadable listing cannot establish that this was a single file.
+            Ok(_) | Err(DebridError { code: DebridCode::Gone | DebridCode::Failed, .. }) => {
                 let r = match req {
                     Some(r) => r,
                     None => {
-                        let list = offcloud::parse_history(&self.oc_call(offcloud::history(key.expose()), key).await?)?;
-                        offcloud::find_by_id(&list, id).cloned().ok_or_else(|| DebridError::new(Service::Offcloud, DebridCode::Gone, None, None))?
+                        let reply = self.oc_call(offcloud::history(key.expose()), key).await?;
+                        offcloud::history_match(&reply, |r| r.id == id)?.ok_or_else(|| DebridError::new(Service::Offcloud, DebridCode::Gone, None, None))?
                     }
                 };
                 offcloud::single_file(&r).map(|f| vec![f]).ok_or_else(|| DebridError::unreadable(Service::Offcloud, None))
             }
             Err(e) => Err(e),
         }
+    }
+
+    /// The files of a finished Premiumize transfer: the one file, or every file in its folder, one folder level at a
+    /// time. Each id is the service's file id, so a fresh link is one `item/details` call away.
+    async fn premiumize_files(&self, key: &Token, t: &premiumize::Transfer) -> Result<Vec<ServiceFile>, DebridError> {
+        if let Some(file_id) = &t.file_id {
+            let reply = self.call(&premiumize::item_details(key.expose(), file_id)).await?;
+            return Ok(vec![premiumize::parse_item(&reply, file_id, None)?.file]);
+        }
+        let invalid = || DebridError::unreadable(Service::Premiumize, None);
+        let folder = t.folder_id.as_ref().ok_or_else(invalid)?;
+        let mut visited = std::collections::HashSet::new();
+        let mut out = Vec::new();
+        let mut stack = vec![(folder.clone(), String::new(), 0u32)];
+        while let Some((id, prefix, depth)) = stack.pop() {
+            // A finished torrent's tree is shallow; the cap only stops a malformed one from looping.
+            if depth > 8 || !visited.insert(id.clone()) {
+                return Err(invalid());
+            }
+            for e in premiumize::parse_folder(&self.call(&premiumize::folder_list(key.expose(), &id)).await?)? {
+                let path = if prefix.is_empty() { e.name } else { format!("{prefix}/{}", e.name) };
+                if e.is_folder {
+                    stack.push((e.id, path, depth + 1));
+                } else {
+                    out.push(ServiceFile { id: e.id, path, size: e.size });
+                }
+            }
+        }
+        if out.is_empty() {
+            return Err(invalid());
+        }
+        out.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(out)
+    }
+
+    /// Snapshot account IDs before a create. An ID already present is never ours to delete.
+    pub async fn premiumize_ids(&self, key: &Token) -> Result<Vec<String>, DebridError> {
+        let list = premiumize::parse_transfers(&self.call(&premiumize::transfer_list(key.expose())).await?)?;
+        Ok(list.into_iter().map(|t| t.id).collect())
+    }
+
+    /// A transfer can point to a pre-existing file or share it with another transfer.
+    /// Only the transfer record has a creation receipt. Never delete its file or folder.
+    async fn premiumize_remove(
+        &self, key: &Token, id: &str, tokens: &Tokens, allow: impl FnOnce() -> bool,
+    ) -> Result<(), DebridError> {
+        // Recheck both after the list read and any wait for a rate-limit slot.
+        let current = || allow() && tokens.is_current(Service::Premiumize, key);
+        premiumize::parse_transfers(&self.call(&premiumize::transfer_list(key.expose())).await?)?;
+        // Only the response for this transfer can establish that it is already gone.
+        let reply = self.call_if(&premiumize::transfer_delete(key.expose(), id), current).await?;
+        match premiumize::parse_ok(&reply) {
+            Err(e) if e.code == DebridCode::Gone => Ok(()),
+            other => other,
+        }
+    }
+
+    /// Cache hits have no transfer record. Renew links from the same hash-only magnet.
+    async fn premiumize_direct(&self, key: &Token, magnet: &str) -> Result<Vec<premiumize::Content>, DebridError> {
+        premiumize::parse_directdl(&self.call(&premiumize::directdl(key.expose(), magnet)).await?)
+    }
+
+    /// Hold the links of an answer that was asked for at `read_ms`, in place of any older ones for the same torrent.
+    fn keep_direct(&self, key: &Token, magnet: &str, read_ms: u64, mut files: Vec<premiumize::Content>) {
+        files.truncate(DIRECT_LINKS);
+        let mut held = self.direct.lock();
+        held.retain(|d| !(d.magnet == magnet && d.key.same_session(key)));
+        if files.is_empty() {
+            return;
+        }
+        if held.len() >= DIRECT_LISTS {
+            held.remove(0);
+        }
+        held.push(DirectLinks { key: key.clone(), magnet: magnet.to_string(), read_ms, files });
+    }
+
+    /// A held link for the first download of `file`. It is handed out once: a second request means that it stopped
+    /// working, and then the service is asked for a new one.
+    fn take_direct(&self, key: &Token, magnet: &str, file: &ServiceFile) -> Option<String> {
+        let now = self.now_ms();
+        let mut held = self.direct.lock();
+        held.retain(|d| now.saturating_sub(d.read_ms) < DIRECT_LINKS_MS);
+        let list = held.iter_mut().find(|d| d.magnet == magnet && d.key.same_session(key))?;
+        let at = list.files.iter().position(|f| f.path == file.path && f.size == file.size)?;
+        Some(list.files.swap_remove(at).link)
+    }
+
+    /// Forget every held link: the user signed out or in again, or the service refused the key.
+    pub fn forget_direct(&self) {
+        self.direct.lock().clear();
     }
 
     /// One Real-Debrid call. An access token the service refuses is dropped and fetched again once: it may have run out
@@ -273,13 +448,35 @@ impl Client {
         build: impl Fn(&str) -> RequestSpec,
         parse: impl Fn(&HttpReply) -> Result<T, DebridError>,
     ) -> Result<T, DebridError> {
-        let bearer = self.rd_bearer(key).await?;
-        match self.call(&build(&bearer)).await.and_then(|r| parse(&r)) {
+        self.rd_if(key, build, parse, &|| true).await
+    }
+
+    async fn rd_if<T>(
+        &self,
+        key: &Token,
+        build: impl Fn(&str) -> RequestSpec,
+        parse: impl Fn(&HttpReply) -> Result<T, DebridError>,
+        current: &(dyn Fn() -> bool + Sync),
+    ) -> Result<T, DebridError> {
+        self.rd_send(key, build, parse, current, current).await
+    }
+
+    /// `current` guards the token refreshes. `send` guards the request itself, on the first try and on the retry.
+    async fn rd_send<T>(
+        &self,
+        key: &Token,
+        build: impl Fn(&str) -> RequestSpec,
+        parse: impl Fn(&HttpReply) -> Result<T, DebridError>,
+        current: &(dyn Fn() -> bool + Sync),
+        send: &(dyn Fn() -> bool + Sync),
+    ) -> Result<T, DebridError> {
+        let bearer = self.rd_bearer(key, current).await?;
+        match self.call_if(&build(&bearer), send).await.and_then(|r| parse(&r)) {
             Err(e) if e.code == DebridCode::SignIn => match realdebrid::OAuthKey::decode(key.expose()) {
                 Some(o) => {
                     self.rd_drop(&o.refresh_token, &bearer);
-                    let bearer = self.rd_bearer(key).await?;
-                    self.call(&build(&bearer)).await.and_then(|r| parse(&r))
+                    let bearer = self.rd_bearer(key, current).await?;
+                    self.call_if(&build(&bearer), send).await.and_then(|r| parse(&r))
                 }
                 None => Err(e),
             },
@@ -287,14 +484,24 @@ impl Client {
         }
     }
 
+    async fn rd_info(&self, key: &Token, id: &str) -> Result<realdebrid::Torrent, DebridError> {
+        let t = self.rd(key, |b| realdebrid::info(b, id), realdebrid::parse_info).await?;
+        if t.id != id {
+            return Err(DebridError::unreadable(Service::RealDebrid, None));
+        }
+        Ok(t)
+    }
+
     /// Real-Debrid's cache check after an add: pick every file, then read the status. A cached torrent is
     /// `downloaded` at once. Right after the add Real-Debrid is often still reading the magnet (`magnet_conversion`),
     /// which says nothing either way, so the status is read again for a few seconds before deciding. A call that got
     /// no answer is tried again in the same way.
-    async fn rd_probe(&self, key: &Token, id: &str) -> Result<realdebrid::Torrent, DebridError> {
+    async fn rd_probe(
+        &self, key: &Token, id: &str, current: &(dyn Fn() -> bool + Sync),
+    ) -> Result<realdebrid::Torrent, DebridError> {
         let mut tries = 0;
         let t = loop {
-            match self.rd(key, |b| realdebrid::info(b, id), realdebrid::parse_info).await {
+            match self.rd_info(key, id).await {
                 Ok(t) if t.status == "magnet_conversion" && tries < RD_CONVERT_TRIES => {}
                 Ok(t) => break t,
                 Err(e) if e.code == DebridCode::Unavailable && e.retry_after.is_none() && tries < RD_CONVERT_TRIES => {}
@@ -306,28 +513,44 @@ impl Client {
         if realdebrid::phase_of(&t.status) != realdebrid::Phase::NeedsSelection {
             return Ok(t);
         }
-        self.rd(key, |b| realdebrid::select_all(b, id), realdebrid::parse_selected).await?;
-        self.rd(key, |b| realdebrid::info(b, id), realdebrid::parse_info).await
+        self.rd_if(key, |b| realdebrid::select_all(b, id), realdebrid::parse_selected, current).await?;
+        self.rd_info(key, id).await
     }
 
     // ---- sign-in and account ------------------------------------------------------------------------------
 
     pub async fn account(&self, svc: Service, key: &Token) -> Result<AccountInfo, DebridError> {
-        match svc {
+        self.account_details(svc, key).await.map(|(info, _)| info)
+    }
+
+    /// Read balances and plan from the same response for both key verification and refresh.
+    pub async fn account_details(&self, svc: Service, key: &Token) -> Result<(AccountInfo, super::AccountLimits), DebridError> {
+        let info = match svc {
             Service::TorBox => torbox::parse_account(&self.call(&torbox::account(key.expose())).await?),
             Service::AllDebrid => alldebrid::parse_account(&self.call(&alldebrid::account(key.expose())).await?),
             Service::RealDebrid => self.rd(key, realdebrid::account, realdebrid::parse_account).await,
             Service::Offcloud => offcloud::parse_account(&self.oc_call(offcloud::account(key.expose()), key).await?),
-        }
+            Service::Premiumize => {
+                let reply = self.call(&premiumize::account(key.expose())).await?;
+                return premiumize::parse_account(&reply, super::jobs::now_ms() / 1000);
+            }
+        }?;
+        Ok((info, Default::default()))
     }
 
     // ---- looking ------------------------------------------------------------------------------------------
 
-    /// "Do you have it?" TorBox answers without adding anything. The others cannot (AllDebrid and Real-Debrid have no
-    /// such call any more; Offcloud's is not documented well enough to trust): `Unknown`, and no call is made.
+    /// "Do you have it?" TorBox and Premiumize answer without adding anything (Premiumize's cache check takes a
+    /// link, so the hash goes as a magnet, and it gives no file list). The others cannot (AllDebrid and Real-Debrid
+    /// have no such call any more; Offcloud's is not documented well enough to trust): `Unknown`, and no call is made.
     pub async fn look(&self, svc: Service, key: &Token, hash: &str) -> Result<(Cached, Option<Vec<ServiceFile>>), DebridError> {
         match svc {
             Service::TorBox => torbox::parse_check_cached(&self.call(&torbox::check_cached(key.expose(), hash)).await?, hash),
+            Service::Premiumize => {
+                let magnet = premiumize::magnet_for_hash(hash);
+                let reply = self.call(&premiumize::cache_check(key.expose(), &[&magnet])).await?;
+                Ok((premiumize::parse_cache_check(&reply, 0)?, None))
+            }
             Service::AllDebrid | Service::RealDebrid | Service::Offcloud => Ok((Cached::Unknown, None)),
         }
     }
@@ -339,22 +562,27 @@ impl Client {
                 const PAGE: u32 = 1000;
                 let mut offset = 0;
                 loop {
-                    let list = torbox::parse_torrent_list(&self.call(&torbox::my_list_page(key.expose(), offset, PAGE)).await?)?;
-                    if let Some(t) = torbox::find_by_hash(&list, hash) {
-                        return Ok(Some(Copy { id: t.id.to_string(), ready: t.ready, name: t.name.clone(), size: t.size }));
+                    let reply = self.call(&torbox::my_list_page(key.expose(), offset, PAGE)).await?;
+                    let (count, found) = torbox::lookup_page(&reply, hash)?;
+                    if let Some(t) = found {
+                        return Ok(Some(Copy { id: t.id.to_string(), ready: t.ready, name: t.name, size: t.size }));
                     }
-                    if (list.len() as u32) < PAGE || offset > 20 * PAGE {
+                    if count < PAGE as usize {
                         return Ok(None);
+                    }
+                    if offset > 20 * PAGE {
+                        return Err(DebridError::unreadable(svc, Some(reply.status)));
                     }
                     offset += PAGE;
                 }
             }
             Service::AllDebrid => {
-                let list = alldebrid::parse_status_all(&self.call(&alldebrid::status_all(key.expose())).await?)?;
-                Ok(alldebrid::find_by_hash(&list, hash).map(|m| Copy {
+                let reply = self.call(&alldebrid::status_all(key.expose())).await?;
+                let (_, found) = alldebrid::inventory(&reply, hash)?;
+                Ok(found.map(|m| Copy {
                     id: m.id.to_string(),
                     ready: matches!(m.phase, alldebrid::MagnetPhase::Ready),
-                    name: m.name.clone(),
+                    name: m.name,
                     size: m.size,
                 }))
             }
@@ -363,26 +591,30 @@ impl Client {
                 // hundred cover that without walking an account of thousands at every lookup.
                 const PAGE: u32 = 100;
                 for page in 1..=3 {
-                    let list = self.rd(key, |b| realdebrid::torrents_page(b, page, PAGE), realdebrid::parse_list).await?;
-                    if let Some(t) = list.iter().find(|t| t.hash.eq_ignore_ascii_case(hash)) {
+                    let (count, found) =
+                        self.rd(key, |b| realdebrid::torrents_page(b, page, PAGE), |r| realdebrid::lookup_page(r, hash)).await?;
+                    if let Some(t) = found {
                         let ready = realdebrid::phase_of(&t.status) == realdebrid::Phase::Ready;
-                        return Ok(Some(Copy { id: t.id.clone(), ready, name: t.name.clone(), size: t.size }));
+                        return Ok(Some(Copy { id: t.id, ready, name: t.name, size: t.size }));
                     }
-                    if (list.len() as u32) < PAGE {
+                    if count < PAGE as usize {
                         break;
                     }
                 }
                 Ok(None)
             }
             Service::Offcloud => {
-                let list = offcloud::parse_history(&self.oc_call(offcloud::history(key.expose()), key).await?)?;
-                Ok(offcloud::find_by_hash(&list, hash).map(|r| Copy {
-                    id: r.id.clone(),
+                let reply = self.oc_call(offcloud::history(key.expose()), key).await?;
+                let found = offcloud::history_match(&reply, |r| r.hash().is_some_and(|h| h.eq_ignore_ascii_case(hash)))?;
+                Ok(found.map(|r| Copy {
+                    id: r.id,
                     ready: offcloud::phase_of(&r.status) == offcloud::Phase::Ready,
-                    name: r.name.clone(),
+                    name: r.name,
                     size: 0,
                 }))
             }
+            // The transfer list carries no info-hash, so a copy can't be found by hash without adding it first.
+            Service::Premiumize => Ok(None),
         }
     }
 
@@ -390,14 +622,36 @@ impl Client {
 
     /// Send the add. `only_if_cached` is TorBox's `add_only_if_cached`, so a lookup never takes an active slot.
     /// `DUPLICATE_ITEM` (the torrent is already there) is answered by finding it, never as an error.
-    pub async fn add(&self, svc: Service, key: &Token, source: &Source, hash: &str, only_if_cached: bool) -> Result<AddOutcome, DebridError> {
+    /// `reserve` runs after every earlier read and any wait for a turn, at the last synchronous step before the create
+    /// leaves. It runs again before a create that is repeated because the first one was refused for its key.
+    /// `current` says whether the job still wants this add. It guards the steps before the create, and the writes to
+    /// the new copy after it.
+    pub async fn add(
+        &self, svc: Service, key: &Token, source: &Source, hash: &str, only_if_cached: bool,
+        current: &(dyn Fn() -> bool + Sync),
+        reserve: impl Fn() -> bool + Sync,
+    ) -> Result<AddOutcome, DebridError> {
+        let left_ms = AtomicU64::new(u64::MAX);
+        let left_at = AtomicI64::new(0);
+        let leaves = || {
+            let ok = reserve();
+            left_ms.store(self.now_ms(), Ordering::Relaxed);
+            left_at.store(wall_secs(), Ordering::Relaxed);
+            ok
+        };
+        // The last wait for a turn is over when this runs, so the request leaves right after it.
+        let listed_ms = AtomicU64::new(0);
+        let list_leaves = || {
+            listed_ms.store(self.now_ms(), Ordering::Relaxed);
+            current()
+        };
         match svc {
             Service::TorBox => {
                 let src = match source {
                     Source::Magnet(m) => torbox::AddSource::Magnet(m),
                     Source::File { name, bytes } => torbox::AddSource::TorrentFile { file_name: name, bytes },
                 };
-                let reply = self.call(&torbox::create_torrent(key.expose(), src, only_if_cached)).await;
+                let reply = self.call_if(&torbox::create_torrent(key.expose(), src, only_if_cached), &reserve).await;
                 match reply.and_then(|r| torbox::parse_created(&r)) {
                     Ok(c) => match c.torrent_id {
                         Some(id) => Ok(AddOutcome::Added(Copy { id: id.to_string(), ready: false, name: String::new(), size: 0 })),
@@ -415,27 +669,29 @@ impl Client {
             Service::AllDebrid => {
                 // The ids on the account before the upload: AllDebrid answers an upload of a magnet it already holds
                 // with that magnet's id, and its list may not show hashes, so the id is what proves the copy was there.
-                let before: Vec<i64> = alldebrid::parse_status_all(&self.call(&alldebrid::status_all(key.expose())).await?)?
-                    .iter()
-                    .map(|m| m.id)
-                    .collect();
+                let reply = self.call_if(&alldebrid::status_all(key.expose()), &list_leaves).await?;
+                let (before, same) = alldebrid::inventory(&reply, hash)?;
                 let spec = match source {
                     Source::Magnet(m) => alldebrid::upload_magnet(key.expose(), m),
                     Source::File { name, bytes } => alldebrid::upload_torrent_file(key.expose(), name, bytes),
                 };
-                let up = alldebrid::parse_upload(&self.call(&spec).await?)?;
+                let up = alldebrid::parse_upload(&self.call_if(&spec, &leaves).await?)?;
                 let copy = Copy { id: up.id.to_string(), ready: up.ready, name: up.name, size: up.size };
-                Ok(if before.contains(&up.id) { AddOutcome::Existing(copy) } else { AddOutcome::Added(copy) })
+                let was_listed = same.is_some() || before.contains(&up.id);
+                let ours = made_by_this_add(was_listed, listed_ms.load(Ordering::Relaxed), left_ms.load(Ordering::Relaxed));
+                Ok(if ours { AddOutcome::Added(copy) } else { AddOutcome::Existing(copy) })
             }
             Service::RealDebrid => {
                 let added = self
-                    .rd(
+                    .rd_send(
                         key,
                         |b| match source {
                             Source::Magnet(m) => realdebrid::add_magnet(b, m),
                             Source::File { bytes, .. } => realdebrid::add_torrent(b, bytes),
                         },
                         realdebrid::parse_added,
+                        current,
+                        &reserve,
                     )
                     .await;
                 let id = match added {
@@ -449,7 +705,7 @@ impl Client {
                     Err(e) => return Err(e),
                 };
                 // The add is made, so the copy exists from here on and an error must not lose its id.
-                match self.rd_probe(key, &id).await {
+                match self.rd_probe(key, &id, current).await {
                     Ok(t) => {
                         let ready = realdebrid::phase_of(&t.status) == realdebrid::Phase::Ready;
                         Ok(AddOutcome::Added(Copy { id, ready, name: t.name, size: t.size }))
@@ -457,8 +713,14 @@ impl Client {
                     // A definite no (too big for the plan, a full account, a torrent it won't take): the copy is no use,
                     // so it comes off before the refusal is reported. Left there, every "Try again" would add another.
                     Err(e) if e.refuses_add() => {
-                        let _ = self.rd(key, |b| realdebrid::delete(b, &id), realdebrid::parse_ok).await;
-                        Err(e)
+                        let rollback = self.rd_if(key, |b| realdebrid::delete(b, &id), realdebrid::parse_ok, current).await;
+                        // A lost reply or a changed session cannot prove the new copy is gone.
+                        // Keep the creation receipt so a retry checks that ID before another add.
+                        match rollback {
+                            Ok(()) => Err(e),
+                            Err(err) if err.code == DebridCode::Gone => Err(e),
+                            Err(_) => Ok(AddOutcome::Added(Copy { id, ready: false, name: String::new(), size: 0 })),
+                        }
                     }
                     // Anything else (no answer, a rejected token): the job keeps the copy's id and carries on from it.
                     Err(_) => Ok(AddOutcome::Added(Copy { id, ready: false, name: String::new(), size: 0 })),
@@ -471,11 +733,31 @@ impl Client {
                 };
                 // Offcloud may answer a repeat add with the request it already has, so the ids before the add tell a new
                 // copy from one the user had.
-                let before: Vec<String> =
-                    offcloud::parse_history(&self.oc_call(offcloud::history(key.expose()), key).await?)?.into_iter().map(|r| r.id).collect();
-                let r = offcloud::parse_added(&self.oc_call(offcloud::add(key.expose(), &magnet), key).await?)?;
+                let before = offcloud::parse_history(&self.oc_call_if(offcloud::history(key.expose()), key, &list_leaves).await?)?;
+                let r = offcloud::parse_added(&self.oc_call_if(offcloud::add(key.expose(), &magnet), key, &leaves).await?)?;
                 let copy = Copy { id: r.id.clone(), ready: offcloud::phase_of(&r.status) == offcloud::Phase::Ready, name: r.name, size: 0 };
-                Ok(if before.contains(&r.id) { AddOutcome::Existing(copy) } else { AddOutcome::Added(copy) })
+                let was_listed = offcloud::find_by_id(&before, &r.id).or_else(|| offcloud::find_by_hash(&before, hash)).is_some();
+                // The answer may be a request that was there all along and that the list left out.
+                let earlier = r.created.is_some_and(|t| t + EARLIER_REQUEST_SECS < left_at.load(Ordering::Relaxed));
+                let ours = !earlier && made_by_this_add(was_listed, listed_ms.load(Ordering::Relaxed), left_ms.load(Ordering::Relaxed));
+                Ok(if ours { AddOutcome::Added(copy) } else { AddOutcome::Existing(copy) })
+            }
+            Service::Premiumize => {
+                if only_if_cached {
+                    return Ok(AddOutcome::NotCached);
+                }
+                let spec = match source {
+                    Source::Magnet(m) => premiumize::create_transfer(key.expose(), m),
+                    Source::File { name, bytes } => premiumize::create_transfer_file(key.expose(), name, bytes),
+                };
+                let reply = self.call_if(&spec, &reserve).await?;
+                let t = match premiumize::parse_created(&reply) {
+                    Err(e) if e.code == DebridCode::Unavailable && premiumize::busy_create(&reply) => {
+                        return Ok(AddOutcome::Busy(e));
+                    }
+                    result => result?,
+                };
+                Ok(AddOutcome::Added(Copy { id: t.id, ready: false, name: t.name, size: 0 }))
             }
         }
     }
@@ -488,6 +770,9 @@ impl Client {
             Service::TorBox => {
                 let n: i64 = id.parse().map_err(|_| bad_id())?;
                 let t = torbox::parse_torrent_one(&self.call(&torbox::my_list_one(key.expose(), n)).await?)?;
+                if t.id != n {
+                    return Err(DebridError::unreadable(svc, None));
+                }
                 if t.ready {
                     let files = t
                         .files
@@ -505,6 +790,9 @@ impl Client {
             Service::AllDebrid => {
                 let n: i64 = id.parse().map_err(|_| bad_id())?;
                 let m = alldebrid::parse_status_one(&self.call(&alldebrid::status_one(key.expose(), n)).await?)?;
+                if m.id != n {
+                    return Err(DebridError::unreadable(svc, None));
+                }
                 match m.phase {
                     alldebrid::MagnetPhase::Failed(c) => Ok(Status::Failed(c)),
                     alldebrid::MagnetPhase::Working => Ok(Status::Working {
@@ -514,7 +802,7 @@ impl Client {
                         size: m.size,
                     }),
                     alldebrid::MagnetPhase::Ready => {
-                        let f = alldebrid::parse_files(&self.call(&alldebrid::magnet_files(key.expose(), n)).await?)?;
+                        let f = alldebrid::parse_files(&self.call(&alldebrid::magnet_files(key.expose(), n)).await?, n)?;
                         if f.missing_links > 0 && f.files.is_empty() {
                             return Ok(Status::Working { progress: m.progress, no_peers: false, name: m.name, size: m.size });
                         }
@@ -523,7 +811,7 @@ impl Client {
                 }
             }
             Service::RealDebrid => {
-                let t = self.rd(key, |b| realdebrid::info(b, id), realdebrid::parse_info).await?;
+                let t = self.rd_info(key, id).await?;
                 let working = |t: realdebrid::Torrent| Status::Working { progress: t.progress, no_peers: false, name: t.name, size: t.size };
                 match realdebrid::phase_of(&t.status) {
                     realdebrid::Phase::Failed(c) => Ok(Status::Failed(c)),
@@ -568,8 +856,8 @@ impl Client {
                 }
             }
             Service::Offcloud => {
-                let list = offcloud::parse_history(&self.oc_call(offcloud::history(key.expose()), key).await?)?;
-                let r = offcloud::find_by_id(&list, id).cloned().ok_or_else(bad_id)?;
+                let reply = self.oc_call(offcloud::history(key.expose()), key).await?;
+                let r = offcloud::history_match(&reply, |r| r.id == id)?.ok_or_else(bad_id)?;
                 match offcloud::phase_of(&r.status) {
                     offcloud::Phase::Failed => Ok(Status::Failed(DebridCode::Failed)),
                     offcloud::Phase::Working => Ok(Status::Working { progress: None, no_peers: false, name: r.name, size: 0 }),
@@ -580,13 +868,42 @@ impl Client {
                     }
                 }
             }
+            Service::Premiumize if id.starts_with("magnet:") => {
+                let read_ms = self.now_ms();
+                let content = self.premiumize_direct(key, id).await?;
+                let size = content.iter().map(|f| f.size).sum();
+                let files = content.iter().map(|f| ServiceFile { id: f.path.clone(), path: f.path.clone(), size: f.size }).collect();
+                self.keep_direct(key, id, read_ms, content);
+                Ok(Status::Ready { files, name: String::new(), size, held_back: 0 })
+            }
+            Service::Premiumize => {
+                let list = premiumize::parse_transfers(&self.call(&premiumize::transfer_list(key.expose())).await?)?;
+                let t = premiumize::find_by_id(&list, id).cloned().ok_or_else(bad_id)?;
+                match premiumize::phase_of(&t.status) {
+                    premiumize::Phase::Failed => Ok(Status::Failed(DebridCode::Failed)),
+                    premiumize::Phase::Working => {
+                        Ok(Status::Working { progress: t.progress, no_peers: false, name: t.name, size: 0 })
+                    }
+                    premiumize::Phase::Ready => {
+                        let files = match self.premiumize_files(key, &t).await {
+                            Err(e) if e.code == DebridCode::Gone => return Ok(Status::FilesGone),
+                            files => files?,
+                        };
+                        let size = files.iter().map(|f| f.size).sum();
+                        Ok(Status::Ready { files, name: t.name, size, held_back: 0 })
+                    }
+                }
+            }
         }
     }
 
     /// Real-Debrid: pick every file of a copy Maglev added, so it starts. The other services need no pick.
-    pub async fn select_all(&self, svc: Service, key: &Token, id: &str) -> Result<(), DebridError> {
+    /// `current` is asked again just before the pick leaves: it starts the copy, so a job that ended must not send it.
+    pub async fn select_all(
+        &self, svc: Service, key: &Token, id: &str, current: &(dyn Fn() -> bool + Sync),
+    ) -> Result<(), DebridError> {
         match svc {
-            Service::RealDebrid => self.rd(key, |b| realdebrid::select_all(b, id), realdebrid::parse_selected).await,
+            Service::RealDebrid => self.rd_if(key, |b| realdebrid::select_all(b, id), realdebrid::parse_selected, current).await,
             _ => Ok(()),
         }
     }
@@ -619,6 +936,25 @@ impl Client {
                 .find(|f| f.path == file.id)
                 .map(|f| Link::Url(f.url))
                 .ok_or_else(|| DebridError::new(svc, DebridCode::Gone, None, None)),
+            Service::Premiumize if copy_id.starts_with("magnet:") => {
+                if let Some(link) = self.take_direct(key, copy_id, file) {
+                    return Ok(Link::Url(link));
+                }
+                let read_ms = self.now_ms();
+                let mut files = self.premiumize_direct(key, copy_id).await?;
+                let at = files.iter().position(|f| f.path == file.path && f.size == file.size)
+                    .ok_or_else(|| DebridError::new(svc, DebridCode::Gone, None, None))?;
+                // Files start in list order, so the ones after this one are asked for next.
+                let next = files.split_off(at + 1);
+                self.keep_direct(key, copy_id, read_ms, next);
+                Ok(Link::Url(files.swap_remove(at).link))
+            }
+            // The file list keeps ids, never links: ask for the link when the download needs it, so it is fresh.
+            Service::Premiumize => {
+                let reply = self.call(&premiumize::item_details(key.expose(), &file.id)).await?;
+                let item = premiumize::parse_item(&reply, &file.id, Some(file.size))?;
+                Ok(Link::Url(item.link))
+            }
         }
     }
 
@@ -632,19 +968,33 @@ impl Client {
     }
 
     /// Take the copy off the account. A copy that is already gone counts as removed.
-    pub async fn remove(&self, svc: Service, key: &Token, copy_id: &str) -> Result<(), DebridError> {
+    pub async fn remove(
+        &self, svc: Service, key: &Token, copy_id: &str, creator: Option<&str>, tokens: &Tokens,
+        current: &(dyn Fn() -> bool + Sync), allow_premiumize: impl FnOnce() -> bool,
+    ) -> Result<(), DebridError> {
         let num = || copy_id.parse::<i64>().map_err(|_| DebridError::new(svc, DebridCode::Gone, None, None));
         let r = match svc {
             Service::TorBox => {
                 let n = num()?;
-                self.call(&torbox::delete_torrent(key.expose(), n)).await.and_then(|r| torbox::parse_ok(&r))
+                self.call_if(&torbox::delete_torrent(key.expose(), n), current).await.and_then(|r| torbox::parse_ok(&r))
             }
             Service::AllDebrid => {
                 let n = num()?;
-                self.call(&alldebrid::delete_magnet(key.expose(), n)).await.and_then(|r| alldebrid::parse_ok(&r))
+                self.call_if(&alldebrid::delete_magnet(key.expose(), n), current).await.and_then(|r| alldebrid::parse_ok(&r))
             }
-            Service::RealDebrid => self.rd(key, |b| realdebrid::delete(b, copy_id), realdebrid::parse_ok).await,
-            Service::Offcloud => self.oc_call(offcloud::remove(key.expose(), copy_id), key).await.and_then(|r| offcloud::parse_ok(&r)),
+            Service::RealDebrid => self.rd_if(key, |b| realdebrid::delete(b, copy_id), realdebrid::parse_ok, current).await,
+            Service::Offcloud => self.oc_call_if(offcloud::remove(key.expose(), copy_id), key, current).await.and_then(|r| offcloud::parse_ok(&r)),
+            Service::Premiumize => {
+                // The mutable account label may come from a later sign-in. Only the create
+                // receipt and a fresh account/info answer for this exact key authorize removal.
+                let denied = || DebridError::new(svc, DebridCode::OtherAccount, None, None);
+                let owner = creator.ok_or_else(denied)?;
+                let account = self.account(svc, key).await.map_err(|_| denied())?;
+                if account.account_id != owner || !tokens.is_current(svc, key) {
+                    return Err(denied());
+                }
+                return self.premiumize_remove(key, copy_id, tokens, || current() && allow_premiumize()).await;
+            }
         };
         match r {
             Err(e) if e.code == DebridCode::Gone => Ok(()),
@@ -704,6 +1054,80 @@ mod tests {
     use super::fake::Fake;
     use super::*;
 
+    #[tokio::test]
+    async fn premiumize_retained_selection_blocks_removal_after_listing() {
+        let net = Arc::new(Fake::default());
+        let client = Client::new(net.clone());
+        let tokens = Tokens::default();
+        let svc = Service::Premiumize;
+        let key = tokens.activate(svc, "fixture");
+        net.on("premiumize.account", r#"{"status":"success","customer_id":"101"}"#);
+        net.on("premiumize.transfer_list", r#"{"status":"success","transfers":[{"id":"t","status":"finished","file_id":"x"}]}"#);
+        let selection_current = || net.count("premiumize.transfer_list") == 0;
+        let result = client.remove(svc, &key, "t", Some("101"), &tokens, &selection_current, || true).await;
+        assert_eq!(net.count("premiumize.transfer_list"), 1);
+        assert_eq!(net.count("premiumize.transfer_delete"), 0);
+        assert_eq!(result.unwrap_err().code, DebridCode::OtherAccount);
+    }
+
+    const PM_HIT: &str = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567";
+
+    fn pm_list(round: u32) -> String {
+        let files: Vec<_> = ["a", "b", "c"].iter().map(|p| serde_json::json!({
+            "path": p, "size": 3, "link": format!("https://cdn.example.test/{p}{round}")
+        })).collect();
+        serde_json::json!({ "status": "success", "content": files }).to_string()
+    }
+
+    async fn pm_link(c: &Client, key: &Token, path: &str) -> String {
+        let file = ServiceFile { id: path.into(), path: path.into(), size: 3 };
+        match c.link(Service::Premiumize, key, PM_HIT, &file).await.unwrap() {
+            Link::Url(u) => u.rsplit('/').next().unwrap().to_string(),
+            Link::Delayed(_) => panic!("Premiumize never delays a link"),
+        }
+    }
+
+    #[tokio::test]
+    async fn premiumize_first_links_come_from_the_list_already_read() {
+        let net = Arc::new(Fake::default());
+        let c = Client::new(net.clone());
+        let key = Token::new("fixture");
+        for round in 1..=4 {
+            net.on("premiumize.directdl", &pm_list(round));
+        }
+        c.status(Service::Premiumize, &key, PM_HIT).await.unwrap();
+        for (path, link) in [("a", "a1"), ("b", "b1"), ("c", "c1")] {
+            assert_eq!(pm_link(&c, &key, path).await, link);
+        }
+        assert_eq!(net.count("premiumize.directdl"), 1);
+        // A second request for a file means its link stopped working, so it gets a new one.
+        assert_eq!(pm_link(&c, &key, "a").await, "a2");
+        assert_eq!(net.count("premiumize.directdl"), 2);
+        // Another sign-in never gets a link that was read with the first one, not even with the same key text.
+        assert_eq!(pm_link(&c, &Token::new("fixture"), "b").await, "b3");
+        // A held link that waited too long is not used.
+        c.direct.lock().iter_mut().for_each(|d| d.read_ms = 0);
+        let c = Client { started: Instant::now() - Duration::from_millis(DIRECT_LINKS_MS), ..c };
+        assert_eq!(pm_link(&c, &key, "b").await, "b4");
+        assert_eq!(c.direct.lock().len(), 1);
+        c.forget_direct();
+        assert!(c.direct.lock().is_empty());
+    }
+
+    #[test]
+    fn premiumize_held_links_are_bounded() {
+        let c = Client::new(Arc::new(Fake::default()));
+        let key = Token::new("fixture");
+        let file = |i: usize| premiumize::Content { path: i.to_string(), size: 1, link: "https://cdn.example.test/x".into() };
+        for torrent in 0..DIRECT_LISTS + 2 {
+            c.keep_direct(&key, &format!("magnet:{torrent}"), 0, (0..DIRECT_LINKS + 5).map(file).collect());
+        }
+        let held = c.direct.lock();
+        assert_eq!(held.len(), DIRECT_LISTS);
+        assert!(held.iter().all(|d| d.files.len() == DIRECT_LINKS));
+        assert_eq!(held[0].magnet, "magnet:2", "the oldest go first");
+    }
+
     fn reply(status: u16, body: &str) -> Result<HttpReply, DebridError> {
         Ok(HttpReply { status, retry_after: None, body: body.to_string() })
     }
@@ -732,6 +1156,33 @@ mod tests {
         assert_eq!(net.key_in_url.lock()[..3], [false, true, false]);
     }
 
+    // A firewall's 401 page is not Offcloud refusing the header: the key must not follow in the address, and a create
+    // must not go out a second time.
+    #[tokio::test]
+    async fn offcloud_does_not_put_the_key_in_the_address_after_a_firewall_page() {
+        let net = Arc::new(Fake::default());
+        let c = Client::new(net.clone());
+        let key = Token::new("KEY-FIXTURE");
+        net.script.lock().entry("offcloud.account").or_default().extend([
+            reply(401, "<html>Checking your browser</html>"),
+            reply(200, r#"{"user_id":"u1","is_premium":true}"#),
+            reply(200, r#"{"user_id":"u1","is_premium":true}"#),
+        ]);
+        assert_eq!(c.account(Service::Offcloud, &key).await.unwrap_err().code, DebridCode::Unavailable);
+        assert_eq!(*net.key_in_url.lock(), vec![false]);
+        // A page in answer to the second form proves nothing about it either.
+        let net = Arc::new(Fake::default());
+        let c = Client::new(net.clone());
+        net.script.lock().entry("offcloud.account").or_default().extend([
+            reply(401, r#"{"error":"NOAUTH"}"#),
+            reply(403, "<html>Checking your browser</html>"),
+            reply(200, r#"{"user_id":"u1","is_premium":true}"#),
+        ]);
+        assert_eq!(c.account(Service::Offcloud, &key).await.unwrap_err().code, DebridCode::Unavailable);
+        assert!(c.account(Service::Offcloud, &key).await.is_ok());
+        assert_eq!(*net.key_in_url.lock(), vec![false, true, false]);
+    }
+
     // Two calls that both need a fresh Real-Debrid token share one refresh.
     #[tokio::test]
     async fn realdebrid_refreshes_once_for_calls_at_the_same_time() {
@@ -749,6 +1200,23 @@ mod tests {
         assert_eq!(c.rd_tokens_held(), 0);
     }
 
+    #[tokio::test]
+    async fn realdebrid_unconfirmed_rollback_keeps_the_creation_receipt() {
+        for allowed in [false, true] {
+            let net = Arc::new(Fake::default());
+            let client = Client::new(net.clone());
+            let key = Token::new("fixture");
+            net.script.lock().entry("realdebrid.add_magnet").or_default().push_back(reply(201, r#"{"id":"RDID1"}"#));
+            net.on("realdebrid.info", r#"{"id":"RDID1","status":"waiting_files_selection","files":[],"links":[]}"#);
+            net.script.lock().entry("realdebrid.select_files").or_default().push_back(reply(403, r#"{"error":"too_big","error_code":29}"#));
+            net.fail("realdebrid.delete", DebridError::unreachable(Service::RealDebrid));
+            let source = Source::Magnet("magnet:?xt=urn:btih:abc".into());
+            let result = client.add(Service::RealDebrid, &key, &source, "abc", false, &|| allowed, || true).await;
+            assert_eq!(net.count("realdebrid.delete"), usize::from(allowed));
+            assert_eq!(result.unwrap(), AddOutcome::Added(Copy { id: "RDID1".into(), ready: false, name: String::new(), size: 0 }));
+        }
+    }
+
     // A torrent Real-Debrid is still reading is asked about again, so a cached one is not taken for missing.
     #[tokio::test]
     async fn realdebrid_add_waits_out_magnet_conversion() {
@@ -761,7 +1229,7 @@ mod tests {
         net.on("realdebrid.info", r#"{"id":"RDID1","filename":"m","status":"waiting_files_selection","files":[{"id":1,"path":"/m.mkv","bytes":5,"selected":0}],"links":[]}"#);
         net.script.lock().entry("realdebrid.select_files").or_default().push_back(reply(204, ""));
         net.on("realdebrid.info", r#"{"id":"RDID1","filename":"m","bytes":5,"status":"downloaded","files":[{"id":1,"path":"/m.mkv","bytes":5,"selected":1}],"links":["https://real-debrid.com/d/A"]}"#);
-        let out = c.add(Service::RealDebrid, &key, &Source::Magnet("magnet:?xt=urn:btih:abc".into()), "abc", false).await.unwrap();
+        let out = c.add(Service::RealDebrid, &key, &Source::Magnet("magnet:?xt=urn:btih:abc".into()), "abc", false, &|| true, || true).await.unwrap();
         assert_eq!(out, AddOutcome::Added(Copy { id: "RDID1".into(), ready: true, name: "m".into(), size: 5 }));
         assert_eq!(net.count("realdebrid.info"), 4);
     }

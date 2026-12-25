@@ -1,6 +1,8 @@
 # Resume file writes
 
-A link download keeps a small resume file (`<name>.maglev-dl.json`, the sidecar) next to its part file, so it can go on from where it was after a restart. A running transfer writes it every 2 s. Writing it means a flush to the disk, which can take a long while on a busy phone, so the write runs with the download list unlocked and only its last step, the rename that puts it in place, takes the lock. Meanwhile you may pause the download, give it a new link, remove it, or Shut down Maglev, and each of those writes or deletes the sidecar itself. The model checks that the older periodic write never lands on top of what they did, and that a temp file left by Android closing Maglev mid-write doesn't stay in your download folder.
+A link download keeps a small resume file (`<name>.maglev-dl.json`, the sidecar) next to its part file, so it can go on from where it was after a restart. It says how many bytes are done, and a resume never fetches those again. A write to the part file first lands in the phone's memory; only a sync puts it on storage. So the resume file must never claim a byte that isn't synced yet: a power cut would lose the byte, and the finished file would have a hole nobody looks for.
+
+A running transfer syncs the part file and writes the resume file every 2 s. A sync can take a long while on a busy phone or a slow card, so it runs with the download list unlocked and only the last step, the rename that puts the resume file in place, takes the lock. A pause, a rule, a full disk and Shut down work the same way: under the lock they stop the transfer and note where it stood, so the row is paused at once, and the sync and the resume file follow. Meanwhile you may resume the download, give it a new link, remove it, or shut Maglev down, and Android may close Maglev or the battery may run out. The model checks that no position is ever saved before its bytes, that an older write never lands on top of a newer one, and that a temp file left by Android closing Maglev mid-write doesn't stay in your download folder.
 
 Check it:
 
@@ -10,28 +12,50 @@ node scripts/check-models.js specs/sidecar-flush
 
 ## States
 
-The periodic write of one running download. Every write or deletion of the sidecar under the lock bumps the download's count; the rename happens only when the count is still the one the write read.
+The periodic write of one running download. Every step you take on the download bumps its count under the lock; the rename happens only when the count is still the one the write read.
 
 ```mermaid
 stateDiagram-v2
   state "Waiting 2 s" as Idle
   state "Count read" as Ticketed
-  state "Temp file written and flushed" as Staged
+  state "Part file synced, temp file written and flushed" as Staged
   state "Temp file left in the folder" as Left
   [*] --> Idle
   Idle --> Ticketed: the transfer reads the count
-  Ticketed --> Staged: it writes the positions to a temp file
+  Ticketed --> Staged: it syncs the part file and writes the positions to a temp file
+  Ticketed --> Idle: the sync failed: nothing is written, the older resume file stays
   Staged --> Idle: same count, still listed: the temp file is renamed into place
   Staged --> Idle: you paused, gave a new link, removed it or shut down: the temp file is deleted
-  Staged --> Left: Android closes Maglev
+  Staged --> Left: Android closes Maglev, or the power goes
   Left --> [*]: the next start deletes it once it is 5 minutes old
 ```
+
+The place where a pause, a rule, a full disk or Shut down stopped the transfer.
+
+```mermaid
+stateDiagram-v2
+  state "Place noted, the row is paused" as Noted
+  state "Part file synced, temp file written and flushed" as Synced
+  state "Saved: a resume goes on from here" as Saved
+  state "Dropped: the older resume file stays" as Dropped
+  [*] --> Noted: the transfer is stopped, under the lock
+  Noted --> Synced: list unlocked
+  Synced --> Saved: the note is still there: the temp file is renamed into place
+  Noted --> Dropped: you removed it, gave a new link or started over, the sync failed, or Shut down waited 5 s
+  Synced --> Dropped: the same
+  Saved --> [*]
+  Dropped --> [*]
+```
+
+A resumed transfer saves a note that is still open before it reads the resume file, so tapping Resume at once costs no bytes.
 
 ## Rules
 
 | Rule | In plain words |
 |---|---|
-| `NoStaleSidecar` | The resume file in place is never older than the newest one a pause, a new link, a resume or Shut down wrote. |
+| `SavedIsOnStorage` | A saved position never covers bytes that are not on storage. |
+| `NoHole` | A saved position never covers bytes the part file doesn't hold, not even after a power cut. |
+| `NoStaleSidecar` | The resume file in place never claims less than the newest one a pause, a new link or Shut down put there. |
 | `RemovedStaysGone` | A removed download's resume file never comes back. |
 | `NoTempSurvivesSweep` | Right after a start, no temp file old enough to sweep is left in the download folder. |
 | `TypeOK` | Every variable holds the kind of value its comment promises. |
@@ -40,9 +64,12 @@ stateDiagram-v2
 
 | Design | What it did | Result |
 |---|---|---|
-| `SidecarFlush.cfg` | Every write or deletion of the sidecar under the lock bumps the count, Shut down included. The start sweeps `*.maglev-dl.json.<process>.<count>.tmp` files older than 5 minutes in every download folder. | All rules hold in all 4,019 reachable states. |
-| `ShutdownNoBump.cfg` | Shut down writes the sidecar through a plain update and leaves the count alone. | `NoStaleSidecar` breaks in 4 steps: the transfer reads the count, writes and flushes its temp file, you shut down (a newer sidecar is written), and the rename puts the older positions over it. |
+| `SidecarFlush.cfg` | A stop is noted under the lock; the part file is synced and then the resume file lands, with the list unlocked. Every step bumps the count, Shut down included. The start sweeps `*.maglev-dl.json.<process>.<count>.tmp` files older than 5 minutes in every download folder. | All rules hold in all 82,430 reachable states. |
+| `PauseNoSync.cfg` | A pause and Shut down write the resume file at once, under the lock, and sync nothing. This was the design up to 1.7. | `SavedIsOnStorage` breaks in 2 steps: bytes are written, you pause. |
+| `PowerCutHole.cfg` | The same design, checked for the damage only. | `NoHole` breaks in 3 steps: bytes are written, you pause, the power goes. The resume file claims bytes that are gone. |
+| `ShutdownNoBump.cfg` | Shut down leaves the count alone. | `NoStaleSidecar` breaks in 7 steps: the transfer reads the count and stages its write, more bytes arrive, you shut down, the stop is synced and lands, and the transfer's rename puts the older position over it. |
 | `NoStartSweep.cfg` | The start sweeps only Maglev's own data folder. | `NoTempSurvivesSweep` breaks in 5 steps: the transfer reads the count, writes its temp file, Android closes Maglev, minutes pass, and Maglev starts with the temp file still in your folder. |
+| `SyncErrorDropped.cfg` | The 2 s write ignores a failed sync of the part file and saves the position anyway. | `SavedIsOnStorage` breaks in 4 steps: bytes are written, the transfer reads the count, the sync fails, and the rename puts the new position in place. |
 
 ## Shut down and a file that ends at that moment
 
@@ -74,20 +101,33 @@ One action is one stretch of code under the download list's lock (`Downloads::in
 
 | Action | Code |
 |---|---|
+| `TransferWritesBytes` | the writes to the part file in `native/maglev-core/src/http_dl/driver/transfer.rs` and `segments.rs` |
 | `TransferTakesTicket` | `native/maglev-core/src/http_dl/driver/dispatch.rs` `side_ticket`, called by `flush_side` (`transfer.rs`), `flush_parts` and `fall_back_as` (`segments.rs`), and `flush_stream_side` (`stream_run.rs`) |
 | `TransferStagesWrite` | the same flushers inside `block_in_place`: the positions' snapshot, `sync_data`, then `Sidecar::stage` (`sidecar.rs`) over `stage_atomic` (`meta.rs`) |
+| `TransferSyncFails` | the same flushers when `sync_data` fails: `flush_side` and `flush_parts` write nothing; `fall_back_as` cuts the older sidecar to its own contiguous prefix, so it claims no more than before |
 | `TransferCommitsWrite` | `dispatch.rs` `save_side`: the check and `Staged::commit` under the lock; a dropped `Staged` deletes its temp file (`meta.rs`) |
-| `YouPause`, `YouRemove`, `YouGiveNewLink` | `dispatch.rs` `dispatch_if` (bumps the count with `Live::sidecar_changed`, `driver.rs`); the sidecar is written by `write_record_sidecar` (`Effect::FlushSidecar`) or deleted by `delete_files` (`files.rs`); the new link's sidecar is written in `actions.rs` inside `dispatch_if` |
-| `YouResume` | `dispatch_if` for the event, then the transfer's first sidecar in `transfer.rs` through `update_side` |
-| `YouShutDown` | `actions.rs` `Downloads::shutdown`, through `update_side` |
+| `TransferStarts` | `dispatch.rs` `start_task`: the wait for `Live::turn` and `save_stop`; then `claim_part` (`publication.rs`) takes the position from the sidecar, and `prepare_part` (`transfer.rs`) or `choose_parts` (`segments.rs`) reads the sidecar |
+| `YouPause` | `dispatch.rs` `dispatch_if` (bumps the count with `Live::sidecar_changed`, `driver.rs`), then `note_stop` for `Effect::FlushSidecar`. A rule and a full disk take the same path |
+| `MaglevSyncsStop`, `MaglevLandsStop`, `MaglevGivesUpStop` | `dispatch.rs` `save_stop`: `sync_data` and `Sidecar::stage` with no lock (`stop_sidecar` saves nothing when another file has the part's name), then the check of `Live::stopped` and `Staged::commit` under it. Shut down gives up in `land_stops` (`actions.rs`). The look for the same file when a link is added (`download_conflict` in `duplicates.rs`) starts none of these: `await_stops` waits for them, for that download only and for 2 s at most, then reads the sidecar in place |
+| `YouRemove` | `dispatch_if`; the sidecar is deleted by `delete_files` (`files.rs`) and the note goes with the download's `Live` |
+| `YouGiveNewLink` | `actions.rs` `refresh_url`: the part file is synced once the overlap was read, then the new link's sidecar is written inside `dispatch_if` |
+| `YouGiveNewLinkUnsynced` | `refresh_url` when that sync fails: the sidecar in place is written again with the new link's validator and the positions it had |
+| `YouResume` | `dispatch_if` for the event; the note stays for `TransferStarts` |
+| `YouShutDown` | `actions.rs` `Downloads::shutdown`, then `land_stops` |
 | `MaglevStarts` | `manager.rs` `Downloads::build`: `restore`, then `sweep_sidecar_temps` over `sweep_stale_sidecar_tmp` (`sidecar.rs`) |
-| `AndroidKillsMaglev`, `MinutesPass` | Android and time. No Maglev code runs. |
+| `AndroidKillsMaglev`, `PowerIsCut`, `MinutesPass` | Android, the battery and time. No Maglev code runs. |
 
-The other steps that write or delete the sidecar under the lock outside the machine also bump the count (`update_side` or `Live::sidecar_changed`): Retry after the file changed and Download again (`actions.rs`), Start over on a held part (`existing_run.rs`), a stream whose playlist changed (`stream_run.rs`), a page instead of a file (`transfer.rs`), and the extension a nameless file takes (`transfer.rs` `name_from_content`, through `stage_name`). The model folds them into `YouGiveNewLink`: an event write under the lock.
+The other steps that write or delete the sidecar under the lock outside the machine also bump the count and drop an open note (`update_side`): Retry after the file changed and Download again (`actions.rs`), Start over on a held part (`existing_run.rs`), a page instead of a file and the transfer's first sidecar (`transfer.rs`). Start over with a new link drops it inside `dispatch_if`. So do a link check that found another file or another address (`before_new_facts` and `follow_link` in `duplicates.rs`) and a download that takes a free name because its part is gone or another file has its name (`claim_part` in `publication.rs`). The extension a nameless file takes (`transfer.rs` `name_from_content`, through `stage_name`) comes after the last byte, when no note is open. None of them saves a position that isn't in the sidecar already, so the model leaves them out.
+
+Three more writers save a position, each after its own sync and only with the count they read: `checkpoint_replacement` and the way back of `restart_whole` (`transfer.rs`, modelled in `specs/resume-body`), and `finish` (`transfer.rs`), which claims the whole file once every byte is in. They are `TransferTakesTicket`, `TransferStagesWrite` and `TransferCommitsWrite` again. When the sync fails, `finish` leaves the older sidecar, and a restart stops before it changes anything.
 
 ## What the model leaves out
 
 - More than one download. Each download's sidecar is its own file and its own count, so two downloads never meet in this model's rules.
-- What the positions are. A stamp stands for them: a bigger stamp means a later snapshot, which is all the rules compare.
+- Where in the file the bytes are. A count stands for them, for one connection and for several: a split download's sidecar holds one position per part, and one sync covers them all.
+- Video streams. A pause writes nothing for them: the sidecar of the last periodic write (`flush_stream_side`), which synced every track first, stands. After a failed sync that write leaves the older sidecar in place.
+- What a phone does after a failed sync. The model lets a later sync put every byte on storage; Android may instead have dropped the bytes of the failed one and report the next sync as fine.
+- Android writing the part file to storage by itself. That only makes more of it safe.
+- A rename the power cut undoes. The older sidecar is back then, and it claimed bytes that were synced before it.
 - The engine starting again in the same process after Shut down. The old flush then checks the old download list, whose count Shut down bumped, which is the `shutDown` state here.
-- A failed write or rename. Either leaves the sidecar in place as it was, and the temp file is deleted (`Staged`'s drop), so no rule can break through it.
+- A failed write or rename. Either leaves the sidecar in place as it was, and the temp file is deleted (`Staged`'s drop), so no rule can break through it. A failed sync is a step of its own: `TransferSyncFails`, `YouGiveNewLinkUnsynced`, or `MaglevGivesUpStop` for a stop.

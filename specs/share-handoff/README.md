@@ -91,7 +91,7 @@ The last two failures have the same cause. While the store and the start intent 
 
 ## What the model leaves out
 
-- A stored entry older than ten minutes is dropped (`ShareHandoff.MAX_AGE_MS`). The model has no clock.
+- A stored entry older than ten minutes is dropped (`ShareHandoff.MAX_AGE_MS`). While Maglev is already open the limit is one minute, except for a link the app saw while the downloader was still starting: that one waits for the start (`specs/startup-restore/LongStart.tla`). The model has no clock.
 - Before onboarding is done, start-up leaves the store alone and the main screens take it later.
 - Several `.torrent` files shared at once travel as one packed link. The model treats them as one link.
 - The trusted-link mark for video sites travels with the stored entry and is not modelled.

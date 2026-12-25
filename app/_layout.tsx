@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { View } from 'react-native';
 import { Stack, SplashScreen, usePathname } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
@@ -24,13 +24,14 @@ import { useVideoSiteRefresh } from '../components/transfers/useVideoSiteRefresh
 import { useSubtitleRequests } from '../components/subtitles/useSubtitleRequests';
 import { UiTraceHost } from '../components/debug/UiTraceHost';
 import { DebugActionHost } from '../components/debug/DebugActionHost';
+import { EmptyBlock, Screen } from '../components/ui';
+import { empty, RESTART_MAGLEV } from '../constants/copy';
+import { restartStalledStart } from '../modules/maglev-engine/src/MaglevBrowser';
+import EngineErrorScreen from './engine-error';
 
-// The star prompt is the only host the first screen does not need, so its code loads after the first frame (see
-// AfterFirstPaint). ShareHandoff and HighlightSheet stay eager: a share left for the running app must be taken
-// even if the activity starts hidden (frames and timers pause there), and HighlightSheet must be listening before
-// ShareHandoff takes a waiting link. (The subtitle and video-site runners stay eager too: the first screen imports
-// the same modules for its cards, so deferring them saves nothing.)
-const StarPrompt = lazyHost(() => import('../components/StarPrompt'), 'StarPrompt');
+// Load reminder sync after the first frame. ShareHandoff listens for direct URLs while the engine
+// starts. HighlightSheet mounts first so it can observe a stored link being taken.
+const NewsSync = lazyHost(() => import('../components/NewsSync'), 'NewsSync');
 
 // Record uncaught JS errors on this phone, then let React Native handle them as before.
 installGlobalHandler();
@@ -47,15 +48,20 @@ export const unstable_settings = { anchor: '(tabs)' };
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
-/** Safety net: if init never settles, stop waiting on the splash and show the engine error. */
+/** Reveal a waiting screen when startup outlasts the splash. */
 const ENGINE_RESOLVE_TIMEOUT_MS = 15000;
+
+/**
+ * When a start counts as stuck and a restart is offered. Loading a long list on a slow phone can outlast the splash by
+ * a lot and still finish, so this is well past that. The start is never given up on: a late one still opens the app.
+ */
+const ENGINE_STUCK_MS = 60000;
 
 /**
  * Screens a launch link can open that call the engine as soon as they mount (a shared magnet or
  * .torrent, a shared web link, a notification's torrent, the Quick card's or the queue notification's choose-videos). Launched straight into one of these, the
- * app waits for the engine as before instead of painting the cached shell, so the link is handled
- * once the engine can answer rather than failing with "Engine not started" (the bridge does not
- * queue calls made before start).
+ * route stays in the navigator while its screen waits for the engine. This also applies to links
+ * that arrive while Transfers is showing the saved list.
  */
 const ENGINE_FIRST_ROUTE = /^\/(add-torrent|add-links|add-download|download-options|choose-videos|torrent\/|download\/)/;
 
@@ -87,23 +93,44 @@ function AppNavigation() {
   const { settings } = useSettings();
   const { engineStatus, hasCachedList } = useEngineStatus();
   const [timedOut, setTimedOut] = useState(false);
-  // Decided once, from the route the app was launched into: a later link must never unmount the shell.
+  const [stuck, setStuck] = useState(false);
+  const [restartFailed, setRestartFailed] = useState(false);
   const pathname = usePathname();
   useEffect(() => setCurrentRoute(pathname ?? ''), [pathname]);
-  const [launchNeedsEngine] = useState(() => ENGINE_FIRST_ROUTE.test(pathname ?? ''));
 
   // The bridge reports 'starting' until init settles to 'ready' or 'unavailable'.
   const starting = engineStatus.kind === 'starting';
   // UI spec S10.3: an onboarded user with a saved list (even an empty one) sees it at once while the
   // engine starts; EngineProvider starts the engine right after that first frame.
-  const cachedBoot = starting && !timedOut && settings.onboarded && hasCachedList && !launchNeedsEngine;
-  const resolved = !starting || timedOut || cachedBoot;
+  const cachedBoot = starting && settings.onboarded && hasCachedList;
+  const cachedRouteVisible = cachedBoot && !ENGINE_FIRST_ROUTE.test(pathname ?? '');
+  const resolved = !starting || timedOut || cachedRouteVisible;
+  const unavailable = engineStatus.kind === 'unavailable';
+  const onboarding = !settings.onboarded;
+  const main = settings.onboarded;
 
   useEffect(() => {
-    if (!starting) return;
-    const t = setTimeout(() => setTimedOut(true), ENGINE_RESOLVE_TIMEOUT_MS);
-    return () => clearTimeout(t);
+    if (!starting) {
+      setTimedOut(false);
+      setStuck(false);
+      setRestartFailed(false);
+      return;
+    }
+    const wait = setTimeout(() => setTimedOut(true), ENGINE_RESOLVE_TIMEOUT_MS);
+    const long = setTimeout(() => setStuck(true), ENGINE_STUCK_MS);
+    return () => {
+      clearTimeout(wait);
+      clearTimeout(long);
+    };
   }, [starting]);
+
+  // A start that never answers holds the engine's lock, so asking it to start again would only wait behind it. A new
+  // process is the one way out. It comes back here only when Android refused the restart.
+  const restartStuck = useCallback(async () => {
+    if (!(await restartStalledStart())) setRestartFailed(true);
+  }, []);
+  // The saved list stays up during a stuck start, so the restart is offered over it.
+  const stuckStart = stuck && cachedRouteVisible ? { failed: restartFailed, onRestart: restartStuck } : undefined;
 
   useEffect(() => {
     if (resolved) SplashScreen.hideAsync().catch(() => {});
@@ -131,6 +158,7 @@ function AppNavigation() {
 
   // Push the saved schedule and feed rules to Kotlin once the engine is up.
   const engineReady = engineStatus.kind === 'ready';
+  const showTransferHosts = main && (cachedBoot || engineReady);
   useEffect(() => {
     if (!engineReady) return;
     void syncScheduleToNative();
@@ -153,12 +181,31 @@ function AppNavigation() {
     };
   }, [engineReady]);
 
-  // Native splash stays up (see preventAutoHideAsync); render the background only, no navigator, until resolved.
-  if (!resolved) return <View style={{ flex: 1, backgroundColor: colors.bg }} />;
-
-  const unavailable = engineStatus.kind === 'unavailable' || (starting && !cachedBoot);
-  const onboarding = !unavailable && !settings.onboarded;
-  const main = !unavailable && settings.onboarded;
+  // Gate the scene instead of removing its route. Expo keeps the original parameters and Back stack,
+  // including a one-shot share that already moved from the native store into navigation.
+  const renderScene = useCallback(({ route, children }: { route: { name: string }; children: React.ReactNode }) => {
+    if (unavailable) return <EngineErrorScreen />;
+    if (starting && (!cachedBoot || ENGINE_FIRST_ROUTE.test(`/${route.name}`))) {
+      if (!timedOut) return <View style={{ flex: 1, backgroundColor: colors.bg }} />;
+      return (
+        <Screen edges={['top', 'bottom', 'left', 'right']} testID={stuck ? 'engine-stuck' : 'engine-starting'}>
+          <View style={{ flex: 1, justifyContent: 'center' }} accessibilityLiveRegion="polite">
+            {stuck ? (
+              <EmptyBlock
+                icon="clock"
+                title={empty.engineStuck.title}
+                body={restartFailed ? empty.engineStuck.restartFailed : empty.engineStuck.body}
+                primary={{ label: RESTART_MAGLEV, onPress: restartStuck }}
+              />
+            ) : (
+              <EmptyBlock icon="clock" title={empty.engineStarting.title} body={empty.engineStarting.body} />
+            )}
+          </View>
+        </Screen>
+      );
+    }
+    return <>{children}</>;
+  }, [cachedBoot, colors.bg, restartFailed, restartStuck, starting, stuck, timedOut, unavailable]);
 
   return (
     <>
@@ -166,7 +213,7 @@ function AppNavigation() {
       <NavigationBarSync />
       <UiTraceHost />
       <DebugActionHost />
-      <Stack screenOptions={screenOptions}>
+      <Stack screenOptions={screenOptions} screenLayout={renderScene}>
         <Stack.Protected guard={unavailable}>
           <Stack.Screen name="engine-error" options={{ gestureEnabled: false, animation: 'none' }} />
         </Stack.Protected>
@@ -267,12 +314,12 @@ function AppNavigation() {
         </Stack.Protected>
       </Stack>
       <NavigationBarBackdrop />
-      {main ? <NoticeHost /> : null}
-      {main ? <VideoSiteRefresher /> : null}
-      {main ? <SubtitleRequestRunner /> : null}
+      {showTransferHosts ? <NoticeHost stuckStart={stuckStart} /> : null}
+      {showTransferHosts ? <VideoSiteRefresher /> : null}
+      {showTransferHosts ? <SubtitleRequestRunner /> : null}
       {main ? (
         <AfterFirstPaint>
-          <StarPrompt />
+          {showTransferHosts ? <NewsSync /> : null}
         </AfterFirstPaint>
       ) : null}
       {main ? <HighlightSheet /> : null}

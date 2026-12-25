@@ -37,6 +37,15 @@
         android:requestLegacyExternalStorage="true"
         tools:targetApi="q">
 
+        <receiver android:name=".news.NewsReceiver" android:exported="false" />
+        <activity
+            android:name=".news.NewsOpenActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <service
             android:name=".service.MaglevTorrentService"
             android:foregroundServiceType="dataSync|specialUse"

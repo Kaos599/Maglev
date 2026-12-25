@@ -69,6 +69,59 @@ async function main() {
   // ---- retention fold
   const old = { ...rec, id: 'old1', finishedAt: S(T0) - 800 * DAYMS / 1000, addedAt: S(T0) - 801 * DAYMS / 1000, sessionBytes: 500, size: 500, retries: 1, activeSecs: 20 };
   const old2 = { ...old, id: 'old2', retries: 0, finishedAt: old.finishedAt + 60 };
+  {
+    const local = fakeDb();
+    await Schema.migrate(local);
+    const history = Store.createStatsStore(local, () => ({ keepStats: true, mobileLimitMb: null }));
+    await history.recordFinished({ ...rec, via: 'link', name: 'example.mp4' }, 0);
+    check('a direct file is not evidence of video-page use', !(await history.hasVideoUse()));
+    await history.recordFinished({ ...old2, via: 'video', noSite: 1 }, 0);
+    check('private video use cannot suppress a reminder', !(await history.hasVideoUse()));
+    await history.foldOld(T0);
+    check('a private-only fold keeps Stats totals without contributing reminder history',
+      (await history.listMonthly())[0].finished === 1 && !(await history.hasVideoUse()));
+    await history.recordFinished({ ...old, via: 'video', noSite: 0 }, 0);
+    check('legacy video page suppresses a tip', await history.hasVideoUse());
+    await history.foldOld(T0);
+    check('public use survives folding into a month with private use', await history.hasVideoUse());
+    const backup = await history.exportSection();
+    await history.forget(null);
+    await history.importSection(backup, { now: T0, tz: 0 });
+    check('old monthly totals without privacy evidence are ignored', !(await history.hasVideoUse()));
+  }
+  // Run the picker submission, then mirror PlaylistQueue's noSite tag at the native boundary.
+  {
+    const picker = require('fs').readFileSync(require('path').join(__dirname, '../app/choose-videos.tsx'), 'utf8');
+    const start = picker.indexOf('const start = async () =>');
+    const submit = picker.slice(start, picker.indexOf("if (phase === 'reading')", start));
+    const { rememberSnapshots, deriveStats } = await import('../utils/stats/derive.ts');
+    const { newsHistory } = await import('../utils/news.ts');
+    const entry = { id: 'first', title: 'First', url: 'https://example.org/video' };
+    for (const privateOpen of [true, false]) {
+      let queue;
+      await require('vm').runInNewContext(submit + '\nstart()', {
+        privateOpen, startingRef: { current: false }, count: 1, entries: [entry], picked: new Set([entry.url]),
+        total: 1, title: 'Playlist', url: 'https://example.org/list', chosen: '720p', prefs: {}, C: { addLimit: 10 },
+        accountSite: null, setStarting() {}, setStartError() {}, haptic() {}, settleMorph() {}, router: { replace() {} },
+        maglevEngine: { videoQueueStart(spec) { queue = spec; return { ok: true, id: 'q' }; } },
+      });
+      const mode = privateOpen ? 'private' : 'ordinary';
+      check(mode + ' playlist sends the right privacy flag', queue.noSite === (privateOpen ? true : undefined));
+      const local = fakeDb();
+      await Schema.migrate(local);
+      const history = Store.createStatsStore(local, () => ({ keepStats: true, mobileLimitMb: null }));
+      const item = { ...old, kind: 'link', id: entry.id };
+      rememberSnapshots([], [{ id: item.id, pageUrl: queue.entries[0].url, stats: { via: 'video', noSite: queue.noSite === true } }]);
+      await history.recordFinished({ ...item, ...deriveStats(item, {}) }, 0);
+      check(mode + ' playlist Stats host', (await history.listRecords())[0].host === (privateOpen ? null : 'example.org'));
+      const used = async () => newsHistory(null, null, false, await history.hasVideoUse()).used;
+      const expected = privateOpen ? [] : ['video'];
+      check(mode + ' playlist reminder history before folding', eq(await used(), expected));
+      await history.foldOld(T0);
+      check(mode + ' playlist reminder history after folding', eq(await used(), expected));
+    }
+    rememberSnapshots([], []);
+  }
   await store.recordFinished(old, 0);
   await store.recordFinished(old2, 0);
   const folded = await store.foldOld(T0);

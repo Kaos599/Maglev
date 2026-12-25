@@ -25,6 +25,12 @@ class MaglevQuickShareModule : Module() {
             appContext.reactContext?.let { ShareHandoff.take(it, startUp) }
         }
 
+        // The app saw the entry but the downloader is still starting: it no longer goes stale while it waits.
+        Function("keepPendingShare") {
+            appContext.reactContext?.let { ShareHandoff.keep(it) }
+            true
+        }
+
         // Clears the entry without reading it (a newer link arrived another way). No trusted mark is recorded.
         Function("dropPendingShare") {
             appContext.reactContext?.let { ShareHandoff.drop(it) }

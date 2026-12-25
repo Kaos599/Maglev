@@ -16,7 +16,8 @@ Two restrictions are kept apart. `trackerOnly` keeps a torrent away from DHT, pe
   ordinary public torrent with neither restriction. A timeout cannot authorize public discovery.
 - Hold covers a verified file waiting for a folder. Run starts or resumes the torrent. Reopen covers a restart, a recheck
   and a move, which each give the torrent a new session record.
-- Cloud represents either a cache lookup or a remote add, including after restart.
+- Cloud represents any request to a cloud service for the torrent: a cache lookup, a remote add, a choice of more files or a
+  fresh link, including after restart. A saved job whose files are all here or on their way ends without one.
 - Import rejects a backup entry only when its magnet still carries the marker. Maglev's own export omits restricted
   transfers and never writes that marker. A backup from an earlier version can therefore hold private torrents that
   nothing identifies. The model treats those as ordinary magnets, because the app does: they use public discovery until

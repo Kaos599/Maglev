@@ -33,7 +33,7 @@ function renderPage({ slug, title, description, order, intro, related, entries }
 
   for (const item of entries) {
     const note = notes[item.code] || {};
-    lines.push(`<h3 id="${toAnchor(item.code)}">${escHtml(item.message || note.message || item.code)}</h3>`, '');
+    lines.push(`<h3 id="${toAnchor(item.anchor || item.code)}">${escHtml(item.message || note.message || item.code)}</h3>`, '');
     const meaning = note.meaning || item.meaning;
     const action = note.action || item.action;
     if (meaning) lines.push(meaning.trim(), '');
@@ -115,17 +115,23 @@ const debridCodes = [
 ok = renderPage({
   slug: 'debrid',
   title: 'Debrid error messages',
-  description: 'Fix error messages when sending torrents through TorBox, AllDebrid, Real-Debrid, or Offcloud, including API keys, expired plans, and failed jobs.',
+  description: 'Fix error messages when sending torrents through TorBox, AllDebrid, Real-Debrid, Offcloud, or Premiumize, including API keys, expired plans, and failed jobs.',
   order: 5,
-  intro: 'Messages shown when a debrid service stops or refuses a torrent. Every stopped job can fall back to downloading directly. The messages use TorBox as the example service; yours shows its own name.',
+  intro: 'Find the message Maglev showed when your service stopped or refused a torrent. Most examples use TorBox. Premiumize has its own messages for account limits and replies Maglev couldn\'t confirm.',
   related: 'Related: [Debrid services](/maglev/docs/guides/debrid)',
-  entries: debridCodes.map((code) => {
-    const copy = db.debridErrorCopy(code, 'torbox');
-    return {
-      code,
-      message: copy.title,
-      meaning: copy.body,
-    };
+  entries: debridCodes.flatMap((code) => {
+    const services = code === 'DEBRID_LIMIT' || code === 'DEBRID_UNKNOWN'
+      ? ['torbox', 'premiumize']
+      : ['torbox'];
+    return services.map((service) => {
+      const copy = db.debridErrorCopy(code, service);
+      return {
+        code,
+        anchor: service === 'torbox' ? code : `${code}_${service}`,
+        message: copy.title,
+        meaning: copy.body,
+      };
+    });
   }),
 }) && ok;
 

@@ -34,6 +34,8 @@ pub enum DebridCode {
     /// The torrent is no longer on the service.
     Gone,
     OtherAccount,
+    /// The job was saved without the account it was sent with, so nothing shows that it was this one.
+    AccountUnknown,
     /// The service answered in a way Maglev does not understand.
     Unknown,
     /// The magnet or torrent is not valid. Sent as the existing `INVALID_SOURCE` code.
@@ -65,6 +67,7 @@ impl DebridCode {
             DebridCode::NetworkRefused => "DEBRID_NETWORK_REFUSED",
             DebridCode::Gone => "DEBRID_GONE",
             DebridCode::OtherAccount => "DEBRID_OTHER_ACCOUNT",
+            DebridCode::AccountUnknown => "DEBRID_ACCOUNT_UNKNOWN",
             DebridCode::Unknown => "DEBRID_UNKNOWN",
             DebridCode::InvalidSource => "INVALID_SOURCE",
             DebridCode::AlreadyOnService | DebridCode::NotCached | DebridCode::AuthPending => return None,
@@ -89,6 +92,7 @@ impl DebridCode {
             DebridCode::NetworkRefused => format!("{n} doesn't allow this network"),
             DebridCode::Gone => format!("This torrent is no longer on {n}"),
             DebridCode::OtherAccount => format!("This was sent with another {n} account"),
+            DebridCode::AccountUnknown => format!("Maglev can't tell which {n} account this was sent with"),
             DebridCode::Unknown => format!("{n} answered in a way Maglev doesn't understand"),
             DebridCode::InvalidSource => "This magnet link isn't valid".to_string(),
             DebridCode::AlreadyOnService => format!("This torrent is already on {n}"),
@@ -142,6 +146,12 @@ impl DebridError {
         DebridError::new(service, DebridCode::Unavailable, None, None)
     }
 
+    /// The answer came from something between Maglev and the service (a firewall's page, a network's own sign-in page),
+    /// see `HttpReply::not_json`. No answer at all, a rate limit or a 5xx is the service being away instead.
+    pub fn is_from_between(&self) -> bool {
+        self.code == DebridCode::Unavailable && self.service_code.is_none() && self.http_status.is_some_and(|s| s < 500 && s != 429)
+    }
+
     /// The service looked at the request and said no for good: trying the same thing again will not change the answer.
     /// A rejected key, a busy service and an answer Maglev could not read are not refusals.
     pub fn refuses_add(&self) -> bool {
@@ -179,6 +189,55 @@ mod tests {
         assert_eq!(DebridCode::PlanNoApps.title(Service::TorBox), "Your TorBox plan can't be used from apps");
         assert_eq!(DebridCode::TooLarge.title(Service::TorBox), "Too big for your TorBox plan");
         assert_eq!(DebridCode::NetworkRefused.title(Service::AllDebrid), "AllDebrid doesn't allow this network");
+    }
+
+    fn reply(status: u16, body: &str) -> super::super::http::HttpReply {
+        super::super::http::HttpReply { status, retry_after: None, body: body.to_string() }
+    }
+
+    const PAGE: &str = "<!doctype html><title>Checking your browser</title>";
+
+    // A firewall, a captcha page or a network's sign-in page answers in the service's place. It knows nothing about the
+    // key, so the key stays and the call is made again later.
+    #[test]
+    fn a_page_in_the_services_place_says_nothing_about_the_key() {
+        use super::super::{alldebrid, offcloud, premiumize, realdebrid, torbox};
+        type Read = fn(&super::super::http::HttpReply) -> DebridError;
+        let services: [(&str, Read); 5] = [
+            ("torbox", |r| torbox::parse_account(r).unwrap_err()),
+            ("alldebrid", |r| alldebrid::parse_account(r).unwrap_err()),
+            ("realdebrid", |r| realdebrid::parse_account(r).unwrap_err()),
+            ("offcloud", |r| offcloud::parse_account(r).unwrap_err()),
+            ("premiumize", |r| premiumize::parse_account(r, 0).unwrap_err()),
+        ];
+        for (name, read) in services {
+            for status in [200, 302, 400, 401, 403, 404, 503] {
+                assert_eq!(read(&reply(status, PAGE)).code, DebridCode::Unavailable, "{name} {status}");
+            }
+            // The service's own bare 401 is still a refused key.
+            assert_eq!(read(&reply(401, "")).code, DebridCode::SignIn, "{name}");
+        }
+        assert_eq!(offcloud::parse_account(&reply(403, "")).unwrap_err().code, DebridCode::Unavailable);
+    }
+
+    // The same page while the user signs in: the code has not expired and nothing was refused, so the sheet says it
+    // can't reach the service and asks again.
+    #[test]
+    fn a_page_in_the_services_place_does_not_end_a_sign_in() {
+        use super::super::{alldebrid, realdebrid, torbox};
+        for status in [200, 401, 403, 404] {
+            let r = reply(status, PAGE);
+            let codes = [
+                torbox::parse_device_start(&r).unwrap_err().code,
+                torbox::parse_device_token(&r).unwrap_err().code,
+                alldebrid::parse_pin_get(&r).unwrap_err().code,
+                alldebrid::parse_pin_check(&r).unwrap_err().code,
+                realdebrid::parse_device_code(&r).unwrap_err().code,
+                realdebrid::parse_credentials(&r).map(|c| format!("{c:?}")).unwrap_err().code,
+                realdebrid::parse_token(&r).unwrap_err().code,
+            ];
+            assert_eq!(codes, [DebridCode::Unavailable; 7], "{status}");
+        }
     }
 
     #[test]

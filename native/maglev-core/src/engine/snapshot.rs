@@ -217,13 +217,41 @@ impl MaglevEngine {
     }
 
     pub(super) fn pending_snapshot(&self, id: &str, m: &TorrentMeta, p: &PendingAdd) -> Snapshot {
+        self.inactive_snapshot(
+            id, m, p.name.clone().unwrap_or_else(|| "Getting torrent info".to_string()),
+            p.output_folder.clone().unwrap_or_else(|| self.default_dir.to_string_lossy().into_owned()),
+            p.total_bytes, p.error.clone(),
+        )
+    }
+
+    fn deferred_snapshot(&self, id: &str, m: Option<&TorrentMeta>, folder: &std::path::Path) -> Snapshot {
+        let m = m.cloned().unwrap_or_default();
+        let name = m.pending.as_ref().and_then(|p| p.name.clone())
+            .or_else(|| folder.file_name().and_then(|s| s.to_str()).map(|s| format!("Torrent in {s}")))
+            .unwrap_or_else(|| "Saved torrent".into());
+        let error = ErrorInfo {
+            code: ErrorCode::MetadataTimeout,
+            message: "Couldn’t load this torrent. Retry or open its .torrent file.".into(),
+        };
+        let mut row = self.inactive_snapshot(id, &m, name, folder.to_string_lossy().into_owned(), 0, Some(error));
+        row.state = TorrentState::Error;
+        // Only a loaded torrent can say it may be shared.
+        row.private_discovery = true;
+        row.taking_over = false;
+        row
+    }
+
+    fn inactive_snapshot(
+        &self, id: &str, m: &TorrentMeta, name: String, output_folder: String,
+        total_bytes: u64, error: Option<ErrorInfo>,
+    ) -> Snapshot {
         let (down_limit_bps, up_limit_bps) = self.limit_pair(id);
         // A magnet that gave up shows as PAUSED with `no_peers`, one the user paused as PAUSED with `user`,
         // and one that still looks as INITIALIZING.
         let (state, paused_by, resolving) = pending_view(
             m.health.as_deref(),
             m.paused_by.as_deref(),
-            p.error.is_some(),
+            error.is_some(),
             m.resolving_since_ms,
             now_ms(),
         );
@@ -233,15 +261,12 @@ impl MaglevEngine {
         let (state, paused_by) = if taking_over { (TorrentState::Checking, None) } else { (state, paused_by) };
         Snapshot {
             id: id.to_string(),
-            name: p
-                .name
-                .clone()
-                .unwrap_or_else(|| "Getting torrent info".to_string()),
+            name,
             state,
             paused_by,
             finished: false,
-            progress_bytes: if taking_over { self.take_over_at(id).min(p.total_bytes) } else { 0 },
-            total_bytes: p.total_bytes,
+            progress_bytes: if taking_over { self.take_over_at(id).min(total_bytes) } else { 0 },
+            total_bytes,
             held_bytes: 0,
             uploaded_bytes: 0,
             down_bps: 0,
@@ -256,11 +281,8 @@ impl MaglevEngine {
             ratio: 0.0,
             seeding_secs: 0,
             added_at: m.added_at,
-            output_folder: p
-                .output_folder
-                .clone()
-                .unwrap_or_else(|| self.default_dir.to_string_lossy().into_owned()),
-            error: p.error.clone(),
+            output_folder,
+            error,
             down_limit_bps,
             up_limit_bps,
             stop_when_done: m.stop_when_done,
@@ -301,23 +323,61 @@ impl MaglevEngine {
         // it waits for `meta`, so reading the jobs under `meta` would deadlock against it.
         let debrid_jobs = self.debrid.snapshots(debrid_now_ms());
         let debrid_accounts = self.debrid.account_states();
-        let handles = self.handles();
         let meta = self.meta.lock();
+        let (handles, deferred) = self.session.with_torrent_list(|handles, deferred| {
+            // Sample stats before a detached handle can lose its state.
+            let rows = handles.map(|h| (h.clone(), h.stats())).collect::<Vec<_>>();
+            (rows, deferred)
+        });
         let now = now_secs();
         let mut seen: HashSet<String> = HashSet::new();
         let mut out: Vec<Snapshot> = Vec::with_capacity(handles.len());
-        for h in &handles {
+        // A paused, provisional replacement can already be in the session.
+        // List the Recheck until it hands off, so Pause all sees the row even
+        // between handles and uses the same ID to write the user's pause.
+        for (id, folder, recheck) in &deferred {
+            let Some(view) = recheck else { continue };
+            if !self.admitting.lock().get(id).is_some_and(|count| *count > 0) {
+                continue;
+            }
+            let mut m = meta.get(id).cloned().unwrap_or_default();
+            if view.asked {
+                start_missing_recheck(&mut m);
+            }
+            settle_recheck(&mut m, false);
+            let name = view.name.clone().unwrap_or_else(|| "Saved torrent".into());
+            let mut row = self.inactive_snapshot(id, &m, name, folder.to_string_lossy().into_owned(), 0, None);
+            row.all_skipped = view.all_skipped;
+            // As in `deferred_snapshot`: only a loaded torrent can say it may be shared.
+            row.private_discovery = true;
+            row.taking_over = false;
+            row.state = if row.paused_by.is_some() || view.all_skipped {
+                TorrentState::Paused
+            } else {
+                TorrentState::Checking
+            };
+            out.push(row);
+            seen.insert(id.clone());
+        }
+        for (h, stats) in &handles {
             let id = h.info_hash().as_string();
-            let stats = h.stats();
+            if seen.contains(&id) || meta.get(&id).is_some_and(|m| m.host_ticket.is_some()) {
+                continue;
+            }
             let m = meta
                 .get(&id)
                 .cloned()
                 .unwrap_or_else(|| default_meta(h, now));
-            out.push(self.snapshot(&id, h, &m, &stats));
+            out.push(self.snapshot(&id, h, &m, stats));
             seen.insert(id);
         }
+        for (id, folder, _) in deferred {
+            if seen.insert(id.clone()) {
+                out.push(self.deferred_snapshot(&id, meta.get(&id), &folder));
+            }
+        }
         for (id, m) in meta.data.torrents.iter() {
-            if seen.contains(id) {
+            if m.host_ticket.is_some() || seen.contains(id) {
                 continue;
             }
             if let Some(p) = &m.pending {
@@ -350,6 +410,7 @@ impl MaglevEngine {
             "streaming": stream_active(),
             "downloads": downloads,
             "debrid_jobs": debrid_jobs,
+            "debrid_jobs_unread": self.debrid.unread(),
             "debrid_accounts": debrid_accounts,
         }))
     }
@@ -360,6 +421,16 @@ impl MaglevEngine {
             Some(h) => h,
             None => {
                 let meta = self.meta.lock();
+                if let Some((_, folder)) = self.session.deferred_folders().into_iter().find(|(key, _)| key == &id) {
+                    return Ok(Detail {
+                        snapshot: self.deferred_snapshot(&id, meta.get(&id), &folder),
+                        files: vec![],
+                        peers: vec![],
+                        trackers: vec![],
+                        piece_count: 0,
+                        piece_length: 0,
+                    });
+                }
                 let m = meta.get(&id).ok_or_else(EngineError::not_found)?;
                 let moving = self.moves.lock().get(&id).cloned();
                 if let Some(e) = moving {

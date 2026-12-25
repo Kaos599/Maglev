@@ -21,7 +21,7 @@ const ALLOW = {
   "feeds: Waiting to be added": "feed status, read-only",
   "updates: Updates": "info line shown when another app manages updates",
   "about: Release notes": "link to the What's new page, which is indexed there",
-  "debrid: DEBRID_NAMES[service]": "one row per service, each indexed by name (debrid-torbox, debrid-alldebrid, debrid-realdebrid, debrid-offcloud)",
+  "debrid: DEBRID_NAMES[service]": "one row per service, each indexed by name (debrid-torbox, debrid-alldebrid, debrid-realdebrid, debrid-offcloud, debrid-premiumize)",
   "debrid: DEBRID_NAMES[id]": "one row per connected service in the picker sheet, found through the Default for new torrents entry",
   // Per-item or computed titles (no fixed text to look up).
   "saved-folders: labels[i]": "one row per folder the person saved, named after the folder; the page itself is indexed as Saved folders",

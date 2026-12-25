@@ -52,7 +52,7 @@ Here is a link download from the Add screen. A torrent follows the same path wit
 | 8 | Kotlin → TS | `onTelemetry` carries the snapshots. In the background it fires at most every 5 s. | `MaglevNativeBridge.ts` `bind` |
 | 9 | TS | `EngineContext` smooths the speeds, merges in pending taps (a pause shows at once) and hands the list to the Transfers screen. | `context/EngineContext.tsx`, `utils/optimistic.ts` |
 | 10 | Rust | All bytes arrive. The machine goes `verifying` (checksum or joining video and audio), then `finished`. | `RS/http_dl/driver.rs`, `KT/MuxJobs.kt` |
-| 11 | Kotlin | On the finished edge: copy into a picked (SAF) folder when downloads are staged, ask the media scanner, post "Downloaded". For torrents this keys off `finished` going false → true, never the state name. | `EngineHost.detectCompletions` |
+| 11 | Kotlin | When a transfer finishes, copy staged files into the picked folder. Count a staged completion only after verified delivery or a move to the phone. Torrents use the `finished` flag. | `EngineHost.detectCompletions` |
 | 12 | Kotlin | With nothing left running or held by a rule, the service stops itself. | `EngineHost.driveService` |
 
 If a rule blocks a transfer partway (Wi-Fi lost with Wi-Fi only on), Kotlin calls `nativeSetTransfersAllowed(false, "wifi_only")`. Rust pauses what's running and tags it. When the rule clears, Rust resumes only the transfers carrying that tag; a transfer the user paused stays paused.
@@ -82,7 +82,9 @@ Settings flow one way: the settings screen writes the store, the store notifies 
 
 Android kills background apps. Maglev keeps transfers alive with a foreground service and brings them back when Android wins anyway.
 
-**When the service runs.** `EngineHost` decides from each poll. The service runs while anything is downloading, seeding, resolving, checking, streaming or held by a rule (so it can resume by itself). It stops when none is left. JS never starts or stops it.
+**Staged delivery after restart.** A finished transfer can still owe a copy. Headless startup counts that work before deciding to stop. Adding files to an already copied torrent keeps its destination and recorded names. Before changing the native selection, Kotlin records that the new selection still needs delivery. A worker with the old selection cannot clear that record. For staged links and torrents, queueing Saved keeps the pending record and the service alive. The poster retires the record after posting or deliberate suppression. A confirmed missing folder grant waits for a fresh pick without a retry timer. Sidecars wait for the recorded document or recovered phone path.
+
+**When the service runs.** `EngineHost` decides from each poll. The service runs while anything is downloading, seeding, resolving, checking, streaming, copying into a picked folder or held by a rule (so it can resume by itself). It stops when none is left. JS never starts or stops it.
 
 **Service type.** `specialUse` on API 34 and up, which has no 6-hour cap. `dataSync` below 34. The constant `USE_SPECIAL_USE_FGS` in `MaglevTorrentService.kt` switches a store build back to `dataSync`, where Android 15's time limit applies and `onTimeout` pauses everything with the `fgs_timeout` tag.
 
@@ -127,7 +129,7 @@ Only numbers the code enforces. `scripts/test-power-budget.js` checks the servic
 | Wi-Fi lock | Only below API 34 | `MaglevTorrentService.kt` |
 | Lock timeout | 15 min, refreshed every 10 min | `LOCK_TIMEOUT_MS`, `LOCK_REFRESH_MS` |
 | Notification updates | at most every 2 s | `NOTIFY_MIN_INTERVAL_MS` |
-| Rust runtime | one tokio runtime, 2 worker threads. The once-a-second governance pass and the file health scan run on its blocking pool, so their folder reads and disk flushes never hold a worker; a link download's resume file is flushed with the download list unlocked and only renamed under it | `RS/engine.rs`, `RS/engine/tick.rs` `off_workers`, `RS/http_dl/driver/dispatch.rs` `save_side` |
+| Rust runtime | one tokio runtime, 2 worker threads. The once-a-second governance pass and the file health scan run on its blocking pool, so their folder reads and disk flushes never hold a worker; a link download's part file is synced and its resume file flushed with the download list unlocked, on the blocking pool after a pause, and only the rename runs under the lock | `RS/engine.rs`, `RS/engine/tick.rs` `off_workers`, `RS/http_dl/driver/dispatch.rs` `save_side`, `save_stop` |
 | Live browser tabs | 3 live WebViews, 50 tabs; older ones sleep | `utils/browser/tabs.ts` `MAX_LIVE`, `MAX_TABS` |
 | Browser filter engine at start | Loaded at start only on a phone with a working WebView and at least 2.5 GB that Android doesn't call low-RAM (so not on 2 GB phones); otherwise when the browser first opens. There the daily list update runs only once the browser has loaded it. No WebView is created at start: only `CookieManager`, once, when the main thread is idle a moment after start (`WebViewSupport.warmWhenIdle`); anything that needs the WebView sooner asks for it itself. A phone with no working WebView keeps downloads, torrents and video links, without the browser ([engine-boundary](engine-boundary.md#phones-without-a-webview)). | `KT/browser/filters/FilterStore.kt` `warmAtStart`, `KT/browser/WebViewSupport.kt` |
 | Free-space reserve | The storage guard's line, 500 MiB to 1 GiB (2% of the volume), kept by the guard, by admission of new downloads and by the engine's resume admission; writes already under way keep a 200 MB floor; "tight" within 1 GB ([the rule](engine-boundary.md#free-space-and-admission)) | `components/transfers/freeSpace.ts`, `utils/admission.ts`, `KT/storage/Admission.kt`, `RS/http_dl/rules.rs` |

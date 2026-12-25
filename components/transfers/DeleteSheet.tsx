@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
+import { storageCopy } from '../../constants/copy';
 import { spacing } from '../../constants/theme';
 import { formatBytes } from '../../constants/format';
 import { haptic } from '../../constants/haptics';
@@ -49,11 +50,11 @@ export function DeleteSheet({ visible, count, bytes, onClose, onConfirm, note = 
         visible={visible}
         onClose={onClose}
         title={`Delete ${noun} and files?`}
-        subtitle={size ? `This permanently deletes ${size} from your device.` : 'This permanently deletes the downloaded files.'}
+        subtitle={`${size ? `This permanently deletes up to ${size} from your device.` : 'This permanently deletes the downloaded files.'} ${storageCopy.someMayStay}`}
       >
         <View style={styles.stack}>
           <ButtonPair>
-            <Button label={size ? `Delete ${size}` : 'Delete files'} variant="danger" icon="trash" fullWidth onPress={() => onConfirm(true)} />
+            <Button label="Delete files" variant="danger" icon="trash" fullWidth onPress={() => onConfirm(true)} />
             <Button label="Cancel" variant="ghost" fullWidth onPress={onClose} />
           </ButtonPair>
         </View>
