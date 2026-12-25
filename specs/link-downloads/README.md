@@ -80,6 +80,37 @@ Which key seals a link is a model of its own, `KeptKey.tla`. A Keystore key that
 | `KotlinGivesBack` | `KeptLinkStore.giveBackWaiting` → `EngineHost.giveKeptLink` → `refreshDownloadUrl` with `kept_link`; `driver/actions.rs` `refresh_url` refuses it unless `lost_kept_link` and the saved path, probes it like a pasted link to the same file, and checks both again inside the `dispatch_if` step that takes it (the model's one step). A refresh that fails for now (no network yet, Wi-Fi only on mobile data, a busy server) is given again after that download's backoff (`afterGiveBack`); any other answer settles it; the model's step is the one that succeeds |
 | `Write` | the transfer. The action that gave the link has saved its path; the step that starts the transfer is saved right after the start, or at the end of the rule pass that started it |
 
+### A site that stops the download for you (`PassedCheck.tla`)
+
+A site can stop a download to check for a person, to ask for a sign-in, or by sending a web page in place of the file. Maglev passes no check and signs in nowhere. The download waits with its bytes, and its page has **Open page** or **Sign in**: that opens the page it came from in Maglev's browser, you do what the site asks, and the waiting download goes on with the session the site gave you.
+
+- **When it asks**: when a page has loaded in that tab, Maglev reads the browser's session for the link's site. If it differs from the one the download last used, the same link is asked once with it. Rust claims the try, notes the session and counts it in one step under the download list's lock, before the network is asked, so two tabs or two page loads never try one session twice.
+- **When it stops**: after three tries without a new byte, or as soon as the page is closed. After three the download says the site still says no and offers only a new link. New bytes or a new link start the count again.
+- **What it never does**: it never writes after a file that isn't the same one (the size and ETag check is the one a pasted link gets), never drops saved bytes, and never sends a normal session with a download started in a private tab, nor takes a private tab's.
+- **A real web page** still ends as `NOT_A_FILE`: at once for a link you pasted, and for one the browser found as a file after the first try that gets the page with nothing saved.
+- **Naming the check** (`cf-mitigated: challenge`, or a known check page's marks) only picks the words and the button. The steps are the same for a plain refusal.
+
+| Rule | Meaning |
+|---|---|
+| `OneTryPerChange` | One session is tried once. |
+| `ThreeAtMost` | Three tries at most since the last saved byte or new link. |
+| `SessionsApart` | A normal session never goes with a private download, and a private tab starts no try. |
+| `ClosedPageWaits` | With the page closed nothing is tried. |
+| `RealPageEnds` | A link that is a web page, with nothing saved, ends once a session got the page. |
+| `BytesKept` | Saved bytes are never dropped, and another file is never written after them. |
+
+Designs tried: `CheckEveryLoad`, `CheckNoLimit`, `CheckPageEnds`, `CheckPageWaits`, `CheckAnyJar`, `CheckAsksClosed` and `CheckTakesAny` each break the rule their `.cfg` names.
+
+| Action | Code |
+|---|---|
+| `SiteStops`, `PageAnswers` | `driver/transfer.rs` `wait_for_you` and the probe arms (`ProbeFail::Check`, a page for a link the browser found); `driver/stream_run.rs` for a stream's playlist and pieces. `rec.wait_for` picks `SITE_CHECK` or `PAGE_INSTEAD` |
+| `YouOpenPage`, `YouClosePage` | `app/download/[id].tsx` opens the browser with `relink=<id>` and `session=1`; `components/browser/useSessionHandOff.ts` ends with the hand-off of `useRelinkHandOff.ts` |
+| `SessionChanges`, `AskBegins` | `useSessionHandOff.ts` after a page load, then `driver/session.rs` `claim_session`: still waiting, a changed session, under three tries, counted and saved |
+| `AskEnds` | `driver/actions.rs` `refresh_url_if` with `options.session`, then `driver/session.rs` `session_refused` for an answer that is not the file |
+| `Write` | `driver/session.rs` `session_worked`, when an answer with file bytes is taken |
+
+Left out: a cookie that changes by itself on every page can use up the three tries before you are done. The download then says so, and **Find it on the page** still works. A session kept only in page storage never reaches the download.
+
 ### The part file and its final name (`PartIdentity.tla`, `OlderPart.tla`, `PublishName.tla`)
 
 A download writes to a part file and takes its final name at the end. Two things about a phone's shared storage shape this. The device and inode numbers saved for the part file change when the phone restarts or a memory card is mounted again, though the file is the same. And shared storage has neither hard links nor a rename that refuses to replace, so a name can't be taken in one call.
