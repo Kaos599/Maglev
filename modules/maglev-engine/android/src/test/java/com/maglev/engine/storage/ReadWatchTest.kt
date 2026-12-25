@@ -2,6 +2,9 @@ package com.maglev.engine.storage
 
 import androidx.media3.common.C
 import androidx.media3.common.DataReader
+import androidx.media3.common.ParserException
+import androidx.media3.common.PlaybackException
+import androidx.media3.datasource.DataSourceException
 import androidx.media3.extractor.DefaultExtractorInput
 import androidx.media3.extractor.Extractor
 import androidx.media3.extractor.ExtractorInput
@@ -12,6 +15,7 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Test
 import java.io.EOFException
+import java.io.IOException
 
 /** A file that Media3 stopped reading early never counts as read to its end, whatever it reads after that. */
 class ReadWatchTest {
@@ -65,14 +69,33 @@ class ReadWatchTest {
         watch.check("cut short")
     }
 
-    /** The last sample of a file can be cut off. Such a file still plays, so it is joined as far as it goes. */
-    @Test fun otherReadErrorsStayTheEndOfTheFile() {
+    /** A bad block on an SD card. Everything behind it is missing, however near the end it is. */
+    @Test fun aPlaceTheStorageCannotReadIsNotTheEnd() {
         val watch = ReadWatch()
-        val file = watch.over(Steps(goOn, { throw EOFException() }))
-        val here = place()
+        val here = DefaultExtractorInput(
+            DataReader { _, _, _ -> throw DataSourceException(IOException("read failed: EIO"), PlaybackException.ERROR_CODE_IO_UNSPECIFIED) }, 0, 100,
+        )
+        val file = watch.over(Steps(goOn, { here.readFully(ByteArray(8), 0, 8); Extractor.RESULT_CONTINUE }, end))
         file.read(here, PositionHolder())
-        assertThrows(EOFException::class.java) { file.read(here, PositionHolder()) }
-        watch.check("cut short")
+        assertThrows(DataSourceException::class.java) { file.read(here, PositionHolder()) }
+        file.read(here, PositionHolder())
+        assertEquals("cut short", said(watch))
+    }
+
+    /** The last sample of a file can be cut off, or be no sample at all. Such a file still plays, so it is joined as far as it goes. */
+    @Test fun aFileThatEndsInTheMiddleOfASampleIsJoinedAsFarAsItGoes() {
+        val here = place()
+        val cutOff = { here.readFully(ByteArray(8), 0, 8); Extractor.RESULT_CONTINUE }
+        val garbage = { throw ParserException.createForMalformedContainer("not a sample", null) }
+        val endings: List<Pair<() -> Int, Class<out IOException>>> =
+            listOf(cutOff to EOFException::class.java, garbage to ParserException::class.java)
+        for ((last, error) in endings) {
+            val watch = ReadWatch()
+            val file = watch.over(Steps(goOn, last))
+            file.read(here, PositionHolder())
+            assertThrows(error) { file.read(here, PositionHolder()) }
+            watch.check("cut short")
+        }
     }
 
     @Test fun media3StillSeesTheRealExtractor() {

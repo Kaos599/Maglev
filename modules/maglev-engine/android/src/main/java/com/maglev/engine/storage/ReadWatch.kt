@@ -1,20 +1,24 @@
 package com.maglev.engine.storage
 
+import androidx.media3.common.ParserException
 import androidx.media3.extractor.Extractor
 import androidx.media3.extractor.ExtractorInput
 import androidx.media3.extractor.ExtractorOutput
 import androidx.media3.extractor.PositionHolder
 import androidx.media3.extractor.SniffFailure
+import java.io.EOFException
+import java.io.IOException
 
 /**
  * Notices that Media3 stopped reading a file before its end.
  *
- * `MediaExtractorCompat` treats whatever goes wrong while it reads samples as the end of the file, running out of memory too
- * (`MediaExtractorCompatInternal.advanceToSampleOrEndOfInput`, 1.11.1). Near the end of a long video that looks like a video
- * that is whole, so it would be saved cut short and its parts deleted. This stands between Media3 and the extractors
- * it reads with, and remembers. Ask [check] before the output counts as whole.
+ * `MediaExtractorCompat` treats whatever goes wrong while it reads samples as the end of the file, also memory that ran out
+ * and a place the storage can't read (`MediaExtractorCompatInternal.advanceToSampleOrEndOfInput`, 1.11.1). Near the end of a
+ * long video that looks like a video that is whole, so it would be saved cut short and its parts deleted. This stands
+ * between Media3 and the extractors it reads with, and remembers. Ask [check] before the output counts as whole.
  *
- * Other read errors stay the end of the file, as in Android's own extractor: a file whose last sample is cut off still plays.
+ * A file that ends in the middle of a sample (`EOFException`), or in bytes that are no sample (`ParserException`), was read as
+ * far as it goes, as with Android's own extractor. It still plays, so that stays the end of the file.
  */
 internal class ReadWatch {
     private var outOfMemory = false
@@ -41,6 +45,9 @@ internal class ReadWatch {
                 extractor.read(input, seekPosition)
             } catch (e: OutOfMemoryError) {
                 outOfMemory = true
+                throw e
+            } catch (e: IOException) {
+                if (e !is EOFException && e !is ParserException) stopped = true
                 throw e
             }
             if (result == Extractor.RESULT_SEEK) left = input
