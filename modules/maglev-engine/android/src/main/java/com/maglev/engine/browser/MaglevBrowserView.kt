@@ -353,7 +353,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     // Element hiding for this view. It reads the same switch the network check does (`blockingOn`), and the page the view shows.
     private val cosmetic = CosmeticBridge(
         page = {
-            val page = pageState
+            val page = askingPage()
             BridgePage(page.host, page.scheme, page.privatePage, ::loadingHosts, noPage = page.docUrl == null) { host -> blockingOn(host, page.exemptSite) }
         },
         // Never called for a private page.
@@ -1883,6 +1883,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         loadedOnce = false
         redirectInFlight = false
         navigationUrl = null
+        mainRequestUrl = null
         pageCallbacks.begin(null)
         history.clear()
         historyMode.clear()
@@ -3078,6 +3079,13 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         return true
     }
 
+    /** The page a question of a frame or a request that isn't the page's own is judged by. Any thread. */
+    private fun askingPage(): PageState {
+        val page = pageState
+        val url = mainRequestUrl ?: return page
+        return page.whileLoading(Uri.parse(url).host?.lowercase(), url)
+    }
+
     /** Where a main-frame load is going: the last address requested or redirected to, and the last one Maglev asked for. */
     private fun loadingHosts(): List<String> =
         listOfNotNull(mainRequestUrl, navigationUrl).mapNotNull { Uri.parse(FoundClassifier.navigationAddress(it)).host?.lowercase() }
@@ -3136,7 +3144,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                     mainRequests.consumeReload(navigation, url)
                 historyOwner = historyMode.owner
             }
-            val snap = pageState
+            val snap = if (visit != null) pageState else askingPage()
             val pageHost = snap.host
             if (visit != null) {
                 historyMode.request(url, request.method, historyOwner)
