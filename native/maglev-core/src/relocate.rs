@@ -1,10 +1,15 @@
 //! Moving a torrent's files to another folder.
 //!
 //! Path planning, progress math and the file operations live here and are unit tested on any host.
-//! The engine glue (pausing, forget + re-add, rollback of the torrent) is in `engine.rs`.
+//! The engine glue (pausing, forget + re-add, rollback of the torrent) is in `engine/storage.rs`.
+//!
+//! A move runs for minutes when it copies, and any other app can put a file at any name meanwhile. So nothing here replaces
+//! a file, and only a file this move made or placed itself is deleted or put back.
 
-use std::collections::BTreeSet;
-use std::io::{Read, Write};
+use std::collections::{BTreeSet, HashSet};
+use std::fs::{File, Metadata, OpenOptions};
+use std::io::{Error, ErrorKind, Read, Write};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -116,6 +121,9 @@ pub fn plan_moves(old_folder: &Path, new_folder: &Path, rels: &[PathBuf]) -> Vec
         .collect()
 }
 
+/// What a move says when the folder has a file of another owner at one of the names.
+pub const NAMES_TAKEN: &str = "That folder already has files with the same names";
+
 /// Maps a file system error to the code shown on the torrent. Uses Linux errno values, which Android shares.
 pub fn move_error(e: &std::io::Error) -> (ErrorCode, String) {
     match e.raw_os_error() {
@@ -135,7 +143,10 @@ pub fn move_error(e: &std::io::Error) -> (ErrorCode, String) {
         }
         _ => {}
     }
-    if e.kind() == std::io::ErrorKind::PermissionDenied {
+    if e.kind() == ErrorKind::AlreadyExists {
+        return (ErrorCode::Internal, NAMES_TAKEN.to_string());
+    }
+    if e.kind() == ErrorKind::PermissionDenied {
         return (
             ErrorCode::Permission,
             "Maglev can't write to that folder. Pick another folder and try again.".to_string(),
@@ -160,7 +171,7 @@ pub fn probe_writable(dir: &Path) -> std::io::Result<()> {
     }
     match std::fs::remove_file(&probe) {
         Ok(()) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
         Err(e) => Err(e),
     }
 }
@@ -209,98 +220,229 @@ pub fn resolve_type_subfolder_in(
     }
 }
 
-/// Copies `from` to `to` in `COPY_CHUNK` pieces, then fsyncs. A failed copy removes the partial target.
-pub fn copy_file_chunked(from: &Path, to: &Path, progress: &MoveProgress) -> std::io::Result<()> {
-    let result = (|| {
-        let mut src = std::fs::File::open(from)?;
-        let mut dst = std::fs::File::create(to)?;
+/// Which file has a name, and what it looked like.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Mark {
+    dev: u64,
+    ino: u64,
+    len: u64,
+    mtime: (i64, i64),
+}
+
+impl Mark {
+    fn of(m: &Metadata) -> Self {
+        Mark { dev: m.dev(), ino: m.ino(), len: m.len(), mtime: (m.mtime(), m.mtime_nsec()) }
+    }
+
+    /// What has this name itself, also when that is a link.
+    fn at(path: &Path) -> std::io::Result<Self> {
+        path.symlink_metadata().map(|m| Mark::of(&m))
+    }
+
+    /// The same file, whether or not somebody wrote into it since.
+    fn same_file(&self, other: &Mark) -> bool {
+        (self.dev, self.ino) == (other.dev, other.ino)
+    }
+}
+
+/// Whether anything has this name.
+pub fn is_taken(path: &Path) -> bool {
+    path.symlink_metadata().is_ok()
+}
+
+/// Copies `from` to `to` in `COPY_CHUNK` pieces, then syncs it. `to` has to be free: a file that is there stays as it is. A
+/// copy that fails deletes only the file it made.
+fn copy_new(from: &Path, to: &Path, progress: &MoveProgress) -> std::io::Result<File> {
+    let mut src = File::open(from)?;
+    let mut dst = OpenOptions::new().write(true).create_new(true).open(to)?;
+    let copied = (|| -> std::io::Result<()> {
         let mut buf = vec![0u8; COPY_CHUNK];
+        let mut all = 0;
         loop {
             let n = src.read(&mut buf)?;
             if n == 0 {
                 break;
             }
             dst.write_all(&buf[..n])?;
+            all += n as u64;
             progress.add(n as u64);
         }
-        dst.sync_all()
+        dst.sync_all()?;
+        if dst.metadata()?.len() != all {
+            return Err(Error::other("the copy is not whole"));
+        }
+        Ok(())
     })();
-    if result.is_err() {
-        let _ = std::fs::remove_file(to);
+    if let Err(e) = copied {
+        // Another file can have the name by now.
+        let made = dst.metadata().map(|m| Mark::of(&m));
+        if made.is_ok_and(|made| Mark::at(to).is_ok_and(|now| now.same_file(&made))) {
+            let _ = std::fs::remove_file(to);
+        }
+        return Err(e);
     }
-    result
+    Ok(dst)
 }
 
-/// Renames `from` to `to`. If the rename fails (for example across volumes, EXDEV), the file is
-/// copied in chunks, fsynced, and the source is removed. Creates the target's parent folder.
+pub fn copy_file_chunked(from: &Path, to: &Path, progress: &MoveProgress) -> std::io::Result<()> {
+    copy_new(from, to, progress).map(|_| ())
+}
+
+/// A file as this move left it at its new name.
+#[derive(Debug)]
+pub struct Placed {
+    mark: Mark,
+    /// Kept open, because a FAT card can give a file another inode number once nobody has it open.
+    _open: Option<File>,
+}
+
+/// Copies `from` to `to` and leaves `from` where it is. The mark of `from` comes back too, as it was before the copy.
+fn copy_beside(from: &Path, to: &Path, progress: &MoveProgress) -> std::io::Result<(Placed, Mark)> {
+    if let Some(parent) = to.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let read = Mark::of(&std::fs::metadata(from)?);
+    let copy = copy_new(from, to, progress)?;
+    let mark = Mark::of(&copy.metadata()?);
+    Ok((Placed { mark, _open: Some(copy) }, read))
+}
+
+/// Deletes the copy at `to` while it is still the one that was made, and `from` still the file it was made from. In any
+/// other case it may be the last whole copy, or somebody else's file, and stays.
+fn drop_copy(from: &Path, read: &Mark, to: &Path, made: &Mark) -> std::io::Result<()> {
+    let there = std::fs::metadata(from).is_ok_and(|m| Mark::of(&m) == *read);
+    if !there || Mark::at(to)? != *made {
+        return Err(Error::other("the files changed, so the copy stays"));
+    }
+    std::fs::remove_file(to)
+}
+
+/// Renames `from` to `to`, which has to be free. If the rename fails (for example across volumes, EXDEV), the file is
+/// copied in chunks and synced, and the source is removed when it is still the file that was read. Creates the target's
+/// parent folder. `rename` must fail with `AlreadyExists` when `to` is taken.
 pub fn move_file_with(
     from: &Path,
     to: &Path,
     progress: &MoveProgress,
     rename: impl Fn(&Path, &Path) -> std::io::Result<()>,
-) -> std::io::Result<()> {
+) -> std::io::Result<Placed> {
     if let Some(parent) = to.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let len = std::fs::metadata(from)?.len();
+    let (mark, open) = (Mark::at(from)?, File::open(from).ok());
     match rename(from, to) {
         Ok(()) => {
-            progress.add(len);
-            Ok(())
+            progress.add(mark.len);
+            return Ok(Placed { mark, _open: open });
         }
-        Err(_) => {
-            copy_file_chunked(from, to, progress)?;
-            if let Err(e) = std::fs::remove_file(from) {
-                // Leave exactly one copy: the original.
-                let _ = std::fs::remove_file(to);
-                return Err(e);
-            }
-            Ok(())
-        }
+        Err(e) if e.kind() == ErrorKind::AlreadyExists => return Err(e),
+        Err(_) => {}
     }
+    // `open` stays until the end, so the source keeps its inode number while it is compared.
+    let (placed, read) = copy_beside(from, to, progress)?;
+    // The name of the copy has to be on the storage too. Not every storage can sync a folder.
+    if let Some(folder) = to.parent().and_then(|p| File::open(p).ok()) {
+        let _ = folder.sync_all();
+    }
+    let removed = std::fs::metadata(from).and_then(|m| {
+        if Mark::of(&m) != read {
+            return Err(Error::other("the file changed while it was copied"));
+        }
+        std::fs::remove_file(from)
+    });
+    if let Err(e) = removed {
+        if let Err(stays) = drop_copy(from, &read, to, &placed.mark) {
+            warn!("a copy stays: {stays}");
+        }
+        return Err(e);
+    }
+    Ok(placed)
 }
 
-pub fn move_file(from: &Path, to: &Path, progress: &MoveProgress) -> std::io::Result<()> {
-    move_file_with(from, to, progress, |a, b| std::fs::rename(a, b))
+/// Moves a file to a name that is free. Nothing that has the name, or comes to have it, is replaced.
+pub fn move_file(from: &Path, to: &Path, progress: &MoveProgress) -> std::io::Result<Placed> {
+    move_file_with(from, to, progress, crate::moves::rename_no_replace)
+}
+
+/// So many files of one move are kept open at most. An app may have only about a thousand open.
+const KEPT_OPEN: usize = 100;
+
+/// A file this move put at its new name. The way back touches it only while it is still that file.
+#[derive(Debug)]
+pub struct Moved {
+    file: FileMove,
+    placed: Placed,
+    /// The source, when it stayed where it was and this is a copy of it.
+    source: Option<Mark>,
+}
+
+impl Moved {
+    fn undo(&self, progress: &MoveProgress) -> std::io::Result<()> {
+        let FileMove { from, to, .. } = &self.file;
+        if let Some(source) = &self.source {
+            return drop_copy(from, source, to, &self.placed.mark);
+        }
+        if !Mark::at(to)?.same_file(&self.placed.mark) {
+            return Err(Error::other("another file has its name"));
+        }
+        move_file(to, from, progress).map(|_| ())
+    }
 }
 
 #[derive(Debug)]
 pub struct MoveFailure {
-    pub error: std::io::Error,
+    pub error: Error,
     /// Files already moved before the failure, in order. Pass to `rollback`.
-    pub done: Vec<FileMove>,
+    pub done: Vec<Moved>,
 }
 
-/// Moves every file whose source exists. A missing source is skipped (the file was never downloaded).
-/// Stops at the first error and reports what was already moved.
-pub fn execute_moves(
-    moves: &[FileMove],
-    progress: &MoveProgress,
-) -> Result<Vec<FileMove>, MoveFailure> {
-    let mut done: Vec<FileMove> = Vec::with_capacity(moves.len());
+/// Moves every file whose source exists, or copies it when the files must `stay` where they are. A missing source is
+/// skipped (the file was never downloaded). Stops at the first error and reports what was already moved.
+pub fn execute_moves(moves: &[FileMove], progress: &MoveProgress, stay: bool) -> Result<Vec<Moved>, MoveFailure> {
+    let mut done: Vec<Moved> = Vec::with_capacity(moves.len());
     for m in moves {
         if !m.from.is_file() {
             continue;
         }
-        match move_file(&m.from, &m.to, progress) {
-            Ok(()) => done.push(m.clone()),
+        let step = if stay {
+            copy_beside(&m.from, &m.to, progress).map(|(placed, read)| (placed, Some(read)))
+        } else {
+            move_file(&m.from, &m.to, progress).map(|placed| (placed, None))
+        };
+        match step {
+            Ok((mut placed, source)) => {
+                if done.len() >= KEPT_OPEN {
+                    placed._open = None;
+                }
+                done.push(Moved { file: m.clone(), placed, source });
+            }
             Err(error) => return Err(MoveFailure { error, done }),
         }
     }
     Ok(done)
 }
 
-/// Puts moved files back, last first. Returns how many could not be restored.
-pub fn rollback(done: &[FileMove]) -> usize {
+/// Whether a file turned up in the new folder at a name whose own file was not there to move. The torrent would take it for
+/// its own.
+pub fn turned_up(moves: &[FileMove], done: &[Moved]) -> bool {
+    let put: HashSet<&Path> = done.iter().map(|d| d.file.to.as_path()).collect();
+    moves.iter().any(|m| !put.contains(m.to.as_path()) && is_taken(&m.to))
+}
+
+/// Undoes what this move did, last first: moved files go back, copies go. Returns the moved files that couldn't go back.
+/// They stay whole at the new name. A file that came to have the old name is never replaced.
+pub fn rollback(done: &[Moved]) -> Vec<FileMove> {
     let scratch = MoveProgress::default();
-    let mut failed = 0;
-    for m in done.iter().rev() {
-        if let Err(e) = move_file(&m.to, &m.from, &scratch) {
-            warn!("could not move a file back: {e}");
-            failed += 1;
+    let mut stuck = Vec::new();
+    for d in done.iter().rev() {
+        if let Err(e) = d.undo(&scratch) {
+            warn!("could not undo the move of a file: {e}");
+            if d.source.is_none() {
+                stuck.push(d.file.clone());
+            }
         }
     }
-    failed
+    stuck
 }
 
 /// Every folder strictly below `base` that holds one of `rels`, deepest first.
@@ -500,12 +642,12 @@ mod tests {
         ];
         let plan = plan_moves(&old, &new, &rels);
         let p = MoveProgress::new(6);
-        let done = execute_moves(&plan, &p).unwrap();
+        let done = execute_moves(&plan, &p, false).unwrap();
         assert_eq!(done.len(), 2);
         assert!(new.join("sub/b.bin").exists() && !old.join("a.bin").exists());
         assert_eq!(p.fraction(), 1.0);
 
-        assert_eq!(rollback(&done), 0);
+        assert!(rollback(&done).is_empty());
         assert_eq!(std::fs::read(old.join("a.bin")).unwrap(), b"aaaa");
         assert_eq!(std::fs::read(old.join("sub/b.bin")).unwrap(), b"bb");
         assert!(!new.join("a.bin").exists());
@@ -534,11 +676,116 @@ mod tests {
             },
         ];
         let p = MoveProgress::new(4);
-        let fail = execute_moves(&plan, &p).unwrap_err();
+        let fail = execute_moves(&plan, &p, false).unwrap_err();
         assert_eq!(fail.done.len(), 1);
         assert!(old.join("b.bin").exists(), "the failing file stays where it was");
-        assert_eq!(rollback(&fail.done), 0);
+        assert!(rollback(&fail.done).is_empty());
         assert!(old.join("a.bin").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn plan(dir: &Path, names: &[&str]) -> Vec<FileMove> {
+        let rels: Vec<PathBuf> = names.iter().map(PathBuf::from).collect();
+        plan_moves(&dir.join("old"), &dir.join("new"), &rels)
+    }
+
+    fn other_volume(_: &Path, _: &Path) -> std::io::Result<()> {
+        Err(Error::from_raw_os_error(18))
+    }
+
+    #[test]
+    fn a_file_that_turned_up_is_never_replaced_or_deleted() {
+        let dir = temp_dir("taken");
+        let (from, to) = (dir.join("f.bin"), dir.join("new/f.bin"));
+        write(&from, b"ours");
+        write(&to, b"theirs");
+        let p = MoveProgress::default();
+        for e in [
+            move_file(&from, &to, &p).unwrap_err(),
+            move_file_with(&from, &to, &p, other_volume).unwrap_err(),
+            copy_file_chunked(&from, &to, &p).unwrap_err(),
+        ] {
+            assert_eq!(e.kind(), ErrorKind::AlreadyExists);
+            assert_eq!(move_error(&e).1, NAMES_TAKEN);
+        }
+        // A copy that can't even read its source has made nothing, so it has nothing to delete.
+        assert!(copy_file_chunked(&dir.join("gone.bin"), &to, &p).is_err());
+        assert_eq!(std::fs::read(&to).unwrap(), b"theirs");
+        assert_eq!(std::fs::read(&from).unwrap(), b"ours");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // Shared storage knows neither links nor rename flags on most phones.
+    #[test]
+    fn a_file_that_turned_up_stays_on_storage_without_rename_flags() {
+        let dir = temp_dir("taken-fuse");
+        let _limits = crate::moves::refusing::storage(&dir, 22, 1);
+        let (from, to) = (dir.join("f.bin"), dir.join("new/f.bin"));
+        write(&from, b"ours");
+        write(&to, b"theirs");
+        let p = MoveProgress::default();
+        assert_eq!(move_file(&from, &to, &p).unwrap_err().kind(), ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&to).unwrap(), b"theirs");
+        std::fs::remove_file(&to).unwrap();
+        move_file(&from, &to, &p).unwrap();
+        assert!(!from.exists() && std::fs::read(&to).unwrap() == b"ours");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failed_move_leaves_what_turned_up_in_both_folders() {
+        let dir = temp_dir("both");
+        for name in ["a", "b", "c"] {
+            write(&dir.join("old").join(name), name.as_bytes());
+        }
+        write(&dir.join("new/c"), b"theirs");
+        let moves = plan(&dir, &["a", "b", "c"]);
+        let fail = execute_moves(&moves, &MoveProgress::default(), false).unwrap_err();
+        assert_eq!((fail.error.kind(), fail.done.len()), (ErrorKind::AlreadyExists, 2));
+        // One comes to an old name, and one takes the place of a moved file.
+        write(&dir.join("old/a"), b"theirs");
+        write(&dir.join("another"), b"theirs");
+        std::fs::rename(dir.join("another"), dir.join("new/b")).unwrap();
+        let stuck: Vec<PathBuf> = rollback(&fail.done).into_iter().map(|m| m.rel).collect();
+        assert_eq!(stuck, [PathBuf::from("b"), PathBuf::from("a")]);
+        for theirs in ["old/a", "new/b", "new/c"] {
+            assert_eq!(std::fs::read(dir.join(theirs)).unwrap(), b"theirs", "{theirs}");
+        }
+        assert_eq!(std::fs::read(dir.join("new/a")).unwrap(), b"a", "whole at the new place");
+        assert_eq!(std::fs::read(dir.join("old/c")).unwrap(), b"c");
+        assert!(!dir.join("old/b").exists(), "nothing of theirs was moved");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn copies_go_only_while_the_files_they_were_made_from_are_there() {
+        let dir = temp_dir("copies");
+        for name in ["a", "b", "c", "d"] {
+            write(&dir.join("old").join(name), name.as_bytes());
+        }
+        let moves = plan(&dir, &["a", "b", "c", "d", "never-downloaded"]);
+        let done = execute_moves(&moves, &MoveProgress::default(), true).unwrap();
+        assert_eq!(done.len(), 4);
+        std::fs::remove_file(dir.join("old/b")).unwrap();
+        std::fs::write(dir.join("old/c"), b"changed").unwrap();
+        std::fs::write(dir.join("new/d"), b"theirs").unwrap();
+        assert!(rollback(&done).is_empty(), "no file has to go back");
+        assert!(!dir.join("new/a").exists() && dir.join("old/a").exists());
+        assert_eq!(std::fs::read(dir.join("new/b")).unwrap(), b"b", "the last whole copy");
+        assert_eq!(std::fs::read(dir.join("new/c")).unwrap(), b"c", "the last whole copy");
+        assert_eq!(std::fs::read(dir.join("new/d")).unwrap(), b"theirs");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_file_that_turned_up_for_a_missing_one_is_seen() {
+        let dir = temp_dir("turned-up");
+        write(&dir.join("old/a"), b"a");
+        let moves = plan(&dir, &["a", "missing"]);
+        let done = execute_moves(&moves, &MoveProgress::default(), false).unwrap();
+        assert!(!turned_up(&moves, &done));
+        write(&dir.join("new/missing"), b"theirs");
+        assert!(turned_up(&moves, &done));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

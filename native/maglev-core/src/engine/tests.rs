@@ -4250,6 +4250,7 @@ fn startup_restore_confirm_recheck_cleanup_respects_storage() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+mod move_files;
 mod recheck_publication;
 mod skipped_files;
 

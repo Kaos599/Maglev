@@ -1,7 +1,8 @@
 //! Moving a torrent's files to another folder.
 
-use super::move_on::{execute_copies, remove_copies};
 use super::*;
+use crate::relocate::{is_taken, turned_up, FileMove, Moved, NAMES_TAKEN};
+use crate::takeover::{claim, claim_key, Claim};
 
 impl MaglevEngine {
     // ---- move storage ---------------------------------------------------------------------------------
@@ -64,16 +65,21 @@ impl MaglevEngine {
         }
         let dest = PathBuf::from(dest);
 
-        let (name, file_count, rels, torrent_bytes) = h
+        // What has the names of these files is the person's, or may be. It stays where it is.
+        let theirs = self.not_ours(&id, &h);
+        let only_files = h.only_files();
+        let ticked = |i: usize| only_files.as_ref().is_none_or(|only| only.contains(&i));
+        let (name, file_count, files, torrent_bytes) = h
             .with_metadata(|md| {
                 (
                     h.name().unwrap_or_default(),
                     md.file_infos.len(),
                     md.file_infos
                         .iter()
-                        .filter(|fi| !fi.attrs.padding)
-                        .map(|fi| fi.relative_filename.clone())
-                        .collect::<Vec<PathBuf>>(),
+                        .enumerate()
+                        .filter(|(i, fi)| !fi.attrs.padding && !theirs.contains(i))
+                        .map(|(i, fi)| (fi.relative_filename.clone(), ticked(i)))
+                        .collect::<Vec<(PathBuf, bool)>>(),
                     md.torrent_bytes.clone(),
                 )
             })
@@ -83,16 +89,22 @@ impl MaglevEngine {
         let own_folder = subfolder_for(&name, file_count).is_some();
         check_destination(&dest, &old_folder, &new_folder, own_folder)?;
 
-        // Only files that exist move. A destination file with the same name is never overwritten.
-        let moves: Vec<crate::relocate::FileMove> = plan_moves(&old_folder, &new_folder, &rels)
+        // Only files that exist move. One that is ticked and gone counts for the names too: the torrent makes it again in
+        // the new folder, and would take what is there for its own.
+        let wanted: HashSet<&PathBuf> = files.iter().filter(|(_, ticked)| *ticked).map(|(rel, _)| rel).collect();
+        let rels: Vec<PathBuf> = files.iter().map(|(rel, _)| rel.clone()).collect();
+        let moves: Vec<FileMove> = plan_moves(&old_folder, &new_folder, &rels)
             .into_iter()
-            .filter(|m| m.from.is_file())
+            .filter(|m| m.from.is_file() || wanted.contains(&m.rel))
             .collect();
-        if moves.iter().any(|m| m.to.exists()) {
-            return Err(EngineError::new(
-                ErrorCode::Unsupported,
-                "That folder already has files with the same names",
-            ));
+        // Held until the move is over, both places: a torrent or a file link that comes to one of these files waits, or is
+        // refused. Taken before the others are asked, so none can come in between.
+        let held = moves.iter().flat_map(|m| [claim_key(&m.from), claim_key(&m.to)]).collect();
+        let Some(held) = claim(held) else {
+            return Err(EngineError::new(ErrorCode::InvalidState, "Another transfer is using these files."));
+        };
+        if moves.iter().any(|m| is_taken(&m.to)) {
+            return Err(EngineError::new(ErrorCode::Unsupported, NAMES_TAKEN));
         }
         probe_writable(&new_folder).map_err(|e| {
             let (code, message) = move_error(&e);
@@ -136,7 +148,7 @@ impl MaglevEngine {
         let job = MoveJob {
             id: id.clone(),
             hash,
-            only_files: h.only_files(),
+            only_files,
             torrent_bytes,
             old_folder,
             new_folder,
@@ -154,6 +166,8 @@ impl MaglevEngine {
                 engine: me.clone(),
                 id: job.id.clone(),
             };
+            // Let go before the torrent stops being shown as moving, so the next move finds its files free.
+            let _held: Claim = held;
             me.handle.block_on(me.run_move(job));
         });
         Ok(())
@@ -203,8 +217,6 @@ impl MaglevEngine {
     /// the initial pause and the session delete/re-add swap — never across the blocking copy or rollback — so
     /// rule changes keep reaching other torrents right away.
     async fn do_move(&self, job: &MoveJob) -> Result<(), EngineError> {
-        let old = job.old_folder.to_string_lossy().into_owned();
-        let new = job.new_folder.to_string_lossy().into_owned();
         {
             let _tick = self.tick_lock.lock().await;
             // The user-visible state (paused_by, queued) stays in the metadata; only the handle is stopped.
@@ -215,76 +227,66 @@ impl MaglevEngine {
                 None => return Err(EngineError::not_found()),
             }
         }
-        let only_files = job.only_files.clone();
         // Files that may be the person's, or that another download needs, stay where they are, and the torrent goes on with
         // copies of its own.
-        let stay = job.copy;
-        let undo = |done: &[crate::relocate::FileMove]| {
-            if stay {
-                remove_copies(done);
-            } else {
-                rollback(done);
-            }
-        };
-
-        let moved =
-            if stay { execute_copies(&job.moves, &job.progress) } else { execute_moves(&job.moves, &job.progress) };
-        let done = match moved {
-            Ok(done) => done,
+        let (done, listed, err) = match execute_moves(&job.moves, &job.progress, job.copy) {
             Err(fail) => {
                 warn!("move stopped: {}", fail.error);
                 let (code, message) = move_error(&fail.error);
-                undo(&fail.done);
-                remove_empty_dirs(&job.new_folder, &job.rels, job.own_folder);
-                return Err(EngineError::new(code, message));
+                (fail.done, true, EngineError::new(code, message))
             }
+            Ok(done) => match self.point_at_new_folder(job, &done).await {
+                Ok(()) => {
+                    // The files are at the new folder and the torrent points there. Tidy up the old one.
+                    if !job.copy {
+                        remove_empty_dirs(&job.old_folder, &job.rels, job.own_folder);
+                    }
+                    return Ok(());
+                }
+                Err((listed, e)) => (done, listed, e),
+            },
         };
-
-        // Same path as Recheck: forget the torrent, then add it back at the new folder.
-        let swap_err = {
+        let stuck = rollback(&done);
+        remove_empty_dirs(&job.new_folder, &job.rels, job.own_folder);
+        // Another file came to have an old name, so the moved one stayed in the new folder. The torrent would find that the
+        // other one doesn't match and download over it, so from here on it only reads there.
+        let taken = stuck.iter().any(|m| is_taken(&m.from));
+        if !listed || taken {
             let _tick = self.tick_lock.lock().await;
-            match self.session.delete(TorrentIdOrHash::Hash(job.hash), false).await {
-                Err(e) => {
-                    let (code, message) = classify_runtime_error(&format!("{e:#}"));
-                    Some((true, EngineError::new(code, message)))
+            if listed {
+                if let Err(e) = self.session.delete(TorrentIdOrHash::Hash(job.hash), false).await {
+                    warn!("could not take the torrent off its old files after a failed move: {e:#}");
                 }
-                Ok(()) => match self
-                    .readd_at(&job.id, job.torrent_bytes.clone(), only_files.clone(), new, None, false)
-                    .await
-                {
-                    Ok(()) => None,
-                    Err(e) => Some((false, e)),
-                },
             }
-        };
-        if let Some((delete_failed, err)) = swap_err {
-            undo(&done);
-            remove_empty_dirs(&job.new_folder, &job.rels, job.own_folder);
-            if delete_failed {
-                return Err(err);
-            }
+            let old = job.old_folder.to_string_lossy().into_owned();
+            if let Err(back) = self
+                .readd_at(&job.id, job.torrent_bytes.clone(), job.only_files.clone(), old, None, job.read_only || taken)
+                .await
             {
-                let _tick = self.tick_lock.lock().await;
-                if let Err(back) = self
-                    .readd_at(&job.id, job.torrent_bytes.clone(), only_files, old, None, job.read_only)
-                    .await
-                {
-                    warn!("could not add the torrent back after a failed move: {back}");
-                }
+                warn!("could not add the torrent back after a failed move: {back}");
             }
-            let (code, message) = match err.code {
-                ErrorCode::DiskFull | ErrorCode::Permission => (err.code, err.message),
-                _ => (
-                    ErrorCode::Internal,
-                    "Couldn't move the files. Try again.".to_string(),
-                ),
+        }
+        Err(err)
+    }
+
+    /// Same path as Recheck: forget the torrent, then add it back at the new folder. An error says whether the torrent is
+    /// still in the session, at its old folder.
+    async fn point_at_new_folder(&self, job: &MoveJob, done: &[Moved]) -> Result<(), (bool, EngineError)> {
+        let _tick = self.tick_lock.lock().await;
+        if turned_up(&job.moves, done) {
+            return Err((true, EngineError::new(ErrorCode::Internal, NAMES_TAKEN)));
+        }
+        if let Err(e) = self.session.delete(TorrentIdOrHash::Hash(job.hash), false).await {
+            let (code, message) = classify_runtime_error(&format!("{e:#}"));
+            return Err((true, EngineError::new(code, message)));
+        }
+        let new = job.new_folder.to_string_lossy().into_owned();
+        self.readd_at(&job.id, job.torrent_bytes.clone(), job.only_files.clone(), new, None, false).await.map_err(|e| {
+            let e = match e.code {
+                ErrorCode::DiskFull | ErrorCode::Permission => e,
+                _ => EngineError::new(ErrorCode::Internal, "Couldn't move the files. Try again."),
             };
-            return Err(EngineError::new(code, message));
-        }
-        // The files are at the new folder and the torrent points there. Tidy up the old one.
-        if !stay {
-            remove_empty_dirs(&job.old_folder, &job.rels, job.own_folder);
-        }
-        Ok(())
+            (false, e)
+        })
     }
 }
