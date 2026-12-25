@@ -201,10 +201,10 @@
     {
       "slug": "torrent-downloader-android",
       "short": "Torrents",
-      "title": "Torrent & Magnet Link Downloader for Android | Maglev",
-      "description": "Free, open source Android torrent & magnet link downloader (Rust/librqbit). Watch videos while downloading, pick files, search 40+ sources. No ads.",
+      "title": "Free Torrent & Magnet Link Downloader | Maglev",
+      "description": "Free, open source Android torrent & magnet link downloader. Watch videos while downloading, pick files, set Wi-Fi or VPN rules. No ads.",
       "h1": "Torrent downloader for Android",
-      "answer": "Maglev is a free, open source torrent and magnet link downloader for Android, powered by Rust and librqbit. Open a magnet link or .torrent file, pick files, and stream video torrents locally while downloading. Includes pause, resume, speed limits, Wi-Fi or VPN rules, 40+ search sources, RSS feeds, and Watches, with no ads or account.",
+      "answer": "Maglev is a free, open source torrent and magnet link downloader for Android. Open a magnet link or .torrent file, pick files, and watch video torrents while they download. Includes pause, resume, speed limits, Wi-Fi or VPN rules, 40+ search sources, RSS feeds, and Watches, with no ads or account.",
       "stepsTitle": "How to download a torrent on Android",
       "steps": [
         [
@@ -227,7 +227,7 @@
       "extra": {
         "heading": "Play while downloading and optional debrid",
         "body": [
-          "Powered by Rust and librqbit, video torrents stream over a local connection so you can watch a file before the download finishes using an installed player such as VLC.",
+          "Video torrents stream over a local connection on your phone, so you can watch a file before the download finishes using an installed player such as VLC.",
           "If you already pay for TorBox, AllDebrid, Real-Debrid or Offcloud, you can connect your account in Settings so torrents download over a direct link without peer sharing."
         ]
       },
