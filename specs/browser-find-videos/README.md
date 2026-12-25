@@ -2,7 +2,7 @@
 
 ## Goal
 
-A page that says where its video is lists it in Files before play: in the main page, in a frame from another site, and in the page's own data (structured data, player meta tags, scripts).
+A page that says where its video is lists it in Found before play: in the main page, in a frame from another site, and in the page's own data (structured data, player meta tags, scripts).
 
 ## Rules
 
@@ -67,7 +67,7 @@ independent network evidence for the same item. Withdrawal of the last
 declaring owner removes a provisional row but preserves an observed one.
 History replacement and full navigation clear both kinds of ownership.
 FoundOwnership covers multiple frame owners. PlayerTitle covers naming.
-In PlayerTitle, Reset is another document replacing the page. It empties Files
+In PlayerTitle, Reset is another document replacing the page. It empties Found
 but leaves an open quality sheet alone: someone picked that stream on purpose,
 and an advert or a timed refresh may be what replaced the page. selectStream
 copies the page's title, address and user agent when the sheet opens, and
@@ -91,14 +91,14 @@ refunds the document's reservations.
 
 The models abstract URL parsing, DOM timing and actual network traffic.
 Check a cross-origin child with a titled video and nested source before
-play. Open Files and verify zero extra requests. Remove the source before
+play. Open Found and verify zero extra requests. Remove the source before
 and after a real request, hide and show the tab, change history with a
 message in flight, and repeat Scan again at capacity. Check that private
 and sign-in tabs never receive a declaration grant.
 
 ## Opening qualities
 
-An explicit Files tap can open qualities on a supported public single-video page even with early reads off. The first read keeps the account off. A login challenge offers an explicit account retry, which starts a fresh read for that link. Neither action grants background permission. Private, sign-in, hidden and ambiguous visits stay manual.
+An explicit Found tap can open qualities on a supported public single-video page even with early reads off. The first read keeps the account off. A login challenge offers an explicit account retry, which starts a fresh read for that link. Neither action grants background permission. Private, sign-in, hidden and ambiguous visits stay manual.
 
 | Model step and rule | Code and check |
 | --- | --- |
@@ -139,7 +139,7 @@ Pending phone checks with synthetic pages and early reads off — a blog post wi
 
 The main report includes the address captured from document.URL at injection. PageScan checks it against the document address, ignoring fragments. Both StreamSniff worlds register reply channels (up to 128) and use a document ID separate from the scanner nonce. They observe buffered entries on first binding only. A new binding ends previous probes and forgets queued work while retaining per-frame budgets. A cached page requests another binding on pageshow. The same ID keys the tray, including its selection and connection test, so a same-address reload cannot reuse a previous row. Scan again retains this ID.
 
-On a device, open a page with 25 text links and navigate to a different path with no links. Check Files immediately and after the delayed flush. Reload a fixed address whose next response omits the player. Verify zero old rows after reload and one new row when the player returns. Change history during a delayed playlist probe and verify that only a fresh request is listed.
+On a device, open a page with 25 text links and navigate to a different path with no links. Check Found immediately and after the delayed flush. Reload a fixed address whose next response omits the player. Verify zero old rows after reload and one new row when the player returns. Change history during a delayed playlist probe and verify that only a fresh request is listed.
 
 
 One shared URL has two frame origins. Overlap and Release map to FoundTracker.add and reconcile. Durable gives the main page or a request priority. Owner requires the surviving origin. Flush maps to drain and mergeFound before buildDownloadHeaders. Current requires convergence after the last change, with fair flushing, commit and delivery. FoundClassifierTest and test-browser-found-files exercise replacement on either side of a flush.
@@ -171,7 +171,7 @@ declaration. Isolated rejects LeakRequest. Settles assumes scans and flushes
 run unless the page changes. Repeated scans require no new request.
 FoundClassifierTest covers duplicate observations, eviction and headers.
 
-FoundRescan follows the Files list over Scan again: listed, removed and ticked
+FoundRescan follows the Found list over Scan again: listed, removed and ticked
 files, and one the page added since. NothingDropped: a scan drops no file and
 no tick. RemovedStay: a removed file returns only when the list is empty.
 BringsBack: an empty list is filled again. Scan maps to scanAgain in

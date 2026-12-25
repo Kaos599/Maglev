@@ -41,7 +41,7 @@ python3 -m http.server 18873 --bind 127.0.0.1 --directory "$work/web"
 ```
 
 1. Type `http://127.0.0.1:18873/` in the PR browser. Leave playback idle.
-   On a legacy WebView open Files and scan again. Expect one playlist and no
+   On a legacy WebView open Found and scan again. Expect one playlist and no
    playlist or segment requests in the terminal before selecting it.
 2. Close Files and remove the player. The unconfirmed row should disappear.
    Reload the page and select the playlist. Check the suggested name for
@@ -89,9 +89,9 @@ onmessage = event => {
 HTML
 ```
 
-1. Open Files and wait for one result. Close Files, tap Update title and
+1. Open Found and wait for one result. Close Found, tap Update title and
    wait a second after the player caption changes. Keep playback idle.
-2. Reopen Files. Expect one row named “Orchard at Sunrise”. Open it and
+2. Reopen Found. Expect one row named “Orchard at Sunrise”. Open it and
    check that the suggested name uses the same title. Save without editing.
 3. Check the filename in Transfers. Pull this new file to a separate path
    and repeat the frame and audio check above. A correct filename alone
@@ -180,7 +180,7 @@ HTML
 python3 "$work/serve.py" "$work/web"
 ```
 
-Scan again after each page. Expect these rows in Files and no others.
+Scan again after each page. Expect these rows in Found and no others.
 
 | Page and action | Row |
 | --- | --- |

@@ -101,7 +101,7 @@ test-watch|watch|Watch for a title: matching, new vs seen, schedule, store, noti
 test-manifest-permissions|build|The release manifest declares only permissions Maglev uses on purpose.
 test-browser-tray-video-first|browser|Found-files tray shows videos first, with the page title and size sort.
 test-browser-found-lifecycle|browser|Found list resets on navigation, native and TypeScript sides.
-test-browser-transfers|browser,downloads|Downloads chip and In Transfers tag in the browser.
+test-browser-transfers|browser,downloads|Found button: sign, progress, what it remembers. In Transfers tag in the browser.
 test-browser-batch|browser,downloads|Batch download from the tray: select, one admission check, cap of 25.
 test-browser-saveto|browser,downloads|Save to for one download reaches addDownload and never changes the engine target.
 test-browser-history|browser|History store, prefs, wiring and the Kotlin side.

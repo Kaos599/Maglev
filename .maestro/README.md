@@ -20,7 +20,7 @@ End-to-end flows for the Android app (package `com.maglev`). Docs: https://docs.
 | `search-watch.yaml` | Watch "Sintel" from Search, check it in Settings, Watches, delete it |
 | `feeds-add-remove.yaml` | Follow a public archive.org RSS feed, check items load, remove it |
 | `feeds-rule.yaml` | Follow the same feed, create an auto-download rule, check it is listed, delete it, remove the feed |
-| `browser-detect.yaml` | Browser on a public test page: Files list with sizes, download one, shows in Transfers, removed with files |
+| `browser-detect.yaml` | Browser on a public test page: Found list with sizes, download one, shows in Transfers, removed with files |
 | `browser-clear.yaml` | Browser: remove one found file and Clear all until the tray shows "No files found yet" |
 | `browser-blocking.yaml` | Browser: per-site ad switch in Site settings and the global "Ad blocking" setting toggle |
 | `browser-menu.yaml` | Browser: the ⋮ menu shows 5 icons and 6 rows without scrolling, Site settings opens, Pop-ups to Block and back, the padlock opens the same sheet |
