@@ -342,6 +342,8 @@ export function downloadStatus(
     shortAmount?: boolean | ((fullChars: number) => boolean);
     quietMs?: number;
     rootName?: string;
+    /** The page has a saved name for this sign-in, so no new link is asked for. */
+    signsInHere?: boolean;
     /** The job that owns a debrid child: its service for "Getting a fresh link from TorBox", and the title of the stop when it stopped. */
     debrid?: { service: DebridService; stoppedTitle?: string | null } | null;
   } = {},
@@ -415,7 +417,7 @@ export function downloadStatus(
       if (d.linkNotKept === true) return held(keptLinkCopy.lead, 'danger');
       return held(
         d.error?.code === 'AUTH_REQUIRED'
-          ? 'Needs sign-in · Paste new link'
+          ? opts.signsInHere ? sessionCopy.signin.lead : 'Needs sign-in · Paste new link'
           : refusedByCode(d) || sessionOver(d)
             ? 'Site refused · Paste new link'
             : 'Link expired · Paste new link',

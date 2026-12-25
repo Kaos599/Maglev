@@ -425,14 +425,16 @@ export default function DownloadScreen() {
   // The site stopped it for you: one button opens its page, and pasting a link waits in the sheet behind the other.
   const openSite = sessionOpen(d) ? all.find((a) => a.kind === 'openSite') ?? null : null;
   const headerAction = all.find((a) => a.kind === 'pause' || a.kind === 'resume') ?? null;
-  const caption = downloadCaption(d, blockCtx);
+  // A saved name on the page does it with one tap, so nothing here sends you off to sign in elsewhere and bring a new link.
+  const signsInHere = waitsForSignIn(d) && nameOffered;
+  const caption = signsInHere ? null : downloadCaption(d, blockCtx);
   const rootLeaf = rootFolderLeaf(settings.downloadFolder?.displayName ?? friendlySavePath(d.folder));
   // A file that belongs to a debrid job takes its service name and, when the job stopped, the job's own words.
   const owner = d.debridJobId ? debridJobs.find((j) => j.id === d.debridJobId) ?? null : null;
   const ownerStop = owner && (owner.phase === 'limit' || owner.phase === 'sign_in' || owner.phase === 'failed') ? debridErrorCopy(owner.error?.code ?? '', owner.service).title : null;
   // Bytes are arriving through a debrid service or Boost: the bar and the speed wear the same flow as the list card.
   const barFlow = d.state === 'downloading' && d.downBps > 0 ? (owner ? 'debrid' : (d.segmentsMobile ?? 0) > 0 ? 'boost' : null) : null;
-  const status = downloadStatus(d, undefined, blockCtx, { ...flow, rootName: rootLeaf, debrid: owner ? { service: owner.service, stoppedTitle: ownerStop } : null });
+  const status = downloadStatus(d, undefined, blockCtx, { ...flow, rootName: rootLeaf, signsInHere, debrid: owner ? { service: owner.service, stoppedTitle: ownerStop } : null });
   const situation = linkSituation(d, flow);
   const whyModel =
     situation === 'connecting' || situation === 'waiting'
@@ -570,8 +572,7 @@ export default function DownloadScreen() {
             </Text>
             <View style={styles.whyItem}>
               <Text style={styles.whyTitle}>{problem.title}</Text>
-              {/* It says to sign in elsewhere and bring a new link. A saved name below does it with one tap. */}
-              {waitsForSignIn(d) && nameOffered ? null : <Text style={styles.whyBody}>{problem.body}</Text>}
+              {signsInHere ? null : <Text style={styles.whyBody}>{problem.body}</Text>}
             </View>
           </View>
           {waitsForSignIn(d) ? (

@@ -493,7 +493,7 @@ function check(name, fn) {
     assert(/\{waitsForSignIn\(d\) \?\s+\(?\s*<SavedSignIn/.test(page), 'the page');
     assert(page.indexOf('<SavedSignIn') > page.indexOf('problem.body') && page.indexOf('<SavedSignIn') < page.indexOf('<LinkFields'), 'between why it stopped and the link');
     // "Sign in in your browser and paste the link again" is not the way on while one tap is.
-    assert(/onNames=\{setNameOffered\}/.test(page) && /\{waitsForSignIn\(d\) && nameOffered \? null : <Text style=\{styles\.whyBody\}>\{problem\.body\}/.test(page), 'the old way on goes while a name is offered');
+    assert(/onNames=\{setNameOffered\}/.test(page) && /signsInHere = waitsForSignIn\(d\) && nameOffered;/.test(page) && /\{signsInHere \? null : <Text style=\{styles\.whyBody\}>\{problem\.body\}/.test(page), 'the old way on goes while a name is offered');
     assert(/code === 'AUTH_REQUIRED' && res\.httpStatus === 401/.test(add) && /<SavedSignIn/.test(add), 'Add a link');
   });
   check('no reply about a download has a field for a password, and Kotlin wipes its copy whatever happens', () => {
