@@ -3066,6 +3066,66 @@ async fn a_cut_off_finish_whose_part_name_is_taken_finishes_under_a_free_name() 
     }
 }
 
+/// A kept copy with 1000 bytes in its own part, and its record at `pos`.
+fn kept_part(d: &Arc<Downloads>, dir: &Path, url: String, final_url: Option<String>, pos: u64, state: State) {
+    put(d, dir, 1234, state);
+    let identity = publication::identity(&File::open(part_path(dir, "a.bin")).unwrap()).unwrap();
+    d.update("dl_a", |r, _| {
+        r.url = url;
+        r.final_url = final_url;
+        r.keep_started = true;
+        r.part_identity = Some(identity);
+        r.part_created = true;
+    });
+    let r = rec(d);
+    let mut side = Sidecar::new(&sidecar_url(&r), &r.name, r.size, r.validator.clone());
+    side.set_single_pos(pos);
+    side.origin = Downloads::keep_stamp(&r, &side.segments);
+    side.save(&sidecar_path(dir, "a.bin")).unwrap();
+}
+
+// The network changed before the first save: the record says 0 and memory more.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_kept_copy_stopped_before_its_first_save_goes_on() {
+    for renumbered in [false, true] {
+        let (dir, port) = (tmp("kept-unsaved"), serve().await);
+        let d = build(&dir, &[]);
+        let url = format!("http://127.0.0.1:{port}/same.bin");
+        kept_part(&d, &dir, url.clone(), None, 0, State::Downloading);
+        if renumbered { renumber(&d, &dir); }
+        assert!(d.start_kept_copy("dl_a"), "renumbered={renumbered}");
+        assert_eq!((rec(&d).held, rec(&d).name.as_str()), (0, "a.bin"), "renumbered={renumbered}");
+        kept_part(&d, &dir, url, None, 0, State::Paused(PauseReason::User));
+        if renumbered { renumber(&d, &dir); }
+        d.resume("dl_a").unwrap();
+        let r = ended(&d).await;
+        assert_eq!(r.state, State::Finished, "renumbered={renumbered} {:?}", r.error);
+        assert_eq!(std::fs::read(dir.join(&r.name)).unwrap(), vec![7; LEN]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+// Try again can be sent to another mirror. The same file goes on from its bytes, another one starts over.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_kept_copy_sent_to_another_mirror_still_ends() {
+    for (path, goes_on) in [("/kept-elsewhere.bin", true), ("/mirror.bin", false), ("/mirror-stuck.bin", false)] {
+        let (dir, port) = (tmp("kept-mirror"), serve().await);
+        let d = build(&dir, &[]);
+        let old = Some("https://old.example/a.bin".to_string());
+        kept_part(&d, &dir, format!("http://127.0.0.1:{port}{path}"), old, 1000, State::Error(DlError::Network));
+        // The list and the record both name the old mirror's address.
+        d.retry("dl_a").unwrap();
+        let r = ended(&d).await;
+        assert_eq!(r.state, State::Finished, "{path} {:?}", r.error);
+        assert_eq!(std::fs::read(dir.join(&r.name)).unwrap(), vec![7; LEN], "{path}");
+        if goes_on {
+            let asked = RANGES.lock().unwrap().iter().any(|(p, range)| p == path && range.starts_with("bytes=1000-"));
+            assert!(asked, "{path}: from the bytes it has");
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
 /// FAT and exFAT give a file another number when the card is put back.
 fn put_back_in(slot: &Path) -> publication::Identity {
     let (pinned, copy) = (slot.join("part"), slot.join("copy"));

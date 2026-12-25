@@ -157,6 +157,10 @@ impl Downloads {
         // name can't both take it.
         let mut guard = self.inner.lock();
         let inner = &mut *guard;
+        if let Some(r) = inner.records.get_mut(id) {
+            let live = inner.live.entry(id.to_string()).or_default();
+            Self::before_new_facts(r, live, reply.info.size, reply.info.validator.as_deref(), &reply.final_url);
+        }
         // Keep both never adopts a file that appeared during a network hold.
         let kept = if let Some(r) = inner.records.get(id).filter(|r| r.keep_pending) {
             let wanted = r.requested_name.as_deref().unwrap_or(&reply.name);

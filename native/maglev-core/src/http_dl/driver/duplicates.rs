@@ -199,6 +199,11 @@ impl Downloads {
 
     /// Starts such a download over. True when it did.
     pub(super) fn restart_if_kept_files_gone(r: &mut DlRecord, live: &mut Live) -> bool {
+        // The connection dropped before the first save: only the count in memory knows of any bytes, and the record, which
+        // is this row's, says 0. It goes on from there, as a download that isn't a kept copy does.
+        if r.keep_started && r.held > 0 && matches!(Self::owned_checkpoint(r), Ok(Some(sc)) if sc.held() == 0) {
+            r.held = 0;
+        }
         if !Self::kept_files_gone(r) || files::recover_final_part(r) != CutFinish::Settled || !Self::kept_files_gone(r) { return false; }
         live.sidecar_changed();
         live.acct = Some(0);
@@ -216,13 +221,33 @@ impl Downloads {
                 Err(())
             };
         };
-        if sc.held() == 0 {
-            return if r.held == 0 { Ok(Some(sc)) } else { Err(()) };
-        }
+        // Nothing was saved yet, whatever the count in memory says: `restart_if_kept_files_gone` lowers that.
+        if sc.held() == 0 { return Ok(Some(sc)); }
         let part = part_path(Path::new(&r.folder), &r.name);
         let meta = std::fs::symlink_metadata(part).map_err(|_| ())?;
         let fits = if sc.is_split() { Some(meta.len()) == sc.total } else { meta.len() >= sc.resume_offset() };
         if meta.is_file() && fits { Ok(Some(sc)) } else { Err(()) }
+    }
+
+    /// A link check can end at another mirror or find another file. Called before the row takes over what was found: the
+    /// saved record still fits the row then, and afterwards nothing would show that it is this download's, so neither
+    /// Resume nor Start over would touch it. The same file keeps its record, under the link the person gave, which no
+    /// redirect changes. For another file the download starts over.
+    pub(super) fn before_new_facts(r: &mut DlRecord, live: &mut Live, size: Option<u64>, validator: Option<&str>, final_url: &str) {
+        if !r.keep_started { return; }
+        let Ok(Some(mut sc)) = Self::owned_checkpoint(r) else { return };
+        if sc.total == size && sc.validator.as_deref() == validator {
+            let link = safe_url(&if r.secret_link { origin_only(final_url) } else { r.url.clone() });
+            if sc.url != link {
+                live.sidecar_changed();
+                sc.url = link;
+                let _ = sc.save(&sidecar_path(Path::new(&r.folder), &r.name));
+            }
+            return;
+        }
+        live.sidecar_changed();
+        live.acct = Some(0);
+        Self::reset_partial(r);
     }
 
     fn resume_work_safe(&self, inner: &Inner, r: &DlRecord) -> bool {

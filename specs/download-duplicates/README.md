@@ -215,6 +215,12 @@ without replacement where supported, or retained for recovery if its name is
 occupied. A changed recorded identity after a remount requires removing the row
 without deleting its files and adding it again.
 
+A kept copy goes on only from a record that carries its own stamp. A record still at 0 is enough: the
+bytes counted in memory were never saved, so it goes on from 0. A link check can end at another mirror
+or find another file, and then the record no longer fits the row. `before_new_facts` compares them while
+they still fit: the same file keeps its record under the link the person gave, and another file starts
+the download over.
+
 Device and inode identity can be reused and cannot detect in-place modification.
 Legacy checkpoint migration cannot distinguish a substitution predating migration.
 Checkpoint writes retain their existing atomic rename behavior, which cannot
