@@ -86,7 +86,7 @@ check('empty, undefined, about: and file: are not sent', ['', undefined, null, '
   const found = read('components/browser/FoundDownload.tsx');
   const stream = read('components/browser/StreamSheet.tsx');
   const browser = read('app/browser.tsx');
-  check('FoundDownloadSheet start() sends the page (single file, long-press media menu)', /startDownload\(t\.url, \{[^}]*pageUrlOption\(t\.pageUrl\)/s.test(found));
+  check('FoundDownloadSheet start() sends the page (single file, long-press media menu)', /startDownload\(t\.url, \{[^}]*\(t\.isPrivate \? \{\} : pageUrlOption\(t\.pageUrl\)\)/s.test(found));
   check('StreamSheet start() sends the page (stream sheet, media-menu manifests)', /startDownload\((?:it\.url|startUrl), \{[\s\S]*?pageUrlOption\(it\.pageUrl \|\| pageUrl\)/.test(stream));
   // The batch adds its files in startBatch.ts, also after a restart. The browser gives it the page once, in the plan.
   {
