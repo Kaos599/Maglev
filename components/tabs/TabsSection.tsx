@@ -17,6 +17,11 @@ import { ReorderTabsSheet } from './ReorderTabsSheet';
 /** Every row has this height, so a slot is a plain multiple of it. */
 const ROW_HEIGHT = 64;
 const LONG_PRESS_MS = 250;
+/**
+ * Further than any finger moves. Without a distance of its own the pan also starts once the finger has moved the touch
+ * slop, and it gives up only past that. A scroll whose step ends exactly on it would lift the row with no hold.
+ */
+const NEVER_DP = 100_000;
 const LIFT_SCALE = 1.03;
 
 /** Says where a tab landed after a reorder (drag drop or the Move up / Move down actions). `to` is zero-based. */
@@ -72,6 +77,7 @@ function DraggableRow({ id, index, count, name, locked, shown, drag, onReorder, 
 
   const pan = usePanGesture({
     activateAfterLongPress: LONG_PRESS_MS,
+    minDistance: NEVER_DP,
     runOnJS: true,
     onActivate: () => {
       lifted.current = true;
