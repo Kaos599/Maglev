@@ -18,13 +18,15 @@ const NETWORK_RULES = ['offline', 'network_unvalidated', 'vpn_required', 'wifi_o
  * The saved names that can answer a site which refused a download without a sign-in. Nothing is on screen until there is
  * one. A tap asks for the unlock, and Kotlin and the downloader do the rest: the password never comes through here.
  */
-export function SavedSignIn({ from, onPick, onNames }: {
+export function SavedSignIn({ from, onPick, onNames, linksTaken }: {
   /** The id of a waiting download, or a link. */
   from: string | SignInLink;
   /** Signs in with a saved entry. The line to show when that failed, or null. The screen says it aloud: it can take the names away. */
   onPick(entryId: string): Promise<string | null>;
   /** Whether a name is on screen. Always the same function. */
   onNames?(shown: boolean): void;
+  /** How many links the download took on this page. What a tap said was about the link before. */
+  linksTaken?: number;
 }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -91,6 +93,7 @@ export function SavedSignIn({ from, onPick, onNames }: {
       offRules();
     };
   }, [from]);
+  useEffect(() => setLine(null), [linksTaken]);
   // Back from another screen, Settings for one. The first time in front is the question above.
   useFocusEffect(
     useCallback(() => {
