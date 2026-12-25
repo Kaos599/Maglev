@@ -4413,7 +4413,8 @@ def cookies_and_sign_ins(run):
     port = run.server.base.rsplit(':', 1)[1]
     p.adb('reverse', 'tcp:' + port, 'tcp:' + port)
     try:
-        for name, work, *args in (('cookies from other sites', other_sites_cookies), ('private browsing', private_cookies), ("Clear this site's data", clear_the_site),
+        for name, work, *args in (('cookies from other sites', other_sites_cookies), ('private browsing', private_cookies),
+                           ('private browsing in the light theme', private_in_the_light), ("Clear this site's data", clear_the_site),
                            ('sign-in from another site', to_outside, sign_in_from_another_site), ('leaving before the sign-in', to_outside, leave_before_the_sign_in)):
             run.part(name, work, *args)
     finally:
@@ -4473,7 +4474,7 @@ def private_cookies(run):
         # A WebView without profiles has one store of cookies for all tabs; Maglev can only empty it afterwards.
         apart = first != normal
         # Maglev then treats the tab like one of a WebView without stores of its own, which the cookies alone don't show.
-        run.check(not p.log_since(log_from, 'setProfile failed'), 'WebView never refused a private tab its own store')
+        run.check(not p.log_since(log_from, 'setProfile failed'), 'WebView never refused a private tab its own store in the dark theme')
         if not apart:
             run.note("this image's WebView has one store of cookies, so a private tab starts with the normal ones and closing it signs you out everywhere")
         private = jar.visit()
@@ -4492,6 +4493,21 @@ def private_cookies(run):
     back = jar.visit()
     if apart:
         run.check(back == normal, 'the normal cookie is still there', '%s before, %s after' % (normal, back))
+
+
+def private_in_the_light(run):
+    """Only whether a private tab gets its own store: Maglev builds a tab's WebView again for the dark theme and not for the light one."""
+    p, jar = run.phone, Jar(run)
+    clean_start(p)
+    log_from = os.path.getsize(p.logcat_path)
+    try:
+        p.action('set_setting', {'key': 'appearance.mode', 'value': 'light'})
+        p.action('set_setting', {'key': 'browser.privateBrowsing', 'value': True})
+        jar.visit()
+        run.check(not p.log_since(log_from, 'setProfile failed'), 'WebView never refused a private tab its own store in the light theme')
+    finally:
+        p.action('set_setting', {'key': 'browser.privateBrowsing', 'value': False}, must=False)
+        p.action('set_setting', {'key': 'appearance.mode', 'value': 'oled'}, must=False)
 
 
 def clear_the_site(run):
