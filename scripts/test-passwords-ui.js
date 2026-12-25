@@ -584,6 +584,10 @@ function check(name, fn) {
     // Nobody gave a link here.
     assert.equal(signInLine({ ok: false, code: 'FILE_CHANGED' }), copy.download.otherFile);
     assert(copy.download.otherFile && !/link/i.test(copy.download.otherFile));
+    // You did, and the site is not to blame.
+    assert.equal(signInLine({ ok: false, code: 'FILE_CHANGED' }, true), 'That link is a different file. Paste a new link to the same file.');
+    assert.equal(signInLine({ ok: false, code: 'AUTH_REQUIRED' }, true), copy.download.refused);
+    assert(/signInLine\(await passwordsApi\.passwordSignInDownload\(id, entryId\), d\?\.linkUnproven === true\)/.test(read('app/download/[id].tsx')));
   });
   check('a link that was taken while the site still asks is never silent', () => {
     assert(/if \(linkOpen \|\| ownPage \|\| waitsForSignIn\(d\)\) showNotice\(/.test(read('app/download/[id].tsx')), 'the form on the page empties, so a line has to say why');

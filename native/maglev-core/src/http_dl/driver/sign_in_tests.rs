@@ -984,6 +984,7 @@ async fn no_link_you_gave_ends_the_wait_when_it_leads_to_another_file() {
         assert_eq!(link_of(&d, &id), (link(other), false), "{tag}");
         assert_eq!(answer(&d, &id, port, PASSWORD).await.unwrap_err().code, ErrorCode::FileChanged, "{tag}");
         assert_eq!(shown(&d, &id), (json!("AUTH_REQUIRED"), json!(401), (Value::Null, true)), "{tag}: it waits on");
+        assert_eq!(d.snapshots()[0]["link_unproven"], true, "{tag}: the page can say whose link it was");
         d.refresh_url(&id, &link(own), "{}").await.unwrap();
         answer(&d, &id, port, PASSWORD).await.unwrap();
         wait_for(&d, &id, State::Finished).await;
