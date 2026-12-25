@@ -7,7 +7,7 @@ End-to-end flows for the Android app (package `com.maglev`). Docs: https://docs.
 | `onboarding.yaml` | First launch (state cleared), every onboarding step, empty Transfers |
 | `add-and-resume.yaml` | Open a magnet (quick share card, Download), wait for progress, Home, kill, relaunch, still listed and downloading |
 | `pause-resume.yaml` | Pause and resume from the card |
-| `search-add.yaml` | Search "Sintel", Add opens Add torrent, Start download, shows in Transfers |
+| `search-add.yaml` | Search "Sintel", Add opens Add torrent, Start, shows in Transfers |
 | `transfers-link-download.yaml` | Add a direct https link (Blender's Sintel trailer, CC BY), card exists, pause and resume if still running (it can finish in 1 s), remove and delete files |
 | `subtitles-name-field.yaml` | Download the Sintel trailer, open its Subtitles sheet, wait for a result row, one tap on the pencil opens the "Searching for" field, Back twice leaves the field and keeps the sheet (leaves the file in Transfers; the next flow clears it) |
 | `transfers-detail.yaml` | Open a torrent's detail screen: Files, Peers, Trackers, Pieces; open a file's sheet; back |
@@ -20,7 +20,7 @@ End-to-end flows for the Android app (package `com.maglev`). Docs: https://docs.
 | `search-watch.yaml` | Watch "Sintel" from Search, check it in Settings, Watches, delete it |
 | `feeds-add-remove.yaml` | Follow a public archive.org RSS feed, check items load, remove it |
 | `feeds-rule.yaml` | Follow the same feed, create an auto-download rule, check it is listed, delete it, remove the feed |
-| `browser-detect.yaml` | Browser on a public test page: Files list with sizes, download one, shows in Transfers, removed with files |
+| `browser-detect.yaml` | Browser on a public test page: Found list with sizes, download one, shows in Transfers, removed with files |
 | `browser-clear.yaml` | Browser: remove one found file and Clear all until the tray shows "No files found yet" |
 | `browser-blocking.yaml` | Browser: per-site ad switch in Site settings and the global "Ad blocking" setting toggle |
 | `browser-menu.yaml` | Browser: the ⋮ menu shows 5 icons and 6 rows without scrolling, Site settings opens, Pop-ups to Block and back, the padlock opens the same sheet |

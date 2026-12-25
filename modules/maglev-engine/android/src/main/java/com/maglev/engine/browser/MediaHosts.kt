@@ -15,7 +15,7 @@ object MediaHosts {
     /** Playlists, pieces and keys by name; a player also asks for a byte range, whatever the name says. */
     private val EXTENSIONS = setOf("m3u8", "mpd", "ts", "m4s", "mp4", "m4v", "m4a", "aac", "mp3", "webm", "cmfv", "cmfa", "key")
 
-    /** [others]: the tab let other sites keep cookies when it asked for [url], so the browser may have sent it that site's. */
+    /** [others]: the page could use other sites' cookies when it asked for [url], so the browser may have sent it that site's. */
     data class Seen(val url: String, val others: Boolean)
 
     private class Lru<V>(private val max: Int) : LinkedHashMap<String, V>(16, 0.75f, true) {

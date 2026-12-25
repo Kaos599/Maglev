@@ -368,7 +368,10 @@ export default function AddLinksScreen() {
           <Text style={styles.optionsText} numberOfLines={narrow ? undefined : 1} ellipsizeMode="middle">{optionsLine}</Text>
           <PixelIcon name="chevron-right" size={20} color={colors.textMuted} />
         </PressableScale>
-        <MorphButton label={n ? C.add(n) : C.addNone} morphed={adding} disabled={!n || save.blocked} onPress={() => void add()} />
+        <ButtonPair>
+          <MorphButton label={n ? C.add(n) : C.addNone} morphed={adding} disabled={!n || save.blocked} onPress={() => void add()} />
+          <Button label="Cancel" variant="secondary" size="lg" fullWidth disabled={adding} onPress={close} />
+        </ButtonPair>
       </View>
       <Sheet visible={optionsOpen} onClose={() => setOptionsOpen(false)} title={C.options.title} returnFocusRef={optionsRowRef}>
         <View style={styles.sheetBody}>

@@ -7,7 +7,7 @@ import { ThemeColors, motion, radius, spacing, touch, type } from '../../constan
 import { tabsCopy } from '../../constants/copy';
 import { haptic } from '../../constants/haptics';
 import { useAssistantPrefs } from '../../utils/prefs/assistantApp';
-import { useReduceMotion } from '../motion';
+import { NEVER_DP, useReduceMotion } from '../motion';
 import { ListRow, Toggle } from '../ui';
 import { Caption } from '../settings/SettingsParts';
 import { LOCKED_TABS, moveTab, reorderTabs, setTabShown, type TabId } from './tabPrefs';
@@ -72,6 +72,7 @@ function DraggableRow({ id, index, count, name, locked, shown, drag, onReorder, 
 
   const pan = usePanGesture({
     activateAfterLongPress: LONG_PRESS_MS,
+    minDistance: NEVER_DP,
     runOnJS: true,
     onActivate: () => {
       lifted.current = true;

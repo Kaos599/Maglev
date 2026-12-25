@@ -222,7 +222,7 @@ export function BatchSheet({
       <Button label={queueCopy.addToQueue} variant="secondary" fullWidth disabled={list.length === 0 || gate.held || save.blocked} onPress={() => start(true)} />
       <ButtonPair>
         <Button label="Start" fullWidth disabled={doesntFit || list.length === 0 || gate.held || save.blocked} onPress={() => start(false)} />
-        <Button label="Cancel" variant="ghost" fullWidth onPress={onClose} />
+        <Button label="Cancel" variant="secondary" fullWidth onPress={onClose} />
       </ButtonPair>
     </View>
   );

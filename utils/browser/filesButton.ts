@@ -1,5 +1,5 @@
 /**
- * Where the browser's floating Files button rests. It sits on the left or right edge of the page area, at a share of the
+ * Where the browser's floating Found button rests. It sits on the left or right edge of the page area, at a share of the
  * free height (0 = top, 1 = bottom), so it lands in the same place on any screen size and moves up with the page area
  * when the keyboard opens instead of hiding behind it.
  *

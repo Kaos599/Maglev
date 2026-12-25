@@ -81,11 +81,11 @@ export function ConnectionTestPanel({ item, userAgent, onBack }: { item: FoundIt
         </View>
       )}
       <View style={styles.actions}>
+        <Button label={copy.again} icon="retry" variant="secondary" fullWidth disabled={result == null} onPress={() => setRound((n) => n + 1)} />
         <ButtonPair>
           <Button label={copy.copy} icon="copy" compact disabled={!result?.ok} onPress={() => void copyReport()} />
-          <Button label={copy.again} icon="retry" variant="secondary" compact disabled={result == null} onPress={() => setRound((n) => n + 1)} />
+          <Button label={copy.back} icon="back" variant="secondary" compact onPress={onBack} />
         </ButtonPair>
-        <Button label={copy.back} variant="ghost" icon="back" onPress={onBack} />
       </View>
     </View>
   );

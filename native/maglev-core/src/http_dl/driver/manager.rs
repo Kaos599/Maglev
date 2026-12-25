@@ -145,6 +145,13 @@ impl Downloads {
         folders.insert(self.default_dir.clone());
         for f in folders {
             super::super::sidecar::sweep_stale_sidecar_tmp(&f, SIDECAR_TMP_MIN_AGE);
+            // An unfinished download settles its names when it is restored. A finished one can still have a note of a name
+            // that could not be settled then. A look at the folder first: few have a note, and a list can be long.
+            if files::has_name_note(&f) {
+                for rec in self.inner.lock().records.values().filter(|r| r.state == State::Finished && Path::new(&r.folder) == f) {
+                    files::settle_name(rec);
+                }
+            }
         }
     }
 

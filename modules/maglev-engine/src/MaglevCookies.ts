@@ -64,12 +64,26 @@ export async function getLinkHeaders(url: string): Promise<{ Cookie?: string; 'U
   }
 }
 
-/** Expires all cookies the jar holds for each URL. Returns how many were removed. */
+/** Expires all cookies the normal jar holds for each URL. Returns how many were removed. */
 export async function clearCookies(urls: string[]): Promise<number> {
   try {
     if (typeof Native?.clearCookies !== 'function' || urls.length === 0) return 0;
-    return Number((await Native.clearCookies(urls)) ?? 0);
+    return Number((await Native.clearCookies(urls, null)) ?? 0);
   } catch {
     return 0;
+  }
+}
+
+/** `closed`: that private session is over. `unreadable`: its jar could not be reached. Either way nothing was cleared. */
+export type ClearedCookies = { removed: number; closed?: boolean; unreadable?: boolean };
+
+/** The same in the jar of one private session (what the view named beside `private`), and in no other jar. */
+export async function clearPrivateCookies(urls: string[], session: string): Promise<ClearedCookies> {
+  const failed = { removed: 0, unreadable: true };
+  try {
+    if (typeof Native?.clearCookies !== 'function') return failed;
+    return (await Native.clearCookies(urls, session)) ?? failed;
+  } catch {
+    return failed;
   }
 }

@@ -12,7 +12,7 @@ import { useMaglevEngine } from '../context/EngineContext';
 import { ThemeColors, spacing, type } from '../constants/theme';
 import { formatBytes } from '../constants/format';
 import { haptic } from '../constants/haptics';
-import { Banner, Button, EDGES_NO_BOTTOM, EmptyBlock, MorphButton, Screen, TextField, useBottomBarPadding, useMorphSettle, type TextFieldRef } from '../components/ui';
+import { Banner, Button, ButtonPair, EDGES_NO_BOTTOM, EmptyBlock, MorphButton, Screen, TextField, useBottomBarPadding, useMorphSettle, type TextFieldRef } from '../components/ui';
 import { ResolveProgress } from '../components/add/ResolveProgress';
 import { AddFileRow } from '../components/add/AddFileRow';
 import { FolderRow, folderLine, folderSpoken } from '../components/files/FolderRow';
@@ -1226,33 +1226,31 @@ export default function AddTorrentScreen() {
           windowSize={7}
         />
         <View style={[styles.bar, { paddingBottom: kbInset > 0 ? spacing.md : barPadding }]}>
+          {kbInset > 0 && selected.size > 0 ? null : (
+            <Text style={styles.picked} accessibilityLiveRegion="polite">
+              {selected.size === 0 ? 'Select a file to start' : [`${selected.size} ${selected.size === 1 ? 'file' : 'files'}`, sizesKnown ? formatBytes(selectedBytes) : null].filter(Boolean).join(' · ')}
+            </Text>
+          )}
           {/* Not for a debrid send. It downloads nothing, so it stays allowed when the files do not fit. */}
-          {debridOn || repickQueue ? null : (
+          {debridOn || repickQueue || kbInset > 0 ? null : (
             <Button label={queueCopy.addToQueue} variant="secondary" size="lg" fullWidth loading={queuedAdd && phase === 'adding'} disabled={(adding && !(queuedAdd && phase === 'adding')) || selected.size === 0 || save.blocked} onPress={() => doAdd(false, true)} />
           )}
-          <MorphButton
-            morphed={adding && (repickQueue ? queuedAdd && phase === 'adding' : !(queuedAdd && phase === 'adding'))}
-            label={
-              selected.size === 0
-                ? 'Select a file to start'
-                : repickQueue && !debridOn
-                  ? queueCopy.addToQueue
-                : debridOn
-                  ? sizesKnown
-                    ? debridCopy.startDownload(formatBytes(selectedBytes))
-                    : debridCopy.download
-                  : `Start download · ${formatBytes(selectedBytes)}`
-            }
-            disabled={selected.size === 0 || (doesntFit && !debridOn && !repickQueue) || save.blocked || (queuedAdd && phase === 'adding' && !repickQueue) || (repickQueue && debridOn)}
-            onPress={() => {
-              if (repickQueue) {
-                if (!debridOn) void doAdd(false, true);
-                return;
-              }
-              if (debridOn && debridView) void sendDebrid(sourceRef.current, debridView.service, false, onlyFilesFor(meta, selected));
-              else void doAdd(false);
-            }}
-          />
+          <ButtonPair>
+            <MorphButton
+              morphed={adding && (repickQueue ? queuedAdd && phase === 'adding' : !(queuedAdd && phase === 'adding'))}
+              label={debridOn ? debridCopy.download : repickQueue ? queueCopy.addToQueue : 'Start'}
+              disabled={selected.size === 0 || (doesntFit && !debridOn && !repickQueue) || save.blocked || (queuedAdd && phase === 'adding' && !repickQueue) || (repickQueue && debridOn)}
+              onPress={() => {
+                if (repickQueue) {
+                  if (!debridOn) void doAdd(false, true);
+                  return;
+                }
+                if (debridOn && debridView) void sendDebrid(sourceRef.current, debridView.service, false, onlyFilesFor(meta, selected));
+                else void doAdd(false);
+              }}
+            />
+            <Button label="Cancel" variant="secondary" size="lg" fullWidth disabled={adding} onPress={close} />
+          </ButtonPair>
         </View>
         </View>
         <PrioritySheet
@@ -1490,6 +1488,7 @@ const makeStyles = (c: ThemeColors) =>
     meta: { ...type.mono, fontSize: type.size.sm, color: c.textMuted },
     chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
     footer: { marginTop: spacing.sm, gap: spacing.md },
+    picked: { ...type.mono, fontSize: type.size.sm, color: c.textMuted, textAlign: 'center' },
     bar: {
       paddingHorizontal: spacing.lg,
       paddingTop: spacing.md,

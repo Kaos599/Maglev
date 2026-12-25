@@ -177,7 +177,7 @@ Maglev-এর **Settings** ট্যাবের উপরের সার্চ
 |---|---|---|
 | Hide small files in Find videos | Found files | পাওয়া ফাইলের তালিকায় 1 MB-এর নিচের ভিডিও ও অডিও আর 50 KB-এর নিচের ছবি লুকায়। ডিফল্ট: On। |
 | Name found files after the page | Found files | সাইট অর্থহীন নাম দিলে পাওয়া ফাইলের নাম পেজের নামে রাখে। ডিফল্ট: On। |
-| Show Files button | Found files | ওয়েব পেজের ওপরে একটি Files বোতাম দেখায়। সরাতে চেপে ধরে টানুন; Files সবসময় পেজের ⋮ মেনুতেও থাকে। ডিফল্ট: On। |
+| Show Found button | Found files | ওয়েব পেজের ওপরে একটি Found বোতাম দেখায়। সরাতে চেপে ধরে টানুন; Found সবসময় পেজের ⋮ মেনুতেও থাকে। ডিফল্ট: On। |
 | Use https when possible | Security | সাধারণ http-র আগে পেজের নিরাপদ https ঠিকানা চেষ্টা করে। ডিফল্ট: On। |
 
 ## Browser · General

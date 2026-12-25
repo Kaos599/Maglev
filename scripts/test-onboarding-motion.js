@@ -117,7 +117,8 @@ function restsAfterReduceMotion(file, pick, props) {
   const modules = {
     react: { __esModule: true, default: react, ...react },
     'react/jsx-runtime': { jsx: element, jsxs: element, Fragment: 'Fragment' },
-    'react-native': { Animated: { Value, timing, View: 'Animated.View' }, Easing: { linear: 0, bezier: () => 0 }, StyleSheet: { create: (s) => s }, Text: 'Text', View: 'View' },
+    'react-native': { Animated: { Value, timing, View: 'Animated.View' }, Easing: { linear: 0, bezier: () => 0 }, StyleSheet: { create: (s) => s }, ScrollView: 'ScrollView', Text: 'Text', View: 'View', useWindowDimensions: () => ({ height: 800 }) },
+    '../ui/Screen': { MIN_PINNED_HEIGHT: 480 },
     '../motion/useReduceMotion': { useReduceMotion: () => reduce },
     '../../context/ThemeContext': { useTheme: () => ({ colors: {} }) },
     '../../constants/theme': { motion: { duration: tokenMs }, spacing: {}, type: { size: {} } },
@@ -157,7 +158,8 @@ for (const direction of [1, -1]) {
 }
 {
   const chunk = (m, given, alone) => {
-    const el = alone(() => m.StepLayout(given)).props.children.flat(3)[0].props.children.flat(3)[0];
+    const scroll = alone(() => m.StepLayout(given)).props.children.flat(3)[0];
+    const el = scroll.props.children.flat(3)[0].props.children.flat(3)[0];
     return { Part: el.type, given: el.props };
   };
   const r = restsAfterReduceMotion('components/onboarding/StepLayout.tsx', chunk, { hero: null, title: '', body: '', actions: null });

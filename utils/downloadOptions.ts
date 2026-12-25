@@ -202,6 +202,9 @@ export const OPTIONS_COPY = {
   download: 'Download',
   tryAgain: 'Try again',
   close: 'Close',
+  openElsewhere: 'Open in another app',
+  noOtherApp: 'No other app on this phone can take this link.',
+  openElsewhereFailed: "Couldn't open the list of apps. Try again.",
 } as const;
 
 /** The text of a length in seconds, "4:12" or "1:02:03". */

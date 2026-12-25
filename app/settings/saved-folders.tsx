@@ -89,8 +89,8 @@ export default function SavedFoldersSettings() {
         icon="trash"
         actions={
           <ButtonPair>
-            <Button label={savedFoldersCopy.clearAll} variant="danger" fullWidth onPress={clearAll} />
-            <Button label={savedFoldersCopy.keep} variant="ghost" fullWidth onPress={() => setConfirmClear(false)} />
+            <Button label={savedFoldersCopy.clearAll} variant="dangerFilled" fullWidth onPress={clearAll} />
+            <Button label={savedFoldersCopy.keep} variant="secondary" fullWidth onPress={() => setConfirmClear(false)} />
           </ButtonPair>
         }
       >

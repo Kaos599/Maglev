@@ -6,7 +6,7 @@ import { isDownloadLink, maglevEngine, normalizeIncoming, type DownloadOptions, 
 import { useTheme } from '../../context/ThemeContext';
 import { useEngineActions, useEngineTelemetry } from '../../context/EngineContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
-import { formatBytes, formatSpeed } from '../../constants/format';
+import { formatSpeed } from '../../constants/format';
 import { SpeedChart } from '../../components/SpeedChart';
 import { InfoRow, InfoRows } from '../../components/detail/InfoRow';
 import { haptic } from '../../constants/haptics';
@@ -37,7 +37,7 @@ import { friendlyPath, formatLimit } from '../../components/settings/SettingsPar
 import { useFollowToggle } from '../../utils/useFollowToggle';
 import { DownloadMoreSheet } from '../../components/detail/DownloadMoreSheet';
 import { SpeedLimitSheet } from '../../components/detail/SpeedLimitSheet';
-import { Banner, Button, ButtonPair, EmptyBlock, IconButton, LongName, type ProgressTone, Screen, Sheet } from '../../components/ui';
+import { Banner, Button, ButtonPair, EmptyBlock, IconButton, LongName, type ProgressTone, Screen } from '../../components/ui';
 import { toneColor } from '../../components/transfers/StatusLine';
 import { ProgressBadge, ProgressCard } from '../../components/detail/ProgressCard';
 import { CompactLine } from '../../components/detail/CompactLine';
@@ -60,6 +60,7 @@ import { dismissClip } from '../../utils/prefs/clipboard';
 import { openBrowser } from '../../utils/browser/openBrowser';
 import { findPage, sessionOpen, sessionOver, sessionPage } from '../../utils/browser/sessionHandOff';
 import { RELINK, advanceSlow, canOpenPageForLink, canUpdateLink, changeHeldReason, relinkOutcome, SLOW_MS } from '../../components/transfers/relink';
+import { DeleteSheet } from '../../components/transfers/DeleteSheet';
 import { ChangeLinkSheet } from '../../components/transfers/ChangeLinkSheet';
 import { ExistingDownloadSheet } from '../../components/detail/ExistingFilesSheet';
 import { LinkFields } from '../../components/transfers/LinkFields';
@@ -67,7 +68,6 @@ import { useRefreshMarks, refreshVideoSiteDownload, type RefreshAnswer } from '.
 import { pageToRead, pastedLinkUse, pasteNeedsRead } from '../../utils/videoSiteRefresh';
 import { debridErrorCopy } from '../../utils/debridCopy';
 
-type RemoveStep = 'closed' | 'choose' | 'confirmDelete';
 
 /** The bar's colour, the same as the card's. */
 function barTone(d: DownloadSnapshot): ProgressTone {
@@ -108,7 +108,7 @@ export default function DownloadScreen() {
   // Counts taps on Choose, which brings back the "already here" sheet after Not now.
   const [asked, setAsked] = useState(0);
   const moreRef = useRef<any>(null);
-  const [removeStep, setRemoveStep] = useState<RemoveStep>('closed');
+  const [removeOpen, setRemoveOpen] = useState(false);
   const [limitOpen, setLimitOpen] = useState(false);
   // The Speed row folds open a chart; each telemetry sample appends one bar (the same rule as the torrent page's).
   const [speedOpen, setSpeedOpen] = useState(false);
@@ -461,7 +461,7 @@ export default function DownloadScreen() {
   const rowHost = sourceHost(shownLink(d));
 
   const removeNow = (deleteFiles: boolean) => {
-    setRemoveStep('closed');
+    setRemoveOpen(false);
     void actions.remove(d.id, deleteFiles);
     // Remove: after removing, go back.
     goBack();
@@ -730,7 +730,7 @@ export default function DownloadScreen() {
         }}
         onDelete={() => {
           setMoreOpen(false);
-          afterSheetCloses(() => setRemoveStep('choose'));
+          afterSheetCloses(() => setRemoveOpen(true));
         }}
         onChangeLink={
           canChange && heldReason == null
@@ -746,40 +746,15 @@ export default function DownloadScreen() {
           afterSheetCloses(() => setLimitOpen(true));
         }}
       />
-      {/* The sheet's copy and two-step confirm, unchanged. */}
-      <Sheet visible={removeStep === 'choose'} onClose={() => setRemoveStep('closed')} title="Remove download">
-        <View style={styles.stack}>
-          <Text style={styles.hint}>{copy.subtitle}</Text>
-          <Button label={copy.keepLabel} variant="secondary" fullWidth onPress={() => removeNow(false)} />
-          {copy.canDelete ? (
-            <Button
-              label={copy.deleteLabel}
-              variant="danger"
-              icon="trash"
-              fullWidth
-              onPress={() => {
-                haptic('warn');
-                setRemoveStep('closed');
-                afterSheetCloses(() => setRemoveStep('confirmDelete'));
-              }}
-            />
-          ) : null}
-          <Button label="Cancel" variant="ghost" fullWidth onPress={() => setRemoveStep('closed')} />
-        </View>
-      </Sheet>
-      <Sheet
-        visible={removeStep === 'confirmDelete'}
-        onClose={() => setRemoveStep('closed')}
-        title={finished ? 'Delete the file?' : 'Delete the partial file?'}
-        subtitle={d.downloaded > 0 ? `This permanently deletes ${formatBytes(d.downloaded)} from your device.` : 'This removes the download.'}
-      >
-        <View style={styles.stack}>
-          <ButtonPair>
-            <Button label="Delete" variant="danger" icon="trash" fullWidth onPress={() => removeNow(true)} />
-            <Button label="Cancel" variant="ghost" fullWidth onPress={() => setRemoveStep('closed')} />
-          </ButtonPair>
-        </View>
-      </Sheet>
+      <DeleteSheet
+        visible={removeOpen}
+        count={1}
+        bytes={d.downloaded}
+        about={noFile ? undefined : copy.subtitle}
+        noFiles={noFile || !copy.canDelete}
+        onClose={() => setRemoveOpen(false)}
+        onConfirm={removeNow}
+      />
       <SpeedLimitSheet visible={limitOpen} mode="download" onClose={() => setLimitOpen(false)} limits={{ downBps: limit, upBps: 0 }} onChange={(l) => setLimit(d.id, l.downBps)} />
       <SubtitleSheet
         target={subtitleTarget}

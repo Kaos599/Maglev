@@ -1928,7 +1928,7 @@ export interface MaglevEngineApi {
   /** Where the account for a site stands. Never returns a cookie name or value. `SIGN_IN_BAD_SITE` for text that isn't a site. */
   signInStatus(siteOrUrl: string): Promise<EngineResult<SignInStatus>>;
   signInSites(): Promise<EngineResult<{ sites: SignInSite[]; file: CookiesFileInfo | null }>>;
-  /** Adds the site (or does nothing when listed) and takes it off the declined list. */
+  /** Adds the site (or gives it a new `addedAt` when listed) and takes it off the declined list. */
   signInAddSite(siteOrUrl: string): Promise<EngineResult<{ site: string }>>;
   /** The next-time question's No: the question never shows for the site again. */
   signInDeclineSite(site: string): Promise<EngineResult<{}>>;

@@ -208,7 +208,7 @@ head:
 |---|---|---|
 | <span id="setting-browser-hide-small">Hide small files in Find videos</span> | Found files | ویدیو و صدای زیر ۱ MB و تصاویر زیر ۵۰ KB را در فهرست فایل‌های پیداشده پنهان می‌کند. پیش‌فرض: روشن. |
 | <span id="setting-browser-name-after-page">Name found files after the page</span> | Found files | فایل پیداشده را وقتی سایت نام بی‌معنا به آن می‌دهد به نام صفحه نام‌گذاری می‌کند. پیش‌فرض: روشن. |
-| <span id="setting-browser-files-button">Show Files button</span> | Found files | دکمه Files را بالای صفحه‌های وب نشان می‌دهد. برای جابه‌جایی نگه دارید و بکشید؛ Files همیشه در منوی ⋮ صفحه هم هست. پیش‌فرض: روشن. |
+| <span id="setting-browser-files-button">Show Found button</span> | Found files | دکمه Found را بالای صفحه‌های وب نشان می‌دهد. برای جابه‌جایی نگه دارید و بکشید؛ Found همیشه در منوی ⋮ صفحه هم هست. پیش‌فرض: روشن. |
 | <span id="setting-browser-https-first">Use https when possible</span> | Security | اول نشانی امن https صفحه را امتحان می‌کند، بعد نشانی http ساده را. پیش‌فرض: روشن. |
 
 ## Browser · General

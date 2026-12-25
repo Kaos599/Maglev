@@ -18,8 +18,17 @@ pub(crate) fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
     rename_no_replace_at(None, from, None, to)
 }
 
+/// The same, with a call right before `to` is reserved with an empty file. Storage that moves in one step never makes it.
+pub(crate) fn rename_no_replace_noted(from: &Path, to: &Path, reserving: impl FnOnce()) -> io::Result<()> {
+    move_no_replace(None, from, None, to, reserving)
+}
+
 /// The same with either name taken from an open directory, so a folder swapped for another one can't redirect the move.
 pub(crate) fn rename_no_replace_at(from_dir: Option<&File>, from: &Path, to_dir: Option<&File>, to: &Path) -> io::Result<()> {
+    move_no_replace(from_dir, from, to_dir, to, || {})
+}
+
+fn move_no_replace(from_dir: Option<&File>, from: &Path, to_dir: Option<&File>, to: &Path, reserving: impl FnOnce()) -> io::Result<()> {
     let a = Name { dir: dir_fd(from_dir), name: CString::new(from.as_os_str().as_bytes())? };
     let b = Name { dir: dir_fd(to_dir), name: CString::new(to.as_os_str().as_bytes())? };
     match flagged(&a, &b, refused(from, to).map(|(flags, _)| flags)) {
@@ -39,6 +48,7 @@ pub(crate) fn rename_no_replace_at(from_dir: Option<&File>, from: &Path, to_dir:
         // Every other answer means no links here. Android's own is EACCES, whatever the storage could do.
         Err(_) => {}
     }
+    reserving();
     #[cfg(test)]
     if refusing::stops(to) {
         b.reserve()?;
@@ -260,6 +270,26 @@ pub(crate) mod refusing {
 
     pub(crate) fn is_full(folder: &Path) -> bool {
         FULL.lock().unwrap().iter().any(|f| f == folder)
+    }
+
+    static NO_FOLDERS: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+    pub(crate) struct NoFolders(PathBuf);
+
+    /// Storage makes no new folder in `folder` for a file on its way out.
+    pub(crate) fn no_new_folder(folder: &Path) -> NoFolders {
+        NO_FOLDERS.lock().unwrap().push(folder.to_owned());
+        NoFolders(folder.to_owned())
+    }
+
+    impl Drop for NoFolders {
+        fn drop(&mut self) {
+            NO_FOLDERS.lock().unwrap().retain(|folder| *folder != self.0);
+        }
+    }
+
+    pub(crate) fn makes_no_folder(folder: &Path) -> bool {
+        NO_FOLDERS.lock().unwrap().iter().any(|f| f == folder)
     }
 
     type Call = Box<dyn FnOnce() + Send>;

@@ -144,6 +144,9 @@ export function ProviderSheet({
           </View>
         </View>
 
+        {/* Up here in the page, well away from Done. */}
+        {onRemove ? <Button label="Remove indexer" variant="danger" onPress={onRemove} /> : null}
+
         {cats.length > 1 ? (
           <View style={styles.group}>
             <Text style={styles.label}>Use for</Text>
@@ -168,7 +171,6 @@ export function ProviderSheet({
           </View>
         ) : null}
 
-        {onRemove ? <Button label="Remove indexer" variant="danger" onPress={onRemove} /> : null}
         <Button label="Done" onPress={done} fullWidth />
       </ScrollView>
     </Sheet>

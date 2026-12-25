@@ -24,6 +24,7 @@ import { SaveToCard } from '../add/SaveToCard';
 import { useSaveTo } from '../add/useSaveTo';
 import { saveOptions } from '../../utils/saveChoice';
 import { pageUrlOption } from './pageUrlOption';
+import { noteStarted, visitOf } from './foundButtonMarks';
 import { audioLabel, audioTracksFor, buildSelection, defaultAudio, isAudioOnly, needsAudioPicker, pickStreamVariant, qualityLabel } from './streamChoice';
 import { preferredStreamName } from './defaultName';
 import { getBrowserPrefs } from '../../utils/prefs/browser';
@@ -53,6 +54,8 @@ interface Props {
   onClose: () => void;
   /** Called instead of onClose after a download started (or was a duplicate). Defaults to onClose. */
   onStarted?: () => void;
+  /** Called with the new download's id by a screen that knows the page in front itself. Else `pageUrl` is that page. */
+  onAdded?: (id: string) => void;
   /** Resolves true once the link is on the clipboard: the check shows only then. */
   onCopyLink: (url: string) => Promise<boolean>;
   /** A download waiting for a new link from this page. A stream of its kind offers "Use this link" for it. */
@@ -63,7 +66,7 @@ interface Props {
 }
 
 /** Pick a quality (and audio language) of an HLS or DASH stream, then Start. */
-export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', allowLan = false, mediaDiagnostics: diagnosticsAllowed = false, pageLeft = false, onClose, onStarted, onCopyLink, relink = null, onRelinkDone, onView }: Props) {
+export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', allowLan = false, mediaDiagnostics: diagnosticsAllowed = false, pageLeft = false, onClose, onStarted, onAdded, onCopyLink, relink = null, onRelinkDone, onView }: Props) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { onMeteredNetwork } = useEngineState();
@@ -271,6 +274,8 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
     startedRef.current = true;
     // A closed or re-probed sheet bumps the token and resets the ref itself, so a stale start must leave both alone.
     const mine = token.current;
+    const visit = visitOf(it.private === true || getBrowserPrefs().privateBrowsing);
+    const noteAdded = onAdded ?? ((id: string) => noteStarted(id, pageUrl || it.pageUrl, visit));
     setQueuedAdd(queued);
     setPhase('adding');
     setMessage(null);
@@ -292,6 +297,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
         stream: selection,
         ...(queued ? { paused: true, queued: true } : {}),
       });
+      if (res.ok) noteAdded(res.id);
       if (mine !== token.current) return;
       if (res.ok) {
         haptic('commit');
@@ -332,7 +338,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
           {message ? <Banner tone="danger" title={message} /> : null}
           <ButtonPair>
             <Button label={RELINK.useForThis} accessibilityLabel={RELINK.useForThisLabel} icon="link" fullWidth loading={relinking} onPress={() => void giveLink()} />
-            <Button label="Cancel" variant="ghost" fullWidth disabled={relinking} onPress={closeSheet} />
+            <Button label="Cancel" variant="secondary" fullWidth disabled={relinking} onPress={closeSheet} />
           </ButtonPair>
         </View>
       </FloatingSheet>
@@ -416,8 +422,20 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
         {message ? <Banner tone="danger" title={message} /> : null}
 
         <View style={styles.footer}>
-          {/* Its own row: three buttons side by side would not fit at large text sizes. It sits above Start so Start is the lowest button. It downloads nothing, so a full phone still allows it. */}
+          {/* The quieter actions sit above the pair, so Start stays the lowest button. */}
+          <Button
+            label="Copy link"
+            icon={copiedNow ? 'check' : 'copy'}
+            variant="secondary"
+            fullWidth
+            onPress={() => {
+              void onCopyLink(it.url).then((ok) => ok && flashCopied(copiedCopy.link));
+            }}
+            disabled={adding}
+          />
+          {/* A full phone allows this one too: it downloads nothing by itself. */}
           {waiting ? <Button label={RELINK.useFor(waiting.name)} icon="link" variant="secondary" size="lg" fullWidth loading={relinking} disabled={relinking} onPress={() => void giveLink()} /> : null}
+          {/* Add to queue downloads nothing, so a full phone still allows it. */}
           {phase === 'error' ? null : (
             <Button
               label={queueCopy.addToQueue}
@@ -429,24 +447,18 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
               onPress={() => void start(true)}
             />
           )}
-          <View style={styles.actions}>
-            <Button
-              label="Copy link"
-              icon={copiedNow ? 'check' : 'copy'}
-              variant="ghost"
-              onPress={() => {
-                void onCopyLink(it.url).then((ok) => ok && flashCopied(copiedCopy.link));
-              }}
-              disabled={adding}
-            />
-            {phase === 'error' ? (
-              canRetry ? <Button label="Try again" onPress={() => setTries((n) => n + 1)} /> : <Button label="Close" onPress={closeSheet} />
-            ) : (
-              <View style={styles.startCell}>
+          {phase === 'error' && !canRetry ? (
+            <Button label="Close" fullWidth onPress={closeSheet} />
+          ) : (
+            <ButtonPair>
+              {phase === 'error' ? (
+                <Button label="Try again" fullWidth onPress={() => setTries((n) => n + 1)} />
+              ) : (
                 <MorphButton label="Start" morphed={adding && !queuedAdd} disabled={phase !== 'ready' || !variant || !selection || doesntFit || save.blocked} onPress={() => void start()} />
-              </View>
-            )}
-          </View>
+              )}
+              <Button label="Cancel" variant="secondary" size="lg" fullWidth disabled={adding} onPress={closeSheet} />
+            </ButtonPair>
+          )}
         </View>
       </View>
     </FloatingSheet>
@@ -460,8 +472,4 @@ const makeStyles = (c: ThemeColors) =>
     cards: { gap: spacing.sm },
     label: { ...type.bodyStrong, fontSize: type.size.md, color: c.textMuted },
     meta: { ...type.mono, fontSize: type.size.sm, color: c.textMuted },
-    // Wraps: on a 320 dp screen Copy link and Start are wider than the sheet, more so with large text.
-    actions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', alignItems: 'center', gap: spacing.sm },
-    footer: { marginTop: spacing.md, gap: spacing.sm },
-    startCell: { flex: 1, minWidth: 120 },
-  });
+    footer: { marginTop: spacing.md, gap: spacing.sm },  });

@@ -1,0 +1,5 @@
+# The files the README's action table maps to.
+modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/SiteCookies.kt
+modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/MaglevBrowserView.kt
+app/browser.tsx
+utils/browser/crossSiteCookies.ts

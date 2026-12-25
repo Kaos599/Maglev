@@ -11,7 +11,7 @@ Theme-driven primitives. Import from `components/ui`. The full design guide is [
 - Banner: inline status with an optional action (a title with one action and no body is one row; `actionBeside` keeps the button beside a body too). EmptyBlock: empty and error states.
 - ButtonPair: two short actions side by side at the end of a sheet or dialog (main action right, Cancel left, and the main action at the bottom when they stack; `keepOrder` for two equal actions, first on the left and on top; `hug` keeps them side by side with large text while both labels fit).
 - Sheet: bottom sheet for pickers and forms. SectionHeader: group label. ProgressBar: transfers.
-- Screen: safe-area container with optional header. PressableScale: build custom pressables.
+- Screen: safe-area container with optional header, and a `footer` pinned above the keyboard. FooterExtras: the text and quieter buttons above the footer's last row; hidden while the keyboard is open. PressableScale: build custom pressables.
 - LongName: a transfer's whole name, 3 lines then "Show more" (detail screens, the selection bar).
 
 ## Styling pattern

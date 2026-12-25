@@ -63,6 +63,9 @@ export interface FoundTrayProps {
   onClear: () => void;
   /** Scans the page again. Nothing listed goes away. */
   onScanAgain: () => void;
+  /** "Show all images" for this tab, switched in the filters. */
+  allImages?: boolean;
+  onAllImages: (on: boolean) => void;
   /** The picked rows go to the batch sheet. */
   onDownloadSelected: (items: FoundItem[]) => void;
   /** The picked rows go straight to the queue, or to the batch sheet when something needs the person first. */
@@ -93,7 +96,7 @@ function useKeyboardUp(): boolean {
 }
 
 /** The files the page loaded or links to: search, filter and sort them, tap one to download it, or select several. */
-export function FoundTray({ visible, tab, items, playingIds = NONE_PLAYING, refused, onClose, onPick, onPickStream, onRemove, onRemoveMany, onClear, onScanAgain, onDownloadSelected, onQueueSelected, note = null, onNoteEnd, onNoteSeen, undo = null, onUndo, onOpenTransfer, userAgent = '' }: FoundTrayProps) {
+export function FoundTray({ visible, tab, items, playingIds = NONE_PLAYING, refused, onClose, onPick, onPickStream, onRemove, onRemoveMany, onClear, onScanAgain, allImages = false, onAllImages, onDownloadSelected, onQueueSelected, note = null, onNoteEnd, onNoteSeen, undo = null, onUndo, onOpenTransfer, userAgent = '' }: FoundTrayProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { height, fontScale } = useWindowDimensions();
@@ -447,7 +450,7 @@ export function FoundTray({ visible, tab, items, playingIds = NONE_PLAYING, refu
       {selecting ? (
         <ButtonPair hug>
           <Button label={foundTray.downloadN(pickedItems.length)} variant="primary" fullWidth disabled={pickedItems.length === 0} onPress={() => onDownloadSelected(pickedItems)} />
-          <Button label={foundTray.cancelSelect} variant="ghost" fullWidth onPress={stopSelecting} />
+          <Button label={foundTray.cancelSelect} variant="secondary" fullWidth onPress={stopSelecting} />
         </ButtonPair>
       ) : (
         <ButtonPair hug>
@@ -600,6 +603,8 @@ export function FoundTray({ visible, tab, items, playingIds = NONE_PLAYING, refu
           updateBrowserPrefs({ hideSmallFiles });
           setShowSmall(false);
         }}
+        allImages={allImages}
+        onAllImages={onAllImages}
         shownCount={shownCount}
         totalCount={total}
       />

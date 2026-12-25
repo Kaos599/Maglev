@@ -60,6 +60,22 @@ class DownloadCookiesTest {
         assertTrue(DownloadCookies.mediaOf(null, listOf(own)).isEmpty())
     }
 
+    @Test fun aSiteIsClearedOnlyInAPrivateSessionThatIsOpenAndCanBeReached() {
+        var ran = 0
+        val clear = { _: android.webkit.CookieManager -> ++ran }
+        assertEquals(mapOf("removed" to 0, "closed" to true), DownloadCookies.clearPrivate("private-1-gone-1", clear))
+        assertEquals(mapOf("removed" to 0, "closed" to true), DownloadCookies.clearPrivate("marker-1", clear))
+        // Open, but its profile was never reached: no other jar stands in for it.
+        val name = PrivateProfiles.viewOpened()
+        try {
+            assertEquals(mapOf("removed" to 0, "unreadable" to true), DownloadCookies.clearPrivate(name, clear))
+        } finally {
+            PrivateProfiles.viewClosed()
+        }
+        assertEquals(mapOf("removed" to 0, "closed" to true), DownloadCookies.clearPrivate(name, clear))
+        assertEquals(0, ran)
+    }
+
     @Test fun anotherSitesHostGetsOnlyTheCookiesThatSiteOpenedToOthers() {
         val bank = "https://bank.test/x.ts"
         val lines = listOf(

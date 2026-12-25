@@ -16,7 +16,7 @@ export function ClearFinishedSheet({ visible, count, onClose, onConfirm }: Clear
     <Sheet visible={visible} onClose={onClose} title={copy.title} subtitle={copy.body}>
       <ButtonPair>
         <Button label={copy.confirm} icon="check" fullWidth onPress={onConfirm} />
-        <Button label="Cancel" variant="ghost" fullWidth onPress={onClose} />
+        <Button label="Cancel" variant="secondary" fullWidth onPress={onClose} />
       </ButtonPair>
     </Sheet>
   );

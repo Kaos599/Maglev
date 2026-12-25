@@ -35,6 +35,9 @@ object RegistrableHost {
         "onrender.com", "fly.dev", "glitch.me", "repl.co", "surge.sh", "neocities.org", "bitbucket.io",
     )
 
+    /** The names under [host] belong to different people, so a choice for [host] says nothing about them. */
+    fun isShared(host: String): Boolean = host in SHARED_SUFFIXES
+
     /** [of], except that a name under a shared suffix (`alice.github.io`) is its own site. */
     fun siteOf(host: String?): String {
         val base = of(host)
