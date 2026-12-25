@@ -545,6 +545,7 @@ impl MaglevEngine {
 
     /// Recheck must still own the handle when it publishes these stamps.
     pub(super) fn save_file_snapshot(&self, id: &str, stamps: &BTreeMap<u32, FileStamp>) {
+        self.note_proven(id, stamps, false);
         let mut store = self.filehealth.lock();
         store.set(id, stamps);
         if let Err(e) = store.save() {
@@ -705,6 +706,11 @@ impl MaglevEngine {
             return false;
         }
         let stats = h.stats();
+        self.look_at_unticked(id, h);
+        if matches!(self.look_at_dates(id, h, &stats).await, super::changed::Looked::Asked) {
+            self.tick_soon().await;
+            return true;
+        }
         let Some((probes, states)) = self.judge_files(id, h, &stats) else {
             return false;
         };

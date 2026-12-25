@@ -722,16 +722,26 @@ impl MaglevEngine {
         let folder = folder.unwrap_or_else(|| h.output_folder().to_string_lossy().into_owned());
         // The add below sets every included file to the torrent's length before checking a piece, so a longer
         // file of the same name would lose its end. Refused before the torrent is forgotten, so it stays as it was.
-        let included: Vec<(String, u64)> = h
+        let indexed: Vec<(u32, String, u64)> = h
             .with_metadata(|md| {
                 md.file_infos
                     .iter()
                     .enumerate()
                     .filter(|(i, fi)| !fi.attrs.padding && only_files.as_ref().is_none_or(|o| o.contains(i)))
-                    .map(|(_, fi)| (fi.relative_filename.to_string_lossy().into_owned(), fi.len))
+                    .map(|(i, fi)| (i as u32, fi.relative_filename.to_string_lossy().into_owned(), fi.len))
                     .collect()
             })
             .unwrap_or_default();
+        // One that was whole here and is longer now was changed by the person. It is left alone and asked about.
+        let grown = if picked {
+            Vec::new()
+        } else {
+            let at: Vec<(u32, PathBuf, u64)> = indexed.iter().map(|(i, rel, len)| (*i, Path::new(&folder).join(rel), *len)).collect();
+            self.longer_and_proven(id, &at)
+        };
+        // The add makes these anew, so what they looked like says nothing any more.
+        let gone: Vec<u32> = indexed.iter().filter(|f| stat_path(&Path::new(&folder).join(&f.1)) == OnDisk::Absent).map(|f| f.0).collect();
+        let included: Vec<(String, u64)> = indexed.into_iter().filter(|f| !grown.contains(&f.0)).map(|f| (f.1, f.2)).collect();
         if longer_file_in(Path::new(&folder), &included) {
             return Err(if picked {
                 longer_folder_error()
@@ -747,6 +757,7 @@ impl MaglevEngine {
             Some(only) => only.iter().copied().collect(),
             None => (0..h.with_metadata(|m| m.file_infos.len()).unwrap_or(0)).collect(),
         };
+        let wanted: HashSet<usize> = wanted.into_iter().filter(|i| !grown.contains(&(*i as u32))).collect();
         // Let any old checksum writer finish before invalidating its fast resume data.
         while !Session::recheck_ready(h) {
             tokio::time::sleep(Duration::from_millis(100)).await;
@@ -787,6 +798,10 @@ impl MaglevEngine {
                 Some(self.look_elsewhere(id, h, Path::new(&folder), &wanted)?)
             } else {
                 self.take_files(id, h, &wanted)?;
+                if !grown.is_empty() {
+                    h.maglev_leave_files(&grown.iter().map(|i| *i as usize).collect())
+                        .map_err(|_| EngineError::internal("Couldn't check this torrent right now. Try again in a moment."))?;
+                }
                 None
             };
             let at = PathBuf::from(&folder);
@@ -828,6 +843,7 @@ impl MaglevEngine {
             if self.meta.lock().get(id).is_some_and(|m| m.check_first) {
                 self.read_in.lock().insert(id.to_string(), stay);
             }
+            self.drop_marks(id, &gone);
             // A later Recheck may publish as soon as we release the tick lock.
             self.forget_file_snapshot(id);
             let _admission = self.downloads.admission();
@@ -839,6 +855,9 @@ impl MaglevEngine {
                     start_missing_recheck(m);
                 }
                 m.queued = m.paused_by.is_none();
+                if !grown.is_empty() {
+                    super::changed::ask(m, &grown);
+                }
                 needs_install_admission(m)
             }).unwrap_or(false);
             // A poll or Resume may have admitted the previous handle using pieces
@@ -879,6 +898,8 @@ impl MaglevEngine {
             return;
         }
         if let Some(stamps) = stamps {
+            // Every piece was read just now.
+            self.note_proven(id, &stamps, true);
             self.save_file_snapshot(id, &stamps);
         }
         let _admission = provisional.map(|_| self.downloads.admission());
@@ -944,6 +965,7 @@ impl MaglevEngine {
         let mut shared = None;
         if delete_files {
             if let Some(h) = self.find(hash) {
+                self.look_at_unticked(&id, &h);
                 let mut keep = if h.maglev_read_only() { HashSet::new() } else { self.files_to_keep(&id, &h, None, saved) };
                 // librqbit leaves the files that were skipped; the ones a question is open about are only known here.
                 let skipped: HashSet<usize> = h.maglev_not_ours().into_iter().collect();
@@ -990,6 +1012,7 @@ impl MaglevEngine {
         self.forget_limits(&id);
         self.forget_trackers(&id);
         self.forget_file_snapshot(&id);
+        self.forget_proven(&id);
         self.forget_not_ours(&id);
         self.reannounce_limiter.lock().release(&id);
         self.peer_cache.lock().retain(|k, _| !k.starts_with(&format!("{id}|")));
@@ -1007,6 +1030,7 @@ impl MaglevEngine {
         let indices: Vec<u32> = serde_json::from_str(indices_json)
             .map_err(|_| EngineError::internal("The file selection couldn't be read"))?;
         let set: HashSet<usize> = indices.into_iter().map(|i| i as usize).collect();
+        self.look_at_unticked(&id, &h);
         if self.make_files(&h, &set)? {
             let only: Vec<usize> = set.iter().copied().collect();
             return self.run(DELETE_TIMEOUT, self.recheck_async(&id, hash, &h, None, Some(only), false))?;
@@ -1027,6 +1051,8 @@ impl MaglevEngine {
             })
         })??;
         drop(admission);
+        // What the files unticked just now look like.
+        self.look_at_unticked(&id, &h);
         let _ = self.run(OP_TIMEOUT, self.tick_soon());
         self.reannounce_if_reopened(&id, &h, was_finished);
         Ok(())
@@ -1254,6 +1280,7 @@ impl MaglevEngine {
                 "Wait until the torrent has been checked, then remove files",
             )
         };
+        self.look_at_unticked(&id, &h);
         // A refusal in the middle would leave the file on the phone and its box unticked.
         if matches!(h.stats().state, TorrentStatsState::Live | TorrentStatsState::Paused) {
             delete_from_closed_folder(&h, Some(&remove))?;
@@ -1285,9 +1312,11 @@ impl MaglevEngine {
             let removed = self.session.remove_files_data(&h, &remove).await;
             // Before the torrent runs again: a piece they share with a wanted file would be written at their names.
             self.leave_gone_files(&id, &h, remove.iter().copied());
+            // The pieces a wanted file shared with them are downloaded again. One the person changed is asked about first.
+            let asks = !h.maglev_read_only() && self.judge_short_files(&id, &h, &h.stats());
             // A torrent left with nothing selected has nothing to download: it stays paused, and the planner
             // leaves it alone until a file is ticked again.
-            if was_live && !nothing_selected(&h) {
+            if was_live && !asks && !nothing_selected(&h) {
                 if let Err(e) = self.session.unpause(&h).await {
                     warn!("remove_files could not restart the torrent: {e:#}");
                     // Leave it for the planner to start again instead of stuck paused.

@@ -375,6 +375,7 @@ impl MaglevEngine {
         // Torrents whose check hasn't ended yet and that hold files of Maglev's own: judged first, and left out of
         // the plan until they are.
         let gated = self.run_gates(&handles).await;
+        let gated = self.ask_about_changed(&handles, gated).await;
         if allow_starts {
             self.release_seed_stops(&handles, &gated);
         }

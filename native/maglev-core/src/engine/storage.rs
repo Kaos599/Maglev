@@ -131,6 +131,8 @@ impl MaglevEngine {
                 "Some files here are different. Choose what to do with them first.",
             ));
         }
+        // What the person put at the name of an unticked file stays where it is.
+        self.look_at_unticked(&id, &h);
         let dest = dest_dir.trim();
         if dest.is_empty() {
             return Err(EngineError::new(
@@ -479,6 +481,7 @@ impl MaglevEngine {
             };
             // Files that were gone before the move are still asked about, and a copy has a date that Maglev has yet to see.
             let settled = |m: &mut TorrentMeta| {
+                m.unticked.clear();
                 m.own_seen_ms = 0;
                 m.closed_at_ms = 0;
                 let lost = std::mem::take(&mut m.lost_files);
@@ -566,9 +569,27 @@ impl MaglevEngine {
                 }
             }
         }
+        // A copy gets a new date. The files that are as Maglev left them are noted with it, the others keep their old note.
+        let files: Vec<(u32, PathBuf)> = self
+            .find(job.hash)
+            .and_then(|h| h.with_metadata(|m| m.file_infos.iter().enumerate().map(|(i, f)| (i as u32, f.relative_filename.clone())).collect()).ok())
+            .unwrap_or_default();
+        let same = self.proven_in(&job.id, &files, &job.old_folder);
         // Files that may be the person's, or that another download needs, stay where they are, and the torrent goes on with
         // copies of its own.
-        let (done, err) = match execute_moves(&job.moves, &job.progress, job.copy, note, done) {
+        let moved = execute_moves(&job.moves, &job.progress, job.copy, note, done);
+        if moved.is_ok() {
+            let now: BTreeMap<u32, FileStamp> = files
+                .iter()
+                .filter(|(i, _)| same.contains(i))
+                .filter_map(|(i, rel)| match stat_path(&job.new_folder.join(rel)) {
+                    OnDisk::Present(now) => Some((*i, now)),
+                    _ => None,
+                })
+                .collect();
+            self.note_proven(&job.id, &now, true);
+        }
+        let (done, err) = match moved {
             Err(fail) => {
                 warn!("move stopped: {}", fail.error);
                 let (code, message) = move_error(&fail.error);

@@ -106,6 +106,8 @@ pub fn claim_key(path: &Path) -> String {
 /// Claims every key, or none when one is already claimed: two runs on one file would each delete what the other
 /// still needs.
 pub fn claim(keys: Vec<String>) -> Option<Claim> {
+    // Android's shared storage has one file for two names that differ only in case.
+    let keys: Vec<String> = keys.into_iter().map(|k| k.to_lowercase()).collect();
     let mut busy = BUSY.lock().unwrap_or_else(|e| e.into_inner());
     if keys.iter().any(|k| busy.contains(k)) {
         return None;

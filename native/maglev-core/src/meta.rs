@@ -132,6 +132,17 @@ pub struct TorrentMeta {
     pub own: std::collections::BTreeMap<u32, crate::file_health::FileStamp>,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub own_seen_ms: i64,
+    /// Size and date of each unticked file that is still Maglev's, when Maglev last looked at them, and whether the torrent
+    /// could still write into them then. A file that isn't the noted one is the person's.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub unticked: std::collections::BTreeMap<u32, crate::file_health::FileStamp>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub unticked_seen_ms: i64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unticked_open: bool,
+    /// Size and date of the files in `mismatch` when they were asked about. Replace deletes only these.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub asked: std::collections::BTreeMap<u32, crate::file_health::FileStamp>,
     /// The `health` a wait at the start of Maglev took the place of. It is back once the torrent is loaded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tag_before: Option<String>,

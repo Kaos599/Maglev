@@ -112,9 +112,11 @@ impl MaglevEngine {
             }
             looks.insert(id.to_string(), (gate.to_vec(), place.clone()));
         }
+        // A file of zeros that another download needs only waits for its turn.
+        let used = self.needed_by_others(id, gate, &verified, &paths);
         let gate = gate.to_vec();
         let reading = tokio::task::spawn_blocking(move || {
-            let verdict = judge_gate(&gate, &verified, &length, &|i| paths.get(i as usize).is_none_or(|p| file_is_blank(p)));
+            let verdict = judge_gate(&gate, &verified, &length, &|i| !used.contains(&i) && paths.get(i as usize).is_none_or(|p| file_is_blank(p)));
             *place.lock() = Some(verdict);
         });
         match tokio::time::timeout(until.saturating_duration_since(Instant::now()), reading).await {

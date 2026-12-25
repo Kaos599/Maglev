@@ -54,7 +54,8 @@ pub(super) fn recover(session_dir: &Path, meta: &MetaStore) {
         let Some(id) = row["info_hash"].as_str().map(str::to_ascii_lowercase) else { return };
         let dir = dir_in(session_dir, &id);
         known.insert(id.clone());
-        if matches!(read_record(&dir), Ok(Some(_))) {
+        if let Ok(Some(record)) = read_record(&dir) {
+            leave_other_unticked(session_dir, meta, &id, row["output_folder"].as_str(), &dir, record);
             continue;
         }
         let only: Option<Vec<usize>> =
@@ -90,7 +91,112 @@ pub(super) fn recover(session_dir: &Path, meta: &MetaStore) {
     }
 }
 
+/// Before librqbit opens a file: an unticked file that was deleted or replaced while Maglev was closed is the person's.
+fn leave_other_unticked(
+    session_dir: &Path, meta: &MetaStore, id: &str, folder: Option<&str>, dir: &Path, mut record: std::collections::BTreeSet<usize>,
+) {
+    let (Some(m), Some(folder)) = (meta.get(id).filter(|m| !m.unticked.is_empty()), folder.map(Path::new)) else { return };
+    // Files put back by a move that was cut off, and files behind a closed folder, only look gone.
+    if shut(folder).is_some() || !folder_scannable(folder) || crate::move_note::MoveNote::read(session_dir, id).is_some() {
+        return;
+    }
+    let layout = std::fs::read(session_dir.join(format!("{id}.torrent"))).ok().and_then(|b| Layout::from_torrent(&b));
+    let Some(layout) = layout else { return };
+    let before = record.len();
+    record.extend(m.unticked.keys().map(|i| *i as usize).filter(|i| {
+        layout.files.get(*i).is_some_and(|f| is_theirs(m, *i as u32, f.len, stat_path(&folder.join(&f.rel)), m.unticked_open))
+    }));
+    if record.len() > before {
+        if let Err(e) = write_record(dir, &record) {
+            warn!("could not save which unticked files of {id} are gone: {e}");
+        }
+    }
+}
+
+/// Whether what is at the name of an unticked file isn't the file Maglev last saw there. `open`: the torrent could write into
+/// it since, for a piece the file shares with a wanted one.
+fn is_theirs(m: &TorrentMeta, file: u32, len: u64, on_disk: OnDisk, open: bool) -> bool {
+    use crate::file_health::{is_own, is_proven};
+    match on_disk {
+        OnDisk::Unknown => false,
+        OnDisk::Absent => true,
+        OnDisk::Present(now) => m.unticked.get(&file).is_some_and(|mark| {
+            !is_proven(mark, &now) && !(open && is_own(&now, Some(mark), m.unticked_seen_ms, 0, len))
+        }),
+    }
+}
+
+/// Whether two files of a torrent have names that differ only in case. Android's shared storage has one file for both.
+fn same_name(a: &str, b: &str) -> bool {
+    a.to_lowercase() == b.to_lowercase()
+}
+
+/// What an add downloads, without the second of two files that would be one on the storage: each would write over the other,
+/// and the torrent would never stay whole. The first one is kept. `files`: index and path of each file.
+pub(super) fn without_twins(files: &[(usize, &str)], only_files: Option<Vec<usize>>) -> Option<Vec<usize>> {
+    let mut names = HashSet::new();
+    let wanted = |i: &usize| only_files.as_ref().is_none_or(|o| o.contains(i));
+    let twins: HashSet<usize> = files.iter().filter(|(i, _)| wanted(i)).filter(|(_, p)| !names.insert(p.to_lowercase())).map(|(i, _)| *i).collect();
+    if twins.is_empty() {
+        return only_files;
+    }
+    Some(files.iter().map(|(i, _)| *i).filter(|i| wanted(i) && !twins.contains(i)).collect())
+}
+
 impl MaglevEngine {
+    /// Looks whether the unticked files of a torrent are still the ones Maglev left there. The names of the others are the
+    /// person's from now on: never written, moved or deleted, and asked about when they are ticked again.
+    pub(super) fn look_at_unticked(&self, id: &str, h: &Handle20) {
+        let Some(only) = h.only_files() else { return };
+        let stats = h.stats();
+        if self.moves.lock().contains_key(id) || stats.file_progress.is_empty() || h.maglev_read_only() {
+            return;
+        }
+        let (theirs, folder) = (h.maglev_not_ours(), h.output_folder().to_path_buf());
+        if shut(&folder).is_some() || !folder_scannable(&folder) {
+            return;
+        }
+        let files: Vec<(u32, u64, PathBuf)> = h
+            .with_metadata(|m| {
+                let files = m.file_infos.iter().enumerate();
+                files
+                    .filter(|(i, f)| !f.attrs.padding && !only.contains(i) && !theirs.contains(i))
+                    .map(|(i, f)| (i as u32, f.len, folder.join(&f.relative_filename)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let Some(m) = self.meta.lock().get(id).cloned() else { return };
+        if files.is_empty() && m.unticked.is_empty() {
+            return;
+        }
+        let at = now_ms();
+        let open = !stats.finished;
+        let (mut left, mut next) = (std::collections::BTreeSet::new(), BTreeMap::new());
+        for (i, len, path) in files {
+            let on_disk = stat_path(&path);
+            if is_theirs(&m, i, len, on_disk, open || m.unticked_open) {
+                left.insert(i as usize);
+            } else if let OnDisk::Present(now) = on_disk {
+                next.insert(i, now);
+            }
+        }
+        if !left.is_empty() {
+            if let Err(e) = h.maglev_leave_files(&left) {
+                warn!("could not save which unticked files of {id} are gone: {e:#}");
+                return;
+            }
+        }
+        let news = next != m.unticked;
+        self.meta.lock().update(id, |m| {
+            m.unticked = next;
+            m.unticked_seen_ms = at;
+            m.unticked_open = open;
+        });
+        if news {
+            self.save_meta();
+        }
+    }
+
     /// The files that stay whatever happens to the torrent: the ones Maglev never took, and the ones a question is open
     /// about.
     pub(super) fn not_ours(&self, id: &str, h: &Handle20) -> HashSet<usize> {
@@ -116,6 +222,18 @@ impl MaglevEngine {
             return Ok(false);
         }
         let folder = h.output_folder().to_path_buf();
+        let twin = h
+            .with_metadata(|m| {
+                let name = |i: &usize| m.file_infos.get(*i).map(|f| f.relative_filename.to_string_lossy().into_owned());
+                wanted.iter().any(|w| included.iter().any(|i| i != w && name(i).zip(name(w)).is_some_and(|(a, b)| same_name(&a, &b))))
+            })
+            .unwrap_or(false);
+        if twin {
+            return Err(EngineError::new(
+                ErrorCode::Unsupported,
+                "Two of those files have the same name here. Pick only one of them.",
+            ));
+        }
         let there: Vec<String> = h
             .with_metadata(|m| {
                 wanted
@@ -224,6 +342,8 @@ impl MaglevEngine {
             m.check_first = false;
             m.old_folder = Some(old.output_folder().to_string_lossy().into_owned());
             m.mismatch.clear();
+            m.asked.clear();
+            m.unticked.clear();
             m.kept_aside.clear();
             m.ready = None;
             if m.health.as_deref() == Some(HEALTH_FILES_MISMATCH) {
@@ -234,6 +354,7 @@ impl MaglevEngine {
                 m.queued = true;
             }
         });
+        self.forget_proven(id);
         self.read_in.lock().remove(id);
         // One that turned up since the look is asked about too.
         self.take_files(id, new, wanted)?;

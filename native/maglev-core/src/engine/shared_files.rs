@@ -57,6 +57,18 @@ impl Asked {
 }
 
 impl MaglevEngine {
+    /// The files of `gate` with no right piece that are there and that another download needs. Its own bytes are still to come,
+    /// so such a file is not free to take, however empty it looks.
+    pub(super) fn needed_by_others(&self, id: &str, gate: &[u32], verified: &[u64], paths: &[PathBuf]) -> HashSet<u32> {
+        let (files, at): (Vec<u32>, Vec<PathBuf>) = gate
+            .iter()
+            .filter(|i| verified.get(**i as usize).copied().unwrap_or(0) == 0)
+            .filter_map(|i| Some((*i, paths.get(*i as usize)?.clone())))
+            .filter(|(_, path)| path.is_file())
+            .unzip();
+        self.used_elsewhere(id, &at, &SavedElsewhere::new()).into_iter().map(|n| files[n]).collect()
+    }
+
     /// Which of `paths` another download than `id` needs, by position. One whose files can't be named counts for every
     /// path in its folder.
     pub(super) fn used_elsewhere(&self, id: &str, paths: &[PathBuf], saved: &SavedElsewhere) -> HashSet<usize> {

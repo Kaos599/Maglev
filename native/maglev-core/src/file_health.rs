@@ -17,6 +17,9 @@ use crate::meta::{write_atomic, TorrentMeta};
 use crate::scheduler::{HEALTH_FILES_CHANGED, HEALTH_FILES_MISSING, PAUSED_BY_SEED_LIMIT};
 
 pub const SIDECAR_FILE: &str = "maglev-filehealth.json";
+/// Size and date of each file of a finished torrent as Maglev last knew it whole. The snapshot above goes when a torrent
+/// isn't finished any more and takes on new dates; this one stays, so a check can tell a changed file from a damaged one.
+pub const PROVEN_FILE: &str = "maglev-proven.json";
 
 /// Size and modified time (milliseconds since the Unix epoch) of one file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -46,6 +49,35 @@ pub fn is_own(now: &FileStamp, mark: Option<&FileStamp>, seen_ms: i64, closed_ms
     let until = if closed_ms > seen_ms { closed_ms.min(seen_ms + WRITES_ON_MS) } else { seen_ms + WRITES_ON_MS };
     (mark.mtime_ms - DATE_LATE_MS..=mark.mtime_ms).contains(&now.mtime_ms)
         || (seen_ms - DATE_STEP_MS..=until).contains(&now.mtime_ms)
+}
+
+/// Whether a file is still the one that was proven whole. FAT rounds its date down once it is read back from the card.
+pub fn is_proven(mark: &FileStamp, now: &FileStamp) -> bool {
+    mark.size == now.size && (0..=DATE_STEP_MS).contains(&(mark.mtime_ms - now.mtime_ms))
+}
+
+/// What to do with a file that was proven whole once and isn't whole after a check.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Short {
+    /// Nobody touched it, so the storage lost bytes, or there is nothing in it to lose. It is downloaded again.
+    Repair,
+    /// The person changed or replaced it.
+    Ask,
+    /// Another file with no right piece. Only zeros in it are nothing to lose, which takes reading it.
+    Read,
+    /// Nobody can say now.
+    Wait,
+}
+
+/// `held`: the bytes of it that the check found right.
+pub fn judge_short(mark: &FileStamp, on_disk: OnDisk, held: u64) -> Short {
+    match on_disk {
+        OnDisk::Unknown => Short::Wait,
+        OnDisk::Absent => Short::Repair,
+        OnDisk::Present(now) if now.size == 0 || is_proven(mark, &now) => Short::Repair,
+        OnDisk::Present(_) if held == 0 => Short::Read,
+        OnDisk::Present(_) => Short::Ask,
+    }
 }
 
 /// What a look at one path found.
@@ -388,7 +420,27 @@ pub struct HealthStore {
 
 impl HealthStore {
     pub fn load(session_dir: &Path) -> Self {
-        let path = session_dir.join(SIDECAR_FILE);
+        Self::load_from(session_dir.join(SIDECAR_FILE))
+    }
+
+    /// The proven files. A Maglev from before they were noted has only its snapshots, which begin the list.
+    pub fn load_proven(session_dir: &Path, snapshots: &HealthStore) -> Self {
+        let path = session_dir.join(PROVEN_FILE);
+        if path.exists() || snapshots.map.is_empty() {
+            return Self::load_from(path);
+        }
+        let store = Self { path, map: snapshots.map.clone() };
+        if let Err(e) = store.save() {
+            tracing::warn!("could not save what the finished files look like: {e}");
+        }
+        store
+    }
+
+    pub fn ids(&self) -> impl Iterator<Item = &String> {
+        self.map.keys()
+    }
+
+    fn load_from(path: PathBuf) -> Self {
         let map = std::fs::read(&path)
             .ok()
             .and_then(|b| serde_json::from_slice::<BTreeMap<String, TorrentSnapshot>>(&b).ok())
@@ -808,6 +860,39 @@ mod tests {
         let rewritten = probe(1, OnDisk::Present(stamp(500, 9_999)));
         assert_eq!(classify_file(&rewritten, false, Some(&stamp(500, 1))), FileState::Ok);
         assert_eq!(classify_file(&rewritten, true, None), FileState::Ok);
+    }
+
+    #[test]
+    fn a_file_that_is_not_whole_is_asked_about_only_when_somebody_changed_it() {
+        let mark = stamp(500, 1_700_000_001_500);
+        let now = |size, ms| OnDisk::Present(stamp(size, ms));
+        // The storage lost bytes, also on FAT, which rounds the date down.
+        assert_eq!(judge_short(&mark, now(500, 1_700_000_001_500), 100), Short::Repair);
+        assert_eq!(judge_short(&mark, now(500, 1_700_000_000_000), 0), Short::Repair);
+        // Changed at the same size, shorter, longer, and with an older date.
+        assert_eq!(judge_short(&mark, now(500, 1_700_000_001_501), 100), Short::Ask);
+        assert_eq!(judge_short(&mark, now(400, 1_700_000_001_500), 100), Short::Ask);
+        assert_eq!(judge_short(&mark, now(600, 1_700_000_001_500), 100), Short::Ask);
+        assert_eq!(judge_short(&mark, now(500, 1_600_000_000_000), 100), Short::Ask);
+        // With no right piece it can be a file of zeros.
+        assert_eq!(judge_short(&mark, now(500, 1_800_000_000_000), 0), Short::Read);
+        assert_eq!(judge_short(&mark, now(0, 1_800_000_000_000), 0), Short::Repair);
+        assert_eq!(judge_short(&mark, OnDisk::Absent, 0), Short::Repair);
+        assert_eq!(judge_short(&mark, OnDisk::Unknown, 0), Short::Wait);
+    }
+
+    #[test]
+    fn the_first_list_of_proven_files_comes_from_the_snapshots() {
+        let dir = temp_dir("proven");
+        let mut snapshots = HealthStore::load(&dir);
+        snapshots.set("abc", &BTreeMap::from([(0, stamp(5, 7))]));
+        let mut proven = HealthStore::load_proven(&dir, &snapshots);
+        assert_eq!(proven.get("abc").unwrap().by_index()[&0], stamp(5, 7));
+        assert!(proven.remove("abc"));
+        proven.save().unwrap();
+        // Once there is a list, a snapshot adds nothing to it.
+        assert!(!HealthStore::load_proven(&dir, &snapshots).has("abc"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

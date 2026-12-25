@@ -245,7 +245,8 @@ impl Mark {
     /// date down, to two seconds at most. A file that was written to since is newer.
     pub(crate) fn same_after_stop(&self, now: &Mark) -> bool {
         let nanos = |t: (i64, i64)| i128::from(t.0) * 1_000_000_000 + i128::from(t.1);
-        self.len == now.len && (0..2_000_000_000).contains(&(nanos(self.mtime) - nanos(now.mtime)))
+        let late = nanos(self.mtime) - nanos(now.mtime);
+        self.len == now.len && ((0..2_000_000_000).contains(&late) || other_zone(self.mtime, now.mtime))
     }
 
     pub(crate) fn len(&self) -> u64 {
@@ -256,6 +257,19 @@ impl Mark {
     fn same_file(&self, other: &Mark) -> bool {
         (self.dev, self.ino) == (other.dev, other.ino)
     }
+}
+
+/// Whether `now` is the date `noted` as a FAT card gives it in another time zone. FAT keeps the time of the clock on the wall
+/// in steps of two seconds, so all dates on a card shift by quarters of an hour when the phone's zone or summer time changes.
+pub(crate) fn other_zone(noted: (i64, i64), now: (i64, i64)) -> bool {
+    const QUARTER: i64 = 15 * 60;
+    /// From the first zone to the last one.
+    const MOST: i64 = 26 * 60 * 60;
+    if now.1 != 0 || now.0 % 2 != 0 {
+        return false;
+    }
+    let shift = (noted.0 - noted.0.rem_euclid(2)) - now.0;
+    shift != 0 && shift.abs() <= MOST && shift % QUARTER == 0
 }
 
 /// Whether anything has this name.
@@ -551,6 +565,18 @@ mod tests {
     fn write(path: &Path, bytes: &[u8]) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, bytes).unwrap();
+    }
+
+    #[test]
+    fn a_fat_date_in_another_time_zone_is_the_same_date() {
+        let noted = (1_700_000_001, 250_000_000);
+        assert!(other_zone(noted, (1_700_000_000 + 3_600, 0)));
+        assert!(other_zone(noted, (1_700_000_000 - 5 * 3_600 - 1_800, 0)));
+        // Another time, a date no FAT card can hold, and more than any zone.
+        assert!(!other_zone(noted, (1_700_000_000 + 3_602, 0)));
+        assert!(!other_zone(noted, (1_700_000_000 + 3_600, 1)));
+        assert!(!other_zone(noted, (1_700_000_000 + 48 * 3_600, 0)));
+        assert!(!other_zone(noted, (1_700_000_000, 0)), "that is no other zone");
     }
 
     #[test]

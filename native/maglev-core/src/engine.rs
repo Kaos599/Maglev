@@ -89,6 +89,7 @@ mod takeover;
 mod move_on;
 mod shared_files;
 mod not_ours;
+mod changed;
 pub(crate) use shared_files::{parse_saved_elsewhere, SavedElsewhere};
 
 pub use takeover::{ProviderIo, TakeoverEnd};
@@ -583,6 +584,11 @@ pub struct MaglevEngine {
     resolves: Arc<ResolveRegistry>,
     /// File size and time snapshots taken when a torrent finishes, `maglev-filehealth.json`.
     filehealth: Mutex<HealthStore>,
+    /// Size and date of the files of finished torrents as Maglev last knew them whole (`changed.rs`).
+    proven: Mutex<HealthStore>,
+    /// Files with a new date that are being read, and the torrents whose dates were looked at in this run.
+    readings: changed::Readings,
+    dates_seen: Mutex<HashSet<String>>,
     /// True while a file health scan runs, so scans never overlap.
     scanning: AtomicBool,
     /// Saved copies read back since the start, by torrent (see `move_on`).
@@ -1293,6 +1299,7 @@ impl MaglevEngine {
         let limits = LimitsStore::load(&session_dir);
         let trackers = TrackerStore::load(&session_dir);
         let filehealth = HealthStore::load(&session_dir);
+        let proven = HealthStore::load_proven(&session_dir, &filehealth);
         meta.news.baseline(&meta.data, &filehealth, &staging);
         let trimmed = config_json.trim();
         let mut config_warning: Option<String> = None;
@@ -1387,6 +1394,18 @@ impl MaglevEngine {
         for (id, hash, files) in &lost {
             hold.insert(*hash);
             meta.update(id, |m| ask_about_lost(m, files));
+        }
+        let elsewhere = |id: &str| waiting.iter().any(|(w, ..)| w == id) || unfinished.iter().any(|u| u.id == id);
+        changed::leave_longer(&session_dir, &mut meta, &proven, &elsewhere, START_CHECK_STAT_BUDGET);
+        // librqbit starts a torrent that ran before as soon as its check ends. One with finished files, or with an open
+        // question about them, stays paused until the engine has compared these files. The planner starts it then.
+        for (id, row) in meta.data.torrents.iter_mut().filter(|(id, row)| proven.has(id) || !row.mismatch.is_empty()) {
+            if let Ok(hash) = Id20::from_str(id) {
+                hold.insert(hash);
+                if row.paused_by.is_none() && row.health.is_none() {
+                    row.queued = true;
+                }
+            }
         }
         if !lost.is_empty() || !waiting.is_empty() {
             if let Err(e) = meta.save() {
@@ -1568,6 +1587,9 @@ impl MaglevEngine {
             moves: Mutex::new(HashMap::new()),
             resolves: Arc::new(ResolveRegistry::new()),
             filehealth: Mutex::new(filehealth),
+            proven: Mutex::new(proven),
+            readings: Mutex::new(HashMap::new()),
+            dates_seen: Mutex::new(HashSet::new()),
             scanning: AtomicBool::new(false),
             saved_reads: Mutex::new(HashMap::new()),
             settling: AtomicBool::new(false),
@@ -1677,6 +1699,7 @@ impl MaglevEngine {
         if let Some(t) = self.tick_task.lock().take() {
             t.abort();
         }
+        self.readings.lock().clear();
         if let Some(t) = self.debrid_task.lock().take() {
             t.abort();
         }

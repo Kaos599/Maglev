@@ -40,7 +40,7 @@ impl Look {
 
     /// A restart or a card put back can number the same file anew, so only size and date count across one.
     fn same_after_start(&self, now: &Look) -> bool {
-        self.size == now.size && self.mtime == now.mtime
+        self.size == now.size && (self.mtime == now.mtime || crate::relocate::other_zone(self.mtime, now.mtime))
     }
 }
 
@@ -658,7 +658,9 @@ impl MaglevEngine {
                 Ok(AddTorrentResponse::Added(_, new)) => {
                     self.apply_readd_settings(id, &new);
                     self.forget_file_snapshot(id);
+                    self.forget_proven(id);
                     self.meta.lock().update(id, |m| {
+                        m.unticked.clear();
                         m.user_gen = m.user_gen.wrapping_add(1);
                         start_missing_recheck(m);
                         m.queued = m.paused_by.is_none();

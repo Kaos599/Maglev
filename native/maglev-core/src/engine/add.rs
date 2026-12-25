@@ -414,6 +414,8 @@ impl MaglevEngine {
             let base = only_files.unwrap_or_else(|| r.files.iter().map(|f| f.index as usize).collect());
             Some(base.into_iter().filter(|i| !left.contains(i)).collect())
         };
+        let names: Vec<(usize, &str)> = r.files.iter().map(|f| (f.index as usize, f.path.as_str())).collect();
+        let only_files = super::not_ours::without_twins(&names, only_files);
         let sort_cfg = self.config.lock().sort_by_type.clone();
         // A folder the user picked for a held torrent is used as it is: no type folder, no `<name>` subfolder.
         let should_sort = !opts.folder_exact && opts.sort.unwrap_or(sort_cfg.enabled);
@@ -1750,6 +1752,7 @@ impl MaglevEngine {
                     })??;
                 } else {
                     super::move_on::folder_is_read_only(&h)?;
+                    self.still_the_asked_files(&id, &h, &mismatch)?;
                     if !self.files_to_keep(&id, &h, Some(&set), saved).is_empty() {
                         return Err(super::move_on::old_files_stay());
                     }
@@ -1797,6 +1800,7 @@ impl MaglevEngine {
                 self.meta.lock().update(&id, |m| {
                     m.health = None;
                     m.mismatch.clear();
+                    m.asked.clear();
                     m.kept_aside.clear();
                     // The planner paused it under this tag; clearing the tag lets it queue again.
                     if m.paused_by.as_deref() == Some(HEALTH_FILES_MISMATCH) {
