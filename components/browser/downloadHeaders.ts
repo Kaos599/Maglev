@@ -19,9 +19,21 @@ export interface HeaderTarget {
   isPrivate: boolean;
 }
 
+/** Cookies for a host, and where a browser would send them. See `DownloadOptions.headers.Cookies`. */
+export interface HostCookie {
+  host: string;
+  cookie: string;
+  /** Only that host. False: every host below it too, because the site set the cookie for the whole domain. */
+  hostOnly?: boolean;
+  /** Only addresses at or below this path. */
+  path?: string;
+  /** Never over plain http. */
+  secure?: boolean;
+}
+
 export interface HeaderMap {
   Cookie?: string;
-  Cookies?: { host: string; cookie: string }[];
+  Cookies?: HostCookie[];
   Referer?: string;
   Origin?: string;
   /** The page's origin for a direct file: never sent first, only on the engine's one retry after a refusal. */
@@ -41,12 +53,17 @@ function isSameLink(a: string, b: string): boolean {
 }
 
 type CookieReader = (url: string) => Promise<string | null | undefined>;
-type HeaderOptions = { stream?: boolean; isStale?: () => boolean };
+/** The browser's cookies for some addresses, each with its scope, and the plain header of the first address. Null: this WebView can't tell. */
+export type JarReader = (urls: string[]) => Promise<{ cookie: string; cookies: HostCookie[] } | null | undefined>;
+type HeaderOptions = { stream?: boolean; isStale?: () => boolean; jarFor?: JarReader };
 
 /**
  * Headers that make the download look like the request the WebView actually sent: the cookies, the referer and the
- * user agent. `Cookie` is the target link's own cookie; `Cookies` holds the WebView jar's cookies per host (link,
- * request referer, and outer page), and the engine sends each host its own on every request.
+ * user agent. `Cookie` is the target link's own cookie; `Cookies` holds the WebView jar's cookies (link, request referer,
+ * and outer page) with the scope each was set for, and the engine sends each host its own on every request.
+ *
+ * Without `jarFor`'s answer the scope of a cookie is unknown, so it gets the narrowest one: the host that was asked, and
+ * https only when it came from an https address.
  *
  * `Origin` is left out unless `stream` is set. A browser does not send it on a plain media or file request, and a
  * server that sees it there may refuse the request as a cross-site fetch. A stream's playlist, key and segment
@@ -54,7 +71,7 @@ type HeaderOptions = { stream?: boolean; isStale?: () => boolean };
  * hands the same value over as `RetryOrigin` instead: the engine keeps it off the first request and sends it once
  * when the server refuses with 400, 401 or 403, so a host that insists on Origin still serves the file.
  */
-export function buildDownloadHeaders(t: HeaderTarget, cookieFor: CookieReader, opts?: { stream?: boolean; isStale?: never }): Promise<HeaderMap>;
+export function buildDownloadHeaders(t: HeaderTarget, cookieFor: CookieReader, opts?: { stream?: boolean; isStale?: never; jarFor?: JarReader }): Promise<HeaderMap>;
 export function buildDownloadHeaders(t: HeaderTarget, cookieFor: CookieReader, opts: HeaderOptions): Promise<HeaderMap | null>;
 export async function buildDownloadHeaders(
   t: HeaderTarget,
@@ -64,20 +81,22 @@ export async function buildDownloadHeaders(
   if (opts.isStale?.()) return null;
   const headers: HeaderMap = {};
   const cookieFor: CookieReader = t.isPrivate ? async () => null : readJar;
-  const cookie = await cookieFor(t.url);
+  // Include the request's own referer host (for example an embedded player iframe) alongside url and pageUrl.
+  const asked = [t.url, t.referer, t.pageUrl].filter((u): u is string => !!u);
+  const jar = t.isPrivate ? null : await opts.jarFor?.(asked);
+  if (opts.isStale?.()) return null;
+  const cookie = jar ? jar.cookie : await cookieFor(t.url);
   if (opts.isStale?.()) return null;
   if (cookie) headers.Cookie = cookie;
-  const cookies: { host: string; cookie: string }[] = [];
+  const cookies: HostCookie[] = jar ? jar.cookies : [];
   const seen = new Set<string>();
-  // Include the request's own referer host (for example an embedded player iframe) alongside url and pageUrl.
-  for (const u of [t.url, t.referer, t.pageUrl]) {
-    if (!u) continue;
+  for (const u of jar ? [] : asked) {
     const host = hostOf(u);
     if (!host || seen.has(host)) continue;
     seen.add(host);
     const c = u === t.url ? cookie : await cookieFor(u);
     if (opts.isStale?.()) return null;
-    if (c) cookies.push({ host, cookie: c });
+    if (c) cookies.push({ host, cookie: c, hostOnly: true, secure: /^https:/i.test(u.trim()) });
   }
   if (cookies.length) headers.Cookies = cookies;
   // Cross-origin iframe players send the iframe's own Referer/Origin, never the outer page's.

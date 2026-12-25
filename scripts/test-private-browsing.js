@@ -299,6 +299,30 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     const hop = inits.find((i) => i.url === 'https://other.test/f');
     check('a size check keeps its cookie off another site after a redirect', !!hop && !Object.keys(hop.headers).some((k) => k.toLowerCase() === 'cookie'), JSON.stringify(hop?.headers));
 
+    // A .torrent link is read with the page's cookie set by hand: a redirect to another site must not take it along.
+    {
+      const sent = [];
+      const mod = { exports: {} };
+      const guarded = await import('../utils/guardedFetch.ts');
+      const linkRules = await import('../components/browser/torrentLink.ts');
+      globalThis.fetch = async (url, init) => {
+        sent.push({ url, ...init });
+        return url.startsWith('https://cdn.') ? { ok: false, status: 302, url, headers: new Headers({ location: 'https://other.test/f' }), body: null } : { ok: false, status: 404, url, headers: new Headers(), body: null };
+      };
+      const stubs = {
+        'expo-file-system': { File: class {}, Paths: { cache: { uri: 'file:///cache' } } }, 'expo/fetch': { fetch: (...a) => globalThis.fetch(...a) },
+        './downloadHeaders': { buildDownloadHeaders }, './torrentLink': linkRules, '../../utils/guardedFetch': guarded,
+      };
+      require('node:vm').runInNewContext(
+        ts.transpileModule(read('components/browser/torrentFile.ts'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText,
+        { module: mod, exports: mod.exports, require: (n) => stubs[n] },
+      );
+      await mod.exports.fetchTorrentToCache({ ...file, url: 'https://cdn.site.test/a.torrent', isPrivate: false }, async () => 'session=me');
+      globalThis.fetch = realFetch;
+      const cookieOf = (r) => Object.entries(r?.headers ?? {}).find(([k]) => k.toLowerCase() === 'cookie')?.[1];
+      check('a .torrent read sends the cookie to its own site only', sent.length === 2 && cookieOf(sent[0]) === 'session=me' && cookieOf(sent[1]) === undefined && sent.every((r) => r.credentials === 'omit'), JSON.stringify(sent));
+    }
+
     // Wiring that only runs on a phone.
     check('the view marks what it reports from a private page',
       /private fun fromPrivate\(\): Boolean = privateMode \|\| privateDocument/.test(kt) &&

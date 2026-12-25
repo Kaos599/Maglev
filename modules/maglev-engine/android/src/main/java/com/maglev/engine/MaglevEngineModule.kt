@@ -796,6 +796,12 @@ class MaglevEngineModule : Module() {
             promise.resolve(WebViewSupport.cookies(url))
         }
 
+        // The same jar for a download: {cookie, cookies: [{host, cookie, hostOnly, path, secure}]}, or null when this WebView
+        // can't tell what each cookie was set for (DownloadCookies).
+        AsyncFunction("getDownloadCookies") { urls: List<String>, promise: Promise ->
+            promise.resolve(com.maglev.engine.browser.DownloadCookies.read(context, urls))
+        }
+
         // False when this phone has no working WebView (Chrome and Android System WebView both off or broken): the
         // browser, browser sign-in and the Cloudflare check are hidden. Sync, so a screen can decide before it renders.
         Function("webViewAvailable") { WebViewSupport.available(context) }

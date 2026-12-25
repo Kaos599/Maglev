@@ -83,7 +83,7 @@ async function probeOwnership() {
       return 'session';
     };
     const api = {};
-    require('node:vm').runInNewContext(wrapperJs, { exports: api, buildDownloadHeaders, getCookies });
+    require('node:vm').runInNewContext(wrapperJs, { exports: api, buildDownloadHeaders, getCookies, getDownloadCookies: async () => null });
     const pending = probeStreamWithAgents({
       headersFor: api.streamHeaders, cookieFor: getCookies,
       resolveFreshStreamLink: async () => ({ ok: true, url: fresh, userAgent: 'new' }),

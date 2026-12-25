@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { getCookies, maglevEngine, sanitizeFileName, type DownloadOptions, type DownloadSnapshot, type UrlProbe } from 'maglev-engine';
+import { getCookies, getDownloadCookies, maglevEngine, sanitizeFileName, type DownloadOptions, type DownloadSnapshot, type UrlProbe } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { isEngineStopped } from '../../utils/addErrorNotice';
 import { useEngineActions, useEngineState } from '../../context/EngineContext';
@@ -59,7 +59,7 @@ type Phase = 'probing' | 'ready' | 'error' | 'adding';
 
 /** Headers for a direct file or media link: cookies, referer and user agent, never `Origin` (see `buildDownloadHeaders`). */
 export function downloadHeaders(t: Pick<DownloadTarget, 'url' | 'pageUrl' | 'userAgent' | 'referer' | 'noReferer' | 'isPrivate'>): Promise<NonNullable<DownloadOptions['headers']>> {
-  return buildDownloadHeaders(t, getCookies);
+  return buildDownloadHeaders(t, getCookies, { jarFor: getDownloadCookies });
 }
 
 type StreamHeaderTarget = Pick<DownloadTarget, 'url' | 'pageUrl' | 'userAgent' | 'referer' | 'noReferer' | 'isPrivate'>;
@@ -69,7 +69,7 @@ type StreamHeaders = NonNullable<DownloadOptions['headers']>;
 export function streamHeaders(t: StreamHeaderTarget): Promise<StreamHeaders>;
 export function streamHeaders(t: StreamHeaderTarget, isStale: () => boolean): Promise<StreamHeaders | null>;
 export function streamHeaders(t: StreamHeaderTarget, isStale?: () => boolean): Promise<StreamHeaders | null> {
-  return buildDownloadHeaders(t, getCookies, { stream: true, isStale });
+  return buildDownloadHeaders(t, getCookies, { stream: true, isStale, jarFor: getDownloadCookies });
 }
 
 /** A download waiting for a new link from this page ("Get a new link from the page"), and whether to run it after. */

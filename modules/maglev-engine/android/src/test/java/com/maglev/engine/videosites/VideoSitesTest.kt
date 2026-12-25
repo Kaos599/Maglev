@@ -226,6 +226,22 @@ class VideoSitesTest {
         ReadCookies.clear()
     }
 
+    @Test fun aReadsSecureCookieMarksItsWholeHeader() {
+        ReadCookies.clear()
+        val video = "https://v16-webapp-prime.tiktok.com/video/1?tk=a"
+        ReadCookies.noteRead(mapOf(video to "a=1; Path=/; Secure; b=2; Domain=.tiktok.com; Path=/"), 1_000L)
+        val opts = linkedMapOf<String, Any?>("from_read" to true)
+        ReadCookies.addTo(opts, video, 2_000L)
+        assertEquals(
+            listOf(
+                mapOf("host" to "v16-webapp-prime.tiktok.com", "cookie" to "a=1; b=2", "secure" to true),
+                mapOf("host" to "tiktok.com", "cookie" to "b=2"),
+            ),
+            (opts["headers"] as Map<*, *>)["Cookies"] as List<*>,
+        )
+        ReadCookies.clear()
+    }
+
     @Test fun readCookiesReadExpiresAsSecondsOrAsADate() {
         assertEquals(1445412480L, ReadCookies.expiresOf("1445412480"))
         assertEquals(1445412480L, ReadCookies.expiresOf("Wed, 21 Oct 2015 07:28:00 GMT"))

@@ -177,7 +177,7 @@ On Rust's side, the answer goes through the same code as a direct one: the refus
 
 - The relay keeps no cookie jar of its own. OkHttp's default is `CookieJar.NO_COOKIES`. HttpEngine gets no storage path, and one engine is made per grant and shut down when the grant is revoked. Its docs mention cookie storage without saying more, so it may send back a cookie the site set earlier in this same download; it never has the browser's cookies or another download's, and they go with the grant. The build PR checks on a phone, against a local test server, which `Cookie` headers HttpEngine sends.
 - Kotlin never reads the browser's cookie store for the relay.
-- Rust picks the cookie for each request exactly as it does for a direct one (`pick_cookie` in `stream/fetch.rs`): a cookie goes only to the host it belongs to.
+- Rust picks the cookie for each request exactly as it does for a direct one (`pick_cookie` in `http_dl/cookies.rs`): a cookie goes only to the host it belongs to.
 - `Set-Cookie` from the site goes back to Rust, which treats it as it treats one on a direct answer.
 
 ## Loopback security
