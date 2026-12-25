@@ -342,10 +342,10 @@ object PlaylistQueue {
      * `videoQueueRetryFailed` (`YouRetryFailed`): Try again on a playlist queue that is done. Under [VideoWork.lock] the entries
      * that failed or took too long (only [entryId] when one is named, and then only an entry that failed or took too long) go
      * back to waiting and the queue runs again; the entries that were added stay as they are, so nothing is read or added twice.
-     * Without [entryId] the entries the list stopped itself before reaching run again too, unless it stopped for a reason a
-     * retry can't fix (a rate limit and the like: then only the failed and timed out ones run). Entries that need your account
-     * run again only when the queue was started with it (its grant is written again first); otherwise they are left to
-     * Try these with my account. `INVALID_STATE` for a batch, a queue that isn't done or has nothing to run. A queue that is
+     * Without [entryId] the entries the list stopped itself before reaching run too, whatever stopped it: they never failed,
+     * and if the site still limits you the first read stops the list again. Entries that need your account, and the rest of a
+     * list that stopped for want of one, run again only when the queue was started with it (its grant is written again
+     * first); otherwise they are left to Try these with my account. `INVALID_STATE` for a batch, a queue that isn't done or has nothing to run. A queue that is
      * already running again (a second tap) answers ok. A stopped or full queue is started over from the screen instead.
      * One retry at a time ([retryLock]), like the retry with your account.
      */
@@ -387,8 +387,8 @@ object PlaylistQueue {
                     val needsAccount = r == "failed" && x.optString("code") in NEEDS_ACCOUNT
                     if (entryId != null) x.optString("id") == entryId && (r == "failed" || r == "timeout")
                     else if (r == "failed" || r == "timeout") withAccount || !needsAccount
-                    // Entries the list never reached run again unless the stop is one a retry can't fix.
-                    else r == "listStopped" && why != "other" && (withAccount || why != "account")
+                    // The entries the list never reached go on with the rest.
+                    else r == "listStopped" && BatchRules.restGoesOn(why, withAccount)
                 }
                 if (again.isEmpty()) return@synchronized false
                 for (x in again) {
@@ -1873,6 +1873,12 @@ internal object BatchRules {
      * limit error carries no site, so the entry's own link decides. Empty when the link has no host.
      */
     fun siteOf(url: String?): String = SignInSites.siteOf(url) ?: VideoHosts.hostOf(url) ?: ""
+
+    /**
+     * Whether Try again (Resume) on a list that stopped itself runs what it never reached. [why] is its `stoppedWhy`; only a
+     * missing account holds the rest back, for Try these with my account, unless this run has the account ([withAccount]).
+     */
+    fun restGoesOn(why: String, withAccount: Boolean): Boolean = withAccount || why != "account"
 
     /** Does a stop on [stoppedSite] stop entry of [kind] on [entrySite]? Only video pages on the same site. */
     fun stoppedBy(kind: String, entrySite: String, stoppedSite: String): Boolean = kind == "video" && entrySite == stoppedSite

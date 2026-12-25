@@ -63,6 +63,19 @@ class VideoNoticesTest {
         assertEquals("Added all 3 links.", QueueText.result("done", QueueText.Counts(3, 1, 0, already = 2), batch = true))
     }
 
+    /** What a list never reached has not failed: 1 of 31 failed, not 27, and the list isn't "all added" either. */
+    @Test fun aStoppedListCountsOnlyWhatFailed() {
+        fun queue(vararg results: String) = JSONObject().put("entries", JSONArray(results.map { JSONObject().put("result", it) }))
+        val stopped = QueueText.counts(queue("added", "added", "failed", "listStopped", "listStopped"))
+        assertEquals(QueueText.Counts(5, 2, 1, unreached = 2), stopped)
+        assertEquals("Added 2 of 5. 1 couldn't be downloaded.", QueueText.result("done", stopped))
+        assertEquals("Added 2 of 5. 1 couldn't be added.", QueueText.result("done", stopped, batch = true))
+        val afterRetry = QueueText.counts(queue("added", "duplicate", "listStopped"))
+        assertEquals("Added 1 of 3. 1 already in Maglev.", QueueText.result("done", afterRetry))
+        assertEquals("Added 1 of 2.", QueueText.result("done", QueueText.counts(queue("added", "listStopped"))))
+        assertFalse(QueueText.allAdded("done", afterRetry))
+    }
+
     @Test fun theResultWordsStayAsTheyWere() {
         assertEquals("Added 1 link.", QueueText.result("done", counts(total = 1, added = 1), batch = true))
         assertEquals("Added all 3 links.", QueueText.result("done", counts(total = 3, added = 3), batch = true))

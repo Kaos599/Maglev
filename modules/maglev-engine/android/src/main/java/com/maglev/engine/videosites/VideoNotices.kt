@@ -214,8 +214,11 @@ object VideoNotices {
 
 /** The queue's words, kept apart from Android so a JVM test can read them. */
 object QueueText {
-    /** [added]: what the queue added; [already]: entries that were in Maglev before (not added, not missing either). */
-    data class Counts(val total: Int, val added: Int, val notAdded: Int, val already: Int = 0, val omittedVideos: Int = 0, val photos: Int = 0)
+    /**
+     * [added]: what the queue added; [already]: entries that were in Maglev before (not added, not missing either);
+     * [unreached]: entries the list stopped itself before trying, which have not failed and are not in [notAdded].
+     */
+    data class Counts(val total: Int, val added: Int, val notAdded: Int, val already: Int = 0, val omittedVideos: Int = 0, val photos: Int = 0, val unreached: Int = 0)
 
     fun progress(at: Int, total: Int) = "Adding $at of $total…"
 
@@ -224,14 +227,16 @@ object QueueText {
         var added = 0
         var already = 0
         var photos = 0
+        var unreached = 0
         for (i in 0 until arr.length()) {
             if (q.optString("quality") == "photo" || arr.optJSONObject(i)?.optString("kind") == "photo") photos++
             when (arr.optJSONObject(i)?.optString("result")) {
                 "added" -> added++
                 "duplicate" -> already++
+                "listStopped" -> unreached++
             }
         }
-        return Counts(arr.length(), added, arr.length() - added - already, already, q.optInt("omittedVideos", 0), photos)
+        return Counts(arr.length(), added, arr.length() - added - already - unreached, already, q.optInt("omittedVideos", 0), photos, unreached)
     }
 
     /**
@@ -252,6 +257,8 @@ object QueueText {
         return when {
             state == "full" -> "Storage full. Added ${n.added} of ${n.total}.$alreadyLine"
             state == "stopped" -> "Stopped. Added ${n.added} of ${n.total}.$alreadyLine"
+            // Nothing failed, but the list stopped before the end: only how far it got.
+            n.notAdded == 0 && n.unreached > 0 -> "Added ${n.added + if (batch) n.already else 0} of ${n.total}.$alreadyLine"
             batch -> if (n.notAdded == 0) {
                 if (n.total == 1) "Added 1 link." else "Added all ${n.total} links."
             } else {
@@ -282,8 +289,8 @@ object QueueText {
     /**
      * True when the result only confirms the adds: at least one thing was queued and everything got in. "Storage full"
      * and "Stopped" are never a plain confirmation, even when nothing failed: the user needs to see why the queue
-     * ended. A failed entry, a timeout or a stopped site also leaves [Counts.notAdded] above zero.
+     * ended. A failed entry or a timeout leaves [Counts.notAdded] above zero, and a stopped site [Counts.unreached].
      */
     fun allAdded(state: String, n: Counts): Boolean =
-        n.total > 0 && n.omittedVideos == 0 && n.notAdded == 0 && state != "full" && state != "stopped"
+        n.total > 0 && n.omittedVideos == 0 && n.notAdded == 0 && n.unreached == 0 && state != "full" && state != "stopped"
 }
