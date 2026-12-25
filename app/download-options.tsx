@@ -57,7 +57,7 @@ import { loadPlaybackSupport, usePlaybackSupport } from '../utils/playbackSuppor
 import { partsSegments } from '../utils/prefs/linkDownloads';
 
 /** `ask`: a link nothing vouched for waits for a tap. `reading`: a read is running. `open`: the choices. `error`: the read failed. */
-type Phase = 'ask' | 'reading' | 'open' | 'error';
+type Phase = 'ask' | 'updating' | 'reading' | 'open' | 'error';
 
 /** The switch's words for each kind. */
 const MODE_LABEL: Record<DownloadMode, string> = { all: photoCopy.allLabel, video: C.video, audio: C.audio, photo: photoCopy.label };
@@ -440,7 +440,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
   const updateReader = useCallback(async () => {
     cancelRead();
     const mine = token.current;
-    setPhase('reading');
+    setPhase('updating');
     const late = new Promise<null>((resolve) => {
       limitTimer.current = setTimeout(() => resolve(null), 240_000);
     });
@@ -448,6 +448,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
     if (mine !== token.current) return;
     dropLimit();
     if (res?.ok && res.status !== 'failed') {
+      setPhase('reading');
       void startRead(true, null);
       return;
     }
@@ -766,11 +767,15 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
   }
 
   // ---------- Reading ----------
-  if (phase === 'reading') {
+  if (phase === 'updating' || phase === 'reading') {
     return (
       <Screen title={C.title} onBack={close}>
         <View style={styles.centered}>
-          <Text style={styles.heading} accessibilityLiveRegion="polite">{C.readingFor(url, fresh || !!errorCode || !!raw)}</Text>
+          {phase === 'updating' ? (
+            <Text style={styles.heading} accessibilityLiveRegion="polite">{videoSitesCopy.add.updating}</Text>
+          ) : (
+            <Text style={styles.heading} accessibilityLiveRegion="polite">{C.readingFor(url, fresh || !!errorCode || !!raw)}</Text>
+          )}
           <View style={styles.loadingBar}>
             <ProgressBar indeterminate decorative />
           </View>

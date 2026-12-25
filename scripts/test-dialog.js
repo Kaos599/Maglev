@@ -30,7 +30,9 @@ check('hands TalkBack focus back to its opener once it is gone, unless a newer o
 // The window is not resized for the keyboard, so a centred card with text fields would keep its buttons under it.
 check('the card stands centred in the room above the keyboard', /const keyboard = useKeyboardPad\(\);/.test(d) && /<View ref=\{keyboard\.ref\} style=\{styles\.fill\}>\s*<Animated\.View style=\{\[styles\.root, keyboard\.style\]\}>/.test(d));
 check('and is no taller than that room', /keyboard\.open\s*\? dialogMaxHeight\(windowHeight - keyboard\.inset, insets\.top, 0, spacing\.lg, 0\)/.test(d));
-check('the buttons stay in sight there while there is room for them and a field', /const pinned = windowHeight >= MIN_PINNED_HEIGHT && maxHeight >= DIALOG_MIN_HEIGHT;/.test(d));
+// Large text makes the buttons taller, and then they would leave no room for the field you type in.
+check('the buttons stay in sight there while there is room for them and a field, also with large text',
+  /const \{ height: windowHeight, fontScale \} = useWindowDimensions\(\);/.test(d) && /const pinned = windowHeight >= MIN_PINNED_HEIGHT && maxHeight >= DIALOG_MIN_HEIGHT \* Math\.max\(1, fontScale\);/.test(d));
 check('exported from components/ui', /export \{ Dialog \} from '\.\/Dialog'/.test(read('components/ui/index.ts')));
 console.log(failed ? `\n${failed} failed` : '\ndialog: all passed');
 process.exit(failed ? 1 : 0);
