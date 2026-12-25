@@ -33,6 +33,7 @@ import { NextTimeQuestion, SignInErrorBlock, useNextTimeQuestion } from '../comp
 import { VideoReadFailed } from '../components/videoSites/VideoReadFailed';
 import { isSignInCode, openSignInTab, privateReadMode, startFailureText, takeSignedInBack } from '../utils/signIn';
 import { signInCopy } from '../constants/copy';
+import { readerStartHelp, videoSitesCopy } from '../constants/selfUpdateCopy';
 import { duplicateNotice } from '../utils/duplicateNotice';
 import { queuedNotice } from '../utils/queueNotice';
 import {
@@ -55,7 +56,7 @@ import { loadPlaybackSupport, usePlaybackSupport } from '../utils/playbackSuppor
 import { partsSegments } from '../utils/prefs/linkDownloads';
 
 /** `ask`: a link nothing vouched for waits for a tap. `reading`: a read is running. `open`: the choices. `error`: the read failed. */
-type Phase = 'ask' | 'reading' | 'open' | 'error';
+type Phase = 'ask' | 'updating' | 'reading' | 'open' | 'error';
 
 /** The switch's words for each kind. */
 const MODE_LABEL: Record<DownloadMode, string> = { all: photoCopy.allLabel, video: C.video, audio: C.audio, photo: photoCopy.label };
@@ -426,6 +427,27 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
     [url, since, router, cancelRead, privateOpen],
   );
 
+  // Update now: the person asked, so this may use mobile data even with "Update on mobile data" off. Then the same
+  // link is read again with the new copy.
+  const updateReader = useCallback(async () => {
+    cancelRead();
+    const mine = token.current;
+    setPhase('updating');
+    const late = new Promise<null>((resolve) => {
+      limitTimer.current = setTimeout(() => resolve(null), 240_000);
+    });
+    const res = await Promise.race([maglevEngine.videoSitesUpdate(), late]);
+    if (mine !== token.current) return;
+    dropLimit();
+    if (res?.ok && res.status !== 'failed') {
+      setPhase('reading');
+      void startRead(true, null);
+      return;
+    }
+    setErrorText((res?.ok ? readerStartHelp(res.failure) : null) ?? videoSitesCopy.add.updateFailed);
+    setPhase('error');
+  }, [cancelRead, startRead]);
+
   // Back from the sign-in tab with a sign-in Maglev just recorded: read once more with your account, so the person lands
   // on the video instead of on the sign-in block again. A tap on Back that recorded nothing leaves the block as it is.
   // From the Quick card's ticket the screen is idle ('ask') under the tab, so the ticket's site takes the word too; takeSignedInBack is once-only.
@@ -734,11 +756,15 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
   }
 
   // ---------- Reading ----------
-  if (phase === 'reading') {
+  if (phase === 'updating' || phase === 'reading') {
     return (
       <Screen title={C.title} onBack={close}>
         <View style={styles.centered}>
-          <Text style={styles.heading} accessibilityLiveRegion="polite">{C.readingFor(url, fresh || !!errorCode || !!raw)}</Text>
+          {phase === 'updating' ? (
+            <Text style={styles.heading} accessibilityLiveRegion="polite">{videoSitesCopy.add.updating}</Text>
+          ) : (
+            <Text style={styles.heading} accessibilityLiveRegion="polite">{C.readingFor(url, fresh || !!errorCode || !!raw)}</Text>
+          )}
           <View style={styles.loadingBar}>
             <ProgressBar indeterminate decorative />
           </View>
@@ -789,11 +815,13 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
           title={url ? videoReadErrorTitle(errorCode, isPostLink(url), isMusicLink(url)) : empty.addDownload.badLink.title}
           body={errorText ?? videoSiteErrorMessage(errorCode ?? undefined, null, isPostLink(url), isMusicLink(url))}
           primary={
-            canRetry
-              ? { label: C.tryAgain, onPress: () => void startRead(true, null) }
-              : toBrowser
-                ? { label: "Open in Maglev's browser", onPress: () => openBrowser(router, { url }, 'replace') }
-                : { label: C.close, onPress: close }
+            action.primary === 'update'
+              ? { label: videoSitesCopy.add.updateNow, onPress: () => void updateReader() }
+              : canRetry
+                ? { label: C.tryAgain, onPress: () => void startRead(true, null) }
+                : toBrowser
+                  ? { label: "Open in Maglev's browser", onPress: () => openBrowser(router, { url }, 'replace') }
+                  : { label: C.close, onPress: close }
           }
         />
       </Screen>

@@ -58,7 +58,7 @@ import { audioFormatOf, statsOption, videoFormat } from '../utils/stats/tag';
 import { useDebugControls } from '../utils/debug/debugControls';
 
 /** Add a download from a web link: probe the link, show what it is, then start. */
-type Phase = 'input' | 'probing' | 'reading' | 'ready' | 'adding' | 'error';
+type Phase = 'input' | 'probing' | 'updating' | 'reading' | 'ready' | 'adding' | 'error';
 
 /** Splits "movie.final.mp4" into "movie.final" and ".mp4". A leading dot or a long tail is not an extension. */
 function splitName(name: string): { base: string; ext: string } {
@@ -469,10 +469,11 @@ export default function AddDownloadScreen() {
   // link is read again with the new copy.
   const updateReaderAndRetry = useCallback(async () => {
     const mine = ++token.current;
-    setPhase('reading');
+    setPhase('updating');
     const res = await readerWait(() => maglevEngine.videoSitesUpdate(), 240_000);
     if (mine !== token.current) return;
     if (res?.ok && res.status !== 'failed') {
+      setPhase('reading');
       void submit(urlRef.current);
       return;
     }
@@ -785,7 +786,7 @@ export default function AddDownloadScreen() {
   });
 
   // ---------- Reading a video page ----------
-  if (phase === 'reading') {
+  if (phase === 'updating' || phase === 'reading') {
     return (
       <Screen title="Add a link" onBack={close}>
         <View style={styles.centered}>
@@ -798,7 +799,7 @@ export default function AddDownloadScreen() {
               {peek.channel ? <Text style={styles.peekChannel} numberOfLines={1}>{peek.channel}</Text> : null}
             </View>
           ) : null}
-          <Text style={peek ? styles.caption : styles.heading} accessibilityLiveRegion="polite">{pageRead ? 'Looking for a video on this page…' : 'Reading the video…'}</Text>
+          <Text style={peek ? styles.caption : styles.heading} accessibilityLiveRegion="polite">{phase === 'updating' ? videoSitesCopy.add.updating : pageRead ? 'Looking for a video on this page…' : 'Reading the video…'}</Text>
           <View style={styles.loadingBar}>
             <ProgressBar indeterminate decorative />
           </View>

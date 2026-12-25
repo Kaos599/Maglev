@@ -9,7 +9,7 @@ import { useMotion } from './useMotion';
  * for it. A scrolling body padded by it shrinks by what the keyboard covers, so its last field and button stay
  * reachable. Put `ref` on an outer flex: 1 view that never gets the padding, so its measured bottom stays put while
  * the padding moves, and `style` on the view inside it. The keyboard event arrives once the keyboard is already up,
- * so the padding eases in instead of jumping; with Reduce motion on it goes straight to the end.
+ * so the padding eases in instead of jumping; with Reduce motion on it goes straight to the end. `inset` is the end value.
  */
 export function useKeyboardPad() {
   const android = Platform.OS === 'android';
@@ -22,5 +22,5 @@ export function useKeyboardPad() {
     else pad.value = withTiming(kb, { duration: m.fast, easing: m.easing });
   }, [kb, m, pad]);
   const style = useAnimatedStyle(() => ({ paddingBottom: pad.value }));
-  return { ref, style, open: kb > 0 };
+  return { ref, style, open: kb > 0, inset: kb };
 }
