@@ -6,6 +6,8 @@ const path = require('path');
 const ts = require('typescript');
 
 const root = path.join(__dirname, '..', '..');
+// What each file became, so a check that opens many fresh apps turns every file into plain JS once.
+const compiled = new Map();
 
 // ---- The few DOM calls react-dom makes. Every primitive draws text only, so no real elements are needed.
 function makeContainer() {
@@ -195,9 +197,11 @@ function createApp({ stubs = {}, engine = {}, params = {}, sheets = [], firstRow
     const module = { exports: {} };
     cache.set(file, module);
     if (file.endsWith('.json')) return (module.exports = JSON.parse(fs.readFileSync(file, 'utf8')));
-    const js = ts.transpileModule(fs.readFileSync(file, 'utf8'), {
+    const made = `${realUi}|${file}`;
+    if (!compiled.has(made)) compiled.set(made, ts.transpileModule(fs.readFileSync(file, 'utf8'), {
       compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: realUi ? ts.JsxEmit.ReactJSX : ts.JsxEmit.React, esModuleInterop: true }, fileName: file,
-    }).outputText;
+    }).outputText);
+    const js = compiled.get(made);
     const req = (name) => {
       if (name in stubs) return stubs[name];
       const own = sheets.find((s) => name.endsWith(`/${s}`));
