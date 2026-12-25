@@ -243,7 +243,7 @@ async function main() {
       '\nredirectSystemPath', { ...u, ...link, ...await import('../utils/signIn.ts'), parsePackedShare: () => null });
     const live = pick(video);
     const raw = 'maglev://add-download?url=' + encodeURIComponent(video) + '&from=share&%66rom=' + live.from + '&from=add-torrent';
-    const external = Object.fromEntries(new URL(redirect({ path: raw, initial: false })).searchParams);
+    const external = Object.fromEntries(new URL(redirect({ path: raw, initial: false }), 'file:').searchParams);
     check('external link strips even a live Files marker and duplicated share markers',
       !external.from && external.url === video && !(await open(external)).reads.length);
     check('genuine share and Add torrent still submit', (await open({ url: video, from: 'share' })).reads.length === 1 &&
@@ -444,7 +444,7 @@ async function main() {
   check('appPath leaves other schemes', u.appPath('magnet:?xt=1') === 'magnet:?xt=1' && u.appPath('https://a.test/x') === 'https://a.test/x');
   {
     const src = read('app/+native-intent.tsx');
-    check('native intent normalises the full url for dl_ too', /appPath\(raw\)/.test(src));
+    check('native intent normalises the full url for dl_ too', /const plain = plainRoute\(raw\);/.test(src) && /torrent\\\/\(dl_\[0-9a-f\]\+\)\$\/i\.exec\(plain\.split/.test(src));
   }
   check('other routes are left alone', r('/add-download?url=x') === null && r('/settings/browser') === null);
 

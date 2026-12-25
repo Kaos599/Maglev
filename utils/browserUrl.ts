@@ -2,6 +2,7 @@
  * Pure helpers for the browser screens. No React, no native modules,
  * so scripts/test-browser-ui.js runs them directly.
  */
+import { linkFromApp, trimUnseen, typedLink } from '../modules/maglev-engine/src/linkText.ts';
 
 export type SearchEngine = 'duckduckgo' | 'google' | 'bing' | 'brave';
 export const SEARCH_ENGINES: readonly SearchEngine[] = ['duckduckgo', 'google', 'bing', 'brave'];
@@ -133,7 +134,8 @@ const LOCAL_LIKE = /^(?:localhost|\d{1,3}(?:\.\d{1,3}){3})(?::|\/|\?|#|$)/i;
 
 /**
  * What the user typed in the address bar. A web link loads as is, a magnet link goes to Add torrent,
- * a bare host gets a scheme, and anything else becomes a search on the chosen engine.
+ * a bare host gets a scheme, and anything else becomes a search on the chosen engine. Text that begins with a web link,
+ * or holds one with a query, opens that link: it may hold an access key, so it never goes to an engine (`typedLink`).
  * Only http and https load. Other schemes (javascript:, file:, intent:) turn into a search.
  *
  * `httpsFirst` is the "Try https first" setting. When it is on, a bare host gets `http://`: the view tries https first
@@ -147,7 +149,7 @@ export function toBrowserUrl(
   customs: readonly CustomEngine[] = [],
   httpsFirst = false,
 ): BrowserTarget {
-  const t = (text ?? '').trim();
+  const t = trimUnseen(text ?? '');
   if (!t) return { kind: 'empty' };
   if (/^magnet:/i.test(t)) return { kind: 'magnet', uri: t };
   if (/^https?:\/\/[^\s/?#]+\S*$/i.test(t)) return { kind: 'url', url: t };
@@ -156,6 +158,8 @@ export function toBrowserUrl(
     const tryFirst = httpsFirst && !/^[^/?#]*:\d/.test(t);
     return { kind: 'url', url: `${LOCAL_LIKE.test(t) || tryFirst ? 'http' : 'https'}://${t}` };
   }
+  const link = typedLink(t);
+  if (link) return { kind: 'url', url: link };
   return { kind: 'url', url: searchUrlFor(resolveEngine(engine, customs).template, t) };
 }
 
@@ -209,6 +213,24 @@ export function appPath(path: string): string {
 }
 
 /**
+ * The same address as a plain route, for what `redirectSystemPath` returns: one leading slash and no scheme, whichever
+ * scheme it came with. expo-router leaves a route alone, but with a scheme in front it decodes every value twice and
+ * writes it back unescaped (expo-router build/fork/extractPathFromURL.js `fromDeepLink`). A link was cut there at its
+ * first `&`, and what followed became parameters of the screen, after the checks here had passed them as part of a link.
+ *
+ * The router's URL parser also drops tabs and line breaks, reads `\` as `/` and resolves `..`, and it skips empty parts.
+ * All of that is done here, so the checks read the same route the router opens. Null for a route with `.` or `..` in it:
+ * no address of Maglev's has one. What stands after the `?` keeps its slashes and dots: they belong to a link.
+ */
+export function plainRoute(path: string): string | null {
+  const route = appPath(path.replace(/[\t\r\n]+/g, '')).replace(/^[a-z][a-z0-9+.-]*:/i, '');
+  const end = route.search(/[?#]/);
+  const parts = (end < 0 ? route : route.slice(0, end)).split(/[/\\]+/).filter(Boolean);
+  if (parts.some((part) => /^(?:\.|%2e){1,2}$/i.test(part))) return null;
+  return `/${parts.join('/')}${end < 0 ? '' : route.slice(end)}`;
+}
+
+/**
  * `maglev://browser?url=` arrives as a router path. It opens that http(s) page in a new tab, like any browser
  * opening a link, so "Find videos on this page" must load
  * the page, not a blank tab with the address filled in). Only `url` is read; every other parameter is dropped.
@@ -239,6 +261,8 @@ export function browserIntentRoute(path: string, now: number = Date.now()): stri
     break;
   }
   url = url.trim();
+  // The whole value is the link, so a raw space in it is part of the link and never the start of a search.
+  if (/\s/.test(url)) url = linkFromApp(url) ?? '';
   if (!/^https?:\/\/[^\s/?#]+\S*$/i.test(url)) return '/browser';
   // source=link: the page did not come from the address bar, so the view applies the link-tap refusals.
   // open=<ms>: a fresh nonce per deep link, so the same page shared twice loads twice (app/browser.tsx).

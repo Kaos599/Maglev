@@ -2,7 +2,7 @@ import React, { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMe
 import { privateFileHash, privateMagnet } from '../utils/search/magnet';
 import { noteMagnetSource } from '../utils/search/addedFrom';
 import { FlatList, StyleSheet, Text, View } from 'react-native';
-import { useFocusEffect, useIsFocused, useLocalSearchParams, useNavigation, useRoute, useRouter } from 'expo-router';
+import { useFocusEffect, useIsFocused, useNavigation, useRoute, useRouter } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 import * as DocumentPicker from 'expo-document-picker';
 import { File as FsFile } from 'expo-file-system';
@@ -45,6 +45,8 @@ import { queuedNotice } from '../utils/queueNotice';
 import { useSettings } from '../context/SettingsContext';
 import { fileKind } from '../utils/fileKind';
 import { MAX_TEXT_BYTES, extractLinks } from '../utils/linkBatch';
+import { useLinkParams } from '../utils/useLinkParams';
+import { joinLinks } from '../modules/maglev-engine/src/linkText';
 import { putLinkBatch } from '../utils/linkBatchHandoff';
 import { SubtitlesAutoRow, useSubtitlesAuto } from '../components/search/SubtitlesAutoRow';
 import { askSubtitles, markNotThisOne } from '../utils/subtitles/requests';
@@ -87,7 +89,7 @@ export default function AddTorrentScreen() {
   const { ref: kbRef, inset: kbInset } = useKeyboardInset();
   const listRef = useRef<FlatList>(null);
   const revealBar = useCallback((y: number) => listRef.current?.scrollToOffset({ offset: y, animated: false }), []);
-  const params = useLocalSearchParams<AddTorrentParams>();
+  const params = useLinkParams<AddTorrentParams>();
   const route = useRoute();
   const focused = useIsFocused();
   const processedRouteParams = useRef(route.params);
@@ -535,7 +537,8 @@ export default function AddTorrentScreen() {
       invalidateStart();
       lastAdd.current = null;
       token.current++;
-      const input = raw.trim();
+      // A picked file is a path; anything else may be a link with raw spaces in it.
+      const input = fromFile ? raw.trim() : joinLinks(raw).trim();
       const restricted = privateMagnet(input);
       // A pasted magnet may name its .torrent (xs): remembered so a stuck add can offer it.
       if (/^magnet:/i.test(input) || restricted) noteMagnetSource(input);

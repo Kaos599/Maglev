@@ -116,29 +116,74 @@ class QuickShareActivity : Activity() {
             openMaglev(null)
             return
         }
-        // Two or more links, or a shared text file, go to the app's review list; one link keeps this card.
-        if (handOffToReview(shapeAsSent)) return
-        showCard(shapeAsSent)
+        readHandOff(shapeAsSent)
     }
 
-    /** Classifies the hand-off and shows the card (or adds, or opens the app) for it. */
-    private fun showCard(shapeAsSent: String?) {
+    /**
+     * Reads what was handed over, off the main thread: another app can send any amount of text, and all of it is searched
+     * for links. Text with two or more different links, or a shared `text/plain` file with any, is not one card's work: it
+     * is written to a file the app reads once, and the app opens its review list with it. Anything else gets the card.
+     */
+    private fun readHandOff(shapeAsSent: String?) {
+        val i = original
+        val app = applicationContext
+        val key = when (i.action) {
+            Intent.ACTION_SEND -> Intent.EXTRA_TEXT
+            Intent.ACTION_PROCESS_TEXT -> Intent.EXTRA_PROCESS_TEXT
+            else -> null
+        }
+        val text = try { key?.let { i.getCharSequenceExtra(it)?.toString() } } catch (e: Exception) { null }
+        val stream = textStream(i)
+        setContentView(View(this))
+        worker.execute {
+            val list = when {
+                // The cap is in bytes, as for a shared file, and a cut ends at a space so no link is left half there.
+                LinkShare.wantsReview(text) -> LinkShare.readCapped(text!!.byteInputStream()).takeIf { LinkShare.wantsReview(it) }
+                // A file's one link would be lost to the card (it classifies the intent, not the text just read), so a file
+                // with any link goes to the review list.
+                stream != null -> try {
+                    contentResolver.openInputStream(stream)?.use { LinkShare.readCapped(it) }?.takeIf { LinkFinder.countLinks(it) >= 1 }
+                } catch (e: Exception) { null }
+                else -> null
+            }
+            val id = list?.let { LinkShare.put(app, it) }
+            val found = if (id == null) classifyHandOff() else null
+            ui.post {
+                if (isDestroyed || isFinishing) return@post
+                if (found == null) launchApp("maglev://add-links?file=" + Uri.encode(id)) else showCard(shapeAsSent, found)
+            }
+        }
+    }
+
+    /** What a hand-off is. [aliasLink] is the link of one that came through the browser alias ([viaAlias]). */
+    private class HandOff(val cls: ShareClass, val viaAlias: Boolean, val aliasLink: String?)
+
+    private fun classifyHandOff(): HandOff {
         // Opened through the browser alias (Open with on a plain web link). The component name is read from the activity and
         // from the intent, because a second link that reaches a card already on screen (onNewIntent, then recreate) may be
         // delivered to an instance that was started by the activity's own name. A caller can also name the alias on an
         // explicit intent, so this never earns trust: it only makes the card stricter, like a BROWSABLE VIEW.
         val viaAlias = original.action == Intent.ACTION_VIEW &&
             (componentName.className == OPEN_WEB_LINK || original.component?.className == OPEN_WEB_LINK)
-        // The link of an alias hand-off is its data, and only that: an alias link is an address, not text to search.
-        val aliasLink = if (viaAlias) original.dataString?.takeIf { WEB_LINK.matches(it) } else null
+        // The link of an alias hand-off is its data, and only that: an alias link is an address, not text to search. Some
+        // apps leave raw spaces in it ("...; filename=App.apk"), and those are part of the address too.
+        val aliasLink = if (viaAlias) original.dataString?.let { if (WEB_LINK.matches(it)) it else LinkText.fromApp(it) } else null
         val (texts, mime) = candidates(original)
-        cls = if (aliasLink != null) ShareClassify.classifyWebLink(aliasLink, original.type, handOffName(original))
+        var found = if (aliasLink != null) ShareClassify.classifyWebLink(aliasLink, original.type, handOffName(original))
         else ShareClassify.classifyFirst(texts, mime)
+        if (aliasLink == null && original.action == Intent.ACTION_VIEW) found = ShareClassify.withHandOffName(found, handOffName(original))
+        return HandOff(found, viaAlias, aliasLink)
+    }
+
+    /** Shows the card for the hand-off, or adds it, or opens the app. */
+    private fun showCard(shapeAsSent: String?, found: HandOff) {
+        cls = found.cls
+        val viaAlias = found.viaAlias
+        val aliasLink = found.aliasLink
         if (cls.kind == ShareKind.NONE) {
             shape = shapeAsSent ?: handOffShape(original)
             Log.i(TAG, "No link in a hand-off:\n$shape")
         }
-        if (aliasLink == null && original.action == Intent.ACTION_VIEW) cls = ShareClassify.withHandOffName(cls, handOffName(original))
         // A web page can start a BROWSABLE VIEW, and so can any app through the alias, so those always show the card and
         // never earn the trusted mark below. An Open with from a chat app usually carries no BROWSABLE, so the alias counts too.
         val fromBrowser = viaAlias || (original.action == Intent.ACTION_VIEW && original.hasCategory(Intent.CATEGORY_BROWSABLE))
@@ -205,34 +250,6 @@ class QuickShareActivity : Activity() {
         setContentView(c.view)
     }
 
-    /**
-     * Text with two or more different links (or a shared `text/plain` file) is not one card's work. It is written to a file
-     * the app reads once, and the app opens its review list with it. True when the card handed the share over (or is reading
-     * the shared file to decide); false when the share is one link or none and the card carries on.
-     */
-    private fun handOffToReview(shapeAsSent: String?): Boolean {
-        val i = original
-        val key = when (i.action) {
-            Intent.ACTION_SEND -> Intent.EXTRA_TEXT
-            Intent.ACTION_PROCESS_TEXT -> Intent.EXTRA_PROCESS_TEXT
-            else -> return false
-        }
-        val text = try { i.getCharSequenceExtra(key)?.toString() } catch (e: Exception) { null }
-        if (LinkShare.wantsReview(text)) {
-            setContentView(View(this))
-            // The cap is in bytes, as for a shared file, and a cut ends at a space so no link is left half there.
-            reviewLater(shapeAsSent) { LinkShare.readCapped(text!!.byteInputStream()) }
-            return true
-        }
-        val stream = textStream(i) ?: return false
-        setContentView(View(this))
-        // A file's one link would be lost to the card (it classifies the intent, not the text just read), so a file with any link goes to the review list.
-        reviewLater(shapeAsSent, minLinks = 1) {
-            try { contentResolver.openInputStream(stream)?.use { LinkShare.readCapped(it) } } catch (e: Exception) { null }
-        }
-        return true
-    }
-
     /** A shared text file: `text/plain` with a content:// stream. Never a file:// path, which another app could aim at Maglev's own files. */
     @Suppress("DEPRECATION")
     private fun textStream(i: Intent): Uri? {
@@ -241,22 +258,6 @@ class QuickShareActivity : Activity() {
             if (Build.VERSION.SDK_INT >= 33) i.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java) else i.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
         } catch (e: Exception) { null }
         return uri?.takeIf { it.scheme.equals("content", ignoreCase = true) }
-    }
-
-    /**
-     * Off the main thread: reads the text with [read], and when it holds two or more links writes it and opens the review
-     * list; otherwise this share is classified as before.
-     */
-    private fun reviewLater(shapeAsSent: String?, minLinks: Int = 2, read: () -> String?) {
-        val app = applicationContext
-        worker.execute {
-            val text = read()
-            val id = if (text != null && LinkFinder.countLinks(text) >= minLinks) LinkShare.put(app, text) else null
-            ui.post {
-                if (isDestroyed) return@post
-                if (id != null) launchApp("maglev://add-links?file=" + Uri.encode(id)) else showCard(shapeAsSent)
-            }
-        }
     }
 
     /**
@@ -317,7 +318,8 @@ class QuickShareActivity : Activity() {
         fun plain(key: String) = try { i.extras?.get(key)?.toString() } catch (e: Exception) { null }
         when (i.action) {
             Intent.ACTION_SEND -> { out += uri(Intent.EXTRA_STREAM); out += text(Intent.EXTRA_TEXT) }
-            Intent.ACTION_VIEW -> out += i.dataString
+            // All of a VIEW's data is the link, raw spaces included.
+            Intent.ACTION_VIEW -> out += i.dataString?.let { LinkText.fromApp(it) ?: it }
             // Text-selection menu: the selected text, read only. We never return replacement text, so the selection stays as it was.
             Intent.ACTION_PROCESS_TEXT -> return listOf(text(Intent.EXTRA_PROCESS_TEXT)) to null
             else -> return emptyList<String?>() to null
@@ -699,6 +701,11 @@ class QuickShareActivity : Activity() {
                 when {
                     engineFailed -> CardState(Glyph.WARNING, title, detail, null, QuickShareText.ENGINE_FAILED, close, open)
                     cls.kind == ShareKind.FILE_LINK && !loaded -> CardState(glyph, title, QuickShareText.GETTING_DETAILS, null, null, close, null)
+                    // Before the name and folder check: a refused link has neither, and only a fresh link helps.
+                    info.expired && e == null -> CardState(
+                        Glyph.WARNING, QuickShareText.LINK_EXPIRED, source, null, QuickShareText.LINK_EXPIRED_BODY,
+                        CardButton(CardAction.PASTE_ANOTHER, QuickShareText.PASTE_ANOTHER), close,
+                    )
                     cls.kind == ShareKind.FILE_LINK && (checkLink || info.plan == null) ->
                         CardState(glyph, title, "Check the file name and folder in Maglev.", null, null, open, close)
                     cls.kind == ShareKind.FILE_LINK && e != null -> CardState(
@@ -833,6 +840,13 @@ class QuickShareActivity : Activity() {
                 }
             }
             is QuickShareAdd.Answer.Share -> { Log.i(TAG, "the share link has no file: ${answer.code}"); shareProblem = answer }
+            // A page's address carries no signature and end date, so this was a file: the file card says the link ran out.
+            QuickShareAdd.Answer.Expired -> {
+                Log.i(TAG, "the server refused a link that has expired")
+                cls = ShareClass(ShareKind.FILE_LINK, url, null, null)
+                info = QuickShareAdd.Info(null, null, null, null, expired = true)
+                loaded = true
+            }
             // A page, or a 403 on a link with no file extension, gets a quiet read of the shared link. A cloud share link
             // is a file link the read for video can't help (and the engine reads it to a SHARE_* code), so an odd answer
             // there is "couldn't check" instead.

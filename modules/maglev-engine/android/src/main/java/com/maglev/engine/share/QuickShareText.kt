@@ -21,6 +21,8 @@ object QuickShareText {
     const val COULD_NOT_CHECK = "Couldn't check this link"
     const val TRY_AGAIN = "Try again"
     const val PASTE_ANOTHER = "Paste another link"
+    const val LINK_EXPIRED = "Link expired"
+    const val LINK_EXPIRED_BODY = "This link has stopped working. Open the page it came from and copy a new link."
 
     /** The card's title over a share link's own words (`SHARE_*`, http_dl/share_link.rs), short enough for one line. */
     fun shareTitle(code: String): String = when (code) {
