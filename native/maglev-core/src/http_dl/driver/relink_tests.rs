@@ -1661,15 +1661,22 @@ async fn duplicate_keep_writer_persists_its_new_name_before_progress() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// Start at the exact machine effect for a Range request answered with the same file in full.
+/// A running transfer that opened its own part, at the point where a Range request was answered with the same file in full.
 fn whole_resume(dir: &Path, kept: bool) -> (Arc<Downloads>, File, PathBuf, Sidecar) {
     let d = build(dir, &["wifi_only"]);
     put(&d, dir, 1234, State::Downloading);
-    d.update("dl_a", |r, _| r.keep_started = kept);
-    let r = rec(&d);
-    let part = part_path(dir, &r.name);
+    let part = part_path(dir, "a.bin");
     let file = OpenOptions::new().read(true).write(true).open(part).unwrap();
     file.set_len(LEN as u64).unwrap();
+    let identity = publication::identity(&file).unwrap();
+    d.update("dl_a", |r, live| {
+        r.keep_started = kept;
+        r.part_identity = Some(identity);
+        r.part_created = true;
+        live.task = Some(tokio::spawn(std::future::pending()));
+    });
+    assert!(d.save());
+    let r = rec(&d);
     let path = sidecar_path(dir, &r.name);
     let mut old = Sidecar::new(&r.url, &r.name, r.size, r.validator.clone());
     old.set_single_pos(r.held);
@@ -1681,8 +1688,13 @@ fn whole_resume(dir: &Path, kept: bool) -> (Arc<Downloads>, File, PathBuf, Sidec
         panic!("expected a whole-file restart");
     };
     assert_eq!(ev, Event::Got200OnResume);
-    assert!(d.dispatch("dl_a", ev).1.contains(&Effect::TruncatePart));
     (d, file, path, old)
+}
+
+/// The first bytes of that whole answer are here, and the transfer that asked for them starts from 0.
+fn restart(d: &Arc<Downloads>, file: &File) -> Result<bool, Event> {
+    let owner = d.inner.lock().live["dl_a"].task.as_ref().unwrap().id();
+    d.restart_whole("dl_a", owner, file, Some(LEN as u64), LEN as u64)
 }
 
 #[tokio::test]
@@ -1693,16 +1705,19 @@ async fn duplicate_whole_restart_retires_progress_before_preallocation() {
         // The old writer is already flushed and waiting to rename when the reset runs.
         let (ticket, ()) = d.side_ticket("dl_a", |_| ()).unwrap();
         let reset = d.clone();
-        d.in_side_gap(move || assert!(reset.restart_whole("dl_a", &file).unwrap()));
+        d.in_side_gap(move || assert!(restart(&reset, &file).unwrap()));
         assert!(!d.save_side("dl_a", ticket, &old, &path));
         assert!(d.side_gap_test.lock().is_none());
         assert_eq!(Sidecar::load(&path).unwrap().resume_offset(), 0);
-        assert_eq!(std::fs::read(part_path(&dir, "a.bin")).unwrap(), vec![0; LEN]);
+        assert_eq!((rec(&d).held, rec(&d).notice.as_deref()), (0, Some(WHOLE_FILE_NOTICE)));
+        // The old bytes are written over in place, so until then only the record at 0 keeps them from counting.
+        assert_eq!(std::fs::read(part_path(&dir, "a.bin")).unwrap(), [vec![7u8; 1000], vec![0u8; LEN - 1000]].concat());
         drop(d);
         // No pause, shutdown or first body flush intervenes.
         let d = build(&dir, &["wifi_only"]);
         assert_eq!(rec(&d).held, 0);
         assert!(matches!(d.prepare_part("dl_a"), Ok((_, 0))));
+        assert_eq!(std::fs::read(part_path(&dir, "a.bin")).unwrap(), vec![0; LEN], "the next transfer starts on an empty part");
         if kept {
             old.save(&path).unwrap();
             assert!(Downloads::owned_checkpoint(&rec(&d)).is_err());
@@ -1720,7 +1735,7 @@ async fn duplicate_whole_restart_write_failure_preserves_prefix() {
         // A directory at the target refuses atomic replacement, even for privileged tests.
         std::fs::remove_file(&target).unwrap();
         std::fs::create_dir(&target).unwrap();
-        assert!(d.restart_whole("dl_a", &file).is_err());
+        assert!(restart(&d, &file).is_err());
         assert_eq!(read_local(&part_path(&dir, "a.bin"), 0, 1000).unwrap(), vec![7; 1000]);
         assert_eq!(file.metadata().unwrap().len(), LEN as u64);
         let _ = std::fs::remove_dir_all(dir);
@@ -1734,10 +1749,10 @@ async fn duplicate_restore_finishes_interrupted_zero_publication() {
     let list = dir.join(STORE_FILE);
     let before = rec(&d);
     let saved = std::fs::read(&list).unwrap();
-    // Stop between the real sidecar rename and list publication, before truncation.
+    // Stop between the real sidecar rename and list publication, before the part is sized or written.
     std::fs::remove_file(&list).unwrap();
     std::fs::create_dir(&list).unwrap();
-    assert_eq!(d.restart_whole("dl_a", &file), Err(Event::StorageGone));
+    assert_eq!(restart(&d, &file), Err(Event::StorageGone));
     assert!(Downloads::owned_checkpoint(&before).is_err());
     drop((d, file));
     std::fs::remove_dir(&list).unwrap();
