@@ -426,6 +426,8 @@ The view `MaglevBrowserView` has these for blocking:
 |---|---|---|
 | Prop | `adBlock` | The main switch. Off: no list check and no wait; the miner list still applies. |
 | Prop | `allowAdsHosts` | Allowed sites (`allowAdsHosts` in the browser prefs, a host matches itself and its subdomains): blocking is off on these pages. |
+| Prop | `blockThirdPartyCookies` | "Block cookies from other sites". Default true. False (a sign-in tab, or the setting off) allows them on every page, whatever `crossSiteAllowHosts` says. |
+| Prop | `crossSiteAllowHosts` | Sites with "Allow cookies from other sites" on, matched like `allowAdsHosts`. A normal tab gets `crossSiteAllowHosts` from the browser prefs; a private tab gets only its own list, which stays in memory and goes with the tab. WebView has one switch per tab, so the view moves it when a navigation begins, before the page loads, and takes it back when no page comes. Model: [`specs/browser-site-cookies`](../specs/browser-site-cookies/). |
 | Command | `setVisitExempt(on)` | "Reload without blocking" (true) or "Reload with blocking" (false) for this tab, then reloads. The exemption ends by itself when the tab's page moves to another site. It never touches Allowed sites. |
 | Command | `openAnyway(url): Promise<boolean>` | True when the visible blocked page accepted a reload. Only its matching main-frame GET skips the document check once. A rejected tap leaves the refusal available. |
 | Command | `forgetPage()` | Go back on a failed or blocked page with nothing before it: the tab becomes the start page, and this view's page state is not saved when it goes away. |
