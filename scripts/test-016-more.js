@@ -26,6 +26,8 @@ const check = (name, ok) => {
   const st = read('app/(tabs)/settings.tsx');
   check('App group order is About, Updates, Stats (0.26)', /appRows[^=]*=\s*\[\s*\{[^}]*title: 'About'[\s\S]*?title: 'Updates'/.test(st));
   check('no persistent scrollbar (0.25: removed on request)', !/persistentScrollbar/.test(st));
+  const sheet = read('components/ui/Sheet.tsx');
+  check('the scroll bar of a sheet shows while it scrolls and then fades, and a sheet that fits has none', !/persistentScrollbar/.test(sheet) && /showsVerticalScrollIndicator=\{contentH > viewH \+ 1\}/.test(sheet));
   check('pill is dismissed by reaching the end, not a nudge', /if \(end && m\.y > 0\) dismissHint\(\)/.test(st) && !/y > 4\) dismissHint/.test(st));
 
   const layout = read('app/(tabs)/_layout.tsx');
