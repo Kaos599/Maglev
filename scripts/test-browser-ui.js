@@ -488,15 +488,16 @@ async function main() {
   console.log('prefs');
   const d = prefs.defaultBrowserPrefs();
   const SB = 'https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts';
-  const SEVEN = 'easylist,ubo-filters,easyprivacy,ubo-privacy,ubo-badware,ubo-unbreak,ubo-quick-fixes,anti-adblock,hagezi-pro,maglev-fixes';
+  const SEVEN = 'easylist,ubo-filters,easyprivacy,ubo-privacy,ubo-badware,ubo-unbreak,ubo-quick-fixes,anti-adblock,maglev-fixes';
   check('defaults', d.adBlock === true && d.desktopMode === false && d.searchEngine === 'duckduckgo' && d.allowAdsHosts.length === 0 && d.filterLists.join() === SEVEN && d.customLists.length === 0);
   const n = prefs.normalizeBrowserPrefs({ adBlock: false, allowAdsHosts: ['A.com', 'a.com', 3], filterLists: ['easylist'], customLists: ['http://x/y', 'https://x/y'], searchEngine: 'nope', desktopMode: true });
-  check('normalize', n.adBlock === false && n.allowAdsHosts.join() === 'a.com' && n.filterLists.join() === 'easylist,anti-adblock,hagezi-pro,maglev-fixes' && n.customLists.join() === 'https://x/y' && n.searchEngine === 'duckduckgo' && n.desktopMode === true);
+  check('normalize', n.adBlock === false && n.allowAdsHosts.join() === 'a.com' && n.filterLists.join() === 'easylist,anti-adblock,maglev-fixes' && n.customLists.join() === 'https://x/y' && n.searchEngine === 'duckduckgo' && n.desktopMode === true);
   // 1.3 and older saved list addresses: moved once, as the design's table says.
   const untouched = prefs.normalizeBrowserPrefs({ blocklistUrls: [SB], allowAdsHosts: ['shop.test'] });
   // Saved by an earlier 1.4 build: the list added since comes on once; a later "off" is kept.
   const up = prefs.normalizeBrowserPrefs({ filterLists: ['easylist'] });
-  check('upgrade: a new built-in list is switched on once, other defaults stay as the user left them', up.filterLists.join() === 'easylist,anti-adblock,hagezi-pro,maglev-fixes' && up.builtInApplied.includes('hagezi-pro') && up.builtInApplied.includes('anti-adblock') && up.builtInApplied.includes('maglev-fixes:apk'));
+  check('upgrade: a new built-in list is switched on once, other defaults stay as the user left them', up.filterLists.join() === 'easylist,anti-adblock,maglev-fixes' && !up.builtInApplied.includes('hagezi-pro') && up.builtInApplied.includes('anti-adblock') && up.builtInApplied.includes('maglev-fixes:apk'));
+  check('upgrade: existing install with HaGeZi Pro already on keeps it enabled', prefs.normalizeBrowserPrefs({ filterLists: ['easylist', 'hagezi-pro'], builtInApplied: ['easylist', 'anti-adblock', 'maglev-fixes:apk'] }).filterLists.includes('hagezi-pro'));
   check('upgrade: Maglev fixes is a bundled built-in, on by default, and the user can turn it off for good', (await import('../utils/filters/catalog.ts')).FILTER_LISTS.some((l) => l.id === 'maglev-fixes' && l.bundled) && !prefs.normalizeBrowserPrefs({ ...up, filterLists: ['easylist', 'hagezi-pro'] }).filterLists.includes('maglev-fixes'));
   // Builds that tried to download Maglev fixes switched it off when the download failed: it comes on once more.
   const lost = prefs.normalizeBrowserPrefs({ filterLists: ['easylist', 'hagezi-pro'], builtInApplied: ['easylist', 'hagezi-pro', 'maglev-fixes'] });
@@ -507,7 +508,7 @@ async function main() {
   check('upgrade: the anti-adblock list comes on once for an existing install, and a later off is kept', seen.filterLists.includes('anti-adblock') && !prefs.normalizeBrowserPrefs({ ...seen, filterLists: ['easylist'] }).filterLists.includes('anti-adblock'));
   const off = prefs.normalizeBrowserPrefs({ ...up, filterLists: ['easylist'] });
   check('upgrade: turned off afterwards, it stays off', off.filterLists.join() === 'easylist');
-  check('migration: the old default becomes the eight lists, StevenBlack off', untouched.filterLists.join() === SEVEN && untouched.customLists.length === 0);
+  check('migration: the old default becomes the nine lists, StevenBlack and HaGeZi Pro off', untouched.filterLists.join() === SEVEN && untouched.customLists.length === 0);
   check('migration: sites allowed to show ads stay Allowed sites', untouched.allowAdsHosts.join() === 'shop.test');
   const changed = prefs.normalizeBrowserPrefs({ blocklistUrls: [SB, 'https://lists.test/hosts'] });
   check('migration: changed addresses stay on, StevenBlack too', changed.filterLists.includes('stevenblack') && changed.customLists.join() === 'https://lists.test/hosts' && changed.filterLists.filter((x) => x.startsWith('custom-')).length === 1);
@@ -517,6 +518,56 @@ async function main() {
   const cross = prefs.normalizeBrowserPrefs({ crossSiteAllowHosts: ['Player.Example', 'player.example', 7] });
   check('cookies from other sites: no site is on the list to start with, and a saved list is cleaned', d.crossSiteAllowHosts.length === 0 && cross.crossSiteAllowHosts.join() === 'player.example' && cross.blockThirdPartyCookies === true);
   check('garbage gives defaults', JSON.stringify(prefs.normalizeBrowserPrefs(null)) === JSON.stringify(d));
+
+  {
+    const { newestUpdate } = await import('../utils/filters/catalog.ts');
+    const row = (id, updatedAt, on = true) => ({ id, on, updatedAt });
+    // The quick fixes are checked every 8 hours, the rest once a day: their time must not make a week-old EasyList look new.
+    check('updated line: the quick fixes never hide that the other lists are old', newestUpdate({ lists: [row('easylist', 100), row('easyprivacy', 200), row('ubo-quick-fixes', 900)] }) === 200);
+    check('updated line: with only the quick fixes on, their time is the time', newestUpdate({ lists: [row('easylist', 100, false), row('ubo-quick-fixes', 900)] }) === 900);
+    check('updated line: nothing known, nothing said', newestUpdate(null) === null && newestUpdate({ lists: [row('easylist', null)] }) === null);
+  }
+
+  console.log('Blocking on this site');
+  {
+    const { siteBlocking } = await import('../utils/browser/siteRules.ts');
+    const is = (allowed, visit, on, tap) => { const b = siteBlocking(allowed, visit); return b.on === on && b.tap === tap; };
+    check('blocking: on, and a tap allows the site', is(false, false, true, 'site'));
+    check('blocking: off for an allowed site, and a tap takes it off the list', is(true, false, false, 'site') && is(true, true, false, 'site'));
+    check('blocking: off for a visit, and a tap ends the visit instead of allowing the site for good', is(false, true, false, 'visit'));
+    const screen = read('app/browser.tsx');
+    check('blocking: the menu tile and Site settings show and do the same', /active: prefs\.adBlock && blockingHere\.on,/.test(screen) && /const toggleAdsFromMenu = \(\) => \{\s+if \(blockingHere\.tap === 'visit'\) return setVisitExempt\(false\);\s+toggleAds\(\);/.test(screen)
+      && /const blocking = siteBlocking\(adsAllowed, visitExempt\);[\s\S]*value=\{blocking\.on\}\s+onValueChange=\{blocking\.tap === 'visit' \? onEndVisitExempt : onToggleAds\}/.test(read('components/browser/SiteSettingsSheet.tsx')));
+    // One reload for both switches: the site they were flipped on is the one looked up, once the new lists reached the view.
+    const close = (/const closeSiteSettings = [\s\S]*?\n  \};/.exec(screen) || [''])[0];
+    check('blocking: closing Site settings reloads once for a changed ads or cookies switch, of the site it was changed on', /allowAdsHosts, r\.host\) !== r\.wasAllowed/.test(close) && /pageHost === r\.host && cookiesAllowedIn\(r\.id\) !== r\.cookies/.test(close) && /if \(!adsChanged && !cookiesChanged\) return;/.test(close) && (close.match(/\.reload\(\)/g) || []).length === 1
+      && /id: activeId, host: pageHost,/.test((/const noteSiteSwitch = [\s\S]*?\n  \};/.exec(screen) || [''])[0]));
+  }
+
+  {
+    // The function itself, on a page that moves on by itself while Site settings is open.
+    const src = (/const noteSiteSwitch = (\(\) => \{[\s\S]*?\n  \});/.exec(read('app/browser.tsx')) || [])[1] || '() => {}';
+    const ref = { current: null };
+    const flip = (activeId, pageHost, cookies) => new Function('reloadAfterSiteSwitch', 'activeId', 'pageHost', 'visitExempt', 'allowedHere', 'cookiesAllowedIn', `(${src})()`)(ref, activeId, pageHost, false, false, () => cookies);
+    flip('t', 'a.test', false);
+    flip('t', 'a.test', true);
+    check('blocking: flipping a switch back is compared with the state before the first flip', ref.current?.host === 'a.test' && ref.current.cookies === false);
+    flip('t', 'b.test', true);
+    check('blocking: a switch flipped on the page that came after is noted for that page, so it reloads', ref.current?.host === 'b.test' && ref.current.cookies === true);
+    // The page can also come back: it was loaded with the flipped switch then, so the state before the flip is no measure.
+    const moved = (/useEffect\((\(\) => \{\n    const noted = reloadAfterSiteSwitch\.current;[\s\S]*?\n  \}), \[activeId, pageHost\]\);/.exec(read('app/browser.tsx')) || [])[1] || '() => {}';
+    const show = (activeId, pageHost) => new Function('reloadAfterSiteSwitch', 'activeId', 'pageHost', `(${moved})()`)(ref, activeId, pageHost);
+    ref.current = null;
+    flip('t', 'a.test', false);
+    show('t', 'a.test');
+    const stays = ref.current?.host === 'a.test';
+    show('u', 'c.test');
+    const otherTab = ref.current?.host === 'a.test';
+    show('t', 'b.test');
+    show('t', 'a.test');
+    flip('t', 'a.test', true);
+    check('blocking: a page that left the site and came back is compared with what it was loaded with', stays && otherTab && ref.current?.host === 'a.test' && ref.current.cookies === true);
+  }
 
   console.log('uBlock Origin catalog');
   {
@@ -648,7 +699,7 @@ async function main() {
         const fixes = /FilterList\("maglev-fixes"[^\n]*/.exec(cat)?.[0] ?? '';
         check('wiring: Maglev fixes is carried by the APK only: never downloaded, so no address that does not exist yet can fail it', /refresh = false/.test(fixes) && !/raw\.githubusercontent|GitHubSource/.test(fixes));
         check('wiring: a bundled list the phone has no copy of, or one only the APK carries, is taken from the APK and never fetched', /private fun fromApk\(list: FilterList, old: Meta\?\): Boolean = list\.bundled && \(!list\.refresh \|\| old == null\)/.test(store) && /if \(fromApk\(list, old\)\) \{[^}]*copyAsset\(c, id, target\)[\s\S]{0,600}?staged\[id\] = Staged\(m\)\s*continue\s*\}\s*try \{[\s\S]{0,400}?FilterFetch\.fetch\(list/.test(store));
-        check('wiring: taking a list from the APK never waits for the network rules and its row never says Downloading', /val ids = \(if \(held\) local else all\) - later/.test(store) && /val later = if \(kind == "download"\) \(all - local\)/.test(store) && /downloading = downloading \+ remote/.test(store));
+        check('wiring: taking a list from the APK never waits for the network rules and its row never says Downloading', /val ids = \(if \(held\) local \+ setAside else all\) - later/.test(store) && /val setAside = if \(kind == "download"\) \(all - local\)\.filter \{ kept\[it\] != null \}\.toSet\(\) else emptySet\(\)/.test(store) && /val later = if \(kind == "download" && !again\) \(all - local\)/.test(store) && /downloading = downloading \+ remote/.test(store));
         check('wiring: after an app update, a list only the APK carries is taken again when its copy in use differs', /apkShaLocked\(id\)\?\.let \{ it != m\.sha \}/.test(store));
       }
       check('wiring: a frame the blocker hid gets its own display back when its src changes to an allowed address', /data-maglev-hid/.test(kt('filters/CosmeticScripts.kt')) && /removeAttribute\('data-maglev-hid'\)/.test(kt('filters/CosmeticScripts.kt')));

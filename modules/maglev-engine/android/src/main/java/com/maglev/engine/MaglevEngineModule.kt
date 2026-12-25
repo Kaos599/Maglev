@@ -290,6 +290,7 @@ class MaglevEngineModule : Module() {
             AppUpdater.inForeground = true
             Passwords.front(true)
             EngineHost.onForeground()
+            FilterStore.onScreen()
         }
 
         // The launcher icon switch waits until the app is out of sight.
@@ -297,6 +298,7 @@ class MaglevEngineModule : Module() {
             AppUpdater.inForeground = false
             Passwords.front(false)
             EngineHost.onBackground()
+            FilterStore.leftScreen()
             context?.let { AppIconManager.applyPending(it) }
         }
 

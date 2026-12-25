@@ -191,7 +191,7 @@ Use a caixa de busca no topo da aba **Settings** do Maglev para ir direto a qual
 | <span id="setting-browser-list-ubo-quick-fixes">uBlock Origin quick fixes</span> | Built in | Aplica correções no mesmo dia para sites quebrados pelas outras listas. Padrão: On. |
 | <span id="setting-browser-list-anti-adblock">Adblock Warning Removal List</span> | Built in | Desliga os avisos de “desative seu bloqueador de anúncios” que alguns sites mostram. Padrão: On. |
 | <span id="setting-browser-list-maglev-fixes">Maglev fixes</span> | Built in | Pega pop-ups de login e banners de "abrir no app" que outras listas deixam passar. Padrão: On. |
-| <span id="setting-browser-list-hagezi-pro">HaGeZi Pro: trackers and telemetry</span> | Built in | Bloqueia servidores de rastreamento, telemetria e anúncios que bloqueadores de DNS pegam. Padrão: On. |
+| <span id="setting-browser-list-hagezi-pro">HaGeZi Pro: trackers and telemetry</span> | Built in | Bloqueia servidores de rastreamento, telemetria e anúncios que bloqueadores de DNS pegam. Padrão: Off. Ative se quiser cobertura extra além das listas integradas. |
 | <span id="setting-browser-list-stevenblack">StevenBlack hosts</span> | Built in | Adiciona uma grande lista de hosts de endereços de anúncios e malware. Padrão: Off. Ative se quiser cobertura extra além das listas integradas. |
 | <span id="setting-browser-group-malware">Malware</span> | Malware | O grupo Malware de listas do uBlock Origin, para sites que espalham golpes, phishing e downloads maliciosos. |
 | <span id="setting-browser-group-multipurpose">Multipurpose</span> | Multipurpose | O grupo Multipurpose de listas gerais de hosts que bloqueiam servidores de anúncios e rastreamento. |

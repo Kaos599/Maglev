@@ -66,8 +66,10 @@ object FilterFetch {
      * at a commit a day old. When that can't be had (GitHub's API limits, a 403) a list the phone already holds keeps
      * its copy and tries again next time, and so does a list Maglev switched on by itself; only a list the user just
      * tapped on, with no copy yet, is taken from its own address, so the tap isn't left hanging.
+     *
+     * [fallback] false leaves jsDelivr's day-old copy out when the list's own host fails.
      */
-    fun fetch(list: FilterList, validators: Validators?, now: Long = System.currentTimeMillis(), haveCopy: Boolean = true, user: Boolean = false): Fetched {
+    fun fetch(list: FilterList, validators: Validators?, now: Long = System.currentTimeMillis(), haveCopy: Boolean = true, user: Boolean = false, fallback: Boolean = true): Fetched {
         val host = hostOf(list.url)
         if (list.pinnedFirst && list.github != null) {
             val sha: String? = try {
@@ -90,7 +92,7 @@ object FilterFetch {
             fetchFrom(list.url, validators, list.format, host)
         } catch (e: FetchException) {
             if (e.code != "NETWORK" && e.code != "HTTP_STATUS") throw e
-            if (list.pinnedFirst) throw e
+            if (list.pinnedFirst || !fallback) throw e
             val gh = list.github ?: throw e
             val pinned: String? = try {
                 pinnedCommit(gh, now)

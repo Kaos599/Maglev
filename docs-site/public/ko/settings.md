@@ -162,7 +162,7 @@ Maglev의 **Settings** 탭 맨 위 검색 상자를 이용하면 원하는 옵�
 | uBlock Origin quick fixes | Built in | 다른 목록이 망가뜨린 사이트를 위한 당일 수정을 적용합니다. 기본값: On. |
 | Adblock Warning Removal List | Built in | 일부 사이트가 보여 주는 “광고 차단기를 끄세요” 차단 벽을 없앱니다. 기본값: On. |
 | Maglev fixes | Built in | 다른 목록이 놓치는 로그인 팝업과 앱에서 열기 배너를 잡아냅니다. 기본값: On. |
-| HaGeZi Pro: trackers and telemetry | Built in | DNS 차단기가 잡는 추적, 텔레메트리, 광고 서버를 차단합니다. 기본값: On. |
+| HaGeZi Pro: trackers and telemetry | Built in | DNS 차단기가 잡는 추적, 텔레메트리, 광고 서버를 차단합니다. 기본값: Off. 기본 목록보다 넓은 범위가 필요하면 켜세요. |
 | StevenBlack hosts | Built in | 광고와 악성 코드 주소의 방대한 hosts 목록을 추가합니다. 기본값: Off. 기본 목록보다 넓은 범위가 필요하면 켜세요. |
 | Malware | Malware | 사기, 피싱, 악성 다운로드를 퍼뜨리는 사이트를 위한 uBlock Origin 목록의 Malware 그룹입니다. |
 | Multipurpose | Multipurpose | 광고와 추적 서버를 차단하는 일반 hosts 목록의 Multipurpose 그룹입니다. |

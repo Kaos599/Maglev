@@ -680,8 +680,11 @@ export type FilterListState = {
   failed: 'download' | 'refused' | 'update' | 'waiting' | 'load' | null;
 };
 
-/** `upToDate`: every list answered 304. `stopped`: a switch gave the run up. */
-export type FilterUpdateResult = { kind: 'upToDate' | 'updated' | 'failed' | 'refused' | 'stopped'; lists: string[]; hosts: string[] };
+/**
+ * `upToDate`: every list answered 304. `waiting`: so they did, but `lists` are on and not in use yet. `stopped`: a
+ * switch gave the run up.
+ */
+export type FilterUpdateResult = { kind: 'upToDate' | 'updated' | 'failed' | 'refused' | 'waiting' | 'stopped'; lists: string[]; hosts: string[] };
 
 export type FilterStatus = {
   state: 'starting' | 'ready' | 'applying' | 'updating';

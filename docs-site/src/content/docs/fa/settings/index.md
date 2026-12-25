@@ -191,7 +191,7 @@ head:
 | <span id="setting-browser-list-ubo-quick-fixes">uBlock Origin quick fixes</span> | Built in | اصلاح‌های همان‌روز را برای سایت‌هایی اعمال می‌کند که فهرست‌های دیگر خرابشان می‌کنند. پیش‌فرض: روشن. |
 | <span id="setting-browser-list-anti-adblock">Adblock Warning Removal List</span> | Built in | دیوارهای «مسدودکننده تبلیغاتتان را خاموش کنید» را که بعضی سایت‌ها نشان می‌دهند از کار می‌اندازد. پیش‌فرض: روشن. |
 | <span id="setting-browser-list-maglev-fixes">Maglev fixes</span> | Built in | پنجره‌های بازشونده ورود و بنرهای «باز کردن در برنامه» را که فهرست‌های دیگر از قلم می‌اندازند می‌گیرد. پیش‌فرض: روشن. |
-| <span id="setting-browser-list-hagezi-pro">HaGeZi Pro: trackers and telemetry</span> | Built in | سرورهای ردیابی، تله‌متری و تبلیغاتی را که مسدودکننده‌های DNS می‌گیرند مسدود می‌کند. پیش‌فرض: روشن. |
+| <span id="setting-browser-list-hagezi-pro">HaGeZi Pro: trackers and telemetry</span> | Built in | سرورهای ردیابی، تله‌متری و تبلیغاتی را که مسدودکننده‌های DNS می‌گیرند مسدود می‌کند. پیش‌فرض: خاموش. اگر پوشش بیشتری فراتر از فهرست‌های داخلی می‌خواهید روشنش کنید. |
 | <span id="setting-browser-list-stevenblack">StevenBlack hosts</span> | Built in | یک فهرست hosts بزرگ از نشانی‌های تبلیغ و بدافزار اضافه می‌کند. پیش‌فرض: خاموش. اگر پوشش بیشتری فراتر از فهرست‌های داخلی می‌خواهید روشنش کنید. |
 | <span id="setting-browser-group-malware">Malware</span> | Malware | گروه Malware فهرست‌های uBlock Origin، برای سایت‌هایی که کلاهبرداری، فیشینگ و دانلود مخرب پخش می‌کنند. |
 | <span id="setting-browser-group-multipurpose">Multipurpose</span> | Multipurpose | گروه Multipurpose فهرست‌های hosts عمومی که سرورهای تبلیغ و ردیابی را مسدود می‌کنند. |

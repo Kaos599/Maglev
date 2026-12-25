@@ -100,7 +100,7 @@ export interface AdUpdateOutcome {
   code?: string;
   domains?: number;
   changed?: boolean;
-  /** Nothing was tried (no browser to block for): shown as skipped, not as a failed check. */
+  /** Nothing to report (no browser to block for, or a list that is on isn't in use yet): shown as skipped, not as a failed check. */
   skipped?: boolean;
   /** The run waits for the browser to load the engine: the 24 h gate must not count it as a check. */
   waits?: boolean;
@@ -222,7 +222,7 @@ export async function runListCheck(d: ListDeps, opts: { manual: boolean; part?: 
     if (part === 'both' && outcome.waits && !outcome.ok && !sourcesDone) d.markChecked(before);
     const result = adResultOf(outcome);
     // A tap on Check now on a phone with no browser says why the ad lists weren't used; an automatic check stays quiet.
-    d.dispatch({ type: 'adResult', result: result.kind === 'skipped' && opts.manual ? { kind: 'skipped', reason: 'noBrowser' } : result });
+    d.dispatch({ type: 'adResult', result: outcome.code === 'NO_WEBVIEW' && opts.manual ? { kind: 'skipped', reason: 'noBrowser' } : result });
   } else {
     d.dispatch({ type: 'adResult', result: { kind: 'skipped' } });
   }
