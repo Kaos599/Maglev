@@ -9176,9 +9176,27 @@ def start_torrent_download(run, name):
 
     def finish():
         seeder.rate = 0
-        p.wait_row(lambda d: d['progressBytes'] == f.size, 240, 'whole torrent', name=f.name)
+        # By its id: a torrent that could not be loaded has no name, and would look as if it had left the list.
+        done = p.wait_row(lambda d: d['progressBytes'] == f.size, 240, 'whole torrent', id=row['id'])
+        run.check(done.get('name') == f.name, name + ': the torrent has its name in the list', done.get('name'))
         run.check_file(f)
     return finish
+
+
+def hold_still(p):
+    """Pauses what runs, and gives the ids: uiautomator reads nothing of a screen on which a running download counts, and a
+    page that is long gone would then look as if it had stayed."""
+    def on():
+        return [d['id'] for d in p.rows() if str(d.get('state')).lower() not in ('paused', 'finished', 'error')]
+    try:
+        # What waited for the access starts by itself within about ten seconds.
+        running = p.wait(on, 40, 'download that goes on by itself')
+    except Failed as e:
+        p.step(str(e))
+        return []
+    for row in running:
+        p.action('transfer', {'id': row, 'op': 'pause'}, must=False)
+    return running
 
 
 def taken_while_downloading(run, name, start, state, way):
@@ -9194,7 +9212,8 @@ def taken_while_downloading(run, name, start, state, way):
         p.sh('am start -a android.settings.MANAGE_APP_ALL_FILES_ACCESS_PERMISSION -d package:' + PKG)
         p.wait(lambda: p.front() == ALL_FILES_SETTINGS, 30, "Android's page over Maglev")
     else:
-        p.ready()
+        # Not by what is on it: uiautomator reads nothing of a screen while a running download counts on it.
+        p.wait(lambda: p.front() == PKG, 20, 'Maglev in front')
     time.sleep(2)
     run.check(take_all_files(p), name + ': Maglev was running when the access was taken away')
     after_android_ended_it(run, name)
@@ -9209,10 +9228,14 @@ def taken_while_downloading(run, name, start, state, way):
         p.launch()
     asked_for_all_files(run, '%s: opened by %s, it asks again' % (name, way))
     give_and_return(run)
+    held = hold_still(p)
     if shared:
         run.check(p.offered(re.compile(re.escape(shared.name)), 40), name + ': what was shared opens after the access is given')
     p.action('open', {'route': '/'}, must=False)
     p.see('Transfers', 60)
+    run.check(not p.find(ALL_FILES), name + ': the question is gone once the access is given')
+    for row in held:
+        p.action('transfer', {'id': row, 'op': 'resume'}, must=False)
     finish()
 
 
@@ -9235,10 +9258,15 @@ def all_files_on_a_fresh_install(run):
     back_to_maglev(p)
     run.check(p.offered(ALL_FILES_OFF, 20), 'back without the access, it says so')
     asked_for_all_files(run, 'back without the access, setup does not go on')
+    # Back in the setup goes to the step before, and from there the question comes again.
     p.sh('input keyevent 4')
-    p.wait(lambda: p.front() != PKG, 15, 'Back to leave Maglev')
+    p.see('Know when it is done' if p.api >= 33 else 'Get started', 20)
+    p.tap('Allow' if p.api >= 33 else 'Get started')
+    asked_for_all_files(run, 'on from the step before, it asks again')
+    p.sh('input keyevent KEYCODE_HOME')
+    p.wait(lambda: p.front() != PKG, 15, 'Home to leave Maglev')
     p.launch()
-    asked_for_all_files(run, 'opened again after Back, it asks again')
+    asked_for_all_files(run, 'opened again after Home, it asks again')
     give_and_return(run)
     p.see('Download folder', 40)
     run.check(True, 'with the access the folder step comes without a tap')
