@@ -8590,6 +8590,7 @@ def media_page(run, base, kind, tag, name, mime, theme):
     time.sleep(2)
     no_old_words(run, what + ' after the read')
     picture(run, 'mw-%s-%s-add-after' % (kind, theme), 'Add a link after that read, %s' % theme)
+    p.sh('input keyevent KEYCODE_BACK')
 
 
 def media_words_without_a_read(run, theme):
