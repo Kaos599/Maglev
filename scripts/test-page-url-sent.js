@@ -34,7 +34,7 @@ if (hasHelper) {
   privateOn = true;
   check('nothing is sent while Private browsing is on', JSON.stringify(pageUrlOption('https://site.test/watch')) === '{}');
   privateOn = false;
-  ({ startFound } = load('components/browser/startFound.ts', { './pageUrlOption': { pageUrlOption }, './defaultName': load('components/browser/defaultName.ts') }));
+  ({ startFound } = load('components/browser/startFound.ts', { './pageUrlOption': { pageUrlOption }, './defaultName': load('components/browser/defaultName.ts', { '../../utils/browser/popups.ts': require('../utils/browser/popups.ts') }) }));
 }
 const safe = (f) => { try { return f(); } catch { return 'threw'; } };
 check('https page is sent', JSON.stringify(safe(() => pageUrlOption('https://site.test/watch?v=1'))) === '{"pageUrl":"https://site.test/watch?v=1"}');
