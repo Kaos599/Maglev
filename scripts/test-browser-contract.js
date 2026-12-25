@@ -899,7 +899,7 @@ check('page state snapshot, profile-scoped SW, and private-mode diagnostic guard
   const moves = [...view.matchAll(/\bpageState = (?!PageState\(\)\n)([^\n]*)/g)].map((m) => m[1]);
   assert(moves.length >= 9 && moves.every((m) => /^(pageState|prevState)\.(shows|starts|exempted|privateChanged|newWebView|forgotten)\(/.test(m)), `the view builds no page state by hand: ${moves.join(' | ')}`);
   assert(!/pageState\.copy\(|private data class PageState/.test(view), 'the view changes no page state by hand');
-  assert(/page = \{\s*val page = pageState\s*BridgePage\(page\.host, page\.scheme, page\.privatePage, ::loadingHosts, noPage = page\.docUrl == null\) \{ host -> blockingOn\(host, page\.exemptSite\) \}\s*\}/.test(view), 'the bridge gets host, scheme, exemption and private state of one page');
+  assert(/page = \{\s*val page = askingPage\(\)\s*BridgePage\(page\.host, page\.scheme, page\.privatePage, ::loadingHosts, noPage = page\.docUrl == null\) \{ host -> blockingOn\(host, page\.exemptSite\) \}\s*\}/.test(view), 'the bridge gets host, scheme, exemption and private state of one page');
   // The start script can run before the view has moved to its page. Without both addresses that page would be judged as the last one.
   assert(/private fun loadingHosts\(\): List<String> =\s*listOfNotNull\(mainRequestUrl, navigationUrl\)/.test(view) && /@Volatile private var navigationUrl/.test(view), 'and the address a load is on its way to, asked for by Maglev or by the page');
   const body = (name) => (new RegExp(`\\n( *)(?:private |override )*fun ${name}\\([\\s\\S]*?\\n\\1\\}\\n`).exec(view) || [''])[0];
@@ -918,6 +918,11 @@ check('page state snapshot, profile-scoped SW, and private-mode diagnostic guard
   assert(/page error: \$\{ConsoleText\.withoutQueries\(msg\)\}/.test(body('onConsoleMessage')) && !/m\.sourceId\(/.test(view), 'an address in a message loses its query');
   assert(/if \(prBuild && !fromPrivate\(\)\) Log\.i\(FILE_TAG, line\)/.test(view) && /if \(!prBuild \|\| fromPrivate\(\)\) return/.test(body('traceFileHook')), 'nor does what is noted about its files');
   assert(/blockingOn\(page, snap\.exemptSite\), frame, privateTab = snap\.privatePage\)/.test(view), 'a request\'s switch, exemption and private state come from one page');
+  // A new tab's page can ask for its scripts and frames before its start reaches the view. Judged without a page, an ad was
+  // blocked on a site that is switched off, and looked like the page's own to the rules for other sites.
+  assert(/val snap = if \(visit != null\) pageState else askingPage\(\)/.test(view), 'a request of a page that is not in the view yet is judged by that page');
+  assert(/return page\.whileLoading\(Uri\.parse\(url\)\.host\?\.lowercase\(\), url\)/.test(body('askingPage')) && /val url = mainRequestUrl \?: return page/.test(body('askingPage')), 'which is the one WebView asked for last');
+  assert(/mainRequestUrl = null/.test(body('adoptWebView')), 'and never one of the WebView before');
   assert(/cosmetic\.dropPrivate\(\)/.test(body('tearDown')), 'what private pages asked for goes with their WebView');
   assert(/if \(privateDocument && !privateMode\) cosmetic\.dropPrivate\(\)[\s\S]*?pageState = pageState\.starts\(/.test(body('onPageStarted')), 'and with the private page itself where the WebView stays');
   assert(/if \(!privateTab\) logBlocked\(/.test(view), 'private tabs never call logBlocked');
