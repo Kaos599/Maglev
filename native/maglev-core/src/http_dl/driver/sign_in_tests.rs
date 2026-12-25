@@ -1037,3 +1037,27 @@ async fn a_cut_link_comes_back_when_the_bytes_on_disk_can_tell_the_file() {
     assert_eq!(std::fs::read(part_path(&dir, "a.bin")).unwrap(), &FILE[..5]);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_whole_link_from_an_old_list_is_the_downloads_own_also_with_a_cookie() {
+    // An old list marks a download with a cookie as it marks one whose link it cut.
+    for (tag, query, own) in [("old-whole", "?id=7", true), ("old-plain", "", false)] {
+        let dir = tmpdir(tag);
+        let (port, _) = site(Duration::ZERO).await;
+        let link = format!("http://127.0.0.1:{port}/a.bin{query}");
+        let d = opened(&dir);
+        let id = d.add(&link, r#"{"segments":1}"#).unwrap().id;
+        wait_for(&d, &id, State::NeedsLink).await;
+        d.update(&id, |r, _| {
+            r.link_cut = true;
+            r.needs_login = true;
+            r.asks_password = false;
+            r.error.as_mut().unwrap().http_status = None;
+        });
+        let e = d.refresh_url(&id, &link, "{}").await.unwrap_err().code;
+        // Without a query the list can't say whether it cut one.
+        assert_eq!((e, link_of(&d, &id)), (if own { ErrorCode::AuthRequired } else { ErrorCode::AddAgain }, (link.clone(), !own)), "{tag}");
+        assert_eq!(shown(&d, &id).1, if own { json!(401) } else { Value::Null }, "{tag}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
