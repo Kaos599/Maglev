@@ -676,7 +676,7 @@ async function main() {
       /mediaInspection && !privateMode && !privateDocument && inspections\.size < 2 && inspections\.add\(reply\)\) \{\s*if \(active\) syncInspections/.test(viewKt) &&
       /active && mediaInspection && !privateMode && !privateDocument\) \{\s*runCatching \{ reply.postMessage\("inspect:\$documentId"\)/.test(viewKt));
     check('visibility changes suspend pending inspections before delayed WebView pause',
-      /active = value\s*if \(!value\) cancelHttpAuth\(\)\s*archiveHandoff.clear\(\)\s*if \(destroyed\) return\s*syncInspections\(\)\s*applyActive/.test(viewKt) &&
+      /active = value\s*if \(!value && AppUpdater\.inForeground\) cancelHttpAuth\(\)\s*archiveHandoff.clear\(\)\s*if \(destroyed\) return\s*syncInspections\(\)\s*applyActive/.test(viewKt) &&
       viewKt.includes('reply.postMessage("suspend:$documentId")') && viewKt.includes('if (historyChanged) "history:$message"'));
     check('inspection requests do not overwrite the player request or add a missing referrer',
       /accept == StreamSniff.INSPECTION_ACCEPT/.test(viewKt) && /noReferer = seen != null && referer == null/.test(viewKt));
