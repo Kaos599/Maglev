@@ -1,6 +1,6 @@
 {
  "comment": "A second look over yt-dlp's marks. adult_hosts: adult sites the marks miss, and sites where it is in doubt (adult sections, live cam style streams, shock or NSFW boards). piracy_hosts: sites whose purpose is, or looks like, films, sport or TV passed on without the owner's leave. mainstream_hosts: general platforms yt-dlp marks only because one of their test videos is age restricted; they stay, with a test link that is not marked.",
- "adult_hosts": ["9gag.com", "altcensored.com", "boosty.to", "cammodels.com", "cda.pl", "chilloutzone.net", "dumpert.nl", "eroprofile.com", "fc2.com", "flextv.co.kr", "iwara.tv", "manyvids.com", "newgrounds.com", "pandalive.co.kr", "picarto.tv", "pornhub.com", "redgifs.com", "skeb.jp", "soundgasm.net", "spankbang.com", "thisvid.com", "worldstarhiphop.com", "xhamster.com", "youporn.com"],
+ "adult_hosts": ["mellow-fan.com", "9gag.com", "altcensored.com", "boosty.to", "cammodels.com", "cda.pl", "chilloutzone.net", "dumpert.nl", "eroprofile.com", "fc2.com", "flextv.co.kr", "iwara.tv", "manyvids.com", "newgrounds.com", "pandalive.co.kr", "picarto.tv", "pornhub.com", "redgifs.com", "skeb.jp", "soundgasm.net", "spankbang.com", "thisvid.com", "worldstarhiphop.com", "xhamster.com", "youporn.com"],
  "adult_names": ["porn", "xhamster", "xvideos", "spankbang", "redgifs", "eroprofile", "thisvid"],
  "piracy_hosts": ["filmon.com", "footyroom.com", "popcorntimes.tv"],
  "piracy_names": [],
