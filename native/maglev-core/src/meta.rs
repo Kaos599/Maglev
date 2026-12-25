@@ -288,9 +288,33 @@ pub fn stage_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<Staged> {
         let tmp = staged.tmp.as_deref().unwrap_or(path);
         let mut f = std::fs::File::create(tmp)?;
         f.write_all(bytes)?;
-        f.sync_all()?;
+        // Where nothing can be synced, a power cut can leave this file empty. Its reader then takes it as missing.
+        ask_sync(|| f.sync_all())?;
     }
     Ok(staged)
+}
+
+/// What a sync came to (`ask_sync`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Synced {
+    OnStorage,
+    /// The file system has no sync, so nothing is known: the bytes may be on storage or not.
+    NoSyncHere,
+}
+
+/// Runs a sync, and tells a file system that has none from a card that lost bytes. The first answers every time with
+/// EINVAL, ENOSYS or EOPNOTSUPP and has dropped nothing. A lost write can give the same code, but it is told only once.
+/// So such an answer is asked for again at once: only the same kind again means that nothing can be synced here.
+pub fn ask_sync(sync: impl Fn() -> std::io::Result<()>) -> std::io::Result<Synced> {
+    let refused = |e: &std::io::Error| matches!(e.raw_os_error(), Some(22 | 38 | 95));
+    match sync() {
+        Ok(()) => Ok(Synced::OnStorage),
+        Err(e) if refused(&e) => match sync() {
+            Err(again) if refused(&again) => Ok(Synced::NoSyncHere),
+            _ => Err(e),
+        },
+        Err(e) => Err(e),
+    }
 }
 
 /// A file written and flushed under a temp name by `stage_atomic`, waiting for its rename.
@@ -377,6 +401,25 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn a_sync_that_is_refused_once_lost_bytes_and_one_refused_twice_is_not_there() {
+        let asked = |answers: [Option<i32>; 2]| {
+            let n = std::cell::Cell::new(0);
+            ask_sync(|| {
+                n.set(n.get() + 1);
+                answers[n.get() - 1].map_or(Ok(()), |code| Err(std::io::Error::from_raw_os_error(code)))
+            })
+            .map_err(|e| e.raw_os_error())
+        };
+        for code in [22, 38, 95] {
+            assert_eq!(asked([Some(code), Some(code)]), Ok(Synced::NoSyncHere));
+            assert_eq!(asked([Some(code), None]), Err(Some(code)), "the second answer was believed");
+            assert_eq!(asked([Some(code), Some(5)]), Err(Some(code)));
+        }
+        assert_eq!(asked([Some(5), Some(5)]), Err(Some(5)));
+        assert_eq!(asked([None, None]), Ok(Synced::OnStorage));
     }
 
     #[test]

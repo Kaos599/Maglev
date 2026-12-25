@@ -167,11 +167,17 @@ fn a_part_file_that_cannot_be_synced_leaves_the_older_position() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A device file takes no sync, so it stands for a card that fails one.
-fn failing_card() -> File {
-    let bad = File::open("/dev/null").unwrap();
-    assert!(bad.sync_data().is_err() && bad.sync_all().is_err(), "this system syncs a device file");
-    bad
+/// The part file of `dl_a`, on a card that fails the next sync.
+fn failing_card(d: &Downloads, dir: &Path) -> File {
+    *d.sync_fails_test.lock() = Some(libc::EIO);
+    OpenOptions::new().read(true).write(true).open(part_path(dir, "a.bin")).unwrap()
+}
+
+/// A device file takes no sync, so it stands for a file system that has none.
+fn no_sync_here() -> File {
+    let file = File::open("/dev/null").unwrap();
+    assert_eq!(ask_sync(|| file.sync_all()).unwrap(), Synced::NoSyncHere, "this system syncs a device file");
+    file
 }
 
 /// The file was not finished: it still has its part name, and its record claims what it did before.
@@ -188,7 +194,7 @@ fn after_a_failed_sync_no_position_is_saved_until_the_transfer_goes_back_to_the_
     let (_rt, dir, d) = stopped_download("flush_unsynced", false);
     let path = sidecar_path(&dir, "a.bin");
     let mut side = Sidecar::load(&path).unwrap();
-    d.flush_side("dl_a", &mut side, &path, &failing_card(), 600, true);
+    d.flush_side("dl_a", &mut side, &path, &failing_card(&d, &dir), 600, true);
     assert_eq!(saved(&dir), Some(100));
     let good = OpenOptions::new().write(true).open(part_path(&dir, "a.bin")).unwrap();
     d.flush_side("dl_a", &mut side, &path, &good, 600, true);
@@ -213,7 +219,7 @@ fn after_a_failed_sync_no_position_is_saved_until_the_transfer_goes_back_to_the_
 fn a_file_whose_last_sync_fails_is_not_finished() {
     let (_rt, dir, d) = stopped_download("finish_unsynced", false);
     d.update("dl_a", |rec, _| rec.held = 1000);
-    d.finish("dl_a", &failing_card());
+    d.finish("dl_a", &failing_card(&d, &dir));
     assert_eq!(d.state_of("dl_a"), Some(State::Error(DlError::StorageUnavailable)));
     assert_unfinished(&dir);
     let _ = std::fs::remove_dir_all(&dir);
@@ -261,7 +267,7 @@ fn a_last_sync_that_fails_does_not_stop_the_transfer_resumed_meanwhile() {
 fn a_failed_sync_before_the_last_look_is_not_dropped() {
     let (rt, dir, d) = stopped_download("look_unsynced", false);
     d.update("dl_a", |rec, _| (rec.held, rec.validator) = (1000, None));
-    let (client, bad) = (d.client_for_id("dl_a").unwrap(), failing_card());
+    let (client, bad) = (d.client_for_id("dl_a").unwrap(), failing_card(&d, &dir));
     let looked = rt.block_on(async { tokio::time::timeout(LONG, d.finish_checked("dl_a", &client, &bad, true)).await });
     assert!(looked.is_ok(), "it went on to ask the server");
     assert_eq!(d.state_of("dl_a"), Some(State::Error(DlError::StorageUnavailable)));
@@ -407,5 +413,32 @@ fn a_failed_sync_stays_noted_until_the_count_is_back_at_the_record() {
     assert_eq!(d.snapshots()[0]["downloaded"], 600);
     assert_eq!(d.sync_bytes("dl_a", || file.sync_data()), Err(Event::StorageGone), "a sync counts again with the lost bytes still counted");
     d.dispatch("dl_a", Event::Remove { delete_files: true });
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// A file system that refuses every sync has lost nothing: the download goes on and its file is finished. No position is
+// saved there, since nothing says the bytes are on storage.
+#[test]
+fn where_nothing_can_be_synced_the_file_is_finished_and_no_position_saved() {
+    let (_rt, dir, d) = stopped_download("no_sync", false);
+    let (path, file) = (sidecar_path(&dir, "a.bin"), no_sync_here());
+    let mut side = Sidecar::load(&path).unwrap();
+    assert_eq!(d.flush_side("dl_a", &mut side, &path, &file, 600, true), None, "the download was stopped");
+    assert_eq!(saved(&dir), Some(100));
+    d.update("dl_a", |rec, _| rec.held = 1000);
+    d.finish("dl_a", &file);
+    assert_eq!(d.state_of("dl_a"), Some(State::Finished));
+    assert!(final_path(&dir, "a.bin").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// The same answer once, and then none: the bytes were lost, and the second answer must not hide it.
+#[test]
+fn a_refusal_that_is_not_repeated_is_a_failed_sync() {
+    let (_rt, dir, d) = stopped_download("refused_once", false);
+    let file = OpenOptions::new().write(true).open(part_path(&dir, "a.bin")).unwrap();
+    *d.sync_fails_test.lock() = Some(libc::EOPNOTSUPP);
+    assert_eq!(d.sync_bytes("dl_a", || file.sync_data()), Err(Event::StorageGone));
+    assert_eq!(d.sync_bytes("dl_a", || file.sync_data()), Err(Event::StorageGone));
     let _ = std::fs::remove_dir_all(&dir);
 }

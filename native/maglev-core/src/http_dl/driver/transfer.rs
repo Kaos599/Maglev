@@ -810,7 +810,9 @@ impl Downloads {
     fn checkpoint_replacement(
         &self, id: &str, owner: tokio::task::Id, file: &File, side: &mut Sidecar, path: &Path, pos: u64,
     ) -> Result<(), Event> {
-        self.sync_bytes(id, || file.sync_data())?;
+        if self.sync_bytes(id, || file.sync_data())? == Synced::NoSyncHere {
+            return Ok(());
+        }
         let ticket = self.update(id, |rec, live| {
             if !owns_task(rec, live, owner) {
                 return None;
@@ -905,7 +907,9 @@ impl Downloads {
         };
         let zero = stage(&next)?;
         // The way back saves a position too, so its bytes are put on storage first. A card that can't do that takes no new file.
-        self.sync_bytes(id, || file.sync_data())?;
+        if self.sync_bytes(id, || file.sync_data())? == Synced::NoSyncHere {
+            return Err(Event::StorageGone);
+        }
         let rollback = stage(&row)?;
         #[cfg(test)]
         self.restart_gap();
@@ -1491,12 +1495,15 @@ impl Downloads {
         }
         let (ticket, ()) = self.side_ticket(id, |_| ())?;
         tokio::task::block_in_place(|| {
-            if let Err(ev) = self.sync_bytes(id, || file.sync_data()) {
-                return Some(ev);
+            match self.sync_bytes(id, || file.sync_data()) {
+                Ok(Synced::OnStorage) => {
+                    side.set_single_pos(pos);
+                    self.save_side(id, ticket, side, path);
+                    None
+                }
+                Ok(Synced::NoSyncHere) => None,
+                Err(ev) => Some(ev),
             }
-            side.set_single_pos(pos);
-            self.save_side(id, ticket, side, path);
-            None
         })
     }
 
@@ -1701,7 +1708,9 @@ impl Downloads {
         let synced: Result<(), Event> = tokio::task::block_in_place(|| {
             // Android can close Maglev at any step from here on. The record then says that every byte is in, which it may
             // say only once they are on storage.
-            self.sync_bytes(id, || file.sync_all())?;
+            if self.sync_bytes(id, || file.sync_all())? == Synced::NoSyncHere {
+                return Ok(());
+            }
             let Some((ticket, r)) = self.side_ticket(id, Clone::clone) else { return Ok(()) };
             if let Some(whole) = publication::whole_record(&r, file).filter(|_| r.stream.is_none()) {
                 self.put_side(id, ticket, &whole, &sidecar_path(Path::new(&r.folder), &r.name));

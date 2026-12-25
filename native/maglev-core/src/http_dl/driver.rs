@@ -50,7 +50,7 @@ use super::stream::fetch::{host_in_domain, host_lower, pick_cookie};
 use super::stream::{PartsSpec, StreamError, StreamKind, StreamRec, StreamSpec, PART_CHUNK};
 use crate::boost;
 use crate::error::{EngineError, ErrorCode};
-use crate::meta::write_atomic;
+use crate::meta::{ask_sync, write_atomic, Synced};
 use crate::timing::{gained, Timing};
 use crate::types::StatsTag;
 

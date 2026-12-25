@@ -694,7 +694,11 @@ impl Downloads {
     /// next sync reports nothing though they are gone. So after a failure every later sync here fails too, until
     /// `transfer` has gone back to the resume record, which claims none of those bytes. The error is the event the
     /// download stops with. Blocking, for as long as the card takes, with the list unlocked.
-    pub(super) fn sync_bytes(&self, id: &str, sync: impl FnOnce() -> io::Result<()>) -> Result<(), Event> {
+    ///
+    /// `Synced::NoSyncHere` is no failure: the file system has no sync, so no better answer will ever come, and stopping
+    /// would only mean that no download can finish there. The file is finished, as any other app would, but no position is
+    /// saved, since nothing says those bytes are on storage: a hole in a resumed file is worse than fetching it again.
+    pub(super) fn sync_bytes(&self, id: &str, sync: impl Fn() -> io::Result<()>) -> Result<Synced, Event> {
         let gate = self.update(id, |_, live| live.sync_error.clone()).unwrap_or_default();
         let mut failed = gate.lock();
         if let Some(ev) = *failed {
@@ -703,9 +707,9 @@ impl Downloads {
         #[cfg(test)]
         let sync = || {
             let code = self.sync_fails_test.lock().take();
-            code.map_or_else(sync, |code| Err(io::Error::from_raw_os_error(code)))
+            code.map_or_else(&sync, |code| Err(io::Error::from_raw_os_error(code)))
         };
-        sync().map_err(|e| {
+        ask_sync(sync).map_err(|e| {
             let ev = storage_event(&e);
             *failed = Some(ev);
             ev
@@ -723,7 +727,7 @@ impl Downloads {
 
     /// `sync_bytes` for a part no transfer has open. False when nothing past the resume record may be claimed.
     pub(super) fn sync_part(&self, id: &str, part: &Path) -> bool {
-        open_to_sync(part).is_ok_and(|file| self.sync_bytes(id, || file.sync_data()).is_ok())
+        open_to_sync(part).is_ok_and(|file| self.sync_bytes(id, || file.sync_data()) == Ok(Synced::OnStorage))
     }
 
     /// `note_stop` for a running transfer that is started again at once because the network changed. Called before
