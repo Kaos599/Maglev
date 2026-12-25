@@ -21,7 +21,7 @@ Run `npm run models -- specs/browser-http-auth` and `node scripts/test-browser-u
 | Manage | SavedSignIns | Edit or forget one entry, or remove all of them when they can't be read. This page is the only place that deletes a saved sign-in. An existing WebView session may last until restart. |
 | Clear | BrowserData.clear | Clearing cookies ends every sign-in WebView holds in memory (on a WebView with DELETE_BROWSING_DATA) and keeps the saved ones, so a site with a saved sign-in opens again without asking. |
 
-Clear this site's data removes the site's cookies and storage and keeps its saved sign-ins. WebView has no call that ends the live sign-in of one origin only, so that one can last until Maglev restarts. The dialog says so on every page, plain http and private tabs too. It says that saved sign-ins stay only on an https page outside private browsing. Clear browsing data says that a few sites may stay signed in, because a WebView without DELETE_BROWSING_DATA keeps its live sign-ins.
+Clear this site's data removes the site's cookies and storage, in a private tab those of its private session only ([model](../private-download-cookies/README.md)), and keeps its saved sign-ins. WebView has no call that ends the live sign-in of one origin only, so that one can last until Maglev restarts. The dialog says so on every page, plain http and private tabs too. It says that saved sign-ins stay only on an https page outside private browsing. Clear browsing data says that a few sites may stay signed in, because a WebView without DELETE_BROWSING_DATA keeps its live sign-ins.
 
 ## Rules
 
