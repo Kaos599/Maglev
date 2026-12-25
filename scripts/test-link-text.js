@@ -115,6 +115,36 @@ async function main() {
     check('LinkTextTest runs this fixture', /linkText\.fixture\.json/.test(read('modules/maglev-engine/android/src/test/java/com/maglev/engine/share/LinkTextTest.kt')));
   }
 
+  console.log('typed or pasted');
+  {
+    const { toBrowserUrl, searchUrlFor, SEARCH_TEMPLATES } = await import('../utils/browserUrl.ts');
+    for (const v of fixture.typed) {
+      const got = toBrowserUrl(v.text).url;
+      // Nothing in the fixture is an address without a scheme, so what is not a link is a search.
+      check(`address bar: ${v.label}`, got === (v.out ?? searchUrlFor(SEARCH_TEMPLATES.duckduckgo, v.text.trim())), got);
+    }
+    // The copied row shows and picks what toBrowserUrl opens, so a link with words after it names the link alone.
+    check('the copied row shows the link it opens', /sub: t\.kind === 'url' && !isSearch && \/\\s\/\.test\(clip\) \? t\.url : clip/.test(read('components/browser/HistorySuggestions.tsx')));
+
+    const link = await import('../modules/maglev-engine/src/downloadLink.ts');
+    for (const [text, out] of [
+      [SIGNED, SIGNED_OUT],
+      [`Get it here: ${SIGNED} thanks`, SIGNED_OUT],
+      ['https://x.test/files/My Great Movie.mkv', 'https://x.test/files/My%20Great%20Movie.mkv'],
+      ["https://x.test/a?d=attachment;filename*=UTF-8''App.apk&k=1", 'https://x.test/a?d=attachment;filename*=UTF-8%27%27App.apk&k=1'],
+      ['https://x.test/a.zip and the notes.pdf', 'https://x.test/a.zip'],
+    ]) {
+      const got = link.normalizeIncoming(text);
+      check(`Add a link takes ${text.slice(0, 44)}`, got === out && link.isDownloadLink(got), got);
+    }
+    const { isAddableLink } = await import('../utils/addableLink.ts');
+    check('Paste link and the copied-link offer take a link with raw spaces', isAddableLink(SIGNED) && isAddableLink('https://x.test/files/My Great Movie.mkv'));
+    check('words after a page are still not one link', !isAddableLink('https://x.test/story great read') && !isAddableLink('https://example.org is this site down'));
+    const { recognisedLink } = await import('../utils/linkRecognised.ts');
+    check('the field says what it recognised', recognisedLink(SIGNED) !== null && recognisedLink(SIGNED) === recognisedLink(SIGNED_OUT) && recognisedLink('https://example.org is this site down') === null);
+    check('the add screen for links and torrents joins what it is given', /const input = fromFile \? raw\.trim\(\) : joinLinks\(raw\)\.trim\(\)/.test(read('app/add-torrent.tsx')));
+  }
+
   if (failed) {
     console.error(`${failed} failed`);
     process.exit(1);

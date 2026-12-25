@@ -46,6 +46,7 @@ import { useSettings } from '../context/SettingsContext';
 import { fileKind } from '../utils/fileKind';
 import { MAX_TEXT_BYTES, extractLinks } from '../utils/linkBatch';
 import { useLinkParams } from '../utils/useLinkParams';
+import { joinLinks } from '../modules/maglev-engine/src/linkText';
 import { putLinkBatch } from '../utils/linkBatchHandoff';
 import { SubtitlesAutoRow, useSubtitlesAuto } from '../components/search/SubtitlesAutoRow';
 import { askSubtitles, markNotThisOne } from '../utils/subtitles/requests';
@@ -482,7 +483,8 @@ export default function AddTorrentScreen() {
 
   const submit = useCallback(
     (raw: string, fromFile = false, as: DownloadChoice = choice) => {
-      const input = raw.trim();
+      // A picked file is a path; anything else may be a link with raw spaces in it.
+      const input = fromFile ? raw.trim() : joinLinks(raw).trim();
       const restricted = privateMagnet(input);
       // A pasted magnet may name its .torrent (xs): remembered so a stuck add can offer it.
       if (/^magnet:/i.test(input) || restricted) noteMagnetSource(input);
