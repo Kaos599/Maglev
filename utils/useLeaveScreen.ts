@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { unstable_useIsNavigating as useIsNavigating, useNavigation, useRoute } from 'expo-router';
-import { linksArrived } from './linkArrivals';
+import { linksArrived, sinceLastLink } from './linkArrivals';
 import { useUnreadFailure } from './useUnreadFailure';
 
 /** How long a link may take to reach the router. Not every link does, and no screen may wait for one of those for good. */
@@ -66,7 +66,9 @@ export function useLeaveScreen(): { leave: (go: () => void, stays?: () => void) 
     closing.current?.look();
   }, [navigating]);
 
-  const settled = useCallback(() => !busy.current && linksArrived() === landed.current, []);
+  // Of two links in one breath the second is counted when the router is already at work, so it can stand open here after
+  // both have landed. With the router at rest it is only waited for as long as any link.
+  const settled = useCallback(() => !busy.current && (linksArrived() === landed.current || sinceLastLink() >= LINK_MS), []);
 
   const leave = useCallback(
     (go: () => void, stays?: () => void) => {
