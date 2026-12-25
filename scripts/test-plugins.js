@@ -84,7 +84,11 @@ let gwpAsanCheck; // runs the real manifest step, which is async, so the last li
     'package com.maglev\n\nimport android.os.Bundle\n\nclass MainActivity : ReactActivity() {\n  override fun onCreate(savedInstanceState: Bundle?) {\n    setTheme(R.style.AppTheme);\n    super.onCreate(null)\n  }\n}\n';
   const out = applyMainActivity(tpl);
   assert(out.includes('import android.content.Intent'));
-  assert(out.includes('override fun onNewIntent(intent: Intent) {\n    MaglevShareIntent.rewrite(intent)\n    super.onNewIntent(intent)'));
+  // React Native and Expo drop an intent that reaches an activity before it was ever in front, so its link goes to the
+  // one-shot store. One that arrives later goes on as usual.
+  assert(out.includes('override fun onNewIntent(intent: Intent) {\n    MaglevShareIntent.rewrite(intent)\n    if (!shown && MaglevShareIntent.keepEarly(this, intent)) return\n    super.onNewIntent(intent)'));
+  assert(/override fun onResume\(\) \{\s*super\.onResume\(\)\s*shown = true/.test(out), 'an activity in front no longer counts as new');
+  assert(/fun keepEarly[\s\S]*?ACTION_VIEW && ShareHandoff\.put\(context, link\)/.test(KOTLIN));
   assert(/onCreate\(savedInstanceState: Bundle\?\) \{\n    MaglevShareIntent\.rewrite\(intent\)\n    setTheme/.test(out), 'rewrite runs before super.onCreate');
   assert.strictEqual(applyMainActivity(out), out, 'MainActivity patch not idempotent');
   assert.throws(() => applyMainActivity('class X'), /onCreate not found/);

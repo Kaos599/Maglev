@@ -9,9 +9,11 @@ const MARKER = 'MaglevShareIntent.rewrite';
 
 const KOTLIN = `package ${PACKAGE}
 
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import com.maglev.engine.share.ShareHandoff
 
 /** Rewrites ACTION_SEND / ACTION_SEND_MULTIPLE into ACTION_VIEW so expo-router sees the payload as intent data. */
 object MaglevShareIntent {
@@ -35,6 +37,18 @@ object MaglevShareIntent {
         } else {
             Uri.parse("maglev://share?" + sources.joinToString("&") { "u=" + Uri.encode(it) })
         }
+    }
+
+    /**
+     * A link for an activity that was only just made. When the process of an open task is gone, Android makes the activity
+     * again with the intent it first had and hands over the new one right after, before React Native listens for links, so
+     * the link would open nothing. The one-shot store keeps it for the start-up routing instead, which prefers it to the
+     * old start link, or in the queue while the access to all files is off. False when the link goes on its usual way.
+     */
+    @JvmStatic
+    fun keepEarly(context: Context, intent: Intent): Boolean {
+        val link = intent.data?.toString() ?: return false
+        return intent.action == Intent.ACTION_VIEW && ShareHandoff.put(context, link)
     }
 
     private fun textSource(intent: Intent): String? {
@@ -66,7 +80,8 @@ function applyMainActivity(src) {
   if (!onCreate.test(src)) throw new Error('withShareIntents: MainActivity.onCreate not found');
   let out = src.replace(
     onCreate,
-    `override fun onNewIntent(intent: Intent) {\n    ${MARKER}(intent)\n    super.onNewIntent(intent)\n  }\n\n  $1    ${MARKER}(intent)\n`,
+    `private var shown = false\n\n  override fun onResume() {\n    super.onResume()\n    shown = true\n  }\n\n  ` +
+      `override fun onNewIntent(intent: Intent) {\n    ${MARKER}(intent)\n    if (!shown && MaglevShareIntent.keepEarly(this, intent)) return\n    super.onNewIntent(intent)\n  }\n\n  $1    ${MARKER}(intent)\n`,
   );
   if (!/^import android\.content\.Intent$/m.test(out)) {
     out = out.replace(/^(package .*\n)/m, '$1\nimport android.content.Intent\n');
