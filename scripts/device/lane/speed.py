@@ -579,13 +579,13 @@ def open_files_list(p, res, server):
         restart(p)
         time.sleep(3)
         p.open_page(files_page(server, count), 100)
-        found = lambda: len(((p.state() or {}).get('browser') or {}).get('found') or [])
-        # Later files must not come in while the list opens: that is another cost.
+        # Later files must not come in while the list opens: that is another cost. The number is the one the button says,
+        # because the state dump names 100 files at most.
         last = [0]
 
         def still():
-            last.append(found())
-            return last[-1] == last[-2]
+            last.append(lane.files_in(p.files_button()) or 0)
+            return last[-1] >= 100 and last[-1] == last[-2]
         p.wait(still, 60, 'the last file of the page', every=3)
         res.note('page with %d files: %d in the list' % (count, last[-1]))
         for turn in range(4):
@@ -612,12 +612,40 @@ def open_files_list(p, res, server):
             time.sleep(2)
 
 
-def add_batch(p, urls, paused=False):
-    # The debug action takes 8,000 characters of arguments: about 100 links.
-    for at in range(0, len(urls), 100):
-        said = p.action('add_links', {'urls': urls[at:at + 100], 'paused': paused}, must=False, seconds=240)
-        if not said.get('ok'):
-            p.step('add_links said: %s' % said.get('error'))
+def add_each(p, server, jobs):
+    """Adds these files one by one. The review of several links takes none on the phone's own network, and this server is
+    on it. An add that failed on a slow moment is done once more, but only for a file that is not in Transfers."""
+    left = list(jobs)
+    for _ in range(3):
+        for job in left:
+            said = p.action('add_link', {'url': server.url(job)}, must=False)
+            if not said.get('ok'):
+                p.step('add_link said: %s' % said.get('error'))
+        there = {r.get('name') for r in rows(p)}
+        left = [j for j in jobs if j.name + '.bin' not in there]
+        if not left:
+            return
+    raise Failed('%d of %d files could not be added, the first is %s' % (len(left), len(jobs), left[0].name))
+
+
+def add_to_queue(p, server, jobs):
+    """Adds these files with Add to queue, so that none of them starts before the last one is in Transfers."""
+    had = len(rows(p))
+    for n, job in enumerate(jobs, 1):
+        p.wait(lambda: p.action('add_link', {'url': server.url(job), 'start': False}, must=False).get('ok'), 90, 'read of ' + job.name)
+        p.wait(lambda: p.action('press', {'button': 'Add to queue'}, must=False).get('ok'), 30, 'button Add to queue')
+
+        def added():
+            # The next link needs the add screen for itself, so this one has to be closed as well.
+            state = p.state() or {}
+            return at_rest(state) and len((state.get('transfers') or {}).get('downloads') or []) == had + n
+        p.wait(added, 60, 'row %d of %d under Not started' % (n, len(jobs)), every=0.3)
+
+
+def at_rest(state):
+    """True for a state dump with the tabs in front and no sheet over them."""
+    ui = state.get('ui') or {}
+    return str(ui.get('route') or '').startswith('/(tabs)') and not ui.get('sheets')
 
 
 def rows(p):
@@ -627,8 +655,8 @@ def rows(p):
 def two_hundred(p, res, server):
     files = [server.add(Job('lane-e-%03d' % n, lane.file_bytes('e%d' % n, 0, 2 * KB + n))) for n in range(200)]
     restart(p)
-    add_batch(p, [server.url(f) for f in files])
-    p.wait(lambda: sum(r.get('state') == 'finished' for r in rows(p)) >= 200, 900, '200 finished entries', every=5)
+    add_each(p, server, files)
+    p.wait(lambda: sum(r.get('state') == 'finished' for r in rows(p)) >= 200, 300, '200 finished entries', every=5)
 
 
 def frames_result(res, what, frames):
@@ -721,7 +749,7 @@ def ui_session(p, res, server):
         p.action('set_setting', {'key': 'bandwidth.maxActiveDownloads', 'value': 10})
         # Slow enough to run through everything below.
         slow = [server.add(Job('lane-run-%02d' % n, lane.file_bytes('run%d' % n, 0, 40 * MB), link=0.4)) for n in range(10)]
-        add_batch(p, [server.url(f) for f in slow])
+        add_each(p, server, slow)
         p.wait(lambda: running_count(p) == 10, 180, '10 downloads running', every=3)
     try:
         downloads_on(p, res)
@@ -803,7 +831,11 @@ def download(p, res, server, what, make, seconds):
     if len(jobs) == 1:
         add_one(p, server, jobs[0])
     else:
-        add_batch(p, [server.url(j) for j in jobs])
+        # Added one by one while they already run, the time would be that of the adding. Start all starts them together.
+        add_to_queue(p, server, jobs)
+        for job in jobs:
+            job.reset()
+        p.action('press', {'button': 'Start all'})
     end = time.monotonic() + seconds
     while True:
         mine = [r for r in rows(p) if r['id'] not in known]
@@ -830,8 +862,10 @@ def three_streams(p, res, server):
     jobs = [server.add(Job('lane-d-three%d' % n, lane.file_bytes('three%d' % n, 0, 100 * MB), segment=MB, rtt=100, conn=2)) for n in range(3)]
     before = saved_files(p)
     known = {r['id'] for r in rows(p)}
-    for job in jobs:
+    for n, job in enumerate(jobs, 1):
         add_one(p, server, job)
+        # The screen closes a moment after Start, and closes with a link that is shared to it in that moment.
+        p.wait(lambda: at_rest(p.state() or {}) and len([r for r in rows(p) if r['id'] not in known]) == n, 60, 'stream %d in Transfers' % n)
     samples, end = [], time.monotonic() + 600
     while True:
         mine = [r for r in rows(p) if r['id'] not in known]
