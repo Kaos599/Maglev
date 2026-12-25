@@ -722,11 +722,18 @@ impl Downloads {
         });
     }
 
-    /// Saves every stop that is still open, for a caller that compares the records on disk with the list. Blocking file IO.
-    pub(super) fn settle_stops(&self) {
-        let open: Vec<String> =
-            self.inner.lock().live.iter().filter(|(_, live)| live.stopped.is_some()).map(|(id, _)| id.clone()).collect();
-        open.iter().for_each(|id| self.save_stop(id));
+    /// Waits until the downloads `concerns` picks have saved where they stopped, for a caller that compares their records on
+    /// disk with the list. Each stop is already being saved by a thread of its own (`note_stop`), so nothing is synced here.
+    /// On a card slower than `LOOKUP_SYNC_WAIT` the caller goes on with the older record. Blocks the calling thread.
+    pub(super) fn await_stops(&self, concerns: impl Fn(&DlRecord) -> bool) {
+        let until = Instant::now() + LOOKUP_SYNC_WAIT;
+        let open = || {
+            let inner = self.inner.lock();
+            inner.records.values().any(|r| inner.live.get(&r.id).is_some_and(|live| live.stopped.is_some()) && concerns(r))
+        };
+        while open() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 
     pub(super) fn state_of(&self, id: &str) -> Option<State> {

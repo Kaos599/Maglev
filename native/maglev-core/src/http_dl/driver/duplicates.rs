@@ -318,7 +318,8 @@ impl Downloads {
         let dir = self.decision_folder(&opts);
         let name = opts.name.as_deref().map(sanitize_filename).unwrap_or_default();
         // A download paused a moment ago can go on only once its record says where it stopped.
-        self.settle_stops();
+        // Without it, only "go on with that one" is missing from the answer.
+        self.await_stops(|r| self.holds_name(r, &dir, &name) || r.url == clean.as_str() || same_link(r, clean.as_str(), &r.folder));
         let inner = self.inner.lock();
         let hit = self.conflict_locked(&inner, clean.as_str(), &dir, &name, &opts);
         let selected_owner = opts.duplicate_staged && opts.duplicate_tree.is_some()

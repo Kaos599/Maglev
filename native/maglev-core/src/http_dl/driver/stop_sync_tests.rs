@@ -174,6 +174,29 @@ fn a_periodic_write_that_cannot_sync_leaves_the_older_position() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// Pause, then add a link at once, on a slow card. Only the same file has to wait for the pause's record, and not for ever:
+// without the record the answer just can't offer to go on with it.
+#[test]
+fn a_look_for_the_same_file_waits_only_for_that_download_and_not_for_long() {
+    let (_rt, dir, d) = stopped_download("stop_lookup", false);
+    let (began, end) = slow_card(&d);
+    d.pause("dl_a").unwrap();
+    began.recv_timeout(LONG).expect("the pause never synced the part file");
+    let look = |name: &str| {
+        let t0 = Instant::now();
+        let hit = d.download_conflict(&format!("https://x.test/{name}"), &json!({"name": name, "sort": false}).to_string()).unwrap();
+        (hit["conflict"].clone(), t0.elapsed())
+    };
+    let (other, waited) = look("other.bin");
+    assert!(other.is_null() && waited < LOOKUP_SYNC_WAIT, "{other} after {waited:?}");
+    let (same, waited) = look("a.bin");
+    assert_eq!((&same["id"], &same["resumable"]), (&json!("dl_a"), &json!(false)));
+    assert!(waited >= LOOKUP_SYNC_WAIT && waited < LONG, "waited {waited:?}");
+    end.send(()).unwrap();
+    assert_eq!(look("a.bin").0["resumable"], true, "it waits for a record that is on its way");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 // Shut down waits only so long for the card. What comes after that is dropped, since the next start may already be
 // writing the same record.
 #[test]

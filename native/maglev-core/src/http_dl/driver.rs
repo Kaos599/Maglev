@@ -69,6 +69,8 @@ const STORE_FILE: &str = "maglev-downloads.json";
 const SIDECAR_FLUSH: Duration = Duration::from_secs(2);
 /// How long the shutdown waits for the part files of the downloads it stopped to reach the storage.
 const SHUTDOWN_SYNC_WAIT: Duration = Duration::from_secs(5);
+/// How long a look for the same file waits for a download that has just stopped to save where it stopped.
+const LOOKUP_SYNC_WAIT: Duration = Duration::from_secs(2);
 const REPORT_EVERY: Duration = Duration::from_millis(250);
 const USER_AGENT_DEFAULT: &str = "Maglev";
 const WHOLE_FILE_NOTICE: &str = "Server sent the whole file again; starting over.";
