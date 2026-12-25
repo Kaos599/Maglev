@@ -3818,7 +3818,8 @@ def found_large_text(run):
             if box:
                 check_tag(run, what, box, True, 1.6)
                 covered = dots(raw_screen(p), (box[0], box[1] + 14 * dp_of(p), box[2], box[3]), TAG_COLOUR)
-                run.check(not covered, what + ': the number stays above the sign', covered[:3])
+                # The soft edge of the sign has a few points of the same grey. One row of the number has fifty and more.
+                run.check(len(covered) <= 12, what + ': the number stays above the sign', '%d points: %s' % (len(covered), covered[:3]))
     finally:
         p.sh('settings put system font_scale 1.0')
 
