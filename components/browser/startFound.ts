@@ -8,7 +8,7 @@ import { mediaName } from './defaultName';
 import { pageUrlOption } from './pageUrlOption';
 
 export interface StartDeps {
-  headersFor: (t: { url: string; pageUrl: string; userAgent: string; referer?: string | null; noReferer?: boolean }) => Promise<NonNullable<DownloadOptions['headers']>>;
+  headersFor: (t: { url: string; pageUrl: string; userAgent: string; referer?: string | null; noReferer?: boolean; isPrivate: boolean; session?: string | null }) => Promise<NonNullable<DownloadOptions['headers']>>;
   probeUrl: (url: string, options?: DownloadOptions) => Promise<({ ok: true } & UrlProbe) | { ok: false; code: string; debugMessage: string; httpStatus?: number | null }>;
   startDownload: (url: string, options?: DownloadOptions) => Promise<EngineResult<{ id: string }>>;
 }
@@ -19,13 +19,13 @@ const CHECK_TIMED_OUT = 'That took too long. Try again.';
 
 export async function startFound(
   deps: StartDeps,
-  t: { url: string; pageUrl: string; userAgent: string; referer?: string | null; noReferer?: boolean; isPrivate?: boolean },
+  t: { url: string; pageUrl: string; userAgent: string; referer?: string | null; noReferer?: boolean; isPrivate?: boolean; session?: string | null; /** The download must not remember its page. */ noPage?: boolean },
   extra: Pick<DownloadOptions, 'name' | 'sort' | 'category' | 'folder' | 'stats' | 'paused' | 'queued' | 'allowLan' | 'origin'> = {},
   suggestName?: (probe: UrlProbe) => string | undefined,
   /** Set for a file whose type is already known: a check that only timed out adds it, under this name or the engine's. */
   ifSlow?: { name?: string },
 ): Promise<{ ok: true; id: string } | { ok: false; code?: string; debugMessage?: string }> {
-  const headers = await deps.headersFor(t);
+  const headers = await deps.headersFor({ ...t, isPrivate: t.isPrivate === true });
   const probe = await deps.probeUrl(t.url, { headers, ...(extra.allowLan ? { allowLan: true } : {}) });
   // The download waits out a slow server and retries by itself; the check doesn't.
   const slow = !probe.ok && !!ifSlow && probe.code === 'INTERNAL' && probe.debugMessage === CHECK_TIMED_OUT;
@@ -35,7 +35,8 @@ export async function startFound(
   const original = suggested || (probe.ok ? probe.name : '');
   const name = original && mediaName(original, probe.ok ? probe.contentType : undefined);
   const res = await deps.startDownload(t.url, {
-    headers, ...(t.isPrivate ? {} : pageUrlOption(t.pageUrl)), ...extra,
+    // From a private tab: no page is kept, and the link is never asked with the normal session.
+    headers, ...(t.isPrivate ? { privateTab: true } : t.noPage ? {} : pageUrlOption(t.pageUrl)), ...extra,
     ...(name && (suggested || name !== original) ? { name } : {}),
   });
   return res.ok ? { ok: true, id: res.id } : { ok: false, code: res.code, debugMessage: res.debugMessage };

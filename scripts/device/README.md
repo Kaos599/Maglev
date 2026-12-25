@@ -58,6 +58,13 @@ what to expect are in [check-interrupted-download.md](check-interrupted-download
 
     node scripts/device/interrupted-download-server.js
 
+## http-sign-in-server.js
+
+Two sites for checking that a page behind an HTTP sign-in asks for it when it is opened from another site. The steps and
+what to expect are in [check-http-sign-in.md](check-http-sign-in.md).
+
+    node scripts/device/http-sign-in-server.js
+
 ## fetch-apk.sh
 
 Downloads the APK a CI run built, for testing on a phone. It takes the unzipped arm64 artifact (one file, about a quarter

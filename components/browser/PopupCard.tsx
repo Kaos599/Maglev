@@ -5,7 +5,7 @@ import { ThemeColors, spacing, type } from '../../constants/theme';
 import { browserTabs } from '../../constants/copy';
 import { browserSettingsCopy } from '../../constants/browserSettingsCopy';
 import { hostFrom, normalizeSiteHost, type PopupKind, type TabPrompt } from '../../utils/browser/popups';
-import { Button } from '../ui';
+import { Button, ButtonPair } from '../ui';
 import { FloatingSheet } from './FloatingSheet';
 
 const TITLES: Record<PopupKind, string> = {
@@ -55,18 +55,12 @@ export function PopupCard({ prompt, onBlock, onAllowOnce, onAlwaysAllow, onDismi
         </Text>
         {p.more > 0 ? <Text style={styles.more}>{browserTabs.popup.moreBlocked(p.more)}</Text> : null}
         <View style={styles.actions}>
-          <View style={styles.leftGroup}>
-            {sourceHost ? (
-              <Button
-                label={copy.alwaysAllowShort}
-                variant="ghost"
-                accessibilityLabel={copy.alwaysAllow(sourceHost)}
-                onPress={onAlwaysAllow}
-              />
-            ) : null}
-            {allowOnce ? <Button label={copy.allowOnce} variant="secondary" onPress={allowOnce} /> : null}
-          </View>
-          <Button label={copy.block} variant="dangerFilled" onPress={onBlock} />
+          {sourceHost ? <Button label={copy.alwaysAllowShort} variant="secondary" fullWidth accessibilityLabel={copy.alwaysAllow(sourceHost)} onPress={onAlwaysAllow} /> : null}
+          {/* Block is the safe answer, so it takes the main place. */}
+          <ButtonPair>
+            <Button label={copy.block} variant="dangerFilled" fullWidth onPress={onBlock} />
+            {allowOnce ? <Button label={copy.allowOnce} variant="secondary" fullWidth onPress={allowOnce} /> : null}
+          </ButtonPair>
         </View>
       </View>
     </FloatingSheet>
@@ -78,6 +72,5 @@ const makeStyles = (c: ThemeColors) =>
     body: { gap: spacing.sm },
     target: { ...type.mono, fontSize: type.size.md, color: c.text },
     more: { ...type.body, fontSize: type.size.sm, color: c.textMuted },
-    actions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: spacing.sm, marginTop: spacing.sm },
-    leftGroup: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flexShrink: 1 },
+    actions: { gap: spacing.sm, marginTop: spacing.sm },
   });

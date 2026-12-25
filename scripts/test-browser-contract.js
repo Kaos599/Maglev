@@ -28,14 +28,15 @@ function check(name, fn) {
 }
 
 const view = stripKotlinComments(read(`${BROWSER}/MaglevBrowserView.kt`));
+const turn = stripKotlinComments(read(`${BROWSER}/HttpAuthTurn.kt`));
 const mod = stripKotlinComments(read(`${ENGINE}/android/src/main/java/com/maglev/engine/MaglevEngineModule.kt`));
 const ts = read(`${ENGINE}/src/MaglevBrowser.tsx`);
 const scan = read(`${BROWSER}/PageScan.kt`);
 
 // The events, commands, props and module functions the browser view exposes.
 const EVENTS = ['onPage', 'onFound', 'onBlockedCount', 'onDownloadRequest', 'onMagnet', 'onRefused', 'onCrashed', 'onBlockedPage'];
-const COMMANDS = ['goBack', 'goForward', 'reload', 'stop', 'loadUrl', 'scan', 'clearData', 'setVisitExempt', 'openAnyway'];
-const PROPS = ['url', 'adBlock', 'allowAdsHosts', 'desktopMode'];
+const COMMANDS = ['goBack', 'goForward', 'reload', 'stop', 'loadUrl', 'scan', 'clearData', 'setVisitExempt', 'openAnyway', 'savePage'];
+const PROPS = ['url', 'adBlock', 'allowAdsHosts', 'crossSiteAllowHosts', 'desktopMode'];
 // The filter list functions live in FilterModulePart.kt (definition() is near the JVM method limit).
 const MODULE_FUNCTIONS = ['clearBrowserData'];
 const FILTER_FUNCTIONS = ['filtersConfigure', 'filtersStatus', 'filtersUpdateNow'];
@@ -155,6 +156,27 @@ check('WebView settings', () => {
   assert(/blockThirdPartyCookies = true/.test(view), 'block third-party cookies is on by default');
 });
 
+check('cookies from other sites follow the site the tab goes to, before its page loads', () => {
+  const body = (name) => view.split(name)[1].split('\n    }')[0];
+  assert(body('private fun expectMain').includes('siteCookies.begin(url)'), 'every approved navigation moves the switch');
+  const load = body('private fun loadMain');
+  assert(load.indexOf('expectMain(url)') >= 0 && load.indexOf('expectMain(url)') < load.indexOf('webView.loadUrl'), 'before the load');
+  assert(body('fun stop()').includes('siteCookies.stopped('), 'Stop takes it back');
+  assert(body('private fun onDownload').includes('siteCookies.downloaded('), 'a download takes it back');
+  assert(/onReceivedError[\s\S]{0,400}siteCookies\.ended\(/.test(view), 'a failed load takes it back');
+  // A refused redirect ends under the refused address, so WebView's report can't take it back.
+  const override = view.split('override fun shouldOverrideUrlLoading')[1].split('\n        }\n')[0];
+  const refusals = override.split(/if \((?:request\.isForMainFrame && )?request\.isRedirect\) siteCookies\.refused\(\)/).slice(1);
+  assert.equal(refusals.length, 3, 'each way a redirect is refused takes the navigation back');
+  assert(/^\s+if \(request\.hasGesture\(\)\) onMagnet/.test(refusals[0]), 'a magnet link');
+  assert(/request\.isForMainFrame && request\.isRedirect\) siteCookies\.refused/.test(override), 'a frame that gets one leaves the page alone');
+  assert(/^\s+handleAppNavigation\(/.test(refusals[1]), 'another app, before the page the link offers instead can load');
+  assert(/^\s+refuse\(uri\.toString\(\), reason\)/.test(refusals[2]), 'a refused address');
+  assert(/siteCookies\.shows\(url\)\s+if \(!pageCallbacks\.start\(url\)\) return/.test(view), 'a late page start still counts');
+  assert(/if \(siteCookies\.open\) cookies\.setAcceptThirdPartyCookies\(w, true\)/.test(view), 'a rebuilt WebView keeps it');
+  assert.equal((view.match(/setAcceptThirdPartyCookies\(webView/g) || []).length, 1, 'one place moves a live tab');
+});
+
 check('Global Privacy Control', () => {
   assert(/globalPrivacyControl = true/.test(view), 'GPC is on by default');
   assert(/Sec-GPC"\s+to\s+"1"/.test(view), 'main-frame loads send Sec-GPC: 1');
@@ -248,13 +270,30 @@ check('service workers go through the same block check, in every profile, withou
   assert(/ServiceWorkerController\.getInstance\(\)/.test(view) && /profile\?\.serviceWorkerController/.test(view), 'default and private profiles');
   assert(/setServiceWorkerClient\(serviceWorkerClient\)/.test(view), 'client registered');
   assert(/if \(!watchedProfiles\.add\(name\)\) return/.test(view), 'once per profile');
-  assert(/watchServiceWorkers\(w\)/.test(view), 'registered from createWebView');
+  assert(/watchServiceWorkers\(w, profileName\)/.test(view), 'registered from createWebView');
+  // WebView refuses setProfile once getProfile was called, and a tab learns that it is private after its WebView was built.
+  const watch = /private fun watchServiceWorkers\([\s\S]*?\n        \}\n/.exec(view);
+  assert(watch && /val profile = if \(ownProfile != null && [^\n]*MULTI_PROFILE\)\) WebViewCompat\.getProfile\(w\) else null/.test(watch[0]), 'getProfile only after setProfile');
+  assert.strictEqual((view.match(/WebViewCompat\.getProfile\(/g) || []).length, 1, 'no other call can lock the profile');
   const client = /object : ServiceWorkerClient\(\) \{[\s\S]*?\n        \}/.exec(view);
   assert(client && /try \{\s*serviceWorkerAnswer\(request\)\s*\} catch \(_: Throwable\) \{\s*null\s*\}/.test(client[0]), 'the client never throws');
   const answer = /private fun serviceWorkerAnswer[\s\S]*?\n        \}/.exec(view);
   assert(answer && answer[0].includes('it.blockingOn('), 'respects each view\'s switch for the site');
   assert(answer[0].includes('blockedAnswer('), 'same decision as the page');
   assert(view.includes('liveViews.add(this)') && view.includes('liveViews.remove(this)'), 'views join and leave the set');
+});
+
+check('a WebView gets its private profile before it is set up, never after', () => {
+  // On a WebView that is set up already, setProfile numbers its start scripts anew, and a kept handle takes off another one.
+  assert.strictEqual((view.match(/\bfun applyPrivate\(/g) || []).length, 1);
+  assert.strictEqual((view.match(/\bapplyPrivate\(/g) || []).length, 3, 'called where a WebView is set up, and where there are no profiles');
+  assert(/private fun configureWebView\(w: WebView\) \{\s*(?:\/\/[^\n]*\s*)*if \(privateMode\) applyPrivate\(w\)/.test(view), 'first thing in configureWebView');
+  const set = /fun setPrivateMode\([\s\S]*?\n    \}\n/.exec(view);
+  // Without profiles applyPrivate only writes the marker, which a WebView that is set up can take: no second one is built for it.
+  assert(set && /when \{\s*restoreTried \|\| webView\.url != null -> rebuildForPrivacy\(\)\s*PrivateProfiles\.supportedAfterBuild\(\) -> swapWebView\(webView\)\s*(?:\/\/[^\n]*\s*)*else -> applyPrivate\(webView\)\s*\}/.test(set[0]), 'a new tab gets a new WebView where there are profiles, a loaded one its page again');
+  assert(/if \(destroyed\) return\s+if \(value\) documentSession = privateSession/.test(set[0]), 'nothing touches a WebView whose rebuild failed');
+  // A tab opened in the background is hidden while its WebView is swapped, and a paused WebView may not load its page.
+  assert(/if \(!active\) \{\s*if \(firstLoadDone\) webView\.onPause\(\) else applyActive\(\)\s*\}/.test(view), 'a hidden tab still loads its first page');
 });
 
 check('scheme, magnet and local-network rules', () => {
@@ -668,6 +707,81 @@ check('bridge methods are capped per host and ignore a caller-supplied page', ()
   assert(/takeLookup\(uri\.host\.orEmpty\(\)\)\) return whenSpent/.test(bridge), 'the per-host budget applies');
   assert(/blockSocket[^\n]*whenSpent = true/.test(bridge) && /blockBeacon[^\n]*whenSpent = true/.test(bridge), 'spent budget blocks sockets and beacons');
   assert(/blockFrame[^\n]*whenSpent = false/.test(bridge), 'spent budget leaves frames alone');
+});
+
+check('HTTP sign-in belongs to the active browser tab and consumes a matching challenge once', () => {
+  assert(mod.includes('"onHttpAuth"') && mod.includes('AsyncFunction("answerHttpAuth")'));
+  assert(ts.includes('httpAuthEnabled={!!onHttpAuth}'));
+  const challenge = view.slice(view.indexOf('override fun onReceivedHttpAuthRequest'), view.indexOf('override fun shouldInterceptRequest'));
+  assert(challenge.includes('!currentView(view)') && challenge.includes('!active') && challenge.includes('view !== webView'));
+  assert(challenge.includes('site.equals(host, ignoreCase = true)') && challenge.includes('handler.useHttpAuthUsernamePassword()'));
+  const answer = view.slice(view.indexOf('fun answerHttpAuth'), view.indexOf('private fun browserClient'));
+  assert(/it.id == id[\s\S]*pendingAuth = null[\s\S]*handler.proceed/.test(answer));
+  assert(/httpAuth\.submit\(request\.url\)[\s\S]*handler.proceed/.test(answer));
+  // Maglev may be behind another app when the page commits. A tab change has already reported false by then.
+  assert(/httpAuth\.submit\(request\.url\) \{ promise\.resolve\(it && !destroyed\) \}/.test(answer), 'a sign-in accepted in the background is saved');
+  assert(!answer.includes('promise.resolve(true)'), 'submitting is not acceptance');
+  assert(challenge.includes('finishHttpAuth(null, false)'), 'a retry rejects the previous attempt');
+  const httpErrors = view.match(/override fun onReceivedHttpError\([\s\S]*?\n        \}/g) || [];
+  assert.strictEqual(httpErrors.length, 1, 'one HTTP error callback handles both paths');
+  assert(/if \(!request\.isForMainFrame\) return\s+if \(!currentView\(view\)\) return\s+finishHttpAuth\(request.url.toString\(\), false\)\s+archiveHandoff.reject/.test(httpErrors[0]));
+  // The commit needs no drawn frame: a page that jumps at once, or one behind another app, is accepted too.
+  assert(/override fun onPageStarted\([^\n]*\n\s*if \(!currentView\(view\)\) return\s+httpAuth\.started\(url\)/.test(view));
+  assert(/onPageCommitVisible\(view:[\s\S]{0,250}httpAuth\.shown\(url, mainRequestUrl, !loadFailed && sslRefusedUrl == null\)/.test(view));
+  assert(/fun tearDown[^{]+\{\s*cancelHttpAuth\(\)/.test(view));
+  assert(/active = value\s+if \(!value && AppUpdater\.inForeground\) cancelHttpAuth\(\)/.test(view));
+});
+
+check('an https sign-in ends the https try, so its clock cannot swap the prompt for a plain http one', () => {
+  const challenge = view.slice(view.indexOf('override fun onReceivedHttpAuthRequest'), view.indexOf('override fun shouldInterceptRequest'));
+  const ends = challenge.indexOf('endTryIfCommitted(url)');
+  assert(ends > 0 && ends < challenge.indexOf('onHttpAuth(mapOf('), 'the try ends before the prompt shows');
+  assert(/up\.owns\(url\)\) cancelUpgrade\(\)/.test(view) && /startsWith\("https:\/\/", ignoreCase = true\)/.test(view), 'only an https address ends it');
+});
+
+// The decisions are in HttpAuthTurn.kt, and HttpAuthTurnTest.kt drives them. These two check that the view feeds it.
+check('a sign-in is answered only when no other site is still running in the tab', () => {
+  const challenge = view.slice(view.indexOf('override fun onReceivedHttpAuthRequest'), view.indexOf('override fun shouldInterceptRequest'));
+  const gate = challenge.indexOf('!httpAuth.ask(url, ');
+  assert(gate > 0 && gate < challenge.indexOf('pendingAuth = request'), 'checked before the challenge is kept');
+  assert(/!httpAuth\.ask\(url, [^\n]*\)\) \{\s*handler\.cancel\(\)\s*return\s*\}/.test(challenge), 'refused otherwise');
+  assert(/if \(mainRequestGet\) HttpAuthTurn\.Retry\(url, typedLoad, pendingUserNav\) else null/.test(challenge), 'a form is never sent twice');
+  assert(/private fun adoptWebView\(fresh: WebView\) \{\s*webView = fresh\s*httpAuth\.newView\(\)/.test(view));
+  const link = view.slice(view.indexOf('override fun shouldOverrideUrlLoading'), view.indexOf('override fun onReceivedError'));
+  assert(!link.includes('httpAuth.requested()'), 'a jump that is refused later must not count as a navigation');
+});
+
+check('a refused sign-in is asked again once, whichever of finish and commit comes last', () => {
+  const http = view.match(/override fun onReceivedHttpError\([\s\S]*?\n        \}/)[0];
+  assert(/statusCode == 401 && httpAuth\.answered401\(request\.url\.toString\(\)\)\) endTryIfCommitted\(/.test(http));
+  const again = view.slice(view.indexOf('private fun askAgain'), view.indexOf('fun answerHttpAuth'));
+  assert(/generation != pageCallbacks\.generation\) return@post/.test(again), 'a newer navigation wins');
+  assert(/loadMain\(retry\.url, typed = retry\.typed\)\s*httpAuth\.requested\(\)/.test(again), 'the page on screen is the old one from here on');
+  const finished = view.split('override fun onPageFinished(')[1].split('override fun doUpdateVisitedHistory(')[0];
+  assert(/val retry = httpAuth\.finished\(url, mainRequestUrl\)[\s\S]*askAgain\(retry\)\s*\}\s*$/.test(finished));
+  const committed = view.split('override fun doUpdateVisitedHistory(')[1].split('private fun updateVisitedHistory(')[0];
+  assert(/val retry = if \(currentView\(view\)\) httpAuth\.committed\(url, mainRequestUrl, !loadFailed && sslRefusedUrl == null\) else null[\s\S]*askAgain\(retry\)/.test(committed));
+  // The 401 page can show after the second load began.
+  const shown = view.split('override fun onPageCommitVisible(')[1].split('override fun onPageFinished(')[0];
+  assert(!/httpAuth\.(ended|committed|finished)\(/.test(shown), 'the late callback ends nothing');
+});
+
+check('a redirect on the same origin keeps the save waiting, and addresses compare without their fragment', () => {
+  const link = view.slice(view.indexOf('override fun shouldOverrideUrlLoading'), view.indexOf('override fun onReceivedError'));
+  assert(/if \(!request\.isRedirect \|\| !httpAuth\.carry\(uri\.toString\(\)\)\) cancelHttpAuth\(jump = !request\.isRedirect\)/.test(link));
+  const cancel = view.slice(view.indexOf('private fun cancelHttpAuth('), view.indexOf('private fun askAgain'));
+  assert(/val giveUp = httpAuth\.jumped\(\)\s+mainHandler\.post \{ giveUp\(\) \}/.test(cancel), 'a jump can overtake the commit of its own page');
+  assert(/\} else \{\s*finishHttpAuth\(null, false\)/.test(cancel), 'everything else gives the save up at once');
+  const carry = turn.slice(turn.indexOf('fun carry('), turn.indexOf('fun shown('));
+  assert(carry.includes('!HttpAuthRules.sameOrigin(from.url, target)) return false'));
+  assert(!/url [!=]= mainRequestUrl/.test(view), 'mainRequestUrl is compared through sameAddress');
+  const settle = turn.slice(turn.indexOf('fun settle('), turn.indexOf('fun carry('));
+  assert(settle.includes('!HttpAuthRules.sameAddress(target.url, url)') && settle.includes('HttpAuthRules.sameAddress(target.url, main)'));
+});
+
+check('clearing cookies also empties the sign-ins WebView holds in memory', () => {
+  const data = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/BrowserData.kt');
+  assert(/removeAllCookies \{[\s\S]*isFeatureSupported\(WebViewFeature\.DELETE_BROWSING_DATA\)[\s\S]*WebStorageCompat\.deleteBrowsingData\(WebStorage\.getInstance\(\)\)/.test(data));
 });
 
 if (failed) {

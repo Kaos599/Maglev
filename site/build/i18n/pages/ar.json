@@ -133,7 +133,7 @@
     "guide.torrent-downloader-android.faq.2.q": "هل يمكنني تنزيل ملفات محددة فقط داخل التورنت؟",
     "guide.torrent-downloader-android.faq.2.a": "نعم. يعرض Maglev كل ملف داخل التورنت، فتحدد فقط ما تريد قبل التنزيل أو أثناءه.",
     "guide.torrent-downloader-android.faq.3.q": "هل يمكن أن يبقى Maglev مقتصرًا على Wi-Fi أو VPN؟",
-    "guide.torrent-downloader-android.faq.3.a": "نعم. من Settings → Network and data يمكنك تفعيل Wi-Fi only وقواعد VPN only، فتتوقف عمليات النقل تلقائيًا عندما يتغير اتصالك.",
+    "guide.torrent-downloader-android.faq.3.a": "نعم. من Settings → Network يمكنك تفعيل Wi-Fi only وقواعد Only download over a VPN، فتتوقف عمليات النقل تلقائيًا عندما يتغير اتصالك.",
     "guide.torrent-downloader-android.faq.4.q": "هل يمكنني تشغيل فيديو التورنت قبل اكتماله؟",
     "guide.torrent-downloader-android.faq.4.a": "نعم. يبث Maglev الملف محليًا لتشاهده في مشغّل فيديو أو صوت مثبّت مثل VLC أثناء تنزيله.",
     "guide.torrent-downloader-android.faq.5.q": "أين تُحفظ ملفات التورنت المنزّلة؟",

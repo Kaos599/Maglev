@@ -8,7 +8,7 @@ import {
 } from 'maglev-engine';
 import { sortByTypeCopy as copy } from '../../constants/copy';
 import { spacing } from '../../constants/theme';
-import { Button, Sheet, TextField } from '../ui';
+import { Button, ButtonPair, Sheet, TextField } from '../ui';
 import type { TextFieldRef } from '../ui/TextField';
 
 export interface RenameTypeFolderSheetProps {
@@ -101,21 +101,16 @@ export function RenameTypeFolderSheet({
         accessibilityLabel={copy.renameSheet.label}
       />
       <View style={styles.actions}>
-        <Button label={copy.renameSheet.cancel} variant="ghost" onPress={onClose} />
-        {showUseDefault ? (
-          <Button label={copy.renameSheet.useDefault(defaultName)} variant="ghost" onPress={resetToDefault} />
-        ) : null}
-        <Button label={copy.renameSheet.rename} onPress={submit} disabled={!validation.ok} />
+        {showUseDefault ? <Button label={copy.renameSheet.useDefault(defaultName)} variant="secondary" fullWidth onPress={resetToDefault} /> : null}
+        <ButtonPair>
+          <Button label={copy.renameSheet.rename} fullWidth onPress={submit} disabled={!validation.ok} />
+          <Button label={copy.renameSheet.cancel} variant="secondary" fullWidth onPress={onClose} />
+        </ButtonPair>
       </View>
     </Sheet>
   );
 }
 
 const styles = StyleSheet.create({
-  actions: {
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-    flexWrap: 'wrap',
-    gap: spacing.sm,
-  },
+  actions: { gap: spacing.sm },
 });

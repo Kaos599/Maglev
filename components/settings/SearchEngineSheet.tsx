@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { spacing } from '../../constants/theme';
 import { browserSettingsCopy } from '../../constants/browserSettingsCopy';
-import { Button, Sheet, TextField } from '../ui';
+import { Button, ButtonPair, Sheet, TextField } from '../ui';
 import type { TextFieldRef } from '../ui/TextField';
 import { validateEngineName, validateSearchTemplate, type CustomEngine } from '../../utils/browserUrl';
 
@@ -78,7 +78,10 @@ export function SearchEngineSheet({ visible, onClose, editing, onSave }: Props) 
           returnKeyType="done"
           onSubmitEditing={save}
         />
-        <Button label={copy.save} variant="primary" fullWidth disabled={!valid} onPress={save} />
+        <ButtonPair>
+          <Button label={copy.save} variant="primary" fullWidth disabled={!valid} onPress={save} />
+          <Button label="Cancel" variant="secondary" fullWidth onPress={onClose} />
+        </ButtonPair>
       </View>
     </Sheet>
   );

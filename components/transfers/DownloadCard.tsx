@@ -215,6 +215,7 @@ function same(a: DownloadCardProps, b: DownloadCardProps): boolean {
     x.keepsPause === y.keepsPause &&
     x.unprovenWhole === y.unprovenWhole &&
     x.linkNotKept === y.linkNotKept &&
+    x.sessionWait === y.sessionWait &&
     x.notStarted === y.notStarted &&
     x.pageUrl === y.pageUrl &&
     x.fromRead === y.fromRead &&

@@ -2,7 +2,8 @@
 //!
 //! The client's own policy never follows a redirect (`driver::build_client`): it refuses a hop onto the local network
 //! and otherwise hands the 3xx answer back. `send_following` follows it here, so each hop carries the `Cookie` picked
-//! for that hop's own host and the old host's cookie, and its sign-in details, never go along. `User-Agent`,
+//! for that hop's own host and the old host's cookie, and its sign-in details, never go along. Another scheme on the
+//! same host and port counts as another place too. `User-Agent`,
 //! `Referer` and `Range` stay as they were. `Origin` stays only while the hop keeps the same origin (scheme, host
 //! and port): a browser's own media or file request carries no `Origin`, and a server behind a redirect to another
 //! host may refuse a request that has one, so it never goes to a new origin. At most `MAX_HOPS` hops, and https to
@@ -21,8 +22,10 @@ use std::fmt;
 use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION, COOKIE, LOCATION, ORIGIN, PROXY_AUTHORIZATION};
 use reqwest::{Method, Request, StatusCode, Url};
 
+use super::asked_password::AskedPassword;
 use super::client::Client;
-use super::stream::fetch::{host_lower, pick_cookie};
+use super::cookies::{pick_cookie, HostCookie};
+use super::stream::fetch::host_lower;
 use tracing::info;
 
 /// How many redirects one request may follow.
@@ -61,13 +64,17 @@ impl std::error::Error for SendError {
     }
 }
 
-/// Which cookie goes to which host: the `Cookies` entries of the in-app browser jar (longest domain match), else the
-/// link's own `Cookie` when the host is the host of the link the user gave.
+/// Which cookie goes to which address: the `Cookies` entries of the in-app browser jar, else the link's own `Cookie`
+/// when the host is the host of the link the user gave (`cookies::pick_cookie`).
 #[derive(Debug, Clone, Default)]
 pub struct CookiePicker {
-    pub host_cookies: Vec<(String, String)>,
+    /// Noted from the final answer, for whoever judges the refusal.
+    pub asked_password: AskedPassword,
+    pub host_cookies: Vec<HostCookie>,
     pub link_cookie: Option<String>,
     pub link_host: String,
+    /// The link is https: its cookie then never goes over plain http.
+    pub link_https: bool,
     /// The `Origin` the page would send. Direct file requests go out without it; it is added only on the one retry
     /// after a 400, 401 or 403. `None` for streams, which send it from the first request.
     pub origin: Option<HeaderValue>,
@@ -80,20 +87,27 @@ impl CookiePicker {
         self
     }
 
-    pub fn for_host(&self, host: &str) -> Option<HeaderValue> {
-        pick_cookie(&self.host_cookies, self.link_cookie.as_deref(), &self.link_host, host)
-            .and_then(|c| HeaderValue::from_str(c).ok())
+    pub fn for_url(&self, url: &Url) -> Option<HeaderValue> {
+        pick_cookie(&self.host_cookies, self.link_cookie.as_deref(), &self.link_host, self.link_https, url.as_str())
+            .and_then(|c| HeaderValue::from_str(&c).ok())
     }
 
-    /// A picker for a link: `link_host` comes from its URL.
-    pub fn for_link(link_url: &str, link_cookie: Option<&str>, host_cookies: &[(String, String)]) -> Self {
+    /// A picker for a link: `link_host` and `link_https` come from its URL.
+    pub fn for_link(link_url: &str, link_cookie: Option<&str>, host_cookies: &[HostCookie]) -> Self {
         Self {
+            asked_password: AskedPassword::default(),
             host_cookies: host_cookies.to_vec(),
             link_cookie: link_cookie.map(str::to_string),
             link_host: host_lower(link_url),
+            link_https: is_https(link_url),
             origin: None,
         }
     }
+}
+
+/// True for an https link.
+pub(crate) fn is_https(url: &str) -> bool {
+    Url::parse(url).is_ok_and(|u| u.scheme() == "https")
 }
 
 /// The method of the next hop: 303 is always a GET (a HEAD stays a HEAD); 301 and 302 turn a POST into a GET;
@@ -112,20 +126,24 @@ fn is_redirect(status: StatusCode) -> bool {
 }
 
 /// The headers of the next hop: everything the last request had, except that the old host's cookie never goes along
-/// (the new host's own cookie is picked), sign-in details stay on the host they were given for, and `Origin` stays
-/// on the origin it was sent to (same scheme, host and port).
+/// (the new host's own cookie is picked, and none on a hop from https to http), and sign-in details and `Origin` stay
+/// on the origin they were sent to (same scheme, host and port).
 pub fn hop_headers(prev: &HeaderMap, from: &Url, to: &Url, picker: &CookiePicker) -> HeaderMap {
     let mut h = prev.clone();
     h.remove(COOKIE);
-    let same_origin = from.host_str() == to.host_str() && from.port_or_known_default() == to.port_or_known_default();
+    let same_origin = from.scheme() == to.scheme()
+        && from.host_str() == to.host_str()
+        && from.port_or_known_default() == to.port_or_known_default();
     if !same_origin {
         h.remove(AUTHORIZATION);
         h.remove(PROXY_AUTHORIZATION);
-    }
-    if !(same_origin && from.scheme() == to.scheme()) {
         h.remove(ORIGIN);
     }
-    if let Some(c) = picker.for_host(&to.host_str().unwrap_or("").to_ascii_lowercase()) {
+    // `next_request` refuses this hop, but what it would carry must not depend on that.
+    if from.scheme() == "https" && to.scheme() != "https" {
+        return h;
+    }
+    if let Some(c) = picker.for_url(to) {
         h.insert(COOKIE, c);
     }
     h
@@ -227,7 +245,10 @@ async fn follow(
                 req = next;
                 hops += 1;
             }
-            None => return Ok(resp),
+            None => {
+                picker.asked_password.note(resp.status().as_u16(), resp.headers());
+                return Ok(resp);
+            }
         }
     }
 }
@@ -247,7 +268,7 @@ mod tests {
         CookiePicker::for_link(
             "https://page.test/v/1",
             Some("sid=1"),
-            &[("cdn.test".to_string(), "c=1".to_string())],
+            &[HostCookie::from(("cdn.test", "c=1"))],
         )
     }
 
@@ -292,14 +313,14 @@ mod tests {
         // What Kotlin's `ReadCookies` sends for a link from a video-site read: an entry for the link's host, and one for the
         // site only when a cookie was set for the whole site (a Domain with a leading dot).
         let link = "https://v16.cdn.site.test/v.mp4";
-        let host_only = CookiePicker::for_link(link, None, &[("v16.cdn.site.test".to_string(), "tok=1".to_string())]);
+        let host_only = CookiePicker::for_link(link, None, &[HostCookie::from(("v16.cdn.site.test", "tok=1"))]);
         let first = Request::new(Method::GET, Url::parse(link).unwrap());
         let sibling = next_request(StatusCode::FOUND, Some("https://v19.cdn.site.test/v.mp4"), &first, 0, &host_only).unwrap().unwrap();
         assert_eq!(cookie(&sibling), None, "a one-host cookie went to a sibling host");
         let site_wide = CookiePicker::for_link(
             link,
             None,
-            &[("v16.cdn.site.test".to_string(), "tok=1; site=1".to_string()), ("site.test".to_string(), "site=1".to_string())],
+            &[HostCookie::from(("v16.cdn.site.test", "tok=1; site=1")), HostCookie::from(("site.test", "site=1"))],
         );
         let sibling = next_request(StatusCode::FOUND, Some("https://v19.cdn.site.test/v.mp4"), &first, 0, &site_wide).unwrap().unwrap();
         assert_eq!(cookie(&sibling).as_deref(), Some("site=1"));
@@ -362,6 +383,47 @@ mod tests {
         assert_eq!(next.url().as_str(), "https://page.test/other");
         assert!(next.headers().get(AUTHORIZATION).is_some());
         assert_eq!(cookie(&next).as_deref(), Some("sid=1"));
+    }
+
+    #[test]
+    fn a_hop_keeps_to_the_scope_of_each_cookie() {
+        let scoped = |host: &str, cookie: &str, host_only: bool, path: &str| HostCookie {
+            host_only: Some(host_only),
+            secure: true,
+            path: Some(path.into()),
+            ..HostCookie::from((host, cookie))
+        };
+        let jar = [scoped("site.test", "all=1", false, "/"), scoped("www.site.test", "only=2", true, "/"), scoped("cdn.site.test", "deep=3", true, "/v")];
+        let picker = CookiePicker::for_link("https://www.site.test/get", Some("all=1; only=2"), &jar);
+        let first = Request::new(Method::GET, Url::parse("https://www.site.test/get").unwrap());
+        let hop = |loc: &str| cookie(&next_request(StatusCode::FOUND, Some(loc), &first, 0, &picker).unwrap().unwrap());
+        assert_eq!(hop("https://cdn.site.test/v/1.mp4").as_deref(), Some("deep=3; all=1"));
+        assert_eq!(hop("https://cdn.site.test/x/1.mp4").as_deref(), Some("all=1"));
+        assert_eq!(hop("https://other.test/v/1.mp4"), None);
+        // An http link that lands on http again sends nothing marked Secure.
+        let plain = Request::new(Method::GET, Url::parse("http://www.site.test/get").unwrap());
+        let next = next_request(StatusCode::FOUND, Some("http://cdn.site.test/v/1.mp4"), &plain, 0, &picker).unwrap().unwrap();
+        assert_eq!(cookie(&next), None);
+    }
+
+    #[test]
+    fn a_hop_to_another_scheme_on_the_same_port_drops_the_sign_in() {
+        let to = |from: &str, to: &str| {
+            let first = get(from);
+            hop_headers(first.headers(), first.url(), &Url::parse(to).unwrap(), &picker())
+        };
+        // Host and port are the same, only the encryption is gone: neither the sign-in nor any cookie may be readable on
+        // the way.
+        let down = to("https://page.test:8443/v/1", "http://page.test:8443/v/1");
+        assert!(down.get(AUTHORIZATION).is_none());
+        assert!(down.get(COOKIE).is_none());
+        assert!(down.get(ORIGIN).is_none());
+        // The other way is a new origin as well: the sign-in goes, the host's own cookie is safe over https.
+        let up = to("http://page.test:8443/v/1", "https://page.test:8443/v/1");
+        assert!(up.get(AUTHORIZATION).is_none());
+        assert_eq!(up.get(COOKIE).unwrap(), "sid=1");
+        // The same origin, its port written out or not, keeps it.
+        assert!(to("https://page.test/v/1", "https://page.test:443/x").get(AUTHORIZATION).is_some());
     }
 
     #[test]
@@ -487,7 +549,7 @@ mod wire {
     }
 
     fn picker(entries: &[(&str, &str)]) -> CookiePicker {
-        let hc: Vec<(String, String)> = entries.iter().map(|(h, c)| (h.to_string(), c.to_string())).collect();
+        let hc: Vec<HostCookie> = entries.iter().map(|&pair| pair.into()).collect();
         CookiePicker::for_link("http://127.0.0.1/", Some("sid=1"), &hc)
     }
 

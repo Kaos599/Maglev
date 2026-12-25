@@ -36,9 +36,11 @@ stateDiagram-v2
 
 An answer that arrives after the card stopped waiting (after 5 seconds, after you tapped Try again, or after you closed it) changes nothing. The card counts its asks, and only the newest ask's answer is used.
 
+The main button sits at the bottom right, beside Close, and can change what it does there: you can tap Download on a magnet before the card has read it, and when the checks end the same place says Free up space or Open in Maglev. `ButtonChange.tla` checks that a finger on its way to the old button never presses the new one, and that TalkBack and switch users never have to wait.
+
 ## Rules
 
-Each rule is an invariant in `ShareCard.tla`. TLC checks it in every state it can reach.
+Each rule is an invariant in `ShareCard.tla` or, for the last three, `ButtonChange.tla`. TLC checks it in every state it can reach.
 
 | Rule | In plain words |
 |---|---|
@@ -47,6 +49,8 @@ Each rule is an invariant in `ShareCard.tla`. TLC checks it in every state it ca
 | `NeverStuck` | After 5 seconds the card no longer says "Checking the link…". |
 | `FileOffered` | A link the server calls a file, within 5 seconds, is offered as a file. |
 | `PageOnlyForPage` | "This is a web page, not a file" shows only when the server answered and called it a page. A busy server, an error or no answer gets "Couldn't check this link" instead. |
+| `NoBlindPress` | A press never does something else than the button said when you aimed at it. |
+| `AimedTapWorks` | A press aimed at the button on screen always counts. TalkBack and switch users never wait. |
 | `TypeOK` | Every variable holds the kind of value its comment promises. |
 
 ## Designs tried
@@ -57,6 +61,9 @@ Each rule is an invariant in `ShareCard.tla`. TLC checks it in every state it ca
 | `WaitsForever.cfg` | The card asks the server and waits for the answer, however long the engine takes to start and the server takes to reply. | `NeverStuck` breaks in 2 steps: you share a link to a slow server and 5 seconds pass with the card still checking. |
 | `Asks.cfg` | Maglev 1.1. The card asks and waits at most 5 seconds, but a busy server, an error or no answer all show the page card. | `PageOnlyForPage` breaks in 2 steps: you share a link to a busy server and the card says it's a web page. |
 | `ShareCard.cfg` | The card asks, waits at most 5 seconds, shows "Couldn't check this link" with Try again when it gets no file or page answer, and stops waiting when it closes. | All rules hold in all 26 reachable states. |
+| `ButtonChange.cfg` | A button ignores a finger that comes down in the first half second after it took the place of another one. | All rules hold. |
+| `ButtonChangeNoGuard.cfg` | No wait. | `NoBlindPress` breaks in 3 steps: Download turns into Free up space, and the finger already on its way presses it. |
+| `ButtonChangeEveryone.cfg` | The wait also holds back TalkBack and switch users. | `AimedTapWorks` breaks in 4 steps: they hear the new button, press it, and nothing happens. |
 
 ## Actions and the code they stand for
 
@@ -68,9 +75,13 @@ All files are under `modules/maglev-engine/android/src/main/java/com/maglev/engi
 | `ServerAnswers` | The worker in `askServer` starts the engine (`QuickShareAdd.startEngine`) and calls `QuickShareAdd.askServer`, which calls `EngineHost.probeUrl`, the request Add a link makes. `onServerAnswer` runs on the main thread and does nothing unless `checking` is still true. A file answer replaces `cls` with a `FILE_LINK` and runs `settle` (duplicate and space checks). Each answer is sorted by `QuickShareAdd.askServer` into file, page (the engine's `NOT_A_FILE`), busy (`HTTP_STATUS` 429 or 503) or failed (anything else). A page answer shows the page card; busy and failed show the "Couldn't check this link" card (`unsure`). |
 | `FiveSecondsPass` | The `giveUp` runnable, posted for `ASK_MS` (5 s). If the card is still checking, it clears `checking` and shows the "Couldn't check this link" card. The probe's own timeout is the time left of the same 5 s. |
 | `YouTryAgain` | The Try again button (`CardAction.TRY_AGAIN`) calls `retryAsk`: it clears `unsure`, sets `checking` and calls `askServer` again, which counts a new ask and posts a fresh `giveUp`. `onServerAnswer` ignores any answer whose ask number is not the newest. |
-| `YouClose` | `finish()` from Close, the X, a tap outside the card, Back, or Find videos (`openMaglev`). `onDestroy` clears `checking` and removes `giveUp`, so a late answer is dropped. |
+| `YouClose` | `finish()` from Close, a tap outside the card, Back, or Find videos (`openMaglev`). `onDestroy` clears `checking` and removes `giveUp`, so a late answer is dropped. |
 | `YouTapDownload` | `QuickShareActivity.download` → `QuickShareAdd.add` → `EngineHost.addDownload`. It is reachable only from the file card. |
 | `Done` | No code. The card is gone. |
+| `CheckEnds` | `QuickShareActivity.settle` and `finishAdd`, then `QuickShareCard.render`: `buttons` draws every button again (the old one lets go of its finger), and `changedAt` notes when a place got another button. |
+| `FingerDown`, `FingerUp` | The touch listener in `QuickShareCard.button`: it drops the whole touch when the finger came down too soon (`tooSoon`). |
+| `Tick` | `QuickShareCard.GUARD_MS`. |
+| `ReaderFinds` | TalkBack, a switch or a keyboard presses with a click and no touch, so the listener never sees it. With TalkBack's touch exploration on, no touch is held back either. |
 
 ## What the model leaves out
 
@@ -79,6 +90,7 @@ All files are under `modules/maglev-engine/android/src/main/java/com/maglev/engi
 - Redirects, sign-in pages and errors. The engine follows redirects; a 403, a 404, a sign-in page, a network failure and the engine's own timeout all end as "error", which the model treats the same way. Only a busy answer (429 or 503) names its cause in the card's title, "The server is busy"; the model gives both the same card.
 - "Add without asking". A link the server calls a file still shows the card: you may have shared it as a page, so the card offers Download and waits for a tap.
 - The duplicate and space checks on the file card. They work as they do for any file link.
+- The other buttons of the card. Each place on it has the same wait: Download anyway can take the place of Open in Maglev.
 - One link per run. Each share opens its own card, and cards share nothing but the engine.
 
 ## On a phone

@@ -228,7 +228,7 @@ export function AssistantChatView({ chat, onOpenSettings, onChooseFiles, onOpenT
           <ButtonPair>
             <Button
               label="Clear"
-              variant="danger"
+              variant="dangerFilled"
               fullWidth
               onPress={() => {
                 setConfirmClear(false);

@@ -23,6 +23,8 @@ const ALLOW = {
   "about: Release notes": "link to the What's new page, which is indexed there",
   "debrid: DEBRID_NAMES[service]": "one row per service, each indexed by name (debrid-torbox, debrid-alldebrid, debrid-realdebrid, debrid-offcloud, debrid-premiumize)",
   "debrid: DEBRID_NAMES[id]": "one row per connected service in the picker sheet, found through the Default for new torrents entry",
+  "browser-privacy: Save sign-in": "one-time choice in a site prompt, not a setting",
+  "browser-privacy: login.origin": "one row per site inside Saved sign-ins",
   // Per-item or computed titles (no fixed text to look up).
   "saved-folders: labels[i]": "one row per folder the person saved, named after the folder; the page itself is indexed as Saved folders",
   "about: updateCopy.available(version)": "status row built from the new version number",
@@ -49,6 +51,7 @@ const ALLOW = {
   "browser-site-rules: Add destination": "per-site action, indexed through the shared site manager",
   "browser-site-rules: Pop-ups": "per-site choice, indexed through the shared site manager",
   "browser-site-rules: Block automatic redirects": "per-site choice, indexed through the shared site manager",
+  "browser-site-rules: Allow cookies from other sites": "per-site choice, indexed through the shared site manager",
   "browser-privacy: copy.ranges[r]": "time ranges inside the Clear data sheet",
   "storage: folders[id]": "seven configurable type folder rows under Type folders, indexed by 'Type folders'",
   "subtitles: osStatus.title": "always-visible Add OpenSubtitles / OpenSubtitles row wrapped in FocusAnchor('OpenSubtitles')",

@@ -48,7 +48,7 @@ export function ButtonPair({ children, keepOrder = false, hug = false }: ButtonP
   if (!keepOrder) buttons.reverse();
   return (
     <View style={styles.row} onLayout={onLayout}>
-      {React.Children.map(buttons, (child) => (child ? <View style={[styles.half, { flexBasis: basis }]}>{React.isValidElement(child) ? React.cloneElement(child as React.ReactElement<any>, { compact: hugging || !stack, onLabelWrap: wrap }) : child}</View> : null))}
+      {React.Children.map(buttons, (child) => (child ? <View style={[styles.half, { flexBasis: basis }]}>{React.isValidElement(child) ? React.cloneElement(child as React.ReactElement<any>, { compact: hugging || !stack, onLabelWrap: wrap, inPair: true }) : child}</View> : null))}
     </View>
   );
 }

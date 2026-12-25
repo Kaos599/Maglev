@@ -6,10 +6,12 @@ import { scheduleOnRN } from 'react-native-worklets';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, motion, radius, spacing, type } from '../../constants/theme';
 import { PixelIcon, PixelIconName } from '../PixelIcon';
+import { useKeyboardPad } from './useKeyboardPad';
 import { useMotion } from './useMotion';
+import { MIN_PINNED_HEIGHT } from './Screen';
 import { useOverlayTracking } from '../../utils/overlayTracker';
 import { OverlayScope } from '../../utils/debug/debugControls';
-import { dialogMaxHeight } from '../../utils/dialogLayout';
+import { DIALOG_MIN_HEIGHT, dialogMaxHeight } from '../../utils/dialogLayout';
 import { focusTarget, overlayOpened, recentlyPressed, returnFocusTo } from '../../utils/lastPressed';
 
 export interface DialogProps {
@@ -101,9 +103,18 @@ function DialogContent({
   const m = useMotion();
   useOverlayTracking(visible, 'dialog', testID);
   // A tall dialog (large font on a small phone) scrolls inside itself; the hero stays on top.
-  const { height: windowHeight } = useWindowDimensions();
+  const { height: windowHeight, fontScale } = useWindowDimensions();
   const insets = useSafeAreaInsets();
-  const maxHeight = dialogMaxHeight(windowHeight, insets.top, insets.bottom, spacing.lg);
+  // Android does not resize the window for the keyboard. Without this it covers the buttons of a dialog with text fields.
+  const keyboard = useKeyboardPad();
+  const maxHeight = keyboard.open
+    ? dialogMaxHeight(windowHeight - keyboard.inset, insets.top, 0, spacing.lg, 0)
+    : dialogMaxHeight(windowHeight, insets.top, insets.bottom, spacing.lg);
+
+  // The buttons stay under the text instead of scrolling away with it, unless there is too little height for both. Large
+  // text makes the buttons taller, so it takes that much more height.
+  const pinned = windowHeight >= MIN_PINNED_HEIGHT && maxHeight >= DIALOG_MIN_HEIGHT * Math.max(1, fontScale);
+  const buttons = actions ? <View style={styles.actions}>{actions}</View> : null;
 
   const progress = useSharedValue(0);
   const titleRef = useRef<any>(null);
@@ -178,7 +189,8 @@ function DialogContent({
   return (
     <OverlayScope.Provider value>
     <Modal visible transparent animationType="none" onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
-      <View style={styles.root}>
+      <View ref={keyboard.ref} style={styles.fill}>
+      <Animated.View style={[styles.root, keyboard.style]}>
         <Animated.View style={[styles.backdrop, backdropStyle]}>
           <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityRole="button" accessibilityLabel="Close" />
         </Animated.View>
@@ -194,9 +206,11 @@ function DialogContent({
               {title}
             </Animated.Text>
             {children ? <View style={styles.content}>{children}</View> : null}
-            {actions ? <View style={styles.actions}>{actions}</View> : null}
+            {pinned ? null : buttons}
           </ScrollView>
+          {pinned ? buttons : null}
         </Animated.View>
+      </Animated.View>
       </View>
     </Modal>
     </OverlayScope.Provider>
@@ -205,6 +219,7 @@ function DialogContent({
 
 const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({
+    fill: { flex: 1 },
     root: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.lg },
     backdrop: { ...StyleSheet.absoluteFill, backgroundColor: c.overlay },
     card: {

@@ -177,7 +177,7 @@ Usa el cuadro de búsqueda de la parte superior de la pestaña **Ajustes** de Ma
 |---|---|---|
 | Hide small files in Find videos | Found files | Oculta video y audio de menos de 1 MB e imágenes de menos de 50 KB en la lista de archivos encontrados. Predeterminado: Activado. |
 | Name found files after the page | Found files | Nombra un archivo encontrado como la página cuando el sitio le da un nombre sin sentido. Predeterminado: Activado. |
-| Show Files button | Found files | Muestra un botón Files sobre las páginas web. Mantenlo pulsado y arrástralo para moverlo; Files también está siempre en el menú ⋮ de la página. Predeterminado: Activado. |
+| Show Found button | Found files | Muestra un botón Found sobre las páginas web. Mantenlo pulsado y arrástralo para moverlo; Found también está siempre en el menú ⋮ de la página. Predeterminado: Activado. |
 | Use https when possible | Security | Prueba primero la dirección https segura de una página antes que la http simple. Predeterminado: Activado. |
 
 ## Browser · General

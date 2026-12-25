@@ -78,10 +78,7 @@ export function ChangeLinkSheet({
         {choice ? (
           <RelinkChoice message={choice.message} link={choice.url} busy={busy} onKeep={onClose} onStartOver={onStartOver} />
         ) : (
-          <>
-            <LinkFields onSurface value={value} error={error} busy={busy} canFromPage={canFromPage} onChangeText={onChangeText} onPaste={onPaste} onUse={onUse} onFromPage={onFromPage} />
-            <Button label="Cancel" variant="ghost" fullWidth disabled={busy} onPress={onClose} />
-          </>
+          <LinkFields onSurface value={value} error={error} busy={busy} canFromPage={canFromPage} onChangeText={onChangeText} onPaste={onPaste} onUse={onUse} onFromPage={onFromPage} onCancel={onClose} />
         )}
       </View>
     </Sheet>

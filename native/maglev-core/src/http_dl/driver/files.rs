@@ -119,18 +119,35 @@ fn plain_name(name: &str) -> bool {
 /// The longest time between the note and the empty file it announces. A file made later counts as another app's.
 const NOTE_LEAD: Duration = Duration::from_secs(2);
 
+/// Every note's file starts with this.
+const NAME_NOTE: &str = ".maglev-name-";
+
 /// Holds the name this row is about to reserve, and a line end that shows it was written whole.
 fn name_note(rec: &DlRecord) -> Option<PathBuf> {
-    safe_id(rec).then(|| Path::new(&rec.folder).join(format!(".maglev-name-{}", rec.id)))
+    safe_id(rec).then(|| Path::new(&rec.folder).join(format!("{NAME_NOTE}{}", rec.id)))
+}
+
+/// The files a row's notes can be in. The second is for the next name while the first one's can't be settled yet.
+fn name_notes(rec: &DlRecord) -> Vec<PathBuf> {
+    name_note(rec).into_iter().flat_map(|first| {
+        // No row's id has a dot in it, so this is never another row's first note.
+        let second = first.with_file_name(format!("{NAME_NOTE}{}.2", rec.id));
+        [first, second]
+    }).collect()
+}
+
+/// Whether any row left a note in `folder`.
+pub(super) fn has_name_note(folder: &Path) -> bool {
+    std::fs::read_dir(folder).is_ok_and(|entries| {
+        entries.flatten().any(|e| e.file_name().to_string_lossy().starts_with(NAME_NOTE))
+    })
 }
 
 /// Moves the row's file to a final name nobody has. Where that name must be reserved with an empty file first, a note
 /// says so before: Android can close Maglev inside the call that makes the file, so writing it down after is too late.
 fn take_name(rec: &DlRecord, from: &Path, name: &str) -> io::Result<()> {
-    let note = name_note(rec);
-    let done = rename_no_replace_noted(from, &final_path(Path::new(&rec.folder), name), || {
-        if let Some(note) = &note { write_note(note, name); }
-    });
+    let mut note = None;
+    let done = rename_no_replace_noted(from, &final_path(Path::new(&rec.folder), name), || note = write_note(rec, name));
     // After any other error the empty file can still be there, so the note stays for the next try.
     if done.is_ok() || done.as_ref().is_err_and(|e| e.kind() == io::ErrorKind::AlreadyExists) {
         if let Some(note) = &note { let _ = std::fs::remove_file(note); }
@@ -138,21 +155,26 @@ fn take_name(rec: &DlRecord, from: &Path, name: &str) -> io::Result<()> {
     done
 }
 
-/// A new file each time, because its date is what the empty file is compared with. Without a note the finish goes on: only
-/// the clean-up after a stop is lost.
-fn write_note(note: &Path, name: &str) {
+/// A new file each time, because its date is what the empty file is compared with. A note that is still there leads to an
+/// earlier name that could not be settled, so it is never written over. Without a note the finish goes on: only the
+/// clean-up after a stop is lost.
+fn write_note(rec: &DlRecord, name: &str) -> Option<PathBuf> {
     use std::io::Write;
-    let _ = std::fs::remove_file(note);
-    if let Ok(mut file) = OpenOptions::new().write(true).create_new(true).open(note) {
+    name_notes(rec).into_iter().find_map(|note| {
+        let mut file = OpenOptions::new().write(true).create_new(true).open(&note).ok()?;
         let _ = file.write_all(format!("{name}\n").as_bytes());
-    }
+        Some(note)
+    })
 }
 
 /// Deletes the empty file that a finish left at its final name when it was stopped. A file with bytes, or one that was not
 /// made right after the note, is another app's and stays.
-fn settle_name(rec: &DlRecord) {
-    let Some(note) = name_note(rec) else { return };
-    let Ok(mut file) = publication::read_regular(&note) else { return };
+pub(super) fn settle_name(rec: &DlRecord) {
+    for note in name_notes(rec) { settle_note(rec, &note); }
+}
+
+fn settle_note(rec: &DlRecord, note: &Path) {
+    let Ok(mut file) = publication::read_regular(note) else { return };
     let mut text = String::new();
     let Ok(noted) = file.metadata().and_then(|m| m.modified()) else { return };
     if file.read_to_string(&mut text).is_ok() {
@@ -160,10 +182,11 @@ fn settle_name(rec: &DlRecord) {
             let reserved = final_path(Path::new(&rec.folder), name);
             let made = reserved.symlink_metadata().and_then(|m| m.modified()).ok();
             if made.and_then(|at| at.duration_since(noted).ok()).is_some_and(|lead| lead <= NOTE_LEAD)
-                && !publication::drop_empty(&reserved)
+                && !publication::retire_empty(&reserved)
                 && crate::moves::is_reserved(&reserved)
             {
-                // Storage refused to delete it, so the note stays for the next try.
+                // Storage refused to delete it, so the note stays for the next try, also when the row finishes under another
+                // name before that.
                 return;
             }
         }
@@ -503,6 +526,8 @@ pub(super) fn delete_files(rec: &DlRecord, delete: bool, was_finished: bool) {
         && (part.is_file() || [".video.part", ".audio.part"].iter().any(|s| folder.join(format!("{}{s}", rec.name)).is_file()));
     // Beside a part that isn't this download's the record stays too.
     if !kept_part || (delete && rec.stream.is_some()) { let _ = std::fs::remove_file(sidecar_path(&folder, &rec.name)); }
+    // Last, when what was deleted has made room. Once the row is gone nothing leads to its notes.
+    settle_name(rec);
 }
 
 #[cfg(test)]
@@ -760,6 +785,65 @@ mod tests {
         std::fs::remove_dir_all(folder).unwrap();
     }
 
+    /// Storage could make no folder at the next try, so the empty file is still at its name and the download has the next one.
+    fn finished_beside_a_name_not_settled(tag: &str) -> (PathBuf, DlRecord) {
+        let (folder, mut rec) = stopped_on_the_final_name(tag, false, true);
+        let _full = crate::moves::refusing::no_new_folder(&folder);
+        recover_final_part(&rec);
+        finish_files(&mut rec).unwrap();
+        assert_eq!(rec.name, "report (1).bin");
+        assert_eq!(std::fs::read(folder.join("report (1).bin")).unwrap(), b"downloaded");
+        assert_eq!(std::fs::metadata(folder.join("report.bin")).unwrap().len(), 0);
+        (folder, rec)
+    }
+
+    #[test]
+    fn a_name_that_could_not_be_settled_is_settled_later() {
+        for case in ["later", "removed", "kept file"] {
+            let tag = format!("stop-final-kept-{}", case.len());
+            let _limits = refusing(&std::env::temp_dir().join(format!("maglev-final-{tag}-{}", std::process::id())));
+            let (folder, rec) = finished_beside_a_name_not_settled(&tag);
+            let left: &[&str] = match case {
+                "later" => { settle_name(&rec); &["report (1).bin"] }
+                "removed" => { delete_files(&rec, true, true); &[] }
+                _ => { delete_files(&rec, false, true); &["report (1).bin"] }
+            };
+            assert_eq!(left_in(&folder), left, "{case}");
+            std::fs::remove_dir_all(folder).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_file_put_at_a_name_that_was_not_settled_yet_stays() {
+        let tag = "stop-final-kept-foreign";
+        let _limits = refusing(&std::env::temp_dir().join(format!("maglev-final-{tag}-{}", std::process::id())));
+        let (folder, rec) = finished_beside_a_name_not_settled(tag);
+        std::fs::write(folder.join("report.bin"), b"theirs").unwrap();
+        settle_name(&rec);
+        assert_eq!(std::fs::read(folder.join("report.bin")).unwrap(), b"theirs");
+        assert_eq!(left_in(&folder), ["report (1).bin", "report.bin"]);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_second_stop_leaves_both_names_to_a_later_try() {
+        let tag = "stop-final-twice";
+        let _limits = refusing(&std::env::temp_dir().join(format!("maglev-final-{tag}-{}", std::process::id())));
+        let (folder, mut rec) = stopped_on_the_final_name(tag, false, true);
+        {
+            let _full = crate::moves::refusing::no_new_folder(&folder);
+            recover_final_part(&rec);
+            let _stop = crate::moves::refusing::stop_after_reserving(&folder.join("report (1).bin"));
+            assert!(finish_files(&mut rec).is_err());
+            assert_eq!(std::fs::metadata(folder.join("report (1).bin")).unwrap().len(), 0);
+        }
+        finish_files(&mut rec).unwrap();
+        assert_eq!(rec.name, "report.bin");
+        assert_eq!(std::fs::read(folder.join("report.bin")).unwrap(), b"downloaded");
+        assert_eq!(left_in(&folder), ["report.bin"]);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
     #[test]
     fn only_the_empty_file_maglev_made_is_taken_away() {
         use std::time::{Duration, SystemTime};
@@ -781,6 +865,33 @@ mod tests {
             assert_eq!(left_in(&folder), ["report (1).bin", "report.bin"], "{case}");
             std::fs::remove_dir_all(folder).unwrap();
         }
+    }
+
+    #[test]
+    fn the_empty_file_counts_as_maglevs_for_two_seconds_after_the_note() {
+        use std::time::{Duration, SystemTime};
+        let (folder, rec) = record("note-lead");
+        let (note, reserved) = (name_note(&rec).unwrap(), folder.join("report.bin"));
+        let noted = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        let set_time = |path: &Path, at: SystemTime| {
+            std::fs::OpenOptions::new().write(true).open(path).unwrap().set_modified(at).unwrap();
+        };
+        for (at, goes) in [
+            (noted - Duration::from_millis(100), false),
+            (noted, true),
+            (noted + Duration::from_secs(2), true),
+            (noted + Duration::from_millis(2_100), false),
+        ] {
+            std::fs::write(&note, "report.bin\n").unwrap();
+            std::fs::write(&reserved, b"").unwrap();
+            set_time(&note, noted);
+            set_time(&reserved, at);
+            settle_name(&rec);
+            assert_eq!(!reserved.exists(), goes, "{at:?} {noted:?}");
+            assert!(!note.exists());
+            let _ = std::fs::remove_file(&reserved);
+        }
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

@@ -251,7 +251,7 @@
   "compare.footnote.mining-https.adm": "Play listing does not mention crypto-mining filters or automatic HTTPS upgrades.",
   "compare.footnote.adlist-updates.maglev": "Refreshes daily on Wi-Fi, each list from its own site, with the list of lists from a CDN.",
   "compare.footnote.adlist-updates.1dm": "Play listing describes ad blocking without stating automatic daily list updates.",
-  "compare.footnote.finds-files.maglev": "Lists detected files and embedded-player streams in the Files tray, carrying cookies, Referer, Origin and User-Agent.",
+  "compare.footnote.finds-files.maglev": "Lists detected files and embedded-player streams in the Found list, carrying cookies, Referer, Origin and User-Agent.",
   "compare.footnote.finds-files.adm": "Play listing mentions an advanced media downloader in its browser without details.",
   "compare.footnote.finds-files.fdm": "Video add-on is listed for desktop browsers, not Android.",
   "compare.footnote.hls.1dm": "Play listing says it supports HTTP Live Streaming websites, without naming DASH or AES-128.",

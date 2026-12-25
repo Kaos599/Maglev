@@ -133,7 +133,7 @@
     "guide.torrent-downloader-android.faq.2.q": "可以只下载种子中的特定文件吗？",
     "guide.torrent-downloader-android.faq.2.a": "可以。Maglev 会列出种子中的所有文件，你可以在下载前或下载中只勾选想要的文件。",
     "guide.torrent-downloader-android.faq.3.q": "Maglev 可以仅限 Wi-Fi 或 VPN 吗？",
-    "guide.torrent-downloader-android.faq.3.a": "可以。在设置 → 网络与数据中开启仅 Wi-Fi 和仅 VPN 规则后，连接变化时传输会自动暂停。",
+    "guide.torrent-downloader-android.faq.3.a": "可以。在设置 → 网络中开启仅 Wi-Fi 和仅 VPN 规则后，连接变化时传输会自动暂停。",
     "guide.torrent-downloader-android.faq.4.q": "可以在种子下载完成前播放视频吗？",
     "guide.torrent-downloader-android.faq.4.a": "可以。Maglev 会在本地串流该文件，你可以在下载的同时用已安装的视频或音频播放器（如 VLC）观看。",
     "guide.torrent-downloader-android.faq.5.q": "下载的种子文件保存在哪里？",

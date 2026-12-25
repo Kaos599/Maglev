@@ -1,12 +1,12 @@
 import React, { useState } from 'react';
 import { Stack, useRouter } from 'expo-router';
 import { browserSettingsCopy } from '../../constants/browserSettingsCopy';
-import { siteSheetCopy } from '../../constants/copy';
+import { pageMenuCopy, siteSheetCopy } from '../../constants/copy';
 import { Card, InputSheet, SettingsPage } from '../../components/settings/SettingsParts';
 import { FocusAnchor, rowKey } from '../../components/settings/settingsFocus';
 import { HostList } from '../../components/browser/HostList';
 import { ListRow } from '../../components/ui';
-import { configuredSiteHosts, hostFromAddress, popupOverride, redirectSiteKey } from '../../utils/browser/siteRules';
+import { configuredSiteHosts, cookieSitesOf, hostFromAddress, popupOverride, redirectSiteKey } from '../../utils/browser/siteRules';
 import { useBrowserPrefs } from '../../utils/prefs/browser';
 
 export default function BrowserConfiguredSites() {
@@ -22,6 +22,7 @@ export default function BrowserConfiguredSites() {
       popup === 'allow' ? copy.popupAllowed : null,
       popup === 'block' ? copy.popupBlocked : null,
       redirect ? copy.redirectsBlocked : null,
+      cookieSitesOf(prefs.crossSiteAllowHosts, host).length > 0 ? copy.cookiesAllowed : null,
     ].filter(Boolean).join(' · ');
   };
 
@@ -31,7 +32,9 @@ export default function BrowserConfiguredSites() {
       <Card>
         <FocusAnchor anchorKey={rowKey(siteSheetCopy.redirectToggle)}>
           <FocusAnchor anchorKey={rowKey(copy.popups)}>
-            <ListRow icon="plus" title={copy.add} onPress={() => setAddOpen(true)} />
+            <FocusAnchor anchorKey={rowKey(pageMenuCopy.siteCookies)}>
+              <ListRow icon="plus" title={copy.add} onPress={() => setAddOpen(true)} />
+            </FocusAnchor>
           </FocusAnchor>
         </FocusAnchor>
       </Card>

@@ -644,7 +644,7 @@ class QuickShareActivity : Activity() {
         val close = CardButton(CardAction.CLOSE, QuickShareText.CLOSE)
         if (handoffRetry != null) return CardState(
             Glyph.WARNING, "Couldn't open Maglev", null, null, "Try again to open Maglev.",
-            CardButton(CardAction.TRY_AGAIN, "Try again"), close,
+            CardButton(CardAction.TRY_AGAIN, "Try again"),
         )
         return when (cls.kind) {
             ShareKind.NONE -> CardState(
@@ -654,7 +654,7 @@ class QuickShareActivity : Activity() {
             ShareKind.WEB_PAGE -> {
                 val u = unsure
                 when {
-                    checking -> CardState(Glyph.PAGE, QuickShareText.CHECKING, host(cls.source), null, null, close, null, busy = true)
+                    checking -> CardState(Glyph.PAGE, QuickShareText.CHECKING, host(cls.source), null, null, close, busy = true)
                     // A Drive folder, a private OneDrive file: the engine's words and the button Add a link gives them, never
                     // "Couldn't check" or Find videos. Paste another link opens Add a link; a quota or a changed page can retry.
                     // The engine's sentence is too long for the one-line title: a short title, and the whole sentence in the
@@ -663,7 +663,6 @@ class QuickShareActivity : Activity() {
                         Glyph.WARNING, QuickShareText.shareTitle(shareProblem!!.code), host(cls.source), null, shareProblem!!.message,
                         if (shareProblem!!.final) CardButton(CardAction.PASTE_ANOTHER, QuickShareText.PASTE_ANOTHER)
                         else CardButton(CardAction.TRY_AGAIN, QuickShareText.TRY_AGAIN),
-                        close,
                     )
                     // Find videos opens the link in Maglev's browser, which also handles a link that turns out to be a file.
                     u != null -> CardState(
@@ -674,7 +673,7 @@ class QuickShareActivity : Activity() {
                     )
                     else -> CardState(
                         Glyph.PAGE, QuickShareText.WEB_PAGE, host(cls.source), null, null,
-                        CardButton(CardAction.FIND_VIDEOS, QuickShareText.FIND_VIDEOS), close,
+                        CardButton(CardAction.FIND_VIDEOS, QuickShareText.FIND_VIDEOS),
                     )
                 }
             }
@@ -699,36 +698,41 @@ class QuickShareActivity : Activity() {
                 val e = existing
                 val low = lowSpace
                 when {
-                    engineFailed -> CardState(Glyph.WARNING, title, detail, null, QuickShareText.ENGINE_FAILED, close, open)
-                    cls.kind == ShareKind.FILE_LINK && !loaded -> CardState(glyph, title, QuickShareText.GETTING_DETAILS, null, null, close, null)
+                    engineFailed -> CardState(Glyph.WARNING, title, detail, null, QuickShareText.ENGINE_FAILED, open)
+                    cls.kind == ShareKind.FILE_LINK && !loaded -> CardState(glyph, title, QuickShareText.GETTING_DETAILS, null, null, close)
                     // Before the name and folder check: a refused link has neither, and only a fresh link helps.
                     info.expired && e == null -> CardState(
                         Glyph.WARNING, QuickShareText.LINK_EXPIRED, source, null, QuickShareText.LINK_EXPIRED_BODY,
-                        CardButton(CardAction.PASTE_ANOTHER, QuickShareText.PASTE_ANOTHER), close,
+                        CardButton(CardAction.PASTE_ANOTHER, QuickShareText.PASTE_ANOTHER),
                     )
                     cls.kind == ShareKind.FILE_LINK && (checkLink || info.plan == null) ->
-                        CardState(glyph, title, "Check the file name and folder in Maglev.", null, null, open, close)
+                        CardState(glyph, title, "Check the file name and folder in Maglev.", null, null, open)
                     cls.kind == ShareKind.FILE_LINK && e != null -> CardState(
                         glyph, title, "A matching file or transfer was found.", null, null,
-                        CardButton(CardAction.OPEN_IN_MAGLEV, "Review choices"), close,
+                        CardButton(CardAction.OPEN_IN_MAGLEV, "Review choices"),
                     )
                     info.queueOnly -> CardState(
                         glyph, title, detail, folderName(), if (addError) QuickShareText.COULD_NOT_ADD else "The link will be checked when you start it.",
-                        addButton(CardAction.ADD_TO_QUEUE, QuickShareText.ADD_TO_QUEUE, queued = true), close,
+                        addButton(CardAction.ADD_TO_QUEUE, QuickShareText.ADD_TO_QUEUE, queued = true),
                     )
-                    e != null -> CardState(glyph, title, "${QuickShareText.ALREADY_IN} · ${e.percent}% done", null, null, open, null)
+                    e != null -> CardState(glyph, title, "${QuickShareText.ALREADY_IN} · ${e.percent}% done", null, null, open)
                     info.canRepair -> CardState(
                         glyph, title, QuickShareText.REPAIR_NOTE, null, if (addError) QuickShareText.COULD_NOT_ADD else null,
-                        addButton(CardAction.RESTORE, QuickShareText.REPAIR, queued = false), close,
+                        addButton(CardAction.RESTORE, QuickShareText.REPAIR, queued = false),
                     )
                     // Add to queue downloads nothing, so a full phone still allows it.
-                    low != null -> CardState(
-                        Glyph.WARNING, title, detail, folderName(),
-                        if (low.tooBigForCard) QuickShareText.TOO_BIG_FOR_CARD else QuickShareText.notEnoughSpace(size(low.shortfallBytes), low.othersPending),
-                        addButton(CardAction.DOWNLOAD_ANYWAY, QuickShareText.DOWNLOAD_ANYWAY, queued = false),
-                        CardButton(CardAction.FREE_UP_SPACE, QuickShareText.FREE_UP_SPACE),
-                        queue = addButton(CardAction.ADD_TO_QUEUE, QuickShareText.ADD_TO_QUEUE, queued = true),
-                    )
+                    low != null -> {
+                        val anyway = addButton(CardAction.DOWNLOAD_ANYWAY, QuickShareText.DOWNLOAD_ANYWAY, queued = false)
+                        val free = CardButton(CardAction.FREE_UP_SPACE, QuickShareText.FREE_UP_SPACE)
+                        CardState(
+                            Glyph.WARNING, title, detail, folderName(),
+                            if (low.tooBigForCard) QuickShareText.TOO_BIG_FOR_CARD else QuickShareText.notEnoughSpace(size(low.shortfallBytes), low.othersPending),
+                            // Freeing space is the safe answer, so it gets the main place. It can't help a file the card's format refuses.
+                            primary = if (low.tooBigForCard) anyway else free,
+                            secondary = if (low.tooBigForCard) free else anyway,
+                            queue = addButton(CardAction.ADD_TO_QUEUE, QuickShareText.ADD_TO_QUEUE, queued = true),
+                        )
+                    }
                     else -> CardState(
                         glyph, title, detail, folderName(), if (addError) QuickShareText.COULD_NOT_ADD else null,
                         addButton(CardAction.DOWNLOAD, QuickShareText.DOWNLOAD, queued = false),

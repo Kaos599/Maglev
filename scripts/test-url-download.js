@@ -164,6 +164,7 @@ async function main() {
     const out = link.stripShareMarker(forged);
     check(`forged marker is stripped: ${forged}`, !/from/i.test(out.replace(/^[^?]*/, '').replace(/https?%3A[^&]*/i, '')) && out.includes('url=') );
   }
+  check('the page a video was found on is stripped too', link.stripShareMarker('/add-download?foundOn=https%3A%2F%2Fa.test&url=x&found%4fn=b#h') === '/add-download?url=x#h');
   check('strip leaves other params and plain paths alone', link.stripShareMarker('/add-download?url=x&y=1') === '/add-download?url=x&y=1' && link.stripShareMarker('/settings/storage') === '/settings/storage');
   check('strip removes an empty query', link.stripShareMarker('/add-download?from=share') === '/add-download');
   check('a url value containing from=share is kept', link.stripShareMarker('/add-download?url=' + encodeURIComponent('https://x/a?from=share')).includes('url=https%3A%2F%2Fx%2Fa%3Ffrom%3Dshare'));

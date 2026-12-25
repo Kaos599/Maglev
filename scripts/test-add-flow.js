@@ -682,7 +682,7 @@ async function blockedStartFlow() {
       statsOption: () => ({}), shareHere: () => false, privateOpen: false,
       allowLanRef: { current: false }, linkHeadersRef: { current: {} }, duplicate: { plan: 'plan', recheck: noop },
       nameFromUrl: url => { named.push(url); return 'new.bin'; }, saveOptions: () => ({}), save: { target: {}, remember: noop }, parts: 1,
-      haptic: noop, subs: { show: false }, showNotice: noop, queuedNotice: noop, settleMorph: async () => {},
+      haptic: noop, subs: { show: false }, noteAdded: noop, showNotice: noop, queuedNotice: noop, settleMorph: async () => {},
       router: { dismissTo: noop },
     };
     const start = new Function(...Object.keys(inputs), code + '\nreturn start;')(...Object.values(inputs));

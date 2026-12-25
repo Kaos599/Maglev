@@ -15,6 +15,8 @@ import {
   type DownloadAction,
 } from '../../utils/downloadCopy';
 import { openWithHelp } from '../../utils/openFile';
+import { openBrowser } from '../../utils/browser/openBrowser';
+import { sessionPage, sessionWhy } from '../../utils/browser/sessionHandOff';
 import { refreshVideoSiteDownload } from './useVideoSiteRefresh';
 import { downloadTarget, type SubtitleTarget } from '../subtitles/flow';
 
@@ -131,6 +133,13 @@ export function useDownloadActions(): DownloadActions {
         case 'newLink':
           openPage(d.id);
           break;
+        // The site stopped it for you: its page, where you do the check or sign in, and the download goes on by itself.
+        case 'openSite': {
+          const url = sessionPage(d);
+          if (url) openBrowser(router, { url, newTab: true, relink: d.id, session: sessionWhy(d) });
+          else openPage(d.id);
+          break;
+        }
         case 'freshLink':
           if (inFlightRef.current.has(d.id)) break;
           // A debrid file: its job asks the service for a new link, keeping the bytes already here.
