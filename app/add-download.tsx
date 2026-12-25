@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ChipGroup } from '../components/settings/SettingsParts';
 import { PartsRow } from '../components/add/PartsRow';
 import { DownloadParts, partsDecidedByFile, useLinkDownloadPrefs } from '../utils/prefs/linkDownloads';
-import { Image, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Image, StyleSheet, Text, useWindowDimensions, View, type ScrollViewInstance } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useLinkParams } from '../utils/useLinkParams';
 import * as Clipboard from 'expo-clipboard';
@@ -15,7 +15,8 @@ import { haptic } from '../constants/haptics';
 import { StreamSheet } from '../components/browser/StreamSheet';
 import { streamKindOfLink } from '../components/browser/streamChoice';
 import type { DownloadOptions, FoundItem, VideoSitePeek } from 'maglev-engine';
-import { Banner, Button, EmptyBlock, MorphButton, PressableScale, ProgressBar, RadioCard, Screen, TextField, useMorphSettle } from '../components/ui';
+import { Banner, Button, ButtonPair, EmptyBlock, FooterExtras, MorphButton, PressableScale, ProgressBar, RadioCard, Screen, TextField, useMorphSettle } from '../components/ui';
+import { useMotion } from '../components/ui/useMotion';
 import { openBugReport } from '../utils/update/reportBug';
 import { useDownloadAdmission } from '../utils/useDownloadAdmission';
 import { duplicateNotice } from '../utils/duplicateNotice';
@@ -25,7 +26,7 @@ import { SaveToCard } from '../components/add/SaveToCard';
 import { useSaveTo } from '../components/add/useSaveTo';
 import { saveOptions } from '../utils/saveChoice';
 import { NoSpaceBanner } from '../components/add/NoSpaceBanner';
-import { probeErrorView } from '../utils/downloadCopy';
+import { CARD_TOO_BIG_TITLE, probeErrorView } from '../utils/downloadCopy';
 import { banners, empty, mobileDataLine, notices, queueCopy, recognisedCopy, videoReadErrorTitle } from '../constants/copy';
 import { isCloudShareLink, recognisedLink } from '../utils/linkRecognised';
 import { useSettings } from '../context/SettingsContext';
@@ -133,6 +134,15 @@ export default function AddDownloadScreen() {
   const nextTime = useNextTimeQuestion(signInUse);
   const [addError, setAddError] = useState<string | null>(null);
   const [addStopped, setAddStopped] = useState(false);
+  // The message for a failed add ends the page, under the qualities, while Start stays pinned: without this it can be
+  // out of view. The next frame has the message laid out. Both starts clear the error first, so the same one scrolls again.
+  const scrollRef = useRef<ScrollViewInstance>(null);
+  const reduceMotion = useMotion().disabled;
+  useEffect(() => {
+    if (!addError) return;
+    const frame = requestAnimationFrame(() => scrollRef.current?.scrollToEnd({ animated: !reduceMotion }));
+    return () => cancelAnimationFrame(frame);
+  }, [addError, reduceMotion]);
   /** The last add was Add to queue: that button shows the wait, and "Start the engine" tries the same add again. */
   const [queuedAdd, setQueuedAdd] = useState(false);
   const [previewFolder, setPreviewFolder] = useState<string | null>(null);
@@ -545,6 +555,8 @@ export default function AddDownloadScreen() {
     blockedProbe ? nameFromUrl(urlRef.current) : fullName, saveOptions(save.target), probe?.contentType,
   );
   const { doesntFit } = space;
+  // Why Start is grey, said beside it: the full banner is further down the page.
+  const noRoom = doesntFit ? (space.tooBigForCard ? CARD_TOO_BIG_TITLE : banners.addDownload.notEnoughSpace.title) : null;
   // A pick is for one link: the next one typed here starts from the settings again.
   const resetSave = save.select;
   useEffect(() => {
@@ -930,8 +942,20 @@ export default function AddDownloadScreen() {
     const fullPlaylistUrl = extractYouTubePlaylistUrl(urlRef.current);
     const mobileNote = mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, picked.estBytes, picked.sizeExact);
     const siteExt = picked.ext ? `.${picked.ext}` : '';
+    const footer = (
+      <>
+        <FooterExtras>
+          <Text style={styles.picked} accessibilityLiveRegion="polite">{noRoom ? `${picked.label} · ${noRoom}` : picked.label}</Text>
+          <Button label={queueCopy.addToQueue} variant="secondary" size="lg" fullWidth loading={adding && queuedAdd} disabled={(adding && !queuedAdd) || nameInvalid || save.blocked} onPress={() => void startSite(true)} />
+        </FooterExtras>
+        <ButtonPair>
+          <MorphButton label="Start" morphed={adding && !queuedAdd} disabled={doesntFit || nameInvalid || save.blocked || (adding && queuedAdd)} onPress={() => void startSite()} />
+          <Button label="Cancel" variant="secondary" size="lg" fullWidth disabled={adding} onPress={close} />
+        </ButtonPair>
+      </>
+    );
     return (
-      <Screen title="Add a link" onBack={close} scroll contentStyle={styles.content}>
+      <Screen title="Add a link" onBack={close} scroll scrollRef={scrollRef} contentStyle={styles.content} footer={footer}>
         {already ? <Banner tone="info" title={notices.addDownload.alreadyDownloaded} body={already.name} /> : null}
         <View style={styles.nameField}>
           <TextField
@@ -1017,11 +1041,6 @@ export default function AddDownloadScreen() {
             <Banner tone="danger" title={addError} />
           )
         ) : null}
-        <View style={styles.buttons}>
-          <Button label={queueCopy.addToQueue} variant="secondary" size="lg" fullWidth loading={adding && queuedAdd} disabled={(adding && !queuedAdd) || nameInvalid || save.blocked} onPress={() => void startSite(true)} />
-          <MorphButton label="Start" morphed={adding && !queuedAdd} disabled={doesntFit || nameInvalid || save.blocked || (adding && queuedAdd)} onPress={() => void startSite()} />
-          <Button label="Cancel" variant="ghost" size="lg" fullWidth disabled={adding} onPress={close} />
-        </View>
       </Screen>
     );
   }
@@ -1032,8 +1051,22 @@ export default function AddDownloadScreen() {
     const size = probe.size;
     const mobileNote = mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, size);
     const probeExt = splitName(probe.name).ext;
+    // A stopped downloader or a file that is already there has its own answers in the page, in place of Start.
+    const asking = addStopped || !!duplicate.recovery || !!duplicate.hit;
+    const footer = asking ? null : (
+      <>
+        <FooterExtras>
+          {noRoom ? <Text style={styles.picked}>{noRoom}</Text> : null}
+          <Button label={queueCopy.addToQueue} variant="secondary" size="lg" fullWidth loading={adding && queuedAdd} disabled={(adding && !queuedAdd) || nameInvalid || save.blocked || duplicate.slow} held={duplicate.checking} onPress={() => void start(false, true)} />
+        </FooterExtras>
+        <ButtonPair>
+          <MorphButton label="Start" morphed={adding && !queuedAdd} disabled={doesntFit || nameInvalid || save.blocked || (adding && queuedAdd) || duplicate.slow} held={duplicate.checking} onPress={() => void start()} />
+          <Button label="Cancel" variant="secondary" size="lg" fullWidth disabled={adding} onPress={close} />
+        </ButtonPair>
+      </>
+    );
     return (
-      <Screen title="Add a link" onBack={close} scroll contentStyle={styles.content}>
+      <Screen title="Add a link" onBack={close} scroll scrollRef={scrollRef} contentStyle={styles.content} footer={footer}>
         <View style={styles.nameField}>
           <TextField
             value={baseName}
@@ -1076,13 +1109,7 @@ export default function AddDownloadScreen() {
             headers={async () => ({ ...linkHeadersRef.current, allowLan: allowLanRef.current })}
             onStart={decision => void start(false, false, decision)} onCancel={close}
             onView={id => router.replace({ pathname: '/download/[id]', params: { id } })} />
-        ) : (
-        <View style={styles.buttons}>
-          <Button label={queueCopy.addToQueue} variant="secondary" size="lg" fullWidth loading={adding && queuedAdd} disabled={(adding && !queuedAdd) || nameInvalid || save.blocked || duplicate.slow} held={duplicate.checking} onPress={() => void start(false, true)} />
-          <MorphButton label="Start" morphed={adding && !queuedAdd} disabled={doesntFit || nameInvalid || save.blocked || (adding && queuedAdd) || duplicate.slow} held={duplicate.checking} onPress={() => void start()} />
-          <Button label="Cancel" variant="ghost" size="lg" fullWidth disabled={adding} onPress={close} />
-        </View>
-        )}
+        ) : null}
       </Screen>
     );
   }
@@ -1125,7 +1152,6 @@ const makeStyles = (c: ThemeColors) =>
     content: { padding: spacing.lg, gap: spacing.md },
     actions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
     gap: { marginTop: spacing.sm },
-    buttons: { marginTop: spacing.sm, gap: spacing.sm },
     cards: { gap: spacing.sm },
     labelRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
     nameField: { gap: spacing.xs },
@@ -1142,4 +1168,5 @@ const makeStyles = (c: ThemeColors) =>
     ext: { ...type.mono, fontSize: type.size.lg, lineHeight: Math.round(type.size.lg * 1.4), color: c.textMuted },
     extBelow: { ...type.mono, fontSize: type.size.sm, color: c.textMuted },
     meta: { ...type.mono, fontSize: type.size.sm, color: c.textMuted },
+    picked: { ...type.mono, fontSize: type.size.sm, color: c.textMuted, textAlign: 'center' },
   });

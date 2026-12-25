@@ -1734,7 +1734,6 @@ export const updateCopy = {
     whatsNew: "What's new",
     noNotes: 'No release notes.',
     download: 'Download',
-    downloadSize: (size: string) => `Download · ${size}`,
     unsigned: "Found without the update signature. Maglev still checks the file before it installs, and you'll confirm the install.",
     later: 'Later',
     openNetwork: 'Open network settings',
@@ -1882,8 +1881,7 @@ export const longNameCopy = {
 
 export const remindersCopy = {
   title: 'Want occasional reminders?',
-  enable: 'Turn on reminders',
-  skip: 'Keep off',
+  choose: 'Occasional reminders',
   body: 'Tips, updates and ways to support Maglev. At most once every 14 days. Download alerts stay the same.',
   stop: 'Choose “Not now” twice in a row to stop reminders for good.',
   locked: 'Off · Locked. You chose “Not now” twice. Reminders have stopped for good.',
@@ -2231,7 +2229,9 @@ export const PLAYLIST_COPY = {
   qualities: { best: 'Best', '720p': '720p', '480p': '480p', audio: 'Audio only' },
   unavailable: "Can't be downloaded",
   pickAtLeastOne: 'Pick at least one video',
-  download: (n: number) => `Download ${n} ${n === 1 ? 'video' : 'videos'}`,
+  download: 'Download',
+  /** Above Download: how many this add takes. */
+  toDownload: (n: number) => `${n} ${n === 1 ? 'video' : 'videos'} to download`,
   /** One add takes this many videos (the engine keeps the same cap), so a long playlist goes in several adds. */
   addLimit: 500,
   /** Shown under the picks when more than `addLimit` are picked: the first ones go in, the rest wait for another add. */
@@ -2287,7 +2287,7 @@ const PLAYLIST_SONGS_COPY = {
   reading: 'Reading the list…',
   readFailedTitle: "Couldn't read this list",
   noLink: (n: number) => (n === 1 ? '1 song left out. The site gave no link to it.' : `${n} songs left out. The site gave no links to them.`),
-  pickAtLeastOne: 'Pick at least one song',  download: (n: number) => `Download ${n} ${n === 1 ? 'song' : 'songs'}`,
+  pickAtLeastOne: 'Pick at least one song',  toDownload: (n: number) => `${n} ${n === 1 ? 'song' : 'songs'} to download`,
   capNote: (limit: number, picked: number) =>
     `Only the first ${limit.toLocaleString('en-US')} of ${picked.toLocaleString('en-US')} songs are added at once. Pick the rest again afterwards.`,
 } as const;
@@ -2308,6 +2308,8 @@ export const signInCopy = {
   needsTitleShort: 'Needs your account',
   needsBody: (site: string) => `${site} only shows this video to people who are signed in.`,
   signInTo: (site: string) => `Sign in to ${site}`,
+  /** Half of a button pair; the sheet's title already names the site. */
+  signIn: 'Sign in',
   signInToCaption: "Opens Maglev's browser. Come back here when you're done.",
   tryWithAccount: 'Try again with my account',
   signedInTo: (site: string) => `Signed in to ${site}`,
@@ -2494,7 +2496,7 @@ export const RELINK = {
   copyLink: 'Copy link',
   newLink: 'New link',
   checking: 'Checking the link…',
-  use: 'Use this link',
+  use: 'Use link',
   openSettings: 'Open settings',
   fromPage: 'Find it on the page',
   fieldLabel: 'Paste a new link to the same file',
@@ -2514,7 +2516,7 @@ export const RELINK = {
   /** A pasted link the site refused, after the download's own page gave a fresh one. */
   refusedReadPage: 'That link was refused. Got a fresh link from the page instead.',
   keepOld: 'Keep the old link',
-  startOver: 'Start over with this link',
+  startOver: 'Start over',
   choiceBody: 'Keep the old link, or start over from 0 with this one. Starting over deletes what this download has so far.',
   differentFile: 'That link is a different file.',
   failed: "Couldn't use that link.",

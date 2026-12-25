@@ -17,6 +17,9 @@ export interface MorphButtonProps {
   disabled?: boolean;
   /** Can't be pressed for a moment, and looks as it did: for a wait too short to be worth showing. */
   held?: boolean;
+  /** Set by `ButtonPair`: tighter side padding, and a report when the label needs a second line. */
+  compact?: boolean;
+  onLabelWrap?: () => void;
   testID?: string;
 }
 
@@ -31,7 +34,7 @@ const LABEL_PAD = 28;
  * colour change on the same steps. With "Remove animations" on it jumps to the bar. When the start fails and
  * `morphed` goes false the bar grows back into the button.
  */
-export function MorphButton({ label, onPress, morphed, disabled = false, held = false, testID }: MorphButtonProps) {
+export function MorphButton({ label, onPress, morphed, disabled = false, held = false, compact = false, onLabelWrap, testID }: MorphButtonProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const m = useMotion();
@@ -62,9 +65,9 @@ export function MorphButton({ label, onPress, morphed, disabled = false, held = 
       accessibilityState={{ disabled: inactive, busy: morphed }}
       style={styles.press}
     >
-      <Animated.View style={[styles.box, box, disabled && !morphed && styles.disabled]}>
+      <Animated.View style={[styles.box, compact && styles.compact, box, disabled && !morphed && styles.disabled]}>
         <Animated.View style={labelStyle} onLayout={(e) => { rest.value = Math.max(BUTTON_H, e.nativeEvent.layout.height + LABEL_PAD); }}>
-          <Text style={styles.label}>{label}</Text>
+          <Text style={styles.label} onTextLayout={compact && onLabelWrap ? (e) => e.nativeEvent.lines.length > 1 && onLabelWrap() : undefined}>{label}</Text>
         </Animated.View>
         <Animated.View style={[StyleSheet.absoluteFill, styles.bar, barStyle]} pointerEvents="none">
           {morphed ? <ProgressBar indeterminate decorative /> : null}
@@ -78,6 +81,7 @@ const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({
     press: { alignSelf: 'stretch' },
     box: { backgroundColor: c.accent, alignItems: 'center', justifyContent: 'center', overflow: 'hidden', paddingHorizontal: spacing.xl },
+    compact: { paddingHorizontal: spacing.md },
     disabled: { opacity: 0.4 },
     label: { ...type.bodyStrong, fontSize: type.size.lg, color: c.onAccent, textAlign: 'center' },
     bar: { justifyContent: 'center', backgroundColor: c.surfaceRaised },

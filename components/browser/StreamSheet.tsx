@@ -14,7 +14,7 @@ import { duplicateNotice } from '../../utils/duplicateNotice';
 import { queuedNotice, toTransfers } from '../../utils/queueNotice';
 import { NoSpaceBanner } from '../add/NoSpaceBanner';
 import { hostOf } from '../../utils/browserUrl';
-import { Banner, Button, LoadingDots, MorphButton, RadioCard, TextField, useMorphSettle } from '../ui';
+import { Banner, Button, ButtonPair, LoadingDots, MorphButton, RadioCard, TextField, useMorphSettle } from '../ui';
 import { FloatingSheet, afterSheetCloses, NoteRow } from './FloatingSheet';
 import { useSettings } from '../../context/SettingsContext';
 import { streamHeaders } from './FoundDownload';
@@ -357,7 +357,18 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
         {message ? <Banner tone="danger" title={message} /> : null}
 
         <View style={styles.footer}>
-          {/* Its own row: three buttons side by side would not fit at large text sizes. It sits above Start so Start is the lowest button. It downloads nothing, so a full phone still allows it. */}
+          {/* The quieter actions sit above the pair, so Start stays the lowest button. */}
+          <Button
+            label="Copy link"
+            icon={copiedNow ? 'check' : 'copy'}
+            variant="secondary"
+            fullWidth
+            onPress={() => {
+              void onCopyLink(it.url).then((ok) => ok && flashCopied(copiedCopy.link));
+            }}
+            disabled={adding}
+          />
+          {/* Add to queue downloads nothing, so a full phone still allows it. */}
           {phase === 'error' ? null : (
             <Button
               label={queueCopy.addToQueue}
@@ -369,24 +380,18 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
               onPress={() => void start(true)}
             />
           )}
-          <View style={styles.actions}>
-            <Button
-              label="Copy link"
-              icon={copiedNow ? 'check' : 'copy'}
-              variant="ghost"
-              onPress={() => {
-                void onCopyLink(it.url).then((ok) => ok && flashCopied(copiedCopy.link));
-              }}
-              disabled={adding}
-            />
-            {phase === 'error' ? (
-              canRetry ? <Button label="Try again" onPress={() => setTries((n) => n + 1)} /> : <Button label="Close" onPress={closeSheet} />
-            ) : (
-              <View style={styles.startCell}>
+          {phase === 'error' && !canRetry ? (
+            <Button label="Close" fullWidth onPress={closeSheet} />
+          ) : (
+            <ButtonPair>
+              {phase === 'error' ? (
+                <Button label="Try again" fullWidth onPress={() => setTries((n) => n + 1)} />
+              ) : (
                 <MorphButton label="Start" morphed={adding && !queuedAdd} disabled={phase !== 'ready' || !variant || !selection || doesntFit || save.blocked} onPress={() => void start()} />
-              </View>
-            )}
-          </View>
+              )}
+              <Button label="Cancel" variant="secondary" size="lg" fullWidth disabled={adding} onPress={closeSheet} />
+            </ButtonPair>
+          )}
         </View>
       </View>
     </FloatingSheet>
@@ -400,8 +405,4 @@ const makeStyles = (c: ThemeColors) =>
     cards: { gap: spacing.sm },
     label: { ...type.bodyStrong, fontSize: type.size.md, color: c.textMuted },
     meta: { ...type.mono, fontSize: type.size.sm, color: c.textMuted },
-    // Wraps: on a 320 dp screen Copy link and Start are wider than the sheet, more so with large text.
-    actions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', alignItems: 'center', gap: spacing.sm },
-    footer: { marginTop: spacing.md, gap: spacing.sm },
-    startCell: { flex: 1, minWidth: 120 },
-  });
+    footer: { marginTop: spacing.md, gap: spacing.sm },  });

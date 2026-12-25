@@ -12,7 +12,7 @@ import { haptic } from '../constants/haptics';
 import { audioCopy, empty, mobileDataLine, notices, photoCopy, queueCopy, videoReadErrorTitle } from '../constants/copy';
 import { hostOf } from '../utils/browserUrl';
 import { ArrivalSlide, useArrival } from '../components/ui/ArrivalSlide';
-import { Banner, Button, EmptyBlock, ListRow, MorphButton, PressableScale, ProgressBar, RadioCard, Screen, SegmentedControl, SelectionRow, Sheet, TextField, Toggle, useMorphSettle, useNarrowText } from '../components/ui';
+import { Banner, Button, ButtonPair, EmptyBlock, ListRow, MorphButton, PressableScale, ProgressBar, RadioCard, Screen, SegmentedControl, SelectionRow, Sheet, TextField, Toggle, useMorphSettle, useNarrowText } from '../components/ui';
 import { PixelIcon } from '../components/PixelIcon';
 import { useKeyboardInset } from '../components/assistant/useKeyboardInset';
 import { ChipGroup } from '../components/settings/SettingsParts';
@@ -954,14 +954,17 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
           </Sheet>
           <View style={styles.footer}>
             <Text style={styles.footerSize} accessibilityLiveRegion="polite">{summary}</Text>
-            <Button
-              label={C.download}
-              size="lg"
-              fullWidth
-              loading={adding || startAfterRead}
-              disabled={adding || nameProblem !== null || itemCount === 0 || save.blocked}
-              onPress={() => void download()}
-            />
+            <ButtonPair>
+              <Button
+                label={C.download}
+                size="lg"
+                fullWidth
+                loading={adding || startAfterRead}
+                disabled={adding || nameProblem !== null || itemCount === 0 || save.blocked}
+                onPress={() => void download()}
+              />
+              <Button label="Cancel" variant="secondary" size="lg" fullWidth disabled={adding} onPress={close} />
+            </ButtonPair>
           </View>
         </View>
       </Screen>
@@ -1128,10 +1131,13 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
         <Text style={styles.footerSize} accessibilityLiveRegion="polite">{`${C.youllGet} ${summary}`}</Text>
         {/* A batch of photos or a whole post goes through the playlist queue, which has its own list. A full phone still
             allows this: it downloads nothing. */}
-        {itemMode ? null : (
+        {itemMode || kbInset > 0 ? null : (
           <Button label={queueCopy.addToQueue} variant="secondary" size="lg" fullWidth loading={(adding || startAfterRead) && queuedAdd} disabled={((adding || startAfterRead) && !queuedAdd) || nameProblem !== null || needsLanguage || save.blocked} onPress={() => void download(true)} />
         )}
-        <MorphButton label={C.download} morphed={(adding || startAfterRead) && !queuedAdd} disabled={blocked || ((adding || startAfterRead) && queuedAdd)} onPress={() => void download()} />
+        <ButtonPair>
+          <MorphButton label={C.download} morphed={(adding || startAfterRead) && !queuedAdd} disabled={blocked || ((adding || startAfterRead) && queuedAdd)} onPress={() => void download()} />
+          <Button label="Cancel" variant="secondary" size="lg" fullWidth disabled={adding} onPress={close} />
+        </ButtonPair>
       </View>
       </View>
 

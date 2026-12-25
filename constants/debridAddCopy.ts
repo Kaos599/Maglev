@@ -23,7 +23,6 @@ export const debridAddCopy = {
   fetchIt: (service: string) => `Fetch it on ${service}`,
   sendTo: (service: string) => `Send to ${service}`,
   /** The preview's main button once the service has the files. */
-  startDownload: (size: string) => `Start download · ${size}`,
   download: 'Download',
   sent: (service: string) => `Sent to ${service}.`,
   useMaglev: (service: string) => `${service} doesn't have this. Downloading directly.`,

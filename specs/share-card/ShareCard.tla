@@ -89,7 +89,7 @@ YouTryAgain(s) ==
   /\ late' = FALSE
   /\ UNCHANGED downloaded
 
-\* You close the card: the X, Back, a tap outside it, "Find videos on this page".
+\* You close the card: Close, Back, a tap outside it, "Find videos on this page".
 \* Android destroying the card ends the same way.
 YouClose ==
   /\ card \in {"checking", "file", "page", "unsure"}

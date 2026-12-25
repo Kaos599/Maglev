@@ -7,7 +7,7 @@ import { ThemeColors, radius, spacing, touch, type } from '../constants/theme';
 import { haptic } from '../constants/haptics';
 import { bookmarkCopy } from '../constants/bookmarkCopy';
 import { PixelIcon } from '../components/PixelIcon';
-import { Button, ButtonPair, EmptyBlock, IconButton, ListRow, PressableScale, Screen, SelectionRow, Sheet, TextField } from '../components/ui';
+import { Button, EmptyBlock, IconButton, ListRow, PressableScale, Screen, SelectionRow, Sheet, TextField } from '../components/ui';
 import { noticeObstaclesChanged, useNoticeObstacle } from '../components/ui/noticeObstacles';
 import { BookmarkSheet } from '../components/browser/BookmarkSheet';
 import { FolderNameSheet } from '../components/browser/FolderNameSheet';
@@ -301,10 +301,15 @@ export default function BrowserBookmarksScreen() {
       <View style={styles.fill}>{body()}</View>
       {selecting ? (
         <BottomBar style={styles.footer}>
-          <ButtonPair>
-            <Button label={S.moveTo} fullWidth onPress={() => setMoving(true)} />
-            <Button label={S.remove} variant="danger" fullWidth onPress={removeSelected} />
-          </ButtonPair>
+          {/* A toolbar with no main action, so not a ButtonPair. Remove stays out of the Cancel place; it has Undo. */}
+          <View style={styles.selectionBar}>
+            <View style={styles.selectionCell}>
+              <Button label={S.moveTo} variant="secondary" fullWidth onPress={() => setMoving(true)} />
+            </View>
+            <View style={styles.selectionCell}>
+              <Button label={S.remove} variant="danger" fullWidth onPress={removeSelected} />
+            </View>
+          </View>
         </BottomBar>
       ) : folderBar ? (
         <BottomBar style={[styles.footer, styles.footerEnd]}>
@@ -423,6 +428,8 @@ const makeStyles = (c: ThemeColors) =>
     folderBox: { width: touch.min, height: touch.min, alignItems: 'center', justifyContent: 'center', borderRadius: radius.sm },
     title: { ...type.body, fontSize: type.size.md, color: c.text },
     meta: { ...type.mono, fontSize: type.size.sm, color: c.textMuted },
+    selectionBar: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+    selectionCell: { flex: 1, minWidth: 120 },
     footer: { paddingHorizontal: spacing.lg, paddingVertical: spacing.sm, borderTopWidth: 1, borderTopColor: c.border },
     footerEnd: { alignItems: 'flex-end' },
   });

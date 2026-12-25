@@ -126,7 +126,7 @@ export default function BrowserPrivacySettings() {
           <ButtonPair>
             <Button
               label={signInCopy.privateOffYes}
-              variant="danger"
+              variant="dangerFilled"
               fullWidth
               onPress={() => {
                 setAskTurnOff(false);

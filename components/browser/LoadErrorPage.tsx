@@ -37,8 +37,8 @@ export function LoadErrorPage({ url, kind, busy = false, onTryAgain, onGoBack }:
         </Text>
       </View>
       <View style={s.actions}>
-        <Button label={loadErrorCopy.tryAgain} icon="retry" loading={busy} fullWidth onPress={onTryAgain} />
         <Button label={loadErrorCopy.goBack} variant="secondary" fullWidth onPress={onGoBack} />
+        <Button label={loadErrorCopy.tryAgain} icon="retry" loading={busy} fullWidth onPress={onTryAgain} />
       </View>
     </ScrollView>
   );

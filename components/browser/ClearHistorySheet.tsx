@@ -142,13 +142,13 @@ export function ClearHistorySheet({ visible, mode, onClose }: { visible: boolean
           <ButtonPair>
             <Button
               label={phase === 'failed' ? copy.retry : copy.clear}
-              variant="danger"
+              variant="dangerFilled"
               fullWidth
               loading={busy}
               disabled={!chosen || busy}
               onPress={() => void run()}
             />
-            <Button label={copy.cancel} variant="ghost" fullWidth disabled={busy} onPress={onClose} />
+            <Button label={copy.cancel} variant="secondary" fullWidth disabled={busy} onPress={onClose} />
           </ButtonPair>
         </View>
       </View>

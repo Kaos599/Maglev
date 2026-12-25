@@ -364,16 +364,21 @@ export function DebridAccountSheet({
               </Text>
               {isExperimentalService(service) ? <Text style={s.muted}>{copy.experimental(name)}</Text> : null}
               {problemLine ? <Text style={s.problem} accessibilityLiveRegion="polite">{problemLine}</Text> : null}
+              {signedOut ? <Button label={copy.disconnect} variant="danger" onPress={() => void askDisconnect()} /> : null}
               {KEY_ONLY.has(service) ? (
-                <Button label={copy.pasteKeyButton} onPress={showKey} disabled={busy} />
+                <ButtonPair>
+                  <Button label={copy.pasteKeyButton} onPress={showKey} disabled={busy} />
+                  <Button label={copy.cancel} variant="secondary" onPress={close} />
+                </ButtonPair>
               ) : (
                 <>
-                  {/* design-exception: vertical sign-in method choices, not a confirm/cancel footer */}
-                  <Button label={copy.signInButton(name)} onPress={() => void start()} loading={busy} />
                   <Button label={copy.pasteKeyButton} variant="secondary" onPress={showKey} disabled={busy} />
+                  <ButtonPair>
+                    <Button label={copy.signInButton(name)} onPress={() => void start()} loading={busy} />
+                    <Button label={copy.cancel} variant="secondary" onPress={close} />
+                  </ButtonPair>
                 </>
               )}
-              {signedOut ? <Button label={copy.disconnect} variant="danger" onPress={() => void askDisconnect()} /> : null}
             </>
           ) : null}
 
@@ -386,19 +391,23 @@ export function DebridAccountSheet({
               {problemLine ? (
                 <>
                   <Text style={s.problem} accessibilityLiveRegion="polite">{problemLine}</Text>
-                  <Button label={problem === 'expired' ? copy.newCode(word) : copy.tryAgain} onPress={() => void start()} loading={busy} />
+                  <ButtonPair>
+                    <Button label={problem === 'expired' ? copy.newCode(word) : copy.tryAgain} onPress={() => void start()} loading={busy} />
+                    <Button label={copy.back} variant="secondary" onPress={onBack} />
+                  </ButtonPair>
                 </>
               ) : (
                 <>
-                  {/* design-exception: two stacked workflow steps above expiry note and Back */}
-                  <Button label={copy.openButton(name)} icon="external" onPress={openService} />
-                  <Button label={copy.copyButton(word)} icon={codeCopied ? 'check' : 'copy'} variant="secondary" onPress={() => void copyCode()} />
                   <Text style={s.muted}>
                     {word === 'PIN' ? copy.footerPin : copy.footer(Math.max(1, Math.round((session.expiresInSec || 600) / 60)))}
                   </Text>
+                  <Button label={copy.copyButton(word)} icon={codeCopied ? 'check' : 'copy'} variant="secondary" onPress={() => void copyCode()} />
+                  <ButtonPair>
+                    <Button label={copy.openButton(name)} icon="external" onPress={openService} />
+                    <Button label={copy.back} variant="secondary" onPress={onBack} />
+                  </ButtonPair>
                 </>
               )}
-              <Button label={copy.back} variant="ghost" onPress={onBack} />
             </>
           ) : null}
 
@@ -423,7 +432,7 @@ export function DebridAccountSheet({
               />
               <ButtonPair>
                 <Button label={copy.connect} fullWidth onPress={() => void saveKey()} loading={busy} disabled={!key.trim()} />
-                <Button label={copy.back} variant="ghost" fullWidth onPress={onBack} disabled={busy} />
+                <Button label={copy.back} variant="secondary" fullWidth onPress={onBack} disabled={busy} />
               </ButtonPair>
             </>
           ) : null}
@@ -445,14 +454,16 @@ export function DebridAccountSheet({
               </View>
               {isFreeTorBox(account) ? <Text style={s.text}>{settingsCopy.torboxFreeNote}</Text> : null}
               {isExperimentalService(service) ? <Text style={s.muted}>{copy.experimental(name)}</Text> : null}
+              <Button label={copy.disconnect} variant="danger" onPress={() => void askDisconnect()} />
               {checking ? (
                 <>
-                  {/* design-exception: two ways on from a check that has not ended, not a confirm/cancel footer */}
-                  <Button label={copy.checkAgain} onPress={() => void checkAgain()} loading={asking} />
                   <Button label={copy.signInAgain} variant="secondary" onPress={signInAgain} />
+                  <ButtonPair>
+                    <Button label={copy.checkAgain} onPress={() => void checkAgain()} loading={asking} />
+                    <Button label={copy.close} variant="secondary" onPress={close} />
+                  </ButtonPair>
                 </>
               ) : null}
-              <Button label={copy.disconnect} variant="danger" onPress={() => void askDisconnect()} />
             </>
           ) : null}
         </View>

@@ -2315,7 +2315,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         title={browserTabs.thisPage.clearSiteTitle}
         actions={
           <ButtonPair>
-            <Button label={browserTabs.thisPage.clearSiteAction} variant="danger" fullWidth onPress={() => void clearSiteData()} />
+            <Button label={browserTabs.thisPage.clearSiteAction} variant="dangerFilled" fullWidth onPress={() => void clearSiteData()} />
             <Button label="Cancel" variant="secondary" fullWidth onPress={() => setClearSiteOpen(false)} />
           </ButtonPair>
         }

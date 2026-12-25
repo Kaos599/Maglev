@@ -8,7 +8,7 @@ import { ThemeColors, motion, radius, spacing, type } from '../constants/theme';
 import { highlightCopy } from '../constants/copy';
 import { HIGHLIGHTS, type Highlight } from '../constants/highlights';
 import Animated from 'react-native-reanimated';
-import { Button, Dialog, ExperimentalTag } from './ui';
+import { Button, ButtonPair, Dialog, ExperimentalTag } from './ui';
 import { DIALOG_GUTTER, DIALOG_MAX_WIDTH } from './ui/Dialog';
 import { PixelIcon } from './PixelIcon';
 import { Station } from './highlight/Station';
@@ -144,9 +144,8 @@ function Body({ highlight, version, open, onExited, onTry, onNotNow, onNotes }: 
   const iconIn = useStagger(clock, 0, cq);
   const titleIn = useStagger(clock, 1, cq);
   const bodyIn = useStagger(clock, 2, cq);
-  const tryIn = useStagger(clock, 3, cq);
-  const laterIn = useStagger(clock, 4, cq);
-  const notesIn = useStagger(clock, 5, cq);
+  const notesIn = useStagger(clock, 3, cq);
+  const rowIn = useStagger(clock, 4, cq);
   return (
     <Dialog
       visible={open}
@@ -169,9 +168,13 @@ function Body({ highlight, version, open, onExited, onTry, onNotNow, onNotes }: 
       }
       actions={
         <>
-          <Animated.View style={tryIn}><Button label={highlight.tryLabel} onPress={onTry} fullWidth /></Animated.View>
-          <Animated.View style={laterIn}><Button label={highlightCopy.notNow} variant="secondary" onPress={onNotNow} fullWidth /></Animated.View>
-          <Animated.View style={notesIn}><Button label={highlight.notesLabel ?? highlightCopy.allNotes} variant="ghost" onPress={onNotes} fullWidth /></Animated.View>
+          <Animated.View style={notesIn}><Button label={highlight.notesLabel ?? highlightCopy.allNotes} variant="secondary" onPress={onNotes} fullWidth /></Animated.View>
+          <Animated.View style={rowIn}>
+            <ButtonPair>
+              <Button label={highlight.tryLabel} onPress={onTry} fullWidth />
+              <Button label={highlightCopy.notNow} variant="secondary" onPress={onNotNow} fullWidth />
+            </ButtonPair>
+          </Animated.View>
         </>
       }
     >

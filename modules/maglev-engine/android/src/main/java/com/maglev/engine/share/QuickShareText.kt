@@ -14,7 +14,6 @@ object QuickShareText {
     const val FREE_UP_SPACE = "Free up space"
     const val FIND_VIDEOS = "Find videos on this page"
     const val CLOSE = "Close"
-    const val CANCEL = "Cancel"
     const val WEB_PAGE = "This is a web page, not a file"
     const val CHECKING = "Checking the link…"
     const val SERVER_BUSY = "The server is busy"
@@ -113,14 +112,14 @@ object QuickShareText {
     const val OPEN_COOKIES_FILE = "Open cookies file"
     const val OPEN_SETTINGS = "Open settings"
     const val OPEN = "Open"
-    const val YES = "Yes"
-    const val NO = "No"
+    /** Under the account switch: what turning it on means from now on. */
+    const val ACCOUNT_NOTE = "When a video needs it, without asking."
     const val YT_RISK = "Using your account for lots of downloads can get it limited or banned by YouTube."
     const val PRIVATE_SIGN_IN_TITLE = "Private browsing is on"
     const val PRIVATE_SIGN_IN_BODY = "On this phone, signing in only lasts until you leave the browser."
     fun signInTo(site: String) = "Sign in to $site"
     fun signedInTo(site: String) = "Signed in to $site"
-    fun askNextTime(site: String) = "Use your account on $site automatically next time?"
+    fun useMyAccount(site: String) = "Use my ${if (site == "youtube.com") "YouTube" else site} account"
 
     /** The site's name in a sentence, or "This site" when the read didn't name one. */
     private fun siteOr(site: String?) = site?.takeIf { it.isNotEmpty() } ?: "This site"

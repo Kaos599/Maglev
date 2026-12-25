@@ -1157,7 +1157,7 @@ class MaglevEngineModule : Module() {
         AsyncFunction("signInAddSite") { siteOrUrl: String, promise: Promise ->
             signInWork(promise) { c ->
                 val s = site(siteOrUrl)
-                SignInStore.addSite(c, s)
+                SignInStore.addSite(c, s, restamp = true)
                 mapOf("site" to s)
             }
         }

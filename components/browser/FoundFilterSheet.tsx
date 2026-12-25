@@ -60,7 +60,7 @@ export function FoundFilterSheet({ visible, onClose, sort, onSort, filters, onFi
             <Text style={styles.count} accessibilityLiveRegion="polite">{foundTray.showing(shownCount, totalCount)}</Text>
             <ButtonPair>
               <Button label={foundTray.done} variant="primary" fullWidth onPress={onClose} />
-              {changed ? <Button label={foundTray.reset} variant="ghost" fullWidth onPress={reset} /> : null}
+              {changed ? <Button label={foundTray.reset} variant="secondary" fullWidth onPress={reset} /> : null}
             </ButtonPair>
           </View>
         }
