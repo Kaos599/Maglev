@@ -790,8 +790,8 @@ export default function AddDownloadScreen() {
         dropCover(cover);
       }
       if (res.ok) {
-        added = true;
         noteAdded(res.id);
+        added = true;
         haptic('commit');
         save.remember();
         if (queued) showNotice(queuedNotice());

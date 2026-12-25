@@ -725,8 +725,8 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
         dropCover(cover);
       }
       if (res.ok) {
-        closing = true;
         noteAdded(res.id);
+        closing = true;
         haptic('commit');
         save.remember();
         // The subtitles are fetched in the background and saved next to the video when it finishes.
