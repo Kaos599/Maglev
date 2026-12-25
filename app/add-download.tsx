@@ -740,7 +740,7 @@ export default function AddDownloadScreen() {
       setAddStopped(false);
       const renamed = !fromError && probe && !nameInvalid ? fullName : null;
       const res = await startDownload(urlRef.current, {
-        ...statsOption({ via: shareHere() ? 'share' : 'link', ...(privateOpen ? { noSite: true } : {}) }),
+        ...statsOption({ via: shareHere() ? 'share' : 'link', ...(privateOpen || linkHeadersRef.current.privateTab ? { noSite: true } : {}) }),
         ...(allowLanRef.current ? { allowLan: true } : {}),
         ...(privateOpen ? { privateTab: true } : {}),
         ...linkHeadersRef.current,

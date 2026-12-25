@@ -581,6 +581,9 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
       /val account = hidden && \(q\.optBoolean\("useAccount", false\) \|\| read\.signIn\.used\)/.test(queue) && (queue.match(/noSite = hidden, account = account/g) || []).length === 4);
     check('a list of links added during private browsing is read without your account too, and so are its later fresh links',
       /if \(LinkSignIn\.heldBack\(c\)\) q\.put\("noSession", true\)\.put\("signIn", VideoSites\.SIGN_IN_OFF\)\.put\("noSite", true\)/.test(queue));
+    check('Stats keeps no site for a plain file of private browsing, from a list of links or from a link pasted while it is open',
+      /if \(q\.optBoolean\("noSite", false\)\) opts\["stats"\] = mapOf\("noSite" to true\)/.test(queue) &&
+      /via: shareHere\(\) \? 'share' : 'link', \.\.\.\(privateOpen \|\| linkHeadersRef\.current\.privateTab \? \{ noSite: true \} : \{\}\)/.test(add));
     check('with Stats off a private download is still marked, and nothing else is kept',
       JSON.stringify(Tag.statsTag({ via: 'video', format: '1080p', site: 'a.test', noSite: true, account: true }, false)) === '{"noSite":true,"account":true}' &&
       JSON.stringify(Tag.statsTag({ via: 'browser', noSite: true }, false)) === '{"noSite":true}' && Tag.statsTag({ via: 'video', account: true }, false) === undefined);

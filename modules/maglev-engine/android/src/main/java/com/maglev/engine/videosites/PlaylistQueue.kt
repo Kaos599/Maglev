@@ -1305,6 +1305,7 @@ object PlaylistQueue {
         if (!claimLink(c, qid, eid)) return
         val opts = LinkedHashMap<String, Any?>(batchExtra(q, qid, eid))
         opts.putAll(signIn)
+        if (q.optBoolean("noSite", false)) opts["stats"] = mapOf("noSite" to true)
         (probe["name"] as? String)?.takeIf { it.isNotBlank() }?.let { opts["name"] = it }
         folderOf(q)?.let { opts["folder"] = it }
         opts.putAll(playlistExtra(q, e))
