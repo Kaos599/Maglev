@@ -807,7 +807,7 @@ impl Downloads {
     }
 
     #[cfg(test)]
-    fn restart_gap(&self) {
+    pub(super) fn restart_gap(&self) {
         let gap = self.side_gap_test.lock().take();
         if let Some(gap) = gap {
             gap();
@@ -1456,11 +1456,17 @@ impl Downloads {
     /// All bytes are in the part file. There is no checksum to compare (`expected_hash` is refused at add), so
     /// the machine goes `Verifying` to `Finished`, which renames the part file. When `extract_audio` is set, it
     /// waits in `Verifying` with `mux_needed = true` for Kotlin to copy out the audio track.
-    fn finish(self: &Arc<Self>, id: &str, file: &File) {
+    pub(super) fn finish(self: &Arc<Self>, id: &str, file: &File) {
         let _ = tokio::task::block_in_place(|| file.sync_all());
-        if self.state_of(id) == Some(State::Downloading) {
-            self.dispatch(id, Event::AllBytes);
-        }
+        // A pause and a resume during that sync can leave a stop whose record is still on its way. Every byte is in, so
+        // it is dropped here: landing after the rename, it would leave a resume record next to the finished file.
+        self.dispatch_if(id, None, None, |rec, live| {
+            if rec.state != State::Downloading {
+                return None;
+            }
+            live.stopped = None;
+            Some(Event::AllBytes)
+        });
         let extract = self.update(id, |r, _| r.extract_audio).unwrap_or(false);
         if !extract && self.state_of(id) == Some(State::Verifying) {
             self.name_from_content(id);

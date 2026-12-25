@@ -115,6 +115,40 @@ fn a_resumed_transfer_goes_on_from_where_the_pause_stopped() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// A pause and a resume while the finishing transfer waits for its last sync: the pause's record is staged and not in
+// place yet when the file is finished, and it must not turn up next to it afterwards.
+#[test]
+fn a_stop_still_open_when_the_file_finishes_leaves_no_record() {
+    let (_rt, dir, d) = stopped_download("stop_finish", false);
+    let file = OpenOptions::new().read(true).write(true).open(part_path(&dir, "a.bin")).unwrap();
+    d.update("dl_a", |rec, _| rec.held = 1000);
+    // The finishing transfer has the turn, so the resumed one waits behind it.
+    let turn = d.update("dl_a", |_, live| live.turn.clone()).unwrap();
+    let _finishing = turn.try_lock_owned().unwrap();
+    let (staged_tx, staged) = channel();
+    let (end, end_rx) = channel::<()>();
+    d.in_side_gap(move || {
+        let _ = staged_tx.send(());
+        let _ = end_rx.recv_timeout(LONG * 4);
+    });
+    d.pause("dl_a").unwrap();
+    staged.recv_timeout(LONG).expect("the pause never staged its record");
+    d.dispatch("dl_a", Event::UserResume);
+    d.dispatch("dl_a", Event::SlotFree { gov_allows: true });
+    d.finish("dl_a", &file);
+    assert_eq!(d.state_of("dl_a"), Some(State::Finished));
+    assert_eq!(saved(&dir), None);
+    end.send(()).unwrap();
+    // The staged file goes when the late write is over, renamed into place or dropped.
+    let t0 = Instant::now();
+    while !temp_files(&dir).is_empty() {
+        assert!(t0.elapsed() < LONG, "the pause's write never ended");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(saved(&dir), None, "a finished download's record came back");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn a_part_file_that_cannot_be_synced_leaves_the_older_position() {
     let (_rt, dir, d) = stopped_download("stop_unsynced", false);

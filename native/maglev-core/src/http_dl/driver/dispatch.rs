@@ -447,6 +447,8 @@ impl Downloads {
             .ok()
             .and_then(|()| stop_sidecar(&rec, &at, Sidecar::load(&path).as_ref()))
             .and_then(|side| side.stage(&path).ok());
+        #[cfg(test)]
+        self.restart_gap();
         self.update(id, |_, live| {
             if live.stopped.as_ref().is_some_and(|s| s.token == at.token) {
                 live.stopped = None;
@@ -469,7 +471,8 @@ impl Downloads {
         Some((guard.live.get(id).map_or(0, |l| l.side_epoch), read(rec)))
     }
 
-    /// Tests: runs `f` once, in the next periodic sidecar write, after its flush and before its rename.
+    /// Tests: runs `f` once, in the next sidecar write (a periodic one or a stop's), after its flush and before its
+    /// rename.
     #[cfg(test)]
     pub(super) fn in_side_gap(&self, f: impl FnOnce() + Send + 'static) {
         *self.side_gap_test.lock() = Some(Box::new(f));
@@ -484,9 +487,7 @@ impl Downloads {
     pub(super) fn save_side(&self, id: &str, ticket: u64, side: &Sidecar, path: &Path) -> bool {
         let Ok(staged) = side.stage(path) else { return false };
         #[cfg(test)]
-        if let Some(gap) = self.side_gap_test.lock().take() {
-            gap();
-        }
+        self.restart_gap();
         let guard = self.inner.lock();
         let current = guard.records.contains_key(id) && guard.live.get(id).map_or(0, |l| l.side_epoch) == ticket;
         current && staged.commit().is_ok()
