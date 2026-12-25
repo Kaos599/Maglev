@@ -24,6 +24,7 @@ SLOW, VERY_SLOW = 16.7, 50.0  # ms: a frame over these missed one refresh at 60 
 GAP = 1.0  # s without a frame that ends the burst a tap started; longer than half a cursor blink
 MIN_ROUNDS_FOR_A_VERDICT = 3
 TABS = ('Search', 'Browser', 'Feeds', 'Assistant', 'Settings', 'Transfers')
+FILES_ON_PAGE = (300, 1000)
 PAGES = ('Appearance', 'Notifications', 'Adding and finishing', 'Storage')
 FIELD = re.compile('^(Link|Paste a link)$')
 
@@ -55,6 +56,26 @@ def parse_framestats(text):
         if not flags & 8 and 0 < start < end < 2 ** 62:
             frames[start] = end
     return sorted(frames.items())
+
+
+def first_frames(text):
+    """The first frame each window holds in the same text, as {(window name, which one of that name): completed}. A sheet
+    is a window of its own, so the first frame of a window that was not there before is the sheet coming on screen."""
+    firsts, seen, name, block, inside = {}, {}, '', [], False
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith('Window:'):
+            name = line[len('Window:'):].strip()
+        if line == '---PROFILEDATA---':
+            if inside:
+                nth = seen[name] = seen.get(name, -1) + 1
+                got = parse_framestats('\n'.join(['---PROFILEDATA---'] + block + ['---PROFILEDATA---']))
+                if got:
+                    firsts[(name, nth)] = min(end for _, end in got)
+            inside, block = not inside, []
+        elif inside:
+            block.append(line)
+    return firsts
 
 
 def frame_numbers(frames):
@@ -135,7 +156,7 @@ class Job:
 
 class Shaped:
     def __init__(self, port, host, bind='127.0.0.1'):
-        self.jobs = {}
+        self.jobs, self.pages = {}, {}
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -171,6 +192,8 @@ class Shaped:
 
     def answer(self, h, head):
         parts = h.path.partition('?')[0].split('/')
+        if h.path in self.pages:
+            return self.send(h, 200, [('Content-Type', 'text/html; charset=utf-8')], self.pages[h.path], head)
         job = self.jobs.get(parts[2]) if len(parts) == 4 and parts[1] == 's' else None
         try:
             if not job:
@@ -378,9 +401,13 @@ def size_of(p):
     return tuple(int(n) for n in re.search(r'(\d+)x(\d+)', p.sh('wm size')).groups())
 
 
-def read_frames(p, frames):
+def read_frames(p, frames, windows=None):
     """Adds what gfxinfo holds now to frames. It keeps only the last 120 frames of a window, so it is read several times."""
-    frames.update(parse_framestats(p.sh('dumpsys gfxinfo %s framestats' % PKG)))
+    text = p.sh('dumpsys gfxinfo %s framestats' % PKG)
+    frames.update(parse_framestats(text))
+    if windows is not None:
+        for key, end in first_frames(text).items():
+            windows[key] = min(end, windows.get(key, end))
 
 
 def clock_then(p, command):
@@ -390,7 +417,7 @@ def clock_then(p, command):
     return parse_clock(before), after
 
 
-def measure(p, command, least=2.0, most=15.0):
+def measure(p, command, least=2.0, most=15.0, windows=None):
     """Resets the frame counts, runs command (a tap, a swipe) and reads frames until the screen has been still. Gives
     the frames, the clock before the command, and whether the screen was still changing when the time ran out."""
     p.sh('dumpsys gfxinfo %s reset' % PKG)
@@ -399,7 +426,7 @@ def measure(p, command, least=2.0, most=15.0):
     while True:
         time.sleep(1.2)
         had = len(frames)
-        read_frames(p, frames)
+        read_frames(p, frames, windows)
         waited = time.monotonic() - began
         if waited >= least and len(frames) == had:
             return sorted(frames.items()), t0, False
@@ -531,6 +558,56 @@ def tap_pages(p, res):
     add_totals(res, 'all Settings page taps', taps)
 
 
+def files_page(server, count):
+    """A page that links to count files of every kind. Their address is on the emulator's own network, where Maglev asks
+    for no size and loads no picture, so this times the list alone."""
+    path = '/files-%d.html' % count
+    kinds = ('jpg', 'mp4', 'pdf', 'zip', 'mp3')
+    links = ''.join('<p><a href="/f/lane-file-%04d.%s">file %d</a></p>' % (n, kinds[n % len(kinds)], n) for n in range(count))
+    server.pages[path] = ('<!doctype html><title>Lane files</title>' + links).encode()
+    return server.base + path
+
+
+def open_files_list(p, res, server):
+    """The Found list on pages with many files: the first time on a page and again, from the tap to its first frame. The
+    title and the first rows are drawn together, so that frame has them. One page lists 500 files at most."""
+    for count in FILES_ON_PAGE:
+        restart(p)
+        time.sleep(3)
+        p.open_page(files_page(server, count), 100)
+        found = lambda: len(((p.state() or {}).get('browser') or {}).get('found') or [])
+        # Later files must not come in while the list opens: that is another cost.
+        last = [0]
+
+        def still():
+            last.append(found())
+            return last[-1] == last[-2]
+        p.wait(still, 60, 'the last file of the page', every=3)
+        res.note('page with %d files: %d in the list' % (count, last[-1]))
+        for turn in range(4):
+            which = 'first opening' if turn == 0 else 'later opening'
+            label = p.files_button()
+            node = p.find(re.compile('^%s$' % re.escape(label)))
+            if not node:
+                raise Failed('the button of the Found list can not be read')
+            before = first_frames(p.sh('dumpsys gfxinfo %s framestats' % PKG))
+            windows = {}
+            frames, t0, changing = measure(p, 'input tap %d %d' % node.middle, windows=windows)
+            if not p.listed_files():
+                raise Failed('the Found list shows no row after the tap')
+            what = 'Found list, %d files, %s' % (count, which)
+            add_tap(res, what, frames, t0, changing)
+            new = [end for key, end in windows.items() if key not in before and t0 and end > t0]
+            if new:
+                res.add(what + ': tap to first rows', round((min(new) - t0) / 1e6), 'ms')
+            else:
+                res.note('%s: this Android names no window for the list, so there is no time for its first rows' % what)
+            if res.round == 0 and turn == 0:
+                p.shot('%s found list %d' % (res.build, count))
+            p.sh('input keyevent KEYCODE_BACK')
+            time.sleep(2)
+
+
 def add_batch(p, urls, paused=False):
     # The debug action takes 8,000 characters of arguments: about 100 links.
     for at in range(0, len(urls), 100):
@@ -625,6 +702,7 @@ def ui_session(p, res, server):
     attempt(p, res, 'cold start', cold_start, 'cold start, empty list', 3)
     attempt(p, res, 'tabs', tap_tabs)
     attempt(p, res, 'Settings pages', tap_pages)
+    attempt(p, res, 'opening the Found list', open_files_list, server)
     places = {}
     attempt(p, res, 'finding the link fields', lambda p, res: places.update(field_places(p)))
     try:
