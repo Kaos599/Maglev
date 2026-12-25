@@ -628,6 +628,38 @@ impl Client {
 
     // ---- adding -------------------------------------------------------------------------------------------
 
+    /// The copy whose id the job knows, or `None` once the service says that id is gone. A lookup by hash can miss it on
+    /// two services: Real-Debrid's list is read three pages deep, and AllDebrid's may lack hashes. The others list
+    /// every hash, and answer `None` here.
+    pub async fn known_copy(&self, svc: Service, key: &Token, id: &str) -> Result<Option<Copy>, DebridError> {
+        let found = match svc {
+            Service::RealDebrid => self.rd_info(key, id).await.map(|t| {
+                let ready = realdebrid::phase_of(&t.status) == realdebrid::Phase::Ready;
+                Copy { id: t.id, ready, name: t.name, size: t.size }
+            }),
+            Service::AllDebrid => {
+                let Ok(n) = id.parse::<i64>() else { return Ok(None) };
+                let reply = self.call(&alldebrid::status_one(key.expose(), n)).await?;
+                match alldebrid::parse_status_one(&reply) {
+                    Ok(m) if m.id != n => Err(DebridError::unreadable(svc, Some(reply.status))),
+                    Ok(m) => Ok(Copy {
+                        id: m.id.to_string(),
+                        ready: matches!(m.phase, alldebrid::MagnetPhase::Ready),
+                        name: m.name,
+                        size: m.size,
+                    }),
+                    Err(e) => Err(e),
+                }
+            }
+            _ => return Ok(None),
+        };
+        match found {
+            Ok(c) => Ok(Some(c)),
+            Err(e) if e.code == DebridCode::Gone => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
     /// The service answered an add with `said`: it has the torrent already. When its list doesn't show it (yet), `said`
     /// itself goes back, so the job knows the torrent is there and keeps looking.
     async fn existing_copy(&self, svc: Service, key: &Token, hash: &str, said: DebridError) -> Result<AddOutcome, DebridError> {

@@ -1598,9 +1598,17 @@ impl DebridJobs {
             }
         }
         // A job that sent an add without saving the answer, one that comes back from "Sign in again" with an id, and
-        // a job that has not looked yet: look the copy up by hash first.
+        // a job that has not looked yet: look the copy up first, by the id it knows and then by hash.
         if job.sent || job.service_id.is_some() || !job.looked_up {
-            match self.client.find_copy(svc, &tok, &job.infohash).await {
+            let known = match &job.service_id {
+                Some(id) => self.client.known_copy(svc, &tok, id).await,
+                None => Ok(None),
+            };
+            let found = match known {
+                Ok(None) => self.client.find_copy(svc, &tok, &job.infohash).await,
+                other => other,
+            };
+            match found {
                 Ok(found) => {
                     self.ok_call(&job.id, &tok);
                     let copy = found.map(|c| Found { service_id: c.id, ready: c.ready });
@@ -7152,6 +7160,42 @@ mod tests {
             assert_eq!(r.jobs.retry(&id).unwrap_err().code, ErrorCode::InvalidState);
             assert_eq!(only_job(&r).phase, Phase::Failed);
         }
+    }
+
+    // A copy past the pages Maglev reads, or listed without its hash, is still there: no second one, and it stays
+    // Maglev's to remove.
+    #[tokio::test]
+    async fn try_again_asks_about_the_copy_it_knows_before_it_looks_by_hash() {
+        let failed = |svc: Service| {
+            let r = rig("try-again-known");
+            r.jobs.set_token(svc, KEY);
+            let id = r.jobs.add(MAGNET, svc, AddOptions { approved: true, ..AddOptions::default() }, 100).unwrap();
+            r.jobs.with(&id, |j, _| {
+                j.phase = Phase::Failed;
+                j.looked_up = true;
+                j.service_id = Some("77".into());
+                j.added_by_maglev = true;
+                j.error = Some(JobError { code: "DEBRID_UNKNOWN".into(), message: "m".into(), http_status: None, service_code: None });
+            });
+            r.jobs.retry(&id).unwrap();
+            r
+        };
+        for svc in [Service::RealDebrid, Service::AllDebrid] {
+            let r = failed(svc);
+            r.net.on("realdebrid.info", r#"{"id":"77","filename":"movie","status":"downloading","files":[],"links":[]}"#);
+            r.net.on("alldebrid.magnet_status", AD_NO_HASH);
+            ticks(&r, 1).await;
+            let j = only_job(&r);
+            assert_eq!((j.phase, j.service_id.as_deref(), j.added_by_maglev), (Phase::Cloud, Some("77"), true), "{svc:?}");
+            assert_eq!(r.net.log.lock().len(), 1, "{svc:?}");
+        }
+        // Deleted there: the lookup by hash decides, and another create is right.
+        let r = failed(Service::RealDebrid);
+        rd_reply(&r, "realdebrid.info", 404, r#"{"error":"unknown_ressource","error_code":7}"#);
+        rd_reply(&r, "realdebrid.torrents", 204, "");
+        ticks(&r, 1).await;
+        let j = only_job(&r);
+        assert_eq!((j.phase, j.service_id, r.net.count("realdebrid.torrents")), (Phase::Adding, None, 1));
     }
 
     // H6: a lookup that is refused while an add may be on its way must not clear `sent`.

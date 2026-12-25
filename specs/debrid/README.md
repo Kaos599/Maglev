@@ -793,15 +793,17 @@ When it is not set, a full account and a used download allowance are definite an
 resendsQuota looked the copy up after a used allowance and sent the create again every
 minute. TryAgain is `Event::TryAgain` on a job that failed with `DEBRID_UNKNOWN`. The service can
 have the torrent after all, so the job looks it up by hash before it sends anything.
-sendsAgain skipped that lookup. Premiumize can't look a torrent up, so there the job
+A job that knows its copy's id asks for that first (`Client::known_copy`), since a list
+can miss it. sendsAgain skipped that lookup. Premiumize can't look a torrent up, so there the job
 stays failed and the app offers no Try again. See
 a_create_refused_with_an_unknown_code_ends_after_three_tries,
 an_unknown_answer_is_counted_until_there_is_a_copy,
 a_torrent_the_service_already_has_is_never_given_up,
 a_queued_torrent_survives_a_full_account_and_unknown_answers,
 a_torrent_the_service_has_is_remembered_until_there_is_a_copy,
-a_create_refused_for_a_used_allowance_stops_at_once and
-try_again_after_an_unknown_answer_looks_the_copy_up_first.
+a_create_refused_for_a_used_allowance_stops_at_once,
+try_again_after_an_unknown_answer_looks_the_copy_up_first and
+try_again_asks_about_the_copy_it_knows_before_it_looks_by_hash.
 
 WaitingLink covers a file that waits for a fresh link it can't use yet. Ask is
 `DebridJobs::step_links`, which reads the network rule (`Host::network_blocked`) before
