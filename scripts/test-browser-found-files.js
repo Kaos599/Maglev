@@ -543,6 +543,13 @@ async function main() {
           check(world + ' a disguised main playlist needs no second read', masked1.calls.length === 1 && said(masked1).length === (own ? 1 : 0));
           const flood = await masked(world, [], typed(...Array.from({ length: 30 }, (_, i) => 'x' + i)), () => piece);
           check(world + ' reads eight playlists of a page at most', flood.calls.length === (own ? 8 : 0) && !said(flood).length);
+          const later = await masked(world, typed(...Array.from({ length: 10 }, (_, i) => 'x' + i)), [txt], url => (url === txt[0] ? master : piece));
+          check(world + ' reading playlists for names leaves the room for disguised ones', later.hits.some(m => m.u === txt[0]) && later.calls.length === (own ? 9 : 1), later.calls.length);
+          const reload = (name, n) => name + (name.includes('?') ? '&' : '?') + '_HLS_msn=' + (270 + n) + '&_HLS_part=' + n;
+          const live = await masked(world, typed('list?id=5', ...[1, 2, 3].map(n => reload('hi.m3u8?t=1', n)), ...[1, 2, 3].map(n => reload('other.m3u8', n))), [], body);
+          check(world + ' the reloads of a low-latency playlist are read once, and not at all when it was named', live.calls.length === (own ? 2 : 0), live.calls.map(c => c.url).join(' '));
+          const single = await masked(world, typed(reload('hi.m3u8', 1), reload('hi.m3u8', 2)), [], body);
+          check(world + ' a low-latency playlist alone is not read', !single.calls.length);
           const long = Array.from({ length: 60 }, (_, i) => '#EXT-X-STREAM-INF:BANDWIDTH=9\nq' + i + '.m3u8?t=' + 'x'.repeat(400) + '\n').join('');
           const many = await masked(world, typed('list?id=5', 'hi.m3u8'), [], url => (url.endsWith('list?id=5') ? '#EXTM3U\n' + long : piece));
           check(world + ' a long list of names is sent in parts the app accepts', !own || (said(many).length > 1 && said(many).flatMap(m => m.l).length === 60 && said(many).every(m => JSON.stringify(m).length <= 8192)));

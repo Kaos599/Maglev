@@ -794,7 +794,8 @@ object StreamSniff {
     var routeStart = null, styles = 0, pages = 0, xmls = 0;
     // Media a page plays from an element the scan cannot reach (never added to the page, or inside a web component).
     // Which playlists belong together is written in the main one only: the order a page asks for them in proves nothing.
-    var lists = [], listed = {}, total = 0, named = {}, reading = false;
+    // Reads for that have eight places of their own, or a live player's many playlists would use up those of `reserved`.
+    var lists = [], listed = {}, total = 0, named = {}, reading = false, nameReads = 0;
     var NOT_FILE = /\.(?:ts|m3u8|mpd|jpe?g|png|gif|webp|avif|svg)$/i;
     var MEDIA = /\.(?:mp4|m4v|webm|mkv|mov|avi|mp3|m4a|aac|flac|ogg|opus|wav)$/i;
     var played = {}, loads = 0, files = 0;
@@ -859,10 +860,17 @@ object StreamSniff {
       return url.protocol !== 'https:' || url.port || url.username || url.password ||
         !/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(url.hostname) || /\.(?:localhost|local|internal|lan|home|arpa)$/i.test(url.hostname) ? null : url;
     }
+    /** The address a playlist is known by: without the directives a low-latency player adds to every reload. */
+    function plain(u){
+      var at = u.indexOf('?');
+      if (at < 0) return u;
+      var kept = u.slice(at + 1).split('&').filter(function(p){ return !/^_HLS_(?:msn|part|skip)(?:=|$)/i.test(p); });
+      return u.slice(0, at) + (kept.length ? '?' + kept.join('&') : '');
+    }
     /** Only Maglev's own world reads playlists for what they name. What the page's world sends, the page could have made up. */
     function track(u){
-      if (!playing || listed[u] || total >= $MAX_PER_FRAME) return;
-      listed[u] = true;
+      if (!playing || listed[plain(u)] || total >= $MAX_PER_FRAME) return;
+      listed[plain(u)] = true;
       total++;
       if (publicUrl(u)) lists.push(u);
       read();
@@ -873,11 +881,11 @@ object StreamSniff {
      */
     function read(){
       if (!inspect || reading || total < 2 || typeof AbortController !== 'function' || typeof fetch !== 'function' || typeof TextDecoder !== 'function') return;
-      while (lists.length && reserved < 8 && probes < $MAX_PROBES) {
+      while (lists.length && nameReads < 8 && probes < $MAX_PROBES) {
         var u = lists.shift();
-        if (named[u]) continue;
+        if (named[plain(u)]) continue;
         seen[u] = 1;
-        reserved++;
+        nameReads++;
         probes++;
         reading = true;
         queue.push({ url: u, body: true, list: true });
@@ -927,7 +935,7 @@ object StreamSniff {
       // The app refuses a message over MAX_MESSAGE_CHARS, and one address alone can take a quarter of that.
       var part = [], base = stringify.call(J, u).length + 100, size = base;
       found.forEach(function(url){
-        named[url] = true;
+        named[plain(url)] = true;
         var room = stringify.call(J, url).length + 1;
         if (part.length && size + room > $MAX_PLAYING_CHARS) {
           send({ t: 'l', n: generation, u: u, l: part });
@@ -1095,8 +1103,8 @@ object StreamSniff {
             var t = manifest(body);
             // What it names is in the same text, unless the check ended too early to have all of it.
             if (t === 'application/vnd.apple.mpegurl' && body.whole) {
-              if (!listed[u]) total++;
-              listed[u] = true;
+              if (!listed[plain(u)]) total++;
+              listed[plain(u)] = true;
               names(u, body, generation);
             }
             return t;
@@ -1217,7 +1225,7 @@ object StreamSniff {
       lists = [];
       listed = {};
       named = {};
-      total = 0;
+      total = nameReads = 0;
       reading = false;
       blobSent = false;
       earlyBlob = false;
