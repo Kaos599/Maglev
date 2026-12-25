@@ -4,8 +4,8 @@
 CONSTANT Design
 VARIABLES pc, card, home,
     same,    \* the file still has the number the row saved: a card that is put back can change it
-    record,  \* "zero" and "held": the row's saved position; "none": the server can't go on, so none was made
-    whole,   \* every byte of the row's own file is in
+    record,  \* "zero" and "held": the row's saved position; "none": a design that makes none for a server without ranges
+    whole,   \* every byte of the row's own file is in, saved in the record or not
     facts, recFacts,  \* the address, ETag and length the row has, and the ones its record was saved with
     handle,  \* the file that is open for writing
     taken,   \* another app has used its one turn
@@ -14,12 +14,12 @@ vars == <<pc, card, home, same, record, whole, facts, recFacts, handle, taken, h
 
 Init ==
     /\ pc = "idle" /\ card = "in" /\ home = "own" /\ same = TRUE
-    /\ record \in {"none", "zero", "held"} /\ whole \in BOOLEAN /\ (whole => record # "zero")
+    /\ record \in (IF Design = "no-record" THEN {"none"} ELSE {"zero", "held"}) /\ whole \in BOOLEAN
     /\ facts = "old" /\ recFacts = "old" /\ handle = "none" /\ taken = FALSE
     /\ hurt = FALSE /\ again = FALSE /\ name = "first"
 
-\* What the row's own file can be known by: its number, or the bytes before a position that the record describes.
-Known == same \/ (record = "held" /\ recFacts = facts)
+\* What the row's own file can be known by, beside a record that fits the row: its number, or the bytes before a position.
+Known == record # "none" /\ recFacts = facts /\ (same \/ record = "held")
 Whose ==
     IF card = "out" THEN (IF Design = "blind-card" THEN "nobody" ELSE "cannot-tell")
     ELSE IF home = "none" THEN "nobody"
@@ -50,14 +50,15 @@ Probe ==
 Claim ==
     /\ pc = "idle" /\ Whose # "cannot-tell"
     /\ LET w == Whose IN
-       /\ pc' = CASE w = "own" /\ whole /\ home = "own" /\ Design # "again" -> "finished" [] OTHER -> "claimed"
+       /\ pc' = (IF w = "own" /\ whole /\ record = "held" /\ Design # "again" THEN "finished" ELSE "claimed")
+       /\ again' = (again \/ (w = "own" /\ whole /\ record = "held" /\ pc' = "claimed"))
        /\ name' = IF w = "not-own" THEN "free" ELSE name
        /\ home' = IF w = "not-own" THEN "none" ELSE home
-       /\ record' = IF w \in {"own"} THEN record ELSE "zero"
+       /\ record' = IF w = "own" \/ Design = "no-record" THEN record ELSE "zero"
        /\ whole' = (w = "own" /\ whole)
        /\ recFacts' = IF w = "own" THEN recFacts ELSE facts
        /\ same' = (w # "own" \/ same)
-    /\ UNCHANGED <<card, facts, handle, taken, hurt, again>>
+    /\ UNCHANGED <<card, facts, handle, taken, hurt>>
 
 \* open_download_part looks once more, and later steps work on the open file, never on the name.
 Open ==
@@ -69,24 +70,30 @@ OpenRefused == pc = "claimed" /\ Whose = "not-own" /\ pc' = "idle"
 \* start_from_zero, then set_len: only for a start from 0.
 Empty ==
     /\ pc = "open" /\ record # "held"
-    /\ hurt' = (hurt \/ handle = "foreign") /\ again' = (again \/ (whole /\ handle = "own"))
+    /\ hurt' = (hurt \/ handle = "foreign")
     /\ whole' = FALSE /\ pc' = "writing"
-    /\ UNCHANGED <<card, home, same, record, facts, recFacts, handle, taken, name>>
-Write == pc \in {"open", "writing"} /\ (pc = "open" => record = "held") /\ whole' = TRUE /\ pc' = "idle" /\ handle' = "none"
-    /\ hurt' = (hurt \/ handle = "foreign") /\ record' = (IF record = "none" THEN "none" ELSE "held") /\ recFacts' = facts
-    /\ UNCHANGED <<card, home, same, facts, taken, again, name>>
+    /\ UNCHANGED <<card, home, same, record, facts, recFacts, handle, taken, again, name>>
+Write == pc \in {"open", "writing"} /\ (pc = "open" => record = "held") /\ whole' = TRUE /\ pc' = "full"
+    /\ hurt' = (hurt \/ handle = "foreign")
+    /\ UNCHANGED <<card, home, same, record, facts, recFacts, handle, taken, again, name>>
+\* finish: the record says that every byte is in before the file moves. It describes only the file that was opened.
+Record == pc = "full" /\ pc' = "idle" /\ handle' = "none"
+    /\ record' = (IF record # "none" /\ same THEN "held" ELSE record) /\ recFacts' = (IF same THEN facts ELSE recFacts)
+    /\ UNCHANGED <<card, home, same, whole, facts, taken, hurt, again, name>>
 
-\* Remove with its files: only a file that is known is deleted.
+\* Remove with its files, and Start over: only a file that is known is deleted.
 Remove == pc = "idle" /\ pc' = "removed"
     /\ home' = (IF Whose = "own" THEN "none" ELSE home) /\ hurt' = (hurt \/ (Whose = "own" /\ home = "foreign"))
     /\ UNCHANGED <<card, same, record, whole, facts, recFacts, handle, taken, again, name>>
 
-Next == CardOut \/ CardIn \/ Kill \/ Swap \/ Probe \/ Claim \/ Open \/ OpenRefused \/ Empty \/ Write \/ Remove \/ UNCHANGED vars
+Next == CardOut \/ CardIn \/ Kill \/ Swap \/ Probe \/ Claim \/ Open \/ OpenRefused \/ Empty \/ Write \/ Record \/ Remove \/ UNCHANGED vars
 Spec == Init /\ [][Next]_vars
 
 NeverHurt == ~hurt
 \* A file that is all there and known is never downloaded a second time.
 NeverTwice == ~again
+\* The untouched part of a download goes with it.
+NothingLeft == [][(Remove /\ card = "in" /\ home = "own" /\ same) => home' = "none"]_vars
 \* With the card out nothing about the row changes, so the file is known again when the card is back.
 WaitsUnchanged == [][card = "out" => UNCHANGED <<facts, recFacts, record, name>>]_vars
 RecordFollows == (home = "own" /\ record = "held" /\ card = "in" /\ ~taken) => recFacts = facts

@@ -46,7 +46,7 @@ Init == /\ action \in {"keep", "refresh"} \cup Resumes
 Substitute == /\ phase # "done" /\ side \in {"own","free","ahead"}
               /\ side' \in IF action \in Resumes THEN {"foreign","twin","edited","retired","gone"} ELSE {"foreign"}
               /\ UNCHANGED <<action, phase, outcome>>
-\* A new name, taken only while free, with the download at 0 (start_kept_copy, restart_if_kept_files_gone).
+\* A new name, taken only while free, with the download at 0 (start_kept_copy, claim_part).
 Numbers == action = "keep" \/ side = "gone"
 Restart == /\ phase = "paused" /\ phase' = "restored"
            /\ outcome' = IF ~Owned /\ (Design = "adopt" \/ Accept) THEN "adopted" ELSE outcome

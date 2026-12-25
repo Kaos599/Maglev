@@ -204,22 +204,46 @@ The model assumes that the temporary directory is private during publication.
 Start over retires a verified part through a new recovery directory. A part is verified by its device
 and inode and by the row's own record beside it: storage gives a deleted file's number to the next new
 file, so the number alone proves nothing (publicationNumberOnly). With the record gone, the part is
-neither deleted nor written over (`has_record`, `lost_its_record`) and the download takes a free name.
-A server that can't go on from the middle never gets a record, and the row remembers that (`unrecorded`):
-if the server can later, the part is not taken for one whose record is gone. A resume from such a server
-still empties its own part by number alone, since every pause would otherwise leave a part behind. Start
-over leaves that part where it is, visible but not in the list. A substituted part is left in place, and the next writer reserves another name. Unidentified
-legacy entries and matching old checkpoints are retained in recovery directories.
+neither deleted nor written over (`whose`) and the download takes a free name.
+Every part gets a record before its first byte, also from a server that can't go on from the middle: without one, Start
+over and Remove had nothing to know the old part by and left it on the phone (WhoseNoRecord). A resume from such a server
+empties its own part. The record says that every byte is in before the finish begins, so Maglev closed at any step of it
+goes on with the finish. A substituted part, and one of an older version with nothing to know it by, is left in place, and
+the next writer takes another name.
 If a substitution occurs during retirement, the displaced entry is restored
 without replacement where supported, or retained for recovery if its name is
-occupied. A changed recorded identity after a remount requires removing the row
-without deleting its files and adding it again.
+occupied. A part that a remount gave another number is known by the bytes its record describes.
 
-A kept copy goes on only from a record that carries its own stamp. A record still at 0 is enough: the
-bytes counted in memory were never saved, so it goes on from 0. A link check can end at another mirror
-or find another file, and then the record no longer fits the row. `before_new_facts` compares them while
-they still fit: the same file keeps its record under the link the person gave, and another file starts
-the download over.
+### Whose file it is
+
+`whose` in `driver/publication.rs` is the only place that answers this, and Whose.tla is its model. One step is one
+lock. Between any two of them Maglev can be closed, the card can go or come back with new file numbers, and another app
+can put a file at the part's name.
+
+| Answer | When | What the download does |
+| --- | --- | --- |
+| Own | The file still has the saved number beside a record that fits, or the bytes before the record's positions are the ones the record describes (`Sidecar.tail`) | goes on from the record; a whole file is only finished |
+| NotOwn | Any other file, also one of the right length or beside a record at 0 | leaves it alone and takes a free name |
+| Nobody | No file | starts one, created exclusively |
+| CannotTell | The card is out, or storage doesn't answer | changes nothing in the list or the record and waits; Try again works later |
+
+| Action | Code |
+| --- | --- |
+| Probe | `before_new_facts`: a link that was checked again gives a new address or ETag only after the record was saved with it |
+| Claim | `claim_part`: Resume and every start of a transfer |
+| Open, OpenRefused | `open_download_part` looks again; from then on the open file is used and never the name |
+| Empty, Write, Record | `start_from_zero`, `restart_whole`, the transfer and `finish` |
+| Remove | `delete_files`, `reset_partial` and `delete_partial` |
+
+Rejected: length as proof (WhoseLength empties or deletes a foreign file), a card that is out read as no file
+(WhoseBlindCard), no record for a server without ranges (WhoseNoRecord), going on after a record that wasn't saved
+(WhoseIgnoreSave), and a second download of a whole file (WhoseAgain). `OwnPart` can only be made by `whose`. A part is
+opened for writing, and deleted by Start over or Remove, through it alone. The finish (`publish_part`) and a Continue that
+was cut short (`own_leftover`) compare the file's own number at the moment of the move or the delete.
+
+Not covered: another app's file that gets the number of a part deleted while its record was still at 0, stream parts,
+which have no saved number, and rows and records of versions before the number or the sum was saved. Those go by the
+record, and an older part is copied before anything is written.
 
 Device and inode identity can be reused and cannot detect in-place modification.
 Legacy checkpoint migration cannot distinguish a substitution predating migration.
@@ -233,13 +257,12 @@ can restore a missing part or accept its migrated copy. FinalRecovery covers
 a stop during the rename-only handoff. The engine restores the captured part
 to an empty name before loading progress. A card that drops out during the handoff (CardOut)
 leaves the whole file captured with Maglev still running, so TryAgain settles it the same way
-(`settle_cut_finish`): in `resume`, in `retry_as` before the link is checked again, and before a
-transfer goes on. A file it recognises goes back to the part's name, or to a free name when another file
-has that one, and is finished without a second download. The folder is named after the part's saved
+(`find`): in `resume`, when the link is checked again, and before a transfer goes on. A file it recognises goes back to
+the part's name, or straight to its final name when another file has that one, and is finished without a second download. The folder is named after the part's saved
 identity, which a new part replaces, so no row starts over while the folder is in use:
 FinalRecoveryStartOver downloads everything again and breaks NeverTwice.
 
-A card that is put back can give the file another inode, and a server without ranges leaves no record.
+A card that is put back can give the file another inode, and the saved record can be deleted.
 `known` turns false then: nothing shows whose file it is. It is never deleted or written over. It
 moves to a visible free name (`set_aside_final_part`), and the download starts again under another one.
 Leaving it where it is, FinalRecoveryStuck, makes every Try again fail and breaks TryAgainEnds. Remove
@@ -247,9 +270,8 @@ deletes only a file it recognises and shows any other; forgetting the folder, Fi
 breaks NothingHidden. All of this assumes that storage answers: with the card out nothing moves,
 and Remove can't reach the folder.
 
-TryAgain is one step in the model and several in the code. `resume` takes the list's lock once to settle
-the finish, once to start over if the files are gone, and once for the safety check. A file can change
-between them. Each looks at the disk again, and the transfer repeats all three before it opens a part.
+TryAgain is `claim_part`, one lock from the first look to the new name. A file can still change before the transfer opens
+the part, which looks again (Whose.tla).
 
 For a stream without a recorded identity it rechecks the opened part before a direct exclusive rename. A
 substitution between that check and rename remains possible on that path.

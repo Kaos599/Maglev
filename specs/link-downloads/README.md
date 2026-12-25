@@ -96,11 +96,11 @@ A download writes to a part file and takes its final name at the end. Two things
 
 | Action | Code |
 |---|---|
-| `Resume` | `driver/publication.rs` `resume_identity_matches`, `open_download_part` (`adopt`) |
+| `Resume` | `driver/publication.rs` `claim_part`, `open_download_part` (`whose`) |
 | `StartOver` | `driver/actions.rs` `reset_partial` |
 | `Reserve`, `Check`, `Move` | `native/maglev-core/src/moves.rs` `reserve_and_rename` |
 | `Numbered` | `driver/files.rs` `finish_files_with` |
-| `Die` | `driver/files.rs` `recover_final_part` at the next start, and before a transfer goes on (`settle_cut_finish` in `driver/transfer.rs`) |
+| `Die` | `driver/files.rs` `recover_final_part` at the next start, and before a transfer goes on (`claim_part` in `driver/publication.rs`) |
 
 ## States
 
