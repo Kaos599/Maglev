@@ -767,7 +767,38 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeScanFileHealth(
     mut env: JNIEnv,
     _class: JClass,
 ) -> jstring {
-    let out = guarded(|| with_engine(|e| result_envelope(e.scan_file_health_now())));
+    let out = guarded(|| with_engine(|e| {
+        e.settle_move_ons();
+        result_envelope(e.scan_file_health_now())
+    }));
+    reply(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeCheckSaved(
+    mut env: JNIEnv,
+    _class: JClass,
+    id: JString,
+    folder: JString,
+) -> jstring {
+    let out = match (read_str(&mut env, &id), read_str(&mut env, &folder)) {
+        (Some(id), Some(folder)) => guarded(|| with_engine(|e| result_envelope(e.check_saved(&id, &folder)))),
+        _ => bad_argument(),
+    };
+    reply(&mut env, &out)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeShareFromSaved(
+    mut env: JNIEnv,
+    _class: JClass,
+    id: JString,
+    folder: JString,
+) -> jstring {
+    let out = match (read_str(&mut env, &id), read_str(&mut env, &folder)) {
+        (Some(id), Some(folder)) => guarded(|| with_engine(|e| result_envelope(e.share_from_saved(&id, &folder)))),
+        _ => bad_argument(),
+    };
     reply(&mut env, &out)
 }
 

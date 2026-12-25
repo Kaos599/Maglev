@@ -86,6 +86,7 @@ mod tick;
 mod health;
 mod gate;
 mod takeover;
+mod move_on;
 
 pub use takeover::{ProviderIo, TakeoverEnd};
 
@@ -572,6 +573,10 @@ pub struct MaglevEngine {
     filehealth: Mutex<HealthStore>,
     /// True while a file health scan runs, so scans never overlap.
     scanning: AtomicBool,
+    /// Saved copies read back since the start, by torrent (see `move_on`).
+    saved_reads: Mutex<HashMap<String, move_on::SavedRead>>,
+    /// True while a thread goes on with what a stop left of moving on.
+    settling: AtomicBool,
     /// Downloads from http(s) links, persisted in `maglev-downloads.json`.
     downloads: Arc<Downloads>,
     /// Torrents sent to a debrid service, persisted in `maglev-debrid.json`.
@@ -1105,6 +1110,8 @@ impl MaglevEngine {
             .filter(|(_, row)| row.host_ticket.is_some())
             .filter_map(|(id, _)| Id20::from_str(id).ok())
             .collect();
+        // Before any look at the files: a torrent that was moving on is put back where its files are whole.
+        move_on::recover(&session_dir);
         // A folder Android no longer lets Maglev write in: its files can look gone, so these torrents wait before the
         // check for deleted files and are not counted by it. Kotlin lets them go once the folder works again.
         let waiting = waiting_for_folder(&session_dir, crate::folder_access::must_wait);
@@ -1319,6 +1326,8 @@ impl MaglevEngine {
             resolves: Arc::new(ResolveRegistry::new()),
             filehealth: Mutex::new(filehealth),
             scanning: AtomicBool::new(false),
+            saved_reads: Mutex::new(HashMap::new()),
+            settling: AtomicBool::new(false),
             downloads,
             debrid,
             debrid_signin: SignIn::new(debrid_client),
@@ -1346,6 +1355,7 @@ impl MaglevEngine {
         }
         // Apply queue and governance rules once before the first list call.
         let _ = engine.run(OP_TIMEOUT, engine.tick());
+        engine.settle_move_ons();
         Ok(engine)
     }
 

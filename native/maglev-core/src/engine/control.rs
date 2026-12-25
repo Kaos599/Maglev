@@ -543,7 +543,7 @@ impl MaglevEngine {
         }
     }
 
-    fn readd_options(
+    pub(super) fn readd_options(
         bytes: &[u8], only_files: Option<Vec<usize>>, folder: String, recheck_key: Option<String>,
         private_discovery: bool,
     ) -> AddTorrentOptions {
@@ -561,7 +561,7 @@ impl MaglevEngine {
         }
     }
 
-    fn apply_readd_settings(&self, id: &str, h: &Handle20) {
+    pub(super) fn apply_readd_settings(&self, id: &str, h: &Handle20) {
         self.apply_saved_order(id, h);
         self.apply_saved_limits(id, h);
         self.apply_no_seed(id, h);
@@ -629,6 +629,10 @@ impl MaglevEngine {
         asked: bool,
     ) -> Result<(), EngineError> {
         self.reject_if_moving(id)?;
+        // Its first copy is still there. A check that finds the saved copy changed would download over it.
+        if folder.is_none() && super::move_on::has_note(&self.session_dir, id) {
+            return Err(membership_busy());
+        }
         let bytes = h
             .with_metadata(|m| m.torrent_bytes.clone())
             .map_err(|_| EngineError::internal("This torrent has no info to check yet"))?;
@@ -836,6 +840,7 @@ impl MaglevEngine {
                     })
             })??;
         }
+        self.forget_move_on(&id, delete_files);
         let in_meta = self.meta.lock().remove(&id).is_some();
         let _ = std::fs::remove_file(held_torrent_path(&self.session_dir, &id));
         self.forget_take_over(&id);

@@ -2105,7 +2105,7 @@ fn the_test_sha1_matches_the_known_answer() {
 }
 
 /// Three files of one piece each (16 KiB), named `a.bin`, `b.bin`, `c.bin`, in a torrent called `Show`.
-fn three_file_torrent(pieces: &[Vec<u8>; 3]) -> Vec<u8> {
+pub(super) fn three_file_torrent(pieces: &[Vec<u8>; 3]) -> Vec<u8> {
     let mut t = b"d4:infod5:filesl".to_vec();
     for name in ["a.bin", "b.bin", "c.bin"] {
         t.extend_from_slice(format!("d6:lengthi16384e4:pathl5:{name}ee").as_bytes());
@@ -3024,7 +3024,7 @@ fn clearing_a_storage_full_hold_drops_the_error_it_sat_on() {
 // ---- Stop when done --------------------------------------------------------------------------------------------
 
 /// The three-file torrent with every file already on disk and matching, so it is finished once checked.
-fn finished_torrent(name: &str) -> (Arc<MaglevEngine>, std::path::PathBuf, String, Handle20) {
+pub(super) fn finished_torrent(name: &str) -> (Arc<MaglevEngine>, std::path::PathBuf, String, Handle20) {
     let files: Vec<(&str, Vec<u8>)> = vec![
         ("a.bin", vec![1u8; 16_384]),
         ("b.bin", vec![2u8; 16_384]),

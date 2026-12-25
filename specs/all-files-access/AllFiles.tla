@@ -54,7 +54,8 @@ Check == /\ alive /\ card /\ phase = "copying" /\ saved = 2 /\ checked' = TRUE /
 Ready == alive /\ Open /\ phase = "sharing"
 Whole == IF Design = "size" THEN saved \in {2, 3} ELSE saved = 2
 \* Reads every piece of the saved file, only to read. A file the person changed doesn't match and nothing else happens.
-Read == /\ Ready /\ mode = "staged" /\ checked /\ ~read /\ Whole /\ read' = TRUE
+\* After a stop with the note still there, the file is read once more before its first copy goes.
+Read == /\ Ready /\ (mode = "staged" \/ note = "owed") /\ checked /\ ~read /\ Whole /\ read' = TRUE
         /\ UNCHANGED <<outside, alive, mode, born, phase, was, files, note>>
 Record == /\ Design # "nonote" /\ Ready /\ mode = "staged" /\ read /\ note = "none" /\ note' = "owed"
           /\ UNCHANGED <<outside, alive, mode, born, phase, was, files, read>>
@@ -62,7 +63,7 @@ Record == /\ Design # "nonote" /\ Ready /\ mode = "staged" /\ read /\ note = "no
 MoveOn == /\ Ready /\ mode = "staged" /\ read /\ Whole /\ (note = "owed" \/ Design = "nonote") /\ mode' = "direct"
           /\ UNCHANGED <<outside, alive, born, phase, was, files, moving>>
 Free == /\ alive /\ work > 0 /\ card
-        /\ \/ Ready /\ mode = "direct" /\ Whole /\ (note = "owed" \/ (Design = "nonote" /\ read))
+        /\ \/ Ready /\ mode = "direct" /\ read /\ Whole /\ (note = "owed" \/ Design = "nonote")
            \/ Design = "early" /\ phase = "copying" /\ saved > 0
            \/ Design = "freefirst" /\ mode = "staged" /\ read
         /\ work' = 0 /\ note' = "none"
