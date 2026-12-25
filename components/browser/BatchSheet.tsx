@@ -108,21 +108,16 @@ export function BatchSheet({
     }
   };
   const totals = useMemo(() => batchTotals(list, knownSizeOf), [list]);
-  // The FAT32 card limit is per file: the biggest known one, not the batch's total.
-  const largestFile = useMemo(() => list.reduce<number | null>((m, i) => {
-    const s = knownSizeOf(i);
-    return typeof s === 'number' && (m === null || s > m) ? s : m;
-  }, null), [list]);
-  const space = useDownloadAdmission(totals.knownBytes, items != null, { largestFile, folder: save.target.folder });
+  const space = useDownloadAdmission(totals.knownBytes, items != null, { folder: save.target.folder });
   const { doesntFit } = space;
   // Only the server may know that a file of unknown type is an installer, so Start waits a short while for those.
   // A typed name doesn't say what the file is, so the row's own name is judged.
   const gate = batchGate(list, (i) => shown(i, {}), server, waitedMs);
   const wasHeld = useRef(false);
   useEffect(() => {
-    if (items && wasHeld.current && !gate.held && !doesntFit) AccessibilityInfo.announceForAccessibility(foundTray.startReady);
+    if (items && wasHeld.current && !gate.held && !doesntFit && !save.blocked) AccessibilityInfo.announceForAccessibility(foundTray.startReady);
     wasHeld.current = !!items && gate.held;
-  }, [items, gate.held, doesntFit]);
+  }, [items, gate.held, doesntFit, save.blocked]);
   const installers = list.some((i) => warnsInstaller(isInstaller(i) || isInstaller({ ext: null, name: '', mime: server[i.id]?.contentType }), [server[i.id]?.name, shown(i)]));
   const mobileNote = mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, totals.unknownCount > 0 ? null : totals.knownBytes);
 

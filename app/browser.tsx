@@ -218,6 +218,8 @@ export default function BrowserRoute({ inTab = false }: { inTab?: boolean }) {
   return <BrowserScreen inTab={inTab} />;
 }
 
+const NO_DEVICES: readonly string[] = [];
+
 /** inTab: shown inside the tab bar, which already pads for the system navigation area, so the bottom inset is skipped. */
 function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const { colors, dark } = useTheme();
@@ -449,6 +451,8 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const [batchItems, setBatchItems] = useState<FoundItem[] | null>(null);
   // The names of a batch whose sheet opens again to choose another folder.
   const [retryNames, setRetryNames] = useState<Record<string, string>>();
+  // And the devices on the network already allowed for it.
+  const [retryAllowed, setRetryAllowed] = useState<readonly string[]>(NO_DEVICES);
   const screenUp = useRef(true);
   useEffect(() => {
     screenUp.current = true;
@@ -1397,6 +1401,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         // A refused folder would refuse again: the sheet opens to choose another.
         if (result.folderRefused && screenUp.current) {
           setRetryNames(names);
+          setRetryAllowed(allowed);
           setBatchItems(result.failed);
         } else void runBatchFor(result.failed, queued, names, to, allowed, accepted);
       };
@@ -2001,8 +2006,8 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       {isOwner && activeSignInSite ? <SignInBar privateOn={prefs.privateBrowsing} busy={signInBusy} onDone={() => void finishSignIn(activeSignInSite)} /> : null}
       </View>
 
-      <FoundTray key={page?.documentId ?? activeId} visible={trayOpen} items={found} refused={data.refusedDevices} playingIds={playing} userAgent={page?.userAgent ?? ''} onRemove={removeOne} onClear={clearAll} onOpenTransfer={openTransfer} onScanAgain={scanAgain} onDownloadSelected={(items) => { setTrayOpen(false); setRetryNames(undefined); setBatchItems(items); }} undo={undo} onUndo={undoDismiss} onClose={() => setTrayOpen(false)} onPick={pickFile} onPickStream={(item) => { setTrayOpen(false); pickTrayStream(item); }} />
-      <BatchSheet items={batchItems} page={page ? { url: page.url, title: page.title, userAgent: page.userAgent } : null} onClose={() => setBatchItems(null)} names={retryNames} onStart={(items, queued, names, to, accepted) => void runBatchFor(items, queued, names, to, [], accepted)} />
+      <FoundTray key={page?.documentId ?? activeId} visible={trayOpen} items={found} refused={data.refusedDevices} playingIds={playing} userAgent={page?.userAgent ?? ''} onRemove={removeOne} onClear={clearAll} onOpenTransfer={openTransfer} onScanAgain={scanAgain} onDownloadSelected={(items) => { setTrayOpen(false); setRetryNames(undefined); setRetryAllowed(NO_DEVICES); setBatchItems(items); }} undo={undo} onUndo={undoDismiss} onClose={() => setTrayOpen(false)} onPick={pickFile} onPickStream={(item) => { setTrayOpen(false); pickTrayStream(item); }} />
+      <BatchSheet items={batchItems} page={page ? { url: page.url, title: page.title, userAgent: page.userAgent } : null} onClose={() => setBatchItems(null)} names={retryNames} onStart={(items, queued, names, to, accepted) => void runBatchFor(items, queued, names, to, retryAllowed, accepted)} />
       <FoundDownloadSheet target={target} onClose={() => setTarget(null)} onStream={(t, kind, allowLan) => { setTarget(null); openStreamFor(t.url, kind, { pageUrl: t.pageUrl, pageTitle: t.pageTitle ?? '', referer: t.referer, noReferer: t.noReferer, userAgent: t.userAgent, allowLan }); }} onView={openTransfer} relink={relink.target} onRelinkDone={relink.end} />
 
       <StreamSheet
