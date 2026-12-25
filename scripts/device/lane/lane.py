@@ -14,7 +14,7 @@ action, which calls the same handler, and the step is marked "pressed by action"
 Only com.maglev.pr, only on an emulator: anything else is refused before the first command that changes something.
 Standard library only.
 """
-import argparse, hashlib, json, os, re, shlex, socket, struct, subprocess, sys, threading, time, traceback, urllib.parse
+import argparse, hashlib, json, os, re, shlex, socket, struct, subprocess, sys, tempfile, threading, time, traceback, urllib.parse, zlib
 import xml.etree.ElementTree as ET
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -75,6 +75,7 @@ class Served:
         self.query = None             # the decoded query a request must carry, like a signed link's; any other gets 403
         self.attachment = ''          # the Content-Disposition header
         self.refused = []             # the queries that got that 403
+        self.wait = 0                 # seconds before any request is answered, the first look at a file too
         self.cuts = 0                 # raised by cut(): every open connection is reset
         self.requests = []
         self.seen = set()
@@ -197,6 +198,7 @@ class Server:
                 f.seen.add(start)
             f.requests.append(record)
         try:
+            time.sleep(f.wait)
             if f.delay and not head and not probe:
                 time.sleep(f.delay)
             h.send_response(status)
@@ -373,9 +375,9 @@ class Phone:
             f.write(data)
         return name
 
-    def pixel(self, x, y):
-        """Red, green and blue of one point of the screen, 0 to 255 each."""
-        data = self.adb('exec-out', 'screencap')
+    def pixel(self, x, y, data=None):
+        """Red, green and blue of one point of the screen, 0 to 255 each. data: a raw screencap taken before."""
+        data = data or self.adb('exec-out', 'screencap')
         width, height = struct.unpack('<II', data[:8]) if len(data) > 16 else (0, 0)
         head = len(data) - width * height * 4  # Android 9 added a field to the 12 bytes in front
         if head not in (12, 16) or not (0 <= x < width and 0 <= y < height):
@@ -1459,15 +1461,15 @@ def pictures(run):
     run.part('notice', notice_picture, many[0])
 
 
-def picture(run, name, text, settle=1):
+def picture(run, name, text, settle=1, data=None):
     """Keeps a picture under its own name, with a line in index.md that says what it shows. settle: seconds for a sheet
-    that is still sliding in."""
+    that is still sliding in. data: a PNG taken before, to keep instead of the screen now."""
     p = run.phone
-    time.sleep(settle)
+    time.sleep(0 if data else settle)
     folder = os.path.join(p.out, 'pictures')
     os.makedirs(folder, exist_ok=True)
     with open(os.path.join(folder, name + '.png'), 'wb') as f:
-        f.write(p.adb('exec-out', 'screencap', '-p'))
+        f.write(data or p.adb('exec-out', 'screencap', '-p'))
     with open(os.path.join(folder, 'index.md'), 'a') as f:
         f.write('- `%s.png`: %s (Android API %d)\n' % (name, text, p.api))
     p.step('picture ' + name)
@@ -1956,9 +1958,329 @@ def names_back_on(run):
     check_bar(run, 'names on after a restart', True)
 
 
+# ---- the browser's Files list, from no file to a full one
+
+SCAN_AGAIN = 'Scan the page again for more files'
+
+
+def files_list(run):
+    """The browser's Files list with 0, 1, 30 and 500 files, files that come later, and a batch cut off by a closed app"""
+    p = run.phone
+    # The time a message with a button stays. Android 10 and newer let the user ask for more, so a slow reading catches it.
+    p.sh('settings put secure accessibility_interactive_ui_timeout_ms 30000')
+    try:
+        for name, work in (('no file', no_file_at_first), ('1 file', one_file), ('30 files', thirty_files), ('files that come later', files_that_come_later),
+                           ('500 files and a closed app', five_hundred_files)):
+            run.part('Files list, ' + name, work)
+    finally:
+        p.sh('settings delete secure accessibility_interactive_ui_timeout_ms')
+        p.sh('am force-stop ' + PKG)
+
+
+def growing_page(server, path, served):
+    """A page with these links that asks this server for more every 0.7 seconds. Gives the list to put the HTML in that
+    the page then adds to itself."""
+    more = []
+    link_page(server, path, served)
+    script = '<script>setInterval(function(){fetch("%s-more",{cache:"no-store"}).then(function(r){return r.text()}).then(function(t){if(t)document.body.insertAdjacentHTML("beforeend",t)})},700)</script>' % path
+    server.pages[path] = ('text/html', server.pages[path][1] + script.encode())
+    server.pages[path + '-more'] = ('text/html', lambda: more.pop(0).encode() if more else b'')
+    return more
+
+
+def links_to(server, served):
+    return ''.join('<p><a href="%s">%s</a></p>' % (server.url(f), f.name) for f in served)
+
+
+def open_by_name(run, page, count):
+    """Opens the page in a newly started Maglev and its Files list, sorted by name. The state dump names 100 files at
+    most, so the number comes from the button."""
+    p = run.phone
+    plain_start(p)
+    p.action('set_setting', {'key': 'browser.filesSort', 'value': 'name'})
+    p.open_page(run.server.base + page, min(count, 100))
+    label = ['']
+
+    def all_found():
+        label[0] = p.files_button()
+        return re.match(r'Files, %d found' % count, label[0])
+    try:
+        p.wait(all_found, 60, 'Files button that says %d' % count)
+    except Failed as e:
+        raise Failed('%s; it says %r' % (e, label[0]))
+    run.check(True, 'the Files button says %d found' % count, label[0])
+    p.tap(label[0])
+
+
+def no_file_at_first(run):
+    p, s = run.phone, run.server
+    more = growing_page(s, '/m-0.html', [])
+    open_by_name(run, '/m-0.html', 0)
+    p.see('Scan again')
+    picture(run, 'm-0', 'the Files list with no file')
+    p.tap('Scan again')
+    picture(run, 'm-0-looking', 'the empty Files list right after Scan again', settle=0)
+    run.check(p.see('Scan again', 30), 'no file: Scan again is offered once more after it found nothing')
+    late = [s.add('lane-m-0-%d.zip' % n, 4 * KB) for n in (1, 2)]
+    p.tap('Scan again')
+    more.append(links_to(s, late))
+    got = p.wait(lambda: (lambda names: names if len(names) >= 2 else None)(p.listed_files()), 40, 'rows for the two files the page added')
+    picture(run, 'm-0-then-2', 'the list that was empty, after the page added two files')
+    run.check(sorted(got) == [f.name for f in late], 'no file: files the page adds later are listed', got)
+
+
+def one_file(run):
+    p, s = run.phone, run.server
+    f = s.add('lane-m-1.zip', 4 * KB)
+    link_page(s, '/m-1.html', [f])
+    open_by_name(run, '/m-1.html', 1)
+    p.see(re.compile(r'\b1 found on this page'))
+    picture(run, 'm-1', 'the Files list with one file')
+    run.check(p.listed_files() == [f.name], '1 file: it is listed', p.listed_files())
+    run.check(not p.find('Select several files'), '1 file: there is no Select button')
+    p.tap('Remove %s from the list' % f.name)
+    undo_removal(run, 'Removed %s.' % f.name, 'm-1-removed', 'the list after its only file was removed, with Undo')
+    run.check(p.wait(lambda: p.listed_files() == [f.name], 20, 'the row after Undo'), '1 file: Undo brings it back')
+
+
+def undo_removal(run, said, name, text, left=None):
+    """Undo after a Remove. left: what the list says in between. Before Android 10 the message goes after five seconds,
+    less than two readings of the screen can take, so there Undo is pressed at once through the debug action."""
+    p = run.phone
+    if p.api < 29:
+        picture(run, name, text, settle=0)
+        p.action('undo')
+        return
+    p.see(said)
+    picture(run, name, text, settle=0)
+    run.check(True, 'the list says "%s"' % said)
+    if left:
+        run.check(p.offered(left, 10), 'after that it says "%s"' % left.pattern.replace('\\b', ''))
+    p.tap('Undo')
+
+
+def thirty_files(run):
+    p, s = run.phone, run.server
+    plain = [s.add('lane-m-a-%02d.%s' % (n, 'pdf' if n % 3 == 0 else 'zip'), 40 * KB + n, kind='application/pdf' if n % 3 == 0 else 'application/zip') for n in range(1, 28)]
+    apps = [s.add('lane-m-a-app-%d.apk' % n, 40 * KB) for n in (1, 2)]
+    stream = s.add('lane-m-a-stream.m3u8', 0, data=b'#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\nlane-m-a-0.ts\n#EXT-X-ENDLIST\n', kind='application/vnd.apple.mpegurl')
+    stream.size = len(stream.data)
+    link_page(s, '/m-30.html', plain + apps + [stream])
+    open_by_name(run, '/m-30.html', 30)
+    p.see(re.compile(r'\b30 found on this page'))
+    picture(run, 'm-30', 'the Files list with 30 files, sorted by name')
+
+    def tick_all():
+        p.tap('Select several files')
+        p.tap('Select all')
+        return p.see('Download (27)')
+    run.check(tick_all(), '30 files: Select all goes past 25 and ticks all 27 plain files')
+    p.tap('3 left out. Why?')
+    why = ['1 stream. Download it on its own.', '2 apps. Tick them yourself if you trust the site.']
+    for reason in why:
+        p.see(reason)
+    picture(run, 'm-30-left-out', 'Select all with 3 files left out, and why')
+    run.check(True, '30 files: the list says which 3 were left out and why', why)
+
+    p.tap('Remove 27 files from the list')
+    undo_removal(run, 'Removed 27 files.', 'm-30-removed', 'the list after 27 ticked files were removed, with Undo', re.compile(r'\b3 found on this page'))
+    run.check(p.offered(re.compile(r'\b30 found on this page'), 20), '30 files: Undo brings all 27 back')
+    top = p.listed_files()
+    run.check(top and top == [f.name for f in plain[:len(top)]], '30 files: they are back in their old places', top)
+
+    tick_all()
+    p.tap('Add to queue')
+    p.see('27 files added to the queue.', 120)
+    picture(run, 'm-30-queued', 'the list after 27 files went to the queue', settle=0)
+    run.check(p.offered(re.compile(r'^lane-m-a-01\.zip, .*In Transfers'), 20), '30 files: a queued file is marked In Transfers')
+    start_all_and_check(run, plain, 'm-30', 300)
+
+
+def files_that_come_later(run):
+    p, s = run.phone, run.server
+
+    def pair(*names):
+        return [s.add('lane-m-l-' + n, 4 * KB, kind='application/pdf' if n.endswith('pdf') else 'application/zip') for n in names]
+    more = growing_page(s, '/m-later.html', pair('1.zip', '2.pdf', '3.zip', '4.pdf'))
+    open_by_name(run, '/m-later.html', 4)
+    p.wait(lambda: len(p.listed_files()) == 4, 30, 'four rows')
+    time.sleep(4)  # files found while the list still settles are not new
+
+    # The page adds two links by itself.
+    more.append(links_to(s, pair('5.pdf', '6.zip')))
+    p.see('Show 2 new', 40)
+    picture(run, 'm-later-show', 'the Files list after the page added two files', settle=0)
+    run.check(True, 'later: files the page adds are offered as "Show 2 new"')
+    show_and_check(run, 'Show 2 new', re.compile(r'^lane-m-l-5\.pdf, New'), 'm-later-tint', 'later')
+
+    # Two pictures that load long after the page put them in: nothing on the page changes at that moment, so only Scan
+    # again can find them. The filter then hides them.
+    p.tap(re.compile('^Document, 3 files'))
+    p.wait(lambda: sorted(p.listed_files()) == ['lane-m-l-2.pdf', 'lane-m-l-4.pdf', 'lane-m-l-5.pdf'], 30, 'only the three documents')
+    late = []
+    for n in (1, 2):
+        data = noise_png(240, 'late %d' % n)
+        late.append(s.add('lane-m-l-late-%d.png' % n, len(data), data=data, kind='image/png', delay=8))
+    more.append(''.join('<img src="%s">' % s.url(f) for f in late))
+    p.wait(lambda: all(f.sent_since(0) >= f.size for f in late), 60, 'request of the page for its two late pictures', every=0.3)
+    time.sleep(3)
+    if p.find(re.compile(r'^Show \d+ new$')):
+        raise Failed('the page scan found the late pictures by itself, so this can not test Scan again')
+    p.tap(SCAN_AGAIN)
+    run.check(p.see('2 new files found.', 30), 'later: Scan again finds the two pictures and says so')
+    picture(run, 'm-later-filter', 'two new files after Scan again, hidden by the Document filter', settle=0)
+    run.check(not [n for n in p.listed_files() if 'late' in n], 'later: the filter hides the new files until Show', p.listed_files())
+    # Once the message is gone, the same button says how many are new.
+    show_and_check(run, re.compile('^Show( 2 new)?$'), re.compile(r'^lane-m-l-late-\d\.png, New'), 'm-later-filter-tint', 'hidden by a filter')
+    if p.api >= 29:
+        run.check(p.offered('Filters cleared to show the new file.', 10), 'later: the list says that it cleared the filter')
+    run.check(p.offered(re.compile(r'\b8 found on this page'), 10), 'later: the filter is off')
+
+    p.tap(SCAN_AGAIN)
+    run.check(p.see('Nothing new found.', 30), 'later: Scan again with nothing new says so')
+    picture(run, 'm-later-nothing', 'Scan again found nothing new', settle=0)
+    run.check(not p.find(re.compile('^lane-m-l-.*, New')), 'later: after that no row is called New')
+
+
+def show_and_check(run, button, row, name, what):
+    """Taps Show and looks at once: the tint behind the new rows is gone after two or three seconds."""
+    p = run.phone
+    node, path = p.see(button), '/data/local/tmp/lane-look'
+    p.sh('input tap %d %d; sleep 0.7; screencap {0}; screencap -p {0}.png'.format(path) % node.middle)
+    p.step('tap %r and look at once' % label_of(button))
+    raw = p.adb('exec-out', 'cat', path)
+    picture(run, name, 'right after a tap on %r: a tint behind the new rows' % (node.desc or node.text), data=p.adb('exec-out', 'cat', path + '.png'))
+    new = p.see(row, 20)
+    run.check(True, '%s: Show leads to a row that is called New' % what, new.desc)
+    time.sleep(4)
+    # A row has no text or picture this close to its upper edge.
+    x, y = new.middle[0], new.box[1] + 4
+    then, now = p.pixel(x, y, raw), p.pixel(x, y)
+    run.check(sum(abs(a - b) for a, b in zip(then, now)) >= 12, '%s: the row has a tint at first, and later none' % what, '%s, then %s' % (then, now))
+
+
+def noise_png(side, seed):
+    """A square PNG of made-up colours."""
+    def chunk(kind, data):
+        return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data))
+    rows = b''.join(b'\0' + file_bytes(seed, y * side * 3, side * 3) for y in range(side))
+    return b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', side, side, 8, 2, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(rows)) + chunk(b'IEND', b'')
+
+
+def five_hundred_files(run):
+    p, s = run.phone, run.server
+    files = [s.add('lane-m-b-%03d.zip' % n, 2 * KB + n, kind='application/zip') for n in range(1, 501)]
+    link_page(s, '/m-500.html', files)
+    open_by_name(run, '/m-500.html', 500)
+    p.see(re.compile('^500 found'))
+    picture(run, 'm-500', 'the Files list with 500 files')
+    top = p.listed_files()
+    run.check(top and top == [f.name for f in files[:len(top)]], '500 files: the list starts with the first by name', top)
+    p.tap('Select several files')
+    p.tap('Select all')
+    run.check(p.see('Download (500)', 60), '500 files: Select all ticks all 500')
+    picture(run, 'm-500-ticked', '500 ticked files')
+
+    # Every answer takes a moment from here on, so that the app can be closed while the batch is still going in.
+    for f in files:
+        f.wait = 0.4
+    asked = lambda: sum(1 for f in files if f.requests)
+    pid, before = p.pid(), asked()
+    p.tap('Add to queue')
+    p.see('Adding 500 files to the queue.', 60)
+    picture(run, 'm-500-adding', '500 files on their way to the queue', settle=0)
+    p.wait(lambda: asked() - before >= 60, 240, 'batch with 60 of 500 files looked at', every=0.2)
+    p.kill(pid)
+    reached = asked()
+    for f in files:
+        f.wait = 0
+    kept = [r['name'] for r in p.records().values() if str(r.get('name')).startswith('lane-m-b-')]
+    run.check(0 < len(kept) < 500, 'closed app: it was closed in the middle of the batch', '%d files in Transfers, %d looked at' % (len(kept), reached))
+
+    p.launch()
+    left = add_the_missing(run)
+    # What is left is written down after every tenth file, and three files are on their way at a time.
+    run.check(500 <= left + len(kept) <= 515, 'closed app: the message counts every file that is missing', '%d missing, %d in Transfers' % (left, len(kept)))
+    if p.offered(re.compile('added to the queue'), 300):
+        picture(run, 'm-500-result', 'the message after the missing files were added', settle=0)
+    else:
+        run.note('the message after the missing files were added was not seen while the screen was read')
+    start_all_and_check(run, files, 'm-500', 900)
+
+
+def add_the_missing(run):
+    """Taps Add them on "440 files were not added before Maglev closed." and gives that number. The message stays 12
+    seconds, so it is read and tapped from one look at the screen."""
+    p = run.phone
+    said = re.compile(r'(\d+) files? (was|were) not added before Maglev closed')
+
+    def look():
+        nodes = p.nodes() or []
+        text, add = p.find(said, nodes), p.find(re.compile('^Add (it|them)$'), nodes)
+        return (text, add) if text and add else None
+    text, add = p.wait(look, 90, 'message about the files that were not added', every=0.2)
+    picture(run, 'm-500-cut-off', 'the message after Maglev was closed in the middle of a batch', settle=0)
+    p.sh('input tap %d %d' % add.middle)
+    p.step('tap Add them')
+    run.check(True, 'closed app: Maglev says what is missing and offers to add it', text.text or text.desc)
+    return int((said.search(text.text) or said.search(text.desc))[1])
+
+
+def link_rows(p):
+    """Name and state of every link download. Without the byte counts, which cost a reading per file in some builds."""
+    return [(d.get('name'), d.get('state')) for d in ((p.state() or {}).get('transfers') or {}).get('downloads') or []]
+
+
+def start_all_and_check(run, files, name, seconds):
+    """The files wait in Transfers, each once and none started. Start all then brings all of them to storage, whole."""
+    p, names, rows = run.phone, sorted(f.name for f in files), []
+
+    def reached(check):
+        def look():
+            nonlocal rows
+            rows = [r for r in link_rows(p) if r[0] and r[0].startswith(names[0][:9])] or rows
+            return check()
+        return look
+
+    def differ(have):
+        return 'missing %s, not expected %s' % (sorted(set(names) - set(have))[:5], sorted(n for n in set(have) if n not in names or have.count(n) > 1)[:5])
+    try:
+        p.wait(reached(lambda: len(rows) >= len(names)), 300, '%d files in Transfers' % len(names))
+    except Failed as e:
+        raise Failed('%s; there are %d, %s' % (e, len(rows), differ([r[0] for r in rows])))
+    time.sleep(5)  # a file added twice would come now
+    reached(lambda: True)()
+    have = [r[0] for r in rows]
+    run.check(sorted(have) == names, '%s: every file is in Transfers once' % name, '%d rows; %s' % (len(have), differ(have)))
+    run.check({r[1] for r in rows} == {'paused'}, '%s: Add to queue starts none of them' % name, sorted({str(r[1]) for r in rows}))
+    p.action('open', {'route': '/'}, must=False)
+    p.see(re.compile('^Start all %d downloads' % len(names)), 60)
+    picture(run, name + '-not-started', '%d files under Not started' % len(names))
+    p.tap(re.compile('^Start all %d downloads' % len(names)))
+    try:
+        p.wait(reached(lambda: len(rows) == len(names) and all(r[1] == 'finished' for r in rows)), seconds, '%d finished files' % len(names), every=3)
+    except Failed as e:
+        states = [str(r[1]) for r in rows]
+        raise Failed('%s; now %s' % (e, {state: states.count(state) for state in set(states)}))
+    picture(run, name + '-finished', '%d finished files' % len(names))
+    saved = []
+    with tempfile.TemporaryDirectory() as here:  # the whole folder at once: a pull for each of 500 files takes minutes
+        p.adb('pull', SAVE_DIR, here, timeout=300)
+        for folder, _, inside in os.walk(here):
+            for n in inside:
+                if n.startswith(names[0][:9]):
+                    with open(os.path.join(folder, n), 'rb') as f:
+                        saved.append((n, hashlib.sha256(f.read()).hexdigest()))
+    p.step('pulled %d files' % len(saved))
+    run.check(sorted(n for n, _ in saved) == names, '%s: the folder holds every file once and nothing else' % name, '%d files; %s' % (len(saved), differ([n for n, _ in saved])))
+    want = {f.name: f.sha256() for f in files}
+    bad = [n for n, sha in saved if want.get(n) != sha]
+    run.check(saved and not bad, '%s: every saved file has the server\'s SHA-256' % name, '%d of %d differ %s' % (len(bad), len(saved), bad[:5]))
+
+
 SCENARIOS = {'a': first_run, 'b': pause_kill_resume, 'c': start_over_ignoring_ranges, 'd': keep_both, 'e': reboot_in_the_middle,
              'f': open_folder, 'g': sd_card, 'h': large_text, 'i': browser_media, 'j': private_trackers, 'k': pictures,
-             'l': tab_names, 'n': links_with_a_space}
+             'l': tab_names, 'm': files_list, 'n': links_with_a_space}
 
 
 # ---- running them
