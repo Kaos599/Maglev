@@ -35,6 +35,7 @@ import java.util.concurrent.TimeoutException
  * current                  names the generation in use; replaced with one atomic rename, under the lock
  * tries                    compiles started at start since an engine last went live
  * staging-<epoch>/         a job's texts and engine; deleted at every start and when the job is given up
+ * kept/<id>.txt            texts set aside when the APK's took over at start ([keepTextsLocked]), and a manifest.json
  * ```
  * A generation is whole before the rename of `current` and after it, so Android can close Maglev at any step.
  *
@@ -170,6 +171,11 @@ object FilterStore {
     /** The epoch whose compile counted a try, and each list's [Retry] before it, so a switch that cancels it can take it back. */
     private var counted: Pair<Long, Map<String, Retry?>>? = null
     private var failedUpdate: Set<String> = emptySet()
+    /**
+     * Switched-on lists the APK doesn't carry, whose texts were set aside when the APK's texts took over at start. They
+     * are on the phone but not in the engine in use, until [afterLiveLocked] has had them compiled again beside it.
+     */
+    private var kept: Map<String, Meta> = emptyMap()
     /** Lists switched on whose first download is held back by Wi-Fi only, VPN only or "Update lists automatically". */
     private var waiting: Set<String> = emptySet()
     private var reverted: List<String>? = null
@@ -304,6 +310,8 @@ object FilterStore {
         // or falling back to a compile are all under one lock, so Rust never holds an engine that Kotlin doesn't
         // know about and a concurrent switch cannot slip in between check and load.
         synchronized(lock) {
+            kept = readKept(c)
+            dropKeptLocked(kept.keys - enabled)
             // A page that waited a whole budget may already have started the APK's texts.
             if (active != null || job != "idle") return
             // engine.bin is loaded only when it was built from exactly the lists switched on now.
@@ -573,6 +581,7 @@ object FilterStore {
             val before = enabled
             enabled = next
             reverted = null
+            dropKeptLocked(before - next)
             // A list switched on again after it couldn't be loaded is a new try: its row stops saying it failed. Until
             // then the mark stays, also while other lists are switched (the list itself is off).
             val switchedOn = next - before
@@ -879,6 +888,7 @@ object FilterStore {
                 }
                 val now = System.currentTimeMillis()
                 val finalMetas = metas.mapValues { (id, m) -> staged[id]?.let { m.copy(updatedAt = it.at ?: now) } ?: m }
+                if (a == null && floor && staged.isEmpty()) keepTextsLocked(c)
                 val promoted = promote(c, staging, finalMetas, built)
                 if (promoted == null) {
                     outcome = "failed"
@@ -911,6 +921,7 @@ object FilterStore {
                 }
                 val old = active
                 active = promoted
+                dropKeptLocked(promoted.have)
                 engineSerial++
                 writeTries(c, 0)
                 failedUpdate = failedUpdate - staged.keys
@@ -1208,15 +1219,18 @@ object FilterStore {
         // the next daily update or Update now. A bundled list the phone has no copy of comes from the APK, which needs
         // no network, so it never waits.
         val local = all.filter { id -> listDef(id)?.let { fromApk(it, null) } == true }.toSet()
+        // Nor does one whose text was set aside. Its compile is counted like a download's, so a slow phone doesn't try it
+        // at every start.
+        val setAside = if (kind == "download") (all - local) intersect kept.keys else emptySet()
         val held = kind == "download" && app?.let { BrowserGovernance.blockedReason(it) != null || (!user && !ListsUpdater.autoOn(it)) } != false
         // A list whose last compiles didn't finish waits out its day (LIST_TRIES); the next update or Update now still
         // takes it, as for a list held by the rules above.
         val now = System.currentTimeMillis()
         val later = if (kind == "download") (all - local).filter { (retry[it]?.after ?: 0L) > now }.toSet() else emptySet()
-        val ids = (if (held) local else all) - later
+        val ids = (if (held) local + setAside else all) - later
         if (held) {
-            Log.i(TAG, "download of ${all - local} waits for the network rules")
-            waiting = waiting + (all - local)
+            Log.i(TAG, "download of ${all - local - setAside} waits for the network rules")
+            waiting = waiting + (all - local - setAside)
         }
         if (later.isNotEmpty()) {
             Log.i(TAG, "download of $later waits a day: its last compiles didn't finish")
@@ -1232,8 +1246,8 @@ object FilterStore {
         jobKind = kind
         jobFloor = false
         want = emptySet()
-        // Taking a list from the APK is no download: its row doesn't say "Downloading".
-        val remote = ids - local
+        // Taking a list from the APK or from the texts set aside is no download: its row doesn't say "Downloading".
+        val remote = ids - local - setAside
         downloading = downloading + remote
         pool.execute {
             try {
@@ -1280,6 +1294,18 @@ object FilterStore {
             val list = listDef(id) ?: continue
             val old = base?.lists?.get(id)
             val oldFile = base?.text(id)?.takeIf { old != null && it.isFile }
+            val aside = if (old == null && kind == "download") synchronized(lock) { kept[id] } else null
+            if (aside != null) {
+                // It passed its checks when it was downloaded, and nothing newer came: its "Updated" time stays.
+                try {
+                    linkOrCopy(File(keptDir(c), "$id.txt"), File(File(staging, "lists"), "$id.txt"))
+                    staged[id] = Staged(aside, at = aside.updatedAt)
+                } catch (t: Throwable) {
+                    Log.w(TAG, "$id: the text set aside can't be read (${t.message}); downloaded at the next start")
+                    synchronized(lock) { dropKeptLocked(setOf(id)) }
+                }
+                continue
+            }
             if (fromApk(list, old)) {
                 // The APK's copy, which CI compiled and ran the canaries on: no network, no download error, no checks.
                 val target = File(File(staging, "lists"), "$id.txt")
@@ -1589,14 +1615,15 @@ object FilterStore {
         }
         val ids = FilterCatalog.builtIn.map { it.id } + custom.keys + catalog.keys
         val lists = ids.map { id ->
+            val m = a?.lists?.get(id) ?: kept[id]
             mapOf(
                 "id" to id,
                 "url" to (custom[id] ?: catalog[id]?.first ?: FilterCatalog.builtIn(id)?.url),
                 "custom" to (id in custom),
                 "on" to (id in enabled),
-                "onPhone" to (a?.lists?.containsKey(id) == true),
-                "updatedAt" to a?.lists?.get(id)?.updatedAt?.toDouble(),
-                "rules" to a?.lists?.get(id)?.rules?.toDouble(),
+                "onPhone" to (m != null),
+                "updatedAt" to m?.updatedAt?.toDouble(),
+                "rules" to m?.rules?.toDouble(),
                 "downloading" to (id in downloading),
                 "failed" to when (id) {
                     in failedFirst -> failedFirst[id]
@@ -1734,6 +1761,57 @@ object FilterStore {
         Meta(at, null, null, r.optInt("rules"), r.optInt("bad_lines"), dest.inputStream().use { sha256(it) }, apk = true)
     } catch (_: Exception) {
         null
+    }
+
+    private fun keptDir(c: Context) = File(root(c), "kept")
+
+    private fun readKept(c: Context): Map<String, Meta> = try {
+        val o = JSONObject(File(keptDir(c), "manifest.json").readText())
+        o.keys().asSequence().filter { File(keptDir(c), "$it.txt").isFile }.associateWith { Meta.of(o.getJSONObject(it)) }
+    } catch (_: Exception) {
+        emptyMap()
+    }
+
+    /**
+     * The APK's texts are about to become the generation in use, and the stored one goes: sets the texts of its
+     * switched-on lists aside that the APK has no copy of. Without this, a phone too slow to compile everything within a
+     * page's wait after an app update has to download them again, and has nothing while it is offline.
+     */
+    private fun keepTextsLocked(c: Context) {
+        val gen = readCurrent(root(c)) ?: return
+        val ids = (enabled intersect gen.have) - FilterCatalog.bundledIds
+        if (ids.isEmpty()) return
+        try {
+            keptDir(c).mkdirs()
+            for (id in ids) {
+                val dest = File(keptDir(c), "$id.txt")
+                dest.delete()
+                linkOrCopy(gen.text(id), dest)
+            }
+            saveKeptLocked(c, kept + ids.associateWith { gen.lists.getValue(it) })
+            Log.i(TAG, "texts set aside: $ids")
+        } catch (t: Throwable) {
+            Log.w(TAG, "couldn't set the texts of $ids aside: ${t.message}")
+        }
+    }
+
+    private fun dropKeptLocked(ids: Set<String>) {
+        val c = app ?: return
+        val gone = kept.keys intersect ids
+        if (gone.isEmpty()) return
+        saveKeptLocked(c, kept - gone)
+        for (id in gone) File(keptDir(c), "$id.txt").delete()
+    }
+
+    private fun saveKeptLocked(c: Context, next: Map<String, Meta>) {
+        kept = next
+        try {
+            val o = JSONObject()
+            for ((id, m) in next) o.put(id, m.toJson())
+            writeAtomic(File(keptDir(c), "manifest.json"), o.toString().toByteArray())
+        } catch (t: Throwable) {
+            Log.w(TAG, "couldn't save which texts are set aside: ${t.message}")
+        }
     }
 
     private fun linkOrCopy(src: File, dest: File) {
