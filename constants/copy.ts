@@ -738,7 +738,7 @@ export const foundTray = {
   foundNew: (n: number) => `${n} new ${n === 1 ? 'file' : 'files'} found.`,
   nothingNew: 'Nothing new found.',
   show: 'Show',
-  shownCleared: 'Filters cleared to show the new file.',
+  shownCleared: (n: number) => `Filters cleared to show the new ${n === 1 ? 'file' : 'files'}.`,
   holdHint: 'Long-press to select several files',
   streamAlone: 'Download this one on its own',
   streamAloneSpoken: "can't be selected, download it on its own",

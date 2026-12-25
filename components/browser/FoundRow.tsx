@@ -233,8 +233,8 @@ export const FoundRow = memo(function FoundRow({ item, name, userAgent, inTransf
 const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({
     rowWrap: { flexDirection: 'row', alignItems: 'center' },
-    // The same tint as a selected chip.
-    tint: { ...StyleSheet.absoluteFill, borderRadius: radius.md, backgroundColor: c.selBg },
+    // The same tint as a selected chip. It reaches past the row on both sides, so the icon tile sits inside it.
+    tint: { ...StyleSheet.absoluteFill, left: -spacing.sm, right: -spacing.sm, borderRadius: radius.md, backgroundColor: c.selBg },
     rowMain: { flex: 1, minWidth: touch.min },
     row: { minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: spacing.sm },
     remove: { width: touch.min, height: touch.min, alignItems: 'center', justifyContent: 'center' },

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { FlatList, StyleSheet } from 'react-native';
 import type { SharedValue } from 'react-native-reanimated';
 import type { FoundItem } from 'maglev-engine';
+import { spacing } from '../../constants/theme';
 import { useEngineTelemetry } from '../../context/EngineContext';
 import { FoundRow, type FoundRowProps } from './FoundRow';
 import { matchTransfers } from './foundTransfers';
@@ -115,6 +116,7 @@ export function FoundRows({ shown, nameOf, transfers, playingIds, refused, picke
       data={shown}
       keyExtractor={(i) => i.id}
       style={styles.list}
+      contentContainerStyle={styles.inner}
       // Only rows near the screen are drawn, and only drawn rows look up their size first.
       initialNumToRender={10}
       maxToRenderPerBatch={6}
@@ -137,5 +139,7 @@ export function FoundRows({ shown, nameOf, transfers, playingIds, refused, picke
 }
 
 const styles = StyleSheet.create({
-  list: { flexGrow: 1, flexShrink: 1 },
+  // The list cuts off what is outside it. It is wider by what a new row's tint needs, and its rows stay where they were.
+  list: { flexGrow: 1, flexShrink: 1, marginHorizontal: -spacing.sm },
+  inner: { paddingHorizontal: spacing.sm },
 });

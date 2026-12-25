@@ -1308,6 +1308,12 @@ async function main() {
     check('tray has a per-item remove wired to the screen', /onRemove/.test(tray) && /onRemove=\{/.test(br));
     check('remove button has a 44px target', /hitSlop/.test(tray) && /44|touch\.min/.test(tray));
     check('Clear label comes from copy', /foundTray\./.test(tray) && /foundTray/.test(read('constants/copy.ts')));
+    const rowSrc = read('components/browser/FoundRow.tsx');
+    const rowsSrc = read('components/browser/FoundRows.tsx');
+    check('the tint of a new row reaches past its icon tile on both sides, and the list leaves room for it', /tint: \{ \.\.\.StyleSheet\.absoluteFill, left: -spacing\.sm, right: -spacing\.sm,/.test(rowSrc)
+      && /list: \{[^}]*marginHorizontal: -spacing\.sm/.test(rowsSrc) && /inner: \{ paddingHorizontal: spacing\.sm \}/.test(rowsSrc) && /contentContainerStyle=\{styles\.inner\}/.test(rowsSrc));
+    const { foundTray: words } = await import('../constants/copy.ts');
+    check('Show says how many new files it cleared the filters for', words.shownCleared?.(1) === 'Filters cleared to show the new file.' && words.shownCleared?.(2) === 'Filters cleared to show the new files.');
   }
 
   console.log('navigation resets the list');

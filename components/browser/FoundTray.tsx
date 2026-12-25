@@ -104,7 +104,7 @@ export function FoundTray({ visible, tab, items, playingIds = NONE_PLAYING, refu
   const [transfers, setTransfers] = useState(NO_TRANSFERS);
   // Scan again: running, and then what it found.
   const [scanning, setScanning] = useState(false);
-  const [said, setSaid] = useState<TrayNote | null>(null);
+  const [said, setSaid] = useState<(TrayNote & { cleared?: boolean }) | null>(null);
   const list = useFoundList({ visible, items, view, transfers, userAgent, undoIds: undo?.ids, quiet: scanning || said !== null });
   const [filterOpen, setFilterOpen] = useState(false);
   // Pull request builds only: the row's connection test, shown in place of the list.
@@ -207,7 +207,7 @@ export function FoundTray({ visible, tab, items, playingIds = NONE_PLAYING, refu
       const next = clearHiding(first, filters, list.filterContext);
       updateFilesView(tab, { filters: next, ...(next.query ? {} : { searching: false }) });
     }
-    setSaid(inList ? null : { message: foundTray.shownCleared });
+    setSaid(inList ? null : { message: foundTray.shownCleared(list.base.filter((i) => ids.has(i.id)).length), cleared: true });
     setNewRow({ id: first.id, ids });
     focusOn(() => rowNodes.current.get(first.id));
   };
@@ -380,7 +380,7 @@ export function FoundTray({ visible, tab, items, playingIds = NONE_PLAYING, refu
         ? {
             text: message.message,
             whole: true,
-            end: message === said && found > 0 && said.message !== foundTray.shownCleared ? { label: foundTray.show, onPress: showNew }
+            end: message === said && found > 0 && !said.cleared ? { label: foundTray.show, onPress: showNew }
               : message.actionLabel ? { label: message.actionLabel, onPress: () => { endMessage(message); message.onAction?.(); } }
               : message.busy && some ? usualEnd : null,
           }
