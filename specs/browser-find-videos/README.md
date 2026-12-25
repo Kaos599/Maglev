@@ -13,10 +13,11 @@ A page that says where its video is lists it in Files before play: in the main p
 - An item a frame declared carries that frame's origin as its Referer, never the frame's full address.
 - A frame declares media only (video, audio, player meta): its images and file links stay the main page's scan's.
 - A frame too small to show a player withdraws any previous declarations and a resize scans again. The final batch of a changed scan lists live slots. A missing slot removes its row only when no other frame, main document or network hit owns it. A poster-hidden or tiny video can declare media before Play. Skip videos marked by the blocker and hidden players with ad or tracking hints. With blocking on, the browser checks the reporting origin and original embed address against subdocument rules. One frame reports at most 100 distinct items in batches of up to 50. The page's tracker caps the whole page as before (500).
-- The page's own statements are read: JSON-LD `VideoObject` (`contentUrl`, `embedUrl`), `twitter:player:stream`, `data-src`/`data-video-src` on media elements, and quoted `.m3u8`/`.mpd`/`.mp4`/`.webm` addresses in inline scripts and in a player's `data-` settings (a fixed list of names, 60 elements at most, never inside a link, nor on an element other than a video or audio one that holds a link to another page of the same site: both are previews). Escaped slashes, quotes and character codes are decoded first, and an address with `{` or `}` is a template, not a file. An address with no ending counts when the `type` in its own entry names HLS or DASH, and then it is listed as that stream. Only that entry's own keys count, `file` and `src` before `url`. A player's type also covers the untyped entries of its own `source` or `sources`, and an address that names another kind of file never becomes a stream.
+- The page's own statements are read: JSON-LD `VideoObject` (`contentUrl`, `embedUrl`), `twitter:player:stream`, `data-src`/`data-video-src` on media elements, and quoted `.m3u8`/`.mpd`/`.mp4`/`.webm` addresses in inline scripts and in a player's `data-` settings (a fixed list of names, 60 elements at most, never inside a link, nor on an element other than a video or audio one that holds a link to another page of the same site: both are previews). Escaped slashes, quotes and character codes are decoded first, and an address with `{` or `}` is a template, not a file. An address with no ending counts when the `type` in its own entry names HLS or DASH, and then it is listed as that stream. Only that entry's own keys count, `file` and `src` before `url`. A player's type also covers the untyped entries of its own `source` or `sources`, and an address that names another kind of file never becomes a stream. An address kept in base64 counts when the text decodes to a whole `http(s)` address of a video or playlist; at most ten a script.
+- An open web component is searched like the page for media elements, player settings and known embeds, also before play, and watched for changes. No search finds a component, so the first 4,000 elements of a page are asked one by one, for at most 20 components, nested ones included. A blocked component, one inside a link and a clip inside a link of one add nothing.
 - Structured data, scripts and settings share one 200,000-character text budget per document, in that order. Ordinary scripts contribute up to 20,000 characters each. A longer script is searched for media addresses and only the text around them is read, over at most 2,000,000 characters per document; past that a long script gives only its first 20,000. Scan again resets both limits for the main document.
 - A known YouTube, Vimeo or Dailymotion embed (iframe, or a JSON-LD `embedUrl`) becomes a row for the video's own page, named by the iframe's title when it has one. So does one that keeps its address in `data-src` or `data-lazy-src` until a tap or a scroll. The original address still goes to the blocker's subdocument rules.
-- An element the scan cannot reach (never added to the page, or inside a web component) is known from the page's own list of loaded media, reported by `StreamSniff`. The page's word is only a hint: a row needs a request Maglev let through with a Range header in the same document, which a blocked file, a poster and a made-up address all lack. An address whose ending already says what it is has a row from its request; there the report tells that it is a file of its own and no piece of a stream. An address with no such ending is not taken once a playlist was seen, because it would be a piece of it. The browser lists a load when it ends, so a file of more than a few megabytes shows up once it has loaded or the player moves on. A request for the whole file (`Range: bytes=0-`), which is how an element asks, says the same at once. One frame reports at most 50 of each kind for each page it shows, and nothing is read from the network.
+- An element the scan cannot reach (never added to the page, or inside a closed web component) is known from the page's own list of loaded media, reported by `StreamSniff`. The page's word is only a hint: a row needs a request Maglev let through with a Range header in the same document, which a blocked file, a poster and a made-up address all lack. An address whose ending already says what it is has a row from its request; there the report tells that it is a file of its own and no piece of a stream. An address with no such ending is not taken once a playlist was seen, because it would be a piece of it. The browser lists a load when it ends, so a file of more than a few megabytes shows up once it has loaded or the player moves on. A request for the whole file (`Range: bytes=0-`), which is how an element asks, says the same at once. One frame reports at most 50 of each kind for each page it shows, and nothing is read from the network.
 - The main frame also reports the UA, DRM and blob notes. Scan again asks every committed frame to report current declarations, including previously shown items. The [delivery model](../video-sites-quick/FrameDelivery.tla) covers the reset and history races. A reset does not refill a subframe’s script or item allowance.
 
 ## A stream and its parts
@@ -41,6 +42,35 @@ A piece folds into its stream even when it was sent as a row before. What counts
 [the boundary](../../handbook/engine-boundary.md): its place and its look, and for a `.ts` file one of them is enough.
 A piece no playlist claims stays a file, and one held back returns when the playlist that claimed it is withdrawn.
 Sticky never takes a sent row back, Always drops every piece and AnyPage accepts the batch of the page before.
+
+## Files a script loads, and playlists a service worker answers
+
+A script can load a whole file and hand it to a player as a blob. An address with no ending then says nothing, so a player
+frame that may inspect reads the first 4 KB: three files a page at most, out of its eight checks, and none once the page
+has a playlist or one look found a piece of a stream. The bytes have to name a film or song and show that it is not
+protected: an MP4 whose `moov` box, or a WebM whose track list, is not in those 4 KB is left out.
+
+The first piece of a stream can carry the same start as a whole file. So a row needs more than 128 KB, and a size that
+its bytes agree with. Without that (a fragmented MP4, a WebM or WAV of another length than it states, an MP3 with no tag,
+an Ogg file, a size nobody told) it counts only when the player asked for everything (`Range: bytes=0-`). A piece found
+later takes back that frame's rows that were only guessed; a file the player asked for from start to end stays. Once the
+page plays something protected (an `encrypted` event, or a player that holds keys), all of them go and no more are
+listed. Asking which protection the phone has does not count. FileAlone, PieceAlone, AskedKept and LockedAlone in
+[ManifestEvidence](ManifestEvidence.tla) cover the order.
+
+A film a player adds piece by piece to Media Source gives no row when its script loaded it with one plain request. Such a
+file is always written as a stream of pieces, so its bytes can't show that it is all of it. A missing row is better than a
+few seconds saved as the film.
+
+What a service worker answers never passes the app as a request of the page. The page's own list shows it, with a
+`workerStart` time, so an address ending in `.m3u8` or `.mpd` there is reported by its ending. Nothing is asked for a
+second time, and a refused one is left out. The app saw no headers for it, so it gets the frame's origin as its Referer.
+
+Not covered, by choice: a playlist with a disguised ending that a web worker fetched. No list the page keeps names it, and
+the app can't tell such a request from the page's own. Asking for it again could use up a link or upset a chat session.
+
+Not covered, by choice: a playlist written inside a JSON reply. It has no address, so nothing could be saved from it, and
+reading the reply again repeats the page's own request, which may work only once.
 
 ## Legacy child declarations
 

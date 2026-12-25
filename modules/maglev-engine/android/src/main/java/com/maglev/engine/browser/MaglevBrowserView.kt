@@ -126,6 +126,13 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     @Volatile private var sniffBlobNoted = false
     // Per page load: a playlist (HLS or DASH) became an item, by address or by type.
     @Volatile private var streamFound = false
+    // Per page load: the note that a player can't be saved waits, because a file or playlist was found.
+    private var blobOwed = false
+    // Per page load: the page played something protected, so no file a script loaded is listed.
+    private var lockedSeen = false
+    // Per page load: files a script loaded, the frame that told of each, and whether its player asked for all of it.
+    private class ScriptedFile(val frame: JavaScriptReplyProxy, val whole: Boolean)
+    private val scripted = HashMap<String, ScriptedFile>()
     // Per page load: the items StreamSniff added. A frame reports a playlist once, so Scan again puts these back.
     private val sniffed = ArrayList<FoundItem>()
     private val playing = PlayingFrames<JavaScriptReplyProxy>()
@@ -1872,6 +1879,9 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             tracker.clear()
             recentHeaders.clear()
             streamFound = false
+            blobOwed = false
+            lockedSeen = false
+            scripted.clear()
             hlsSeen = false
             if (freshLoad) loadFailed = false
             val early = mainRequests.start(startingUrl)
@@ -2200,9 +2210,16 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 // playlist usually arrives before the video has metadata, but its message may trail; wait a moment.
                 val page = nonce
                 mainHandler.postDelayed({
-                    if (!destroyed && page == nonce && !streamFound) onPageNote(mapOf("note" to "blob"))
+                    if (!destroyed && page == nonce) {
+                        blobOwed = true
+                        noteBlob()
+                    }
                 }, BLOB_NOTE_WAIT_MS)
             }
+            return
+        }
+        if (m.piece) {
+            dropFiles(reply, m.locked)
             return
         }
         val url = m.url ?: return
@@ -2213,6 +2230,10 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         }
         if (m.media != null) {
             onMediaLoaded(url, m.media)
+            return
+        }
+        if (m.whole != null) {
+            onWholeFile(reply, url, m.mime ?: return, m.whole)
             return
         }
         val c = FoundClassifier.classifyByMime(url, m.mime) ?: return
@@ -2247,6 +2268,48 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         if (tracker.loadedAlone(url) || added) scheduleFlush()
     }
 
+    /**
+     * A whole film or song a script loaded for a player, from an address with no ending, told by its first bytes. The
+     * GET request Maglev saw is what makes it a row. The first piece of a stream can look the same, so one whose [size] is
+     * not certain (0) counts only when the player asked for everything. With a playlist on the page it is a piece, and on
+     * a page that plays something protected it could not be watched.
+     */
+    private fun onWholeFile(reply: JavaScriptReplyProxy, url: String, mime: String, size: Long) {
+        if (streamFound || lockedSeen) return
+        val seen = recentHeaders.get(url) ?: return
+        if (!seen.byGet || (size == 0L && !seen.whole)) return
+        val c = FoundClassifier.classifyWhole(url, mime) ?: return
+        val ua = seen.userAgent ?: currentUserAgent.takeIf { it.isNotEmpty() }
+        val item = FoundClassifier.item(url, c, "network", curUrl, curTitle, mime = mime, referer = seen.referer, userAgent = ua, noReferer = seen.referer == null, asked = seen.asked) ?: return
+        scripted[item.id] = ScriptedFile(reply, seen.whole)
+        tracker.setPageUserAgents(null, currentUserAgent)
+        // The frame looks once, so Scan again needs its own copy.
+        synchronized(sniffed) { if (sniffed.size < MAX_SNIFFED) sniffed.add(item) }
+        if (tracker.add(item)) scheduleFlush()
+    }
+
+    /**
+     * [reply]'s frame found a piece of a stream, so the files it told of before were most likely the first pieces. Not one
+     * the player asked for from start to end. When the frame plays something protected ([locked]) all of them go.
+     */
+    private fun dropFiles(reply: JavaScriptReplyProxy, locked: Boolean) {
+        takeBack(scripted.filterValues { it.frame === reply && (locked || !it.whole) }.keys.toSet())
+        noteBlob()
+    }
+
+    /** Says that the player can't be saved, unless something of the page can. */
+    private fun noteBlob() {
+        if (!blobOwed || streamFound || scripted.isNotEmpty()) return
+        blobOwed = false
+        onPageNote(mapOf("note" to "blob"))
+    }
+
+    private fun takeBack(ids: Set<String>) {
+        scripted.keys.removeAll(ids)
+        synchronized(sniffed) { sniffed.removeAll { it.id in ids } }
+        if (tracker.takeBack(ids)) scheduleFlush()
+    }
+
     private fun onScanReport(json: String) {
         // Runs on a WebView bridge thread. The report is untrusted: parse() checks nonce, size and fields.
         val page = nonce
@@ -2264,7 +2327,15 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             for (item in items) if (tracker.add(item)) added = true
             if (added) scheduleFlush()
         }
-        if (report.eme) mainHandler.post { if (!destroyed && page == nonce) onPageNote(mapOf("note" to "drm")) }
+        if (report.eme) mainHandler.post {
+            if (!destroyed && page == nonce) {
+                if (report.locked) {
+                    lockedSeen = true
+                    takeBack(scripted.keys.toSet())
+                }
+                onPageNote(mapOf("note" to "drm"))
+            }
+        }
         if (report.blob) mainHandler.post { if (!destroyed && page == nonce) onPageNote(mapOf("note" to "blob")) }
     }
 
@@ -2846,7 +2917,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                             }
                         }
                     }
-                    noteNetwork(url, request.requestHeaders, mainFrame = request.isForMainFrame)
+                    noteNetwork(url, request.requestHeaders, mainFrame = request.isForMainFrame, method = request.method)
                 }
             }
             return null
@@ -3423,7 +3494,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     )
 
     /** A sub-resource or main request the page made. Background thread. */
-    private fun noteNetwork(url: String, headers: Map<String, String>?, mainFrame: Boolean = false) {
+    private fun noteNetwork(url: String, headers: Map<String, String>?, mainFrame: Boolean = false, method: String = "GET") {
         var accept: String? = null
         var range: String? = null
         var referer: String? = null
@@ -3447,7 +3518,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             // Images, styles and documents are never playlists, so they don't push the player's requests out.
             val a = accept?.trim()?.lowercase().orEmpty()
             if (!a.startsWith("image/") && !a.startsWith("text/css") && !a.startsWith("text/html")) {
-                recentHeaders.put(url, referer, ua, hasRange, asked)
+                recentHeaders.put(url, referer, ua, hasRange, asked, FoundClassifier.asksForAll(range), byGet = method == "GET")
             }
             return
         }
