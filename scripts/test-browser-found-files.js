@@ -122,7 +122,7 @@ async function main() {
       check('a playlist response turns an earlier file row into a named stream', up.length === 1 && up[0].kind === 'video' && up[0].stream === 'hls' && up[0].name === 'Dandadan Episode 1 - AnimeX');
       check('a later file hit never turns a stream back into a file', f.mergeFound(up, [link])[0].stream === 'hls');
     }
-    check('the found name feeds the stream sheet default', d.preferredStreamName({ itemName: merged[0].name, itemPageUrl: merged[0].pageUrl }) === 'Dandadan Episode 1 - AnimeX');
+    check('the found name feeds the stream sheet default', d.preferredStreamName({ itemName: merged[0].name, itemPageUrl: merged[0].pageUrl }) === 'Dandadan Episode 1');
   }
   {
     const scanKt = pageScanSource();
@@ -1592,6 +1592,35 @@ async function main() {
     check('a title that is only the site name stays', d.stripSiteSuffix('YouTube', 'https://www.youtube.com/watch?v=x') === 'YouTube');
     check('a short-link host does not match the site name, so the tail stays', d.stripSiteSuffix('Clip - YouTube', 'https://youtu.be/abc') === 'Clip - YouTube');
     check('a tail that is not the site stays', d.stripSiteSuffix('Show - Season 2', 'https://www.youtube.com/watch?v=x') === 'Show - Season 2');
+  }
+
+  console.log('stream rows');
+  {
+    const { visibleFound } = await import('../components/browser/foundDismiss.ts');
+    const { sanitizeFileName } = await import('../modules/maglev-engine/src/downloadLink.ts');
+    const list = (id, url, over = {}) => mk(id, {
+      url, stream: 'hls', ext: 'm3u8', mime: null, name: decodeURIComponent(url.split(/[?#]/)[0].split('/').pop()),
+      pageUrl: 'https://films.test/w/1', pageTitle: 'Harbour at dawn - Films', ...over,
+    });
+    // The row cuts the site off a title once more (FoundTray), so the saved name must not carry it either.
+    const rowName = (i) => d.stripSiteSuffix(d.usablePlayerTitle(i.playerTitle) || i.name, i.pageUrl);
+    const savedName = (i) => sanitizeFileName(d.preferredStreamName({ playerTitle: i.playerTitle, itemPageTitle: i.pageTitle, itemPageUrl: i.pageUrl, itemName: i.name }));
+    const cases = [
+      ['the page title names it', list('m', 'https://cdn.test/v/master.m3u8'), 'Harbour at dawn'],
+      ['a DASH manifest too', list('d', 'https://cdn.test/v/manifest.mpd', { stream: 'dash', ext: 'mpd' }), 'Harbour at dawn'],
+      ['the player title wins', list('p', 'https://cdn.test/v/index.m3u8', { playerTitle: 'Episode 2: The pier' }), 'Episode 2_ The pier'],
+      ['no page title keeps its own name', list('n', 'https://cdn.test/v/lecture-4.m3u8', { pageTitle: '' }), 'lecture-4'],
+      ['an address for a title is not one', list('a', 'https://cdn.test/v/talk.m3u8', { pageTitle: 'https://films.test/w/1' }), 'talk'],
+      ['a character a file cannot carry', list('c', 'https://cdn.test/v/master.m3u8', { pageTitle: 'Who? What: 1/2' }), 'Who_ What_ 1_2'],
+    ];
+    for (const [what, item, want] of cases) {
+      const [row] = visibleFound([item], new Set());
+      check(`a stream row shows the saved name: ${what}`, rowName(row) === want && savedName(item) === want && savedName(row) === want, `${rowName(row)} | ${savedName(item)} | ${savedName(row)}`);
+    }
+    const file = mk('f', { pageUrl: 'https://films.test/w/1', pageTitle: 'Harbour at dawn - Films' });
+    check('a file row is left as it was', visibleFound([file], new Set())[0] === file);
+    const two = visibleFound([list('x', 'https://a.test/v/master.m3u8'), list('y', 'https://b.test/v/master.m3u8')], new Set());
+    check('two streams of one page stay two rows, told apart by their server', two.length === 2 && f.streamHostLabel(two[0]) !== f.streamHostLabel(two[1]));
   }
 
   if (failed) {

@@ -5,13 +5,15 @@
  */
 import type { FoundItem } from '../../modules/maglev-engine/src/MaglevBrowser';
 import { dedupeByUrl, hideVariantPlaylists } from './foundFilter.ts';
+import { withSavedName } from './foundStreams.ts';
 
 /**
  * What the tray lists: variant playlists folded away and each address listed once, then the dismissed ids hidden.
+ * A stream carries the name its file will be saved under.
  * Duplicates go before the dismissed ids, so removing a file never brings back a second copy of it.
  */
 export function visibleFound(items: readonly FoundItem[], dismissed: ReadonlySet<string>): FoundItem[] {
-  const base = dedupeByUrl(hideVariantPlaylists(items));
+  const base = dedupeByUrl(hideVariantPlaylists(items)).map(withSavedName);
   return dismissed.size === 0 ? base : base.filter((i) => !dismissed.has(i.id));
 }
 

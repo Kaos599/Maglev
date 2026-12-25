@@ -145,8 +145,15 @@ export function usablePlayerTitle(raw?: string | null): string {
     || /\.(?:m3u8|mpd)(?:[?#]|$)/i.test(title) ? '' : title;
 }
 
-/** Use the matched player's title before the document, probe or manifest fallback. */
-export function preferredStreamName(args: {
+/**
+ * Use the matched player's title before the document, probe or manifest fallback. The page's own site name is cut from
+ * the end, as it is for a file, so the saved name is the one the row in Files shows.
+ */
+export function preferredStreamName(args: StreamNameArgs): string {
+  return stripSiteSuffix(fullStreamName(args), args.itemPageUrl);
+}
+
+type StreamNameArgs = {
   playerTitle?: string | null;
   pageTitle?: string | null;
   pageUrl?: string | null;
@@ -154,7 +161,9 @@ export function preferredStreamName(args: {
   itemPageUrl?: string | null;
   probeTitle?: string | null;
   itemName?: string | null;
-}): string {
+};
+
+function fullStreamName(args: StreamNameArgs): string {
   const player = usablePlayerTitle(args.playerTitle);
   if (player) return player;
   const fromItemPage = usablePageTitle(args.itemPageTitle, args.itemPageUrl);
