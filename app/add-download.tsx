@@ -269,6 +269,10 @@ export default function AddDownloadScreen() {
       // so a finished read must not open a screen over where they are now.
       if (info && info.photos.length > 0) {
         if (leftRef.current) return true;
+        // This screen stays under the next one, and its read is over: Back finds the link field, not a bar that never ends.
+        setPageRead(false);
+        setPeek(null);
+        setPhase('input');
         // `from=add-link` vouches for the link (the user already tapped Get info), `account` keeps a sign-in choice this
         // read succeeded with, and `private` keeps the host out of Stats.
         router.push({

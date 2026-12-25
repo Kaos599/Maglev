@@ -1,6 +1,7 @@
 package com.maglev.engine.browser
 
 import android.webkit.JavascriptInterface
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -483,10 +484,17 @@ $after
 }
 
 /**
- * One message from [StreamSniff.SCRIPT]: a playlist the frame fetched ([url], [mime]), a `blob:` video ([blob]), or an
- * address the page lists as loaded by a video or audio element ([url], [media] says which).
+ * One message from [StreamSniff.SCRIPT]: a playlist the frame fetched ([url], [mime]), a `blob:` video ([blob]), an
+ * address the page lists as loaded by a video or audio element ([url], [media] says which), or what the
+ * frame's players play now ([playing]).
  */
-data class SniffMessage(val url: String?, val mime: String?, val blob: Boolean, val media: String? = null)
+data class SniffMessage(
+    val url: String?,
+    val mime: String?,
+    val blob: Boolean,
+    val media: String? = null,
+    val playing: Playing? = null,
+)
 
 /**
  * Finds the playlists a player fetches in any frame, by the type the server answered with. The WebView only shows
@@ -512,6 +520,14 @@ object StreamSniff {
     const val PAGE_OBJECT = "_mgq7Zk3x9"
     /** Playlists one frame reports at most. A player that refetches with new tokens can't flood the bridge. */
     const val MAX_PER_FRAME = 50
+    /** Currently playing direct media URLs one frame reports at most. */
+    const val MAX_PLAYING_URLS = 10
+
+    /** Room for the addresses of one playback report, below [MAX_MESSAGE_CHARS]. */
+    const val MAX_PLAYING_CHARS = 7 * 1024
+
+    /** A frame reports playback, and the tray hears of it, at most once in this time. */
+    const val PLAYING_WAIT_MS = 1000L
     /** Addresses one frame asks about when the WebView can't tell the response type itself. */
     const val MAX_PROBES = 40
     /** Probes in flight at once. The rest wait, so a page that fires many fetches can't open dozens of connections. */
@@ -526,6 +542,215 @@ object StreamSniff {
     /** The same script for a WebView that has no isolated worlds. */
     val PAGE_SCRIPT = script(PAGE_OBJECT)
 
+    /**
+     * Which of the frame's players play, and the file or playlist each one holds. It reports after a player's event,
+     * never after a request: a request only helps to name what a new player holds, and that name then stays with the
+     * player's address. With a second media-source player in the frame it can't tell whose request it saw, so it says
+     * nothing for a player it has not named yet. It polls nothing and searches nothing.
+     */
+    private const val PLAYING_JS = """
+    playing = (function(){
+    var players = new Set(), started = new WeakMap(), told = '[[],[]]', waiting = false, timer = 0, lookedAt = -$PLAYING_WAIT_MS;
+    var lists = [], crowded = false, extra = new Set();
+    // One entry per media-source address: when it was first seen, the playlist it was named after, and the evidence.
+    var opened = new Map();
+    function addressOf(el){
+      // A camera or a worker's stream plays instead of any address the element still carries.
+      if (el.srcObject) return '';
+      var raw = el.currentSrc || (el.getAttribute && el.getAttribute('src')) || el.src || '';
+      var sources = !raw && el.querySelectorAll ? el.querySelectorAll('source') : [];
+      for (var i = 0; i < sources.length && !raw; i++) raw = sources[i].getAttribute('src');
+      try { return raw ? new URL(raw, document.baseURI).href : ''; } catch (e) { return ''; }
+    }
+    function isBlob(u){ return u.slice(0, 5) === 'blob:'; }
+    function plays(el, u){
+      return !el.paused && !el.ended && !el.error && (el.readyState >= 3 || started.get(el) === u);
+    }
+    function forget(el){
+      players.delete(el);
+      extra.delete(el);
+      ['pause', 'ended', 'emptied', 'error'].forEach(function(k){ el.removeEventListener(k, follow); });
+    }
+    /** A media source, whose address says nothing about what it plays. */
+    function isSource(el, u){ return isBlob(u) || !!el.srcObject; }
+    /** A paused file can be forgotten: it is followed again when it plays. A source still counts for telling players apart. */
+    function matters(el){
+      var u = addressOf(el);
+      return plays(el, u) || (isSource(el, u) && el.isConnected !== false);
+    }
+    function admit(el){
+      if (players.has(el)) return true;
+      if (players.size >= 32) players.forEach(function(p){ if (!matters(p)) forget(p); });
+      if (players.size >= 32) {
+        if (extra.size < 32) extra.add(el);
+        else crowded = true;
+        return false;
+      }
+      extra.delete(el);
+      players.add(el);
+      // A player taken off the page still pauses, but the document no longer hears it.
+      ['pause', 'ended', 'emptied', 'error'].forEach(function(k){ el.addEventListener(k, follow); });
+      return true;
+    }
+    function follow(ev){
+      var el = ev.target;
+      if (!ev.isTrusted || !el || (el.tagName !== 'VIDEO' && el.tagName !== 'AUDIO')) return;
+      var u = addressOf(el);
+      // A page can hold a wall of clips that never play.
+      if (!players.has(el) && !isSource(el, u) && ev.type !== 'play' && ev.type !== 'playing') return;
+      if (ev.type === 'playing') started.set(el, u);
+      if (!admit(el)) return;
+      if (isBlob(u) && !opened.has(u)) {
+        if (opened.size >= 50) opened.delete(opened.keys().next().value);
+        opened.set(u, { since: performance.now(), list: null, proof: null, mixed: false });
+      }
+      if (ev.type !== 'loadstart' && ev.type !== 'loadedmetadata') later();
+    }
+    /** The media sources the frame's players hold now. */
+    function sources(){
+      var held = [];
+      players.forEach(function(el){
+        var u = addressOf(el);
+        if (isSource(el, u) && (el.isConnected !== false || plays(el, u))) held.push(u);
+      });
+      return held;
+    }
+    /**
+     * Whether a segment can be one of this playlist's. Below a folder everything counts. A playlist at the root of its
+     * host has the whole host below it, so there only a numbered media file that carries the playlist's name does:
+     * /live.m3u8 owns /live0.ts and /live/12.ts, not /other0.ts. After a name that ends in a digit the number has to
+     * stand apart, or /cam12.m3u8 could prove /cam1.m3u8.
+     */
+    function ownsSegment(l, at){
+      if (l.dir) return at.indexOf(l.dir) === 0;
+      if (!l.stem || at.indexOf(l.stem) !== 0) return false;
+      var rest = at.slice(l.stem.length);
+      return /^[-_.\/]?\d+\.(?:ts|m4s|mp4|m4v|m4a|aac|cmf[av])$/i.test(rest) && (/^\D/.test(rest) || !/\d$/.test(l.stem));
+    }
+    function heard(u, t, start){
+      var p;
+      try { p = new URL(u); } catch (e) { return; }
+      var dash = t === 'application/dash+xml' || /\.mpd$/i.test(p.pathname);
+      var list = dash || !!TYPES[t] || /\.m3u8$/i.test(p.pathname);
+      if (!list && !lists.length) return;
+      var at = p.origin + p.pathname, full = at + p.search;
+      var owned = null;
+      if (!list) {
+        // A segment counts only when one playlist can own it.
+        var owners = lists.filter(function(l){ return l.at !== at && ownsSegment(l, at); });
+        if (owners.length === 1) owned = owners[0];
+      } else if (!dash) {
+        // The tray folds an HLS playlist into the first one above it, but never into one at the root of a host.
+        owned = lists.filter(function(l){ return !l.dash && l.dir && l.at !== at && at.indexOf(l.dir) === 0; })[0];
+      }
+      if (list && !owned) {
+        var same = lists.findIndex(function(l){ return l.at === at; });
+        if (same >= 0 && lists[same].u === full) return;
+        if (same < 0 && lists.length >= 50) { crowded = true; return; }
+        // One path with a new query is the same playlist with a new token, so the newest address stands for it.
+        var root = p.pathname.lastIndexOf('/') <= 0, stem = at.replace(/\.(?:m3u8|mpd)$/i, '');
+        lists[same < 0 ? lists.length : same] = {
+          u: full, at: at, dash: dash,
+          dir: root ? '' : at.slice(0, at.lastIndexOf('/') + 1),
+          stem: root && stem.slice(-1) !== '/' ? stem : ''
+        };
+      } else if (!owned || start === undefined || !note(owned, start)) return;
+      if (waiting) later();
+    }
+    /** A request made after a player opened, under one playlist, says that player holds it. Two players make it a guess. */
+    function note(l, start){
+      var held = sources(), news = false;
+      held.forEach(function(u){
+        var o = opened.get(u);
+        if (!o || o.list || o.mixed || start < o.since) return;
+        if (held.length > 1 || (o.proof && o.proof.at !== l.at)) o.mixed = true;
+        // The first address stays: a page can fetch its next video from the same path.
+        else if (!o.proof) o.proof = l;
+        else return;
+        news = true;
+      });
+      return news;
+    }
+    function requested(e){
+      var u = e.name;
+      if (typeof u !== 'string' || u.length > 2048 || !/^https?:/i.test(u) || e.responseStatus >= 400) return;
+      // The script's own look at a playlist is no sign of a player. It marks the address first.
+      if (seen[u] || (e.initiatorType !== 'fetch' && e.initiatorType !== 'xmlhttprequest')) return;
+      heard(u, String(e.contentType || '').split(';')[0].trim().toLowerCase(), e.startTime);
+    }
+    function claimed(l){
+      var by = false;
+      opened.forEach(function(o){
+        var own = o.list || (o.mixed ? null : o.proof);
+        if (own && own.at === l.at) by = true;
+      });
+      return by;
+    }
+    /**
+     * The playlist a source is named after, decided once, when it first plays. Until then the page may fetch other
+     * playlists, and one that no source claims could be the one that plays: then there is no name. No mark is better
+     * than a mark on the wrong file.
+     */
+    function listOf(u, alone){
+      var o = opened.get(u);
+      if (!o) return null;
+      if (!o.list && alone && !crowded && !extra.size && o.proof && !o.mixed && lists.every(claimed)) o.list = o.proof;
+      return o.list;
+    }
+    /** A page can start and stop players as fast as it likes. Everything within one wait is one look at the players. */
+    function later(){
+      if (timer || !owner || detached) return;
+      timer = setTimeout(tellPlaying, Math.max(150, lookedAt + $PLAYING_WAIT_MS - performance.now()));
+    }
+    function tellPlaying(){
+      timer = 0;
+      if (!owner || detached) return;
+      lookedAt = performance.now();
+      waiting = false;
+      // Requests that ended just before the player's event may not have been handed over yet.
+      if (observer && observer.takeRecords) check(observer.takeRecords(), owner);
+      // Players over the limit get their turn when others are gone. A list, because admit puts them back when they don't fit.
+      Array.from(extra).forEach(function(el){
+        extra.delete(el);
+        if (matters(el)) admit(el);
+      });
+      var urls = [], streams = [], size = 0, alone = sources().length === 1;
+      players.forEach(function(el){
+        var u = addressOf(el), into = urls;
+        if (!plays(el, u)) return;
+        if (isBlob(u)) {
+          var l = listOf(u, alone);
+          if (!l) { waiting = true; return; }
+          u = l.u;
+          if (!l.dash) into = streams;
+        }
+        if (!/^https?:/i.test(u) || u.length > 2048 || into.indexOf(u) >= 0) return;
+        // The app refuses a message over MAX_MESSAGE_CHARS, so an address that does not fit is left out.
+        var room = stringify.call(J, u).length + 1;
+        if (urls.length + streams.length >= $MAX_PLAYING_URLS || size + room > $MAX_PLAYING_CHARS) return;
+        size += room;
+        into.push(u);
+      });
+      var now = stringify.call(J, [urls, streams]);
+      if (now === told) return;
+      told = now;
+      send({ t: 'p', n: owner, u: urls, s: streams });
+    }
+    ['loadstart', 'playing', 'pause', 'ended', 'emptied', 'error'].forEach(function(k){ document.addEventListener(k, follow, true); });
+    return {
+      follow: follow,
+      heard: heard,
+      requested: requested,
+      again: function(){
+        told = '[[],[]]';
+        if (players.size) later();
+      }
+    };
+    })();
+"""
+
+    private fun playing(obj: String) = if (obj == WORLD_OBJECT) PLAYING_JS else ""
+
     private fun script(obj: String) = """
 (function(){
   try {
@@ -538,6 +763,8 @@ object StreamSniff {
     try { delete window.$obj; } catch (e) {}
     try { if (window.$obj) window.$obj = undefined; } catch (e) {}
     var TYPES = { 'application/vnd.apple.mpegurl': 1, 'application/x-mpegurl': 1, 'audio/mpegurl': 1, 'audio/x-mpegurl': 1, 'application/dash+xml': 1 };
+    // Filled in by [PLAYING_JS], which only Maglev's own world gets.
+    var playing = null;
     var seen = {}, n = 0, probes = 0, blobSent = false;
     // Older WebViews (before Chrome 145) leave contentType off resource timing, so there the type is read from a
     // header-only fetch of the few requests that could be playlists (a script's own data fetches, not files with a known kind).
@@ -547,6 +774,7 @@ object StreamSniff {
     var owner = '', observer = null, detached = false, first = true, earlyBlob = false;
     function report(u, t, generation){
       if (!generation || generation !== owner) return;
+      if (playing && TYPES[t]) playing.heard(u, t);
       if (!TYPES[t] || reported[u] || n >= $MAX_PER_FRAME) return;
       reported[u] = true;
       n++;
@@ -778,6 +1006,7 @@ object StreamSniff {
       if (owner !== generation) return;
       for (var i = 0; i < list.length; i++) {
         var e = list[i], u = e.name;
+        if (playing) playing.requested(e);
         if (typeof u !== 'string' || u.length > 2048 || !/^https?:/i.test(u) || reported[u]) continue;
         // A previous route's request can finish after the new observer starts.
         if (since && typeof e.startTime === 'number' && e.startTime < since) continue;
@@ -949,6 +1178,8 @@ object StreamSniff {
         }), generation);
       }
       if (pendingBlob) notifyBlob();
+      // A player goes on through an address change. The app forgot it, so this frame says so again.
+      if (playing) playing.again();
     };
     window.addEventListener('pagehide', function(event){
       if (!event.isTrusted || detached) return;
@@ -969,6 +1200,7 @@ object StreamSniff {
       send({ t: 'b', n: owner });
     }
     function media(ev){
+      if (playing) playing.follow(ev);
       var v = ev.target;
       if (detached || blobSent || !v || v.tagName !== 'VIDEO') return;
       if (!/^blob:/i.test(String(v.currentSrc || v.src || ''))) return;
@@ -977,6 +1209,7 @@ object StreamSniff {
     }
     document.addEventListener('loadedmetadata', media, true);
     document.addEventListener('play', media, true);
+    ${playing(obj)}
   } catch (e) {}
 })();
 """
@@ -993,6 +1226,12 @@ object StreamSniff {
                 if (url.length > PageScan.MAX_URL_CHARS || FoundClassifier.normalize(url) == null) return null
                 SniffMessage(url, null, false, if (o.optString("t") == "a") "audio" else "video")
             }
+            "p" -> {
+                val urls = o.optJSONArray("u") ?: return null
+                val streams = o.optJSONArray("s") ?: return null
+                if (urls.length() + streams.length() > MAX_PLAYING_URLS) return null
+                SniffMessage(null, null, false, playing = Playing(addresses(urls) ?: return null, addresses(streams) ?: return null))
+            }
             "m" -> {
                 val url = o.optString("u", "")
                 val mime = o.optString("m", "")
@@ -1002,6 +1241,16 @@ object StreamSniff {
             }
             else -> null
         }
+    }
+
+    /** Null when something in [list] is not text. An address no row can have is left out. */
+    private fun addresses(list: JSONArray): Set<String>? {
+        val out = LinkedHashSet<String>()
+        for (i in 0 until list.length()) {
+            val raw = list.opt(i) as? String ?: return null
+            if (raw.length <= PageScan.MAX_URL_CHARS) FoundClassifier.normalize(raw)?.let { out.add(it) }
+        }
+        return out
     }
 
     /**

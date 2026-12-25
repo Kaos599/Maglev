@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import vm from 'node:vm';
 import http from 'node:http';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -240,7 +241,27 @@ function checkSponsor() {
   if (country) fail(`${name}: names a country or currency: ${country[0]}`);
 }
 
+/**
+ * site.js answers a Copy button in English on every page, so it marks those words as English, and afterwards puts the
+ * page's own (translated) label back. Run against a stand-in page with one Copy button labelled in Japanese.
+ */
+function checkCopyButton() {
+  const made = [];
+  const timers = [];
+  let click;
+  const label = { textContent: 'コピー', removeAttribute: (n) => delete label[n] };
+  const btn = { dataset: { copy: 'x' }, hidden: true, querySelector: () => label, addEventListener: (_, f) => { click = f; }, parentNode: { appendChild: (e) => made.push(e) } };
+  const document = { querySelectorAll: (s) => (s === '[data-copy]' ? [btn] : []), querySelector: () => null, getElementById: (id) => (id === 'x' ? { textContent: 'id' } : null), createElement: () => ({ setAttribute() {}, textContent: '', lang: '' }), addEventListener() {} };
+  const now = { then: (ok) => ok() };
+  vm.runInNewContext(fs.readFileSync(path.join(SITE, 'assets/site.js'), 'utf8'), { document, navigator: { userAgent: '', clipboard: { writeText: () => now } }, window: { addEventListener() {} }, location: { hash: '' }, setTimeout: (f) => timers.push(f) });
+  click();
+  if (label.lang !== 'en' || made[0]?.lang !== 'en') fail('site.js: the English words after Copy are not marked lang="en"');
+  timers.forEach((f) => f());
+  if (label.textContent !== 'コピー' || 'lang' in label) fail(`site.js: after Copy the button reads "${label.textContent}" instead of the page's own label`);
+}
+
 function staticChecks() {
+  checkCopyButton();
   const pages = ['index.html', 'compare/index.html', 'privacy/index.html', 'sponsor/index.html', 'brand/index.html', ...altSlugs().map((s) => `${s}/index.html`), ...guideList().map((g) => `${g.slug}/index.html`), ...i18nList().map((l) => `${l.code}/index.html`), ...i18nList().flatMap((l) => ['compare', ...guideList().map((g) => g.slug), ...moreSlugs()].map((slug) => `${l.code}/${slug}/index.html`))].filter((p) => fs.existsSync(path.join(SITE, p)));
   if (!pages.includes('compare/index.html')) fail('compare/index.html missing (is site/build/compare.json there?)');
   if (!pages.includes('privacy/index.html')) fail('privacy/index.html missing (content.json needs a privacy section)');
@@ -252,6 +273,9 @@ function staticChecks() {
     const n = checkLinks(name, html);
     const canon = (html.match(/<link rel="canonical" href="([^"]+)"/) || [])[1];
     if (!canon || canon.endsWith('/')) fail(`${name}: canonical missing or ends with a slash: ${canon}`);
+    // The header's two panels share a name, so the browser closes one when the other opens, keyboard included.
+    const panels = [...html.matchAll(/<details class="(?:menu|lang-menu)"[^>]*>/g)].map((m) => (m[0].match(/ name="([^"]+)"/) || [])[1]);
+    if (panels.length === 2 && (!panels[0] || panels[0] !== panels[1])) fail(`${name}: opening one header panel must close the other (same name on both)`);
     console.log(`static: ${name}: ${f.blocks} JSON-LD blocks, ${f.faq} FAQ items, ${n} links and sources`);
   }
   for (const g of guideList()) { if (pages.includes(`${g.slug}/index.html`)) checkGuide(g); else fail(`${g.slug}/index.html missing`); }

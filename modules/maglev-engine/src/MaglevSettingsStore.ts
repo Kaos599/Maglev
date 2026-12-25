@@ -180,6 +180,10 @@ export function migrateSettings(raw: unknown, listenPort: number = DEFAULT_LISTE
     merged.network.listeningPort = listenPort;
     merged.network.mappedPort = listenPort;
   }
+  // The proxy's login has no default, so the merge above, which only knows the defaults' fields, leaves it out.
+  const proxy = isPlainObject(body) && isPlainObject(body.network) && isPlainObject(body.network.proxy) ? body.network.proxy : {};
+  if (typeof proxy.username === 'string' && proxy.username) merged.network.proxy.username = proxy.username;
+  if (typeof proxy.password === 'string' && proxy.password) merged.network.proxy.password = proxy.password;
   if (!ACCENT_NAMES.includes(merged.appearance.accent)) merged.appearance.accent = 'lime';
   if (!['clean', 'retro', 'mono'].includes(merged.appearance.fontStyle)) merged.appearance.fontStyle = 'clean';
   if (merged.appearance.showSpeedTotals !== true) merged.appearance.showSpeedTotals = false;

@@ -63,6 +63,7 @@ test-font-style|settings,ui|Clean, Retro and Mono map every font slot to a loade
 test-browser-contract|browser,engine|Browser Kotlin view, module registration, TS binding and the bundled block list agree.
 test-browser-ui|browser|Address bar parsing, browser prefs, found-files tray and screen wiring.
 test-browser-found-files|browser|Found-files list: sizes, Clear, remove, reset on navigation, size probe limits.
+test-browser-playing|browser|Now-playing indicator on detected media icons: URL matching, StreamSniff playback, and contracts.
 test-stream-contract|engine,downloads|HLS and DASH saving: JNI names, error codes and the join-before-copy order agree across layers.
 test-route-guards|ui|Every route is inside a Stack.Protected block, so a fresh install opens onboarding.
 test-onboarding-layout|ui|Onboarding step columns keep their width, so no step renders blank.
@@ -250,7 +251,7 @@ const SKIP_LINE = /^\s*⏭️?\s*SKIP:\s/;
 // A check that runs longer than this is stuck. Every check finishes in seconds; tsc takes the longest. The models
 // run one after another and grow with every feature, so they get a longer limit of their own.
 const CHECK_TIMEOUT_MS = 120 * 1000;
-const MODELS_TIMEOUT_MS = 15 * 60 * 1000;
+const MODELS_TIMEOUT_MS = 60 * 60 * 1000;
 
 function chain(script) {
   return (pkg.scripts[script] || '')

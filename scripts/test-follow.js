@@ -100,6 +100,16 @@ async function main() {
   const cfg = pushed[pushed.length - 1];
   check('native config carries the rule, feed and switch', cfg.enabled === true && cfg.rules.length === 2 && cfg.feeds.length === 1 && cfg.rules[1].feedIds[0] === cfg.feeds[0].id);
 
+  // Opened feeds: what was seen stays seen after a restart, however long the feed. Newest first, so the first ids matter.
+  const long = Array.from({ length: 450 }, (_, i) => `item-${450 - i}`);
+  feeds.saveFeedItemIds({ long });
+  feeds.saveSeen({ long });
+  const missing = long.filter((id) => !feeds.loadSeen().long.includes(id));
+  check('seen: every item still in a feed of 450 stays seen', missing.length === 0, `${missing.length} new again, ${missing[0]} first`);
+  feeds.saveFeedItemIds({ long: ['item-451'] });
+  feeds.saveSeen({ long: [...long, 'item-451'] });
+  check('seen: ids that left the feed are still capped at 300', feeds.loadSeen().long.length === 300 && feeds.loadSeen().long.includes('item-451'), String(feeds.loadSeen().long.length));
+
   // Removing the rule (as the Auto-download settings do) round-trips too.
   auto.updateFeedAutomation((p) => ({ rules: p.rules.filter((r) => r.id !== ep.rule.id) }));
   check('remove: rule gone from store', JSON.parse(kv.get('maglev.feeds.automation.v1')).rules.length === 1);

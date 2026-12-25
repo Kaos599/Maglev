@@ -24,7 +24,45 @@ const row = (o) => ({
   category: 'movies', sources: ['knaben'], ...o,
 });
 
+/** The background job itself (task.ts), with the native packages and the search stack stubbed. */
+async function jobAtStart() {
+  const job = { saved: new Map(), registered: null, fail: true, calls: 0 };
+  globalThis.__job = job;
+  const stubs = {
+    'expo-background-task': `export const BackgroundTaskResult = {}; export const registerTaskAsync = async (name, o) => { __job.calls++; if (__job.fail) throw new Error('busy'); __job.registered = o; }; export const unregisterTaskAsync = async () => { __job.registered = null; };`,
+    'expo-task-manager': 'export const defineTask = () => {}; export const isTaskRegisteredAsync = async () => __job.registered !== null;',
+    'expo-sqlite/kv-store': 'export default { getItemSync: (k) => __job.saved.get(k) ?? null, setItemSync: (k, v) => { __job.saved.set(k, v); } };',
+    react: 'export const useSyncExternalStore = () => null;',
+    './native': 'export const postWatchNotification = 0, watchNetwork = 0, cancelWatchNotification = () => {};',
+    '../../components/search/extra': 'export const loadExtraProviders = 0;',
+    '../../components/search/meta': 'export const providerMap = 0;',
+    '../prefs/search': 'export const getSearchPrefs = 0;',
+    '../search/aggregate': 'export const searchAll = 0;',
+    '../search/safety': 'export const riskySources = 0;',
+  };
+  require('node:module').registerHooks({
+    resolve(spec, ctx, next) {
+      if (stubs[spec] && /\/utils\/watch\/(task|store)\.ts/.test(ctx.parentURL ?? '')) return { url: 'data:text/javascript,' + encodeURIComponent(stubs[spec]), shortCircuit: true, format: 'module' };
+      return next(spec.startsWith('.') && !/\.\w+$/.test(spec) ? spec + '.ts' : spec, ctx);
+    },
+  });
+  const task = await import('../utils/watch/task.ts');
+  const store = await import('../utils/watch/store.ts');
+  console.log('watch: the background job at app start');
+  store.addWatchToStore({ query: 'Primetime', category: 'movies', intervalHours: 1 });
+  await new Promise((r) => setTimeout(r, 5));
+  check('a job Android refused is not registered', job.calls === 1 && job.registered === null, job);
+  job.fail = false;
+  await task.syncWatchTask?.();
+  check('the next app start registers it for the saved watches', job.registered?.minimumInterval === 60, job.registered);
+  job.saved.clear();
+  await task.syncWatchTask?.();
+  check('and removes a job that has nothing left to watch', job.registered === null);
+  check('the app syncs the job when it starts', /void syncWatchTask\(\);/.test(require('fs').readFileSync(require('path').join(__dirname, '../app/_layout.tsx'), 'utf8')));
+}
+
 async function main() {
+  await jobAtStart();
   const L = await import('../utils/watch/logic.ts');
   const { createWatchStore } = await import('../utils/watch/storeCore.ts');
   const { runWatchCycle } = await import('../utils/watch/cycle.ts');

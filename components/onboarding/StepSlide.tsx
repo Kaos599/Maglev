@@ -40,10 +40,11 @@ export function StepSlide({ direction, children }: StepSlideProps) {
 
   const style = useMemo(() => {
     const opacity = clock.interpolate({ inputRange: [0, 1], outputRange: [0.2, 1] });
-    if (reduce) return { opacity };
+    // With reduce motion the offset stays in the style, at 0. Android keeps the last offset a native animation wrote:
+    // if the setting arrives after the first frame, leaving the offset out would hold the step 24 dp off-centre.
     const translateX = clock.interpolate({
       ...steppedRanges(
-        TRAVEL.map((d) => d * direction),
+        TRAVEL.map((d) => (reduce ? 0 : d * direction)),
         false,
       ),
       extrapolate: 'clamp',

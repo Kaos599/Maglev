@@ -593,6 +593,7 @@ async function main() {
       check('limitedFeed: sends User-Agent Maglev and keeps other headers', seen.headers['User-Agent'] === 'Maglev' && seen.headers.Accept === 'x' && (await ok.text()) === '{}');
       check('limitedFeed: constants', ubo.FEED_TIMEOUT_MS === 15000 && ubo.FEED_MAX_BYTES === 512 * 1024);
       check('limitedFeed: a stated length over the cap is refused', await ubo.limitedFeed(base('x', { length: String(600 * 1024) }))('https://x.test/').then(() => false, () => true));
+      check('limitedFeed: refusing it ends the request, so nothing goes on downloading', seen.signal.aborted === true);
       check('limitedFeed: a body over the cap is refused', await ubo.limitedFeed(base('x'.repeat(512 * 1024 + 1)))('https://x.test/').then(() => false, () => true));
       const hang = (url, init) => new Promise((_, rej) => init.signal.addEventListener('abort', () => rej(new Error('aborted'))));
       check('limitedFeed: a request that hangs is aborted', await ubo.limitedFeed(hang, 20)('https://x.test/').then(() => false, (e) => e.message === 'aborted'));
@@ -675,6 +676,7 @@ async function main() {
   }));
   check('unreported stream rates are unknown', [0, -1, NaN, Infinity].every(n => streamBitrate?.(n) === 'Bitrate unknown'));
   check('small positive stream rates never round to zero', streamBitrate?.(32000) === '32 kbps' && streamBitrate?.(512000) === '0.5 Mbps');
+  check('the stream sheet wraps Start under Copy link when they do not fit side by side', /\n    actions: \{[^}]*flexWrap: 'wrap'/.test(read('components/browser/StreamSheet.tsx')));
   check('the stream sheet formats the advertised bitrate', read('components/browser/StreamSheet.tsx').includes('streamBitrate(v.bandwidth)'));
   check('default is the tallest', sc.defaultVariant(vs).id === 'b' && sc.defaultVariant([]) === null);
   check('default without heights is the biggest bandwidth', sc.defaultVariant([V('x', null, 1e6, null), V('y', null, 3e6, null)]).id === 'y');

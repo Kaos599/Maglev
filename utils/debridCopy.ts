@@ -214,7 +214,6 @@ export const debridDetailCopy = {
   filesHeading: 'Files',
   noFiles: 'The file list shows up once the service has the torrent.',
   askBody: (service: DebridService) => `${DEBRID_NAMES[service]} can fetch it for you, which uses one of your active downloads there. Or download it directly from people sharing it.`,
-  chooseTitle: 'Choose files',
   chooseHint: 'Pick what to download. The rest stays on the service.',
   chooseStart: (count: number, bytes: string) => (count === 0 ? 'Select a file to start' : `Start download · ${bytes}`),
   copyMagnet: 'Copy magnet link',

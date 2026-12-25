@@ -179,6 +179,11 @@ object QuickShareText {
         val one = if (songs) "song" else "video"
         return if (n == 1) "1 $one can't be downloaded. It's private or removed." else "$n ${one}s can't be downloaded. They're private or removed."
     }
+    /** List entries the site gave no address for. The same words as Choose videos (`noLink` in constants/copy.ts). */
+    fun noLinkLine(n: Int, songs: Boolean = false): String {
+        val one = if (songs) "song" else "video"
+        return if (n == 1) "1 $one left out. The site gave no link to it." else "$n ${one}s left out. The site gave no links to them."
+    }
     fun tooLong(host: String) = "$host took too long to answer"
     fun freeUp(size: String) = "Free up $size to download it."
 

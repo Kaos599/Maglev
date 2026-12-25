@@ -23,7 +23,7 @@ export const ROOT = path.resolve(RENDER, '..', '..');
 
 const load = (rel) => import(pathToFileURL(path.join(ROOT, rel)).href);
 
-const [copy, theme, icons, format, rates, tabPrefs, tabGlyphs, subs, hardening, transfers, mark, boost, downloadOptions, downloadCopy, cardIcon, speedHold, fontStyles] = await Promise.all([
+const [copy, theme, icons, format, rates, tabPrefs, tabGlyphs, subs, transfers, mark, boost, downloadOptions, downloadCopy, cardIcon, speedHold, fontStyles] = await Promise.all([
   load('constants/copy.ts'),
   load('constants/theme.ts'),
   load('components/icons.generated.ts'),
@@ -32,7 +32,6 @@ const [copy, theme, icons, format, rates, tabPrefs, tabGlyphs, subs, hardening, 
   load('components/tabs/tabPrefs.ts'),
   load('components/tabs/tabGlyphs.ts'),
   load('utils/subtitles/copy.ts'),
-  load('utils/browser/hardening.ts'),
   load('components/transfers/model.ts'),
   load('components/brand/markPaths.ts'),
   load('utils/boost.ts'),
@@ -46,7 +45,7 @@ const [copy, theme, icons, format, rates, tabPrefs, tabGlyphs, subs, hardening, 
 /** More of the app's own .ts modules, by path from the repository root. */
 export const loadApp = (rels) => Promise.all(rels.map(load));
 
-export { copy, format, rates, subs, hardening, transfers, boost, downloadOptions, downloadCopy, cardIcon, speedHold, fontStyles };
+export { copy, format, rates, subs, transfers, boost, downloadOptions, downloadCopy, cardIcon, speedHold, fontStyles };
 
 /**
  * The Maglev mark as the header draws it (components/brand/markPaths.ts). Its inks are page tokens: lime and

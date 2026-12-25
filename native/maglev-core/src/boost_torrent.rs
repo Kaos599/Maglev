@@ -50,6 +50,8 @@ impl librqbit::maglev_mobile::MobileLine for Line {
 
 /// Hands librqbit the mobile line. Called on every engine start; the line reads Boost's state each time it is asked.
 pub fn install(rt: tokio::runtime::Handle) {
+    #[cfg(test)]
+    let Some(_state) = boost::test_state() else { return };
     librqbit::maglev_mobile::set_mobile_line(Some(Arc::new(Line { rt })));
 }
 
@@ -101,6 +103,8 @@ static TORRENT_WANT: LazyLock<Mutex<Option<boost::Want>>> = LazyLock::new(|| Mut
 /// The engine's pass says whether any torrent is downloading that Boost may help (not paused, not seeding only, not
 /// private). With the Boost setting off nothing is held, as for links.
 pub fn torrents_downloading(any: bool) {
+    #[cfg(test)]
+    let Some(_state) = boost::test_state() else { return };
     let mut w = TORRENT_WANT.lock();
     if any && boost::enabled() {
         if w.is_none() {

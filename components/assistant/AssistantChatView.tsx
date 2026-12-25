@@ -48,7 +48,8 @@ export function AssistantChatView({ chat, onOpenSettings, onChooseFiles, onOpenT
   const [confirmClear, setConfirmClear] = useState(false);
   const [capsOpen, setCapsOpen] = useState(false);
   const prefs = useAssistantPrefs();
-  const { items, gate, send } = chat;
+  // The controller's functions never change, so the rows that take them are not drawn again while a reply streams in.
+  const { items, gate, send, retry, confirm, dismiss, askAbout, sourceFor, answer } = chat;
   // Open once on first sight. The ref stops it reopening before the close saves capabilitiesSeenAt.
   const autoOpened = useRef(false);
   useEffect(() => {
@@ -67,8 +68,13 @@ export function AssistantChatView({ chat, onOpenSettings, onChooseFiles, onOpenT
   // Newest first, because the list is inverted: it stays pinned to the latest message while text streams in.
   const data = useMemo(() => [...items].reverse(), [items]);
 
-  // Re-runs the last turn without adding the user's message again.
-  const retry = useCallback(() => chat.retry(), [chat]);
+  const chooseFiles = useCallback(
+    (handle: string) => {
+      const src = sourceFor(handle);
+      if (src) onChooseFiles(src);
+    },
+    [sourceFor, onChooseFiles],
+  );
 
   const renderItem = useCallback(
     ({ item }: { item: ChatItem }) => {
@@ -82,12 +88,9 @@ export function AssistantChatView({ chat, onOpenSettings, onChooseFiles, onOpenT
                 <ResultCard
                   key={r.handle}
                   view={r}
-                  canChoose={!!chat.sourceFor(r.handle)}
-                  onChooseFiles={() => {
-                    const src = chat.sourceFor(r.handle);
-                    if (src) onChooseFiles(src);
-                  }}
-                  onAskAbout={() => chat.askAbout(r.handle)}
+                  canChoose={!!sourceFor(r.handle)}
+                  onChooseFiles={chooseFiles}
+                  onAskAbout={askAbout}
                   onChip={setTerm}
                 />
               ))}
@@ -98,17 +101,18 @@ export function AssistantChatView({ chat, onOpenSettings, onChooseFiles, onOpenT
             <ProposalCard
               view={item.view}
               state={item.state}
-              onConfirm={() => chat.confirm(item.view.cardId)}
-              onDismiss={() => chat.dismiss(item.view.cardId)}
+              onConfirm={confirm}
+              onDismiss={dismiss}
             />
           );
         case 'question':
           return (
             <Questionnaire
+              id={item.id}
               question={item.question}
               options={item.options}
               answered={item.answered}
-              onAnswer={(o) => chat.answer?.(item.id, o)}
+              onAnswer={answer}
             />
           );
         case 'link':
@@ -127,7 +131,7 @@ export function AssistantChatView({ chat, onOpenSettings, onChooseFiles, onOpenT
           return <Message item={item} onTerm={setTerm} onOpenSettings={onOpenSettings} onRetry={retry} />;
       }
     },
-    [chat, onChooseFiles, onOpenSettings, onOpenTarget, retry, styles.stack, styles.link],
+    [answer, askAbout, chooseFiles, confirm, dismiss, onOpenSettings, onOpenTarget, retry, router, sourceFor, styles.stack, styles.link],
   );
 
   const clearAction = (

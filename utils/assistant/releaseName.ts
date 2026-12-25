@@ -273,7 +273,7 @@ const DEFS: Def[] = [
 const SOURCE_ORDER: SourceKind[] = ['cam', 'ts', 'tc', 'scr', 'remux', 'bluray', 'webdl', 'webrip', 'web', 'hdtv', 'dvdrip', 'hdrip'];
 // Extensions that are also words or codec names: only a lowercase suffix counts.
 const AMBIGUOUS_EXT = new Set(['ts', 'mp3', 'flac', 'aac', 'opus', 'sub', 'com', 'js', 'sh', 'img', 'iso']);
-const KNOWN_EXT = new Set([
+export const KNOWN_EXT = new Set([
   'mkv', 'mp4', 'm4v', 'avi', 'mov', 'wmv', 'flv', 'webm', 'mpg', 'mpeg', 'ts', 'm2ts', 'vob', 'iso', 'img',
   'srt', 'ass', 'ssa', 'sub', 'idx', 'vtt', 'mp3', 'flac', 'aac', 'm4a', 'ogg', 'opus', 'wav',
   'rar', 'zip', '7z', 'tar', 'gz', 'tgz', 'bz2', 'xz',

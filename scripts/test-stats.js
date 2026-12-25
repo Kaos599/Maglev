@@ -158,6 +158,123 @@ async function main() {
   check('flush: events are immediate', Rec.shouldFlush(T0, T0 + 1, true) === true);
   check('flush: first ever', Rec.shouldFlush(0, T0, false) === true);
 
+  // The app goes to the background between a removal and the next snapshot: the write in between must not forget it.
+  for (const flushBetween of [false, true]) {
+    const gone = new Set();
+    let at = T0;
+    let cancelled = 0;
+    const store = { gen: () => 0, getBaseline: async () => null, setBaseline: async () => {}, commitPlan: async (p) => { for (const d of p.days) cancelled += d.counts.cancelled ?? 0; return true; } };
+    const r = Rec.createRecorder({ store, prefs: () => ({ keepStats: true, mobileLimitMb: null }), origin: () => ({ source: null, category: null }), now: () => at, tz: () => 0, removed: gone });
+    await r.onSnapshot([], [lsnap({ id: 'd9', sessionBytes: 10 })]);
+    at += 1000;
+    await r.onSnapshot([], [lsnap({ id: 'd9', sessionBytes: 20 })]);
+    gone.add('d9');
+    if (flushBetween) await r.flush();
+    for (const wait of [1000, 70_000]) {
+      at += wait;
+      await r.onSnapshot([], []);
+    }
+    check(`a removed download is cancelled once${flushBetween ? ', also with a write before the next snapshot' : ''}`, cancelled === 1 && gone.size === 0, `${cancelled}, ${gone.size} left`);
+  }
+
+  // A recorder over a saved baseline, so a replay can restart it.
+  const replay = () => {
+    const h = { gone: new Set(), at: T0, saved: null, keep: true, sum: { cancelled: 0, downloaded: 0 } };
+    const store = {
+      gen: () => 0, getBaseline: async () => h.saved, setBaseline: async (b) => { h.saved = b; },
+      commitPlan: async (p) => { h.saved = JSON.parse(JSON.stringify(p.baseline)); for (const d of p.days) for (const k of Object.keys(h.sum)) h.sum[k] += d.counts[k] ?? 0; return true; },
+    };
+    h.restart = () => {
+      h.gone = new Set();
+      h.r = Rec.createRecorder({ store, prefs: () => ({ keepStats: h.keep, mobileLimitMb: null }), origin: () => ({ source: null, category: null }), now: () => h.at, tz: () => 0, removed: h.gone });
+    };
+    h.see = async (wait, torrents, downloads = []) => { h.at += wait; await h.r.onSnapshot(torrents, downloads); };
+    h.restart();
+    return h;
+  };
+  const kinds = {
+    link: (h, wait, o, more = []) => h.see(wait, [], [...(o ? [lsnap({ id: 'd9', ...o })] : []), ...more]),
+    torrent: (h, wait, o, more = []) => h.see(wait, o ? [tsnap({ id: 'h9', ...o })] : [], more),
+  };
+  const idOf = { link: 'd9', torrent: 'h9' };
+
+  // A list sent before the removal arrives late and a write lands on it: still cancelled once, and no entry left behind.
+  for (const [kind, see] of Object.entries(kinds)) {
+    for (const write of ['the minute', 'another finish', 'the background']) {
+      for (const restarted of [false, true]) {
+        const h = replay();
+        const other = (o = {}) => [lsnap({ id: 'd2', ...o })];
+        await see(h, 0, { sessionBytes: 10 }, other());
+        h.gone.add(idOf[kind]);
+        if (write === 'the minute') await see(h, 70_000, { sessionBytes: 20 }, other());
+        if (write === 'another finish') await see(h, 1000, { sessionBytes: 20 }, other({ finishedAt: S(T0) }));
+        if (write === 'the background') {
+          await see(h, 1000, { sessionBytes: 20 }, other());
+          await h.r.flush();
+        }
+        if (restarted) h.restart();
+        for (const wait of [1000, 70_000]) await see(h, wait, null, other());
+        check(`a late list at ${write}'s write${restarted ? ', then a restart,' : ''} still counts a removed ${kind} once`, h.sum.cancelled === 1 && !(idOf[kind] in h.saved) && h.gone.size === 0, JSON.stringify({ ...h.sum, left: h.gone.size }));
+      }
+    }
+  }
+
+  // The same torrent added again keeps its id: its newer addedAt ends the removal, so a short list later counts nothing.
+  for (const state of ['the next list', 'a restart']) {
+    const h = replay();
+    const see = (wait, o) => kinds.torrent(h, wait, o);
+    await see(0, { sessionBytes: 10 });
+    h.gone.add('h9');
+    if (state === 'a restart') {
+      await see(70_000, { sessionBytes: 20 });
+      h.restart();
+    }
+    const again = { addedAt: S(T0) + 5 };
+    await see(1000, { ...again, sessionBytes: 30 });
+    await see(70_000, { ...again, sessionBytes: 40 });
+    await see(1000, null);
+    await see(1000, { ...again, sessionBytes: 50 });
+    await see(70_000, { ...again, sessionBytes: 50 });
+    check(`a torrent added again, seen after ${state}, is not cancelled by a short list, nor counted twice`, h.sum.cancelled === 0 && h.sum.downloaded === 40, JSON.stringify(h.sum));
+  }
+
+  // Added again and removed again within the minute: the second removal survives a late list too.
+  {
+    const h = replay();
+    const see = (wait, o) => kinds.torrent(h, wait, o);
+    await see(0, {});
+    h.gone.add('h9');
+    await see(1000, { addedAt: S(T0) + 1 });
+    h.gone.add('h9');
+    await see(70_000, { addedAt: S(T0) + 1 });
+    await see(1000, null);
+    check('a torrent added and removed again is cancelled once', h.sum.cancelled === 1, JSON.stringify(h.sum));
+  }
+
+  // A link added again has a new id: the removed one is cancelled once, the new one never.
+  {
+    const h = replay();
+    const fresh = [lsnap({ id: 'd10' })];
+    await kinds.link(h, 0, {});
+    h.gone.add('d9');
+    await kinds.link(h, 1000, {}, fresh);
+    await h.r.flush();
+    await kinds.link(h, 1000, null, fresh);
+    await kinds.link(h, 1000, null, []);
+    await kinds.link(h, 70_000, null, fresh);
+    check('a link added again is not cancelled; the removed one is, once', h.sum.cancelled === 1 && eq(Object.keys(h.saved), ['d10']), JSON.stringify(h.sum));
+  }
+
+  // Removal marks don't pile up: none are held while Keep stats is off.
+  {
+    const h = replay();
+    await kinds.link(h, 0, {});
+    h.keep = false;
+    h.gone.add('d9');
+    await kinds.link(h, 1000, null);
+    check('no removal mark is held with Keep stats off', h.gone.size === 0, `${h.gone.size} left`);
+  }
+
   // recorder wiring: keepStats off writes nothing, baseline cleared
   const mkRecorder = async (keep) => {
     const dbx = fakeDb();
@@ -1185,6 +1302,39 @@ async function main() {
         JSON.stringify({ hit50, hit49 }),
       );
     }
+  }
+
+  {
+    // The runtime (index.ts): the first snapshots arrive while the database still opens, and Android stops the app later.
+    const live = fakeDb();
+    await Schema.migrate(live);
+    // The last run counted 60 of this download's 100 bytes.
+    await Store.createStatsStore(live, () => ({ keepStats: true, mobileLimitMb: null })).setBaseline({ run: { d: 60, u: 0, w: 0, m: 0, fin: 0, err: 0, r: 0, cd: 60, cw: 0, cm: 0 } });
+    const app = [];
+    globalThis.__stats = { open: async () => { await new Promise((r) => setTimeout(r, 5)); return live; }, app };
+    require('node:module').registerHooks({
+      resolve(spec, ctx, next) {
+        const stub = spec === 'react-native' ? 'export const AppState = { addEventListener: (_, l) => { globalThis.__stats.app.push(l); return { remove() {} }; } };'
+          : spec === './db.ts' ? 'export const openStatsDb = () => globalThis.__stats.open();' : null;
+        return stub ? { url: 'data:text/javascript,' + encodeURIComponent(stub), shortCircuit: true, format: 'module' } : next(spec, ctx);
+      },
+    });
+    const Run = await import('../utils/stats/index.ts');
+    const realNow = Date.now;
+    let now = T0;
+    Date.now = () => now;
+    const one = (sessionBytes) => [lsnap({ id: 'run', state: 'downloading', finishedAt: 0, sessionBytes })];
+    await Promise.all([Run.recordSnapshot([], one(100)), Run.recordSnapshot([], one(100))]);
+    const bytes = (await live.all('SELECT COALESCE(SUM(downloaded), 0) AS n FROM stats_daily'))[0].n;
+    check('snapshots that arrive while the database opens count the new bytes once', bytes === 40, String(bytes));
+    for (let i = 0; i < 20; i++) { now += 1000; await Run.recordSnapshot([], one(100)); }
+    const written = async () => (await live.all('SELECT COALESCE(SUM(active_secs), 0) AS n FROM stats_daily'))[0].n;
+    const before = await written();
+    Run.watchRollup();
+    app.forEach((l) => l('background'));
+    await new Promise((r) => setTimeout(r, 20));
+    check('leaving the app writes the seconds counted since the last write', (await written()) - before >= 20, `${before} then ${await written()}`);
+    Date.now = realNow;
   }
 
   if (failed) { console.error(`\n${failed} check(s) failed`); process.exit(1); }

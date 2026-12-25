@@ -33,6 +33,8 @@ for (const f of fs.readdirSync(transfersDir)) {
 const tab = read('app/(tabs)/index.tsx');
 check('Transfers renderItem is wrapped in useCallback', /const renderItem\s*=\s*useCallback\(/.test(tab));
 check('Transfers renderTorrent is wrapped in useCallback', /const renderTorrent\s*=\s*useCallback\(/.test(tab));
+// The rows change every second; the header and the filter pills above them do not.
+check('the header and pills are not drawn again by a tick', /actions=\{headerActions\}/.test(tab) && /const headerActions = useMemo\(/.test(tab) && /counts=\{shownCounts\.current\}/.test(tab) && /export const FilterPills = memo\(/.test(read('components/FilterPills.tsx')) && /export const HeaderBar = memo\(/.test(read('components/HeaderBar.tsx')));
 check('torrent detail uses useEngineActions', /useEngineActions\(\)/.test(read('app/torrent/[id].tsx')));
 
 if (failed) {
