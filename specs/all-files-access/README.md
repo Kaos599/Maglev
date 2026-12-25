@@ -70,6 +70,12 @@ stateDiagram-v2
 | `WaitUnread.cfg` | After a failed write, compared the files without reading them again. | `NoFalseQuestion` breaks: Maglev's own files look like somebody else's. |
 | `WaitOnce.cfg` | Believed a look at the files that the card left in the middle. | `NoFalseQuestion` breaks: every file looked gone. |
 | `WaitRemake.cfg` | Loaded a torrent without a look for deleted files. | `NeverMadeAgain` breaks: they are downloaded again without a question. |
+| `WaitReplace.cfg` | Took the files to ask about from the record of checked pieces alone when a torrent was loaded. | `AsksFirst` breaks: a check that was cut off had thrown the record away. |
+| `WaitUnmarked.cfg` | Took a file with no checked piece for Maglev's. | `AsksFirst` breaks: it can be somebody else's, put there while the card was out. |
+| `WaitForget.cfg` | Kept no list of the files that had data while they were read again. | `NeverMadeAgain` breaks: the card goes during the reading, a film is moved off it, and it is downloaded again. |
+| `WaitGiveUp.cfg` | Ended the wait after one load that the card refused. | `AsksFirst` breaks: Retry asks nothing. |
+| `WaitPast.cfg` | Let Retry start a torrent whose files could not be read. | `AsksFirst` breaks. |
+| `WaitTagged.cfg` | Left a torrent with an open question out of the wait. | `Returns` breaks: it is never loaded, and its question can't be answered. |
 | `Wait.cfg` | The design. | All rules hold. |
 
 `NotOurs.tla` is a torrent of two files that share a piece. The person downloads one and leaves the other out, and a file of theirs can be at the other one's name, at the add or later. It leaves out a file that matches the torrent when it is ticked: that one is taken without a question, as at an add.
@@ -143,7 +149,9 @@ A torrent from before there was a record gets one at the start (`recover` in `en
 | `Write`, for a link | `step_unsaved` in `http_dl/driver/dispatch.rs`: `Event::CardOut` and `Event::AccessOff` pause the link for storage. |
 | `Release`, for a link | `govern.rs`, which lets nothing go while the card is out. The part file is judged by `whose` in `publication.rs` before it is opened. |
 | `Add`, for a torrent | `install_resolved` in `engine/add.rs`, which saves it as a pending add (`wait_for_folder`) and opens no file. |
-| `Release`, for a torrent | `set_health` in `engine/health.rs`. A pending add runs the whole add with its look at the folder (`go_on_held` in `engine/add.rs`). A torrent that had its files compares them with those noted when the folder closed (`turned_up`), and asks about the ones that changed. |
+| `Release`, for a torrent | `set_health` in `engine/health.rs`. A pending add runs the whole add with its look at the folder (`go_on_held` in `engine/add.rs`). A torrent that had its files compares them with those noted when the folder closed (`turned_up`), and asks about the ones that changed. With no such list, after a card that was pulled out, a file counts as Maglev's own only by the size and date Maglev wrote last (`mark_own_files`, `is_own`). The inode says nothing here: neither FAT nor Android's view of a card keeps it. |
+| `Judge` starts a reading | `let_go`: `had` keeps which files had data, and `add_to_gate` in `engine/gate.rs` adds to the files to ask about, never replaces them. |
+| `LoadFails` | `go_on_held` in `engine/add.rs`. The row says why, and `settle_failed_loads` tries again. |
 | `Start`, for a torrent | The hold in `MaglevEngine::new` (`engine.rs`). |
 
 | Action | Code |
