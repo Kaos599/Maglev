@@ -418,7 +418,7 @@ check('the APK carries the nine filter lists, eight fetched at build time, one c
   assert(/if \(!outcome\.stale && outcome\.reached\)[^\n]*putLong\("checkedAt", System\.currentTimeMillis\(\)\)/.test(store) && /val f = FilterFetch\.fetch\([^\n]*\n\s+o\.reached = true/.test(store) && /listOfNotNull\(newest, checked\)\.any \{ it <= now && now - it < DAY_MS \}/.test(store), 'a run that got answers counts for a day');
   assert(/jobKind = "quickFix"/.test(store), 'the quick-fix check is a job of its own kind');
   // After the APK's texts took over at start, the other lists that are on are fetched right away, as after any start:
-  // LIST_TRIES is what ends a loop of compiles that kill Maglev. Left out, their rows would say on, with nothing under it.
+  // the wait after two unfinished tries is what ends a loop of compiles that kill Maglev. Left out, their rows would say on, with nothing under it.
   const live = (/private fun afterLiveLocked\(\) \{[\s\S]*?\n    \}\n/.exec(store) || [''])[0];
   assert(/val missing = enabled - a\.have/.test(live) && (live.match(/idleLocked\(\)/g) || []).length === 1, 'every engine that goes live fetches the lists it misses');
   // The 8-hour check of the quick fixes: a finished page starts it, because with Maglev closed no engine is loaded and a

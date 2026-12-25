@@ -193,7 +193,7 @@ An earlier draft model for the same feature (`specs/adblock-lists/` on the `spec
 | `Die` | Android ends the process. The next `startUp` deletes the staging folders. |
 | `CompileKilled` | The low-memory killer or a native crash ends the process during `nativeFiltersCompile`. |
 | `EngineFileBreaks` | An app update with another adblock-rust format, or a damaged file: the load answers an error and `startUp` compiles the stored texts. |
-| `StartUpdate` | `ListsUpdateWorker` (daily, unmetered, Maglev open or closed) or Update now, both into `FilterStore.update`. It leaves out the lists in `kept` (`Updated`). |
+| `StartUpdate` | `ListsUpdateWorker` (daily, unmetered, Maglev open or closed) or Update now, both into `FilterStore.update`. It leaves out the lists in `kept` (`Updated`). It waits for its turn in `awaitTurnLocked`, and no list set aside starts meanwhile. |
 | `StartAside` | `startAsideLocked`: after an engine went live or loaded (`afterLiveLocked`), after a download, after an update, and when Maglev comes back on screen (`onScreen`). Which lists go, and when, is `SetAside.tla`. |
 | `kept`, `gone`, `StaysOn` | `FilterStore.kept`, saved in `kept/manifest.json`: a list without a text there (`gone`) needs a download. `keepTextsLocked` names the lists first, then moves their texts, just before the APK's go live; the model does it as the APK's texts start to compile. `revertLocked` leaves these lists on. |
 | `Row`, `Coming` | `statusLocked` and `comingLocked`. |

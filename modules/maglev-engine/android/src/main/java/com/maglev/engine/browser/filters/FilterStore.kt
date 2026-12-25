@@ -1216,11 +1216,11 @@ object FilterStore {
             return mapOf("ok" to false, "code" to "OTHER", "message" to "The update stopped unexpectedly. Try again.")
         }
         val result = synchronized(lock) {
-            val result = resultOf(outcome, enabled - (active?.have ?: emptySet()))
-            if (!outcome.stale) lastUpdate = result
+            val r = resultOf(outcome, enabled - (active?.have ?: emptySet()))
+            if (!outcome.stale) lastUpdate = r
             if (!outcome.stale && outcome.reached) c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putLong("checkedAt", System.currentTimeMillis()).apply()
             startAsideLocked()
-            result
+            r
         }
         emit()
         return mapOf("ok" to true, "result" to result)

@@ -20,7 +20,10 @@ internal object SetAside {
     /** The compiles of one list that didn't finish, and the time before which it isn't tried again (0: none). */
     data class Tries(val count: Int, val after: Long)
 
-    /** One list set aside. [rules]: how many its text holds, null when the text is lost. [asked]: Update now was tapped and it wasn't tried since. */
+    /**
+     * One list set aside. [rules]: how many its text holds, null when the text is lost. [asked]: Update now was tapped and
+     * it wasn't tried since.
+     */
     class Aside(val id: String, val tries: Tries?, val rules: Int?, val asked: Boolean)
 
     /**
