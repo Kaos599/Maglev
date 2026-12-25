@@ -427,9 +427,21 @@ impl Downloads {
         let jh = self.handle.spawn(async move {
             let _turn = turn.lock().await;
             // The transfer reads its offset from the sidecar, so a stop that isn't in it yet goes there first.
-            if me.update(&id, |_, live| live.stopped.is_some()) == Some(true) {
+            let open = me.update(&id, |_, live| live.stopped.as_ref().map(|at| (at.token, at.restarts))).flatten();
+            if let Some((token, restarts)) = open {
                 let (d, of) = (me.clone(), id.clone());
-                let _ = tokio::task::spawn_blocking(move || d.save_stop(&of)).await;
+                let save = tokio::task::spawn_blocking(move || d.save_stop(&of));
+                if !restarts {
+                    let _ = save.await;
+                } else if tokio::time::timeout(RESTART_SYNC_WAIT, save).await.is_err() {
+                    // The save still runs, and without its stop it puts nothing in place (`save_stop`).
+                    warn!("the storage is slow: a download goes on from its last saved position on the new network");
+                    me.update(&id, |_, live| {
+                        if live.stopped.as_ref().is_some_and(|at| at.token == token) {
+                            live.stopped = None;
+                        }
+                    });
+                }
             }
             if probe {
                 me.run_probe(id).await
@@ -685,6 +697,21 @@ impl Downloads {
         if live.stopped.is_some() {
             let (me, id) = (self.clone(), id.to_string());
             self.handle.spawn_blocking(move || me.save_stop(&id));
+        }
+    }
+
+    /// `note_stop` for a running transfer that is started again at once because the network changed. Called before
+    /// `start_task` in the same lock: the new transfer reads its offset from the sidecar, and the last periodic write can be
+    /// 2 s behind. With no place to note (a stream, a server that can't go on from the middle, a part not opened yet) the
+    /// count stays, so a periodic write on its way still lands.
+    pub(super) fn note_restart(self: &Arc<Self>, rec: &DlRecord, live: &mut Live, id: &str) {
+        if live.stopped.is_some() || stopped_at(rec, live).is_none() {
+            return;
+        }
+        live.sidecar_changed();
+        self.note_stop(rec, live, id);
+        if let Some(at) = live.stopped.as_mut() {
+            at.restarts = true;
         }
     }
 
