@@ -42,7 +42,7 @@ const fb = read('components/browser/FilesButton.tsx');
 check('the overlay draws the Found button with the remembered spot and the setting', /<FilesButton\b/.test(scr) && /showButton=\{prefs\.showFilesButton\}/.test(scr) && /spot=\{prefs\.filesButtonSpot\}/.test(scr) && /updateBrowserPrefs\(\{ filesButtonSpot \}\)/.test(scr));
 check('the button is dragged with a pan and opened with a tap', /usePanGesture\(/.test(fb) && /useTapGesture\(/.test(fb) && /useExclusiveGestures\(pan, tap\)/.test(fb));
 check('a hold of 400 ms picks it up; a swipe before that never moves it, also one that covers exactly the touch slop', /activateAfterLongPress: HOLD_MS,\s*minDistance: NEVER_DP,/.test(fb) && /HOLD_MS = 400/.test(fb) && !/activeOffset/.test(fb));
-check('held: tint and border', /styles\.lifted/.test(fb));
+check('held: a tint', /styles\.lifted/.test(fb));
 check('a drop snaps to a side and is stored', /pointToSpot\(/.test(fb) && /live\.current\.onMove\(to\)/.test(fb));
 check('Reduce Motion: no slide', /useMotion\(\)/.test(fb) && /if \(still\.value\) \{\s*x\.value = at\.x;/.test(fb));
 const panCfg = fb.slice(fb.indexOf('usePanGesture({'), fb.indexOf('useTapGesture({'));
