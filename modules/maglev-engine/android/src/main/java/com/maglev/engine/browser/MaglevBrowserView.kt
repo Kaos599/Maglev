@@ -479,7 +479,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             mainHandler.post { r() }
         }
         override fun trace(line: String) {
-            if (prBuild) Log.i(FILE_TAG, line)
+            if (prBuild && !fromPrivate()) Log.i(FILE_TAG, line)
         }
     })
 
@@ -2088,7 +2088,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
      * page, so "nothing happened" on a download button can be told apart from a page the hook never reached.
      */
     private fun traceFileHook(view: WebView) {
-        if (!prBuild) return
+        if (!prBuild || fromPrivate()) return
         view.evaluateJavascript("(window.__maglevBS?'hook in page':'hook missing')+', bridge '+typeof window.${PageFileJobs.BRIDGE_NAME}") { r ->
             Log.i(FILE_TAG, "page loaded: ${r ?: "no answer"}")
         }
@@ -3668,9 +3668,12 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
 
     private fun chromeClient() = object : WebChromeClient() {
         // Pull request builds only: a page's own script errors go to logcat under the file tag, so a download button whose
-        // script throws before it makes a link shows up as that error instead of as silence.
+        // script throws before it makes a link shows up as that error instead of as silence. Never from a private page.
         override fun onConsoleMessage(m: ConsoleMessage): Boolean {
-            if (prBuild && !privateMode && !privateDocument && m.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
+            // Handled: on false WebView writes the message to the log by itself, in every build and with the page's address.
+            // "Export debug log" reads that log.
+            if (fromPrivate()) return true
+            if (prBuild && m.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
                 val msg = m.message().orEmpty()
                 val tag = if (isCspMessage(msg)) FILTERS_TAG else FILE_TAG
                 Log.i(tag, "page error: ${sanitizeConsoleMessage(msg)} (line ${m.lineNumber()})")
