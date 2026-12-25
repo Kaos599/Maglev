@@ -91,6 +91,8 @@ function screen(file, { modules, name = 'default', props = {} }) {
       if (!n || second) throw new Error((n ? 'more than one ' : 'no ') + type + ' ' + JSON.stringify(more ?? {}));
       return n.props;
     },
+    /** The screen around it gives it other props. */
+    gets: (more) => { props = { ...props, ...more }; dirty = true; draw(); },
     close: () => { closed = true; live.forEach(end); },
   };
 }

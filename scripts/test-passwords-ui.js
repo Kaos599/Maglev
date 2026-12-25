@@ -26,12 +26,14 @@ function check(name, fn) {
   const { accountLine, chargeLine, importCount, leftOutLines, searchRows, splitNames, offerAnswer, importFacts } = await import('../utils/passwords/logic.ts');
   const { hostText } = await import('../utils/passwords/logic.ts');
   const { passwordCopy: copy } = await import('../constants/passwordCopy.ts');
-  const { backInFront } = await import('../utils/passwords/front.ts').catch(() => ({}));
+  const { backInFront, onLeave } = await import('../utils/passwords/front.ts').catch(() => ({}));
 
-  // A phone that leaves and comes back, for the answers that arrive meanwhile.
+  // A phone that leaves and comes back, for the answers that arrive meanwhile. lookAway: only the window loses the focus,
+  // as in the recent apps of Android 14, where Maglev goes on running in its card.
   const phone = (state) => {
     const heard = new Set();
-    return { currentState: state, addEventListener: (_t, fn) => (heard.add(fn), { remove: () => heard.delete(fn) }), go(to) { this.currentState = to; [...heard].forEach((fn) => fn(to)); }, heard };
+    const tell = (type, ...said) => [...heard].forEach((ear) => ear.type === type && ear.fn(...said));
+    return { currentState: state, addEventListener: (type, fn) => { const ear = { type, fn }; heard.add(ear); return { remove: () => heard.delete(ear) }; }, go(to) { this.currentState = to; tell('change', to); }, lookAway: () => tell('blur'), heard };
   };
   const front = {};
   if (backInFront) {
@@ -67,7 +69,7 @@ function check(name, fn) {
       passwordCopy: { passwordCopy: copy }, haptics: { haptic() {} }, theme: { radius: {}, spacing: {}, touch: {}, type: { body: {}, size: {} } },
       ThemeContext: { useTheme: () => ({ colors: {} }) }, EngineContext: { useEngineActions: () => ({ showNotice: (n) => notices.push(n.message) }) },
       ui: names, SettingsParts: names, PasswordField: names, PasswordPage: names, useTell: { useTell: () => (reply, actions) => failures.push(actions) },
-      bridge: { passwordsApi: api, onPasswordEvent: (_name, fn) => hear('passwords')(fn) }, errors: { failure }, front: { backInFront }, logic: { hostText, accountLine, splitNames, offerAnswer },
+      bridge: { passwordsApi: api, onPasswordEvent: (_name, fn) => hear('passwords')(fn) }, errors: { failure }, front: { backInFront, onLeave }, logic: { hostText, accountLine, splitNames, offerAnswer },
       usePasswords: { usePasswordsList: () => list, usePasswordsStatus: () => ({ data: null }), useChargeLine: () => null },
       useSecret: { useSecret: () => ({ secret: null, ask() {}, hide() {} }) }, useNewest: { file: 'utils/passwords/useNewest.ts' }, ...modules,
     } });
@@ -197,6 +199,36 @@ function check(name, fn) {
     assert.equal(word(), '', 'and the next leave counts again');
   });
 
+  await later('a shown password goes with the focus of the window, as in the recent apps, but the unlock is no leave', async () => {
+    let reply;
+    const p = open('app/settings/passwords-entry.tsx', { passwordShow: () => new Promise((done) => { reply = done; }) }, { modules: { useSecret: { file: 'utils/passwords/useSecret.ts' } } });
+    const secure = () => p.one('PasswordBox').secure;
+    p.one('IconButton', { accessibilityLabel: copy.showLabel }).onPress();
+    p.app.lookAway();
+    reply({ ok: true, password: 'saved-1' });
+    await settle();
+    assert.equal(secure(), true, 'the window of the unlock takes the focus too');
+    assert(p.all('Text').some((t) => t.props.children?.includes('saved-1')));
+    p.app.lookAway();
+    assert.equal(p.app.currentState, 'active');
+    assert.equal(secure(), false);
+    assert(!p.all('Text').some((t) => t.props.children?.includes('saved-1')));
+    p.one('IconButton', { accessibilityLabel: copy.showLabel }).onPress();
+    reply({ ok: true, password: 'saved-1' });
+    await settle();
+    assert.equal(secure(), true);
+    p.app.go('background');
+    assert.equal(secure(), false, 'and as before when another app comes in front');
+  });
+  await later('a box with the eye open turns to dots when the window loses the focus, and keeps what was typed', async () => {
+    const readable = [], typed = [];
+    const p = open('components/passwords/PasswordField.tsx', {}, { name: 'PasswordField', props: { value: 'typed-1', onReadable: (on) => readable.push(on), onChangeText: (t) => typed.push(t) } });
+    p.one('IconButton').onPress();
+    assert.equal(p.one('TextField').secureTextEntry, false);
+    p.app.lookAway();
+    assert.deepEqual([p.one('TextField').secureTextEntry, readable, typed], [true, [true, false], []]);
+  });
+
   await later('a tap on the one that is in charge only by default stores it, and one that is stored is left alone', async () => {
     const pick = async (icon, who) => {
       const stored = [];
@@ -314,6 +346,20 @@ function check(name, fn) {
     assert.equal(p.spoken.length, 2);
   });
 
+  await later('a line about the link goes once the download has another link, and stays when it has not', async () => {
+    const p = await signIns([NAMES, NAMES], { onPick: async () => copy.download.wrongLink, linksTaken: 0 });
+    const line = () => p.all('Text').flatMap((t) => t.props.children).filter((t) => t === copy.download.wrongLink).length;
+    p.one('ListRow').onPress();
+    await settle();
+    assert.equal(line(), 1);
+    p.gets({ linksTaken: 0 });
+    await settle();
+    assert.equal(line(), 1);
+    p.gets({ linksTaken: 1 });
+    await settle();
+    assert.deepEqual([line(), p.rows(), p.asked.length], [0, ['anna'], 1], 'the names stay, and the site is not asked again');
+  });
+
   // The whole page of a download, with only the parts around it played here.
   const { sessionCopy } = await import('../constants/copy.ts');
   const real = {
@@ -369,6 +415,15 @@ function check(name, fn) {
       await settle();
       assert.equal(p.one('LinkFields').error, line);
     }
+  });
+
+  await later('the saved names hear of a link that the download took, and of no other', async () => {
+    let answer = { ok: false, code: 'ADD_AGAIN' };
+    const p = downloadPage({}, {}, { newLink: async () => answer, showNotice() {} });
+    const paste = async () => { p.one('LinkFields').onChangeText('https://nas.example/a.bin?token=SECRET'); p.one('LinkFields').onUse(); await settle(); return p.one('SavedSignIn').linksTaken; };
+    assert.equal(await paste(), 0);
+    answer = { ok: true };
+    assert.deepEqual([await paste(), await paste()], [1, 2]);
   });
 
   await later('the same link that brings a saved name back leaves no error and no link behind, on the page and in Change link', async () => {
@@ -587,6 +642,8 @@ function check(name, fn) {
     // You did, and the site is not to blame.
     assert.equal(signInLine({ ok: false, code: 'FILE_CHANGED' }, true), 'That link is a different file. Paste a new link to the same file.');
     assert.equal(signInLine({ ok: false, code: 'AUTH_REQUIRED' }, true), copy.download.refused);
+    // Nothing could be compared, so nobody says that it is another file.
+    assert.equal(signInLine({ ok: false, code: 'ADD_AGAIN' }, true), "Couldn't use that link. Remove this download and add the link again.");
     assert(/signInLine\(await passwordsApi\.passwordSignInDownload\(id, entryId\), d\?\.linkUnproven === true\)/.test(read('app/download/[id].tsx')));
   });
   check('a link that was taken while the site still asks is never silent', () => {
@@ -655,7 +712,7 @@ function check(name, fn) {
   });
   check('a shown password goes when the screen closes or Maglev leaves the front', () => {
     const hook = read('utils/passwords/useSecret.ts');
-    assert(/AppState\.addEventListener/.test(hook) && /!== 'active'/.test(hook) && /useFocusEffect/.test(hook));
+    assert(/onLeave\(AppState, /.test(hook) && /useFocusEffect/.test(hook) && /onLeave\(AppState, /.test(read('components/passwords/PasswordField.tsx')));
     for (const f of ['app/settings/passwords-entry.tsx', 'components/passwords/SaveBar.tsx']) assert(/useSecret\(/.test(read(f)), f);
   });
   check('an answer that arrives after Maglev was left is not shown, and the phone\'s own unlock screen is no leave', () => {

@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { useFocusEffect } from 'expo-router';
-import { backInFront } from './front';
+import { backInFront, onLeave } from './front';
 
 /**
  * One password a person asked to see, in this component's state and nowhere else. It goes when the component closes,
- * when another screen covers this one and when Maglev leaves the front. An answer that arrives after that is dropped.
+ * when another screen covers this one and when Maglev is left. An answer that arrives after that is dropped.
  * `key` is what the password belongs to: a new one starts with nothing shown.
  */
 export function useSecret(key: string, onDrop?: () => void) {
@@ -36,12 +36,12 @@ export function useSecret(key: string, onDrop?: () => void) {
     }
   }, [ask]);
   useEffect(() => {
-    const sub = AppState.addEventListener('change', (s) => {
-      if (s !== 'active' && !asking.current) drop();
+    const stop = onLeave(AppState, () => {
+      if (!asking.current) drop();
     });
     return () => {
       turn.current++;
-      sub.remove();
+      stop();
     };
   }, [drop]);
   useEffect(() => drop, [key, drop]);

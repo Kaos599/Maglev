@@ -230,8 +230,8 @@ pub struct DlRecord {
     #[serde(default = "cut_unless_noted")]
     pub link_cut: bool,
     /// You gave this link while the site asked for a sign-in, and only the file can tell whether it is the download's own
-    /// (`given_link`). When it turns out to be another one, the download waits on with its bytes: Start over would drop them
-    /// for that other file.
+    /// (`given_link`). It comes off once an ETag, a date or the bytes on disk have shown that it is (`bytes_prove`). When it
+    /// turns out to be another one, the download waits on with its bytes: Start over would drop them for that other file.
     #[serde(default)]
     pub link_unproven: bool,
     /// The link's only secret is its query (a TorBox direct link with `?token=`, a signed CDN link): no user name and

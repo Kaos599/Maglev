@@ -82,6 +82,9 @@ export function signInLine(reply: Reply, gaveLink = false): string | null {
       return RELINK.blocked;
     case 'FILE_CHANGED':
       return gaveLink ? c.download.wrongLink : c.download.otherFile;
+    // Nothing could be compared, so nobody knows whether that link is another file.
+    case 'ADD_AGAIN':
+      return RELINK.addAgain;
     default:
       return failure(reply)?.text ?? null;
   }

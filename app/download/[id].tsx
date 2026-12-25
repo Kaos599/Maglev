@@ -132,6 +132,7 @@ export default function DownloadScreen() {
   const [subtitleStart, setSubtitleStart] = useState<SheetStart>('results');
   const [link, setLink] = useState('');
   const [linkError, setLinkError] = useState<string | null>(null);
+  const [linksTaken, setLinksTaken] = useState(0);
   // The last link was given while the download didn't wait for its sign-in yet, so that link may be what led there.
   const ledToSignIn = useRef(false);
   const [busy, setBusy] = useState(false);
@@ -308,6 +309,7 @@ export default function DownloadScreen() {
         return;
       }
       setLink('');
+      setLinksTaken((n) => n + 1);
       if (linkOpen) {
         setLinkOpen(false);
         // The same file: back to what it was doing before Change link.
@@ -614,7 +616,7 @@ export default function DownloadScreen() {
             </View>
           </View>
           {waitsForSignIn(d) ? (
-            <SavedSignIn from={d.id} onNames={setNameOffered} onPick={signInWith} />
+            <SavedSignIn from={d.id} onNames={setNameOffered} onPick={signInWith} linksTaken={linksTaken} />
           ) : null}
           {openSite ? null : (
             <View style={styles.linkBox}>

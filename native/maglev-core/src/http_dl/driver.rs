@@ -43,7 +43,7 @@ use super::rules::{
     backoff_delay, backups_to_delete, bare_resume_holds, classify_probe, fits, has_secret_query, holds_secret, is_secret_key, judge_get, overruns, same_but_fresh, same_but_secrets, Pacer,
     is_lan_host, overlap_slices, parse_content_range, slot_free, stall_floor, waiting_for_server, Headers, LanScope, ProbeInfo, ProbeVerdict, Reply, StallCheck,
     resume_room, Admitted, Space, StallClock, SPEED_QUIET, on_removable_card, card_is_out, card_fs_type, is_fat_type, is_known_card_type, too_big_for_card,
-    parse_retry_after,
+    parse_retry_after, OVERLAP_SLICE,
 };
 use super::sidecar::{complete_ranges, final_path, part_path, safe_url, sidecar_path, Segment, Sidecar};
 pub use super::cookies::HostCookie;
@@ -752,17 +752,25 @@ fn lost_query(r: &DlRecord) -> bool {
     r.link_cut && r.needs_login && safe_url(&r.url) == r.url
 }
 
-/// Can another file be told from the one of this download, before a byte of it is written? Its ETag or date is compared with
-/// the link's. Without one the size is, and a resume compares slices of the bytes on disk (`recheck_bare`), which needs a
-/// server that sends them. The size alone proves nothing.
+/// Can another file be told from the one of this download, before the link to it is taken? Its ETag or date is compared with
+/// the link's. Without one the size is, and slices of the bytes on disk are (`bytes_prove`), which needs a server that sends
+/// them. The size alone proves nothing, and neither do a few kilobytes: files of one kind often begin alike. Below one whole
+/// slice little is lost by adding the download again.
 fn knows_file(r: &DlRecord) -> bool {
-    r.validator.is_some() || (r.held > 0 && r.resumable && r.size.is_some())
+    r.validator.is_some() || (r.held >= OVERLAP_SLICE && r.resumable && r.size.is_some())
 }
 
-/// Will this download take no link at all while its site asks for a sign-in? Its own lost its query, and nothing tells the
-/// file. Only for a link to the same address: any other one is just the wrong link.
+/// Is `url` refused only because nothing tells the file of this download (`given_link`)? Then its site's next link would be
+/// too, and the way on is to add it again. That goes for a link to the same address when the download's own lost its query,
+/// and for one that differs only in a secret or a time that may name the file. Any other one is just the wrong link.
 fn needs_adding_again(r: &DlRecord, url: &str) -> bool {
-    lost_query(r) && !knows_file(r) && safe_url(&r.url) == safe_url(url)
+    if knows_file(r) {
+        return false;
+    }
+    if lost_query(r) {
+        return safe_url(&r.url) == safe_url(url);
+    }
+    holds_secret(url) && same_but_secrets(&r.url, url) && given_link(r, url).is_none()
 }
 
 /// The record as it is written to disk: no query that looks like a secret, and `final_url` cut down to host and path.
@@ -1273,6 +1281,9 @@ fn validators_agree(stored: Option<&str>, info: &ProbeInfo) -> bool {
 
 /// The most time the slices of one overlap check may take in all.
 const OVERLAP_TIMEOUT: Duration = Duration::from_secs(60);
+/// The most time that giving a download a link or a saved password may take: a minute for the site's first answer, as every
+/// question to a link has, and then the time for the slices. With one limit for both, a slow server never got through.
+pub const GIVEN_LINK_TIMEOUT: Duration = Duration::from_secs(60 + OVERLAP_TIMEOUT.as_secs());
 
 /// What an overlap check reads and what it must still find when it decides: the part file's complete ranges as they
 /// were when the old link had stopped writing, and the record facts they belong to.
@@ -1348,9 +1359,11 @@ impl OverlapPlan {
 enum SliceErr {
     /// The request or the body failed on the way: the link may be fine, try again.
     Net,
-    /// The server answered, but not with a 206 (a refusal, a busy host, a redirect to a page, no ranges): its status.
-    Status(u16),
-    /// A 206 that is not the range asked for, or whose body is not that long.
+    /// The server answered, but not with a 206 (a refusal, a busy host, a redirect to a page, no ranges): its status, and how
+    /// long it wants to be left alone.
+    Status(u16, Option<Duration>),
+    /// A 206 that is not the range asked for, or whose body is not that long. Also when a slice has nothing to be compared
+    /// with: the answer names no total, or the part file can't be read.
     Wrong,
     /// A 206 that is a web page, or text, JSON or XML that is not the range asked for: the link leads to a page now.
     Page,
@@ -1375,7 +1388,7 @@ async fn fetch_slice_checked(
     let mut resp = send_following(client, b, &hdrs.picker(url)).await.map_err(|_| SliceErr::Net)?;
     let status = resp.status().as_u16();
     if status != 206 {
-        return Err(SliceErr::Status(status));
+        return Err(SliceErr::Status(status, parse_retry_after(read_headers(resp.headers()).retry_after.as_deref())));
     }
     let cr = resp.headers().get(CONTENT_RANGE).and_then(|v| v.to_str().ok());
     let ct = resp.headers().get(CONTENT_TYPE).and_then(|v| v.to_str().ok());
@@ -1476,6 +1489,42 @@ enum Recheck {
     Page,
 }
 
+/// What the bytes on disk say about a link (`bytes_prove`).
+enum Compared {
+    /// They are its file's, or something else tells the file.
+    Same,
+    /// It leads to a file of another size, or with other bytes.
+    Differs,
+    /// They can't be compared: the server sends no ranges, the part file is gone, or it holds too little to prove anything.
+    /// That doesn't make it another file.
+    Unknown,
+}
+
+/// Do these slices of `url` equal the bytes on disk, in a file of the saved size? `Err`: there was nothing to compare.
+async fn slices_equal(
+    client: &Client,
+    url: &str,
+    auth: Option<&(String, String)>,
+    hdrs: &LinkHeaders,
+    part: &Path,
+    total: Option<u64>,
+    slices: &[(u64, u64)],
+) -> Result<bool, SliceErr> {
+    for &(off, len) in slices {
+        let (remote, got_total) = fetch_slice_checked(client, url, auth, hdrs, off, len).await?;
+        match (total, got_total) {
+            (Some(saved), Some(now)) if saved == now => {}
+            (Some(_), Some(_)) => return Ok(false),
+            _ => return Err(SliceErr::Wrong),
+        }
+        let local = tokio::task::block_in_place(|| read_local(part, off, len)).map_err(|_| SliceErr::Wrong)?;
+        if local != remote {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 impl Downloads {
     /// A record with no ETag or date can't ask "still the same file?" with `If-Range`, so before every resume or
     /// reconnect the link is asked itself: up to six 64 KiB slices spread over the bytes on disk (`ranges`, see
@@ -1502,33 +1551,63 @@ impl Downloads {
             return Recheck::Same;
         };
         let slices = overlap_slices(ranges);
-        let all = async {
-            for &(off, len) in &slices {
-                match fetch_slice_checked(client, &url, auth.as_ref(), &hdrs, off, len).await {
-                    Err(SliceErr::Net) => return Recheck::Unreachable,
-                    Err(SliceErr::Status(s)) => {
-                        return match (strict, s) {
-                            (false, _) => Recheck::Same,
-                            (true, 401 | 403 | 404 | 410) => Recheck::Refused(s),
-                            (true, _) => Recheck::Unreachable,
-                        };
-                    }
-                    Err(SliceErr::Wrong) => return Recheck::Differs,
-                    Err(SliceErr::Page) => return Recheck::Page,
-                    Ok((remote, got_total)) => {
-                        if total.is_none() || got_total != total {
-                            return Recheck::Differs;
-                        }
-                        match tokio::task::block_in_place(|| read_local(&part, off, len)) {
-                            Ok(local) if local == remote => {}
-                            _ => return Recheck::Differs,
-                        }
-                    }
-                }
+        let look = slices_equal(client, &url, auth.as_ref(), &hdrs, &part, total, &slices);
+        match tokio::time::timeout(OVERLAP_TIMEOUT, look).await.unwrap_or(Err(SliceErr::Net)) {
+            Ok(true) => Recheck::Same,
+            Ok(false) | Err(SliceErr::Wrong) => Recheck::Differs,
+            Err(SliceErr::Net) => Recheck::Unreachable,
+            Err(SliceErr::Page) => Recheck::Page,
+            Err(SliceErr::Status(s, _)) => match (strict, s) {
+                (false, _) => Recheck::Same,
+                (true, 401 | 403 | 404 | 410) => Recheck::Refused(s),
+                (true, _) => Recheck::Unreachable,
+            },
+        }
+    }
+
+    /// May the download take the link it has, or one you give it now, by the bytes on disk? Only asked of a link that may lead
+    /// to another file (`link_unproven`) when no ETag or date can tell; any other is `Same` with nothing sent. The bytes are
+    /// compared before the link is taken, because later a server that sends the file whole would start the download over with
+    /// whatever it has. Without bytes, or from such a server, nothing shows whose the file is, and the link is not taken.
+    async fn bytes_prove(
+        &self,
+        id: &str,
+        client: &Client,
+        url: &str,
+        auth: Option<&(String, String)>,
+        hdrs: &LinkHeaders,
+        info: &ProbeInfo,
+    ) -> Result<Compared, ProbeFail> {
+        let wanted = self.update(id, |r, l| {
+            if !r.link_unproven || r.validator.is_some() {
+                return Err(Compared::Same);
             }
-            Recheck::Same
+            if matches!((r.size, info.size), (Some(saved), Some(now)) if saved != now) {
+                return Err(Compared::Differs);
+            }
+            if !knows_file(r) {
+                return Err(Compared::Unknown);
+            }
+            OverlapPlan::for_link(r, l, info, true).ok_or(Compared::Unknown)
+        });
+        let plan = match wanted {
+            Some(Ok(plan)) => plan,
+            Some(Err(said)) => return Ok(said),
+            // Removed meanwhile. The step that takes the link says so.
+            None => return Ok(Compared::Same),
         };
-        tokio::time::timeout(OVERLAP_TIMEOUT, all).await.unwrap_or(Recheck::Unreachable)
+        let look = slices_equal(client, url, auth, hdrs, &plan.part, plan.size, &plan.slices);
+        match tokio::time::timeout(OVERLAP_TIMEOUT, look).await.unwrap_or(Err(SliceErr::Net)) {
+            Ok(true) => Ok(Compared::Same),
+            Ok(false) => Ok(Compared::Differs),
+            Err(SliceErr::Wrong | SliceErr::Status(200..=299 | 416, _)) => Ok(Compared::Unknown),
+            // As the first question to the link says it: it can be good for a few requests only.
+            Err(SliceErr::Status(401, _)) => Err(ProbeFail::Auth(401)),
+            Err(SliceErr::Status(403, _)) => Err(with_link_login(ProbeFail::Refused(403), auth.is_some())),
+            Err(SliceErr::Status(s, wait)) => Err(ProbeFail::Status(s, wait)),
+            Err(SliceErr::Page) => Err(ProbeFail::Html),
+            Err(SliceErr::Net) => Err(ProbeFail::Net),
+        }
     }
 }
 

@@ -24,14 +24,15 @@ CONSTANTS
           \* "readsAtTap", "followsMoves", "keptInRecord", "answersItself", "bindsLate",
           \* "yesIsProof", "blamesPassword", "answersCheck", "keepsSaying", "marksAll", "forgetsBusy",
           \* "checkEndsRun", "pasteForgets", "restartForgets", "lossForgets", "cutForgets", "asksCut", "takesOther",
-          \* "takesCut", "keepsOld", "takesRefused", "bytesForget", "sizeIsProof", "trustsFresh"
+          \* "takesCut", "keepsOld", "takesRefused", "bytesForget", "sizeIsProof", "wholeIsProof",
+          \* "endsAtBytes", "trustsFresh"
 
 VARIABLES
   dl,       \* the download: "waiting" (for a sign-in: the site asked with a 401), "check" (for you, on the site's page; also after a
             \* plain refusal, which may be a check that Maglev doesn't know, and after a web page in place of the file),
             \* "unsure" (it says that it wants a sign-in, but no 401 says so: a restart lost what its link needs, or a link with
             \* a user name of its own was refused), "running", "paused", "done", "removed",
-            \* "changed" (it ended because the link leads to another file; its bytes are untouched)
+            \* "changed" (it ended because the link leads to another file; its bytes are untouched. Only rejected designs do this)
   ui,       \* the tap: "none", "opening" (the saved password is being opened, maybe behind the prompt), "sending"
   early,    \* what was read from the store at the tap ("readsAtTap" only)
   opened,   \* the password that was opened, until the site has answered
@@ -63,7 +64,7 @@ VARIABLES
   barred,   \* a download lost its sign-in to a check or a restart, though it waited for it or ran with a password, or didn't take
             \* it back when its own link, given again, met the sign-in
   known,    \* what tells the file that a link leads to from the download's own: "tag" (its ETag or date), "bytes" (none of these,
-            \* but bytes on disk that the server can go on from, and the size of the whole file), "no"
+            \* but the size of the whole file and at least 64 KB on disk that the server can go on from), "no"
   link,     \* the link this download has: "own", "old" (its own, but the token in it ran out), "other" (one you gave that leads
             \* to another file)
   moved,    \* the download took another link while a password was on its way to the site
@@ -175,15 +176,19 @@ SessionEnds ==
    given to the download only while that one still waits with the link that was asked, and only when the file is its own as
    far as Maglev can tell. A link to another file changes nothing then: the download waits on with its bytes, and you can
    give it the right one. That goes for every link you gave, also for one that differs only in what looks like a fresh token.
-   Without an ETag or a date the size is compared first, and then the bytes on disk, before one is written. When only those
-   bytes show another file, the download ends and says so, with its bytes as they were. *)
-Answer(sameSize) ==
+   Without an ETag or a date the size is compared first, and then the bytes on disk, before the link is taken. That needs a
+   server that sends ranges. One that sends the file whole shows nothing, and the download would then start over with it, so
+   its link is not taken either, also when it is the download's own. The page then says to add the download again, and calls
+   the file another one only when bytes or sizes were compared and differ. (A link that you never replaced needs no such look. The
+   model lets that one wait too when no ranges come, which breaks no rule, and it goes on when they do.) *)
+Answer(sameSize, ranges) ==
   LET shows == asks = "nobody" \/ (asks = "here" /\ opened = site)
       fits == /\ ~moved
-              /\ \/ link = "own"
-                 \/ link = "other" /\ (known = "no" \/ (DESIGN = "sizeIsProof" /\ known = "bytes" /\ sameSize))
+              /\ \/ link = "own" /\ (known # "bytes" \/ ranges)
+                 \/ link = "other" /\ known = "no"
+                 \/ link = "other" /\ known = "bytes" /\ sameSize /\ (DESIGN = "sizeIsProof" \/ (DESIGN = "wholeIsProof" /\ ~ranges))
       ends == /\ ~moved /\ shows /\ link = "other" /\ ~fits
-              /\ \/ known = "bytes" /\ sameSize
+              /\ \/ known = "bytes" /\ sameSize /\ DESIGN = "endsAtBytes"
                  \/ known = "tag" /\ DESIGN = "trustsFresh"
       took == asks = "here" /\ opened = site /\ fits
       refused == asks = "here" /\ opened # site
@@ -367,7 +372,7 @@ Close ==
 
 Next ==
   \/ Look \/ Tap \/ Unlock \/ StillOpen \/ CloseUnlock \/ SessionEnds
-  \/ \E s \in BOOLEAN : Answer(s)
+  \/ \E s, r \in BOOLEAN : Answer(s, r)
   \/ \E e \in BOOLEAN : Fetch(e)
   \/ PassCheck \/ LinkRunsOut \/ PasteAgain \/ PasteOther \/ PasteCut \/ TimePasses
   \/ Pause \/ Resume \/ End("done") \/ End("removed")
@@ -411,9 +416,8 @@ OwnLink == dl \in {"running", "paused", "done"} => link # "other"
 FreshLink == ~behind
 (* A link that the site refuses without asking for a name and password is never taken as one that worked. *)
 RefusedIsNoSuccess == ~fooled
-(* A download that knows its file's ETag or date waits on after a link to another file, whatever told the two links apart, so
-   the right link still fits. *)
-WaitsOn == dl = "changed" => known # "tag"
+(* A download waits on after a link to another file, whatever told the two files apart, so the right link still fits. *)
+WaitsOn == dl # "changed"
 (* A busy site is not asked again before its time is over. *)
 BusyLeftAlone == ~hurried
 =============================================================================

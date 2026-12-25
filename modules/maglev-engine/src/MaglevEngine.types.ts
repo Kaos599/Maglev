@@ -276,7 +276,7 @@ export type EngineErrorCode =
   | 'AUTH_REQUIRED'
   /** A 403 with no sign-in details: the site refused the link. Never retried by itself. */
   | 'LINK_REFUSED'
-  /** `refreshDownloadUrl` only: no link can be taken while the site asks for a sign-in, so the download has to be added again. */
+  /** For a link you gave while the site asked for a sign-in: nothing can tell whether it leads to the same file, so it can't be taken and the download has to be added again. */
   | 'ADD_AGAIN'
   /** The site wants to check that a person is there. Only you can do that, on its page. Never retried by itself. */
   | 'SITE_CHECK'

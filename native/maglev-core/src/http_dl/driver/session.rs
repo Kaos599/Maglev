@@ -109,6 +109,7 @@ pub(super) fn is_a_no(e: &EngineError) -> bool {
         | ErrorCode::NotAFile
         | ErrorCode::PageInstead
         | ErrorCode::FileChanged
+        | ErrorCode::AddAgain
         | ErrorCode::IsStream
         | ErrorCode::StreamProtected
         | ErrorCode::StreamLive

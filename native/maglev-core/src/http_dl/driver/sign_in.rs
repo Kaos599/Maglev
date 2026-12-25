@@ -45,9 +45,9 @@ async fn who_asks(client: &Client, url: &str, hdrs: &LinkHeaders) -> Result<(u16
 /// What a link you gave, whose site asks for a sign-in, did to the download.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum GivenLink {
-    /// It already waited for its sign-in and has the new link now: nothing is wrong with that link.
+    /// It already waited for its sign-in and has that link, from now on or since before: nothing is wrong with the link.
     Taken,
-    /// It can take no link at all (`needs_adding_again`).
+    /// Nothing tells the file, so no new link of its site can be taken (`needs_adding_again`).
     AddAgain,
     /// Anything else: the answer to the link is the site's refusal.
     Refused,
@@ -129,17 +129,22 @@ impl Downloads {
         if let Err(ProbeFail::Check(s)) = &reply {
             self.now_a_check(id, &url, *s);
         }
-        let reply = reply.map_err(|why| match why {
+        let told = |why: ProbeFail, proof: Proof| match why {
             // The site asks for something else now, or turns everyone away. Nobody should go and check a good password.
             ProbeFail::Auth(_) | ProbeFail::Refused(_) if proof != Proof::Refused => {
                 EngineError::new(ErrorCode::InvalidState, NOT_REFUSED)
             }
             why => self.note_busy(id, &url, why),
-        })?;
+        };
+        let reply = reply.map_err(|why| told(why, proof))?;
 
         // Where the download stopped may still be on its way to the disk. Everything below goes by that record.
         let (me, of) = (self.clone(), id.to_string());
         let _ = tokio::task::spawn_blocking(move || me.save_stop(&of)).await;
+        let bytes = match self.bytes_prove(id, client, &url, None, &hdrs, &reply.info).await {
+            Ok(said) => said,
+            Err(why) => return Err(told(why, sign_in.proof().await)),
+        };
 
         // The password and the step in one lock, and only while the download still waits with this link: it can have been
         // removed, or given another link, while the site checked the password.
@@ -151,9 +156,9 @@ impl Downloads {
             }
             // A link found in a private tab marks a download that was added outside one, too.
             private = rec.private_tab || rec.stats.as_ref().is_some_and(|s| s.no_site);
-            same = link_matches(rec.size, rec.validator.as_deref(), &reply.info);
+            same = matches!(bytes, Compared::Same) && link_matches(rec.size, rec.validator.as_deref(), &reply.info);
             if !same && rec.link_unproven {
-                // You gave it a link to another file. It waits on for the right one.
+                // You gave it a link to another file, or to one that nothing shows to be its own. It waits on for the right one.
                 waited = true;
                 return None;
             }
@@ -194,6 +199,9 @@ impl Downloads {
                 EngineError::new(ErrorCode::InvalidState, CHANGED_MEANWHILE_MSG)
             });
         }
+        if matches!(bytes, Compared::Unknown) {
+            return Err(EngineError::new(ErrorCode::AddAgain, ADD_AGAIN_MSG));
+        }
         if !same {
             return Err(EngineError::new(ErrorCode::FileChanged, FILE_CHANGED_MSG));
         }
@@ -231,7 +239,8 @@ impl Downloads {
     /// one that waits after a check, after a refusal that may have been one or after a web page, and that no session of the
     /// browser can go with: the sign-in is its only way on. A video-site read and a debrid job get a fresh link by
     /// themselves and stay as they are.
-    pub(super) fn now_a_sign_in(&self, id: &str, url: &str, asks_password: bool, private_tab: bool) -> GivenLink {
+    /// `own_name`: the link came with a user name of its own, which the site has just refused.
+    pub(super) fn now_a_sign_in(&self, id: &str, url: &str, asks_password: bool, private_tab: bool, own_name: bool) -> GivenLink {
         // Many sites answer a wrong or old token with a plain 401. That is a no to this link, and no name and password helps.
         if !asks_password {
             return GivenLink::Refused;
@@ -241,8 +250,15 @@ impl Downloads {
             let Some(e) = r.error.as_ref().filter(|_| r.state == State::NeedsLink && !r.from_read && !r.secret_link) else {
                 return false;
             };
+            if wants_sign_in(r) && r.url == url {
+                if own_name {
+                    return false;
+                }
+                said = GivenLink::Taken;
+                return !std::mem::replace(&mut r.asks_password, true);
+            }
             let moves = match e.code.as_str() {
-                "AUTH_REQUIRED" => e.http_status != Some(401) || r.url != url,
+                "AUTH_REQUIRED" => true,
                 "SITE_CHECK" | "LINK_REFUSED" | "LINK_EXPIRED" | "PAGE_INSTEAD" => !session::takes_session(r),
                 _ => false,
             };
