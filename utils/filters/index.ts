@@ -177,10 +177,3 @@ export async function updateFiltersNow(opts: { background?: boolean } = {}): Pro
   await refreshUboCatalog(catalogFeed).catch(() => false);
   return res;
 }
-
-/** The newest "Updated" time of the lists that are on, or null when none is known. */
-export function newestUpdate(s: FilterStatus | null): number | null {
-  if (!s) return null;
-  const times = s.lists.filter((l) => l.on && l.updatedAt != null).map((l) => l.updatedAt as number);
-  return times.length ? Math.max(...times) : null;
-}
