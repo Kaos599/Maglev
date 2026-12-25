@@ -889,6 +889,27 @@ fn lost_while_closed_all(session_dir: &Path, meta: &MetaStore) -> Vec<(String, I
     out
 }
 
+/// The torrents in the saved session whose folder `must_wait` answers for. Folders side by side that Android treats
+/// alike are asked once: a write test in shared storage goes through Android's media library.
+fn waiting_for_folder(session_dir: &Path, must_wait: impl Fn(&Path) -> bool) -> Vec<(String, Id20)> {
+    let Ok(raw) = std::fs::read(session_dir.join("session.json")) else { return Vec::new() };
+    let Ok(db) = serde_json::from_slice::<serde_json::Value>(&raw) else { return Vec::new() };
+    let Some(torrents) = db.get("torrents").and_then(|t| t.as_object()) else { return Vec::new() };
+    let mut asked: HashMap<(PathBuf, bool), bool> = HashMap::new();
+    let mut out = Vec::new();
+    for st in torrents.values() {
+        let Some(id) = st.get("info_hash").and_then(|v| v.as_str()).map(str::to_ascii_lowercase) else { continue };
+        let Ok(hash) = Id20::from_str(&id) else { continue };
+        let Some(folder) = st.get("output_folder").and_then(|v| v.as_str()).map(PathBuf::from) else { continue };
+        // Download and a folder of the person's own can share a parent, and only one of them needs the access.
+        let alike = (folder.parent().unwrap_or(&folder).to_path_buf(), crate::folder_access::needs_access(&folder));
+        if *asked.entry(alike).or_insert_with(|| must_wait(&folder)) {
+            out.push((id, hash));
+        }
+    }
+    out
+}
+
 /// The folder the user picked, as an absolute path.
 fn picked_dir(dir: &str) -> Result<PathBuf, EngineError> {
     let d = dir.trim();
@@ -1057,7 +1078,24 @@ impl MaglevEngine {
             .filter(|(_, row)| row.host_ticket.is_some())
             .filter_map(|(id, _)| Id20::from_str(id).ok())
             .collect();
-        let lost = lost_while_closed_all(&session_dir, &meta);
+        // A folder Android no longer lets Maglev write in: its files can look gone, so these torrents wait before the
+        // check for deleted files and are not counted by it. Kotlin lets them go once the folder works again.
+        let waiting = waiting_for_folder(&session_dir, crate::folder_access::must_wait);
+        for (id, hash) in &waiting {
+            hold.insert(*hash);
+            meta.update(id, |m| {
+                // A torrent that already waits for a choice keeps it.
+                if m.health.as_deref().is_none_or(|h| h == HEALTH_FILES_MISSING || h == HEALTH_STORAGE_FULL) {
+                    m.health = Some(HEALTH_STORAGE_UNAVAILABLE.to_string());
+                }
+                if m.paused_by.is_none() {
+                    m.paused_by = Some(HEALTH_STORAGE_UNAVAILABLE.to_string());
+                }
+                m.queued = false;
+            });
+        }
+        let mut lost = lost_while_closed_all(&session_dir, &meta);
+        lost.retain(|(id, ..)| !waiting.iter().any(|(w, _)| w == id));
         for (id, hash, files) in &lost {
             hold.insert(*hash);
             meta.update(id, |m| {
@@ -1070,7 +1108,7 @@ impl MaglevEngine {
                 m.queued = false;
             });
         }
-        if !lost.is_empty() {
+        if !lost.is_empty() || !waiting.is_empty() {
             if let Err(e) = meta.save() {
                 warn!("could not save maglev meta: {e}");
             }

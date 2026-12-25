@@ -3756,6 +3756,34 @@ fn startup_restore_wrong_sidecar_cannot_mark_unrelated_files_missing() {
     assert!(wrong.is_empty());
 }
 
+#[test]
+fn startup_holds_only_torrents_in_folders_that_must_wait() {
+    let dir = std::env::temp_dir().join(format!("maglev-folder-wait-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let row = |n: u8, folder: &str| serde_json::json!({"info_hash": format!("{n:040x}"), "output_folder": folder});
+    let root = "/storage/emulated/0";
+    let db = serde_json::json!({"torrents": {
+        "1": row(1, &format!("{root}/Download")),
+        "2": row(2, &format!("{root}/Torrents")),
+        "3": row(3, &format!("{root}/Films/A")),
+        "4": row(4, &format!("{root}/Films/B")),
+        "5": row(5, &format!("{root}/Download/Maglev/C")),
+    }});
+    std::fs::write(dir.join("session.json"), db.to_string()).unwrap();
+    let asked = std::cell::Cell::new(0);
+    let mut held: Vec<String> = waiting_for_folder(&dir, |f| {
+        asked.set(asked.get() + 1);
+        crate::folder_access::needs_access(f)
+    })
+    .into_iter()
+    .map(|(id, _)| id)
+    .collect();
+    held.sort();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(held, [2u8, 3, 4].map(|n| format!("{n:040x}")));
+    assert_eq!(asked.get(), 4, "two torrents in one folder are asked once");
+}
+
 fn deferred_fixture(label: &str) -> (Arc<MaglevEngine>, PathBuf, Id20, Vec<u8>) {
     deferred_with_pause(label, true)
 }
