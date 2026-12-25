@@ -5,6 +5,7 @@ import { useLinkParams } from '../utils/useLinkParams';
 import { useLeaveScreen } from '../utils/useLeaveScreen';
 import { maglevEngine, type SignInMode, type VideoQueue } from 'maglev-engine';
 import { useTheme } from '../context/ThemeContext';
+import { useEngineActions } from '../context/EngineContext';
 import { ThemeColors, radius, spacing, touch, type } from '../constants/theme';
 import { haptic } from '../constants/haptics';
 import { PLAYLIST_COPY as C, playlistCopy, linkBatchCopy as BC, signInCopy, videoReadErrorTitle } from '../constants/copy';
@@ -40,7 +41,7 @@ const QUALITY_OPTIONS = PLAYLIST_QUALITIES.map((q) => ({ value: q, label: C.qual
 export default function ChooseVideosScreen() {
   const params = useLinkParams<{ url?: string; queue?: string; private?: string }>();
   const router = useRouter();
-  const leave = useLeaveScreen();
+  const { leave, inFront } = useLeaveScreen();
   const close = useCallback(() => {
     leave(() => {
       if (router.canGoBack()) router.back();
@@ -50,7 +51,8 @@ export default function ChooseVideosScreen() {
   const queueId = typeof params.queue === 'string' ? params.queue : '';
   const url = typeof params.url === 'string' ? params.url.trim() : '';
   if (queueId) return <QueueView id={queueId} onClose={close} />;
-  return <PickerView privateOpen={params.private === '1'} url={url} onClose={close} />;
+  // One way to leave for the whole screen, so Back and a playlist that has started can't both close it.
+  return <PickerView privateOpen={params.private === '1'} url={url} onClose={close} leave={leave} inFront={inFront} />;
 }
 
 // ---------- Picker ----------
@@ -75,12 +77,13 @@ const RowThumb = React.memo(function RowThumb({ uri, style }: { uri: string | nu
   );
 });
 
-function PickerView({ url, privateOpen, onClose }: { url: string; privateOpen: boolean; onClose: () => void }) {
+function PickerView({ url, privateOpen, onClose, leave, inFront }: { url: string; privateOpen: boolean; onClose: () => void } & ReturnType<typeof useLeaveScreen>) {
   // A music site's album or set is songs: the words say so there, and stay "videos" on video sites.
   const C = playlistCopy(isMusicLink(url));
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const router = useRouter();
+  const { showNotice } = useEngineActions();
   const [prefs] = useBrowserPrefs();
   const [phase, setPhase] = useState<'updating' | 'reading' | 'ready' | 'error'>('reading');
   const [error, setError] = useState('');
@@ -136,6 +139,10 @@ function PickerView({ url, privateOpen, onClose }: { url: string; privateOpen: b
     stopRead();
     const mine = ++token.current;
     modeRef.current = mode;
+    // The list before this one may have been started: that is not this one's to wait for.
+    startingRef.current = false;
+    setStarting(false);
+    setStartError('');
     setPhase('reading');
     nextStart.current = 1;
     setAccountSite(null);
@@ -291,9 +298,10 @@ function PickerView({ url, privateOpen, onClose }: { url: string; privateOpen: b
   // The rows slide in as the playlist arrives, like the files of a torrent.
   const arriving = useArrival(entries.length > 0);
   const settleMorph = useMorphSettle();
-  const leave = useLeaveScreen();
   const start = async () => {
     if (startingRef.current || count === 0) return;
+    // Another playlist can take this screen while this one is sent, or the person leaves.
+    const mine = token.current;
     startingRef.current = true;
     setStarting(true);
     setStartError('');
@@ -326,19 +334,23 @@ function PickerView({ url, privateOpen, onClose }: { url: string; privateOpen: b
       // `useAccount` only ever travels with the site it is for.
       ...(accountSite ? { usedSite: accountSite, useAccount } : {}),
     });
-    startingRef.current = false;
     if (!res.ok) {
-      setStarting(false);
+      const why = isVideoSiteErrorCode(res.code) ? videoSiteErrorMessage(res.code, res.details) : C.startFailed;
       haptic('fail');
-      setStartError(isVideoSiteErrorCode(res.code) ? videoSiteErrorMessage(res.code, res.details) : C.startFailed);
+      const say = () => showNotice({ message: why, error: true });
+      if (mine !== token.current || !inFront(say)) say();
+      if (mine !== token.current) return;
+      startingRef.current = false;
+      setStarting(false);
+      setStartError(why);
       return;
     }
     // Also use it next time: the site joins the list. The queue is already running, so a refusal here costs nothing.
     if (accountSite && alsoNextTime) await maglevEngine.signInAddSite(accountSite);
     haptic('commit');
-    // The button has become the bar: let it finish before the screen changes.
+    // The button has become the bar: let it finish before the screen changes. It stays the bar until then.
     await settleMorph();
-    setStarting(false);
+    if (mine !== token.current) return;
     leave(() => router.replace({ pathname: '/choose-videos', params: { queue: res.id } }));
   };
 

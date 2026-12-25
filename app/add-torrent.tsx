@@ -53,7 +53,7 @@ import { SubtitlesAutoRow, useSubtitlesAuto } from '../components/search/Subtitl
 import { askSubtitles, markNotThisOne } from '../utils/subtitles/requests';
 import { buildAsk } from '../utils/addedTray';
 import { useKeyboardInset } from '../components/assistant/useKeyboardInset';
-import { START_ENGINE_LABEL, engineStoppedBody, isEngineStopped } from '../utils/addErrorNotice';
+import { START_ENGINE_LABEL, addErrorNotice, addErrorSnackbar, engineStoppedBody, isEngineStopped } from '../utils/addErrorNotice';
 import { debridAddCopy as debridCopy } from '../constants/debridAddCopy';
 import { DEBRID_NAMES, debridErrorCopy, isDebridCode } from '../utils/debridCopy';
 import { accountCheckProblem, DEBRID_SERVICES, isFreeTorBox, sheetSubtitle, useDebridAccounts, usableServices } from '../utils/debridAccounts';
@@ -126,7 +126,8 @@ export default function AddTorrentScreen() {
   const [firsts, setFirsts] = useState<Set<number>>(new Set());
   const [prioIndex, setPrioIndex] = useState<number | null>(null);
   const [starting, setStarting] = useState(false);
-  const startingRef = useRef(false);
+  /** Start now: `asked` while the read is being stopped, `sent` from the moment the add is out. */
+  const startingRef = useRef<false | 'asked' | 'sent'>(false);
   const startAttempt = useRef(0);
   // Folders, search, Show chip and sort of the file list. It looks at the torrent's files once they are in.
   const browser = useFileBrowser(meta?.files ?? NO_FILES);
@@ -274,7 +275,8 @@ export default function AddTorrentScreen() {
     }
   };
 
-  // Invalidate pending Start now work on blur or a new source, even if focus returns immediately.
+  // Invalidate pending Start now work on blur or a new source, even if focus returns immediately. An add that is out
+  // can't be taken back: on blur its button stays off, and its answer closes the screen.
   const invalidateStart = useCallback(() => {
     startAttempt.current++;
     if (startingRef.current) {
@@ -284,7 +286,7 @@ export default function AddTorrentScreen() {
   }, []);
 
   useLayoutEffect(() => {
-    if (!focused || startingRef.current) invalidateStart();
+    if (startingRef.current !== 'sent' && (!focused || startingRef.current)) invalidateStart();
     return () => {
       // Expo can hide the Activity and tear down its effects without rendering an unfocused screen.
       startAttempt.current++;
@@ -303,8 +305,10 @@ export default function AddTorrentScreen() {
       live?.repick === processed?.repick && live?.from === processed?.from;
   }, [navigation, route.key]);
 
-  const leaveScreen = useLeaveScreen();
-  /** Ends what this screen was doing. Going away is `leaveScreen`'s to do: a link may be on its way to this screen. */
+  const { leave: leaveScreen, inFront } = useLeaveScreen();
+  /** The way out. A link may be on its way to this screen; when it stays for that one it is not left after all. */
+  const goAway = useCallback((go: () => void) => leaveScreen(go, () => { leftRef.current = false; }), [leaveScreen]);
+  /** Ends what this screen was doing. Going away is `goAway`'s to do. */
   const leave = useCallback(() => {
     if (leftRef.current) return false;
     leftRef.current = true;
@@ -313,22 +317,25 @@ export default function AddTorrentScreen() {
     return true;
   }, []);
 
+  /** Says that an add failed when this screen can't: another link has taken it, or the person has left it. */
+  const sayAddFailed = useCallback((e: unknown) => showNotice(...addErrorSnackbar(addErrorNotice(e).notice)), [showNotice]);
+
   const close = useCallback(() => {
     if (!leave()) return;
-    leaveScreen(() => {
+    goAway(() => {
       if (router.canGoBack()) router.back();
       else router.replace('/');
     });
-  }, [leave, leaveScreen, router]);
+  }, [leave, goAway, router]);
 
   const finishAdded = useCallback(
     (id: string) => {
       if (!leave()) return;
       setPhase('added');
       haptic('commit');
-      leaveScreen(() => router.replace({ pathname: '/torrent/[id]', params: { id } }));
+      goAway(() => router.replace({ pathname: '/torrent/[id]', params: { id } }));
     },
-    [leave, leaveScreen, router],
+    [leave, goAway, router],
   );
 
   const showDuplicate = useCallback((id: string | null, isJob = false) => {
@@ -346,34 +353,43 @@ export default function AddTorrentScreen() {
       setAddError(null);
       setAddStopped(false);
       setSending(true);
+      // The card as it was at the tap: a link that comes in meanwhile puts its own folder in it.
+      const keep = saveRef.current;
       const mine = token.current;
+      const own = () => !leftRef.current && mine === token.current;
       let res;
       try {
         res = await maglevEngine.addDebridTorrent(source, {
           service,
           approved,
           ...(onlyFiles ? { onlyFiles } : {}),
-          ...(saveRef.current.choice.kind === 'folder' ? { folder: saveRef.current.choice.path } : {}),
+          ...(keep.choice.kind === 'folder' ? { folder: keep.choice.path } : {}),
         });
       } catch {
-        if (leftRef.current || mine !== token.current) return;
+        const failed = debridCopy.sendFailed(DEBRID_NAMES[service]);
+        const say = () => showNotice({ message: failed, error: true });
+        if (!own() || !inFront(say)) say();
+        if (!own()) return;
         setSending(false);
-        setAddError(debridCopy.sendFailed(DEBRID_NAMES[service]));
+        setAddError(failed);
         return;
       }
-      if (leftRef.current || mine !== token.current) return;
-      if (!res.ok) setSending(false);
       if (res.ok) {
+        keep.remember();
+        if (!own()) return;
         haptic('commit');
-        saveRef.current.remember();
         // The button has become the bar: let it finish before the screen goes.
         await settleMorph();
-        if (mine !== token.current || !leave()) return;
-        setSending(false);
+        if (!own() || !leave()) return;
         showNotice({ message: debridCopy.sent(DEBRID_NAMES[service]) }, 6000);
-        leaveScreen(() => router.replace('/'));
+        goAway(() => router.replace('/'));
         return;
       }
+      const say = () =>
+        res.code === 'DUPLICATE' ? sayAddFailed(res) : showNotice({ message: debridCopy.sendFailed(DEBRID_NAMES[service]), error: true });
+      if (!own() || !inFront(say)) say();
+      if (!own()) return;
+      setSending(false);
       if (res.code === 'DUPLICATE') {
         // The engine names a torrent by its hash and a job by its own id.
         const hash = parseSource(source)?.infoHash.toLowerCase();
@@ -392,7 +408,7 @@ export default function AddTorrentScreen() {
     },
     // `failAdd` and `showDuplicate` are stable enough for a screen that closes when this works.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [save.choice, router, showNotice, showDuplicate, reloadAccounts, settleMorph, leave, leaveScreen],
+    [save.choice, router, showNotice, showDuplicate, reloadAccounts, settleMorph, leave, goAway, inFront, sayAddFailed],
   );
 
   const resolve = useCallback(
@@ -655,6 +671,7 @@ export default function AddTorrentScreen() {
   useEffect(() => {
     if (params.repick !== 'queue' && params.repick !== 'download') return;
     leftRef.current = false;
+    setSending(false);
     invalidateStart();
     token.current++;
     setMessage(null);
@@ -672,6 +689,7 @@ export default function AddTorrentScreen() {
     // The screen may have been about to close for the last link: it stays for this one.
     leftRef.current = false;
     setSending(false);
+    invalidateStart();
     token.current++;
     // A pick of Direct was for the magnet before. The new one gets the saved default's question again; a service
     // picked here stays chosen, and asks if its account can't be used.
@@ -686,7 +704,7 @@ export default function AddTorrentScreen() {
     setMessage(null);
     setText(incoming);
     submit(incoming);
-  }, [route.params, params.source, params.uri, params.magnet, submit, choiceReady]);
+  }, [route.params, params.source, params.uri, params.magnet, submit, choiceReady, invalidateStart]);
 
   // Free space is read when the preview opens, whenever the folder changes, on coming back to the app or the screen,
   // and every few seconds while the pick doesn't fit (below), so space freed elsewhere turns the add back on.
@@ -836,6 +854,7 @@ export default function AddTorrentScreen() {
     setPhase('adding');
     // Another link can take this screen while the add runs. What is on it then is not this torrent's to change or close.
     const mine = token.current;
+    const own = () => !leftRef.current && mine === token.current;
     const onlyFiles = !onlyAll && meta && selected.size < meta.files.length ? [...selected].sort((a, b) => a - b) : null;
     const filePriorities =
       !onlyAll && meta && [...firsts].some((i) => selected.has(i))
@@ -859,19 +878,20 @@ export default function AddTorrentScreen() {
         ...shareStats(),
       });
     } catch (e) {
-      if (leftRef.current || mine !== token.current) return;
+      if (!own() || !inFront(() => sayAddFailed(e))) sayAddFailed(e);
+      if (!own()) return;
       setAddError(e instanceof Error ? e.message : notices.addTorrent.addFailed);
       setPhase(meta ? 'preview' : 'timeout');
       return;
     }
-    if (leftRef.current || mine !== token.current) return;
     if (res.ok) {
+      // What the add leaves behind comes first: it is this torrent's, whatever this screen shows by now.
       if (res.repaired) {
-        if (!leave()) return;
+        showNotice({ message: notices.addTorrent.repaired });
+        if (!own() || !leave()) return;
         setPhase('added');
         haptic('commit');
-        showNotice({ message: notices.addTorrent.repaired });
-        leaveScreen(() => router.replace('/'));
+        goAway(() => router.replace('/'));
         return;
       }
       save.remember();
@@ -882,19 +902,22 @@ export default function AddTorrentScreen() {
         if (subs.on) askSubtitles([ask], { auto: true });
         else if (subs.settingsOn) markNotThisOne([ask]);
       }
+      if (queued) showNotice(queuedNotice());
+      if (!own()) return;
       if (!queued) await settleMorph();
-      if (leftRef.current || mine !== token.current) return;
+      if (!own()) return;
       if (queued) {
         if (!leave()) return;
         setPhase('added');
         haptic('commit');
-        showNotice(queuedNotice());
-        leaveScreen(() => router.replace('/'));
+        goAway(() => router.replace('/'));
         return;
       }
       finishAdded(res.id);
       return;
     }
+    if (!own() || !inFront(() => sayAddFailed(res))) sayAddFailed(res);
+    if (!own()) return;
     if (res.code === 'DUPLICATE') {
       showDuplicate(res.id ?? null);
       return;
@@ -914,7 +937,7 @@ export default function AddTorrentScreen() {
     if (!hash) return;
     const attempt = ++startAttempt.current;
     const current = () => ownsAddRoute() && attempt === startAttempt.current && generation === token.current;
-    startingRef.current = true;
+    startingRef.current = 'asked';
     setStarting(true);
     try {
       await maglevEngine.cancelResolve(hash);
@@ -924,6 +947,9 @@ export default function AddTorrentScreen() {
     if (!current()) return;
     generation = ++token.current; // Ignore the pending metadata result.
     lastAdd.current = () => void startNow(generation);
+    startingRef.current = 'sent';
+    // From here on the torrent is on its way to Transfers, so another screen on top no longer calls this off.
+    const own = () => !leftRef.current && generation === token.current;
     let res;
     const { folder: outputFolder, ...place } = saveOptions(save.target);
     try {
@@ -935,24 +961,26 @@ export default function AddTorrentScreen() {
         ...shareStats(),
       });
     } catch (e) {
-      if (!current()) return;
+      if (!own() || !inFront(() => sayAddFailed(e))) sayAddFailed(e);
+      if (!own()) return;
       startingRef.current = false;
       setStarting(false);
       setAddError(e instanceof Error ? e.message : notices.addTorrent.addFailed);
       setPhase('timeout');
       return;
     }
-    if (!current()) return;
-    startingRef.current = false;
-    setStarting(false);
     if (res.ok) {
-      if (!leave()) return;
-      haptic('commit');
       save.remember();
+      if (!own() || !leave()) return;
+      haptic('commit');
       showNotice({ message: notices.addTorrent.addedWaiting }, 6000);
-      leaveScreen(() => router.replace('/'));
+      goAway(() => router.replace('/'));
       return;
     }
+    if (!own() || !inFront(() => sayAddFailed(res))) sayAddFailed(res);
+    if (!own()) return;
+    startingRef.current = false;
+    setStarting(false);
     if (res.code === 'DUPLICATE') {
       showDuplicate(res.id ?? null);
       return;

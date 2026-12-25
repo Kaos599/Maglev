@@ -100,16 +100,18 @@ The last two failures have the same cause. While the store and the start intent 
 
 | Design | What it did | Result |
 |---|---|---|
-| `ClosingAtOnce.cfg` | Up to Maglev 1.8. The screen asks to be closed as soon as its add has ended, if it still shows that link. | `NoLinkLost` breaks in 5 steps: you press Start for a, another app hands b over, the add of a ends and asks for the close, the router shows b on the same screen, the router closes it. |
+| `ClosingAtOnce.cfg` | Up to Maglev 1.7. The screen asks to be closed as soon as its add has ended, if it still shows that link. | `NoLinkLost` breaks in 5 steps: you press Start for a, another app hands b over, the add of a ends and asks for the close, the router shows b on the same screen, the router closes it. |
 | `ClosingAfterLink.cfg` | While a link is on its way the screen waits, then looks again: it stays if it shows another link, goes from under another screen, and closes otherwise. | All rules hold. |
 
 | Action | Code |
 |---|---|
-| `YouPressStart`, `AddEnds` | `start` and `startSite` in `app/add-download.tsx`, `start` in `components/browser/StreamSheet.tsx` (closes through `onStarted`), the add handlers of `app/download-options.tsx`, `app/add-torrent.tsx`, `app/add-links.tsx` and `app/choose-videos.tsx`. All of them close through `utils/useLeaveScreen.ts`. |
+| `YouPressStart`, `AddEnds` | `start` and `startSite` in `app/add-download.tsx`, `start` in `components/browser/StreamSheet.tsx` (closes through `onStarted`), the add handlers of `app/download-options.tsx`, `app/add-torrent.tsx` (`doAdd`, `startNow` once its add is out, `sendDebrid`), `app/add-links.tsx` and `app/choose-videos.tsx`. All of them close through `utils/useLeaveScreen.ts`. |
 | `AnotherAppSendsLink` | `redirectSystemPath` in `app/+native-intent.tsx` and `takeSharedLink` in `utils/shareHandoff.ts` count the link in `utils/linkArrivals.ts` before the router hears of it. |
 | `RouterDoesNext` | The router's own queue. No Maglev code runs. |
 
-The code can't see the router's queue. It takes a link as landed when the screen gets new parameters or comes back to the front, or one second after the link came in. The model has no clock, so it does not cover a phone that needs longer than that. The same link handed over again, and a `.torrent` picked again, are left out too; `scripts/test-share-while-adding.js` runs the real screens, the same link again included.
+The code learns from the router's `unstable_useIsNavigating` that a link waits in the line, and from the count that one is about to. When the router is done, the links that were counted when it began have landed. A link that never reaches the router holds the screen for one second, and a router that never gets done for five; the model has no clock and covers neither.
+
+Left out as well: Back, an add that fails (the screen stays, or the app's notice says so when another link has the screen), the wait before Start now sends its add, the same link handed over again, and a `.torrent` picked again. `scripts/test-share-while-adding.js` runs the real screens, with Back, failed adds and the same link.
 
 ## What the model leaves out
 

@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+import { useNavigation } from 'expo-router';
 import { getCookies, getDownloadCookies, sanitizeFileName, type FoundItem, type StreamProbe } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { useEngineActions, useEngineState } from '../../context/EngineContext';
@@ -12,6 +13,8 @@ import { probeErrorView } from '../../utils/downloadCopy';
 import { useDownloadAdmission } from '../../utils/useDownloadAdmission';
 import { duplicateNotice } from '../../utils/duplicateNotice';
 import { queuedNotice, toTransfers } from '../../utils/queueNotice';
+import { startFailedNotice } from '../../utils/startFailedNotice';
+import { useUnreadFailure } from '../../utils/useUnreadFailure';
 import { NoSpaceBanner } from '../add/NoSpaceBanner';
 import { hostOf } from '../../utils/browserUrl';
 import { Banner, Button, ButtonPair, LoadingDots, MorphButton, RadioCard, TextField, useMorphSettle } from '../ui';
@@ -72,6 +75,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
   const { onMeteredNetwork } = useEngineState();
   const { probeStream, resolveFreshStreamLink, startDownload, showNotice, refreshDownloadUrl } = useEngineActions();
   const { settings } = useSettings();
+  const navigation = useNavigation();
   const last = useRef<FoundItem | null>(item);
   if (item) last.current = item;
   const it = item ?? last.current;
@@ -105,6 +109,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
 
   const url = item?.url ?? null;
   const referer = item?.referer ?? null;
+  const keepUnread = useUnreadFailure(url);
   useLayoutEffect(() => {
     if (!url || !item) {
       // Closed: nothing is ready any more, so the space check stops reading until a stream is tapped again. A probe
@@ -274,6 +279,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
     if (!selection) return;
     if (startedRef.current) return;
     startedRef.current = true;
+    keepUnread(null);
     // A closed or re-probed sheet bumps the token and resets the ref itself, so a stale start must leave both alone.
     const mine = token.current;
     const visit = visitOf(it.private === true || getBrowserPrefs().privateBrowsing);
@@ -300,7 +306,13 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
         ...(queued ? { paused: true, queued: true } : {}),
       });
       if (res.ok) noteAdded(res.id);
-      if (mine !== token.current) return;
+      if (mine !== token.current) {
+        // The sheet is closed or shows another stream: only the app's notice can still say how this one went.
+        if (res.ok) save.remember();
+        if (!res.ok) showNotice(startFailedNotice(res));
+        else if (queued) showNotice(queuedNotice());
+        return;
+      }
       if (res.ok) {
         haptic('commit');
         save.remember();
@@ -319,12 +331,19 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
       }
       haptic('fail');
       save.noteAddFailure(res.code);
+      // A screen a shared link opened covers this one and may take it along when it closes.
+      const say = () => showNotice(startFailedNotice(res));
+      if (navigation.isFocused()) keepUnread(say);
+      else say();
       setMessage(res.debugMessage || notices.inline.startDownloadFailed);
       startedRef.current = false;
       setPhase('ready');
     } catch {
       // Any throw must leave Start usable again, unless the sheet moved on while it ran.
-      if (mine !== token.current) return;
+      if (mine !== token.current) {
+        showNotice(startFailedNotice({}));
+        return;
+      }
       haptic('fail');
       setMessage(notices.inline.startDownloadFailed);
       startedRef.current = false;

@@ -35,7 +35,7 @@ import { VideoReadFailed } from '../components/videoSites/VideoReadFailed';
 import { isSignInCode, openSignInTab, privateReadMode, startFailureText, takeSignedInBack } from '../utils/signIn';
 import { signInCopy } from '../constants/copy';
 import { readerStartHelp, videoSitesCopy } from '../constants/selfUpdateCopy';
-import { duplicateNotice } from '../utils/duplicateNotice';
+import { startFailedNotice } from '../utils/startFailedNotice';
 import { queuedNotice } from '../utils/queueNotice';
 import {
   OPTIONS_COPY as C, activeModeOf, allQueueQuality, answerIsFresh, clockText, containerName, modeChoices, modeOptions, msLeftOfReadLimit, msUntilStale, mp3RowLabel, optionKey, bulkOff, postEntries, postId, postItemTiles, postChangedSince, postPickKey, postVideoOrigin, reconcilePostOff, splitSubtitles,
@@ -513,7 +513,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
     };
   }, []);
 
-  const leave = useLeaveScreen();
+  const { leave, inFront } = useLeaveScreen();
   const close = useCallback(() => {
     leftRef.current = true;
     cancelRead();
@@ -557,14 +557,21 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
   const needsLanguage = activeMode === 'video' && subsOn && (info?.subtitles.length ?? 0) > 0 && subLangs.length === 0;
   const nameError = nameProblem === 'empty' ? 'Enter a file name.' : nameProblem === 'slash' ? "A file name can't contain a slash." : null;
 
+  /** Another link has taken the screen, or the person has left it: only the app's notice can still say the add failed. */
+  const sayIfUnseen = (res: Parameters<typeof startFailedNotice>[0]) => {
+    const say = () => showNotice(startFailedNotice(res));
+    if (leftRef.current || !inFront(say)) say();
+  };
+
   /**
    * Photo's and All's Download. One photo is a plain file; anything more goes to the playlist queue, one item per entry,
    * each entry the post link with the item's place (`img_index`): a photo reads the post once (the read cache answers
    * the rest), a video reads its own place, and a later fresh link is found by place. On All the queue's quality is
    * the videos' and each photo entry says it is a photo. Called with the answer still fresh and `adding` already set.
+   * True when the screen is on its way out.
    */
-  const downloadItems = async () => {
-    if (!info || itemCount === 0) return;
+  const downloadItems = async (): Promise<boolean> => {
+    if (!info || itemCount === 0) return false;
     const base = sanitizeFileName(baseName.trim()) || photoCopy.label;
     const all = activeMode === 'all';
     if (!all && photos.length === 1) {
@@ -575,19 +582,20 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
         haptic('commit');
         save.remember();
         leave(() => router.dismissTo('/'));
-        return;
+        return true;
       }
       if (res.code === 'DUPLICATE') {
-        showNotice(duplicateNotice(res.id));
+        showNotice(startFailedNotice(res));
         leave(() => router.dismissTo('/'));
-        return;
+        return true;
       }
+      sayIfUnseen(res);
       haptic('fail');
       save.noteAddFailure(res.code);
       const stopped = isEngineStopped(res);
       setAddStopped(stopped);
       setAddError(stopped ? engineStoppedBody(res) : startFailureText(res));
-      return;
+      return false;
     }
     const res = await maglevEngine.videoQueueStart({
       title: info.title || base,
@@ -606,11 +614,13 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
       haptic('commit');
       save.remember();
       leave(() => router.dismissTo('/'));
-      return;
+      return true;
     }
+    sayIfUnseen(res);
     haptic('fail');
     save.noteAddFailure(res.code);
     setAddError(startFailureText(res));
+    return false;
   };
 
   /** `YouDownloadFromOptions`: only from an answer less than 10 minutes old; an older one is read again first. */
@@ -637,13 +647,14 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
     startAfterReadRef.current = false;
     setStartAfterRead(false);
     addingRef.current = true;
+    let closing = false;
     try {
       setRefresh(null);
       setAdding(true);
       setAddError(null);
       setAddStopped(false);
       if (itemMode || !picked) {
-        await downloadItems();
+        closing = await downloadItems();
         return;
       }
       const joined = partsOption(picked);
@@ -714,6 +725,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
         dropCover(cover);
       }
       if (res.ok) {
+        closing = true;
         noteAdded(res.id);
         haptic('commit');
         save.remember();
@@ -726,18 +738,23 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
         return;
       }
       if (res.code === 'DUPLICATE') {
-        showNotice(duplicateNotice(res.id));
+        closing = true;
+        showNotice(startFailedNotice(res));
         leave(() => router.dismissTo('/'));
         return;
       }
+      sayIfUnseen(res);
       haptic('fail');
       save.noteAddFailure(res.code);
       const stopped = isEngineStopped(res);
       setAddStopped(stopped);
       setAddError(stopped ? engineStoppedBody(res) : startFailureText(res));
     } finally {
-      addingRef.current = false;
-      setAdding(false);
+      // Once it is added the button stays off until the screen is gone. A new link starts the screen over.
+      if (!closing) {
+        addingRef.current = false;
+        setAdding(false);
+      }
     }
   };
 

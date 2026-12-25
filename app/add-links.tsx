@@ -22,6 +22,7 @@ import { PixelIcon, type PixelIconName } from '../components/PixelIcon';
 import { MAX_LINKS, MAX_TEXT_BYTES, buildQueueEntries, extractLinks, isSafeShareId, matchTransfers, type FoundKind, type FoundLink } from '../utils/linkBatch';
 import { takeLinkBatch } from '../utils/linkBatchHandoff';
 import { useLeaveScreen } from '../utils/useLeaveScreen';
+import { startFailedNotice } from '../utils/startFailedNotice';
 import { useDebugControls } from '../utils/debug/debugControls';
 
 type Filter = 'all' | 'ticked' | 'notTicked';
@@ -97,7 +98,7 @@ export default function AddLinksScreen() {
   const router = useRouter();
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const { restartEngine } = useEngineActions();
+  const { restartEngine, showNotice } = useEngineActions();
   const { onMeteredNetwork } = useEngineState();
   const [prefs] = useBrowserPrefs();
   const { settings } = useSettings();
@@ -151,7 +152,7 @@ export default function AddLinksScreen() {
     void refreshBatchUndoTimeout();
   }, []);
 
-  const leave = useLeaveScreen();
+  const { leave, inFront } = useLeaveScreen();
   const close = useCallback(() => {
     leave(() => {
       if (router.canGoBack()) router.back();
@@ -247,6 +248,8 @@ export default function AddLinksScreen() {
 
   const add = useCallback(async () => {
     if (adding || !pickedRows.length) return;
+    // Another list can take this screen while this one is saved, or the person leaves.
+    const mine = taken.current;
     setAdding(true);
     setAddError(null);
     setAddStopped(false);
@@ -266,6 +269,10 @@ export default function AddLinksScreen() {
       res = null;
     }
     if (!res || !res.ok) {
+      const own = mine === taken.current && !leftRef.current;
+      const say = () => showNotice(res && isEngineStopped(res) ? startFailedNotice(res) : { message: C.saveFailed, error: true });
+      if (!own || !inFront(say)) say();
+      if (!own) return;
       setAdding(false);
       haptic('fail');
       saveRef.current.noteAddFailure(res?.code);
@@ -284,7 +291,7 @@ export default function AddLinksScreen() {
     if (leftRef.current) return;
     // No toast: the batch's row in Transfers says it is adding, with Stop adding and the one Undo.
     leave(() => router.dismissTo('/'));
-  }, [adding, pickedRows, chosen, prefs.audioFormat, prefs.audioQuality, prefs.mp3Bitrate, paused, router, settleMorph, leave]);
+  }, [adding, pickedRows, chosen, prefs.audioFormat, prefs.audioQuality, prefs.mp3Bitrate, paused, router, settleMorph, leave, inFront, showNotice]);
 
   const renderItem = useCallback(
     ({ item, index }: { item: Row; index: number }) => {
