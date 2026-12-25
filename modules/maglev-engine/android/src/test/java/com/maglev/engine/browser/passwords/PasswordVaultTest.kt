@@ -1,0 +1,389 @@
+package com.maglev.engine.browser.passwords
+
+import com.maglev.engine.browser.passwords.file.FileLogin
+import com.maglev.engine.browser.passwords.file.PasswordFile
+import com.maglev.engine.browser.passwords.file.Saved
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail as failed
+import org.junit.Test
+
+/** The rules of specs/password-store, on the real class. */
+class PasswordVaultTest {
+    private val crypto = FakeCrypto()
+    private val file = FakeFile()
+    private var clock = 1_000L
+    private var vault = open()
+
+    private val shop = "https://shop.example"
+    private fun open() = PasswordVault(file, crypto, { clock })
+    /** Android closed Maglev: only the file and the Keystore are left. */
+    private fun restart() { vault = open() }
+    private fun anna(realm: String? = null) = Account(shop, realm, "anna")
+    private fun save(password: String, account: Account = anna(), worked: Boolean = true, sure: Boolean = false) =
+        vault.put(vault.expect(account, Secret(password), PasswordVault.BY_PAGE), worked = worked, sure = sure)
+    private fun word(id: String): String {
+        crypto.fresh = true
+        return vault.open(id).password.text().also { crypto.fresh = false }
+    }
+    private fun login(password: String, name: String = "anna", site: String = shop, realm: String? = null, line: Int = 1) =
+        FileLogin(line, site, "", name, password, realm)
+    private fun read(vararg logins: FileLogin) = PasswordFile.Read(logins.toList(), emptyList(), emptyMap(), false)
+    private fun import(replace: Boolean, vararg logins: FileLogin): Imported? {
+        val (rev, preview) = vault.preview(read(*logins))
+        return vault.importApply(rev, preview, replace)
+    }
+
+    @Test fun aSavedPasswordOpensAgainAfterARestartAndOnlyAfterAnUnlock() {
+        val id = save("one").id
+        restart()
+        assertEquals("anna", vault.list().single().username)
+        try {
+            vault.open(id)
+            failed("opened without an unlock")
+        } catch (_: NeedsUnlock) {
+        }
+        assertEquals("one", word(id))
+    }
+
+    @Test fun theFileShowsNoNameAddressOrPassword() {
+        save("secret-word")
+        val raw = String(file.bytes!!, Charsets.ISO_8859_1)
+        for (word in listOf("anna", "shop", "secret-word")) assertFalse(raw.contains(word))
+    }
+
+    @Test fun nothingPrintsWhatItHolds() {
+        val ticket = vault.expect(anna(), Secret("secret-word"), PasswordVault.BY_PAGE)
+        val id = vault.put(ticket).id
+        crypto.fresh = true
+        val all = listOf(ticket, ticket.account, ticket.password, vault.open(id).password, vault.entry(id))
+        for (it in all) assertFalse(it.toString().contains("secret-word") || it.toString().contains("anna"))
+    }
+
+    // ClearedStays
+
+    @Test fun aLateSaveNeverBringsBackWhatWasCleared() {
+        save("one")
+        val late = vault.expect(anna(), Secret("two"), PasswordVault.BY_BOX)
+        assertEquals(1, vault.clear())
+        assertEquals(PwCode.OFFER_GONE, codeOf { vault.put(late) })
+        assertTrue(vault.list().isEmpty())
+        save("three")
+        assertEquals(1, vault.list().size)
+    }
+
+    @Test fun aLateSaveNeverBringsBackADeletedEntryAlsoUnderACorrectedName() {
+        val id = save("one").id
+        val late = vault.expect(anna(), Secret("two"), PasswordVault.BY_BOX)
+        val other = vault.expect(Account(shop, null, "ann"), Secret("two"), PasswordVault.BY_PAGE)
+        val apart = vault.expect(Account(shop, null, "ben"), Secret("two"), PasswordVault.BY_PAGE)
+        vault.delete(id)
+        assertEquals(PwCode.OFFER_GONE, codeOf { vault.put(late) })
+        assertEquals(PwCode.OFFER_GONE, codeOf { vault.put(other, anna()) })
+        assertNotNull(vault.put(apart))
+        assertEquals(listOf("ben"), vault.list().map { it.username })
+    }
+
+    @Test fun clearingLeavesNoFileNoKeyAndNoNeverList() {
+        save("one")
+        vault.neverAdd("https://bank.example")
+        vault.clear()
+        assertNull(file.bytes)
+        assertTrue(crypto.states.isEmpty())
+        restart()
+        assertTrue(vault.list().isEmpty() && vault.never().isEmpty())
+    }
+
+    @Test fun clearingWorksOnAFileThatCannotBeRead() {
+        file.bytes = byteArrayOf(9, 9, 9)
+        assertEquals(PwCode.STORE_UNREADABLE, codeOf { vault.list() })
+        assertEquals(0, vault.clear())
+        assertTrue(vault.list().isEmpty())
+    }
+
+    @Test fun theRevisionGoesOnAfterAClear() {
+        save("one")
+        val before = vault.summary().rev
+        vault.clear()
+        assertTrue(vault.summary().rev > before)
+    }
+
+    // GoodKept
+
+    @Test fun aChangedPasswordStaysAsThePreviousOneUntilTheSiteSurelyTookTheNew() {
+        val id = save("one").id
+        assertEquals(SaveResult.UPDATED, save("two").result)
+        assertTrue(vault.entry(id).hasPrevious)
+        vault.worked(id, vault.entry(id).rev, sure = false)
+        assertTrue("a guess drops nothing", vault.entry(id).hasPrevious)
+        vault.worked(id, vault.entry(id).rev, sure = true)
+        assertFalse(vault.entry(id).hasPrevious)
+        assertEquals("two", word(id))
+    }
+
+    @Test fun aYesForAPasswordThatChangedMeanwhileDropsNothing() {
+        val id = save("one").id
+        save("two")
+        val opened = vault.entry(id).rev
+        save("three")
+        vault.worked(id, opened, sure = true)
+        assertTrue(vault.entry(id).hasPrevious)
+    }
+
+    @Test fun restoringGoesThroughEveryPreviousPasswordAndLosesNone() {
+        val id = save("one").id
+        save("two")
+        save("three")
+        val seen = (1..3).map { vault.restorePrevious(id); word(id) }
+        assertEquals(listOf("two", "one", "three"), seen)
+        assertFalse(vault.entry(id).worked)
+    }
+
+    @Test fun fivePreviousPasswordsAreKeptAndNoneTwice() {
+        val id = save("p0").id
+        for (n in listOf(1, 2, 1, 3, 4, 5, 6, 7)) save("p$n")
+        val seen = HashSet<String>()
+        repeat(6) { seen += word(id); vault.restorePrevious(id) }
+        assertEquals(setOf("p7", "p6", "p5", "p4", "p3", "p1"), seen)
+    }
+
+    @Test fun theSamePasswordAgainIsNoChange() {
+        val id = save("one").id
+        assertEquals(SaveResult.SAME, save("one").result)
+        assertFalse(vault.entry(id).hasPrevious)
+        assertEquals(Saved.SAME, vault.look(anna(), Secret("one")))
+        assertEquals(Saved.OTHER_PASSWORD, vault.look(anna(), Secret("two")))
+    }
+
+    // AreasApart
+
+    @Test fun twoAreasOfASiteNeverOverwriteEachOther() {
+        val media = save("one", anna("Media")).id
+        val admin = save("two", anna("Admin")).id
+        val page = save("three").id
+        assertEquals(3, setOf(media, admin, page).size)
+        assertEquals(listOf("one", "two", "three"), listOf(media, admin, page).map { word(it) })
+        assertEquals(media, save("one", anna(" Media ")).id)
+        assertEquals(page, save("three", anna("")).id)
+    }
+
+    @Test fun wwwIsTheSameSiteAndAnotherHostOrPortIsNot() {
+        val id = save("one").id
+        assertEquals(id, save("one", Account("https://www.shop.example", null, "anna")).id)
+        save("two", Account("https://a.shop.example", null, "anna"))
+        save("three", Account("https://shop.example:8443", null, "anna"))
+        assertEquals(1, vault.forSite("https://www.shop.example").size)
+        assertEquals(3, vault.list().size)
+    }
+
+    // Edits
+
+    @Test fun anEditKeepsTheOldPasswordAndRefusesATakenName() {
+        val id = save("one").id
+        val ben = save("two", Account(shop, null, "ben")).id
+        vault.edit(id, "anna@shop", null)
+        assertEquals("one", word(id))
+        assertFalse(vault.entry(id).hasPrevious)
+        vault.edit(id, "anna@shop", Secret("new"))
+        assertEquals("new", word(id))
+        assertTrue(vault.entry(id).hasPrevious)
+        try {
+            vault.edit(id, "ben", null)
+            failed("took a name that is in use")
+        } catch (e: PasswordException) {
+            assertEquals(PwCode.EXISTS, e.code)
+            assertEquals(ben, e.details!!["id"])
+        }
+    }
+
+    @Test fun emptyAndEndlessPasswordsAreRefused() {
+        assertEquals(PwCode.EMPTY, codeOf { save("") })
+        assertEquals(PwCode.TOO_LONG, codeOf { save("x".repeat(4001)) })
+        assertEquals(PwCode.TOO_LONG, codeOf { save("x", Account(shop, null, "n".repeat(1001))) })
+        assertNotNull(save("x".repeat(4000), Account(shop, null, "n".repeat(1000))))
+    }
+
+    // Writing
+
+    @Test fun aWriteThatFailsChangesNothing() {
+        val id = save("one").id
+        file.full = true
+        assertEquals(PwCode.WRITE_FAILED, codeOf { save("two") })
+        assertEquals(PwCode.WRITE_FAILED, codeOf { vault.delete(id) })
+        assertEquals(PwCode.WRITE_FAILED, codeOf { vault.clear() })
+        assertEquals("one", word(id))
+        restart()
+        assertEquals("one", word(id))
+    }
+
+    @Test fun aDamagedFileIsNeverWrittenOver() {
+        save("one")
+        val bad = file.bytes!!.copyOf().also { it[it.size - 1] = (it.last() + 1).toByte() }
+        file.bytes = bad
+        restart()
+        assertEquals(PwCode.STORE_UNREADABLE, codeOf { save("two") })
+        assertArrayEquals(bad, file.bytes)
+    }
+
+    @Test fun aLostListKeyIsNotReplacedWhileTheFileIsThere() {
+        save("one")
+        val before = file.bytes
+        crypto.loseListKey()
+        restart()
+        assertEquals(PwCode.STORE_UNREADABLE, codeOf { vault.list() })
+        assertEquals(PwCode.STORE_UNREADABLE, codeOf { save("two") })
+        assertArrayEquals(before, file.bytes)
+    }
+
+    // SavedOpens, KeyAlive
+
+    @Test fun withNoScreenLockNothingIsSaved() {
+        crypto.screenLock = false
+        assertEquals(PwCode.NO_SCREEN_LOCK, codeOf { save("one") })
+        assertNull(file.bytes)
+    }
+
+    @Test fun afterTheLockWasTurnedOffOnlyTheNamesAreLeftAndANewPasswordOpens() {
+        val id = save("one").id
+        val ben = save("two", Account(shop, null, "ben")).id
+        crypto.removeScreenLock()
+        assertEquals(2, vault.summary().lost)
+        assertEquals(PwCode.KEY_LOST, codeOf { vault.open(id) })
+        crypto.screenLock = true
+        assertEquals(Saved.NOTHING, vault.look(anna(), Secret("one")))
+        assertEquals(id, save("one").id)
+        assertEquals("one", word(id))
+        assertFalse("a lost password is no previous one", vault.entry(id).hasPrevious)
+        assertTrue(vault.entry(ben).lost)
+        restart()
+        assertEquals("one", word(id))
+    }
+
+    @Test fun aKeystoreThatGivesNoAnswerLosesNothing() {
+        val id = save("one").id
+        crypto.busy = true
+        assertEquals(PwCode.BUSY, codeOf { save("two") })
+        assertFalse(vault.entry(id).lost)
+        crypto.busy = false
+        assertEquals("one", word(id))
+    }
+
+    @Test fun keysNothingUsesAreDropped() {
+        val id = save("one").id
+        crypto.removeScreenLock()
+        crypto.screenLock = true
+        vault.delete(id)
+        save("two")
+        assertEquals(1, crypto.states.size)
+    }
+
+    // ImportWhole, LaterKept
+
+    @Test fun anImportIsOneWriteWithOneKey() {
+        save("one")
+        val writes = file.writes
+        val done = import(true, login("two"), login("x", "ben"), login("y", "cleo"))!!
+        assertEquals(listOf(2, 1, 0, 0), listOf(done.added, done.replaced, done.kept, done.same))
+        assertEquals(writes + 1, file.writes)
+        crypto.fresh = true
+        val (all, lost) = vault.openAll(HashMap())
+        assertEquals(setOf("two", "x", "y"), all.map { it.password }.toSet())
+        assertEquals(0, lost)
+        assertEquals("one unlock step for the whole import", 1, crypto.unwraps)
+    }
+
+    @Test fun anImportThatCannotBeWrittenAddsNothing() {
+        save("one")
+        val (rev, preview) = vault.preview(read(login("x", "ben"), login("y", "cleo")))
+        file.full = true
+        assertEquals(PwCode.WRITE_FAILED, codeOf { vault.importApply(rev, preview, true) })
+        assertEquals(1, vault.list().size)
+    }
+
+    @Test fun anImportWaitsForAnotherLookWhenTheStoreChanged() {
+        val (rev, preview) = vault.preview(read(login("x", "ben")))
+        save("one")
+        assertNull(vault.importApply(rev, preview, false))
+        assertEquals(1, vault.list().size)
+    }
+
+    @Test fun keepingLeavesTheSavedPasswordAlone() {
+        val id = save("one").id
+        val done = import(false, login("two"), login("one", realm = "Media"))!!
+        assertEquals(listOf(1, 0, 1), listOf(done.added, done.replaced, done.kept))
+        assertTrue(done.keepFileFirst)
+        assertEquals("one", word(id))
+        assertFalse(vault.entry(id).hasPrevious)
+    }
+
+    @Test fun aNameTwiceInTheFileKeepsTheEarlierPasswordAsThePreviousOne() {
+        import(true, login("old", line = 1), login("new", line = 2))
+        val id = vault.list().single().id
+        assertEquals("new", word(id))
+        vault.restorePrevious(id)
+        assertEquals("old", word(id))
+    }
+
+    @Test fun aFileBringsBackALostPassword() {
+        val id = save("one").id
+        crypto.removeScreenLock()
+        crypto.screenLock = true
+        val done = import(false, login("one"))!!
+        assertEquals(1, done.added)
+        assertEquals(id, vault.list().single().id)
+        assertEquals("one", word(id))
+    }
+
+    @Test fun undoingAnImportSurvivesARestartAndLeavesLaterChangesAlone() {
+        val id = save("one").id
+        val cleo = save("c1", Account(shop, null, "cleo")).id
+        import(true, login("two"), login("x", "ben"), login("y", "dora"), login("c2", "cleo"))
+        val dora = vault.list().single { it.username == "dora" }.id
+        vault.edit(dora, "dora", Secret("mine"))
+        vault.used(cleo)
+        restart()
+        val undone = vault.importUndo()
+        assertEquals(listOf(1, 2, 1), listOf(undone.removed, undone.restored, undone.kept))
+        assertEquals("one", word(id))
+        assertEquals("c1", word(cleo))
+        assertEquals("mine", word(dora))
+        assertEquals(setOf("anna", "cleo", "dora"), vault.list().map { it.username }.toSet())
+        assertEquals(PwCode.UNDO_GONE, codeOf { vault.importUndo() })
+    }
+
+    @Test fun undoNeverBringsBackADeletedEntry() {
+        val id = save("one").id
+        import(true, login("two"))
+        vault.delete(id)
+        assertEquals(1, vault.importUndo().kept)
+        assertTrue(vault.list().isEmpty())
+    }
+
+    @Test fun anExportGoesOnAfterAnotherUnlock() {
+        for (n in 1..4) save("p$n", Account(shop, null, "n$n"))
+        crypto.fresh = true
+        crypto.tiresAfter = 2
+        val keys = HashMap<String, ByteArray>()
+        try {
+            vault.openAll(keys)
+            failed("went on without an unlock")
+        } catch (_: NeedsUnlock) {
+        }
+        crypto.fresh = true
+        assertEquals(4, vault.openAll(keys).first.size)
+        assertEquals(4, crypto.unwraps)
+    }
+
+    @Test fun neverIsForTheSiteAndCanBeTakenBack() {
+        vault.neverAdd(shop)
+        assertTrue(vault.isNever("https://www.shop.example/login"))
+        assertFalse(vault.isNever("https://other.example"))
+        restart()
+        vault.neverRemove("https://www.shop.example")
+        assertFalse(vault.isNever(shop))
+    }
+}
