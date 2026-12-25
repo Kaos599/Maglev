@@ -9,7 +9,24 @@ try {
   Native = null;
 }
 
-const NativeBox = Native ? requireNativeViewManager<ViewProps & { site?: string | null; secure?: boolean }>('MaglevEngine', 'PasswordBoxView') : null;
+type FocusEvent = { nativeEvent: { focused: boolean } };
+type BoxProps = ViewProps & { site?: string | null; secure?: boolean; onWindowFocus?(e: FocusEvent): void };
+
+const NativeBox = Native ? requireNativeViewManager<BoxProps>('MaglevEngine', 'PasswordBoxView') : null;
+
+const ears = new Set<(focused: boolean) => void>();
+const tell = (e: FocusEvent) => [...ears].forEach((fn) => fn(e.nativeEvent.focused));
+
+/**
+ * Calls back when the window a `PasswordBox` is in gets or loses the focus, also when that is a dialog's own window,
+ * which React Native's AppState never mentions. Gives the way to stop.
+ */
+export function onPasswordBoxFocus(fn: (focused: boolean) => void): () => void {
+  ears.add(fn);
+  return () => {
+    ears.delete(fn);
+  };
+}
 
 /**
  * Goes around every name and password box Maglev draws itself. With no `site`, the phone's password app is told nothing
@@ -18,7 +35,7 @@ const NativeBox = Native ? requireNativeViewManager<ViewProps & { site?: string 
  * screenshot of this window, a dialog's window included.
  */
 export function PasswordBox({ site, secure = false, ...rest }: ViewProps & { site?: string; secure?: boolean }) {
-  return NativeBox ? <NativeBox {...rest} site={site ?? null} secure={secure} /> : <View {...rest} />;
+  return NativeBox ? <NativeBox {...rest} site={site ?? null} secure={secure} onWindowFocus={tell} /> : <View {...rest} />;
 }
 
 /**

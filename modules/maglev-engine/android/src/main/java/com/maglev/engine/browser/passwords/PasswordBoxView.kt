@@ -6,6 +6,7 @@ import android.view.View
 import android.view.ViewStructure
 import android.view.WindowManager
 import expo.modules.kotlin.AppContext
+import expo.modules.kotlin.viewevent.EventDispatcher
 import expo.modules.kotlin.views.ExpoView
 import java.util.WeakHashMap
 
@@ -32,6 +33,9 @@ class PasswordBoxView(context: Context, appContext: AppContext) : ExpoView(conte
             guardWindow()
         }
 
+    /** The name must match Events(...) in PasswordBoxModulePart. */
+    private val onWindowFocus by EventDispatcher<Map<String, Any?>>()
+
     /** The window this view keeps out of screenshots now. A dialog is a window of its own. */
     private var guarded: View? = null
 
@@ -52,6 +56,12 @@ class PasswordBoxView(context: Context, appContext: AppContext) : ExpoView(conte
     override fun onDetachedFromWindow() {
         letGo()
         super.onDetachedFromWindow()
+    }
+
+    /** Android calls this for the window the view is in. React Native tells its app state about the activity's window only. */
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        super.onWindowFocusChanged(hasWindowFocus)
+        onWindowFocus(mapOf("focused" to hasWindowFocus))
     }
 
     private fun guardWindow() {

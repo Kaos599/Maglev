@@ -14,6 +14,7 @@ internal fun ModuleDefinitionBuilder.passwordBoxFunctions(activity: () -> Activi
     }.runOnQueue(Queues.MAIN)
 
     View(PasswordBoxView::class) {
+        Events("onWindowFocus")
         Prop("site") { view: PasswordBoxView, site: String? -> view.site = site }
         Prop("secure") { view: PasswordBoxView, secure: Boolean? -> view.secure = secure == true }
     }

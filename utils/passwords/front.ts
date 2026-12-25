@@ -1,20 +1,23 @@
 type Ears = { addEventListener(type: 'change', fn: (state: string) => void): { remove(): void } };
 type App = Ears & { currentState?: string | null };
-type AppWindow = Ears & { addEventListener(type: 'blur', fn: () => void): { remove(): void } };
+type WindowFocus = (fn: (focused: boolean) => void) => () => void;
 
 /**
- * Calls back when a password on screen has to go: another app is in front, or this window lost the focus. The app state
+ * Calls back when a password on screen has to go: another app is in front, or its window lost the focus. The app state
  * is not enough. The recent apps of newer Android versions keep Maglev running in its card, still "active", for as long
  * as they are open. The phone's unlock, the notification shade and a dialog take the focus as well. Gives the way to stop.
  */
-export function onLeave(app: AppWindow, left: () => void): () => void {
-  const subs = [
-    app.addEventListener('change', (state) => {
-      if (state !== 'active') left();
-    }),
-    app.addEventListener('blur', left),
-  ];
-  return () => subs.forEach((sub) => sub.remove());
+export function onLeave(app: Ears, left: () => void, onWindowFocus: WindowFocus): () => void {
+  const sub = app.addEventListener('change', (state) => {
+    if (state !== 'active') left();
+  });
+  const stop = onWindowFocus((focused) => {
+    if (!focused) left();
+  });
+  return () => {
+    sub.remove();
+    stop();
+  };
 }
 
 /** How long the phone's own unlock screen may take to go away after it was answered. */

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { backInFront, onLeave } from './front';
+import { onWindowFocus } from './windowFocus';
 
 /**
  * One password a person asked to see, in this component's state and nowhere else. It goes when the component closes,
@@ -38,7 +39,7 @@ export function useSecret(key: string, onDrop?: () => void) {
   useEffect(() => {
     const stop = onLeave(AppState, () => {
       if (!asking.current) drop();
-    });
+    }, onWindowFocus);
     return () => {
       turn.current++;
       stop();

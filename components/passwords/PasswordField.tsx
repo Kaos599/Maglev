@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { AppState } from 'react-native';
 import { passwordCopy as c } from '../../constants/passwordCopy';
 import { onLeave } from '../../utils/passwords/front';
+import { onWindowFocus } from '../../utils/passwords/windowFocus';
 import { IconButton, TextField, type TextFieldProps } from '../ui';
 
 type Props = Omit<TextFieldProps, 'secureTextEntry' | 'trailing'> & {
@@ -22,10 +23,17 @@ export function PasswordField({ phoneFills = false, onReadable, ...rest }: Props
   };
   const report = React.useRef(onReadable);
   report.current = onReadable;
-  useEffect(() => onLeave(AppState, () => {
-    setReadable(false);
-    report.current?.(false);
-  }), []);
+  useEffect(() => {
+    const stop = onLeave(AppState, () => {
+      setReadable(false);
+      report.current?.(false);
+    }, onWindowFocus);
+    return () => {
+      stop();
+      // A box that comes back later starts with dots, so its window must not stay closed to screenshots.
+      report.current?.(false);
+    };
+  }, []);
   return (
     <TextField
       label={c.password}
