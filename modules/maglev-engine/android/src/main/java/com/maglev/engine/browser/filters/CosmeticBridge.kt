@@ -25,8 +25,8 @@ import org.json.JSONObject
  * Every answer is judged by the page the WebView shows, never by the frame's own address (`FrameOrigin`): the top
  * frame by its own address (it is the page), any other frame by [BridgePage.host]. A caller in the page's world only says
  * that it is the top frame, so its address counts only for a page that is being loaded ([BridgePage.topHost]). Each question
- * reads [page] once, so it never mixes two pages. [BridgePage.blocking] is the same switch the network check uses, so a site in Allowed sites,
- * an exempt visit and the main switch all give an empty answer (`OffMeansOff`).
+ * reads [page] once, so it never mixes two pages. [BridgePage.blocking] is the same switch the network check uses, so a site
+ * in Allowed sites, an exempt visit and the main switch all give an empty answer (`OffMeansOff`).
  *
  * Answers carry only public list data and are kept per tab ([ReplyCaches]), private pages apart from the others. The
  * addresses asked for are not public: a page can call [forUrl] with any address and time the answer, so it must not
