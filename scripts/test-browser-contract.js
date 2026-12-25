@@ -855,7 +855,7 @@ function isolatedWorld(answers) {
     },
   };
   vm.runInContext(`(function () { ${body[1]} })()`, vm.createContext({
-    h, JSON, location: { href: 'https://shop.test/a' },
+    h, JSON, frameAddress: () => 'https://shop.test/a',
     setTimeout: (f, ms) => { log.waits.push(ms); f(); },
     addSheet: (css) => log.sheets.push(css), rulesOf: (list) => list.join(','),
     Hider: (host, r) => log.hiders.push(r),
@@ -956,13 +956,58 @@ check('clearing cookies also empties the sign-ins WebView holds in memory', () =
   assert(/removeAllCookies \{[\s\S]*isFeatureSupported\(WebViewFeature\.DELETE_BROWSING_DATA\)[\s\S]*WebStorageCompat\.deleteBrowsingData\(WebStorage\.getInstance\(\)\)/.test(data));
 });
 
-check('opaque frame handling: blank/srcdoc subframes inherit parent URL and cache key; top opaque never inherits; data: subframes get safety hooks only', () => {
+// A frame as its start script sees it: its address, its origin, and the page around it, which throws when it isn't readable.
+function frameWindow({ href, origin = 'null', parent = null, ancestors = [] }) {
+  const win = { origin, location: { href, protocol: /^[a-z]+:/i.exec(href)[0], ancestorOrigins: ancestors } };
+  win.self = win;
+  win.window = win;
+  win.parent = parent || win;
+  win.top = parent ? parent.top : win;
+  return win;
+}
+
+const unreadable = (top) => ({ top, get parent() { throw new Error('SecurityError'); }, get location() { throw new Error('SecurityError'); } });
+const addressOf = (win) => vm.runInNewContext(`${injected('FRAME_ADDRESS')}\nframeAddress()`, win);
+
+check('a frame sends its own address, and a blank one that of the page that wrote it', () => {
+  const top = frameWindow({ href: 'http://shop.test/a/b?c=1', origin: 'http://shop.test' });
+  assert.strictEqual(addressOf(top), 'http://shop.test/a/b?c=1');
+  // Scheme, port and path stay: a rule can be about one path.
+  for (const href of ['about:blank', 'about:blank?x', 'about:blank#x', 'about:srcdoc', 'blob:http://shop.test/1-2']) {
+    assert.strictEqual(addressOf(frameWindow({ href, origin: 'http://shop.test', parent: top })), 'http://shop.test/a/b?c=1', href);
+  }
+  const blank = frameWindow({ href: 'about:blank', origin: 'http://shop.test', parent: top });
+  assert.strictEqual(addressOf(frameWindow({ href: 'about:srcdoc', origin: 'http://shop.test', parent: blank })), 'http://shop.test/a/b?c=1', 'a blank frame in a blank frame');
+  const ad = frameWindow({ href: 'https://ads.test/frame', origin: 'https://ads.test', parent: unreadable(top) });
+  assert.strictEqual(addressOf(ad), 'https://ads.test/frame');
+  assert.strictEqual(addressOf(frameWindow({ href: 'about:blank', origin: 'https://ads.test', parent: ad })), 'https://ads.test/frame', 'a blank frame in an ad goes by the ad, not by the page');
+  assert.strictEqual(addressOf(frameWindow({ href: 'about:blank', origin: 'https://ads.test:8443', parent: unreadable(top) })), 'https://ads.test:8443/', 'a parent it may not read');
+});
+
+check('a sandboxed blank frame goes by its parent, and a frame that belongs to no site sends only its scheme', () => {
+  const top = frameWindow({ href: 'https://shop.test/', origin: 'https://shop.test' });
+  const boxed = (href, ancestors) => addressOf(frameWindow({ href, parent: unreadable(top), ancestors }));
+  assert.strictEqual(boxed('about:srcdoc', ['https://ads.test', 'https://shop.test']), 'https://ads.test/');
+  assert.strictEqual(boxed('about:srcdoc', ['null', 'https://shop.test']), 'about:', 'a hidden parent is not swapped for the page above it');
+  assert.strictEqual(boxed('about:srcdoc', undefined), 'about:');
+  assert.strictEqual(boxed('data:text/html,' + 'x'.repeat(5000), ['https://shop.test']), 'data:', 'its length doesn\'t matter');
+  assert.strictEqual(addressOf(frameWindow({ href: 'about:blank', origin: 'null' })), 'about:blank', 'a top page never goes by another one');
+  assert.strictEqual(addressOf(frameWindow({ href: 'blob:https://shop.test/1', origin: 'https://shop.test' })), 'blob:https://shop.test/1');
+});
+
+check('both worlds send that address, and Maglev takes the rules from it alone', () => {
+  const src = read(`${BROWSER}/filters/CosmeticScripts.kt`);
+  const start = src.split('fun start(')[1].split('fun isolated()')[0];
+  assert(/append\(FRAME_ADDRESS\)[\s\S]*b\.forUrl\(frameAddress\(\), top\)/.test(start), 'the start script');
+  assert(/append\(FRAME_ADDRESS\)[\s\S]*var page = frameAddress\(\)/.test(src.split('fun isolated()')[1]), 'the isolated world');
+  // Which frames blocking is on for, and what one with no address gets, is run by CosmeticBridgeTest.
   const bridge = stripKotlinComments(read(`${BROWSER}/filters/CosmeticBridge.kt`));
-  assert(/!top && scheme == "about" && uri\.schemeSpecificPart\?\.lowercase\(\)\.let \{ it == "blank" \|\| it == "srcdoc" \}/.test(bridge), 'about:blank/srcdoc restricted to subframes');
-  assert(/lookupUrl = "https:\/\/\$page\/"\s*key = lookupUrl\s*budgetHost = page/.test(bridge), 'blank/srcdoc subframes inherit parent URL as lookup, cache key and budget host');
-  assert(/!top && scheme == "data" -> \{[^}]*asker\.blocking\(page\)\) UrlAnswer\(CHECKS_ONLY/.test(bridge), 'data: subframes return safety-only reply');
+  const answer = /fun answerUrl\([\s\S]*?\n    \}\n/.exec(bridge)[0];
+  assert(/if \(scheme != "http" && scheme != "https"\) return noAddress\(asker, top\)/.test(answer), 'a frame with no web address is not looked up');
+  assert(/val on = isOn\(asker, top, uri\.host\)/.test(answer) && /val reply = if \(on\) cache\.get\([^\n]* else EMPTY/.test(answer), 'nothing is looked up while blocking is off');
+  assert(/lookUp\(url, uri\.host\.orEmpty\(\)/.test(answer) && /FilterStore\.cosmetic\(url\)/.test(bridge), 'the rules are those of the address that was sent');
+  assert(!/asker\.host/.test(answer), 'the page the view shows says nothing about whose rules a frame gets');
   assert(/CHECKS_ONLY = """\{"css":\[\],"procedural":\[\],"exceptions":\[\],"generichide":true\}"""/.test(bridge), 'the safety-only reply has generichide true and no css or script');
-  assert(/FilterStore\.cosmetic\(lookupUrl\)/.test(bridge), 'cosmetic lookup uses lookupUrl, never raw about:blank');
   assert(/MAX_SCRIPT_CALLS/.test(bridge) && /out\.put\("script_calls", calls\)/.test(bridge), 'structured script_calls are forwarded within caps');
   assert(/out\.toString\(\)\.length \+ encoded\.length \+ 20 < MAX_REPLY_CHARS/.test(bridge), 'script_calls never push reply past MAX_REPLY_CHARS');
 });

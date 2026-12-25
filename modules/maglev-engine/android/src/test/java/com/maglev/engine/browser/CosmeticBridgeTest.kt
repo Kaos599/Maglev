@@ -132,6 +132,31 @@ class CosmeticBridgeTest {
         assertEquals(CosmeticBridge.EMPTY, CosmeticBridge.startReply(UrlAnswer.NONE))
     }
 
+    // The top frame is the page. Any other frame goes by the page around it, so an ad on a site that is switched off is left
+    // alone too.
+    @Test fun theSitesSwitchHoldsForEveryFrame() {
+        val off = BridgePage("shop.example", "https", privatePage = false) { it != "shop.example" }
+        assertFalse(CosmeticBridge.isOn(off, top = false, ownHost = "ads.example"))
+        assertFalse(CosmeticBridge.isOn(off, top = true, ownHost = "shop.example"))
+        assertTrue(CosmeticBridge.isOn(off, top = true, ownHost = "news.example"))
+        val on = BridgePage("shop.example", "https", privatePage = false) { true }
+        assertTrue(CosmeticBridge.isOn(on, top = false, ownHost = null))
+        // No site: a page that is about:blank itself, and the frames in it.
+        val blank = BridgePage(null, "https", privatePage = false) { true }
+        assertFalse(CosmeticBridge.isOn(blank, top = true, ownHost = null))
+        assertFalse(CosmeticBridge.isOn(blank, top = false, ownHost = "ads.example"))
+    }
+
+    // A data: frame belongs to no site. It gets no rules, but its sockets are checked, and not when blocking is off.
+    @Test fun aFrameWithNoAddressGetsOnlyItsChecks() {
+        fun page(blocking: Boolean) = BridgePage("shop.example", "https", privatePage = false) { blocking }
+        val a = CosmeticBridge.noAddress(page(blocking = true), top = false)
+        assertEquals(CosmeticBridge.CHECKS_ONLY, CosmeticBridge.startReply(a))
+        assertFalse(CosmeticBridge.worldReply(a, startScript = true).has("again"))
+        assertEquals(CosmeticBridge.EMPTY, CosmeticBridge.startReply(CosmeticBridge.noAddress(page(blocking = false), top = false)))
+        assertEquals(CosmeticBridge.EMPTY, CosmeticBridge.startReply(CosmeticBridge.noAddress(page(blocking = true), top = true)))
+    }
+
     @Test fun stylesCountAsGivenOnlyFromTheSameEngine() {
         val given = GivenStyles(max = 4)
         assertFalse(given.has(1L, address))
