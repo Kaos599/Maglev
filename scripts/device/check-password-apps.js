@@ -519,7 +519,12 @@ async function main() {
     // WebView on an emulator reads extra switches from this file, and this one accepts a certificate by its key.
     // https://chromium.googlesource.com/chromium/src/+/main/android_webview/docs/commandline-flags.md
     const spki = crypto.createHash('sha256').update(new crypto.X509Certificate(tls.cert).publicKey.export({ type: 'spki', format: 'der' })).digest('base64');
-    await shell(`echo '_ --ignore-certificate-errors-spki-list=${spki}' > ${flags} && chmod 644 ${flags}`);
+    const version = /Current WebView package[^\n]*\(\S+, ([\d.]+)\)/.exec(await shell('dumpsys webviewupdate'))?.[1];
+    webView = Number(version?.split('.')[0] ?? 0);
+    // Before 116 WebView keeps hold of the fonts of Google's services, and Android then ends Maglev whenever those restart,
+    // as they do on a new emulator: https://chromium.googlesource.com/chromium/src/+/refs/tags/109.0.5414.123/content/public/android/java/src/org/chromium/content/browser/font/AndroidFontLookupImpl.java
+    const noFonts = webView < 116 ? ' --disable-features=AndroidDownloadableFontsMatching' : '';
+    await shell(`echo '_ --ignore-certificate-errors-spki-list=${spki}${noFonts}' > ${flags} && chmod 644 ${flags}`);
     if (api < 28) {
       undo.push(`umount ${STORE}`);
       await trustInStore(tls);
@@ -535,8 +540,6 @@ async function main() {
     // Android then logs why it asks a password app or not. It writes how long a value is, never the value.
     await shell('cmd autofill set log_level verbose; true');
     followLog();
-    const version = /Current WebView package[^\n]*\(\S+, ([\d.]+)\)/.exec(await shell('dumpsys webviewupdate'))?.[1];
-    webView = Number(version?.split('.')[0] ?? 0);
     console.log(`Android ${await shell('getprop ro.build.version.release')}, WebView ${version ?? 'unknown'}`);
     await phoneInCharge();
     await maglevInCharge();
