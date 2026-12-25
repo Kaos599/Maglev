@@ -12,10 +12,12 @@ const PASSWORD: &str = "Vq7RuneMothKiln";
 /// "ann:" and [`PASSWORD`], as the site gets it.
 const GOOD: &str = "Basic YW5uOlZxN1J1bmVNb3RoS2lsbg==";
 const FILE: &[u8] = b"the whole file";
-/// What the site gives for `key=B`: as long as [`FILE`], with an ETag of its own.
+/// What the site gives for `key=B`, and for any link with [`ELSEWHERE`]: as long as [`FILE`], with an ETag of its own.
 const OTHER: &[u8] = b"some other one";
 /// A token that ran out: the site looks at the password first and then gives no file.
 const STALE: &str = "StaleToken";
+/// A token or a time that leads to [`OTHER`].
+const ELSEWHERE: &str = "1700003600";
 const CHECK_PAGE: &[u8] = b"<html><script>window._cf_chl_opt={}</script></html>";
 
 type Seen = Arc<Mutex<Vec<Option<String>>>>;
@@ -29,6 +31,8 @@ enum Asks {
     Nobody,
     /// 403, without asking for anything.
     Closed,
+    /// 401 that asks for no name and password: the token in the link is no good.
+    Token,
     /// 401 for "Media" from a check that a person is there.
     Check,
     /// The same from a check that only its page names.
@@ -79,7 +83,7 @@ async fn changing_site(wait: Duration) -> (u16, Seen, Arc<Mutex<Asks>>) {
                     tokio::time::sleep(wait).await;
                 }
                 let line = head.lines().next().unwrap_or_default();
-                let (tag, file) = if line.contains("key=B") { ("v2", OTHER) } else { ("v1", FILE) };
+                let (tag, file) = if line.contains("key=B") || line.contains(ELSEWHERE) { ("v2", OTHER) } else { ("v1", FILE) };
                 let kind = format!("Content-Type: application/octet-stream\r\nAccept-Ranges: bytes\r\nETag: \"{tag}\"\r\nConnection: close");
                 let asks = *now.lock();
                 let refusal = match asks {
@@ -89,6 +93,7 @@ async fn changing_site(wait: Duration) -> (u16, Seen, Arc<Mutex<Asks>>) {
                     Asks::Area(area) => Some(format!("401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"{area}\"")),
                     Asks::BusyAfter if auth.is_none() => Some("401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"Media\"".to_string()),
                     Asks::Closed => Some("403 Forbidden".to_string()),
+                    Asks::Token => Some("401 Unauthorized\r\nWWW-Authenticate: Bearer".to_string()),
                     Asks::Check => Some("401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"Media\"\r\ncf-mitigated: challenge".to_string()),
                     Asks::MarkedCheck => Some("401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"Media\"\r\nContent-Type: text/html".to_string()),
                     Asks::ClosedCheck => Some("403 Forbidden\r\ncf-mitigated: challenge".to_string()),
@@ -676,7 +681,7 @@ async fn a_whole_link_takes_the_place_of_one_that_a_restart_cut_when_the_file_ca
         *asks.lock() = Asks::Area("Media");
         let whole = format!("{bare}?id=1&token={given}");
         // Nothing says that this is the same file, and nothing could show later that it isn't.
-        give(&d, &id, &whole, tag).await;
+        assert_eq!(d.refresh_url(&id, &whole, "{}").await.unwrap_err().code, ErrorCode::AddAgain, "{tag}");
         assert_eq!(now(), before, "{tag}");
         knows_its_file(&d, &id);
         // The cut link itself, one without a secret, and another address.
@@ -754,7 +759,7 @@ async fn a_key_that_may_name_another_file_never_swaps_the_file() {
     assert_eq!(link_of(&d, &id), (link("A"), false));
     let d = reopened(d, &dir);
     for key in ["B", "A"] {
-        give(&d, &id, &link(key), "cut").await;
+        assert_eq!(d.refresh_url(&id, &link(key), "{}").await.unwrap_err().code, ErrorCode::AddAgain, "{key}");
         assert!(link_of(&d, &id).1, "{key}: nothing is known about the file");
     }
     // With bytes of the file. The sign-in can tell, so the link is taken, also after a restart.
@@ -930,4 +935,178 @@ async fn a_busy_answer_during_a_sign_in_is_left_alone_for_its_time() {
         wait_for(&d, &id, State::Finished).await;
         let _ = std::fs::remove_dir_all(&dir);
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_link_that_a_site_refuses_without_a_prompt_changes_nothing() {
+    // It waits after such a 401 itself, after a sign-in with a prompt, and after a check that no session can go with.
+    for (tag, first, code) in [("token-same", Asks::Token, "AUTH_REQUIRED"), ("token-prompt", Asks::Area("Media"), "AUTH_REQUIRED"), ("token-check", Asks::ClosedCheck, "SITE_CHECK")] {
+        let dir = tmpdir(tag);
+        let (port, seen, asks) = changing_site(Duration::ZERO).await;
+        *asks.lock() = first;
+        let link = |token: &str| format!("http://127.0.0.1:{port}/a.bin?token={token}");
+        let d = opened(&dir);
+        let id = d.add(&link("One"), r#"{"segments":1,"private_tab":true}"#).unwrap().id;
+        wait_for(&d, &id, State::NeedsLink).await;
+        let before = (shown(&d, &id), link_of(&d, &id));
+        assert_eq!((before.0 .0.clone(), before.1.clone()), (json!(code), (link("One"), false)), "{tag}");
+        *asks.lock() = Asks::Token;
+        for token in ["Zero", "One"] {
+            give(&d, &id, &link(token), tag).await;
+            assert_eq!((shown(&d, &id), link_of(&d, &id)), before, "{tag} {token}");
+        }
+        // The site asks for a name and password now, so it is a sign-in, and the fresh link is taken.
+        *asks.lock() = Asks::Area("Media");
+        let _ = d.refresh_url(&id, &link("Two"), "{}").await;
+        assert_eq!((shown(&d, &id), link_of(&d, &id)), ((json!("AUTH_REQUIRED"), json!(401), (Value::Null, true)), (link("Two"), false)), "{tag}");
+        assert_eq!(sent(&seen), 0, "{tag}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn no_link_you_gave_ends_the_wait_when_it_leads_to_another_file() {
+    // A time that names the recording, and a token that does.
+    for (tag, own, other, alone) in [("other-time", "ts=1700000000&token=S", "ts=1700003600&token=S", false), ("other-token", "token=1700000000", "token=1700003600", true)] {
+        let dir = tmpdir(tag);
+        let (port, _) = site(Duration::ZERO).await;
+        let link = |query: &str| format!("http://127.0.0.1:{port}/a.bin?cam=1&{query}");
+        let d = opened(&dir);
+        let id = d.add(&link(own), r#"{"segments":1}"#).unwrap().id;
+        wait_for(&d, &id, State::NeedsLink).await;
+        if !alone {
+            // Nothing is known about the file, so nothing could show later that this is another one.
+            give(&d, &id, &link(other), tag).await;
+            assert_eq!(link_of(&d, &id), (link(own), false), "{tag}");
+        }
+        knows_its_file(&d, &id);
+        d.refresh_url(&id, &link(other), "{}").await.unwrap();
+        assert_eq!(link_of(&d, &id), (link(other), false), "{tag}");
+        assert_eq!(answer(&d, &id, port, PASSWORD).await.unwrap_err().code, ErrorCode::FileChanged, "{tag}");
+        assert_eq!(shown(&d, &id), (json!("AUTH_REQUIRED"), json!(401), (Value::Null, true)), "{tag}: it waits on");
+        assert_eq!(d.snapshots()[0]["link_unproven"], true, "{tag}: the page can say whose link it was");
+        d.refresh_url(&id, &link(own), "{}").await.unwrap();
+        answer(&d, &id, port, PASSWORD).await.unwrap();
+        wait_for(&d, &id, State::Finished).await;
+        assert_eq!(std::fs::read(dir.join("a.bin")).unwrap(), FILE, "{tag}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// Bytes on disk that the server can go on from, of a file of known size, and no ETag or date.
+fn holds_bytes(d: &Arc<Downloads>, id: &str, size: u64, resumable: bool) {
+    d.update(id, |r, _| {
+        r.name = "a.bin".to_string();
+        r.size = Some(size);
+        r.validator = None;
+        r.held = 5;
+        r.resumable = resumable;
+    });
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cut_link_comes_back_when_the_bytes_on_disk_can_tell_the_file() {
+    let dir = tmpdir("cut-bytes");
+    let (port, _) = site(Duration::ZERO).await;
+    let whole = format!("http://127.0.0.1:{port}/a.bin?token=One");
+    let d = opened(&dir);
+    let id = d.add(&whole, LOSES[0].2).unwrap().id;
+    wait_for(&d, &id, State::NeedsLink).await;
+    let d = reopened(d, &dir);
+    let before = (shown(&d, &id), link_of(&d, &id));
+    assert!(before.1 .1);
+    let refused = |d: Arc<Downloads>, id: String, link: String| async move { d.refresh_url(&id, &link, "{}").await.unwrap_err().code };
+    // Nothing is known, or the server can't go on from the bytes, so they would never be compared. No link helps.
+    for bytes in [false, true] {
+        if bytes {
+            holds_bytes(&d, &id, FILE.len() as u64, false);
+        }
+        assert_eq!(refused(d.clone(), id.clone(), whole.clone()).await, ErrorCode::AddAgain, "{bytes}");
+        assert_eq!((shown(&d, &id), link_of(&d, &id)), before, "{bytes}");
+    }
+    // Another address is only the wrong link.
+    assert_eq!(refused(d.clone(), id.clone(), format!("http://127.0.0.1:{port}/b.bin?token=One")).await, ErrorCode::AuthRequired);
+    // The file is a byte longer than what the site has, so the sign-in finds another one and the bytes stay.
+    holds_bytes(&d, &id, FILE.len() as u64 + 1, true);
+    std::fs::write(part_path(&dir, "a.bin"), &FILE[..5]).unwrap();
+    assert_eq!(refused(d.clone(), id.clone(), whole.clone()).await, ErrorCode::AuthRequired);
+    let taken = ((json!("AUTH_REQUIRED"), json!(401), (Value::Null, true)), (whole.clone(), false));
+    assert_eq!((shown(&d, &id), link_of(&d, &id)), taken);
+    assert_eq!(answer(&d, &id, port, PASSWORD).await.unwrap_err().code, ErrorCode::FileChanged);
+    assert_eq!((shown(&d, &id), link_of(&d, &id)), taken, "it waits on for the right link");
+    assert_eq!(d.update(&id, |r, _| r.held), Some(5));
+    assert_eq!(std::fs::read(part_path(&dir, "a.bin")).unwrap(), &FILE[..5]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_whole_link_from_an_old_list_is_the_downloads_own_also_with_a_cookie() {
+    // An old list marks a download with a cookie as it marks one whose link it cut.
+    for (tag, query, own) in [("old-whole", "?id=7", true), ("old-plain", "", false)] {
+        let dir = tmpdir(tag);
+        let (port, _) = site(Duration::ZERO).await;
+        let link = format!("http://127.0.0.1:{port}/a.bin{query}");
+        let d = opened(&dir);
+        let id = d.add(&link, r#"{"segments":1}"#).unwrap().id;
+        wait_for(&d, &id, State::NeedsLink).await;
+        d.update(&id, |r, _| {
+            r.link_cut = true;
+            r.needs_login = true;
+            r.asks_password = false;
+            r.error.as_mut().unwrap().http_status = None;
+        });
+        let e = d.refresh_url(&id, &link, "{}").await.unwrap_err().code;
+        // Without a query the list can't say whether it cut one.
+        assert_eq!((e, link_of(&d, &id)), (if own { ErrorCode::AuthRequired } else { ErrorCode::AddAgain }, (link.clone(), !own)), "{tag}");
+        assert_eq!(shown(&d, &id).1, if own { json!(401) } else { Value::Null }, "{tag}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_link_you_gave_starts_the_tries_with_a_session_again() {
+    let dir = tmpdir("tries");
+    let (port, _, asks) = changing_site(Duration::ZERO).await;
+    let link = |token: &str| format!("http://127.0.0.1:{port}/a.bin?token={token}");
+    let d = opened(&dir);
+    let id = d.add(&link("One"), r#"{"segments":1}"#).unwrap().id;
+    wait_for(&d, &id, State::NeedsLink).await;
+    // Three noes to the first link. The sign-in moved from the site's page to a prompt meanwhile.
+    d.update(&id, |r, _| {
+        r.session_tries = 3;
+        r.asks_password = false;
+    });
+    assert_eq!(offers(&d, &id).0, json!("over"));
+    d.refresh_url(&id, &link("Two"), "{}").await.unwrap();
+    // A check comes in front. The site has said nothing yet about the new link with a session.
+    *asks.lock() = Asks::ClosedCheck;
+    assert_eq!(d.sign_in_asking(&id).await.unwrap_err().code, ErrorCode::SiteCheck);
+    assert_eq!((stopped_by(&d), offers(&d, &id).0), (json!("SITE_CHECK"), json!("open")));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_download_that_waits_for_its_sign_in_offers_no_start_over() {
+    let dir = tmpdir("no-start-over");
+    let (port, _) = site(Duration::ZERO).await;
+    let (d, id) = waiting(port, &dir, r#"{"segments":1,"private_tab":true}"#).await;
+    // Its resume got the whole file with nothing to prove it, and then the site began to ask.
+    d.update(&id, |r, _| {
+        r.held = 5;
+        r.unproven_whole = true;
+        r.asks_password = false;
+        let e = r.error.as_mut().unwrap();
+        e.code = "LINK_EXPIRED".to_string();
+        e.http_status = None;
+    });
+    assert_eq!(d.snapshots()[0]["unproven_whole"], true);
+    give(&d, &id, &format!("http://127.0.0.1:{port}/a.bin"), "same").await;
+    assert_eq!(shown(&d, &id), (json!("AUTH_REQUIRED"), json!(401), (Value::Null, true)));
+    assert_eq!(d.snapshots()[0]["unproven_whole"], false, "Start over would drop the bytes and meet the sign-in");
+    assert_eq!(d.update(&id, |r, _| r.held), Some(5));
+    // The mark was about that link, so another one doesn't take it over.
+    d.update(&id, |r, _| r.url.push_str("?token=One"));
+    d.refresh_url(&id, &format!("http://127.0.0.1:{port}/a.bin?token=Two"), "{}").await.unwrap();
+    assert_eq!(d.update(&id, |r, _| r.unproven_whole), Some(false));
+    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -66,8 +66,9 @@ export function failure(reply: PasswordFailure): Failure | null {
 /**
  * The one line after a saved name was tapped for a download. Null: it goes on, or the person closed the prompt. The first two
  * codes come only for a password that the site got and refused, so nobody is sent to check a good one.
+ * `gaveLink`: the download has a link you gave that nothing has proven yet, so that link leads to the other file.
  */
-export function signInLine(reply: Reply): string | null {
+export function signInLine(reply: Reply, gaveLink = false): string | null {
   if (reply.ok) return null;
   // Nothing goes out before that time is over, so "try again" alone would be wrong.
   if (reply.retryAfterSecs) return sessionCopy.stripWait(reply.retryAfterSecs);
@@ -80,7 +81,7 @@ export function signInLine(reply: Reply): string | null {
     case 'BLOCKED':
       return RELINK.blocked;
     case 'FILE_CHANGED':
-      return c.download.otherFile;
+      return gaveLink ? c.download.wrongLink : c.download.otherFile;
     default:
       return failure(reply)?.text ?? null;
   }

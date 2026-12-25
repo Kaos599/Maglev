@@ -13,6 +13,9 @@ const PAGE: u8 = 2;
 const MARKED_PAGE: u8 = 3;
 /// A 401 that asks for a name and password itself, as many home servers do.
 const PASSWORD: u8 = 4;
+/// A check sent as a busy server's answer, with a time to come back.
+const BUSY_CHECK: u8 = 5;
+const REFUSED: u8 = 6;
 
 struct Site {
     /// The cookie the site is content with now.
@@ -61,6 +64,8 @@ async fn answer(mut sock: TcpStream, st: Arc<Site>) -> std::io::Result<()> {
             CHECK => ("403 Forbidden\r\ncf-mitigated: challenge", "<html>one moment</html>"),
             SIGN_IN => ("401 Unauthorized", "<html>sign in</html>"),
             PASSWORD => ("401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"Library, main\"", "<html>no entry</html>"),
+            BUSY_CHECK => ("503 Service Unavailable\r\nRetry-After: 1\r\ncf-mitigated: challenge", "<html>one moment</html>"),
+            REFUSED => ("403 Forbidden", "<html>no</html>"),
             MARKED_PAGE => ("200 OK", "<html><script>window._cf_chl_opt={}</script></html>"),
             _ => ("200 OK", "<html>a page</html>"),
         };
@@ -554,6 +559,45 @@ async fn a_download_in_several_parts_waits_for_you_and_goes_on_too() {
     wait_state(&d, "finished").await;
     assert!(std::fs::read(dir.join("a.bin")).unwrap() == body(len), "not the file");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Over several connections most of the saved bytes lie after a gap. Whatever the site stops the download with, it waits at
+/// once, keeps the bytes of every part, and each part goes on from where it stood.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_site_that_stops_a_download_in_several_parts_costs_none_of_its_bytes() {
+    use crate::http_dl::sidecar::{held_of, sidecar_path, Sidecar};
+    for (tag, mode, code) in [
+        ("check", CHECK, "SITE_CHECK"),
+        ("busy-check", BUSY_CHECK, "SITE_CHECK"),
+        ("marked-page", MARKED_PAGE, "SITE_CHECK"),
+        ("refused", REFUSED, "LINK_REFUSED"),
+        ("sign-in", SIGN_IN, "AUTH_REQUIRED"),
+    ] {
+        let dir = tmpdir(&format!("parts-{tag}"));
+        let (port, st) = site(mode).await;
+        let len = 9 * 1024 * 1024 + 123;
+        st.len.store(len, SeqCst);
+        *st.cut_then.lock() = Some("passed".into());
+        let d = engine(&dir);
+        let opts = found("ok").replace(r#""segments":1"#, r#""segments":4"#);
+        let id = d.add(&format!("http://127.0.0.1:{port}/a.bin"), &opts).unwrap().id;
+        let snap = wait_state(&d, "needs_link").await;
+        assert_eq!((snap["error"]["code"].as_str(), snap["session_wait"].as_str()), (Some(code), Some("open")), "{tag}");
+        let layout = Sidecar::load(&sidecar_path(&dir, "a.bin")).expect("a resume file").segments;
+        assert_eq!(layout.len(), 4, "{tag}: the parts were given up");
+        assert_eq!(snap["downloaded"].as_u64(), Some(held_of(&layout)), "{tag}");
+        assert!(!d.inner.lock().records[&id].split_off, "{tag}");
+        let before = st.starts.lock().len();
+        d.refresh_url(&id, "", &session("passed")).await.unwrap();
+        wait_state(&d, "finished").await;
+        assert!(std::fs::read(dir.join("a.bin")).unwrap() == body(len), "{tag}: not the file");
+        let mut left: Vec<usize> = layout.iter().filter(|s| s.pos <= s.end).map(|s| s.pos as usize).collect();
+        let mut asked = st.starts.lock()[before..].to_vec();
+        left.sort();
+        asked.sort();
+        assert_eq!(asked, left, "{tag}: bytes were downloaded twice");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -392,6 +392,17 @@ function check(name, fn) {
     assert(asks().length > 0, 'the last name is gone');
   });
 
+  await later('a refused link says to add it again only when no link can help', async () => {
+    const asked = { error: { code: 'AUTH_REQUIRED', message: 'raw', httpStatus: null } };
+    for (const [code, line] of [['AUTH_REQUIRED', "Couldn't use that link."], ['ADD_AGAIN', "Couldn't use that link. Remove this download and add the link again."]]) {
+      const p = downloadPage(asked, {}, { newLink: async () => ({ ok: false, code }) });
+      p.one('LinkFields').onChangeText('https://nas.example/a.bin?token=SECRET');
+      p.one('LinkFields').onUse();
+      await settle();
+      assert.equal(p.one('LinkFields').error, line);
+    }
+  });
+
   await later('the same link that brings a saved name back leaves no error and no link behind, on the page and in Change link', async () => {
     const lost = { code: 'AUTH_REQUIRED', message: 'raw', httpStatus: null }, asked = { sessionWait: null, error: { ...lost, httpStatus: 401 } };
     const link = 'https://nas.example/a.bin?token=SECRET';
@@ -605,6 +616,13 @@ function check(name, fn) {
     // Nobody gave a link here.
     assert.equal(signInLine({ ok: false, code: 'FILE_CHANGED' }), copy.download.otherFile);
     assert(copy.download.otherFile && !/link/i.test(copy.download.otherFile));
+    // You did, and the site is not to blame.
+    assert.equal(signInLine({ ok: false, code: 'FILE_CHANGED' }, true), 'That link is a different file. Paste a new link to the same file.');
+    assert.equal(signInLine({ ok: false, code: 'AUTH_REQUIRED' }, true), copy.download.refused);
+    assert(/signInLine\(await passwordsApi\.passwordSignInDownload\(id, entryId\), d\?\.linkUnproven === true\)/.test(read('app/download/[id].tsx')));
+  });
+  check('a link that was taken while the site still asks is never silent', () => {
+    assert(/if \(linkOpen \|\| ownPage \|\| waitsForSignIn\(d\)\) showNotice\(/.test(read('app/download/[id].tsx')), 'the form on the page empties, so a line has to say why');
   });
   check("the download's page and Add a link show the same rows, and nothing without a name", () => {
     const rows = read('components/passwords/SavedSignIn.tsx');

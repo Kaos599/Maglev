@@ -7,6 +7,7 @@ import { useTheme } from '../context/ThemeContext';
 import { ThemeColors, radius, spacing, touch, type } from '../constants/theme';
 import { haptic } from '../constants/haptics';
 import { PLAYLIST_COPY as C, playlistCopy, linkBatchCopy as BC, signInCopy, videoReadErrorTitle } from '../constants/copy';
+import { readerStartHelp, videoSitesCopy } from '../constants/selfUpdateCopy';
 import { ArrivalSlide, useArrival } from '../components/ui/ArrivalSlide';
 import { Button, ButtonPair, EmptyBlock, ListRow, MorphButton, PressableScale, ProgressBar, Screen, Sheet, TextField, Toggle, useMorphSettle, useNarrowText } from '../components/ui';
 import { SignInErrorBlock } from '../components/videoSites/SignInBlock';
@@ -193,6 +194,27 @@ function PickerView({ url, privateOpen, onClose }: { url: string; privateOpen: b
     };
   }, [read, stopRead]);
 
+  // Update now: the person asked, so this may use mobile data even with "Update on mobile data" off. Then the same
+  // playlist is read again with the new copy, and with the account choice of the read that failed.
+  const updateReader = useCallback(async () => {
+    stopRead();
+    const mine = ++token.current;
+    setPhase('reading');
+    let limit: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<null>((resolve) => {
+      limit = setTimeout(() => resolve(null), 240_000);
+    });
+    const res = await Promise.race([maglevEngine.videoSitesUpdate(), late]);
+    clearTimeout(limit);
+    if (mine !== token.current) return;
+    if (res?.ok && res.status !== 'failed') {
+      void read(modeRef.current);
+      return;
+    }
+    setError((res?.ok ? readerStartHelp(res.failure) : null) ?? videoSitesCopy.add.updateFailed);
+    setPhase('error');
+  }, [read, stopRead]);
+
   const loadMore = async () => {
     if (loadingMore) return;
     const mine = token.current;
@@ -343,14 +365,16 @@ function PickerView({ url, privateOpen, onClose }: { url: string; privateOpen: b
   }
   if (phase === 'error') {
     // The buttons are the code's own steps, as on Add a link: a site that blocks the reader or a page Maglev can't read
-    // offers Maglev's browser, and Try again only shows where a second read can work. Update has no button here: Try again.
+    // offers Maglev's browser, Try again only shows where a second read can work, and Update now where the message names it.
     const steps = videoSiteErrorAction(errorCode ?? undefined);
     const button = (step: VideoSiteErrorStep) =>
       step === 'browser'
         ? { label: "Open in Maglev's browser", onPress: () => openBrowser(router, { url }, 'replace') }
         : step === 'close'
           ? { label: C.back, onPress: onClose }
-          : { label: C.tryAgain, onPress: () => void read() };
+          : step === 'update'
+            ? { label: videoSitesCopy.add.updateNow, onPress: () => void updateReader() }
+            : { label: C.tryAgain, onPress: () => void read() };
     // A code with its own title says it; the rest keep the playlist's.
     const ownTitle = errorCode ? videoReadErrorTitle(errorCode) : null;
     return (

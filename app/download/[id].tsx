@@ -258,7 +258,7 @@ export default function DownloadScreen() {
    * it. Not over another app: the site can take a minute, and the line is still there when you come back.
    */
   const signInWith = async (entryId: string) => {
-    const line = signInLine(await passwordsApi.passwordSignInDownload(id, entryId));
+    const line = signInLine(await passwordsApi.passwordSignInDownload(id, entryId), d?.linkUnproven === true);
     if (line) {
       void backInFront(AppState).then((here) => {
         if (here && inFront.current) AccessibilityInfo.announceForAccessibility(line);
@@ -315,7 +315,8 @@ export default function DownloadScreen() {
         if (resumeAfter) void resumeDownload(d.id);
         setResumeAfter(false);
       }
-      if (linkOpen || ownPage) showNotice({ message: ownPage ? RELINK.refusedReadPage : RELINK.updated }, ownPage ? 4000 : 2500);
+      // A download that waits for its sign-in can take the link and wait on, and then only the field would change.
+      if (linkOpen || ownPage || waitsForSignIn(d)) showNotice({ message: ownPage ? RELINK.refusedReadPage : RELINK.updated }, ownPage ? 4000 : 2500);
     },
     [d, choice, actions, linkOpen, resumeAfter, resumeDownload, showNotice],
   );
