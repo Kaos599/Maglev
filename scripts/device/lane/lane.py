@@ -409,10 +409,11 @@ class Phone:
         return count
 
     # -- the screen
-    def shot(self, label):
+    def shot(self, label, data=None):
+        """data: a PNG taken before, to keep instead of the screen now."""
         self.shots += 1
         name = '%03d-%s.png' % (self.shots, re.sub(r'[^A-Za-z0-9]+', '-', label).strip('-')[:50])
-        data = self.adb('exec-out', 'screencap', '-p')
+        data = data or self.adb('exec-out', 'screencap', '-p')
         with open(os.path.join(self.out, 'screens', name), 'wb') as f:
             f.write(data)
         return name
@@ -430,7 +431,21 @@ class Phone:
     def nodes(self):
         """What is on screen now, or None when uiautomator could not read it (never an old dump)."""
         path = '/data/local/tmp/lane-ui.xml'
-        raw = self.sh('rm -f %s; uiautomator dump %s >/dev/null 2>&1; cat %s' % (path, path, path), timeout=45)
+        return self.read_dump(self.sh('rm -f %s; uiautomator dump %s >/dev/null 2>&1; cat %s' % (path, path, path), timeout=45))
+
+    def tap_and_read(self, node, lead, label):
+        """Taps and reads the screen in one go, for a message that is gone after 2.5 seconds. The reading starts first,
+        lead seconds before the tap: it ends once nothing changed for a second, so a tap in that second puts the end
+        about a second after the message shows. The picture is of the same moment."""
+        path = '/data/local/tmp/lane-quick'
+        before = self.shot('tap ' + label)
+        raw = self.sh('rm -f {0}.xml {0}.png; uiautomator dump {0}.xml >/dev/null 2>&1 & sleep {1}; input tap {2} {3}; screencap -p {0}.png; wait; cat {0}.xml'
+                      .format(path, lead, *node.middle), timeout=45)
+        self.shot(label, self.adb('exec-out', 'cat', path + '.png'))
+        self.step('tap for %s and read at once' % label, screen=before)
+        return self.read_dump(raw) or []
+
+    def read_dump(self, raw):
         at, end = raw.find('<hierarchy'), raw.rfind('</hierarchy>')
         if at < 0 or end < 0:
             return None
@@ -1365,10 +1380,8 @@ def small_notice(run):
     link = re.compile(r'^Link, .*Copies the link\.$')
     p.scroll_to(link, PKG, 90)
     # It shows for about as long as reading the screen takes, so copy again until one reading has it.
-    for _ in range(5):
-        p.tap(link)
-        p.shot('320dp notice')
-        nodes = p.nodes() or []
+    for lead in (0.3, 0.6, 0, 0.9, 0.3, 0.6):
+        nodes = p.tap_and_read(p.see(link), lead, '320dp notice')
         n = p.find(re.compile('^Link copied'), nodes)
         if n:
             right, low = max(o.box[2] for o in nodes), max(o.box[3] for o in nodes)
