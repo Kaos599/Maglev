@@ -135,6 +135,7 @@ class Served:
             time.sleep(wait)
 
     def sent_since(self, t0):
+        """What the connections opened since t0 have carried. An older one that still runs is not in it."""
         return sum(r['sent'] for r in list(self.requests) if r['t'] >= t0)
 
     def lost_to_cuts(self, t0):
@@ -704,9 +705,28 @@ class Phone:
         """Maglev as after an install, so no scenario depends on what an earlier one left behind."""
         # Files of an earlier run would bring up "Open file, Keep both". Only names this script gives.
         self.sh('rm -f {0}/lane-* {0}/*/lane-*'.format(SAVE_DIR))
+        self.clear()
+
+    def clear(self):
+        """Takes Maglev's data away. Android's media store hears of that later: after a second, or most of a minute when the
+        phone has just started. It then takes every file Maglev has made up to that moment from it, also the part of a
+        download begun since, and Maglev may not open it any more. So nothing begins before that. From Android 14 on the
+        media store writes a line when it is done; before that there is none to wait for."""
+        log_from = os.path.getsize(self.logcat_path)
         said = self.sh('pm clear ' + PKG)
         if 'Success' not in said:
             raise Failed('pm clear: ' + said.strip()[-200:])
+        if self.api < 34:
+            return
+
+        def done():
+            with open(self.logcat_path, 'rb') as f:
+                f.seek(log_from)
+                return re.search(rb'media_grants for [^\n]*\b%s\b[^\n]*Package orphaned' % re.escape(PKG.encode()), f.read())
+        try:
+            self.wait(done, 120, 'line of the media store')
+        except Failed:
+            self.step('the media store said nothing about the data that was cleared')
 
     def front(self):
         """The package of the screen in front."""
@@ -1025,7 +1045,7 @@ class Run:
 def first_run(run):
     """Start-up without a crash and first-run screens"""
     p = run.phone
-    p.sh('pm clear ' + PKG)
+    p.clear()
     ms = p.launch()
     p.see('Get started', 120)
     run.check(True, 'the first screen shows', 'cold start %s ms' % ms)
@@ -1088,7 +1108,7 @@ def reminders_after_setup(run, on):
 
 def setup_with_reminders(run):
     p = run.phone
-    p.sh('pm clear ' + PKG)
+    p.clear()
     p.launch()
     p.see('Get started', 120)
     walk_setup(run, True)
@@ -6504,8 +6524,8 @@ def picked_line(p, count):
     return p.see(exactly('%d of 4 picked' % count), 20)
 
 
-def post_card(run):
-    """The share card with the four pictures of the post, all picked."""
+def post_card(run, sign='4 of 4 picked'):
+    """The share card with the four pictures of the post, all picked. sign: what tells on this screen that they are there."""
     p = run.phone
     p.sh('am force-stop ' + PKG)
     hand_over(p, CARD, '-a', 'android.intent.action.SEND', '-t', 'text/plain', '--es', 'android.intent.extra.TEXT', POST)
@@ -6515,7 +6535,7 @@ def post_card(run):
         error = p.find(POST_ERROR, nodes)
         if error:
             raise SiteSilent('the site did not answer the card: ' + (error.text or error.desc))
-        return p.find(exactly('4 of 4 picked'), nodes)
+        return p.find(exactly(sign), nodes)
     try:
         return p.wait(answer, 100, 'pictures of the post')
     except SiteSilent:
@@ -6588,7 +6608,10 @@ def two_of_four(run, files):
         run.check(len(edge) == 1, 'carousel: the picture is whole, with space left around it', edge)
     picture(run, 'c2-1-carousel', 'the share card opens four pictures on the carousel, all picked')
     middle = (first[1] + first[3]) // 2
-    p.sh('input swipe %d %d %d %d 250' % (width * 8 // 10, middle, width * 2 // 10, middle))
+    # Android sends the next step of this finger only once the app has drawn the last one, and lets go wherever the finger is
+    # then. On a slow emulator the last step can be 80 ms old: the finger has then stopped, and only how far it came counts.
+    # So it is slow enough and goes far enough to be past half a picture even with a few steps missing at the end.
+    p.sh('input swipe %d %d %d %d 800' % (width * 8 // 10, middle, width // 10, middle))
     time.sleep(1.5)
     run.check(in_the_middle(p, 2), 'a swipe ends on the second picture', post_picture(p, 2).box)
     p.tap(exactly('Photo 2 of 4'))
@@ -6688,7 +6711,8 @@ def pictures_on_a_small_screen(run):
         for what, scale, name in (('small screen', '1.0', 'c2-7-small'), ('200 percent text', '2.0', 'c2-8-large-text')):
             p.sh('settings put system font_scale ' + scale)
             time.sleep(2)
-            post_card(run)
+            # With large text the line that counts them is below the edge, and the dump has only what is on the screen.
+            post_card(run, '4 of 4 picked' if scale == '1.0' else 'Photo 1 of 4, picked')
             download_in_reach(run, what)
             box = post_picture(p, 1).box
             _, _, dp = screen_of(p)
@@ -6699,6 +6723,7 @@ def pictures_on_a_small_screen(run):
                     break
                 p.sh('input swipe %d %d %d %d 400' % (width // 2, width * 3 // 4, width // 2, width // 3))
                 time.sleep(1)
+            run.check(p.offered(exactly('4 of 4 picked'), 10), what + ': the line that counts the pictures can be reached')
             p.tap(exactly('Show as an album'))
             p.see(exactly('Show one at a time'))
             download_in_reach(run, what + ', album')
@@ -6710,8 +6735,40 @@ def pictures_on_a_small_screen(run):
         p.sh('am force-stop ' + PKG)
 
 
+def site_in_hello(hello):
+    """The site a TLS client names in its first message, or None as long as that message is not whole."""
+    named, context, came = [], ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER), ssl.MemoryBIO()
+    context.sni_callback = lambda end, name, _: named.append(name)
+    came.write(hello)
+    try:
+        context.wrap_bio(came, ssl.MemoryBIO(), server_side=True).do_handshake()
+    except ssl.SSLError:  # always: there is no certificate, and the name comes first
+        pass
+    return named[0] if named else None
+
+
+@contextlib.contextmanager
+def https_through(p, port):
+    """Every https connection of the phone comes to this port of this machine. A proxy in Android's settings would not do:
+    when it refuses a site, Android asks that site itself, and yt-dlp never looks at the setting. Over IPv6 nothing gets
+    out meanwhile, so apps take IPv4."""
+    rules = [('iptables', 'nat', 'OUTPUT -p tcp --dport 443 -j DNAT --to-destination 10.0.2.2:%d' % port),
+             ('ip6tables', 'filter', 'OUTPUT -p tcp --dport 443 -j REJECT')]
+    on = []
+    try:
+        for tool, table, rule in rules:
+            said = p.sh('su 0 %s -w -t %s -I %s && echo turned' % (tool, table, rule))
+            if said.strip().split('\n')[-1] != 'turned':
+                raise Failed('%s did not take the rule for https: %s' % (tool, said.strip()[-300:]))
+            on.append((tool, table, rule))
+        yield
+    finally:
+        for tool, table, rule in on:
+            p.sh('su 0 %s -w -t %s -D %s' % (tool, table, rule))
+
+
 class NoPreviews:
-    """A proxy on this machine that lets everything through but the previews of the post."""
+    """Stands between the phone and every https site, and lets everything through but the previews of the post."""
 
     def __init__(self):
         self.refused = 0
@@ -6731,19 +6788,18 @@ class NoPreviews:
         site = None
         try:
             phone.settimeout(60)
-            asked = b''
-            while b'\r\n\r\n' not in asked and len(asked) < 16 * KB:
+            hello, to = b'', None
+            while not to and len(hello) < 16 * KB:
                 part = phone.recv(4 * KB)
                 if not part:
                     return
-                asked += part
-            to = re.match(rb'CONNECT ([^ :]+):(\d+) ', asked)
-            if not to or to[1].decode().endswith(PREVIEWS_FROM):
+                hello += part
+                to = site_in_hello(hello)
+            if not to or to.endswith(PREVIEWS_FROM):
                 self.refused += bool(to)
-                phone.sendall(b'HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
                 return
-            site = socket.create_connection((to[1].decode(), int(to[2])), 30)
-            phone.sendall(b'HTTP/1.1 200 OK\r\n\r\n')
+            site = socket.create_connection((to, 443), 30)
+            site.sendall(hello)
             back = threading.Thread(target=self.copy, args=(site, phone), daemon=True)
             back.start()
             self.copy(phone, site)
@@ -6766,21 +6822,18 @@ class NoPreviews:
 
 
 def pictures_without_a_preview(run):
-    p, proxy = run.phone, NoPreviews()
-    p.sh('settings put global http_proxy 10.0.2.2:%d' % proxy.port)
+    p, between = run.phone, NoPreviews()
     try:
-        time.sleep(3)
-        post_card(run)
-        said = p.offered(exactly('No preview'), 30)
-        run.check(proxy.refused, 'the previews were asked for and refused', proxy.refused)
-        run.check(said, 'a picture without a preview says so')
-        picture(run, 'c2-9-no-preview', 'the site gives no preview: the picture can still be picked')
-        p.tap(exactly('Photo 1 of 4'))
-        run.check(picked_line(p, 3), 'it can still be left out')
+        with https_through(p, between.port):
+            post_card(run)
+            said = p.offered(exactly('No preview'), 30)
+            run.check(between.refused, 'the previews were asked for and refused', between.refused)
+            run.check(said, 'a picture without a preview says so')
+            picture(run, 'c2-9-no-preview', 'the site gives no preview: the picture can still be picked')
+            p.tap(exactly('Photo 1 of 4'))
+            run.check(picked_line(p, 3), 'it can still be left out')
     finally:
-        p.sh('settings put global http_proxy :0')
-        proxy.listener.close()
-        time.sleep(3)
+        between.listener.close()
 
 
 def post_pictures(run):
@@ -6850,6 +6903,22 @@ def paused_for_heat(run, what, degrees):
     run.check(said == want, what + ': the notification says so', said)
 
 
+def runs_on(run, f, what):
+    """The download goes on, by the server's count and by Maglev's own. Its connections can be older than this check, and
+    sent_since counts a connection from the moment it was opened: so all that was sent is read twice."""
+    p = run.phone
+
+    def counts():
+        return f.sent_since(0), (p.row(name=f.name) or {}).get('progressBytes') or 0
+    before = counts()
+    try:
+        p.wait(lambda: all(b - a >= 256 * KB for a, b in zip(before, counts())), 30, 'download that goes on')
+    except Failed:
+        pass
+    now = counts()
+    run.check(all(b - a >= 256 * KB for a, b in zip(before, now)), what + ': the download itself goes on over Wi-Fi', '%d bytes sent and %d counted by the app meanwhile' % tuple(b - a for a, b in zip(before, now)))
+
+
 def boost_and_heat(run):
     """Boost mode on a warm and on a hot phone: pauses above 42 degrees, runs again at 40, and SEVERE alone never pauses it"""
     p = run.phone
@@ -6870,13 +6939,12 @@ def boost_and_heat(run):
         paused_for_heat(run, 'battery at 43', 43)
         at_transfers(p)
         picture(run, 'aa-hot', 'Transfers with Boost mode paused on a hot phone', settle=6)
-        since = time.time()
-        time.sleep(5)
-        run.check(f.sent_since(since) > 0, 'battery at 43: the download itself goes on over Wi-Fi', f.sent_since(since))
+        runs_on(run, f, 'battery at 43')
 
         p.kill()
         p.launch()
         paused_for_heat(run, 'after a restart at 43', 43)
+        runs_on(run, f, 'after a restart at 43')
         run.check(not p.log_since(log_from, BOOST_ASKS), 'at 43 Boost mode never asked for mobile data, also not at the start')
 
         warmth(p, 410, 0)
