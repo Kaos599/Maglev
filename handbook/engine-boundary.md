@@ -314,9 +314,11 @@ A torrent needs your choice when its `health` is `files_missing` (files with ver
 | Found by | Cause |
 |---|---|
 | `addTorrent`, a magnet's metadata arriving, and a debrid job handed back to a direct torrent (`add_resolved`) | `files_foreign`. The torrent is not added to the session; it waits as a pending entry (state `PAUSED`, `pausedBy: files_foreign`) with a copy of its `.torrent` in `<sessionDir>/held/`. Nothing is numbered any more: there is no `<name> (1)` folder. |
-| `resume` | `files_missing`, answered with `FILES_MISSING`. |
+| `resume` | `files_missing`, answered with `FILES_MISSING`. Also when the tap is what loads a torrent whose card is back. |
+| `setHealth(id, '')` | Stays `files_missing` while a file is still gone, or while the torrent isn't loaded. |
+| A Move | `files_missing` stays, or is set for a file that is in neither folder. The torrent does not make it in the new folder. |
 | The file scan (`scanFileHealth`: the engine's own pass, when Maglev comes to the front, and every 45 s while Maglev is on screen) | `files_missing`. It also counts the files it found gone while the tag holds (`missing` in `maglev_meta.json`), which is where `missingFiles` comes from. |
-| Engine start, before librqbit restores any torrent | `files_missing`, for each torrent with verified pieces (its saved bitfield) in an included file that is gone. librqbit then adds it paused and does not make the missing files again (vendored patch, hunk 27). The engine remembers those files (`lost_files` in `maglev_meta.json`), because librqbit's own count of them is gone after the check. |
+| Engine start, before librqbit restores any torrent | `files_missing`, for each torrent with verified pieces (its saved bitfield) in an included file that is gone. librqbit then adds it paused and does not make the missing files again (vendored patch, hunk 27). The engine remembers those files (`lost_files` in `maglev_meta.json`), because librqbit's own count of them is gone after the check. With `files_mismatch` or `files_foreign` open, that question comes first and `files_missing` follows its answer. |
 
 | Answer | Bridge call | Result |
 |---|---|---|
