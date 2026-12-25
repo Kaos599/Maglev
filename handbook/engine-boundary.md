@@ -581,7 +581,8 @@ The prompt says what it is for, so that nobody unlocks for one thing and gets an
 | `passwordOfferAnswer`, `answerHttpAuth` | "change a saved password." |
 | `passwordFill` | "fill in a saved password." |
 | `passwordFill` on another address | "fill in this password on another address." |
-| `answerHttpAuthSaved`, a download's sign-in | "sign in with a saved password." |
+| `answerHttpAuthSaved` | "sign in with a saved password." |
+| `passwordSignInDownload` | "sign in to go on with this download." |
 | `passwordsImportApply` | "replace saved passwords with the file's." |
 | `passwordsImportUndo` | "undo the last import." |
 | `passwordsExport` | "export your passwords." |
@@ -647,16 +648,27 @@ These are view calls. The event `onHttpAuth` is [above](#browser-filter-lists).
 | `answerHttpAuthSaved(id, entryId)` | The unlock, then Kotlin answers the site. `{accepted}`. The password never reaches JS. If the unlock is cancelled the box stays open (`PW_UNLOCK_CANCELLED`). If the tab moved on during the unlock, nothing is sent and `accepted` is false. `accepted: false` never changes what is saved. |
 | `answerHttpAuth(id, username, password, save)` | `{accepted, saved}`. `username` null cancels. `save` true: Kotlin keeps the answer in memory and saves it only after the site let the person in, also when Maglev is behind another app by then. `saved` is `saved`, `updated`, `same` or null. When this area of the site already has another password for that name, the unlock comes first and nothing is sent if it is cancelled. Accepted but not saved: `saved` is null and `saveCode` says why. |
 
-**Downloads** use no JS call of their own here. Kotlin has `PasswordDesk.openForSignIn(entryId, asking, realm)`, the one a small box uses too: `asking` is the address that answered 401. It gives the password only when that address is the saved one, on https. Once the site took it, `signInWorked` says so. The caller sends it to that address only, once, and keeps nothing with the download.
+**Downloads that need a sign-in**
+
+| Function | Notes |
+|---|---|
+| `passwordsForDownload(id)` | `{names: [{id, username}]}` for a download that waits with `AUTH_REQUIRED` and `httpStatus` 401. The site is asked who wants the sign-in, but only when Maglev is in charge and has something saved. No match, no answer, or another kind of sign-in is an empty list and no error. A download added a moment ago is asked about once its first check is over, for at most 30 seconds. |
+| `passwordsForLink(url, options)` | The same for a link on Add a link, which isn't a download yet. `options` are those of its `probeUrl`. |
+| `passwordSignInDownload(id, entryId)` | Asks the site again who wants it, then the unlock, then one try. `{}`: the site took it and the download goes on. A `PW_` code comes from the store or the prompt, and then nothing was sent. Any other failure is `{ok: false, code}` from the engine with no text: `AUTH_REQUIRED` or `LINK_REFUSED` mean that the site refused it. The password is in no reply. |
+
+They are for one file on an https address. A video stream and a share link are left out: their cards keep "Paste new link".
+
+Kotlin (`DownloadSignIn.kt`) sends the password to the address that asked, once, wipes its copy, and keeps nothing with the download. Once the site took it, `signInWorked` says so, except for a download from private browsing, which leaves no date. A small box uses `PasswordDesk.openForSignIn(entryId, asking, realm)`: `asking` is the address that answered 401, and it gives the password only when that address is the saved one, on https.
 
 A download uses the stricter `namesForDownload(asking, realm)` and `openForDownload(entryId, asking, realm)`: only an entry saved for that very address and area, not its `www.` twin, another area, or an entry without one.
 
-Rust has two exports for it, both only for a file download that waits with `AUTH_REQUIRED` and `httpStatus` 401 (not a stream or a share link):
+Rust has three exports for it. The two with an `id` are only for a file download that waits with `AUTH_REQUIRED` and `httpStatus` 401 (not a stream or a share link):
 
 | Export | Returns and rules |
 |---|---|
 | `nativeDownloadSignInAsking(id)` | `{origin, realm}`, the address and area that ask now, after any redirect. Asked anew each time and never stored. `null` when a saved password can't answer: plain http, another kind of sign-in than Basic, or a site that no longer asks. |
-| `nativeDownloadSignIn(id, origin, realm, username, password)` | `password` is UTF-8 bytes; Kotlin wipes its copy after the call. One small request tries it. `{}`: the site took it and the download goes on, or stays paused when it was paused while it waited. `AUTH_REQUIRED`: refused, nothing changed, nothing kept, and never sent again without a new unlock. `INVALID_STATE`: the download moved on meanwhile. `FILE_CHANGED`: signed in, but the file is another one. |
+| `nativeLinkSignInAsking(url, optionsJson)` | The same for a link that isn't a download yet. A user name inside the link is not used. `null` for a share link too. |
+| `nativeDownloadSignIn(id, origin, realm, username, password)` | `password` is UTF-8 bytes; Kotlin wipes its copy after the call. One small request tries it. `{private}`: the site took it and the download goes on, or stays paused when it was paused while it waited. `private` is true for a download from private browsing. `AUTH_REQUIRED`: refused, nothing changed, nothing kept, and never sent again without a new unlock. `INVALID_STATE`: the download moved on meanwhile. `FILE_CHANGED`: signed in, but the file is another one. |
 
 The password lives in Rust's memory for that download only (`Live::sign_in`). It is in no record, log, error, event or snapshot. Each request goes out without it, and only a 401 from the same scheme, host, port and area gets it, one at a time. It goes when the download finishes, is removed, waits again or takes another link, and when Maglev is closed. States: [specs/link-downloads](../specs/link-downloads/), `SignIn.tla`.
 
