@@ -565,7 +565,7 @@ async function main() {
           check(world + ' only a public https address is read', !secret.calls.length);
         }
         {
-          // A script can feed a player whole files, or load one as a blob, from addresses with no ending.
+          // A script can load whole files for a player from addresses with no ending.
           const ascii = (...parts) => Uint8Array.from(parts.flatMap(p => (typeof p === 'string' ? [...p].map(c => c.charCodeAt(0)) : p)));
           const box = (type, size, body = '') => [[0, 0, size >> 8, size & 255], type, body, Array(Math.max(0, size - 8 - body.length)).fill(0)];
           const film = ascii(...box('ftyp', 24, 'isom'), ...box('moov', 900, 'mvhd trak hdlr vide stsd avc1'));
@@ -583,7 +583,7 @@ async function main() {
           const load = (name, type = 'video/mp4', more = big) => ['https://cdn.test/' + name, type, 'fetch', undefined, more];
           const files = r => r.sent.filter(m => m.t === 'f');
           const both = await masked(world, [], [load('rawn/9v'), load('rawn/9a', 'audio/mp4')], u => answer(u.endsWith('9a') ? song : film)());
-          check(world + ' finds the picture and the sound a script feeds the player', files(both).map(m => m.u + ' ' + m.m + ' ' + m.z + ' ' + m.n).join() ===
+          check(world + ' finds the picture and the sound a script loads for the player', files(both).map(m => m.u + ' ' + m.m + ' ' + m.z + ' ' + m.n).join() ===
             'https://cdn.test/rawn/9v video/mp4 900000 one,https://cdn.test/rawn/9a audio/mp4 900000 one', JSON.stringify(files(both)));
           check(world + ' looks at a file the way it looks at a playlist: a few bytes, no cookies, no redirect',
             both.calls.length === 2 && both.calls.every(({ init }) => init.headers.Range === 'bytes=0-4095' && init.credentials === 'omit' && init.redirect === 'error'));

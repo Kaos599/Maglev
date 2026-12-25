@@ -45,7 +45,7 @@ Sticky never takes a sent row back, Always drops every piece and AnyPage accepts
 
 ## Files a script loads, and playlists a service worker answers
 
-A script can feed a player whole files or load one as a blob. An address with no ending then says nothing, so a player
+A script can load a whole file and hand it to a player as a blob. An address with no ending then says nothing, so a player
 frame that may inspect reads the first 4 KB: three files a page at most, out of its eight checks, and none once the page
 has a playlist or one look found a piece of a stream. The bytes have to name a film or song and show that it is not
 protected: an MP4 whose `moov` box, or a WebM whose track list, is not in those 4 KB is left out.
@@ -53,9 +53,14 @@ protected: an MP4 whose `moov` box, or a WebM whose track list, is not in those 
 The first piece of a stream can carry the same start as a whole file. So a row needs more than 128 KB, and a size that
 its bytes agree with. Without that (a fragmented MP4, a WebM or WAV of another length than it states, an MP3 with no tag,
 an Ogg file, a size nobody told) it counts only when the player asked for everything (`Range: bytes=0-`). A piece found
-later takes the other rows back. Once the page plays something protected (an `encrypted` event, or a player
-that holds keys), all of them go and no more are listed. Asking which protection the phone has does not count. FileAlone and
-PieceAlone in [ManifestEvidence](ManifestEvidence.tla) cover the order.
+later takes back that frame's rows that were only guessed; a file the player asked for from start to end stays. Once the
+page plays something protected (an `encrypted` event, or a player that holds keys), all of them go and no more are
+listed. Asking which protection the phone has does not count. FileAlone, PieceAlone, AskedKept and LockedAlone in
+[ManifestEvidence](ManifestEvidence.tla) cover the order.
+
+A film a player adds piece by piece to Media Source gives no row when its script loaded it with one plain request. Such a
+file is always written as a stream of pieces, so its bytes can't show that it is all of it. A missing row is better than a
+few seconds saved as the film.
 
 What a service worker answers never passes the app as a request of the page. The page's own list shows it, with a
 `workerStart` time, so an address ending in `.m3u8` or `.mpd` there is reported by its ending. Nothing is asked for a

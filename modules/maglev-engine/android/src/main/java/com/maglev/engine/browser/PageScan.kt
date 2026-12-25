@@ -887,7 +887,7 @@ object StreamSniff {
         typeof fetch === 'function' && typeof TextDecoder === 'function';
     }
     /**
-     * A script can feed a player a whole film and its sound, or load one as a blob, from addresses with no ending. The
+     * A script can load a whole film, or its sound, for a player from an address with no ending. The
      * type of the reply, or its size when the type says nothing, makes it worth a look. Pieces of a stream look the
      * same from here, so there are three looks for a page, and none once it has a playlist or a look found a piece.
      */

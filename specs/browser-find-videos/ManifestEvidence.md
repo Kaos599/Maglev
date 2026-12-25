@@ -30,9 +30,12 @@ remain in force. `explicit` records whether that path reported in this generatio
   TLC takes body classes as inputs and checks the decision for each class.
   For a file the first bytes must name a film or song, unprotected, and not the short start of a stream. `FileAlone`:
   it is never reported beside a playlist known before it, since it is then most likely a part of it (`ManifestFilePiece.cfg`).
-  A playlist found later leaves the row. `PieceAlone`: a piece found later takes it back, since the first piece of a
-  stream can carry the start of a whole file (`ManifestPieceKept.cfg`). The app keeps a file the player asked for from
-  start to end (`Range: bytes=0-`), which the model leaves out.
+  A playlist found later leaves the row. `PieceAlone`: a piece found later takes back the rows that were only guessed
+  (`whole`), since the first piece of a stream can carry the start of a whole file (`ManifestPieceKept.cfg`).
+  `AskedKept`: a file the player asked for from start to end (`Range: bytes=0-`, `asked`) stays (`ManifestAskedLost.cfg`).
+* `Protect` is an `encrypted` event or a player that holds keys. `LockedAlone`: it takes every such file away and no
+  more are reported (`ManifestLockedKept.cfg`). A page that only asks which protection the phone has does not take it.
+  The model has one frame. In the app a piece takes back the files of its own frame only.
 * A reply, failure or timeout releases the slot once. `Leave(2)` replaces the
   owner on SPA navigation. `Leave(0)` models pagehide. Both clear the queue,
   blob latch, active reads and reports. Never replay the old timing buffer on
@@ -64,7 +67,8 @@ the body as well as waiting for headers.
 Pinned TLC 1.7.4, one worker per sequential run. `ManifestEvidence.cfg`
 passed all six invariants and all six generation/URL branches of `Settles`.
 TLC found 5,409 distinct states with none pending. That was with three URLs and no whole files. The edited model has
-not been run with TLC by hand: CI runs it, and a small search written apart from it found 13,573 states and the same verdicts.
+not been run with TLC by hand: CI runs it. A small search written apart from it found 29,053 states and the expected
+verdict for each configuration. It does not check `Settles`.
 
 | Rejected configuration | Shortest observed sequence | Violation |
 | --- | --- | --- |
