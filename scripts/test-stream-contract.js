@@ -35,6 +35,7 @@ const mod = stripKotlinComments(read(`${KT}/MaglevEngineModule.kt`));
 const host = stripKotlinComments(read(`${KT}/EngineHost.kt`));
 const muxJobs = stripKotlinComments(read(`${KT}/MuxJobs.kt`));
 const muxer = stripKotlinComments(read(`${KT}/storage/StreamMuxer.kt`));
+const mp4Writer = stripKotlinComments(read(`${KT}/storage/Mp4FileWriter.kt`));
 const types = read('modules/maglev-engine/src/MaglevEngine.types.ts');
 const bridge = read('modules/maglev-engine/src/MaglevNativeBridge.ts');
 const mock = read('modules/maglev-engine/src/MaglevMockEngine.ts');
@@ -126,14 +127,16 @@ check('the join waits in verifying, once per wait, on an IO thread, then tells R
 });
 
 check('the muxer remuxes without re-encoding and writes through a temp file', () => {
-  assert(/MediaExtractorCompat/.test(muxer) && /Mp4Muxer/.test(muxer), 'Media3 extractor and Mp4Muxer');
+  assert(/MediaExtractorCompat/.test(muxer) && /= Mp4FileWriter\(/.test(muxer), 'Media3 extractor and Maglev\'s mp4 writer');
+  // Mp4Muxer keeps every sample in memory until the end; a video of many hours then closes the app.
+  assert(!/Mp4Muxer/.test(muxer) && /Mp4Muxer\.Builder\(mp4\)/.test(mp4Writer), 'Mp4Muxer only describes a format from its first sample');
   assert(!/android\.media\.MediaMuxer/.test(muxer), 'the platform MediaMuxer is not used');
   assert(!/MediaCodec\.(createEncoderByType|createDecoderByType|createByCodecName)/.test(muxer), 'no encoder or decoder');
   assert(/\.mux\.tmp/.test(muxer) && /renameTo\(output\)/.test(muxer), 'temp file then rename');
   assert(/tmp\.delete\(\)/.test(muxer), 'temp file removed on failure');
-  const hint = muxer.indexOf('Mp4OrientationData(rotation)');
+  const hint = muxer.indexOf('muxer.rotation = rotation');
   assert(hint > 0 && /containsKey\("rotation-degrees"\)/.test(muxer), 'orientation only when the format has one');
-  assert(hint < muxer.indexOf('muxer.addTrack(vFormat)'), 'orientation must be added before the first track');
+  assert(hint < muxer.indexOf('muxer.addTrack(vFormat)'), 'orientation must be set before the first track');
 });
 
 check('only AVC video pictures enter the muxer and count toward completion', () => {
