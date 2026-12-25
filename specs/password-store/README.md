@@ -43,7 +43,9 @@ node scripts/check-models.js specs/password-store
 | `DayPasses` | `PasswordVault.undoNow`: a day later there is nothing to undo, and the next write drops what was kept. |
 | `Close` | Nothing: Android does this. |
 | `Save` (keys) | `PasswordVault.sealingKey` |
-| `RemoveLock` | Nothing: Android erases the key. `PasswordCrypto.keyState` notices. |
+| `RemoveLock` | Nothing: Android gives the key up. `KeyAnswers.state` notices. |
+| `Look` | `PasswordVault.read`: `KeyAnswers.state` for each key that isn't written down as lost, then `PasswordVault.note` |
+| `Add` | `PasswordVault.sealingKey`, `PasswordVault.provenKey` |
 | `AskToFill`, `Fill`, `FiveMinutes`, `CloseMaglev` | `UnlockSession`, `PasswordDesk.unlockToFill` (inside `fill` and `openForSignIn`), `PasswordDesk.closed` |
 | `FillElsewhere` | `PasswordDesk.fill` for another address: `unlockEach`, never the five minutes |
 | `Show` | `PasswordDesk.unlockEach` |

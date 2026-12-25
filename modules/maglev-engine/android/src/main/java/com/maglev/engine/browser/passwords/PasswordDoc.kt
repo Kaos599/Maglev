@@ -89,6 +89,8 @@ internal class Doc(
     val rows: List<Row>,
     val never: List<String>,
     val undo: ImportUndo?,
+    /** The key pairs that Android has erased for good. Written down, because an old Android doesn't always say so again. */
+    val lostKeys: Set<String> = emptySet(),
 ) {
     fun with(
         keyId: String? = this.keyId,
@@ -96,7 +98,8 @@ internal class Doc(
         rows: List<Row> = this.rows,
         never: List<String> = this.never,
         undo: ImportUndo? = this.undo,
-    ) = Doc(rev, printKey, keyId, wraps, rows, never, undo)
+        lostKeys: Set<String> = this.lostKeys,
+    ) = Doc(rev, printKey, keyId, wraps, rows, never, undo, lostKeys)
 
     /** The next version, without the content keys nothing uses any more. */
     fun next(): Doc {
@@ -107,7 +110,9 @@ internal class Doc(
         }
         rows.forEach { note(it) }
         undo?.rows?.forEach { u -> u.before?.let { note(it) } }
-        return Doc(rev + 1, printKey, keyId, wraps.filterKeys { it in used }, rows, never, undo)
+        val left = wraps.filterKeys { it in used }
+        val keys = left.values.mapTo(HashSet()) { it.keyId }
+        return Doc(rev + 1, printKey, keyId, left, rows, never, undo, lostKeys.filterTo(LinkedHashSet()) { it in keys || it == keyId })
     }
 
     fun keyIds(): Set<String> = (wraps.values.map { it.keyId } + listOfNotNull(keyId)).toSet()
@@ -121,6 +126,7 @@ internal class Doc(
         .put("rows", JSONArray().also { a -> rows.forEach { a.put(json(it)) } })
         .put("never", JSONArray().also { a -> never.forEach { a.put(it) } })
         .put("undo", undo?.let { json(it) } ?: JSONObject.NULL)
+        .put("lostKeys", JSONArray().also { a -> lostKeys.forEach { a.put(it) } })
         .toString().toByteArray(Charsets.UTF_8)
 
     companion object {
@@ -141,8 +147,10 @@ internal class Doc(
                 keyId = text(o, "keyId"),
                 wraps = wraps,
                 rows = objects(o.getJSONArray("rows")).map { row(it) },
-                never = o.getJSONArray("never").let { a -> List(a.length()) { a.getString(it) } },
+                never = strings(o.getJSONArray("never")),
                 undo = if (o.isNull("undo")) null else undo(o.getJSONObject("undo")),
+                // A file of an early test build has none.
+                lostKeys = if (!o.has("lostKeys")) emptySet() else strings(o.getJSONArray("lostKeys")).toSet(),
             )
         }
 
@@ -187,6 +195,7 @@ internal class Doc(
 
         private fun sealed(a: JSONArray) = Sealed(a.getString(0), a.getString(1), a.getString(2))
         private fun text(o: JSONObject, name: String): String? = if (o.isNull(name)) null else o.getString(name)
+        private fun strings(a: JSONArray): List<String> = List(a.length()) { a.getString(it) }
         private fun objects(a: JSONArray): List<JSONObject> = List(a.length()) { a.getJSONObject(it) }
     }
 }

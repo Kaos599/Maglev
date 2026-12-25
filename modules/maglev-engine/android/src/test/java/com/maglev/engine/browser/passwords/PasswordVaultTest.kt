@@ -4,6 +4,7 @@ import com.maglev.engine.browser.passwords.file.FileLogin
 import com.maglev.engine.browser.passwords.file.PasswordFile
 import com.maglev.engine.browser.passwords.file.PasswordFileReader
 import com.maglev.engine.browser.passwords.file.Saved
+import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -344,6 +345,30 @@ class PasswordVaultTest {
         crypto.states[key] = KeyState.UNKNOWN
         restart()
         assertTrue(vault.entry(id).lost)
+    }
+
+    @Test fun theNoteOfAnErasedKeyGoesWithTheLastPasswordItSealed() {
+        val id = save("one").id
+        val key = crypto.states.keys.single()
+        crypto.removeScreenLock()
+        assertTrue(vault.entry(id).lost)
+        fun noted() = Envelope.open(crypto, file.bytes!!).lostKeys
+        assertEquals(setOf(key), noted())
+        crypto.screenLock = true
+        val ben = save("two", Account(shop, null, "ben")).id
+        assertEquals("anna's password is still sealed with it", setOf(key), noted())
+        vault.delete(id)
+        assertEquals(emptySet<String>(), noted())
+        assertEquals("two", word(ben))
+    }
+
+    @Test fun aFileFromBeforeErasedKeysWereNotedStillOpens() {
+        save("one")
+        val old = JSONObject(String(Envelope.open(crypto, file.bytes!!).encode(), Charsets.UTF_8))
+        assertNotNull(old.remove("lostKeys"))
+        val read = Doc.decode(old.toString().toByteArray(Charsets.UTF_8))
+        assertEquals("anna", read.rows.single().username)
+        assertEquals(emptySet<String>(), read.lostKeys)
     }
 
     @Test fun aKeystoreThatGivesNoAnswerLosesNothing() {

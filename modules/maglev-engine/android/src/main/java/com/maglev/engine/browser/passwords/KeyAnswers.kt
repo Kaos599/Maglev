@@ -15,19 +15,12 @@ internal interface KeyQuestions {
 }
 
 /**
- * Android 11 and older keep a password key after the screen lock was turned off, sealed with a secret that went with that
- * lock. With the next lock on, getKey fails on it for good and doesn't say so plainly: Android 8 and 9 call the key
- * corrupted, and 10 and 11 give a failure with no cause and this text, while each that may pass has a cause. Sources: specs/password-store/README.md.
+ * What Android's answers about a password key mean. [listKey] is a key without an unlock that is always there.
+ *
+ * With the screen lock off Android 12 and later delete the key. Android 8 to 11 keep it, sealed with a secret that went
+ * with the lock, and once a new lock is on it can't be read any more. What they say then differs, and on some it is what a
+ * failure that passes gives too. The table with the sources: specs/password-store/README.md.
  */
-internal object OldKeystore {
-    fun lost(e: Throwable): Boolean {
-        if (e !is UnrecoverableKeyException) return false
-        val cause = e.cause ?: return e.message == "User changed or deleted their auth credentials"
-        return cause.message == "Key blob corrupted"
-    }
-}
-
-/** What Android's answers about a password key mean. [listKey] is a key without an unlock that is always there. */
 internal class KeyAnswers(
     private val api: Int,
     private val listKey: String,
@@ -35,23 +28,64 @@ internal class KeyAnswers(
     private val ask: KeyQuestions,
 ) {
     fun state(id: String): KeyState {
-        if (!hasScreenLock()) return KeyState.LOST
-        return try {
-            when {
-                ask.open(id) -> KeyState.ALIVE
-                // Android 12 and later also say "no such key" when the Keystore fails for a moment. When it does know the
-                // list key, the answer is a real one.
-                listKey in ask.names() -> KeyState.LOST
-                else -> KeyState.UNKNOWN
-            }
-        } catch (e: Exception) {
-            when {
-                e.has<UserNotAuthenticatedException>() -> KeyState.ALIVE
-                e.has<KeyPermanentlyInvalidatedException>() -> KeyState.LOST
-                api < Build.VERSION_CODES.S && OldKeystore.lost(e) -> KeyState.LOST
-                else -> KeyState.UNKNOWN
-            }
+        val lock = hasScreenLock()
+        val state = answer(id, lock)
+        // Nothing opens without a lock. For good is only what the Keystore says itself: an app hears "no lock" also when
+        // the service that knows doesn't answer.
+        return if (lock || state == KeyState.LOST) state else KeyState.SEEMS_LOST
+    }
+
+    private fun answer(id: String, lock: Boolean): KeyState = try {
+        if (ask.open(id)) KeyState.ALIVE else missing(id)
+    } catch (e: Exception) {
+        failed(id, e, lock)
+    }
+
+    /** The list key is always there, so a list without it is a failure and says nothing. */
+    private fun missing(id: String): KeyState {
+        val names = ask.names()
+        return when {
+            listKey !in names -> KeyState.UNKNOWN
+            id !in names -> KeyState.LOST
+            // Up to Android 11 the certificate has the same name and stays when the key is deleted.
+            api < Build.VERSION_CODES.S -> KeyState.SEEMS_LOST
+            else -> KeyState.UNKNOWN
         }
+    }
+
+    private fun failed(id: String, e: Exception, lock: Boolean): KeyState {
+        if (e.has<UserNotAuthenticatedException>()) return KeyState.ALIVE
+        if (e.has<KeyPermanentlyInvalidatedException>()) return KeyState.LOST
+        if (api >= Build.VERSION_CODES.S || e !is UnrecoverableKeyException) return KeyState.UNKNOWN
+        // Android 10 and 11 turn "permanently invalidated" into a failure with this text and no cause.
+        val cause = e.cause ?: return if (e.message == "User changed or deleted their auth credentials") KeyState.LOST else KeyState.UNKNOWN
+        return when {
+            !lock && cause.message == secretGone -> KeyState.LOST
+            // Android 8.0 and 9. A file that couldn't be read to its end gives it too.
+            cause.message == "Key blob corrupted" -> KeyState.SEEMS_LOST
+            api == Build.VERSION_CODES.O_MR1 && cantUnseal(e) && opens(listKey) && stillCantUnseal(id) -> KeyState.SEEMS_LOST
+            else -> KeyState.UNKNOWN
+        }
+    }
+
+    /** The secret of the lock isn't there. Android 8.0 has no words of its own for that. With a lock on it may only be locked away. */
+    private val secretGone = if (api == Build.VERSION_CODES.O) "User authentication required" else "Keystore not initialized"
+
+    /**
+     * Android 8.1 alone calls a key that can't be unsealed a "System error", the same as a Keystore that is down. The step
+     * tells them apart in part: a dead key fails in the first one. So does everything while the Keystore is down, and then
+     * the list key doesn't open either.
+     */
+    private fun cantUnseal(e: Exception) =
+        e is UnrecoverableKeyException && e.message == "Failed to obtain information about private key" && e.cause?.message == "System error"
+
+    private fun opens(alias: String) = try { ask.open(alias) } catch (_: Exception) { false }
+
+    private fun stillCantUnseal(id: String) = try {
+        ask.open(id)
+        false
+    } catch (e: Exception) {
+        cantUnseal(e)
     }
 }
 

@@ -278,7 +278,21 @@ internal class PasswordVault(
 
     private inline fun <T> read(block: (Doc, (Sealed) -> Boolean) -> T): T = synchronized(lock) {
         val d = load()
-        block(d, lost(d))
+        val asked = lost(d)
+        val answer = block(d, asked)
+        // The note is a write, so ask the new document: the revision in the answer has to be the one that holds now.
+        if (note(d, asked.forGood())) load().let { block(it, lost(it)) } else answer
+    }
+
+    /**
+     * Writes down which keys are gone for good, because Android can be less plain about it later. False: nothing was
+     * written. When that failed, the rows show it all the same and the next look tries again.
+     */
+    private fun note(d: Doc, keyIds: Set<String>): Boolean = keyIds.isNotEmpty() && try {
+        write(d.with(lostKeys = d.lostKeys + keyIds))
+        true
+    } catch (_: PasswordException) {
+        false
     }
 
     /**
@@ -325,13 +339,19 @@ internal class PasswordVault(
         changed(made.rev)
     }
 
-    /** Asks the Keystore once for each key. Lost is worked out every time and never written down. */
-    private fun lost(d: Doc): (Sealed) -> Boolean {
-        val states = HashMap<String, KeyState>()
-        return { sealed ->
-            val id = d.wraps[sealed.wrap]?.keyId
-            id == null || states.getOrPut(id) { crypto.keyState(id) }.erased
+    private fun lost(d: Doc) = Lost(d)
+
+    /** Whether a password is lost. Asks the Keystore once for each key, and not at all about one that is written down as gone. */
+    private inner class Lost(private val d: Doc) : (Sealed) -> Boolean {
+        private val states = HashMap<String, KeyState>()
+
+        override fun invoke(sealed: Sealed): Boolean {
+            val id = d.wraps[sealed.wrap]?.keyId ?: return true
+            return id in d.lostKeys || states.getOrPut(id) { crypto.keyState(id) }.erased
         }
+
+        /** What Android has said for good since. */
+        fun forGood(): Set<String> = states.filterValues { it == KeyState.LOST }.keys
     }
 
     private fun entry(row: Row, lost: (Sealed) -> Boolean) = Entry(row, lost(row.current), row.older.any { !lost(it) })
@@ -365,15 +385,26 @@ internal class PasswordVault(
         )))
     }
 
-    /** The key new passwords are sealed with. A lost one is replaced, since what it seals could never be read again. */
+    /**
+     * The key new passwords are sealed with. A lost one is replaced, since what it seals could never be read again. So is one
+     * without a clear answer: on some phones that answer never gets clearer. The old key stays for what it sealed.
+     */
     private fun sealingKey(d: Doc): String {
         if (!crypto.hasScreenLock()) fail(PwCode.NO_SCREEN_LOCK)
-        val id = d.keyId ?: return crypto.newKey()
+        val id = d.keyId?.takeIf { it !in d.lostKeys } ?: return crypto.newKey()
         return when (crypto.keyState(id)) {
             KeyState.ALIVE -> id
-            KeyState.LOST, KeyState.SEEMS_LOST -> crypto.newKey()
-            KeyState.UNKNOWN -> fail(PwCode.BUSY)
+            KeyState.LOST -> crypto.newKey()
+            KeyState.SEEMS_LOST, KeyState.UNKNOWN -> provenKey(d)
         }
+    }
+
+    /** Where no key gives a clear answer, a new one is no better, and what it seals might never open. */
+    private fun provenKey(d: Doc): String {
+        val id = crypto.newKey()
+        if (crypto.keyState(id) == KeyState.ALIVE) return id
+        crypto.dropKeys(d.keyIds())
+        fail(PwCode.BUSY)
     }
 
     /** One content key, wrapped once, for everything one write seals. */

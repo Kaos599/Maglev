@@ -117,7 +117,10 @@ internal class KeystoreCrypto(private val context: Context) : PasswordCrypto {
     override fun dropKeys(keep: Set<String>) {
         try {
             val store = keyStore()
-            for (alias in store.aliases().toList()) if (alias.startsWith(PREFIX) && alias !in keep) store.deleteEntry(alias)
+            for (alias in store.aliases().toList()) if (alias.startsWith(PREFIX) && alias !in keep) {
+                // Android 8.1 can't delete a key that it can't read any more. The others must go all the same.
+                try { store.deleteEntry(alias) } catch (_: KeyStoreException) { }
+            }
         } catch (_: Exception) {
             // A key nothing uses is left behind. The next change of keys tries again.
         }
