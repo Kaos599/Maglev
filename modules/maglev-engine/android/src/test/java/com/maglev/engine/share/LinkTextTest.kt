@@ -69,7 +69,7 @@ class LinkTextTest {
 
     /** Joining may add to a link, but never decide which site it goes to: that is the one a reader that stops at the first space finds. */
     @Test fun aJoinedLinkKeepsItsSite() {
-        val plain = Regex("https?://[^\\s\"'<>]+", RegexOption.IGNORE_CASE)
+        val plain = Regex("https?://[^\\s\\x{a0}\\x{3000}\"'<>]+", RegexOption.IGNORE_CASE)
         fun site(url: String) = LinkText.trimEnding(url.substringAfter("//").split('/', '?', '#')[0]).lowercase()
         fun same(text: String) {
             val all = plain.findAll(text).map { site(it.value) }.toList()
@@ -80,9 +80,9 @@ class LinkTextTest {
         }
         for (key in listOf("join", "typed", "app")) for (o in rows(key)) same(o.getString("text"))
         val pieces = listOf(
-            "https://a.test", "https://a.test/x?d=attachment", "http://b.test/y", "https://nas.test:8443", "https://me:my", "https://u:p@c.test/", "https://[2001:db8::1]",
+            "https://a.test", "https://a.test/x?d=attachment; filename=", "http://b.test/y", "https://nas.test:8443", "https://me:my", "https://u:p@c.test/", "https://[2001:db8::1]",
             "@evil.test/", "@", "me@evil.test", "evil.test/x", "//evil.test", "\\", "/", "?", "?a=1", "&", "&b=2", "=", ";", "; c=", "%", "%2", "%3B", "k=v", "\"", "=\"", "'", "<", ">", "(", ")", "#", ",", ".", ":",
-            "filename=", "*=UTF-8''", "App.apk", "word", " ", " ", " ", " ", "\n", "\n", "\r\n", "\t",
+            "filename=", "*=UTF-8''", "App.apk", "word", " ", " ", " ", " ", "\n", "\n", "\r\n", "\t", "　",
         )
         val random = java.util.Random(1137)
         repeat(20_000) {

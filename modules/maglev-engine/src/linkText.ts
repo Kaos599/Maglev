@@ -1,5 +1,5 @@
 /**
- * Links that hold raw spaces or line breaks. A signed file link often carries a file name in its query
+ * Links that hold raw spaces. A signed file link often carries a file name in its query
  * ("response-content-disposition=attachment; filename=App.apk"), and apps hand it over unescaped. Everything that reads
  * a link out of text stops at the first space, so such a link was cut, refused, or sent to a search engine with its
  * access key in it. These helpers turn it into one plain link first.
@@ -8,15 +8,13 @@
  * table of cases for the rule below. Keep the two in step.
  *
  * An app that hands over an address says where it ends, so there every space counts (`linkFromApp`). In any other text a
- * link ends at its first space or line break, unless what follows clearly continues it:
- * - a value after a `;` ("attachment; filename=...")
- * - the rest of a quoted value, up to its closing quote
- * - the rest of an attachment's file name, up to its file ending or the next `&key=`
- * - a link alone on its line, or in quotes, whose last word goes on with its query ("?q=two words&page=2")
- * - a next line that goes on with the query
- * In doubt the link ends. "https://site/d/AbC Movie.mkv" is far more often a link and the name of its file.
- * Nothing is joined before the site's name has ended, so the site is always the one before the first space: a name, a
- * password or a mail address further on ("https://nas:8443, ask me@mail.test") can never become part of it.
+ * link ends at its first space, except for two kinds of link:
+ * - its last value is a content disposition ("attachment; filename=My App.apk"): the link goes on to the end of that name
+ * - it stands in quotes, and the last word before the closing quote goes on with its query ("?q=two words&page=2")
+ * A line break, a tab or a wide space always ends it. In doubt the link ends: "https://site/d/AbC Movie.mkv" is far more
+ * often a link and the name of its file. Nothing is joined before the site's name has ended, so the site is always the
+ * one before the first space: a name, a password or a mail address further on ("https://nas:8443, ask me@mail.test") can
+ * never become part of it.
  */
 
 /** Endings that finish a file name. Longer than the share card's list: here a match only decides where a name stops. */
@@ -27,7 +25,10 @@ export const NAME_ENDINGS = [
   'txt', 'srt', 'vtt', 'jpg', 'jpeg', 'png', 'gif', 'webp', 'csv', 'json', 'bin', 'm3u8', 'mpd',
 ] as const;
 
-const WORD = /[^ \t\r\n\f\v\xa0]+/g;
+/** `\s` is every kind of space here. In Kotlin's patterns it is not, so the twin has the list. */
+const WORD = /\S+/g;
+/** What a link can go on after. More spaces than this in a row are a gap in the text. */
+const GAP = /^ {1,8}$/;
 const LINK_START = /https?:\/\/[^/?#"'<>]/gi;
 const BARE_HASH = /^(?:[0-9a-f]{40}|[a-z2-7]{32})$/i;
 const NO_SCHEME_LINK = /^[a-z0-9-]+(?:\.[a-z0-9-]+){1,20}(?::\d+)?\//i;
@@ -36,15 +37,12 @@ const SITE_DONE = /^https?:\/\/[^\s/?#"'<>]+[/?]/i;
 /** A `?` before the `&` is another link's query. */
 const NEXT_VALUE = /^[^?]*?&[a-z0-9_.*[\]%-]+=/i;
 const FIRST_VALUE = /[^?]\?[a-z0-9_.*[\]%-]+=/i;
-const ANY_VALUE = /^[a-z0-9_*-]+(?:=|%3D)/i;
-const KEY_VALUE = /^[a-z0-9_.*[\]%-]+=/i;
+const DISPOSITION = /[?&][^?&="<>]*=(?:attachment|inline)(?:;|%3B)/gi;
 const FILE_END = new RegExp(`\\.(?:${NAME_ENDINGS.join('|')})$`, 'i');
 /** Words looked at past a space. A file name with more words than this is not told apart from a sentence. */
 const MAX_WORDS = 12;
 /** A link or a word longer than this is left as it is, and one link is joined at most this many times: 2 MB of text stays quick. */
 const MAX_LINK = 8192;
-/** More spaces than this in a row are a gap in the text, not part of a link. */
-const MAX_GAP = 8;
 const MAX_JOINS = 64;
 
 const escapeQuotes = (s: string): string => s.replace(/"/g, '%22').replace(/'/g, '%27').replace(/</g, '%3C').replace(/>/g, '%3E');
@@ -69,53 +67,35 @@ function linkStart(word: string): number {
   return at;
 }
 
-/** A `;` at the end of a link: another part of the same value follows. */
-const goesOnAfterSemicolon = (link: string, word: string): boolean => /(?:;|%3B)$/i.test(link) && ANY_VALUE.test(word);
+/** How many of `words` go on with a content disposition at the end of a link. */
+function goesOnWithName(link: string, words: readonly string[]): number {
+  const start = [...link.matchAll(DISPOSITION)].pop()?.index ?? -1;
+  if (start < 0 || words.length === 0 || link.includes('#') || !link.slice(0, start + 1).includes('?') || /["<>]/.test(link.slice(0, start))) return 0;
+  const value = link.slice(start + 1);
+  // Another value has begun, or a bracket ended the link. An `&` inside a quoted name is part of the name.
+  if (/[&<>]/.test(value.replace(/"[^"]*"?/g, ''))) return 0;
+  if (value.split('"').length % 2 === 0) return words.findIndex((w) => w.includes('"')) + 1;
+  if (/(?:;|%3B)$/i.test(value)) return /^filename\*?(?:=|%3D)/i.test(words[0]) ? 1 : 0;
+  if (!/filename\*?(?:=|%3D)[^"]*$/i.test(value) || endsLikeFile(link)) return 0;
+  const end = words.findIndex((w) => w.includes('?') || NEXT_VALUE.test(w) || endsLikeFile(w));
+  return end >= 0 && !words[end].includes('?') ? end + 1 : 0;
+}
 
-/**
- * How many of the words after a link belong to it. `words` are the ones left on its line. `whole`: the link and these
- * words are all there is on the line, or between the quotes.
- */
-function sameLine(link: string, words: readonly string[], whole: boolean): number {
-  if (words.length === 0) return 0;
-  const query = link.includes('?');
-  const quoted = query ? link.lastIndexOf('="') : -1;
-  if (quoted >= 0 && !link.includes('"', quoted + 2)) {
-    const close = words.findIndex((w) => w.includes('"'));
-    if (close >= 0) return close + 1;
-  }
-  // A quote or bracket that opened no value is the end of the link.
-  if (/["<>]/.test(quoted >= 0 ? link.slice(0, link.indexOf('="')) : link)) return 0;
-  if (query && goesOnAfterSemicolon(link, words[0])) return 1;
-  if (link.includes('#') || endsLikeFile(link)) return 0;
-  const lower = link.toLowerCase();
-  const name = lower.lastIndexOf('filename');
-  if (query && lower.includes('attachment') && name >= 0 && /^filename\*?(?:=|%3d)[^&]*$/.test(lower.slice(name))) {
-    const end = words.findIndex((w) => w.includes('?') || NEXT_VALUE.test(w) || endsLikeFile(w));
-    if (end >= 0 && !words[end].includes('?')) return end + 1;
-  }
-  if (!whole || words.some((w) => /^[([{?&]/.test(w)) || words.slice(0, -1).some((w) => w.includes('?'))) return 0;
+/** Whether `words`, all that is left up to the closing quote, are the rest of the link: the last one goes on with its query. */
+function goesOnWithQuery(link: string, words: readonly string[]): boolean {
+  if (words.length === 0 || /["<>#]/.test(link) || endsLikeFile(link)) return false;
+  if (words.some((w) => /^[([{?&]/.test(w)) || words.slice(0, -1).some((w) => w.includes('?'))) return false;
   const last = words[words.length - 1];
-  return (query ? NEXT_VALUE : FIRST_VALUE).test(last) && (query || /^https?:\/\/[^/?#]+\/[^?#]/i.test(link)) ? words.length : 0;
+  return link.includes('?') ? NEXT_VALUE.test(last) : FIRST_VALUE.test(last) && /^https?:\/\/[^/?#]+\/[^?#]/i.test(link);
 }
 
-/** Whether the first word of the next line goes on with the link. A lone word never does: it may be a password or a name. */
-function nextLine(link: string, word: string): boolean {
-  if (/["<>]/.test(link)) return false;
-  if (!link.includes('?')) return /^\?[a-z0-9_.*[\]%-]+=/i.test(word);
-  if (NEXT_VALUE.test(word)) return true;
-  if (link.endsWith('&')) return KEY_VALUE.test(word);
-  // The link stopped inside an escape, and the next word finishes it.
-  const cut = /%[0-9a-f]?$/i.exec(link);
-  if (cut) return /^[0-9a-f]{2}/i.test(cut[0].slice(1) + word) && /[=&%]/.test(word);
-  return goesOnAfterSemicolon(link, word);
-}
-
-const lineBreaks = (gap: string): number => gap.replace(/\r\n?/g, '\n').split('\n').length - 1;
 const endsLink = (word: string): boolean => word.length > MAX_LINK || linkStart(word) >= 0 || /magnet:/i.test(word) || BARE_HASH.test(word) || NO_SCHEME_LINK.test(word);
 
-/** The same text with each link that holds raw spaces or line breaks written as one plain link. */
-export function joinLinks(text: string): string {
+/**
+ * The same text with each link that holds raw spaces written as one plain link. `typed` is the text of the address bar: a
+ * link that is all of it is read as if it stood in quotes.
+ */
+export function joinLinks(text: string, typed = false): string {
   const src = text ?? '';
   if (!/https?:\/\//i.test(src)) return src;
   const words: string[] = [];
@@ -126,7 +106,6 @@ export function joinLinks(text: string): string {
     words.push(m[0]);
     at = m.index + m[0].length;
   }
-  const newLine = (i: number): boolean => i >= words.length || lineBreaks(gaps[i]) > 0;
   const out: string[] = [];
   for (let i = 0; i < words.length; i++) {
     const start = linkStart(words[i]);
@@ -145,28 +124,21 @@ export function joinLinks(text: string): string {
     let closed = rest !== '';
     let last = i;
     for (let n = 0; n < MAX_JOINS && !closed && SITE_DONE.test(link) && last + 1 < words.length && link.length < MAX_LINK; n++) {
-      const wrapped = newLine(last + 1);
-      let take = 0;
-      if (wrapped) {
-        const w = words[last + 1];
-        if (lineBreaks(gaps[last + 1]) === 1 && !endsLink(w) && nextLine(link, cut(w))) take = 1;
-      } else {
-        const ahead: string[] = [];
-        let shut = false;
-        let k = last + 1;
-        while (!shut && ahead.length < MAX_WORDS && !newLine(k) && gaps[k].length <= MAX_GAP && !endsLink(words[k])) {
-          ahead.push(cut(words[k]));
-          shut = cut(words[k]) !== words[k];
-          k++;
-        }
-        const alone = before === '' && (i === 0 || newLine(i)) && newLine(k);
-        take = sameLine(link, ahead, shut || alone);
+      const ahead: string[] = [];
+      let shut = false;
+      let k = last + 1;
+      while (!shut && ahead.length < MAX_WORDS && k < words.length && GAP.test(gaps[k]) && !endsLink(words[k])) {
+        ahead.push(cut(words[k]));
+        shut = cut(words[k]) !== words[k];
+        k++;
       }
+      const whole = (shut && open !== '<') || (typed && i === 0 && start === 0 && k === words.length);
+      const take = goesOnWithName(link, ahead) || (whole && goesOnWithQuery(link, ahead) ? ahead.length : 0);
       if (take === 0) break;
-      for (let k = last + 1; k <= last + take; k++) {
-        const w = cut(words[k]);
-        link += (wrapped ? '' : '%20'.repeat(gaps[k].length)) + w;
-        rest = words[k].slice(w.length);
+      for (let j = last + 1; j <= last + take; j++) {
+        const w = cut(words[j]);
+        link += '%20'.repeat(gaps[j].length) + w;
+        rest = words[j].slice(w.length);
         closed = rest !== '';
       }
       last += take;
@@ -221,7 +193,7 @@ const MAY_HOLD_KEY = /^https?:\/\/(?:[^/?#]*@|[^?#]*[?#].)/i;
  * nothing away: a bare site with words after it ("https://example.org is this site down"), or words before a plain link.
  */
 export function typedLink(text: string): string | null {
-  const joined = joinLinks(trimUnseen(text ?? ''));
+  const joined = joinLinks(trimUnseen(text ?? ''), true);
   const links = [...joined.matchAll(/https?:\/\/[^\s/?#"'<>]+(?:[/?#]\S*)?/gi)];
   if (links.length === 0) return null;
   const [first] = links;
@@ -245,14 +217,18 @@ export function typedLink(text: string): string | null {
   return alone || links.length > 1 || holdsKey(first) || !/^https?:\/\/[^/?#]+\/?$/i.test(url) ? url : null;
 }
 
-/** A link another app handed over as a link: all of it is the link, whatever is in it. Null when it is no web link. */
+/**
+ * A link another app handed over as a link: all of it is the link, whatever is in it. Each kind of space is escaped as
+ * itself, so the server gets the file name it knows: a wide space in a Japanese name is not a plain one. Null when it is
+ * no web link.
+ */
 export function linkFromApp(raw: string): string | null {
   const t = (raw ?? '').trim();
   const m = WEB_LINK.exec(t);
   if (!m) return null;
   // What follows a bare site is words: there is no path or query they could be in.
   if (!m[1]) return trimEnding(m[0], '.,;:!?');
-  return escapeQuotes(t.replace(/[\t\r\n]+/g, '').replace(/\s/g, '%20'));
+  return escapeQuotes(t.replace(/[\t\r\n]+/g, '').replace(/\s/g, (space) => encodeURIComponent(space)));
 }
 
 /** Percent-decoding. In a value that is not UTF-8 (`caf%E9.apk`) only the plain ASCII escapes are read, the rest stay as written. */

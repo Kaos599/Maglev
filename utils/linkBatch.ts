@@ -196,9 +196,8 @@ function describe(raw: string): Omit<FoundLink, 'times'> | null {
 }
 
 /**
- * Every link in `text`, in the order it appears, the same link once (with `times`). Raw spaces and a line break inside a
- * link are part of it (`joinLinks`). A bare info hash counts only when
- * it is alone on its line. Plain node runs this in a few milliseconds for 500 links.
+ * Every link in `text`, in the order it appears, the same link once (with `times`). A raw space inside a file link is
+ * part of it (`joinLinks`), a line break never. A bare info hash counts only when it is alone on its line. Plain node runs this in a few milliseconds for 500 links.
  */
 export function extractLinks(text: string): FoundLink[] {
   const out: FoundLink[] = [];

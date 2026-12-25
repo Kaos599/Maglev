@@ -253,9 +253,9 @@ async function main() {
     const off = rows.map((t) => [t, wrong(t)]).filter(([, bad]) => bad.length > 0);
     check(`all ${rows.length} rows keep their site`, off.length === 0, off.slice(0, 5));
     // Hostile text: pieces that end a site, hide one or look like more of a link, in any order. The same every run.
-    const PIECES = ['https://a.test', 'https://a.test/x?d=attachment', 'http://b.test/y', 'https://nas.test:8443', 'https://me:my', 'https://u:p@c.test/', 'https://[2001:db8::1]', 'HTTPS://d.test/f.torrent',
+    const PIECES = ['https://a.test', 'https://a.test/x?d=attachment; filename=', 'http://b.test/y', 'https://nas.test:8443', 'https://me:my', 'https://u:p@c.test/', 'https://[2001:db8::1]', 'HTTPS://d.test/f.torrent',
       '@evil.test/', '@', 'me@evil.test', 'evil.test/x', '//evil.test', '\\', '/', '?', '?a=1', '&', '&b=2', '=', ';', '; c=', '%', '%2', '%3B', '5@', 'k=v', '"', '="', "'", '<', '>', '(', ')', '#', ',', '.', ':',
-      'attachment', 'filename=', "*=UTF-8''", 'App.apk', '.torrent', 'word', 'magnet:', ' ', ' ', ' ', ' ', '\n', '\n', '\r\n', '\t', '\xa0', String.fromCodePoint(0x200e)];
+      'attachment', 'filename=', "*=UTF-8''", 'App.apk', '.torrent', 'word', 'magnet:', ' ', ' ', ' ', ' ', '\n', '\n', '\r\n', '\t', '\xa0', String.fromCodePoint(0x3000), String.fromCodePoint(0x200e)];
     let seed = 1137;
     const next = (n) => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return (seed >>> 8) % n; };
     const caught = [];

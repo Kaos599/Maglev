@@ -7,8 +7,8 @@ import java.util.Calendar
 import java.util.TimeZone
 
 /**
- * Pure JVM twin of `modules/maglev-engine/src/linkText.ts`, which explains the rule: when a raw space or a line break is
- * part of a link. `LinkTextTest` runs both against `linkText.fixture.json`. No android.* imports.
+ * Pure JVM twin of `modules/maglev-engine/src/linkText.ts`, which explains the rule: when a raw space is part of a link.
+ * `LinkTextTest` runs both against `linkText.fixture.json`. No android.* imports.
  */
 object LinkText {
     private val I = setOf(RegexOption.IGNORE_CASE)
@@ -22,7 +22,12 @@ object LinkText {
 
     private val ANY_LINK = Regex("https?://", I)
     private val MAGNET = Regex("magnet:", I)
-    private val WORD = Regex("[^ \\t\\r\\n\\f\\x0B\\xA0]+")
+    /** Every kind of space, as `\s` has it in JavaScript. Here `\s` means less in a unit test than on a phone. */
+    private const val SPACES = "\\t-\\r \\x{a0}\\x{1680}\\x{2000}-\\x{200a}\\x{2028}\\x{2029}\\x{202f}\\x{205f}\\x{3000}\\x{feff}"
+    private val SPACE = Regex("[$SPACES]")
+    private val WORD = Regex("[^$SPACES]+")
+    /** What a link can go on after. More spaces than this in a row are a gap in the text. */
+    private val GAP = Regex(" {1,8}")
     private val LINK_START = Regex("https?://[^/?#\"'<>]", I)
     private val INSIDE = Regex("[a-z0-9_=&?/%]", I)
     private val BARE_HASH = Regex("^(?:[0-9a-f]{40}|[a-z2-7]{32})$", I)
@@ -32,25 +37,23 @@ object LinkText {
     /** A `?` before the `&` is another link's query. */
     private val NEXT_VALUE = Regex("^[^?]*?&[a-z0-9_.*\\[\\]%-]+=", I)
     private val FIRST_VALUE = Regex("[^?]\\?[a-z0-9_.*\\[\\]%-]+=", I)
-    private val STARTS_QUERY = Regex("^\\?[a-z0-9_.*\\[\\]%-]+=", I)
-    private val ANY_VALUE = Regex("^[a-z0-9_*-]+(?:=|%3D)", I)
-    private val OPEN_NAME = Regex("^filename\\*?(?:=|%3d)[^&]*$")
+    private val DISPOSITION = Regex("[?&][^?&=\"<>]*=(?:attachment|inline)(?:;|%3B)", I)
+    private val QUOTED = Regex("\"[^\"]*\"?")
+    private val STARTS_NAME = Regex("^filename\\*?(?:=|%3D)", I)
+    private val OPEN_NAME = Regex("filename\\*?(?:=|%3D)[^\"]*$", I)
     private val HAS_PATH = Regex("^https?://[^/?#]+/[^?#]", I)
-    private val KEY_VALUE = Regex("^[a-z0-9_.*\\[\\]%-]+=", I)
     private val FILE_END = Regex("\\.(?:" + NAME_ENDINGS.joinToString("|") + ")$", I)
     private val ENDS_LINK = Regex("[\"<>]")
-    private val CUT_ESCAPE = Regex("%([0-9a-f]?)$", I)
-    private val STARTS_HEX = Regex("^[0-9a-f]{2}", I)
     private val ENDS_PART = Regex("(?:;|%3B)$", I)
     private val LONG_NAME = Regex("\\*(?:=|%3D)[a-z0-9-]{1,20}$", I)
     private const val MAX_WORDS = 12
     private const val MAX_LINK = 8192
     private const val MAX_JOINS = 64
-    private const val MAX_GAP = 8
 
     /** The text without punctuation and closing brackets at its end. By index: a pattern is slow on a long run of them. */
     internal fun trimEnding(s: String): String = s.trimEnd { it in ".,;:!?)]}" }
 
+    private fun escape(s: String) = s.toByteArray(Charsets.UTF_8).joinToString("") { "%%%02X".format(it) }
     private fun escapeQuotes(s: String) = s.replace("\"", "%22").replace("'", "%27").replace("<", "%3C").replace(">", "%3E")
     private fun escapeLongName(s: String): String {
         val at = s.indexOfFirst { it in "\"'<>" }
@@ -71,45 +74,29 @@ object LinkText {
         return at
     }
 
-    private fun goesOnAfterSemicolon(link: String, word: String) = ENDS_PART.containsMatchIn(link) && ANY_VALUE.containsMatchIn(word)
-
-    private fun sameLine(link: String, words: List<String>, whole: Boolean): Int {
-        if (words.isEmpty()) return 0
-        val query = link.contains('?')
-        val quoted = if (query) link.lastIndexOf("=\"") else -1
-        if (quoted >= 0 && link.indexOf('"', quoted + 2) < 0) {
-            val close = words.indexOfFirst { it.contains('"') }
-            if (close >= 0) return close + 1
-        }
-        if (ENDS_LINK.containsMatchIn(if (quoted >= 0) link.substring(0, link.indexOf("=\"")) else link)) return 0
-        if (query && goesOnAfterSemicolon(link, words[0])) return 1
-        if (link.contains('#') || endsLikeFile(link)) return 0
-        val lower = link.lowercase()
-        val name = lower.lastIndexOf("filename")
-        if (query && lower.contains("attachment") && name >= 0 && OPEN_NAME.containsMatchIn(lower.substring(name))) {
-            val end = words.indexOfFirst { it.contains('?') || NEXT_VALUE.containsMatchIn(it) || endsLikeFile(it) }
-            if (end >= 0 && !words[end].contains('?')) return end + 1
-        }
-        if (!whole || words.any { it.isNotEmpty() && it[0] in "([{?&" } || words.dropLast(1).any { it.contains('?') }) return 0
-        val goesOn = (if (query) NEXT_VALUE else FIRST_VALUE).containsMatchIn(words.last())
-        return if (goesOn && (query || HAS_PATH.containsMatchIn(link))) words.size else 0
+    private fun goesOnWithName(link: String, words: List<String>): Int {
+        val start = DISPOSITION.findAll(link).lastOrNull()?.range?.first ?: return 0
+        if (words.isEmpty() || link.contains('#') || !link.substring(0, start + 1).contains('?') || ENDS_LINK.containsMatchIn(link.substring(0, start))) return 0
+        val value = link.substring(start + 1)
+        // Another value has begun, or a bracket ended the link. An `&` inside a quoted name is part of the name.
+        if (QUOTED.replace(value, "").any { it in "&<>" }) return 0
+        if (value.count { it == '"' } % 2 == 1) return words.indexOfFirst { it.contains('"') } + 1
+        if (ENDS_PART.containsMatchIn(value)) return if (STARTS_NAME.containsMatchIn(words[0])) 1 else 0
+        if (!OPEN_NAME.containsMatchIn(value) || endsLikeFile(link)) return 0
+        val end = words.indexOfFirst { it.contains('?') || NEXT_VALUE.containsMatchIn(it) || endsLikeFile(it) }
+        return if (end >= 0 && !words[end].contains('?')) end + 1 else 0
     }
 
-    private fun nextLine(link: String, word: String): Boolean {
-        if (ENDS_LINK.containsMatchIn(link)) return false
-        if (!link.contains('?')) return STARTS_QUERY.containsMatchIn(word)
-        if (NEXT_VALUE.containsMatchIn(word)) return true
-        if (link.endsWith("&")) return KEY_VALUE.containsMatchIn(word)
-        val cut = CUT_ESCAPE.find(link)
-        if (cut != null) return STARTS_HEX.containsMatchIn(cut.groupValues[1] + word) && word.any { it == '=' || it == '&' || it == '%' }
-        return goesOnAfterSemicolon(link, word)
+    private fun goesOnWithQuery(link: String, words: List<String>): Boolean {
+        if (words.isEmpty() || link.contains('#') || ENDS_LINK.containsMatchIn(link) || endsLikeFile(link)) return false
+        if (words.any { it.isNotEmpty() && it[0] in "([{?&" } || words.dropLast(1).any { it.contains('?') }) return false
+        return if (link.contains('?')) NEXT_VALUE.containsMatchIn(words.last()) else FIRST_VALUE.containsMatchIn(words.last()) && HAS_PATH.containsMatchIn(link)
     }
 
-    private fun lineBreaks(gap: String) = gap.replace("\r\n", "\n").count { it == '\n' || it == '\r' }
     private fun endsLink(word: String) =
         word.length > MAX_LINK || linkStart(word) >= 0 || MAGNET.containsMatchIn(word) || BARE_HASH.matches(word) || NO_SCHEME_LINK.containsMatchIn(word)
 
-    /** The same text with each link that holds raw spaces or line breaks written as one plain link. */
+    /** The same text with each link that holds raw spaces written as one plain link. */
     @JvmStatic
     fun join(text: String?): String {
         val src = text ?: ""
@@ -122,7 +109,6 @@ object LinkText {
             words.add(m.value)
             at = m.range.last + 1
         }
-        fun newLine(i: Int) = i >= words.size || lineBreaks(gaps[i]) > 0
         val out = StringBuilder()
         var i = 0
         while (i < words.size) {
@@ -147,28 +133,21 @@ object LinkText {
             var last = i
             var n = 0
             while (n++ < MAX_JOINS && !closed && SITE_DONE.containsMatchIn(link) && last + 1 < words.size && link.length < MAX_LINK) {
-                val wrapped = newLine(last + 1)
-                var take = 0
-                if (wrapped) {
-                    val w = words[last + 1]
-                    if (lineBreaks(gaps[last + 1]) == 1 && !endsLink(w) && nextLine(link, cut(w))) take = 1
-                } else {
-                    val ahead = ArrayList<String>()
-                    var shut = false
-                    var k = last + 1
-                    while (!shut && ahead.size < MAX_WORDS && !newLine(k) && gaps[k].length <= MAX_GAP && !endsLink(words[k])) {
-                        ahead.add(cut(words[k]))
-                        shut = cut(words[k]) != words[k]
-                        k++
-                    }
-                    val alone = before.isEmpty() && (i == 0 || newLine(i)) && newLine(k)
-                    take = sameLine(link, ahead, shut || alone)
+                val ahead = ArrayList<String>()
+                var shut = false
+                var k = last + 1
+                while (!shut && ahead.size < MAX_WORDS && k < words.size && GAP.matches(gaps[k]) && !endsLink(words[k])) {
+                    ahead.add(cut(words[k]))
+                    shut = cut(words[k]) != words[k]
+                    k++
                 }
+                var take = goesOnWithName(link, ahead)
+                if (take == 0 && shut && closer != ">" && goesOnWithQuery(link, ahead)) take = ahead.size
                 if (take == 0) break
-                for (k in last + 1..last + take) {
-                    val w = cut(words[k])
-                    link += (if (wrapped) "" else "%20".repeat(gaps[k].length)) + w
-                    rest = words[k].substring(w.length)
+                for (j in last + 1..last + take) {
+                    val w = cut(words[j])
+                    link += "%20".repeat(gaps[j].length) + w
+                    rest = words[j].substring(w.length)
                     closed = rest.isNotEmpty()
                 }
                 last += take
@@ -179,16 +158,16 @@ object LinkText {
         return out.append(src, at, src.length).toString()
     }
 
-    private val WEB_LINK = Regex("^https?://[^\\s\\xA0/?#\"'<>]+([/?#])?", I)
+    private val WEB_LINK = Regex("^https?://[^$SPACES/?#\"'<>]+([/?#])?", I)
 
-    /** Twin of `linkFromApp`: a link another app handed over as a link. All of it is the link. Null when it is no web link. */
+    /** Twin of `linkFromApp`: a link another app handed over as a link. All of it is the link, each kind of space escaped as itself. Null when it is no web link. */
     @JvmStatic
     fun fromApp(raw: String?): String? {
-        val t = (raw ?: "").trim()
+        val t = (raw ?: "").trim { SPACE.matches(it.toString()) }
         val m = WEB_LINK.find(t) ?: return null
         // What follows a bare site is words: there is no path or query they could be in.
         if (m.groupValues[1].isEmpty()) return m.value.trimEnd { it in ".,;:!?" }
-        return escapeQuotes(t.replace(Regex("[\\t\\r\\n]+"), "").replace(Regex("[\\s\\xA0]"), "%20"))
+        return escapeQuotes(t.replace(Regex("[\\t\\r\\n]+"), "").replace(SPACE) { escape(it.value) })
     }
 
     private fun hexAt(s: String, i: Int): Int {
