@@ -5383,15 +5383,375 @@ def small_box(run, site):
     run.note("not tested: a saved sign-in for a download. Its requests come from Maglev's own downloader, which has a fixed list of authorities built in, so no test authority can reach it")
 
 
+
+# -- the pages under Settings, Browser, Passwords
+
+def saved_word(run, site, row, why='copy this password'):
+    """The password Maglev has for a row, by the way a person would take it: Copy, the unlock, and Paste into the
+    password box of a page, which tells the server."""
+    p = run.phone
+    open_entry(p, row)
+    p.tap('Copy password')
+    unlock(run, why)
+    time.sleep(1)
+    doc = look_at(run, site, '/one')
+    tap_in_page(run, site, doc, 'word')
+    p.sh('input keyevent 279')  # Paste
+    p.wait(lambda: site.held(doc)[1], 20, 'pasted text in the page', every=0.3)
+    return site.held(doc)[1]
+
+
+def has_word(run, site, row, key, rule):
+    got = saved_word(run, site, row)
+    run.check(got == WORD[key], rule, next(('it is the one called ' + k for k, w in WORD.items() if w == got), 'it is none of the test'))
+
+
+def saved_passwords_page(run):
+    """The Saved passwords page: list, search, show, copy, edit, add, delete, previous, import with undo, export, who is in charge, no screen lock"""
+    p = run.phone
+    with passwords_ready(run) as site:
+        works = works_in_pages(run)
+        if not works:
+            run.note("this image's WebView is too old for Maglev to save or fill in pages, so here only its own pages count")
+        for name, work, *args in (('add by hand', add_and_refuse), ('search', search_rows), ('show', show_and_hide), ('copy', copy_it), ('edit', edit_it),
+                                  ('previous password', previous_one), ('delete', delete_one), ('import from Chrome', import_chrome),
+                                  ('import from Bitwarden', import_bitwarden), ('export', export_them), ('who is in charge', who_is_in_charge, works),
+                                  ('no screen lock', no_screen_lock, works)):
+            run.part('passwords page, ' + name, work, site, *args)
+
+
+def add_and_refuse(run, site):
+    p = run.phone
+    run.check(saved_rows(p) == [], 'at first nothing is saved')
+    picture(run, 'y-empty', 'Saved passwords with nothing in it')
+    add_by_hand(run, site.base(), ADA, WORD['hand'])
+    says(run, 'Password saved.')
+    add_by_hand(run, site.base(), BO, WORD['second'])
+    want = [row_of(site, ADA), row_of(site, BO)]
+    run.check(p.wait(lambda: saved_rows(p) == want, 30, 'two rows'), 'two passwords added by hand are in the list')
+    picture(run, 'y-list', 'Saved passwords with two rows')
+    add_by_hand(run, site.base(), ADA, WORD['elsewhere'])
+    run.check(p.offered('That name is already saved for this site.', 15), 'the same name for the same site is refused')
+    picture(run, 'y-add-twice', 'Add password with a name that is saved already')
+    add_by_hand(run, 'http://' + ELSEWHERE, EVE, WORD['elsewhere'])
+    run.check(p.offered(re.compile("^This address isn't secure"), 15), 'an http address is refused')
+    run.check(saved_rows(p) == want, 'and neither of them is saved')
+
+
+def search_rows(run, site):
+    p = run.phone
+    passwords_page(p, 'passwords-saved')
+    p.type_into(re.compile('^Search passwords$'), 'ntry-bo')
+    p.wait(lambda: not p.find(re.compile('^' + re.escape(row_of(site, ADA)))), 20, 'shorter list')
+    run.check(p.find(re.compile('^' + re.escape(row_of(site, BO)))), 'the search keeps the row that fits and drops the other')
+    picture(run, 'y-search', 'the search in Saved passwords')
+    p.type_into(re.compile('^Search passwords$|ntry-bo'), 'qq', clear=len('ntry-bo'))
+    run.check(p.offered('No matches', 15), 'a search without a hit says so')
+
+
+def show_and_hide(run, site):
+    p = run.phone
+    open_entry(p, row_of(site, ADA))
+    picture(run, 'y-entry', 'one saved password, still hidden')
+    run.check(p.find('Password, hidden'), 'the page of a password opens with dots')
+    p.tap('Show password')
+    unlock(run, 'show this password')
+    run.check(is_shown(p), 'after the unlock the password shows')
+    word = shown_word(p)
+    if word:
+        run.check(word == WORD['hand'], 'and it is the saved one')
+    else:
+        run.note('the protected screen can not be read here: the copy below proves which password it is')
+    seen_from_outside(run, 'y-shown', 'what the person sees while the password shows, taken outside the phone')
+    p.tap('Hide password')
+    run.check(p.offered('Password, hidden', 15), 'Hide brings the dots back')
+    p.tap('Show password')
+    run.check(prompt_opens(p, 20), 'showing it again asks again, right after the last unlock')
+    cancel_unlock(run)
+    run.check(p.offered('Password, hidden', 15), 'without the unlock it stays hidden')
+
+
+def copy_it(run, site):
+    p = run.phone
+    has_word(run, site, row_of(site, ADA), 'hand', 'Copy gives the saved password')
+    open_entry(p, row_of(site, ADA))
+    p.tap('Copy password')
+    unlock(run)
+    picture(run, 'y-copied', 'right after Copy: Android 13 and newer must not show the password in its preview', settle=0)
+
+
+def edit_it(run, site):
+    p = run.phone
+    open_entry(p, row_of(site, ADA))
+    p.tap('Edit')
+    unlock(run, 'edit this password')
+    p.see('Edit password', 20)
+    type_secret(p, re.compile('^Password$'), WORD['edited'])
+    hide_keyboard(p)
+    picture(run, 'y-edit', 'Edit password, with a new one typed')
+    p.tap('Save')
+    says(run, 'Saved.')
+    run.check(p.offered(re.compile('^Use the previous password'), 15), 'after an edit the previous password is offered')
+    picture(run, 'y-previous', 'a password with a previous one')
+    has_word(run, site, row_of(site, ADA), 'edited', 'the edited password is saved')
+
+
+def previous_one(run, site):
+    p = run.phone
+    open_entry(p, row_of(site, ADA))
+    p.tap(re.compile('^Use the previous password'))
+    unlock(run, 'bring back the previous password')
+    says(run, 'The previous password is back.')
+    has_word(run, site, row_of(site, ADA), 'hand', 'the previous password is back')
+
+
+def delete_one(run, site):
+    p = run.phone
+    open_entry(p, row_of(site, BO))
+    p.tap('Delete')
+    p.see('Delete this password?')
+    time.sleep(1)  # its button ignores a finger for half a second
+    picture(run, 'y-delete', 'the question before a password is deleted', settle=0)
+    p.tap('Cancel')
+    time.sleep(1)
+    run.check(row_of(site, BO) in saved_rows(p), 'Cancel deletes nothing')
+    open_entry(p, row_of(site, BO))
+    p.tap('Delete')
+    p.see('Delete this password?')
+    time.sleep(1)
+    p.tap('Delete')
+    unlock(run, 'delete this password')
+    run.check(p.wait(lambda: saved_rows(p) == [row_of(site, ADA)], 30, 'shorter list'), 'the deleted one is gone and the other stays')
+
+
+def pick_file(p, name):
+    """Picks a file of Download in Android's own picker."""
+    picker = p.wait(lambda: p.front() not in ('', PKG) and p.front(), 25, 'file picker')
+    file = re.compile('^' + re.escape(name))
+    try:
+        p.wait(lambda: p.find(file, package=picker), 8, 'the file')
+    except Failed:
+        p.tap(re.compile('^Show roots$'), package=picker)
+        p.tap(re.compile('^Downloads?$'), package=picker)
+        p.wait(lambda: p.find(file, package=picker), 30, 'the file in Downloads')
+    p.tap(file, package=picker)
+    p.wait(lambda: p.front() == PKG, 25, 'return to Maglev')
+
+
+def import_file(run, source, name, text):
+    """Puts the file on the phone and picks it, up to the look at what is in it."""
+    p, path = run.phone, '/sdcard/Download/' + name
+    put_file(p, path, text)
+    p.sh('am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///storage/emulated/0/Download/' + name)
+    passwords_page(p, 'passwords-import')
+    p.tap(re.compile('^' + source))
+    pick_file(p, name)
+    p.see(re.compile(r'^\d+ passwords? in this file$'), 40)
+    return path
+
+
+def there(p, path):
+    return p.sh('ls %s 2>/dev/null' % path).strip() == path
+
+
+def undo_import(run, body):
+    p = run.phone
+    p.see('Undo the last import?')
+    run.check(p.offered(body, 10), 'the question before the undo says what goes', labels(p.nodes())[:6])
+    time.sleep(1)
+    picture(run, 'y-undo', 'the question before an import is undone', settle=0)
+    p.tap('Undo import')
+    unlock(run, 'undo the last import')
+    says(run, 'Import undone.')
+
+
+def import_chrome(run, site):
+    p = run.phone
+    before = saved_rows(p)
+    run.check(before == [row_of(site, ADA)], 'one password is saved before the import', before)
+    rows = [('Shop', site.base() + '/one', ADA, WORD['differs']), ('Other', site.base(ELSEWHERE) + '/one', EVE, WORD['chrome']),
+            ('Plain', 'http://lane-plain.test/', DOT, WORD['box']), ('App', 'android://c2lnbg==@com.example.lane/', DOT, WORD['box'])]
+    text = 'name,url,username,password,note\n' + ''.join('%s,%s,%s,%s,\n' % r for r in rows)
+    import_file(run, 'Chrome, Edge', 'lane-chrome.csv', text)
+    said = labels(p.nodes())
+    run.check('4 passwords in this file' in said, 'the look at the file counts every row', said[:14])
+    for row, number in (('New', '1'), ('Already in Maglev', '0')):
+        run.check(row in said and said[said.index(row) + 1:said.index(row) + 2] == [number], '%s: %s' % (row, number), said[:14])
+    run.check(saved_rows(p) == before, 'looking at a file saves nothing')
+    path = import_file(run, 'Chrome, Edge', 'lane-chrome.csv', text)
+    picture(run, 'y-import-look', 'what is in a file of Chrome, before anything is added')
+    p.scroll_to(re.compile("^Use the file's$"), PKG)
+    p.tap("Use the file's")
+    p.tap('Import 2 passwords')
+    unlock(run, "replace saved passwords with the file's")
+    run.check(p.offered(re.compile('^2 passwords imported'), 25), 'the import says how many it took')
+    run.check(p.find(re.compile('^Not everything in lane-chrome.csv is in Maglev')), 'and that the file still has something Maglev left out')
+    picture(run, 'y-import-done', 'after an import that left something out: keeping the file comes first')
+    p.tap('Undo import')
+    undo_import(run, re.compile('^1 imported password goes, and 1 replaced one goes back'))
+    run.check(p.wait(lambda: saved_rows(p) == before, 30, 'the list as before'), 'after the undo the list is as before')
+    has_word(run, site, row_of(site, ADA), 'hand', 'and the replaced password is the old one again')
+    run.check(there(p, path), 'the file is left alone')
+    p.sh('rm ' + path)
+
+
+def import_bitwarden(run, site):
+    p = run.phone
+    before = saved_rows(p)
+    text = 'folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp\n' \
+           ',,login,Lane shop,,,0,%s,%s,%s,\n,,note,Lane note,Only words,,0,,,,\n' % (site.base(), CY, WORD['warden'])
+    path = import_file(run, 'Bitwarden', 'lane-warden.csv', text)
+    p.tap('Import 1 password')
+    no_prompt(run, 'an import that replaces nothing needs no unlock')
+    run.check(p.offered(re.compile('^1 password imported'), 25), 'the login of Bitwarden is taken')
+    p.tap('Delete file')
+    said = p.see(re.compile("^(File deleted|Couldn't delete the file)"), 25)
+    gone = not there(p, path)
+    run.check((said.text or said.desc).startswith('File deleted') == gone, 'what Maglev says about the file is true', '%s, and it is %s' % (said.text or said.desc, 'gone' if gone else 'still there'))
+    picture(run, 'y-file', 'after Delete file')
+    if not gone:
+        run.note('the file app of this Android did not let Maglev delete the file')
+        p.sh('rm ' + path)
+    p.tap('Done')
+    row = row_of(site, CY)
+    run.check(row in saved_rows(p), 'the imported account is in the list')
+    has_word(run, site, row, 'warden', 'with the password of the file')
+    p.sh('am force-stop ' + PKG)
+    passwords_page(p)
+    p.scroll_to(re.compile('^Undo the last import'), PKG)
+    p.tap(re.compile('^Undo the last import'))
+    undo_import(run, re.compile('^1 imported password goes'))
+    run.check(p.wait(lambda: saved_rows(p) == before, 30, 'the list as before'), 'the undo works from the Passwords page too, after a restart')
+
+
+def pick_own_folder(p, name):
+    """Picks a folder at the top of the phone's own storage in Android's picker."""
+    picker = p.wait(lambda: p.front() not in ('', PKG) and p.front(), 25, 'folder picker')
+    lane = re.compile('^%s$' % name)
+    try:
+        p.wait(lambda: p.find(lane, package=picker), 8, 'the folder')
+    except Failed:
+        p.tap(re.compile('^Show roots$'), package=picker)
+        own = [p.sh('getprop ro.product.model').strip(), p.sh('settings get global device_name').strip(), 'Internal storage']
+        p.tap(re.compile('^(%s)$' % '|'.join(map(re.escape, filter(None, own)))), package=picker)
+        p.wait(lambda: p.find(lane, package=picker), 30, 'the folder ' + name)
+    p.tap(lane, package=picker)
+    use_folder(p, picker, lane)
+
+
+def export_them(run, site):
+    p, folder = run.phone, 'LaneExport'
+    p.sh('mkdir -p /sdcard/' + folder)
+    passwords_page(p)
+    p.scroll_to(re.compile('^Export passwords'), PKG)
+    p.tap(re.compile('^Export passwords'))
+    p.see('Export passwords?')
+    run.check(p.find(re.compile('^Anyone who opens the file can read every password in it')), 'before an export Maglev warns that anyone can read the file')
+    time.sleep(1)
+    picture(run, 'y-export', 'the warning before an export', settle=0)
+    p.tap('Export')
+    pick_own_folder(p, folder)
+    unlock(run, 'export your passwords')
+    files = p.wait(lambda: p.sh('ls /sdcard/%s/*.csv 2>/dev/null' % folder).split(), 30, 'exported file')
+    time.sleep(2)
+    text = p.adb('exec-out', 'cat', files[0]).decode('utf-8-sig', 'replace')
+    lines = text.splitlines()
+    run.check(len(files) == 1 and len(lines) == 2 and 'url' in lines[0], 'the export is one file with a head and one line for each password', '%d files, %d lines' % (len(files), len(lines)))
+    run.check(site.base() in text and ADA in text and WORD['hand'] in text, 'it has the address, the name and the password')
+    for path in files:
+        p.sh('rm ' + shlex.quote(path))
+
+
+CHARGE = re.compile(r"^(.+ asks to save, not Maglev|Maglev asks to save)\.")
+
+
+def who_is_in_charge(run, site, works):
+    p = run.phone
+    passwords_page(p)
+    run.check(p.see(CHARGE, 40).text.startswith('Maglev asks'), 'without a password app on the phone Maglev is in charge')
+    picture(run, 'y-charge-maglev', 'who saves and fills: Maglev, on a phone without a password app')
+    found = re.findall(r'(?m)^\s*([\w.]+/[\w.$]+)\s*$', p.sh('cmd package query-services --brief -a android.service.autofill.AutofillService'))
+    if not found:
+        raise Skipped("this image has no password app to put in charge. The workflow Password apps brings one and checks the phone's side")
+    p.sh('settings put secure autofill_service ' + shlex.quote(found[0]))
+    try:
+        p.sh('am force-stop ' + PKG)
+        passwords_page(p)
+        said = p.see(CHARGE, 40).text
+        if said.startswith('Maglev asks'):
+            raise Skipped('Android did not take %s as the password app' % found[0])
+        run.check(True, "a phone's password app stays in charge until somebody picks Maglev", said)
+        picture(run, 'y-charge-phone', "who saves and fills: the phone's password app")
+        sign_in_by_hand(run, site, BO, WORD['second'])
+        quiet(run, "with the phone's app in charge Maglev asks nothing")
+        doc = look_at(run, site, '/one')
+        tap_in_page(run, site, doc, 'word')
+        offers(run, 'and offers no names', [])
+        passwords_page(p)
+        p.tap(re.compile(r'^Maglev\. '))
+        p.wait(lambda: p.see(CHARGE).text.startswith('Maglev asks'), 20, 'Maglev in charge')
+        run.check(True, 'a tap puts Maglev in charge')
+        if works:
+            doc = look_at(run, site, '/one')
+            tap_in_page(run, site, doc, 'word')
+            offers(run, 'and then it offers its names again', [ADA])
+    finally:
+        p.sh('settings delete secure autofill_service')
+
+
+def no_screen_lock(run, site, works):
+    p = run.phone
+    rows = saved_rows(p)
+    set_lock(p, False)
+    p.sh('am force-stop ' + PKG)
+    passwords_page(p)
+    run.check(p.offered('No screen lock', 30), 'without a screen lock the page says so')
+    run.check(p.find(re.compile(r'^(1 password was|\d+ passwords were) erased$')), 'and that the passwords are erased', labels(p.nodes())[:10])
+    picture(run, 'y-no-lock', 'the Passwords page after the screen lock was turned off')
+    now = saved_rows(p)
+    run.check(rows and len(now) == len(rows) and all('Password erased' in r for r in now), 'names and addresses stay, marked as erased', now)
+    picture(run, 'y-erased', 'the list after the screen lock was turned off')
+    add_by_hand(run, site.base(ELSEWHERE), EVE, WORD['elsewhere'])
+    run.check(p.offered(re.compile("^Your phone has no screen lock, so Maglev can't keep passwords safe"), 10), 'adding a password is refused with the reason')
+    run.check(saved_rows(p) == now, 'and nothing is saved')
+    site.right[EVE] = WORD['elsewhere']
+    sign_in_by_hand(run, site, EVE, WORD['elsewhere'], ELSEWHERE)
+    quiet(run, 'without a screen lock a sign-in brings no question')
+    set_lock(p, True)
+    p.sh('am force-stop ' + PKG)
+    passwords_page(p)
+    p.see('Who saves and fills', 40)
+    run.check(not p.find('No screen lock'), 'with a new screen lock that line is gone')
+    add_by_hand(run, site.base(ELSEWHERE), EVE, WORD['elsewhere'])
+    row = row_of(site, EVE, ELSEWHERE)
+    run.check(p.wait(lambda: row in saved_rows(p), 30, 'new row'), 'and a password can be saved again')
+    has_word(run, site, row, 'elsewhere', 'which opens with the new screen lock')
+
+
+def seen_from_outside(run, name, text):
+    """A picture of the emulator's own window, which has what a protected screen shows. For the eye only, no check."""
+    with tempfile.TemporaryDirectory() as here:
+        run.phone.adb('emu', 'screenrecord', 'screenshot', here)
+        end = time.monotonic() + 8
+        while time.monotonic() < end and not os.listdir(here):
+            time.sleep(0.5)
+        time.sleep(1)
+        files = os.listdir(here)
+        if not files:
+            return run.note('no picture %s: this emulator takes none from outside' % name)
+        with open(os.path.join(here, files[0]), 'rb') as f:
+            picture(run, name, text, data=f.read())
+
+
 SCENARIOS = {'a': first_run, 'b': pause_kill_resume, 'c': start_over_ignoring_ranges, 'd': keep_both, 'e': reboot_in_the_middle,
              'f': open_folder, 'g': sd_card, 'h': large_text, 'i': browser_media, 'j': private_trackers, 'k': pictures,
              'l': tab_names, 'm': files_list, 'n': links_with_a_space, 'o': five_hundred, 'p': video_pages,
              'q': link_hand_offs, 'r': update_from_old, 's': found_button,
-             't': pages_and_apps, 'u': cookies_and_sign_ins, 'v': continue_after_a_check, 'w': failed_add, 'x': saving_and_filling}
+             't': pages_and_apps, 'u': cookies_and_sign_ins, 'v': continue_after_a_check, 'w': failed_add, 'x': saving_and_filling, 'y': saved_passwords_page}
 # It takes the new build off the phone first, so it runs alone, and only with an old APK.
 ALONE = 'r'
 # Minutes a scenario can take beyond the 14 that are left after --minutes. It has to start that much sooner, or first.
-LONGER = {'o': 24, 's': 10, 't': 4, 'u': 6, 'v': 12, 'x': 20}
+LONGER = {'o': 24, 's': 10, 't': 4, 'u': 6, 'v': 12, 'x': 20, 'y': 20}
 
 
 def in_order(ids):

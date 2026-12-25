@@ -10,7 +10,7 @@ on:
         description: 'CI run id to take the apks artifact from'
         required: true
       scenarios:
-        description: 'Scenarios to run, in this order (a to x, see scripts/device/lane/lane.py). r, the update from 1.7, runs alone and needs old_run_id. i and k bring p, the pages with a video, which always runs last. Start o, 500 files, first or alone.'
+        description: 'Scenarios to run, in this order (a to y, see scripts/device/lane/lane.py). r, the update from 1.7, runs alone and needs old_run_id. i and k bring p, the pages with a video, which always runs last. Start o, 500 files, first or alone.'
         required: false
         default: 'a,b,c'
       old_run_id:
