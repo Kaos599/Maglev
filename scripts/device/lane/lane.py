@@ -1496,12 +1496,19 @@ def card_folder(p):
 
 
 def press_until(p, want, picker, done, tries=4):
-    """Android 11's picker now and then ignores a tap that goes down and up in the same moment: press like a finger, and
-    again until the picker answers. done tells that it did."""
+    """Presses an item of the picker's list until the picker answers. done tells that it did. Android 11's "input" doesn't
+    say that its touch comes from a finger, and the list of the picker ignores such a touch
+    (https://gitlab.e.foundation/e/os/android_frameworks_base/-/commit/a2df5515961191378792f55b6c8c7e08f28e21f6). There
+    the emulator presses its own touchscreen."""
     for n in range(tries):
         node = p.wait(lambda: p.find(want, package=picker), 25, label_of(want) + ' in the picker')
         shot = p.shot('press ' + label_of(want))
-        p.sh('input swipe %d %d %d %d 90' % (node.middle * 2))
+        if p.api == 30:
+            p.adb('emu', 'event', 'mouse', str(node.middle[0]), str(node.middle[1]), '0', '1')
+            time.sleep(0.1)
+            p.adb('emu', 'event', 'mouse', str(node.middle[0]), str(node.middle[1]), '0', '0')
+        else:
+            p.sh('input swipe %d %d %d %d 90' % (node.middle * 2))
         p.step('press %r in the picker, try %d' % (label_of(want), n + 1), screen=shot)
         try:
             return p.wait(done, 8, 'an answer of the picker')
@@ -5741,6 +5748,10 @@ def works_in_pages(run):
     p.see('Who saves and fills', 40)
     said = bool(p.offered('Update Android System WebView', 20 if old else 4))
     if version:
+        if said != old:
+            picture(run, 'y-webview-word', 'the Passwords page when its word about the WebView was wrong', 0)
+            time.sleep(20)
+            run.note('20 s later it %s' % ('asks' if p.offered('Update Android System WebView', 5) else 'still does not ask'))
         run.check(said == old, 'the Passwords page asks for a newer WebView only where it is too old', 'WebView %s, Maglev %s' % (version, 'asks' if said else 'does not ask'))
     else:
         run.note("the version of this image's WebView could not be read, so Maglev's word for it was taken")
@@ -7618,7 +7629,9 @@ def what_it_can(run, site):
     major = int(version.split('.')[0]) if version else None
     since = visit(run, ad_page('/requests'))
     p.wait(lambda: site.results(since, '/requests'), 90, 'result of /requests', every=0.3)
-    site.bridge = site.results(since, '/requests')[-1][3].get('friendOn') != 'no bridge'
+    # An older WebView gets the script from the page's start on, too late to be held to, though it can win the race here.
+    in_page = site.results(since, '/requests')[-1][3].get('friendOn') != 'no bridge'
+    site.bridge = in_page and (major is None or major >= START_SCRIPT)
     run.check(site.bridge or major is not None and major < START_SCRIPT, "Maglev's start script is in the page unless WebView is too old for one", 'WebView %s' % version)
     site.apart = site.bridge and (major is None or major >= SCRIPT_APART)
     if not site.apart:
@@ -8924,6 +8937,13 @@ def both_themes(run, name, text):
         picture(run, '%s-%s' % (name, word), '%s, %s theme' % (text, word), settle=2)
 
 
+def front_tab(p):
+    """The address of the browser's tab in front, as Maglev saved it, or None."""
+    saved = pages_and_tabs(p)
+    active = str(saved['active'][0][0]) if saved['active'] else None
+    return next((tab[1] for tab in saved['tabs'] if str(tab[0]) == active), None)
+
+
 def opens_in_browser(run, site, path):
     """Taps the button under the line. The browser may already hold the pass of the check: then the page comes at once."""
     p, since = run.phone, time.time()
@@ -8931,7 +8951,10 @@ def opens_in_browser(run, site, path):
     p.wait(lambda: site.loaded(since), 60, 'page of %s in the browser' % site.source)
     p.wait(lambda: 'brows' in route_of(p), 30, 'browser in front')
     time.sleep(6)
-    run.check(site.loaded(since)[0] == path, 'Open %s opens %s in the browser' % (site.source, path), site.told(since))
+    # A browser that was open before loads the page of its old tab again, at the same moment: the tab in front tells.
+    front = front_tab(p)
+    run.check(path in site.loaded(since) and front == site.base + path, 'Open %s opens %s in the browser' % (site.source, path),
+              'in front: %s; %s' % (front, site.told(since)))
     run.check(len(site.loaded(since)) <= 2 and not site.asked(since), 'the browser stays on the page of %s' % site.source, site.told(since))
     picture(run, 'af-browser' + ('' if '?' in path else '-settings'), '%s in the browser, a page of the test' % site.source)
 
@@ -8986,7 +9009,11 @@ def check_in_settings(run, sites):
         p.wait(lambda: site.asked(since, True), 60, 'question to %s after its check' % site.source, every=0.3)
         if takes:
             p.wait(lambda: not marked(), 30, 'end of the mark of ' + site.source)
-            run.check(p.offered(re.compile('^%s, priority ' % re.escape(site.source)), 30), 'in Settings: the source is under On once it answered')
+            try:  # On comes after the settings of search, below the edge of the screen
+                row = p.scroll_to(re.compile('^%s, priority ' % re.escape(site.source)), PKG)
+            except Failed:
+                row = None
+            run.check(row, 'in Settings: the source is under On once it answered')
         else:
             p.see(re.compile(re.escape(site.source + STILL_REFUSES)), 60)
             run.check(marked(), 'in Settings: the mark stays while the source refuses')
