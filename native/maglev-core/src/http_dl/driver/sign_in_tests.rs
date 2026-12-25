@@ -2,7 +2,6 @@
 //! speaks plain http, so the password is made with `SignIn::any_scheme`; the address rules are tested in
 //! `http_dl/sign_in_tests.rs`.
 
-use super::sign_in::SignedIn;
 use super::*;
 use crate::http_dl::sign_in::Asking;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};

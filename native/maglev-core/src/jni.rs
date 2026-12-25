@@ -1174,6 +1174,21 @@ pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeDownloadSignInAsk
     reply(&mut env, &out)
 }
 
+/// The same for a link that isn't a download yet (Add a link).
+#[no_mangle]
+pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeLinkSignInAsking(
+    mut env: JNIEnv,
+    _class: JClass,
+    url: JString,
+    options_json: JString,
+) -> jstring {
+    let out = match (read_str(&mut env, &url), read_str(&mut env, &options_json)) {
+        (Some(u), Some(o)) => guarded(|| with_engine(|e| result_envelope(e.link_sign_in_asking(&u, &o)))),
+        _ => bad_argument(),
+    };
+    reply(&mut env, &out)
+}
+
 /// Answers it once. `password` is UTF-8 bytes, so that Kotlin can wipe its own copy.
 #[no_mangle]
 pub extern "system" fn Java_com_maglev_engine_NativeCore_nativeDownloadSignIn(

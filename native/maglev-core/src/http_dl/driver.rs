@@ -112,6 +112,7 @@ pub use manager::set_kept_links;
 mod dispatch;
 mod actions;
 mod sign_in;
+pub use sign_in::SignedIn;
 mod duplicates;
 mod publication;
 mod govern;

@@ -3,33 +3,72 @@
 //! Kotlin asks who wants to know (`sign_in_asking`), the person taps a saved name of exactly that address and unlocks,
 //! and Kotlin hands the password over once (`sign_in`). It is tried with one small request first. Only when the site
 //! takes it does the download get it, in memory (`Live::sign_in`). States: `specs/link-downloads/SignIn.tla`.
+//!
+//! Add a link has no download yet when the site asks. It names the address by link (`link_sign_in_asking`), adds the
+//! download after the tap, and goes on as above once that download waits.
 
 use super::*;
 use crate::http_dl::sign_in::{asking, Asking};
 
 const NOT_WAITING: &str = "This download doesn't wait for a sign-in";
+/// How long a download that was just added may take to find out that its site asks.
+const FIRST_CHECK: Duration = Duration::from_secs(30);
+
+/// The site took the password. `private`: the download came from private browsing, so nothing about it is written down.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct SignedIn {
+    pub private: bool,
+}
+
+/// Who asks at `url`, after any redirect. One small request without a password.
+async fn who_asks(client: &Client, url: &str, hdrs: &LinkHeaders) -> Result<Option<Asking>, EngineError> {
+    let first = hdrs.apply(client.get(url).header(ACCEPT_ENCODING, "identity").header(RANGE, "bytes=0-0"), url);
+    let resp = send_following(client, first, &hdrs.picker(url)).await.map_err(|_| probe_error(ProbeFail::Net))?;
+    Ok(if resp.status().as_u16() == 401 { asking(resp.url(), resp.headers()) } else { None })
+}
 
 impl Downloads {
     /// Which address and area ask for the sign-in. Asked anew each time, so nothing about it is stored. `None` when a
     /// saved password can't answer: a plain http address, another kind of sign-in, or a site that doesn't ask any more.
     pub async fn sign_in_asking(&self, id: &str) -> Result<Option<Asking>, EngineError> {
+        let end = Instant::now() + FIRST_CHECK;
+        while self.state_of(id) == Some(State::Resolving) && Instant::now() < end {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
         let (url, hdrs) = self.waits_for_sign_in(id)?;
         let client = self.sign_in_client(id).await?;
-        let first = hdrs.apply(client.get(&url).header(ACCEPT_ENCODING, "identity").header(RANGE, "bytes=0-0"), &url);
-        let resp = send_following(&client, first, &hdrs.picker(&url)).await.map_err(|_| probe_error(ProbeFail::Net))?;
-        Ok(if resp.status().as_u16() == 401 { asking(resp.url(), resp.headers()) } else { None })
+        who_asks(&client, &url, &hdrs).await
+    }
+
+    /// The same for a link that isn't a download yet, with the options of its `probe_url`. A share link has a sign-in of
+    /// its own, and a user name inside the link stays out of the question.
+    pub async fn link_sign_in_asking(&self, url: &str, options_json: &str) -> Result<Option<Asking>, EngineError> {
+        let opts = parse_options(options_json)?;
+        let (clean, _) = parse_http_url(url)?;
+        if share_link::recognise(clean.as_str()).is_some() {
+            return Ok(None);
+        }
+        if self.network_blocked() {
+            return Err(EngineError::new(ErrorCode::Blocked, BLOCKED_MSG));
+        }
+        let (client, _) = self.scoped_client(clean.as_str(), opts.allow_lan).await?;
+        who_asks(&client, clean.as_str(), &LinkHeaders::from_options(&opts.headers.unwrap_or_default())).await
     }
 
     /// Tries the password and goes on with the download. A refused one is `AUTH_REQUIRED`: nothing has changed then, and
     /// nothing of it is kept.
-    pub async fn sign_in(self: &Arc<Self>, id: &str, at: &Asking, username: &str, password: &str) -> Result<(), EngineError> {
-        let (url, mut hdrs) = self.waits_for_sign_in(id)?;
+    pub async fn sign_in(self: &Arc<Self>, id: &str, at: &Asking, username: &str, password: &str) -> Result<SignedIn, EngineError> {
+        self.waits_for_sign_in(id)?;
         let client = self.sign_in_client(id).await?;
         let sign_in = SignIn::new(&client, at, username, password)
-            .map(Arc::new)
             .ok_or_else(|| EngineError::new(ErrorCode::InvalidArgument, "A saved password needs an https address"))?;
+        self.sign_in_with(id, &client, Arc::new(sign_in)).await
+    }
+
+    pub(super) async fn sign_in_with(self: &Arc<Self>, id: &str, client: &Client, sign_in: Arc<SignIn>) -> Result<SignedIn, EngineError> {
+        let (url, mut hdrs) = self.waits_for_sign_in(id)?;
         hdrs.sign_in = Some(sign_in.clone());
-        let reply = probe_request(&client, &url, None, &hdrs).await.map_err(probe_error)?;
+        let reply = probe_request(client, &url, None, &hdrs).await.map_err(probe_error)?;
 
         // Where the download stopped may still be on its way to the disk. Everything below goes by that record.
         let (me, of) = (self.clone(), id.to_string());
@@ -38,11 +77,12 @@ impl Downloads {
         // The password and the step in one lock, and only while the download still waits with this link: it can have been
         // removed, or given another link, while the site checked the password.
         let _start = self.start_lock.lock();
-        let (mut waited, mut same, mut held, mut refused) = (false, false, false, None);
+        let (mut waited, mut same, mut held, mut private, mut refused) = (false, false, false, false, None);
         self.dispatch_if(id, None, None, |rec, live| {
             if rec.state != State::NeedsLink || rec.url != url {
                 return None;
             }
+            private = rec.stats.as_ref().is_some_and(|s| s.no_site);
             same = link_matches(rec.size, rec.validator.as_deref(), &reply.info);
             if same {
                 // As for a new link: a part nothing can be told about is never continued.
@@ -83,7 +123,7 @@ impl Downloads {
         self.hold_after_link(id, held);
         drop(_start);
         self.pump();
-        Ok(())
+        Ok(SignedIn { private })
     }
 
     /// The link and headers of a download whose site answered 401. A stream and a share link have a sign-in of their own.
