@@ -333,11 +333,16 @@ internal object StreamPieces {
 
     /**
      * Each number in the name as a pair: the address with that number blanked, and the number. Two pieces of one stream
-     * share the first and count on in the second, while 720.mp4 and 1080.mp4 don't.
+     * share the first and count on in the second, while 720.mp4 and 1080.mp4 don't. A .ts file is mostly a piece, so
+     * there the numbers of its folders count too: some servers give every piece one name in a folder of its own. Any
+     * other file in such folders can be an episode.
      */
-    private fun runs(place: Place, ext: String?): List<Pair<String, Long>> = digits.findAll(place.stem).take(MAX_RUNS).mapNotNull { m ->
-        m.value.toLongOrNull()?.let { "${place.origin}${place.dir}${place.stem.replaceRange(m.range, "#")}.$ext" to it }
-    }.toList()
+    private fun runs(place: Place, ext: String?): List<Pair<String, Long>> {
+        val names = digits.findAll(place.stem).take(MAX_RUNS).map { m -> m.value to place.dir + place.stem.replaceRange(m.range, "#") }.toList()
+        val folders = if (ext != "ts") emptyList<Pair<String, String>>()
+            else digits.findAll(place.dir).toList().takeLast(MAX_RUNS).map { m -> m.value to place.dir.replaceRange(m.range, "#") + place.stem }
+        return (names + folders).mapNotNull { (number, path) -> number.toLongOrNull()?.let { "${place.origin}$path.$ext" to it } }
+    }
 
     private fun claims(stream: FoundItem, at: Place, file: FoundItem, below: Place): Boolean {
         val asked = file.asked ?: return false

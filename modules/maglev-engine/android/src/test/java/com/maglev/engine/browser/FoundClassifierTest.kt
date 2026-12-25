@@ -600,6 +600,14 @@ class FoundClassifierTest {
         assertNotNull("a plain name is no segment", net("https://files.test/tv/match.ts", hls = true))
         assertEquals(setOf("clip.m4s"), listed(listOf(request("https://files.test/tv/clip.m4s", 3)), true))
         assertEquals(setOf("master.m3u8", "clip.m4s"), listed(listOf(playlist("master.m3u8", 1), request("https://cdn.test/v/clip.m4s", 3)), true))
+        val folders = (1..4).map { n -> request("https://r1.test/sq/$n/file/seg.ts", 5L + n) }
+        for (each in listOf(true, false)) {
+            assertEquals("one name in folders that count on", setOf("master.m3u8"), listed(listOf(playlist("master.m3u8", 5)) + folders, each))
+        }
+        val apart = listOf(request("https://r1.test/2021/match.ts", 6), request("https://r1.test/2024/match.ts", 7))
+        assertEquals("folders that don't count on", setOf("master.m3u8") + apart.map { x -> x.name }, listed(listOf(playlist("master.m3u8", 5)) + apart, true))
+        val films = listOf(request("https://cdn.test/v/1/film.mp4", 6), request("https://cdn.test/v/2/film.mp4", 7))
+        assertEquals("only .ts goes by its folder", 3, shown(listOf(playlist("master.m3u8", 5)) + films, true).size)
         val pieces = listOf(request("https://s1.test/x/12.ts", 6), request("https://s1.test/x/13.ts", 7))
         assertEquals("segments from another server", setOf("master.m3u8"), listed(pieces + playlist("master.m3u8", 5), true))
     }
