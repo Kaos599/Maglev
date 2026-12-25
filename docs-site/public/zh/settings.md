@@ -162,7 +162,7 @@ _Maglev for Android 全部 39 个设置界面与 245 个选项的完整索引，
 | uBlock Origin quick fixes | Built in | 为被其他列表破坏的网站应用当天修复。默认：开启。 |
 | Adblock Warning Removal List | Built in | 关闭某些网站显示的“请关闭广告拦截器”遮挡层。默认：开启。 |
 | Maglev fixes | Built in | 捕捉其他列表遗漏的登录弹窗和“在应用中打开”横幅。默认：开启。 |
-| HaGeZi Pro: trackers and telemetry | Built in | 拦截 DNS 拦截器能捕捉的跟踪、遥测和广告服务器。默认：开启。 |
+| HaGeZi Pro: trackers and telemetry | Built in | 拦截 DNS 拦截器能捕捉的跟踪、遥测和广告服务器。默认：关闭。如果你希望在内置列表之外获得额外覆盖，可开启。 |
 | StevenBlack hosts | Built in | 添加一份大型的广告和恶意软件地址 hosts 列表。默认：关闭。如果你希望在内置列表之外获得额外覆盖，可开启。 |
 | Malware | Malware | uBlock Origin 列表中的恶意软件分组，用于传播诈骗、网络钓鱼和恶意下载的网站。 |
 | Multipurpose | Multipurpose | 拦截广告和跟踪服务器的通用 hosts 列表分组。 |

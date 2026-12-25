@@ -162,7 +162,7 @@ Maglevの**Settings**タブ上部にある検索ボックスを使うと、任�
 | uBlock Origin quick fixes | Built in | ほかのリストで壊れたサイトに当日中の修正を適用します。デフォルト：オン。 |
 | Adblock Warning Removal List | Built in | 一部のサイトが表示する「広告ブロッカーをオフにしてください」の壁を消します。デフォルト：オン。 |
 | Maglev fixes | Built in | ほかのリストが見逃すサインインポップアップや「アプリで開く」バナーを捕捉します。デフォルト：オン。 |
-| HaGeZi Pro: trackers and telemetry | Built in | DNSブロッカーが捕捉する追跡、テレメトリ、広告サーバーをブロックします。デフォルト：オン。 |
+| HaGeZi Pro: trackers and telemetry | Built in | DNSブロッカーが捕捉する追跡、テレメトリ、広告サーバーをブロックします。デフォルト：オフ。組み込みリストを超えた範囲が必要な場合にオンにします。 |
 | StevenBlack hosts | Built in | 広告とマルウェアのアドレスを含む大規模なhostsリストを追加します。デフォルト：オフ。組み込みリストを超えた範囲が必要な場合にオンにします。 |
 | Malware | Malware | uBlock OriginリストのMalwareグループで、詐欺、フィッシング、悪意あるダウンロードを広めるサイト向けです。 |
 | Multipurpose | Multipurpose | 広告と追跡サーバーをブロックする汎用hostsリストのMultipurposeグループ。 |

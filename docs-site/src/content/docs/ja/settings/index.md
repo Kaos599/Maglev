@@ -191,7 +191,7 @@ Maglevの**Settings**タブ上部にある検索ボックスを使うと、任�
 | <span id="setting-browser-list-ubo-quick-fixes">uBlock Origin quick fixes</span> | Built in | ほかのリストで壊れたサイトに当日中の修正を適用します。デフォルト：オン。 |
 | <span id="setting-browser-list-anti-adblock">Adblock Warning Removal List</span> | Built in | 一部のサイトが表示する「広告ブロッカーをオフにしてください」の壁を消します。デフォルト：オン。 |
 | <span id="setting-browser-list-maglev-fixes">Maglev fixes</span> | Built in | ほかのリストが見逃すサインインポップアップや「アプリで開く」バナーを捕捉します。デフォルト：オン。 |
-| <span id="setting-browser-list-hagezi-pro">HaGeZi Pro: trackers and telemetry</span> | Built in | DNSブロッカーが捕捉する追跡、テレメトリ、広告サーバーをブロックします。デフォルト：オン。 |
+| <span id="setting-browser-list-hagezi-pro">HaGeZi Pro: trackers and telemetry</span> | Built in | DNSブロッカーが捕捉する追跡、テレメトリ、広告サーバーをブロックします。デフォルト：オフ。組み込みリストを超えた範囲が必要な場合にオンにします。 |
 | <span id="setting-browser-list-stevenblack">StevenBlack hosts</span> | Built in | 広告とマルウェアのアドレスを含む大規模なhostsリストを追加します。デフォルト：オフ。組み込みリストを超えた範囲が必要な場合にオンにします。 |
 | <span id="setting-browser-group-malware">Malware</span> | Malware | uBlock OriginリストのMalwareグループで、詐欺、フィッシング、悪意あるダウンロードを広めるサイト向けです。 |
 | <span id="setting-browser-group-multipurpose">Multipurpose</span> | Multipurpose | 広告と追跡サーバーをブロックする汎用hostsリストのMultipurposeグループ。 |

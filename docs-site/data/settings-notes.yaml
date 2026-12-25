@@ -261,7 +261,8 @@ browser-list-easyprivacy:
   default: On
 browser-list-hagezi-pro:
   summary: Blocks tracking, telemetry and ad servers that DNS blockers catch.
-  default: On
+  default: Off
+  when: Turn it on if you want extra DNS-level tracking coverage beyond the built-in lists.
 browser-list-maglev-fixes:
   summary: Catches sign-in pop-ups and open-in-app banners that other lists miss.
   default: On

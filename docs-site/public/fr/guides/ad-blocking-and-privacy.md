@@ -8,7 +8,7 @@ Le navigateur de Maglev bloque les publicités, les traqueurs et les fenêtres s
 
 Le blocage des publicités est activé par défaut. Ouvrez **Réglages → Navigateur → Listes de filtres** pour voir ce qui est activé :
 
-- Les listes **intégrées** telles qu’EasyList, EasyPrivacy, les filtres uBlock Origin, la protection contre les logiciels malveillants, les correctifs unbreak, les correctifs Maglev et la liste de traqueurs et télémétrie de HaGeZi.
+- Les listes **intégrées** telles qu’EasyList, EasyPrivacy, les filtres uBlock Origin, la protection contre les logiciels malveillants, les correctifs unbreak et les correctifs Maglev.
 - Des groupes pour **Logiciels malveillants**, **Polyvalents**, **Nuisances** et **Régions**. Une liste que vous activez est alors téléchargée sur votre téléphone.
 - **Ajouter une adresse de liste** pour une liste que vous avez trouvée vous-même, et **Mettre à jour maintenant** pour tout actualiser.
 

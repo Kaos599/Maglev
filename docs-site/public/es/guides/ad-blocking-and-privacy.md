@@ -8,7 +8,7 @@ El navegador de Maglev bloquea anuncios, rastreadores y ventanas emergentes con 
 
 El bloqueo de anuncios está activado de forma predeterminada. Abre **Ajustes → Navegador → Listas de filtros** para ver qué está activo:
 
-- Listas **Integradas** como EasyList, EasyPrivacy, filtros de uBlock Origin, protección contra software malicioso, correcciones de sitios, correcciones de Maglev y la lista de rastreadores y telemetría de HaGeZi.
+- Listas **Integradas** como EasyList, EasyPrivacy, filtros de uBlock Origin, protección contra software malicioso, correcciones de sitios y correcciones de Maglev.
 - Grupos para **Software malicioso**, **Multiuso**, **Molestias** y **Regiones**. Una lista que activas se descarga en tu teléfono en ese momento.
 - **Añadir dirección de lista** para una lista que hayas encontrado por tu cuenta, y **Actualizar ahora** para renovarlo todo.
 

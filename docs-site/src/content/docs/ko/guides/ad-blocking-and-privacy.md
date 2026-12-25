@@ -11,7 +11,7 @@ Maglev의 브라우저는 Brave의 차단 엔진(adblock-rust)과 uBlock Origin�
 
 광고 차단은 기본으로 켜져 있습니다. **Settings → Browser → Filter lists**를 열어 무엇이 켜져 있는지 확인하세요:
 
-- EasyList, EasyPrivacy, uBlock Origin 필터, badware protection, unbreak fixes, Maglev fixes, HaGeZi의 추적기 및 텔레메트리 목록 같은 **Built in** 목록.
+- EasyList, EasyPrivacy, uBlock Origin 필터, badware protection, unbreak fixes, Maglev fixes 같은 **Built in** 목록.
 - **Malware**, **Multipurpose**, **Annoyances**, **Regions** 그룹. 켠 목록은 그때 휴대폰으로 다운로드됩니다.
 - 직접 찾은 목록을 추가하는 **Add list address**와 모든 목록을 새로 고치는 **Update now**.
 
