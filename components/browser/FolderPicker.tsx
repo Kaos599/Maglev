@@ -47,7 +47,13 @@ export function FolderPicker({ selected, onPick, pending }: {
   return (
     <View>
       {['', ...folders].map((f) => (
-        <ListRow key={f} icon={f ? 'folder' : 'bookmark'} title={f || c.none} selected={selected === f} onPress={() => onPick(f)} />
+        <ListRow key={f} icon={f ? 'folder' : 'bookmark'} title={f || c.none} selected={selected === f} onPress={() => {
+          // A tap on a folder replaces a name that was only typed.
+          setAdding(false);
+          setName('');
+          setError(undefined);
+          onPick(f);
+        }} />
       ))}
       {adding ? (
         <View style={styles.adding}>
