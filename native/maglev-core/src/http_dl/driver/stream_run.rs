@@ -299,6 +299,34 @@ impl Window {
     }
 }
 
+/// The key of the segment next to write. Beside open segments this may be one request more than the server takes, so
+/// after a refusal it is asked for again with one of them less, until it is the only one.
+async fn fetch_key(
+    ctx: &ReqCtx,
+    uri: &str,
+    window: &mut Window,
+    room: &mut Room,
+    budget: &stream::ByteBudget,
+) -> Result<[u8; 16], TrackEnd> {
+    loop {
+        let asked = Instant::now();
+        match fetch::fetch_vec(ctx, uri, None, 64).await {
+            Ok(v) => {
+                return <[u8; 16]>::try_from(v)
+                    .map_err(|_| TrackEnd::Fatal(Event::StreamRefused(DlError::StreamUnsupported)));
+            }
+            Err(FetchFail::Status(s @ (429 | 503), ra)) => {
+                let open = window.open_wifi();
+                if room.refused(open, asked, ra, Instant::now()) || open == 0 {
+                    return Err(TrackEnd::Status(s, ra));
+                }
+                window.make_way(room, budget).await;
+            }
+            Err(f) => return Err(end_of_fail(f)),
+        }
+    }
+}
+
 /// How long the segments behind the next one to write may have held it up, when it got no byte for `quiet`. Not at all
 /// when that one comes over mobile data: the requests over Wi-Fi don't use its link, and ending them helps nobody.
 fn held_up(window: &Window, quiet: Duration) -> Duration {
@@ -1456,27 +1484,12 @@ impl Downloads {
                     let cached = keys.get(&k.uri).copied();
                     let key = match cached {
                         Some(v) => v,
-                        None => loop {
-                            let asked = Instant::now();
-                            match fetch::fetch_vec(c.ctx, &k.uri, None, 64).await {
-                                Ok(v) if v.len() == 16 => {
-                                    let mut a = [0u8; 16];
-                                    a.copy_from_slice(&v);
-                                    keys.insert(k.uri.clone(), a);
-                                    break a;
-                                }
-                                Ok(_) => return TrackEnd::Fatal(Event::StreamRefused(DlError::StreamUnsupported)),
-                                // Beside open segments this may be one request more than the server takes, so it is asked
-                                // for again with one of them less, until it is the only one.
-                                Err(FetchFail::Status(s @ (429 | 503), ra)) => {
-                                    let open = window.open_wifi();
-                                    if room.refused(open, asked, ra, Instant::now()) || open == 0 {
-                                        return TrackEnd::Status(s, ra);
-                                    }
-                                    window.make_way(room, budget).await;
-                                }
-                                Err(f) => return end_of_fail(f),
+                        None => match fetch_key(c.ctx, &k.uri, window, room, budget).await {
+                            Ok(v) => {
+                                keys.insert(k.uri.clone(), v);
+                                v
                             }
+                            Err(end) => return end,
                         },
                     };
                     match tokio::task::block_in_place(|| fetch::decrypt_aes128_cbc(&key, &k.iv, &bytes)) {
@@ -1666,6 +1679,104 @@ mod tests {
         assert!(room.one_more(1, true, t0 + Duration::from_secs(660)));
         drop(w);
         rt.shutdown_background();
+    }
+
+    /// The server refuses later requests with ten minutes while it serves the segment next to write, and then that one
+    /// goes silent. It was served after the refusals, so a refusal of its own counts alone. Without a byte it was not.
+    #[test]
+    fn a_request_that_brought_bytes_and_then_stalled_ends_the_wait_of_older_refusals() {
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+        for (got, rests) in [(10, false), (0, true)] {
+            let open = rt.spawn(std::future::pending::<Fetched>());
+            let front = Flight { seq: 0, handle: Some(open), weight: 1, mobile: false, result: None, lane: 0, asked: Instant::now() };
+            let mut w = Window(VecDeque::from([front]));
+            let (budget, mut room, t0) = (stream::ByteBudget::new(1024), Room::new(4), Instant::now());
+            budget.open(0, None);
+            budget.came(0, got);
+            room.refused(1, t0, Some(Duration::from_secs(600)), t0);
+            rt.block_on(w.give_back(0, &budget, &mut room));
+            assert_eq!(room.rest_left(Instant::now()).is_some(), rests, "{got} bytes came");
+        }
+        rt.shutdown_background();
+    }
+
+    /// The server refused the stream over Wi-Fi with ten minutes while the segment next to write came over mobile data,
+    /// and that one stalled. The next run asks nothing over Wi-Fi before the ten minutes are over.
+    #[test]
+    fn a_new_run_of_a_track_waits_out_the_last_ones_refusal() {
+        let (rt, dir, d, file) = super::super::tests::gap_download("stream_rest");
+        let Ok(ctx) = d.req_ctx("dl_a") else { panic!("no request context") };
+        // Nothing listens there: a request would end the run in another way.
+        let items = (0..3).map(|n| stream::Segment::plain(format!("http://127.0.0.1:1/{n}.ts"))).collect();
+        let tracks = [TrackPlan { role: crate::http_dl::stream::TrackRole::Main, items, fmp4: false }];
+        let c = StreamCtx { id: "dl_a", ctx: &ctx, folder: &dir, name: "a.bin", url: "http://127.0.0.1:1/index.m3u8", est: None, tracks: &tracks };
+        let mut runs = vec![TrackRun { file: Arc::new(file), done: 0, bytes: 0, last_len: 0 }];
+        let (budget, mut room, t0) = (Arc::new(stream::ByteBudget::new(1024)), Room::new(4), Instant::now());
+        assert!(room.refused(0, t0, Some(Duration::from_secs(600)), t0));
+        let (mut keys, mut clock, mut boost, mut window) = (HashMap::new(), StallClock::new(t0), None, Window(VecDeque::new()));
+        let end = rt.block_on(d.run_track(&c, 0, &mut runs, &mut keys, &mut clock, &mut boost, 4, &mut window, &budget, &mut room));
+        assert!(matches!(end, TrackEnd::Status(429, Some(left)) if left > Duration::from_secs(500)), "it asked the server");
+        drop(window);
+        rt.shutdown_background();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A mobile segment that arrives takes nothing off what the Wi-Fi server counts, so the key isn't asked for again
+    /// before a Wi-Fi request has ended.
+    #[test]
+    fn a_segment_over_mobile_data_that_arrives_makes_no_way_for_a_key() {
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+        let mobile = rt.spawn(async { Ok(vec![7u8; 3]) as Fetched });
+        while !mobile.is_finished() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let wifi = rt.spawn(async {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            Ok(vec![7u8; 3]) as Fetched
+        });
+        let flight = |seq, mobile, handle| Flight { seq, handle: Some(handle), weight: 1, mobile, result: None, lane: 0, asked: Instant::now() };
+        let mut w = Window(VecDeque::from([flight(1, true, mobile), flight(2, false, wifi)]));
+        let (budget, mut room) = (stream::ByteBudget::new(1024), Room::new(4));
+        rt.block_on(w.make_way(&mut room, &budget));
+        assert_eq!(w.open_wifi(), 0, "as many Wi-Fi requests as before");
+        assert!(w.0.iter().all(|f| f.arrived() == Some(3)), "nothing that arrived is lost");
+        drop(w);
+        rt.shutdown_background();
+    }
+
+    /// A key is refused with ten minutes beside an open request, and then given: the server serves the stream, so the
+    /// ten minutes don't count for a later refusal.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_key_that_comes_ends_the_wait_of_older_refusals() {
+        let d = dir("hls-key-served");
+        let (port, stats) = serve_hls(false).await;
+        stats.refuse_key.store(1, Ordering::SeqCst);
+        let m = Downloads::build(tokio::runtime::Handle::current(), None, &d, &d, None, vec![]);
+        let url = format!("http://127.0.0.1:{port}/key");
+        let Ok((client, _)) = m.scoped_client(&url, false).await else { panic!("no client") };
+        let ctx = ReqCtx {
+            client,
+            user_agent: None,
+            referer: None,
+            origin: None,
+            cookie: None,
+            host_cookies: Vec::new(),
+            auth: None,
+            origin_host: "127.0.0.1".into(),
+        };
+        // The open request ends without a byte, so only the key says that the server serves the stream.
+        let open = tokio::spawn(async {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            Err(FetchFail::Short) as Fetched
+        });
+        let behind = Flight { seq: 1, handle: Some(open), weight: 1, mobile: false, result: None, lane: 0, asked: Instant::now() };
+        let mut w = Window(VecDeque::from([behind]));
+        let (budget, mut room) = (stream::ByteBudget::new(1024), Room::new(4));
+        let key = fetch_key(&ctx, &url, &mut w, &mut room, &budget).await;
+        assert!(matches!(key, Ok(k) if k == PIECE_KEY));
+        assert_eq!(stats.refused.load(Ordering::SeqCst), 1, "the key was not refused");
+        assert_eq!(room.rest_left(Instant::now()), None, "the refusal still counts");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
