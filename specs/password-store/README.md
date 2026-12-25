@@ -2,7 +2,7 @@
 
 Maglev's own saved passwords for its browser: what is in the file, what a save, an edit, an import, an undo and a clear do to it, and when a password may be opened. The code is `modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/passwords/`. What JavaScript may ask is in [engine-boundary.md](../../handbook/engine-boundary.md#saved-passwords-browserpasswords). Seeing a sign-in and filling one in are in [password-capture](../password-capture/).
 
-`PasswordStore.tla` follows the rows through every order of writes. `PasswordKeys.tla` follows the key, the screen lock and the unlock.
+`PasswordStore.tla` follows the rows through every order of writes. `PasswordKeys.tla` follows the key, the screen lock and the unlock. `LostKey.tla` follows what Android says about a key that went with the screen lock.
 
 ```bash
 node scripts/check-models.js specs/password-store
@@ -23,6 +23,9 @@ node scripts/check-models.js specs/password-store
 | `FillAsks` | Nothing is filled before Maglev itself asked. Unlocking the phone doesn't count. |
 | `SavedOpens` | A password that was just saved can be opened again, also after an older key was lost. |
 | `KeyAlive` | A row that isn't marked as lost has a working key and a screen lock. |
+| `ErasedStays` | What Android once called gone for good stays marked as erased, also when Android is less plain about it later. |
+| `NeverCosts` | A password whose key still works is never given up, whatever the Keystore answers for a moment. |
+| `SavesAgain` | With a screen lock and a Keystore that works, a password can always be saved, whatever became of the old key. |
 
 ## Actions and code
 
@@ -44,6 +47,7 @@ node scripts/check-models.js specs/password-store
 | `AskToFill`, `Fill`, `FiveMinutes`, `CloseMaglev` | `UnlockSession`, `PasswordDesk.unlockToFill` (inside `fill` and `openForSignIn`), `PasswordDesk.closed` |
 | `FillElsewhere` | `PasswordDesk.fill` for another address: `unlockEach`, never the five minutes |
 | `Show` | `PasswordDesk.unlockEach` |
+| `KeystoreFails`, `KeystoreWorksAgain`, `SetLock` | Nothing: Android and the person do this. |
 
 Each row is one lock (`PasswordVault`) and one write of the whole file: a temporary file, a sync, a rename.
 
@@ -65,6 +69,10 @@ Each row is one lock (`PasswordVault`) and one write of the whole file: a tempor
 | `FiveMinutesShows.cfg` | The five minutes also open the entry page. | `ShowAsks` breaks: hand the phone over and the password can be read. |
 | `FiveMinutesElsewhere.cfg` | The five minutes also fill in on another address, after the question. | `ShowAsks` breaks: whoever has the phone fills any saved password in on a page of their own and reads it there. |
 | `KeepsDeadKey.cfg` | Saving goes on with the public half of a lost key. | `SavedOpens` breaks: the new password can never be read. |
+| `LostKey.cfg` | A plain "gone for good" is written in the file. An answer that a passing failure gives too is only shown. A key with no clear answer is left alone, and the save makes a new one next to it. | All rules hold. |
+| `AsksEveryTime.cfg` | Nothing is written down: Android is asked at every look. | `ErasedStays` breaks: turn the lock off, look, turn it on, look. Android 8.1 is no longer plain about the key, and the row looks saved again. |
+| `TrustsVague.cfg` | The vague answer is written down too. | `NeverCosts` breaks: one failure of the Keystore at the wrong moment and a good password is gone. |
+| `WaitsForAnswer.cfg` | A save waits until the old key gives a clear answer. | `SavesAgain` breaks: on Android 8.1 that answer never comes, so nothing can be saved any more. |
 
 ## How it is kept
 
@@ -87,9 +95,28 @@ Each row is one lock (`PasswordVault`) and one write of the whole file: a tempor
 | The prompt needs the `USE_BIOMETRIC` permission. It is granted at install and asks nothing. | [BiometricPrompt.authenticate](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-16.0.0_r1/core/java/android/hardware/biometrics/BiometricPrompt.java), [USE_BIOMETRIC](https://developer.android.com/reference/android/Manifest.permission#USE_BIOMETRIC) |
 | RSA with OAEP: the second digest has to be SHA-1 in the Keystore of older phones, whatever the first one is. | [AndroidKeyStoreRSACipherSpi, Android 7](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-7.0.0_r1/keystore/java/android/security/keystore/AndroidKeyStoreRSACipherSpi.java) |
 | "Not unlocked" and "lost for good" are two exceptions, and a missing key counts as lost on Android 12 and later. | [KeyStoreCryptoOperationUtils](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-16.0.0_r1/keystore/java/android/security/keystore2/KeyStoreCryptoOperationUtils.java) |
-| Android 8 to 11 keep a key that the turned-off lock has lost, and with a new lock `getKey` fails on it: "Key blob corrupted" on 8 and 9, an `UnrecoverableKeyException` with no cause, "User changed or deleted their auth credentials", on 10 and 11. | [KeyStore::resetUser, Android 10](https://android.googlesource.com/platform/system/security/+/refs/heads/android10-release/keystore/KeyStore.cpp), [getKeyStoreException, Android 8.1](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/oreo-mr1-release/keystore/java/android/security/KeyStore.java), [engineGetKey, Android 10](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/android10-release/keystore/java/android/security/keystore/AndroidKeyStoreSpi.java) |
+| What becomes of a password key when the screen lock goes differs a lot, see [below](#a-key-after-the-screen-lock-was-turned-off). | The table there |
 | Which password app is set: its name from Android 9, only "on" on Android 8. | [getAutofillServiceComponentName](https://developer.android.com/reference/android/view/autofill/AutofillManager#getAutofillServiceComponentName()), [isEnabled](https://developer.android.com/reference/android/view/autofill/AutofillManager#isEnabled()) |
 | A copied password gets the "sensitive" mark. | [EXTRA_IS_SENSITIVE](https://developer.android.com/reference/android/content/ClipDescription#EXTRA_IS_SENSITIVE) |
+
+### A key after the screen lock was turned off
+
+What `getKey` and the first use of the key answer. Android 8 to 11 seal the key once more with a secret of the lock, keep it when the lock goes and throw the secret away.
+
+| Android | No lock | A new lock | Sources |
+|---|---|---|---|
+| 7.0, 7.1 | `KeyPermanentlyInvalidatedException` on first use | the same | [KeyStore::resetUser](https://android.googlesource.com/platform/system/security/+/refs/tags/android-7.0.0_r1/keystore/keystore.cpp), [getInvalidKeyException](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-7.1.2_r1/keystore/java/android/security/KeyStore.java) |
+| 8.0 | `UnrecoverableKeyException`, cause "User authentication required" | cause "Key blob corrupted" | [Blob::readBlob](https://android.googlesource.com/platform/system/security/+/refs/tags/android-8.0.0_r1/keystore/blob.cpp) |
+| 8.1 | cause "Keystore not initialized" | cause "System error" | [AES_gcm_decrypt](https://android.googlesource.com/platform/system/security/+/refs/tags/android-8.1.0_r1/keystore/blob.cpp), [getKeyCharacteristics](https://android.googlesource.com/platform/system/security/+/refs/tags/android-8.1.0_r1/keystore/key_store_service.cpp), [the texts](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-8.1.0_r1/keystore/java/android/security/KeyStore.java) |
+| 9 | cause "Keystore not initialized" | cause "Key blob corrupted" | [AES_gcm_decrypt](https://android.googlesource.com/platform/system/security/+/refs/tags/android-9.0.0_r1/keystore/blob.cpp) |
+| 10, 11 | cause "Keystore not initialized" | `UnrecoverableKeyException` with no cause: "User changed or deleted their auth credentials" | [Blob::readBlob, 10](https://android.googlesource.com/platform/system/security/+/refs/tags/android-10.0.0_r1/keystore/blob.cpp), [11](https://android.googlesource.com/platform/system/security/+/refs/tags/android-11.0.0_r1/keystore/blob.cpp), [engineGetKey](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-10.0.0_r1/keystore/java/android/security/keystore/AndroidKeyStoreSpi.java) |
+| 12 to 16 | no such key: Android deletes it | the same | [reset_user, 12](https://android.googlesource.com/platform/system/security/+/refs/tags/android-12.0.0_r1/keystore2/src/super_key.rs), [on_user_lskf_removed, 16](https://android.googlesource.com/platform/system/security/+/refs/tags/android-16.0.0_r1/keystore2/src/maintenance.rs), [engineGetKey](https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-16.0.0_r1/keystore/java/android/security/keystore2/AndroidKeyStoreSpi.java) |
+
+What Maglev makes of it:
+
+- **Gone for good, and written down:** Android's own "permanently invalidated", also as the text of 10 and 11; no such key, while the list of all keys names Maglev's list key and not this one; and, while the phone has no lock, the two answers of Android 8 to 11 that say the lock's secret isn't there.
+- **Looks gone, and only shown:** "Key blob corrupted", which a file that couldn't be read to its end gives too, and "System error" on 8.1. A Keystore that is down for a moment gives that one as well, so there the first step has to fail, the list key has to open right after it, and the same step has to fail once more. The next look asks again.
+- **Anything else** says nothing about the key. The row stays as it was.
 
 ## What the models leave out
 
@@ -102,14 +129,14 @@ Each row is one lock (`PasswordVault`) and one write of the whole file: a tempor
 
 ## Check on Android
 
-No unit test reaches the Keystore or the prompt. On Android 7, 10, 11, 14 and the newest version:
+No unit test reaches the Keystore or the prompt. On Android 7, 8.1, 10, 11, 14 and the newest version:
 
 1. With no screen lock, save a password. Expect the reason and no entry. Set a lock and save. The entry is there.
 2. Open the entry, tap Show, cancel the prompt. Nothing shows. Tap Show and unlock. Tap Copy: it asks again.
 3. Lock and unlock the phone, open Maglev at once and tap Show. It must still ask.
 4. Fill a sign-in and unlock. Fill another within five minutes: no prompt. Close Maglev from the recent apps and fill: a prompt.
 5. Add a fingerprint in Android's settings. The saved passwords still open.
-6. Turn the screen lock off and on. Every entry is there and marked as lost. Type one again: it opens after a restart.
+6. Turn the screen lock off, open the list, set a new lock and restart Maglev. Every entry is there and marked as lost. Type one again: it opens after a restart. Do the same once more without opening Maglev while there is no lock.
 7. Import a file and close Maglev during it, several times. The list has all of it or none.
 8. Import with "Use the file's", change one of the entries, then undo. A question names how many go and how many go back, the prompt says "undo the last import", and the changed one stays.
 9. Import again, set the phone's clock two days ahead and open the Passwords page. "Undo the last import" is gone.
