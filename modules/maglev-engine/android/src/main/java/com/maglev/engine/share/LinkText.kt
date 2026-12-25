@@ -32,12 +32,16 @@ object LinkText {
     private val ANY_VALUE = Regex("^[a-z0-9_*-]+(?:=|%3D)", I)
     private val OPEN_NAME = Regex("^filename\\*?(?:=|%3d)[^&]*$")
     private val HAS_PATH = Regex("^https?://[^/?#]+/[^?#]", I)
+    private val KEY_VALUE = Regex("^[a-z0-9_.*\\[\\]%-]+=", I)
+    private val OPEN_PASSWORD = Regex("^https?://[^\\s/?#@:]+:(?!\\d{1,5}$)[^\\s/?#@]+$", I)
+    private val PASSWORD_WORD = Regex("^[^/?#@]*@[^/?#@]")
+    private val PASSWORD_REST = Regex("^[^/?#@]*@[^\\s/?#@]")
     private val FILE_END = Regex("\\.(?:" + NAME_ENDINGS.joinToString("|") + ")$", I)
     private val TRAILING = Regex("[.,;:!?)\\]}]+$")
     private val ENDS_LINK = Regex("[\"<>]")
-    private val ENDS_SENTENCE = Regex("[,;:!?]$")
-    private val ESCAPE = Regex("%[0-9a-f]{2}", I)
-    private val UNFINISHED = Regex("(?:[=&]|%[0-9a-f]?)$", I)
+    private val CUT_ESCAPE = Regex("%([0-9a-f]?)$", I)
+    private val STARTS_HEX = Regex("^[0-9a-f]{2}", I)
+    private val EMPTY_VALUE = Regex("[?&][^?&=]*=$")
     private val LONG_NAME = Regex("(\\*(?:=|%3D)[a-z0-9-]{1,20})''", I)
     private const val MAX_WORDS = 12
     private const val MAX_LINK = 8192
@@ -57,8 +61,12 @@ object LinkText {
         return at
     }
 
-    private fun sameLine(link: String, words: List<String>, startsLine: Boolean, wholeLine: Boolean): Int {
+    private fun sameLine(link: String, words: List<String>): Int {
         if (words.isEmpty()) return 0
+        if (OPEN_PASSWORD.containsMatchIn(link)) {
+            val at = words.indexOfFirst { w -> w.any { it in "@/?#" } }
+            if (at >= 0 && PASSWORD_WORD.containsMatchIn(words[at])) return at + 1
+        }
         val lower = link.lowercase()
         val query = link.contains('?')
         val quoted = if (query) link.lastIndexOf("=\"") else -1
@@ -69,18 +77,13 @@ object LinkText {
         if (ENDS_LINK.containsMatchIn(if (quoted >= 0) link.substring(0, link.indexOf("=\"")) else link)) return 0
         if (query && (NAME_VALUE.containsMatchIn(words[0]) || (link.endsWith(";") && ANY_VALUE.containsMatchIn(words[0])))) return 1
         val next = words.indexOfFirst { (if (query) NEXT_VALUE else FIRST_VALUE).containsMatchIn(it) }
-        val hasPath = HAS_PATH.containsMatchIn(link)
+        val hasPath = HAS_PATH.containsMatchIn(link) && !link.contains('#')
         if (next >= 0 && (if (query) words.take(next + 1).none { it.contains('?') } else hasPath)) return next + 1
         if (endsLikeFile(link)) return 0
         val name = lower.lastIndexOf("filename")
         if (query && name >= 0 && OPEN_NAME.containsMatchIn(lower.substring(name))) {
             val end = words.indexOfFirst { endsLikeFile(it) }
             if (end >= 0) return end + 1
-        }
-        if (!query && hasPath && startsLine && wholeLine && link.last() !in "/.,;:!?" && FILE_END.containsMatchIn(words.last()) &&
-            words.none { ENDS_SENTENCE.containsMatchIn(it) }
-        ) {
-            return words.size
         }
         return 0
     }
@@ -89,8 +92,11 @@ object LinkText {
         if (ENDS_LINK.containsMatchIn(link)) return false
         if (STARTS_VALUE.containsMatchIn(word)) return true
         if (!link.contains('?')) return false
-        if (NEXT_VALUE.containsMatchIn(word) || ESCAPE.containsMatchIn(word)) return true
-        if (UNFINISHED.containsMatchIn(link)) return alone || word.any { it == '=' || it == '&' || it == '%' }
+        if (NEXT_VALUE.containsMatchIn(word)) return true
+        if (link.endsWith("&")) return KEY_VALUE.containsMatchIn(word)
+        val cut = CUT_ESCAPE.find(link)
+        val open = if (cut != null) STARTS_HEX.containsMatchIn(cut.groupValues[1] + word) else EMPTY_VALUE.containsMatchIn(link)
+        if (open) return alone || word.any { it == '=' || it == '&' || it == '%' }
         return link.endsWith(";") && ANY_VALUE.containsMatchIn(word)
     }
 
@@ -133,7 +139,6 @@ object LinkText {
             var link = cut(first)
             var rest = first.substring(link.length)
             var closed = rest.isNotEmpty()
-            val startsLine = start == closer.length && (i == 0 || newLine(i))
             var last = i
             var n = 0
             while (n++ < MAX_JOINS && !closed && last + 1 < words.size && link.length < MAX_LINK) {
@@ -151,7 +156,7 @@ object LinkText {
                         shut = cut(words[k]) != words[k]
                         k++
                     }
-                    take = sameLine(link, ahead, startsLine, shut || newLine(k))
+                    take = sameLine(link, ahead)
                 }
                 if (take == 0) break
                 for (k in last + 1..last + take) {
@@ -175,7 +180,11 @@ object LinkText {
     fun fromApp(raw: String?): String? {
         val t = (raw ?: "").trim()
         val m = WEB_LINK.find(t) ?: return null
-        if (m.groupValues[2].isEmpty() && m.value.length < t.length) return m.value
+        if (m.groupValues[2].isEmpty() && m.value.length < t.length &&
+            !(OPEN_PASSWORD.containsMatchIn(m.value) && PASSWORD_REST.containsMatchIn(t.substring(m.value.length)))
+        ) {
+            return m.value
+        }
         return escapeQuotes(t.replace(Regex("[\\t\\r\\n]+"), "").replace(Regex("[\\s\\xA0]"), "%20"))
     }
 

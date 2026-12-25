@@ -159,7 +159,9 @@ ROW_TARGET="$PKG/com.maglev.OpenWebLink" row "Open with, signed link, raw space"
 ROW_TARGET="$PKG/com.maglev.OpenWebLink" row "Open with, signed link, %20"       link -a android.intent.action.VIEW -d "$SIGNED_HEAD%20$SIGNED_TAIL"
 row "Typed VIEW, signed link, raw space" link -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d "$SIGNED_HEAD $SIGNED_TAIL" -t application/vnd.android.package-archive
 row "Share, signed link, raw space" link -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "$SIGNED_HEAD $SIGNED_TAIL"
-row "Share, file path with spaces"  link -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "https://example.com/files/My Great Movie.mkv"
+row "VIEW, file path with spaces"   link -a android.intent.action.VIEW -d "https://example.com/files/My Great Movie.mkv"
+# Text with a link and the name of its file is a link and words: the card is about the link alone.
+row "Share, link and a file name"   link -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "https://gofile.io/d/AbC123 Show.S01E01.mkv"
 # A page with a raw space in its address is still a page: Maglev's browser opens it.
 ROW_TARGET="$PKG/com.maglev.OpenWebLink" row "Open with, page with a raw space"  app -a android.intent.action.VIEW -d "https://example.com/search?q=two words"
 # A maglev:// route Maglev can't read: the only hand-off allowed to close silently.

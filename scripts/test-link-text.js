@@ -161,7 +161,8 @@ async function main() {
     for (const [text, out] of [
       [SIGNED, SIGNED_OUT],
       [`Get it here: ${SIGNED} thanks`, SIGNED_OUT],
-      ['https://x.test/files/My Great Movie.mkv', 'https://x.test/files/My%20Great%20Movie.mkv'],
+      ['https://gofile.io/d/AbC123 Show.S01E01.mkv', 'https://gofile.io/d/AbC123'],
+      ['https://me:my pass@x.test/a.zip', 'https://me:my%20pass@x.test/a.zip'],
       ["https://x.test/a?d=attachment;filename*=UTF-8''App.apk&k=1", 'https://x.test/a?d=attachment;filename*=UTF-8%27%27App.apk&k=1'],
       ['https://x.test/a.zip and the notes.pdf', 'https://x.test/a.zip'],
     ]) {
@@ -169,7 +170,7 @@ async function main() {
       check(`Add a link takes ${text.slice(0, 44)}`, got === out && link.isDownloadLink(got), got);
     }
     const { isAddableLink } = await import('../utils/addableLink.ts');
-    check('Paste link and the copied-link offer take a link with raw spaces', isAddableLink(SIGNED) && isAddableLink('https://x.test/files/My Great Movie.mkv'));
+    check('Paste link and the copied-link offer take a link with raw spaces', isAddableLink(SIGNED) && !isAddableLink('https://gofile.io/d/AbC123 Show.S01E01.mkv'));
     check('words after a page are still not one link', !isAddableLink('https://x.test/story great read') && !isAddableLink('https://example.org is this site down'));
     const { recognisedLink } = await import('../utils/linkRecognised.ts');
     check('the field says what it recognised', recognisedLink(SIGNED) !== null && recognisedLink(SIGNED) === recognisedLink(SIGNED_OUT) && recognisedLink('https://example.org is this site down') === null);
