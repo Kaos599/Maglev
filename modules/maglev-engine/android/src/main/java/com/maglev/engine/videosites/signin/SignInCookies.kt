@@ -30,6 +30,13 @@ data class Cookie(
  */
 object SignInCookies {
     const val MAX_COOKIES = 500
+
+    /**
+     * How many levels of a page's path [cookiePaths] goes down. Real addresses have fewer, a deep folder of source code some
+     * 20. Every level costs four calls for each cookie name, each of which waits for the jar, and a page can make its own
+     * address as deep as it likes.
+     */
+    internal const val MAX_PATH_LEVELS = 32
     private const val HEADER_HTTPONLY = "#HttpOnly_"
 
     /**
@@ -268,12 +275,15 @@ object SignInCookies {
 
     /**
      * The `Set-Cookie` value that removes [ck]. The jar replaces a cookie only by one of the same form: host-only or
-     * `Domain=`, path, and partitioned or not.
+     * `Domain=`, path, and partitioned or not. It also refuses a cookie whose name starts with `__Http-` or `__Host-Http-`
+     * unless it says HttpOnly, one that is to go included.
+     * https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie#cookie_prefixes
      */
     internal fun expiry(ck: Cookie): String {
         val sb = StringBuilder(ck.name).append("=; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=").append(ck.path)
         if (ck.domain.startsWith(".")) sb.append("; Domain=").append(ck.domain)
         if (ck.secure) sb.append("; Secure")
+        if (ck.httpOnly) sb.append("; HttpOnly")
         if (ck.partitioned) sb.append("; Partitioned")
         return sb.toString()
     }
@@ -284,12 +294,13 @@ object SignInCookies {
 
     /**
      * Every path a cookie that a page at [path] can see may have been set for: each directory above it and the page itself,
-     * with and without the slash at the end, which the jar tells apart. For a WebView that can't say the path.
+     * with and without the slash at the end, which the jar tells apart. For a WebView that can't say the path. Below
+     * [MAX_PATH_LEVELS] nothing is tried.
      */
     internal fun cookiePaths(path: String): Set<String> {
         val out = linkedSetOf("/")
         var dir = ""
-        for (seg in path.split('/').filter { it.isNotEmpty() }) {
+        for (seg in path.splitToSequence('/').filter { it.isNotEmpty() }.take(MAX_PATH_LEVELS)) {
             dir += "/$seg"
             out.add(dir)
             out.add("$dir/")

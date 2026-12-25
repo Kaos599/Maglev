@@ -77,7 +77,7 @@ stateDiagram-v2
 | `Sent` | The headers go to the engine, which keeps them in memory (`http_dl/driver.rs`) and never in a saved record. |
 | `AndroidClosesMaglev` | Android does this. No Maglev code runs. |
 | `YouClear` (`ClearSite`) | `clearSiteData` in `app/browser.tsx`, with the `private` and `session` of the page on screen. |
-| `FindJar`, `ClearCookies` (`ClearSite`) | `clearPrivateSite` in `utils/browser/privateHosts.ts`, `clearPrivateCookies` in `MaglevCookies.ts`, `DownloadCookies.clearPrivate`. The cookies go through `SignInCookies.expireIn`. A normal tab goes through `clearNormalSite`, `clearCookies` and `SignInCookies.expire`, which also drops the "signed in here" record. Both then ask `cookiesLeft`, and say cleared only when the jar has nothing left for the page. |
+| `FindJar`, `ClearCookies` (`ClearSite`) | `clearPrivateSite` in `utils/browser/privateHosts.ts`, `clearPrivateCookies` in `MaglevCookies.ts`, `DownloadCookies.clearPrivate`. The cookies go through `SignInCookies.expireIn`. A normal tab goes through `clearNormalSite`, `clearCookies` and `SignInCookies.expire`, which also drops the "signed in here" record. Both then ask `cookiesLeft`, clear and ask once more when a cookie is left (the open page may just have written it), and say cleared only when the jar has nothing left for the page. |
 | `ClearStorage` (`ClearSite`) | `MaglevBrowserView.clearSiteStorage`, which `clearSiteData` calls only while the tab's page is still in that session. |
 
 ## What stays on disk until the next start

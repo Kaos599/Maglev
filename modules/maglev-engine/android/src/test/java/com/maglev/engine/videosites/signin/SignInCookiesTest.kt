@@ -12,9 +12,16 @@ class SignInCookiesTest {
     @Test fun aCookieIsExpiredInTheFormItWasSet() {
         fun expiry(line: String) = SignInCookies.expiry(SignInCookies.parseCookieInfo(line, "192.168.1.1")!!)
         val gone = "=; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path="
-        assertEquals("sid${gone}/admin", expiry("sid=1; domain=192.168.1.1; path=/admin; httponly"))
+        assertEquals("sid${gone}/admin; HttpOnly", expiry("sid=1; domain=192.168.1.1; path=/admin; httponly"))
         assertEquals("sid${gone}/; Domain=.site.test; Secure", expiry("sid=1; domain=.site.test; path=/; secure"))
         assertEquals("cf${gone}/; Domain=.site.test; Secure; Partitioned", expiry("cf=1; domain=.site.test; path=/; secure; partitioned; samesite=none"))
+    }
+
+    @Test fun aNameThatStandsForHttpOnlyIsExpiredWithIt() {
+        fun expiry(line: String) = SignInCookies.expiry(SignInCookies.parseCookieInfo(line, "site.test")!!)
+        val gone = "=; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path="
+        assertEquals("__Http-sid${gone}/app; Domain=.site.test; Secure; HttpOnly", expiry("__Http-sid=1; domain=.site.test; path=/app; secure; httponly"))
+        assertEquals("__Host-Http-sid${gone}/; Secure; HttpOnly", expiry("__Host-Http-sid=1; domain=site.test; path=/; secure; httponly"))
     }
 
     @Test fun onlyCookiesOfTheHostsAskedForGo() {
@@ -40,5 +47,14 @@ class SignInCookiesTest {
         assertEquals(setOf("/"), SignInCookies.cookiePaths("/"))
         assertEquals(setOf("/", "/admin", "/admin/", "/admin/login", "/admin/login/"), SignInCookies.cookiePaths("/admin/login"))
         assertEquals(setOf("/", "/a%20b", "/a%20b/"), SignInCookies.cookiePaths("/a%20b/"))
+    }
+
+    @Test fun anEndlessPathIsTriedOnlySoFarDown() {
+        fun path(levels: Int) = (1..levels).joinToString("") { "/s$it" }
+        val most = SignInCookies.MAX_PATH_LEVELS
+        val whole = SignInCookies.cookiePaths(path(most))
+        assertEquals(1 + 2 * most, whole.size)
+        assertTrue("${path(most)}/" in whole)
+        assertEquals(whole, SignInCookies.cookiePaths(path(1000)))
     }
 }
