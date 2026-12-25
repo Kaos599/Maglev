@@ -373,10 +373,11 @@ internal class PasswordDesk(
 
     /**
      * The sign-ins an early test build kept elsewhere: a JSON list of origin, realm, username and password. An entry that is
-     * here already wins, so a second run changes nothing. A failure leaves the old list where it is.
+     * here already wins, so a second run changes nothing. A failure leaves the old list where it is, and so does text that is no
+     * list: somebody may still get something out of it.
      */
     suspend fun moveOld(raw: String): Map<String, Any?> = withContext(io) {
-        val list = try { JSONArray(raw) } catch (_: JSONException) { JSONArray() }
+        val list = try { JSONArray(raw) } catch (_: JSONException) { fail(PwCode.STORE_UNREADABLE) }
         var moved = 0
         var kept = 0
         for (i in 0 until list.length()) {
