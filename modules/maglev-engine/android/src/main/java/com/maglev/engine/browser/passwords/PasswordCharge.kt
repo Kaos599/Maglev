@@ -136,15 +136,14 @@ internal object PasswordCharge {
     }
 
     /** Closes the phone app's open suggestions and forgets what it was going to offer to save. Main thread. */
-    fun cancelPhone(context: Context) = tell(context) { it.cancel() }
+    fun cancelPhone(context: Context) = finishPhone(context, worked = false)
 
     /** A sign-in in one of Maglev's own boxes ended: worked means the phone's app may offer to save it. Main thread. */
-    fun finishPhone(activity: Activity, worked: Boolean) = tell(activity) { if (worked) it.commit() else it.cancel() }
-
-    private fun tell(context: Context, what: (AutofillManager) -> Unit) {
+    fun finishPhone(context: Context, worked: Boolean) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         try {
-            context.getSystemService(AutofillManager::class.java)?.let(what)
+            val manager = context.getSystemService(AutofillManager::class.java) ?: return
+            if (worked) manager.commit() else manager.cancel()
         } catch (_: Throwable) {
             // Nothing is open then.
         }
