@@ -402,7 +402,7 @@ async function main() {
         if (changePage === true) channel.onmessage({ data: 'two' });
         await new Promise(r => setTimeout(r, 25));
         if (after) {
-          await after({ feed, say: data => channel.onmessage({ data }), fire: name => events[name]?.({ target: {} }) });
+          await after({ feed, fire: name => events[name]?.({ target: {} }) });
           await new Promise(r => setTimeout(r, 25));
         }
         return { calls, sent, hits: sent.filter(m => m.t === 'm') };
@@ -646,41 +646,12 @@ async function main() {
           check(world + ' a file of the page before is dropped', !files(old).length);
         }
         {
-          // What a worker fetched is in no list the page keeps. The app offers it, and the first bytes decide.
-          const own = world === 'maglevSniff', list = '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=600000\nv.txt\n', at = 'https://cdn.test/w/';
-          const offer = (...names) => 'offer:one:' + JSON.stringify(names.map(n => at + n));
-          const hidden = await masked(world, [], [], () => list, false, false, ({ say }) => say(offer('list?w=1')));
-          check(world + ' proves a playlist a worker fetched', own
-            ? hidden.hits.length === 1 && hidden.hits[0].u === at + 'list?w=1' && hidden.calls[0].init.headers.Range === 'bytes=0-4095' && hidden.calls[0].init.credentials === 'omit'
-            : !hidden.calls.length && !hidden.hits.length);
-          const known = await masked(world, [], [[at + 'api', 'application/json', 'fetch'], [at + 'app', 'text/javascript', 'script']], () => list, false, false, ({ say }) => say(offer('api', 'app')));
-          check(world + ' never asks again for what the page itself asked for', !known.calls.length);
-          const flood = await masked(world, [], [], () => '{}', false, false, ({ say }) => { say(offer(...Array.from({ length: 12 }, (_, i) => 'x' + i))); say(offer('late')); });
-          check(world + ' looks at four offered addresses of a page at most', flood.calls.length === (own ? 4 : 0));
-          const stale = await masked(world, [], [], () => list, false, false, ({ say }) => { say('offer:two:' + JSON.stringify([at + 'a'])); say('offer:one:{'); say('offer:one:[1,null,"http://cdn.test/a","https://192.168.1.4/a","file:///a"]'); });
-          check(world + ' an offer for another page, junk and private addresses are ignored', !stale.calls.length);
-          const hide = await masked(world, [], [], () => list, false, false, ({ say }) => { say('suspend:one'); say(offer('list')); });
-          check(world + ' an offer in a hidden tab reads nothing', !hide.calls.length);
+          // What a service worker answered never passes the app, so the page's own list has to tell it.
+          const list = '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=600000\nv.txt\n', at = 'https://cdn.test/w/';
           const worked = await masked(world, [], [[at + 'v.m3u8', 'text/plain', 'fetch', undefined, { workerStart: 5 }], [at + 'v.m3u8', 'text/plain', 'fetch', undefined, { workerStart: 9 }], [at + 'm.mpd?a=1', '', 'xmlhttprequest', undefined, { workerStart: 5 }]], () => list);
           check(world + ' a playlist the site\'s service worker answered for is reported by its ending', !worked.calls.length &&
             worked.hits.map(m => m.u + ' ' + m.m).join() === at + 'v.m3u8 application/vnd.apple.mpegurl,' + at + 'm.mpd?a=1 application/dash+xml', JSON.stringify(worked.hits));
-          const direct = await masked(world, [], [[at + 'v.m3u8', 'text/plain', 'fetch']], () => list, false, false, ({ say }) => say(offer('v.m3u8')));
-          check(world + ' and by the app\'s word when the page can\'t tell', direct.hits.length === (own ? 1 : 0) && !direct.calls.length);
-          // The page's own request can still be open when the app offers it. Its entry comes later and is judged by the bytes at hand.
-          const start = Uint8Array.from([...'\0\0\0\x18ftypisom\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0moovmvhd trak vide stsd avc1' + '\0'.repeat(300)].map(c => c.charCodeAt(0)));
-          const film = () => new Response(start, { status: 206, headers: { 'Content-Range': 'bytes 0-' + (start.length - 1) + '/900000' } });
-          const entry = [at + 'film', 'video/mp4', 'fetch', undefined, { decodedBodySize: 900000 }];
-          const told = r => r.sent.filter(m => m.t === 'f').map(m => m.u + ' ' + m.z).join();
-          for (const wait of [0, 15]) {
-            const late = await masked(world, [], [], film, false, false, async ({ feed, say }) => { say(offer('film')); if (wait) await new Promise(r => setTimeout(r, wait)); feed([entry]); });
-            check(world + ' a film offered while it loads is still found, with one look: entry after ' + wait + ' ms', told(late) === at + 'film 900000' && late.calls.length === 1, told(late) + ' ' + late.calls.length);
-          }
-          const refused = await masked(world, [], [], () => '{}', false, false, ({ feed, say }) => { say(offer('a', 'b', 'c', 'd')); feed([[at + 'd', 'application/json', 'fetch']]); say(offer('e')); });
-          check(world + ' an offered address the page turns out to have asked for is not read, and its place is free again',
-            refused.calls.map(c => c.url.slice(at.length)).join() === (own ? 'a,b,c,e' : ''), refused.calls.map(c => c.url).join());
-          const single = await masked(world, [], [], () => list, false, false, ({ say }) => say(offer('list?ticket=5', 'once/list', 'l?sid=2')));
-          check(world + ' an offered address good for one use is not read', !single.calls.length);
-          const failed = await masked(world, [], [[at + 'v.m3u8', 'text/plain', 'fetch', undefined, { workerStart: 5, responseStatus: 404 }]], () => list, false, false, ({ say }) => say(offer('v.m3u8')));
+          const failed = await masked(world, [], [[at + 'v.m3u8', 'text/plain', 'fetch', undefined, { workerStart: 5, responseStatus: 404 }]], () => list);
           check(world + ' a refused playlist is not reported', !failed.hits.length);
         }
         const legacy = await masked(world, [txt], [], checkBody, false, true);
@@ -1464,18 +1435,9 @@ async function main() {
       /FilterStore.check\(referer, curUrl, "subdocument"/.test(viewKt) && /e.embedUrl/.test(viewKt));
     {
       const body = (name) => new RegExp('\\n( +)private fun ' + name + '\\([\\s\\S]*?\\n\\1\\}\\n').exec(viewKt)?.[0] ?? '';
-      check('a worker\'s request is offered only by a visible ordinary tab, to a player frame of its own site',
-        /mayOffer\(\) = !legacySniff && active && mediaInspection && !privateMode && !privateDocument && inspections\.isNotEmpty\(\)/.test(viewKt) &&
-        /if \(!mayOffer\(\) \|\| !canScan\(webView\)\) return/.test(body('offerHidden')) && /for \(reply in inspections\)/.test(body('offerHidden')) &&
-        /if \(!frameSites\.only\(site\)\) continue/.test(body('offerHidden')) && /hidden\.take\(site, frameSites\.alone\(site\), now\)/.test(body('offerHidden')));
-      check('a dropped timer never stops later offers', !/offerQueued/.test(viewKt) && /removeCallbacks\(offerRunnable\)[\s\S]*postDelayed\(offerRunnable/.test(body('armOffer')));
-      check('only a GET is ever held for a second look', /hidden\.put\(url, referer, accept, hasRange, [^)]*\(\)\)/.test(body('noteNetwork')) && /method == "GET" && !mainFrame && hidden\.put/.test(body('noteNetwork')) && /noteNetwork\(url, request\.requestHeaders, mainFrame = request\.isForMainFrame, method = request\.method\)/.test(viewKt));
       check('a protected page and a request that sent something list no file', /if \(streamFound \|\| lockedSeen\) return/.test(body('onWholeFile')) && /if \(!seen\.byGet/.test(body('onWholeFile')) && /if \(report\.eme\)[\s\S]{0,120}lockedSeen = true/.test(viewKt));
       check('a piece found later takes back what was only guessed', /if \(m\.piece\) \{\s+dropFiles\(reply, m\.locked\)/.test(viewKt) && /scripted\[item\.id\] = ScriptedFile\(reply, seen\.whole\)/.test(body('onWholeFile')) && /filterValues \{ it\.frame === reply && \(locked \|\| !it\.whole\) \}/.test(body('dropFiles')));
-      check('what one page asked for is never offered to the next', /offering = false\s+hidden\.clear\(\)/.test(body('newNonce')));
-      check('a service worker\'s request is noted for one ordinary tab of its profile, and makes no row',
-        /open\.any \{ it\.privateMode \|\| it\.privateDocument \}\) return@post/.test(viewKt) && /it\.frameSites\.holds\(site\) \}\.singleOrNull\(\)/.test(viewKt) && /if \(profile == DEFAULT_PROFILE && privateShared\) return/.test(viewKt) && /privateShared = true\s+if \(!markedFallback\)/.test(body('applyPrivate')) &&
-        body('noteWorker').length > 0 && !/tracker/.test(body('noteWorker')));
+      check('the app keeps which requests were a GET', /byGet = method == "GET"\)/.test(body('noteNetwork')) && /noteNetwork\(url, request\.requestHeaders, mainFrame = request\.isForMainFrame, method = request\.method\)/.test(viewKt));
       check('a whole file needs a request of this page and no playlist', /return\s+val seen = recentHeaders\.get\(url\) \?: return\s+if \(!seen\.byGet \|\| \(size == 0L && !seen\.whole\)\) return/.test(body('onWholeFile')));
     }
     check('a frame\'s items carry that frame\'s origin as Referer',

@@ -555,7 +555,7 @@ data class SniffMessage(
  * `/s/deeznuts.txt` or `/uwu/v1.<opaque>`. The page's own Resource Timing entries carry the response type, so this
  * reads them with a `PerformanceObserver` (`buffered`, so a playlist fetched before the script ran still counts).
  * If the type is misleading, a blob player can trigger bounded prefix checks after native approval. The same checks tell
- * a whole film or song a script fed to the player, and an address the app offers because only a worker asked for it.
+ * a whole film or song a script loaded for the player.
  * The same entries name what a video or audio element loaded, wherever the element is. An entry appears only once its
  * load ends: a long file can play for minutes before it is listed, or until the player moves on.
  * The script leaves the player's fetch and XMLHttpRequest functions intact.
@@ -847,11 +847,6 @@ object StreamSniff {
     var routeStart = null, styles = 0, pages = 0, xmls = 0;
     // Whole files a script loads for a player: how many were looked at, and whether one turned out to be a piece.
     var wholes = 0, pieced = false, told = false, locked = false;
-    // The addresses the page's own timing list names and whether each was answered, so one the app offers can be told to
-    // be a worker's. Pictures are left out: the app offers none.
-    var asked = new Map(), offers = 0;
-    // The offered addresses whose entry could still turn up, with what a look at them has brought so far.
-    var offeredJobs = new Map();
     // Media a page plays from an element the scan cannot reach (never added to the page, or inside a web component).
     // Which playlists belong together is written in the main one only: the order a page asks for them in proves nothing.
     // Reads for that have eight places of their own, or a live player's many playlists would use up those of `reserved`.
@@ -893,45 +888,17 @@ object StreamSniff {
      * type of the reply, or its size when the type says nothing, makes it worth a look. Pieces of a stream look the
      * same from here, so there are three looks for a page, and none once it has a playlist or a look found a piece.
      */
-    function mayBeFile(e, u, t){
-      var size = e.decodedBodySize || 0, path = u.split(/[?#]/)[0];
-      if (pieced || locked || wholes >= 3 || n || total || (e.responseStatus && e.responseStatus !== 200 && e.responseStatus !== 206)) return false;
-      if (/^(?:video|audio)\/(?!mp2t|iso\.segment)/.test(t) ? size && size <= 131072 : size <= 131072 || (t && !/^(?:application|binary)\/octet-stream$/.test(t))) return false;
-      if (/\.[a-z][a-z0-9]{1,4}$/i.test(path) && !/\.(?:php|aspx?|jsp|cgi|bin|dat)$/i.test(path)) return false;
-      return !!publicUrl(u) && !oneUse(u);
-    }
     function wholeFile(e, u, t){
-      if (!mayBeFile(e, u, t)) return;
+      var size = e.decodedBodySize || 0, path = u.split(/[?#]/)[0];
+      if (pieced || locked || wholes >= 3 || n || total || (e.responseStatus && e.responseStatus !== 200 && e.responseStatus !== 206)) return;
+      if (/^(?:video|audio)\/(?!mp2t|iso\.segment)/.test(t) ? size && size <= 131072 : size <= 131072 || (t && !/^(?:application|binary)\/octet-stream$/.test(t))) return;
+      if (/\.[a-z][a-z0-9]{1,4}$/i.test(path) && !/\.(?:php|aspx?|jsp|cgi|bin|dat)$/i.test(path)) return;
+      if (!publicUrl(u) || oneUse(u)) return;
       seen[u] = 1;
       reserved++;
       wholes++;
-      candidates.push({ url: u, body: true, file: true, type: t, size: e.decodedBodySize || 0 });
+      candidates.push({ url: u, body: true, file: true, type: t, size: size });
       if (inspect) drain();
-    }
-    /**
-     * The page's own list names an address the app offered, so no worker asked for it. A look that has begun is the only
-     * one, and its bytes serve both questions. One that has not begun gives its place back. True when that settles it.
-     */
-    function settled(e, u, t){
-      var job = offeredJobs.get(u);
-      if (!job) return true;
-      offeredJobs.delete(u);
-      if (!job.begun) {
-        candidates = candidates.filter(function(j){ return j !== job; });
-        queue = queue.filter(function(j){ return j !== job; });
-        delete seen[u];
-        reserved--;
-        offers--;
-        return false;
-      }
-      if (mayBeFile(e, u, t)) {
-        wholes++;
-        job.file = true;
-        job.type = t;
-        job.size = e.decodedBodySize || 0;
-        if (job.got) tellFile(job, job.got[0], job.got[1], owner);
-      }
-      return true;
     }
     function remember(e, u, t){
       if (!room()) return;
@@ -967,33 +934,6 @@ object StreamSniff {
     function listType(u){
       var end = /\.(m3u8|mpd)$/i.exec(u.split(/[?#]/)[0]);
       return !end ? '' : end[1].toLowerCase() === 'mpd' ? 'application/dash+xml' : 'application/vnd.apple.mpegurl';
-    }
-    /**
-     * Requests the app saw and can't place: most likely a web worker's, or a service worker's own, which are in no list
-     * the page keeps. One the page did ask for itself was judged already, unless its ending says playlist and a service
-     * worker hid it from the app. The others get the same look as a disguised playlist, four for a page and out of the
-     * same eight. The list names a request only once it has ended, so [settled] hears of one that turns up after all.
-     */
-    function offered(text){
-      var urls;
-      try { urls = J.parse(text); } catch (e) { return; }
-      if (!Array.isArray(urls)) return;
-      if (observer && observer.takeRecords) check(observer.takeRecords(), owner);
-      urls.slice(0, 64).forEach(function(u){
-        if (typeof u !== 'string' || u.length > 2048 || reported[u] || !publicUrl(u)) return;
-        if (asked.has(u)) {
-          if (asked.get(u)) report(u, listType(u), owner);
-          return;
-        }
-        if (seen[u] || offers >= 4 || asked.size >= 2000 || !room() || oneUse(u)) return;
-        seen[u] = 1;
-        reserved++;
-        offers++;
-        var job = { url: u, body: true };
-        offeredJobs.set(u, job);
-        candidates.push(job);
-      });
-      drain();
     }
     /** The address, when it is one an inspection may ask: public, encrypted and with nothing private in it. */
     function publicUrl(u){
@@ -1277,7 +1217,6 @@ object StreamSniff {
       var generation = owner;
       if (!job.list && (reported[u] || n >= $MAX_PER_FRAME)) return;
       inFlight++;
-      job.begun = true;
       finish.url = u;
       finish.body = job.body;
       active.add(finish);
@@ -1319,8 +1258,6 @@ object StreamSniff {
               names(u, body, generation);
               return '';
             }
-            // Its entry can still come and make it a file.
-            if (offeredJobs.has(u)) job.got = [r, body];
             if (job.file) {
               tellFile(job, r, body, generation);
               return '';
@@ -1345,7 +1282,6 @@ object StreamSniff {
       for (var i = 0; i < list.length; i++) {
         var e = list[i], u = e.name;
         if (playing) playing.requested(e);
-        if (playing && typeof u === 'string' && e.initiatorType !== 'img' && asked.size < 2000) asked.set(u, !(e.responseStatus >= 400));
         if (typeof u !== 'string' || u.length > 2048 || !/^https?:/i.test(u) || reported[u]) continue;
         // A previous route's request can finish after the new observer starts.
         if (since && typeof e.startTime === 'number' && e.startTime < since) continue;
@@ -1358,8 +1294,7 @@ object StreamSniff {
           loaded(u, e.initiatorType, t, generation);
           continue;
         }
-        if (e.initiatorType !== 'fetch' && e.initiatorType !== 'xmlhttprequest') continue;
-        if (seen[u] && settled(e, u, t)) continue;
+        if (seen[u] || (e.initiatorType !== 'fetch' && e.initiatorType !== 'xmlhttprequest')) continue;
         // What a service worker answered never passes the app as a request of the page, so the ending is told from here.
         if (e.workerStart > 0 && listType(u) && !(e.responseStatus >= 400)) {
           report(u, listType(u), generation);
@@ -1446,10 +1381,8 @@ object StreamSniff {
       pendingHeaders = [];
       candidates = [];
       reserved = 0;
-      assets = styles = pages = xmls = loads = files = wholes = offers = 0;
+      assets = styles = pages = xmls = loads = files = wholes = 0;
       pieced = told = locked = false;
-      asked.clear();
-      offeredJobs.clear();
       inspect = false;
       active.forEach(function(finish){ finish(); });
       if (observer && observer.disconnect) observer.disconnect();
@@ -1477,12 +1410,6 @@ object StreamSniff {
         if (detached || !owner || '$obj' !== '$PAGE_OBJECT' || window === window.top || generation.indexOf(prefix) !== 0) return;
         var grant = generation.slice(prefix.length);
         if (grant.length === 36 && /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}/i.test(grant)) declare(grant);
-        return;
-      }
-      if (generation.indexOf('offer:') === 0) {
-        var mine = 'offer:' + owner + ':';
-        // Never in the page's own world: there the page could watch what another worker of its site asked for.
-        if (owner && inspect && '$obj' !== '$PAGE_OBJECT' && generation.indexOf(mine) === 0) offered(generation.slice(mine.length));
         return;
       }
       if (owner && generation === 'suspend:' + owner) {

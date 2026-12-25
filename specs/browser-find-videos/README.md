@@ -43,7 +43,7 @@ A piece folds into its stream even when it was sent as a row before. What counts
 A piece no playlist claims stays a file, and one held back returns when the playlist that claimed it is withdrawn.
 Sticky never takes a sent row back, Always drops every piece and AnyPage accepts the batch of the page before.
 
-## Files a script loads, and requests of a worker
+## Files a script loads, and playlists a service worker answers
 
 A script can feed a player whole files or load one as a blob. An address with no ending then says nothing, so a player
 frame that may inspect reads the first 4 KB: three files a page at most, out of its eight checks, and none once the page
@@ -56,39 +56,12 @@ an Ogg file, a size nobody told) it counts only when the player asked for everyt
 later takes the other rows back. Once the page plays something protected, no such file is listed. FileAlone and
 PieceAlone in [ManifestEvidence](ManifestEvidence.tla) cover the order.
 
-What a web worker fetches is in no list the page keeps, and what a service worker answers never passes the app as a
-request of the page. The app sees such a request but not who made it, and the page's own list names a request only once
-it has ended. Asking again for a request that is still open can break a chat session or use up a link, so the app hands
-an address out only when nothing speaks against it. [HiddenRequests](HiddenRequests.tla) follows one:
+What a service worker answers never passes the app as a request of the page. The page's own list shows it, with a
+`workerStart` time, so an address ending in `.m3u8` or `.mpd` there is reported by its ending. Nothing is asked for a
+second time, and a refused one is left out. The app saw no headers for it, so it gets the frame's origin as its Referer.
 
-| Action | Code |
-| --- | --- |
-| Join, Gone | `FrameSites`, filled in `MaglevBrowserView.onSniffMessage` |
-| Ask | `HiddenRequests.put`, from `noteNetwork` or `noteWorker`: a GET without a Range header |
-| Feed | `HiddenRequests.put`: the third numbered media piece from below the address, asked for after it by the same site |
-| Age | `HiddenRequests.take`: 30 s, longer than a chat keeps one request open (about 25 s) |
-| Offer | `offerHidden` |
-| Listed, Judge, Answer | `check`, `offered` and `manifest` in `StreamSniff` |
-| Navigate | `newNonce` |
-
-- **Finished**: a player asks for pieces once it has read the playlist, so a request with pieces after it has ended.
-  HiddenOpen and HiddenEarly offer without that and ask beside an open request.
-- **AskedOnce**: the frame takes what its list has not delivered yet before it judges (HiddenAgain does not), and a site
-  that ever had two frames here gets no offer, because one frame's list says nothing about the other (HiddenSibling).
-  A frame of unknown origin counts as every site.
-- **OwnSite**: a worker made from a blob sends no Referer, so then the page must have held one frame in all.
-  HiddenAnyFrame hands it to any player frame, and HiddenLiveOnly forgets a frame that has left.
-- **NoPrivate** and **Current** reject offers in a private tab and offers kept for the next page (HiddenPrivate,
-  HiddenKeep).
-
-An address asked for twice, or whose path was asked for with another query, is a poll or a live list and is never
-offered. Nor is one that calls itself good for one use (`once`, `otp`, `nonce`, `ticket`, `sid`), and no file with such an
-address is read either. When the page's own list names an offered address after all, the frame judges it like any other
-request of the page, from the bytes it already has.
-
-A service worker belongs to no tab. Its request is noted only when one open tab of its profile ever held a frame of that
-site and none is private. On a WebView without profiles nothing is noted once a private tab has been open, until the app
-starts again. Noting makes no row: the frame's look, or the page's own list, has to confirm it.
+Not covered, by choice: a playlist with a disguised ending that a web worker fetched. No list the page keeps names it, and
+the app can't tell such a request from the page's own. Asking for it again could use up a link or upset a chat session.
 
 Not covered, by choice: a playlist written inside a JSON reply. It has no address, so nothing could be saved from it, and
 reading the reply again repeats the page's own request, which may work only once.

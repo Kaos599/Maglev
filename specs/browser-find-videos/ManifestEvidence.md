@@ -16,9 +16,8 @@ remain in force. `explicit` records whether that path reported in this generatio
   binding. CSS, XML and scripts or images each have a two-place limit, HTML one.
   XML is admitted because newer WebViews report a DASH list as `application/xml`, the type of any feed or advert. Only the body tells them apart.
   The shared probe count remains per frame across rebindings. The blob URL itself is never a candidate.
-* The same eight places also serve two other kinds of address. A film or song with no ending that a script loads for a
-  player takes at most three, and none once the page has a playlist or a look found a piece of a stream. An address the
-  app offers because a worker may have asked for it takes at most four ([HiddenRequests](HiddenRequests.tla)).
+* The same eight places also serve films and songs with no ending that a script loads for a player. They take at most
+  three, and none once the page has a playlist or a look found a piece of a stream.
 * Reserve a place when observed. A repeated URL consumes no second place in
   the generation. `VideoBlob(g)` latches a video blob signal. It enables
   `Start` for earlier observations and stays set for late arrivals. An admitted
