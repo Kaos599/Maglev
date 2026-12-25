@@ -1977,6 +1977,8 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('queue retry: the queue list sends quality, signIn and folder', /"quality" to q\.optString\("quality"/.test(read(`${ktDir}videosites/PlaylistQueue.kt`)) && /"folder" to/.test(read(`${ktDir}videosites/PlaylistQueue.kt`)));
   check('queue screen: a failed read is asked again before the list is called gone', /if \(!res\.ok\) \{[\s\S]*?READ_RETRIES[\s\S]*?setTimeout/.test(queueView));
   check('launch: /choose-videos waits for the engine like the other launch targets', /ENGINE_FIRST_ROUTE = [^\n]*choose-videos/.test(read('app/_layout.tsx')));
+  check('queue screen: with large text on a narrow phone, Try again sits under the video instead of squeezing its title', /canRetryOne && !narrow && styles\.resultRowInline/.test(queueView) && /narrow \? undefined : styles\.resultText/.test(queueView));
+  check('picker: a screen reader hears a video\'s length, or that it is unavailable, on its checkbox', /accessibilityLabel=\{[^\n]*item\.unavailable \? C\.unavailable : dur/.test(chooseScreen));
 
   // ---- the sound ladder: sources, rungs, formats, what each pick saves
   {

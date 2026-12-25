@@ -10,7 +10,7 @@ import { ThemeColors, spacing, touch, type } from '../constants/theme';
 import { haptic } from '../constants/haptics';
 import { PLAYLIST_COPY, empty, linkBatchCopy as C, mobileDataCountLine, notices } from '../constants/copy';
 import { ArrivalSlide, useArrival } from '../components/ui/ArrivalSlide';
-import { Banner, Button, ButtonPair, Chip, EmptyBlock, MorphButton, PressableScale, Screen, SelectionRow, Sheet, useMorphSettle } from '../components/ui';
+import { Banner, Button, ButtonPair, Chip, EmptyBlock, MorphButton, PressableScale, Screen, SelectionRow, Sheet, useMorphSettle, useNarrowText } from '../components/ui';
 import { SaveToCard, SaveBlockedBanner } from '../components/add/SaveToCard';
 import { useSaveTo } from '../components/add/useSaveTo';
 import { ChipGroup, friendlyPath } from '../components/settings/SettingsParts';
@@ -196,6 +196,7 @@ export default function AddLinksScreen() {
   // Where this batch goes. A batch is added as a whole, so the card offers "By type" (each file its own) and the saved
   // folders, and the add can only name a folder (`save.queue()`).
   const save = useSaveTo({ batch: true, folderOnly: true });
+  const narrow = useNarrowText();
   const saveRef = useRef(save);
   saveRef.current = save;
 
@@ -322,26 +323,30 @@ export default function AddLinksScreen() {
       </Screen>
     );
   }
+  // Large text on a narrow phone leaves the list about one row under a pinned summary, so it scrolls with the rows there.
+  const summary = (
+    <View style={styles.sum}>
+      <Text style={styles.counts}>
+        {[C.counts.found(rows.length), C.counts.ticked(n), inTransfers ? C.counts.inTransfers(inTransfers) : null, cantAdd ? C.counts.cantAdd(cantAdd) : null]
+          .filter(Boolean)
+          .join(' · ')}
+      </Text>
+      <View style={styles.chips} accessibilityRole="radiogroup" accessibilityLabel={C.filters.label}>
+        <Chip label={C.filters.all} role="radio" selected={filter === 'all'} onPress={() => setFilter('all')} />
+        <Chip label={C.filters.ticked} role="radio" selected={filter === 'ticked'} onPress={() => setFilter('ticked')} />
+        <Chip label={C.filters.notTicked} role="radio" selected={filter === 'notTicked'} onPress={() => setFilter('notTicked')} />
+      </View>
+      <ButtonPair keepOrder>
+        <Button label={C.filters.selectAll} variant="secondary" onPress={selectAll} />
+        <Button label={C.filters.clear} variant="secondary" onPress={clear} />
+      </ButtonPair>
+      {links.length > MAX_LINKS ? <Banner tone="warning" title={C.capNote(MAX_LINKS)} /> : null}
+    </View>
+  );
   return (
     <Screen title={C.title} onBack={close} edges={['top', 'left', 'right', 'bottom']}>
-      <View style={styles.sum}>
-        <Text style={styles.counts}>
-          {[C.counts.found(rows.length), C.counts.ticked(n), inTransfers ? C.counts.inTransfers(inTransfers) : null, cantAdd ? C.counts.cantAdd(cantAdd) : null]
-            .filter(Boolean)
-            .join(' · ')}
-        </Text>
-        <View style={styles.chips} accessibilityRole="radiogroup" accessibilityLabel={C.filters.label}>
-          <Chip label={C.filters.all} role="radio" selected={filter === 'all'} onPress={() => setFilter('all')} />
-          <Chip label={C.filters.ticked} role="radio" selected={filter === 'ticked'} onPress={() => setFilter('ticked')} />
-          <Chip label={C.filters.notTicked} role="radio" selected={filter === 'notTicked'} onPress={() => setFilter('notTicked')} />
-        </View>
-        <ButtonPair keepOrder>
-          <Button label={C.filters.selectAll} variant="secondary" onPress={selectAll} />
-          <Button label={C.filters.clear} variant="secondary" onPress={clear} />
-        </ButtonPair>
-        {links.length > MAX_LINKS ? <Banner tone="warning" title={C.capNote(MAX_LINKS)} /> : null}
-      </View>
-      <FlatList data={shown} keyExtractor={(r) => r.link.key} renderItem={renderItem} style={styles.list} initialNumToRender={20} windowSize={9} />
+      {narrow ? null : summary}
+      <FlatList data={shown} keyExtractor={(r) => r.link.key} renderItem={renderItem} ListHeaderComponent={narrow ? summary : undefined} style={styles.list} initialNumToRender={20} windowSize={9} />
       <View style={styles.foot}>
         {mobileNote ? <Banner tone="info" title={mobileNote} /> : null}
         {addError ? (
@@ -360,7 +365,7 @@ export default function AddLinksScreen() {
         ) : null}
         <SaveBlockedBanner save={save} />
         <PressableScale pressableRef={optionsRowRef} style={styles.optionsRow} onPress={() => setOptionsOpen(true)} haptic="tap" accessibilityRole="button" accessibilityLabel={optionsLine} disabled={adding}>
-          <Text style={styles.optionsText} numberOfLines={1} ellipsizeMode="middle">{optionsLine}</Text>
+          <Text style={styles.optionsText} numberOfLines={narrow ? undefined : 1} ellipsizeMode="middle">{optionsLine}</Text>
           <PixelIcon name="chevron-right" size={20} color={colors.textMuted} />
         </PressableScale>
         <MorphButton label={n ? C.add(n) : C.addNone} morphed={adding} disabled={!n || save.blocked} onPress={() => void add()} />

@@ -40,6 +40,21 @@ is there and belongs to something else is still refused.
 A new part gets its full size only after a record at 0 is on disk (`start_from_zero`), as for the whole
 restart that cutFirst rejects: with Maglev closed in between, an older record would count the zeros.
 
+FreshSpec in SidecarWrite follows that start step by step, with the count in memory (`rec.held`) and a pause, a rule
+or the shutdown writing it into the record at any point.
+
+| Action | Code |
+| --- | --- |
+| Lower, Collapse | `choose_parts`: the count goes down to the bytes that are there from the start on, then the record |
+| Empty | `start_from_zero`: record and count go to 0 in one lock |
+| Fill | `set_len` in `prepare_part` and `open_parts_file` |
+| Opened | the end of `prepare_part`, or `run_parts` publishing its parts: `Live::opening` ends |
+| Note | `write_record_sidecar` |
+| Stopped | the next start, which trusts one position of its own version |
+
+Rejected: only the record goes to 0 (FreshPartKeepHeld), only the record is cut back (FreshPartKeepSum), and a pause
+that writes before the part was opened (FreshPartBeforeOpened): the server may have a new version by then.
+
 Run `node scripts/check-models.js specs/download-duplicates` and `node scripts/test-download-duplicates.js`.
 Rust duplicate tests exercise real records and files. The model abstracts file I/O, native UI, network
 proof and numbering. It does not guarantee a successful replacement download or protect against
@@ -186,7 +201,13 @@ again. It publishes with a hard link or an exclusive rename on filesystems
 that refuse links. If another writer wins the name, it tries a free name.
 The model assumes that the temporary directory is private during publication.
 
-Start over retires a verified part through a new recovery directory. A substituted
+Start over retires a verified part through a new recovery directory. A part is verified by its device
+and inode and by the row's own record beside it: storage gives a deleted file's number to the next new
+file, so the number alone proves nothing (publicationNumberOnly). With the record gone, the part is
+neither deleted nor written over (`has_record`, `lost_its_record`) and the download takes a free name.
+A server that can't go on from the middle never gets a record. A resume from such a server still empties
+its own part by number alone, since every pause would otherwise leave a part behind, and Start over
+leaves that part where it is. A substituted
 part is left in place, and the next writer reserves another name. Unidentified
 legacy entries and matching old checkpoints are retained in recovery directories.
 If a substitution occurs during retirement, the displaced entry is restored
@@ -204,6 +225,12 @@ LegacyRecovery checks the durable receipt for a staged migration. On restart,
 the recorded row, directory and file identities must agree before the engine
 can restore a missing part or accept its migrated copy. FinalRecovery covers
 a stop during the rename-only handoff. The engine restores the captured part
-to an empty name before loading progress. For a stream without a recorded
+to an empty name before loading progress. A card that drops out during the handoff (CardOut)
+leaves the whole file captured with Maglev still running, so TryAgain restores it the same way:
+`take_back_final_part` before a transfer goes on, and `resume` and `retry_as` before they decide
+that a part is gone. While the folder still holds the file, no row starts over
+(`restart_if_kept_files_gone`). The folder is named after the part's saved identity, which a new
+part replaces: FinalRecoveryStartOver downloads everything again and breaks NeverTwice.
+TryAgainFinishes assumes that the card comes back and the part's name is free in the end. For a stream without a recorded
 identity it rechecks the opened part before a direct exclusive rename. A
 substitution between that check and rename remains possible on that path.

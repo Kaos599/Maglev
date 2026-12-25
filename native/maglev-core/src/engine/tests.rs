@@ -2358,6 +2358,36 @@ fn a_file_made_again_at_its_name_never_costs_the_only_copy() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+// The storage turned read-only: the provider deletes nothing, and Maglev can't delete its copy either. The copy stays in
+// the record, or nobody would ever remove a file no file manager shows.
+#[test]
+fn a_copy_that_cannot_be_deleted_stays_in_the_record() {
+    use std::os::unix::fs::PermissionsExt;
+    struct ReadOnly;
+    impl ProviderIo for ReadOnly {
+        fn open(&mut self, path: &str) -> Option<std::fs::File> {
+            std::fs::File::open(path).ok()
+        }
+        fn delete(&mut self, path: &str) -> bool {
+            let dir = std::path::Path::new(path).parent().unwrap();
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+            false
+        }
+    }
+    let (engine, base, id, dir) = add_over_foreign("take-over-read-only", &[("a.bin", vec![1u8; 16_384])]);
+    let end = engine.take_over(&id, &mut ReadOnly).unwrap();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(end, TakeoverEnd::Failed(crate::takeover::TakeoverFailed::new("access", 0)));
+    let temp = crate::takeover::temp_path(&dir.join("a.bin"), &crate::takeover::run_tag(&id));
+    let listed = crate::takeover::Journal::load(&crate::takeover::journal_path(&engine.session_dir, &id));
+    assert!(temp.exists());
+    assert_eq!(listed.files.get(&0).map(|e| e.step), Some(crate::takeover::Step::Copied));
+    assert_eq!(engine.take_over(&id, &mut PathIo).unwrap(), TakeoverEnd::Done { taken: 1, different: 0 });
+    assert!(!temp.exists());
+    let _ = engine.shutdown();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 // The provider fails to open a matching file again just before its delete: the file isn't called different, the run
 // stops as "No access", and no copy is left behind.
 #[test]
@@ -2590,6 +2620,34 @@ fn a_start_leaves_nothing_owed_by_a_removed_torrent() {
     let engine = MaglevEngine::new(cfg, session.to_str().unwrap(), dl.to_str().unwrap()).unwrap();
     assert_eq!(std::fs::read(&real).unwrap(), b"the only copy");
     assert!(!journal_path(&session, &id).exists());
+    let _ = engine.shutdown();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// A saved list that can't be read says nothing about which torrents are in it. The records of files being taken over then
+// wait: clearing them up as if every torrent had been removed would delete copies that are still needed.
+#[test]
+fn a_start_that_cannot_read_its_list_clears_nothing_up() {
+    use crate::takeover::{journal_path, run_tag, temp_path, Entry, Journal, Stamp, Step};
+    let (engine, base) = debrid_test_engine("take-over-unread");
+    let (session, dl) = (engine.session_dir.clone(), base.join("dl"));
+    let _ = engine.shutdown();
+    drop(engine);
+    let id = "cd".repeat(20);
+    std::fs::create_dir_all(&dl).unwrap();
+    let real = dl.join("a.bin");
+    let temp = temp_path(&real, &run_tag(&id));
+    std::fs::write(&real, b"theirs, whole").unwrap();
+    std::fs::write(&temp, b"theirs, whole").unwrap();
+    let mut j = Journal::default();
+    let stamp = Stamp { size: 13, mtime_s: 1, mtime_ns: 0 };
+    j.files.insert(0, Entry { path: real.to_string_lossy().into_owned(), step: Step::Copied, stamp });
+    j.save(&journal_path(&session, &id)).unwrap();
+    std::fs::write(session.join("maglev_meta.json"), b"{ cut short").unwrap();
+    let cfg = r#"{"listen_port":0,"enable_upnp":false,"enable_dht":false,"enable_lsd":false}"#;
+    let engine = MaglevEngine::new(cfg, session.to_str().unwrap(), dl.to_str().unwrap()).unwrap();
+    assert_eq!(std::fs::read(&temp).unwrap(), b"theirs, whole");
+    assert!(journal_path(&session, &id).exists());
     let _ = engine.shutdown();
     let _ = std::fs::remove_dir_all(&base);
 }

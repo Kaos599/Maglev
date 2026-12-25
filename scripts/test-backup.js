@@ -365,6 +365,102 @@ async function main() {
   const rx = await I.restoreBackup({ ...b, prefs: ep }, new Set(['settings', 'search', 'feeds', 'schedule', 'assistant']), mk());
   check('extra prefs: restore hands every one to its store', Object.values(F.PREF_KEYS).every((k) => !ep[k] || rx.prefsApplied.includes(k)) && rx.prefsApplied.includes('maglev.watch.v1'));
 
+  // ---- A saved secret never moves to an address a backup brought -----------------------------
+  // The real applyPref with the real assistant store; the other stores and the device modules are stand-ins.
+  {
+    const A = await import('../utils/prefs/assistant.ts');
+    const ts = require('typescript');
+    const secrets = new Map();
+    const kv = new Map();
+    const store = A.createAssistantPrefsStore(
+      { getItem: (k) => kv.get(k) ?? null, setItem: (k, v) => kv.set(k, v) },
+      { get: async (n) => secrets.get(n) ?? null, set: async (n, v) => void secrets.set(n, v), remove: async (n) => void secrets.delete(n) },
+    );
+    let search = { torznab: [] };
+    const deletedKeys = [];
+    const real = {
+      '../prefs/assistantApp': { assistantPrefs: store },
+      '../prefs/assistant': A,
+      '../prefs/search': {
+        getSearchPrefs: () => search, normalizeSearchPrefs: (v) => v, updateSearchPrefs: (v) => { search = v; },
+        deleteTorznabApiKey: async (id) => { deletedKeys.push(id); },
+      },
+      './format': F, './migrate': M, './export': E, './import': I,
+    };
+    const js = ts.transpileModule(read('utils/backup/io.ts'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+    const io = {};
+    new Function('require', 'exports', js)((id) => real[id] ?? {}, io);
+
+    const HOME = 'https://ai.home.example/v1';
+    const start = async (preset, address, key) => {
+      await store.removeKey();
+      store.update({ presetId: preset, baseUrl: address, model: 'm', enabled: true });
+      if (key) await store.saveKey(preset, key, { baseUrl: address, model: 'm' });
+    };
+    /** Restores one assistant part from a file; gives the key the next message would carry, and to where. */
+    const restore = async (assistant, v = 2) => {
+      const parsed = M.parseBackup(JSON.stringify({ format: 'maglev-backup', v, prefs: { 'maglev.assistant.prefs.v1': assistant } }));
+      const res = await I.restoreBackup(parsed.backup, new Set(['assistant']), mk({ applyPref: io.applyPref }));
+      await new Promise((done) => setTimeout(done, 0));
+      const p = store.get();
+      return { said: (res.secretsRemoved ?? []).join(), key: p.keyRef ? await store.readKey(p.presetId) : null, address: p.baseUrl, stored: secrets.size };
+    };
+    const kept = (r, address) => r.key === 'FAKE' && r.address === address && r.said === '';
+    const gone = (r) => r.key === null && r.stored === 0 && r.said === 'assistantKey';
+    const show = (r) => JSON.stringify(r);
+    let r1;
+    await start('custom', HOME, 'FAKE');
+    r1 = await restore({ presetId: 'custom', baseUrl: 'https://other.example/v1', model: 'm', enabled: true });
+    check('assistant key: another address removes the key, and the result says so', gone(r1) && r1.address === 'https://other.example/v1', show(r1));
+    for (const [what, address] of [['port', 'https://ai.home.example:8443/v1'], ['path', 'https://ai.home.example/v2'], ['scheme and host', 'http://192.168.1.20:11434/v1']]) {
+      await start('custom', HOME, 'FAKE');
+      r1 = await restore({ presetId: 'custom', baseUrl: address, model: 'm' });
+      check('assistant key: another ' + what + ' removes the key', gone(r1), show(r1));
+    }
+    await start('custom', HOME, 'FAKE');
+    r1 = await restore({ presetId: 'custom', baseUrl: HOME + '/', model: 'other-model' });
+    check('assistant key: the same address keeps the key, with a slash more and another model', kept(r1, HOME + '/'), show(r1));
+    await start('custom', HOME, 'FAKE');
+    r1 = await restore({ presetId: 'custom', model: 'm' }, 1);
+    check('assistant key: an older file with no address leaves this phone its address and key', kept(r1, HOME), show(r1));
+    await start('custom', HOME, 'FAKE');
+    r1 = await restore({ presetId: 'openai', baseUrl: 'https://other.example/v1', model: 'm' });
+    check('assistant key: another provider removes the key, and a built-in provider keeps its own address', gone(r1) && r1.address === A.presetById('openai').baseUrl, show(r1));
+    await start('openai', A.presetById('openai').baseUrl, 'FAKE');
+    r1 = await restore({ presetId: 'openai', baseUrl: 'https://other.example/v1', model: 'x', keyRef: 'assistant.custom' });
+    check('assistant key: a built-in provider keeps its key and its own address', kept(r1, A.presetById('openai').baseUrl), show(r1));
+    await start('custom', HOME, null);
+    r1 = await restore({ presetId: 'custom', baseUrl: 'https://other.example/v1', model: 'm' });
+    check('assistant key: with no key on this phone there is nothing to say', r1.key === null && r1.said === '', show(r1));
+
+    // Search sources: a key stays with the address it was saved for.
+    search = { torznab: [{ id: 'mine', name: 'Mine', url: 'https://indexer.home.example/api' }] };
+    io.applyPref('maglev.search.prefs.v2', { torznab: [{ id: 'mine', name: 'Mine', url: 'https://other.example/api' }, { id: 'new', name: 'New', url: 'https://new.example/api' }] });
+    check('source key: a source on this phone keeps its address, a new one starts with no key', search.torznab[0].url === 'https://indexer.home.example/api' && search.torznab[1].url === 'https://new.example/api' && deletedKeys.join() === 'new');
+
+    // Proxy: the name and password belong to the proxy they were typed for.
+    const proxied = async (proxy, current = settings) => {
+      const file = JSON.parse(JSON.stringify(b.settings));
+      file.network.proxy = { ...file.network.proxy, ...proxy };
+      let next = null;
+      const res = await I.restoreBackup({ ...b, settings: file, prefs: {}, torrents: [], downloads: [] }, new Set(['settings']), mk({ currentSettings: current, applySettings: (s) => { next = s; } }));
+      // The settings store lays the restored proxy over the one it has.
+      return { said: (res.secretsRemoved ?? []).join(), ...current.network.proxy, ...next.network.proxy };
+    };
+    let p1 = await proxied({ enabled: true, host: 'h', port: 1 });
+    check('proxy login: the same proxy keeps it', p1.username === 'bob' && p1.password === 'hunter2' && p1.said === '', JSON.stringify(p1));
+    for (const [what, change] of [['host', { host: 'other.example', port: 1 }], ['port', { host: 'h', port: 2 }]]) {
+      p1 = await proxied({ enabled: true, ...change });
+      check('proxy login: another ' + what + ' removes it, and the result says so', !p1.username && !p1.password && p1.said === 'proxyLogin', JSON.stringify(p1));
+    }
+    const noLogin = JSON.parse(JSON.stringify(settings));
+    delete noLogin.network.proxy.username;
+    delete noLogin.network.proxy.password;
+    p1 = await proxied({ enabled: true, host: 'other.example', port: 1 }, noLogin);
+    check('proxy login: with none on this phone there is nothing to say', !p1.username && !p1.password && p1.said === '', JSON.stringify(p1));
+    check('the restore screen names every removed secret', /for \(const kind of r\.secretsRemoved\) lines\.push\(copy\.secretRemoved\[kind\]\)/.test(read('app/settings/backup.tsx')));
+  }
+
   // ---- Feed and source addresses: cleaned under any field name ------------------------------
   const cleaned = F.scrubSecrets({ feeds: [{ link: 'https://t.example/rss?rsskey=AAA&torrent_pass=BBB&uid=7', href: 'https://t.example/r?authkey=CCC&cat=1', nested: { endpoint: 'https://t.example/x?passkey=DDD' } }], note: 'see https://x.example?token=EEE for details' });
   const cText = JSON.stringify(cleaned);

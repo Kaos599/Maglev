@@ -398,6 +398,10 @@ check('completed staged selections are reserved even outside the download slots'
 check('a batch cancellation before dispatch checks its own delivery',
   posterSource.includes('batches.cancelLatest()') && posterSource.includes('req.delivery?.cancelled == true') &&
   posterSource.includes('e.wanted?.delivery?.batch === batch'));
+const copyLinks = host.split('private fun copyStagedDownloads(')[1].split('\n    private fun ')[0];
+check('the poll never looks the staging folder up again for each finished link',
+  copyLinks.includes('StorageManager.isStagingPath(c, folder)') && copyLinks.includes('StorageManager.stagingRoot(c)') &&
+  !copyLinks.includes('stagingDir('));
 const downloadGovern = read('native/maglev-core/src/http_dl/driver/govern.rs');
 check('manual, startup and automatic resumes charge the whole selection to the target',
   dispatchSource.includes('self.resume_bound(&folder, size, held, others, guard, target.as_ref())') &&

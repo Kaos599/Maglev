@@ -268,6 +268,21 @@ impl Downloads {
         true
     }
 
+    /// The part of a finish that was cut off goes back to its name before anything looks for it there. An error, with
+    /// everything left as it is, while it can't.
+    fn take_back_final_part(&self, id: &str) -> Result<(), Event> {
+        self.update(id, |r, _| {
+            if files::recover_final_part(r) {
+                Ok(())
+            } else if card_is_out(Path::new(&r.folder)) {
+                Err(Event::StorageGone)
+            } else {
+                Err(Event::Eacces)
+            }
+        })
+        .unwrap_or(Ok(()))
+    }
+
     /// The transfer task of one download: prepare the part file, then request, judge, write, retry.
     pub(super) async fn transfer(self: Arc<Self>, id: String) {
         if self.update(&id, |r, _| r.stream.is_some()).unwrap_or(false) {
@@ -361,9 +376,21 @@ impl Downloads {
                     DirectRead::Stop => return,
                 }
             }
+            if let Err(ev) = tokio::task::block_in_place(|| self.take_back_final_part(&id)) {
+                self.dispatch(&id, ev);
+                return;
+            }
             if !tokio::task::block_in_place(|| self.start_kept_copy(&id)) {
                 self.dispatch(&id, Event::ValidatorChanged);
                 return;
+            }
+            // Before several connections or one is decided: both would empty the part at this name.
+            let lost = self.update(&id, |r, _| publication::lost_its_record(r).then(|| r.name.clone())).flatten();
+            if let Some(name) = lost {
+                if let Err(ev) = tokio::task::block_in_place(|| self.reserve_unidentified_restart(&id, &name)) {
+                    self.dispatch(&id, ev);
+                    return;
+                }
             }
             // Several connections when the file allows it (and the download has not fallen back). A fallback comes
             // back here with the sidecar already cut down to the contiguous prefix, so the single connection resumes
@@ -967,12 +994,14 @@ impl Downloads {
 
     /// Puts a record at 0 in place of whatever is there, before a new part gets its size: a sized part is full of zeros,
     /// and an older record would take them for bytes it holds once Android has closed Maglev in between. A record that
-    /// holds a position and can't be replaced stops the start, with the part not yet touched.
+    /// holds a position and can't be replaced stops the start, with the part not yet touched. The count in memory goes to 0
+    /// in the same lock: a pause writes it over the record while the part gets its size.
     pub(super) fn start_from_zero(&self, id: &str, mut zero: Sidecar, path: &Path, resumes: bool) -> Result<(), Event> {
         let stale = Sidecar::load(path).is_some_and(|s| s.held() > 0);
-        if !resumes && !stale { return Ok(()); }
         // Skipped when the download was removed meanwhile (see `flush_side`).
         let saved = self.update_side(id, |r, _| {
+            r.held = 0;
+            if !resumes && !stale { return Ok(()); }
             if r.keep_started { zero.origin = Self::keep_stamp(r, &zero.segments); }
             zero.save(path)
         });
@@ -1019,7 +1048,7 @@ impl Downloads {
         if !usable && part_len > 0
             && self.update(id, |r, _| {
                 let known = publication::is_recorded(r);
-                (!resumes && !(r.part_created && known)) || (side.is_none() && r.part_identity.is_some() && !known)
+                (!resumes && !(r.part_created && known)) || publication::lost_its_record(r)
             }).unwrap_or(false)
         {
             self.reserve_unidentified_restart(id, &name)?;
@@ -1056,7 +1085,10 @@ impl Downloads {
                 let _ = sc.save(&side_path);
             });
         }
-        self.update(id, |r, _| r.held = held);
+        self.update(id, |r, live| {
+            r.held = held;
+            live.opening = false;
+        });
         Ok((file, held))
     }
 

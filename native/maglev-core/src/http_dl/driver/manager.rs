@@ -109,6 +109,8 @@ impl Downloads {
             space_test: Mutex::new(None),
             #[cfg(test)]
             side_gap_test: Mutex::new(None),
+            #[cfg(test)]
+            list_writes_test: AtomicU32::new(0),
             admission: Mutex::new(()),
             // Unknown until Kotlin's first figure. Unit tests have no Kotlin to send one, so they start as not staging.
             targets: Mutex::new(TargetSpaces::default()),
@@ -381,6 +383,8 @@ impl Downloads {
     /// The caller holds SAVE_LOCK and supplies receipts from the same snapshot as the records.
     /// Replacement and name claims already hold inner, so this writer never locks it.
     pub(super) fn write_snapshot(&self, downloads: Vec<DlRecord>, news: &crate::news::Book) -> bool {
+        #[cfg(test)]
+        self.list_writes_test.fetch_add(1, Ordering::Relaxed);
         #[derive(Serialize)]
         struct Saved<'a> {
             #[serde(flatten)]

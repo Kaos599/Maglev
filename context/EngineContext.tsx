@@ -97,6 +97,8 @@ export interface EngineNotice {
    * without its action; one that waited less keeps only what is left. A notice without it gets its whole time.
    */
   expiresAt?: number;
+  /** Says the downloader is stopped: an add that works (a brief notice) replaces it at once. */
+  stopped?: boolean;
 }
 
 /** A notice waiting in line, its time on screen, and when it was raised. */
@@ -613,6 +615,7 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const now = Date.now();
     const cur = noticeShown.current;
     const left = cur ? cur.ms - (now - cur.at) : 0;
+    if (next.brief && cur?.next.stopped) return putNotice(next, autoDismissMs);
     // Holds on screen: a kept notice (a swipe's Undo) and an error still in its time. A plain timed notice waits in
     // line behind them, and behind anything already waiting, so a stream of toasts cannot starve the line or push an
     // error off before it is read. An error, a kept notice and a removal's Undo (no timeout, it clears itself by id)
@@ -625,10 +628,13 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     // A kept notice (a swipe's "Message hidden.") never replaces a notice whose own action is live (a removal's Undo,
     // a batch's "Added … Undo"): it waits at the front of the line, taking the place of an earlier swipe's toast still
     // waiting, and shows when that notice ends, or goes unseen if it waited past its own time (nextWaiting).
-    if (next.keep && autoDismissMs != null && noticeAction.current != null) {
+    // Nor does a plain confirmation replace a live Undo (a removal's has no timeout, a batch's has a deadline): it
+    // waits the same way, and is still said however long that takes.
+    const undoUp = !next.error && (!cur || cur.next.expiresAt != null);
+    if ((next.keep || undoUp) && autoDismissMs != null && noticeAction.current != null) {
       const q = noticeQueue.current;
-      for (let i = q.length - 1; i >= 0; i--) if (q[i].next.keep) q.splice(i, 1);
-      enqueueNotice(q, { next, ms: autoDismissMs, at: now }, true);
+      if (next.keep) for (let i = q.length - 1; i >= 0; i--) if (q[i].next.keep) q.splice(i, 1);
+      enqueueNotice(q, { next, ms: autoDismissMs, at: now }, !!next.keep);
       return;
     }
     // What goes at once never drops an error: one it replaces goes back to the front of the line for the rest of its

@@ -11,18 +11,24 @@ pub(super) fn finish_files(rec: &mut DlRecord) -> Result<(), String> {
     finish_files_with(rec, hard_link, |_, _| {})
 }
 
-/// Restore an interrupted rename-only publication before looking up the unfinished row's checkpoint.
-pub(super) fn recover_final_part(rec: &DlRecord) {
-    let Some((dir, identity)) = final_recovery_dir(rec) else { return };
-    if !dir.symlink_metadata().is_ok_and(|meta| meta.is_dir()) {
-        return;
+/// Restore an interrupted rename-only publication before looking up the unfinished row's checkpoint. Run at start-up and
+/// before a transfer goes on: with the card out, the move back fails too and only the next try can make it. False while
+/// the folder still holds a file: the row must not start over then, since a new part drops the identity the folder is
+/// named after and the finished file in it would never be found again.
+pub(super) fn recover_final_part(rec: &DlRecord) -> bool {
+    let Some((dir, identity)) = final_recovery_dir(rec) else { return true };
+    match dir.symlink_metadata() {
+        Ok(meta) if meta.is_dir() => {}
+        Ok(_) => return true,
+        // On a card that is out nothing can be seen, which says nothing about the folder.
+        Err(e) => return e.kind() == io::ErrorKind::NotFound && !card_is_out(Path::new(&rec.folder)),
     }
     let pinned = dir.join("part");
     let part = part_path(Path::new(&rec.folder), &rec.name);
     // Stopped before the part moved here: only the name was reserved, and an empty file would block the next finish.
-    if publication::drop_empty(&pinned) {
+    if publication::drop_empty(&pinned) || duplicates::absent(&pinned) {
         let _ = std::fs::remove_dir(dir);
-        return;
+        return true;
     }
     // The drive can have another number since the identity was saved, and a memory card new inode numbers too. The folder is
     // named after this row and that identity, so the inode or the saved record is enough to know the part again.
@@ -30,17 +36,19 @@ pub(super) fn recover_final_part(rec: &DlRecord) {
         publication::identity(&file).is_ok_and(|now| now.1 == identity.1) || publication::matches_checkpoint(rec, &file)
     });
     if !ours {
-        return;
+        return false;
     }
     // Stopped on the way back: the part's own name is only reserved.
     publication::drop_empty(&part);
     // An occupied name leaves both files alone. A repeated restore can try again after it is freed.
-    if rename_no_replace(&pinned, &part).is_ok() {
+    let back = rename_no_replace(&pinned, &part).is_ok();
+    if back {
         let _ = std::fs::remove_dir(dir);
     }
+    back
 }
 
-fn final_recovery_dir(rec: &DlRecord) -> Option<(PathBuf, publication::Identity)> {
+pub(super) fn final_recovery_dir(rec: &DlRecord) -> Option<(PathBuf, publication::Identity)> {
     let (dev, ino) = rec.part_identity?;
     if rec.folder.is_empty() || rec.id.is_empty() || rec.id.len() > 64
         || !rec.id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')

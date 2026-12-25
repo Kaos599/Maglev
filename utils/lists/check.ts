@@ -20,6 +20,8 @@ import {
 export const SOURCES_URL = 'https://harshdayal.dev/maglev/lists/sources.json';
 export const SIGNATURE_URL = `${SOURCES_URL}.sig`;
 export const FETCH_TIMEOUT_MS = 15_000;
+/** The most the source file may hold. */
+export const SOURCES_MAX_BYTES = 512 * 1024;
 /** The signature is a short base64 string; anything bigger is not one. */
 const SIG_MAX_CHARS = 1024;
 
@@ -62,7 +64,7 @@ async function getText(fetchImpl: TextFetch, url: string, timeoutMs: number, max
 /** Fetches the file and its signature together. Throws [ListFetchError]. */
 async function fetchSources(fetchImpl: TextFetch, timeoutMs: number = FETCH_TIMEOUT_MS): Promise<{ body: string; sig: string }> {
   const [body, sig] = await Promise.all([
-    getText(fetchImpl, SOURCES_URL, timeoutMs, 512 * 1024),
+    getText(fetchImpl, SOURCES_URL, timeoutMs, SOURCES_MAX_BYTES),
     getText(fetchImpl, SIGNATURE_URL, timeoutMs, SIG_MAX_CHARS),
   ]);
   return { body, sig: sig.trim() };

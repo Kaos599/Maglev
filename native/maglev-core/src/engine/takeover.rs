@@ -361,8 +361,9 @@ impl MaglevEngine {
                         let still_there = real.symlink_metadata().is_ok()
                             && io.open(&entry.path).is_some_and(|f| unchanged(&entry.stamp, &f, &temp));
                         if still_there {
-                            journal.files.remove(&key);
-                            let _ = std::fs::remove_file(&temp);
+                            if let Some(e) = journal.files.get_mut(&key) {
+                                e.step = Step::Copied;
+                            }
                             drop_copies(&mut journal);
                             return Ok(TakeoverEnd::Failed(TakeoverFailed::new("access", 0)));
                         }

@@ -572,14 +572,9 @@ impl Downloads {
         }
     }
 
-    /// Saves where every track stands. False when it wasn't saved.
-    fn flush_stream_side(&self, c: &StreamCtx<'_>, runs: &[TrackRun]) -> bool {
-        // Skipped when the download was removed meanwhile.
-        let Some((ticket, origin)) =
-            self.side_ticket(c.id, |r| r.video.as_ref().and_then(|v| v.sidecar_origin()))
-        else {
-            return false;
-        };
+    /// Saves where every track stands. None when an event came in between or the download was removed.
+    fn flush_stream_side(&self, c: &StreamCtx<'_>, runs: &[TrackRun]) -> Option<io::Result<()>> {
+        let (ticket, origin) = self.side_ticket(c.id, |r| r.video.as_ref().and_then(|v| v.sidecar_origin()))?;
         tokio::task::block_in_place(|| {
             for r in runs {
                 let _ = r.file.sync_data();
@@ -593,7 +588,7 @@ impl Downloads {
                     .collect(),
             });
             sc.origin = origin;
-            self.save_side(c.id, ticket, &sc, &sidecar_path(c.folder, c.name))
+            self.put_side(c.id, ticket, &sc, &sidecar_path(c.folder, c.name))
         })
     }
 
@@ -776,10 +771,30 @@ impl Downloads {
         let behind = side.as_ref().is_some_and(|s| {
             s.tracks.iter().enumerate().any(|(i, t)| runs.get(i).map_or(true, |r| r.bytes < t.bytes))
         });
-        if behind && !self.flush_stream_side(&c, &runs) {
-            self.dispatch(&id, Event::StorageGone);
-            return;
+        while behind {
+            match self.flush_stream_side(&c, &runs) {
+                Some(Ok(())) => break,
+                Some(Err(e)) => {
+                    let ev = io_event(&e, 0);
+                    // Storage that gives no reason of its own is still storage, not the network.
+                    self.dispatch(&id, if matches!(ev, Event::Transient { .. }) { Event::StorageGone } else { ev });
+                    return;
+                }
+                // Paused or removed meanwhile, or only a rule that let it go on: then once more.
+                None if self.state_of(&id) != Some(State::Downloading) => return,
+                None => {}
+            }
         }
+        let held0: u64 = runs.iter().map(|r| r.bytes).sum();
+        let done0: usize = runs.iter().map(|r| r.done).sum();
+        self.update(&id, |r, l| {
+            r.held = held0;
+            // Bytes already on disk at a start are not this run's, so the stats baseline follows them.
+            l.acct = Some(held0);
+            if let Some(s) = r.stream.as_mut() {
+                s.segments_done = done0;
+            }
+        });
         for r in &runs {
             if let Err(e) = r.file.set_len(r.bytes) {
                 self.dispatch(&id, io_event(&e, 0));
@@ -789,21 +804,11 @@ impl Downloads {
         #[cfg(test)]
         if crate::moves::refusing::stops_once_sized(&folder) { return; }
         self.update(&id, |r, _| r.adopted = false);
-        let held0: u64 = runs.iter().map(|r| r.bytes).sum();
-        let done0: usize = runs.iter().map(|r| r.done).sum();
         let free = tokio::task::block_in_place(|| free_space(&folder));
         if !fits(est, held0, free) {
             self.dispatch(&id, Event::Enospc);
             return;
         }
-        self.update(&id, |r, l| {
-            r.held = held0;
-            // Bytes already on disk at a start are not this run's, so the stats baseline follows them.
-            l.acct = Some(held0);
-            if let Some(s) = r.stream.as_mut() {
-                s.segments_done = done0;
-            }
-        });
 
         // Boost, decided once for the whole download: its fetches may also go over mobile data.
         let mut boost = self.boost_client(&id).map(|client| {
@@ -2055,12 +2060,20 @@ mod tests {
 
     /// Whether a finished one-file track of `held` bytes on disk is taken for what the server has.
     async fn finished_track_holds(tag: &str, held: u64, port: u16) -> bool {
+        finished_track_with(tag, held, 0, port).await
+    }
+
+    /// The same with `middle` in the 64 KiB around the middle of the file on disk, where the server has zeros.
+    async fn finished_track_with(tag: &str, held: u64, middle: u8, port: u16) -> bool {
         let d = dir(tag);
         let path = d.join("track.part");
         let file = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&path).unwrap();
         file.set_len(held).unwrap();
         let end = held.saturating_sub(65_536);
         write_all_at(&file, &vec![5u8; (held - end) as usize], end).unwrap();
+        if middle != 0 {
+            write_all_at(&file, &vec![middle; 65_536], (held - 65_536) / 2).unwrap();
+        }
         let m = Downloads::build(tokio::runtime::Handle::current(), None, &d, &d, None, vec!["wifi_only".into()]);
         {
             let mut inner = m.inner.lock();
@@ -2107,6 +2120,14 @@ mod tests {
         }
     }
 
+    // Two sound tracks of one length can both end in silence.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_finished_track_that_differs_only_in_its_middle_is_never_taken() {
+        let (port, _) = serve_file(FILM, 5, true).await;
+        assert!(finished_track_with("track-middle-same", FILM, 0, port).await);
+        assert!(!finished_track_with("track-middle", FILM, 9, port).await);
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_saved_length_no_file_has_is_refused_before_any_memory_is_taken() {
         let (port, seen) = serve_file(1000, 5, true).await;
@@ -2130,18 +2151,14 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    // The part taken over holds another rendition. Android closes Maglev right after it is emptied: a record that still
-    // names the old position would later go on behind the new rendition's bytes.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_refused_track_loses_its_saved_position_before_its_bytes() {
-        let _g = crate::boost::test_lock();
+    /// A stream taken over from an earlier add, one segment in, whose part holds another rendition's bytes.
+    async fn taken_over_with_other_bytes(d: &Path) -> (Arc<Downloads>, PathBuf) {
         let (port, _) = serve_hls(false).await;
-        let d = dir("track-reset");
-        let m = Downloads::build(tokio::runtime::Handle::current(), None, &d, &d, None, vec![]);
+        let m = Downloads::build(tokio::runtime::Handle::current(), None, d, d, None, vec![]);
         let url = format!("http://127.0.0.1:{port}/index.m3u8");
         {
             let mut inner = m.inner.lock();
-            let mut r = DlRecord { url: url.clone(), state: State::Downloading, mux_needed: false, adopted: true, ..waiting_record("dl_s", &d) };
+            let mut r = DlRecord { url: url.clone(), state: State::Downloading, mux_needed: false, adopted: true, held: PIECE_LEN as u64, ..waiting_record("dl_s", d) };
             r.stream.as_mut().unwrap().variant_id = "v0".into();
             inner.live.insert("dl_s".into(), Live::default());
             inner.records.insert("dl_s".into(), r);
@@ -2152,12 +2169,44 @@ mod tests {
         let mut sc = Sidecar::new(&url, name, None, None);
         let kept = TrackSide { done: 1, bytes: PIECE_LEN as u64, total: PIECES, last_len: Some(PIECE_LEN as u64) };
         sc.stream = Some(StreamSide { tracks: vec![kept] });
-        sc.save(&sidecar_path(&d, name)).unwrap();
+        sc.save(&sidecar_path(d, name)).unwrap();
+        (m, part)
+    }
+
+    // The part taken over holds another rendition. Android closes Maglev right after it is emptied: a record that still
+    // names the old position would later go on behind the new rendition's bytes.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_refused_track_loses_its_saved_position_before_its_bytes() {
+        let _g = crate::boost::test_lock();
+        let d = dir("track-reset");
+        let (m, part) = taken_over_with_other_bytes(&d).await;
+        let name = "Film 1080p.mp4";
         let _stop = crate::moves::refusing::stop_after_sizing(&d);
         m.clone().transfer_stream("dl_s".into()).await;
         assert_eq!(std::fs::metadata(&part).unwrap().len(), 0, "emptied");
         let now = Sidecar::load(&sidecar_path(&d, name)).and_then(|s| s.stream).unwrap();
         assert_eq!((now.tracks[0].done, now.tracks[0].bytes), (0, 0));
+        assert_eq!(m.update("dl_s", |r, _| r.held), Some(0), "the row counts what the parts hold now");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    // The disk is full just when the track's saved position has to go. It is a storage pause, which goes on by itself once
+    // there is room, and the part is only touched after that.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_full_disk_while_a_track_starts_over_pauses_for_storage() {
+        let _g = crate::boost::test_lock();
+        let d = dir("track-full");
+        let (m, part) = taken_over_with_other_bytes(&d).await;
+        let side = sidecar_path(&d, "Film 1080p.mp4");
+        let before = std::fs::read(&side).unwrap();
+        {
+            let _full = crate::moves::refusing::full(&d);
+            m.clone().transfer_stream("dl_s".into()).await;
+        }
+        assert_eq!(m.state_of("dl_s"), Some(State::Paused(PauseReason::Storage)));
+        assert_eq!(m.update("dl_s", |r, _| r.paused_tag.clone()).flatten().as_deref(), Some(crate::scheduler::TAG_STORAGE_FULL));
+        assert_eq!(std::fs::metadata(&part).unwrap().len(), PIECE_LEN as u64, "not touched");
+        assert_eq!(std::fs::read(&side).unwrap(), before);
         let _ = std::fs::remove_dir_all(&d);
     }
 }

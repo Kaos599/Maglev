@@ -81,6 +81,28 @@ pub(super) fn resume_identity_matches(r: &super::DlRecord) -> bool {
     }
 }
 
+/// Whether the saved record beside the part is this row's. Without it a recorded device and inode prove nothing: storage
+/// gives a deleted file's number to the next new file.
+pub(super) fn has_record(r: &super::DlRecord) -> bool {
+    super::Sidecar::load(&super::sidecar_path(Path::new(&r.folder), &r.name))
+        .is_some_and(|sc| sc.name == r.name && sc.total == r.size && same_link(r, &sc))
+}
+
+/// A part with bytes in it whose record should be there and isn't. A server that can't go on from the middle never gets a
+/// record, so its part is not one of these.
+pub(super) fn lost_its_record(r: &super::DlRecord) -> bool {
+    let folder = Path::new(&r.folder);
+    r.part_identity.is_some()
+        && super::can_resume(r.resumable, r.validator.as_deref(), r.size)
+        && super::part_path(folder, &r.name).symlink_metadata().is_ok_and(|m| m.len() > 0)
+        && super::Sidecar::load(&super::sidecar_path(folder, &r.name)).is_none()
+}
+
+fn same_link(r: &super::DlRecord, sc: &super::Sidecar) -> bool {
+    sc.url == super::safe_url(&super::sidecar_url(r)) || sc.url == super::safe_url(&r.url)
+        || (r.kept_existing && super::sidecar_origin(r).is_some_and(|origin| sc.origin.as_deref() == Some(origin.as_str())))
+}
+
 /// Whether `file` is what the row's saved record describes, wherever the file is now.
 pub(super) fn matches_checkpoint(r: &super::DlRecord, file: &File) -> bool {
     legacy_identity(r, file, false)
@@ -107,8 +129,7 @@ fn checkpoint_matches(r: &super::DlRecord, file: &File, sc: &super::Sidecar, all
         segs => sc.total.is_some_and(|total| super::segments::valid_layout(segs, total)),
     };
     layout && sc.stream.is_none() && sc.name == r.name && sc.total == r.size && sc.validator == r.validator
-        && (sc.url == super::safe_url(&super::sidecar_url(r)) || sc.url == super::safe_url(&r.url)
-            || (r.kept_existing && super::sidecar_origin(r).is_some_and(|origin| sc.origin.as_deref() == Some(origin.as_str()))))
+        && same_link(r, sc)
         && (sc.held() > 0 || sc.is_split() || allow_zero) && length >= sc.resume_offset()
         && (!sc.is_split() || Some(length) == sc.total)
         && (!r.keep_started || sc.origin == super::Downloads::keep_stamp(r, &sc.segments))
@@ -406,13 +427,13 @@ fn retire_entry(path: &Path, expected: Option<Identity>, preserve: bool) -> bool
 }
 
 impl super::Downloads {
-    /// Reserve a different name when an old, non-resumable part has no
-    /// recorded identity. Its bytes and checkpoint remain at their old paths.
+    /// Reserve a different name when an old, non-resumable part has no recorded identity, or when a part's saved record is
+    /// gone. Its bytes and checkpoint remain at their old paths.
     pub(super) fn reserve_unidentified_restart(&self, id: &str, old: &str) -> Result<(), super::Event> {
         {
             let mut inner = self.inner.lock();
             let r = inner.records.get(id).ok_or(super::Event::ValidatorChanged)?;
-            if r.name != old || (r.part_created && is_recorded(r)) { return Err(super::Event::ValidatorChanged); }
+            if r.name != old || (r.part_created && is_recorded(r) && !lost_its_record(r)) { return Err(super::Event::ValidatorChanged); }
             let name = self.keep_name(&inner, Path::new(&r.folder), old, Some(id))
                 .filter(|name| name != old).ok_or(super::Event::ValidatorChanged)?;
             let r = inner.records.get_mut(id).unwrap();

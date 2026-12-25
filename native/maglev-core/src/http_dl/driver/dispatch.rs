@@ -406,6 +406,7 @@ impl Downloads {
     /// lock, so the handle is stored before the new task can change anything. Neither waits here for the old task: the
     /// new one does (`Live::turn`).
     pub(super) fn start_task(self: &Arc<Self>, live: &mut Live, id: &str, probe: bool) {
+        live.opening = !probe;
         let (me, id, turn) = (self.clone(), id.to_string(), live.turn.clone());
         let jh = self.handle.spawn(async move {
             let _turn = turn.lock().await;
@@ -440,15 +441,7 @@ impl Downloads {
         by_you: Event,
         tag: Option<&str>,
     ) -> (State, Vec<Effect>) {
-        self.dispatch_if(id, tag, None, |rec, _| {
-            if rec.start_paused {
-                rec.start_paused = false;
-                Some(by_you)
-            } else {
-                Some(ev)
-            }
-        })
-        .unwrap_or((State::Gone, vec![]))
+        self.dispatch_if(id, tag, None, |rec, _| Some(block_event(rec, ev, by_you))).unwrap_or((State::Gone, vec![]))
     }
 
     pub(super) fn dispatch_inner(self: &Arc<Self>, id: &str, ev: Event, tag: Option<&str>, err_msg: Option<&str>) -> (State, Vec<Effect>) {
@@ -477,6 +470,24 @@ impl Downloads {
         accepts: impl FnOnce(&Inner) -> bool,
         prepare: impl FnOnce(&mut DlRecord, &mut Live) -> Option<Event>,
     ) -> Option<(State, Vec<Effect>)> {
+        let (state, effects, changed) = self.step_unsaved(id, tag, err_msg, accepts, prepare)?;
+        if changed {
+            self.save();
+        }
+        Some((state, effects))
+    }
+
+    /// `dispatch_guarded` without its save, and whether the list has one owed. Only for a rule pass, which moves many
+    /// downloads and saves once at its end (`govern.rs`): what it decides, the next start decides again. Anything else
+    /// has to be on disk before it goes on, or before it answers.
+    pub(super) fn step_unsaved(
+        self: &Arc<Self>,
+        id: &str,
+        tag: Option<&str>,
+        err_msg: Option<&str>,
+        accepts: impl FnOnce(&Inner) -> bool,
+        prepare: impl FnOnce(&mut DlRecord, &mut Live) -> Option<Event>,
+    ) -> Option<(State, Vec<Effect>, bool)> {
         let mut guard = self.inner.lock();
         let inner = &mut *guard;
         if !accepts(inner) {
@@ -620,11 +631,8 @@ impl Downloads {
             inner.records.remove(id);
             inner.live.remove(id);
         }
-        drop(guard);
-        if before != next || !effects.is_empty() {
-            self.save();
-        }
-        Some((final_state, effects))
+        let changed = before != next || !effects.is_empty();
+        Some((final_state, effects, changed))
     }
 
     pub(super) fn update<R>(&self, id: &str, f: impl FnOnce(&mut DlRecord, &mut Live) -> R) -> Option<R> {
@@ -669,22 +677,35 @@ impl Downloads {
     /// sidecar, a removal has deleted it, and neither may be undone by an older snapshot. A write that loses is dropped
     /// with its temp file; the next one comes 2 s later. Blocking file IO.
     pub(super) fn save_side(&self, id: &str, ticket: u64, side: &Sidecar, path: &Path) -> bool {
+        matches!(self.put_side(id, ticket, side, path), Some(Ok(())))
+    }
+
+    /// `save_side` for a caller that has to know why nothing was saved: None when the write lost, else what storage said.
+    pub(super) fn put_side(&self, id: &str, ticket: u64, side: &Sidecar, path: &Path) -> Option<io::Result<()>> {
         // Both periodic writers and split fallback publish their final offsets here.
-        let Some((epoch, stamp)) = self.side_ticket(id, |r| Self::keep_stamp(r, &side.segments)) else { return false };
-        if epoch != ticket { return false; }
+        let (epoch, stamp) = self.side_ticket(id, |r| Self::keep_stamp(r, &side.segments))?;
+        if epoch != ticket { return None; }
         let mut kept;
         let side = if let Some(stamp) = stamp {
             kept = side.clone();
             kept.origin = Some(stamp);
             &kept
         } else { side };
-        let Ok(staged) = side.stage(path) else { return false };
+        let staged = match side.stage(path) {
+            Ok(staged) => staged,
+            Err(e) => return Some(Err(e)),
+        };
         #[cfg(test)]
         self.restart_gap();
         let guard = self.inner.lock();
         let current = guard.records.contains_key(id) && guard.live.get(id).map_or(0, |l| l.side_epoch) == ticket;
-        current && staged.commit().is_ok()
+        current.then(|| staged.commit())
     }
+}
+
+/// The event for a rule that stops `rec`, taking the wait of one added to wait for you (`Downloads::dispatch_blocked`).
+pub(super) fn block_event(rec: &mut DlRecord, ev: Event, by_you: Event) -> Event {
+    if std::mem::take(&mut rec.start_paused) { by_you } else { ev }
 }
 
 /// HTTP statuses worth another try: the auto-retry (Kotlin `AutoRetry.RETRY_STATUSES`) tries a download that failed

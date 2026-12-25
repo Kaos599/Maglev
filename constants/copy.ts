@@ -110,6 +110,20 @@ export const notices = {
       `${toName(verb)} ${toName(done)}. Couldn't finish ${toName(failed)}.`,
     allFailed: (failed: string | number, verb: string | number) => `Couldn't ${toName(verb)} ${toName(failed)}.`,
   },
+  /** app/(tabs)/search.tsx */
+  search: {
+    noTracker: "The source didn't supply a tracker.",
+    insecureLink: "This link isn't secure, so Maglev won't download it.",
+    following: (title: string | number) => `Following ${toName(title)}.`,
+    alreadyFollowing: (title: string | number) => `Already following ${toName(title)}.`,
+  },
+  /** An add from Search or Feeds that didn't go through (utils/addErrorNotice.ts). */
+  addError: {
+    duplicate: 'Already in Transfers.',
+    badLink: 'That link is not a valid torrent.',
+    failed: "Couldn't add the torrent.",
+    tryAgain: 'Try again in a moment.',
+  },
   browser: {
     popup: 'Blocked a pop-up.',
     scheme: 'Blocked a link that opens another app.',
@@ -1176,7 +1190,6 @@ export const sortByTypeCopy = {
     sortedCopiedWhenDone: 'Sorted by type. Copied here when the download finishes.',
     torrentLargestDecides: (fileName: string) => `Sorted by type. The largest file you ticked decides: ${fileName}.`,
     pickedWhenItStarts: 'Folder: picked when it starts',
-    batchSaveTo: (root: string) => `Save to ${root}, each file in its type folder.`,
     unwritableFallback: (folderName: string, rootName: string) =>
       `The ${folderName} folder can't be used, so this goes to ${rootName}.`,
   },
@@ -1235,6 +1248,11 @@ export const backupCopy = {
   expired: (n: number) => (n === 1 ? "1 download couldn't be restored because its link expired" : `${n} downloads couldn't be restored because their links expired`),
   signInAgain: (name: string) => `Sign in again to ${name}`,
   openDebrid: 'Open Debrid services',
+  /** A key or login on this phone that the backup would have sent to another address. */
+  secretRemoved: {
+    assistantKey: "The Assistant's saved key was removed, because this backup uses another provider or address. Add a key in Settings › Assistant.",
+    proxyLogin: 'The proxy username and password were removed, because this backup uses another proxy address. Add them in Settings › Network › Advanced.',
+  },
   defaultFolder: (n: number) => `${n} saved to the default folder, because the old folder isn't on this phone`,
   sortFoldersReset: (defaults: string[]) =>
     defaults.length === 1

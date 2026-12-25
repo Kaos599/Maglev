@@ -212,6 +212,14 @@ export function stripDeviceBound(settings: MaglevSettings): MaglevSettings {
   return s;
 }
 
+/** True when this phone has a proxy login and the backup names another proxy: the login must not be sent there. */
+export function proxyLoginMoves(imported: MaglevSettings, current: MaglevSettings): boolean {
+  const from = current.network.proxy;
+  const to = imported.network.proxy;
+  if (!from?.username && !from?.password) return false;
+  return from.host.trim().toLowerCase() !== to.host.trim().toLowerCase() || from.port !== to.port;
+}
+
 /** The imported settings with the current phone's device-bound values put back. */
 export function mergeDeviceBound(imported: MaglevSettings, current: MaglevSettings): MaglevSettings {
   const out = JSON.parse(JSON.stringify(imported)) as MaglevSettings;
@@ -228,8 +236,11 @@ export function mergeDeviceBound(imported: MaglevSettings, current: MaglevSettin
   }
   const proxy = o.network.proxy as Record<string, unknown>;
   const curProxy = (c.network.proxy ?? {}) as Record<string, unknown>;
+  const loginMoves = proxyLoginMoves(imported, current);
   for (const k of ['username', 'password']) {
-    if (curProxy[k] === undefined) delete proxy[k];
+    // Emptied, not left out: the settings store keeps the old value of a field that is missing.
+    if (loginMoves) proxy[k] = '';
+    else if (curProxy[k] === undefined) delete proxy[k];
     else proxy[k] = curProxy[k];
   }
   for (const k of ['isCharging', 'batteryPercentage']) o.power[k] = c.power[k];

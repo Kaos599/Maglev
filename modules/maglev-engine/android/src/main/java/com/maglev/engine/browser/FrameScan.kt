@@ -65,6 +65,7 @@ ${PageScan.sources(MAX_PER_FRAME, "", "", frame = true, post = "function post(o)
       forceReport = manual;
       sent = {};
       titled = {};
+      typed = {};
       revisit = true;
       scan();
     };

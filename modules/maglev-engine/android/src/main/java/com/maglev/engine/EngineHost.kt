@@ -1549,7 +1549,7 @@ object EngineHost {
         val hasFb = c != null && StorageManager.hasAnySortFallback(c)
         // Settings may have been reset since admission. The rows still point to app storage.
         val hasMoved = c != null && StorageManager.hasAnyMoved(c)
-        val stagingRoot by lazy { c?.let { StorageManager.stagingDir(it).absolutePath } }
+        val stagingRoot by lazy { c?.let { StorageManager.stagingRoot(it) } }
         fun staged(path: String?): Boolean {
             if (path == null || !path.contains("/Staging")) return false
             val root = stagingRoot ?: return false
@@ -6310,7 +6310,7 @@ object EngineHost {
             val key = DL_PREFIX + id
             if (!StorageManager.isStagingPath(c, folder)) continue
             // A debrid file keeps its torrent's folders, under the one root its job was given.
-            val relative = DebridDestination.relative(d, StorageManager.stagingDir(c).absolutePath)
+            val relative = DebridDestination.relative(d, StorageManager.stagingRoot(c))
             val requireTree = relative != null || d["debrid_subfolder"] != null
             val job = debridBatchId(d)?.takeIf { requireTree }
             val treeStr = stagedDownloadTree(c, d, id, folder, downloads) ?: continue
@@ -6871,7 +6871,7 @@ object EngineHost {
             val folder = (d["folder"] as? String)?.takeIf { it.isNotEmpty() }
                 ?: return Json.failure("NOT_FOUND", "Folder not found")
             val at = downloadFileOf(c, id, folder, d["name"] as? String ?: "").first
-            val relative = if (at == folder) DebridDestination.relative(d, StorageManager.stagingDir(c).absolutePath) else null
+            val relative = if (at == folder) DebridDestination.relative(d, StorageManager.stagingRoot(c)) else null
             when {
                 relative != null && !StorageManager.isStagingPath(c, folder) ->
                     FileActions.FolderLocation.Local(DebridDestination.root(folder, relative))
