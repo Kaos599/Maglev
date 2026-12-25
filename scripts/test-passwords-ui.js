@@ -21,7 +21,7 @@ function check(name, fn) {
 
 (async () => {
   const { failure } = await import('../utils/passwords/errors.ts');
-  const { accountLine, importCount, leftOutLines, searchRows, splitNames, offerAnswer, importFacts } = await import('../utils/passwords/logic.ts');
+  const { accountLine, chargeLine, importCount, leftOutLines, searchRows, splitNames, offerAnswer, importFacts } = await import('../utils/passwords/logic.ts');
   const { passwordCopy: copy } = await import('../constants/passwordCopy.ts');
 
   console.log('errors');
@@ -91,6 +91,29 @@ function check(name, fn) {
     assert.deepEqual(offerAnswer(two, '', 'p2'), { answer: 'save', entryId: 'p2' });
     assert.equal(offerAnswer(two, '', null), null, 'nothing picked: ask first');
     assert.deepEqual(offerAnswer(two, 'new name', null), { answer: 'save', username: 'new name' });
+  });
+
+  console.log('who is in charge');
+  const status = (more) => ({ inCharge: 'maglev', phoneApp: { set: true, name: 'Example Keys' }, canSave: true, ...more });
+  check('the line names the app of the page, and never says that Maglev saves when it can\'t', () => {
+    assert.equal(chargeLine(status(), 'maglev'), copy.charge.line('Maglev'));
+    assert.equal(chargeLine(status(), 'phone'), copy.charge.line('Example Keys'), 'a page that is open keeps its app after a new choice');
+    assert.equal(chargeLine(status({ phoneApp: { set: true, name: null } }), 'phone'), copy.charge.line(copy.phoneApp));
+    assert.equal(chargeLine(status({ canSave: false }), 'maglev'), null);
+    assert.equal(chargeLine(status({ canSave: false }), 'phone'), copy.charge.line('Example Keys'));
+  });
+  check('the first sign-in box brings the line, also with nothing saved or the phone\'s app in charge', () => {
+    assert(/onPasswordCharge: \(e: ChargeEvent\) => h\.onPasswordCharge\(id, e\)/.test(read('components/browser/TabWebView.tsx')));
+    const browser = read('app/browser.tsx');
+    assert(/onPasswordCharge: \(id, e\) => patch\(id, \(d\) => void \(d\.passwordCharge = e\)\)/.test(browser));
+    assert(/d\.passwordFill = undefined;\s+d\.passwordCharge = undefined;/.test(browser), 'another document forgets it');
+    assert(/<PasswordDock [^>]*charge=\{[^}]*data\.passwordCharge\}/.test(browser));
+    assert(/useChargeLine\(/.test(read('components/passwords/PasswordDock.tsx')) && /useChargeLine\(/.test(read('components/browser/HttpAuthDialog.tsx')), 'one rule for both places');
+  });
+  check('an answer to a small box never rejects: an error could quote what was typed', () => {
+    const ts = read('modules/maglev-engine/src/MaglevBrowser.tsx');
+    for (const name of ['answerHttpAuth', 'answerHttpAuthSaved']) assert(new RegExp(`${name}: \\([^)]*\\) => answered\\(`).test(ts), name);
+    assert(/const answered = [\s\S]{0,200}\.catch\(\(\) => NOT_ANSWERED\)/.test(ts));
   });
 
   console.log('import');
