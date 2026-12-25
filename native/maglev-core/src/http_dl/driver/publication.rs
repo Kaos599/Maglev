@@ -616,15 +616,6 @@ impl super::Downloads {
         if self.save() { Ok(false) } else { Err(super::Event::StorageGone) }
     }
 
-    pub(super) fn isolate_legacy_for_restart(&self, id: &str, source: &File) -> Result<File, super::Event> {
-        let row = self.update(id, |r, _| r.clone()).ok_or(super::Event::ValidatorChanged)?;
-        let path = super::part_path(Path::new(&row.folder), &row.name);
-        if read_regular(&path).and_then(|f| identity(&f)).ok() != identity(source).ok() {
-            return Err(super::Event::ValidatorChanged);
-        }
-        self.open_download_part(id, &path, true)
-    }
-
     /// Persist the descriptor identity before any caller can size or write it.
     pub(super) fn open_download_part(&self, id: &str, path: &Path, fresh: bool) -> Result<File, super::Event> {
         let row = self.update(id, |r, _| r.clone()).ok_or(super::Event::ValidatorChanged)?;
