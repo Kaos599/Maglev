@@ -1,0 +1,886 @@
+#!/usr/bin/env python3
+"""Times Maglev 1.7 against a newer build on one GitHub emulator, the same way for both.
+
+    speed.py run --old-apk 1.7.apk --new-apk new.apk --part ui|downloads --out speed-out
+    speed.py report --out speed-report speed-ui/speed.json speed-downloads/speed.json
+
+Both builds are com.maglev.pr, so they cannot be installed side by side: every round takes the app off, installs one
+build, measures it, and does the same with the other. The order swaps each round, so a runner that gets slower over
+time does not count against one build. ui is cold start, taps, scrolling and typing; downloads is files and streams
+from a server in this process, with the SHA-256 of every saved file.
+
+A number from an emulator in the cloud says how the two builds compare there. It is not what a phone does.
+"""
+import argparse, hashlib, json, os, re, shlex, socket, statistics, sys, threading, time, traceback
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+# The job starts Python isolated (-I), which leaves the script's own folder off the path.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import lane  # noqa: E402
+from lane import KB, MB, PKG, MAIN, SAVE_DIR, Failed, Lost  # noqa: E402
+
+OLD, NEW = '1.7', '1.8'
+SLOW, VERY_SLOW = 16.7, 50.0  # ms: a frame over these missed one refresh at 60 Hz, or three
+GAP = 1.0  # s without a frame that ends the burst a tap started; longer than half a cursor blink
+MIN_ROUNDS_FOR_A_VERDICT = 3
+TABS = ('Search', 'Browser', 'Feeds', 'Assistant', 'Settings', 'Transfers')
+PAGES = ('Appearance', 'Notifications', 'Adding and finishing', 'Storage')
+FIELD = re.compile('^(Link|Paste a link)$')
+
+
+# ---- what Android says about frames and memory
+
+def parse_framestats(text):
+    """Frames of `dumpsys gfxinfo <package> framestats` as (vsync it was meant for, completed), in ns of the monotonic
+    clock. Columns are found by name because they differ between Android versions. A skipped frame was never drawn."""
+    frames, header, inside = {}, None, False
+    for line in text.splitlines():
+        line = line.strip()
+        if line == '---PROFILEDATA---':
+            inside, header = not inside, None
+            continue
+        if not inside or not line:
+            continue
+        cells = line.rstrip(',').split(',')
+        if cells[0] == 'Flags':
+            header = cells
+            continue
+        if not header or len(cells) < len(header):
+            continue
+        row = dict(zip(header, cells))
+        try:
+            flags, start, end = int(row['Flags']), int(row['IntendedVsync']), int(row['FrameCompleted'])
+        except (KeyError, ValueError):
+            continue
+        if not flags & 8 and 0 < start < end < 2 ** 62:
+            frames[start] = end
+    return sorted(frames.items())
+
+
+def frame_numbers(frames):
+    ms = [(end - start) / 1e6 for start, end in frames]
+    return {'frames': len(ms), 'slow16': sum(m > SLOW for m in ms), 'slow50': sum(m > VERY_SLOW for m in ms),
+            'longest_ms': round(max(ms), 1) if ms else 0.0, 'durations_ms': [round(m, 1) for m in ms]}
+
+
+def burst_end(frames, t0, gap=GAP):
+    """When the last frame of the run of frames that began after t0 (ns) was done: the run ends at the first gap. None
+    when nothing was drawn after t0."""
+    last = None
+    for start, end in frames:
+        if end <= t0:
+            continue
+        if last is not None and start - last > gap * 1e9:
+            break
+        last = max(end, last or 0)
+    return last
+
+
+def parse_meminfo(text):
+    """Total PSS of the app's process in KB, and the Java and native heap lines of the summary."""
+    total = re.search(r'TOTAL PSS:\s+(\d+)', text) or re.search(r'^\s*TOTAL\s+(\d+)', text, re.M)
+    if not total:
+        return None
+    got = {'pss_kb': int(total[1])}
+    for key, label in (('java_kb', 'Java Heap'), ('native_kb', 'Native Heap')):
+        m = re.search(r'^\s*%s:\s+(\d+)' % label, text, re.M)
+        if m:
+            got[key] = int(m[1])
+    return got
+
+
+def parse_clock(text):
+    """The monotonic clock in ns, from /proc/timer_list or, where that can't be read, /proc/uptime."""
+    m = re.search(r'now at (\d+) nsecs', text)
+    if m:
+        return int(m[1])
+    m = re.match(r'\s*(\d+\.\d+) \d+\.\d+', text)
+    return int(float(m[1]) * 1e9) if m else None
+
+
+CLOCK = 'su 0 head -n 3 /proc/timer_list 2>/dev/null || cat /proc/uptime'
+
+
+# ---- the server: the lines and servers that make downloads differ
+
+UNEVEN = (20.0, 14.0, 10.0, 7.0, 5.0, 3.0, 2.0, 1.5)  # Mbit/s, one per connection in turn
+
+
+class Job:
+    """One file, or one stream of segments, with the line in front of it. The shapes are the ones the download bench
+    used (c2_uneven, h_slow20, f2_lifts, g_small); TCP's own slow start is not imitated here."""
+
+    def __init__(self, name, data, rtt=0, link=0, conn=0, uneven=False, most=0, lifts=0, segment=0, slow_every=0, slow=0):
+        self.name, self.data = name, data
+        self.rtt, self.link, self.conn, self.uneven = rtt / 1000, link, conn, uneven
+        self.most, self.lifts = most, lifts  # at most this many answers at once, until lifts seconds after the first byte
+        self.segment, self.slow_every, self.slow = segment, slow_every, slow / 1000
+        self.lock = threading.Lock()
+        self.reset()
+
+    def reset(self):
+        self.connections = self.open = self.refused = self.served = 0
+        self.first = self.last = None
+        self.free_at = 0.0
+
+    def sha256(self):
+        return hashlib.sha256(self.data).hexdigest()
+
+    def playlist(self):
+        lines = ['#EXTM3U', '#EXT-X-VERSION:3', '#EXT-X-TARGETDURATION:4', '#EXT-X-MEDIA-SEQUENCE:0', '#EXT-X-PLAYLIST-TYPE:VOD']
+        for n in range(len(self.data) // self.segment):
+            lines += ['#EXTINF:4.0,', 'seg%d.ts' % n]
+        return ('\n'.join(lines + ['#EXT-X-ENDLIST']) + '\n').encode()
+
+
+class Shaped:
+    def __init__(self, port, host, bind='127.0.0.1'):
+        self.jobs = {}
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = 'HTTP/1.1'
+
+            def setup(self):
+                super().setup()
+                # A large send buffer would hide the pace: the server would be done long before the app.
+                self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 64 * KB)
+                self.caps, self.due = {}, 0.0
+
+            def log_message(self, *_):
+                pass
+
+            def do_HEAD(self):
+                outer.answer(self, True)
+
+            def do_GET(self):
+                outer.answer(self, False)
+
+        ThreadingHTTPServer.daemon_threads = True
+        self.httpd = ThreadingHTTPServer((bind, port), Handler)
+        self.base = 'http://%s:%d' % (host, self.httpd.server_address[1])
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def add(self, job):
+        job.reset()
+        self.jobs[job.name] = job
+        return job
+
+    def url(self, job):
+        return '%s/s/%s/%s' % (self.base, job.name, job.name + ('.m3u8' if job.segment else '.bin'))
+
+    def answer(self, h, head):
+        parts = h.path.partition('?')[0].split('/')
+        job = self.jobs.get(parts[2]) if len(parts) == 4 and parts[1] == 's' else None
+        try:
+            if not job:
+                return self.send(h, 404, [], b'', head)
+            if job not in h.caps:
+                with job.lock:
+                    n, job.connections = job.connections, job.connections + 1
+                h.caps[job] = UNEVEN[n % len(UNEVEN)] if job.uneven else job.conn
+                time.sleep(2 * job.rtt)  # TCP and TLS handshakes of a new connection
+            time.sleep(job.rtt)
+            if job.segment and parts[3].endswith('.m3u8'):
+                return self.send(h, 200, [('Content-Type', 'application/vnd.apple.mpegurl')], job.playlist(), head)
+            m = re.fullmatch(r'seg(\d+)\.ts', parts[3]) if job.segment else None
+            number = int(m[1]) if m else None
+            body = memoryview(job.data)
+            if number is not None:
+                body = body[number * job.segment:(number + 1) * job.segment]
+            self.send_body(h, job, body, number, head)
+        except OSError:
+            h.close_connection = True
+
+    def send(self, h, status, headers, body, head):
+        h.send_response(status)
+        for name, value in headers:
+            h.send_header(name, value)
+        h.send_header('Content-Length', str(len(body)))
+        h.end_headers()
+        if not head:
+            h.wfile.write(body)
+
+    def send_body(self, h, job, body, number, head):
+        size = len(body)
+        etag = '"%s-%d"' % (job.name, number or 0)
+        start, end, status = 0, size - 1, 200
+        m = re.fullmatch(r'bytes=(\d+)-(\d*)', (h.headers.get('Range') or '').strip())
+        if m and h.headers.get('If-Range') in (None, etag):
+            start, end, status = int(m[1]), min(int(m[2]) if m[2] else size - 1, size - 1), 206
+            if start >= size:
+                return self.send(h, 416, [('Content-Range', 'bytes */%d' % size)], b'', head)
+        small = end - start < KB  # a first look at the file
+        counted = not head and not small
+        if counted:
+            with job.lock:
+                lifted = job.lifts and job.first and time.time() - job.first > job.lifts
+                if job.most and job.open >= job.most and not lifted:
+                    job.refused += 1
+                    refuse = True
+                else:
+                    job.open += 1
+                    refuse = False
+            if refuse:
+                return self.send(h, 503, [('Retry-After', '1')], b'', head)
+        try:
+            if counted:
+                if job.slow_every and number is not None and number % job.slow_every == 0:
+                    time.sleep(job.slow)
+                with job.lock:
+                    job.first = job.first or time.time()
+            h.send_response(status)
+            h.send_header('Content-Type', 'video/mp2t' if number is not None else 'application/octet-stream')
+            h.send_header('Content-Length', str(end - start + 1))
+            h.send_header('Accept-Ranges', 'bytes')
+            h.send_header('ETag', etag)
+            if status == 206:
+                h.send_header('Content-Range', 'bytes %d-%d/%d' % (start, end, size))
+            h.end_headers()
+            if head:
+                return
+            pos, cap = start, h.caps[job]
+            while pos <= end:
+                chunk = body[pos:min(pos + 16 * KB, end + 1)]
+                if counted:
+                    self.pace(h, job, cap, len(chunk))
+                h.wfile.write(chunk)
+                pos += len(chunk)
+                if counted:
+                    with job.lock:
+                        job.served += len(chunk)
+                        job.last = time.time()
+        finally:
+            if counted:
+                with job.lock:
+                    job.open -= 1
+
+    def pace(self, h, job, cap, count):
+        """Holds a piece back until both the shared line and this connection have room for it. rates in Mbit/s."""
+        now = time.monotonic()
+        wait = 0.0
+        if job.link:
+            with job.lock:
+                job.free_at = max(job.free_at, now - 0.004) + count * 8 / (job.link * 1e6)
+                wait = job.free_at - now
+        if cap:
+            h.due = max(h.due, now - 0.02) + count * 8 / (cap * 1e6)
+            wait = max(wait, h.due - now)
+        if wait > 0:
+            time.sleep(wait)
+
+
+# ---- keeping what was measured
+
+class Results:
+    def __init__(self, path, part):
+        self.path = path
+        self.data = {'part': part, 'api': None, 'image': None, 'clock': None, 'builds': {}, 'samples': [], 'notes': [], 'failures': []}
+        self.build, self.round = None, 0
+
+    def save(self):
+        with open(self.path, 'w') as f:
+            json.dump(self.data, f, indent=1)
+
+    def add(self, metric, value, unit, table=True, **raw):
+        self.data['samples'].append(dict(raw, metric=metric, value=value, unit=unit, table=table, build=self.build, round=self.round))
+        print('   %s r%d %s = %s %s' % (self.build, self.round, metric, value, unit), flush=True)
+        self.save()
+
+    def note(self, text):
+        self.data['notes'].append('%s round %d: %s' % (self.build, self.round, text))
+        print('   note', text, flush=True)
+        self.save()
+
+    def fail(self, text):
+        self.data['failures'].append('%s round %d: %s' % (self.build, self.round, text))
+        print('   FAIL', text, flush=True)
+        self.save()
+
+
+def attempt(p, res, name, work, *args):
+    """One measurement. What can't be driven in 1.7 is said and left out; in the new build it fails the run."""
+    try:
+        work(p, res, *args)
+    except Lost:
+        raise
+    except Exception as e:
+        if p.lost():
+            raise Lost('the emulator went away during ' + name)
+        if not isinstance(e, Failed):
+            traceback.print_exc()
+        (res.note if res.build == OLD else res.fail)('%s could not be measured: %s' % (name, e))
+        p.shot('failed %s %s' % (res.build, name))
+        p.sh('am force-stop ' + PKG)
+
+
+# ---- driving the app
+
+def install(p, apk):
+    p.adb('uninstall', PKG)
+    p.apk = p.code = None
+    p.install(apk)
+    p.apk = apk
+    p.sh('rm -f {0}/lane-* {0}/*/lane-*'.format(SAVE_DIR))
+
+
+def set_up_build(p, res, apk):
+    install(p, apk)
+    facts = lane.package_facts(p)
+    res.data['builds'][res.build] = dict(facts, sha256=hashlib.sha256(lane.read_file(apk)).hexdigest())
+    if res.build == OLD and not facts['versionName'].startswith('1.7'):
+        raise SystemExit('--old-apk is version %s, not 1.7' % facts['versionName'])
+    p.ready()
+    for key in ('tabs.feeds', 'tabs.browse', 'tabs.assistant'):
+        p.action('set_setting', {'key': key, 'value': True}, must=False)
+    # The very first start after an install does work that no later one does.
+    restart(p)
+    time.sleep(10)
+
+
+def restart(p):
+    p.sh('am force-stop ' + PKG)
+    p.ready()
+
+
+def size_of(p):
+    return tuple(int(n) for n in re.search(r'(\d+)x(\d+)', p.sh('wm size')).groups())
+
+
+def read_frames(p, frames):
+    """Adds what gfxinfo holds now to frames. It keeps only the last 120 frames of a window, so it is read several times."""
+    frames.update(parse_framestats(p.sh('dumpsys gfxinfo %s framestats' % PKG)))
+
+
+def clock_then(p, command):
+    """Runs command on the device and gives the device's clock from just before it, and what it printed."""
+    said = p.sh('%s; echo LANE-CLOCK; %s' % (CLOCK, command), timeout=120)
+    before, _, after = said.partition('LANE-CLOCK')
+    return parse_clock(before), after
+
+
+def measure(p, command, least=2.0, most=15.0):
+    """Resets the frame counts, runs command (a tap, a swipe) and reads frames until the screen has been still. Gives
+    the frames, the clock before the command, and whether the screen was still changing when the time ran out."""
+    p.sh('dumpsys gfxinfo %s reset' % PKG)
+    t0, _ = clock_then(p, command)
+    began, frames = time.monotonic(), {}
+    while True:
+        time.sleep(1.2)
+        had = len(frames)
+        read_frames(p, frames)
+        waited = time.monotonic() - began
+        if waited >= least and len(frames) == had:
+            return sorted(frames.items()), t0, False
+        if waited >= most:
+            return sorted(frames.items()), t0, True
+
+
+def add_tap(res, what, frames, t0, changing):
+    numbers = frame_numbers(frames)
+    end = burst_end(frames, t0) if t0 else None
+    if not numbers['frames'] or end is None:
+        raise Failed('no frame was drawn after the tap on %s' % what)
+    durations = numbers.pop('durations_ms')
+    if changing:
+        # A screen that never stands still has no last changed frame to time.
+        res.note('%s: the screen was still changing after 15 s, so there is no time for it' % what)
+    else:
+        res.add(what + ': tap to last changed frame', round((end - t0) / 1e6), 'ms')
+    res.add(what + ': longest frame', numbers['longest_ms'], 'ms', table=False, durations_ms=durations)
+    for key, label in (('slow16', 'frames over 16.7 ms'), ('slow50', 'frames over 50 ms')):
+        res.add('%s: %s' % (what, label), numbers[key], 'frames', table=False, of=numbers['frames'])
+    return dict(numbers, durations_ms=durations)
+
+
+def add_totals(res, what, taps):
+    """All the taps of one kind together: one tap alone has too few frames to say how smooth it was."""
+    for which, got in taps.items():
+        for key, label in (('slow16', 'frames over 16.7 ms'), ('slow50', 'frames over 50 ms')):
+            res.add('%s, %s: %s' % (what, which, label), sum(n[key] for n in got), 'frames', of=sum(n['frames'] for n in got))
+        res.add('%s, %s: longest frame' % (what, which), max(n['longest_ms'] for n in got), 'ms')
+
+
+def labels_now(p):
+    nodes = p.nodes()
+    return None if nodes is None else {n.text or n.desc for n in nodes if n.package == PKG}
+
+
+def cold_start(p, res, what, times):
+    for _ in range(times):
+        p.sh('am force-stop ' + PKG)
+        time.sleep(3)
+        t0, said = clock_then(p, 'am start -W -n ' + MAIN)
+        total = re.search(r'TotalTime: (\d+)', said)
+        if not total:
+            raise Failed('am start -W said: ' + said.strip()[-200:])
+        res.add(what + ': am start -W TotalTime', int(total[1]), 'ms')
+        frames = {}
+        for wait in (12, 6):
+            time.sleep(wait)
+            read_frames(p, frames)
+        if not frames or not t0:
+            raise Failed('no frames after the start')
+        # Splash, then a still moment while JavaScript loads, then the list: so the last frame of the whole window.
+        res.add(what + ': start to the last changed frame', round((max(frames.values()) - t0) / 1e6), 'ms')
+    p.see(lane.ADD_BUTTON, 60)
+
+
+def tab_places(p):
+    nodes = p.wait(p.nodes, 60, 'readable screen')
+    places = {}
+    for name in TABS:
+        hits = [n for n in nodes if n.package == PKG and n.clickable and re.match('%s(, |$)' % name, n.desc)]
+        if hits:
+            places[name] = max(hits, key=lambda n: n.box[1]).middle
+    if 'Settings' not in places or 'Transfers' not in places:
+        raise Failed('the tab bar was not found; saw %s' % sorted(places))
+    return places
+
+
+def tap_tabs(p, res):
+    restart(p)
+    time.sleep(5)
+    places = tab_places(p)
+    taps = {}
+    for turn in range(3):
+        which = 'first tap' if turn == 0 else 'later tap'
+        for name in TABS:
+            if name not in places:
+                if res.round == 0 and turn == 0:
+                    res.note('no %s tab in the bar' % name)
+                continue
+            before = labels_now(p)
+            frames, t0, changing = measure(p, 'input tap %d %d' % places[name])
+            after = labels_now(p)
+            if before is not None and before == after:
+                raise Failed('the tap on the %s tab changed nothing' % name)
+            taps.setdefault(which, []).append(add_tap(res, '%s tab, %s' % (name, which), frames, t0, changing))
+            if res.round == 0 and turn == 0:
+                p.shot('%s tab %s' % (res.build, name))
+    add_totals(res, 'all tab taps', taps)
+
+
+def row_of_page(p, name):
+    """Scrolls the Settings list until the row is clear of the bar at the bottom."""
+    width, height = size_of(p)
+    want = re.compile('^%s($|, )' % re.escape(name))
+
+    def look():
+        node = p.find(want)
+        if node and node.middle[1] < height * 0.82 and node.middle[1] > height * 0.15:
+            return node
+        down = not node or node.middle[1] >= height * 0.5
+        p.sh('input swipe %d %d %d %d 600' % ((width // 2, height * 6 // 10, width // 2, height * 4 // 10) if down else (width // 2, height * 4 // 10, width // 2, height * 6 // 10)))
+        time.sleep(1.5)
+        return None
+    return p.wait(look, 90, 'Settings row ' + name)
+
+
+def tap_pages(p, res):
+    taps = {}
+    for name in PAGES:
+        # A new process for each page, so its first tap is a first one.
+        restart(p)
+        time.sleep(3)
+        p.sh('input tap %d %d' % tab_places(p)['Settings'])
+        time.sleep(3)
+        for turn in range(3):
+            which = 'first tap' if turn == 0 else 'later tap'
+            node = row_of_page(p, name)
+            before = labels_now(p)
+            frames, t0, changing = measure(p, 'input tap %d %d' % node.middle)
+            if before is not None and before == labels_now(p):
+                raise Failed('the tap on %s changed nothing' % name)
+            taps.setdefault(which, []).append(add_tap(res, 'Settings > %s, %s' % (name, which), frames, t0, changing))
+            if res.round == 0 and turn == 0:
+                p.shot('%s settings %s' % (res.build, name))
+            p.sh('input keyevent KEYCODE_BACK')
+            time.sleep(2)
+    add_totals(res, 'all Settings page taps', taps)
+
+
+def add_batch(p, urls, paused=False):
+    # The debug action takes 8,000 characters of arguments: about 100 links.
+    for at in range(0, len(urls), 100):
+        said = p.action('add_links', {'urls': urls[at:at + 100], 'paused': paused}, must=False, seconds=240)
+        if not said.get('ok'):
+            p.step('add_links said: %s' % said.get('error'))
+
+
+def rows(p):
+    return ((p.state() or {}).get('transfers') or {}).get('downloads') or []
+
+
+def two_hundred(p, res, server):
+    files = [server.add(Job('lane-e-%03d' % n, lane.file_bytes('e%d' % n, 0, 2 * KB + n))) for n in range(200)]
+    restart(p)
+    add_batch(p, [server.url(f) for f in files])
+    p.wait(lambda: sum(r.get('state') == 'finished' for r in rows(p)) >= 200, 900, '200 finished entries', every=5)
+
+
+def frames_result(res, what, frames):
+    numbers = frame_numbers(sorted(frames.items()))
+    if not numbers['frames']:
+        raise Failed('no frames while ' + what)
+    durations = numbers.pop('durations_ms')
+    res.add(what + ': frames over 16.7 ms', round(100 * numbers['slow16'] / numbers['frames'], 1), '% of frames', of=numbers['frames'], count=numbers['slow16'])
+    res.add(what + ': frames over 50 ms', round(100 * numbers['slow50'] / numbers['frames'], 1), '% of frames', of=numbers['frames'], count=numbers['slow50'])
+    res.add(what + ': longest frame', numbers['longest_ms'], 'ms', durations_ms=durations)
+
+
+def scroll(p, res, what):
+    p.action('open', {'route': '/'}, must=False)
+    time.sleep(4)
+    width, height = size_of(p)
+    p.sh('dumpsys gfxinfo %s reset' % PKG)
+    frames = {}
+    for up in (True,) * 6 + (False,) * 6:
+        ends = (height * 75 // 100, height * 30 // 100) if up else (height * 30 // 100, height * 75 // 100)
+        p.sh('input swipe %d %d %d %d 250' % (width // 2, ends[0], width // 2, ends[1]))
+        time.sleep(1.0)
+        read_frames(p, frames)
+    frames_result(res, what, frames)
+
+
+def field_places(p):
+    """Where the link field of each add screen is, found while nothing downloads: with rows changing every second the
+    screen often can't be read."""
+    places = {}
+    for name, route in (('Add torrent', '/add-torrent'), ('Add a link', '/add-download')):
+        restart(p)
+        p.action('open', {'route': route}, must=False)
+        time.sleep(3)
+        places[name] = (route, p.wait(lambda: p.find(FIELD, field=True), 60, 'link field of ' + name).middle)
+    return places
+
+
+def typing(p, res, name, route, place):
+    p.action('open', {'route': route}, must=False)
+    time.sleep(4)
+    if 'mInputShown=true' not in p.sh('dumpsys input_method | grep mInputShown'):
+        p.sh('input tap %d %d' % place)
+        time.sleep(3)
+    p.sh('dumpsys gfxinfo %s reset' % PKG)
+    frames, text = {}, ''
+    for part in ('maglev', 'typing', 'speedx', 'lanexx', 'abcdef', 'ghijkl', 'mnopqr', 'stuvwx'):
+        p.sh('input text ' + part)
+        text += part
+        time.sleep(1.2)
+        read_frames(p, frames)
+    held = p.held(FIELD)
+    if held is None:
+        res.note('%s: the field could not be read back; its picture shows what was typed' % name)
+    elif held != text:
+        raise Failed('%s: typed %d characters, the field holds %r' % (name, len(text), held))
+    p.shot('%s typing %s' % (res.build, name))
+    frames_result(res, 'typing in %s, 10 downloads running' % name, frames)
+    p.action('back', must=False)
+    p.action('back', must=False)
+
+
+def memory(p, res, what):
+    got = parse_meminfo(p.sh('dumpsys meminfo ' + PKG))
+    if not got:
+        raise Failed('dumpsys meminfo gave no total')
+    res.add('memory %s: total PSS' % what, round(got['pss_kb'] / 1024, 1), 'MB', **got)
+
+
+def running_count(p):
+    return sum(r.get('state') == 'downloading' for r in rows(p))
+
+
+def ui_session(p, res, server):
+    attempt(p, res, 'cold start', cold_start, 'cold start, empty list', 3)
+    attempt(p, res, 'tabs', tap_tabs)
+    attempt(p, res, 'Settings pages', tap_pages)
+    places = {}
+    attempt(p, res, 'finding the link fields', lambda p, res: places.update(field_places(p)))
+    try:
+        two_hundred(p, res, server)
+    except Failed as e:
+        (res.note if res.build == OLD else res.fail)('200 entries could not be made, so nothing with them was measured: %s' % e)
+        return
+    attempt(p, res, 'cold start with 200 entries', cold_start, 'cold start, 200 entries', 3)
+    attempt(p, res, 'scrolling idle', scroll, 'scrolling 200 entries, idle')
+
+    def downloads_on(p, res):
+        p.action('set_setting', {'key': 'bandwidth.maxActiveDownloads', 'value': 10})
+        # Slow enough to run through everything below.
+        slow = [server.add(Job('lane-run-%02d' % n, lane.file_bytes('run%d' % n, 0, 40 * MB), link=0.4)) for n in range(10)]
+        add_batch(p, [server.url(f) for f in slow])
+        p.wait(lambda: running_count(p) == 10, 180, '10 downloads running', every=3)
+    try:
+        downloads_on(p, res)
+    except Failed as e:
+        (res.note if res.build == OLD else res.fail)('10 downloads did not run, so nothing beside them was measured: %s' % e)
+        return
+    attempt(p, res, 'scrolling while downloading', scroll, 'scrolling 200 entries, 10 downloads running')
+    for name, (route, place) in places.items():
+        attempt(p, res, 'typing in ' + name, typing, name, route, place)
+    left = running_count(p)
+    if left != 10:
+        res.fail('only %d of the 10 downloads were still running at the end of the scrolling and typing' % left)
+    attempt(p, res, 'memory after scrolling and typing', memory, 'after 200 entries and 10 downloads')
+
+
+# ---- downloads
+
+def download_jobs():
+    """Name, what the server does, how many files, and how long the whole may take."""
+    def data(seed, size):
+        return lane.file_bytes(seed, 0, size)
+
+    def stream(name, segments, segment, **how):
+        return Job(name, data(name, segments * segment), segment=segment, **how)
+    return (
+        ('large file, normal line', lambda: [Job('lane-d-big', data('big', 128 * MB), rtt=20, link=100)], 600),
+        ('large file, uneven connections (c2_uneven)', lambda: [Job('lane-d-c2', data('c2', 64 * MB), rtt=30, uneven=True)], 600),
+        ('large file, limit of 2 that lifts (f2_lifts)', lambda: [Job('lane-d-f2', data('f2', 64 * MB), rtt=30, conn=10, most=2, lifts=2)], 600),
+        ('40 small files (g_small)', lambda: [Job('lane-d-g%02d' % n, data('g%d' % n, MB), rtt=100, link=200) for n in range(40)], 600),
+        ('stream of 300 small segments', lambda: [stream('lane-d-hs', 300, 256 * KB, rtt=100, link=200)], 600),
+        ('stream of 300 small segments, every 20th late (h_slow20)', lambda: [stream('lane-d-h20', 300, 256 * KB, rtt=100, link=200, slow_every=20, slow=1000)], 600),
+        ('stream of 1 MiB segments', lambda: [stream('lane-d-hm', 100, MB, rtt=100, link=200)], 600),
+    )
+
+
+def saved_files(p):
+    said = p.sh('find %s -type f 2>/dev/null' % SAVE_DIR)
+    return {line for line in said.splitlines() if line.startswith('/') and not re.search(r'\.(json|tmp)$', line)}
+
+
+def hashes(p, paths):
+    got = {}
+    for path in paths:
+        said = p.sh('sha256sum ' + shlex.quote(path), timeout=300).split()
+        got[path] = said[0] if said else None
+    return got
+
+
+def add_one(p, server, job):
+    if job.segment:
+        # The add action does not know the sheet a stream opens, so the link is shared and Start is tapped.
+        p.share(server.url(job))
+        p.tap('Start', 90)
+    else:
+        p.action('add_link', {'url': server.url(job)})
+
+
+def clear_transfers(p):
+    for row in rows(p):
+        p.action('transfer', {'id': row['id'], 'op': 'remove'}, must=False)
+    p.sh('rm -f {0}/lane-* {0}/*/lane-*'.format(SAVE_DIR))
+
+
+def check_saved(p, res, what, before, jobs):
+    new = saved_files(p) - before
+    got = sorted(str(h) for h in hashes(p, new).values())
+    want = sorted(j.sha256() for j in jobs)
+    if got != want:
+        res.fail('%s: WRONG FILES. %d saved, %d expected, %d with a matching SHA-256' % (what, len(got), len(want), len(set(got) & set(want))))
+        return False
+    return True
+
+
+def download(p, res, server, what, make, seconds):
+    restart(p)
+    jobs = [server.add(j) for j in make()]
+    before = saved_files(p)
+    known = {r['id'] for r in rows(p)}
+    if len(jobs) == 1:
+        add_one(p, server, jobs[0])
+    else:
+        add_batch(p, [server.url(j) for j in jobs])
+    end = time.monotonic() + seconds
+    while True:
+        mine = [r for r in rows(p) if r['id'] not in known]
+        done = time.time()
+        if len(mine) == len(jobs) and all(r.get('state') == 'finished' for r in mine):
+            break
+        failed = [r for r in mine if r.get('errorCode') or r.get('state') in ('failed', 'error')]
+        if failed or time.monotonic() > end:
+            res.fail('%s did not finish: %s' % (what, lane.brief(failed[0]) if failed else '%d of %d rows after %d s' % (len(mine), len(jobs), seconds)))
+            p.shot('%s %s' % (res.build, what))
+            clear_transfers(p)
+            return
+        time.sleep(0.5)
+    first = min(j.first for j in jobs if j.first)
+    if check_saved(p, res, what, before, jobs):
+        res.add(what, round(done - first, 1), 's', served_s=round(max(j.last for j in jobs) - first, 1),
+                connections=sum(j.connections for j in jobs), refused=sum(j.refused for j in jobs),
+                bytes_served=sum(j.served for j in jobs), bytes=sum(len(j.data) for j in jobs))
+    clear_transfers(p)
+
+
+def three_streams(p, res, server):
+    restart(p)
+    jobs = [server.add(Job('lane-d-three%d' % n, lane.file_bytes('three%d' % n, 0, 100 * MB), segment=MB, rtt=100, conn=2)) for n in range(3)]
+    before = saved_files(p)
+    known = {r['id'] for r in rows(p)}
+    for job in jobs:
+        add_one(p, server, job)
+    samples, end = [], time.monotonic() + 600
+    while True:
+        mine = [r for r in rows(p) if r['id'] not in known]
+        if len(mine) == 3 and all(r.get('state') == 'finished' for r in mine):
+            break
+        if time.monotonic() > end or any(r.get('errorCode') for r in mine):
+            res.fail('three streams at once did not finish: %s' % [lane.brief(r) for r in mine])
+            clear_transfers(p)
+            return
+        got = parse_meminfo(p.sh('dumpsys meminfo ' + PKG))
+        if got:
+            samples.append(dict(got, running=sum(r.get('state') == 'downloading' for r in mine)))
+        time.sleep(1)
+    check_saved(p, res, 'three streams at once', before, jobs)
+    together = [s['pss_kb'] for s in samples if s['running'] == 3]
+    if together:
+        res.add('memory with three streams at once: highest total PSS', round(max(together) / 1024, 1), 'MB', samples=samples)
+    else:
+        res.note('the three streams were never read as running at once, so there is no memory figure for that')
+    clear_transfers(p)
+
+
+def downloads_session(p, res, server):
+    for what, make, seconds in download_jobs():
+        attempt(p, res, what, download, server, what, make, seconds)
+    attempt(p, res, 'three streams at once', three_streams, server)
+
+
+def run(args):
+    os.makedirs(args.out, exist_ok=True)
+    res = Results(os.path.join(args.out, 'speed.json'), args.part)
+    res.save()
+    server = Shaped(args.port, '10.0.2.2')
+    p = lane.Phone(args.out)
+    apks = {OLD: args.old_apk, NEW: args.new_apk}
+    session = ui_session if args.part == 'ui' else downloads_session
+    try:
+        p.set_up(args.new_apk)
+        # The lane turns animations off; a person has them on, and they are where a stutter shows.
+        for name in ('window_animation_scale', 'transition_animation_scale', 'animator_duration_scale'):
+            p.sh('settings put global %s 1' % name)
+        res.data['api'], res.data['image'] = p.api, p.sh('getprop ro.build.fingerprint').strip()
+        res.data['clock'] = 'timer_list' if 'now at' in p.sh(CLOCK) else 'uptime'
+        end_by, longest = time.monotonic() + args.minutes * 60, 0
+        for n in range(args.rounds):
+            if time.monotonic() + longest > end_by:
+                res.data['notes'].append('out of time after %d of %d rounds' % (n, args.rounds))
+                break
+            began = time.monotonic()
+            for build in (OLD, NEW) if n % 2 == 0 else (NEW, OLD):
+                res.build, res.round = build, n
+                print('== round %d, %s' % (n + 1, build), flush=True)
+                log_from = os.path.getsize(p.logcat_path)
+                try:
+                    set_up_build(p, res, apks[build])
+                    session(p, res, server)
+                except Failed as e:
+                    res.fail('the build could not be set up: %s' % e)
+                crashes = p.crashes_since(log_from)
+                if crashes:
+                    res.fail('crash or hang: ' + ' | '.join(crashes[:3]))
+            longest = max(longest, time.monotonic() - began)
+    except (Lost, Failed) as e:
+        res.fail(str(e))
+    finally:
+        res.save()
+        if p.logcat:
+            p.logcat.kill()
+    return 1 if res.data['failures'] or not res.data['samples'] else 0
+
+
+# ---- the report
+
+def compare(samples):
+    """One row per metric. Each round gives one value (the median of its samples). A difference smaller than what the
+    rounds of either build differ among themselves says nothing on a shared cloud runner."""
+    order, by = [], {}
+    for s in samples:
+        key = (s['part'], s['metric'])
+        if key not in by:
+            order.append(key)
+            by[key] = {'unit': s['unit'], 'table': s['table'], OLD: {}, NEW: {}}
+        by[key][s['build']].setdefault(s['round'], []).append(s['value'])
+    out = []
+    for key in order:
+        m = by[key]
+        row = {'metric': key[1], 'unit': m['unit'], 'table': m['table']}
+        for build in (OLD, NEW):
+            rounds = [statistics.median(v) for _, v in sorted(m[build].items())]
+            values = [v for _, vs in sorted(m[build].items()) for v in vs]
+            row[build] = {'median': statistics.median(rounds), 'lowest': min(values), 'highest': max(values), 'raw': values,
+                          'rounds': len(rounds), 'spread': max(rounds) - min(rounds)} if values else None
+        old, new = row[OLD], row[NEW]
+        if not old or not new:
+            row['verdict'] = '%s only' % (OLD if old else NEW)
+        elif min(old['rounds'], new['rounds']) < MIN_ROUNDS_FOR_A_VERDICT:
+            row['verdict'] = 'too few rounds to say'
+        else:
+            delta = new['median'] - old['median']
+            row['difference'] = round(delta, 1)
+            if abs(delta) <= max(old['spread'], new['spread']):
+                row['verdict'] = 'no difference (within the spread)'
+            else:
+                row['verdict'] = '%s %s by %g %s' % (NEW, 'lower' if delta < 0 else 'higher', round(abs(delta), 1), m['unit'])
+        out.append(row)
+    return out
+
+
+def table(rows_, data):
+    def cell(side):
+        return '-' if not side else '%g (%g to %g), n=%d' % (round(side['median'], 1), side['lowest'], side['highest'], len(side['raw']))
+    lines = ['### Maglev %s against %s on GitHub emulators' % (OLD, NEW), '',
+             'Emulator numbers: they compare the two builds and are not what a phone does. Median of the round medians, then the lowest and highest single value. Lower is better everywhere.', '']
+    for d in data:
+        lines.append('- %s: API %s, %s' % (d['part'], d['api'], ', '.join('%s is %s (%s)' % (b, v['versionName'], v['versionCode']) for b, v in sorted(d['builds'].items()))))
+    lines += ['', '| What | %s | %s | Reading |' % (OLD, NEW), '| --- | --- | --- | --- |']
+    lines += ['| %s (%s) | %s | %s | %s |' % (r['metric'], r['unit'], cell(r[OLD]), cell(r[NEW]), r['verdict']) for r in rows_ if r['table']]
+    for title, key in (('Failures', 'failures'), ('Notes', 'notes')):
+        found = ['%s, %s' % (d['part'], text) for d in data for text in d[key]]
+        if found:
+            lines += ['', '**%s**' % title, ''] + ['- ' + t.replace('\n', ' ')[:300] for t in found[:30]]
+            if len(found) > 30:
+                lines.append('- and %d more in the JSON file' % (len(found) - 30))
+    return '\n'.join(lines + [''])
+
+
+def report(args):
+    data = []
+    for path in args.files:
+        try:
+            with open(path) as f:
+                data.append(json.load(f))
+        except (OSError, ValueError) as e:
+            data.append({'part': path, 'api': None, 'builds': {}, 'samples': [], 'notes': [], 'failures': ['no results: %s' % e]})
+    rows_ = compare([dict(s, part=d['part']) for d in data for s in d['samples']])
+    os.makedirs(args.out, exist_ok=True)
+    with open(os.path.join(args.out, 'speed.json'), 'w') as f:
+        json.dump({'summary': rows_, 'runs': data}, f, indent=1)
+    text = table(rows_, data)
+    with open(os.path.join(args.out, 'speed.md'), 'w') as f:
+        f.write(text)
+    print(text)
+    return 1 if any(d['failures'] or not d['samples'] for d in data) else 0
+
+
+def main():
+    ap = argparse.ArgumentParser(description='Maglev 1.7 against a newer build, timed on a GitHub emulator')
+    sub = ap.add_subparsers(dest='what', required=True)
+    r = sub.add_parser('run')
+    r.add_argument('--old-apk', required=True)
+    r.add_argument('--new-apk', required=True)
+    r.add_argument('--part', required=True, choices=('ui', 'downloads'))
+    r.add_argument('--out', default='speed-out')
+    r.add_argument('--port', type=int, default=8798)
+    r.add_argument('--rounds', type=int, default=5)
+    r.add_argument('--minutes', type=int, default=270, help='start no round that would end after this many minutes')
+    s = sub.add_parser('report')
+    s.add_argument('--out', required=True)
+    s.add_argument('files', nargs='+')
+    args = ap.parse_args()
+    return run(args) if args.what == 'run' else report(args)
+
+
+if __name__ == '__main__':
+    sys.exit(main())
