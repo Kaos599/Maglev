@@ -100,15 +100,25 @@ object SignInStore {
     fun isDeclined(c: Context, site: String): Boolean = synchronized(SignInFiles.lock) { site in strings(readSites(c), "declined") }
 
     /**
-     * `YouAddSite`, `YouSwitchOn`: adds [site], or does nothing if listed; takes it off the declined list; empties the read
-     * cache. Returns the new entry's `addedAt`, which [takeBackSite] needs, or null when the site was listed already.
+     * `YouAddSite`, `YouSwitchOn`: adds [site], takes it off the declined list and empties the read cache. Returns the new
+     * entry's `addedAt`, which [takeBackSite] needs, or null when the site was listed already and its entry stays as it is.
+     * With [restamp] (a yes given outside the shared card) a listed site gets a new `addedAt`, so the card's switch going
+     * off no longer takes it back.
      */
-    fun addSite(c: Context, site: String): Long? {
+    fun addSite(c: Context, site: String, restamp: Boolean = false): Long? {
         val added = locked(site) {
             val j = readSites(c)
             val sites = siteList(j)
-            val at = if (sites.none { it.site == site }) System.currentTimeMillis() else null
-            if (at != null) sites.add(Site(site, at))
+            val old = sites.firstOrNull { it.site == site }
+            val at = when {
+                old == null -> System.currentTimeMillis()
+                restamp -> maxOf(System.currentTimeMillis(), old.addedAt + 1)
+                else -> null
+            }
+            if (at != null) {
+                sites.removeAll { it.site == site }
+                sites.add(Site(site, at))
+            }
             putSites(j, sites)
             j.put("declined", JSONArray(strings(j, "declined").filter { it != site }))
             writeSites(c, j)

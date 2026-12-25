@@ -19,8 +19,8 @@
 
    The shared card for another video of the same site has a switch, off at
    first. On puts the site on the list. Off takes back that one entry, and only
-   if the switch added it: a site you listed somewhere else stays, and no queue
-   loses its grant, because a switch on one card says nothing about a list you
+   if the switch added it and you haven't said yes somewhere else since: a site
+   you listed yourself stays, and no queue loses its grant, because a switch on one card says nothing about a list you
    said yes to before.
 
    One queue is enough. Each grant names its queue, and the only steps that
@@ -136,11 +136,13 @@ RetrySecondHalf ==
   /\ UNCHANGED <<listed, grant, flag, cur, alive, kills, ok, bad, card>>
 
 \* Yes to the next-time question, Also use it on {site} next time, or Add a
-\* site (signInAddSite).
+\* site (signInAddSite). A site listed already gets a new addedAt: if the open
+\* card's switch had added it, the entry is yours from here, and the switch going
+\* off leaves it.
 YouAddSite ==
-  /\ alive /\ ~listed
-  /\ listed' = TRUE /\ ok' = TRUE
-  /\ UNCHANGED <<grant, flag, queue, st, cur, pend, alive, kills, bad, card>>
+  /\ alive
+  /\ listed' = TRUE /\ ok' = TRUE /\ mine' = FALSE
+  /\ UNCHANGED <<grant, flag, queue, st, cur, pend, switch, alive, kills, bad>>
 
 \* Stop using my account on a listed site's sheet (signInRemoveSite): the site
 \* leaves the list and every grant for it goes, in one SignInFiles.lock

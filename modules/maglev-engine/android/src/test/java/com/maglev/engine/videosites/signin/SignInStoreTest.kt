@@ -48,6 +48,15 @@ class SignInStoreTest {
         assertEquals(listOf(listed), SignInStore.listSites(phone))
     }
 
+    @Test fun switchingOffKeepsAYesGivenElsewhereWhileItWasOn() {
+        val added = SignInStore.addSite(phone, site)!!
+        val yours = SignInStore.addSite(phone, site, restamp = true)!!
+        assertTrue("a new stamp, also within the same millisecond", yours > added)
+
+        assertFalse(SignInStore.takeBackSite(phone, site, added))
+        assertEquals(listOf(SignInStore.Site(site, yours)), SignInStore.listSites(phone))
+    }
+
     @Test fun switchingOffLeavesTheOtherSites() {
         SignInStore.addSite(phone, "other.example")
         val added = SignInStore.addSite(phone, site)!!
