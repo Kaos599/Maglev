@@ -1447,12 +1447,19 @@ def card_folder(p):
 
 
 def press_until(p, want, picker, done, tries=4):
-    """Android 11's picker now and then ignores a tap that goes down and up in the same moment: press like a finger, and
-    again until the picker answers. done tells that it did."""
+    """Presses an item of the picker's list until the picker answers. done tells that it did. Android 11's "input" doesn't
+    say that its touch comes from a finger, and the list of the picker ignores such a touch
+    (https://gitlab.e.foundation/e/os/android_frameworks_base/-/commit/a2df5515961191378792f55b6c8c7e08f28e21f6). There
+    the emulator presses its own touchscreen."""
     for n in range(tries):
         node = p.wait(lambda: p.find(want, package=picker), 25, label_of(want) + ' in the picker')
         shot = p.shot('press ' + label_of(want))
-        p.sh('input swipe %d %d %d %d 90' % (node.middle * 2))
+        if p.api == 30:
+            p.adb('emu', 'event', 'mouse', str(node.middle[0]), str(node.middle[1]), '0', '1')
+            time.sleep(0.1)
+            p.adb('emu', 'event', 'mouse', str(node.middle[0]), str(node.middle[1]), '0', '0')
+        else:
+            p.sh('input swipe %d %d %d %d 90' % (node.middle * 2))
         p.step('press %r in the picker, try %d' % (label_of(want), n + 1), screen=shot)
         try:
             return p.wait(done, 8, 'an answer of the picker')
