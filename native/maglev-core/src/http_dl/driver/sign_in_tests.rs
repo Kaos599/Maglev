@@ -1107,6 +1107,31 @@ async fn given_a_bare_link(dir: &Path, given: &str) -> (u16, Arc<Mutex<Asks>>, A
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_few_kilobytes_on_disk_prove_no_file() {
+    let dir = tmpdir("few-bytes");
+    // Its own link with a fresh token is taken, however little is on disk.
+    let (port, _, d, id) = given_a_bare_link(&dir, "ts=1700000000&token=Two").await;
+    let link = |query: &str| format!("http://127.0.0.1:{port}/a.bin?bare=1&{query}");
+    let other = link(&format!("ts={ELSEWHERE}&token=Two"));
+    d.update(&id, |r, _| r.held = SLICE as u64 - 1);
+    let before = (shown(&d, &id), link_of(&d, &id));
+    // Both files begin alike, so these bytes would fit the other one too.
+    assert_eq!(d.refresh_url(&id, &other, "{}").await.unwrap_err().code, ErrorCode::AddAgain);
+    assert_eq!((shown(&d, &id), link_of(&d, &id)), before);
+    // Also for a link it took while a build before this one asked for less.
+    d.update(&id, |r, _| r.link_unproven = true);
+    assert_eq!(answer(&d, &id, port, PASSWORD).await.unwrap_err().code, ErrorCode::AddAgain);
+    d.update(&id, |r, _| {
+        r.held = HELD as u64;
+        r.link_unproven = false;
+    });
+    d.refresh_url(&id, &other, "{}").await.unwrap();
+    assert_eq!(link_of(&d, &id), (other, false));
+    assert_eq!(d.snapshots()[0]["link_unproven"], true);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_link_that_only_the_bytes_can_prove_is_compared_before_it_is_taken() {
     let other = |token: &str| format!("ts={ELSEWHERE}&token={token}");
     let own = |token: &str| format!("ts=1700000000&token={token}");
