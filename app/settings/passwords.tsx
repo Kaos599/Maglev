@@ -150,7 +150,7 @@ export default function PasswordsSettings() {
       </Dialog>
       <Dialog visible={ask === 'clear'} title={c.page.deleteAll.title} icon="warning" onClose={() => { if (!busy) setAsk(null); }} actions={
         <ButtonPair>
-          <Button fullWidth label={c.page.deleteAll.action} variant="danger" loading={busy} disabled={busy} onPress={() => void clearAll()} />
+          <Button fullWidth label={c.page.deleteAll.action} variant="dangerFilled" loading={busy} disabled={busy} onPress={() => void clearAll()} />
           <Button fullWidth label={c.cancel} variant="secondary" disabled={busy} onPress={() => setAsk(null)} />
         </ButtonPair>
       }>

@@ -122,12 +122,12 @@ export default function PasswordEntry() {
           </PasswordBox>
           {row.realm ? <Text style={styles.note} numberOfLines={3}>{c.area(row.realm)}</Text> : null}
           <Text style={styles.note}>{c.entry.usedOn(row.origin)}</Text>
-          {row.hasPrevious && row.worked === false ? <Card><ListRow icon="undo" title={c.entry.restore} subtitle={c.entry.restoreLine} onPress={() => void restore()} /></Card> : null}
+          {row.hasPrevious && !row.worked ? <Card><ListRow icon="undo" title={c.entry.restore} subtitle={c.entry.restoreLine} onPress={() => void restore()} /></Card> : null}
         </>
       ) : null}
       <Dialog visible={asking} title={c.entry.deleteTitle} onClose={() => { if (!busy) setAsking(false); }} actions={
         <ButtonPair>
-          <Button fullWidth label={c.entry.delete} variant="danger" loading={busy} disabled={busy} onPress={() => void remove()} />
+          <Button fullWidth label={c.entry.delete} variant="dangerFilled" loading={busy} disabled={busy} onPress={() => void remove()} />
           <Button fullWidth label={c.cancel} variant="secondary" disabled={busy} onPress={() => setAsking(false)} />
         </ButtonPair>
       }>
