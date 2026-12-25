@@ -113,6 +113,7 @@ export const passwordCopy = {
     editTitle: 'Edit password',
     editLine: 'This changes only what Maglev saved, not your password on the site.',
     unchanged: 'Leave empty to keep the saved one.',
+    keptOld: (renamed: boolean) => `${renamed ? 'Username saved.' : 'Nothing changed.'} The password is still the old one.`,
     cleared: 'Cleared when you left Maglev. Type it again, or leave it empty to keep the saved one.',
   },
 

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, BackHandler, StyleSheet, Text, View } from 'react-native';
+import { AccessibilityInfo, AppState, BackHandler, StyleSheet, Text, View } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 import { PasswordBox } from 'maglev-engine';
@@ -174,6 +174,19 @@ function EditEntry({ start, row, onRead, onClose }: { start: Edit; row: Password
     });
     return () => sub.remove();
   }, []);
+  const help = row.lost ? c.entry.lost : cleared ? c.entry.cleared : c.entry.unchanged;
+  // TalkBack reads the line only with the focus on the box, and nothing it is given while Maglev is behind is heard.
+  useEffect(() => {
+    if (!cleared) return;
+    const say = () => AccessibilityInfo.announceForAccessibility(help);
+    if (AppState.currentState === 'active') return say();
+    const sub = AppState.addEventListener('change', (s) => {
+      if (s !== 'active') return;
+      sub.remove();
+      say();
+    });
+    return () => sub.remove();
+  }, [cleared, help]);
   const close = useRef(onClose);
   close.current = onClose;
   // Back leaves the edit, not the password's page under it.
@@ -190,6 +203,12 @@ function EditEntry({ start, row, onRead, onClose }: { start: Edit; row: Password
   };
   const save = async () => {
     if (busy) return;
+    // The new password that was typed is gone, so "Saved." would sound as if Maglev had it.
+    const renamed = username !== start.username;
+    if (cleared && !renamed) {
+      showNotice({ message: c.entry.keptOld(false) }, 5000);
+      return onClose();
+    }
     setBusy(true);
     const wrote = touched.current;
     saving.current = true;
@@ -199,7 +218,8 @@ function EditEntry({ start, row, onRead, onClose }: { start: Edit; row: Password
     if (!reply.ok && !(await backInFront(AppState))) empty();
     if (reply.ok) {
       haptic('done');
-      showNotice({ message: c.entry.saved }, 2500);
+      if (cleared) showNotice({ message: c.entry.keptOld(renamed) }, 5000);
+      else showNotice({ message: c.entry.saved }, 2500);
       return onClose();
     }
     if (reply.code !== 'PW_EXISTS' && reply.code !== 'PW_EMPTY' && reply.code !== 'PW_TOO_LONG') return tell(reply, {
@@ -224,7 +244,7 @@ function EditEntry({ start, row, onRead, onClose }: { start: Edit; row: Password
       <PasswordBox secure={readable} style={{ gap: spacing.lg }}>
         <Text selectable style={{ ...type.body, fontSize: type.size.md, color: colors.text }}>{hostText(row.origin)}</Text>
         <NameField value={username} onChangeText={(t) => { setUsername(t); setWrong(null); }} error={wrong?.field === 'name' ? wrong.text : undefined} />
-        <PasswordField value={typed ?? ''} placeholder={typed === null && !row.lost ? c.dots : undefined} help={row.lost ? c.entry.lost : cleared ? c.entry.cleared : c.entry.unchanged} error={wrong?.field === 'word' ? wrong.text : undefined} onReadable={setReadable}
+        <PasswordField value={typed ?? ''} placeholder={typed === null && !row.lost && !cleared ? c.dots : undefined} help={help} error={wrong?.field === 'word' ? wrong.text : undefined} onReadable={setReadable}
           onChangeText={(t) => { touched.current = t !== ''; setTyped(t); setCleared(false); setWrong(null); }} />
       </PasswordBox>
       <Text style={{ ...type.body, fontSize: type.size.sm, color: colors.textMuted }}>{c.entry.editLine}</Text>

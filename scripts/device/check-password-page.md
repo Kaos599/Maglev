@@ -67,14 +67,16 @@ Every prompt says what it is for: "Maglev needs this to …". Use an import file
 | Do this | Expect |
 |---|---|
 | Force-stop Maglev PR and open it, so that no fill is remembered. Sign in on **/one** by hand. In the question: Details, the eye | The password, with no prompt |
+| Sign in on **/one**, press Home, open Maglev again: Details, the eye | A prompt, "show the password you typed". Cancel: dots, and the question is still open. The next tap on the eye asks again |
 | Delete what is saved. Add password: `https://localhost:18893`, name `other`, password `paper-lantern-7`. On **/one** tap a box, tap `other`, unlock. Change the name to `reader`, tap Sign in. In the question: Details, the eye | A prompt, "show this password", though the unlock was a moment ago. Cancel: dots. The next tap asks again |
 | On **/change** fill in `other` as the old password, type a new one twice, Change. Details, the eye | A prompt. The new one was typed, but the page has a saved one too |
 | In a new tab, **/signup** by hand. Details, the eye | A prompt: it is the same site |
-| Sign in on **/one**, press Home, open Maglev again: Details, the eye | A prompt, "show the password you typed". Cancel: dots, and the question is still open. The next tap on the eye asks again |
 | Save `reader` on **/one**. Edit the entry to another password. Sign in on **/one** with the right one, tap Update, unlock, and open the entry | "Use the previous password" is there though this one worked, with "The one saved now is kept too." Tap it and unlock: Show gives the other password |
 | An entry: Show, unlock, press Home, come back | Dots |
 | An entry: Show, unlock and press Home at once | Dots on return |
-| An entry: Edit, unlock, type one letter, press Home, come back | The box shows only dots, the eye shows nothing, and a line says that it was cleared |
+| An entry: Edit, unlock, press Home, come back | Dots, and "Leave empty to keep the saved one." |
+| An entry: Edit, unlock, type one letter, press Home, come back (once more with TalkBack on) | The box is empty with no dots, and a line says that it was cleared. TalkBack says that line without a tap |
+| Then Save | "Nothing changed. The password is still the old one." With another username typed before Save: "Username saved. The password is still the old one." |
 | Import a file, open **Settings > Browser > Passwords**, tap **Undo the last import** | A question with how many passwords go and how many go back. Cancel changes nothing |
 | The same, Undo import | The prompt says "undo the last import". After the unlock the entries are gone |
 | Import, **Undo import** on the last page of the import | The same question |
