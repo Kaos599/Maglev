@@ -10,7 +10,9 @@ import com.maglev.engine.EngineHost
 import com.maglev.engine.browser.passwords.file.ExportLogin
 import com.maglev.engine.browser.passwords.file.PickedPasswordFile
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.util.Date
 
@@ -63,8 +65,15 @@ internal object Passwords {
         if (finishing) made?.closed()
     }
 
-    /** With the mark that keeps it out of the preview and the clipboard history (Android 13 and later look at it). */
+    /**
+     * With the mark that keeps it out of the preview and the clipboard history (Android 13 and later look at it).
+     *
+     * The unlock had the focus, and Android tells an app without it nothing about a new clip. Maglev's browser would then
+     * go on with the clip it knows and paste the one before, so this waits until the focus is back. Two seconds at most:
+     * whoever leaves Maglev right after the unlock still gets the copy.
+     */
     suspend fun copy(context: Context, password: Secret) = withContext(Dispatchers.Main) {
+        withTimeoutOrNull(2_000) { while (activity()?.hasWindowFocus() == false) delay(20) }
         val clip = ClipData.newPlainText("", password.text())
         clip.description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
         context.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
