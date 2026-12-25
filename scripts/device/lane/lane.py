@@ -3680,11 +3680,17 @@ def found_all_images(run):
 
 def hold_and_drag(p, start, end):
     """Holds a finger still for a second and then moves it. A plain swipe never lifts the button."""
-    if 'motionevent' in p.sh('input 2>&1'):
+    usage = p.sh('input 2>&1')
+    if 'motionevent' in usage:
         points = [(start[0] + (end[0] - start[0]) * n // 4, start[1] + (end[1] - start[1]) * n // 4) for n in range(1, 5)]
         p.sh('input motionevent DOWN %d %d; sleep 1; ' % start + ''.join('input motionevent MOVE %d %d; ' % at for at in points) + 'input motionevent UP %d %d' % end)
-    else:
+    elif 'draganddrop' in usage:
         p.sh('input draganddrop %d %d %d %d 5000' % (start + end))
+    else:
+        # Android 7 has neither. A swipe of 8 dp a second stays within what Android still takes for a finger that holds
+        # still until the button is lifted, and then goes on to the same end.
+        seconds = ((end[0] - start[0]) ** 2 + (end[1] - start[1]) ** 2) ** 0.5 / dp_of(p) / 8
+        p.sh('input swipe %d %d %d %d %d' % (start + end + (round(seconds * 1000),)), timeout=60 + seconds)
     p.step('hold at %s and drag to %s' % (start, end))
     time.sleep(1)
 
