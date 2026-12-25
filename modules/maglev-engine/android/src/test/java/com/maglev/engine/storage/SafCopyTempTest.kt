@@ -234,7 +234,7 @@ class SafCopyTempTest {
             val src = java.io.File(dir, "source").apply { writeText("whole") }
             val dest = StorageManager.reservePhoneFile(dir, "phone")
             var receipt: Pair<String, Long>? = null
-            StorageManager.moveRecorded(src, dest, { path, size ->
+            StorageManager.moveRecorded(src, dest, { path, size, _ ->
                 receipt = path to size
                 true
             }, rename = { _, _ -> false }, removeSource = {
@@ -254,12 +254,12 @@ class SafCopyTempTest {
         try {
             val src = java.io.File(dir, "source").apply { writeText("whole") }
             val dest = StorageManager.reservePhoneFile(dir, "phone")
-            assertFalse(StorageManager.moveRecorded(src, dest, { _, _ -> false }))
+            assertFalse(StorageManager.moveRecorded(src, dest, { _, _, _ -> false }))
             assertEquals("whole", src.readText())
             assertFalse(dest.exists())
             val next = StorageManager.reservePhoneFile(dir, "phone")
             var recorded = false
-            assertTrue(StorageManager.moveRecorded(src, next, { path, size ->
+            assertTrue(StorageManager.moveRecorded(src, next, { path, size, _ ->
                 assertEquals(next.absolutePath, path)
                 assertTrue(src.isFile)
                 assertFalse(StorageManager.publishedMove(next, size))
@@ -275,13 +275,48 @@ class SafCopyTempTest {
         }
     }
 
+    /** Process death runs no finally block, so the test writes what it leaves: half a scratch file and the empty name. */
+    @Test fun aMoveCutOffByProcessDeathLeavesNothingBehind() {
+        val dir = java.nio.file.Files.createTempDirectory("cutoff").toFile()
+        try {
+            val src = java.io.File(dir, "source").apply { writeText("whole") }
+            var saved = ""
+            assertFalse(StorageManager.moveRecorded(src, StorageManager.reservePhoneFile(dir, "phone"), { _, _, path ->
+                saved = path
+                false
+            }))
+            val scratch = java.io.File(saved)
+            assertEquals(dir, scratch.parentFile)
+            scratch.writeText("who")
+            val dest = StorageManager.reservePhoneFile(dir, "phone")
+            assertTrue(StorageManager.clearCutOffMove(dest, scratch, 5L))
+            assertEquals(listOf("source"), dir.list()?.toList())
+            assertEquals("whole", src.readText())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun clearingACutOffMoveKeepsAFinishedFileAndWaitsForItsFolder() {
+        val dir = java.nio.file.Files.createTempDirectory("finished").toFile()
+        try {
+            val dest = java.io.File(dir, "phone").apply { writeText("whole") }
+            assertTrue(StorageManager.clearCutOffMove(dest, java.io.File(dir, ".maglev-a.tmp"), 5L))
+            assertEquals("whole", dest.readText())
+            val away = java.io.File(dir, "away")
+            assertFalse(StorageManager.clearCutOffMove(java.io.File(away, "phone"), java.io.File(away, ".maglev-a.tmp"), 5L))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     @Test fun failedCleanupLeavesBothCompleteAndReportsIt() {
         val dir = java.nio.file.Files.createTempDirectory("cleanup").toFile()
         try {
             val src = java.io.File(dir, "source").apply { writeText("whole") }
             val dest = StorageManager.reservePhoneFile(dir, "phone")
             var warned = false
-            assertTrue(StorageManager.moveRecorded(src, dest, { _, _ -> true },
+            assertTrue(StorageManager.moveRecorded(src, dest, { _, _, _ -> true },
                 rename = { _, _ -> false }, removeSource = { false }, cleanupFailed = { warned = true }))
             assertTrue(warned)
             assertEquals("whole", src.readText())

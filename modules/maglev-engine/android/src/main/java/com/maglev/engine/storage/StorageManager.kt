@@ -633,12 +633,50 @@ object StorageManager {
 
     private const val MOVE_SIZE_PREFIX = "move_size:"
 
-    /** Journal the reserved name before rename. A crash can leave an empty reservation, never a lost source. */
-    fun recordPhoneMove(context: Context, id: String, path: String, size: Long): Boolean {
-        val saved = prefs(context).edit().putString(MOVED_PREFIX + id, path)
-            .putLong(MOVE_SIZE_PREFIX + id, size).commit()
+    private const val MOVE_SCRATCH_PREFIX = "move_scratch:"
+
+    /** Journal both names before either is written. A crash can leave these two files, never a lost source. */
+    fun recordPhoneMove(context: Context, id: String, path: String, size: Long, scratch: String): Boolean {
+        val saved = prefs(context).edit().putString(MOVED_PREFIX + id, path).putLong(MOVE_SIZE_PREFIX + id, size)
+            .putString(MOVE_SCRATCH_PREFIX + id, scratch).commit()
         if (saved) anyMoved = true
         return saved
+    }
+
+    /** The move reached its end, so there is nothing to clear for it. */
+    fun phoneMoveDone(context: Context, id: String) {
+        prefs(context).edit().remove(MOVE_SCRATCH_PREFIX + id).apply()
+    }
+
+    /** The items whose move to the phone was cut off by process death. */
+    fun cutOffMoves(context: Context): List<String> = prefs(context).all.keys
+        .filter { it.startsWith(MOVE_SCRATCH_PREFIX) }.map { it.removePrefix(MOVE_SCRATCH_PREFIX) }
+
+    /**
+     * Deletes what a cut-off move left on the phone. False while that can't be done, and the record then stays for the
+     * next start. No move of this item may be running.
+     */
+    fun settleCutOffMove(context: Context, id: String): Boolean {
+        val p = prefs(context)
+        val scratch = p.getString(MOVE_SCRATCH_PREFIX + id, null) ?: return true
+        val destination = File(p.getString(MOVED_PREFIX + id, null) ?: return true)
+        val size = p.getLong(MOVE_SIZE_PREFIX + id, -1L)
+        if (!clearCutOffMove(destination, File(scratch), size)) return false
+        val edit = p.edit().remove(MOVE_SCRATCH_PREFIX + id)
+        // The name is free again, so this record must not claim another file that takes it.
+        if (!publishedMove(destination, size)) edit.remove(MOVED_PREFIX + id).remove(MOVE_SIZE_PREFIX + id)
+        edit.apply()
+        anyMoved = null
+        return true
+    }
+
+    /** The reserved name goes only while it is still empty. */
+    internal fun clearCutOffMove(destination: File, scratch: File, size: Long): Boolean {
+        // Shared storage may not be up yet. Then a missing file says nothing.
+        if (destination.parentFile?.isDirectory != true) return false
+        scratch.delete()
+        if (!publishedMove(destination, size) && destination.isFile && destination.length() == 0L) destination.delete()
+        return !scratch.exists()
     }
 
     /** While the move is outstanding, only a complete publication can replace the staging path. */
@@ -652,22 +690,20 @@ object StorageManager {
     internal fun moveRecorded(
         source: File,
         destination: File,
-        record: (String, Long) -> Boolean,
+        record: (path: String, size: Long, scratch: String) -> Boolean,
         rename: (File, File) -> Boolean = File::renameTo,
         removeSource: (File) -> Boolean = File::delete,
         cleanupFailed: () -> Unit = {},
     ): Boolean {
         var published = false
-        var temp: File? = null
+        val scratch = File(destination.parentFile, ".maglev-${java.util.UUID.randomUUID()}.tmp")
         try {
             val size = source.length()
-            if (size <= 0 || !record(destination.absolutePath, size)) return false
+            if (size <= 0 || !record(destination.absolutePath, size, scratch.absolutePath)) return false
             if (rename(source, destination)) {
                 published = true
                 return true
             }
-            val scratch = File.createTempFile(".maglev-", ".tmp", destination.parentFile)
-            temp = scratch
             source.inputStream().use { input ->
                 scratch.outputStream().use { output ->
                     input.copyTo(output, 1 shl 20)
@@ -681,7 +717,7 @@ object StorageManager {
             return true
         } finally {
             if (!published) {
-                temp?.delete()
+                scratch.delete()
                 destination.delete()
             }
         }
@@ -701,6 +737,7 @@ object StorageManager {
     }
 
     fun clearMovedTo(context: Context, id: String) {
+        if (!settleCutOffMove(context, id)) return
         val p = prefs(context)
         if (p.contains(MOVED_PREFIX + id)) p.edit().remove(MOVED_PREFIX + id).remove(MOVE_SIZE_PREFIX + id).apply()
         anyMoved = null
