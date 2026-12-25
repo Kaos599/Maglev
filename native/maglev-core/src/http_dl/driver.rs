@@ -955,8 +955,8 @@ fn parse_store(bytes: &[u8]) -> ParsedStore {
                 // look at the link can change them.
                 if item.get("from_older").is_none() {
                     r.from_older = Some(now_secs());
-                    r.older_unrecorded = !can_resume(r.resumable, r.validator.as_deref(), r.size)
-                        && (matches!(r.state, State::Downloading | State::Verifying) || r.held > 0 || r.timing.session_bytes > 0);
+                    let begun = matches!(r.state, State::Downloading | State::Verifying) || r.held > 0 || r.timing.session_bytes > 0;
+                    r.older_held = (begun && !can_resume(r.resumable, r.validator.as_deref(), r.size)).then_some(r.held);
                 }
                 records.push(r);
             }

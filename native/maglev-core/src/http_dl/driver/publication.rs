@@ -185,11 +185,10 @@ fn from_older(r: &super::DlRecord, file: &File) -> bool {
 /// the middle. It kept no record there. The file was written after the row was added, and its end is still blank, which the
 /// end of another app's whole file is not. The download starts over in it, so none of its bytes count.
 fn begun_by_older(r: &super::DlRecord, file: &File) -> bool {
-    if !r.older_unrecorded || r.keep_started || !from_older(r, file) || written_at(file).is_none_or(|at| at < r.added_at) {
-        return false;
-    }
+    let Some(held) = r.older_held.filter(|_| !r.keep_started && from_older(r, file)) else { return false };
+    if written_at(file).is_none_or(|at| at < r.added_at) { return false; }
     let mut at = super::Sidecar::new(&r.url, &r.name, r.size, None);
-    at.set_single_pos(r.held);
+    at.set_single_pos(held);
     only_unwritten_past(file, &at)
 }
 
@@ -666,7 +665,7 @@ impl super::Downloads {
             r.part_created = false;
             r.part_migrated = false;
             r.from_older = None;
-            r.older_unrecorded = false;
+            r.older_held = None;
             if !free { r.keep_started = false; }
             if let Some(live) = inner.live.get_mut(id) {
                 live.sidecar_changed();

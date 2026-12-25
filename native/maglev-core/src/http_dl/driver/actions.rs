@@ -431,7 +431,7 @@ impl Downloads {
         rec.part_created = false;
         rec.part_migrated = false;
         rec.from_older = None;
-        rec.older_unrecorded = false;
+        rec.older_held = None;
         rec.tail = None;
         Self::retire_checkpoint(rec);
         if rec.stream.is_none() { rec.keep_started = false; }
