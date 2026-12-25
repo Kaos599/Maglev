@@ -19,7 +19,8 @@ EXTENDS Naturals
 CONSTANTS
   DESIGN  \* "askEachTime" (SignIn.cfg), or a rejected one: "triesAgain", "allAtOnce",
           \* "readsAtTap", "followsMoves", "keptInRecord", "answersItself", "bindsLate",
-          \* "yesIsProof", "blamesPassword", "answersCheck", "keepsSaying", "marksAll", "forgetsBusy"
+          \* "yesIsProof", "blamesPassword", "answersCheck", "keepsSaying", "marksAll", "forgetsBusy",
+          \* "checkEndsRun", "pasteForgets"
 
 VARIABLES
   dl,       \* the download: "waiting" (for a sign-in), "check" (for you, on the site's page), "running", "paused", "done", "removed"
@@ -46,7 +47,8 @@ VARIABLES
   unsaid,   \* the site answered with a check that the person can pass for this download, and it still says that it wants a sign-in
   opens,    \* the browser's session can go with this download, so the site's page is a way on. Not for one from a private
             \* tab, nor for a link with a user name of its own
-  barred    \* a check took the sign-in away from a waiting download that has no way past it
+  barred    \* a download that has no way past a check lost its sign-in to one, though it waited for it or ran with a
+            \* password, or didn't take it back when its own link, given again, met the sign-in
 
 met == <<alone, hurried, toCheck, unsaid, opens, barred>>
 vars == <<dl, ui, early, opened, held, disk, saved, site, asks, session, unlocked, taps, wrong, away, stale, guessed, blamed, met>>
@@ -159,14 +161,17 @@ Answer ==
   /\ toCheck' = (toCheck \/ (asks = "check" /\ DESIGN = "answersCheck"))
   /\ UNCHANGED <<early, disk, saved, site, asks, session, unlocked, taps, away, stale, opens>>
 
-(* The next request of a running download. When the site asks here, it gets the password this download holds, if any. A busy
-   site is asked again later, and a check stops the download. *)
+(* The next request of a running download, its first one too. When the site asks here, it gets the password this download
+   holds, if any. A busy site is asked again later, and a check stops the download. One that ran with a password and that
+   no session can go with then waits for its sign-in again. One without a password was never asked for one as far as
+   Maglev knows, so it says that the site wants a check. *)
 Fetch(elsewhere) ==
   /\ dl = "running"
   /\ IF asks \in {"nobody", "busy"}
      THEN UNCHANGED <<dl, held, wrong, away>>
      ELSE IF asks = "check"
-     THEN dl' = "check" /\ held' = "none" /\ UNCHANGED <<wrong, away>>
+     THEN /\ dl' = IF opens \/ held = "none" \/ DESIGN = "checkEndsRun" THEN "check" ELSE "waiting"
+          /\ held' = "none" /\ UNCHANGED <<wrong, away>>
      ELSE IF held = "none"
      THEN /\ IF DESIGN = "answersItself" /\ saved # "gone" /\ asks = "here"
              THEN dl' = "running" /\ held' = saved
@@ -186,7 +191,8 @@ Fetch(elsewhere) ==
           /\ away' = away
   /\ disk' = IF DESIGN = "keptInRecord" THEN held' ELSE "none"
   /\ toCheck' = (toCheck \/ (asks = "check" /\ held # "none" /\ DESIGN = "answersCheck"))
-  /\ UNCHANGED <<ui, early, opened, saved, site, asks, session, unlocked, taps, stale, guessed, blamed, alone, hurried, unsaid, opens, barred>>
+  /\ barred' = (barred \/ (held # "none" /\ dl' = "check" /\ ~opens))
+  /\ UNCHANGED <<ui, early, opened, saved, site, asks, session, unlocked, taps, stale, guessed, blamed, alone, hurried, unsaid, opens>>
 
 (* You do the check on the site's page, and the download asks once more with what the site gave you (PassedCheck.tla). The
    site may want its sign-in after that. *)
@@ -195,6 +201,15 @@ PassCheck ==
   /\ dl' = IF asks = "nobody" THEN "running" ELSE "waiting"
   /\ hurried' = (hurried \/ alone)
   /\ UNCHANGED <<ui, early, opened, held, disk, saved, site, asks, session, unlocked, taps, wrong, away, stale, guessed, blamed, alone, toCheck, unsaid, opens, barred>>
+
+(* Where that page is no way on, you give the download its own link again, once the check is gone. It is asked at once and
+   without a saved password, like any link you give: the time of a busy site is for the questions about a saved name. While
+   the check or a busy site answers, nothing changes. *)
+PasteAgain ==
+  /\ dl = "check" /\ ~opens /\ asks \in {"here", "other", "nobody"}
+  /\ dl' = IF asks = "nobody" THEN "running" ELSE IF DESIGN = "pasteForgets" THEN "check" ELSE "waiting"
+  /\ barred' = (barred \/ dl' = "check")
+  /\ UNCHANGED <<ui, early, opened, held, disk, saved, site, asks, session, unlocked, taps, wrong, away, stale, guessed, blamed, alone, hurried, toCheck, unsaid, opens>>
 
 TimePasses ==
   /\ alone /\ alone' = FALSE
@@ -241,7 +256,7 @@ Close ==
 Next ==
   \/ Look \/ Tap \/ Unlock \/ StillOpen \/ CloseUnlock \/ SessionEnds \/ Answer
   \/ \E e \in BOOLEAN : Fetch(e)
-  \/ PassCheck \/ TimePasses
+  \/ PassCheck \/ PasteAgain \/ TimePasses
   \/ Pause \/ Resume \/ End("done") \/ End("removed")
   \/ SiteChanges \/ EditSaved \/ DeleteSaved \/ Close
   \/ \E w \in Askers : AsksChanges(w)
@@ -270,7 +285,8 @@ NoneToCheck == ~toCheck
 (* Once the site has answered a waiting download with a check, the download says so and offers the site's page, when that
    page is a way on for it. *)
 CheckIsSaid == ~unsaid
-(* Where it is none, the check changes nothing, so the saved name is offered again once the check is gone. *)
+(* Where it is none, a download that waits for its sign-in or runs with a password waits for it on, and one that met the
+   check first waits for it once its own link meets the sign-in. So the saved name is offered once the check is gone. *)
 NameComesBack == ~barred
 (* A busy site is not asked again before its time is over. *)
 BusyLeftAlone == ~hurried
