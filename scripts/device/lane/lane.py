@@ -4282,15 +4282,245 @@ def hidden_media(run):
 
 
 
+
+# ---- cookies, private browsing and sites that ask for a sign-in, since 1.8
+
+NEAR = 'http://127.0.0.1:%s'  # the test server through adb: another site than its own address, and one that counts as secure
+
+
+class Jar:
+    """Pages of this server that note which cookies the browser sends."""
+
+    def __init__(self, run):
+        self.run, self.port, self.sent, self.given = run, run.server.base.rsplit(':', 1)[1], [], 0
+        self.near, self.other = NEAR % self.port, 'http://localhost:%s' % self.port
+        run.server.routes['/lane-u/me'] = self.me
+        run.server.routes['/lane-u/kept'] = lambda h, query: (204, [FRESH], b'')
+        run.server.routes['/lane-u/third.png'] = self.third
+        run.server.routes['/lane-u/frame'] = lambda h, query: (200, [HTML, FRESH], ('<!doctype html><title>Lane frame</title><h1>Lane frame</h1><img src="%s/lane-u/third.png?%s" width=50 height=50>' % (self.other, query)).encode())
+        self.third_sent = []
+
+    def me(self, h, query):
+        """Gives a new cookie to a browser that shows none."""
+        got = re.search(r'\blane_me=(\w+)', h.headers.get('Cookie') or '')
+        self.sent.append(got and got[1])
+        extra = []
+        if not got:
+            self.given += 1
+            extra = [('Set-Cookie', 'lane_me=n%d; Path=/; Max-Age=86400' % self.given)]
+        script = "<script>new Image().src='/lane-u/kept?'+(localStorage.lane||'nothing');localStorage.lane='kept'</script>"
+        return 200, [HTML, FRESH] + extra, ('<!doctype html><title>Lane me</title><h1>Lane me</h1>%s' % script).encode()
+
+    def third(self, h, query):
+        """A picture of another site. An old browser drops a cookie with SameSite=None and a new one needs it, so it gives one of each."""
+        self.third_sent.append((query, 'lane_third' in (h.headers.get('Cookie') or '')))
+        data = noise_png(48, 'third')
+        return 200, [('Content-Type', 'image/png'), FRESH, ('Set-Cookie', 'lane_third_new=1; Path=/; SameSite=None; Secure'), ('Set-Cookie', 'lane_third_old=1; Path=/')], data
+
+    def visit(self):
+        """Opens the page in the tab in front. Gives the cookie the browser sent, or None."""
+        p, before = self.run.phone, len(self.sent)
+        p.ids += 1
+        for _ in range(2):
+            p.action('open', {'route': '/browse', 'params': {'url': self.run.server.base + '/lane-u/me', 'open': 'lane%d' % p.ids}}, must=False)
+            try:
+                p.wait(lambda: len(self.sent) > before, 40, 'request for the page', every=0.3)
+                time.sleep(3)
+                return self.sent[before]
+            except Failed:
+                p.sh('input keyevent KEYCODE_BACK')  # a list of tabs over the page
+                p.ids += 1
+        raise Failed('the browser did not ask for the page')
+
+    def newest(self):
+        return 'n%d' % self.given
+
+
+def cookies_and_sign_ins(run):
+    """Cookies of other sites for one site, private browsing, Clear this site's data, a sign-in before the page"""
+    p = run.phone
+    port = run.server.base.rsplit(':', 1)[1]
+    p.adb('reverse', 'tcp:' + port, 'tcp:' + port)
+    try:
+        for name, work in (('cookies from other sites', other_sites_cookies), ('private browsing', private_cookies), ("Clear this site's data", clear_the_site),
+                           ('sign-in from another site', sign_in_from_another_site), ('leaving before the sign-in', leave_before_the_sign_in)):
+            run.part(name, work)
+    finally:
+        p.adb('reverse', '--remove', 'tcp:' + port)
+        p.sh('am force-stop ' + PKG)
+
+
+def other_sites_cookies(run):
+    p, jar = run.phone, Jar(run)
+    if not p.build_says('Allow cookies from other sites'):
+        raise Skipped('this build has no switch for one site')
+    row = re.compile('^Allow cookies from other sites')
+
+    def load(base, mark):
+        """Loads the page twice, since the first answer only gives the cookie. Tells what the other site got the second time."""
+        for n in (1, 2):
+            p.open_page('%s/lane-u/frame?%s%d' % (base, mark, n), 0)
+            p.wait(lambda: any(q == mark + str(n) for q, _ in jar.third_sent), 30, 'request for the picture of the other site')
+            time.sleep(1)
+        return [had for q, had in jar.third_sent if q == mark + '2'][-1]
+    clean_start(p)
+    p.action('set_setting', {'key': 'browser.blockThirdPartyCookies', 'value': True})
+    run.check(not load(jar.near, 'off'), 'at first another site inside the page gets no cookie', jar.third_sent)
+    before = len(jar.third_sent)
+    p.tap('More')
+    p.see(row)
+    picture(run, 'u-cookie-switch-off', 'the page menu with the switch for cookies from other sites')
+    p.tap(row)
+    p.wait(lambda: len(jar.third_sent) > before, 30, 'reload after the switch')
+    run.check(True, 'turning the switch on loads the page again')
+    run.check(load(jar.near, 'on'), 'with the switch on the other site gets its cookie', jar.third_sent[before:])
+    p.tap('More')
+    said = p.offered(re.compile(r'On for .* only\.'), 20)
+    run.check(said, 'the menu says for which site it is on', said and (said.text or said.desc))
+    picture(run, 'u-cookie-switch-on', 'the page menu with the switch turned on')
+    p.sh('input keyevent KEYCODE_BACK')
+    run.check(not load(run.server.base, 'elsewhere'), 'on a page of another site the switch counts for nothing', jar.third_sent[-3:])
+
+
+def private_cookies(run):
+    p, jar = run.phone, Jar(run)
+    clean_start(p)
+    p.action('set_setting', {'key': 'browser.privateBrowsing', 'value': False})
+    jar.visit()
+    normal = jar.visit()
+    if not run.check(normal, 'a normal tab keeps its cookie', jar.sent):
+        return
+    try:
+        p.action('set_setting', {'key': 'browser.privateBrowsing', 'value': True})
+        first = jar.visit()
+        # A WebView without profiles has one store of cookies for all tabs; Maglev can only empty it afterwards.
+        apart = first != normal
+        if not apart:
+            run.note("this image's WebView has one store of cookies, so a private tab starts with the normal ones and closing it signs you out everywhere")
+        private = jar.visit()
+        run.check(private and (not apart or private != normal), 'a private tab keeps a cookie of its own while it is open', jar.sent)
+        picture(run, 'u-private', 'a private tab')
+        p.tap(re.compile(r'^Tabs, \d+ open$'))
+        picture(run, 'u-private-tabs', 'the list of private tabs')
+        p.tap('Tab options')
+        p.tap('Close all tabs')
+        time.sleep(12)  # longer than Undo is offered
+        after = jar.visit()
+        run.check(after is None, 'after the last private tab closed its cookies are gone', jar.sent)
+    finally:
+        p.action('set_setting', {'key': 'browser.privateBrowsing', 'value': False}, must=False)
+    time.sleep(4)
+    back = jar.visit()
+    if apart:
+        run.check(back == normal, 'the normal cookie is still there', '%s before, %s after' % (normal, back))
+
+
+def clear_the_site(run):
+    p, jar, s = run.phone, Jar(run), run.server
+    clean_start(p)
+    jar.visit()
+    old = jar.visit()
+    run.check(old, 'before clearing, the page has its cookie', jar.sent)
+    before, hits = len(jar.sent), len(s.hits)
+    p.tap('More')
+    p.tap(re.compile('^Site settings'))
+    p.see('Clear data for this site')
+    picture(run, 'u-site-settings', 'Site settings')
+    p.tap('Clear data for this site')
+    p.see("Clear this site's data?")
+    time.sleep(1)  # its button ignores a finger for half a second
+    picture(run, 'u-clear', "the question before a site's data is cleared", settle=0)
+    p.tap(re.compile('^Clear$'))
+    p.wait(lambda: len(jar.sent) > before, 30, 'reload after clearing', every=0.3)
+    time.sleep(3)
+    run.check(jar.sent[before] is None, 'after clearing, the page is loaded again without the cookie', jar.sent[before:])
+    kept = [query for path, query in s.hits[hits:] if path == '/lane-u/kept']
+    run.check(kept and kept[0] == 'nothing', 'what the page itself had stored is gone too', kept)
+
+
+class Library:
+    """A site that asks for a sign-in before it shows a page. The name and password are those of http-sign-in-server.js."""
+    USER, WORD = 'reader', 'pass'
+
+    def __init__(self, run, wait=0):
+        self.asked, self.wait = [], wait
+        port = run.server.base.rsplit(':', 1)[1]
+        run.server.routes['/lane-u/library'] = self.answer
+        run.server.pages['/lane-u/links.html'] = ('text/html', one_link('Lane links', NEAR % port + '/lane-u/library', 'Library'))
+
+    def answer(self, h, query):
+        sent = h.headers.get('Authorization')
+        good = sent == 'Basic ' + base64.b64encode(('%s:%s' % (self.USER, self.WORD)).encode()).decode()
+        self.asked.append('right' if good else 'wrong' if sent else 'none')
+        time.sleep(self.wait)
+        if good:
+            return 200, [HTML, FRESH], b'<!doctype html><title>Books</title><h1>Signed in</h1>'
+        return 401, [HTML, FRESH, ('WWW-Authenticate', 'Basic realm="Library"')], b''
+
+
+def fill_sign_in(p, password):
+    p.type_into('Username', Library.USER, clear=len(Library.USER) + 2)
+    p.focus('Password')
+    p.delete(12)
+    p.sh('input text ' + shlex.quote(password))  # it shows as dots, so it can't be read back
+    time.sleep(2)
+    p.tap(re.compile('^Sign in$'))
+
+
+def sign_in_from_another_site(run):
+    p, area = run.phone, re.compile('^Area: Library')
+    if not p.build_says('This connection is not secure. Others may see your password.'):
+        raise Skipped('this build does not ask for a sign-in')
+    lib, asked = Library(run), 0
+    for n in range(1, 6):
+        clean_start(p)  # WebView remembers a sign-in until the app stops
+        p.open_page(run.server.base + '/lane-u/links.html', 0)
+        before = len(lib.asked)
+        tap_middle(p, lambda: len(lib.asked) > before, 'request for the library')
+        if p.offered(area, 15):
+            asked += 1
+            if n < 5:
+                p.tap('Cancel')
+    run.check(asked == 5, 'a link from another site to a page with a sign-in asks each time', '%d of 5' % asked)
+    if not p.find(area):
+        raise Failed('without the question there is nothing to fill in')
+    picture(run, 'u-sign-in', 'the question of a site that wants a sign-in first')
+    fill_sign_in(p, 'wrong')
+    p.wait(lambda: 'wrong' in lib.asked, 30, 'request with the wrong password')
+    run.check(p.offered(area, 20), 'a wrong password is asked for again')
+    picture(run, 'u-sign-in-again', 'the question after a wrong password')
+    fill_sign_in(p, Library.WORD)
+    run.check(p.wait(lambda: 'right' in lib.asked, 30, 'request with the right password'), 'the right one opens the page')
+    time.sleep(3)
+    run.check(not p.find(area), 'then the question is gone')
+    picture(run, 'u-signed-in', 'the page behind the sign-in')
+    run.note('not tested: saving a sign-in, which Maglev offers over https only')
+
+
+def leave_before_the_sign_in(run):
+    p, area = run.phone, re.compile('^Area: Library')
+    if not p.build_says('This connection is not secure. Others may see your password.'):
+        raise Skipped('this build does not ask for a sign-in')
+    lib = Library(run, wait=6)
+    clean_start(p)
+    p.open_page(run.server.base + '/lane-u/links.html', 0)
+    tap_middle(p, lambda: lib.asked, 'request for the library')
+    p.sh('input keyevent KEYCODE_BACK')
+    time.sleep(15)
+    run.check(not p.find(area), 'Back before the site answered: no question comes later', labels(p.nodes())[:10])
+    run.check('/browse' in route_of(p), 'Back before the site answered: the browser is still open', route_of(p))
+
+
+
 SCENARIOS = {'a': first_run, 'b': pause_kill_resume, 'c': start_over_ignoring_ranges, 'd': keep_both, 'e': reboot_in_the_middle,
              'f': open_folder, 'g': sd_card, 'h': large_text, 'i': browser_media, 'j': private_trackers, 'k': pictures,
              'l': tab_names, 'm': files_list, 'n': links_with_a_space, 'o': five_hundred, 'p': video_pages,
              'q': link_hand_offs, 'r': update_from_old, 's': found_button,
-             'v': continue_after_a_check, 't': pages_and_apps}
+             'v': continue_after_a_check, 't': pages_and_apps, 'u': cookies_and_sign_ins}
 # It takes the new build off the phone first, so it runs alone, and only with an old APK.
 ALONE = 'r'
 # Minutes a scenario can take beyond the 14 that are left after --minutes. It has to start that much sooner, or first.
-LONGER = {'o': 24, 's': 10, 't': 4, 'v': 12}
+LONGER = {'o': 24, 's': 10, 't': 4, 'u': 6, 'v': 12}
 
 
 def in_order(ids):
