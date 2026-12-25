@@ -114,7 +114,8 @@ impl OwnPart {
 /// The one answer to whose the file at `path` is: the part's own name, the folder of a finish that was cut off, or the
 /// final name. Its number says so while the storage keeps it, beside a saved record that fits. A card that was put back, or
 /// a restart, can change the number of an untouched file; then the bytes before the saved position do. A record at 0 knows
-/// no bytes, and length alone says nothing.
+/// no bytes, and length alone says nothing. A part that a version up to 1.7 left has no number: `from_older` and
+/// `begun_by_older` say what proves it.
 pub(super) fn whose(r: &super::DlRecord, path: &Path) -> Whose {
     let answer = look(r, path);
     // Asked last. With the card pulled out meanwhile, every look above finds nothing.
@@ -133,9 +134,10 @@ fn look(r: &super::DlRecord, path: &Path) -> Whose {
         Err(e) => return refused(&e),
     };
     let side = super::sidecar_path(folder, &r.name);
+    let mut no_record = false;
     let record = match File::open(&side) {
         Ok(_) => super::Sidecar::load(&side),
-        Err(e) if e.kind() == ErrorKind::NotFound => None,
+        Err(e) if e.kind() == ErrorKind::NotFound => { no_record = true; None }
         Err(e) => return refused(&e),
     };
     let (id, len) = match identity(&file).and_then(|id| Ok((id, file.metadata()?.len()))) {
@@ -157,17 +159,44 @@ fn look(r: &super::DlRecord, path: &Path) -> Whose {
             Some(sc) if sc.held() > 0 => match &sc.tail {
                 Some(saved) => tail_of(&file, sc).as_ref() == Some(saved),
                 // Saved by an older version. A row without a number goes by what is past the positions of its record.
-                None => same || (r.part_identity.is_none() && only_unwritten_past(&file, sc)),
+                None => same || (r.part_identity.is_none() && (from_older(r, &file) || only_unwritten_past(&file, sc))),
             },
-            Some(_) => same,
+            Some(_) => same || (r.part_identity.is_none() && from_older(r, &file)),
             // Closed between making the part and saving its record, which comes before the first byte.
-            None => same && r.part_created && len == 0,
+            None => (same && r.part_created && len == 0)
+                || (no_record && (same || r.part_identity.is_none()) && begun_by_older(r, &file)),
         }
     };
     if !own { return Whose::NotOwn; }
     // Only a finished part is ever moved to the other two places.
     let whole = path != super::part_path(folder, &r.name) || (full && held == len);
     Whose::Own(OwnPart { path: path.to_path_buf(), id, held, whole, side: record.map(|_| side) })
+}
+
+/// Whether `file` is as a version up to 1.7 left it: that version saved the row, the file has the row's full size, which it
+/// gave every part at once, and nobody has written to it since this version first read the row. Never enough alone: a saved
+/// record must fit too, or `begun_by_older` must hold.
+fn from_older(r: &super::DlRecord, file: &File) -> bool {
+    let Some(seen) = r.from_older.filter(|_| r.stream.is_none()) else { return false };
+    file.metadata().is_ok_and(|m| r.size == Some(m.len())) && written_at(file).is_some_and(|at| at <= seen)
+}
+
+/// Whether `file`, with no record beside it, is the part that a version up to 1.7 began on a server that can't go on from
+/// the middle. It kept no record there. The file was written after the row was added, and its end is still blank, which the
+/// end of another app's whole file is not. The download starts over in it, so none of its bytes count.
+fn begun_by_older(r: &super::DlRecord, file: &File) -> bool {
+    if !r.older_unrecorded || r.keep_started || !from_older(r, file) || written_at(file).is_none_or(|at| at < r.added_at) {
+        return false;
+    }
+    let mut at = super::Sidecar::new(&r.url, &r.name, r.size, None);
+    at.set_single_pos(r.held);
+    only_unwritten_past(file, &at)
+}
+
+/// When the file was last written, in Unix seconds.
+fn written_at(file: &File) -> Option<i64> {
+    use std::os::unix::fs::MetadataExt;
+    file.metadata().ok().map(|m| m.mtime())
 }
 
 /// Where the bytes of a row are now.
@@ -378,16 +407,46 @@ fn clear_recovery(dir: &File, path: &Path, copy: Identity) {
     let _ = std::fs::remove_dir(path);
 }
 
+fn is_recovery_name(name: &str) -> bool {
+    let number = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    name.strip_prefix(".maglev-legacy-").and_then(|s| s.split_once('-')).is_some_and(|(pid, n)| number(pid) && number(n))
+}
+
+/// Deletes what `isolate_legacy` left of an older version's part in its hidden folder, also in an earlier start: once the
+/// download is finished or removed nothing leads there. `ours` is the download's own file now. A folder is only ever made
+/// for a part that fitted a saved record, and the file in it goes when it also passes `from_older` and starts with the same
+/// bytes as `ours`. Anything else in such a folder stays.
+pub(super) fn drop_copied_original(r: &super::DlRecord, ours: &Path) {
+    if r.from_older.is_none() || !r.part_migrated || r.legacy_recovery.is_some() { return; }
+    let Ok(ours) = read_regular(ours) else { return };
+    let Ok(entries) = std::fs::read_dir(&r.folder) else { return };
+    for entry in entries.flatten().filter(|e| is_recovery_name(&e.file_name().to_string_lossy())) {
+        let dir = entry.path();
+        let Ok((handle, _)) = open_recovery_dir(&dir) else { continue };
+        // A copy still in there belongs to a download that hasn't settled which of the two it goes on in.
+        if !matches!(recovery_entry(&handle, c"copy"), Err(e) if e.kind() == ErrorKind::NotFound) { continue; }
+        let Ok(original) = recovery_entry(&handle, c"original") else { continue };
+        if !from_older(r, &original) || !same_start(&original, &ours) { continue; }
+        let Ok(id) = identity(&original) else { continue };
+        if retire_entry(&dir.join("original"), Some(id), false) { let _ = std::fs::remove_dir(&dir); }
+    }
+}
+
+/// Whether both files begin with the same bytes, up to 4096 of them and not all blank.
+fn same_start(a: &File, b: &File) -> bool {
+    use std::os::unix::fs::FileExt;
+    let Ok(len) = a.metadata().map(|m| m.len()) else { return false };
+    let mut starts = [vec![0u8; len.min(4096) as usize], vec![0u8; len.min(4096) as usize]];
+    let [x, y] = &mut starts;
+    a.read_exact_at(x, 0).is_ok() && b.read_exact_at(y, 0).is_ok() && x == y && x.iter().any(|b| *b != 0)
+}
+
 /// Recover only the inode recorded before the move. Unknown entries are left
 /// untouched, including when the destination or recovery directory changed.
 pub(super) fn recover_legacy_part(rec: &mut super::DlRecord) {
     let Some(receipt) = rec.legacy_recovery.clone() else { return; };
-    let valid_dir_name = receipt.directory.strip_prefix(".maglev-legacy-")
-        .and_then(|s| s.split_once('-'))
-        .is_some_and(|(pid, n)| !pid.is_empty() && !n.is_empty()
-            && pid.bytes().all(|b| b.is_ascii_digit()) && n.bytes().all(|b| b.is_ascii_digit()));
     if receipt.row_id != rec.id || receipt.name != rec.name || receipt.folder != rec.folder
-        || !valid_dir_name || rec.name.is_empty() || Path::new(&rec.name).file_name() != Some(std::ffi::OsStr::new(&rec.name))
+        || !is_recovery_name(&receipt.directory) || rec.name.is_empty() || Path::new(&rec.name).file_name() != Some(std::ffi::OsStr::new(&rec.name))
     { return; }
     let folder = Path::new(&rec.folder);
     let path = super::part_path(folder, &rec.name);
@@ -606,6 +665,8 @@ impl super::Downloads {
             r.part_identity = None;
             r.part_created = false;
             r.part_migrated = false;
+            r.from_older = None;
+            r.older_unrecorded = false;
             if !free { r.keep_started = false; }
             if let Some(live) = inner.live.get_mut(id) {
                 live.sidecar_changed();

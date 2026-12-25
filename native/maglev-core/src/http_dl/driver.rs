@@ -950,7 +950,16 @@ fn parse_store(bytes: &[u8]) -> ParsedStore {
     for item in items {
         let id = item.get("id").and_then(Value::as_str).unwrap_or("?").to_string();
         match serde_json::from_value::<DlRecord>(item.clone()) {
-            Ok(r) if !r.id.is_empty() => records.push(r),
+            Ok(mut r) if !r.id.is_empty() => {
+                // Every row this version saves has the field. Judged by the facts the older version saved, before a new
+                // look at the link can change them.
+                if item.get("from_older").is_none() {
+                    r.from_older = Some(now_secs());
+                    r.older_unrecorded = !can_resume(r.resumable, r.validator.as_deref(), r.size)
+                        && (matches!(r.state, State::Downloading | State::Verifying) || r.held > 0 || r.timing.session_bytes > 0);
+                }
+                records.push(r);
+            }
             Ok(_) => {
                 warn!("skipped a saved download with no id");
                 skipped += 1;

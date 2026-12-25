@@ -422,6 +422,7 @@ impl Downloads {
                 Whose::CannotTell(ev) => return Err(ev),
                 // A copy of an older version's part is not deleted: nothing shows that Maglev made the first one.
                 Whose::Own(own) if rec.part_created => { own.delete(); }
+                Whose::Own(_) => publication::drop_copied_original(rec, &part),
                 _ => {}
             }
             rec.keep_pending = part.symlink_metadata().is_ok() || side.symlink_metadata().is_ok();
@@ -429,6 +430,8 @@ impl Downloads {
         rec.part_identity = None;
         rec.part_created = false;
         rec.part_migrated = false;
+        rec.from_older = None;
+        rec.older_unrecorded = false;
         rec.tail = None;
         Self::retire_checkpoint(rec);
         if rec.stream.is_none() { rec.keep_started = false; }
