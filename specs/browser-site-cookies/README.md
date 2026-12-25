@@ -44,7 +44,7 @@ stateDiagram-v2
 | `BeforeThePage.cfg` | Moves the switch when a navigation begins, takes it back when the navigation ends with no page, and leaves a blocked page open for ten seconds at most. | All rules hold. |
 | `AtPageStart.cfg`, `AtPageStartLeaves.cfg` | Moved the switch when WebView reports the page start. | `AllowedPageStartsAllowed` breaks: the player's first requests left without cookies. `BlockedPageStartsBlocked` breaks the other way round. |
 | `NeverEnds.cfg` | Never took back a navigation that turned into a download. | `SettledPageKeepsItsRule` breaks: the page that stayed keeps the rule of the site the file came from. |
-| `NoLimit.cfg` | Had no ten second limit. | `LeavingEnds` breaks. The limit counts once per page shown, so a page can't start it again by navigating over and over. |
+| `NoLimit.cfg` | Had no ten second limit. | `LeavingEnds` breaks. The limit counts once until another site is shown, so a page can't start it again by navigating over and over or by reloading itself. |
 | `IgnoresLateStart.cfg` | Dropped a page start that arrived after the next navigation had begun. | `LeavingEnds` breaks: the site before it still counts as the one shown, and the limit never starts. |
 
 ## Actions and the code they stand for

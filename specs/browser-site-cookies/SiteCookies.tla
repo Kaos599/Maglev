@@ -16,7 +16,7 @@ VARIABLES
     report,  \* word that the navigation in `going` ended with no page is on its way
     shown,   \* the site Maglev believes is in the tab
     going,   \* the site Maglev believes the tab is on its way to, or None
-    spent,   \* the time a blocked page may be left with the tab open is used up
+    spent,   \* the time the tab may be open early over the site shown is used up
     last     \* how the last page came in: its site, and the tab's switch at that moment
 vars == <<list, page, nav, seen, told, newer, report, shown, going, spent, last>>
 
@@ -63,7 +63,7 @@ PageStart ==
     /\ ~told
     /\ told' = TRUE /\ newer' = FALSE
     /\ IF newer /\ DESIGN = "ignoresLateStart" THEN UNCHANGED <<shown, going, report, spent>>
-       ELSE /\ shown' = page /\ spent' = FALSE
+       ELSE /\ shown' = page /\ spent' = (spent /\ shown = page)
             /\ going' = IF newer THEN going ELSE None
             /\ report' = IF newer THEN report ELSE FALSE
     /\ UNCHANGED <<list, page, nav, seen, last>>

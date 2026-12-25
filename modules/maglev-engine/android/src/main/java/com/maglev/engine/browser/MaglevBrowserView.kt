@@ -169,6 +169,11 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     // Third-party cookies are blocked unless the user turns "Block cookies from other sites" off.
     // Declared before init, which builds the first WebView and reads it.
     private var blockThirdPartyCookies = true
+    // The sites "Allow cookies from other sites" is on for, and when this tab's WebView follows them. Before init too.
+    private val siteCookies = SiteCookies(
+        later = { ms, run -> mainHandler.postDelayed({ if (!destroyed) run() }, ms) },
+        apply = { allow -> if (!destroyed) WebViewSupport.cookieManager()?.setAcceptThirdPartyCookies(webView, allow) },
+    )
     // Global Privacy Control: the Sec-GPC header on main-frame loads and navigator.globalPrivacyControl in pages.
     // Declared before init, like the cookie flag, because the first WebView reads it.
     private var globalPrivacyControl = true
@@ -583,8 +588,11 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
      */
     fun setBlockThirdPartyCookies(value: Boolean) {
         blockThirdPartyCookies = value
-        if (!destroyed) WebViewSupport.cookieManager()?.setAcceptThirdPartyCookies(webView, !value)
+        siteCookies.setBlockAll(value)
     }
+
+    /** Sites with "Allow cookies from other sites" on. Applies to the page already open too. */
+    fun setCrossSiteAllowHosts(hosts: List<String>) = siteCookies.setHosts(hosts)
 
     /**
      * "Ask sites not to sell or share my data". Takes effect on the next load: the header is read at each load and the
@@ -633,6 +641,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             pageCallbacks.begin(url)
             mainRequests.expect(url)
         }
+        siteCookies.begin(url)
         archiveHandoff.clear()
     }
 
@@ -1191,6 +1200,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         clearTypedLoad()
         webView.stopLoading()
         applyViewport(webView)
+        siteCookies.stopped(webView.url)
         // stopLoading does not always end with onPageFinished; the bar must not stay on Stop.
         loading = false
         cancelUpgrade()
@@ -1624,6 +1634,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         WebViewSupport.cookieManager()?.let { cookies ->
             cookies.setAcceptCookie(true)
             cookies.setAcceptThirdPartyCookies(w, !blockThirdPartyCookies)
+            if (siteCookies.open) cookies.setAcceptThirdPartyCookies(w, true)
         }
 
         w.addJavascriptInterface(bridge, PageScan.BRIDGE_NAME)
@@ -2327,6 +2338,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         if (destroyed || url == null) return
         val owner = synchronized(tracker) { mainRequests.current }
         archiveHandoff.listener(owner, url)
+        siteCookies.downloaded(url, webView.url)
         if (matchesNavigation(url)) navigationPending = false
         // A file the page built itself has no address to fetch: it is copied out of the page (blob:) or decoded (data:).
         val isBlob = url.startsWith("blob:", ignoreCase = true)
@@ -2764,6 +2776,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         if (!pageCallbacks.confirmRedirect(url, view.url, view.originalUrl)) return pageCallbacks.owns(url)
         docUrl = url
         pageHost = url?.let { Uri.parse(it).host?.lowercase() }
+        siteCookies.shows(url)
+        siteCookies.started()
         navigationUrl = url
         return true
     }
@@ -3031,6 +3045,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             if (!request.isForMainFrame) return
             if (!currentView(view)) return
             val failed = request.url?.toString()
+            siteCookies.ended(failed, view.url)
             if (failed != null) {
                 val owner = synchronized(tracker) { mainRequests.current }
                 // Some WebViews report the cancelled navigation. The history callback still has to prove dismissal.
@@ -3109,9 +3124,12 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
 
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             if (!currentView(view)) return
+            // A start that is late still says which page is in the tab.
+            siteCookies.shows(url)
             if (!pageCallbacks.start(url)) return
             documentMode = desktopMode
             traversalMode = null
+            siteCookies.started()
             archiveHandoff.clear()
             queuedTraversal = null
             pageHost = url?.let { Uri.parse(it).host?.lowercase() }
@@ -3181,6 +3199,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             if (!acceptDocument(view, url)) return
             if (!loadFailed) pageCallbacks.commit()
             navigationPending = false
+            // A navigation that was cancelled finishes too, with no page start before it.
+            siteCookies.ended(url, view.url)
             titleStale = false
             loading = false
             progress = 100
@@ -3217,6 +3237,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             if (!isReload && matchesNavigation(url)) settleTraversal(view)
             if (url != null && !isReload) recordHistory(url)
             pageHost = url?.let { Uri.parse(it).host?.lowercase() } ?: pageHost
+            if (url != null) siteCookies.shows(url)
             // A redirect or the load committing can change the host while the tally is still empty; keep the label current.
             // A tab's last page is never logged: the tally is written only when the next page starts.
             if (loading) tallyHost = pageHost

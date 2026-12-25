@@ -35,7 +35,7 @@ const scan = read(`${BROWSER}/PageScan.kt`);
 // The events, commands, props and module functions the browser view exposes.
 const EVENTS = ['onPage', 'onFound', 'onBlockedCount', 'onDownloadRequest', 'onMagnet', 'onRefused', 'onCrashed', 'onBlockedPage'];
 const COMMANDS = ['goBack', 'goForward', 'reload', 'stop', 'loadUrl', 'scan', 'clearData', 'setVisitExempt', 'openAnyway'];
-const PROPS = ['url', 'adBlock', 'allowAdsHosts', 'desktopMode'];
+const PROPS = ['url', 'adBlock', 'allowAdsHosts', 'crossSiteAllowHosts', 'desktopMode'];
 // The filter list functions live in FilterModulePart.kt (definition() is near the JVM method limit).
 const MODULE_FUNCTIONS = ['clearBrowserData'];
 const FILTER_FUNCTIONS = ['filtersConfigure', 'filtersStatus', 'filtersUpdateNow'];
@@ -153,6 +153,19 @@ check('WebView settings', () => {
   assert(view.includes('setSafeBrowsingEnabled(true)'), 'safe browsing on');
   assert(/setAcceptThirdPartyCookies\(\w+, !blockThirdPartyCookies\)/.test(view), 'third-party cookies follow the Block cookies pref (default on)');
   assert(/blockThirdPartyCookies = true/.test(view), 'block third-party cookies is on by default');
+});
+
+check('cookies from other sites follow the site the tab goes to, before its page loads', () => {
+  const body = (name) => view.split(name)[1].split('\n    }')[0];
+  assert(body('private fun expectMain').includes('siteCookies.begin(url)'), 'every approved navigation moves the switch');
+  const load = body('private fun loadMain');
+  assert(load.indexOf('expectMain(url)') >= 0 && load.indexOf('expectMain(url)') < load.indexOf('webView.loadUrl'), 'before the load');
+  assert(body('fun stop()').includes('siteCookies.stopped('), 'Stop takes it back');
+  assert(body('private fun onDownload').includes('siteCookies.downloaded('), 'a download takes it back');
+  assert(/onReceivedError[\s\S]{0,400}siteCookies\.ended\(/.test(view), 'a failed load takes it back');
+  assert(/siteCookies\.shows\(url\)\s+if \(!pageCallbacks\.start\(url\)\) return/.test(view), 'a late page start still counts');
+  assert(/if \(siteCookies\.open\) cookies\.setAcceptThirdPartyCookies\(w, true\)/.test(view), 'a rebuilt WebView keeps it');
+  assert.equal((view.match(/setAcceptThirdPartyCookies\(webView/g) || []).length, 1, 'one place moves a live tab');
 });
 
 check('Global Privacy Control', () => {
