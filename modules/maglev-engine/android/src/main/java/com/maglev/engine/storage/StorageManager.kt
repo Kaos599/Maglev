@@ -447,17 +447,34 @@ object StorageManager {
     }
 
     /**
-     * Frees the staged files of a torrent whose copy in the user's tree is verified by size. Seeding reads from
+     * Frees the staged files of a torrent whose copy in the user's tree matches. Seeding reads from
      * staging, so call this only when the torrent is removed with its files kept in
-     * the tree, or has stopped seeding for good. Returns bytes freed. Blocking, call from IO.
+     * the tree, or has stopped seeding for good. [inUse]: see [freeUnused]. Returns bytes freed. Blocking, call from IO.
      */
-    fun freeStagedFiles(context: Context, outputFolder: String, relPaths: List<String>, copy: CopyLocation): Long {
+    fun freeStagedFiles(
+        context: Context, outputFolder: String, relPaths: List<String>, copy: CopyLocation, inUse: (List<String>) -> Set<String>,
+    ): Long {
         val tree = copy.tree?.let { android.net.Uri.parse(it) } ?: return 0L
         if (!isStagingPath(context, outputFolder)) return 0L
         val cache = SafStorageManager.SafDocumentCache()
-        return StagingCleanup.free(stagingDir(context), File(outputFolder), relPaths) { rel, f ->
+        return freeUnused(stagingDir(context), File(outputFolder), relPaths, inUse) { rel, f ->
             val destRel = copy.name(rel)
             destRel != null && SafStorageManager.copyMatches(context, tree, destRel, f, cache)
+        }
+    }
+
+    /**
+     * Frees the files that no other download needs. A second torrent of the same release uses the staged files as they are
+     * and has no copy of its own, also while it is unfinished. [inUse] names the files another download needs, all of them when
+     * it can't tell. It is asked first, and once more right before each delete: comparing a big file takes long, and a
+     * torrent can be added meanwhile.
+     */
+    internal fun freeUnused(
+        stagingRoot: File, folder: File, relPaths: List<String>, inUse: (List<String>) -> Set<String>, matches: (String, File) -> Boolean,
+    ): Long {
+        val used = inUse(relPaths.map { File(folder, it).path })
+        return StagingCleanup.free(stagingRoot, folder, relPaths.filter { File(folder, it).path !in used }) { rel, f ->
+            matches(rel, f) && inUse(listOf(f.path)).isEmpty()
         }
     }
 

@@ -3574,10 +3574,11 @@ object EngineHost {
         return if (rels.isEmpty()) null else folder to rels
     }
 
-    /** Frees the staged files whose copy in the user's folder matches by size. Runs off the control thread. */
+    /** Frees the staged files of a removed torrent whose copy in the user's folder matches. Runs off the control thread. */
     private fun freeStagedAsync(c: Context, folder: String, rels: List<String>, copy: StorageManager.CopyLocation) {
         try {
-            val freed = StorageManager.freeStagedFiles(c, folder, rels, copy)
+            // Asked for no torrent in particular: the removed one is gone, and when it was added again it needs its files too.
+            val freed = StorageManager.freeStagedFiles(c, folder, rels, copy) { filesInUse("", it, "{}") }
             if (freed > 0) Log.i(TAG, "freed $freed bytes of staged files")
         } catch (t: Throwable) {
             Log.w(TAG, "could not free staged files", t)
@@ -3644,7 +3645,9 @@ object EngineHost {
                     val detail = call { NativeCore.nativeGetDetail(id) }
                     if (!isOk(detail)) { seedLimitFreed.remove(id); return@launchCleanup }
                     val rels = Json.list(detail["files"]).mapNotNull { it["path"] as? String }
-                    freed = StorageManager.freeStagedFiles(c, folder, rels, StorageManager.copyNames(c, id, folder))
+                    freed = StorageManager.freeStagedFiles(c, folder, rels, StorageManager.copyNames(c, id, folder)) {
+                        filesInUse(id, it, "{}")
+                    }
                 } catch (e: Throwable) {
                     uncertain = true
                     Log.w(TAG, "could not free staged files at the seed limit", e)
@@ -3660,12 +3663,9 @@ object EngineHost {
 
     /** One saved copy is read at a time: it can be many gigabytes. */
     private val movingOn = java.util.concurrent.atomic.AtomicBoolean(false)
-    /** When a torrent is looked at again, in [SystemClock.elapsedRealtime]. */
-    private val moveOnWait = ConcurrentHashMap<String, Long>()
+    private val moveOnTurns = MoveOnTurns { SystemClock.elapsedRealtime() }
     /** No torrent is looked at before this: the storage rests between two long reads. */
     @Volatile private var moveOnRest = 0L
-    private const val MOVE_ON_AGAIN_MS = 60_000L
-    private const val MOVE_ON_REFUSED_MS = 600_000L
 
     /**
      * A finished torrent in app storage whose files are saved in a folder Maglev can write to goes on sharing from there,
@@ -3675,6 +3675,7 @@ object EngineHost {
         val c = ctx ?: return
         if (movingOn.get() || moveOnRest > SystemClock.elapsedRealtime()) return
         val held = pausedByAll()
+        val folders = LinkedHashMap<String, String>()
         for (t in torrents) {
             if (!isFinished(t) || t["error"] is Map<*, *> || !(t["health"] as? String).isNullOrEmpty()) continue
             // A torrent stopped at its seed limit is freed by [freeStagedAtSeedLimit], and moving it would let it share again.
@@ -3683,16 +3684,19 @@ object EngineHost {
             // Pause all means no work now. A torrent paused on its own still gets its space back.
             if (DownloadNoticeModel.keyOfTorrent(id) in held) continue
             val folder = t["output_folder"] as? String ?: continue
-            if (!StorageManager.isStagingPath(c, folder) || (moveOnWait[id] ?: 0L) > SystemClock.elapsedRealtime()) continue
+            if (StorageManager.isStagingPath(c, folder)) folders[id] = folder
+        }
+        for (id in moveOnTurns.next(folders.keys, torrents.mapNotNull { it["id"] as? String })) {
+            val folder = folders[id] ?: continue
             val tree = StorageManager.deliveryTree(c, id, folder) ?: continue
             if (!copying.changeRows { copyPoll === copying.snapshot() && mayMoveOn(c, id, folder, tree) }) continue
             if (!movingOn.compareAndSet(false, true)) return
-            moveOnWait[id] = SystemClock.elapsedRealtime() + MOVE_ON_AGAIN_MS
+            moveOnTurns.begin(id)
             ioScope.launch {
                 try {
                     moveOn(c, id, folder, tree)
                 } finally {
-                    moveOnRest = SystemClock.elapsedRealtime() + MOVE_ON_AGAIN_MS
+                    moveOnRest = SystemClock.elapsedRealtime() + MoveOnTurns.AGAIN_MS
                     movingOn.set(false)
                 }
             }
@@ -3732,18 +3736,18 @@ object EngineHost {
     }
 
     private fun moveOn(c: Context, id: String, folder: String, tree: String) {
-        fun again(ms: Long) { moveOnWait[id] = SystemClock.elapsedRealtime() + ms }
-        val plan = moveOnPlan(c, id, folder, tree) ?: return again(MOVE_ON_REFUSED_MS)
+        val plan = moveOnPlan(c, id, folder, tree) ?: return moveOnTurns.refused(id)
         // Nothing is held while it reads. What it saw is checked again before anything changes.
         val read = call { NativeCore.nativeCheckSaved(id, plan.saved, plan.unproven) }
-        if (read["result"] != "whole") return again(if (read["result"] == "differs") MOVE_ON_REFUSED_MS else MOVE_ON_AGAIN_MS)
+        if (read["result"] == "differs") return moveOnTurns.refused(id)
+        if (read["result"] != "whole") return moveOnTurns.later(id)
         val lease = copying.changeRows {
             if (mayMoveOn(c, id, folder, tree)) copying.reserveCleanup(null, copyTargets(folder, tree) + "row:$id") else null
-        } ?: return again(MOVE_ON_AGAIN_MS)
+        } ?: return moveOnTurns.later(id)
         try {
-            if (moveOnPlan(c, id, folder, tree) != plan) return again(MOVE_ON_REFUSED_MS)
+            if (moveOnPlan(c, id, folder, tree) != plan) return moveOnTurns.refused(id)
             val moved = call { NativeCore.nativeShareFromSaved(id, plan.saved, plan.unproven) }
-            again(if (isOk(moved)) MOVE_ON_AGAIN_MS else MOVE_ON_REFUSED_MS)
+            if (isOk(moved)) moveOnTurns.later(id) else moveOnTurns.refused(id)
             Log.i(TAG, "moving on to the saved copy: ${moved["result"] ?: moved["code"]}")
         } finally {
             copying.finishCleanup(lease)
