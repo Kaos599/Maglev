@@ -409,7 +409,7 @@ export function downloadStatus(
       // A debrid link is renewed by its job, so there is never a link to paste: the job's own words, or the job's stop.
       if (d.debridJobId) return held(opts.debrid?.stoppedTitle || debridRowCopy.freshLink(opts.debrid?.service ?? null), opts.debrid?.stoppedTitle ? 'danger' : 'muted');
       if (waitsPaused(d)) return held('Paused', 'muted');
-      if (sessionOpen(d)) return held(sessionWords(d).lead, sessionWhy(d) === 'page' && refusedByCode(d) ? 'danger' : 'warning');
+      if (sessionOpen(d)) return held(sessionWords(d).lead, ['page', 'refused'].includes(sessionWhy(d)) && refusedByCode(d) ? 'danger' : 'warning');
       if (offersFreshLink(d)) return held(d.error?.code === 'LINK_REFUSED' ? VIDEO_SITES_UPDATE_LEAD : 'Link expired · Update', 'danger');
       // A link whose only secret was its token, which the restart couldn't give back: nobody has to sign in.
       if (d.linkNotKept === true) return held(keptLinkCopy.lead, 'danger');

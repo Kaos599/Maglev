@@ -8,8 +8,19 @@ import type { DownloadSnapshot } from 'maglev-engine';
 import { originOf, type HeaderMap } from '../../components/browser/downloadHeaders.ts';
 import { sameSite } from './popups.ts';
 
-/** What the page is opened for. It picks the words of the strip over the page, nothing else. */
-export type SessionWhy = 'check' | 'signin' | 'page';
+/**
+ * What the page is opened for: a check, a sign-in, a web page that came in place of the file (often the sign-in), a plain
+ * refusal, or only to find the file on it. It picks the words of the strip and what the tab lets through (`opensUp`).
+ */
+export type SessionWhy = 'check' | 'signin' | 'page' | 'refused' | 'find';
+
+/**
+ * True where a check or a sign-in may run: the tab then allows ads, cookies of other sites and a window opened on a tap. A
+ * plain refusal, a page opened to find the file and anything else keep your own settings.
+ */
+export function opensUp(why: string | undefined): boolean {
+  return why === 'check' || why === 'signin' || why === 'page';
+}
 
 type Waiting = Pick<DownloadSnapshot, 'state' | 'sessionWait' | 'debridJobId'>;
 
@@ -25,7 +36,8 @@ export function sessionOver(d: Waiting): boolean {
 
 export function sessionWhy(d: Pick<DownloadSnapshot, 'error'>): SessionWhy {
   if (d.error?.code === 'SITE_CHECK') return 'check';
-  return d.error?.code === 'AUTH_REQUIRED' ? 'signin' : 'page';
+  if (d.error?.code === 'AUTH_REQUIRED') return 'signin';
+  return d.error?.code === 'PAGE_INSTEAD' ? 'page' : 'refused';
 }
 
 /**
@@ -46,7 +58,7 @@ export function sessionPage(d: Pick<DownloadSnapshot, 'pageUrl' | 'urlDisplay' |
 export function findPage(d: Pick<DownloadSnapshot, 'pageUrl' | 'urlDisplay' | 'error'>): { url: string; why: SessionWhy } | null {
   const own = sessionPage(d);
   const url = d.pageUrl && /^https?:\/\//i.test(d.pageUrl) ? d.pageUrl : own;
-  return url ? { url, why: url === own ? sessionWhy(d) : 'page' } : null;
+  return url ? { url, why: url === own ? sessionWhy(d) : 'find' } : null;
 }
 
 /**
@@ -72,16 +84,18 @@ export interface SessionStep {
   sessionWait: DownloadSnapshot['sessionWait'];
   /** The page was opened again after the site's last no, and that one more try isn't used yet. */
   more?: boolean;
+  /** You tapped Try the download again: neither a changed session nor a try that is left is needed. */
+  tapped?: boolean;
 }
 
 /** The answers the engine counts as the site's no (`is_a_no` in driver/session.rs), without the plain statuses. */
 export const SITE_SAID_NO: ReadonlySet<string> = new Set([
   'SITE_CHECK', 'AUTH_REQUIRED', 'LINK_REFUSED', 'NOT_A_FILE', 'PAGE_INSTEAD', 'FILE_CHANGED', 'IS_STREAM',
-  'STREAM_PROTECTED', 'STREAM_LIVE', 'STREAM_UNSUPPORTED', 'LOCAL_REDIRECT',
+  'STREAM_PROTECTED', 'STREAM_LIVE', 'STREAM_UNSUPPORTED',
   'SHARE_PRIVATE', 'SHARE_NOT_A_FILE', 'SHARE_FOLDER', 'SHARE_GONE', 'SHARE_CHANGED',
 ]);
 
-type Answer = { ok: boolean; code?: string; httpStatus?: number | null };
+type Answer = { ok: boolean; code?: string; httpStatus?: number | null; retryAfterSecs?: number };
 
 /** The site's own no to a session. After anything else (no network, a busy server) the same one can be tried again. */
 export function saidNo({ code, httpStatus: n }: Pick<Answer, 'code' | 'httpStatus'>): boolean {
@@ -94,10 +108,10 @@ export function saidNo({ code, httpStatus: n }: Pick<Answer, 'code' | 'httpStatu
  * running try ends), or `stop` (a private tab, or a download that takes no more tries).
  */
 export function nextStep(s: SessionStep): 'ask' | 'wait' | 'later' | 'stop' {
-  const taken = s.sessionWait === 'open' || (s.sessionWait === 'over' && s.more === true);
+  const taken = s.sessionWait === 'open' || (s.sessionWait === 'over' && (s.more === true || s.tapped === true));
   if (s.tabPrivate || s.state !== 'needs_link' || !taken) return 'stop';
   if (s.busy) return 'later';
-  return s.key !== null && s.key === s.lastSent ? 'wait' : 'ask';
+  return !s.tapped && s.key !== null && s.key === s.lastSent ? 'wait' : 'ask';
 }
 
 export interface SessionView {
@@ -108,92 +122,157 @@ export interface SessionView {
   more?: boolean;
 }
 
+/**
+ * What came of a tap on Try the download again: it is on its way, the site said no, the site is left alone for `wait` more
+ * seconds, or it was never asked (`failed` is the code). The file itself is `onTaken`.
+ */
+export type TapStep = 'asking' | 'no' | { wait: number } | { failed: string | undefined };
+
 export interface SessionHandOffDeps {
   /** The download and the tab now, or null while the download isn't known yet. */
   view: () => SessionView | null;
   /** The headers for the download's own link, from this tab. Null when they can't be read. */
   readHeaders: () => Promise<HeaderMap | null>;
   /** One try. The engine counts it and answers `INVALID_STATE` when it asked nothing. */
-  ask: (headers: HeaderMap) => Promise<Answer>;
+  ask: (headers: HeaderMap, tapped: boolean) => Promise<Answer>;
   /** The engine took the session and the download goes on. */
   onTaken: () => void;
-  /** The site said no to a session. */
+  /** The site said no to a session that was asked by itself. */
   onNo?: () => void;
+  /** See `TapStep`. */
+  onTap?: (step: TapStep) => void;
+  /** Runs `look` once after `ms`. Returns what cancels it. */
+  later?: (ms: number, look: () => void) => () => void;
 }
 
 /**
- * One open page of one download. `looked()` after each finished load in its tab, with the page's own id: a page that says
- * so again, because its title changed, gets no second look. A session that differs from the last one
- * sent is sent once. Never two at a time: loads during a try are one more look when it ends. When the site never answered,
- * the same session is sent again at the next load. It never starts by itself.
+ * Why the session is looked at: something happened on a page already looked at (`same`), a page finished loading, or the time
+ * of a busy site is over (`late`).
  */
-export function createSessionHandOff(deps: SessionHandOffDeps): { looked: (page?: string) => void; known: () => void; close: () => void } {
+type Look = 'none' | 'same' | 'late' | 'page';
+const LOOKS: readonly Look[] = ['none', 'same', 'late', 'page'];
+
+/**
+ * One open page of one download. `looked()` after each finished load in its tab, with the page's own id. A page that says so
+ * again, because its title or its #fragment changed, is asked for only when its session changed. A session that differs from
+ * the last one sent is sent once. Never two at a time: loads during a try are one more look when it ends. When the site never
+ * answered, the same session is sent again at the next load, and once by itself when a busy site's time is over.
+ *
+ * `tap()` is Try the download again: one request with the session of now, whatever was sent before. Taps until its answer are
+ * the same one.
+ */
+export function createSessionHandOff(deps: SessionHandOffDeps): { looked: (page?: string) => void; tap: () => void; known: () => void; close: () => void } {
   let busy = false;
-  let again = false;
   let closed = false;
   let early = false;
+  let look: Look = 'none';
+  let tap: 'no' | 'want' | 'sent' = 'no';
   let lastSent: string | null = null;
+  let lastRead: string | null = null;
   let lastPage: string | undefined;
+  let cancelLate: (() => void) | null = null;
 
-  const step = (key: string | null, running: boolean) => {
+  const step = (key: string | null, tapped: boolean) => {
     const v = deps.view();
-    return v ? nextStep({ ...v, busy: running, lastSent, key }) : 'stop';
+    return v ? nextStep({ ...v, busy: false, lastSent, key, tapped }) : 'stop';
+  };
+
+  const dropLate = () => {
+    cancelLate?.();
+    cancelLate = null;
+  };
+
+  const lookLater = (secs: number) => {
+    dropLate();
+    cancelLate = deps.later?.(secs * 1000, () => {
+      cancelLate = null;
+      want('late');
+    }) ?? null;
+  };
+
+  /** Reads the session and asks once, or not at all. The answer, or null when nothing was asked. */
+  const once = async (tapped: boolean, why: Look): Promise<Answer | null> => {
+    if (step(null, tapped) !== 'ask') return null;
+    const headers = await deps.readHeaders().catch(() => null);
+    if (closed || !headers) return null;
+    const key = sessionKey(headers);
+    const same = key === lastRead;
+    if (!tapped) lastRead = key;
+    if (why === 'same' && same) return null;
+    // Asked after the cookies are read: the download may have moved on meanwhile.
+    if (step(key, tapped) !== 'ask') return null;
+    lastSent = key;
+    return deps.ask(headers, tapped).catch(() => ({ ok: false }));
   };
 
   const run = async () => {
     busy = true;
     let answered = true;
     try {
-      do {
-        again = false;
-        if (step(null, false) !== 'ask') return;
-        const headers = await deps.readHeaders();
+      while (!closed && (tap === 'want' || look !== 'none')) {
+        const tapped = tap === 'want';
+        const why = tapped ? 'none' : look;
+        if (tapped) tap = 'sent';
+        else look = 'none';
+        const res = await once(tapped, why);
         if (closed) return;
-        if (!headers) continue;
-        const key = sessionKey(headers);
-        // Asked after the cookies are read: the download may have moved on meanwhile.
-        const next = step(key, false);
-        if (next === 'stop') return;
-        if (next === 'wait') continue;
-        lastSent = key;
-        const res: Answer = await deps.ask(headers).catch(() => ({ ok: false }));
-        if (closed) return;
-        answered = saidNo(res);
-        if (res.ok) {
-          closed = true;
+        if (res?.ok) {
+          close();
           deps.onTaken();
           return;
         }
-        if (answered) deps.onNo?.();
-      } while (again);
+        if (res) answered = saidNo(res);
+        const wait = res && !answered ? res.retryAfterSecs : undefined;
+        if (tapped) {
+          tap = 'no';
+          // Nothing asked because the download moved on: what it says now is the answer.
+          const code = !res && step(null, true) !== 'ask' ? 'INVALID_STATE' : res?.code;
+          deps.onTap?.(res && answered ? 'no' : wait ? { wait } : { failed: code });
+        } else if (res && answered) deps.onNo?.();
+        // The one look after the wait asks for no other.
+        else if (wait && why !== 'late') lookLater(wait);
+      }
     } finally {
       if (!answered) lastSent = null;
       busy = false;
     }
   };
 
-  const looked = (page?: string) => {
-    if (closed || (page && page === lastPage)) return;
-    if (page) lastPage = page;
-    if (!deps.view()) {
-      early = true;
-      return;
-    }
-    const next = step(null, busy);
-    if (next === 'later') again = true;
-    else if (next === 'ask') void run().catch(() => undefined);
+  const start = () => {
+    if (!busy) void run().catch(() => undefined);
+  };
+
+  const want = (next: Look) => {
+    if (closed) return;
+    if (LOOKS.indexOf(next) > LOOKS.indexOf(look)) look = next;
+    start();
+  };
+
+  const close = () => {
+    closed = true;
+    dropLate();
   };
 
   return {
-    looked,
+    looked: (page) => {
+      if (closed) return;
+      const same = page !== undefined && page === lastPage;
+      if (page) lastPage = page;
+      if (deps.view()) want(same ? 'same' : 'page');
+      else early = true;
+    },
+    tap: () => {
+      if (closed || tap !== 'no' || step(null, true) !== 'ask') return;
+      tap = 'want';
+      deps.onTap?.('asking');
+      start();
+    },
     /** The list has the download now: a page that finished loading before that is looked at once. */
     known: () => {
       if (!early || !deps.view()) return;
       early = false;
-      looked();
+      want('page');
     },
-    close: () => {
-      closed = true;
-    },
+    close,
   };
 }

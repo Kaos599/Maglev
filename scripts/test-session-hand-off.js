@@ -29,7 +29,7 @@ function rig(H, over = {}) {
   };
   r.h = H.createSessionHandOff({
     view: () => r.view,
-    readHeaders: async () => { r.reads++; return r.jar; },
+    readHeaders: async () => { r.reads++; if (r.failReads) throw new Error('no cookies'); return r.jar; },
     ask: (headers, tapped) => { r.asked.push(headers); r.tapped.push(tapped === true); return new Promise((resolve) => r.open.push(resolve)); },
     onTaken: () => { r.done++; },
     onNo: () => { r.noes++; },
@@ -216,6 +216,11 @@ async function main() {
   r = rig(H, { view: { state: 'needs_link', sessionWait: null, tabPrivate: false } });
   await r.tap();
   check('nor for a download that takes no session', r.reads === 0 && r.asked.length === 0);
+  r = rig(H, { failReads: true });
+  await r.tap();
+  check('cookies that can not be read: the tap ends and says so, and the next one is taken', r.asked.length === 0 && eq(r.taps, ['asking', {}]));
+  await r.tap();
+  check('so the button never stays busy', r.taps.length === 4);
   r = rig(H);
   r.h.close();
   await r.tap();
@@ -389,13 +394,14 @@ async function main() {
   const strip = read('components/browser/SessionBar.tsx');
   check('with private browsing on, the strip says the tab is a normal one whatever it was opened for', /privateOn && page\.phase === 'waiting' \?[^:]*signInCopy\.tabNotPrivate/.test(strip));
   check('the strip has the button while the download waits and after the last no, and only then', sessionCopy.tryAgain === 'Try the download again' && /const waits = page\.phase === 'waiting' \|\| page\.phase === 'over';/.test(strip) && /\{waits \? \(\s*<Button\s+label=\{sessionCopy\.tryAgain\}\s+icon="retry"\s+variant="secondary"\s+fullWidth\s+loading=\{page\.tap === 'asking'\}/.test(strip));
-  check('its words are true in every case: no line beside the button, and a page opened to find the file never says to sign in', !('stuck' in sessionCopy) && /page\.why === 'find'\) return sessionCopy\.stripOver/.test(strip));
+  check('its words are true in every case: no line beside the button, and a page opened to find the file never says to sign in', !('stuck' in sessionCopy) && /p\.why === 'find'\) return sessionCopy\.stripOver/.test(strip));
   check('too soon: it says how long, in words', sessionCopy.stripWait(1) === "The site can't answer yet. Try again in 1 second." && sessionCopy.stripWait(24).endsWith('in 24 seconds.') && sessionCopy.stripWait(91).endsWith('in 2 minutes.') && sessionCopy.stripWait(600).endsWith('in 10 minutes.') && /sessionCopy\.stripWait\(/.test(strip));
   check('and after the last no what still helps there', /'over'\) return sessionCopy\.stripOver/.test(strip) && /Tap the file/.test(sessionCopy.stripOver) && !/open the page/i.test(sessionCopy.stripOver));
   const tabs = read('components/browser/useTabs.ts');
   check('ads, pop-ups and other sites\' cookies are let through where a sign-in can be, and no longer once the site only refuses', /adBlock=\{prefs\.adBlock && !isOpenedUp\(t\.id\)\}/.test(br) && /blockThirdPartyCookies=\{prefs\.blockThirdPartyCookies && !isOpenedUp\(t\.id\)\}/.test(br)
     && /e\.gesture && isOpenedUp\(id\)\) \{\s+const r = tabs\.openFromTab/.test(br) && /e\.kind === 'window' && e\.gesture && isOpenedUp\(id\)/.test(br)
     && /openSession\(sessionId, hostOf\(t\.url\), t\.url, opensUp\(params\.why\)\)/.test(br) && /return !!t && !t\.asSet;/.test(tabs)
+    && /child: true, download, asSet \}/.test(tabs)
     && /if \(!opensUp\(sessionWhy\(d\)\)\) keepOwnSettings\(d\.id\)/.test(hook) && /function keepOwnSettings\(download: string\)[\s\S]{0,300}t\.download === download && !t\.asSet[\s\S]{0,120}asSet: true/.test(tabs));
   check('the tab stays a normal one either way', /privateMode=\{prefs\.privateBrowsing && !signInForTab\(t\.id\)\}/.test(br));
   check('no timers but the one look after a busy site', !/setTimeout|setInterval/.test(read('utils/browser/sessionHandOff.ts')) && !/setInterval/.test(hook) && (hook.match(/setTimeout/g) ?? []).length === 1 && /later: \(ms, look\) => \{\s+const t = setTimeout\(look, ms\);\s+return \(\) => clearTimeout\(t\);/.test(hook));

@@ -56,7 +56,7 @@ export function signInForTab(id: string): string | null {
 
 /**
  * True where a check or a sign-in runs: it can need cookies of other sites, frames an ad list blocks and a window it opens
- * on a tap, so those are let through. Not on the page of a download the site only refused: your own settings stay there.
+ * on a tap, so those are let through. Not on the page of a download the site only refuses: your own settings hold there.
  */
 export function isOpenedUp(id: string): boolean {
   const t = signInTabs.get(id);
@@ -117,8 +117,8 @@ function openSignIn(site: string, url: string): { id: string | null; reused: boo
 
 /**
  * Opens the page of a download the site stopped, in the kind of tab a sign-in gets: normal whatever private browsing
- * says and never saved. For a check or a sign-in (`openUp`) also with cookies of other sites on and ads not blocked. One
- * per download; an open one is used again.
+ * says and never saved. Where a check or a sign-in can run (`openUp`) also with cookies of other sites on and ads not
+ * blocked. One per download; an open one is used again.
  */
 function openSession(download: string, site: string, url: string, openUp: boolean): { id: string | null; reused: boolean; result: 'ok' | 'cap' } {
   const existing = sessionTabOf(download);
@@ -138,6 +138,13 @@ function openSession(download: string, site: string, url: string, openUp: boolea
   return { id: r.id, reused: false, result: r.result };
 }
 
+/** The download's site only refuses it now: its page and the windows it opened go back to your own settings. */
+export function keepOwnSettings(download: string): void {
+  const open = [...signInTabs].filter(([, t]) => t.download === download && !t.asSet);
+  for (const [id, t] of open) signInTabs.set(id, { ...t, asSet: true });
+  if (open.length) signInChanged();
+}
+
 /** Closes a download's page and the windows it opened. */
 function closeSession(download: string): void {
   for (const [id, t] of [...signInTabs]) if (t.download === download) tabStore.close(id);
@@ -150,7 +157,9 @@ function openFromTab(opener: string, url: string): ReturnType<typeof tabStore.op
   // A sign-in child is a normal tab, like the sign-in tab that opened it.
   const r = tabStore.open({ url, opener, ...(site ? { private: false } : {}) });
   if (r.id && site) {
-    signInTabs.set(r.id, { site, child: true, download: signInTabs.get(opener)?.download });
+    // It lets through what its opener does.
+    const { download, asSet } = signInTabs.get(opener) ?? {};
+    signInTabs.set(r.id, { site, child: true, download, asSet });
     tabStore.resave();
     signInChanged();
   }

@@ -55,6 +55,7 @@ import { LinkMenu } from '../components/browser/LinkMenu';
 import { PopupCard } from '../components/browser/PopupCard';
 import { isMainSignInTab, isOpenedUp, sessionDownloadOf, signInForTab, useTabs } from '../components/browser/useTabs';
 import { useSessionHandOff } from '../components/browser/useSessionHandOff';
+import { opensUp } from '../utils/browser/sessionHandOff';
 import { SessionStrip, SessionTray } from '../components/browser/SessionBar';
 import { SignInBar } from '../components/browser/SignInBar';
 import { afterSheetCloses } from '../components/browser/FloatingSheet';
@@ -74,7 +75,7 @@ import { fetchTorrentToCache, removeCachedTorrent } from '../components/browser/
 import { FoundDownloadSheet, downloadHeaders, type DownloadTarget } from '../components/browser/FoundDownload';
 import { RelinkDownloadsWatcher, useRelinkHandOff } from '../components/browser/useRelinkHandOff';
 import { BatchSheet } from '../components/browser/BatchSheet';
-import { ALLOW_DEVICE_LABEL, allowDeviceText } from '../utils/downloadCopy';
+import { ALLOW_DEVICE_LABEL, allowDeviceText, probeErrorView } from '../utils/downloadCopy';
 import { namesToSend, needsBatchSheet, noteRefused, runAllowingDevice, savedBatchName } from '../components/browser/foundBatch';
 import { startBatchFile, type BatchPlan } from '../components/browser/startBatch';
 import { useTrayNotes, type TrayNote } from '../components/browser/useTrayNotes';
@@ -747,6 +748,11 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   // page gives you here. Only a screen of Maglev's own opens one, never a link from outside. Before the effect below, so
   // an earlier one has closed its tab when the new page opens.
   const sessionId = params.session === '1' && params.source !== 'link' && !params.signInFor && typeof params.relink === 'string' && params.relink ? params.relink : null;
+  // The sheets' own words for a check that never reached the site.
+  const tapFailed = useCallback(
+    (code: string | undefined) => showNotice({ message: code === 'BLOCKED' ? notices.browser.listError.BLOCKED : probeErrorView(code, undefined, null, 'sheet').body }, 4000),
+    [showNotice],
+  );
   const session = useSessionHandOff({
     open: params.open,
     download: sessionId,
@@ -755,6 +761,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     focused,
     closePage: tabs.closeSession,
     refreshDownloadUrl,
+    onTapFailed: tapFailed,
   });
   const endSession = session.end;
   const sessionPage = session.page && sessionDownloadOf(activeId) === session.page.id ? session.page : null;
@@ -774,7 +781,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     if (t.kind === 'magnet') return toAddTorrent(t.uri);
     if (t.kind === 'empty') return;
     if (sessionId && t.kind === 'url') {
-      const r = tabs.openSession(sessionId, hostOf(t.url), t.url, params.why === 'check' || params.why === 'signin');
+      const r = tabs.openSession(sessionId, hostOf(t.url), t.url, opensUp(params.why));
       if (r.result === 'cap') showNotice({ message: browserTabs.capNotice }, 4000);
       if (!r.id) endSession();
       else if (r.reused) view(r.id)?.loadUrl(t.url);
@@ -1948,7 +1955,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       {session.page ? <RelinkDownloadsWatcher key={`session-${session.page.open}`} id={session.page.id} downloadRef={session.downloadRef} onDownload={session.onDownload} /> : null}
       {sessionPage && (sessionPage.name || sessionPage.phase === 'waiting') ? (
         <View {...behindSwitcher}>
-          <SessionStrip page={sessionPage} privateOn={prefs.privateBrowsing} />
+          <SessionStrip page={sessionPage} privateOn={prefs.privateBrowsing} onTryAgain={session.tap} />
         </View>
       ) : null}
       {relink.target && !session.page ? (

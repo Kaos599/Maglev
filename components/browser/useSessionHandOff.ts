@@ -3,9 +3,9 @@ import { getCookies, getDownloadCookies, type DownloadOptions, type DownloadSnap
 import { getTab } from '../../utils/browser/tabs';
 import { tabStore } from '../../utils/browser/tabStore';
 import { getTabData } from '../../utils/browser/tabData';
-import { createSessionHandOff, type SessionWhy } from '../../utils/browser/sessionHandOff';
+import { createSessionHandOff, opensUp, sessionWhy, type SessionWhy, type TapStep } from '../../utils/browser/sessionHandOff';
 import { buildDownloadHeaders } from './downloadHeaders';
-import { sessionDownloadOf, sessionTabOf } from './useTabs';
+import { keepOwnSettings, sessionDownloadOf, sessionTabOf } from './useTabs';
 
 /**
  * `waiting`: do what the site asks. `taken`: the engine took the session. `over`: the site said no to the last try.
@@ -22,7 +22,13 @@ export interface SessionPage {
   name: string;
   /** Taken, but you or a rule keep it paused. */
   paused: boolean;
+  /** What came of the last tap on Try the download again, until something else happens on the page. */
+  tap: Exclude<TapStep, { failed: unknown }> | null;
+  /** Grows with each answer to a tap, so the same words are said again. */
+  answers: number;
 }
+
+const WHYS: readonly string[] = ['check', 'signin', 'page', 'refused', 'find'] satisfies SessionWhy[];
 
 /** A tab that isn't surely a normal one counts as private: nothing is asked for it. */
 function isPrivateTab(id: string): boolean {
@@ -46,8 +52,9 @@ function phaseOf(d: DownloadSnapshot, taken: boolean, more: boolean): SessionPha
  * of useRelinkHandOff.ts, started by the same open of the browser, so a file you tap on the page can still be used.
  *
  * After each finished load in the page's own tab the browser's session for the download's link is read. When it
- * changed, the engine asks the same link once with it, and counts. Nothing runs by itself: no timer, no second try of one
- * session. It ends, and closes its tab, when the browser loses focus, another open replaces it or the tab is closed.
+ * changed, the engine asks the same link once with it, and counts. The only timer is the one look that is due when a busy
+ * site's time is over. A tap on Try the download again (`tap`) is one request more. It ends, and closes its tab, when the
+ * browser loses focus, another open replaces it or the tab is closed.
  */
 export function useSessionHandOff(args: {
   open: string | undefined;
@@ -58,15 +65,19 @@ export function useSessionHandOff(args: {
   focused: boolean;
   closePage: (download: string) => void;
   refreshDownloadUrl: (id: string, url: string, options?: DownloadOptions) => Promise<EngineResult>;
+  /** A tap that never reached the site: no network, or a rule of yours. */
+  onTapFailed: (code: string | undefined) => void;
 }): {
   page: SessionPage | null;
   /** A page finished loading in this tab (`doc` is its id, looked at once), or a download started in it. */
   looked: (tab: string, doc?: string) => void;
+  /** Try the download again. */
+  tap: () => void;
   end: () => void;
   downloadRef: MutableRefObject<DownloadSnapshot | null>;
   onDownload: (download: DownloadSnapshot | null) => void;
 } {
-  const { open, download: id, why, tabIds, focused, closePage, refreshDownloadUrl } = args;
+  const { open, download: id, why, tabIds, focused, closePage, refreshDownloadUrl, onTapFailed } = args;
   const [page, setPage] = useState<SessionPage | null>(null);
   const downloadRef = useRef<DownloadSnapshot | null>(null);
   /** The hand-off now, for callbacks that must not close over a render. */
@@ -77,6 +88,8 @@ export function useSessionHandOff(args: {
     /** The page was opened again after the site's last no, which allows one more. Null until the download is known. */
     more: boolean | null;
     hadTab: boolean;
+    /** The last page looked at. */
+    doc?: string;
   } | null>(null);
 
   const end = useCallback(() => {
@@ -103,19 +116,21 @@ export function useSessionHandOff(args: {
           const d = downloadRef.current;
           const tab = sessionTabOf(downloadId);
           if (!d || !tab) return null;
+          const page = getTabData(tab).page;
           // Cookies go by host and path, which is what the list shows of the link; its secret part stays in the engine.
           return buildDownloadHeaders(
             {
               url: d.urlDisplay,
               pageUrl: d.pageUrl ?? '',
-              userAgent: getTabData(tab).page?.userAgent ?? '',
+              userAgent: page?.userAgent ?? '',
               isPrivate: isPrivateTab(tab),
             },
             getCookies,
-            { stream: d.stream != null, jarFor: getDownloadCookies },
+            // The page the tab shows now can be on another host than both, where the sign-in ended.
+            { stream: d.stream != null, jarFor: getDownloadCookies, also: [page?.url] },
           );
         },
-        ask: (headers) => refreshDownloadUrl(downloadId, '', { session: true, sessionOpen: openId, headers }),
+        ask: (headers, tapped) => refreshDownloadUrl(downloadId, '', { session: true, sessionOpen: openId, ...(tapped ? { sessionTap: true } : {}), headers }),
         onTaken: () => {
           const h = now.current;
           if (h?.id !== downloadId) return;
@@ -127,11 +142,21 @@ export function useSessionHandOff(args: {
           const h = now.current;
           if (h?.id !== downloadId || !h.more) return;
           h.more = false;
-          h.ask.close();
-          setPage((p) => (p && p.id === downloadId ? { ...p, phase: 'over' } : p));
+          setPage((p) => (p && p.id === downloadId ? { ...p, phase: 'over', tap: p.tap === 'asking' ? p.tap : null } : p));
+        },
+        onTap: (step) => {
+          if (now.current?.id !== downloadId) return;
+          const tap = typeof step === 'object' && 'failed' in step ? null : step;
+          setPage((p) => (p && p.id === downloadId ? { ...p, tap, answers: p.answers + (tap && tap !== 'asking' ? 1 : 0) } : p));
+          // The list says it when the download moved on meanwhile.
+          if (typeof step === 'object' && 'failed' in step && step.failed !== 'INVALID_STATE') onTapFailed(step.failed);
+        },
+        later: (ms, look) => {
+          const t = setTimeout(look, ms);
+          return () => clearTimeout(t);
         },
       }),
-    [refreshDownloadUrl],
+    [refreshDownloadUrl, onTapFailed],
   );
 
   const onDownload = useCallback(
@@ -142,7 +167,12 @@ export function useSessionHandOff(args: {
       if (d.state !== 'needs_link') h.taken = true;
       h.more ??= d.sessionWait === 'over';
       const phase = phaseOf(d, h.taken, h.more);
-      if (phase !== 'waiting') h.ask.close();
+      // After the last no a tap still asks.
+      if (phase === 'taken' || phase === 'stopped') h.ask.close();
+      if (d.state === 'needs_link' && d.error) {
+        // The site only refuses now: no check or sign-in runs here that would need more than your own settings.
+        if (!opensUp(sessionWhy(d))) keepOwnSettings(d.id);
+      }
       const paused = d.state === 'paused';
       setPage((p) =>
         p && p.id === d.id && (p.phase !== phase || p.name !== d.name || p.paused !== paused) ? { ...p, phase, name: d.name, paused } : p,
@@ -163,7 +193,7 @@ export function useSessionHandOff(args: {
     if (!id) return;
     downloadRef.current = null;
     now.current = { id, ask: begin(id, open), taken: false, more: null, hadTab: sessionTabOf(id) !== null };
-    setPage({ id, open, why: why === 'check' || why === 'signin' ? why : 'page', phase: 'waiting', name: '', paused: false });
+    setPage({ id, open, why: WHYS.includes(why ?? '') ? (why as SessionWhy) : 'refused', phase: 'waiting', name: '', paused: false, tap: null, answers: 0 });
     // Only a new open changes the hand-off; its params arrive with it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
@@ -191,11 +221,17 @@ export function useSessionHandOff(args: {
   const looked = useCallback((tab: string, doc?: string) => {
     const h = now.current;
     if (!h || sessionDownloadOf(tab) !== h.id || sessionTabOf(h.id) !== tab) return;
+    if (doc && doc !== h.doc) {
+      h.doc = doc;
+      setPage((p) => (p?.tap && p.tap !== 'asking' ? { ...p, tap: null } : p));
+    }
     h.ask.looked(doc);
     // Refused again with the same words, the list has no change to tell: the next page load does.
     const d = downloadRef.current;
     if (h.taken && d?.id === h.id) onDownload(d);
   }, [onDownload]);
 
-  return useMemo(() => ({ page, looked, end, downloadRef, onDownload }), [page, looked, end, onDownload]);
+  const tap = useCallback(() => now.current?.ask.tap(), []);
+
+  return useMemo(() => ({ page, looked, tap, end, downloadRef, onDownload }), [page, looked, tap, end, onDownload]);
 }

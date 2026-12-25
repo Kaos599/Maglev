@@ -2552,10 +2552,16 @@ export const sessionCopy = {
     check: 'Do the check on this page. Your download then goes on.',
     signin: 'Sign in on this page. Your download then goes on.',
     page: 'Do what the site asks on this page. Your download then goes on.',
+    refused: 'Do what the site asks on this page. Your download then goes on.',
   },
-  /** Under it: a sign-in Maglev can't see changes nothing by itself, and both of these help then. */
-  stuck: 'Nothing happens? Open the page again from the download, or tap the file here.',
-  /** The same strip after the last no. */
+  /** The strip's button: a sign-in Maglev can't see starts nothing by itself. */
+  tryAgain: 'Try the download again',
+  /** After a tap that came too soon: the site was busy, or something in between answered for it. */
+  stripWait: (secs: number) => {
+    const [n, unit] = secs > 90 ? [Math.ceil(secs / 60), 'minute'] : [secs, 'second'];
+    return `The site can't answer yet. Try again in ${n} ${unit}${n === 1 ? '' : 's'}.`;
+  },
+  /** The same strip after the last no, after a no to your tap, and on a page opened only to find the file. */
   stripOver: 'The site still says no. Tap the file on this page, or paste a new link.',
   taken: (name: string) => `${name} is downloading again.`,
   /** You paused it, or a rule holds it: the link works, and nothing runs by itself. */
