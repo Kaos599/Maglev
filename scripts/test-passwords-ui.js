@@ -23,6 +23,29 @@ function check(name, fn) {
   const { failure } = await import('../utils/passwords/errors.ts');
   const { accountLine, chargeLine, importCount, leftOutLines, searchRows, splitNames, offerAnswer, importFacts } = await import('../utils/passwords/logic.ts');
   const { passwordCopy: copy } = await import('../constants/passwordCopy.ts');
+  const { backInFront } = await import('../utils/passwords/front.ts').catch(() => ({}));
+
+  // A phone that leaves and comes back, for the answers that arrive meanwhile.
+  const phone = (state) => {
+    const heard = new Set();
+    return { currentState: state, addEventListener: (_t, fn) => (heard.add(fn), { remove: () => heard.delete(fn) }), go(to) { this.currentState = to; [...heard].forEach((fn) => fn(to)); }, heard };
+  };
+  const front = {};
+  if (backInFront) {
+    let clock = 0;
+    front.there = await backInFront(phone('active'), () => clock);
+    const old = phone('background');
+    const soon = backInFront(old, () => clock);
+    clock += 300;
+    old.go('active');
+    front.soon = await soon;
+    front.left = old.heard.size;
+    const away = phone('background');
+    const late = backInFront(away, () => clock);
+    clock += 60_000;
+    away.go('active');
+    front.late = await late;
+  }
 
   console.log('errors');
   const page = read('handbook/engine-boundary.md');
@@ -63,6 +86,38 @@ function check(name, fn) {
     assert.match(page, /passwordsImportDeleteFile\(importId\)/);
     assert.match(page, /return \(\) => \{\s+live\.current = false;\s+drop\(\);/);
     assert(!/if \(reply\.ok\) waiting\.current = null/.test(page));
+  });
+
+  console.log('what a prompt and a question say');
+  check('every prompt says what it is for, in the words of the contract', () => {
+    const kotlin = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/passwords/UnlockSession.kt');
+    const says = [...kotlin.matchAll(/^    [A-Z_]+\("([^"]+)"\)/gm)].map((m) => `${m[1]}.`);
+    const start = page.indexOf('| For | The text ends with |');
+    const wanted = page.slice(start).split('\n\n')[0].split('\n').slice(2).map((l) => l.match(/"([^"]+)"/)[1]);
+    assert(wanted.length >= 14);
+    assert.deepEqual([...says].sort(), [...wanted].sort());
+    assert.equal(new Set(says).size, says.length);
+  });
+  check('undoing an import asks first, on both pages, with what goes and what comes back', () => {
+    const ask = 'components/passwords/UndoImport.tsx';
+    assert(fs.existsSync(path.join(root, ask)), 'no question');
+    const users = ['app/settings/passwords.tsx', 'app/settings/passwords-import.tsx'];
+    for (const f of users) assert(/<UndoImport /.test(read(f)) && !/passwordsImportUndo\(/.test(read(f)), f);
+    const t = read(ask);
+    assert(/<Dialog /.test(t) && /<ButtonPair>/.test(t) && /variant="dangerFilled"/.test(t) && /passwordsImportUndo\(/.test(t));
+    assert.equal(copy.undoImport.body(112, 4), "112 imported passwords go, and 4 replaced ones go back to their old password. You can't get the imported ones back without the file.");
+    assert.match(copy.undoImport.body(1, 0), /^1 imported password goes\. You can't get /);
+    assert.match(copy.undoImport.body(0, 1), /^1 replaced password goes back to the old one\. You can't get /);
+    assert(!/\b0\b/.test(copy.page.undoLine(0, 2)));
+  });
+  check('the previous password can be reached whenever there is one: "it worked" is only a guess', () => {
+    const entry = read('app/settings/passwords-entry.tsx');
+    assert(/\{row\.hasPrevious \? </.test(entry) && !/hasPrevious && !row\.worked/.test(entry));
+    assert(!/worked/.test(copy.entry.restoreLine(true)) && /hasn't worked/.test(copy.entry.restoreLine(false)));
+  });
+  check('no text says that a password goes to one address only: another one gets it after a question', () => {
+    const lines = [copy.entry.usedOn('https://a.example'), copy.add.addressHelp];
+    for (const l of lines) assert(!/only on/i.test(l) && /asks before/.test(l), l);
   });
 
   console.log('list');
@@ -163,6 +218,18 @@ function check(name, fn) {
     const hook = read('utils/passwords/useSecret.ts');
     assert(/AppState\.addEventListener/.test(hook) && /!== 'active'/.test(hook) && /useFocusEffect/.test(hook));
     for (const f of ['app/settings/passwords-entry.tsx', 'components/passwords/SaveBar.tsx']) assert(/useSecret\(/.test(read(f)), f);
+  });
+  check('an answer that arrives after Maglev was left is not shown, and the phone\'s own unlock screen is no leave', () => {
+    assert.deepEqual(front, { there: true, soon: true, left: 0, late: false });
+    assert(/backInFront\(AppState\)/.test(read('utils/passwords/useSecret.ts')) && /backInFront\(AppState\)/.test(read('app/settings/passwords-entry.tsx')));
+  });
+  check('the Edit page empties its password box when Maglev leaves the front, says so, and keeps no second copy', () => {
+    const entry = read('app/settings/passwords-entry.tsx');
+    const edit = entry.slice(entry.indexOf('function EditEntry'));
+    assert(/if \(s !== 'active' && !saving\.current\) empty\(\)/.test(edit), 'whatever was typed');
+    assert(/touched\.current = false;\s+setTyped\(null\);/.test(edit));
+    assert(/onRead\(\)/.test(edit) && /onRead=\{\(\) => setEditing\(\(e\) => e && \{ \.\.\.e, password: null \}\)\}/.test(entry), "the page's own copy");
+    assert(/cleared \? c\.entry\.cleared/.test(edit) && /Type it again/.test(copy.entry.cleared));
   });
   check('the simulator is for development on the web only', () => {
     assert(/if \(__DEV__ && Platform\.OS === 'web'\)[\s\S]{0,200}require\('\.\/mock\.ts'\)/.test(read('utils/passwords/bridge.ts')));
