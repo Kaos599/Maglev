@@ -126,8 +126,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     @Volatile private var sniffBlobNoted = false
     // Per page load: a playlist (HLS or DASH) became an item, by address or by type.
     @Volatile private var streamFound = false
-    // Per page load: a whole file a script loaded for a player became an item.
-    private var wholeFound = false
+    // Per page load: the note that a player can't be saved waits, because a file or playlist was found.
+    private var blobOwed = false
     // Per page load: the page played something protected, so no file a script loaded is listed.
     private var lockedSeen = false
     // Per page load: files a script loaded, the frame that told of each, and whether its player asked for all of it.
@@ -1879,7 +1879,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             tracker.clear()
             recentHeaders.clear()
             streamFound = false
-            wholeFound = false
+            blobOwed = false
             lockedSeen = false
             scripted.clear()
             hlsSeen = false
@@ -2210,7 +2210,10 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 // playlist usually arrives before the video has metadata, but its message may trail; wait a moment.
                 val page = nonce
                 mainHandler.postDelayed({
-                    if (!destroyed && page == nonce && !streamFound && !wholeFound) onPageNote(mapOf("note" to "blob"))
+                    if (!destroyed && page == nonce) {
+                        blobOwed = true
+                        noteBlob()
+                    }
                 }, BLOB_NOTE_WAIT_MS)
             }
             return
@@ -2278,7 +2281,6 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         val c = FoundClassifier.classifyWhole(url, mime) ?: return
         val ua = seen.userAgent ?: currentUserAgent.takeIf { it.isNotEmpty() }
         val item = FoundClassifier.item(url, c, "network", curUrl, curTitle, mime = mime, referer = seen.referer, userAgent = ua, noReferer = seen.referer == null, asked = seen.asked) ?: return
-        wholeFound = true
         scripted[item.id] = ScriptedFile(reply, seen.whole)
         tracker.setPageUserAgents(null, currentUserAgent)
         // The frame looks once, so Scan again needs its own copy.
@@ -2292,6 +2294,14 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
      */
     private fun dropFiles(reply: JavaScriptReplyProxy, locked: Boolean) {
         takeBack(scripted.filterValues { it.frame === reply && (locked || !it.whole) }.keys.toSet())
+        noteBlob()
+    }
+
+    /** Says that the player can't be saved, unless something of the page can. */
+    private fun noteBlob() {
+        if (!blobOwed || streamFound || scripted.isNotEmpty()) return
+        blobOwed = false
+        onPageNote(mapOf("note" to "blob"))
     }
 
     private fun takeBack(ids: Set<String>) {

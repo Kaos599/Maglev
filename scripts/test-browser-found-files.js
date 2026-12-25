@@ -1458,6 +1458,8 @@ async function main() {
       const letters = [...new Set([...scanKt.matchAll(/send\(\{ t: ([^,]+),/g)].flatMap((m) => m[1].match(/'\w'/g)).map((l) => l[1]))];
       check('every message of a frame has a letter of its own that the app reads', letters.length >= 7 && new Set(branches).size === branches.length && letters.every((l) => branches.includes(l)), letters.join() + ' read as ' + branches.join());
       check('a piece found later takes back what was only guessed', /if \(m\.piece\) \{\s+dropFiles\(reply, m\.locked\)/.test(viewKt) && /scripted\[item\.id\] = ScriptedFile\(reply, seen\.whole\)/.test(body('onWholeFile')) && /filterValues \{ it\.frame === reply && \(locked \|\| !it\.whole\) \}/.test(body('dropFiles')));
+      check('the note that a player can\'t be saved is held back by a file, not lost with it', /if \(!blobOwed \|\| streamFound \|\| scripted\.isNotEmpty\(\)\) return\s+blobOwed = false\s+onPageNote\(mapOf\("note" to "blob"\)\)/.test(body('noteBlob')) &&
+        /takeBack\([^\n]*\)\s+noteBlob\(\)/.test(body('dropFiles')) && /blobOwed = true\s+noteBlob\(\)/.test(body('onSniffMessage')) && (viewKt.match(/blobOwed = false/g) ?? []).length === 3);
       check('the app keeps which requests were a GET', /byGet = method == "GET"\)/.test(body('noteNetwork')) && /noteNetwork\(url, request\.requestHeaders, mainFrame = request\.isForMainFrame, method = request\.method\)/.test(viewKt));
       check('a whole file needs a request of this page and no playlist', /return\s+val seen = recentHeaders\.get\(url\) \?: return\s+if \(!seen\.byGet \|\| \(size == 0L && !seen\.whole\)\) return/.test(body('onWholeFile')));
     }
