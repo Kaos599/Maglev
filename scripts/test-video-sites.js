@@ -648,6 +648,24 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     check('Choose videos cancels its read when it is left or starts another', cv.includes('videoSitesCancel(id)') && /return \(\) => \{\s*token\.current\+\+;\s*stopRead\(\);/.test(cv));
   }
   check('kotlin kills a read by its process id until execute returns', /YoutubeDL\.execute\(request, read\.processId, null\)/.test(kt) && /while \(read\.done\.count > 0\)[\s\S]{0,200}destroyProcessById\(read\.processId\)/.test(kt));
+  {
+    // One table for the "is it a file" check, read by this script and by ReaderSitesTest.kt: which links may be a page of a
+    // site the reader knows, and what each answer of the check leads to.
+    const RS = await import('../utils/readerSites.ts');
+    const { READER_SITES } = await import('../constants/readerSites.generated.ts');
+    check('the reader site list is generated from constants/readerSites.json', read('constants/readerSites.generated.ts') === require('./gen-video-hosts.js').renderSites());
+    check('the reader site list holds plain host names, once each', READER_SITES.length > 800 && new Set(READER_SITES).size === READER_SITES.length && READER_SITES.every((x) => /^[a-z0-9.-]+\.[a-z0-9-]+$/.test(x)));
+    for (const row of JSON.parse(read('scripts/fixtures/video-sites/file-check.json'))) {
+      const { ok, code, http_status: httpStatus, content_type: contentType } = row.answer;
+      const may = RS.mayBeReaderPage(row.url), then = RS.afterCheck({ ok, code, httpStatus, contentType }, may);
+      check(`file check: ${row.url} answering ${JSON.stringify(row.answer)} leads to ${row.then}`, may === row.mayBePage && then === row.then, `${may} ${then}`);
+    }
+    const batch = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/PlaylistQueue.kt');
+    check('a batch keeps what the check said when the page holds nothing', /if \(readFirst\) runVideo\([^\n]*instead = fail\) else fail\(\)/.test(batch) && /instead = \{ addProbed\(/.test(batch));
+    const act = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickShareActivity.kt');
+    check('the share card reads the page once and then goes back to what the server said',
+      /beforeRead = \{ place\(url, answer\) \}/.test(act) && /val back = beforeRead \?: return false\s+beforeRead = null\s+video = null\s+back\(\)/.test(act));
+  }
   check('the host list is generated from constants/videoHosts.json', read('constants/videoHosts.generated.ts') === require('./gen-video-hosts.js').render());
   {
     // Instagram photos: the trimmed read keeps each photo's sizes; both builders pick the largest, by place in the post.
@@ -1448,7 +1466,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     check('snapchat: the extensionless MP4 is a single video download with its own sound',
       snap.options[0]?.video.url === snapUrl && !snap.options[0].audio && !snap.options[0].audioOnly && snap.options[0].ext === 'mp4');
   }
-  check('the plugin copies the host list into the APK for Kotlin', read('plugins/withShareIntents.js').includes("'videoHosts.json'"));
+  check('the plugin copies the host list into the APK for Kotlin', read('plugins/withShareIntents.js').includes("'videoHosts.json'") && read('plugins/withShareIntents.js').includes("'readerSites.json'"));
   check('vk: one video page, also opened over a feed or wall by ?z=, not a feed, profile or video list; the browser and refresher only take one video there', ['https://vk.com/video-1_2', 'https://vk.com/clip-1_2', 'https://vk.com/video_ext.php?oid=-1&id=2', 'https://vk.com/feed?z=video-1_2%2Fpl_cat', 'https://vk.com/wall-1_2?z=clip-1_2', 'https://vkvideo.ru/video-1_2'].every((u) => V.isVideoLink(u)) && ['https://vk.com/feed', 'https://vk.com/id123', 'https://vk.com/videos-123', 'https://vk.com/video/@club', 'https://vk.com/feed?z=photo1_2'].every((u) => !V.isVideoLink(u) && !V.isReadableSiteUrl(u)) && V.isReadableSiteUrl('https://vk.com/video-1_2') && V.isReadableSiteUrl('https://www.youtube.com/@channel'));
   check('vk: a video opened over a feed or wall reads as its own page (clip stays a clip), any other link is left alone; kotlin reads the same', V.vkVideoLink('https://vk.com/feed?z=video-22822305_456239018') === 'https://vk.com/video-22822305_456239018' && V.vkVideoLink('https://m.vk.com/feed?w=x&z=video-1_2%2Fabc') === 'https://vk.com/video-1_2' && V.vkVideoLink('https://vk.com/wall-1_5?z=clip-1_2') === 'https://vk.com/clip-1_2' && V.vkVideoLink('https://vk.com/video-1_2_abc') === 'https://vk.com/video-1_2' && V.vkVideoLink('https://vk.com/feed') === 'https://vk.com/feed' && V.vkVideoLink('https://example.com/feed?z=video-1_2') === 'https://example.com/feed?z=video-1_2' && /VideoHosts\.vkVideoLink\(clean\)/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoSites.kt')));
   check('new hosts: one video page, not a channel', V.isVideoLink('https://clips.twitch.tv/Abc') && !V.isVideoLink('https://www.twitch.tv/somechannel') && V.isVideoLink('https://fb.watch/abc/') && !V.isVideoLink('https://www.linkedin.com/feed/') && V.videoSiteName('https://www.bilibili.com/video/BV1xx411c7mD') === 'Bilibili');
@@ -1970,6 +1988,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       compilerOptions: { target: ts.ScriptTarget.ES2020, jsx: ts.JsxEmit.React },
     }).outputText;
 
+    const RSites = await import('../utils/readerSites.ts');
     const page = 'https://example.test/video-page';
     for (const probeCode of ['NOT_A_FILE', 'LINK_REFUSED']) {
       for (const readerCode of ['SITE_READER_FAILED', 'SITE_RESTORE_PENDING', 'SITE_NO_VIDEO', 'SITE_NOT_SUPPORTED', 'UNRECOGNIZED_READER_ERROR', 'timeout', null]) {
@@ -1983,7 +2002,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
             if (key === 'Phase') phases.push(value);
           }]));
         const add = require('node:vm').runInNewContext(pageJs, {
-          ...V, ...setters, state, empty, isSignInCode, privateReadMode, isEngineStopped, probeErrorView: DC.probeErrorView,
+          ...V, ...RSites, ...setters, state, empty, cancelRead() {}, isSignInCode, privateReadMode, isEngineStopped, probeErrorView: DC.probeErrorView,
           token: { current: 0 }, urlRef: {}, readIdRef: {}, linkHeadersRef: {}, allowLanRef: {},
           Promise, setTimeout: readerCode === 'timeout' ? fn => setTimeout(fn, 0) : setTimeout, clearTimeout, useCallback: fn => fn, resetState() {
             Object.assign(state, { noVideo: false, notAFile: false, siteCode: null, errorView: null });

@@ -26,6 +26,7 @@ import com.maglev.engine.storage.StorageManager
 import com.maglev.engine.videosites.VideoHosts
 import com.maglev.engine.videosites.VideoJobs
 import com.maglev.engine.videosites.VideoNotices
+import com.maglev.engine.videosites.ReaderSites
 import java.util.concurrent.Executors
 import kotlin.math.ln
 import kotlin.math.pow
@@ -73,10 +74,18 @@ class QuickShareActivity : Activity() {
     private var shareProblem: QuickShareAdd.Answer.Share? = null
     /** Counts the asks, so "Try again" can tell a late answer of an earlier ask from the current one. Main thread only. */
     private var askId = 0
+    /** What the server said before the page was read, put on the card when the page holds nothing. Null otherwise. Main thread only. */
+    private var beforeRead: (() -> Unit)? = null
     /** After [ASK_MS] with no answer, the card stops waiting and says it couldn't check the link (not that it is a page). */
     private val giveUp = Runnable {
         if (checking) {
             checking = false
+            val url = cls.source
+            if (url != null && ReaderSites.mayBePage(applicationContext, url)) {
+                Log.i(TAG, "no answer in time from a site the reader knows, reading the page")
+                readInstead(url, QuickShareAdd.Answer.Failed)
+                return@Runnable
+            }
             unsure = Unsure.FAILED
             Log.i(TAG, "no answer in time, showing the couldn't check card")
             render()
@@ -541,6 +550,13 @@ class QuickShareActivity : Activity() {
             override fun toast(text: String) = this@QuickShareActivity.toast(text)
             override fun folderName(audio: Boolean): String = this@QuickShareActivity.folderName(audio)
             override fun gone(): Boolean = isDestroyed || isFinishing
+            override fun nothingOnPage(): Boolean {
+                val back = beforeRead ?: return false
+                beforeRead = null
+                video = null
+                back()
+                return true
+            }
         }
         val flow = QuickVideoFlow(app, ui, worker, host)
         video = flow
@@ -800,12 +816,13 @@ class QuickShareActivity : Activity() {
         if (url == null) { checking = false; unsure = Unsure.FAILED; render(); return }
         val app = applicationContext
         val id = ++askId
+        beforeRead = null
         val deadline = SystemClock.elapsedRealtime() + ASK_MS
         ui.removeCallbacks(giveUp)
         ui.postDelayed(giveUp, ASK_MS)
         worker.execute {
             val answer = if (QuickShareAdd.startEngine(app)) {
-                QuickShareAdd.askServer(url, deadline - SystemClock.elapsedRealtime())
+                QuickShareAdd.askServer(url, deadline - SystemClock.elapsedRealtime(), ReaderSites.mayBePage(app, url))
             } else {
                 QuickShareAdd.Answer.Failed
             }
@@ -828,6 +845,17 @@ class QuickShareActivity : Activity() {
         if (id != askId || !checking || isDestroyed) return
         checking = false
         ui.removeCallbacks(giveUp)
+        place(url, answer)
+    }
+
+    /** Reads the page of a site the reader knows, whose server gave no clear answer. [answer] goes on the card when the page holds nothing. */
+    private fun readInstead(url: String, answer: QuickShareAdd.Answer) {
+        beforeRead = { place(url, answer) }
+        startVideo(url, viaPage = true, fromPage = false)
+    }
+
+    /** Puts what the server said on the card. Main thread. */
+    private fun place(url: String, answer: QuickShareAdd.Answer) {
         when (answer) {
             is QuickShareAdd.Answer.File -> {
                 Log.i(TAG, "the server says the link is a file")
@@ -847,6 +875,11 @@ class QuickShareActivity : Activity() {
                     settle(c, answer.info)
                     ui.post { if (!isDestroyed) render() }
                 }
+            }
+            is QuickShareAdd.Answer.Unclear -> {
+                Log.i(TAG, "a site the reader knows gave no clear answer, reading the page")
+                readInstead(url, answer.instead)
+                return
             }
             is QuickShareAdd.Answer.Share -> { Log.i(TAG, "the share link has no file: ${answer.code}"); shareProblem = answer }
             // A page's address carries no signature and end date, so this was a file: the file card says the link ran out.

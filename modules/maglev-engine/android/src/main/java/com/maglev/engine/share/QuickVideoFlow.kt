@@ -61,6 +61,8 @@ class QuickVideoFlow(
         /** The "Saves to" line; [audio] adds the folder music is sorted into, when Sort by type is on. */
         fun folderName(audio: Boolean): String
         fun gone(): Boolean
+        /** A quiet read found nothing to save. True when the card goes back to what the server said before the read. */
+        fun nothingOnPage(): Boolean = false
     }
 
     /** The model's `card`: what the card shows. `PAGE_LINK` is a link from a web page, not read until you tap. */
@@ -653,6 +655,7 @@ class QuickVideoFlow(
                     phase = Phase.PLAYLIST
                     playlist = null
                 } else {
+                    if (via == "page" && saysNothing(r.code) && host.nothingOnPage()) return
                     errCode = codeShown(r.code, viaPage = via == "page")
                     errSite = r.site
                     errSource = r.source
@@ -672,6 +675,7 @@ class QuickVideoFlow(
     private fun pageGiveUp() {
         if (phase != Phase.READING || readId == 0 || via != "page") return
         kill()
+        if (host.nothingOnPage()) return
         errCode = VideoSites.READ_TIMEOUT
         phase = Phase.ERROR
         host.render()
@@ -1152,6 +1156,9 @@ class QuickVideoFlow(
         /** Other quiet failures use the page card with Open in Maglev's browser. */
         internal fun codeShown(code: String, viaPage: Boolean): String =
             if (viaPage && code !in PAGE_KEEPS) VideoSites.NOT_SUPPORTED else code
+
+        /** The quiet read learned nothing about the page: no video, or it never got through. A sign-in, a lock or a block does say something. */
+        internal fun saysNothing(code: String): Boolean = code !in PAGE_KEEPS || code == "NETWORK" || code == "LAN_ADDRESS" || code == VideoSites.READ_TIMEOUT
 
         private val ACTION_PHASES = setOf(Phase.PAGE_LINK, Phase.READING, Phase.SLOW, Phase.VIDEO)
 

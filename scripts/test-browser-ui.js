@@ -220,7 +220,7 @@ async function main() {
       let code, details;
       const tryWithAccount = vm.runInNewContext(addCode + '\n;(' + retry + ')', { ...shared, params,
         setSiteCode: v => { code = v; }, setSiteDetails: v => { details = v; },
-        setNoVideo() {}, setNotAFile() {}, setReaderOld() {}, setErrorView() {}, privateOpen: params.private === '1',
+        setNoVideo() {}, setNotAFile() {}, setReaderOld() {}, setErrorView() {}, cancelRead() {}, privateOpen: params.private === '1',
         useCallback: f => f, useEffect: f => f(), useRef: current => ({ current }),
         token: { current: 0 }, leftRef: { current: false }, urlRef: {}, linkHeadersRef: {}, allowLanRef: {},
         setStreamAllowLan() {}, resetState() {}, probeUrl() {}, probeStream() {}, router: {},
@@ -285,6 +285,76 @@ async function main() {
       !external.from && external.url === video && !(await open(external)).reads.length);
     check('genuine share and Add torrent still submit', (await open({ url: video, from: 'share' })).reads.length === 1 &&
       (await open({ url: video, from: 'add-torrent' })).reads.length === 1);
+  }
+  // Add a link: the "is it a file" check beside the page read, with the screen's own code and a clock 250 times as fast.
+  {
+    const ts = require('typescript'), vm = require('node:vm');
+    const add = read('app/add-download.tsx');
+    const code = ts.transpileModule(add.slice(add.indexOf('  const readSite ='), add.indexOf('  const updateReaderAndRetry =')),
+      { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+    const consts = ts.transpileModule((add.match(/^const (?:PAGE_READ_MS|CHECK_ALONE_MS) = .*$|^const PAGE_READ_KEEPS[\s\S]*?;$/gm) ?? []).join('\n'), {}).outputText;
+    const shared = { ...await import('../modules/maglev-engine/src/downloadLink.ts'), ...await import('../utils/videoSites.ts'),
+      ...await import('../utils/videoPlaylist.ts'), ...await import('../utils/linkRecognised.ts'), ...await import('../utils/signIn.ts'),
+      ...await import('../utils/downloadCopy.ts'), ...await import('../utils/readerSites.ts') };
+    const pageOf = JSON.stringify(JSON.parse(read('scripts/fixtures/video-sites/one-address.json')).tmz.read);
+    const later = (ms, value) => new Promise((resolve) => setTimeout(() => resolve(value), ms / 250));
+    const run = async (url, { check: [checkMs, answer], read: [readMs, found] }) => {
+      const s = { reads: 0, cancels: 0, phases: [] };
+      const token = { current: 0 }, readIdRef = { current: null };
+      const set = (key) => (v) => { s[key] = v; };
+      const cancelRead = () => { if (readIdRef.current) s.cancels++; readIdRef.current = null; };
+      const submit = vm.runInNewContext(consts + code + '\n;submit', { ...shared, token, readIdRef, cancelRead, privateOpen: false,
+        setTimeout: (f, ms) => setTimeout(f, ms / 250), clearTimeout, console, Date, Math, JSON, Promise, Set, Array, Object,
+        useCallback: (f) => f, leftRef: { current: false }, urlRef: {}, linkHeadersRef: {}, allowLanRef: {}, handed: {}, streamQualityRef: { current: '720p' },
+        resetState: () => { token.current++; }, router: { push() {}, replace() {} }, infoHashToMagnet: () => null, normalizeIncoming: (x) => x,
+        isTorrentSource: () => false, INVALID_TEXT: '', getLinkHeaders: async () => ({}), streamKindOfLink: () => null, probeStream: async () => ({ ok: false }),
+        isEngineStopped: () => false, splitName: (n) => ({ base: n }), foundOnParam: () => ({}), loadPlaybackSupport: async () => null,
+        videoReadErrorTitle: () => '', setSignInLink() {},
+        ...Object.fromEntries(['StreamAllowLan', 'Message', 'SiteDetails', 'StoppedProbe', 'StreamItem', 'PageRead', 'Peek', 'SignInUse', 'OptionId', 'SoundOverride', 'BaseName', 'NoVideo', 'NotAFile', 'ReaderOld']
+          .map((n) => ['set' + n, () => {}])),
+        setProbe: set('probe'), setSite: set('site'), setSiteCode: set('siteCode'), setErrorView: set('error'), setPhase: (p) => { s.phases.push(p); },
+        probeUrl: () => later(checkMs, answer),
+        maglevEngine: { noteNewsUse() {}, videoSitesPeek: async () => null, videoSitesCancel() {}, videoSitesResolve: () => { s.reads++; return later(readMs, found); } } });
+      const began = Date.now();
+      await submit(url);
+      return { ...s, end: s.phases.at(-1), secs: (Date.now() - began) * 250 / 1000 };
+    };
+    const lego = 'https://www.lego.com/en-us/videos/themes/club/blocumentary', unknown = 'https://example.com/watch/1';
+    const FOUND = { ok: true, json: pageOf }, NONE = { ok: false, code: 'SITE_NO_VIDEO' }, LOGIN = { ok: false, code: 'SITE_NEEDS_LOGIN', details: { site: 'lego.com' } };
+    const http = (httpStatus) => ({ ok: false, code: 'HTTP_STATUS', httpStatus }), DEAD = { ok: false, code: 'NETWORK' };
+    const FILE = { ok: true, name: 'a.mp4', contentType: 'video/mp4' }, DATA = { ok: true, name: 'episode', contentType: 'application/json' };
+    for (const [what, answer] of [['an error', http(404)], ['no connection', DEAD], ['JSON', DATA]]) {
+      const r = await run(lego, { check: [500, answer], read: [2000, FOUND] });
+      check(`Add a link reads a known site's page after ${what}`, r.reads === 1 && r.end === 'ready' && !!r.site && !r.probe, JSON.stringify(r.phases));
+    }
+    let r = await run(lego, { check: [500, http(404)], read: [2000, NONE] });
+    check('the check\'s own error is shown when the page holds nothing', r.reads === 1 && r.end === 'error' && r.error?.body === shared.probeErrorView('HTTP_STATUS', undefined, 404, 'add', lego).body);
+    r = await run(lego, { check: [500, DATA], read: [2000, NONE] });
+    check('JSON is still offered as a file when the page holds nothing', r.reads === 1 && r.end === 'ready' && r.probe?.name === 'episode');
+    r = await run(lego, { check: [500, http(404)], read: [2000, LOGIN] });
+    check('a sign-in the read ran into is shown, not the check\'s error', r.siteCode === 'SITE_NEEDS_LOGIN' && r.end === 'error');
+    r = await run(lego, { check: [500, FILE], read: [2000, FOUND] });
+    check('a real file on a known site is not read as a page', r.reads === 0 && r.probe?.name === 'a.mp4');
+    r = await run(lego, { check: [8000, FILE], read: [18000, FOUND] });
+    check('a slow file answer wins over the read beside it and ends it', r.reads === 1 && r.cancels === 1 && r.probe?.name === 'a.mp4' && !r.site && r.secs < 14, r.secs);
+    r = await run(lego, { check: [15000, DEAD], read: [60000, FOUND] });
+    check('a dead check and a dead page end together after about 25 s with one read', r.reads === 1 && r.end === 'error' && r.secs >= 24 && r.secs < 34, r.secs);
+    r = await run(lego, { check: [15000, DEAD], read: [3000, FOUND] });
+    check('a page that answers first is shown without waiting for the check', r.reads === 1 && !!r.site && r.secs < 14, r.secs);
+    r = await run(lego, { check: [15000, DEAD], read: [3000, NONE] });
+    check('an empty page is not read again when the check fails later', r.reads === 1 && r.end === 'error');
+    for (const status of [429, 503]) {
+      r = await run(lego, { check: [500, http(status)], read: [2000, FOUND] });
+      check(`a busy server (${status}) is never read`, r.reads === 0 && r.end === 'error');
+    }
+    r = await run(lego, { check: [500, { ok: false, code: 'AUTH_REQUIRED', httpStatus: 401 }], read: [2000, FOUND] });
+    check('a sign-in asked for by the server is never read around', r.reads === 0 && r.end === 'error');
+    for (const answer of [http(404), DEAD]) {
+      r = await run(unknown, { check: [500, answer], read: [2000, FOUND] });
+      check('a link of no known site keeps its error at once', r.reads === 0 && r.end === 'error');
+    }
+    r = await run(unknown, { check: [9000, DEAD], read: [2000, FOUND] });
+    check('a slow link of no known site is not read either', r.reads === 0 && r.end === 'error');
   }
   const base = 1_000_000;
   check('early reads are capped per site in a sliding window',
