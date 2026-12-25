@@ -406,7 +406,8 @@ impl MaglevEngine {
             seen.insert(id);
         }
         for (id, folder, _) in deferred {
-            if seen.insert(id.clone()) {
+            // One whose move goes on after a stop is not loaded, and is shown as moving below.
+            if !self.moves.lock().contains_key(&id) && seen.insert(id.clone()) {
                 out.push(self.deferred_snapshot(&id, meta.get(&id), &folder));
             }
         }
@@ -455,7 +456,9 @@ impl MaglevEngine {
             Some(h) => h,
             None => {
                 let meta = self.meta.lock();
-                if let Some((_, folder)) = self.session.deferred_folders().into_iter().find(|(key, _)| key == &id) {
+                let moving = self.moves.lock().get(&id).cloned();
+                let deferred = self.session.deferred_folders().into_iter().find(|(key, _)| key == &id);
+                if let Some((_, folder)) = deferred.filter(|_| moving.is_none()) {
                     return Ok(Detail {
                         snapshot: self.deferred_snapshot(&id, meta.get(&id), &folder),
                         files: vec![],
@@ -467,7 +470,6 @@ impl MaglevEngine {
                     });
                 }
                 let m = meta.get(&id).ok_or_else(EngineError::not_found)?;
-                let moving = self.moves.lock().get(&id).cloned();
                 if let Some(e) = moving {
                     return Ok(Detail {
                         snapshot: self.moving_snapshot(&id, m, &e),

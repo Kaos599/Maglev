@@ -98,6 +98,12 @@ impl MaglevEngine {
         if let Some(m) = self.meta.lock().get(id) {
             files.extend(m.gate.iter().chain(&m.mismatch).map(|i| *i as usize));
         }
+        // What an unfinished move put in its new folder left its old name to whoever takes it.
+        if let Some(note) = crate::move_note::MoveNote::read(&self.session_dir, id).filter(|n| !n.plan.stay && n.plan.from == h.output_folder()) {
+            let _ = h.with_metadata(|m| {
+                files.extend(m.file_infos.iter().enumerate().filter(|(_, f)| note.holds(&f.relative_filename)).map(|(i, _)| i));
+            });
+        }
         files
     }
 

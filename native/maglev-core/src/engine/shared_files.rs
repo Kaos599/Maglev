@@ -100,6 +100,13 @@ impl MaglevEngine {
                 None => near(&mut asked, &folder),
             }
         }
+        // Nor do its rows name the files that an unfinished move put in the new folder.
+        for other in crate::move_note::ids(&self.session_dir).iter().filter(|other| *other != id) {
+            let Some(note) = crate::move_note::MoveNote::read(&self.session_dir, other) else { continue };
+            for (rel, look) in &note.plan.files {
+                asked.other(&note.plan.to.join(rel), look.map(|l| l.len()));
+            }
+        }
         let links = self.downloads.snapshots();
         let mut link_ids = HashSet::new();
         for d in &links {

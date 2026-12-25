@@ -869,6 +869,7 @@ impl MaglevEngine {
     /// Goes on with what a stop left: reads the saved copy again and frees the first one, or goes back to it. Then the first
     /// copies of torrents that were removed. On a thread of its own, one run at a time.
     pub(crate) fn settle_move_ons(self: &Arc<Self>) {
+        self.go_on_moving();
         let ids = note_ids(&self.session_dir);
         let left = ids_of(&self.session_dir, LEFT);
         if (ids.is_empty() && left.is_empty())
@@ -961,6 +962,11 @@ impl MaglevEngine {
     /// A held torrent is let go once its folder opens, but not onto a saved copy that changed while its first copy is
     /// still there: it goes back to that one first.
     pub(super) fn must_go_back_first(self: &Arc<Self>, id: &str) -> bool {
+        // Nor onto half of its files, when a move was cut off.
+        if self.is_unfinished(id) {
+            self.go_on_moving();
+            return true;
+        }
         let Some(note) = Note::load(&self.session_dir, id) else { return false };
         let back = self.saved_row_folder(id).as_deref() == Some(note.saved.as_path())
             && !note.saved_looks_the_same();

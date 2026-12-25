@@ -142,7 +142,7 @@ stateDiagram-v2
 |---|---|
 | `Look` | `move_unshared` in `engine/storage.rs`, which also claims the names. |
 | `Rename`, `Create`, `Fill`, `Note`, `Free`, `CopyFails` | `execute_moves` in `relocate.rs`, with the note in `move_note.rs`. |
-| `Switch`, `SwitchFails` | `point_at_new_folder` in `engine/storage.rs`. |
+| `Switch`, `SwitchFails` | `load_at` in `engine/storage.rs`. |
 | `Back2`, `FillBack`, `FreeBack`, `Back1` | `rollback` in `relocate.rs`. |
 | `PickUp` | `MoveNote::pick_up` in `move_note.rs`, run by `go_on_moving` in `engine/storage.rs`. The torrent is not loaded before. |
 | `GoesOn` | The end of `do_move` in `engine/storage.rs`. |

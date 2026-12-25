@@ -650,6 +650,10 @@ pub struct SessionOptions {
     /// closed. When the persisted session is restored they are added paused, and `FilesystemStorage::init`
     /// leaves their missing files missing instead of creating them empty.
     pub hold_on_restore: HashSet<Id20>,
+
+    /// MAGLEV PATCH (hunk 37): saved torrents that are not loaded with the session. Their row stays, like that of one
+    /// that couldn't be loaded, and the embedder adds them with `restore_hash` when their files are ready.
+    pub defer_on_restore: HashSet<Id20>,
 }
 
 /// MAGLEV PATCH: both callbacks are bound to one admission. Neither may
@@ -692,6 +696,7 @@ impl Default for SessionOptions {
             ipv4_only: false,
             client_name_and_version: None,
             hold_on_restore: HashSet::new(), // MAGLEV PATCH (hunk 27)
+            defer_on_restore: HashSet::new(), // MAGLEV PATCH (hunk 37)
         }
     }
 }
@@ -764,6 +769,7 @@ impl Session {
                 .unwrap_or_else(|| generate_azereus_style(*b"rQ", crate_version!()));
             let token = opts.cancellation_token.take().unwrap_or_default();
             let hold_on_restore = std::mem::take(&mut opts.hold_on_restore); // MAGLEV PATCH (hunk 27)
+            let defer_on_restore = std::mem::take(&mut opts.defer_on_restore); // MAGLEV PATCH (hunk 37)
 
             #[cfg(feature = "disable-upload")]
             if opts.disable_upload {
@@ -1087,6 +1093,13 @@ impl Session {
                             match st {
                                 Some(st) => {
                                     let (id, st) = st?;
+                                    // MAGLEV PATCH (hunk 37)
+                                    if defer_on_restore.contains(st.info_hash()) {
+                                        session.deferred_restores.write().insert(st.info_hash().as_string(), DeferredRestore {
+                                            id, folder: st.output_folder.clone(), held: false, recheck: None,
+                                        });
+                                        continue;
+                                    }
                                     let span = add_torrent_span(st.info_hash());
                                     let held = hold_on_restore.contains(st.info_hash()); // MAGLEV PATCH (hunk 27)
                                     let fut = session.restore_saved(id, st, held, deadline, None, false);
@@ -1354,6 +1367,11 @@ impl Session {
             self.deferred_restores.write().remove(&key);
         }
         Ok(saved_pause)
+    }
+
+    /// MAGLEV PATCH (hunk 37): the saved ID of a torrent that is not loaded, for adding it at another folder.
+    pub fn deferred_id(&self, hash: &str) -> Option<TorrentId> {
+        self.deferred_restores.read().get(hash).map(|row| row.id)
     }
 
     pub fn deferred_folders(&self) -> Vec<(String, PathBuf)> {
