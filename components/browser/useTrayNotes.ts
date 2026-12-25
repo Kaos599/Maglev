@@ -11,6 +11,8 @@ export interface TrayNote {
   keep?: boolean;
   /** Work is still going on: it stays until `end` is called with it. */
   busy?: boolean;
+  /** When its action stops working (ms since the epoch). A note still waiting in the list goes then. */
+  expiresAt?: number;
 }
 
 /**
@@ -22,11 +24,13 @@ export function useTrayNotes(open: boolean) {
   const [notes, setNotes] = useState<readonly TrayNote[]>([]);
   const isOpen = useRef(open);
   isOpen.current = open;
-  const say = useCallback((note: TrayNote, ms: number) => {
-    if (isOpen.current) setNotes((n) => [...n, note]);
-    else if (!note.busy) showNotice(note, ms);
-  }, [showNotice]);
   const end = useCallback((note: TrayNote) => setNotes((n) => n.filter((x) => x !== note)), []);
+  const say = useCallback((note: TrayNote, ms: number) => {
+    if (isOpen.current) {
+      setNotes((n) => [...n, note]);
+      if (note.expiresAt != null) setTimeout(() => end(note), Math.max(0, note.expiresAt - Date.now()));
+    } else if (!note.busy) showNotice(note, ms);
+  }, [showNotice, end]);
   const left = useRef(notes);
   left.current = notes;
   useEffect(() => {

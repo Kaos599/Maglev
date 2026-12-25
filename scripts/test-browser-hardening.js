@@ -253,6 +253,12 @@ check('view: offline maps to the offline kind for lookups, connects and IO, and 
 check('kotlin: fallback hosts live for the app session (companion set)', /private val httpsFallbackHosts[\s\S]{0,120}newSetFromMap/.test(view));
 check('kotlin: the crash rebuild resets history and the upgrade', /history\.clear\(\)[\s\S]{0,80}upgrade = null/.test(view));
 check('screen: an untapped download does not open the save sheet', /if \(!opensSaveSheet\(e\.tapped\)\) \{[\s\S]{0,400}DOWNLOAD_HELD_NOTICE[\s\S]{0,200}return;/.test(screen));
+check('screen: what a page raises while the Files list is open is said in the list, not behind it', (() => {
+  const raised = screen.slice(screen.indexOf('onDownloadRequest: (id, e) =>'), screen.indexOf('onPopupBlocked: (id, e) =>'));
+  const newTab = screen.slice(screen.indexOf('const openTabChecked = useCallback('), screen.indexOf('// Loads an address in the active tab.'));
+  return raised.length > 0 && !/showNotice\(/.test(raised + newTab) && (raised + newTab).match(/\bsay\(/g)?.length === 8;
+})());
+check('Files list: a note whose action ends goes with it', /expiresAt\?: number/.test(read('components/browser/useTrayNotes.ts')) && /setTimeout\(\(\) => end\(note\), Math\.max\(0, note\.expiresAt - Date\.now\(\)\)\)/.test(read('components/browser/useTrayNotes.ts')));
 check('screen: the hint shows once per page and ends with the tray or a timer', /foundHintDue\(foundCount, data\.hint, trayOpen, pageLoading\)/.test(screen) && /const pageLoading = page\?\.loading === true/.test(screen) && /FOUND_HINT_MS/.test(screen) && /d\.hint = 'idle'/.test(screen));
 check('screen: the note asks the live settings before it starts and while it shows', /const note = foundNote\(prefs\)/.test(screen) && /const hintShown = note === 'shown' && /.test(screen) && /if \(!note \|\| !hasPage \|\| !foundHintDue\(/.test(screen) && /\}, \[note, showPages, hasPage, foundCount, data\.hint/.test(screen));
 check('screen: the spoken note says the same sentence once per page, only with the page in front', /if \(note === 'spoken'\) \{\s*if \(!showPages\) return;\s*announceFound\(foundCount\);\s*patch\(activeId, \(d\) => void \(d\.hint = 'done'\)\);\s*return;/.test(screen) && /announceFound = \(count: number\) => AccessibilityInfo\.announceForAccessibility\(foundHintText\(count\)\)/.test(read('components/browser/FilesButton.tsx')));

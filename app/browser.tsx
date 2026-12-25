@@ -117,7 +117,7 @@ import {
   updateFilesView,
   type TabData,
 } from '../utils/browser/tabData';
-import { DOWNLOAD_HELD_ACTION, DOWNLOAD_HELD_NOTICE, FOUND_HINT_MS, foundHintDue, foundHintText, foundNote, opensSaveSheet } from '../utils/browser/hardening';
+import { DOWNLOAD_HELD_ACTION, DOWNLOAD_HELD_LISTED, DOWNLOAD_HELD_NOTICE, FOUND_HINT_MS, foundHintDue, foundHintText, foundNote, opensSaveSheet } from '../utils/browser/hardening';
 import { hostAllowed, type PopupRequest, type PopupsState } from '../utils/browser/popups';
 import { hostOf, isAllowedHost, noticeAllowed, siteKey, toBrowserUrl, toggleAllowedHost } from '../utils/browserUrl';
 import { recordPopupBlockStored } from '../utils/browser/popupLog';
@@ -630,11 +630,11 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const openTabChecked = useCallback(
     (opts: { url?: string; opener?: string | null; background?: boolean; group?: string | null; sourceUrl?: string }) => {
       const r = tabs.open(opts);
-      if (r.result === 'cap') showNotice({ message: browserTabs.capNotice }, 4000);
+      if (r.result === 'cap') say({ message: browserTabs.capNotice }, 4000);
       else rememberReferrer(r.id, opts.opener, opts.url, opts.sourceUrl);
       return r;
     },
-    [tabs, showNotice, rememberReferrer],
+    [tabs, say, rememberReferrer],
   );
 
   // Loads an address in the active tab. A blank tab has no view yet, so it gets the address and mounts one.
@@ -1168,7 +1168,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       if (!opensSaveSheet(e.tapped)) {
         // A held download is never silent; the notice opens the Files tray where it was listed.
         if (id === activeIdRef.current) {
-          showNotice({ message: DOWNLOAD_HELD_NOTICE, actionLabel: DOWNLOAD_HELD_ACTION, onAction: () => setTrayOpen(true) }, 6000);
+          say(trayOpen ? { message: DOWNLOAD_HELD_LISTED } : { message: DOWNLOAD_HELD_NOTICE, actionLabel: DOWNLOAD_HELD_ACTION, onAction: () => setTrayOpen(true) }, 6000);
         }
         return;
       }
@@ -1205,7 +1205,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       const now = Date.now();
       if (id !== activeIdRef.current || !message || !noticeAllowed(lastNoticeAt.current, now)) return;
       lastNoticeAt.current = now;
-      showNotice({ message }, 3000);
+      say({ message }, 3000);
     },
     onCrashed: (id) => patch(id, (d) => {
       d.crashed = true;
@@ -1215,15 +1215,17 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       if (e.note === 'interruptedDownload') {
         const remaining = e.expiresAt - Date.now();
         if (id !== activeIdRef.current || !e.ticket || !Number.isFinite(e.expiresAt) || remaining < 1000) return;
-        showNotice({
+        say({
           message: notices.browser.interruptedDownload,
+          // Closing the Files list before it was seen hands it to the ordinary notice.
+          ...(trayOpen ? { keep: true } : {}),
           actionLabel: browserTabs.retryDownload,
           expiresAt: e.expiresAt,
           onAction: async () => {
             if (id !== activeIdRef.current) return;
             const started = await view(id)?.retryInterruptedDownload(e.ticket).catch(() => false);
             if (!started && id === activeIdRef.current) {
-              showNotice({ message: notices.browser.retryExpired }, 4000);
+              say({ message: notices.browser.retryExpired }, 4000);
             }
           },
         }, Math.min(8000, remaining));
@@ -1234,7 +1236,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       const once = e.note === 'drm' || e.note === 'blob';
       if (id !== activeIdRef.current || (once && d.notes.has(e.note))) return;
       if (once) d.notes.add(e.note);
-      showNotice({ message: pageNoteMessage(e.note) }, 5000);
+      say({ message: pageNoteMessage(e.note) }, 5000);
     },
     onNewWindow: (id, e) => {
       // A window a sign-in tab opened on a tap ("Continue with Google") keeps the sign-in bar. Without a tap it is an
@@ -1242,7 +1244,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       if (e.gesture && signInForTab(id)) {
         const r = tabs.openFromTab(id, e.url);
         rememberReferrer(r.id, id, e.url);
-        if (r.result === 'cap') showNotice({ message: browserTabs.capNotice }, 4000);
+        if (r.result === 'cap') say({ message: browserTabs.capNotice }, 4000);
         return;
       }
       void openTabChecked({ url: e.url, opener: id, group: linkGroup(id) });
@@ -1252,7 +1254,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       if (e.kind === 'window' && e.gesture && signInForTab(id)) {
         const r = tabs.openFromTab(id, e.url);
         rememberReferrer(r.id, id, e.url, e.sourceUrl);
-        if (r.result === 'cap') showNotice({ message: browserTabs.capNotice }, 4000);
+        if (r.result === 'cap') say({ message: browserTabs.capNotice }, 4000);
         return;
       }
       if (e.blocked) {
