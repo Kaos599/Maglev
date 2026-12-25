@@ -6,7 +6,7 @@
  *   constants/releaseNotes.generated.ts  release-notes/<version>.md for every version
  * Licences come from node_modules/<pkg>/package.json; librqbit's from native/maglev-core/vendor/librqbit/Cargo.toml.
  * The engine module's Gradle dependencies are read from its build.gradle, yt-dlp, CPython and QuickJS are listed by hand. Rust crates:
- * the ones maglev-core declares plus the TLS stack and the two MPL-2.0 crates adblock's css-validation brings in (versions
+ * the ones maglev-core declares plus the TLS and hash libraries and the two MPL-2.0 crates adblock's css-validation brings in (versions
  * from Cargo.lock, licences typed in CRATES); the rest of the tree is left out, and we do not guess its licences.
  * Run: node scripts/gen-licenses.js   (node_modules must be installed)
  */
@@ -114,7 +114,7 @@ rows.push({ name: 'CPython', version: '3.12', license: 'PSF-2.0', url: 'https://
 // Its version is the one youtubedl-android 0.18.1's libqjs.so reports ("QuickJS version 2025-04-26"); check it again when
 // the library changes. MIT (https://bellard.org/quickjs/).
 rows.push({ name: 'QuickJS', version: '2025-04-26', license: 'MIT', url: 'https://bellard.org/quickjs/' });
-// Rust crates maglev-core declares itself, plus the TLS stack and root certificates reqwest and librqbit build on.
+// Rust crates maglev-core declares itself, plus the TLS and hash libraries and root certificates reqwest and librqbit build on.
 // Versions come from Cargo.lock; licences are what each crate declares on crates.io, read when this list was written.
 const CRATES = {
   tokio: 'MIT',
@@ -133,6 +133,9 @@ const CRATES = {
   'arc-swap': 'MIT OR Apache-2.0',
   rustls: 'Apache-2.0 OR ISC OR MIT',
   ring: 'Apache-2.0 AND ISC',
+  // Hashes the pieces (librqbit's `sha1-ring` feature).
+  'aws-lc-rs': 'ISC AND (Apache-2.0 OR ISC)',
+  'aws-lc-sys': 'ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0)',
   'webpki-roots': 'CDLA-Permissive-2.0',
 };
 for (const [crate, license] of Object.entries(CRATES)) {
