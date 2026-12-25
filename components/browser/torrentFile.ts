@@ -8,7 +8,7 @@
  */
 import { File, Paths } from 'expo-file-system';
 import { guardedFetch } from '../../utils/guardedFetch';
-import { buildDownloadHeaders, type HeaderTarget } from './downloadHeaders';
+import { buildDownloadHeaders, type HeaderTarget, type JarReader } from './downloadHeaders';
 import { MAX_TORRENT_BYTES, isInsideDir, looksLikeTorrentFile, readCappedBody, torrentFetchHeaders } from './torrentLink';
 
 /** Files this module wrote, with the link each came from (for "Save the .torrent file"). */
@@ -25,9 +25,10 @@ export async function fetchTorrentToCache(
   t: HeaderTarget,
   cookieFor: (url: string) => Promise<string | null | undefined>,
   signal?: AbortSignal,
+  jarFor?: JarReader,
 ): Promise<string | null> {
   try {
-    const headers = torrentFetchHeaders(await buildDownloadHeaders(t, cookieFor));
+    const headers = torrentFetchHeaders(await buildDownloadHeaders(t, cookieFor, { jarFor }));
     // The cookie is set by hand, so the app's own cookie jar stays out of it, and a redirect to another site drops it. The
     // link itself may be on the home network: the browser had it open.
     const res = await guardedFetch(t.url, { headers, credentials: 'omit', signal, allowOwnStart: true });

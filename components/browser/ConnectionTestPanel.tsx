@@ -28,7 +28,7 @@ export function ConnectionTestPanel({ item, userAgent, onBack }: { item: FoundIt
     setResult(null);
     void (async () => {
       const headers = await buildDownloadHeaders(
-        { url: item.url, pageUrl: item.pageUrl, userAgent: item.userAgent || userAgent, referer: item.referer, noReferer: item.noReferer, isPrivate: item.private === true },
+        { url: item.url, pageUrl: item.pageUrl, userAgent: item.userAgent || userAgent, referer: item.referer, noReferer: item.noReferer, isPrivate: item.private === true, session: item.session },
         getCookies,
         { stream: item.stream != null, jarFor: getDownloadCookies },
       );

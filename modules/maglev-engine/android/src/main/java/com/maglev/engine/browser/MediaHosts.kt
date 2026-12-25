@@ -7,7 +7,7 @@ import com.maglev.engine.videosites.signin.SignInSites
  * keys often lie on hosts its playlist's address says nothing about, and such a host may want the cookie it set itself.
  * [DownloadCookies] asks the jar for these addresses too, so each host gets its own cookies and no other host's.
  *
- * Nothing is noted for a private tab. The lists are short: a page's player keeps asking, so the hosts it uses now stay in.
+ * What a private tab loads is kept under its private session and forgotten when that session closes ([forget]). The lists are short: a page's player keeps asking, so the hosts it uses now stay in.
  */
 object MediaHosts {
     private const val MAX_PAGES = 20
@@ -31,18 +31,22 @@ object MediaHosts {
     private fun extensionOf(url: String): String =
         url.substringBefore('#').substringBefore('?').substringAfterLast('/').substringAfterLast('.', "").lowercase()
 
-    private fun keyOf(page: String): String = page.trim().substringBefore('#')
+    // A private page never shares an entry with the same page in a normal tab. No address holds a line break.
+    private fun keyOf(page: String, session: String?): String = (if (session == null) "" else session + "\n") + page.trim().substringBefore('#')
 
     /** Any thread. */
-    fun note(page: String, url: String, others: Boolean = false) {
+    fun note(page: String, url: String, others: Boolean = false, session: String? = null) {
         val host = SignInSites.hostOf(url) ?: return
         if (page.isBlank()) return
-        synchronized(byPage) { byPage.getOrPut(keyOf(page)) { Lru(MAX_HOSTS) }.put(host, Seen(url, others)) }
+        synchronized(byPage) { byPage.getOrPut(keyOf(page, session)) { Lru(MAX_HOSTS) }.put(host, Seen(url, others)) }
     }
 
     /** One address per host, or none for a page the browser didn't show or one it left long ago. */
-    fun seenOn(page: String?): List<Seen> =
-        if (page.isNullOrBlank()) emptyList() else synchronized(byPage) { byPage[keyOf(page)]?.values?.toList() ?: emptyList() }
+    fun seenOn(page: String?, session: String? = null): List<Seen> =
+        if (page.isNullOrBlank()) emptyList() else synchronized(byPage) { byPage[keyOf(page, session)]?.values?.toList() ?: emptyList() }
+
+    /** The private session closed. */
+    fun forget(session: String) = synchronized(byPage) { byPage.keys.removeAll { it.startsWith(session + "\n") } }
 
     /** "Clear browsing data": the addresses are browsing data too. */
     fun clear() = synchronized(byPage) { byPage.clear() }

@@ -11,12 +11,13 @@ export interface HeaderTarget {
   referer?: string | null;
   /** The browser's own request carried no Referer (a typed address): send none, so a hotlink check sees what it saw. */
   noReferer?: boolean;
-  /**
-   * From a private tab. Its own cookies live in a profile the app doesn't read (or, on a phone without profiles, in one jar
-   * with everything else), so the request goes without any: the reader only ever sees the normal session. Required, so a
-   * new kind of save has to say which it is.
-   */
+  /** From a private tab: the normal session never goes with it. Required, so a new kind of save has to say which it is. */
   isPrivate: boolean;
+  /**
+   * The private session its page belonged to. Its own cookies go along while that session is open. Without one, or once it
+   * closed, a private request goes without any.
+   */
+  session?: string | null;
 }
 
 /** Cookies for a host, and where a browser would send them. See `DownloadOptions.headers.Cookies`. */
@@ -55,9 +56,10 @@ function isSameLink(a: string, b: string): boolean {
 type CookieReader = (url: string) => Promise<string | null | undefined>;
 /**
  * The browser's cookies for some addresses, each with its scope, and the plain header of the first address. Null: this
- * WebView can't tell. `page` adds the hosts the browser loaded media from while it showed that page.
+ * WebView can't tell. `page` adds the hosts the browser loaded media from while it showed that page. `session` reads the jar
+ * of that private session instead.
  */
-export type JarReader = (urls: string[], page?: string) => Promise<{ cookie: string; cookies: HostCookie[] } | null | undefined>;
+export type JarReader = (urls: string[], page?: string, session?: string) => Promise<{ cookie: string; cookies: HostCookie[] } | null | undefined>;
 type HeaderOptions = { stream?: boolean; isStale?: () => boolean; jarFor?: JarReader };
 
 /**
@@ -78,16 +80,19 @@ export function buildDownloadHeaders(t: HeaderTarget, cookieFor: CookieReader, o
 export function buildDownloadHeaders(t: HeaderTarget, cookieFor: CookieReader, opts: HeaderOptions): Promise<HeaderMap | null>;
 export async function buildDownloadHeaders(
   t: HeaderTarget,
-  readJar: CookieReader,
+  cookieFor: CookieReader,
   opts: HeaderOptions = {},
 ): Promise<HeaderMap | null> {
   if (opts.isStale?.()) return null;
   const headers: HeaderMap = {};
-  const cookieFor: CookieReader = t.isPrivate ? async () => null : readJar;
   // Include the request's own referer host (for example an embedded player iframe) alongside url and pageUrl.
   const asked = [t.url, t.referer, t.pageUrl].filter((u): u is string => !!u);
   // A stream's pieces and keys can lie on hosts its playlist's address says nothing about.
-  const jar = t.isPrivate ? null : await opts.jarFor?.(asked, opts.stream ? t.pageUrl : undefined);
+  const page = opts.stream ? t.pageUrl : undefined;
+  // Something private never falls through to `cookieFor`: that is the normal session's.
+  const jar = t.isPrivate
+    ? ((t.session ? await opts.jarFor?.(asked, page, t.session) : null) ?? { cookie: '', cookies: [] })
+    : await opts.jarFor?.(asked, page);
   if (opts.isStale?.()) return null;
   const cookie = jar ? jar.cookie : await cookieFor(t.url);
   if (opts.isStale?.()) return null;

@@ -8,7 +8,7 @@ import { mediaName } from './defaultName';
 import { pageUrlOption } from './pageUrlOption';
 
 export interface StartDeps {
-  headersFor: (t: { url: string; pageUrl: string; userAgent: string; referer?: string | null; noReferer?: boolean; isPrivate: boolean }) => Promise<NonNullable<DownloadOptions['headers']>>;
+  headersFor: (t: { url: string; pageUrl: string; userAgent: string; referer?: string | null; noReferer?: boolean; isPrivate: boolean; session?: string | null }) => Promise<NonNullable<DownloadOptions['headers']>>;
   probeUrl: (url: string, options?: DownloadOptions) => Promise<({ ok: true } & UrlProbe) | { ok: false; code: string; debugMessage: string; httpStatus?: number | null }>;
   startDownload: (url: string, options?: DownloadOptions) => Promise<EngineResult<{ id: string }>>;
 }
@@ -19,7 +19,7 @@ const CHECK_TIMED_OUT = 'That took too long. Try again.';
 
 export async function startFound(
   deps: StartDeps,
-  t: { url: string; pageUrl: string; userAgent: string; referer?: string | null; noReferer?: boolean; isPrivate?: boolean },
+  t: { url: string; pageUrl: string; userAgent: string; referer?: string | null; noReferer?: boolean; isPrivate?: boolean; session?: string | null; /** The download must not remember its page. */ noPage?: boolean },
   extra: Pick<DownloadOptions, 'name' | 'sort' | 'category' | 'folder' | 'stats' | 'paused' | 'queued' | 'allowLan' | 'origin'> = {},
   suggestName?: (probe: UrlProbe) => string | undefined,
   /** Set for a file whose type is already known: a check that only timed out adds it, under this name or the engine's. */
@@ -35,7 +35,7 @@ export async function startFound(
   const original = suggested || (probe.ok ? probe.name : '');
   const name = original && mediaName(original, probe.ok ? probe.contentType : undefined);
   const res = await deps.startDownload(t.url, {
-    headers, ...(t.isPrivate ? {} : pageUrlOption(t.pageUrl)), ...extra,
+    headers, ...(t.isPrivate || t.noPage ? {} : pageUrlOption(t.pageUrl)), ...extra,
     ...(name && (suggested || name !== original) ? { name } : {}),
   });
   return res.ok ? { ok: true, id: res.id } : { ok: false, code: res.code, debugMessage: res.debugMessage };

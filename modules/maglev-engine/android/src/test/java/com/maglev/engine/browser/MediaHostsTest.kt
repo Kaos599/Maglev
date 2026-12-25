@@ -28,6 +28,18 @@ class MediaHostsTest {
         assertEquals(listOf(MediaHosts.Seen("https://cdn.other.test/2.ts", false)), MediaHosts.seenOn(page))
     }
 
+    @Test fun aPrivateSessionKeepsItsOwnListAndForgetsItWhenItCloses() {
+        MediaHosts.note(page, "https://cdn.site.test/1.ts")
+        MediaHosts.note(page, "https://private.site.test/1.ts", session = "marker-1")
+        MediaHosts.note(page, "https://later.site.test/1.ts", session = "marker-10")
+        assertEquals(listOf("https://cdn.site.test/1.ts"), MediaHosts.seenOn(page).map { it.url })
+        assertEquals(listOf("https://private.site.test/1.ts"), MediaHosts.seenOn(page, "marker-1").map { it.url })
+        MediaHosts.forget("marker-1")
+        assertTrue(MediaHosts.seenOn(page, "marker-1").isEmpty())
+        assertEquals(1, MediaHosts.seenOn(page, "marker-10").size)
+        assertEquals(1, MediaHosts.seenOn(page).size)
+    }
+
     @Test fun aLongListForgetsTheHostNotUsedForLongest() {
         for (n in 1..8) MediaHosts.note(page, "https://h$n.test/1.ts")
         MediaHosts.note(page, "https://h1.test/2.ts")
