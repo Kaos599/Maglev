@@ -83,16 +83,152 @@ pub fn file_refused(path: &Path) -> bool {
         && path.is_file()
 }
 
-/// Which stay of its card a folder is in, or `None` when it is on no card: the card's drive, and when a card last came or
-/// went beside it. A look at files counts only when this is the same before and after it.
+/// Which stay of its card a folder is in, or `None` when it is on no card. A look at files counts only when this is the
+/// same before and after it. Valid as long as Maglev runs.
+///
+/// It is the device number of the card's own file system and the number of the watch on its root (`mounts`). The device
+/// number alone is not enough: the next stay can get the same one. But the kernel ends the watch as it takes a file system
+/// down, before the number is free again, so another drive changes neither and a new stay changes one of them.
+///
+/// Where the root can't be watched, it is the device number and when any drive last came or went. That never misses a
+/// stay, but then another drive counts as this card: its files are read again, and one with no checked piece can be asked
+/// about.
 pub type Stay = Option<(u64, i64, i64)>;
 
 pub fn stay_of(folder: &Path) -> Stay {
     use std::os::unix::fs::MetadataExt;
     let root = crate::http_dl::rules::card_root(folder)?;
+    if let Some((drive, watch)) = mounts::watched(&root) {
+        return Some((drive, watch, -1));
+    }
     let drive = std::fs::metadata(&root).map(|m| m.dev()).unwrap_or(0);
-    let beside = root.parent().and_then(|p| std::fs::metadata(p).ok());
-    Some((drive, beside.as_ref().map_or(0, |m| m.mtime()), beside.as_ref().map_or(0, |m| m.mtime_nsec())))
+    let (secs, nanos) = beside(&root).unwrap_or_default();
+    Some((drive, secs, nanos))
+}
+
+/// The date of the folder that holds the drives, which changes when one comes or goes.
+fn beside(root: &Path) -> Option<(i64, i64)> {
+    use std::os::unix::fs::MetadataExt;
+    let m = std::fs::metadata(root.parent()?).ok()?;
+    Some((m.mtime(), m.mtime_nsec()))
+}
+
+/// When a drive last came or went, in milliseconds: after a card's new stay, that stay began then or before.
+pub fn drives_changed_ms(folder: &Path) -> Option<i64> {
+    beside(&crate::http_dl::rules::card_root(folder)?).map(|(secs, nanos)| secs * 1000 + nanos / 1_000_000)
+}
+
+/// Watches on the roots of cards. A watch holds no file open, so Android doesn't end Maglev for it when a card goes.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+mod mounts {
+    use std::collections::HashMap;
+    use std::ffi::CString;
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::fs::MetadataExt;
+    use std::path::{Path, PathBuf};
+
+    use parking_lot::Mutex;
+
+    #[derive(Default)]
+    struct Card {
+        /// The live watch and the device it was put on.
+        watch: Option<(i32, u64)>,
+        /// How many watches this root has had. A new one is a new stay, as nobody looked in between.
+        placed: i64,
+    }
+
+    struct Watches {
+        fd: OwnedFd,
+        cards: HashMap<PathBuf, Card>,
+    }
+
+    static WATCHES: Mutex<Option<Watches>> = Mutex::new(None);
+
+    /// The device of the card's root and the number of its watch. With the card out the device is 0. `None` when the root
+    /// is there and can't be watched.
+    pub fn watched(root: &Path) -> Option<(u64, i64)> {
+        let mut all = WATCHES.lock();
+        if all.is_none() {
+            // SAFETY: the call takes no pointer. A descriptor it returns belongs to nobody else.
+            let fd = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
+            if fd < 0 {
+                return None;
+            }
+            // SAFETY: `fd` is open and owned here only.
+            *all = Some(Watches { fd: unsafe { OwnedFd::from_raw_fd(fd) }, cards: HashMap::new() });
+        }
+        all.as_mut()?.look(root)
+    }
+
+    impl Watches {
+        fn look(&mut self, root: &Path) -> Option<(u64, i64)> {
+            self.drop_ended();
+            let fd = self.fd.as_raw_fd();
+            let card = self.cards.entry(root.to_path_buf()).or_default();
+            let device = || std::fs::metadata(root).map(|m| m.dev()).unwrap_or(0);
+            let now = device();
+            // Another file system lies over the one that is watched, or the card is out.
+            if let Some((watch, _)) = card.watch.filter(|(_, on)| *on != now) {
+                forget(fd, watch);
+                card.watch = None;
+            }
+            if now == 0 {
+                return Some((0, card.placed));
+            }
+            if card.watch.is_none() {
+                let path = CString::new(root.as_os_str().as_bytes()).ok()?;
+                let what = libc::IN_MOVE_SELF | libc::IN_DELETE_SELF | libc::IN_ONLYDIR;
+                // SAFETY: `path` ends in a zero byte and lives through the call.
+                let watch = unsafe { libc::inotify_add_watch(fd, path.as_ptr(), what) };
+                if watch < 0 {
+                    return None;
+                }
+                card.placed += 1;
+                // Read again: the watch may be on a card that came since. A card that goes now ends the watch.
+                card.watch = Some((watch, device()));
+            }
+            card.watch.map(|(_, on)| (on, card.placed))
+        }
+
+        /// Forgets the watches whose file system or folder has gone.
+        fn drop_ended(&mut self) {
+            const HEAD: usize = std::mem::size_of::<libc::inotify_event>();
+            let mut buf = [0u8; 4096];
+            loop {
+                // SAFETY: the kernel writes at most `buf.len()` bytes into `buf`.
+                let read = unsafe { libc::read(self.fd.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len()) };
+                let Some(read) = usize::try_from(read).ok().filter(|n| *n >= HEAD) else { return };
+                let mut at = 0;
+                while at + HEAD <= read {
+                    // SAFETY: `HEAD` bytes from `at` are inside what was read, and any bytes make a valid event.
+                    let event = unsafe { std::ptr::read_unaligned(buf.as_ptr().add(at).cast::<libc::inotify_event>()) };
+                    at += HEAD + event.len as usize;
+                    // Every event asked for ends a watch. -1 says that some were lost.
+                    for card in self.cards.values_mut() {
+                        if card.watch.is_some_and(|(watch, _)| watch == event.wd || event.wd == -1) {
+                            if let Some((watch, _)) = card.watch.take() {
+                                forget(self.fd.as_raw_fd(), watch);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Fails when the kernel has ended the watch itself, which is as good.
+    fn forget(fd: i32, watch: i32) {
+        // SAFETY: the call takes no pointer.
+        unsafe { libc::inotify_rm_watch(fd, watch as _) };
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+mod mounts {
+    pub fn watched(_: &std::path::Path) -> Option<(u64, i64)> {
+        None
+    }
 }
 
 /// How long `must_wait_lately` keeps an answer. Each try is a file that Android's media library sees.
