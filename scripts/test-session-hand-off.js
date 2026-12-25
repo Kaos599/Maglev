@@ -440,7 +440,7 @@ async function main() {
   const queue = read(KT + 'videosites/PlaylistQueue.kt');
   check('so does a batch', /"NOT_A_FILE", "LINK_REFUSED", "SITE_CHECK" ->/.test(queue));
   check('a batch from a private tab marks its downloads', /fun batchExtra[\s\S]{0,700}if \(q\.optBoolean\("noSession", false\)\) put\("privateTab", true\)/.test(queue));
-  check('and so does Add a link: a page behind a check is still read for a video', /code === 'NOT_A_FILE' \|\| code === 'LINK_REFUSED' \|\| code === 'SITE_CHECK'/.test(read('app/add-download.tsx')));
+  check('and so does Add a link: a page behind a check is still read for a video', (await import('../utils/readerSites.ts')).afterCheck({ ok: false, code: 'SITE_CHECK' }, false) === 'page' && /afterCheck\(res, mayBePage\)/.test(read('app/add-download.tsx')));
 
   console.log('wiring');
   const br = read('app/browser.tsx');

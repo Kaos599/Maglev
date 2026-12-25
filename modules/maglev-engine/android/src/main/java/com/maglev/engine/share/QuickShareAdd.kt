@@ -9,6 +9,7 @@ import com.maglev.engine.service.BackgroundStart
 import com.maglev.engine.service.MaglevTorrentService
 import com.maglev.engine.storage.Admission
 import com.maglev.engine.util.Json
+import com.maglev.engine.videosites.ReaderSites
 import java.io.File
 
 /**
@@ -173,6 +174,11 @@ object QuickShareAdd {
         /** Any other failure: another HTTP status, no network, a blocked request, or the engine's own timeout. */
         object Failed : Answer()
         /**
+         * A link that may be a page of a site the reader knows ([ReaderSites]), where the server gave an error, no answer,
+         * or JSON or a script. It gets a quiet read; [instead] stands when the page holds nothing.
+         */
+        data class Unclear(val instead: Answer) : Answer()
+        /**
          * A Google Drive, MediaFire or OneDrive share link the engine read and found no file behind: one of the `SHARE_*`
          * codes (http_dl/share_link.rs) with the engine's own words, which the card shows as Add a link does.
          */
@@ -198,10 +204,15 @@ object QuickShareAdd {
      * It never carries the browser's sign-in: the card opens from a share any app can send, and a request with the
      * user's cookies must only follow the user's own tap.
      */
-    fun askServer(url: String, timeoutMs: Long): Answer {
+    fun askServer(url: String, timeoutMs: Long, mayBePage: Boolean): Answer {
         if (url.isEmpty() || timeoutMs <= 0) return Answer.Failed
-        return answerFor(url, EngineHost.probeUrl(url, emptyMap(), timeoutMs))
+        val probe = EngineHost.probeUrl(url, emptyMap(), timeoutMs)
+        return unclear(answerFor(url, probe), probe, mayBePage)
     }
+
+    /** [answer], or [Answer.Unclear] around it when [ReaderSites.afterCheck] says the page is read before it stands. */
+    internal fun unclear(answer: Answer, probe: Map<String, Any?>, mayBePage: Boolean): Answer =
+        if ((answer is Answer.File || answer == Answer.Failed) && ReaderSites.afterCheck(probe, mayBePage) == ReaderSites.Then.PAGE) Answer.Unclear(answer) else answer
 
     /** [answerOf], with a refusal of a link whose own date has passed told apart. */
     private fun answerFor(url: String, probe: Map<String, Any?>): Answer =

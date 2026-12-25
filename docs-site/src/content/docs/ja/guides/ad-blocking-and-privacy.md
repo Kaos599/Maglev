@@ -11,7 +11,7 @@ Maglevのブラウザは、Braveのブロックエンジン（adblock-rust）と
 
 広告ブロックはデフォルトでオンです。**Settings → Browser → Filter lists**を開くと、何がオンになっているか確認できます：
 
-- EasyList、EasyPrivacy、uBlock Originのフィルター、badware対策、unbreak修正、Maglev修正、HaGeZiのトラッカー／テレメトリリストなどの**Built in**リスト。
+- EasyList、EasyPrivacy、uBlock Originのフィルター、badware対策、unbreak修正、Maglev修正などの**Built in**リスト。
 - **Malware**、**Multipurpose**、**Annoyances**、**Regions**のグループ。オンにしたリストはその時点でスマホにダウンロードされます。
 - 自分で見つけたリストを追加する**Add list address**と、すべてを更新する**Update now**。
 

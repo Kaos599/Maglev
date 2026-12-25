@@ -1,7 +1,7 @@
 //! uBlock Origin's list pre-parser, for Android Chromium.
 //!
 //! uBO's lists wrap rules for one platform in `!#if <condition>` ... `!#else` ... `!#endif` blocks, and
-//! adblock-rust has no pre-parser of its own (0.13.6 reads these lines as comments and keeps every rule
+//! adblock-rust has no pre-parser of its own (it reads these lines as comments and keeps every rule
 //! between them). So a block for Firefox or for uBO Lite would be applied on a phone. This evaluates the
 //! conditions the way uBO does on Chromium for Android and drops the lines whose condition is false.
 //!

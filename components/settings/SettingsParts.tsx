@@ -6,6 +6,7 @@ import { SETTINGS_INDEX } from '../../utils/settingsIndex';
 import { FocusAnchor, SettingsFocusProvider, rowKey } from './settingsFocus';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
+import { perTheme } from '../../constants/perTheme';
 import { Button, ButtonPair, Chip, Screen, SectionHeader, Sheet, TextField } from '../ui';
 import type { TextFieldRef } from '../ui/TextField';
 import { useKeyboardPad } from '../ui/useKeyboardPad';
@@ -252,7 +253,7 @@ export function friendlyPath(path: string): string {
 
 export { BYTES_PER_MB, formatLimit } from '../../utils/speedLimits';
 
-const makeStyles = (c: ThemeColors) =>
+const makeStyles = perTheme((c: ThemeColors) =>
   StyleSheet.create({
     card: {
       backgroundColor: c.surface,
@@ -268,4 +269,5 @@ const makeStyles = (c: ThemeColors) =>
     chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
     unit: { ...type.mono, fontSize: type.size.md, color: c.textMuted, paddingHorizontal: spacing.md },
     sheetActions: { marginTop: spacing.lg },
-  });
+  }),
+);

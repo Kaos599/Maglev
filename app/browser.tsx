@@ -61,6 +61,7 @@ import { useSessionHandOff } from '../components/browser/useSessionHandOff';
 import { opensUp } from '../utils/browser/sessionHandOff';
 import { SessionStrip, SessionTray } from '../components/browser/SessionBar';
 import { SignInBar } from '../components/browser/SignInBar';
+import { PasswordDock } from '../components/passwords/PasswordDock';
 import { afterSheetCloses } from '../components/browser/FloatingSheet';
 import { HistorySuggestions } from '../components/browser/HistorySuggestions';
 import { StartPage } from '../components/browser/StartPage';
@@ -101,10 +102,10 @@ import { beforeSiteChoice, endPrivateSiteChoices, keepHosts, privateSession } fr
 import { clearNormalSite, clearPrivateSite } from '../utils/browser/privateHosts';
 import { buildMediaMenu, hasMenu, parseMediaHit, type MediaHit } from '../utils/browser/mediaHit';
 import { flushTabs, recordVisit } from '../utils/history';
-import { isEmbeddedVideoPage, isReadableSiteUrl, isVideoPageUrl, videoSiteName } from '../utils/videoSites';
+import { isEmbeddedVideoPage, isPostLink, isReadableSiteUrl, isVideoPageUrl, videoSiteName } from '../utils/videoSites';
 import { activeGroup, activeTab, backTarget, getGroup, getTab, groupTabs, isBlank, liveTabs, nextGroupColor, swipeStrip, switcherEntries, type GroupMeta } from '../utils/browser/tabs';
 import * as popupsApi from '../utils/browser/popups';
-import { cookieSiteCovers, redirectSiteKey, setRedirectBlock } from '../utils/browser/siteRules';
+import { cookieSiteCovers, redirectSiteKey, setRedirectBlock, siteBlocking } from '../utils/browser/siteRules';
 import { clearSignedInBack, noteSignedInBack } from '../utils/signIn';
 import { appendBlockedRedirect, type BlockedRedirect } from '../utils/browser/blockedRedirects';
 import { redirectPair } from '../utils/browser/redirects';
@@ -132,6 +133,7 @@ import { hostOf, isAllowedHost, noticeAllowed, siteKey, toBrowserUrl, toggleAllo
 import { useLinkParams } from '../utils/useLinkParams';
 import { recordPopupBlockStored } from '../utils/browser/popupLog';
 import { browserSettingsCopy } from '../constants/browserSettingsCopy';
+import { passwordCopy } from '../constants/passwordCopy';
 /**
  * A gesture-handler press that a screen reader can make too: its double tap sends no touch, and inside the bar's own
  * gestures the press then never fires. The activate action runs the same onPress.
@@ -358,7 +360,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   // "Blocking on this site" and "Allow cookies from other sites" take effect with one reload when Site settings closes,
   // so several switches can be changed in one visit to the sheet. By then the new list has reached the view, so the
   // reload runs with the new switch. It also ends a "Reload without blocking" visit: the switch now says what you want.
-  const reloadAfterSiteSwitch = useRef<{ id: string; exempt: boolean; wasAllowed: boolean; cookies: boolean } | null>(null);
+  const reloadAfterSiteSwitch = useRef<{ id: string; host: string; exempt: boolean; wasAllowed: boolean; cookies: boolean } | null>(null);
 
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
@@ -450,7 +452,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     if (!onVideoPage || list.some((f) => f.kind === 'video')) return list;
     const id = `page-video:${scanUrl}`;
     if (dismissed.has(id)) return list;
-    const own: FoundItem = { id, url: scanUrl, kind: 'video', mime: null, ext: null, name: scanTitle || 'Video on this page', size: null, width: null, height: null, source: 'page', stream: null, pageUrl: scanUrl, pageTitle: scanTitle };
+    const own: FoundItem = { id, url: scanUrl, kind: 'video', mime: null, ext: null, name: scanTitle || (isPostLink(scanUrl) ? 'Media in this post' : 'Video on this page'), size: null, width: null, height: null, source: 'page', stream: null, pageUrl: scanUrl, pageTitle: scanTitle };
     return [own, ...list];
   }, [foundAll, allImages, dismissed, scanUrl, scanTitle]);
   // The one count of found files: what the Found list shows by default (Hide small files applied with what the rows
@@ -1171,6 +1173,8 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
           newDocument = true;
           d.lastUrl = e.url;
           d.notes.clear();
+          d.passwordFill = undefined;
+          d.passwordCharge = undefined;
           d.hint = 'idle';
           // A reload can replace every item without changing the address.
           d.found = pruneToPage(d.found, e.url, previousId, e.documentId);
@@ -1236,6 +1240,8 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         d.files = newFilesView(d.allImages && d.files.showSmall);
         d.hint = 'idle';
       }),
+    onPasswordFill: (id, e) => patch(id, (d) => void (d.passwordFill = e.fillId ? e : undefined)),
+    onPasswordCharge: (id, e) => patch(id, (d) => void (d.passwordCharge = e)),
     onReloadState: (id, e) => {
       if (e.state === 'start' && getData(id).blockedRedirects?.length) {
         patch(id, (d) => { d.blockedRedirects = undefined; });
@@ -1661,6 +1667,12 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   };
 
   const pageHost = page ? hostOf(page.url) : tab?.url ? hostOf(tab.url) : '';
+  // The page moved to another site while Site settings is open: that load follows the flipped switches, and so does the
+  // next one of the site it left, so the note about the page before says nothing any more.
+  useEffect(() => {
+    const noted = reloadAfterSiteSwitch.current;
+    if (noted?.id === activeId && noted.host !== pageHost) reloadAfterSiteSwitch.current = null;
+  }, [activeId, pageHost]);
   const idleText = page?.url || tab?.url ? pageHost : '';
   const allowedHere = isAllowedHost(prefs.allowAdsHosts, pageHost);
   const cookieSites = (id: string) => crossSiteHosts(id, getBrowserPrefs().privateBrowsing && !signInForTab(id), getBrowserPrefs().crossSiteAllowHosts);
@@ -1706,6 +1718,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
 
   // "Reload without blocking" for this visit only; the view ends it when the tab goes to another site.
   const visitExempt = !!page?.visitExempt;
+  const blockingHere = siteBlocking(allowedHere, visitExempt);
   const setVisitExempt = (on: boolean) => {
     haptic('select');
     setMenuOpen(false);
@@ -1764,7 +1777,10 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   };
 
   const noteSiteSwitch = () => {
-    reloadAfterSiteSwitch.current ??= { id: activeId, exempt: visitExempt, wasAllowed: allowedHere, cookies: cookiesAllowedIn(activeId) };
+    // The page can move to another site by itself while Site settings is open: that site's switches start a new note.
+    const noted = reloadAfterSiteSwitch.current;
+    if (noted?.id === activeId && noted.host === pageHost) return;
+    reloadAfterSiteSwitch.current = { id: activeId, host: pageHost, exempt: visitExempt, wasAllowed: allowedHere, cookies: cookiesAllowedIn(activeId) };
   };
 
   // "Allow cookies from other sites" for the page's site.
@@ -1797,6 +1813,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
 
   // The menu's Block ads: flip the site's switch, then reload once as closing Site settings does.
   const toggleAdsFromMenu = () => {
+    if (blockingHere.tap === 'visit') return setVisitExempt(false);
     toggleAds();
     closeSiteSettings();
   };
@@ -1809,11 +1826,17 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     reloadAfterSiteSwitch.current = null;
     if (!r || !applyReload) return;
     afterSheetCloses(() => {
-      const adsChanged = isAllowedHost(getBrowserPrefs().allowAdsHosts, pageHost) !== r.wasAllowed;
-      const cookiesChanged = cookiesAllowedIn(r.id) !== r.cookies;
-      if (!adsChanged && !cookiesChanged) return;
-      if (adsChanged && r.exempt) view(r.id)?.setVisitExempt(false);
-      else view(r.id)?.reload();
+      // Wait two frames so the new lists cross the React Native bridge before the reload reaches the view.
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          const adsChanged = isAllowedHost(getBrowserPrefs().allowAdsHosts, r.host) !== r.wasAllowed;
+          // A page of another site by now was loaded after the switch, so it already follows the new list.
+          const cookiesChanged = pageHost === r.host && cookiesAllowedIn(r.id) !== r.cookies;
+          if (!adsChanged && !cookiesChanged) return;
+          if (adsChanged && r.exempt) view(r.id)?.setVisitExempt(false);
+          else view(r.id)?.reload();
+        });
+      });
     });
   };
 
@@ -2203,6 +2226,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       </View>
 
       <View collapsable={false} {...behindSwitcher}>
+      {isOwner ? <PasswordDock fill={pageCovered || !hasPage ? undefined : data.passwordFill} charge={pageCovered || !hasPage ? undefined : data.passwordCharge} onLeft={() => patch(activeId, (d) => void (d.passwordCharge = undefined))} focused={focused} visible={focused && !editing && !switcherOpen} /> : null}
       {isOwner && group && tabsState ? (
         <GroupStrip
           group={group}
@@ -2316,7 +2340,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
               key: 'ads',
               icon: 'shield',
               label: pageMenuCopy.blockAds,
-              active: prefs.adBlock && !allowedHere,
+              active: prefs.adBlock && blockingHere.on,
               disabled: !(pageHost && isWebPage && prefs.adBlock),
               onPress: toggleAdsFromMenu,
             },
@@ -2421,6 +2445,14 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
           }}
         />
         <ListRow
+          icon="lock"
+          title={passwordCopy.menuRow}
+          onPress={() => {
+            setMenuOpen(false);
+            router.push('/settings/passwords' as never);
+          }}
+        />
+        <ListRow
           icon="settings"
           title={pageMenuCopy.browserSettings}
           onPress={() => {
@@ -2452,8 +2484,14 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         onAllowRedirect={prefs.privateBrowsing ? undefined : (attempt) => openRedirect(attempt, true)}
         adBlockOn={prefs.adBlock}
         adsAllowed={allowedHere}
+        visitExempt={visitExempt}
         adsBlockedCount={blocked}
         onToggleAds={toggleAds}
+        onEndVisitExempt={() => {
+          reloadAfterSiteSwitch.current = null;
+          setSiteOpen(false);
+          afterSheetCloses(() => setVisitExempt(false));
+        }}
         cookieSite={cookieSite}
         onToggleCookies={cookieSwitch ? toggleSiteCookies : undefined}
         popupMode={popupSiteMode}

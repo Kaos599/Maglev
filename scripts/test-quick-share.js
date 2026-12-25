@@ -946,8 +946,10 @@ async function main() {
   check('video card: tapping the selected Video still reaches the flow before Download or Add to queue',
     /private fun segmentView\([\s\S]*?setOnClickListener \{ onSegment\(i\) \}/.test(read(ENGINE_KT + 'share/QuickShareCard.kt')) &&
     act.includes('card?.onSegment = flow::pickType') &&
-    /pickedKind = next\.takeIf \{ it == Kind\.VIDEO \|\| it == Kind\.AUDIO \}\s*if \(next == kind\(\)\) return/.test(flow) &&
+    /pickedKind = pickedByTap\(next, phase == Phase\.VIDEO, media\)\s*if \(next == kind\(\)\) return/.test(flow) &&
     /VideoJobs\.create\(\s*app,[^\n]*queued = queued, videoOnly = videoOnly/.test(flow));
+  check('video card: "Media", tapped before anything is known, asks for no format, so a photo still downloads',
+    /internal fun pickedByTap\(tapped: Kind, read: Boolean, media: Boolean\): Kind\? =\s*tapped\.takeIf \{ it == Kind\.AUDIO \|\| \(it == Kind\.VIDEO && \(read \|\| !media\)\) \}/.test(flow));
   check('video card: Video is saved before the job starts and bypasses the mixed-post queue after reload',
     /val videoOnly = kind\(\) == Kind\.VIDEO && \(phase == Phase\.VIDEO \|\| pickedKind == Kind\.VIDEO\)/.test(flow) &&
     /if \(videoOnly\) j\.put\("videoOnly", true\)[\s\S]*?VideoWork\.save\(c, j\)/.test(jobs) &&

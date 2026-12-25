@@ -275,7 +275,7 @@ export interface QueueLike {
 
 /** Entries that ended asking for an account. They are the ones Try these with my account runs again. */
 export function needAccountCount(q: QueueLike): number {
-  return q.entries.filter((e) => e.result === 'failed' && (e.code === 'SITE_NEEDS_LOGIN' || e.code === 'SIGN_IN_MISSING')).length;
+  return q.entries.filter((e) => e.result === 'failed' && (e.code === 'SITE_NEEDS_LOGIN' || e.code === 'SITE_MAY_NEED_LOGIN' || e.code === 'SIGN_IN_MISSING')).length;
 }
 
 /**

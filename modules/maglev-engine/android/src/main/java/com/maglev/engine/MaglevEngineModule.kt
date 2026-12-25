@@ -8,6 +8,8 @@ import android.net.Uri
 import android.os.Build
 import com.maglev.engine.appicon.AppIconManager
 import com.maglev.engine.browser.filters.FilterStore
+import com.maglev.engine.browser.passwords.Passwords
+import com.maglev.engine.browser.passwords.page.PasswordPageLink
 import com.maglev.engine.browser.BrowserData
 import com.maglev.engine.browser.PrivateProfiles
 import com.maglev.engine.share.LinkSignIn
@@ -223,7 +225,7 @@ class MaglevEngineModule : Module() {
     override fun definition() = ModuleDefinition {
         Name("MaglevEngine")
 
-        Events("onTelemetry", "onTorrentCompleted", "onNotificationAction", "onStorageStatus", "onFilesLeft", "onUpdateProgress", "onUpdateResult", "onBlocksChanged", "onNetworkChanged", "onFilterStatus", "onWebViewChanged")
+        Events("onTelemetry", "onTorrentCompleted", "onNotificationAction", "onStorageStatus", "onFilesLeft", "onUpdateProgress", "onUpdateResult", "onBlocksChanged", "onNetworkChanged", "onFilterStatus", "onWebViewChanged", "onPasswordsChanged", "onPasswordOffer")
 
         // Network changes are pushed only while JS listens for them.
         OnStartObserving("onNetworkChanged") {
@@ -254,6 +256,9 @@ class MaglevEngineModule : Module() {
             WebViewSupport.settledListener = { ok -> sendEvent("onWebViewChanged", mapOf("available" to ok)) }
             WebViewSupport.warmWhenIdle()
             FilterStore.listener = { body -> sendEvent("onFilterStatus", body) }
+            Passwords.emitter = { name, body -> sendEvent(name, body) }
+            Passwords.activity = { appContext.currentActivity }
+            Passwords.pagesWork = { PasswordPageLink.supported() }
             // Not on a phone without a WebView (no browser to block for), nor with little memory: there it loads when the
             // browser first opens.
             context?.let { FilterStore.warmAtStart(it) }
@@ -264,6 +269,7 @@ class MaglevEngineModule : Module() {
             context?.let { AppIconManager.applyPending(it) }
             EngineHost.emitter = null
             FilterStore.listener = null
+            Passwords.emitter = null
             WebViewSupport.settledListener = null
             pendingPick?.resolve(mapOf("ok" to true, "cancelled" to true))
             pendingPick = null
@@ -272,6 +278,7 @@ class MaglevEngineModule : Module() {
         // "Clear history when I close Maglev": only when the activity is really finishing, not on a rotation.
         OnActivityDestroys {
             val a = appContext.currentActivity
+            Passwords.activityDestroyed(finishing = a != null && a.isFinishing)
             if (a != null && a.isFinishing) {
                 context?.let { HistoryWipe.wipeIfArmed(it) }
                 // Maglev is closing; drop the slept tabs' page states saved so far.
@@ -281,13 +288,17 @@ class MaglevEngineModule : Module() {
 
         OnActivityEntersForeground {
             AppUpdater.inForeground = true
+            Passwords.front(true)
             EngineHost.onForeground()
+            FilterStore.onScreen()
         }
 
         // The launcher icon switch waits until the app is out of sight.
         OnActivityEntersBackground {
             AppUpdater.inForeground = false
+            Passwords.front(false)
             EngineHost.onBackground()
+            FilterStore.leftScreen()
             context?.let { AppIconManager.applyPending(it) }
         }
 
@@ -308,6 +319,10 @@ class MaglevEngineModule : Module() {
         subtitleFunctions()
         browserDataFunctions()
         browserViewFunctions()
+        // After the browser view: the first view registered is the module's default one.
+        passwordBoxFunctions { appContext.currentActivity }
+        passwordListFunctions { context }
+        passwordUseFunctions { context }
         updateFunctions()
         boostFunctions()
         governanceFunctions()
@@ -687,6 +702,7 @@ class MaglevEngineModule : Module() {
 
         OnActivityResult { _, payload ->
             if (payload.requestCode == REQ_PICK_FOLDER) handlePickResult(payload.resultCode, payload.data)
+            else Passwords.answered(payload.requestCode, payload.resultCode)
         }
     }
 
@@ -814,6 +830,9 @@ class MaglevEngineModule : Module() {
         // False when this phone has no working WebView (Chrome and Android System WebView both off or broken): the
         // browser, browser sign-in and the Cloudflare check are hidden. Sync, so a screen can decide before it renders.
         Function("webViewAvailable") { WebViewSupport.available(context) }
+
+        // Whether this is a phone where work ahead of time costs too much memory (WebViewSupport.lowMemory).
+        Function("lowMemory") { context?.let { WebViewSupport.lowMemory(it) } ?: false }
 
         // Asks the WebView again on the main thread, even after a kept load failure, so turning the WebView's app back
         // on and returning to Maglev brings the browser back without closing the app. Resolves the fresh answer.
@@ -1059,7 +1078,7 @@ class MaglevEngineModule : Module() {
     /** The browser view. */
     private fun ModuleDefinitionBuilder.browserViewFunctions() {
         View(MaglevBrowserView::class) {
-            Events("onPage", "onFound", "onPlayingMedia", "onBlockedCount", "onHttpAuth", "onDownloadRequest", "onMagnet", "onRefused", "onCrashed", "onPageNote",
+            Events("onPage", "onFound", "onPlayingMedia", "onBlockedCount", "onHttpAuth", "onPasswordFill", "onPasswordCharge", "onDownloadRequest", "onMagnet", "onRefused", "onCrashed", "onPageNote",
                 "onNewWindow", "onPopupRequest", "onPopupBlocked", "onLongPress", "onFindResult", "onMediaHit",
                 "onReloadState", "onBlockedPage", "onLoadError", "onNoWebView")
 
@@ -1092,8 +1111,11 @@ class MaglevEngineModule : Module() {
             Prop("darkPages") { view: MaglevBrowserView, value: Boolean -> view.setDarkPages(value) }
             Prop("mediaHitScript") { view: MaglevBrowserView, value: String -> view.setMediaHitScript(value) }
 
-            AsyncFunction("answerHttpAuth") { view: MaglevBrowserView, id: Int, username: String?, password: String, promise: Promise ->
-                view.answerHttpAuth(id, username, password, promise)
+            AsyncFunction("answerHttpAuth") { view: MaglevBrowserView, id: Int, username: String?, password: String, save: Boolean, promise: Promise ->
+                view.answerHttpAuth(id, username, password, save, promise)
+            }
+            AsyncFunction("answerHttpAuthSaved") { view: MaglevBrowserView, id: Int, entryId: String, promise: Promise ->
+                view.answerHttpAuthSaved(id, entryId, promise)
             }
             AsyncFunction("goBack") { view: MaglevBrowserView -> view.goBack() }
             AsyncFunction("goForward") { view: MaglevBrowserView -> view.goForward() }
@@ -1166,6 +1188,7 @@ class MaglevEngineModule : Module() {
                         linkedMapOf<String, Any?>(
                             "state" to "idle", "downloading" to false, "mobileBps" to 0.0, "usedBytes" to 0.0,
                             "limitBytes" to 0.0, "period" to "day", "mobileConnections" to 0.0,
+                            "hotTempC" to null,
                         )
                     },
                 )

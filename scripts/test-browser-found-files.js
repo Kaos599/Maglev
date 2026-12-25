@@ -760,8 +760,10 @@ async function main() {
         && /WEB_MESSAGE_LISTENER/.test(viewKt) && /addWebMessageListener\(w, StreamSniff\.PAGE_OBJECT, rules\)/.test(viewKt)
         && /addDocumentStartJavaScript\(w, StreamSniff\.PAGE_SCRIPT, rules\)/.test(viewKt));
     check('leaving private mode cannot grant an old child a scan until a fresh public navigation',
-      viewKt.includes('if (value) privateDocument = true') &&
-      /pageCommitted = false\s+privateDocument = privateMode/.test(viewKt) &&
+      // The page counts as private from the change until the next page start: PageState's steps, run by PageStateTest.
+      /private val privateDocument: Boolean get\(\) = pageState\.privatePage/.test(viewKt) &&
+      /pageState = pageState\.privateChanged\(value\)\s+syncInspections\(\)/.test(viewKt) &&
+      /pageCommitted = false[\s\S]{0,600}?pageState = pageState\.starts\(pageHost, url, privateMode\)/.test(viewKt) &&
       /legacySniff && sniffers\[reply\] == false && active && mediaInspection && !privateMode && !privateDocument/.test(viewKt));
     const mediaLogs = viewKt.split('\n').filter(line => line.includes('Log.i("MaglevMedia"'));
     check('PR reports identify the source and stream type without logging even a partial playback URL',

@@ -12,11 +12,12 @@ import { snapchatCopy } from '../constants/copy.ts';
  * Hosts whose links can be video pages, not files. A subdomain counts (m.youtube.com, www.instagram.com). The list is
  * constants/videoHosts.json, shared with Kotlin; the longest name is tried first so clips.twitch.tv beats twitch.tv.
  */
-const RULES = [...VIDEO_HOST_RULES].sort((a, b) => b.host.length - a.host.length);
-export const VIDEO_SITE_HOSTS: readonly string[] = VIDEO_HOST_RULES.map((h) => h.host);
-const PAGE_PATHS: Record<string, RegExp> = Object.fromEntries(VIDEO_HOST_RULES.map((h) => [h.host, new RegExp(h.path)]));
-const PAGE_QUERIES: Record<string, RegExp> = Object.fromEntries(VIDEO_HOST_RULES.filter((h) => h.query).map((h) => [h.host, new RegExp(h.query as string)]));
-const LIST_PATHS: Record<string, RegExp> = Object.fromEntries(VIDEO_HOST_RULES.filter((h) => h.list).map((h) => [h.host, new RegExp(h.list as string)]));
+const ALL_HOSTS = VIDEO_HOST_RULES.flatMap((h) => [h, ...(h.also ?? []).map((host) => ({ ...h, host }))]);
+const RULES = [...ALL_HOSTS].sort((a, b) => b.host.length - a.host.length);
+export const VIDEO_SITE_HOSTS: readonly string[] = ALL_HOSTS.map((h) => h.host);
+const PAGE_PATHS: Record<string, RegExp> = Object.fromEntries(ALL_HOSTS.map((h) => [h.host, new RegExp(h.path)]));
+const PAGE_QUERIES: Record<string, RegExp> = Object.fromEntries(ALL_HOSTS.filter((h) => h.query).map((h) => [h.host, new RegExp(h.query as string)]));
+const LIST_PATHS: Record<string, RegExp> = Object.fromEntries(ALL_HOSTS.filter((h) => h.list).map((h) => [h.host, new RegExp(h.list as string)]));
 
 /** Most heights offered. */
 export const MAX_QUALITIES = 8;
@@ -306,12 +307,13 @@ export type VideoSiteErrorCode =
   | 'PLAYLIST_EMPTY' | 'READ_TIMEOUT' | 'LAN_ADDRESS' | 'SITE_SNAPCHAT_DOWN' | 'SITE_SNAPCHAT_STORY'
   | 'SITE_SIGN_IN_REFUSED' | 'SITE_BLOCKED_WITH_SIGN_IN' | 'SITE_RATE_LIMITED' | 'SIGN_IN_PRIVATE'
   | 'SIGN_IN_BROWSER_UNSUPPORTED' | 'SIGN_IN_MISSING' | 'SIGN_IN_FILE_UNREADABLE' | 'SIGN_IN_UNAVAILABLE' | 'NETWORK'
-  | 'SITE_RESTORE_PENDING' | 'SITE_READER_FAILED' | 'SITE_JS_ENGINE_FAILED' | 'SITE_BLOCKS_READER';
+  | 'SITE_RESTORE_PENDING' | 'SITE_READER_FAILED' | 'SITE_JS_ENGINE_FAILED' | 'SITE_BLOCKS_READER'
+  | 'SITE_MAY_NEED_LOGIN' | 'SITE_PHOTOS_REFUSED';
 
 /** The codes that mean "your account": the error block, the card and the notification take their rules from this list. */
 export const SIGN_IN_ERROR_CODES: readonly VideoSiteErrorCode[] = [
   'SITE_NEEDS_LOGIN', 'SITE_SIGN_IN_REFUSED', 'SITE_BLOCKED_WITH_SIGN_IN', 'SITE_RATE_LIMITED', 'SIGN_IN_PRIVATE',
-  'SIGN_IN_BROWSER_UNSUPPORTED', 'SIGN_IN_MISSING', 'SIGN_IN_FILE_UNREADABLE', 'SIGN_IN_UNAVAILABLE',
+  'SIGN_IN_BROWSER_UNSUPPORTED', 'SIGN_IN_MISSING', 'SIGN_IN_FILE_UNREADABLE', 'SIGN_IN_UNAVAILABLE', 'SITE_MAY_NEED_LOGIN',
 ];
 
 /** What a failed read says beside its code (`EngineResult.details`, a failed job's or queue entry's `site` and `source`). */
@@ -326,11 +328,11 @@ export interface VideoSiteErrorDetails {
  * and `videoSiteErrorMessage` puts the site in.
  */
 export const VIDEO_SITE_MESSAGES: Record<VideoSiteErrorCode, string> = {
-  SITE_NOT_SUPPORTED: "No video Maglev can read here. Open it in Maglev's browser to find the video.",
+  SITE_NOT_SUPPORTED: "No media Maglev can save here. Open it in Maglev's browser to look there.",
   SITE_NEEDS_LOGIN: 'This site only shows this video to people who are signed in.',
   SITE_FAILED: "Couldn't read this video. Try again.",
-  /** The page has no video (a picture or text post). Nothing to retry; Maglev's browser can still show the post. */
-  SITE_NO_VIDEO: "There's no video in this post. Open it in Maglev's browser to see it.",
+  /** The page has nothing to save (a text post). Nothing to retry; Maglev's browser can still show the post. */
+  SITE_NO_VIDEO: "There's no media Maglev can save here. Open it in Maglev's browser to see it.",
   /** The page lists video, but none of it is a file Maglev can save. The browser may still find one. */
   SITE_NO_FORMAT: "The site offers it in a way Maglev can't save yet. Open it in Maglev's browser to look for another copy.",
   VIDEO_SITES_UNAVAILABLE: "Video sites aren't available in this build.",
@@ -340,15 +342,15 @@ export const VIDEO_SITE_MESSAGES: Record<VideoSiteErrorCode, string> = {
    */
   VIDEO_SITES_OUTDATED:
     'Video support still runs the version that came with the app, and sites refuse it. Maglev gets the new one by itself on Wi-Fi, or tap Update now.',
-  /** Only HLS or DASH pieces: the browser's Find videos can save the stream. */
-  SITE_STREAM_ONLY: "This site sends the video in small pieces. Open it in Maglev's browser, play it, then tap the video in Find videos.",
+  /** Only HLS or DASH pieces: the browser's Found list can save the stream. */
+  SITE_STREAM_ONLY: "This site sends the video in small pieces. Open it in Maglev's browser, play it, then tap the video in Found.",
   SITE_PROTECTED: "The site locks this video, so Maglev can't save it.",
   SITE_UNAVAILABLE: 'It may be private, removed or blocked where you are.',
   SITE_UPCOMING: "Try again once it's out.",
   STREAM_LIVE: 'Maglev can save it once the stream has ended.',
   PLAYLIST_EMPTY: "It's empty, or every video in it is private or removed.",
   READ_TIMEOUT: "The site didn't answer in time. Try again.",
-  LAN_ADDRESS: "Maglev doesn't read video from addresses on your own network.",
+  LAN_ADDRESS: "Maglev doesn't read media from addresses on your own network.",
   /** Snapchat's reader is broken until it updates itself: nothing to retry now, and the browser can't save it either. */
   SITE_SNAPCHAT_DOWN: snapchatCopy.down,
   /** A Snapchat story or profile: no reader saves these. */
@@ -369,6 +371,10 @@ export const VIDEO_SITE_MESSAGES: Record<VideoSiteErrorCode, string> = {
   SITE_JS_ENGINE_FAILED: "The YouTube helper failed its check. If Maglev is on an SD card, move the app to internal storage and try again. Leave your download folder as it is.",
   /** The site sent a check page that keeps programs out. Reading again gets the same page, so there is no Try again. */
   SITE_BLOCKS_READER: "This site isn't letting Maglev read this page right now. Open it in Maglev's browser instead.",
+  /** A post site turned away a read without an account and didn't say why. */
+  SITE_MAY_NEED_LOGIN: "This site didn't show this post. It may need an account, or it was removed.",
+  /** X gives a post's video but refuses its photos to everyone. */
+  SITE_PHOTOS_REFUSED: "There's no video in this post. If it has photos, X doesn't let Maglev read them. Open it in Maglev's browser to see them.",
 };
 
 /** The read failed because video support still runs the copy that came with the app: offer Update now. */
@@ -396,6 +402,7 @@ export function videoSiteErrorAction(code: string | undefined): { primary: Video
     case 'SIGN_IN_FILE_UNREADABLE':
     case 'SIGN_IN_BROWSER_UNSUPPORTED':
     case 'SIGN_IN_UNAVAILABLE':
+    case 'SITE_MAY_NEED_LOGIN':
       return { primary: 'open', secondary: 'close' };
     case 'SITE_RATE_LIMITED':
       return { primary: 'close', secondary: null };
@@ -405,6 +412,7 @@ export function videoSiteErrorAction(code: string | undefined): { primary: Video
     case 'SITE_UNAVAILABLE':
     case 'SITE_NO_VIDEO':
     case 'PLAYLIST_EMPTY':
+    case 'SITE_PHOTOS_REFUSED':
       return { primary: 'browser', secondary: 'close' };
     case 'SITE_PROTECTED':
     case 'SITE_UPCOMING':
@@ -492,7 +500,7 @@ export function isVideoSiteErrorCode(code: string | undefined | null): code is V
  * one. Never the engine's own text; an unknown code reads as a failed read. `details` is `EngineResult.details` (or a
  * job's or queue entry's `site` and `source`). Mirrors `QuickShareText.errorBody`.
  */
-export function videoSiteErrorMessage(code: string | undefined, details?: VideoSiteErrorDetails | null, post = false, song = false): string {
+export function videoSiteErrorMessage(code: string | undefined, details?: VideoSiteErrorDetails | null, post = false, song = false, page = false): string {
   const known = (code ?? '') as VideoSiteErrorCode;
   const site = details?.site?.trim() || null;
   switch (known) {
@@ -500,6 +508,8 @@ export function videoSiteErrorMessage(code: string | undefined, details?: VideoS
       return post ? "Maglev couldn't find any photos or videos to save. Open the post in Maglev's browser." : VIDEO_SITE_MESSAGES.SITE_NO_VIDEO;
     case 'SITE_NEEDS_LOGIN':
       return `${site ?? 'This site'} only shows this ${post ? 'post' : 'video'} to people who are signed in.`;
+    case 'SITE_MAY_NEED_LOGIN':
+      return `${site ?? 'This site'} didn't show this post. It may need an account, or it was removed.`;
     case 'SITE_SIGN_IN_REFUSED':
       return post
         ? `Your ${site ? `${site} ` : ''}account can't see this post. It may be for members only or private.`
@@ -515,6 +525,7 @@ export function videoSiteErrorMessage(code: string | undefined, details?: VideoS
     default: {
       const text = VIDEO_SITE_MESSAGES[known] ?? VIDEO_SITE_MESSAGES.SITE_FAILED;
       if (song && text === VIDEO_SITE_MESSAGES.SITE_FAILED) return "Couldn't read this song. Try again.";
+      if (page && text === VIDEO_SITE_MESSAGES.SITE_FAILED) return "Couldn't read this link. Try again.";
       return post && text === VIDEO_SITE_MESSAGES.SITE_FAILED ? POST_FAILED_MESSAGE : text;
     }
   }
@@ -527,6 +538,33 @@ const POST_SITE_NAMES = new Set(['Instagram', 'X', 'Bluesky', 'Pinterest', 'Tumb
 export function isPostLink(url: string): boolean {
   const name = videoSiteName(url);
   return name !== null && POST_SITE_NAMES.has(name);
+}
+
+/** Sites that hold photos, walls and posts beside videos, and short links to either. */
+const MIXED_HOSTS = new Set(['facebook.com', 'tiktok.com', 'vk.com', 'vk.ru']);
+
+/** What a link is before anything is read, which decides the words: "video", "song", "post" or, for a page Maglev doesn't know, "media". */
+export type LinkKind = 'video' | 'song' | 'post' | 'page';
+
+/** A post can hold photos or a video and an unknown page anything, so only a video site's link is called a video. Mirrors `VideoHosts.kind`. */
+export function linkKind(url: string): LinkKind {
+  if (isMusicLink(url)) return 'song';
+  if (isPostLink(url)) return 'post';
+  const host = videoSiteHost(url);
+  if (host === null || (MIXED_HOSTS.has(host) && !isVideoLink(url))) return 'page';
+  return 'video';
+}
+
+/**
+ * The line while a link is read, by what Maglev knows about it before the read. [page] is a read of a page that isn't on
+ * the site list, and [again] a second read on Download options. `QuickShareText` holds the card's words.
+ */
+export function readingLine(url: string, page = false, again = false): string {
+  const kind = linkKind(url);
+  const what = kind === 'song' ? 'song' : kind === 'video' ? 'video' : 'media';
+  if (again) return `Checking the ${what} again…`;
+  if (page && kind !== 'song') return `Looking for ${kind === 'video' ? 'a video' : 'media'} on this page…`;
+  return `Reading the ${what}…`;
 }
 
 const POST_FAILED_MESSAGE = "Couldn't read this post. Try again.";
@@ -594,14 +632,26 @@ function isStream(f: RawFormat): boolean {
 
 type Kind = 'audio' | 'video' | 'single';
 
+/** Extensions that only ever name a sound file. Kotlin's `VideoSiteInfo.SOUND_EXT` is the same list. */
+const SOUND_EXT = /^(?:mp3|m4a|aac|ogg|oga|opus|flac|wav)$/i;
+
 /**
- * `vcodec: none` is audio only. A real video codec with `acodec: none` is video only. Anything else is one file with
- * sound (X reports neither codec; Instagram's plain files report a missing video codec and `acodec: none`).
+ * A sound file the site didn't mark as one: a plain file (not a playlist) with a sound extension, no picture codec and
+ * no picture size. A file with any other extension is not guessed to be sound.
+ */
+function isUnmarkedSound(f: RawFormat): boolean {
+  return !f.vcodec && num(f.width) === null && num(f.height) === null && streamKindOf(f) === null && SOUND_EXT.test(f.ext ?? '');
+}
+
+/**
+ * `vcodec: none` is audio only, and so is a sound file nobody marked (`isUnmarkedSound`). A real video codec with
+ * `acodec: none` is video only. Anything else is one file with sound (X reports neither codec; Instagram's plain files
+ * report a missing video codec and `acodec: none`).
  */
 function kindOf(f: RawFormat): Kind {
   if (f.vcodec === 'none') return 'audio';
   if (f.acodec === 'none' && typeof f.vcodec === 'string' && f.vcodec !== '') return 'video';
-  return 'single';
+  return isUnmarkedSound(f) ? 'audio' : 'single';
 }
 
 const quality = (c: Cand): number => num(c.fmt.tbr) ?? num(c.fmt.abr) ?? 0;
@@ -860,7 +910,9 @@ function audioCodecOf(f: RawFormat): AudioCodec | null {
   if (ac === 'mp3') return 'mp3';
   if (ac === 'flac') return 'flac';
   if (ac.startsWith('pcm') || ext === 'wav') return 'wav';
-  return ac === '' && ext === 'm4a' ? 'aac' : null;
+  // QingTing names the extension as the codec.
+  if ((ac === '' || ac === 'm4a') && ext === 'm4a') return 'aac';
+  return ac === '' && (ext === 'mp3' || ext === 'opus' || ext === 'flac') ? ext : null;
 }
 
 const SOURCE_EXT: Record<AudioCodec, string> = { opus: 'opus', aac: 'm4a', mp3: 'mp3', flac: 'flac', wav: 'wav' };
@@ -1305,10 +1357,12 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}, support: 
     }
   }
 
-  // A page whose only sound is a plain MP3 file (Bandcamp) has no row yet, so no screen could save it: offer that
-  // file as it is (an MP3 plays as saved; Opus stays left out). Only when nothing else is offered, so no other site's list changes.
+  // A page whose only sound is a plain MP3 file (Bandcamp), or a FLAC or WAV one, has no row yet, so no screen could save
+  // it: offer that file as it is (it plays as saved; Opus stays left out). Only when nothing else is offered, so no other site's list changes.
   if (options.length === 0) {
-    const c = best(all.filter((x) => kindOf(x.fmt) === 'audio' && !/-drc$/.test(x.fmt.format_id ?? '') && x.fmt.has_drm !== true && audioCodecOf(x.fmt) === 'mp3'));
+    const plainSounds = (...codecs: AudioCodec[]) =>
+      all.filter((x) => kindOf(x.fmt) === 'audio' && !/-drc$/.test(x.fmt.format_id ?? '') && x.fmt.has_drm !== true && codecs.includes(audioCodecOf(x.fmt) as AudioCodec));
+    const c = best(plainSounds('mp3')) ?? best(plainSounds('flac', 'wav'));
     if (c) {
       const est = sizeOf(c.fmt) ?? streamSizeOf(c.fmt, duration);
       options.push({

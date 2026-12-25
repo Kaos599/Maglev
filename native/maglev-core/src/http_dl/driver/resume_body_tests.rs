@@ -43,7 +43,7 @@ impl Fixture {
 
         let downloads = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
         // Resolve even the production bounded-range host to the loopback fixture.
-        let client = reqwest::Client::builder().no_proxy().resolve(host, addr).build().unwrap();
+        let client = librqbit::maglev_tls::client_builder().no_proxy().resolve(host, addr).build().unwrap();
         downloads.clients.lock().insert((None, LanScope::for_host(&host_of(&url), false, &[])), Client::plain(client));
         {
             let mut inner = downloads.inner.lock();

@@ -14,6 +14,7 @@ import { fileTypeOf, type FileType } from './foundList';
 import { foundRowMeta } from './foundRowText';
 import { useFoundSize } from './useFoundSize';
 import { isProbeable } from '../../utils/foundSize';
+import { isPostLink } from '../../utils/videoSites';
 
 const TYPE_ICON: Record<FileType, PixelIconName> = {
   video: 'file-video',
@@ -176,9 +177,10 @@ export const FoundRow = memo(function FoundRow({ item, name, userAgent, inTransf
             moving ? <PlayingBars color={colors.accentText} /> : <PixelIcon name="play" size={20} color={colors.accentText} />
           ) : item.private !== true && item.kind === 'image' && isProbeable(item.url) && !thumbFailed ? (
             // Never for a private tab: Android's picture loader always uses the normal session. The same rule as a size lookup: a page must not make the app load from the person's own network.
-            <Image source={{ uri: item.url }} style={styles.thumbImage} resizeMode="cover" onError={() => setThumbFailed(true)} />
+            // Decoded at the size of the tile: whole photos for a screen of rows take hundreds of megabytes and stop the scroll.
+            <Image source={{ uri: item.url }} style={styles.thumbImage} resizeMode="cover" resizeMethod="resize" onError={() => setThumbFailed(true)} />
           ) : (
-            <PixelIcon name={item.stream ? 'stream' : TYPE_ICON[fileType]} size={20} color={installer ? colors.warning : colors.textMuted} />
+            <PixelIcon name={item.stream ? 'stream' : item.id.startsWith('page-video:') && isPostLink(item.url) ? 'link' : TYPE_ICON[fileType]} size={20} color={installer ? colors.warning : colors.textMuted} />
           )}
         </View>
         <View style={styles.main}>

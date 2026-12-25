@@ -19,7 +19,9 @@ modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoJo
 modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoSiteInfo.kt
 modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoSites.kt
 modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/YtDlpInstall.kt
+modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/ReaderSites.kt
 plugins/withShareIntents.js
+utils/readerSites.ts
 utils/browser/mediaHit.ts
 utils/browser/earlyRead.ts
 modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/ProbeStart.kt

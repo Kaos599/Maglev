@@ -85,7 +85,7 @@ export function boostStripModel(enabled: boolean, s: BoostStatus | null, oneConn
     case 'roaming':
       return { icon: 'boostOff', title: c.stripRoaming, mono: false, button: null };
     case 'hot':
-      return { icon: 'boostOff', title: c.stripPaused, line: c.stripHot, mono: false, button: null };
+      return { icon: 'boostOff', title: c.stripPaused, line: c.stripHot(s.hotTempC), mono: false, button: null };
     case 'batterySaver':
       return { icon: 'boostOff', title: c.stripPaused, line: c.stripBatterySaver, mono: false, button: null };
     case 'charging':

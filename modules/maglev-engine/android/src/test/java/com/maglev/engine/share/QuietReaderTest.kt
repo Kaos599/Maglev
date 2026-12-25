@@ -36,6 +36,24 @@ class QuietReaderTest {
         }
     }
 
+    @Test fun anUnclearAnswerIsKeptForAfterTheRead() {
+        val file = QuickShareAdd.Answer.File(QuickShareAdd.Info("episode", 10L, null, null, expired = false))
+        val json = mapOf("ok" to true, "content_type" to "application/json")
+        val missing = mapOf("ok" to false, "code" to "HTTP_STATUS", "http_status" to 404)
+        assertEquals(QuickShareAdd.Answer.Unclear(file), QuickShareAdd.unclear(file, json, mayBePage = true))
+        assertEquals(QuickShareAdd.Answer.Unclear(QuickShareAdd.Answer.Failed), QuickShareAdd.unclear(QuickShareAdd.Answer.Failed, missing, mayBePage = true))
+        assertSame(file, QuickShareAdd.unclear(file, json, mayBePage = false))
+        assertSame(file, QuickShareAdd.unclear(file, mapOf("ok" to true, "content_type" to "video/mp4"), mayBePage = true))
+        for (kept in listOf(QuickShareAdd.Answer.Busy, QuickShareAdd.Answer.Expired, QuickShareAdd.Answer.Page)) {
+            assertSame(kept, QuickShareAdd.unclear(kept, missing, mayBePage = true))
+        }
+    }
+
+    @Test fun onlyAReadThatLearnedNothingGivesTheServersAnswerBack() {
+        for (code in listOf("SITE_NO_VIDEO", "SITE_FAILED", "SITE_NOT_SUPPORTED", "NETWORK", "READ_TIMEOUT")) assertTrue(code, QuickVideoFlow.saysNothing(code))
+        for (code in listOf("SITE_NEEDS_LOGIN", "SITE_PROTECTED", "SITE_BLOCKS_READER", "SITE_RATE_LIMITED", "STREAM_LIVE")) assertTrue(code, !QuickVideoFlow.saysNothing(code))
+    }
+
     @Test fun unknownAndNoVideoRepliesKeepThePageFallback() {
         for (probe in probes.keys) {
             for (code in listOf("UNRECOGNIZED_READER_ERROR", "SITE_NO_VIDEO")) {

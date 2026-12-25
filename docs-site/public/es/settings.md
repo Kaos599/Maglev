@@ -162,7 +162,7 @@ Usa el cuadro de búsqueda de la parte superior de la pestaña **Ajustes** de Ma
 | uBlock Origin quick fixes | Built in | Aplica correcciones del mismo día para sitios que otras listas rompen. Predeterminado: Activado. |
 | Adblock Warning Removal List | Built in | Desactiva los muros de «desactiva tu bloqueador de anuncios» que muestran algunos sitios. Predeterminado: Activado. |
 | Maglev fixes | Built in | Detecta ventanas emergentes de inicio de sesión y banners de «abrir en app» que otras listas pasan por alto. Predeterminado: Activado. |
-| HaGeZi Pro: trackers and telemetry | Built in | Bloquea servidores de rastreo, telemetría y anuncios que detectan los bloqueadores de DNS. Predeterminado: Activado. |
+| HaGeZi Pro: trackers and telemetry | Built in | Bloquea servidores de rastreo, telemetría y anuncios que detectan los bloqueadores de DNS. Predeterminado: Desactivado. Actívala si quieres cobertura extra más allá de las listas integradas. |
 | StevenBlack hosts | Built in | Añade una gran lista de hosts de direcciones de anuncios y software malicioso. Predeterminado: Desactivado. Actívala si quieres cobertura extra más allá de las listas integradas. |
 | Malware | Malware | El grupo Malware de listas de uBlock Origin, para sitios que difunden estafas, phishing y descargas maliciosas. |
 | Multipurpose | Multipurpose | El grupo Multipurpose de listas generales de hosts que bloquean servidores de anuncios y rastreo. |

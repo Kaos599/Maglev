@@ -1404,6 +1404,7 @@ export class MaglevMockEngine implements MaglevEngineApi {
       limitBytes: b.limitMb * 1_000_000,
       period: b.period,
       mobileConnections: boosting ? running.reduce((n, d) => n + (d.segmentsMobile ?? 0), 0) : 0,
+      hotTempC: null,
     };
   }
   public async boostStop(): Promise<EngineResult> {

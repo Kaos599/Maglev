@@ -6,6 +6,7 @@ import type { BottomTabBarButtonProps } from 'expo-router/build/layouts/Tabs';
 import { useTabBarHeight, useTabBarStyle } from '../../components/tabBarStyle';
 import { haptic } from '../../constants/haptics';
 import { PixelIcon, PixelIconName } from '../../components/PixelIcon';
+import { PrepareTabs } from '../../components/tabs/PrepareTabs';
 import { TabGlyph, useTabMove } from '../../components/tabs/TabGlyph';
 import { TAB_GLYPHS, type TabGlyphName } from '../../components/tabs/tabGlyphs';
 import { visibleTabs, type TabId } from '../../components/tabs/tabPrefs';
@@ -190,7 +191,7 @@ export default function TabLayout() {
 
   // If the tab being shown is turned off, go to Transfers. Only a change of the bar triggers this,
   // so a hidden tab opened on purpose (Search from the + menu) is left alone.
-  const current = useRef<{ name: string; go: (name: string) => void } | null>(null);
+  const current = useRef<{ name: string; go: (name: string) => void; has: (name: string) => boolean } | null>(null);
   const was = useRef<TabId[]>(shown);
   useEffect(() => {
     const open = current.current;
@@ -216,16 +217,23 @@ export default function TabLayout() {
     }, []),
   );
 
+  const isOpen = useCallback((name: string) => current.current?.has(name) ?? false, []);
+
   return (
+    <>
     <Tabs
       screenListeners={({ route, navigation }) => ({
         tabPress: () => haptic('select'),
         focus: () => {
-          current.current = { name: route.name, go: (name) => navigation.navigate(name as never) };
+          current.current = {
+            name: route.name,
+            go: (name) => navigation.navigate(name as never),
+            has: (name) => navigation.getState().routes.some((r: { name: string }) => r.name === name),
+          };
         },
       })}
       screenOptions={{
-        // A tab renders (and its route module loads) only when first opened. This is already the
+        // A tab renders (and its route module loads) only when first opened, or when PrepareTabs asks for it. This is already the
         // default (createBottomTabNavigator passes lazyByDefault: true); set so it cannot regress.
         lazy: true,
         // freezeOnBlur is deprecated with no effect in Expo Router 58 (bottom-tabs/types.d.ts;
@@ -240,11 +248,13 @@ export default function TabLayout() {
         React Activity (activityEnabled): a hidden tab keeps its state, its effects are cleaned up
         and its renders drop to idle priority; coming back re-runs its effects.
         Not for Transfers (its list must be current the moment it shows), Search (its search effect
-        would run the search again on return) or Assistant (a running turn keeps streaming and
+        would run the search again on return; UntilOpened holds it only until its first open) or Assistant (a running turn keeps streaming and
         updating its steps while another tab is open).
       */}
       {prefs.order.map((id) => screens[id])}
     </Tabs>
+    <PrepareTabs shown={shown} isOpen={isOpen} />
+    </>
   );
 }
 

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, StyleSheet } from 'react-native';
 import type { SharedValue } from 'react-native-reanimated';
 import type { FoundItem } from 'maglev-engine';
@@ -55,7 +55,8 @@ export interface FoundRowsProps extends RowHandlers {
   onTouch: () => void;
 }
 
-export function FoundRows({ shown, nameOf, transfers, playingIds, refused, picked, userAgent, smallIds, outsideIds, newIds, tinted, tint, goTo, sorted, header, onTouch, onPress, onLongPress, onRemove, onTest, onNode }: FoundRowsProps) {
+/** Drawn again only when the rows, or something a row shows, changed: not with each batch of sizes. */
+export const FoundRows = memo(function FoundRows({ shown, nameOf, transfers, playingIds, refused, picked, userAgent, smallIds, outsideIds, newIds, tinted, tint, goTo, sorted, header, onTouch, onPress, onLongPress, onRemove, onTest, onNode }: FoundRowsProps) {
   // Rows are drawn a few screens ahead. Only the ones that can be seen may animate.
   const [moving, setMoving] = useState(NONE_PLAYING);
   const onScreen = useRef(NONE_PLAYING);
@@ -136,7 +137,7 @@ export function FoundRows({ shown, nameOf, transfers, playingIds, refused, picke
       renderItem={renderItem}
     />
   );
-}
+});
 
 const styles = StyleSheet.create({
   // The list cuts off what is outside it. It is wider by what a new row's tint needs, and its rows stay where they were.

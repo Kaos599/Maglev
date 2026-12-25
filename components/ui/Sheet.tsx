@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AccessibilityInfo, KeyboardAvoidingView, LayoutChangeEvent, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View, findNodeHandle, useWindowDimensions } from 'react-native';
+import { AccessibilityInfo, KeyboardAvoidingView, LayoutChangeEvent, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View, findNodeHandle, useWindowDimensions, type ScrollViewInstance } from 'react-native';
 import { GestureDetector, GestureHandlerRootView, usePanGesture } from 'react-native-gesture-handler';
 import Animated, { cancelAnimation, useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
@@ -87,6 +87,8 @@ export interface SheetProps {
 }
 
 const MAX_NAME = 120;
+/** Milliseconds, a few frames: the scroll bar has been switched on by then and can be shown. */
+const AFTER_BAR_IS_ON = 50;
 /** One line of title, and with it two of subtitle, at the default text size, in the font style with the tallest lines. */
 const STEADY_TITLE_DP = 26;
 const STEADY_TEXT_DP = STEADY_TITLE_DP + 2 * 17;
@@ -190,9 +192,11 @@ function SheetContent({
   const sheetH = useSharedValue(0);
   const pendingOpen = useRef(true);
   const [lockedH, setLockedH] = useState(0);
-  // The scrollbar stays visible only when rows are hidden below, so a sheet that fits shows none.
+  // Only a sheet with rows hidden below has a scrollbar. It shows on opening and while scrolling, then fades, so it never stays over a button.
   const [viewH, setViewH] = useState(0);
   const [contentH, setContentH] = useState(0);
+  const overflows = contentH > viewH + 1;
+  const scrollRef = useRef<ScrollViewInstance>(null);
   const titleRef = useRef<any>(null);
   const focusTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const snapBackTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -204,6 +208,15 @@ function SheetContent({
   const windowShown = useRef(false);
   const slideDone = useRef(false);
   const openedSent = useRef(false);
+  // Android shows a scroll bar by itself only at the first layout, before this sheet knows that it needs one.
+  const barShown = useRef(false);
+  const overflowsRef = useRef(overflows);
+  overflowsRef.current = overflows;
+  const flashBar = useCallback(() => {
+    if (barShown.current || !overflowsRef.current || !slideDone.current || !visibleRef.current || !scrollRef.current) return;
+    barShown.current = true;
+    scrollRef.current.flashScrollIndicators();
+  }, []);
   const onOpenedRef = useRef(onOpened);
   onOpenedRef.current = onOpened;
   const sendOpened = useCallback(() => {
@@ -213,8 +226,16 @@ function SheetContent({
   }, []);
   const markSlideDone = useCallback(() => {
     slideDone.current = true;
+    flashBar();
     sendOpened();
-  }, [sendOpened]);
+  }, [sendOpened, flashBar]);
+  // Rows that arrive after the sheet opened can make it overflow later. Android runs a command before the props of the
+  // same frame, so a flash sent at once would meet a bar that is still off.
+  useEffect(() => {
+    if (!overflows) return undefined;
+    const t = setTimeout(flashBar, AFTER_BAR_IS_ON);
+    return () => clearTimeout(t);
+  }, [overflows, flashBar]);
   const markWindowShown = useCallback(() => {
     windowShown.current = true;
     sendOpened();
@@ -246,6 +267,7 @@ function SheetContent({
     cancelAnimation(offset);
     slideDone.current = false;
     openedSent.current = false;
+    barShown.current = false;
     if (m.disabled) {
       offset.value = 0;
       markSlideDone();
@@ -489,13 +511,12 @@ function SheetContent({
             {!scrollFrame ? header : null}
             {scroll ? (
               <ScrollView
+                ref={scrollRef}
                 style={scrollFrame ? styles.frameScroll : contentStyle}
                 contentContainerStyle={isFull ? styles.fullContainer : undefined}
                 keyboardShouldPersistTaps="handled"
                 bounces={false}
-                // Android flashes the scrollbar when a scroll view lays out with its indicator on.
-                showsVerticalScrollIndicator={contentH > viewH + 1}
-                persistentScrollbar={contentH > viewH + 1}
+                showsVerticalScrollIndicator={overflows}
                 onLayout={(e) => setViewH(e.nativeEvent.layout.height)}
                 onContentSizeChange={(_w, h) => setContentH(h)}
               >

@@ -3,6 +3,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { maglevEngine, type DetailFile, type PausedBy, type TorrentState } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
+import { perTheme } from '../../constants/perTheme';
 import { formatBytes } from '../../constants/format';
 import { Banner, Button, ButtonPair, ListRow, Sheet } from '../ui';
 import { openLabel } from '../../utils/fileKind';
@@ -214,9 +215,10 @@ export function FileActionsSheet({ id, file, torrentState, pausedBy, onResume, o
   );
 }
 
-const makeStyles = (c: ThemeColors) =>
+const makeStyles = perTheme((c: ThemeColors) =>
   StyleSheet.create({
     stack: { gap: spacing.sm, marginTop: spacing.sm },
     remove: { marginTop: spacing.md },
     hint: { ...type.body, fontSize: type.size.md, color: c.textMuted, paddingVertical: spacing.md },
-  });
+  }),
+);

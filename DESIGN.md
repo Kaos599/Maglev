@@ -56,6 +56,7 @@ Rules that follow from it:
 
 - Write no hex, `rgb()` or `rgba()` outside `constants/` and `components/brand/`. Use `colors.*` and `alpha(colors.accent, 0.15)` for tints.
 - Build `StyleSheet.create` inside `makeStyles(colors)`, not at module level. `type.*` is read at call time, so a module-level style would keep the font style it was created with.
+- A part that a screen draws many times (a row, chip, button or tile) wraps its maker, `const makeStyles = perTheme((c: ThemeColors) => …)` from `constants/perTheme.ts`, so all of them share one sheet per theme.
 - A module-level `StyleSheet` is fine only when it uses no colour and no `type.*`.
 - Surfaces are flat: a 1px `colors.border` hairline, no `shadow*`, no `elevation`.
 
@@ -154,7 +155,7 @@ Use the scales, not numbers. Both live in `constants/theme.ts`.
 
 Screen gutters and card margins are `spacing.lg`. Cards use `radius.lg`. The minimum touch target is `touch.min` (44).
 
-The bottom tab bar is 64 dp high, or 48 with **Show tab names** off, plus the system navigation inset. A tab screen ends where the bar begins, so anything placed at its bottom follows by itself. Something drawn over the whole window reads `useTabBarHeight()` (`components/tabBarStyle.ts`), never a number.
+The bottom tab bar is 64 dp high, or 56 with **Show tab names** off, plus the system navigation inset. A tab screen ends where the bar begins, so anything placed at its bottom follows by itself. Something drawn over the whole window reads `useTabBarHeight()` (`components/tabBarStyle.ts`), never a number.
 
 ### Motion
 
@@ -221,7 +222,7 @@ Import primitives from `components/ui`. Each one reads the theme, meets the 44 d
 | `Dialog` | A short centred message above the app that goes away. | A form or a long list. | `visible`, `onClose`, `title`, `icon`, `children`, `actions` |
 | `SectionHeader` | The label above a group of rows, with an optional action or trailing tag. | A screen title (use `Screen`). | `title`, `actionLabel`, `onAction`, `trailing` |
 | `ExperimentalTag` | A small pill that marks a feature as experimental (Assistant, video links). | Status or counts; use `Chip`. | none |
-| `EmptyBlock` | An empty or error state: icon, title, one line, at most one primary action. | A loading state. | `icon`, `title`, `body`, `primary`, `secondary`, `error` |
+| `EmptyBlock` | An empty or error state: icon, title, one line, at most one primary action. | A loading state. | `icon`, `title`, `body`, `primary`, `secondary`, `error`, `children` (between the line and the buttons) |
 | `ProgressBar` | Progress of a transfer, or `indeterminate` while Maglev reads a page, probes a link or waits and has no amount to show: it sweeps without stopping, and with reduce motion on it is a still faint fill. Never feed it stepped or made-up percentages; switch to a real `progress` once one exists. | A percentage readout on its own. | `progress` (0 to 1), `tone` (`download`, `seed`, `paused`, `error`), `indeterminate`, `resetKey` |
 | `Screen` | The safe-area container with an optional header, back button and actions. Leave out `title` when the screen draws its own heading (the detail screens show the name under the header). Pads all four safe-area edges by default so the last buttons clear the system navigation bar; a tab screen, or a screen that pads the bottom itself, passes `edges={EDGES_NO_BOTTOM}` and pads its bottom bar or list end with `useBottomBarPadding()` (the navigation bar's height plus a small gap). | Nested inside another `Screen`. | `title`, `onBack`, `actions`, `scroll`, `edges`, `contentStyle`, `footer` (the page's buttons, pinned above the keyboard and the navigation bar; needs `scroll`), `scrollRef` (to bring a message at the end of the page into view) |
 | `FooterExtras` | What sits above the last row of a `Screen` `footer`: a line such as the chosen quality and size, and the quieter buttons. It leaves while the keyboard is open, so only the last row stays. | The last row itself. | `children` |
@@ -230,7 +231,7 @@ Import primitives from `components/ui`. Each one reads the theme, meets the 44 d
 | `PressableScale` | Building a custom pressable with the standard press feel and keyboard focus ring. | Anything a `Button`, `Chip` or `ListRow` already covers. | `style` (may take `pressed`), `scaleTo`, `feedback` (`scale` or `sink`), `haptic`, `focusRingOffset` |
 | `useFocusRing` | Adding the 2 dp `colors.focus` keyboard/switch focus ring to a custom `Pressable` outside `PressableScale`. | Controls already backed by `PressableScale`, `Toggle`, or `SectionHeader`. | `disabled`, `onFocus`, `onBlur`, `borderRadius`, `offset` (default `2`) |
 | `MorphButton` (and `useMorphSettle`) | The large Start or Download button of a screen that leaves once the download is added: pressed, it squeezes into the progress bar in 4 hard steps (220 ms), and `useMorphSettle` waits that long before the screen leaves. | A button that does not start a download. | `label`, `onPress`, `morphed`, `disabled` |
-| `RadioCard` | A single choice that needs an icon and a description, such as an onboarding option. | A plain list of choices (use `SegmentedControl` or `ListRow`). | `title`, `description`, `icon`, `selected`, `onPress`, `dashed` |
+| `RadioCard` | A single choice that needs an icon, with a description unless its name says it all (the row is shorter then), such as an onboarding option. | A plain list of choices (use `SegmentedControl` or `ListRow`). | `title`, `description`, `icon`, `selected`, `onPress`, `dashed` |
 | `StepSlider` | Choosing one stop on a track, with the value shown beside its label. It snaps firmly, ticks lightly on each stop and, with `stopLabels`, names each stop under the track (use it for 12 stops or fewer). `SliderSetting` wraps it with a label, a caption and optional typing; leave `typing` out when the stops are the only allowed values. | A low and high pair (use `RangeSlider`). | `steps`, `index`, `onChange`, `label`, `valueText`, `stopLabels` |
 | `RangeSlider` | Choosing a low and high stop on a track. | One value (use `SegmentedControl` or a stepper row). | `steps`, `low`, `high`, `onChange`, `labelLow`, `labelHigh`, `valueText`, `minGap` |
 
@@ -269,7 +270,7 @@ From font scale 1.3 up the status line stacks, left-aligned in the text column: 
 
 ### Text that does not grow with the font size
 
-Text follows the phone's font size everywhere, and layouts make room for it. The exceptions are the tab labels (at most 1.15 times, because the tabs share one row), the count in a tab's fixed badge, the number on the browser's Found button (at most 1.6 times, so "99+" stays on the button), the day labels under the Stats city (at most 1.15 times, because each sits under its own building), the MAGLEV wordmark (at most 1.35 times) and the Stats year ticket, which is a picture to share. Do: let a row stack or wrap. `useNarrowText()` is true when large text leaves too little room for columns side by side; stack there. Give a text row `minHeight`, never `height`: the line height grows with the font and a fixed height cuts it. Don't: cap text to save a layout.
+Text follows the phone's font size everywhere, and layouts make room for it. The exceptions are the tab labels (at most 1.15 times, because the tabs share one row), the count in a tab's fixed badge, the number on the browser's Found button (at most 1.6 times, so "99+" stays on the button), the day labels under the Stats city (at most 1.15 times, because each sits under its own building), the MAGLEV wordmark (at most 1.35 times), the words inside a square of the share card's album (at most 14 dp, because a square is about 100 dp wide; the picture on the whole screen says them at full size) and the Stats year ticket, which is a picture to share. Do: let a row stack or wrap. `useNarrowText()` is true when large text leaves too little room for columns side by side; stack there. Give a text row `minHeight`, never `height`: the line height grows with the font and a fixed height cuts it. Don't: cap text to save a layout.
 
 ### Sheet, dialog, banner, notice
 
@@ -285,7 +286,7 @@ Notices are raised through the engine context (`showNotice`) and drawn by the on
 
 **A notice never appears over or under an open sheet.** An open sheet covers it. Say it inside the sheet, in a place that is always there: the Found list has one line under its chips, where Undo is, and messages take turns in it. A button can also say it itself for a moment ("Copy links" turns into "Copied").
 
-**The Found button** floats over a web page and has no words: a 48 dp square, a 24 px sign, and the number of files on an accent tag with stepped corners that hangs over its top right corner and never covers the sign. The sign follows the files and videos started from that page, not torrents: `warning` in `danger`, `download` in `download` with a 3 dp line of the real progress, `pause` in `paused`, `check` in `accentText`, else `download` in `text` (`textMuted` with nothing found). The line is left out while a size is unknown. Its spoken name says all of it: "Found, 3 files, 1 downloading". Do: show state with the sign and its colour together. Don't: put a second chip beside it, or make the sign move.
+**The Found button** floats over a web page and has no words: a round 48 dp face in `surfaceRaised` with no outline, a 24 px sign, and the number of files on a small round grey tag that hangs over its top right and never covers the sign. The tag has no accent and no ring: colour belongs to the sign. The sign follows the files and videos started from that page, not torrents: `warning` in `danger`, `download` in `download` with a 3 dp line of the real progress, `pause` in `paused`, `check` in `accentText`, else `download` in `text` (`textMuted` with nothing found). The line is left out while a size is unknown. Its spoken name says all of it: "Found, 3 files, 1 downloading". Do: show state with the sign and its colour together. Don't: put a second chip beside it, or make the sign move.
 
 **New rows** carry the word "New" where "In Transfers" would be. After "Show" they get the tint of a selected chip, which holds for 1.5 seconds and fades once. With reduced motion it stands still for 3 seconds and goes.
 
@@ -293,7 +294,19 @@ Notices are raised through the engine context (`showNotice`) and drawn by the on
 
 **The main action is the lowest button in a sheet, dialog or footer, and the only filled one.** The bottom row is Cancel or Close on the left and the main action on the right; other actions sit above it as quieter full-width buttons (`secondary`). A destructive action keeps the main place, filled in the danger colour (`dangerFilled`). Where the safe answer is the main one, the risky one sits above it in outline.
 
-A sheet scrolls when its content is taller than the screen allows, and shows its scrollbar on Android. A sheet that puts its own `ScrollView` or `FlatList` inside passes `scroll={false}`, so one vertical scroller is never nested in another. Sheets close by dragging down, the backdrop, back, or their own buttons. Give a sheet a `title`. A sheet gives screen-reader focus back by itself to the shared control (`Button`, `IconButton`, `ListRow`, `Chip`) that was pressed just before it opened; pass `returnFocusRef` only when focus should go somewhere else, or the opener is not one of those. Keep one primary button in it.
+A sheet scrolls when its content is taller than the screen allows. Its scrollbar shows while it scrolls and then fades; it never stays over the content. A sheet that puts its own `ScrollView` or `FlatList` inside passes `scroll={false}`, so one vertical scroller is never nested in another. Sheets close by dragging down, the backdrop, back, or their own buttons. Give a sheet a `title`. A sheet gives screen-reader focus back by itself to the shared control (`Button`, `IconButton`, `ListRow`, `Chip`) that was pressed just before it opened; pass `returnFocusRef` only when focus should go somewhere else, or the opener is not one of those. Keep one primary button in it.
+
+### The pictures of a post
+
+The share card (`PostPicker.kt`, plain Android views, colours from `CardPalette`) shows a post's pictures in two ways. Ten or fewer open on the **carousel**: one picture at a time, shown whole and never cropped by the card, the next one peeking in at the side, "2 / 4" on it, and a row of small ones below to jump. More open on the **album**: three squares in a row that scroll inside the card. The icon button beside Select all switches between them; the place and the ticks stay.
+
+- The carousel and the whole screen load a size of the picture that is about 1080 pixels long and has its shape. Reddit cuts every size of a picture taller than about twice its width, so there the card shows a cut picture; the saved file is whole. If the larger size doesn't come, the small one is shown in its place. The squares and the small ones load the site's thumbnail. Neither ever loads the file that is saved.
+- A tap on a picture shows it on the whole screen. A tap on the tick in its corner (48 dp) picks it or leaves it out. A picture left out is drawn faint as well as unticked.
+- The whole-screen picture says "Photo 5 of 24", has a close button and one outlined button: "Don't save this one" or "Pick this one". Back closes it, then the card.
+- Words and marks on a picture sit on a plate of the card's own colour, so they read over any picture and in every theme.
+- A picture the site gives no preview for says "No preview" with an icon. An item that can't be saved says why, in both views and on the whole screen, and its tick is off for good.
+- The pictures give way first on a small screen, down to 120 dp, and then the card scrolls. Close and Download never leave the screen.
+- With reduced motion a swipe or a jump ends on the picture at once.
 
 ### Save to
 

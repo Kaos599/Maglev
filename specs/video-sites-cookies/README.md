@@ -255,7 +255,7 @@ What each code does:
 | `SITE_NEEDS_LOGIN` | Needs your account | Goes on | Needs your account · **Open** | **Open** |
 | `SITE_SIGN_IN_REFUSED` | Your account can't watch this | Goes on | Your account can't watch this · **Open** | **Open** |
 | `SITE_BLOCKED_WITH_SIGN_IN` | YouTube blocked it | Goes on | YouTube blocked it · **Open** | **Open** |
-| `SITE_RATE_LIMITED` | Too many videos for now | Stops itself; reason "YouTube is limiting your account for up to an hour." or "{site} is limiting your account or connection for now." | Too many videos for now · none | none |
+| `SITE_RATE_LIMITED` | Too many downloads for now | Stops itself; reason "YouTube is limiting your account for up to an hour." or "{site} is limiting your account or connection for now." | Too many downloads for now · none | none |
 | `SIGN_IN_PRIVATE` | Private browsing is on | Stops itself; reason "Private browsing is on." | Private browsing is on · **Open** | **Open** |
 | `SIGN_IN_MISSING` | Needs your account | Stops itself; reason "Maglev isn't signed in to {site}." | Needs your account · **Open** | **Open** |
 | `SIGN_IN_FILE_UNREADABLE` | Import your cookies file again | Stops itself; reason "Import your cookies file again." | Import your cookies file again · **Open** | **Open** |
@@ -453,9 +453,10 @@ Kotlin sends `details.site` and, for `SIGN_IN_MISSING`, `details.source`. Screen
 | Code | Sent by | Title (also the card's and the notification's title) | Body | Buttons |
 |---|---|---|---|---|
 | `SITE_NEEDS_LOGIN` | Kotlin (yt-dlp) | This video needs your account (card: Needs your account) | {site} only shows this video to people who are signed in. | See [A video needs your account](#a-video-needs-your-account): Sign in to {site} + Try again with my account, or (signed in) Try again with my account + Sign in with another account |
+| `SITE_MAY_NEED_LOGIN` | Kotlin (yt-dlp, a post site only) | May need your account | {site} didn't show this post. It may need an account, or it was removed. | As `SITE_NEEDS_LOGIN`, and Open in Maglev's browser. The site didn't ask for an account in words, so the copy doesn't claim it did. A read treats both codes alike (the same transitions), so your account is used for it only where you allowed that |
 | `SITE_SIGN_IN_REFUSED` | Kotlin (yt-dlp) | Your account can't watch this | Your {site} account can't watch this video. It may be for members only or private. | Close, Sign in with another account |
 | `SITE_BLOCKED_WITH_SIGN_IN` | Kotlin (yt-dlp) | YouTube blocked it | YouTube blocked this video even with your account. Signing in again won't help. Try again later. | Close, Try again (reads once more with the same account) |
-| `SITE_RATE_LIMITED` | Kotlin (yt-dlp) | Too many videos for now | `{site} is limiting your account or connection for now. Try again later.` (YouTube keeps "for up to an hour") | Close |
+| `SITE_RATE_LIMITED` | Kotlin (yt-dlp) | Too many downloads for now | `{site} is limiting your account or connection for now. Try again later.` (YouTube keeps "for up to an hour") | Close |
 | `SIGN_IN_PRIVATE` | Kotlin | Private browsing is on | Turn off private browsing to use your account. On this phone, turning it off also signs you out of every site in Maglev's browser. | Open settings (Privacy and site data), Close |
 | `SIGN_IN_BROWSER_UNSUPPORTED` | Kotlin | Can't use Maglev's browser | Maglev's browser can't share its sign-in on this phone. | Other ways to sign in, Close |
 | `SIGN_IN_MISSING` (`source: file`) | Kotlin | Not in your cookies file | The cookies file you imported has nothing for {site}. | Open cookies file, Close |
@@ -515,10 +516,11 @@ The text is first scrubbed (`SignInRedact.scrub`, below), then split into lines.
 
 1. `unsupported url` → `SITE_NOT_SUPPORTED`; no-video hints → `SITE_NO_VIDEO`; DRM hints → `SITE_PROTECTED` (as today).
 2. `rate-limited by youtube` → `SITE_RATE_LIMITED`. yt-dlp: "…has been rate-limited by YouTube for up to an hour." With an account (`use != null`), `rate-limit reached` / `please wait a few minutes` → `SITE_RATE_LIMITED` (so an Instagram rate-limit with valid cookies doesn't get classified as `SITE_SIGN_IN_REFUSED` and mark `loginStale`); without an account (`use == null`), `rate-limit reached or login required` still offers `SITE_NEEDS_LOGIN`.
-3. `--cookies` → sign-in. This is yt-dlp's own hint, appended by `raise_login_required` (`_login_hint`: "Use --cookies-from-browser or --cookies for the authentication") and by the YouTube extractor to every playability reason containing "sign in" (`_youtube_login_hint`). It covers "Sign in to confirm you're not a bot", "Sign in to confirm your age", "Private video. Sign in if you've been granted access to this video" and "This video is only available for registered users". It is checked before the unavailable hints, so a private video now offers your sign-in; a removed video has no such hint and stays `SITE_UNAVAILABLE`.
+3. `http error 429` with a site known → `SITE_RATE_LIMITED` for that site, with and without an account: signing in changes nothing, and a list stops. A photo lookup answered 429 says the same. Then `--cookies` → sign-in. This is yt-dlp's own hint, appended by `raise_login_required` (`_login_hint`: "Use --cookies-from-browser or --cookies for the authentication") and by the YouTube extractor to every playability reason containing "sign in" (`_youtube_login_hint`). It covers "Sign in to confirm you're not a bot", "Sign in to confirm your age", "Private video. Sign in if you've been granted access to this video" and "This video is only available for registered users". It is checked before the unavailable hints, so a private video now offers your sign-in; a removed video has no such hint and stays `SITE_UNAVAILABLE`.
 4. The unavailable hints → `SITE_UNAVAILABLE`; the upcoming hints → `SITE_UPCOMING` (as today).
-5. The remaining login hints (`login`, `log in`, `sign in`, `members-only`, `join this channel`, `confirm your age`, `age-restricted`) → sign-in. The bare word `cookies` is removed from `LOGIN_HINTS`.
-6. Anything else → `SITE_FAILED` (`VIDEO_SITES_OUTDATED` on the built-in copy, as today).
+5. The remaining login hints (`login`, `log in`, `sign in`, `members-only`, `join this channel`, `confirm your age`, `age-restricted`, Tumblr's `dashboard-only post`) → sign-in. The bare word `cookies` is removed from `LOGIN_HINTS`.
+6. A bare refusal by a post site: HTTP 401 or 403 from Reddit or Tumblr, and also 404 or an empty answer from Pinterest, which says "not found" for a pin it hides → `SITE_MAY_NEED_LOGIN` without an account. With one: Pinterest → `SITE_SIGN_IN_REFUSED`, the others → `SITE_BLOCKS_READER`, because signing in again won't help. Only the site's own reader counts (or `[generic]` on a `pin.it` link): a page the post links to is not the post site. With an account a Pinterest 404 or empty answer is `SITE_UNAVAILABLE`, because the pin itself is gone, and the account's record stays. Reddit's "unable to access the Reddit API" (it comes only with cookies) → `SITE_BLOCKS_READER`.
+7. Anything else → `SITE_FAILED` (`VIDEO_SITES_OUTDATED` on the built-in copy, as today).
 
 "Sign-in" then becomes:
 

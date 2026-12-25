@@ -2,6 +2,7 @@ import React, { useMemo, useRef } from 'react';
 import { Animated, StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, motion, radius, spacing, touch, type } from '../../constants/theme';
+import { perTheme } from '../../constants/perTheme';
 import { PixelIcon, PixelIconName, PixelIconSize } from '../PixelIcon';
 import { animateTo, useReduceMotion, useSnapOnActivate } from '../motion';
 import { PressableScale } from './PressableScale';
@@ -100,7 +101,7 @@ export function IconButton({
   );
 }
 
-const makeStyles = (c: ThemeColors) =>
+const makeStyles = perTheme((c: ThemeColors) =>
   StyleSheet.create({
     box: { width: touch.min, height: touch.min, alignItems: 'center', justifyContent: 'center', borderRadius: radius.md },
     disabled: { opacity: 0.4 },
@@ -118,4 +119,5 @@ const makeStyles = (c: ThemeColors) =>
     },
     dot: { position: 'absolute', top: 8, right: 8, width: 8, height: 8, borderRadius: 4, backgroundColor: c.accent }, // design-exception: dot is an 8 px circle, radius is half the size
     badgeText: { ...type.monoBold, fontSize: 10, color: c.onAccent }, // design-exception: badge digit in a fixed-size badge, 11 would overflow
-  });
+  }),
+);

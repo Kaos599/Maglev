@@ -41,7 +41,7 @@ Most public videos work; some sites change and break until video support updates
 
 ## Photo posts
 
-Maglev can save photos from public posts on **Instagram**, **X**, **Bluesky**, **Pinterest**, **Tumblr**, and **Flickr**. Switch between **Photo**, **Video**, **Audio**, and **All** on the download options sheet.
+Maglev can save photos from public posts on **Instagram**, **Bluesky**, **Pinterest**, **Tumblr**, and **Flickr**. Switch between **Photo**, **Video**, **Audio**, and **All** on the download options sheet. X no longer lets Maglev read the photos of a post without a video; videos on X still work.
 
 ## Cloud share links
 

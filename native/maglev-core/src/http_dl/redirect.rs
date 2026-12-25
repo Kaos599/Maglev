@@ -18,6 +18,7 @@
 //! `Request::{new, url, method, headers, headers_mut}`, `Response::{status, headers}`.
 
 use std::fmt;
+use std::sync::Arc;
 
 use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION, COOKIE, LOCATION, ORIGIN, PROXY_AUTHORIZATION};
 use reqwest::{Method, Request, StatusCode, Url};
@@ -25,6 +26,7 @@ use reqwest::{Method, Request, StatusCode, Url};
 use super::asked_password::AskedPassword;
 use super::client::Client;
 use super::cookies::{pick_cookie, HostCookie};
+use super::sign_in::SignIn;
 use super::stream::fetch::host_lower;
 use tracing::info;
 
@@ -78,6 +80,8 @@ pub struct CookiePicker {
     /// The `Origin` the page would send. Direct file requests go out without it; it is added only on the one retry
     /// after a 400, 401 or 403. `None` for streams, which send it from the first request.
     pub origin: Option<HeaderValue>,
+    /// A saved password for this download, given only to the address and area that ask for it (`SignIn::answer`).
+    pub sign_in: Option<Arc<SignIn>>,
 }
 
 impl CookiePicker {
@@ -101,6 +105,7 @@ impl CookiePicker {
             link_host: host_lower(link_url),
             link_https: is_https(link_url),
             origin: None,
+            sign_in: None,
         }
     }
 }
@@ -229,6 +234,12 @@ async fn follow(
                 info!("redirect to {} answered {} without Origin; one retry with it", host_lower(a.url().as_str()), resp.status().as_u16());
                 sent = copy_of(&a);
                 resp = client.execute_with(a, switch).await.map_err(SendError::Http)?;
+            }
+        }
+        // `sent` stays the request without the password, so the next hop can't carry it.
+        if let Some(s) = &picker.sign_in {
+            if let Some(answered) = s.answer(client, &sent, &mut resp).await.map_err(SendError::Http)? {
+                resp = answered;
             }
         }
         let location = resp.headers().get(LOCATION).and_then(|v| v.to_str().ok()).map(str::to_string);
@@ -816,7 +827,7 @@ mod wire {
     fn two_protocols() -> Client {
         Client::build_any_scheme(|p| {
             let agent = if p == crate::http_dl::client::Proto::H1 { "h1" } else { "h2" };
-            reqwest::Client::builder().user_agent(agent).build().map_err(|e| e.to_string())
+            librqbit::maglev_tls::client_builder().user_agent(agent).build().map_err(|e| e.to_string())
         })
         .unwrap()
     }
@@ -887,7 +898,7 @@ mod wire {
         let (port, log) = serve_by_agent(|_| redirect_to("403 Forbidden", "/")).await;
         let client = Client::build(|p| {
             let agent = if p == crate::http_dl::client::Proto::H1 { "h1" } else { "h2" };
-            reqwest::Client::builder().user_agent(agent).build().map_err(|e| e.to_string())
+            librqbit::maglev_tls::client_builder().user_agent(agent).build().map_err(|e| e.to_string())
         })
         .unwrap();
         assert_eq!(get_once(&client, port).await.0, 403);

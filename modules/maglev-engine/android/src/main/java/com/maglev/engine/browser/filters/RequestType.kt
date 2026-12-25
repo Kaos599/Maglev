@@ -80,6 +80,26 @@ object RequestType {
     }
 
     /**
+     * True when the headers say that the request is an XHR or a `fetch()`. [types] are its [candidates]. The fallback guess
+     * (`other` or XHR) doesn't count: a tracker's script with no ending in its address looks the same, and what is taken for
+     * a site's own XHR is judged as first-party, where no `$third-party` rule matches. A `fetch()` for a piece of HTML has
+     * that guess as well, but its `Accept` gives it away: a script, an image or a beacon never asks for `text/html`.
+     */
+    fun isFetch(types: List<String>, headers: Map<String, String>?): Boolean =
+        types.first() == "xmlhttprequest" ||
+            ("xmlhttprequest" in types && firstAccept(header(headers, "Accept")) == "text/html" && !isFrame(headers))
+
+    /**
+     * True for a request that shows nothing of its type but may well be a script (`<script src>` with no ending in the
+     * address), so that once it is blocked, a script's stand-in is worth looking for. False for anything the headers,
+     * the ending or the method give away as something else: an XHR, a player or a beacon would take JavaScript with a 200
+     * for a real answer. [types] are its [candidates]; a sure `script` is looked up by its own type.
+     */
+    fun mayBeScript(types: List<String>, headers: Map<String, String>?, method: String): Boolean =
+        types.first() == "other" && method.equals("GET", ignoreCase = true) &&
+            header(headers, "Sec-Fetch-Dest").isNullOrBlank() && firstAccept(header(headers, "Accept")) != "text/html"
+
+    /**
      * True when a request that is not the main frame loads a frame. `Sec-Fetch-Dest` says so when WebView passes it,
      * but WebView hands `shouldInterceptRequest` the headers from before the network stack adds the `Sec-Fetch-*` ones,
      * so it is usually missing. Then the navigation's own headers tell: every frame navigation sends

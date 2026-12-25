@@ -1144,7 +1144,7 @@ export class MaglevEngineBridge implements MaglevEngineApi {
   }
   /** Never throws: a failed read says Boost is idle with nothing used. */
   public async getBoostStatus(): Promise<BoostStatus> {
-    const idle: BoostStatus = { state: 'idle', downloading: false, mobileBps: 0, usedBytes: 0, limitBytes: 0, period: 'day', mobileConnections: 0 };
+    const idle: BoostStatus = { state: 'idle', downloading: false, mobileBps: 0, usedBytes: 0, limitBytes: 0, period: 'day', mobileConnections: 0, hotTempC: null };
     try {
       const r = await this.route<Partial<BoostStatus> | EngineResult>('getBoostStatus');
       if (!r || typeof r !== 'object' || typeof (r as BoostStatus).state !== 'string') return idle;

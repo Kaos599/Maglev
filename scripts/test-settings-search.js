@@ -31,7 +31,9 @@ async function main() {
   const { SETTINGS_INDEX, searchSettings, SYNONYM_GROUPS } = await import(pathToFileURL(indexPath).href);
 
   // Pages: every app/settings/*.tsx except redirects and host-parameterized detail screens must have at least one entry.
-  const paramPages = new Set(["browser-blocked-popups-site", "browser-site-rules"]);
+  const paramPages = new Set(["browser-blocked-popups-site", "browser-site-rules", "passwords-entry"]);
+  // Pages with no setting of their own: the row that opens them is what a search finds, and it must lead there.
+  const openedBy = { "passwords-saved": "passwords-saved", "passwords-add": "passwords-saved", "passwords-import": "passwords-import", "passwords-never": "passwords-never" };
   const settingsDir = path.join(root, "app/settings");
   const pages = fs
     .readdirSync(settingsDir)
@@ -65,6 +67,12 @@ async function main() {
     }
     if (paramPages.has(p)) {
       check(`${p} is a parameterized detail screen (indexed via parent)`, true);
+      continue;
+    }
+    if (openedBy[p]) {
+      const entry = SETTINGS_INDEX.find((e) => e.id === openedBy[p]);
+      const opener = p === "passwords-add" ? "passwords-saved" : entry?.page;
+      check(`page "${p}" opens from an indexed row`, !!entry && read(`app/settings/${opener}.tsx`).includes(p));
       continue;
     }
     check(`page "${p}" has at least one entry`, indexedPages.has(p));
@@ -587,7 +595,7 @@ async function main() {
     ["video-sites-update-mobile", "video-sites", "Update on mobile data"],
     ["video-sites-helper", "video-sites", "Video reader"],
     ["video-sites-type", "video-sites", "Save as"],
-    ["browser-hide-small", "browser-more", "Hide small files in Find videos"],
+    ["browser-hide-small", "browser-more", "Hide small files in Found"],
     ["browser-https-first", "browser-more", "Use https when possible"],
     ["browser-keep-private-site-choices", "browser-privacy", "Keep pop-up and ad choices from private tabs"],
   ]) {

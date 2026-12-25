@@ -74,6 +74,11 @@ check('setOnLongClickListener', /setOnLongClickListener/.test(view));
 const lp = body('onLongPressed');
 for (const t of ['SRC_ANCHOR_TYPE', 'IMAGE_TYPE', 'SRC_IMAGE_ANCHOR_TYPE']) check(`hit test type ${t}`, lp.includes(`WebView.HitTestResult.${t}`));
 check('other types answer false and ask the page script about a video', /else -> \{[\s\S]*?askMediaHit\(w\)\s*return false/.test(lp));
+const details = body('requestLinkDetails');
+check('a link also asks the page script for a picture under it, and waits for both answers, 400 ms at most',
+  /if \(kind == "link"\) readMediaHit\(w\) \{ payload ->\s*picture = HeldPicture\.address\(payload\)/.test(details) && /400L/.test(details));
+check('the link stays the one WebView named; only the picture comes from the page', /emitLongPress\("imageLink", href, picture, text\)/.test(details) && !/linkHref/.test(view));
+check('no link under the finger: a picture under an overlay opens the image menu', /UNKNOWN_TYPE/.test(body('askMediaHit')) && /emitLongPress\("image", null, picture, null\)/.test(body('askMediaHit')));
 check('inactive or destroyed views ignore long presses', /destroyed \|\| !active/.test(lp));
 check('imageLink href comes from requestFocusNodeHref "url"', /requestFocusNodeHref/.test(view) && /getString\("url"\)/.test(view));
 check('only http(s) and magnet for links', /s == "http" \|\| s == "https" \|\| \(allowMagnet && s == "magnet"\)/.test(view));

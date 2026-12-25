@@ -6,6 +6,7 @@ import React, { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, touch, type } from '../../constants/theme';
+import { perTheme } from '../../constants/perTheme';
 import type { Slice } from '../../utils/stats/slice';
 import type { cardsOf } from '../../utils/stats/slice';
 import { statsInk } from './ink';
@@ -105,7 +106,7 @@ export function HBar({ label, fraction, valueText }: { label: string; fraction: 
   );
 }
 
-const makeStyles = (c: ThemeColors) =>
+const makeStyles = perTheme((c: ThemeColors) =>
   StyleSheet.create({
     card: { backgroundColor: c.surface, borderWidth: 1, borderColor: c.border, borderRadius: radius.lg, padding: spacing.lg, marginBottom: spacing.sm },
     flush: { padding: 0, overflow: 'hidden' },
@@ -126,4 +127,5 @@ const makeStyles = (c: ThemeColors) =>
     meterValue: { ...type.body, fontSize: type.size.sm, color: c.textMuted, width: 78, textAlign: 'right', fontVariant: ['tabular-nums'] },
     hbar: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 32 },
     track: { flex: 1, height: 8 },
-  });
+  }),
+);

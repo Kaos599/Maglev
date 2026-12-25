@@ -276,6 +276,8 @@ export type EngineErrorCode =
   | 'AUTH_REQUIRED'
   /** A 403 with no sign-in details: the site refused the link. Never retried by itself. */
   | 'LINK_REFUSED'
+  /** For a link you gave while the site asked for a sign-in: nothing can tell whether it leads to the same file, so it can't be taken and the download has to be added again. */
+  | 'ADD_AGAIN'
   /** The site wants to check that a person is there. Only you can do that, on its page. Never retried by itself. */
   | 'SITE_CHECK'
   /** A web page came in place of a file the browser had found. */
@@ -349,6 +351,10 @@ export type EngineErrorCode =
   | 'SITE_JS_ENGINE_FAILED'
   /** The site sent a check page that keeps programs out (yt-dlp would need to pose as a desktop browser). */
   | 'SITE_BLOCKS_READER'
+  /** A post site turned away a read without an account and didn't say why. */
+  | 'SITE_MAY_NEED_LOGIN'
+  /** X gives a post's video and refuses its photos to everyone. */
+  | 'SITE_PHOTOS_REFUSED'
   /** Video-site reads (1.3). Messages and actions: `utils/videoSites.ts` (`VIDEO_SITE_MESSAGES`, `videoSiteErrorAction`). */
   | 'SITE_STREAM_ONLY'
   | 'SITE_PROTECTED'
@@ -804,6 +810,8 @@ export interface BoostStatus {
   limitBytes: number;
   period: 'day' | 'month';
   mobileConnections: number;
+  /** Whole °C of the battery while `state` is `hot` because of it; null when only Android's thermal status is the reason. */
+  hotTempC: number | null;
 }
 
 /** Pushed whenever the default network changes while a listener is attached. Same meaning as {@link NetworkState}. */
@@ -985,6 +993,8 @@ export interface DownloadSnapshot {
    * says "Paste the link again to continue". Absent means false.
    */
   linkNotKept?: boolean;
+  /** You gave this link while the site asked for a sign-in, and only the file can tell whether it is the right one. */
+  linkUnproven?: boolean;
   /**
    * Set only on a `needs_link` download: `open` while its own link may be asked again with the browser's session, after
    * you passed the site's check or signed in there (`refreshDownloadUrl` with `session`), `over` once the site

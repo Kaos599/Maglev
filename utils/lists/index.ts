@@ -88,6 +88,9 @@ async function updateFilterLists(manual: boolean): Promise<AdUpdateOutcome> {
   switch (res.result.kind) {
     case 'upToDate':
       return { ok: true, changed: false };
+    case 'waiting':
+      // Nothing newer came, but a list that is on isn't in use yet. Its row on the Filter lists screen says so.
+      return { ok: false, code: 'LIST_WAITING', skipped: true };
     case 'stopped':
       // A switch gave the run up before it ended: nothing was checked, so the check isn't done and tries again.
       return { ok: false, code: 'INVALID_STATE' };

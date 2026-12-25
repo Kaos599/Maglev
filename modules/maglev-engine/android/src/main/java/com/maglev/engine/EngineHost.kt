@@ -14,6 +14,7 @@ import android.service.quicksettings.TileService
 import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import com.maglev.engine.browser.passwords.DownloadSite
 import com.maglev.engine.service.TileModel
 import com.maglev.engine.debrid.DebridAccounts
 import com.maglev.engine.debrid.DebridAlerts
@@ -3199,8 +3200,9 @@ object EngineHost {
         return Json.failure("UNSUPPORTED", "Maglev is preparing this torrent's files. Try again in a moment.")
     }
 
+    /** The folder is taken by a removal, by a copy, or by a start, which can be checking a link: the words fit all three. */
     private fun cleanupBusy() =
-        Json.failure("INVALID_STATE", "Maglev is cleaning up files in this folder. Try again in a moment.")
+        Json.failure("INVALID_STATE", "Maglev is busy in this folder. Try again in a moment.")
 
     private fun cleanupFileTarget(file: File): String {
         val c = ctx
@@ -3927,6 +3929,7 @@ object EngineHost {
             "limitBytes" to p.limitBytes.toDouble(),
             "period" to p.period,
             "mobileConnections" to 0.0,
+            "hotTempC" to null,
         )
     }
 
@@ -4050,6 +4053,7 @@ object EngineHost {
             wifiOrEthernet = n.monitoring && n.connected && n.wifiOrEthernet,
             vpn = n.connected && n.vpn,
             charging = p?.charging ?: true,
+            batteryTenths = p?.temperatureTenths ?: 0,
             wifiOnly = g.wifiOnly,
             vpnOnly = g.vpnOnly,
         )
@@ -5746,6 +5750,20 @@ object EngineHost {
             if (interactive && isOk(result) && before == pauseAlls.get()) resumeDownload(id)
             else result.also { pollNow() }
         }
+    }
+
+    /** What saved passwords need of the downloader (browser/passwords/DownloadSignIn.kt). */
+    internal val downloadSite: DownloadSite = object : DownloadSite {
+        /** The answer can change what the download offers (`sessionWait`), so the list goes out again at once. */
+        override fun asking(id: String) = call { NativeCore.nativeDownloadSignInAsking(id) }.also { pollNow() }
+
+        override fun linkAsking(url: String, options: Map<String, Any?>) =
+            call { NativeCore.nativeLinkSignInAsking(url, Json.toJson(Json.snakeify(options))) }
+
+        /** A yes starts the download again, so it is admitted as a new link is. */
+        override fun answer(id: String, origin: String, realm: String, username: String, password: ByteArray) = admitting {
+            withDownloadStart(id) { call { NativeCore.nativeDownloadSignIn(id, origin, realm, username, password) } }
+        }.also { pollNow() }
     }
 
     /** The user allows the typed host of a download that failed with LAN_ADDRESS. The caller retries afterwards. */

@@ -237,6 +237,13 @@ Early read (`EarlyRead.tla`):
 | `NoCancelOnLeave.cfg` | Leaving the page leaves its early read running. | `CancelOnLeave` breaks in 5 steps. |
 | `PrivateEarlyRead.cfg` | A private page gets its early read too. | `NoReadInPrivate` breaks in 4 steps. |
 | `AccountEarlyRead.cfg` | The early read may fall back to the account. | `NoAccountForEarly` breaks in 4 steps. |
+| `FileCheck.cfg` | One link, a site the reader knows or not, every answer of the check, before or beside the read. | Every rule holds. |
+| `FileCheckDecides.cfg` | An error, silence, JSON or a script from the check ends the matter. | `PageGetsItsRead` breaks. |
+| `FileCheckUnknownReads.cfg` | A link of no known site is read after an error too. | `UnknownEndsAtOnce` breaks: a dead link takes 20 s more to say so. |
+| `FileCheckReadsAgain.cfg` | A late answer of the check starts a second read. | `OneRead` breaks. |
+| `FileCheckDropsAnswer.cfg` | A read that finds nothing puts its own message over the check's. | `AnswerKept` breaks: a JSON file can no longer be saved. |
+| `FileCheckFileWaits.cfg` | The read beside a slow check is waited for even when the check says file. | `FileNeverWaits` breaks. |
+| `FileCheckReadsBusy.cfg` | A busy server's page is read. | `LeftAlone` breaks. |
 | `NoSiteCap.cfg` | One site starts early reads without a cap. | `CapPerSite` breaks in 14 steps. |
 
 ## Actions and the code they stand for
@@ -314,7 +321,20 @@ The early read is the browser's (`EarlyRead.tla`, `app/browser.tsx`):
 
 The separate `Transport` check in the same module keeps the visit variables fixed. `Request` and `Stop` map to the native redirect loop and the last holder’s `photoStop.stop()`. The shared stop tracks and disconnects the connection. Early reads never enter short-link resolution. `Report`, `Navigate` and `Deliver` map to isolated frame messages, document nonce rotation and `FrameScan.parse`. `EarlyReadTest` uses fake HTTP connections and actual frame parsing. These checks do not establish Android callback order, cancellation latency or third-party reader behavior.
 
-QuietReader covers Add a link after `NOT_A_FILE` or `LINK_REFUSED`.
+### The file check and the page read
+
+`FileCheck.tla` follows one link from "is this a file?" to what is shown, on Add a link, the Quick card and a batch entry. A site may answer that question with an error, with nothing, or with JSON or a script although its page holds a video. For a link that may be a page of a site the reader knows, such an answer is not the end: the page is read once, and what the check said is shown when the read finds nothing.
+
+| Action | Code |
+|---|---|
+| `known` | `mayBeReaderPage` (`utils/readerSites.ts`) and `ReaderSites.mayBePage` (Kotlin): the host is in `constants/readerSites.json` or `constants/videoHosts.json`, and the address names no file. A cloud share link never is. |
+| `CheckAnswers` | `afterCheck` and `ReaderSites.afterCheck` sort the answer. `file`: save it. `page`: read the page. `final`: show it. `busy` stands for 429 and 503, `signIn` for 401 and every answer about the phone's own network. |
+| `SlowCheck` | Add a link: after `CHECK_ALONE_MS` (5 s) the read starts beside the check. The Quick card stops asking after `ASK_MS` (5 s, `giveUp`) and then reads, so there the check no longer answers. A batch entry never starts early: its check ends first. |
+| `ReadFinds`, `ReadFindsNothing` | The quiet read, at most 20 s. On Add a link `readSite` answers false; on the card `Host.nothingOnPage` brings the first answer back; in a batch `runVideo` runs `instead`. |
+
+The reader's own words for a sign-in, a lock, a live stream or a block count as `ReadFinds`: the page was a video's, and that message is shown. The longest wait is 25 s on Add a link and on the card (5 s alone, then 20 s), where a check of 15 s followed by a read of 20 s would be 35 s.
+
+QuietReader covers Add a link after `NOT_A_FILE` or `LINK_REFUSED`, and after the unclear answers above.
 `submit` starts a quiet `readSite` and shows the original probe error for an
 unknown reply, no video, or a deadline. A reader that failed to start shows
 installation help and Try again. A pending restore shows restart guidance

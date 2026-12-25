@@ -431,7 +431,7 @@ mod wire {
     }
 
     fn client() -> Client {
-        Client::plain(reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build().unwrap())
+        Client::plain(librqbit::maglev_tls::client_builder().redirect(reqwest::redirect::Policy::none()).build().unwrap())
     }
 
     fn answer(head: &str, body: &str) -> String {

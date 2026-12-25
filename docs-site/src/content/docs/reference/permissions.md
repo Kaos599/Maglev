@@ -37,4 +37,6 @@ The in-app updater adds these permissions to the manifest. A build made for a st
 
 ## What Maglev does not ask for
 
-Maglev never asks for location. It also does not ask for contacts, camera, microphone, phone, SMS or overlay permissions. The overlay (`SYSTEM_ALERT_WINDOW`), biometric (`USE_BIOMETRIC`) and fingerprint (`USE_FINGERPRINT`) permissions are explicitly blocked, so they stay out of the app even if a library asks for them. Maglev uses none of them.
+Maglev never asks for location. It also does not ask for contacts, camera, microphone, phone, SMS or overlay permissions. The overlay (`SYSTEM_ALERT_WINDOW`) and the old fingerprint (`USE_FINGERPRINT`) permissions are explicitly blocked, so they stay out of the app even if a library asks for them. Maglev uses neither.
+
+Maglev declares `USE_BIOMETRIC` for one thing: Android's own fingerprint or screen-lock prompt before a saved browser password is opened. Android grants it at install, and Maglev never sees your fingerprint.

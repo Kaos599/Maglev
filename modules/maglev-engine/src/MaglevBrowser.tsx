@@ -2,6 +2,7 @@ import * as React from 'react';
 import { Platform, requireNativeViewManager, requireOptionalNativeModule } from 'expo-modules-core';
 import { AppState, StyleSheet, Text, View } from 'react-native';
 import type { StyleProp, ViewStyle } from 'react-native';
+import type { PasswordCharge, PasswordChargeEvent, PasswordFillEvent, PasswordReply } from './MaglevPasswords.ts';
 
 /**
  * Binding for the native browser view `MaglevBrowserView` and the block list calls of the `MaglevEngine` module.
@@ -174,9 +175,20 @@ export type OpenAppResult = { opened: boolean; fallbackUrl: string | null; fallb
 
 export type BrowserHttpAuthEvent =
   | { id: number; cancelled: true }
-  | { id: number; cancelled?: false; origin: string; realm: string; privateMode: boolean; reuse: boolean };
+  | {
+      id: number;
+      cancelled?: false;
+      origin: string;
+      realm: string;
+      privateMode: boolean;
+      reuse: boolean;
+      /** Who fills in and saves this sign-in. While it is the phone's password app, Maglev offers and saves nothing. */
+      inCharge: PasswordCharge;
+    };
 
 export type MaglevBrowserProps = {
+  onPasswordFill?: (e: PasswordFillEvent) => void;
+  onPasswordCharge?: (e: PasswordChargeEvent) => void;
   onHttpAuth?: (e: BrowserHttpAuthEvent) => void;
   url?: string;
   /**
@@ -254,8 +266,17 @@ export type MaglevBrowserProps = {
   onLoadError?: (e: BrowserLoadErrorEvent) => void;
 };
 
+/** saveCode: the site let the person in, but the sign-in could not be saved. */
+export type BrowserBoxAnswer = { accepted: boolean; saved?: 'saved' | 'updated' | 'same' | null; saveCode?: string };
+
 export type MaglevBrowserRef = {
-  answerHttpAuth(id: number, username: string | null, password: string): Promise<boolean>;
+  /**
+   * What the person typed, or a null username to close the box. The site's answer, or a failure when nothing was sent (the
+   * unlock was closed): then the box is still open.
+   */
+  answerHttpAuth(id: number, username: string | null, password: string, save: boolean): Promise<PasswordReply<BrowserBoxAnswer>>;
+  /** Kotlin answers with a saved sign-in after the unlock. Its password never comes here. */
+  answerHttpAuthSaved(id: number, entryId: string): Promise<PasswordReply<BrowserBoxAnswer>>;
   goBack(): void;
   goForward(): void;
   reload(): void;
@@ -296,6 +317,8 @@ export type MaglevBrowserRef = {
 type NativeEvent<T> = { nativeEvent: T };
 type NativeProps = {
   httpAuthEnabled?: boolean;
+  onPasswordFill?: (e: NativeEvent<PasswordFillEvent>) => void;
+  onPasswordCharge?: (e: NativeEvent<PasswordChargeEvent>) => void;
   onHttpAuth?: (e: NativeEvent<BrowserHttpAuthEvent>) => void;
   url?: string;
   urlSource?: 'typed' | 'link';
@@ -378,6 +401,18 @@ export function webViewAvailable(): boolean {
     return Native.webViewAvailable() !== false;
   } catch {
     return true;
+  }
+}
+
+/**
+ * True on a phone with little memory (a low-RAM device, or one sold as 2 GB): it should not build screens before they
+ * are opened. False where there is no such answer (web, the dev simulator).
+ */
+export function lowMemory(): boolean {
+  try {
+    return typeof Native?.lowMemory === 'function' && Native.lowMemory() === true;
+  } catch {
+    return false;
   }
 }
 
@@ -508,15 +543,20 @@ export async function openWebViewSettings(): Promise<boolean> {
   }
 }
 
+const NOT_ANSWERED: PasswordReply<BrowserBoxAnswer> = { ok: true, accepted: false };
+/** Never rejects. A view that is gone sent nothing, and the text of a native error could quote what was typed. */
+const answered = (reply: Promise<PasswordReply<BrowserBoxAnswer>> | undefined) => (reply ? reply.catch(() => NOT_ANSWERED) : Promise.resolve(NOT_ANSWERED));
+
 export const MaglevBrowser = React.forwardRef<MaglevBrowserRef, MaglevBrowserProps>(function MaglevBrowser(
-  { onHttpAuth, onPage, onFound, onPlayingMedia, onBlockedCount, onDownloadRequest, onMagnet, onRefused, onCrashed, onPageNote, onNewWindow, onPopupRequest, onPopupBlocked, onLongPress, onFindResult, onMediaHit, onReloadState, onBlockedPage, onLoadError, ...rest },
+  { onHttpAuth, onPasswordFill, onPasswordCharge, onPage, onFound, onPlayingMedia, onBlockedCount, onDownloadRequest, onMagnet, onRefused, onCrashed, onPageNote, onNewWindow, onPopupRequest, onPopupBlocked, onLongPress, onFindResult, onMediaHit, onReloadState, onBlockedPage, onLoadError, ...rest },
   ref,
 ) {
   const nativeRef = React.useRef<MaglevBrowserRef | null>(null);
   React.useImperativeHandle(
     ref,
     () => ({
-      answerHttpAuth: (id, username, password) => nativeRef.current?.answerHttpAuth(id, username, password) ?? Promise.resolve(false),
+      answerHttpAuth: (id, username, password, save) => answered(nativeRef.current?.answerHttpAuth(id, username, password, save)),
+      answerHttpAuthSaved: (id, entryId) => answered(nativeRef.current?.answerHttpAuthSaved(id, entryId)),
       goBack: () => nativeRef.current?.goBack(),
       goForward: () => nativeRef.current?.goForward(),
       reload: () => nativeRef.current?.reload(),
@@ -569,6 +609,8 @@ export const MaglevBrowser = React.forwardRef<MaglevBrowserRef, MaglevBrowserPro
       ref={nativeRef}
       httpAuthEnabled={!!onHttpAuth}
       onHttpAuth={onHttpAuth ? (e) => onHttpAuth(e.nativeEvent) : undefined}
+      onPasswordFill={onPasswordFill ? (e) => onPasswordFill(e.nativeEvent) : undefined}
+      onPasswordCharge={onPasswordCharge ? (e) => onPasswordCharge(e.nativeEvent) : undefined}
       onPage={onPage ? (e) => onPage(e.nativeEvent) : undefined}
       onFound={onFound ? (e) => onFound(e.nativeEvent) : undefined}
       onPlayingMedia={onPlayingMedia ? (e) => onPlayingMedia(e.nativeEvent) : undefined}
@@ -638,8 +680,11 @@ export type FilterListState = {
   failed: 'download' | 'refused' | 'update' | 'waiting' | 'load' | null;
 };
 
-/** `upToDate`: every list answered 304. `stopped`: a switch gave the run up. */
-export type FilterUpdateResult = { kind: 'upToDate' | 'updated' | 'failed' | 'refused' | 'stopped'; lists: string[]; hosts: string[] };
+/**
+ * `upToDate`: every list answered 304. `waiting`: so they did, but `lists` are on and not in use yet. `stopped`: a
+ * switch gave the run up.
+ */
+export type FilterUpdateResult = { kind: 'upToDate' | 'updated' | 'failed' | 'refused' | 'waiting' | 'stopped'; lists: string[]; hosts: string[] };
 
 export type FilterStatus = {
   state: 'starting' | 'ready' | 'applying' | 'updating';

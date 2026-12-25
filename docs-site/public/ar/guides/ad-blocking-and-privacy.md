@@ -8,7 +8,7 @@ _أدر قوائم تصفية حجب الإعلانات وقواعد النوا�
 
 حجب الإعلانات مفعّل افتراضيًا. افتح **Settings → Browser → Filter lists** لترى ما هو مفعّل:
 
-- قوائم **Built in** مثل EasyList وEasyPrivacy وفلاتر uBlock Origin وحماية البرامج الخبيثة وإصلاحات unbreak وإصلاحات Maglev وقائمة HaGeZi للمتعقّبات والقياس عن بُعد.
+- قوائم **Built in** مثل EasyList وEasyPrivacy وفلاتر uBlock Origin وحماية البرامج الخبيثة وإصلاحات unbreak وإصلاحات Maglev.
 - مجموعات **Malware** و**Multipurpose** و**Annoyances** و**Regions**. والقائمة التي تفعّلها تُنزَّل إلى هاتفك حينها.
 - **Add list address** لقائمة وجدتها بنفسك، و**Update now** لتحديث كل شيء.
 

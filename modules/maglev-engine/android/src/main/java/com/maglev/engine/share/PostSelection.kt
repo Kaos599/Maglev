@@ -2,12 +2,47 @@ package com.maglev.engine.share
 
 import com.maglev.engine.videosites.VideoSiteInfo
 
-/** Bound Android view creation independently of the number of selected items. */
-internal const val POST_PAGE_SIZE = 8
-internal fun postPage(start: Int, total: Int): IntRange = start until minOf(start + POST_PAGE_SIZE, total)
+/** A longer post opens on the album: swiping through every picture one at a time takes too long. */
+internal const val MOST_ONE_BY_ONE = 10
 
-/** The chooser only displays preview. Identity binds the original to its queue entry. */
-data class PostTile(val position: Int, val photo: Boolean, val preview: String?, val identity: String? = null) {
+/**
+ * The view the chooser shows and the picture it is at. Kept beside the selection, not in the views, so the other view and a
+ * redrawn card find both. The place is the item's position in the post, so it also holds between Photo and All.
+ */
+class PostPlace {
+    private var chosen: Boolean? = null
+    private var position = 0
+
+    fun album(total: Int): Boolean = chosen ?: (total > MOST_ONE_BY_ONE)
+
+    fun switchView(total: Int) { chosen = !album(total) }
+
+    fun at(tile: PostTile) { position = tile.position }
+
+    fun index(tiles: List<PostTile>): Int {
+        val i = tiles.indexOfFirst { it.position >= position }
+        return if (i < 0) tiles.lastIndex else i
+    }
+}
+
+/** The album scrolls past its place without choosing a picture: the place holds while it is on screen, then follows the first one shown. */
+internal fun placeInAlbum(at: Int, first: Int, last: Int): Int = if (at in first..last) at else first
+
+/** "Photo 2 of 3", "Video 1 of 1": photos and videos count apart, in the order of the post. */
+internal fun tileNames(tiles: List<PostTile>): List<String> {
+    val photos = tiles.count { it.photo }
+    var photo = 0
+    var video = 0
+    return tiles.map {
+        if (it.photo) QuickShareText.tileName(true, ++photo, photos) else QuickShareText.tileName(false, ++video, tiles.size - photos)
+    }
+}
+
+/**
+ * The chooser displays [preview] in the album's squares and the small row, and [whole], a larger size and uncut where the site has one, in
+ * the carousel and on the whole screen. [identity] binds the original to its queue entry.
+ */
+data class PostTile(val position: Int, val photo: Boolean, val preview: String?, val identity: String? = null, val whole: String? = preview) {
     val selectable: Boolean get() = photo || !identity.isNullOrBlank()
 }
 

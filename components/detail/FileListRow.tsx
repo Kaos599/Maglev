@@ -3,6 +3,7 @@ import { StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import type { DetailFile } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, touch, type } from '../../constants/theme';
+import { perTheme } from '../../constants/perTheme';
 import { formatBytes } from '../../constants/format';
 import { fileGlyph } from '../../utils/fileKind';
 import { fileNameTextProps, useFileNameLines } from '../../utils/prefs/transfers';
@@ -121,7 +122,7 @@ function FileListRowBase({ file, label = file.path, selecting, selected, hasActi
 
 export const FileListRow = memo(FileListRowBase);
 
-const makeStyles = (c: ThemeColors) =>
+const makeStyles = perTheme((c: ThemeColors) =>
   StyleSheet.create({
     card: {
       backgroundColor: c.surface,
@@ -158,4 +159,5 @@ const makeStyles = (c: ThemeColors) =>
     chipFirstText: { ...type.mono, fontSize: type.size.xs, color: c.firstFg },
     kebab: { width: touch.min, height: touch.min, alignItems: 'center', justifyContent: 'center' },
     bar: { paddingHorizontal: spacing.xs, paddingTop: spacing.xs },
-  });
+  }),
+);

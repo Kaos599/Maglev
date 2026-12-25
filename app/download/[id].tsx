@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { StyleSheet, Text, View, useWindowDimensions } from 'react-native';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { AccessibilityInfo, AppState, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 import { isDownloadLink, maglevEngine, normalizeIncoming, type DownloadOptions, type DownloadSnapshot } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
@@ -32,6 +32,7 @@ import {
   removeCopy,
   shownLink,
   sourceHost,
+  waitsForSignIn,
 } from '../../utils/downloadCopy';
 import { friendlyPath, formatLimit } from '../../components/settings/SettingsParts';
 import { useFollowToggle } from '../../utils/useFollowToggle';
@@ -45,6 +46,10 @@ import { WhyStuck } from '../../components/detail/WhyStuck';
 import { useFlowClock } from '../../components/transfers/useStatusOpts';
 import { useSettings } from '../../context/SettingsContext';
 import { WhyHeld } from '../../components/transfers/WhyHeld';
+import { SavedSignIn } from '../../components/passwords/SavedSignIn';
+import { passwordsApi } from '../../utils/passwords/bridge';
+import { signInLine } from '../../utils/passwords/errors';
+import { backInFront } from '../../utils/passwords/front';
 import { TimeRows } from '../../components/detail/TimeRows';
 import { DownloadStats, OneConnectionNote } from '../../components/transfers/DownloadStats';
 import { useDownloadActions } from '../../components/transfers/useDownloadActions';
@@ -109,14 +114,27 @@ export default function DownloadScreen() {
   const [asked, setAsked] = useState(0);
   const moreRef = useRef<any>(null);
   const [removeOpen, setRemoveOpen] = useState(false);
+  /** A saved name that can answer the site is on the page. */
+  const [nameOffered, setNameOffered] = useState(false);
+  const inFront = useRef(true);
+  useFocusEffect(
+    useCallback(() => {
+      inFront.current = true;
+      return () => {
+        inFront.current = false;
+      };
+    }, []),
+  );
   const [limitOpen, setLimitOpen] = useState(false);
   // The Speed row folds open a chart; each telemetry sample appends one bar (the same rule as the torrent page's).
   const [speedOpen, setSpeedOpen] = useState(false);
-  const [sampleId, setSampleId] = useState(0);
   const [subtitleTarget, setSubtitleTarget] = useState<SubtitleTarget | null>(null);
   const [subtitleStart, setSubtitleStart] = useState<SheetStart>('results');
   const [link, setLink] = useState('');
   const [linkError, setLinkError] = useState<string | null>(null);
+  const [linksTaken, setLinksTaken] = useState(0);
+  // The last link was given while the download didn't wait for its sign-in yet, so that link may be what led there.
+  const ledToSignIn = useRef(false);
   const [busy, setBusy] = useState(false);
   // Change link on a paused download (`specs/link-downloads`). All of it is memory only: leaving the page or Android
   // closing Maglev leaves the download as the engine has it, paused with its progress.
@@ -145,10 +163,10 @@ export default function DownloadScreen() {
     settings.notifications.downloads !== 'each' && d != null && d.state !== 'finished' && d.state !== 'error' && d.state !== 'needs_link';
   const [followed, setFollowed] = useFollowToggle(d ? `d:${d.id}` : null, moreOpen && canFollow);
 
-  // One chart sample per telemetry update of this download, and only while it downloads: a finished page never re-renders for it.
-  useEffect(() => {
-    if (d?.state === 'downloading') setSampleId((n) => n + 1);
-  }, [d]);
+  // One chart sample per telemetry update of this download, and only while it downloads. Counted while drawing: as state it
+  // would draw the whole page a second time on every update, the first one while the page is still sliding in.
+  const samples = useRef<{ of: DownloadSnapshot | null; count: number }>({ of: null, count: 0 });
+  if (d !== samples.current.of) samples.current = { of: d, count: samples.current.count + (d?.state === 'downloading' ? 1 : 0) };
 
   // A new page for another download starts with a clean field.
   useEffect(() => {
@@ -217,6 +235,17 @@ export default function DownloadScreen() {
     else router.replace('/');
   }, [router]);
 
+  // The site answered the link with its sign-in, and a saved name is on the page for it: that link did help. "Couldn't use
+  // that link" would say the opposite, and the sheet it was pasted in would hide the name. The link can hold a secret, so it
+  // doesn't stay in the field either.
+  useEffect(() => {
+    if (!d || !waitsForSignIn(d) || !nameOffered || !linkError || !ledToSignIn.current) return;
+    ledToSignIn.current = false;
+    setLink('');
+    setLinkError(null);
+    setLinkOpen(false);
+  }, [d, nameOffered, linkError]);
+
   // Typing a new link closes an open choice, which belonged to the old one.
   const onLinkText = useCallback((t: string) => {
     setLink(t);
@@ -224,9 +253,24 @@ export default function DownloadScreen() {
     setChoice(null);
   }, []);
 
+  /**
+   * A tap on a saved name. A check takes the names off the page, and their own line with them, so the page says what came of
+   * it. Not over another app: the site can take a minute, and the line is still there when you come back.
+   */
+  const signInWith = async (entryId: string) => {
+    const line = signInLine(await passwordsApi.passwordSignInDownload(id, entryId), d?.linkUnproven === true);
+    if (line) {
+      void backInFront(AppState).then((here) => {
+        if (here && inFront.current) AccessibilityInfo.announceForAccessibility(line);
+      });
+    }
+    return line;
+  };
+
   const applyLink = useCallback(
     async (raw: string) => {
       if (!d || busyRef.current || choice) return;
+      ledToSignIn.current = !waitsForSignIn(d);
       const text = normalizeIncoming(raw);
       if (!isDownloadLink(text)) {
         setLinkError(RELINK.notALink);
@@ -265,13 +309,15 @@ export default function DownloadScreen() {
         return;
       }
       setLink('');
+      setLinksTaken((n) => n + 1);
       if (linkOpen) {
         setLinkOpen(false);
         // The same file: back to what it was doing before Change link.
         if (resumeAfter) void resumeDownload(d.id);
         setResumeAfter(false);
       }
-      if (linkOpen || ownPage) showNotice({ message: ownPage ? RELINK.refusedReadPage : RELINK.updated }, ownPage ? 4000 : 2500);
+      // A download that waits for its sign-in can take the link and wait on, and then only the field would change.
+      if (linkOpen || ownPage || waitsForSignIn(d)) showNotice({ message: ownPage ? RELINK.refusedReadPage : RELINK.updated }, ownPage ? 4000 : 2500);
     },
     [d, choice, actions, linkOpen, resumeAfter, resumeDownload, showNotice],
   );
@@ -419,14 +465,16 @@ export default function DownloadScreen() {
   // The site stopped it for you: one button opens its page, and pasting a link waits in the sheet behind the other.
   const openSite = sessionOpen(d) ? all.find((a) => a.kind === 'openSite') ?? null : null;
   const headerAction = all.find((a) => a.kind === 'pause' || a.kind === 'resume') ?? null;
-  const caption = downloadCaption(d, blockCtx);
+  // A saved name on the page does it with one tap, so nothing here sends you off to sign in elsewhere and bring a new link.
+  const signsInHere = waitsForSignIn(d) && nameOffered;
+  const caption = signsInHere ? null : downloadCaption(d, blockCtx);
   const rootLeaf = rootFolderLeaf(settings.downloadFolder?.displayName ?? friendlySavePath(d.folder));
   // A file that belongs to a debrid job takes its service name and, when the job stopped, the job's own words.
   const owner = d.debridJobId ? debridJobs.find((j) => j.id === d.debridJobId) ?? null : null;
   const ownerStop = owner && (owner.phase === 'limit' || owner.phase === 'sign_in' || owner.phase === 'failed') ? debridErrorCopy(owner.error?.code ?? '', owner.service).title : null;
   // Bytes are arriving through a debrid service or Boost: the bar and the speed wear the same flow as the list card.
   const barFlow = d.state === 'downloading' && d.downBps > 0 ? (owner ? 'debrid' : (d.segmentsMobile ?? 0) > 0 ? 'boost' : null) : null;
-  const status = downloadStatus(d, undefined, blockCtx, { ...flow, rootName: rootLeaf, debrid: owner ? { service: owner.service, stoppedTitle: ownerStop } : null });
+  const status = downloadStatus(d, undefined, blockCtx, { ...flow, rootName: rootLeaf, signsInHere, debrid: owner ? { service: owner.service, stoppedTitle: ownerStop } : null });
   const situation = linkSituation(d, flow);
   const whyModel =
     situation === 'connecting' || situation === 'waiting'
@@ -564,9 +612,12 @@ export default function DownloadScreen() {
             </Text>
             <View style={styles.whyItem}>
               <Text style={styles.whyTitle}>{problem.title}</Text>
-              <Text style={styles.whyBody}>{problem.body}</Text>
+              {signsInHere ? null : <Text style={styles.whyBody}>{problem.body}</Text>}
             </View>
           </View>
+          {waitsForSignIn(d) ? (
+            <SavedSignIn from={d.id} onNames={setNameOffered} onPick={signInWith} linksTaken={linksTaken} />
+          ) : null}
           {openSite ? null : (
             <View style={styles.linkBox}>
               <LinkFields
@@ -678,7 +729,7 @@ export default function DownloadScreen() {
           {/* Kept mounted while folded, and through a pause or reconnect, so the chart keeps its history. */}
           {d.state !== 'finished' && d.state !== 'error' && d.state !== 'needs_link' ? (
             <View style={speedOpen && d.state === 'downloading' ? styles.speedChart : styles.hidden}>
-              <SpeedChart key={d.id} downBps={d.downBps} upBps={0} showUp={false} sampleId={sampleId} />
+              <SpeedChart key={d.id} downBps={d.downBps} upBps={0} showUp={false} sampleId={samples.current.count} />
             </View>
           ) : null}
           {/* In Compact the Speed limit row moves into the ⋮ menu. Detailed keeps the row. */}

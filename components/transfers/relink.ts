@@ -8,6 +8,7 @@
 import type { ActiveBlock, DownloadSnapshot } from 'maglev-engine';
 import { RELINK } from '../../constants/copy';
 import { displayHold } from '../../utils/blocks/reasons';
+import { PERMISSION_TEXT } from '../../utils/downloadCopy';
 
 export { RELINK };
 
@@ -77,6 +78,9 @@ export function relinkOutcome(res: { ok: boolean; code?: string }, state: Downlo
     return { kind: 'error', message: RELINK.differentFile };
   }
   if (res.code === 'BLOCKED') return { kind: 'error', message: RELINK.blocked };
+  if (res.code === 'ADD_AGAIN') return { kind: 'error', message: RELINK.addAgain };
+  if (res.code === 'STORAGE_UNAVAILABLE') return { kind: 'error', message: RELINK.storageFailed };
+  if (res.code === 'PERMISSION') return { kind: 'error', message: PERMISSION_TEXT };
   return { kind: 'error', message: RELINK.failed };
 }
 

@@ -5,22 +5,25 @@ import { maglevEngine } from 'maglev-engine';
 import { useTheme } from '../context/ThemeContext';
 import { useSettings } from '../context/SettingsContext';
 import { effectiveDefault } from '../utils/debridAdd';
-import { useMaglevEngine } from '../context/EngineContext';
+import { useEngineActions, useEngineFact, useEngineState, type EngineTelemetryValue } from '../context/EngineContext';
 import { ThemeColors, spacing, touch, type } from '../constants/theme';
 import { haptic } from '../constants/haptics';
 import { PLAYLIST_COPY, empty, linkBatchCopy as C, mobileDataCountLine, notices } from '../constants/copy';
-import { ArrivalSlide, useArrival } from '../components/ui/ArrivalSlide';
+import { ArrivalSlide, useArrivalClock } from '../components/ui/ArrivalSlide';
 import { Banner, Button, ButtonPair, Chip, EmptyBlock, MorphButton, PressableScale, Screen, SelectionRow, Sheet, useMorphSettle, useNarrowText } from '../components/ui';
 import { SaveToCard, SaveBlockedBanner } from '../components/add/SaveToCard';
 import { useSaveTo } from '../components/add/useSaveTo';
 import { ChipGroup, friendlyPath } from '../components/settings/SettingsParts';
 import { useBrowserPrefs } from '../utils/prefs/browser';
+import { isPostLink } from '../utils/videoSites';
 import { PLAYLIST_QUALITIES, defaultPlaylistQuality, type PlaylistQuality } from '../utils/videoPlaylist';
 import { START_ENGINE_LABEL, engineStoppedBody, isEngineStopped } from '../utils/addErrorNotice';
 import { refreshBatchUndoTimeout } from '../utils/batchUndoNative';
 import { PixelIcon, type PixelIconName } from '../components/PixelIcon';
 import { MAX_LINKS, MAX_TEXT_BYTES, buildQueueEntries, extractLinks, isSafeShareId, matchTransfers, type FoundKind, type FoundLink } from '../utils/linkBatch';
 import { takeLinkBatch } from '../utils/linkBatchHandoff';
+import { useLeaveScreen } from '../utils/useLeaveScreen';
+import { startFailedNotice } from '../utils/startFailedNotice';
 import { useDebugControls } from '../utils/debug/debugControls';
 
 type Filter = 'all' | 'ticked' | 'notTicked';
@@ -72,7 +75,7 @@ function lineOf(l: FoundLink, have: boolean, serviceOn: boolean): string {
     case 'playlist': return C.lines.playlist;
     case 'own_network': return C.lines.ownNetwork;
     case 'unsupported': return C.lines.unsupported;
-    case 'video': return C.lines.video(host);
+    case 'video': return isPostLink(l.url) ? C.lines.post(host) : C.lines.video(host);
     case 'stream': return C.lines.stream(host);
     case 'file': return C.lines.file(host);
     default: return C.lines.later;
@@ -96,7 +99,8 @@ export default function AddLinksScreen() {
   const router = useRouter();
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const { telemetry, downloads, onMeteredNetwork, restartEngine, defaultStoragePath, storageStatus } = useMaglevEngine();
+  const { restartEngine, showNotice } = useEngineActions();
+  const { onMeteredNetwork } = useEngineState();
   const [prefs] = useBrowserPrefs();
   const { settings } = useSettings();
   // A download service is a privacy choice made for magnets: this list never sends one to peers behind it. The
@@ -123,6 +127,7 @@ export default function AddLinksScreen() {
       setFilter('all');
       setAddError(null);
       setAddStopped(false);
+      setAdding(false);
     }
     if (!file) {
       setLinks(takeLinkBatch(typeof params.batch === 'string' ? params.batch : '') ?? []);
@@ -148,15 +153,22 @@ export default function AddLinksScreen() {
     void refreshBatchUndoTimeout();
   }, []);
 
+  const { leave, inFront } = useLeaveScreen();
   const close = useCallback(() => {
-    if (router.canGoBack()) router.back();
-    else router.dismissTo('/');
-  }, [router]);
+    leave(() => {
+      if (router.canGoBack()) router.back();
+      else router.dismissTo('/');
+    });
+  }, [router, leave]);
 
-  const haveKeys = useMemo(
-    () => matchTransfers(links ?? [], telemetry.torrents.map((t) => t.id), downloads),
-    [links, telemetry.torrents, downloads],
+  // The links already in Transfers, as text: the list draws when one comes or goes, not on every tick of a download.
+  const have = useEngineFact(
+    useCallback(
+      ({ telemetry, downloads }: EngineTelemetryValue) => JSON.stringify([...matchTransfers(links ?? [], telemetry.torrents.map((t) => t.id), downloads)]),
+      [links],
+    ),
   );
+  const haveKeys = useMemo(() => new Set(JSON.parse(have) as string[]), [have]);
   const rows: Row[] = useMemo(
     () =>
       (links ?? []).map((link) => {
@@ -222,7 +234,7 @@ export default function AddLinksScreen() {
   };
 
   // The rows slide in as the list arrives, like the files of a torrent.
-  const arriving = useArrival(rows.length > 0);
+  const arriving = useArrivalClock(rows.length > 0);
   const cantAdd = rows.filter((r) => !r.canTick).length;
   const inTransfers = rows.filter((r) => r.have).length;
   const shown = rows.filter((r) => (filter === 'all' ? true : filter === 'ticked' ? tickedNow.has(r.link.key) : !tickedNow.has(r.link.key)));
@@ -237,6 +249,8 @@ export default function AddLinksScreen() {
 
   const add = useCallback(async () => {
     if (adding || !pickedRows.length) return;
+    // Another list can take this screen while this one is saved, or the person leaves.
+    const mine = taken.current;
     setAdding(true);
     setAddError(null);
     setAddStopped(false);
@@ -256,6 +270,10 @@ export default function AddLinksScreen() {
       res = null;
     }
     if (!res || !res.ok) {
+      const own = mine === taken.current && !leftRef.current;
+      const say = () => showNotice(res && isEngineStopped(res) ? startFailedNotice(res) : { message: C.saveFailed, error: true });
+      if (!own || !inFront(say)) say();
+      if (!own) return;
       setAdding(false);
       haptic('fail');
       saveRef.current.noteAddFailure(res?.code);
@@ -271,10 +289,10 @@ export default function AddLinksScreen() {
     saveRef.current.remember();
     // The button has become the bar: let it finish before the screen goes.
     await settleMorph();
-    if (leftRef.current) return;
+    if (leftRef.current || mine !== taken.current) return;
     // No toast: the batch's row in Transfers says it is adding, with Stop adding and the one Undo.
-    router.dismissTo('/');
-  }, [adding, pickedRows, chosen, prefs.audioFormat, prefs.audioQuality, prefs.mp3Bitrate, paused, router, settleMorph]);
+    leave(() => router.dismissTo('/'));
+  }, [adding, pickedRows, chosen, prefs.audioFormat, prefs.audioQuality, prefs.mp3Bitrate, paused, router, settleMorph, leave, inFront, showNotice]);
 
   const renderItem = useCallback(
     ({ item, index }: { item: Row; index: number }) => {
@@ -282,7 +300,7 @@ export default function AddLinksScreen() {
       const title = `${nameOf(item.link)}${item.link.times > 1 ? `  ${item.link.times}×` : ''}`;
       const label = `${nameOf(item.link)}, ${item.line}`;
       return (
-        <ArrivalSlide index={arriving ? index : undefined}>
+        <ArrivalSlide index={arriving() ? index : undefined}>
           <SelectionRow
             checked={on}
             disabled={!item.canTick}

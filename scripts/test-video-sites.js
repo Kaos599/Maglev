@@ -382,12 +382,12 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       keepsKt.includes('VideoSites.READER_FAILED') && keepsKt.includes('VideoSites.RESTORE_PENDING') &&
       /errCode = codeShown\(r\.code, viaPage = via == "page"\)/.test(flow) &&
       /val code = errCode[\s\S]{0,500}VideoErrorSteps\.of\(code\)/.test(flow));
-    check('Add a link titles a blocked read "This site is blocking Maglev", not a bad link', /res\.code === 'SITE_BLOCKS_READER' \? videoReadErrorTitle\(res\.code\)/.test(addSrc) && /phase === 'error' && noVideo\)[\s\S]{0,300}title=\{errorView\?\.title \?\? empty\.addDownload\.badLink\.title\}/.test(addSrc));
+    check('Add a link titles a blocked read "This site is blocking Maglev", not a bad link', /res\.code === 'SITE_BLOCKS_READER' \|\| \(page && res\.code === 'SITE_FAILED'\) \? videoReadErrorTitle\(res\.code, false, false, page\)/.test(addSrc) && /phase === 'error' && noVideo\)[\s\S]{0,300}title=\{errorView\?\.title \?\? empty\.addDownload\.badLink\.title\}/.test(addSrc));
     // An album link from Add a link reads on Choose videos: its error takes the code's title and steps (Open in Maglev's browser, no Try again).
     const choose = read('app/choose-videos.tsx');
     const errBlock = choose.slice(choose.indexOf("if (phase === 'error') {"), choose.indexOf('const header = ('));
     check("Choose videos' read error takes its buttons from videoSiteErrorAction and its title from videoReadErrorTitle",
-      /videoSiteErrorAction\(errorCode/.test(errBlock) && /openBrowser\(router/.test(errBlock) && /videoReadErrorTitle\(errorCode\)/.test(errBlock) && /primary=\{button\(steps\.primary\)\}/.test(errBlock) && !/primary=\{\{ label: C\.tryAgain/.test(errBlock));
+      /videoSiteErrorAction\(errorCode/.test(errBlock) && /openBrowser\(router/.test(errBlock) && /videoReadErrorTitle\(errorCode, isPostLink\(url\), isMusicLink\(url\)\)/.test(errBlock) && /primary=\{button\(steps\.primary\)\}/.test(errBlock) && !/primary=\{\{ label: C\.tryAgain/.test(errBlock));
     const PLb = await import('../utils/videoPlaylist.ts');
     const oldPost = { quality: 'photo', pageUrl: 'https://x.com/a/status/123456', noSite: true, signIn: 'off',
       entries: [{ id: 'photo-3', result: 'failed' }] };
@@ -427,15 +427,82 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   // A post link says "post" on the card and in the notification too: Kotlin's post hosts are exactly the post sites' hosts in the shared list.
   {
     const hostsKt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoHosts.kt');
-    const hosts = JSON.parse(read('constants/videoHosts.json')).hosts.map((x) => x.host);
+    const hosts = JSON.parse(read('constants/videoHosts.json')).hosts.flatMap((x) => [x.host, ...(x.also ?? [])]);
     const postHosts = hosts.filter((h) => V.isPostLink(`https://${h}/x`));
     check('Kotlin names every post site host', postHosts.length > 0 && postHosts.every((h) => hostsKt.includes(`"${h}"`)), postHosts.join(' '));
+    // Pinterest's country sites are listed one by one: its certificate names them, and an open pattern would take a look-alike.
+    const country = hosts.filter((h) => /^pinterest\.(?!com$)/.test(h));
+    check('Pinterest country sites are Pinterest', country.length >= 40 && ['pinterest.fr', 'pinterest.de', 'pinterest.co.uk', 'pinterest.com.mx', 'pinterest.com.au'].every((h) => country.includes(h))
+      && country.every((h) => V.videoSiteName(`https://www.${h}/pin/123/`) === 'Pinterest' && V.isVideoLink(`https://${h}/pin/123/`)), country.length);
+    check('a look-alike of a Pinterest site is not Pinterest', ['pinterest.evil.com', 'pinterest.com.evil.com', 'evilpinterest.fr', 'pinterest.fr.evil.com', 'pinterest.example', 'pinterest.con']
+      .every((h) => V.videoSiteName(`https://${h}/pin/123/`) === null && !V.isPostLink(`https://${h}/pin/123/`)));
+    check('a pin link with words in it is a pin', ['https://www.pinterest.com/pin/blue-lagoon-nails--2885187256207927/', 'https://pinterest.fr/pin/2885187256207927', 'https://de.pinterest.com/pin/ein-bild-2024--12/?x=1'].every((u) => V.isVideoLink(u))
+      && !V.isVideoLink('https://www.pinterest.com/pin/create/button/') && !V.isVideoLink('https://www.pinterest.com/pin/only-words/'));
+    check('what a link is before the read: a video site, a music site, a post or a page',
+      [['https://youtu.be/dQw4w9WgXcQ', 'video'], ['https://www.facebook.com/reel/123', 'video'], ['https://www.jiosaavn.com/song/a/b', 'song'], ['https://music.youtube.com/watch?v=a', 'song'],
+        ['https://pin.it/abc', 'post'], ['https://www.pinterest.co.uk/pin/1/', 'post'], ['https://x.com/a/status/1', 'post'], ['https://www.instagram.com/p/a/', 'post'], ['https://example.com/a', 'page'], ['nothing', 'page']]
+        .every(([u, kind]) => V.linkKind(u) === kind));
+    const workRows = read('components/transfers/WorkRows.tsx');
+    check('a Transfers row says post, song or video as the notification does',
+      workRows.includes("videoReadErrorTitle(j.code, isPostLink(j.url))") && workRows.includes('videoSiteErrorMessage(j.code ?? undefined, j, isPostLink(j.url), isMusicLink(j.url), linkKind(j.url) === \'page\')'));
+    const failedList = read('app/choose-videos.tsx');
+    check('a failed board or list says post or song, not video',
+      (failedList.match(/videoSiteErrorMessage\(res\.code, res\.details, isPostLink\(url\), isMusicLink\(url\)\)/g) || []).length === 2
+        && failedList.includes('videoReadErrorTitle(errorCode, isPostLink(url), isMusicLink(url))') && failedList.includes("videoSiteErrorMessage('SITE_FAILED', null, isPostLink(url), isMusicLink(url))"));
+    check('on Facebook, TikTok and VK only a video\'s own page is called a video: a photo, a post, a wall or a short link is media',
+      [['https://www.facebook.com/photo/?fbid=1', 'page'], ['https://www.facebook.com/a/posts/12', 'page'], ['https://www.facebook.com/share/p/abc/', 'page'], ['https://m.facebook.com/groups/1/posts/2/', 'page'],
+        ['https://www.tiktok.com/@a/photo/1', 'page'], ['https://vm.tiktok.com/ZMabc/', 'page'], ['https://vk.com/wall-1_2', 'page'], ['https://vk.com/photo-1_2', 'page'],
+        ['https://www.tiktok.com/@a/video/1', 'video'], ['https://www.facebook.com/share/v/abc/', 'video'], ['https://www.facebook.com/a/videos/12/', 'video'], ['https://fb.watch/abc/', 'video'],
+        ['https://vk.com/feed?z=video-1_2', 'video'], ['https://vk.ru/clip-1_2', 'video'], ['https://vimeo.com/channels/a', 'video']]
+        .every(([u, kind]) => V.linkKind(u) === kind)
+        && /MIXED_HOSTS = setOf\("facebook\.com", "tiktok\.com", "vk\.com", "vk\.ru"\)/.test(hostsKt));
     check('QuickShareText distinguishes failed songs, posts and videos',
-      quickText.includes('fun errorTitle(code: String?, source: String? = null, post: Boolean = false, song: Boolean = false)')
+      quickText.includes('fun errorTitle(code: String?, source: String? = null, post: Boolean = false, song: Boolean = false, page: Boolean = false)')
         && quickText.includes("Couldn't read this post. Try again.")
         && /song -> "Couldn't read this song"\s+post -> "Couldn't read this post"\s+else -> "Couldn't read this video"/.test(quickText));
   }
   const Q = await import('../constants/copy.ts');
+  // "Media" until Maglev knows what a link is: only a video site's link is called a video, and only a music site's a song.
+  {
+    const PIN = 'https://pin.it/abc', PAGE = 'https://example.com/a', CLIP = 'https://youtu.be/dQw4w9WgXcQ', SONG = 'https://www.jiosaavn.com/song/a/b';
+    check('the line while a link is read', V.readingLine(CLIP) === 'Reading the video…' && V.readingLine(SONG) === 'Reading the song…' && V.readingLine(PIN) === 'Reading the media…'
+      && V.readingLine(PAGE) === 'Reading the media…' && V.readingLine(PAGE, true) === 'Looking for media on this page…' && V.readingLine(CLIP, true) === 'Looking for a video on this page…'
+      && V.readingLine(PIN, false, true) === 'Checking the media again…' && V.readingLine(CLIP, false, true) === 'Checking the video again…' && V.readingLine(SONG, false, true) === 'Checking the song again…');
+    const O = (await import('../utils/downloadOptions.ts')).OPTIONS_COPY;
+    check('Download options waits for a tap with a link icon until it knows',
+      JSON.stringify([O.readPrompt(PIN, 'pin.it'), O.readPrompt(CLIP, 'youtu.be').label, O.readPrompt(CLIP, 'youtu.be').icon, O.readPrompt(SONG, 'jiosaavn.com').label])
+        === JSON.stringify([{ label: 'Look for media', title: 'Look for media on pin.it', icon: 'link' }, 'Read this video', 'file-video', 'Read this song']));
+    const C = Q.quickShareCopy.video;
+    check('the card before the read says media', C.readingMedia === 'Reading the media…' && C.lookingForMedia === 'Looking for media on this page…' && C.lookForMedia === 'Look for media'
+      && C.pageMediaTitle === 'A page that may have media' && C.videosAndPhotos('720p') === 'Videos up to 720p, photos full size' && C.media === 'Media'
+      && ['"Reading the media…"', '"Looking for media on this page…"', '"Look for media"', '"A page that may have media"', 'fun videosAndPhotos(quality: String) = "Videos up to $quality, photos full size"', 'const val MEDIA = "Media"'].every((w) => quickText.includes(w)));
+    const title = Q.videoReadErrorTitle;
+    check('a failed read names the link by what it is',
+      title('SITE_FAILED', false, false, true) === "Couldn't read this link" && title('SITE_FAILED') === "Couldn't read this video"
+        && V.videoSiteErrorMessage('SITE_FAILED', null, false, false, true) === "Couldn't read this link. Try again."
+        && quickText.includes('page -> "Couldn\'t read this link"')
+        && title('SITE_NO_VIDEO') === 'No media here' && title('SITE_UNAVAILABLE', true) === "This post isn't available" && title('SITE_UNAVAILABLE') === "This video isn't available"
+        && title('SITE_SIGN_IN_REFUSED', true) === "Your account can't see this" && title('SITE_SIGN_IN_REFUSED') === "Your account can't watch this"
+        && title('SITE_RATE_LIMITED') === 'Too many downloads for now' && title('SITE_MAY_NEED_LOGIN', true) === 'May need your account' && title('SITE_PHOTOS_REFUSED', true) === "Couldn't read this post");
+    check('nothing to save is said as media',
+      M.SITE_NOT_SUPPORTED === "No media Maglev can save here. Open it in Maglev's browser to look there." && M.SITE_NO_VIDEO === "There's no media Maglev can save here. Open it in Maglev's browser to see it."
+        && M.LAN_ADDRESS === "Maglev doesn't read media from addresses on your own network.");
+    check('a post a site does not show without an account is answered like one that needs it, with the browser beside it',
+      V.SIGN_IN_ERROR_CODES.includes('SITE_MAY_NEED_LOGIN') && V.videoSiteErrorAction('SITE_MAY_NEED_LOGIN').primary === 'open'
+        && V.videoSiteErrorMessage('SITE_MAY_NEED_LOGIN', { site: 'reddit.com' }, true) === "reddit.com didn't show this post. It may need an account, or it was removed.");
+    check('photos a site refuses to everyone end on the browser', V.videoSiteErrorAction('SITE_PHOTOS_REFUSED').primary === 'browser' && /If it has photos, X doesn't let Maglev read them/.test(M.SITE_PHOTOS_REFUSED));
+    const S = await import('../utils/signIn.ts');
+    const block = S.signInBlock({ code: 'SITE_MAY_NEED_LOGIN', details: { site: 'reddit.com' }, post: true, status: { known: false, browser: { available: true }, file: {} } });
+    check('its block offers signing in and Maglev\'s browser', block.title === 'May need your account' && block.buttons.map((b) => b.id).join() === 'signIn,tryWithAccount,openBrowser', block.buttons.map((b) => b.id).join());
+    const refused = S.signInBlock({ code: 'SITE_SIGN_IN_REFUSED', details: { site: 'x.com' }, post: true, status: null });
+    check('a post is seen, not watched', refused.title === "Your account can't see this");
+    const R = (await import('../utils/linkRecognised.ts')).recognisedLink;
+    check('the field calls a post a post on every post site', R('https://www.pinterest.com/pin/1/') === 'Pinterest post' && R('https://bsky.app/profile/a.bsky.social/post/b') === 'Bluesky post' && R(CLIP) === 'YouTube video');
+    check('the list of links, the queue and the empty screen never claim a video',
+      Q.linkBatchCopy.lines.post('pin.it') === 'Post · pin.it' && Q.linkBatchCopy.line.videos(2) === '2 pages are read one at a time.' && Q.linkBatchCopy.notAFile === 'Not a file, and no media on the page.'
+        && Q.quickShareCopy.findVideos === 'Find media on this page' && Q.quickShareCopy.bar.already === 'Already adding this link' && C.noSpaceTitle === 'Not enough space for this download'
+        && read('components/transfers/TeachingEmptyState.tsx').includes('Find media on a page') && read('app/add-download.tsx').includes('Some links can fail.'));
+  }
   const titles = Q.quickShareCopy.video.errorTitles;
   for (const [code, title] of Object.entries(titles)) check(`QuickShareText has the card title of ${code}`, quickText.includes(`\"${title}\"`) || quickText.includes(`"${title}"`), title);
   check('every sign-in code has a card title', V.SIGN_IN_ERROR_CODES.every((c) => typeof titles[c] === 'string'));
@@ -569,7 +636,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   }
   check('kotlin runs yt-dlp with --dump-single-json and --no-playlist', kt.includes('--dump-single-json') && kt.includes('--no-playlist'));
   check('kotlin validates URL before running yt-dlp', /Regex\("\^https\?:\/\/"/.test(kt) && kt.includes('isWhitespace()') && kt.includes('host.isNullOrBlank()') && !kt.includes('addOption("--")'));
-  check('kotlin picks first carousel entry with formats', /for \(i in 0 until entries\.length\(\)\)[\s\S]{0,200}optJSONArray\("formats"\)/.test(kt));
+  check('kotlin picks first carousel entry with formats', /for \(i in 0 until entries\.length\(\)\)[\s\S]{0,200}if \(hasFormats\(entry\)\) \{\s*found = entry/.test(kt));
   const mod = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/MaglevEngineModule.kt');
   check('module exposes videoSitesResolve and videoSitesVersion', mod.includes('AsyncFunction("videoSitesResolve")') && mod.includes('AsyncFunction("videoSitesVersion")'));
   check('module resolves off the main thread', /private fun videoSitesLookup[\s\S]*?EngineHost\.ioScope\.launch/.test(mod) && /AsyncFunction\("videoSitesResolve"\)[\s\S]{0,300}videoSitesLookup/.test(mod));
@@ -581,6 +648,24 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     check('Choose videos cancels its read when it is left or starts another', cv.includes('videoSitesCancel(id)') && /return \(\) => \{\s*token\.current\+\+;\s*stopRead\(\);/.test(cv));
   }
   check('kotlin kills a read by its process id until execute returns', /YoutubeDL\.execute\(request, read\.processId, null\)/.test(kt) && /while \(read\.done\.count > 0\)[\s\S]{0,200}destroyProcessById\(read\.processId\)/.test(kt));
+  {
+    // One table for the "is it a file" check, read by this script and by ReaderSitesTest.kt: which links may be a page of a
+    // site the reader knows, and what each answer of the check leads to.
+    const RS = await import('../utils/readerSites.ts');
+    const { READER_SITES } = await import('../constants/readerSites.generated.ts');
+    check('the reader site list is generated from constants/readerSites.json', read('constants/readerSites.generated.ts') === require('./gen-video-hosts.js').renderSites());
+    check('the reader site list holds plain host names, once each', READER_SITES.length > 800 && new Set(READER_SITES).size === READER_SITES.length && READER_SITES.every((x) => /^[a-z0-9.-]+\.[a-z0-9-]+$/.test(x)));
+    for (const row of JSON.parse(read('scripts/fixtures/video-sites/file-check.json'))) {
+      const { ok, code, http_status: httpStatus, content_type: contentType } = row.answer;
+      const may = RS.mayBeReaderPage(row.url), then = RS.afterCheck({ ok, code, httpStatus, contentType }, may);
+      check(`file check: ${row.url} answering ${JSON.stringify(row.answer)} leads to ${row.then}`, may === row.mayBePage && then === row.then, `${may} ${then}`);
+    }
+    const batch = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/PlaylistQueue.kt');
+    check('a batch keeps what the check said when the page holds nothing', /if \(readFirst\) runVideo\([^\n]*instead = fail\) else fail\(\)/.test(batch) && /instead = \{ addProbed\(/.test(batch));
+    const act = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickShareActivity.kt');
+    check('the share card reads the page once and then goes back to what the server said',
+      /beforeRead = \{ place\(url, answer\) \}/.test(act) && /val back = beforeRead \?: return false\s+beforeRead = null\s+video = null\s+back\(\)/.test(act));
+  }
   check('the host list is generated from constants/videoHosts.json', read('constants/videoHosts.generated.ts') === require('./gen-video-hosts.js').render());
   {
     // Instagram photos: the trimmed read keeps each photo's sizes; both builders pick the largest, by place in the post.
@@ -698,11 +783,24 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       check('a failed interpreter cannot disable independent photo reads',
         fallback.includes('READER_FAILED') && fallback.includes('JS_ENGINE_FAILED') &&
         !fallback.includes('CANCELLED') && !fallback.includes('NEEDS_LOGIN') &&
-        vs2.includes('if (photos == null) throw e'));
+        vs2.includes('if (photos == null) throw if (read.photoStop.refused) refusedPhotos(site, e, signedIn) else e'));
+      const bare = (name) => new RegExp(vs2.match(new RegExp(name + ' = Regex\\("([^"]+)"\\)'))[1].replace(/\\\\/g, '\\'));
+      check('too many requests is never an account matter: no refusal pattern holds 429, and it is read before every sign-in word',
+        ['REFUSED', 'PIN_HIDDEN'].every((n) => !bare(n).test('http error 429: too many requests') && bare(n).test('http error 403: forbidden'))
+          && /TOO_MANY in m && errorSite != null/.test(vs2) && vs2.indexOf('TOO_MANY in m') < vs2.indexOf('m.contains("--cookies") -> signIn'));
+      check('a photo lookup told "too many requests" says that, not that the photos are closed to Maglev',
+        /if \(code == 429\) stop\?\.limited = true/.test(pr) && (vs2.match(/read\.photoStop\.limited\) throw tooMany\(/g) || []).length === 2);
+      check('a refusal from a page a post links to is not blamed on the post site: only its own reader, or [generic] on a pin.it link',
+        /val errorSite = extractorSite\(errors\) \?: linkSite\?\.takeUnless \{ it in POSTS_THAT_LINK_OUT && !\(shortPin && tagOf\(errors\) == "generic"\) \}/.test(vs2)
+          && vs2.includes('classify(t.message, acct?.use, SignInSites.siteOf(read.url), VideoHosts.hostOf(read.url) == "pin.it")'));
+      check('a removed pin read with your account is unavailable, not an account matter',
+        /errorSite == "pinterest\.com" && PIN_GONE\.containsMatchIn\(m\) -> failed\(VIDEO_UNAVAILABLE/.test(vs2));
+      check('the extra look for a pin\'s other pictures gives a finished read up to a few seconds, not the whole photo limit',
+        /stop\.begin\(PIN_PICTURES_MS\)/.test(pr) && /PIN_PICTURES_MS = 6_000L/.test(pr) && /connectTimeout = stop\?\.wait\(\) \?: TIMEOUT_MS\s*conn\.readTimeout = stop\?\.wait\(\) \?: TIMEOUT_MS/.test(pr));
       check('photo sites: pin.it is Pinterest, a Tumblr video page gives no photos, a Bluesky original is offered only when it answers', /h == "pin\.it"/.test(read(`${KTR}VideoHosts.kt`)) && /if \(isVideoPage\(html\)\) return null/.test(pr) && /usable = original\?\.takeIf \{ reachable\(/.test(pr) && /Size\(usable \?: img\.optString\("fullsize"\), w, h\)/.test(pr) && /try \{ pdsOf\(did\) \} catch/.test(pr));
       check('photo sites: a Bluesky server on the local network, by name or by where its name points, or whose name does not answer, is refused, and a redirect from it counts as not reachable', /!OwnNetwork\.isOwn\(host, resolve = true, unresolvedIsOwn = true\)\) return end/.test(pr) && /catch \(_: Exception\) \{\s*unresolvedIsOwn\s*\}/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/util/OwnNetwork.kt')) && /instanceFollowRedirects = false/.test(pr));
       check('photo sites: every redirect of a photo lookup is followed by hand and judged like the first (https, not the local network or this phone)', /for \(hop in 0\.\.MAX_HOPS\) \{[\s\S]{0,300}?val u = publicHttps\(next\) \?: return null/.test(pr) && /fun publicHttps[\s\S]{0,200}OwnNetwork\.isOwn\(OwnNetwork\.hostOf\(u\), resolve = true\)/.test(pr) && !/getAllByName/.test(pr));
-      check('photo sites: the photo fallback wraps the read with your account too', /viaAccount\(context, read, site, need\) \{ acct -> photosOr\(context, read\) \{ videoOnce\(context, read, acct\) \} \}/.test(read(`${KTR}VideoSites.kt`)));
+      check('photo sites: the photo fallback wraps the read with your account too', /viaAccount\(context, read, site, need\) \{ acct -> photosOr\(context, read, signedIn = true\) \{ videoOnce\(context, read, acct\) \} \}/.test(read(`${KTR}VideoSites.kt`)));
       check('photo sites: the lookup is checked for a Stop after it returns, found or not', (vs2.match(/PhotoReader\.read\(VideoHosts\.postLink\(read\.url\), read\.photoStop\)\n\s*(?:\/\/[^\n]*\n\s*)?if \(read\.killing\)/g) || []).length === 2 && /read\.photoStop\.stop\(\)/.test(vs2) && /holdsForPhotos\(read\.url\)/.test(vs2));
     }
     check('photo type from X\'s query', V.photoExtOf('https://pbs.twimg.com/media/A?format=png&name=orig') === 'png' && V.photoExtOf('https://cdn.bsky.app/img/feed_fullsize/plain/did/cid@jpeg') === 'jpg');
@@ -719,7 +817,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
         ['https://example.org/ext_tw_video/123456/a', cdn + 'x?path=ext_tw_video/123456/a', cdn + 'ext_tw_video/123456a/a',
           cdn + 'ext_tw_video_thumb/123456/a'].every(url => !variant.test(url)) &&
         pr.includes('xMediaId(m)') && pr.includes('ids.singleOrNull()'));
-      check('kotlin: a photo site is read by yt-dlp first; its photo reader only after "no video", so a video\'s cover is never a photo', /plain = \{ photosOr\(context, read\) \{ videoOnce\(context, read, null\) \} \}/.test(vs2) && /val answer = try \{\s*ytdlp\(\)\s*\} catch \(e: VideoSitesException\) \{\s*if \(e\.code !in PHOTO_FALLBACK/.test(vs2));
+      check('kotlin: a photo site is read by yt-dlp first; its photo reader only after "no video", so a video\'s cover is never a photo', /plain = \{ photosOr\(context, read, signedIn = false\) \{ videoOnce\(context, read, null\) \} \}/.test(vs2) && /val answer = try \{\s*ytdlp\(\)\s*\} catch \(e: VideoSitesException\) \{\s*if \(e\.code !in PHOTO_FALLBACK/.test(vs2));
       check('kotlin: only a tweet mixes its photos into a video read, and not when one item is picked', /if \(!PhotoReader\.mixes\(read\.url\) \|\| VideoHosts\.photoPosition\(read\.url\) != null\) return answer/.test(vs2) && /fun mixes\(url: String\): Boolean = siteOf\(url\) == "X"/.test(pr));
       check('kotlin: Pinterest gives its photo pins\' sizes through yt-dlp', /startsWith\("Pinterest", ignoreCase = true\)/.test(vs2) && /VideoHosts\.isInstagram\(url\) \|\| VideoHosts\.isPinterest\(url\)/.test(vs2));
       check('kotlin photo reader: no keys, no cookies kept, public addresses only', !/api_key|client_id|Authorization/.test(pr) && /cdn\.syndication\.twimg\.com\/tweet-result/.test(pr) && /public\.api\.bsky\.app\/xrpc/.test(pr) && /com\.atproto\.sync\.getBlob/.test(pr));
@@ -774,7 +872,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
         V.isPostLink(url) && CP.videoReadErrorTitle('SITE_NO_VIDEO', true) === "Couldn't read this post" &&
         V.videoSiteErrorMessage('SITE_NO_VIDEO', null, true) === "Maglev couldn't find any photos or videos to save. Open the post in Maglev's browser." &&
         V.videoJobAction('SITE_NO_VIDEO') === 'open_browser') &&
-      CP.videoReadErrorTitle('SITE_NO_VIDEO') === 'No video here');
+      CP.videoReadErrorTitle('SITE_NO_VIDEO') === 'No media here');
     check('Instagram: a smaller query rendition survives identity normalization',
       DO.postItemTiles([igPreview(igSmall)])[0].preview === igSmall.url && igPreview(igSmall).url === igFull.url);
     check('Instagram: equal width with less height, or explicit height alone, can identify a smaller picture',
@@ -1078,27 +1176,67 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     check('kotlin card: user picks reach the queue, empty picks cannot start it', flow.includes('val picked = selection.picked(postTiles(v.info, withVideos))') &&
       flow.includes('if (picked.isEmpty()) return') && flow.includes('itemsSpec(v.info, link, withVideos, quality, picked)') && flow.includes('postEntries(picked, count, base, withVideos)'));
     const picker = read(`${KT}share/PostPicker.kt`);
-    check('large boards build only one page of cells and reset preview bindings before paging',
-      !picker.includes('for (tile in post.tiles)') && picker.includes('postPage(') &&
-      /post.previews.show\(emptyList\(\)\)[\s\S]*strip.removeAllViews\(\)/.test(picker) && picker.includes('pictures.clear()'));
+    check('large boards recycle their views, and a recycled one lets go of its picture and its preview',
+      !picker.includes('for (tile in post.tiles)') && !/post\.tiles\.(map|forEach)/.test(picker) && picker.includes('RecyclerView.Adapter<Holder>') &&
+      picker.includes('override fun onViewRecycled(holder: Holder) = holder.tile.free()') && /fun free\(\) \{\s*preview = null\s*put\(null\)/.test(picker));
+    check('the picture area gets one exact height, so a long post never lays out every item to be measured',
+      /class PictureArea[\s\S]*?room \?: return setMeasuredDimension\(width, 0\)[\s\S]*?makeMeasureSpec\(height, MeasureSpec\.EXACTLY\)/.test(picker) &&
+      read(`${KT}share/QuickShareCard.kt`).includes('scroll.pictures = view.pictures'));
+    check('the carousel and the album share the ticks and the place, and a new read starts both over',
+      /selection = PostSelection\(\)\s*place = PostPlace\(\)/.test(flow) && flow.includes('PostChoices(tiles, selection, place, !leaving, postPreviews)') &&
+      picker.includes('post.place.switchView(post.tiles.size)'));
     const runVideo = pq.slice(pq.indexOf('private fun runVideo('));
     check('legacy post recovery requires an exact mark before another read',
       pq.split('if (legacyPost(q, e)) return@recoveredAdd null').length === 3 &&
       runVideo.indexOf('if (legacyPost(q, e)) {') > runVideo.indexOf('BatchRules.recoveredAdd(list, qid, eid, batch)') &&
       runVideo.indexOf('if (legacyPost(q, e)) {') < runVideo.indexOf('val holder = "queue-$qid-$eid"'));
-    check('kotlin card: Select all, Previous and Next are spoken as buttons', /private val bulk = TextView\(context\)\.apply \{ spokenAsButton\(\) \}/.test(picker) && /private fun pageButton[\s\S]*?spokenAsButton\(\)/.test(picker) && picker.includes('info.className = "android.widget.Button"'));
+    check('kotlin card: Select all, the view switch, Close and the whole-screen button are spoken as buttons, ticks are check boxes',
+      ['bulk', 'switchView', 'close', 'button'].every((b) => picker.includes(`${b}.spokenAs(BUTTON)`)) && picker.includes('BUTTON = "android.widget.Button"') &&
+      picker.includes('info.className = type') && /class TickBox\([^)]*\) : CheckBox\(context\)/.test(picker));
+    check('kotlin card: a picture says its state, the switch names what it does and the count is announced',
+      picker.includes('QuickShareText.pictureState(name, picked)') && picker.includes('switchView.contentDescription = if (asAlbum) QuickShareText.SHOW_ONE_BY_ONE else QuickShareText.SHOW_ALBUM') &&
+      picker.includes('count.accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE'));
+    check('kotlin card: the picker takes every colour from the palette', !/parseColor|Color\.(?!TRANSPARENT)|0x[0-9A-Fa-f]{6}|"#/.test(picker));
     check('both pickers disable unidentified videos and count only available choices',
       gridSrc.includes('disabled={disabled || !tile.selectable}') && gridSrc.includes('itemCount === available') &&
       gridSrc.includes("itemTiles.filter(t => t.kind === 'video' && t.checked)") &&
-      picker.includes('isEnabled = post.enabled && tile.selectable') && picker.includes('n == available') &&
+      picker.includes('it.isEnabled = ready && tile.selectable') && picker.includes('n == available') &&
       read(`${KT}share/QuickShareText.kt`).includes(CP.photoCopy.unknownVideo));
-    check('native previews: evict drawables and click closures, release every slot on detach',
-      picker.includes('image.setImageDrawable(null)') && picker.includes('frame.setOnClickListener(null)') &&
-      picker.includes('post.previews.show(emptyList())') && picker.includes('getLocalVisibleRect'));
+    check('native previews: evict drawables, the whole screen included, and release every slot on detach',
+      picker.includes('if (bitmap == null) image.setImageDrawable(null)') && /setOnDismissListener \{\s*image\.setImageDrawable\(null\)/.test(picker) &&
+      /override fun onDetachedFromWindow\(\) \{[\s\S]*?dialog\?\.dismiss\(\)[\s\S]*?if \(!isAttachedToWindow\) post\.previews\.show\(emptyList\(\)\)/.test(picker));
     check('native previews: one loader across card redraws and rejected URLs finish the request',
       flow.includes('private val postPreviews = PostPreviews<Bitmap>') && flow.includes('return done(null)'));
-    check('kotlin card: only visible tiles load and tapping the bitmap enlarges it', read(`${KT}share/QuickShareCard.kt`).includes('PostPicker(') &&
-      read(`${KT}share/PostPicker.kt`).includes('getLocalVisibleRect') && read(`${KT}share/PostPicker.kt`).includes('setImageBitmap(bitmap)'));
+    check('kotlin card: only the views a list has on screen ask for a preview, and tapping a picture shows it whole', read(`${KT}share/QuickShareCard.kt`).includes('PostPicker(') &&
+      picker.includes('previewsNear(whole, near(') && /fun near\(list: RecyclerView\)[\s\S]*?eachTile\(list\)/.test(picker) && /private fun eachTile[^\n]*\n\s*for \(i in 0 until list\.childCount\)/.test(picker) &&
+      picker.includes('else showWhole(index)') && picker.includes('setImageBitmap(bitmap)'));
+    const tilesOf = flow.slice(flow.indexOf('private fun postTiles('), flow.indexOf('fun itemsSpec('));
+    check('kotlin card: a picture is scaled to its box, and the carousel and the whole screen ask for the larger size, never the original',
+      flow.includes('pictureSize(bounds.outWidth, bounds.outHeight, box)') && /private fun showWhole[\s\S]*?tile\.whole\?\.let \{ link ->\s*PreviewCell<Bitmap>\(link/.test(picker) && !picker.includes('identity') &&
+      /if \(shape == Shape\.PAGE\) tile\.whole else tile\.preview/.test(picker) && tilesOf.includes('photoPreview(it.url, it.preview)') && tilesOf.includes('photoPreview(it.url, it.whole)'));
+    check('kotlin: with no size of the original\'s shape, the longest of the nearest shape is shown, not the list thumbnail',
+      /val near = known\.minByOrNull[^\n]*\?: return null\s*if \(!sameShape\(near, best\)\) \{\s*val cut = known\.filter \{ sameShape\(it, near\) \}\.sortedBy \{ it\.side \}\s*return \(cut\.firstOrNull \{ minOf\(it\.w, it\.h\) >= CUT_WIDTH \} \?: cut\.last\(\)\)\.url/.test(read(`${KT}videosites/VideoSiteInfo.kt`)));
+    check('kotlin card: the row of small pictures does not wait for the large ones beside the page in the middle',
+      /listOfNotNull\(whole\) \+ pages\.take\(1\) \+ outwards\(small, at\) \+ pages\.drop\(1\)/.test(read(`${KT}share/PostPreviews.kt`)));
+    {
+      const bytes = (name) => (new RegExp('const val ' + name + ' = ([\\d *]+)').exec(flow)?.[1] ?? '0').split('*').reduce((n, part) => n * Number(part), 1);
+      // The largest rendition asked for is X's, 1200 by 1200, and a PNG of a photo can come close to its bare pixels.
+      check('kotlin card: a picture of 1200 by 1200 fits the size limit in any format, and three of them are kept where an eighth of the app\'s memory allows it',
+        bytes('MAX_PICTURE') >= 1200 * 1200 * 3 && bytes('MAX_PICTURE') < 5e6 &&
+        /const val PREVIEW_BYTES = 3 \* MAX_PICTURE\n/.test(flow) && flow.includes('LruCache<String, ByteArray>(minOf(PREVIEW_BYTES.toLong(), Runtime.getRuntime().maxMemory() / 8).toInt())'));
+    }
+    check('kotlin card: the small row is centred by a width that is known before the row is shown',
+      /private fun centre\([\s\S]*?scrollToPositionWithOffset\(index, \(pictures\.width - item\) \/ 2/.test(picker) && !picker.includes('list.width'));
+    check('kotlin card: the album\'s cropped square never stands in for the whole picture',
+      /if \(inView === pages\) eachTile\(pages\) \{ if \(it\.index == index\) seen = it\.shown \}/.test(picker) && picker.split('seen = it.shown').length === 2);
+    check('kotlin card: the one big picture is neither fetched nor drawn while the picker shows the pictures',
+      /private fun fetchCardPicture\(\) \{[^}]*if \(picture != null \|\| choosing\(\)\) return/.test(flow) && /picture = b\s*if \(!choosing\(\)\) host\.render\(\)/.test(flow) &&
+      /setKind\(next\)\s*fetchCardPicture\(\)\s*host\.render\(\)/.test(flow));
+    check('kotlin card: a larger size that doesn\'t come leaves the small one, under the same address rules, before "No preview"',
+      flow.includes('listOfNotNull(cell.link, cell.spare).distinct().filter(::mayFetch)') && /private fun mayFetch\([\s\S]*?startsWith\("https:\/\/", ignoreCase = true\)[\s\S]*?!LocalHost\.isLanHost/.test(flow) &&
+      flow.includes('links.firstNotNullOfOrNull { pictureAt(it, cell.box) }') && picker.includes('?.let { cellOf(it, tile.preview) }') && picker.includes('spare = if (seen == null) tile.preview else null'));
+    check('kotlin card: a picture that lands after its view took another item is dropped',
+      /cell = PreviewCell\(link, box\(shape\), spare\) \{ if \(preview === cell\) put\(it\) \}/.test(picker) && !picker.includes('::put'));
     check('kotlin card: Photo and All go to the queue, All with the videos and each photo marked', /if \(photo \|\| all\) \{ downloadItems\(all\); return \}/.test(flow) && /if \(withVideos\) e \+ \("kind" to \(if \(isPhoto\) "photo" else "video"\)\)/.test(read(`${KT}share/PostSelection.kt`)) && /PlaylistQueue\.start\(app, granted\)/.test(flow));
     const qt = read(`${KT}share/QuickShareText.kt`);
     const C = (await import('../constants/copy.ts')).photoCopy;
@@ -1219,8 +1357,8 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
         && V.videoSiteErrorMessage('SITE_BLOCKS_READER', null, false, true) === V.videoSiteErrorMessage('SITE_BLOCKS_READER'));
     const songForm = read('app/download-options.tsx');
     check('The error uses the link type on both the form and the share card, excluding playlists',
-      songForm.includes('videoReadErrorTitle(errorCode, isPostLink(url), isMusicLink(url))')
-        && songForm.includes('videoSiteErrorMessage(code, details, isPostLink(url), isMusicLink(url))')
+      songForm.includes('videoReadErrorTitle(errorCode, isPostLink(url), isMusicLink(url), linkKind(url) === \'page\')')
+        && songForm.includes('videoSiteErrorMessage(code, details, isPostLink(url), isMusicLink(url), linkKind(url) === \'page\')')
         && readingFlow.includes('song = !isPlaylistLink && VideoHosts.isMusic(app, url)')
         && quickText.includes("Couldn't read this song"));
     check('Quick Share gives playlists priority and calls a music link a song while reading',
@@ -1328,9 +1466,9 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     check('snapchat: the extensionless MP4 is a single video download with its own sound',
       snap.options[0]?.video.url === snapUrl && !snap.options[0].audio && !snap.options[0].audioOnly && snap.options[0].ext === 'mp4');
   }
-  check('the plugin copies the host list into the APK for Kotlin', read('plugins/withShareIntents.js').includes("'videoHosts.json'"));
+  check('the plugin copies the host list into the APK for Kotlin', read('plugins/withShareIntents.js').includes("'videoHosts.json'") && read('plugins/withShareIntents.js').includes("'readerSites.json'"));
   check('vk: one video page, also opened over a feed or wall by ?z=, not a feed, profile or video list; the browser and refresher only take one video there', ['https://vk.com/video-1_2', 'https://vk.com/clip-1_2', 'https://vk.com/video_ext.php?oid=-1&id=2', 'https://vk.com/feed?z=video-1_2%2Fpl_cat', 'https://vk.com/wall-1_2?z=clip-1_2', 'https://vkvideo.ru/video-1_2'].every((u) => V.isVideoLink(u)) && ['https://vk.com/feed', 'https://vk.com/id123', 'https://vk.com/videos-123', 'https://vk.com/video/@club', 'https://vk.com/feed?z=photo1_2'].every((u) => !V.isVideoLink(u) && !V.isReadableSiteUrl(u)) && V.isReadableSiteUrl('https://vk.com/video-1_2') && V.isReadableSiteUrl('https://www.youtube.com/@channel'));
-  check('vk: a video opened over a feed or wall reads as its own page (clip stays a clip), any other link is left alone; kotlin reads the same', V.vkVideoLink('https://vk.com/feed?z=video-22822305_456239018') === 'https://vk.com/video-22822305_456239018' && V.vkVideoLink('https://m.vk.com/feed?w=x&z=video-1_2%2Fabc') === 'https://vk.com/video-1_2' && V.vkVideoLink('https://vk.com/wall-1_5?z=clip-1_2') === 'https://vk.com/clip-1_2' && V.vkVideoLink('https://vk.com/video-1_2_abc') === 'https://vk.com/video-1_2' && V.vkVideoLink('https://vk.com/feed') === 'https://vk.com/feed' && V.vkVideoLink('https://example.com/feed?z=video-1_2') === 'https://example.com/feed?z=video-1_2' && /return VideoHosts\.vkVideoLink\(clean\)/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoSites.kt')));
+  check('vk: a video opened over a feed or wall reads as its own page (clip stays a clip), any other link is left alone; kotlin reads the same', V.vkVideoLink('https://vk.com/feed?z=video-22822305_456239018') === 'https://vk.com/video-22822305_456239018' && V.vkVideoLink('https://m.vk.com/feed?w=x&z=video-1_2%2Fabc') === 'https://vk.com/video-1_2' && V.vkVideoLink('https://vk.com/wall-1_5?z=clip-1_2') === 'https://vk.com/clip-1_2' && V.vkVideoLink('https://vk.com/video-1_2_abc') === 'https://vk.com/video-1_2' && V.vkVideoLink('https://vk.com/feed') === 'https://vk.com/feed' && V.vkVideoLink('https://example.com/feed?z=video-1_2') === 'https://example.com/feed?z=video-1_2' && /VideoHosts\.vkVideoLink\(clean\)/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoSites.kt')));
   check('new hosts: one video page, not a channel', V.isVideoLink('https://clips.twitch.tv/Abc') && !V.isVideoLink('https://www.twitch.tv/somechannel') && V.isVideoLink('https://fb.watch/abc/') && !V.isVideoLink('https://www.linkedin.com/feed/') && V.videoSiteName('https://www.bilibili.com/video/BV1xx411c7mD') === 'Bilibili');
   const gradle = read('modules/maglev-engine/android/build.gradle');
   check('library module only: no ffmpeg, no aria2c', /youtubedl-android:library:\d/.test(gradle) && !/youtubedl-android:(ffmpeg|aria2c)/.test(gradle));
@@ -1343,7 +1481,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   const mock = read('modules/maglev-engine/src/MaglevMockEngine.ts');
   check('mock engine never invents video qualities', /videoSitesResolve[\s\S]{0,200}VIDEO_SITES_UNAVAILABLE/.test(mock));
   const screen = read('app/add-download.tsx');
-  check('screen reads video pages and shows the reading state', screen.includes('videoSitesResolve') && screen.includes('Reading the video…') && screen.includes('isVideoLink'));
+  check('screen reads video pages and shows the reading state', screen.includes('videoSitesResolve') && screen.includes('readingLine(urlRef.current, pageRead)') && screen.includes('isVideoLink'));
   check('screen exposes Sound chips and forwards extractAudio', screen.includes('label="Sound"') && screen.includes('extractAudio: true') && screen.includes('applySoundQuality'));
   check('screen: Open in browser for login and unsupported errors', screen.includes('errorOffersBrowser') && screen.includes("label: 'Open in browser'"));
   check('screen: never says yt-dlp', !/yt-dlp|ytdlp/i.test(screen));
@@ -1567,7 +1705,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     const addReader = read('app/add-download.tsx');
     const startupGuard = updater.indexOf('readerFailure(t, youtube)');
     check('current launch evidence precedes outdated advice and uses no persisted status',
-      startupGuard >= 0 && startupGuard < updater.indexOf('if (e.code == FAILED && !YtDlpInstall.runsCheckedDownload(context))') &&
+      startupGuard >= 0 && startupGuard < updater.indexOf('if ((e.code == FAILED || e.code == MAY_NEED_LOGIN) && !YtDlpInstall.runsCheckedDownload(context))') &&
       !updater.includes('readerStartFailed(context)') && !addReader.includes('getVideoSitesReport'));
     check('reader and JS failures both explain how to move the app without changing the download folder',
       ['SITE_READER_FAILED', 'SITE_JS_ENGINE_FAILED'].every(c => /internal storage/i.test(M[c]) &&
@@ -1814,7 +1952,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     const says = {
       'Download options': spoken(optionsSrc, '  // ---------- Reading ----------', '  // ---------- Error ----------', { url: 'u', fresh: true, errorCode: null, raw: null, C: { readingFor: () => reads } }),
       'Choose videos': spoken(chooseSource, "  if (phase === 'updating' || phase === 'reading')", "  if (phase === 'error' && errorCode && isSignInCode", { C: { reading: reads } }),
-      'Add a link': spoken(addReader, '  // ---------- Reading a video page ----------', '  // ---------- Probing ----------', { peek: null, pageRead: false }),
+      'Add a link': spoken(addReader, '  // ---------- Reading a video page ----------', '  // ---------- Probing ----------', { peek: null, pageRead: false, urlRef: { current: 'https://youtu.be/dQw4w9WgXcQ' }, readingLine: V.readingLine }),
     };
     for (const [screen, say] of Object.entries(says)) {
       check(`${screen} says that video support is updating, and TalkBack reads it`, say('updating') === 'Updating video support…');
@@ -1850,6 +1988,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       compilerOptions: { target: ts.ScriptTarget.ES2020, jsx: ts.JsxEmit.React },
     }).outputText;
 
+    const RSites = await import('../utils/readerSites.ts');
     const page = 'https://example.test/video-page';
     for (const probeCode of ['NOT_A_FILE', 'LINK_REFUSED']) {
       for (const readerCode of ['SITE_READER_FAILED', 'SITE_RESTORE_PENDING', 'SITE_NO_VIDEO', 'SITE_NOT_SUPPORTED', 'UNRECOGNIZED_READER_ERROR', 'timeout', null]) {
@@ -1857,13 +1996,13 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
         let backs = 0;
         const canceled = [];
         const setters = Object.fromEntries(['AddError', 'BaseName', 'ErrorView', 'Message', 'NoVideo', 'NotAFile',
-          'PageRead', 'Peek', 'Phase', 'Probe', 'ReaderOld', 'SiteCode', 'SiteDetails', 'StreamAllowLan', 'StreamItem']
+          'PageRead', 'Peek', 'Phase', 'Probe', 'ReaderOld', 'SignInLink', 'SiteCode', 'SiteDetails', 'StreamAllowLan', 'StreamItem']
           .map(key => ['set' + key, value => {
             state[key[0].toLowerCase() + key.slice(1)] = value;
             if (key === 'Phase') phases.push(value);
           }]));
         const add = require('node:vm').runInNewContext(pageJs, {
-          ...V, ...setters, state, empty, isSignInCode, privateReadMode, isEngineStopped, probeErrorView: DC.probeErrorView,
+          ...V, ...RSites, ...setters, state, empty, cancelRead() {}, isSignInCode, privateReadMode, isEngineStopped, probeErrorView: DC.probeErrorView,
           token: { current: 0 }, urlRef: {}, readIdRef: {}, linkHeadersRef: {}, allowLanRef: {},
           Promise, setTimeout: readerCode === 'timeout' ? fn => setTimeout(fn, 0) : setTimeout, clearTimeout, useCallback: fn => fn, resetState() {
             Object.assign(state, { noVideo: false, notAFile: false, siteCode: null, errorView: null });
@@ -1884,6 +2023,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
           },
           React: { createElement: (type, props, ...children) => ({ type, props, children }) },
           Screen: 'Screen', EmptyBlock: 'EmptyBlock', ExistingAfterError: 'ExistingAfterError', styles: {},
+          SavedSignIn: 'SavedSignIn', signInLink: null, signsInHere: false, // these pages are refused for other reasons than a sign-in
           nameFromUrl: () => null, saveOptions: () => ({}), save: {}, close() {}, backToInput() { backs++; },
         });
         await add.submit(page);
@@ -2375,6 +2515,28 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       && V.videoSiteErrorMessage('SITE_RATE_LIMITED', { site: 'youtube.com' }).startsWith('YouTube is limiting')
       && CP.signInCopy.listStoppedRateLimited('instagram.com') === 'instagram.com is limiting your account or connection for now.'
       && CP.signInCopy.listStoppedRateLimited('youtube.com').startsWith('YouTube is limiting'));
+
+  // ---- One plain address (podcasts, voice notes, short clips) and sound files no one marked as sound. The same fixtures run in Kotlin.
+  const rowLine = (o) => `${o.id} ${o.ext} ${o.audioOnly ? 'sound' : o.stream ?? `${o.height}p`}`;
+  const soundLine = (s) => `${s.id} ${s.codec} ${s.ext}`;
+  for (const [set, name] of [['one-address', 'one address'], ['unmarked-sound', 'unmarked sound']]) {
+    for (const [site, c] of Object.entries(fixture(set))) {
+      const info = V.buildVideoSiteInfo(c.read);
+      check(`${name}: ${site} gives its rows`, info.options.map(rowLine).join() === c.options.join(), info.options.map(rowLine));
+      check(`${name}: ${site} gives its sounds`, info.audioSources.map(soundLine).join() === c.sounds.join(), info.audioSources.map(soundLine));
+    }
+  }
+  const AL = await import('../utils/audioLadder.ts');
+  const podcast = V.buildVideoSiteInfo(fixture('one-address').iheart.read);
+  check('one address: an episode follows the Audio settings (kept as it is, or made an MP3)', JSON.stringify(AL.audioSaveOf(podcast.audioSources[0], 'best', 'variable')) === '{"ext":"mp3","extractAudio":false,"audioFormat":null,"mp3Bitrate":null}' && AL.audioSaveOf(podcast.audioSources[0], 'mp3', '128').mp3Bitrate === 128);
+  const wavSite = V.buildVideoSiteInfo(fixture('one-address').hypergryph.read);
+  check('one address: a fresh link finds the same file again by its name', R.pickSameOption(podcast, 'Part One.mp3')?.video.url === podcast.audioSources[0].part.url && R.pickSameOption(wavSite, 'Flame Shadow.wav')?.ext === 'wav' && R.pickSameOption(V.buildVideoSiteInfo(fixture('one-address').tmz.read), 'No Charges 315p.mp4')?.id === '0');
+  const plainHttp = JSON.parse(JSON.stringify(fixture('one-address').iheart.read));
+  Object.assign(plainHttp.formats[0], { url: plainHttp.formats[0].url.replace('https:', 'http:'), protocol: 'http' });
+  const mp3List = JSON.parse(JSON.stringify(fixture('one-address').iheart.read));
+  Object.assign(mp3List.formats[0], { url: 'https://s.test/a.m3u8', protocol: 'm3u8_native' });
+  check('one address: http only stays refused, and an unmarked playlist of sound is judged as before', V.buildVideoSiteInfo(plainHttp).options.length === 0 && V.buildVideoSiteInfo(mp3List).options.map(rowLine).join() === '0 mp4 hls');
+  check('kotlin: one address becomes a list of one before anything asks for the formats', /val list = formatsOf\(src\)/.test(kt) && !/optJSONArray\("formats"\)/.test(kt.slice(kt.indexOf('fun requestedVideoMissing'), kt.indexOf('private const val MAX_IMAGES'))));
 
   if (failed) {
     console.error(`\n${failed} check(s) failed`);

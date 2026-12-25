@@ -97,6 +97,7 @@ impl Downloads {
             blocked: Mutex::new(download_tags(&blocked)),
             proxy: Mutex::new(proxy),
             clients: Mutex::new(HashMap::new()),
+            busy_links: Mutex::new(HashMap::new()),
             counter: AtomicU64::new(1),
             max_active: AtomicU32::new(DEFAULT_MAX_ACTIVE_DOWNLOADS),
             start_lock: Mutex::new(()),
@@ -325,7 +326,14 @@ impl Downloads {
             // One you paused (Stop Maglev pauses everything the same way) keeps that pause through the wait: a
             // video-site read's link is read again as soon as the app opens, and without the mark the fresh link would
             // start it by itself. A debrid link, a browser link with cookies and a read's link are all the same here.
-            let expired = rec.state == State::NeedsLink && rec.error.as_ref().is_some_and(|e| matches!(e.code.as_str(), "LINK_EXPIRED" | "SITE_CHECK" | "PAGE_INSTEAD"));
+            // One that waits because the site answered 401 keeps that error too, while its link is whole. Who asks is looked
+            // up without the cookie or the user name the restart lost, so a saved password can still answer.
+            let asked = !rec.link_cut && !rec.secret_link && !rec.from_read && rec.stream.is_none();
+            let as_it_was = rec.state == State::NeedsLink
+                && rec.error.as_ref().is_some_and(|e| match e.code.as_str() {
+                    "AUTH_REQUIRED" => asked && e.http_status == Some(401),
+                    code => matches!(code, "LINK_EXPIRED" | "SITE_CHECK" | "PAGE_INSTEAD"),
+                });
             // A link whose only secret is its query comes back whole from the phone's encrypted store, and the download
             // goes on as it was. Only a link with the saved scheme, host and path is taken: one left from a link this
             // download had before (Maglev closed before Kotlin heard of the new one) would point at another file.
@@ -335,7 +343,7 @@ impl Downloads {
             if let Some(link) = whole {
                 rec.url = link;
                 rec.link_cut = false;
-            } else if rec.needs_login && !expired && !(rec.mux_needed && rec.state == State::Verifying) {
+            } else if rec.needs_login && !as_it_was && !(rec.mux_needed && rec.state == State::Verifying) {
                 let (st, _) = step(rec.state, Event::SecretsLost);
                 if st == State::NeedsLink {
                     if rec.state == State::Paused(PauseReason::User) {

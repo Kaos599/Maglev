@@ -6,10 +6,15 @@ import { Card, SettingsPage } from '../../components/settings/SettingsParts';
 import { NetworkRestartBanner, useNetworkStatus } from '../../components/settings/NetworkRestartBanner';
 import { networkAdvancedCopy as advanced } from '../../constants/copy';
 
+/** Asks the downloader on its own, so its answer draws the banner and not the whole page. */
+function Restart() {
+  const { restartPending, busy, restart } = useNetworkStatus();
+  return <NetworkRestartBanner restartPending={restartPending} busy={busy} onRestart={() => void restart()} />;
+}
+
 export default function NetworkSettings() {
   const { settings, updateSettings } = useSettings();
   const router = useRouter();
-  const { restartPending, busy, restart } = useNetworkStatus();
   const n = settings.network;
 
   const set = (patch: Partial<typeof n>) => updateSettings((prev) => ({ network: { ...prev.network, ...patch } }));
@@ -20,7 +25,7 @@ export default function NetworkSettings() {
   return (
     <SettingsPage title="Network">
       <Stack.Screen options={{ headerShown: false }} />
-      <NetworkRestartBanner restartPending={restartPending} busy={busy} onRestart={() => void restart()} />
+      <Restart />
 
       <Card>
         <ListRow

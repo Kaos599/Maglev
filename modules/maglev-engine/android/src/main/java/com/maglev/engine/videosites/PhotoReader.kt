@@ -15,8 +15,8 @@ import java.net.URLEncoder
  * left out on purpose.
  *
  * The answer has the shape the read's `trim` gives (`title`, `extractor_key`, empty `formats`, `images` by place,
- * `video_items` for the videos among them), so the screens and the queue treat it like an Instagram post. Pinterest is
- * not here: yt-dlp already gives a photo pin's sizes, kept by `VideoSites.imagesOf`.
+ * `video_items` for the videos among them), so the screens and the queue treat it like an Instagram post. A Pinterest
+ * pin is read by yt-dlp, which gives only the cover of a pin with several pictures: [pinPictures] looks the rest up.
  */
 object PhotoReader {
     private const val TIMEOUT_MS = 15_000
@@ -55,6 +55,16 @@ object PhotoReader {
         // The clock starts when the photo lookup does ([begin]), not when the read was made: yt-dlp may have run first.
         @Volatile private var deadline = Long.MAX_VALUE
         @Volatile private var stopped = false
+
+        /**
+         * The site answered, but with a refusal or a check page instead of the post. Without this a refused lookup looks
+         * like a post with no photos, and the person is told something untrue.
+         */
+        @Volatile var refused = false
+            internal set
+        /** The refusal was "too many requests": the same post can be read later. */
+        @Volatile var limited = false
+            internal set
         private val active = java.util.concurrent.ConcurrentHashMap.newKeySet<HttpURLConnection>()
 
         fun stop() {
@@ -62,9 +72,14 @@ object PhotoReader {
             for (c in active) try { c.disconnect() } catch (_: Throwable) { }
         }
 
-        internal fun begin() {
-            deadline = System.nanoTime() + limitMs * 1_000_000
+        internal fun begin(ms: Long = limitMs) {
+            refused = false
+            limited = false
+            deadline = System.nanoTime() + ms * 1_000_000
         }
+
+        /** The longest one request may still wait, so a short limit holds for a stalled answer too. */
+        internal fun wait(): Int = ((deadline - System.nanoTime()) / 1_000_000).coerceIn(1L, TIMEOUT_MS.toLong()).toInt()
 
         internal fun over(): Boolean = stopped || System.nanoTime() > deadline
 
@@ -195,7 +210,7 @@ object PhotoReader {
         }
     }
 
-    private fun get(url: String, ua: String = UA, redditOnly: Boolean = false): String? {
+    private fun get(url: String, ua: String = UA, redditOnly: Boolean = false, headers: Map<String, String> = emptyMap()): String? {
         var next = url
         // Redirects are followed by hand so every hop is judged like the first: a site's own redirect (a Tumblr blog
         // on its own domain) may lead anywhere public, never to the local network or this phone, and only over https.
@@ -209,23 +224,44 @@ object PhotoReader {
             stop?.track(conn)
             try {
                 conn.instanceFollowRedirects = false
-                conn.connectTimeout = TIMEOUT_MS
-                conn.readTimeout = TIMEOUT_MS
+                conn.connectTimeout = stop?.wait() ?: TIMEOUT_MS
+                conn.readTimeout = stop?.wait() ?: TIMEOUT_MS
                 conn.setRequestProperty("User-Agent", ua)
                 conn.setRequestProperty("Accept-Language", "en")
+                for ((name, value) in headers) conn.setRequestProperty(name, value)
                 val code = conn.responseCode
                 if (code in 300..399) {
                     next = URL(u, conn.getHeaderField("Location") ?: return null).toString()
                     continue
                 }
+                if (code in REFUSALS) stop?.refused = true
+                if (code == 429) stop?.limited = true
                 if (code != 200) return null
-                return body(conn, stop)
+                val text = body(conn, stop)
+                if (text != null && isCheckPage(text)) {
+                    stop?.refused = true
+                    return null
+                }
+                return text
             } finally {
                 stop?.untrack(conn)
                 conn.disconnect()
             }
         }
         return null
+    }
+
+    /** Answers that mean "not for you": sign in, forbidden, too many requests. */
+    private val REFUSALS = setOf(401, 403, 429)
+
+    /**
+     * A page that wants to see a browser before it shows the post. Maglev never answers one: it only says so, and offers
+     * its browser. Reddit sends its page with a plain 200, so the status alone doesn't tell.
+     */
+    internal fun isCheckPage(html: String): Boolean {
+        val title = Regex("<title[^>]*>([^<]*)</title>", RegexOption.IGNORE_CASE).find(html)?.groupValues?.get(1)?.trim()?.lowercase() ?: ""
+        if (title.startsWith("checking your browser") || title.contains("wait for verification")) return true
+        return html.contains("namedItem(\"solution\")") && html.contains("requestSubmit(")
     }
 
     /** The answer of [conn] as UTF-8 text, or null past [MAX_BYTES] or a Stop. */
@@ -303,6 +339,82 @@ object PhotoReader {
         if (!Regex("""https://(?:i|preview)\.redd\.it/[^\\\s]+""").matches(link)) return null
         return Size(link, data.optInt("x"), data.optInt("y")).takeIf { it.w > 0 && it.h > 0 }
     }
+
+    // region Pinterest
+
+    /**
+     * The pictures of pin [id] when it holds more than one (a carousel or an idea pin), else null: yt-dlp gives only the
+     * cover of such a pin. The same public answer yt-dlp reads, asked without an account. In the shape of a read's `images`.
+     */
+    fun pinPictures(id: String, stop: Stop): JSONArray? = try {
+        current.set(stop)
+        stop.begin(PIN_PICTURES_MS)
+        val ask = JSONObject().put("options", JSONObject().put("field_set_key", "unauth_react_main_pin").put("id", id))
+        get(
+            "https://www.pinterest.com/resource/PinResource/get/?data=${enc(ask.toString())}",
+            headers = mapOf("X-Pinterest-PWS-Handler" to "www/[username].js"),
+        )?.let { body -> JSONObject(body).optJSONObject("resource_response")?.optJSONObject("data")?.let { pinImages(it) } }
+    } catch (t: Throwable) {
+        null
+    } finally {
+        current.remove()
+    }
+
+    /** Every picture of [pin] in its order, or null with fewer than two. A pin with a video is left to yt-dlp, which reads the video. */
+    internal fun pinImages(pin: JSONObject): JSONArray? {
+        val pinId = pin.optString("id")
+        val items = ArrayList<Item>()
+        val seen = HashSet<String>()
+        fun add(images: JSONObject?) {
+            val sizes = pinSizes(images)
+            val largest = sizes.lastOrNull() ?: return
+            // The file name is the picture's own fingerprint, so it stays the same when the pin's order changes.
+            val key = largest.url.substringBefore('?').substringAfterLast('/').substringBeforeLast('.')
+            if (seen.add(key)) items += Item(sizes, mediaId = "Pinterest:$pinId/$key")
+        }
+        val pages = pin.optJSONObject("story_pin_data")?.optJSONArray("pages")
+        val slots = pin.optJSONObject("carousel_data")?.optJSONArray("carousel_slots")
+        if (pages != null) {
+            for (i in 0 until pages.length()) {
+                val blocks = pages.optJSONObject(i)?.optJSONArray("blocks") ?: continue
+                for (b in 0 until blocks.length()) {
+                    val block = blocks.optJSONObject(b) ?: continue
+                    if (block.optJSONObject("video") != null) return null
+                    if (block.optString("type") == "story_pin_image_block") add(block.optJSONObject("image")?.optJSONObject("images"))
+                }
+            }
+        } else if (slots != null) {
+            for (i in 0 until slots.length()) {
+                val slot = slots.optJSONObject(i) ?: continue
+                if (slot.optJSONObject("videos") != null) return null
+                add(slot.optJSONObject("images"))
+            }
+        }
+        if (items.size < 2) return null
+        return answer("Pinterest", "", "https://www.pinterest.com/pin/$pinId/", items)?.optJSONArray("images")
+    }
+
+    /** The pin is already read: its other pictures are worth a few seconds more, then the cover is what there is. */
+    private const val PIN_PICTURES_MS = 6_000L
+
+    private val PIN_IMAGE = Regex("^https://i\\.pinimg\\.com/[^\\\\\\s]+$")
+
+    /**
+     * The picture as it was uploaded, or the largest size listed (a carousel may list no original), after the sizes smaller
+     * than it. A size with the same numbers as the original is left out: a pin gives those to its middle sizes too, and
+     * the picker could take one for the original.
+     */
+    private fun pinSizes(images: JSONObject?): List<Size> {
+        if (images == null) return emptyList()
+        val all = images.keys().asSequence().mapNotNull { images.optJSONObject(it) }
+            .map { Size(it.optString("url"), it.optInt("width"), it.optInt("height")) }
+            .filter { PIN_IMAGE.matches(it.url) }.distinctBy { it.url }.toList()
+        val area = { s: Size -> s.w.toLong() * s.h }
+        val whole = all.firstOrNull { it.url.startsWith("https://i.pinimg.com/originals/") } ?: all.maxByOrNull(area) ?: return emptyList()
+        return all.filter { it !== whole && it.w in 1 until whole.w && it.h in 1 until whole.h }.sortedBy(area) + whole
+    }
+
+    // endregion
 
     // region X
 

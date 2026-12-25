@@ -16,122 +16,40 @@ function check(name, cond, extra) {
 }
 const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
 
-async function checkHttpAuth() {
-  const { httpAuthStore, canRemember } = await import('../utils/browser/httpAuth.ts');
-  const assert = require('node:assert/strict');
-  let value = null;
-  let reads = 0;
-  let failDelete = false;
-  const store = httpAuthStore({
-    getItemAsync: async () => { reads++; return value; },
-    setItemAsync: async (_, text) => { value = text; },
-    deleteItemAsync: async (key) => {
-      assert.equal(key, 'browser.httpAuth');
-      if (failDelete) throw new Error('delete failed');
-      value = null;
-    },
-  });
-  const login = { origin: 'https://files.example', realm: 'Library', username: 'reader', password: ' a:b ' };
-  const other = { ...login, realm: 'Photos', password: 'other' };
-  const challenge = { origin: login.origin, realm: login.realm, privateMode: false, reuse: true };
-  await Promise.all([store.save(login), store.save(other)]);
-  assert.deepEqual(await store.lookup(challenge), login);
-  assert.deepEqual(await store.lookup({ ...challenge, realm: other.realm }), other);
-  for (const origin of ['https://sub.files.example', 'https://files.example:444', 'https://files.example.test']) {
-    assert.equal(await store.lookup({ ...challenge, origin }), undefined);
-  }
-  assert.equal(await store.lookup({ ...challenge, realm: 'library' }), undefined);
-  check('sign-ins match the exact origin and realm, even with simultaneous saves', true);
-
-  const before = reads;
-  for (const blocked of [{ privateMode: true }, { origin: 'http://files.example' }]) {
-    assert.equal(canRemember({ ...challenge, ...blocked }), false);
-    assert.equal(await store.lookup({ ...challenge, ...blocked }), undefined);
-  }
-  assert.equal(await store.lookup({ ...challenge, reuse: false }), undefined);
-  check('private tabs, cleartext sites and rejected sign-ins skip even the saved lookup', before === reads);
-
-  const edited = { ...login, username: 'new', password: 'replacement' };
-  await store.save(edited);
-  assert.deepEqual(await store.lookup(challenge), edited);
-  await store.remove(edited);
-  assert.deepEqual(await store.list(), [other]);
-  await store.remove(other);
-  assert.equal(value, null);
-  check('edits replace just one sign-in and removing the last deletes the secure item', true);
-
-  value = 'unreadable';
-  await assert.rejects(store.save(login));
-  assert.equal(value, 'unreadable');
-  const beforeClear = reads;
-  await store.removeAll();
-  assert.equal(reads, beforeClear);
-  assert.equal(value, null);
-  await store.save(login);
-  assert.deepEqual(await store.list(), [login]);
-  check('an unreadable item can still be removed and a fresh sign-in saved', true);
-
-  const accepted = Promise.withResolvers();
-  const late = store.saveIfAccepted(login, accepted.promise);
-  const queued = store.save(other);
-  const lookup = store.lookup(challenge);
-  await Promise.all([queued, store.removeAll()]);
-  accepted.resolve(true);
-  await late;
-  assert.equal(await lookup, undefined);
-  assert.equal(value, null);
-  assert.equal(await store.lookup(challenge), undefined);
-  assert.deepEqual(await store.list(), []);
-  check('removing all invalidates pending lookups and saves and deletes the whole item after queued edits', true);
-
-  await store.saveIfAccepted(login, Promise.resolve(false));
-  assert.equal(value, null);
-  await store.saveIfAccepted(login, Promise.resolve(true));
-  failDelete = true;
-  await assert.rejects(store.removeAll(), /delete failed/);
-  assert.deepEqual(await store.list(), [login]);
-  failDelete = false;
-  await store.removeAll();
-  assert.equal(value, null);
-  check('a delete failure reaches the caller and the next try can remove it', true);
-}
-
 function checkHttpAuthScreens() {
   const assert = require('node:assert/strict');
   const dialog = read('components/browser/HttpAuthDialog.tsx');
   const tab = read('components/browser/TabWebView.tsx');
   const copy = read('constants/copy.ts');
-  check('a prompt hidden by another app keeps what was typed', /\{auth && auth\.privateMode === !!privateMode \? \(\s*<HttpAuthDialog[^>]*visible=\{active\}/.test(tab) &&
-    /<Dialog\s+visible=\{visible\}/.test(dialog) && /if \(!visible \|\| prompt\) return;/.test(dialog));
-  check('TalkBack hears a rejected sign-in and a failed save', /<Note alert>\{warning\}/.test(dialog) && /<Note alert>\{error\}/.test(dialog) &&
+  check('a prompt hidden by another app stays open', /\{auth && auth\.privateMode === !!privateMode \? \(\s*<HttpAuthDialog[^>]*visible=\{active\}/.test(tab) &&
+    /<Dialog\s+visible=\{visible && !waiting\}/.test(dialog));
+  check('TalkBack hears a rejected sign-in and a failed save', /<Note alert>\{c\.box\.refused\}/.test(dialog) && /<Note alert>\{error\}/.test(dialog) &&
     /accessibilityRole=\{alert \? 'alert' : undefined\}[\s\S]*accessibilityLiveRegion=\{alert \? 'assertive' : 'none'\}/.test(dialog));
-  check('a site cannot fill the dialog with its realm', /<Note lines=\{2\}>Area: \{realm\}<\/Note>/.test(dialog) && /numberOfLines=\{lines\}/.test(dialog));
+  check('a site cannot fill the dialog with its realm', /<Note lines=\{2\}>\{c\.area\(realm\)\}<\/Note>/.test(dialog) && /numberOfLines=\{lines\}/.test(dialog));
   // WebView holds a sign-in on plain http and in a private tab too. Only an https page outside private browsing can have a saved one.
   const site = read('app/browser.tsx');
   check('the site clear says on every page that a sign-in may last until a restart', /clearSiteLive: '[^']*until you restart Maglev\.'/.test(copy) &&
     /clearSiteBody\(pageHost\)\}\s*\{browserTabs\.thisPage\.clearSiteLive\}\s*\{\(!prefs\.privateBrowsing \|\| activeSignInSite\) && page\?\.url\.startsWith\('https:\/\/'\) \? browserTabs\.thisPage\.clearSiteSignIns : null\}/.test(site));
   // A WebView without DELETE_BROWSING_DATA keeps them when the cookies go.
   check('Clear browsing data does not promise to end every sign-in', /dataSubtitle: '[^']*may stay signed in until you restart Maglev\./.test(copy));
-  // Clearing cookies can't delete a saved sign-in, or stop on a store it can't read, when it never opens the store.
+  // Saved passwords live in Kotlin. Only the text an older test build left behind is still read here, once, to hand it over.
   const users = [];
   const walk = (dir) => {
     for (const e of fs.readdirSync(path.join(root, dir), { withFileTypes: true })) {
       const rel = path.join(dir, e.name);
       if (e.isDirectory()) walk(rel);
-      else if (/\.tsx?$/.test(e.name) && /savedSignIns['"]/.test(read(rel))) users.push(rel);
+      else if (/\.tsx?$/.test(e.name) && /browser\.httpAuth|savedSignIns/.test(read(rel))) users.push(rel);
     }
   };
   for (const dir of ['app', 'components', 'context', 'utils']) walk(dir);
-  assert.deepEqual(users, ['components/browser/HttpAuthDialog.tsx']);
-  check('only the prompt and the Saved sign-ins page open the store, so no clear can', true);
-  check('both clears say that saved sign-ins stay', /dataSubtitle: '[^']*Saved sign-ins stay\.'/.test(copy) && /clearSiteSignIns: ' Saved sign-ins stay\./.test(copy));
-  const page = dialog.slice(dialog.indexOf('export function SavedSignIns'));
-  check('an unreadable store has a way out on its own page, and it asks first',
-    /failed[\s\S]*label="Remove all sign-ins" variant="dangerFilled"[^>]*onPress=\{\(\) => setAsk\(true\)\}/.test(page) && /label="Remove all" variant="dangerFilled"[^>]*guardKey="remove-all"[^>]*onPress=\{removeAll\}/.test(page) && /await logins\.removeAll\(\)/.test(page));
+  assert.deepEqual(users, ['utils/passwords/usePasswords.ts']);
+  const move = read('utils/passwords/usePasswords.ts');
+  check('the old sign-ins are handed over unread and deleted only after the store has them', /raw !== null && \(await api\.passwordsMoveOld\(raw\)\)\.ok\) await SecureStore\.deleteItemAsync/.test(move) && !/JSON\.parse/.test(move));
+  check('both clears say that saved passwords stay', /dataSubtitle: '[^']*Saved passwords stay unless you tick them\.'/.test(copy) && /clearSiteSignIns: ' Saved passwords stay\.'/.test(copy));
+  check('a saved sign-in is answered by Kotlin, never with a password from here', /answerHttpAuthSaved\(request\.id, entryId\)/.test(dialog) && !/\.password\b/.test(dialog));
 }
 
 async function main() {
-  await checkHttpAuth();
   checkHttpAuthScreens();
   const u = await import('../utils/browserUrl.ts');
   const prefs = await import('../utils/prefs/browser.ts');
@@ -302,9 +220,9 @@ async function main() {
       let code, details;
       const tryWithAccount = vm.runInNewContext(addCode + '\n;(' + retry + ')', { ...shared, params,
         setSiteCode: v => { code = v; }, setSiteDetails: v => { details = v; },
-        setNoVideo() {}, setNotAFile() {}, setReaderOld() {}, setErrorView() {}, privateOpen: params.private === '1',
+        setNoVideo() {}, setNotAFile() {}, setReaderOld() {}, setErrorView() {}, cancelRead() {}, privateOpen: params.private === '1',
         useCallback: f => f, useEffect: f => f(), useRef: current => ({ current }),
-        token: { current: 0 }, urlRef: {}, linkHeadersRef: {}, allowLanRef: {},
+        token: { current: 0 }, leftRef: { current: false }, urlRef: {}, linkHeadersRef: {}, allowLanRef: {},
         setStreamAllowLan() {}, resetState() {}, probeUrl() {}, probeStream() {}, router: {},
         infoHashToMagnet: () => null, consumeTrustedShare: async () => false,
         setText: field => fields.push(field), setPhase: phase => phases.push(phase), setSite: site => options.push(...site.options),
@@ -359,7 +277,7 @@ async function main() {
       check('ineligible browser cannot authorize a lookup', !(await open(pick(video, flags))).reads.length);
     const intent = read('app/+native-intent.tsx');
     const redirect = vm.runInNewContext(compile(intent.slice(intent.indexOf('export function redirectSystemPath')).replace('export ', '')) +
-      '\nredirectSystemPath', { ...u, ...link, ...await import('../utils/signIn.ts'), parsePackedShare: () => null });
+      '\nredirectSystemPath', { ...u, ...link, ...await import('../utils/signIn.ts'), parsePackedShare: () => null, noteLinkArrived() {} });
     const live = pick(video);
     const raw = 'maglev://add-download?url=' + encodeURIComponent(video) + '&from=share&%66rom=' + live.from + '&from=add-torrent';
     const external = Object.fromEntries(new URL(redirect({ path: raw, initial: false }), 'file:').searchParams);
@@ -367,6 +285,76 @@ async function main() {
       !external.from && external.url === video && !(await open(external)).reads.length);
     check('genuine share and Add torrent still submit', (await open({ url: video, from: 'share' })).reads.length === 1 &&
       (await open({ url: video, from: 'add-torrent' })).reads.length === 1);
+  }
+  // Add a link: the "is it a file" check beside the page read, with the screen's own code and a clock 250 times as fast.
+  {
+    const ts = require('typescript'), vm = require('node:vm');
+    const add = read('app/add-download.tsx');
+    const code = ts.transpileModule(add.slice(add.indexOf('  const readSite ='), add.indexOf('  const updateReaderAndRetry =')),
+      { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+    const consts = ts.transpileModule((add.match(/^const (?:PAGE_READ_MS|CHECK_ALONE_MS) = .*$|^const PAGE_READ_KEEPS[\s\S]*?;$/gm) ?? []).join('\n'), {}).outputText;
+    const shared = { ...await import('../modules/maglev-engine/src/downloadLink.ts'), ...await import('../utils/videoSites.ts'),
+      ...await import('../utils/videoPlaylist.ts'), ...await import('../utils/linkRecognised.ts'), ...await import('../utils/signIn.ts'),
+      ...await import('../utils/downloadCopy.ts'), ...await import('../utils/readerSites.ts') };
+    const pageOf = JSON.stringify(JSON.parse(read('scripts/fixtures/video-sites/one-address.json')).tmz.read);
+    const later = (ms, value) => new Promise((resolve) => setTimeout(() => resolve(value), ms / 250));
+    const run = async (url, { check: [checkMs, answer], read: [readMs, found] }) => {
+      const s = { reads: 0, cancels: 0, phases: [] };
+      const token = { current: 0 }, readIdRef = { current: null };
+      const set = (key) => (v) => { s[key] = v; };
+      const cancelRead = () => { if (readIdRef.current) s.cancels++; readIdRef.current = null; };
+      const submit = vm.runInNewContext(consts + code + '\n;submit', { ...shared, token, readIdRef, cancelRead, privateOpen: false,
+        setTimeout: (f, ms) => setTimeout(f, ms / 250), clearTimeout, console, Date, Math, JSON, Promise, Set, Array, Object,
+        useCallback: (f) => f, leftRef: { current: false }, urlRef: {}, linkHeadersRef: {}, allowLanRef: {}, handed: {}, streamQualityRef: { current: '720p' },
+        resetState: () => { token.current++; }, router: { push() {}, replace() {} }, infoHashToMagnet: () => null, normalizeIncoming: (x) => x,
+        isTorrentSource: () => false, INVALID_TEXT: '', getLinkHeaders: async () => ({}), streamKindOfLink: () => null, probeStream: async () => ({ ok: false }),
+        isEngineStopped: () => false, splitName: (n) => ({ base: n }), foundOnParam: () => ({}), loadPlaybackSupport: async () => null,
+        videoReadErrorTitle: () => '', setSignInLink() {},
+        ...Object.fromEntries(['StreamAllowLan', 'Message', 'SiteDetails', 'StoppedProbe', 'StreamItem', 'PageRead', 'Peek', 'SignInUse', 'OptionId', 'SoundOverride', 'BaseName', 'NoVideo', 'NotAFile', 'ReaderOld']
+          .map((n) => ['set' + n, () => {}])),
+        setProbe: set('probe'), setSite: set('site'), setSiteCode: set('siteCode'), setErrorView: set('error'), setPhase: (p) => { s.phases.push(p); },
+        probeUrl: () => later(checkMs, answer),
+        maglevEngine: { noteNewsUse() {}, videoSitesPeek: async () => null, videoSitesCancel() {}, videoSitesResolve: () => { s.reads++; return later(readMs, found); } } });
+      const began = Date.now();
+      await submit(url);
+      return { ...s, end: s.phases.at(-1), secs: (Date.now() - began) * 250 / 1000 };
+    };
+    const lego = 'https://www.lego.com/en-us/videos/themes/club/blocumentary', unknown = 'https://example.com/watch/1';
+    const FOUND = { ok: true, json: pageOf }, NONE = { ok: false, code: 'SITE_NO_VIDEO' }, LOGIN = { ok: false, code: 'SITE_NEEDS_LOGIN', details: { site: 'lego.com' } };
+    const http = (httpStatus) => ({ ok: false, code: 'HTTP_STATUS', httpStatus }), DEAD = { ok: false, code: 'NETWORK' };
+    const FILE = { ok: true, name: 'a.mp4', contentType: 'video/mp4' }, DATA = { ok: true, name: 'episode', contentType: 'application/json' };
+    for (const [what, answer] of [['an error', http(404)], ['no connection', DEAD], ['JSON', DATA]]) {
+      const r = await run(lego, { check: [500, answer], read: [2000, FOUND] });
+      check(`Add a link reads a known site's page after ${what}`, r.reads === 1 && r.end === 'ready' && !!r.site && !r.probe, JSON.stringify(r.phases));
+    }
+    let r = await run(lego, { check: [500, http(404)], read: [2000, NONE] });
+    check('the check\'s own error is shown when the page holds nothing', r.reads === 1 && r.end === 'error' && r.error?.body === shared.probeErrorView('HTTP_STATUS', undefined, 404, 'add', lego).body);
+    r = await run(lego, { check: [500, DATA], read: [2000, NONE] });
+    check('JSON is still offered as a file when the page holds nothing', r.reads === 1 && r.end === 'ready' && r.probe?.name === 'episode');
+    r = await run(lego, { check: [500, http(404)], read: [2000, LOGIN] });
+    check('a sign-in the read ran into is shown, not the check\'s error', r.siteCode === 'SITE_NEEDS_LOGIN' && r.end === 'error');
+    r = await run(lego, { check: [500, FILE], read: [2000, FOUND] });
+    check('a real file on a known site is not read as a page', r.reads === 0 && r.probe?.name === 'a.mp4');
+    r = await run(lego, { check: [8000, FILE], read: [18000, FOUND] });
+    check('a slow file answer wins over the read beside it and ends it', r.reads === 1 && r.cancels === 1 && r.probe?.name === 'a.mp4' && !r.site && r.secs < 14, r.secs);
+    r = await run(lego, { check: [15000, DEAD], read: [60000, FOUND] });
+    check('a dead check and a dead page end together after about 25 s with one read', r.reads === 1 && r.end === 'error' && r.secs >= 24 && r.secs < 34, r.secs);
+    r = await run(lego, { check: [15000, DEAD], read: [3000, FOUND] });
+    check('a page that answers first is shown without waiting for the check', r.reads === 1 && !!r.site && r.secs < 14, r.secs);
+    r = await run(lego, { check: [15000, DEAD], read: [3000, NONE] });
+    check('an empty page is not read again when the check fails later', r.reads === 1 && r.end === 'error');
+    for (const status of [429, 503]) {
+      r = await run(lego, { check: [500, http(status)], read: [2000, FOUND] });
+      check(`a busy server (${status}) is never read`, r.reads === 0 && r.end === 'error');
+    }
+    r = await run(lego, { check: [500, { ok: false, code: 'AUTH_REQUIRED', httpStatus: 401 }], read: [2000, FOUND] });
+    check('a sign-in asked for by the server is never read around', r.reads === 0 && r.end === 'error');
+    for (const answer of [http(404), DEAD]) {
+      r = await run(unknown, { check: [500, answer], read: [2000, FOUND] });
+      check('a link of no known site keeps its error at once', r.reads === 0 && r.end === 'error');
+    }
+    r = await run(unknown, { check: [9000, DEAD], read: [2000, FOUND] });
+    check('a slow link of no known site is not read either', r.reads === 0 && r.end === 'error');
   }
   const base = 1_000_000;
   check('early reads are capped per site in a sliding window',
@@ -570,15 +558,16 @@ async function main() {
   console.log('prefs');
   const d = prefs.defaultBrowserPrefs();
   const SB = 'https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts';
-  const SEVEN = 'easylist,ubo-filters,easyprivacy,ubo-privacy,ubo-badware,ubo-unbreak,ubo-quick-fixes,anti-adblock,hagezi-pro,maglev-fixes';
+  const SEVEN = 'easylist,ubo-filters,easyprivacy,ubo-privacy,ubo-badware,ubo-unbreak,ubo-quick-fixes,anti-adblock,maglev-fixes';
   check('defaults', d.adBlock === true && d.desktopMode === false && d.searchEngine === 'duckduckgo' && d.allowAdsHosts.length === 0 && d.filterLists.join() === SEVEN && d.customLists.length === 0);
   const n = prefs.normalizeBrowserPrefs({ adBlock: false, allowAdsHosts: ['A.com', 'a.com', 3], filterLists: ['easylist'], customLists: ['http://x/y', 'https://x/y'], searchEngine: 'nope', desktopMode: true });
-  check('normalize', n.adBlock === false && n.allowAdsHosts.join() === 'a.com' && n.filterLists.join() === 'easylist,anti-adblock,hagezi-pro,maglev-fixes' && n.customLists.join() === 'https://x/y' && n.searchEngine === 'duckduckgo' && n.desktopMode === true);
+  check('normalize', n.adBlock === false && n.allowAdsHosts.join() === 'a.com' && n.filterLists.join() === 'easylist,anti-adblock,maglev-fixes' && n.customLists.join() === 'https://x/y' && n.searchEngine === 'duckduckgo' && n.desktopMode === true);
   // 1.3 and older saved list addresses: moved once, as the design's table says.
   const untouched = prefs.normalizeBrowserPrefs({ blocklistUrls: [SB], allowAdsHosts: ['shop.test'] });
   // Saved by an earlier 1.4 build: the list added since comes on once; a later "off" is kept.
   const up = prefs.normalizeBrowserPrefs({ filterLists: ['easylist'] });
-  check('upgrade: a new built-in list is switched on once, other defaults stay as the user left them', up.filterLists.join() === 'easylist,anti-adblock,hagezi-pro,maglev-fixes' && up.builtInApplied.includes('hagezi-pro') && up.builtInApplied.includes('anti-adblock') && up.builtInApplied.includes('maglev-fixes:apk'));
+  check('upgrade: a new built-in list is switched on once, other defaults stay as the user left them', up.filterLists.join() === 'easylist,anti-adblock,maglev-fixes' && !up.builtInApplied.includes('hagezi-pro') && up.builtInApplied.includes('anti-adblock') && up.builtInApplied.includes('maglev-fixes:apk'));
+  check('upgrade: existing install with HaGeZi Pro already on keeps it enabled', prefs.normalizeBrowserPrefs({ filterLists: ['easylist', 'hagezi-pro'], builtInApplied: ['easylist', 'anti-adblock', 'maglev-fixes:apk'] }).filterLists.includes('hagezi-pro'));
   check('upgrade: Maglev fixes is a bundled built-in, on by default, and the user can turn it off for good', (await import('../utils/filters/catalog.ts')).FILTER_LISTS.some((l) => l.id === 'maglev-fixes' && l.bundled) && !prefs.normalizeBrowserPrefs({ ...up, filterLists: ['easylist', 'hagezi-pro'] }).filterLists.includes('maglev-fixes'));
   // Builds that tried to download Maglev fixes switched it off when the download failed: it comes on once more.
   const lost = prefs.normalizeBrowserPrefs({ filterLists: ['easylist', 'hagezi-pro'], builtInApplied: ['easylist', 'hagezi-pro', 'maglev-fixes'] });
@@ -589,7 +578,7 @@ async function main() {
   check('upgrade: the anti-adblock list comes on once for an existing install, and a later off is kept', seen.filterLists.includes('anti-adblock') && !prefs.normalizeBrowserPrefs({ ...seen, filterLists: ['easylist'] }).filterLists.includes('anti-adblock'));
   const off = prefs.normalizeBrowserPrefs({ ...up, filterLists: ['easylist'] });
   check('upgrade: turned off afterwards, it stays off', off.filterLists.join() === 'easylist');
-  check('migration: the old default becomes the eight lists, StevenBlack off', untouched.filterLists.join() === SEVEN && untouched.customLists.length === 0);
+  check('migration: the old default becomes the nine lists, StevenBlack and HaGeZi Pro off', untouched.filterLists.join() === SEVEN && untouched.customLists.length === 0);
   check('migration: sites allowed to show ads stay Allowed sites', untouched.allowAdsHosts.join() === 'shop.test');
   const changed = prefs.normalizeBrowserPrefs({ blocklistUrls: [SB, 'https://lists.test/hosts'] });
   check('migration: changed addresses stay on, StevenBlack too', changed.filterLists.includes('stevenblack') && changed.customLists.join() === 'https://lists.test/hosts' && changed.filterLists.filter((x) => x.startsWith('custom-')).length === 1);
@@ -599,6 +588,56 @@ async function main() {
   const cross = prefs.normalizeBrowserPrefs({ crossSiteAllowHosts: ['Player.Example', 'player.example', 7] });
   check('cookies from other sites: no site is on the list to start with, and a saved list is cleaned', d.crossSiteAllowHosts.length === 0 && cross.crossSiteAllowHosts.join() === 'player.example' && cross.blockThirdPartyCookies === true);
   check('garbage gives defaults', JSON.stringify(prefs.normalizeBrowserPrefs(null)) === JSON.stringify(d));
+
+  {
+    const { newestUpdate } = await import('../utils/filters/catalog.ts');
+    const row = (id, updatedAt, on = true) => ({ id, on, updatedAt });
+    // The quick fixes are checked every 8 hours, the rest once a day: their time must not make a week-old EasyList look new.
+    check('updated line: the quick fixes never hide that the other lists are old', newestUpdate({ lists: [row('easylist', 100), row('easyprivacy', 200), row('ubo-quick-fixes', 900)] }) === 200);
+    check('updated line: with only the quick fixes on, their time is the time', newestUpdate({ lists: [row('easylist', 100, false), row('ubo-quick-fixes', 900)] }) === 900);
+    check('updated line: nothing known, nothing said', newestUpdate(null) === null && newestUpdate({ lists: [row('easylist', null)] }) === null);
+  }
+
+  console.log('Blocking on this site');
+  {
+    const { siteBlocking } = await import('../utils/browser/siteRules.ts');
+    const is = (allowed, visit, on, tap) => { const b = siteBlocking(allowed, visit); return b.on === on && b.tap === tap; };
+    check('blocking: on, and a tap allows the site', is(false, false, true, 'site'));
+    check('blocking: off for an allowed site, and a tap takes it off the list', is(true, false, false, 'site') && is(true, true, false, 'site'));
+    check('blocking: off for a visit, and a tap ends the visit instead of allowing the site for good', is(false, true, false, 'visit'));
+    const screen = read('app/browser.tsx');
+    check('blocking: the menu tile and Site settings show and do the same', /active: prefs\.adBlock && blockingHere\.on,/.test(screen) && /const toggleAdsFromMenu = \(\) => \{\s+if \(blockingHere\.tap === 'visit'\) return setVisitExempt\(false\);\s+toggleAds\(\);/.test(screen)
+      && /const blocking = siteBlocking\(adsAllowed, visitExempt\);[\s\S]*value=\{blocking\.on\}\s+onValueChange=\{blocking\.tap === 'visit' \? onEndVisitExempt : onToggleAds\}/.test(read('components/browser/SiteSettingsSheet.tsx')));
+    // One reload for both switches: the site they were flipped on is the one looked up, once the new lists reached the view.
+    const close = (/const closeSiteSettings = [\s\S]*?\n  \};/.exec(screen) || [''])[0];
+    check('blocking: closing Site settings reloads once for a changed ads or cookies switch, of the site it was changed on', /allowAdsHosts, r\.host\) !== r\.wasAllowed/.test(close) && /pageHost === r\.host && cookiesAllowedIn\(r\.id\) !== r\.cookies/.test(close) && /if \(!adsChanged && !cookiesChanged\) return;/.test(close) && (close.match(/\.reload\(\)/g) || []).length === 1
+      && /id: activeId, host: pageHost,/.test((/const noteSiteSwitch = [\s\S]*?\n  \};/.exec(screen) || [''])[0]));
+  }
+
+  {
+    // The function itself, on a page that moves on by itself while Site settings is open.
+    const src = (/const noteSiteSwitch = (\(\) => \{[\s\S]*?\n  \});/.exec(read('app/browser.tsx')) || [])[1] || '() => {}';
+    const ref = { current: null };
+    const flip = (activeId, pageHost, cookies) => new Function('reloadAfterSiteSwitch', 'activeId', 'pageHost', 'visitExempt', 'allowedHere', 'cookiesAllowedIn', `(${src})()`)(ref, activeId, pageHost, false, false, () => cookies);
+    flip('t', 'a.test', false);
+    flip('t', 'a.test', true);
+    check('blocking: flipping a switch back is compared with the state before the first flip', ref.current?.host === 'a.test' && ref.current.cookies === false);
+    flip('t', 'b.test', true);
+    check('blocking: a switch flipped on the page that came after is noted for that page, so it reloads', ref.current?.host === 'b.test' && ref.current.cookies === true);
+    // The page can also come back: it was loaded with the flipped switch then, so the state before the flip is no measure.
+    const moved = (/useEffect\((\(\) => \{\n    const noted = reloadAfterSiteSwitch\.current;[\s\S]*?\n  \}), \[activeId, pageHost\]\);/.exec(read('app/browser.tsx')) || [])[1] || '() => {}';
+    const show = (activeId, pageHost) => new Function('reloadAfterSiteSwitch', 'activeId', 'pageHost', `(${moved})()`)(ref, activeId, pageHost);
+    ref.current = null;
+    flip('t', 'a.test', false);
+    show('t', 'a.test');
+    const stays = ref.current?.host === 'a.test';
+    show('u', 'c.test');
+    const otherTab = ref.current?.host === 'a.test';
+    show('t', 'b.test');
+    show('t', 'a.test');
+    flip('t', 'a.test', true);
+    check('blocking: a page that left the site and came back is compared with what it was loaded with', stays && otherTab && ref.current?.host === 'a.test' && ref.current.cookies === true);
+  }
 
   console.log('uBlock Origin catalog');
   {
@@ -730,7 +769,7 @@ async function main() {
         const fixes = /FilterList\("maglev-fixes"[^\n]*/.exec(cat)?.[0] ?? '';
         check('wiring: Maglev fixes is carried by the APK only: never downloaded, so no address that does not exist yet can fail it', /refresh = false/.test(fixes) && !/raw\.githubusercontent|GitHubSource/.test(fixes));
         check('wiring: a bundled list the phone has no copy of, or one only the APK carries, is taken from the APK and never fetched', /private fun fromApk\(list: FilterList, old: Meta\?\): Boolean = list\.bundled && \(!list\.refresh \|\| old == null\)/.test(store) && /if \(fromApk\(list, old\)\) \{[^}]*copyAsset\(c, id, target\)[\s\S]{0,600}?staged\[id\] = Staged\(m\)\s*continue\s*\}\s*try \{[\s\S]{0,400}?FilterFetch\.fetch\(list/.test(store));
-        check('wiring: taking a list from the APK never waits for the network rules and its row never says Downloading', /val ids = \(if \(held\) local else all\) - later/.test(store) && /val later = if \(kind == "download"\) \(all - local\)/.test(store) && /downloading = downloading \+ remote/.test(store));
+        check('wiring: taking a list from the APK never waits for the network rules and its row never says Downloading', /val ids = \(if \(held\) local \+ setAside else all\) - later/.test(store) && /val setAside = if \(kind == "download"\) \(all - local\)\.filter \{ kept\[it\] != null \}\.toSet\(\) else emptySet\(\)/.test(store) && /val later = if \(kind == "download" && !again\) \(all - local\)/.test(store) && /downloading = downloading \+ remote/.test(store));
         check('wiring: after an app update, a list only the APK carries is taken again when its copy in use differs', /apkShaLocked\(id\)\?\.let \{ it != m\.sha \}/.test(store));
       }
       check('wiring: a frame the blocker hid gets its own display back when its src changes to an allowed address', /data-maglev-hid/.test(kt('filters/CosmeticScripts.kt')) && /removeAttribute\('data-maglev-hid'\)/.test(kt('filters/CosmeticScripts.kt')));

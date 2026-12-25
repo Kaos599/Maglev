@@ -37,7 +37,6 @@ const KINDS = [
   { value: 'all', label: C.ranges.all },
 ] as const;
 
-const NO_LIVE: LiveCounts = { days: {}, running: false };
 const emptySlice = (range: SliceRange): Slice => ({
   range, firstDay: null, dailyAll: [], daily: [], rows: [], monthly: [], parts: {}, best: {}, milestones: [], blockedSince: null,
 });
@@ -52,20 +51,20 @@ interface View_ {
 function useStatsSlice(sr: SliceRange): { slice: Slice | null; failed: boolean; live: LiveCounts; now: number } {
   const [slice, setSlice] = useState<Slice | null>(null);
   // Today's bytes and seconds the recorder has counted but not written yet, so today moves while a download runs.
-  const [live, setLive] = useState<LiveCounts>(NO_LIVE);
+  const [live, setLive] = useState<LiveCounts>(getLiveCounts);
   const [failed, setFailed] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     let alive = true;
     let unsub: (() => void) | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    setLive(getLiveCounts());
+    setLive(keepLive(getLiveCounts()));
     let liveTimer: ReturnType<typeof setTimeout> | undefined;
     const unsubLive = subscribeLive(() => {
       if (liveTimer) return;
       liveTimer = setTimeout(() => {
         liveTimer = undefined;
-        if (alive) setLive(getLiveCounts());
+        if (alive) setLive(keepLive(getLiveCounts()));
       }, 500);
     });
     getStatsStore()
@@ -100,6 +99,9 @@ function useStatsSlice(sr: SliceRange): { slice: Slice | null; failed: boolean; 
   }, [sr.kind, sr.start, sr.end]); // eslint-disable-line react-hooks/exhaustive-deps
   return { slice, failed, live, now };
 }
+
+/** The same counts keep their object, so a second with nothing new to show draws nothing. */
+const keepLive = (next: LiveCounts) => (prev: LiveCounts) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next);
 
 const isSection = (v: unknown): v is SectionKey => typeof v === 'string' && (SECTION_KEYS as readonly string[]).includes(v);
 
@@ -218,6 +220,64 @@ function StatsBody() {
 
   const props = { slice, cards, today, kind: shown.kind };
   const title = view.range ? rangeTitle(view.range, today) : C.allTitle;
+  const canBack = !!view.range && !off && canStepRange(view.range, -1, firstDay, today);
+  const canForward = !!view.range && !off && canStepRange(view.range, 1, firstDay, today);
+  const tap = useRef({ pickKind, step });
+  tap.current = { pickKind, step };
+  // The controls, the section bar and the closed sheets show nothing of the figures, so they are kept as they are when
+  // the figures arrive (while the page may still be sliding in) and while a download moves them.
+  const controls = useMemo(
+    () => (
+      <View>
+        <SegmentedControl options={KINDS} value={view.kind} onChange={(k) => tap.current.pickKind(k)} accessibilityLabel={C.tabsLabel} />
+        <View style={s.rnav}>
+          {view.range ? (
+            <View style={s.flip}>
+              <IconButton icon="chevron-right" size={24} accessibilityLabel={C.prev(view.kind)} disabled={!canBack} onPress={() => tap.current.step(-1)} />
+            </View>
+          ) : (
+            <View style={s.navGap} />
+          )}
+          <Text style={s.rl} accessibilityLiveRegion="polite">
+            {title}
+          </Text>
+          {view.range ? (
+            <IconButton icon="chevron-right" size={24} accessibilityLabel={C.next(view.kind)} disabled={!canForward} onPress={() => tap.current.step(1)} />
+          ) : (
+            <View style={s.navGap} />
+          )}
+        </View>
+      </View>
+    ),
+    [s, view, title, canBack, canForward],
+  );
+  const sectionBar = useMemo(
+    () => (
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.chips} accessibilityLabel={C.sectionBarLabel}>
+        {SECTION_KEYS.map((k) => (
+          <Chip key={k} label={C.sections[k]} role="tab" selected={section === k} onPress={() => pickSection(k)} />
+        ))}
+      </ScrollView>
+    ),
+    [s, section, pickSection],
+  );
+  const canShare = offer.ready && !off;
+  const sheets = useMemo(
+    () => (
+      <>
+        <StatsMenuSheet
+          visible={menu}
+          onClose={() => setMenu(false)}
+          returnFocusRef={moreRef}
+          onOpenKeeps={() => setPrivacy(true)}
+          onOpenForget={() => setForget(true)}
+          onShare={canShare ? () => setTicket(true) : undefined}
+        />
+        <PrivacySheets privacy={privacy} onClosePrivacy={() => setPrivacy(false)} forget={forget} onCloseForget={() => setForget(false)} />
+      </>
+    ),
+    [menu, privacy, forget, canShare],
+  );
   let body: React.ReactNode;
   if (failed && loaded == null) {
     body = (
@@ -261,38 +321,7 @@ function StatsBody() {
           scrollY.current = e.nativeEvent.contentOffset.y;
         }}
       >
-        <View>
-          <SegmentedControl options={KINDS} value={view.kind} onChange={pickKind} accessibilityLabel={C.tabsLabel} />
-          <View style={s.rnav}>
-            {view.range ? (
-              <View style={s.flip}>
-                <IconButton
-                  icon="chevron-right"
-                  size={24}
-                  accessibilityLabel={C.prev(view.kind)}
-                  disabled={off || !canStepRange(view.range, -1, firstDay, today)}
-                  onPress={() => step(-1)}
-                />
-              </View>
-            ) : (
-              <View style={s.navGap} />
-            )}
-            <Text style={s.rl} accessibilityLiveRegion="polite">
-              {title}
-            </Text>
-            {view.range ? (
-              <IconButton
-                icon="chevron-right"
-                size={24}
-                accessibilityLabel={C.next(view.kind)}
-                disabled={off || !canStepRange(view.range, 1, firstDay, today)}
-                onPress={() => step(1)}
-              />
-            ) : (
-              <View style={s.navGap} />
-            )}
-          </View>
-        </View>
+        {controls}
 
         <View
           style={s.bar}
@@ -300,11 +329,7 @@ function StatsBody() {
             barY.current = e.nativeEvent.layout.y;
           }}
         >
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.chips} accessibilityLabel={C.sectionBarLabel}>
-            {SECTION_KEYS.map((k) => (
-              <Chip key={k} label={C.sections[k]} role="tab" selected={section === k} onPress={() => pickSection(k)} />
-            ))}
-          </ScrollView>
+          {sectionBar}
         </View>
 
         <Animated.View style={[fadeStyle, slideStyle]}>{body}</Animated.View>
@@ -312,17 +337,9 @@ function StatsBody() {
         <Text style={s.foot}>{C.footer}</Text>
       </ScrollView>
 
-      <StatsMenuSheet
-        visible={menu}
-        onClose={() => setMenu(false)}
-        returnFocusRef={moreRef}
-        onOpenKeeps={() => setPrivacy(true)}
-        onOpenForget={() => setForget(true)}
-        onShare={offer.ready && !off ? () => setTicket(true) : undefined}
-      />
-      <PrivacySheets privacy={privacy} onClosePrivacy={() => setPrivacy(false)} forget={forget} onCloseForget={() => setForget(false)} />
+      {sheets}
       {/* Asked for from Settings, the sheet waits for the year's days; with nothing to share, Records says so instead. */}
-      <TicketSheet visible={ticket && offer.ready && !off} onClose={() => setTicket(false)} now={now} />
+      <TicketSheet visible={ticket && canShare} onClose={() => setTicket(false)} now={now} />
     </Screen>
   );
 }

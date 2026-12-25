@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
+import { perTheme } from '../../constants/perTheme';
 import { Button, ButtonPair, Sheet, TextField } from '../ui';
 
 interface AddProps {
@@ -88,9 +89,10 @@ export function RemoveTrackerSheet({ url, last, busy, onClose, onRemove }: Remov
   );
 }
 
-const makeStyles = (c: ThemeColors) =>
+const makeStyles = perTheme((c: ThemeColors) =>
   StyleSheet.create({
     actions: { marginTop: spacing.lg },
     body: { ...type.body, fontSize: type.size.base, color: c.textMuted },
     stack: { gap: spacing.sm, marginTop: spacing.lg },
-  });
+  }),
+);

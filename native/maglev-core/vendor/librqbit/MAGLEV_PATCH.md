@@ -473,6 +473,34 @@ client (https trackers, the default web seed client, blocklist loads) would offe
 Cloudflare sites refuse an HTTP/2 client that isn't a browser, and this client has no way back to HTTP/1.1, so it stays
 on HTTP/1.1 as before the feature was on.
 
+## TLS through ring on kernels without getrandom (hunks R1-R3)
+
+Why: reqwest's `rustls` feature brings aws-lc. On Linux before 3.17 there is no getrandom(2), and aws-lc's random source
+then sleeps, 250 ms at a time, until the kernel reports 256 bits of entropy (aws-lc-sys 0.47.0,
+`aws-lc/crypto/rand_extra/urandom.c:353-374`). On those kernels /dev/urandom refills itself from the same pool whenever it
+holds 192 bits and leaves 128 (`xfer_secondary_pool` and `account` in drivers/char/random.c), so 256 may never come. On an
+Android 7.0 emulator with a 3.10 kernel the pool stayed between 158 and 186 and the first https request was never sent.
+ring reads through the getrandom crate, which waits until /dev/random is readable. That takes 64 bits, and it is asked
+once per process.
+
+R1. `src/maglev_tls.rs` (new, `pub mod maglev_tls` in `src/lib.rs`): `client_builder()` returns `reqwest::Client::builder()`.
+    Its first call asks the kernel for getrandom the way aws-lc does (`init_try_getrandom_once` in the same file) and,
+    on ENOSYS only, installs ring as the process's provider. On 32-bit ARM that provider puts ChaCha20-Poly1305 before
+    AES-GCM, because ring 0.17 has no AES instructions there (`src/cpu/arm/linux.rs`).
+R2. `Cargo.toml`: the new optional dependency `rustls` with `ring` and no other feature, on through `rust-tls`.
+    `reqwest/rustls` stays, and so does `sha1w/sha1-ring`: in spite of its name it is aws-lc, and hashing asks for no
+    random bytes. Everything else that needs some (DHT, uTP, peer ids, MSE) takes them from the `rand` crate.
+R3. `src/session.rs` (`Session::new_with_opts`, both builders), `src/http_api_client.rs` and the ignored test in
+    `src/ip_ranges.rs` start from `maglev_tls::client_builder()`. The session's client is built before port forwarding
+    starts, because `librqbit-upnp` makes a client of its own.
+
+With getrandom nothing is installed: reqwest finds no provider and takes its own aws-lc (reqwest 0.13.5,
+`src/async_impl/client.rs:721-723` and `:2499-2511`), as without this patch. With ring a server sees the same nine cipher
+suites and TLS 1.2 and 1.3, but no X25519MLKEM768 key exchange (aws-lc offers it last) and no signatures by P-521 or
+ML-DSA keys.
+
+Checks: `C-ENG-TLS` in `scripts/test-p3-reality-contracts.js`, and `src/http_dl/tls_tests.rs` in maglev-core, which CI runs.
+
 ## Save the bitfield when a torrent pauses (hunk 31)
 
 Why: the have-pieces bitfield is written to `<sessionDir>/<hash>.bitv` only after every `FLUSH_BITV_EVERY_BYTES` of completed pieces and when a

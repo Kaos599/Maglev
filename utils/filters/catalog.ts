@@ -14,6 +14,8 @@ export interface FilterListDef {
   section: FilterSection;
   /** The APK carries it and it is on by default. */
   bundled: boolean;
+  /** Also checked on its own every 8 hours while the browser is used (fastRefresh in the Kotlin catalog). */
+  fast?: boolean;
 }
 
 export const FILTER_LISTS: readonly FilterListDef[] = [
@@ -23,17 +25,30 @@ export const FILTER_LISTS: readonly FilterListDef[] = [
   { id: 'ubo-privacy', section: 'privacy', bundled: true },
   { id: 'ubo-badware', section: 'security', bundled: true },
   { id: 'ubo-unbreak', section: 'fixes', bundled: true },
-  { id: 'ubo-quick-fixes', section: 'fixes', bundled: true },
+  { id: 'ubo-quick-fixes', section: 'fixes', bundled: true, fast: true },
   { id: 'anti-adblock', section: 'fixes', bundled: true },
-  { id: 'hagezi-pro', section: 'privacy', bundled: true },
+  { id: 'hagezi-pro', section: 'privacy', bundled: false },
   { id: 'maglev-fixes', section: 'fixes', bundled: true },
   { id: 'stevenblack', section: 'hosts', bundled: false },
 ];
 
-/** The lists on for a fresh install: the ten the APK carries. */
+/** The lists on for a fresh install: the nine the APK carries. */
 export const DEFAULT_FILTER_LISTS: readonly string[] = FILTER_LISTS.filter((l) => l.bundled).map((l) => l.id);
 
 const KNOWN = new Set(FILTER_LISTS.map((l) => l.id));
+
+const FAST = new Set(FILTER_LISTS.filter((l) => l.fast).map((l) => l.id));
+
+/**
+ * The newest "Updated" time of the lists that are on, or null when none is known. A list checked every 8 hours counts
+ * only when no other has a time: its own would say "Updated 2 h ago" while the rest are a week old.
+ */
+export function newestUpdate(s: { lists: readonly { id: string; on: boolean; updatedAt: number | null }[] } | null): number | null {
+  const known = (s?.lists ?? []).filter((l) => l.on && l.updatedAt != null);
+  const daily = known.filter((l) => !FAST.has(l.id));
+  const times = (daily.length ? daily : known).map((l) => l.updatedAt as number);
+  return times.length ? Math.max(...times) : null;
+}
 
 /** A stable id for a list address added before 1.4: `custom-` and an FNV-1a hash of the address. */
 export function customListId(url: string): string {
@@ -47,7 +62,7 @@ export function customListId(url: string): string {
 
 /**
  * What 1.4 makes of the list addresses saved by 1.3 and older (`blocklistUrls`), once:
- * - none, or StevenBlack alone (the default, never touched): the ten lists, StevenBlack off, as a fresh install;
+ * - none, or StevenBlack alone (the default, never touched): the nine lists, StevenBlack and HaGeZi Pro off, as a fresh install;
  * - anything else: every address stays on, StevenBlack as its own list when it was there, the others as lists under
  *   Hosts (hosts files, as Maglev always read them).
  */

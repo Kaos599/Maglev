@@ -121,9 +121,14 @@ object VideoSiteInfo {
 
     /**
      * One photo of a post: the largest picture the read gave ([url], its size when known, the extension from the link) and
-     * its place in the post ([position], 1-based, counting the videos too). [preview] is a small size for a list row.
+     * its place in the post ([position], 1-based, counting the videos too). [preview] is a small size for a list row, and a
+     * site may have cut it to a square. [whole] shows the picture large, and uncut where the site has such a size. Only the share card uses it, so the
+     * TypeScript builder has no such field.
      */
-    data class Photo(val url: String, val width: Int?, val height: Int?, val ext: String, val position: Int, val preview: String?, val mediaId: String? = null) {
+    data class Photo(
+        val url: String, val width: Int?, val height: Int?, val ext: String, val position: Int, val preview: String?, val mediaId: String? = null,
+        val whole: String? = preview,
+    ) {
         /** Mirror photoIdentity in videoSites.ts before postId hashes it. */
         val identity: String get() {
             if (!mediaId.isNullOrBlank()) return "media:$mediaId"
@@ -150,7 +155,47 @@ object VideoSiteInfo {
     private val instagramPreview = Regex("""https://(?:[\w-]+\.)*(?:cdninstagram\.com|fbcdn\.net)/[^\\\s]+""", RegexOption.IGNORE_CASE)
     private val instagramImage = Regex("""https://(?:[\w-]+\.)*cdninstagram\.com/.+\.(?:jpe?g|webp|png|avif)""", RegexOption.IGNORE_CASE)
 
-    private class PhotoSize(val url: String, val w: Int, val h: Int)
+    private class PhotoSize(val url: String, val w: Int, val h: Int) {
+        val side: Int get() = maxOf(w, h)
+    }
+
+    /** The long side, in pixels, that is enough to show a picture whole on a phone. Sites stop at 1024, 1080 or 1200, and any of these will do. */
+    private const val WHOLE_SIDE = 1000
+
+    /** The short side, in pixels, that is enough for a cut-out: it fills the width of a phone's screen. */
+    private const val CUT_WIDTH = 900
+
+    /**
+     * The size to show [best] whole with: the smallest of [smaller] that is long enough, else the longest. A size with another
+     * shape is a cut-out, such as Instagram's squares, and only counts when there is nothing else: Reddit cuts every size of a
+     * picture taller than twice its width. Then the smallest of the nearest shape that is wide enough is taken, else the
+     * largest: a tall picture is shown as wide as the screen, and a long side says least about that. Not simply the largest,
+     * which as a PNG can be too heavy to load. A size with a side missing never counts.
+     */
+    private fun wholeOf(best: PhotoSize, smaller: List<PhotoSize>): String? {
+        val known = smaller.filter { it.w > 0 && it.h > 0 && best.w > 0 && best.h > 0 }
+        val near = known.minByOrNull { stretch(it, best) } ?: return null
+        if (!sameShape(near, best)) {
+            val cut = known.filter { sameShape(it, near) }.sortedBy { it.side }
+            return (cut.firstOrNull { minOf(it.w, it.h) >= CUT_WIDTH } ?: cut.last()).url
+        }
+        val uncut = known.filter { sameShape(it, best) }.sortedBy { it.side }
+        return (uncut.firstOrNull { it.side >= WHOLE_SIDE } ?: uncut.lastOrNull())?.url
+    }
+
+    /** How far apart two shapes are: 1 for the same one. Every side is known. */
+    private fun stretch(a: PhotoSize, b: PhotoSize): Double {
+        val x = a.w.toDouble() * b.h
+        val y = a.h.toDouble() * b.w
+        return maxOf(x, y) / minOf(x, y)
+    }
+
+    /** Within 2%, as sizes are rounded to whole pixels. False when a side is unknown. */
+    private fun sameShape(a: PhotoSize, b: PhotoSize): Boolean {
+        val x = a.w.toLong() * b.h
+        val y = a.h.toLong() * b.w
+        return x > 0 && y > 0 && maxOf(x, y) - minOf(x, y) <= maxOf(x, y) / 50
+    }
 
     private val PHOTO_EXT = Regex("\\.(jpe?g|png|webp|heic|heif|avif)$", RegexOption.IGNORE_CASE)
 
@@ -217,7 +262,9 @@ object VideoSiteInfo {
             val mediaId = (img.opt("media_id") as? String)?.trim()
             val preview = smaller.firstOrNull { it.w >= 150 }?.url ?: smaller.lastOrNull()?.url
                 ?: providerPreview(site, best.url, img.opt("preview") as? String, mediaId)
-            out += Photo(best.url, best.w.takeIf { it > 0 }, best.h.takeIf { it > 0 }, photoExtOf(best.url), position, preview, mediaId)
+            // X lists the original alone. Its small rendition is 680 pixels long at most, its medium one 1200. Both are uncut.
+            val whole = wholeOf(best, smaller) ?: if (xOriginal.matches(best.url)) best.url.removeSuffix("orig") + "medium" else preview
+            out += Photo(best.url, best.w.takeIf { it > 0 }, best.h.takeIf { it > 0 }, photoExtOf(best.url), position, preview, mediaId, whole)
         }
         return out.sortedBy { it.position }
     }
@@ -324,8 +371,19 @@ object VideoSiteInfo {
         val v = str(f, "vcodec")
         if (v == "none") return Kind.AUDIO
         if (str(f, "acodec") == "none" && !v.isNullOrEmpty()) return Kind.VIDEO
-        return Kind.SINGLE
+        return if (isUnmarkedSound(f)) Kind.AUDIO else Kind.SINGLE
     }
+
+    /** Extensions that only ever name a sound file. As `SOUND_EXT` in utils/videoSites.ts. */
+    private val SOUND_EXT = setOf("mp3", "m4a", "aac", "ogg", "oga", "opus", "flac", "wav")
+
+    /**
+     * A sound file the site didn't mark as one: a plain file (not a playlist) with a sound extension, no picture codec and
+     * no picture size. A file with any other extension is not guessed to be sound. As `isUnmarkedSound` in utils/videoSites.ts.
+     */
+    private fun isUnmarkedSound(f: JSONObject): Boolean =
+        str(f, "vcodec").isNullOrEmpty() && num(f, "width") == null && num(f, "height") == null && streamKindOf(f) == null &&
+            (str(f, "ext") ?: "").lowercase() in SOUND_EXT
 
     private fun quality(c: Cand): Double = num(c.f, "tbr") ?: num(c.f, "abr") ?: 0.0
 
@@ -454,7 +512,9 @@ object VideoSiteInfo {
             ac == "mp3" -> "mp3"
             ac == "flac" -> "flac"
             ac.startsWith("pcm") || ext == "wav" -> "wav"
-            ac.isEmpty() && ext == "m4a" -> "aac"
+            // QingTing names the extension as the codec.
+            (ac.isEmpty() || ac == "m4a") && ext == "m4a" -> "aac"
+            ac.isEmpty() && (ext == "mp3" || ext == "opus" || ext == "flac") -> ext
             else -> null
         }
     }
@@ -639,13 +699,13 @@ object VideoSiteInfo {
                 options += Option("audio-${str(c.f, "format_id") ?: c.index}", null, true, false, "m4a", streamSizeOf(c.f, duration), streamPart(c.f), null, false, streamKindOf(c.f))
             }
         }
-        // A page whose only sound is a plain MP3 file (Bandcamp) has no row yet, so no screen could save it: offer that
-        // file as it is (an MP3 plays as saved; Opus stays left out). Only when nothing else is offered, so no other site's list changes. As the same step in buildVideoSiteInfo.
+        // A page whose only sound is a plain MP3 file (Bandcamp), or a FLAC or WAV one, has no row yet, so no screen could
+        // save it: offer that file as it is (it plays as saved; Opus stays left out). Only when nothing else is offered, so no other site's list changes. As the same step in buildVideoSiteInfo.
         if (options.isEmpty()) {
-            val plainSounds = all.filter {
-                kindOf(it.f) == Kind.AUDIO && !(str(it.f, "format_id") ?: "").endsWith("-drc") && !it.f.optBoolean("has_drm", false) && audioCodecOf(it.f) == "mp3"
+            fun plainSounds(vararg codecs: String) = all.filter {
+                kindOf(it.f) == Kind.AUDIO && !(str(it.f, "format_id") ?: "").endsWith("-drc") && !it.f.optBoolean("has_drm", false) && audioCodecOf(it.f) in codecs
             }
-            best(plainSounds)?.let { c ->
+            (best(plainSounds("mp3")) ?: best(plainSounds("flac", "wav")))?.let { c ->
                 val est = sizeOf(c.f) ?: streamSizeOf(c.f, duration)
                 options += Option("audio-${str(c.f, "format_id") ?: c.index}", null, true, false, str(c.f, "ext")?.ifEmpty { null } ?: SOURCE_EXT.getValue(audioCodecOf(c.f)!!), est, part(c.f), null, est != null && isExactSize(c.f))
             }

@@ -147,7 +147,7 @@ export const browserSettingsCopy = {
     unavailable: "Filter lists aren't available in this build.",
   },
   media: {
-    hideSmall: 'Hide small files in Find videos',
+    hideSmall: 'Hide small files in Found',
     hideSmallSubtitle: 'Video and audio under 1 MB, images under 50 KB.',
     namePage: 'Name found files after the page',
     namePageSubtitle: "When a file's own name means nothing.",

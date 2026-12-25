@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Handler
 import android.util.Log
+import android.util.LruCache
 import com.maglev.engine.CodecProbe
 import com.maglev.engine.EngineHost
 import com.maglev.engine.storage.Admission
@@ -60,6 +61,8 @@ class QuickVideoFlow(
         /** The "Saves to" line; [audio] adds the folder music is sorted into, when Sort by type is on. */
         fun folderName(audio: Boolean): String
         fun gone(): Boolean
+        /** A quiet read found nothing to save. True when the card goes back to what the server said before the read. */
+        fun nothingOnPage(): Boolean = false
     }
 
     /** The model's `card`: what the card shows. `PAGE_LINK` is a link from a web page, not read until you tap. */
@@ -122,7 +125,13 @@ class QuickVideoFlow(
     /** The list entry the account switch added: its site and `addedAt`. Read and written under [accountLock]. */
     private var accountEntry: Pair<String, Long>? = null
     private var selection = PostSelection()
+    /** The view and the place of the post's pictures. A new read starts them over, with the selection. */
+    private var place = PostPlace()
     private val postPreviews = PostPreviews<Bitmap>(::loadPreview)
+    /** The files of the last pictures, so a picture's other view, the whole screen and its return to the screen fetch nothing again. */
+    private val previewBytes = object : LruCache<String, ByteArray>(minOf(PREVIEW_BYTES.toLong(), Runtime.getRuntime().maxMemory() / 8).toInt()) {
+        override fun sizeOf(key: String, value: ByteArray) = value.size
+    }
     private var video: Result.Video? = null
     private var answerAt = 0L
     private var playlist: Result.Playlist? = null
@@ -153,6 +162,8 @@ class QuickVideoFlow(
 
     /** A link to a post site: its errors say "post", not "video". */
     private val post get() = VideoHosts.isPostLink(url)
+    /** Nothing says yet what the link holds (a post or an unknown page), so the card says "media" and not "video". */
+    private val media get() = VideoHosts.kind(app, url).let { it == VideoHosts.Kind.POST || it == VideoHosts.Kind.PAGE }
     private val isPlaylistLink get() = VideoHosts.isPlaylist(app, url)
 
     // region the model's actions
@@ -302,9 +313,10 @@ class QuickVideoFlow(
     fun pickType(i: Int) {
         if (leaving || phase !in ACTION_PHASES) return
         val next = kinds().getOrNull(i) ?: return
-        pickedKind = next.takeIf { it == Kind.VIDEO || it == Kind.AUDIO }
+        pickedKind = pickedByTap(next, phase == Phase.VIDEO, media)
         if (next == kind()) return
         setKind(next)
+        fetchCardPicture()
         host.render()
     }
 
@@ -603,7 +615,7 @@ class QuickVideoFlow(
      */
     private fun failed(e: VideoSites.VideoSitesException): Result {
         val site = e.site
-        val askedFor = e.code == VideoSites.NEEDS_LOGIN || (e.code == SIGN_MISSING && e.source != "file")
+        val askedFor = e.code == VideoSites.NEEDS_LOGIN || e.code == VideoSites.MAY_NEED_LOGIN || (e.code == SIGN_MISSING && e.source != "file")
         val snap = if (site != null && askedFor) try { SignInSources.snapshot(app, site) } catch (t: Throwable) { null } else null
         val ok = try { SignInCookies.browserSupported() } catch (t: Throwable) { false }
         return Result.Failed(e.code, site, e.source, snap, ok)
@@ -630,12 +642,12 @@ class QuickVideoFlow(
         when (r) {
             is Result.Video -> {
                 selection = PostSelection()
+                place = PostPlace()
                 video = r
                 setKind(kindAfterRead(pickedKind, kind(), kinds(keepPicked = false)))
                 answerAt = System.currentTimeMillis()
                 phase = Phase.VIDEO
-                val thumb = if (!hasPhoto()) r.info.thumbnail else r.info.photos.singleOrNull()?.let { photoPreview(it.url, it.preview) }
-                if (picture == null) thumb?.let { fetchPicture(it) }
+                fetchCardPicture()
             }
             is Result.Playlist -> { playlist = r; phase = Phase.PLAYLIST }
             is Result.Failed -> {
@@ -643,6 +655,7 @@ class QuickVideoFlow(
                     phase = Phase.PLAYLIST
                     playlist = null
                 } else {
+                    if (via == "page" && saysNothing(r.code) && host.nothingOnPage()) return
                     errCode = codeShown(r.code, viaPage = via == "page")
                     errSite = r.site
                     errSource = r.source
@@ -662,6 +675,7 @@ class QuickVideoFlow(
     private fun pageGiveUp() {
         if (phase != Phase.READING || readId == 0 || via != "page") return
         kill()
+        if (host.nothingOnPage()) return
         errCode = VideoSites.READ_TIMEOUT
         phase = Phase.ERROR
         host.render()
@@ -721,44 +735,78 @@ class QuickVideoFlow(
         }
     }
 
-    /** The thumbnail, fetched off the main thread: https only, never a local address, at most 2 MB. */
+    /** The thumbnail, fetched off the main thread: https only, never a local address, at most [MAX_PICTURE] bytes. */
     private fun fetchPicture(link: String) {
         if (!link.startsWith("https://", ignoreCase = true) || pictureFrom == link) return
         pictureFrom = link
-        loadPreview(link) { b ->
-            if (b != null && pictureFrom == link) { picture = b; host.render() }
+        loadPreview(PreviewCell(link, CARD_PICTURE) {}) { b ->
+            if (b != null && pictureFrom == link) {
+                picture = b
+                if (!choosing()) host.render()
+            }
         }
     }
 
-    /** A row requests only visible thumbnails. No account headers, redirects or original fallback. */
-    private fun loadPreview(link: String, done: (Bitmap?) -> Unit) {
-        if (host.gone() || !link.startsWith("https://", ignoreCase = true)) return done(null)
-        val h = Uri.parse(link).host ?: return done(null)
-        if (LocalHost.isLanHost(h)) return done(null)
+    /** True while the card shows the picker, which has no place for the one big picture. Drawing the card again would close an open one. */
+    private fun choosing(): Boolean = (photo || all) && video?.info?.let { postTiles(it, all).size > 1 } == true
+
+    /** The one big picture of a video or a single photo, once the card has a place for it. */
+    private fun fetchCardPicture() {
+        val info = video?.info ?: return
+        if (picture != null || choosing()) return
+        val link = if (!hasPhoto()) info.thumbnail else info.photos.singleOrNull()?.let { photoPreview(it.url, it.preview) }
+        link?.let { fetchPicture(it) }
+    }
+
+    /** The picker asks only for previews on screen. No account headers, redirects or original fallback. */
+    private fun loadPreview(cell: PreviewCell<Bitmap>, done: (Bitmap?) -> Unit) {
+        val links = listOfNotNull(cell.link, cell.spare).distinct().filter(::mayFetch)
+        if (host.gone() || links.isEmpty()) return done(null)
         worker.execute {
-            val b = try {
-                val c = URL(link).openConnection() as HttpURLConnection
-                c.connectTimeout = 5000
-                c.readTimeout = 5000
-                c.instanceFollowRedirects = false
-                try {
-                    if (c.responseCode != 200 || c.contentLength > MAX_PICTURE) null
-                    else c.inputStream.use { s ->
-                        val bytes = readAtMost(s, MAX_PICTURE) ?: return@use null
-                        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-                        var sample = 1
-                        while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 768) sample *= 2
-                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
-                    }
-                } finally {
-                    c.disconnect()
-                }
-            } catch (t: Throwable) {
-                null
-            }
+            val b = links.firstNotNullOfOrNull { pictureAt(it, cell.box) }
             ui.post { done(if (host.gone()) null else b) }
         }
+    }
+
+    private fun mayFetch(link: String): Boolean {
+        if (!link.startsWith("https://", ignoreCase = true)) return false
+        val h = Uri.parse(link).host ?: return false
+        return !LocalHost.isLanHost(h)
+    }
+
+    private fun pictureAt(link: String, box: PreviewBox): Bitmap? = try {
+        (previewBytes.get(link) ?: fetchPreview(link)?.also { previewBytes.put(link, it) })?.let { scaled(it, box) }
+    } catch (t: Throwable) {
+        null
+    }
+
+    private fun fetchPreview(link: String): ByteArray? {
+        val c = URL(link).openConnection() as HttpURLConnection
+        c.connectTimeout = 5000
+        c.readTimeout = 5000
+        c.instanceFollowRedirects = false
+        try {
+            if (c.responseCode != 200 || c.contentLength > MAX_PICTURE) return null
+            return c.inputStream.use { readAtMost(it, MAX_PICTURE) }
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    /** The picture at the size it is shown. A box to fill gets the middle of it, any other the whole picture. */
+    private fun scaled(bytes: ByteArray, box: PreviewBox): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        val size = pictureSize(bounds.outWidth, bounds.outHeight, box) ?: return null
+        val read = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = size.sample }) ?: return null
+        val part = if (!box.fill) read else {
+            val w = minOf(read.width, read.height * size.width / size.height).coerceAtLeast(1)
+            val h = minOf(read.height, read.width * size.height / size.width).coerceAtLeast(1)
+            Bitmap.createBitmap(read, (read.width - w) / 2, (read.height - h) / 2, w, h)
+        }
+        // A picture decoded smaller than its box, to spare memory, is left as it is.
+        if (part.width <= size.width && part.height <= size.height) return part
+        return Bitmap.createScaledBitmap(part, size.width, size.height, true)
     }
 
     // endregion
@@ -787,10 +835,10 @@ class QuickVideoFlow(
                 )
             }
             Phase.PAGE_LINK -> VideoCardState(
-                site, Icon.VIDEO, null, sharedTitle ?: QuickShareText.PAGE_LINK_TITLE, null, false, null, null,
+                site, if (media) Icon.LINK else Icon.VIDEO, null, sharedTitle ?: if (media) QuickShareText.PAGE_MEDIA_TITLE else QuickShareText.PAGE_LINK_TITLE, null, false, null, null,
                 listOf(VideoHosts.hostOf(url) ?: url), emptyList(), null, folder,
                 (if (openInBrowserLine) listOf(VButton(CardAction.OPEN_BROWSER, QuickShareText.OPEN_IN_BROWSER)) else emptyList<VButton>()) +
-                    VButton(CardAction.READ_VIDEO, QuickShareText.READ_THIS_VIDEO),
+                    VButton(CardAction.READ_VIDEO, if (media) QuickShareText.LOOK_FOR_MEDIA else QuickShareText.READ_THIS_VIDEO),
                 downloadButton(), segment = segment(),
             )
             Phase.READING, Phase.SLOW -> {
@@ -798,7 +846,8 @@ class QuickVideoFlow(
                 val waiting = when {
                     list -> QuickShareText.READING_PLAYLIST
                     VideoHosts.isMusic(app, url) -> QuickShareText.READING_SONG
-                    via == "page" -> QuickShareText.LOOKING_FOR_VIDEO
+                    via == "page" -> if (media) QuickShareText.LOOKING_FOR_MEDIA else QuickShareText.LOOKING_FOR_VIDEO
+                    media -> QuickShareText.READING_MEDIA
                     else -> QuickShareText.READING_VIDEO
                 }
                 val known = if (list) sharedTitle else peeked?.title ?: sharedTitle
@@ -814,9 +863,9 @@ class QuickVideoFlow(
                 }
                 val slow = phase == Phase.SLOW
                 VideoCardState(
-                    site, if (list) Icon.QUEUE else if (audio && !photo && !all) Icon.AUDIO else Icon.VIDEO, null, title, if (slow) null else status, !slow,
+                    site, if (list) Icon.QUEUE else if (media) Icon.LINK else if (audio && !photo && !all) Icon.AUDIO else Icon.VIDEO, null, title, if (slow) null else status, !slow,
                     if (slow) Notice(Icon.CLOCK, QuickShareText.SLOW_TITLE, QuickShareText.SLOW_BODY, null, error = true) else null,
-                    if (list) null else if (audio) QuickShareText.audioBeforeRead(audioPrefs.format) else if (quality == "ask") null else QuickShareText.upTo(quality), if (list) emptyList() else shareLines(), emptyList(),
+                    if (list) null else if (audio) QuickShareText.audioBeforeRead(audioPrefs.format) else if (quality == "ask") null else if (media) QuickShareText.videosAndPhotos(quality) else QuickShareText.upTo(quality), if (list) emptyList() else shareLines(), emptyList(),
                     if (addFailed) QuickShareText.COULD_NOT_ADD else null, folder,
                     // Download and More options stay on, also after 60 s: the read keeps going. Close stops it with the card.
                     when {
@@ -865,6 +914,7 @@ class QuickVideoFlow(
                 }
                 val warning = when {
                     addFailed -> QuickShareText.COULD_NOT_ADD
+                    !available && hasPhoto() -> if (audio) QuickShareText.PHOTO_HAS_NO_SOUND else QuickShareText.ONLY_PHOTOS
                     !available -> if (audio) QuickShareText.NO_AUDIO else QuickShareText.NO_SAVEABLE_VIDEO
                     tooBig -> QuickShareText.TOO_BIG_FOR_CARD
                     low != null -> QuickShareText.notEnoughSpace(VideoSiteInfo.bytes(low.shortfallBytes), low.othersPending)
@@ -909,15 +959,17 @@ class QuickVideoFlow(
                 "SITE_PROTECTED", "SITE_UNAVAILABLE" -> Icon.LOCK
                 else -> Icon.WARNING
             }
-            val title = QuickShareText.errorTitle(code, errSource, post, song = !isPlaylistLink && VideoHosts.isMusic(app, url))
+            val title = QuickShareText.errorTitle(code, errSource, post, song = !isPlaylistLink && VideoHosts.isMusic(app, url), page = VideoHosts.kind(app, url) == VideoHosts.Kind.PAGE)
             notice = Notice(icon, title, QuickShareText.errorBody(code, errSite, errSource, post = post), shown, error = true)
             main = stepButton(first)
             // Close is on the card anyway.
             other = second?.takeIf { it != ErrorStep.CLOSE }?.let { stepButton(it) }
         }
+        // A post a site didn't show may simply be gone: Maglev's browser shows which.
+        val browser = if (code == VideoSites.MAY_NEED_LOGIN) stepButton(ErrorStep.BROWSER) else null
         return VideoCardState(
             siteName, Icon.VIDEO, null, null, null, false, notice,
-            null, emptyList(), emptyList(), null, null, listOfNotNull(other), main,
+            null, emptyList(), emptyList(), null, null, listOfNotNull(browser, other), main,
         )
     }
 
@@ -933,20 +985,22 @@ class QuickVideoFlow(
         val close = VButton(CardAction.CLOSE, QuickShareText.CLOSE)
         val otherWays = VButton(CardAction.OTHER_WAYS, QuickShareText.OTHER_WAYS)
         return when (code) {
-            VideoSites.NEEDS_LOGIN, SIGN_MISSING -> {
+            VideoSites.NEEDS_LOGIN, SIGN_MISSING, VideoSites.MAY_NEED_LOGIN -> {
                 if (code == SIGN_MISSING && errSource == "file") {
                     return SignInBlock(
                         Icon.LOCK, QuickShareText.errorTitle(code, errSource, post), QuickShareText.errorBody(code, site, errSource, post = post),
                         VButton(CardAction.OTHER_WAYS, QuickShareText.OPEN_COOKIES_FILE),
                     )
                 }
-                val title = QuickShareText.NEEDS_TITLE_SHORT
+                // A site that didn't say why it turned the read away is not claimed to have asked for an account.
+                val asked = if (code == VideoSites.MAY_NEED_LOGIN) VideoSites.MAY_NEED_LOGIN else VideoSites.NEEDS_LOGIN
+                val title = if (code == VideoSites.MAY_NEED_LOGIN) QuickShareText.errorTitle(code) else QuickShareText.NEEDS_TITLE_SHORT
                 val snap = errSnap
                 if (site == null || snap == null) {
                     // Nothing known about the site: the way on is Download options, which reads again and shows the block.
-                    return SignInBlock(Icon.LOCK, title, QuickShareText.errorBody(VideoSites.NEEDS_LOGIN, site, null, post = post), stepButton(ErrorStep.OPEN))
+                    return SignInBlock(Icon.LOCK, title, QuickShareText.errorBody(asked, site, null, post = post), stepButton(ErrorStep.OPEN))
                 }
-                val body = QuickShareText.errorBody(VideoSites.NEEDS_LOGIN, site, null, post = post)
+                val body = QuickShareText.errorBody(asked, site, null, post = post)
                 when {
                     // A phone without profiles with private browsing in use: signing in only lasts until you leave the browser.
                     snap.privateActive && !snap.fileCovers && snap.browserAvailable ->
@@ -1000,7 +1054,8 @@ class QuickVideoFlow(
     }
 
     private fun segment(): List<VChip> = kinds().map { k ->
-        VChip(when (k) { Kind.ALL -> QuickShareText.ALL; Kind.VIDEO -> QuickShareText.VIDEO; Kind.AUDIO -> QuickShareText.AUDIO; Kind.PHOTO -> QuickShareText.PHOTO }, k == kind())
+        val beforeRead = media && phase != Phase.VIDEO
+        VChip(when (k) { Kind.ALL -> QuickShareText.ALL; Kind.VIDEO -> if (beforeRead) QuickShareText.MEDIA else QuickShareText.VIDEO; Kind.AUDIO -> QuickShareText.AUDIO; Kind.PHOTO -> QuickShareText.PHOTO }, k == kind())
     }
 
     /** A title for a read with none: the first row's file name, or the first photo's. */
@@ -1021,13 +1076,13 @@ class QuickVideoFlow(
             else -> emptyList()
         }
         return VideoCardState(
-            site, Icon.VIDEO, null, info.title.ifEmpty { null } ?: sharedTitle ?: titleFallback(info),
+            site, if (all) Icon.VIDEO else Icon.IMAGE, null, info.title.ifEmpty { null } ?: sharedTitle ?: titleFallback(info),
             null, false, null, line, lines, emptyList(),
             if (addFailed) QuickShareText.COULD_NOT_ADD else null, folder,
             listOf(VButton(CardAction.MORE_OPTIONS, QuickShareText.MORE_OPTIONS, enabled = !leaving)), downloadButton(), null,
             if (hasSwitch()) segment() else emptyList(),
             question = nextTimeQuestion(v),
-            post = if (tiles.size > 1) PostChoices(tiles, selection, !leaving, postPreviews) else null,
+            post = if (tiles.size > 1) PostChoices(tiles, selection, place, !leaving, postPreviews) else null,
         )
     }
 
@@ -1072,7 +1127,15 @@ class QuickVideoFlow(
         const val HARD_MS = 3 * 60_000L
         /** How long a read of an unlisted page, guessed from the server check, may take before the card gives up. */
         const val PAGE_MS = 20_000L
-        private const val MAX_PICTURE = 2 * 1024 * 1024
+        /**
+         * The most bytes one picture may have, 4.3 MB: the bare pixels of 1200 by 1200, the size the carousel asks X for.
+         * A JPEG of that size has about a tenth of it, but a PNG stays a PNG on X and Reddit, and a photo in one can pass 2 MB.
+         */
+        private const val MAX_PICTURE = 1200 * 1200 * 3
+        /** The page in the middle and both neighbours at their largest, 13 MB. A phone that gives an app under 104 MB keeps less. */
+        private const val PREVIEW_BYTES = 3 * MAX_PICTURE
+        /** The card's one big picture of a video or a single photo. */
+        private val CARD_PICTURE = PreviewBox(768, 768, false)
         private const val PLAYLIST = "PLAYLIST"
         private const val SIGN_AUTO = VideoSites.SIGN_IN_AUTO
         private const val SIGN_ON = VideoSites.SIGN_IN_ON
@@ -1083,7 +1146,7 @@ class QuickVideoFlow(
         private const val SIGN_UNAVAILABLE = "SIGN_IN_UNAVAILABLE"
         /** Specific read and reader failures that keep their recovery guidance on a quiet page read. */
         private val PAGE_KEEPS = setOf(
-            "SITE_NEEDS_LOGIN", "SITE_PROTECTED", "VIDEO_SITES_OUTDATED", "SITE_STREAM_ONLY", "STREAM_LIVE", "SITE_UPCOMING",
+            "SITE_NEEDS_LOGIN", "SITE_MAY_NEED_LOGIN", "SITE_PHOTOS_REFUSED", "SITE_PROTECTED", "VIDEO_SITES_OUTDATED", "SITE_STREAM_ONLY", "STREAM_LIVE", "SITE_UPCOMING",
             "NETWORK", "LAN_ADDRESS", VideoSites.READ_TIMEOUT, VideoSites.CANCELLED, VideoSites.BLOCKS_READER,
             VideoSites.READER_FAILED, VideoSites.RESTORE_PENDING,
             VideoSites.SIGN_IN_REFUSED, VideoSites.BLOCKED_WITH_SIGN_IN, VideoSites.RATE_LIMITED, SIGN_MISSING, SIGN_PRIVATE,
@@ -1094,10 +1157,20 @@ class QuickVideoFlow(
         internal fun codeShown(code: String, viaPage: Boolean): String =
             if (viaPage && code !in PAGE_KEEPS) VideoSites.NOT_SUPPORTED else code
 
+        /** The quiet read learned nothing about the page: no video, or it never got through. A sign-in, a lock or a block does say something. */
+        internal fun saysNothing(code: String): Boolean = code !in PAGE_KEEPS || code == "NETWORK" || code == "LAN_ADDRESS" || code == VideoSites.READ_TIMEOUT
+
         private val ACTION_PHASES = setOf(Phase.PAGE_LINK, Phase.READING, Phase.SLOW, Phase.VIDEO)
 
         /** Lets a read handed to the add screen go after 3 minutes if the screen never joined it. Outlives the card. */
         private val OPTIONS_TIMER = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "maglev-options-timer").apply { isDaemon = true } }
+
+        /**
+         * The format a tap on the switch asks for, kept over what the read finds. "Media", the left half before a post
+         * or unknown page is read, asks for none: nobody knows yet that there is a video, and "video" would block a photo.
+         */
+        internal fun pickedByTap(tapped: Kind, read: Boolean, media: Boolean): Kind? =
+            tapped.takeIf { it == Kind.AUDIO || (it == Kind.VIDEO && (read || !media)) }
 
         internal fun kindAfterRead(explicit: Kind?, current: Kind, available: List<Kind>): Kind = when {
             explicit != null -> explicit
@@ -1126,7 +1199,7 @@ class QuickVideoFlow(
             if (count > 1 || position > 1) VideoHosts.photoLink(url, position) else VideoHosts.postLink(url)
 
         private fun postTiles(info: VideoSiteInfo.Info, withVideos: Boolean): List<PostTile> {
-            val photos = info.photos.map { PostTile(it.position, true, photoPreview(it.url, it.preview), it.identity) }
+            val photos = info.photos.map { PostTile(it.position, true, photoPreview(it.url, it.preview), it.identity, photoPreview(it.url, it.whole)) }
             val videos = if (withVideos) info.videoItems.map { PostTile(it.position, false, it.thumbnail, it.mediaId) } else emptyList()
             return (photos + videos).sortedBy { it.position }
         }

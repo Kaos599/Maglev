@@ -1473,6 +1473,32 @@ async fn a_link_pasted_while_a_kept_link_is_probed_wins_and_the_kept_link_change
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_kept_link_is_not_sent_while_the_card_is_out() {
+    // Kotlin gives the link back again and again until it is taken. A link that is good for a few requests only would be
+    // used up by the time the card is in.
+    let (dir, port) = (tmp("kept-card-out"), serve().await);
+    let d = build(&dir, &[]);
+    put(&d, &dir, port, State::NeedsLink);
+    d.update("dl_a", |r, _| {
+        r.url = format!("http://127.0.0.1:{port}/kept-card-out.bin");
+        r.folder = "/storage/0A1B-2C3D/Download/Maglev".into();
+        r.keep_link = true;
+        r.error = Some(not_kept_info());
+    });
+    let link = format!("http://127.0.0.1:{port}/kept-card-out.bin?token=kept");
+    let asked = || RANGES.lock().unwrap().iter().filter(|(path, _)| path.starts_with("/kept-card-out.bin")).count();
+    let e = d.refresh_url("dl_a", &link, r#"{"kept_link":true}"#).await.unwrap_err();
+    assert_eq!((e.code, e.message), (ErrorCode::StorageUnavailable, error_message(DlError::StorageUnavailable, None)));
+    assert_eq!(asked(), 0);
+    assert!(lost_kept_link(&rec(&d)), "it waits on for the link");
+    d.update("dl_a", |r, _| r.folder = dir.to_string_lossy().into_owned());
+    d.refresh_url("dl_a", &link, r#"{"kept_link":true}"#).await.unwrap();
+    assert!(asked() > 0);
+    assert!(!lost_kept_link(&rec(&d)));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 fn planned(d: &Downloads, url: &str, options: &str) -> String {
     let mut opts: Value = serde_json::from_str(options).unwrap();
     opts["duplicate_plan"] = d.download_conflict(url, options).unwrap()["plan"].clone();

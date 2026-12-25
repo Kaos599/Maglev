@@ -520,11 +520,11 @@ Related: [Videos and audio](/maglev/docs/guides/video-and-audio) · [Sign in for
 
 ## Messages
 
-### No video Maglev can read here. Open it in Maglev's browser to find the video.
+### No media Maglev can save here. Open it in Maglev's browser to look there.
 
 Maglev's video reader did not recognize a supported video on this link.
 
-**What to do:** Open the link in Maglev's **Browser** tab, play the video, and check **Find videos**.
+**What to do:** Open the link in Maglev's **Browser** tab, play the video, and check **Found**.
 
 Code: SITE_NOT_SUPPORTED
 
@@ -544,7 +544,7 @@ Maglev could not finish reading the video details from this site.
 
 Code: SITE_FAILED
 
-### There's no video in this post. Open it in Maglev's browser to see it.
+### There's no media Maglev can save here. Open it in Maglev's browser to see it.
 
 This link points to a post without a downloadable video (for example text or images only).
 
@@ -576,11 +576,11 @@ The bundled video reader is older than what the site currently requires.
 
 Code: VIDEO_SITES_OUTDATED
 
-### This site sends the video in small pieces. Open it in Maglev's browser, play it, then tap the video in Find videos.
+### This site sends the video in small pieces. Open it in Maglev's browser, play it, then tap the video in Found.
 
 This site delivers the video in small stream pieces instead of one direct file.
 
-**What to do:** Open the page in Maglev's **Browser** tab, press play, then tap the video inside **Find videos**.
+**What to do:** Open the page in Maglev's **Browser** tab, press play, then tap the video inside **Found**.
 
 Code: SITE_STREAM_ONLY
 
@@ -632,7 +632,7 @@ The website took too long to respond.
 
 Code: READ_TIMEOUT
 
-### Maglev doesn't read video from addresses on your own network.
+### Maglev doesn't read media from addresses on your own network.
 
 Maglev does not fetch video pages from addresses on your home network.
 
@@ -747,6 +747,22 @@ Code: SITE_JS_ENGINE_FAILED
 ### This site isn't letting Maglev read this page right now. Open it in Maglev's browser instead.
 
 Code: SITE_BLOCKS_READER
+
+### This site didn't show this post. It may need an account, or it was removed.
+
+A post site did not show the post without an account and did not say why.
+
+**What to do:** Open the post in Maglev's **Browser** tab to see whether it is still there, or sign in under **Settings → Video sites → Sites that use your account** and try again.
+
+Code: SITE_MAY_NEED_LOGIN
+
+### There's no video in this post. If it has photos, X doesn't let Maglev read them. Open it in Maglev's browser to see them.
+
+X gives the video of a post but does not let Maglev read its photos.
+
+**What to do:** Open the post in Maglev's **Browser** tab to see the photos.
+
+Code: SITE_PHOTOS_REFUSED
 
 ---
 
@@ -902,7 +918,7 @@ Most failures come from the site: it changed its page, wants an account, sends o
 
 - **The site changed:** open **Settings → Video sites** and tap **Check now** or **Update now**. It also updates by itself on Wi-Fi.
 - **The video is live or protected:** Maglev can't save it. Protected video plays in the site's own player.
-- **Maglev can't save the stream:** open the page in Maglev's browser, play the video and save it from **Find videos**.
+- **Maglev can't save the stream:** open the page in Maglev's browser, play the video and save it from the **Found** list.
 - **The site needs an account:** see the sign-in question below.
 - **No space or no folder access:** free up space, or pick the download folder again in **Settings → Storage**.
 - **The link is private, removed or blocked where you are:** try another copy of the video.
@@ -963,7 +979,7 @@ Maglev's browser blocks ads, trackers and pop-ups with Brave's blocking engine (
 
 Ad blocking is on by default. Open **Settings → Browser → Filter lists** to see what is on:
 
-- **Built in** lists such as EasyList, EasyPrivacy, uBlock Origin filters, badware protection, unbreak fixes, Maglev fixes and HaGeZi's tracker and telemetry list.
+- **Built in** lists such as EasyList, EasyPrivacy, uBlock Origin filters, badware protection, unbreak fixes and Maglev fixes.
 - Groups for **Malware**, **Multipurpose**, **Annoyances** and **Regions**. A list you turn on downloads to your phone then.
 - **Add list address** for a list you found yourself, and **Update now** to refresh everything.
 
@@ -1153,7 +1169,7 @@ URL: https://harshdayal.dev/maglev/docs/guides/browser
 
 Use Maglev's built-in Android browser to open pages, detect videos, audio, and downloadable files, and manage tabs, bookmarks, and browsing history.
 
-**Quick answer:** Open the page in the **Browser** tab, play the video, then pick it in **Find videos**. Ads are blocked by default.
+**Quick answer:** Open the page in the **Browser** tab, play the video, then pick it in **Found**. Ads are blocked by default.
 
 Maglev's **Browser** tab is a browser built around downloading: it blocks ads and trackers by default and watches pages for videos, streams and files you can save.
 
@@ -1171,7 +1187,7 @@ Type an address or search words in the bar, or tap it to pick a bookmarked or re
 
 ## Save videos and files from a page
 
-Play a video on a page, then open **Find videos** and tap the video to pick a quality or download it. A site that sends the video in small stream pieces is combined into one playable file when it finishes. DRM-protected streams cannot be saved.
+Play a video on a page, then open the **Found** list and tap the video to pick a quality or download it. A site that sends the video in small stream pieces is combined into one playable file when it finishes. DRM-protected streams cannot be saved.
 
 Long-press a video or a link for a direct menu too. Files a page offers land in the **Found** list, where you can add them one at a time or together. A PDF shown inside a page is listed too, whatever its address looks like. The download button over the page opens it. The number is how many files the page has, and the sign follows the files and videos you started from that page, not torrents: a line while they download, a pause sign, a check when one finishes, and a warning if one fails. Downloads keep the page's cookies and referrer, so sites that check where a file came from still work.
 
@@ -1475,7 +1491,7 @@ Every guide, grouped by what you want to do. Use search if you know the words.
 
 - [Downloading videos and audio](/maglev/docs/guides/video-and-audio): Choose video qualities, sound languages, and Audio only formats (Best quality, Original, Opus, M4A, MP3) with tags and cover art in Maglev for Android.
 - [Downloading playlists and albums](/maglev/docs/guides/playlists): Pick exactly which videos or songs to download from a playlist, channel, or album in Maglev, keep them numbered in order, and save them as a batch.
-- [Save photos from posts](/maglev/docs/guides/photos): Save full-size photos and galleries from public posts on Instagram, X (Twitter), Bluesky, Pinterest, Tumblr, and Flickr directly on Android with Maglev.
+- [Save photos from posts](/maglev/docs/guides/photos): Save full-size photos and galleries from public posts on Instagram, Bluesky, Pinterest, Tumblr, and Flickr directly on Android with Maglev.
 - [Download options for videos](/maglev/docs/guides/download-options): Every choice on Download options for one video link: what to save, quality, sound format, subtitles, file name and folder.
 - [Files, links and batches](/maglev/docs/guides/files-and-links): Download direct HTTP files, refresh expired links, save cloud share links, and queue multiple downloads with pause, resume, and retry in Maglev.
 - [Add many links at once](/maglev/docs/guides/multiple-links): Paste a list of links or import a .txt file into Maglev, review every detected video, file, or magnet link, and add only the items you want.
@@ -1611,7 +1627,7 @@ Swiping Maglev away from Recents does not stop active downloads. **Stop Maglev**
 
 URL: https://harshdayal.dev/maglev/docs/guides/photos
 
-Save full-size photos and galleries from public posts on Instagram, X (Twitter), Bluesky, Pinterest, Tumblr, and Flickr directly on Android with Maglev.
+Save full-size photos and galleries from public posts on Instagram, Bluesky, Pinterest, Tumblr, and Flickr directly on Android with Maglev.
 
 Maglev saves the pictures in a public post as well as its videos: share or paste the post link, then choose what to keep.
 
@@ -1632,11 +1648,15 @@ A post with photos and videos opens on **All**, so one tap saves everything. A s
 - In a carousel you can tick the photos you want, or select all.
 - The button says how many photos and videos you will get before you tap Download.
 
-Maglev reads photo posts from **Instagram**, **X**, **Bluesky**, **Pinterest**, **Tumblr** and **Flickr**. Pinterest idea and carousel pins give their cover, Flickr gives its largest public size, and Tumblr gives the largest size it can read.
+Maglev reads photo posts from **Instagram**, **Bluesky**, **Pinterest**, **Tumblr** and **Flickr**. A Pinterest pin with several pictures saves all of them, and a pin that mixes a video and pictures gives the video. A carousel pin gives the largest size Pinterest lists, Flickr gives its largest public size, and Tumblr gives the largest size it can read. Pin links with words in them and Pinterest's country sites, such as pinterest.fr, work too.
+
+X no longer lets Maglev read the photos of a post without a video. Maglev says so and offers its browser. Videos on X still work.
 
 ## If a post asks for an account
 
 Sign in to the site under **Settings → Video sites → Sites that use your account**, then try again. Maglev saves what the post shows publicly.
+
+Reddit and Tumblr sometimes ask for an account or show a check page, and Pinterest hides some pins from signed-out people. Maglev then offers to sign in or to open its browser.
 
 ---
 
@@ -2268,7 +2288,7 @@ Maglev reads public video and music pages using video support (yt-dlp). When you
 
 Maglev lists the qualities the site actually offers for that video, from lower resolutions for saving mobile data up to the highest public track available. If a video includes multiple audio languages, you can pick the track you want on the **More options** screen before starting.
 
-When a site is not on Maglev's named list, Maglev takes a short look (around 20 seconds) to see if video support can read it anyway. If it cannot find a direct video, Maglev offers to open the page in the built-in **Browser** tab so you can play the video and save it from **Find videos**.
+When a site is not on Maglev's named list, Maglev takes a short look (around 20 seconds) to see if video support can read it anyway. If it cannot find a direct video, Maglev offers to open the page in the built-in **Browser** tab so you can play the video and save it from the **Found** list.
 
 ## Audio only and music links
 
@@ -2418,7 +2438,9 @@ The in-app updater adds these permissions to the manifest. A build made for a st
 
 ## What Maglev does not ask for
 
-Maglev never asks for location. It also does not ask for contacts, camera, microphone, phone, SMS or overlay permissions. The overlay (`SYSTEM_ALERT_WINDOW`), biometric (`USE_BIOMETRIC`) and fingerprint (`USE_FINGERPRINT`) permissions are explicitly blocked, so they stay out of the app even if a library asks for them. Maglev uses none of them.
+Maglev never asks for location. It also does not ask for contacts, camera, microphone, phone, SMS or overlay permissions. The overlay (`SYSTEM_ALERT_WINDOW`) and the old fingerprint (`USE_FINGERPRINT`) permissions are explicitly blocked, so they stay out of the app even if a library asks for them. Maglev uses neither.
+
+Maglev declares `USE_BIOMETRIC` for one thing: Android's own fingerprint or screen-lock prompt before a saved browser password is opened. Android grants it at install, and Maglev never sees your fingerprint.
 
 ---
 
@@ -2462,7 +2484,7 @@ Most public videos work; some sites change and break until video support updates
 
 ## Photo posts
 
-Maglev can save photos from public posts on **Instagram**, **X**, **Bluesky**, **Pinterest**, **Tumblr**, and **Flickr**. Switch between **Photo**, **Video**, **Audio**, and **All** on the download options sheet.
+Maglev can save photos from public posts on **Instagram**, **Bluesky**, **Pinterest**, **Tumblr**, and **Flickr**. Switch between **Photo**, **Video**, **Audio**, and **All** on the download options sheet. X no longer lets Maglev read the photos of a post without a video; videos on X still work.
 
 ## Cloud share links
 
@@ -2840,7 +2862,7 @@ Connect TorBox, AllDebrid, Real-Debrid, Offcloud or Premiumize, then pick Direct
 
 A video stream now saves as an MP4 file that plays and shares anywhere. The quality stays the same.
 
-**Where:** Browser › Find videos › Download
+**Where:** Browser › Found › Download
 
 ### Slow? Try another link
 
@@ -2978,9 +3000,9 @@ One row lists the ways to support the app. Maglev is free and has no ads.
 
 URL: https://harshdayal.dev/maglev/docs/settings
 
-Complete index of all 39 Settings screens and 252 options in Maglev for Android, with plain-English explanations and defaults.
+Complete index of all 40 Settings screens and 258 options in Maglev for Android, with plain-English explanations and defaults.
 
-Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 252 options across 39 screens.
+Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 258 options across 40 screens.
 
 ## About
 
@@ -3096,6 +3118,7 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | Import bookmarks | Your pages | Adds bookmarks from an HTML file or a Safari ZIP. |
 | Export bookmarks | Your pages | Saves your bookmarks as an HTML file that other browsers can import. |
 | History | Your pages | Opens the pages you visited, grouped by day. |
+| Passwords | Privacy and safety | Opens the Passwords page, where you choose which app keeps your passwords and manage the ones Maglev saved. |
 | General | Browsing | Opens the browser's general settings: search engine, text size, pages, links and tabs. |
 | Start page | Browsing | Opens the start page settings for often visited sites and bookmarks. |
 | Privacy and site data | Privacy and safety | Opens private browsing, history, cookie and clear-data settings. |
@@ -3141,7 +3164,7 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | uBlock Origin quick fixes | Built in | Applies same-day fixes for sites that the other lists break. Default: On. |
 | Adblock Warning Removal List | Built in | Turns off the “turn off your ad blocker” walls some sites show. Default: On. |
 | Maglev fixes | Built in | Catches sign-in pop-ups and open-in-app banners that other lists miss. Default: On. |
-| HaGeZi Pro: trackers and telemetry | Built in | Blocks tracking, telemetry and ad servers that DNS blockers catch. Default: On. |
+| HaGeZi Pro: trackers and telemetry | Built in | Blocks tracking, telemetry and ad servers that DNS blockers catch. Default: Off. Turn it on if you want extra DNS-level tracking coverage beyond the built-in lists. |
 | StevenBlack hosts | Built in | Adds a large hosts list of ad and malware addresses. Default: Off. Turn it on if you want extra coverage beyond the built-in lists. |
 | Malware | Malware | The Malware group of uBlock Origin lists, for sites that spread scams, phishing and malicious downloads. |
 | Multipurpose | Multipurpose | The Multipurpose group of general hosts lists that block ad and tracking servers. |
@@ -3154,7 +3177,7 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 
 | Option | Section | Notes |
 |---|---|---|
-| Hide small files in Find videos | Found files | Hides video and audio under 1 MB and images under 50 KB in the list of found files. Default: On. |
+| Hide small files in Found | Found files | Hides video and audio under 1 MB and images under 50 KB in the list of found files. Default: On. |
 | Say when files are found | Found files | Says in a short note how many files a page has, once it has loaded. Only while the Found button is off, since the button already shows the count. Default: On. |
 | Name found files after the page | Found files | Names a found file after the page when the site gives it a meaningless name. Default: On. |
 | Show Found button | Found files | Shows a download button over web pages, with the number of files the page has. Its sign shows how the files and videos you started from the page are doing, not torrents. Hold and drag it to move it, or choose its place; Found is always in the page's ⋮ menu too. Default: On. |
@@ -3176,11 +3199,22 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | Open links in this group | Tabs | Puts a link that a tab opens into that tab's group. Default: Off. Turn it on if you keep your tabs in groups. |
 | Dark pages | Pages | Darkens pages that only have a light look while Maglev is dark. Default: On. |
 
+## Browser · Passwords
+
+| Option | Section | Notes |
+|---|---|---|
+| Who saves and fills | General | Choose your phone's password app or Maglev. Only that one offers to save and fill in passwords in the browser. If your phone has a password app set, it stays in charge until you change this. |
+| Ask to save passwords | Saved in Maglev | Turns the question off on every site. Filling in saved passwords still works. Maglev never asks in private tabs or on pages without https. Default: On. |
+| Saved passwords | Saved in Maglev | Search, show, copy, edit and delete saved passwords, or add one by hand. Showing, copying, changing and deleting ask for your fingerprint or screen lock. |
+| Import passwords | Saved in Maglev | Reads a CSV or JSON file from another browser or password app. You see what is in it before anything is added, and you can undo the import. |
+| Export passwords | Saved in Maglev | Writes a CSV file that other browsers can import. Anyone who opens the file can read the passwords in it. |
+| Sites that never ask | Saved in Maglev | Sites where you tapped Never for this site. Remove one to be asked again. |
+
 ## Browser · Privacy and site data
 
 | Option | Section | Notes |
 |---|---|---|
-| Clear browsing data | Cookies and site data | Clears history, cookies, site data and cached pages, each with its own checkbox. Saved sign-ins stay. Use it when you want to sign out of sites or free space. |
+| Clear browsing data | Cookies and site data | Clears history, cookies, site data and cached pages, each with its own checkbox. Saved passwords stay unless you tick them. Use it when you want to sign out of sites or free space. |
 | Private browsing | History | Keeps no history or open tabs and clears cookies and cached pages when you leave the browser. Default: Off. Turn it on for browsing you don't want saved. |
 | Keep pop-up and ad choices from private tabs | History | Keeps the pop-up and ad choices you make in private tabs after private browsing ends. Default: Off. Turn it on if you want those choices to stick. |
 | Save history | History | Keeps the pages you open on this phone. Default: On. |
@@ -3188,7 +3222,6 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | Clear history when Maglev closes | History | Clears history when Maglev closes and again when it next starts. Default: Off. |
 | Clear history | History | Removes saved history for a range you choose, from the last hour to all time. |
 | Block cookies from other sites | Cookies and site data | Refuses cookies set by sites other than the one in the address bar. Default: On. |
-| Saved sign-ins | Cookies and site data | Edit or remove a username and password saved for a site. Private tabs and pages using plain HTTP cannot save or reuse these sign-ins. |
 | Ask sites not to sell or share my data | Cookies and site data | Sends the Global Privacy Control signal that asks sites not to sell or share your data. Default: On. |
 
 ## Browser · Sites with their own setting

@@ -36,7 +36,7 @@ How to read this site:
 - [Files, links and batches](https://harshdayal.dev/maglev/docs/guides/files-and-links): Download direct HTTP files, refresh expired links, save cloud share links, and queue multiple downloads with pause, resume, and retry in Maglev.
 - [Add many links at once](https://harshdayal.dev/maglev/docs/guides/multiple-links): Paste a list of links or import a .txt file into Maglev, review every detected video, file, or magnet link, and add only the items you want.
 - [Notifications and running in the background](https://harshdayal.dev/maglev/docs/guides/notifications-and-background): Keep downloads going with the screen off, choose how notifications look, and use the notification and Quick Settings controls.
-- [Save photos from posts](https://harshdayal.dev/maglev/docs/guides/photos): Save full-size photos and galleries from public posts on Instagram, X (Twitter), Bluesky, Pinterest, Tumblr, and Flickr directly on Android with Maglev.
+- [Save photos from posts](https://harshdayal.dev/maglev/docs/guides/photos): Save full-size photos and galleries from public posts on Instagram, Bluesky, Pinterest, Tumblr, and Flickr directly on Android with Maglev.
 - [Play while downloading](https://harshdayal.dev/maglev/docs/guides/play-while-downloading): Stream and watch or listen to a video inside an active torrent before it finishes downloading using an installed video or audio player such as VLC.
 - [Downloading playlists and albums](https://harshdayal.dev/maglev/docs/guides/playlists): Pick exactly which videos or songs to download from a playlist, channel, or album in Maglev, keep them numbered in order, and save them as a batch.
 - [Save to and saved folders](https://harshdayal.dev/maglev/docs/guides/save-to-and-folders): Choose a save folder for one download in Maglev, pin and reuse saved folders, and change the default download location on your Android phone.
@@ -84,7 +84,7 @@ How to read this site:
 - [Android permissions Maglev uses](https://harshdayal.dev/maglev/docs/reference/permissions): Every Android permission Maglev declares, the exact feature that needs it, how to turn it off later, and the sensitive permissions Maglev never asks for.
 - [Supported video, music and file sites](https://harshdayal.dev/maglev/docs/reference/supported-sites): Video, music, photo, and cloud share sites Maglev recognizes by name on Android, plus how yt-dlp video support handles over a thousand more.
 - [Tips and shortcuts for Maglev](https://harshdayal.dev/maglev/docs/reference/tips): All in-app tips from Maglev on Android, grouped by topic: saving links, video and audio options, playlists, torrents, storage, and shortcuts.
-- [Maglev settings reference](https://harshdayal.dev/maglev/docs/settings): Complete index of all 39 Settings screens and 252 options in Maglev for Android, with plain-English explanations and defaults.
+- [Maglev settings reference](https://harshdayal.dev/maglev/docs/settings): Complete index of all 40 Settings screens and 258 options in Maglev for Android, with plain-English explanations and defaults.
 
 ## More
 
