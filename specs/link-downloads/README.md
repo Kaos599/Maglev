@@ -82,43 +82,49 @@ Which key seals a link is a model of its own, `KeptKey.tla`. A Keystore key that
 
 ### A site that asks for a name and password (`SignIn.tla`)
 
-A site can refuse a download with an HTTP sign-in (401). The download then waits, and a [saved password](../password-store/) can answer it. The person taps the saved name and proves that it is them. Rust sends that password once, and only when the site takes it does the download go on with it.
+A site can refuse a download with an HTTP sign-in (401). The download then waits, and a [saved password](../password-store/) can answer it. The person taps the saved name and proves that it is them, unless they did so for filling in or for another download less than five minutes ago. Rust sends that password once. The download goes on when the site takes it, and also when the site no longer asks for one.
 
 - **Where it is offered.** On the download's own page, and on Add a link when the site refuses the link. There a tap adds the download first, then asks for the unlock, and the download's page shows what came of it. Only an entry saved for that very address and area is offered: `www.` and the bare address are two addresses here.
 - **What is left out.** Video streams and share links. They wait for a new link, as before.
 - **Where it goes.** Only to the scheme, host and port that asked, on https, and only when that server names the same area (realm) again. Each request goes out without the password first and gets it as the answer to the 401. So a redirect to another address, to plain http, or to another area of the same server gets nothing.
-- **How often.** One answer at a time for all connections of a download. The first refusal (401, or 403 before it ever worked) ends the password for that download, and nothing sends it again without a new tap and unlock.
+- **How often.** One answer at a time for all connections of a download. The first refusal (401, or 403 before it ever worked) ends the password for that download, and nothing sends it again without a new tap. So a wrong password goes out at most once for each tap, never by itself. While the five minutes run, a new tap needs no new unlock.
+- **What counts as proof.** Only a password that the site asked for and took. The store then marks it as one that works and erases the one saved before it. A site that has stopped asking gives the file without a look at the password, so the download goes on and the store hears nothing. The person reads "The site refused that password" only when it was sent and refused, not when the site asks for another sign-in by then.
 - **Where it is kept.** In memory, for that download only. It goes when the download finishes, is removed, waits for a link or a sign-in, or takes a new link, and when Maglev is closed. A download that fails for another reason, or is paused, keeps it, so that a retry goes on. After Android closed Maglev the next request meets the 401 and the download waits again.
-- **Edits.** The password is read after the unlock. A later edit or delete doesn't reach a download that already runs with the old one. When the site refuses that one, the next tap opens what is saved then.
+- **Edits.** The password is read after the unlock, or after the tap while the five minutes run. A later edit or delete doesn't reach a download that already runs with the old one. When the site refuses that one, the next tap opens what is saved then.
 
 | Rule | In plain words |
 |---|---|
-| `OneTryEachUnlock` | Every wrong password that reaches the site had its own tap and unlock. |
-| `Tapped` | No download has a password without an unlock. |
-| `OwnAddress` | It never goes to another address. |
+| `OneTryEachTap` | Every wrong password that reaches the site had its own tap. |
+| `Tapped` | No download has a password without a tap and an unlock. |
+| `OwnAddress` | It never goes to another address or area. |
 | `MemoryOnly` | It is never in the saved record. |
 | `DroppedAtEnd` | A download that ended, or waits, holds none. |
-| `SavedNow` | What goes out is what was saved at the unlock. |
+| `SavedNow` | What goes out is what was saved when it was opened. |
+| `WorkedIsProven` | Only a password the site has taken counts as one that works, so the one before it is never erased on a guess. |
+| `RefusedWasSent` | A password is called refused only when the site got it and refused it. |
 
 | Design | What it did | Result |
 |---|---|---|
 | `SignIn.cfg` | The design above. | All rules hold. |
-| `SignInTriesAgain.cfg` | The usual retries send a refused password again. | `OneTryEachUnlock` breaks: the account can get locked. |
-| `SignInAllAtOnce.cfg` | Every connection sends it without waiting for the first answer. | `OneTryEachUnlock` breaks when the site's password changed. |
+| `SignInTriesAgain.cfg` | The usual retries send a refused password again. | `OneTryEachTap` breaks: the account can get locked. |
+| `SignInAllAtOnce.cfg` | Every connection sends it without waiting for the first answer. | `OneTryEachTap` breaks when the site's password changed. |
 | `SignInReadsAtTap.cfg` | Read the password when the name is tapped. | `SavedNow` breaks: it was edited during the unlock. |
 | `SignInFollowsMoves.cfg` | The password goes along on a redirect. | `OwnAddress` breaks. |
 | `SignInKeptInRecord.cfg` | The saved record keeps it. | `MemoryOnly` breaks. |
 | `SignInAnswersItself.cfg` | A download takes a saved password by itself. | `Tapped` breaks. |
 | `SignInBindsLate.cfg` | The answer is given to the download without looking at it again. | `DroppedAtEnd` breaks: it was removed while the site checked the password. |
+| `SignInYesIsProof.cfg` | Any answer with the file counts as proof that the password works. | `WorkedIsProven` breaks: the site stopped asking during the unlock, and the store erases the previous password for one that nobody has tried. |
+| `SignInBlamesPassword.cfg` | Every 401 after a tap is told as a wrong password. | `RefusedWasSent` breaks: the site asks for another area by then, so nothing was sent. |
 
 | Action | Code |
 |---|---|
-| `Tap`, `Unlock`, `CloseUnlock` | `components/passwords/SavedSignIn.tsx` on `app/download/[id].tsx` and `app/add-download.tsx`, then `DownloadSignIn.kt` `signIn` and `PasswordDesk.openForDownload` |
-| `Answer` | `driver/sign_in.rs` `sign_in`: a probe with the password, then the `dispatch_if` step that gives it to the download |
+| `Tap`, `Unlock`, `StillOpen`, `CloseUnlock` | `components/passwords/SavedSignIn.tsx` on `app/download/[id].tsx` and `app/add-download.tsx`, then `DownloadSignIn.kt` `signIn` and `PasswordDesk.openForDownload` (`unlockToFill`) |
+| `SessionEnds` | `UnlockSession.kt` |
+| `Answer` | `driver/sign_in.rs` `sign_in`: a probe with the password, then the `dispatch_if` step that gives it to the download. `taken` in its reply is the model's `took`; `DownloadSignIn.kt` calls `signInWorked` for nothing else |
 | `Fetch` | `http_dl/sign_in.rs` `SignIn::answer`, from `redirect.rs` `follow` |
 | `Pause`, `Resume`, `End` | `driver/actions.rs`; the password goes in `driver/dispatch.rs` |
 | `Close` | Nothing: Android does this. `Live` is never written down. |
-| `SiteChanges`, `EditSaved`, `DeleteSaved` | Nothing in a download. |
+| `SiteChanges`, `AsksChanges`, `EditSaved`, `DeleteSaved` | Nothing in a download. |
 
 ### The part file and its final name (`PartIdentity.tla`, `OlderPart.tla`, `PublishName.tla`)
 
