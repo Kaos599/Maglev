@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, Linking, StyleSheet, Text, View } from 'react-native';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { BackHandler, FlatList, Linking, StyleSheet, Text, View } from 'react-native';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 import { maglevEngine, type DebridJob, type DebridJobFile, type DownloadSnapshot } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
@@ -103,11 +103,27 @@ export default function DebridScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [choiceKey]);
 
-  const goBack = useCallback(() => {
-    if (adding) return setAddingTo(null);
+  const leave = useCallback(() => {
     if (router.canGoBack()) router.back();
     else router.replace('/');
-  }, [adding, router]);
+  }, [router]);
+  /** The header's arrow and Android's Back: choosing more files ends first, then the page. */
+  const goBack = useCallback(() => {
+    if (adding) setAddingTo(null);
+    else leave();
+  }, [adding, leave]);
+  // Inside a folder Back goes up first (useFileBrowser).
+  const backEndsAdding = adding && !browser.canGoUp;
+  useFocusEffect(
+    useCallback(() => {
+      if (!backEndsAdding) return undefined;
+      const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+        setAddingTo(null);
+        return true;
+      });
+      return () => sub.remove();
+    }, [backEndsAdding]),
+  );
 
   const openChild = useCallback((childId: string) => router.push({ pathname: '/download/[id]', params: { id: childId } }), [router]);
 
@@ -167,9 +183,9 @@ export default function DebridScreen() {
       const ok = await actions.run(row, kind);
       setBusy(false);
       // Handing the torrent to Maglev ends the job: its page has nothing left to show.
-      if (ok && kind === 'maglev') goBack();
+      if (ok && kind === 'maglev') leave();
     },
-    [row, busy, actions, goBack],
+    [row, busy, actions, leave],
   );
 
   // A cold start from a notification lands here before the engine's first list: wait for it rather than say "gone".
@@ -397,7 +413,7 @@ export default function DebridScreen() {
         onConfirm={(deleteFiles) => {
           setRemoveOpen(false);
           void actions.remove(row, deleteFiles).then((ok) => {
-            if (ok) goBack();
+            if (ok) leave();
           });
         }}
       />
