@@ -397,7 +397,7 @@ impl MaglevEngine {
             self.still_waits(id, why, Some(&h));
             return Ok(LetGo::Waits(why));
         }
-        let (check_first, noted) = self.meta.lock().get(id).map(|m| (m.check_first, m.closed_files.is_some())).unwrap_or_default();
+        let check_first = self.meta.lock().get(id).is_some_and(|m| m.check_first);
         if matches!(rq_state(&h.stats()), RqState::Initializing { .. }) && !Session::recheck_ready(&h) {
             // A short check has ended by then, and nothing else waits for it.
             let _ = self.run(Duration::from_secs(2), h.wait_until_initialized());
