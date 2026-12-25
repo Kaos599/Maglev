@@ -838,7 +838,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             } else {
                 applyPrivate(webView)
                 // configureWebView watched the Default profile before this; the private profile needs its own check.
-                watchServiceWorkers(webView)
+                watchServiceWorkers(webView, profileName)
             }
         } else {
             val hadProfile = profileName != null
@@ -1843,7 +1843,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         requestView = w
         w.webViewClient = browserClient()
         // After applyPrivate: a private tab's service workers live in its own profile and need the check there too.
-        watchServiceWorkers(w)
+        watchServiceWorkers(w, profileName)
         w.webChromeClient = chromeClient()
         // Page icons for bookmarks and the start page: WebView fetches none until this is called.
         SiteIcons.turnOn(context)
@@ -4091,12 +4091,13 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
          */
         fun foundForDump(): Pair<String, List<FoundItem>>? {
             val views = liveViews.filter { !it.destroyed }
-            // A tab that is shown but scrolled or paged off screen has an empty visible rect: prefer the one on screen.
-            val onScreen = views.firstOrNull {
+            // A tab that is shown but scrolled or paged off screen has an empty visible rect: prefer the ones on screen. A tab
+            // behind the one in front keeps its size and place and is only see-through, so the active one goes first.
+            val onScreen = views.filter {
                 val r = android.graphics.Rect()
                 it.isShown && it.getGlobalVisibleRect(r) && r.width() > 0 && r.height() > 0
             }
-            val v = onScreen ?: views.firstOrNull { it.isShown } ?: views.lastOrNull() ?: return null
+            val v = onScreen.firstOrNull { it.active } ?: onScreen.firstOrNull() ?: views.firstOrNull { it.isShown } ?: views.lastOrNull() ?: return null
             return v.curUrl to v.tracker.snapshot()
         }
 
@@ -4116,11 +4117,15 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             }
         }
 
-        /** Sends the service workers of [w]'s profile through [serviceWorkerClient], once per profile. Main thread. */
-        private fun watchServiceWorkers(w: WebView) {
+        /**
+         * Sends the service workers of [w]'s profile through [serviceWorkerClient], once per profile. Main thread.
+         * [ownProfile]: the profile `setProfile` gave [w], or null. Without one the profile is not asked for: after
+         * `getProfile` a WebView refuses `setProfile`, and a tab learns that it is private only after its WebView is built.
+         */
+        private fun watchServiceWorkers(w: WebView, ownProfile: String?) {
             var name = DEFAULT_PROFILE
             try {
-                val profile = if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) WebViewCompat.getProfile(w) else null
+                val profile = if (ownProfile != null && WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) WebViewCompat.getProfile(w) else null
                 name = profile?.name ?: DEFAULT_PROFILE
                 if (!watchedProfiles.add(name)) return
                 val controller = profile?.serviceWorkerController ?: ServiceWorkerController.getInstance()

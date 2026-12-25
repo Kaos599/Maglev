@@ -6882,7 +6882,8 @@ object EngineHost {
             !gaveUp(c, key, tree)) {
             return Json.failure("INVALID_STATE", "This file no longer needs to move.")
         }
-        StorageManager.settleCutOffMove(c, key)
+        // The record names one move only, so a new one would leave the files of a cut-off one with nothing to delete them.
+        if (!StorageManager.settleCutOffMove(c, key)) return Json.failure("INTERNAL", "Couldn't move the file. It's still in Maglev.")
         val hidden = StorageManager.moveScratch(dir)
         val save = { path: String, size: Long, scratch: String -> StorageManager.recordPhoneMove(c, key, path, size, scratch) }
         val dest = try {

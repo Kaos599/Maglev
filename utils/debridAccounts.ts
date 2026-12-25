@@ -85,6 +85,8 @@ export async function activeJobCount(service: DebridService): Promise<number> {
 const REFRESH_EVERY_MS = 10 * 60 * 1000;
 const lastRefresh = new Map<DebridService, number>();
 const CHECKING_READ_MS = 3000;
+/** An account whose check waits for you. The phone also asks the service by itself, minutes to hours apart. */
+const WAITING_READ_MS = 60 * 1000;
 /** How many reads follow after you come back to Maglev: opening it asks the service again, and that takes a moment. */
 const READS_AFTER_OPENING = 10;
 
@@ -112,7 +114,7 @@ export function useDebridAccounts(): {
     };
   }, []);
   // The check of a saved account ends in native code. Read again until it has, so the screens go on by themselves.
-  // Not one the service has answered: that waits for you and may never end, so it is read only when you come back.
+  // One the service has answered waits for you and may never end, so it is read often only just after you come back.
   const checking = accounts.some((a) => a.connected && a.state === 'checking' && !a.checkError);
   const waitsForYou = accounts.some((a) => a.connected && a.state === 'checking' && !!a.checkError);
   const reload = useCallback(async () => {
@@ -133,19 +135,25 @@ export function useDebridAccounts(): {
   useEffect(() => {
     if (!waitsForYou) return;
     let timer: ReturnType<typeof setInterval> | undefined;
+    let left = 0;
     const stop = () => {
       if (timer !== undefined) clearInterval(timer);
       timer = undefined;
     };
+    const readEvery = (ms: number) => {
+      stop();
+      timer = setInterval(() => {
+        if (left > 0 && --left === 0) readEvery(WAITING_READ_MS);
+        void reload();
+      }, ms);
+    };
+    readEvery(WAITING_READ_MS);
     const sub = AppState.addEventListener('change', (next) => {
       stop();
       if (next !== 'active') return;
-      let left = READS_AFTER_OPENING;
+      left = READS_AFTER_OPENING;
       void reload();
-      timer = setInterval(() => {
-        if (--left <= 0) stop();
-        void reload();
-      }, CHECKING_READ_MS);
+      readEvery(CHECKING_READ_MS);
     });
     return () => {
       stop();

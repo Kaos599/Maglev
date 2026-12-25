@@ -270,7 +270,11 @@ check('service workers go through the same block check, in every profile, withou
   assert(/ServiceWorkerController\.getInstance\(\)/.test(view) && /profile\?\.serviceWorkerController/.test(view), 'default and private profiles');
   assert(/setServiceWorkerClient\(serviceWorkerClient\)/.test(view), 'client registered');
   assert(/if \(!watchedProfiles\.add\(name\)\) return/.test(view), 'once per profile');
-  assert(/watchServiceWorkers\(w\)/.test(view), 'registered from createWebView');
+  assert(/watchServiceWorkers\(w, profileName\)/.test(view), 'registered from createWebView');
+  // WebView refuses setProfile once getProfile was called, and a tab learns that it is private after its WebView was built.
+  const watch = /private fun watchServiceWorkers\([\s\S]*?\n        \}\n/.exec(view);
+  assert(watch && /val profile = if \(ownProfile != null && [^\n]*MULTI_PROFILE\)\) WebViewCompat\.getProfile\(w\) else null/.test(watch[0]), 'getProfile only after setProfile');
+  assert.strictEqual((view.match(/WebViewCompat\.getProfile\(/g) || []).length, 1, 'no other call can lock the profile');
   const client = /object : ServiceWorkerClient\(\) \{[\s\S]*?\n        \}/.exec(view);
   assert(client && /try \{\s*serviceWorkerAnswer\(request\)\s*\} catch \(_: Throwable\) \{\s*null\s*\}/.test(client[0]), 'the client never throws');
   const answer = /private fun serviceWorkerAnswer[\s\S]*?\n        \}/.exec(view);

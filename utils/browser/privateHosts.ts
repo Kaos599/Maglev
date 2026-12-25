@@ -62,6 +62,17 @@ export function hostsToWipe(visited: Iterable<string>, keep: Iterable<string>): 
 }
 
 /**
+ * Hosts whose cookies "Clear this site's data" expires for the page `url`: its own host and that host's parent domains,
+ * minus anything related to a host in `keep`. Unlike the wipe after a private session, it also covers an address
+ * without a name (a router, a home server): the person asked for this very page to be signed out.
+ */
+export function hostsToClear(url: string, keep: string[]): string[] {
+  const own = hostOf(url);
+  const kept = !own || keep.map(hostOf).some((k) => k !== '' && related(own, k));
+  return [...new Set([...(kept ? [] : [own]), ...hostsToWipe([url], keep)])];
+}
+
+/**
  * "Clear this site's data" for a page of a private tab: expires the site's cookies in the jar of the page's own private
  * `session`. `closed` when that session is over, `failed` when its jar can't be reached: nothing was cleared then, and the
  * normal jar is never cleared in its place.
@@ -77,9 +88,9 @@ export async function clearPrivateSite(
   if (!session) return 'failed';
   // A profile has a jar of its own, with nothing of Search's in it. Any other session uses the one jar of the phone.
   const ownJar = session.startsWith('private-');
-  const hosts = ownJar ? new Set([hostOf(url), ...hostsToWipe([url], [])].filter(Boolean)) : hostsToWipe([url], deps.keepHosts());
+  const hosts = hostsToClear(url, ownJar ? [] : deps.keepHosts());
   try {
-    const res = await deps.clearCookies([...hosts].map((h) => `https://${h}/`), session);
+    const res = await deps.clearCookies(hosts.map((h) => `https://${h}/`), session);
     return res.closed ? 'closed' : res.unreadable ? 'failed' : 'cleared';
   } catch {
     return 'failed';

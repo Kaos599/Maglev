@@ -133,7 +133,7 @@
     "guide.torrent-downloader-android.faq.2.q": "টরেন্টের ভেতরের নির্দিষ্ট ফাইলগুলোই কি ডাউনলোড করা যায়?",
     "guide.torrent-downloader-android.faq.2.a": "হ্যাঁ। Maglev টরেন্টের ভেতরের প্রতিটি ফাইল দেখায়, তাই ডাউনলোডের আগে বা চলাকালীন শুধু চাওয়াগুলো টিক দিতে পারেন।",
     "guide.torrent-downloader-android.faq.3.q": "Maglev কি শুধু Wi-Fi বা VPN-এ সীমিত রাখা যায়?",
-    "guide.torrent-downloader-android.faq.3.a": "হ্যাঁ। সেটিংস → নেটওয়ার্ক ও ডেটা-তে শুধু Wi-Fi ও শুধু VPN নিয়ম চালু করতে পারেন, যাতে সংযোগ বদলালে ট্রান্সফার নিজে থেকেই পজ হয়।",
+    "guide.torrent-downloader-android.faq.3.a": "হ্যাঁ। সেটিংস → নেটওয়ার্ক-এ শুধু Wi-Fi ও শুধু VPN নিয়ম চালু করতে পারেন, যাতে সংযোগ বদলালে ট্রান্সফার নিজে থেকেই পজ হয়।",
     "guide.torrent-downloader-android.faq.4.q": "টরেন্ট ভিডিও শেষ হওয়ার আগেই চালানো যায়?",
     "guide.torrent-downloader-android.faq.4.a": "হ্যাঁ। Maglev ফাইলটি লোকালি স্ট্রিম করে, তাই ডাউনলোড চলার সময়ই VLC-র মতো ইনস্টল করা ভিডিও বা অডিও প্লেয়ারে দেখতে পারেন।",
     "guide.torrent-downloader-android.faq.5.q": "ডাউনলোড করা টরেন্ট ফাইলগুলো কোথায় সেভ হয়?",
