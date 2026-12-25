@@ -15,7 +15,7 @@ action, which calls the same handler, and the step is marked "pressed by action"
 Only com.maglev.pr, only on an emulator: anything else is refused before the first command that changes something.
 Standard library only.
 """
-import argparse, base64, contextlib, hashlib, json, os, re, shlex, shutil, socket, sqlite3, struct, subprocess, sys, tempfile, threading, time, traceback, urllib.parse, zipfile, zlib
+import argparse, base64, contextlib, hashlib, json, os, re, shlex, shutil, socket, sqlite3, ssl, struct, subprocess, sys, tempfile, threading, time, traceback, urllib.parse, zipfile, zlib
 import xml.etree.ElementTree as ET
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -4584,15 +4584,814 @@ def start_that_fails(run, name, keyboard):
 
 
 
+# ---- saved passwords, since 1.8
+
+PIN = '2580'
+SHOP, TWIN, ELSEWHERE = 'lane-shop.test', 'www.lane-shop.test', 'lane-other.test'
+ADA, BO, CY, DOT, EVE = 'vintry-ada', 'vintry-bo', 'vintry-cy', 'vintry-dot', 'vintry-eve'
+# Made up, and nowhere else: whatever holds one of them got it from Maglev. No sign in them that a web address would change.
+WORD = {'first': 'Zorvex-4417-mulberry', 'next': 'Quiblo-9026-lantern', 'wrong': 'Wexlit-5583-teapot', 'second': 'Drumlo-3178-saffron',
+        'private': 'Yolvin-6640-cobble', 'box': 'Haskle-2951-thimble', 'hand': 'Fenwop-8802-barley', 'edited': 'Jorvat-7139-pumice',
+        'chrome': 'Kembly-1206-walnut', 'warden': 'Ulmert-4095-quarry', 'differs': 'Splint-6627-gravel', 'elsewhere': 'Ovarne-5314-bramble'}
+
+
+def own_certificate(names):
+    """An authority made for this run and a certificate of it for these names. The keys are gone from the disk before this
+    returns: the server keeps its own in memory, and nothing of them comes near the folder that is uploaded."""
+    here = tempfile.mkdtemp(prefix='lane-ca-')
+
+    def ssl_tool(*args):
+        done = subprocess.run(['openssl', *args], cwd=here, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+        if done.returncode:
+            raise Failed('openssl %s: %s' % (args[0], done.stderr.decode('utf-8', 'replace')[-300:]))
+        return done.stdout
+
+    def put(name, text):
+        with open(os.path.join(here, name), 'w') as f:
+            f.write(text)
+    try:
+        head = '[req]\nprompt=no\ndistinguished_name=dn\nx509_extensions=v3\n[dn]\nCN=%s\n[v3]\n'
+        put('ca.cnf', head % 'Lane throwaway authority' + 'basicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign,cRLSign\nsubjectKeyIdentifier=hash\n')
+        put('leaf.cnf', head % names[0])
+        put('leaf.ext', 'basicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\nsubjectAltName=%s\n' % ','.join('DNS:' + n for n in names))
+        ssl_tool('req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '60', '-config', 'ca.cnf', '-keyout', 'ca.key', '-out', 'ca.pem')
+        ssl_tool('req', '-newkey', 'rsa:2048', '-nodes', '-config', 'leaf.cnf', '-keyout', 'leaf.key', '-out', 'leaf.csr')
+        # 30 days: WebView refuses a longer life from an authority of the system store.
+        ssl_tool('x509', '-req', '-in', 'leaf.csr', '-CA', 'ca.pem', '-CAkey', 'ca.key', '-CAcreateserial', '-days', '30', '-sha256', '-extfile', 'leaf.ext', '-out', 'leaf.pem')
+        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls.load_cert_chain(os.path.join(here, 'leaf.pem'), os.path.join(here, 'leaf.key'))
+        with open(os.path.join(here, 'ca.pem')) as f:
+            authority = f.read()
+        key = b''.join(ssl_tool('x509', '-in', 'leaf.pem', '-pubkey', '-noout').split(b'\n')[1:-2])
+        return {'tls': tls, 'authority': authority, 'file': ssl_tool('x509', '-in', 'ca.pem', '-noout', '-subject_hash_old').decode().split()[0] + '.0',
+                'pin': base64.b64encode(hashlib.sha256(base64.b64decode(key)).digest()).decode()}
+    finally:
+        shutil.rmtree(here, ignore_errors=True)
+
+
+# The page tells the server where its boxes are and what they hold, so nothing has to be read from a protected screen.
+SIGN_IN_PAGE = '''<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>%(title)s</title>
+<style>body{margin:0;font:18px sans-serif}input,button{display:block;box-sizing:border-box;width:90%%;height:46px;margin:6px 5%%;font-size:18px}iframe{display:block;border:0;width:100%%;height:180px;background:#dde}</style>
+%(body)s<script>(function(){var last='';function by(i){return document.getElementById(i)}
+function say(what){var v=window.visualViewport||{offsetTop:0,offsetLeft:0,scale:1},o={doc:%(doc)d,what:what,wide:innerWidth,framed:top!==self,at:{}};
+['user','word','again','go','frame'].forEach(function(i){var e=by(i);if(!e)return;var r=e.getBoundingClientRect();o.at[i]=[(r.left-v.offsetLeft)*v.scale,(r.top-v.offsetTop)*v.scale,r.width*v.scale,r.height*v.scale];if('value' in e&&i!=='go')o[i]=e.value});
+o.box=(document.activeElement||{}).id||'';navigator.sendBeacon('/say',JSON.stringify(o))}
+addEventListener('focusin',function(){setTimeout(function(){say('focus')},50)});addEventListener('load',function(){say('load')});
+setInterval(function(){var now=JSON.stringify(['user','word','again'].map(function(i){return(by(i)||{}).value}).concat(innerHeight));if(now!==last){last=now;say('holds')}},300)})()</script>'''
+BOXES = '''<form method="post" action="%s"><input id="user" name="user" autocomplete="username" autocapitalize="none" placeholder="User name">
+<input id="word" name="word" type="password" autocomplete="current-password" placeholder="Password"><button id="go">Go in</button></form>'''
+
+
+class SignInSite:
+    """Sign-in pages over https under three names. It knows which password is right, and what each page holds."""
+
+    def __init__(self):
+        self.right = {ADA: WORD['first'], BO: WORD['second'], CY: WORD['private'], DOT: WORD['box']}
+        self.docs, self.signs, self.says, self.asked, self.refused = [], [], [], [], []
+        self.lock = threading.Lock()
+        self.paper = own_certificate([SHOP, TWIN, ELSEWHERE])
+        site = self
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version, timeout = 'HTTP/1.1', 60
+
+            def log_message(self, *_):
+                pass
+
+            def do_GET(self):
+                site.answer(self, '')
+
+            def do_POST(self):
+                site.answer(self, self.rfile.read(min(int(self.headers.get('Content-Length') or 0), 100000)).decode('utf-8', 'replace'))
+
+        class Https(ThreadingHTTPServer):
+            daemon_threads = True
+
+            def finish_request(self, request, address):
+                # In the connection's own thread, so a phone that hangs in the handshake holds up nobody else.
+                request.settimeout(20)
+                try:
+                    safe = site.paper['tls'].wrap_socket(request, server_side=True)
+                except OSError as e:
+                    site.refused.append(str(e))
+                    return
+                try:
+                    super().finish_request(safe, address)
+                except OSError:
+                    pass
+                finally:
+                    safe.close()
+
+        self.httpd = Https(('127.0.0.1', 0), Handler)
+        self.port = self.httpd.server_address[1]
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+
+    def base(self, host=SHOP):
+        return 'https://%s:%d' % (host, self.port)
+
+    def page(self, host, path, title, body):
+        with self.lock:
+            doc = len(self.docs)
+            self.docs.append((host, path))
+        return SIGN_IN_PAGE % {'title': title, 'body': body, 'doc': doc}
+
+    def answer(self, h, body):
+        host, path = (h.headers.get('Host') or '').partition(':')[0], h.path.partition('?')[0]
+        status, more, page = 200, [], ''
+        if path == '/say':
+            try:
+                self.says.append(json.loads(body))
+            except ValueError:
+                pass
+            status = 204
+        elif path == '/in':
+            sent = {k: v[0] for k, v in urllib.parse.parse_qs(body, keep_blank_values=True).items()}
+            good = bool(sent.get('user')) and self.right.get(sent['user']) == sent.get('word')
+            self.signs.append((host, sent.get('user'), sent.get('word'), good))
+            if good:
+                status, more = 303, [('Location', '/home')]
+            else:
+                page = self.page(host, path, 'Wrong name or password', BOXES % '/in')
+        elif path == '/attic':
+            sent = h.headers.get('Authorization') or ''
+            good = sent == 'Basic ' + base64.b64encode(('%s:%s' % (DOT, self.right[DOT])).encode()).decode()
+            self.asked.append('right' if good else 'wrong' if sent else 'none')
+            if not good:
+                status, more = 401, [('WWW-Authenticate', 'Basic realm="Lane attic"')]
+            page = self.page(host, path, 'Lane attic' if good else 'No entry', '<h1>%s</h1>' % ('Attic' if good else 'No entry'))
+        elif path == '/one':
+            page = self.page(host, path, 'Lane sign-in', BOXES % '/in')
+        elif path in ('/frame', '/both'):
+            inner = '<iframe id="frame" src="%s/one"></iframe>' % self.base(ELSEWHERE if host == SHOP else SHOP)
+            page = self.page(host, path, 'Lane frames', (BOXES % '/in' if path == '/both' else '') + inner)
+        elif path == '/home':
+            page = self.page(host, path, 'Signed in', '<h1>Signed in</h1>')
+        else:
+            status = 404
+        data = page.encode()
+        h.send_response(status)
+        for name, value in [HTML, FRESH] + more + ([] if status == 204 else [('Content-Length', str(len(data)))]):
+            h.send_header(name, value)
+        h.end_headers()
+        h.wfile.write(data)
+
+    def last(self, doc):
+        """What this document said last, or None."""
+        return next((s for s in reversed(list(self.says)) if s.get('doc') == doc), None)
+
+    def newest(self, host, path, since=0):
+        """The number of the newest document of this address, or None."""
+        found = [n for n, at in enumerate(list(self.docs)) if n >= since and at == (host, path)]
+        return found[-1] if found else None
+
+    def held(self, doc):
+        said = self.last(doc) or {}
+        return said.get('user'), said.get('word')
+
+
+# Android 14 and newer read the authorities from a module of their own, which every app sees through the zygote's mounts.
+TRUST = '''#!/bin/sh
+D=/data/local/tmp/lane-ca; S=/system/etc/security/cacerts; A=/apex/com.android.conscrypt/cacerts
+if [ ! -f $S/%(file)s ]; then
+  C=$S; [ -d $A ] && C=$A
+  mkdir -p $D/all; cp $C/* $D/all/
+  mount -t tmpfs tmpfs $S || exit 1
+  cp $D/all/* $S/
+fi
+cp $D/%(file)s $S/; chown root:root $S $S/*; chmod 755 $S; chmod 644 $S/*; chcon u:object_r:system_file:s0 $S $S/*
+if [ -d $A ]; then
+  for z in 1 $(pidof zygote zygote64); do nsenter --mount=/proc/$z/ns/mnt -- mount --bind $S $A; done
+fi
+chown root:root $D/hosts; chmod 644 $D/hosts; chcon u:object_r:system_file:s0 $D/hosts
+grep -q lane-shop /system/etc/hosts || mount --bind $D/hosts /system/etc/hosts
+ls $S | wc -l; ls $A/%(file)s; grep -c lane- /system/etc/hosts
+'''
+SWITCHES = '/data/local/tmp/webview-command-line'
+
+
+def put_file(p, path, text):
+    """A text file on the phone. Its content is in no command, so no log of a command can hold it."""
+    with tempfile.TemporaryDirectory() as here:
+        name = os.path.join(here, 'file')
+        with open(name, 'w', encoding='utf-8') as f:
+            f.write(text)
+        said = p.adb('push', name, path).decode('utf-8', 'replace')
+    if 'error' in said.lower():
+        raise Failed('adb push: ' + said.strip()[-200:])
+
+
+def trust(run, site):
+    """Makes this emulator take the site's certificate and find its names. Nothing of it survives a restart of Android."""
+    p, there = run.phone, '/data/local/tmp/lane-ca'
+    p.sh('mkdir -p ' + there)
+    put_file(p, there + '/' + site.paper['file'], site.paper['authority'])
+    put_file(p, there + '/hosts', '127.0.0.1 localhost\n::1 ip6-localhost\n' + ''.join('10.0.2.2 %s\n' % n for n in (SHOP, TWIN, ELSEWHERE)))
+    put_file(p, there + '/trust.sh', TRUST % site.paper)
+    said = p.sh('su 0 sh %s/trust.sh 2>&1' % there, timeout=120).split('\n')
+    p.step('the authority of this run is in the system store: ' + ' | '.join(said[-5:]))
+    p.sh('am force-stop ' + PKG)
+    p.ready()
+    try:
+        look_at(run, site, '/home', seconds=60)
+        run.check(True, 'the browser takes a certificate of the throwaway authority')
+        return
+    except Failed:
+        pass
+    # The way of scripts/device/check-password-page.md: WebView of a test image takes this one key.
+    run.note("this image did not take the authority (%s), so WebView was told to accept the site's key: the page counts as secure either way" % (site.refused[-1:] or 'no connection'))
+    put_file(p, SWITCHES, '_ --ignore-certificate-errors-spki-list=%s --host-resolver-rules="%s"\n' % (site.paper['pin'], ','.join('MAP %s 10.0.2.2' % n for n in (SHOP, TWIN, ELSEWHERE))))
+    p.sh('chmod 644 ' + SWITCHES)
+    p.sh('am force-stop ' + PKG)
+    p.ready()
+    look_at(run, site, '/home', seconds=60)
+
+
+def awake(p):
+    """Opens Maglev again after a part that broke and closed it."""
+    if p.front() != PKG:
+        p.ready()
+
+
+def hide_keyboard(p):
+    """Back closes the keyboard only while there is one: without it, it would close the page."""
+    if 'mInputShown=true' in p.sh('dumpsys input_method | grep mInputShown'):
+        p.sh('input keyevent KEYCODE_BACK')
+        time.sleep(1)
+
+
+def says(run, text, seconds=6):
+    """A message that is gone after three seconds, less than reading the screen can take. So a missed one is told, and what
+    the list or the site has decides."""
+    if run.phone.offered(text, seconds):
+        run.check(True, 'Maglev says: ' + text)
+    else:
+        run.note('the short message %r was not caught, so only its effect was checked' % text)
+
+
+def look_at(run, site, path, host=SHOP, seconds=45):
+    """Opens a page of the site in the tab in front. Gives the number of its document."""
+    p = run.phone
+    since = len(site.docs)
+    p.ids += 1
+    awake(p)
+    p.action('open', {'route': '/browse', 'params': {'url': site.base(host) + path, 'open': 'lane%d' % p.ids}}, must=False)
+    p.wait(lambda: site.newest(host, path, since) is not None, seconds, 'request for %s%s' % (host, path), every=0.3)
+    if path != '/attic':
+        p.wait(lambda: site.last(site.newest(host, path, since)), 30, 'word from the page %s%s' % (host, path), every=0.3)
+    time.sleep(2)
+    return site.newest(host, path, since)
+
+
+def tap_in_page(run, site, doc, name, frame=None):
+    """Taps a box or button of a page, where the page itself says it is. frame: the document that holds this one."""
+    p = run.phone
+
+    def tapped():
+        nodes = p.nodes() or []
+        view = next((n for n in nodes if n.package == PKG and n.kind.endswith('WebView')), None)
+        said, outer = site.last(doc), site.last(frame) if frame is not None else None
+        if not view or not said or name not in said['at']:
+            return False
+        x, y, w, h = said['at'][name]
+        wide = said['wide']
+        if outer:
+            x, y, wide = x + outer['at']['frame'][0], y + outer['at']['frame'][1], outer['wide']
+        dp = (view.box[2] - view.box[0]) / wide
+        if view.box[1] + (y + h / 2) * dp >= view.box[3]:
+            hide_keyboard(p)  # it lies over this part of the page
+            return False
+        shot, before = p.shot('tap %s in the page' % name), len(site.says)
+        p.sh('input tap %d %d' % (view.box[0] + (x + w / 2) * dp, view.box[1] + (y + h / 2) * dp))
+        p.step('tap %s in the page' % name, screen=shot)
+        if name == 'go':
+            return True
+        try:
+            return p.wait(lambda: any(s.get('doc') == doc and s.get('box') == name for s in site.says[before:]) or (site.last(doc) or {}).get('box') == name, 6, 'cursor in the box', every=0.3)
+        except Failed:
+            return False
+    p.wait(tapped, 60, 'cursor in the box %s of the page' % name)
+
+
+def keys(p, text):
+    """Types into whatever has the cursor. The text comes from a file on the phone and not from the command."""
+    put_file(p, '/data/local/tmp/lane-keys', text)
+    p.sh('input text "$(cat /data/local/tmp/lane-keys)"; rm /data/local/tmp/lane-keys')
+
+
+def type_in_page(run, site, doc, name, text):
+    p = run.phone
+    for turn in range(3):
+        tap_in_page(run, site, doc, name)
+        p.delete(len((site.last(doc) or {}).get(name) or ''))
+        keys(p, text)
+        try:
+            return p.wait(lambda: (site.last(doc) or {}).get(name) == text, 15, 'typed text in the page', every=0.3)
+        except Failed:
+            p.step('the page does not hold what was typed, once more')
+    raise Failed('could not type into %s of the page' % name)
+
+
+def send_form(run, site, doc):
+    p, before = run.phone, len(site.signs)
+    tap_in_page(run, site, doc, 'go')
+    try:
+        p.wait(lambda: len(site.signs) > before, 12, 'sent form', every=0.3)
+    except Failed:
+        p.sh('input keyevent KEYCODE_ENTER')
+        p.wait(lambda: len(site.signs) > before, 15, 'sent form', every=0.3)
+    return site.signs[-1]
+
+
+def sign_in_by_hand(run, site, name, word, host=SHOP):
+    doc = look_at(run, site, '/one', host)
+    type_in_page(run, site, doc, 'user', name)
+    type_in_page(run, site, doc, 'word', word)
+    sent = send_form(run, site, doc)
+    if sent[1:3] != (name, word):
+        raise Failed('the page sent something else than was typed')
+    return sent[3]
+
+
+QUESTIONS = {'save': 'Save this password?', 'update': 'Update the saved password?', 'new': 'Save new password?'}
+
+
+def quiet(run, rule, seconds=12):
+    """No question to save for this long."""
+    p, seen, read, end = run.phone, None, 0, time.monotonic() + seconds
+    while time.monotonic() < end or not read:
+        nodes = p.nodes()
+        read += nodes is not None
+        seen = seen or next((q for q in QUESTIONS.values() if p.find(q, nodes or [])), None)
+        if time.monotonic() > end + 60:
+            raise Failed('the screen could not be read')
+    run.check(not seen, rule, seen or 'looked %d times' % read)
+
+
+def names_offered(p):
+    return sorted(n.desc[len('Fill in '):] for n in p.nodes() or [] if n.package == PKG and n.desc.startswith('Fill in vintry-'))
+
+
+def offers(run, rule, want, seconds=20):
+    p, last = run.phone, []
+
+    def look():
+        last[:] = names_offered(p)
+        return last == sorted(want)
+    if want:
+        try:
+            p.wait(look, seconds, 'names')
+        except Failed:
+            pass
+    else:
+        time.sleep(4)
+        nodes = p.wait(p.nodes, 60, 'readable screen')
+        last[:] = [n.desc for n in nodes if n.package == PKG and re.match('Fill in |All saved passwords$', n.desc)]
+    run.check(last == sorted(want), rule, last)
+
+
+# -- the screen lock
+
+def set_lock(p, on):
+    said = p.sh('locksettings set-pin ' + PIN if on else 'locksettings clear --old ' + PIN).strip()
+    p.step('screen lock %s: %s' % ('on' if on else 'off', said[-80:]))
+    p.locked = on
+    if on and not re.search(r'(?i)\bset\b', said):
+        raise Failed('no screen lock: ' + said[-200:])
+
+
+def prompt_open(p):
+    """Android's own question: a window of the system from Android 11 on, a screen of the phone's settings before."""
+    return re.search(r'BiometricPrompt|ConfirmDeviceCredential|ConfirmLock', p.sh("dumpsys window | grep -E 'mCurrentFocus|Window #.*BiometricPrompt'"))
+
+
+def prompt(run, why=None, seconds=30):
+    """Waits for the question, and holds its words against what was tapped where they can be read."""
+    p = run.phone
+    p.wait(lambda: prompt_open(p), seconds, 'question for the screen lock', every=0.5)
+    time.sleep(1.5)
+    if why:
+        said = [n.text for n in p.nodes() or [] if n.text]
+        words = next((t for t in said if t.startswith('Maglev needs this to')), None)
+        if words:
+            run.check(words == 'Maglev needs this to %s.' % why, 'the unlock says what it is for: ' + why, words)
+        else:
+            run.note('the words of the unlock (%s) could not be read here' % why)
+
+
+def unlock(run, why=None):
+    p = run.phone
+    prompt(run, why)
+    for turn in range(2):  # Android locks the question after five wrong tries
+        p.sh('input keyevent ' + ' '.join(['KEYCODE_DEL'] * 6))
+        p.sh('input text ' + PIN)
+        time.sleep(0.7)
+        p.sh('input keyevent KEYCODE_ENTER')
+        try:
+            p.wait(lambda: not prompt_open(p), 12, 'end of the question', every=0.5)
+            p.step('unlocked with the PIN')
+            time.sleep(1.5)
+            return
+        except Failed:
+            p.step('the PIN was not taken, once more', screen=p.shot('unlock'))
+    raise Failed('the screen lock question did not take the PIN')
+
+
+def cancel_unlock(run):
+    p = run.phone
+    prompt(run)
+    for _ in range(4):  # the first Back can close only the keyboard
+        p.sh('input keyevent KEYCODE_BACK')
+        time.sleep(1.5)
+        if not prompt_open(p):
+            return p.step('closed the question without a PIN')
+    raise Failed('Back did not close the screen lock question')
+
+
+def no_prompt(run, rule, seconds=5):
+    p, end = run.phone, time.monotonic() + seconds
+    asked = False
+    while time.monotonic() < end and not asked:
+        asked = bool(prompt_open(p))
+        time.sleep(0.4)
+    run.check(not asked, rule)
+    if asked:
+        unlock(run)
+
+
+# -- Maglev's own pages
+
+def passwords_page(p, page='passwords'):
+    awake(p)
+    p.action('open', {'route': '/settings/' + page}, must=False)
+    time.sleep(1.5)
+
+
+def saved_rows(p):
+    """The rows of Saved passwords, as host and name."""
+    passwords_page(p, 'passwords-saved')
+    p.see(re.compile('^(No saved passwords|Search passwords|Add password)$'), 40)
+    time.sleep(1)
+    return sorted(n.desc for n in p.nodes() or [] if n.package == PKG and re.match(r'^[\w.-]+\.test(:\d+)?, ', n.desc))
+
+
+def row_of(site, name, host=SHOP):
+    return '%s:%d, %s' % (host, site.port, name)
+
+
+def open_entry(p, row):
+    passwords_page(p, 'passwords-saved')
+    p.tap(re.compile('^' + re.escape(row)), 40)
+    p.see('Copy password', 30)
+
+
+def type_secret(p, label, word):
+    """Types into a password box of Maglev. It shows dots, so their number is what can be read back."""
+    for turn in range(3):
+        p.focus(label)
+        p.delete(len(p.held(label) or ''))
+        keys(p, word)
+        try:
+            return p.wait(lambda: len(p.held(label) or '') == len(word), 12, 'dots for each letter')
+        except Failed:
+            p.step('the box does not hold %d letters, once more' % len(word))
+    raise Failed('could not type into ' + label_of(label))
+
+
+def add_by_hand(run, address, name, word):
+    p = run.phone
+    passwords_page(p, 'passwords-add')
+    p.type_into(re.compile('^Address$'), address)
+    p.type_into(re.compile('^Username$'), name)
+    type_secret(p, re.compile('^Password$'), word)
+    hide_keyboard(p)
+    p.tap('Save')
+
+
+def shown_word(p):
+    """The password on screen, or None where Android keeps a protected screen from being read."""
+    texts = {n.text for n in p.nodes() or [] if n.package == PKG}
+    return next((w for w in WORD.values() if w in texts), None)
+
+
+def is_shown(p):
+    if p.offered('Hide password', 15):
+        return True
+    return 'Hide password' in (((p.state() or {}).get('ui') or {}).get('buttons') or [])
+
+
+def works_in_pages(run):
+    """Whether this WebView can run Maglev's script apart from the page. Without that Maglev neither saves nor fills in
+    pages, and its page says so."""
+    p = run.phone
+    passwords_page(p)
+    p.see('Who saves and fills', 40)
+    return not p.offered('Update Android System WebView', 4)
+
+
+@contextlib.contextmanager
+def passwords_ready(run):
+    """A phone with a PIN and no password app, Maglev past its first-run setup, and the site. Puts everything back."""
+    p = run.phone
+    if not p.build_says('Ask to save passwords'):
+        raise Skipped('this build saves no passwords')
+    p.locked = False
+    app = p.sh('settings get secure autofill_service').strip()
+    p.sh('settings delete secure autofill_service')
+    site = None
+    try:
+        set_lock(p, True)
+        site = SignInSite()
+        trust(run, site)
+        yield site
+    finally:
+        if p.locked:
+            set_lock(p, False)
+        if app not in ('', 'null'):
+            p.sh('settings put secure autofill_service ' + shlex.quote(app))
+        p.sh('rm ' + SWITCHES + ' 2>/dev/null')
+        p.sh('am force-stop ' + PKG)
+        if site:
+            site.close()
+
+
+def saving_and_filling(run):
+    """Saved passwords in the browser: the question after a sign-in, filling in after the unlock, five minutes, accounts, addresses, frames"""
+    p = run.phone
+    with passwords_ready(run) as site:
+        if not works_in_pages(run):
+            run.part('a WebView that is too old', too_old_for_passwords, site)
+            raise Skipped("this image's WebView is too old for Maglev to save or fill in: run it on the newest image")
+        p.unlocked_at = None
+        for name, work in (('wrong sign-in', wrong_sign_in), ('Not now', not_now), ('Save', save_it), ('fill in', fill_it_in), ('two accounts', two_accounts),
+                           ('another address', other_addresses), ('frames', frames_get_nothing), ('five minutes', five_minutes), ('private tab', private_tab),
+                           ('Never', never_here), ('Update', update_it), ('small box', small_box)):
+            run.part('passwords, ' + name, work, site)
+
+
+def too_old_for_passwords(run, site):
+    p = run.phone
+    picture(run, 'x-old-webview', 'the Passwords page on a phone whose WebView is too old')
+    run.check(sign_in_by_hand(run, site, ADA, WORD['first']), 'signing in by hand works')
+    quiet(run, 'with an old WebView there is no question to save')
+
+
+def wrong_sign_in(run, site):
+    run.check(not sign_in_by_hand(run, site, ADA, WORD['wrong']), 'the site refuses the wrong password')
+    quiet(run, 'after a wrong sign-in there is no question to save')
+    picture(run, 'x-wrong', 'after a wrong password: no question')
+
+
+def not_now(run, site):
+    p = run.phone
+    sign_in_by_hand(run, site, ADA, WORD['first'])
+    run.check(p.offered(QUESTIONS['save'], 25), 'after a sign-in that worked Maglev asks to save')
+    run.check(p.find(re.compile('^%s on %s' % (ADA, SHOP))), 'the question names the account and the site', labels(p.nodes())[:12])
+    picture(run, 'x-question', 'the question to save, below the page')
+    p.tap('Not now')
+    time.sleep(2)
+    run.check(not p.find(QUESTIONS['save']), 'Not now closes the question')
+    run.check(saved_rows(p) == [], 'after Not now nothing is saved')
+
+
+def save_it(run, site):
+    p = run.phone
+    sign_in_by_hand(run, site, ADA, WORD['first'])
+    p.see(QUESTIONS['save'], 25)
+    p.tap('Details')
+    p.see('Never for this site')
+    picture(run, 'x-details', 'the details of the question: the name, the hidden password and Never')
+    p.tap('Save')
+    says(run, 'Password saved.')
+    run.check(saved_rows(p) == [row_of(site, ADA)], 'the list has the account', saved_rows(p))
+    sign_in_by_hand(run, site, ADA, WORD['first'])
+    quiet(run, 'the same sign-in again brings no question')
+
+
+def fill(run, site, name, host=SHOP, path='/one'):
+    """A new page with the cursor in its password box, and the name tapped. Gives the document."""
+    doc = look_at(run, site, path, host)
+    tap_in_page(run, site, doc, 'word')
+    run.phone.tap('Fill in ' + name, 30)
+    return doc
+
+
+def holds(run, site, doc, rule, want, seconds=15):
+    try:
+        run.phone.wait(lambda: site.held(doc) == want, seconds if any(want) else 0, 'filled boxes', every=0.3)
+    except Failed:
+        pass
+    got = site.held(doc)
+    run.check(got == want, rule, 'name %s, password %s' % ('right' if got[0] == want[0] else 'differs', 'right' if got[1] == want[1] else 'differs'))
+
+
+def fill_it_in(run, site):
+    p = run.phone
+    p.sh('am force-stop ' + PKG)
+    p.ready()
+    doc = look_at(run, site, '/one')
+    tap_in_page(run, site, doc, 'word')
+    offers(run, 'a tapped box brings the saved name', [ADA])
+    picture(run, 'x-names', 'the saved name above the keyboard')
+    holds(run, site, doc, 'before a name is tapped the page has nothing', ('', ''))
+    p.tap('Fill in ' + ADA)
+    cancel_unlock(run)
+    time.sleep(2)
+    holds(run, site, doc, 'without the unlock the page gets nothing', ('', ''))
+    if not p.offered('Fill in ' + ADA, 5):
+        tap_in_page(run, site, doc, 'word')
+    p.tap('Fill in ' + ADA)
+    unlock(run, 'fill in a saved password')
+    p.unlocked_at = time.monotonic()
+    before = len(site.signs)
+    holds(run, site, doc, 'after the unlock the page has the name and the password', (ADA, WORD['first']))
+    picture(run, 'x-filled', 'the page after the unlock, filled in')
+    time.sleep(3)
+    run.check(len(site.signs) == before, 'Maglev does not send the form')
+    run.check(send_form(run, site, doc)[3], 'the site takes what was filled in')
+
+
+def two_accounts(run, site):
+    p = run.phone
+    run.check(sign_in_by_hand(run, site, BO, WORD['second']), 'the second account signs in')
+    p.see(QUESTIONS['save'], 25)
+    p.tap('Save')
+    says(run, 'Password saved.')
+    doc = look_at(run, site, '/one')
+    tap_in_page(run, site, doc, 'word')
+    offers(run, 'both accounts of the site are offered', [ADA, BO])
+    picture(run, 'x-two-names', 'two saved names for one site')
+    p.tap('Fill in ' + BO)
+    if p.unlocked_at and time.monotonic() - p.unlocked_at < 270:
+        no_prompt(run, 'a second fill within the five minutes asks for nothing')
+    else:
+        unlock(run)
+        p.unlocked_at = time.monotonic()
+    holds(run, site, doc, 'the tapped account is filled in, not the other', (BO, WORD['second']))
+
+
+def other_addresses(run, site):
+    p = run.phone
+    doc = look_at(run, site, '/one', TWIN)
+    tap_in_page(run, site, doc, 'word')
+    offers(run, 'the address with www counts as the same site', [ADA, BO])
+    doc = look_at(run, site, '/one', ELSEWHERE)
+    tap_in_page(run, site, doc, 'word')
+    offers(run, 'another address gets no names', [])
+    picture(run, 'x-elsewhere', 'a sign-in box of another address: no names')
+    holds(run, site, doc, 'and nothing is filled in there', ('', ''))
+
+
+def frames_get_nothing(run, site):
+    p = run.phone
+    for host, inside, what in ((ELSEWHERE, SHOP, "the saved site in a frame of another site"), (SHOP, ELSEWHERE, 'another site in a frame of the saved site')):
+        since = len(site.docs)
+        outer = look_at(run, site, '/frame', host)
+        inner = p.wait(lambda: site.newest(inside, '/one', since), 30, 'page in the frame')
+        p.wait(lambda: site.last(inner), 20, 'word from the frame')
+        tap_in_page(run, site, inner, 'word', frame=outer)
+        offers(run, what + ': no names', [])
+        holds(run, site, inner, what + ': nothing in its boxes', ('', ''))
+    picture(run, 'x-frame', "a sign-in box in a frame of another site: no names")
+    since = len(site.docs)
+    doc = fill(run, site, ADA, path='/both')
+    if prompt_opens(p, 5):
+        unlock(run)
+        p.unlocked_at = time.monotonic()
+    holds(run, site, doc, 'a page with a frame is filled in itself', (ADA, WORD['first']))
+    inner = site.newest(ELSEWHERE, '/one', since)
+    time.sleep(2)
+    run.check(inner is not None and site.held(inner) == ('', ''), 'the frame of the other site in it stays empty')
+
+
+def prompt_opens(p, seconds):
+    try:
+        return p.wait(lambda: prompt_open(p), seconds, 'question', every=0.4)
+    except Failed:
+        return None
+
+
+def five_minutes(run, site):
+    p = run.phone
+    p.sh('am force-stop ' + PKG)
+    p.ready()
+    doc = fill(run, site, ADA)
+    run.check(prompt_opens(p, 20), 'after Maglev was closed the next fill asks again, whatever is left of the five minutes')
+    unlock(run)
+    t0 = time.monotonic()
+    holds(run, site, doc, 'and fills in after it', (ADA, WORD['first']))
+    time.sleep(max(0, 200 - (time.monotonic() - t0)))
+    doc = fill(run, site, ADA)
+    if time.monotonic() - t0 < 295:
+        no_prompt(run, 'more than three minutes later a fill asks for nothing')
+        holds(run, site, doc, 'and fills in', (ADA, WORD['first']))
+    else:
+        run.note('this emulator was too slow to fill in once more before the five minutes were over')
+        if prompt_open(p):
+            cancel_unlock(run)
+    time.sleep(max(0, 315 - (time.monotonic() - t0)))
+    doc = fill(run, site, ADA)
+    run.check(prompt_opens(p, 20), 'after the five minutes a fill asks again: a fill in between did not make them longer')
+    cancel_unlock(run)
+    holds(run, site, doc, 'and without the unlock nothing is filled in', ('', ''))
+
+
+def private_tab(run, site):
+    p = run.phone
+    p.action('set_setting', {'key': 'browser.privateBrowsing', 'value': True})
+    try:
+        run.check(sign_in_by_hand(run, site, CY, WORD['private']), 'signing in works in a private tab')
+        quiet(run, 'a private tab brings no question to save')
+        picture(run, 'x-private', 'after a sign-in in a private tab: no question')
+        doc = look_at(run, site, '/one')
+        tap_in_page(run, site, doc, 'word')
+        offers(run, 'saved names are offered in a private tab too', [ADA, BO])
+    finally:
+        p.action('set_setting', {'key': 'browser.privateBrowsing', 'value': False}, must=False)
+    time.sleep(3)
+    run.check(saved_rows(p) == [row_of(site, ADA), row_of(site, BO)], 'nothing of the private tab is saved', saved_rows(p))
+
+
+def never_here(run, site):
+    p = run.phone
+    site.right[EVE] = WORD['elsewhere']
+    sign_in_by_hand(run, site, EVE, WORD['elsewhere'], ELSEWHERE)
+    p.see(QUESTIONS['save'], 25)
+    p.tap('Details')
+    p.tap('Never for this site')
+    says(run, 'Never asks on this site.')
+    sign_in_by_hand(run, site, EVE, WORD['elsewhere'], ELSEWHERE)
+    quiet(run, 'after Never the site brings no question')
+    passwords_page(p, 'passwords-never')
+    remove = re.compile('^Remove ' + re.escape(ELSEWHERE))
+    run.check(p.offered(remove, 20), 'the site is in the list of sites that never ask')
+    picture(run, 'x-never', 'the sites that never ask')
+    p.tap(remove)
+    time.sleep(2)
+    sign_in_by_hand(run, site, EVE, WORD['elsewhere'], ELSEWHERE)
+    run.check(p.offered(QUESTIONS['save'], 25), 'taken off the list, the site is asked about again')
+    p.tap('Not now')
+
+
+def update_it(run, site):
+    p = run.phone
+    site.right[ADA] = WORD['next']
+    run.check(sign_in_by_hand(run, site, ADA, WORD['next']), 'the site takes the new password')
+    run.check(p.offered(QUESTIONS['update'], 25), 'a new password for a saved name brings the question to update')
+    picture(run, 'x-update', 'the question to update a saved password')
+    p.tap('Update')
+    unlock(run, 'change a saved password')
+    says(run, 'Password updated.')
+    run.check(saved_rows(p) == [row_of(site, ADA), row_of(site, BO)], 'the list has no second entry for that name', saved_rows(p))
+    doc = fill(run, site, ADA)
+    if prompt_opens(p, 6):
+        unlock(run)
+    holds(run, site, doc, 'the new password is filled in', (ADA, WORD['next']))
+
+
+def small_box(run, site):
+    p, ask = run.phone, re.compile('^Sign in to ' + re.escape(SHOP))
+    p.sh('am force-stop ' + PKG)
+    p.ready()
+    look_at(run, site, '/attic')
+    p.see(ask, 30)
+    p.see('Save password')
+    p.type_into(re.compile('^Username$'), DOT)
+    type_secret(p, re.compile('^Password$'), WORD['box'])
+    hide_keyboard(p)
+    if not switch_now(p, 'Save password'):
+        raise Failed('no switch to save the password in the small box')
+    turn(p, 'Save password', True)
+    picture(run, 'x-small-box', 'the small box of a site that asks for a sign-in first, with the switch to save')
+    p.tap(re.compile('^Sign in$'))
+    run.check(p.wait(lambda: 'right' in site.asked, 40, 'request with the right password'), 'the box signs in')
+    says(run, 'Password saved.')
+    # WebView remembers such a sign-in until the app stops.
+    p.sh('am force-stop ' + PKG)
+    p.ready()
+    site.asked.clear()
+    look_at(run, site, '/attic')
+    p.see(ask, 30)
+    picture(run, 'x-small-box-saved', 'the small box with the saved sign-in')
+    p.tap(re.compile('^%s.*Saved for this site' % DOT))
+    unlock(run, 'sign in with a saved password')
+    run.check(p.wait(lambda: 'right' in site.asked, 40, 'request with the saved password'), 'a tap on the saved name and the unlock sign in')
+    run.check('wrong' not in site.asked, 'no wrong password went out', site.asked)
+    run.note("not tested: a saved sign-in for a download. Its requests come from Maglev's own downloader, which has a fixed list of authorities built in, so no test authority can reach it")
+
+
 SCENARIOS = {'a': first_run, 'b': pause_kill_resume, 'c': start_over_ignoring_ranges, 'd': keep_both, 'e': reboot_in_the_middle,
              'f': open_folder, 'g': sd_card, 'h': large_text, 'i': browser_media, 'j': private_trackers, 'k': pictures,
              'l': tab_names, 'm': files_list, 'n': links_with_a_space, 'o': five_hundred, 'p': video_pages,
              'q': link_hand_offs, 'r': update_from_old, 's': found_button,
-             't': pages_and_apps, 'u': cookies_and_sign_ins, 'v': continue_after_a_check, 'w': failed_add}
+             't': pages_and_apps, 'u': cookies_and_sign_ins, 'v': continue_after_a_check, 'w': failed_add, 'x': saving_and_filling}
 # It takes the new build off the phone first, so it runs alone, and only with an old APK.
 ALONE = 'r'
 # Minutes a scenario can take beyond the 14 that are left after --minutes. It has to start that much sooner, or first.
-LONGER = {'o': 24, 's': 10, 't': 4, 'u': 6, 'v': 12}
+LONGER = {'o': 24, 's': 10, 't': 4, 'u': 6, 'v': 12, 'x': 20}
 
 
 def in_order(ids):
