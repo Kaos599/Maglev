@@ -2093,6 +2093,7 @@ export const pageMenuCopy = {
   bookmark: 'Bookmark',
   share: 'Share',
   desktopSite: 'Desktop site',
+  savePdf: 'Save as PDF',
   siteSettings: 'Site settings',
   browserSettings: 'Browser settings',
   closeBrowser: 'Close browser',

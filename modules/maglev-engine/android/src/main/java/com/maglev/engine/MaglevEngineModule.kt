@@ -1066,6 +1066,7 @@ class MaglevEngineModule : Module() {
             AsyncFunction("clearSiteStorage") { view: MaglevBrowserView -> view.clearSiteStorage() }
             AsyncFunction("findInPage") { view: MaglevBrowserView, query: String, promise: Promise -> view.findInPage(query, promise) }
             AsyncFunction("findNext") { view: MaglevBrowserView, forward: Boolean, promise: Promise -> view.findNext(forward, promise) }
+            AsyncFunction("savePage") { view: MaglevBrowserView -> view.savePage() }
             AsyncFunction("clearFind") { view: MaglevBrowserView, promise: Promise -> view.clearFind(promise) }
 
             OnViewDidUpdateProps { view: MaglevBrowserView -> view.applyProps() }

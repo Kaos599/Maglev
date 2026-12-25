@@ -108,6 +108,7 @@ test-browser-history|browser|History store, prefs, wiring and the Kotlin side.
 test-browser-tabs|browser|Tab and pop-up state machines, tab persistence, prefs.
 test-browser-tabs-ui|browser|Tabs, link menu, pop-up card and settings on the screens.
 test-browser-find|browser|Find in page and text size, Kotlin to screens.
+test-save-page|browser|Save as PDF: the menu row, its messages and the native rules of the model.
 test-tab-swipe|browser|Address bar swipe between tabs and its pref.
 test-browser-history-ui|browser|History screens are wired to the store.
 test-sheet-dismissal|browser|Closing or retrying a sheet retires late results and canceled drags keep it open.

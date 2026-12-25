@@ -156,6 +156,8 @@ export type BrowserMediaHitEvent = { json: string };
 export type BrowserReloadStateEvent = { state: 'start' | 'end' };
 /** `active` is 0-based. `total` is 0 when nothing matches. `done` is false while the page is still being counted. */
 export type BrowserFindResultEvent = { active: number; total: number; done: boolean };
+/** What Save as PDF did: `opened` is Android's print screen; the others say why it didn't open. */
+export type SavePageAnswer = 'opened' | 'noPage' | 'loading' | 'busy' | 'noPrint' | 'failed';
 export type OpenAppResult = { opened: boolean; fallbackUrl: string | null; fallbackBlocked?: boolean };
 
 export type MaglevBrowserProps = {
@@ -257,6 +259,8 @@ export type MaglevBrowserRef = {
   findNext(forward: boolean): Promise<void>;
   /** Removes the highlights. Rejects with VIEW_GONE once the view is destroyed. */
   clearFind(): Promise<void>;
+  /** Save as PDF: opens Android's print screen for this page. Never rejects. */
+  savePage(): Promise<SavePageAnswer>;
   /** Clears this page's localStorage and sessionStorage (main frame only). Reload afterwards. Rejects with VIEW_GONE once the view is destroyed. */
   clearSiteStorage(): Promise<void>;
   /** "Reload without blocking" (true) or "Reload with blocking" (false) for this tab's visit, then reloads. */
@@ -499,6 +503,13 @@ export const MaglevBrowser = React.forwardRef<MaglevBrowserRef, MaglevBrowserPro
       findInPage: (query: string) => nativeRef.current?.findInPage(query) ?? Promise.resolve(),
       findNext: (forward: boolean) => nativeRef.current?.findNext(forward) ?? Promise.resolve(),
       clearFind: () => nativeRef.current?.clearFind() ?? Promise.resolve(),
+      savePage: async (): Promise<SavePageAnswer> => {
+        try {
+          return (await nativeRef.current?.savePage()) ?? 'failed';
+        } catch {
+          return 'failed';
+        }
+      },
       clearSiteStorage: () => nativeRef.current?.clearSiteStorage() ?? Promise.resolve(),
       setVisitExempt: (on: boolean) => nativeRef.current?.setVisitExempt(on),
       openAnyway: (url: string) => nativeRef.current?.openAnyway(url) ?? Promise.resolve(false),

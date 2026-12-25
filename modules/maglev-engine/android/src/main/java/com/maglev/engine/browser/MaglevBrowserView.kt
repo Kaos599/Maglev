@@ -6,10 +6,12 @@ import com.maglev.engine.browser.filters.FilterStore
 import com.maglev.engine.browser.filters.RedirectResponse
 import com.maglev.engine.browser.filters.RequestType
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
@@ -20,6 +22,8 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Message
 import android.os.SystemClock
+import android.print.PrintAttributes
+import android.print.PrintManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.view.ContextThemeWrapper
@@ -383,6 +387,12 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     private var tabId = ""
     private var restoreTried = false
     @Volatile private var pageForgotten = false
+
+    // Save as PDF: the print screen open for this page and the screen it opened from. Main thread.
+    private class Saving(val activity: Activity) {
+        var adapter: SavePageAdapter? = null
+    }
+    private var saving: Saving? = null
 
     // Fullscreen video.
     private var customView: View? = null
@@ -925,6 +935,43 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         findActive = false
         webView.clearMatches()
         promise.resolve(null)
+    }
+
+    /**
+     * Save as PDF: gives this page to Android's print screen, where the person picks Save as PDF and a place. Answers one
+     * of [SavePage]'s words and never throws. The WebView stays on screen behind the print screen; its own docs suggest
+     * hiding it meanwhile, but a print screen that ends without saying so would leave the page hidden for good.
+     * https://developer.android.com/reference/android/webkit/WebView#createPrintDocumentAdapter(java.lang.String)
+     */
+    fun savePage(): String {
+        // Android closes the print screen with the screen it opened from and never calls onFinish then.
+        if (saving?.activity?.isDestroyed == true) {
+            saving?.adapter?.pageGone()
+            saving = null
+        }
+        val refused = SavePage.refusal(page = !destroyed && canScan(webView), loading = !destroyed && loading, saving = saving != null)
+        if (refused != null) return refused
+        val activity = appContext.currentActivity ?: return SavePage.FAILED
+        if (!activity.packageManager.hasSystemFeature(PackageManager.FEATURE_PRINTING)) return SavePage.NO_PRINT
+        // PrintManager opens its screen only from an activity: https://developer.android.com/reference/android/print/PrintManager
+        val prints = activity.getSystemService(Context.PRINT_SERVICE) as? PrintManager ?: return SavePage.NO_PRINT
+        val mine = Saving(activity)
+        saving = mine
+        return try {
+            val name = SavePage.fileName(if (titleStale) null else webView.title, webView.url)
+            val adapter = SavePageAdapter(webView.createPrintDocumentAdapter(name)) {
+                // A print screen left over from an earlier page must not clear the note of this one.
+                if (saving === mine) saving = null
+            }
+            mine.adapter = adapter
+            val job = prints.print(SavePage.jobName(name, privateMode), adapter, PrintAttributes.Builder().build())
+            if (job == null) saving = null
+            if (job == null) SavePage.FAILED else SavePage.OPENED
+        } catch (e: RuntimeException) {
+            Log.w("MaglevBrowserView", "The print screen didn't open: ${e.javaClass.simpleName}")
+            saving = null
+            SavePage.FAILED
+        }
     }
 
     fun setActive(value: Boolean) {
@@ -1669,6 +1716,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
 
     private fun tearDown(w: WebView) {
         archiveHandoff.clear()
+        saving?.adapter?.pageGone()
+        saving = null
         requestView = null
         frameScanners.clear()
         sniffers.clear()

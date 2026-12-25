@@ -1162,6 +1162,7 @@ Type an address or search words in the bar, or tap it to pick a bookmarked or re
 - Pull down on a page to reload it.
 - Tabs can be grouped, and a group collapses into one row.
 - **Find in page**, **Desktop site** and text size live in the page menu and browser settings.
+- **Save as PDF** in the page menu opens Android's print screen for the page. Pick **Save as PDF** there, then a folder. The file is named after the page. Wait for the page to load first, and scroll down once on pages that load as you scroll.
 - **Dark pages** darkens sites that only have a light look.
 - Set your own search engine, such as SearXNG or Kagi, in **Settings → Browser → General**.
 

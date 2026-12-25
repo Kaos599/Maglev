@@ -61,6 +61,7 @@ import { MediaMenu } from '../components/browser/MediaMenu';
 import { addWithNotice } from '../components/browser/bookmarkActions';
 import { BookmarkSheet } from '../components/browser/BookmarkSheet';
 import { findBookmark, useBookmarks } from '../utils/browser/bookmarks';
+import { savePageNotice, savePageRow } from '../utils/browser/savePage';
 import { useSiteIcons } from '../utils/browser/siteIcons';
 import { randomUUID } from 'expo-crypto';
 import { earlyCandidate, scheduleEarlyRead, videoPick } from '../utils/browser/earlyRead';
@@ -614,6 +615,15 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       setFindOpen(true);
     });
   }, []);
+
+  const savePage = () => {
+    haptic('select');
+    setMenuOpen(false);
+    afterSheetCloses(async () => {
+      const message = savePageNotice((await view()?.savePage()) ?? 'failed');
+      if (message) showNotice({ message }, 4000);
+    });
+  };
 
   // A tab opened from a page sends that page as its Referer on the first load. An opener's address is read when the tab
   // opens, because the opener moves on afterwards. A pop-up request already carries the address of the page that asked
@@ -2202,6 +2212,12 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
               />
             ) : null}
             <ListRow icon="search" title={findCopy.menuRow} onPress={openFind} />
+            <ListRow
+              icon="file-doc"
+              title={pageMenuCopy.savePdf}
+              {...savePageRow({ webPage: isWebPage, loading, failed: !!data.blockedPage || !!data.loadError })}
+              onPress={savePage}
+            />
             {earlyProvider ? (
               <ListRow
                 icon="file-video"

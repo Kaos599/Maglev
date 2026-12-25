@@ -34,7 +34,7 @@ const scan = read(`${BROWSER}/PageScan.kt`);
 
 // The events, commands, props and module functions the browser view exposes.
 const EVENTS = ['onPage', 'onFound', 'onBlockedCount', 'onDownloadRequest', 'onMagnet', 'onRefused', 'onCrashed', 'onBlockedPage'];
-const COMMANDS = ['goBack', 'goForward', 'reload', 'stop', 'loadUrl', 'scan', 'clearData', 'setVisitExempt', 'openAnyway'];
+const COMMANDS = ['goBack', 'goForward', 'reload', 'stop', 'loadUrl', 'scan', 'clearData', 'setVisitExempt', 'openAnyway', 'savePage'];
 const PROPS = ['url', 'adBlock', 'allowAdsHosts', 'desktopMode'];
 // The filter list functions live in FilterModulePart.kt (definition() is near the JVM method limit).
 const MODULE_FUNCTIONS = ['clearBrowserData'];
