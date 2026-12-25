@@ -22,6 +22,9 @@ const ELSEWHERE: &str = "1700003600";
 /// only when that is the first byte.
 const NO_RANGES: &str = "NoRanges";
 const FIRST_BYTE: &str = "FirstByte";
+/// The same, and what such a server says to any later range: it lets a link through once, or it is busy by then.
+const SLICE_SAYS: [(&str, &str); 3] =
+    [("OnceRefused", "403 Forbidden"), ("OnceGone", "410 Gone"), ("OnceBusy", "429 Too Many Requests\r\nRetry-After: 300")];
 const SLICE: usize = crate::http_dl::rules::OVERLAP_SLICE as usize;
 /// What is on disk of a file behind such a link: more than one slice is compared.
 const HELD: usize = 3 * SLICE;
@@ -123,6 +126,8 @@ async fn changing_site(wait: Duration) -> (u16, Seen, Arc<Mutex<Asks>>) {
                     Asks::ClosedCheck => Some("403 Forbidden\r\ncf-mitigated: challenge".to_string()),
                     Asks::Busy | Asks::BusyAfter => Some("503 Service Unavailable\r\nRetry-After: 60".to_string()),
                 };
+                let later = SLICE_SAYS.iter().find(|(mark, _)| line.contains(mark) && span.is_some_and(|(_, b)| b > 0));
+                let refusal = refusal.or(later.map(|(_, says)| says.to_string()));
                 let (head, body) = if let Some(refusal) = refusal {
                     let page: &[u8] = if matches!(asks, Asks::MarkedCheck) { CHECK_PAGE } else { &[] };
                     (format!("HTTP/1.1 {refusal}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", page.len()), page)
@@ -1104,6 +1109,28 @@ async fn given_a_bare_link(dir: &Path, given: &str) -> (u16, Arc<Mutex<Asks>>, A
     d.refresh_url(&id, &link(given), "{}").await.unwrap();
     assert_eq!(link_of(&d, &id), (link(given), false));
     (port, asks, d, id)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_the_site_says_while_the_bytes_are_compared_is_no_network_fault() {
+    // The password is good: the site took it a moment before. So its 403 is no no to the password.
+    for (mark, by_name, by_link, status, wait) in [
+        ("OnceRefused", ErrorCode::InvalidState, ErrorCode::LinkRefused, 403, None),
+        ("OnceGone", ErrorCode::HttpStatus, ErrorCode::HttpStatus, 410, None),
+        ("OnceBusy", ErrorCode::HttpStatus, ErrorCode::HttpStatus, 429, Some(300)),
+    ] {
+        let dir = tmpdir(mark);
+        let (port, asks, d, id) = given_a_bare_link(&dir, &format!("ts=1700000000&token={mark}")).await;
+        let before = (shown(&d, &id), link_of(&d, &id));
+        let e = answer(&d, &id, port, PASSWORD).await.unwrap_err();
+        assert_eq!((e.code, e.retry_after_secs), (by_name, wait), "{mark}");
+        *asks.lock() = Asks::Nobody;
+        let e = d.refresh_url(&id, &before.1 .0, "{}").await.unwrap_err();
+        assert_eq!((e.code, e.http_status), (by_link, Some(status)), "{mark}");
+        assert_eq!((shown(&d, &id), link_of(&d, &id)), before, "{mark}");
+        assert_eq!(d.snapshots()[0]["link_unproven"], true, "{mark}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
