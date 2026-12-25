@@ -27,6 +27,8 @@ export type JarCookies = {
   cookies: { host: string; cookie: string; hostOnly: boolean; path: string; secure: boolean }[];
   /** With a `session` only: that private session is over, so there is nothing to read. */
   closed?: boolean;
+  /** With a `session` only: it may be open, but its jar could not be read. */
+  unreadable?: boolean;
 };
 
 /**
@@ -39,7 +41,7 @@ export type JarCookies = {
 export async function getDownloadCookies(urls: string[], page: string | undefined, session: string): Promise<JarCookies>;
 export async function getDownloadCookies(urls: string[], page?: string, session?: string): Promise<JarCookies | null>;
 export async function getDownloadCookies(urls: string[], page?: string, session?: string): Promise<JarCookies | null> {
-  const none = session ? { cookie: '', cookies: [], closed: true } : null;
+  const none = session ? { cookie: '', cookies: [], unreadable: true } : null;
   try {
     if (typeof Native?.getDownloadCookies !== 'function') return none;
     return (await Native.getDownloadCookies(urls, page ?? null, session ?? null)) ?? none;
