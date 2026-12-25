@@ -697,6 +697,67 @@ class VideoSitesTest {
         assertEquals(VideoHosts.Kind.SONG, VideoHosts.kind(list, "https://www.jiosaavn.com/song/a/b"))
     }
 
+    /** Every picture of a carousel or an idea pin, in order, each with its original; one picture or a video is left to yt-dlp. */
+    @Test fun aPinWithSeveralPicturesGivesThemAll() {
+        fun sizes(name: String, original: Boolean = true) = JSONObject()
+            .put("236x", JSONObject().put("url", "https://i.pinimg.com/236x/a/$name.jpg").put("width", 236).put("height", 420))
+            .put("736x", JSONObject().put("url", "https://i.pinimg.com/736x/a/$name.jpg").put("width", 736).put("height", 1308))
+            .also { if (original) it.put("originals", JSONObject().put("url", "https://i.pinimg.com/originals/a/$name.jpg").put("width", 1080).put("height", 1920)) }
+        fun block(name: String) = JSONObject().put("type", "story_pin_image_block").put("image", JSONObject().put("images", sizes(name)))
+        fun page(vararg blocks: JSONObject) = JSONObject().put("blocks", JSONArray(blocks.toList()))
+        fun story(vararg pages: JSONObject) = JSONObject().put("id", "12").put("story_pin_data", JSONObject().put("pages", JSONArray(pages.toList())))
+        val text = JSONObject().put("type", "story_pin_paragraph_block").put("text", "words")
+
+        val three = PhotoReader.pinImages(story(page(block("one"), text), page(block("two")), page(block("three"))))!!
+        assertEquals(listOf(1, 2, 3), (0 until 3).map { three.getJSONObject(it).getInt("position") })
+        assertEquals("Pinterest:12/two", three.getJSONObject(1).getString("media_id"))
+        val photos = VideoSiteInfo.photosOf(JSONObject().put("extractor_key", "Pinterest").put("images", three))
+        assertEquals(listOf("one", "two", "three").map { "https://i.pinimg.com/originals/a/$it.jpg" }, photos.map { it.url })
+
+        val slots = JSONArray().put(JSONObject().put("images", sizes("a", original = false))).put(JSONObject().put("images", sizes("b", original = false)))
+        val carousel = PhotoReader.pinImages(JSONObject().put("id", "13").put("carousel_data", JSONObject().put("carousel_slots", slots)))!!
+        val largest = carousel.getJSONObject(1).getJSONArray("candidates")
+        assertEquals("https://i.pinimg.com/736x/a/b.jpg", largest.getJSONObject(largest.length() - 1).getString("url"))
+
+        assertNull(PhotoReader.pinImages(story(page(block("one")))))
+        assertNull(PhotoReader.pinImages(story(page(block("one")), page(block("one")))))
+        assertNull(PhotoReader.pinImages(story(page(block("one")), page(JSONObject().put("type", "story_pin_video_block").put("video", JSONObject())), page(block("two")))))
+        assertNull(PhotoReader.pinImages(JSONObject().put("id", "14")))
+        // Only Pinterest's own pictures: an answer can't send the download elsewhere.
+        val stray = JSONObject().put("images", JSONObject().put("originals", JSONObject().put("url", "https://i.pinimg.com.evil.com/originals/x.jpg").put("width", 9).put("height", 9)))
+        assertNull(PhotoReader.pinImages(JSONObject().put("id", "15").put("carousel_data", JSONObject().put("carousel_slots", JSONArray().put(stray).put(stray)))))
+    }
+
+    /** A refusal is said as one: an account where that can help, Maglev's browser where it can't, never "no photos". */
+    @Test fun aPostSiteThatRefusesIsNotAFailedRead() {
+        val pin = "ERROR: [Pinterest] 12: Unable to download JSON metadata: HTTP Error 404: Not Found (caused by <HTTPError 404: Not Found>)"
+        val hidden = VideoSites.classify(pin, linkSite = "pinterest.com")
+        assertEquals(VideoSites.MAY_NEED_LOGIN, hidden.code)
+        assertEquals("pinterest.com", hidden.site)
+        assertEquals(VideoSites.MAY_NEED_LOGIN, VideoSites.classify("ERROR: [Pinterest] 12: 'NoneType' object is not subscriptable").code)
+        assertEquals(VideoSites.MAY_NEED_LOGIN, VideoSites.classify("ERROR: [Tumblr] 5: Unable to download webpage: HTTP Error 403: Forbidden").code)
+        assertEquals(VideoSites.NEEDS_LOGIN, VideoSites.classify("ERROR: [Tumblr] 5: Cannot get data for dashboard-only post without access token").code)
+        assertEquals(VideoSites.NEEDS_LOGIN, VideoSites.classify("ERROR: [Reddit] a: Account authentication is required. Use --cookies, --cookies-from-browser").code)
+        assertEquals(VideoSites.MAY_NEED_LOGIN, VideoSites.classify("ERROR: [Reddit] a: HTTP Error 429: Too Many Requests").code)
+        assertEquals(VideoSites.BLOCKS_READER, VideoSites.classify("ERROR: [Reddit] a: Your IP address is unable to access the Reddit API").code)
+        // A missing page elsewhere, or a broken answer, stays a failed read.
+        assertEquals(VideoSites.FAILED, VideoSites.classify("ERROR: [Tumblr] 5: Unable to download webpage: HTTP Error 404: Not Found").code)
+        assertEquals(VideoSites.FAILED, VideoSites.classify("ERROR: [generic] x: HTTP Error 403: Forbidden").code)
+        assertEquals(VideoSites.FAILED, VideoSites.classify("ERROR: [Pinterest] 12: HTTP Error 500: Server Error").code)
+
+        fun after(site: String, code: String, signedIn: Boolean = false) = VideoSites.refusedPhotos(site, VideoSites.VideoSitesException(code, "x"), signedIn).code
+        assertEquals(VideoSites.PHOTOS_REFUSED, after("X", VideoSites.NO_VIDEO))
+        assertEquals(VideoSites.PHOTOS_REFUSED, after("X", VideoSites.NO_VIDEO, signedIn = true))
+        assertEquals(VideoSites.FAILED, after("X", VideoSites.FAILED))
+        assertEquals(VideoSites.MAY_NEED_LOGIN, after("Tumblr", VideoSites.NO_VIDEO))
+        assertEquals(VideoSites.BLOCKS_READER, after("Tumblr", VideoSites.NO_VIDEO, signedIn = true))
+        assertEquals(VideoSites.NO_VIDEO, after("Flickr", VideoSites.NO_VIDEO))
+
+        assertTrue(PhotoReader.isCheckPage("<html><title>Checking your browser...</title></html>"))
+        assertTrue(PhotoReader.isCheckPage("<title>Reddit</title><script>e.elements.namedItem(\"solution\").value=n,e.requestSubmit()</script>"))
+        assertFalse(PhotoReader.isCheckPage("<title>A post about a solution</title><p>checking your browser</p>"))
+    }
+
     @Test fun aPinterestPhotoPinKeepsItsSizes() {
         val pin = JSONObject().put("extractor_key", "Pinterest").put("formats", org.json.JSONArray()).put("thumbnails", thumbs(236, 736, 1200))
         assertEquals(1, VideoSites.trim(pin).getJSONArray("images").length())

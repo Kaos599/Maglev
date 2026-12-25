@@ -453,6 +453,7 @@ Kotlin sends `details.site` and, for `SIGN_IN_MISSING`, `details.source`. Screen
 | Code | Sent by | Title (also the card's and the notification's title) | Body | Buttons |
 |---|---|---|---|---|
 | `SITE_NEEDS_LOGIN` | Kotlin (yt-dlp) | This video needs your account (card: Needs your account) | {site} only shows this video to people who are signed in. | See [A video needs your account](#a-video-needs-your-account): Sign in to {site} + Try again with my account, or (signed in) Try again with my account + Sign in with another account |
+| `SITE_MAY_NEED_LOGIN` | Kotlin (yt-dlp, a post site only) | May need your account | {site} didn't show this post. It may need an account, or it was removed. | As `SITE_NEEDS_LOGIN`, and Open in Maglev's browser. The site didn't ask for an account in words, so the copy doesn't claim it did. A read treats both codes alike (the same transitions), so your account is used for it only where you allowed that |
 | `SITE_SIGN_IN_REFUSED` | Kotlin (yt-dlp) | Your account can't watch this | Your {site} account can't watch this video. It may be for members only or private. | Close, Sign in with another account |
 | `SITE_BLOCKED_WITH_SIGN_IN` | Kotlin (yt-dlp) | YouTube blocked it | YouTube blocked this video even with your account. Signing in again won't help. Try again later. | Close, Try again (reads once more with the same account) |
 | `SITE_RATE_LIMITED` | Kotlin (yt-dlp) | Too many videos for now | `{site} is limiting your account or connection for now. Try again later.` (YouTube keeps "for up to an hour") | Close |
@@ -517,8 +518,9 @@ The text is first scrubbed (`SignInRedact.scrub`, below), then split into lines.
 2. `rate-limited by youtube` → `SITE_RATE_LIMITED`. yt-dlp: "…has been rate-limited by YouTube for up to an hour." With an account (`use != null`), `rate-limit reached` / `please wait a few minutes` → `SITE_RATE_LIMITED` (so an Instagram rate-limit with valid cookies doesn't get classified as `SITE_SIGN_IN_REFUSED` and mark `loginStale`); without an account (`use == null`), `rate-limit reached or login required` still offers `SITE_NEEDS_LOGIN`.
 3. `--cookies` → sign-in. This is yt-dlp's own hint, appended by `raise_login_required` (`_login_hint`: "Use --cookies-from-browser or --cookies for the authentication") and by the YouTube extractor to every playability reason containing "sign in" (`_youtube_login_hint`). It covers "Sign in to confirm you're not a bot", "Sign in to confirm your age", "Private video. Sign in if you've been granted access to this video" and "This video is only available for registered users". It is checked before the unavailable hints, so a private video now offers your sign-in; a removed video has no such hint and stays `SITE_UNAVAILABLE`.
 4. The unavailable hints → `SITE_UNAVAILABLE`; the upcoming hints → `SITE_UPCOMING` (as today).
-5. The remaining login hints (`login`, `log in`, `sign in`, `members-only`, `join this channel`, `confirm your age`, `age-restricted`) → sign-in. The bare word `cookies` is removed from `LOGIN_HINTS`.
-6. Anything else → `SITE_FAILED` (`VIDEO_SITES_OUTDATED` on the built-in copy, as today).
+5. The remaining login hints (`login`, `log in`, `sign in`, `members-only`, `join this channel`, `confirm your age`, `age-restricted`, Tumblr's `dashboard-only post`) → sign-in. The bare word `cookies` is removed from `LOGIN_HINTS`.
+6. A bare refusal by a post site: HTTP 401, 403 or 429 from Reddit or Tumblr, and also 404 or an empty answer from Pinterest, which says "not found" for a pin it hides → `SITE_MAY_NEED_LOGIN` without an account. With one: Pinterest → `SITE_SIGN_IN_REFUSED`, the others → `SITE_BLOCKS_READER`, because signing in again won't help. Reddit's "unable to access the Reddit API" (it comes only with cookies) → `SITE_BLOCKS_READER`.
+7. Anything else → `SITE_FAILED` (`VIDEO_SITES_OUTDATED` on the built-in copy, as today).
 
 "Sign-in" then becomes:
 
