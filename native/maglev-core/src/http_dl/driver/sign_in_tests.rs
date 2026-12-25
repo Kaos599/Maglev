@@ -530,22 +530,27 @@ async fn a_check_met_while_it_runs_still_offers_the_page_where_that_is_a_way_on(
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_check_met_first_gives_way_to_the_sign_in_with_the_same_link() {
     // From a private tab, and with a user name of its own in the link.
-    for (tag, own, options) in [("first-private", "", r#"{"segments":1,"private_tab":true}"#), ("first-name", "bob:x@", r#"{"segments":1}"#)] {
+    // The last: a refusal that nothing marks as a check.
+    for (tag, own, options, now, code) in [
+        ("first-private", "", r#"{"segments":1,"private_tab":true}"#, Asks::ClosedCheck, "SITE_CHECK"),
+        ("first-name", "bob:x@", r#"{"segments":1}"#, Asks::ClosedCheck, "SITE_CHECK"),
+        ("first-refused", "", r#"{"segments":1,"private_tab":true}"#, Asks::Closed, "LINK_REFUSED"),
+    ] {
         let dir = tmpdir(tag);
         let (port, seen, asks) = changing_site(Duration::ZERO).await;
-        *asks.lock() = Asks::ClosedCheck;
+        *asks.lock() = now;
         let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
         let link = format!("http://{own}127.0.0.1:{port}/a.bin");
         let id = d.add(&link, options).unwrap().id;
         wait_for(&d, &id, State::NeedsLink).await;
-        assert_eq!((stopped_by(&d), offers(&d, &id)), (json!("SITE_CHECK"), (Value::Null, false)), "{tag}");
+        assert_eq!((stopped_by(&d), offers(&d, &id)), (json!(code), (Value::Null, false)), "{tag}");
         // The check is still there.
-        assert_eq!(d.refresh_url(&id, &link, "{}").await.unwrap_err().code, ErrorCode::SiteCheck, "{tag}");
-        assert_eq!(stopped_by(&d), "SITE_CHECK", "{tag}");
+        assert_eq!(d.refresh_url(&id, &link, "{}").await.unwrap_err().code.as_str(), code, "{tag}");
+        assert_eq!(stopped_by(&d), code, "{tag}");
         *asks.lock() = Asks::Area("Media");
         // Another link says nothing about this one.
         assert_eq!(d.refresh_url(&id, &format!("{link}?b"), "{}").await.unwrap_err().code, ErrorCode::AuthRequired, "{tag}");
-        assert_eq!(stopped_by(&d), "SITE_CHECK", "{tag}");
+        assert_eq!(stopped_by(&d), code, "{tag}");
         assert_eq!(d.refresh_url(&id, &link, "{}").await.unwrap_err().code, ErrorCode::AuthRequired, "{tag}");
         assert_eq!((stopped_by(&d), d.snapshots()[0]["error"]["http_status"].clone()), (json!("AUTH_REQUIRED"), json!(401)), "{tag}");
         assert_eq!(offers(&d, &id), (Value::Null, true), "{tag}");
