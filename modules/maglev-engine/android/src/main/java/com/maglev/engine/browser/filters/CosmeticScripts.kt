@@ -295,18 +295,23 @@ object CosmeticScripts {
 
     /**
      * Scriptlets run first thing, in the page's world, before the page's own scripts. `eval` goes through the page's
-     * Content-Security-Policy: a page that forbids it (and inline scripts) runs without scriptlets.
+     * Content-Security-Policy: a page that forbids it (and inline scripts) runs without scriptlets. Maglev is told then, and
+     * only then the isolated world gets its copies of the storage rules: a second run would undo what the page wrote since.
      */
     private const val SCRIPTLETS = """
     if (r.script) {
-      try { (0, eval)(r.script); } catch (e) {
+      var ran = false;
+      try { (0, eval)(r.script); ran = true; } catch (e) {
         try {
           var sc = document.createElement('script');
-          sc.textContent = r.script;
+          // Emptied by its own last line, so one that the policy stopped still holds its text.
+          sc.textContent = r.script + 'document.currentScript.textContent = "";';
           (document.head || document.documentElement).appendChild(sc);
+          ran = !sc.textContent;
           sc.remove();
         } catch (e2) {}
       }
+      if (!ran) try { b.scriptsRefused(frameAddress()); } catch (e) {}
     }
 """
 

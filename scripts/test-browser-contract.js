@@ -1389,7 +1389,7 @@ function assembled(fn, ...on) {
 }
 
 // Runs a whole script in the frame `win` with one element in it, and gives back what it did there. `extra` adds the bridge.
-function runWhole(win, script, extra) {
+function runWhole(win, script, extra, options) {
   const got = { sheets: [], asked: [], locked: node(['data-lock']) };
   const root = { nodeType: 1, id: 'ad-box', classList: ['ad'], querySelectorAll: () => [] };
   Object.assign(win, {
@@ -1403,7 +1403,7 @@ function runWhole(win, script, extra) {
     WebSocket: class {}, Navigator: class { sendBeacon() {} },
   });
   extra(win, got);
-  vm.runInNewContext(script, win);
+  vm.runInNewContext(script, win, options);
   return got;
 }
 
@@ -1457,6 +1457,38 @@ check('both worlds tell the hider when Maglev had no room for its question', () 
   assert.deepStrictEqual(turns(assembled('start', 'withHider'), (win, next) => {
     win.MaglevFilters = { forUrl: () => '{"generichide":false}', hiddenIds: () => JSON.stringify(next()) };
   }), [2, hidden]);
+});
+
+check('the start script says when the page\'s policy let no scriptlet run, and only then', () => {
+  const run = ({ evalRuns, elementRuns }) => {
+    const p = { ran: 0, refused: [] };
+    runWhole(frameWindow({ href: 'https://shop.test/a', origin: 'https://shop.test' }), assembled('start'), (win) => {
+      win.ran = () => { p.ran++; };
+      win.document.createElement = () => ({ textContent: '', remove() {} });
+      win.document.documentElement.appendChild = (el) => {
+        if (!elementRuns) return;
+        win.document.currentScript = el;
+        vm.runInContext(el.textContent, win);
+        win.document.currentScript = null;
+      };
+      win.MaglevFilters = { forUrl: () => '{"generichide":true,"script":"ran();\\n"}', scriptsRefused: (...a) => p.refused.push(a) };
+    }, evalRuns ? {} : { contextCodeGeneration: { strings: false } });
+    return [p.ran, p.refused];
+  };
+  assert.deepStrictEqual(run({ evalRuns: true, elementRuns: true }), [1, []]);
+  assert.deepStrictEqual(run({ evalRuns: false, elementRuns: true }), [1, []], 'the element ran them');
+  assert.deepStrictEqual(run({ evalRuns: false, elementRuns: false }), [0, [['https://shop.test/a']]], 'by the address it asked with');
+});
+
+check('the storage copies go only to a document whose own scriptlets did not run', () => {
+  // Which answer holds them is worldReply, and what is noted of a page is GivenStyles, both run by CosmeticBridgeTest.
+  const bridge = stripKotlinComments(read(`${BROWSER}/filters/CosmeticBridge.kt`));
+  assert(/@JavascriptInterface\s+fun scriptsRefused\(url: String\?\) \{/.test(bridge) && /caches\.of\(page\(\)\.privatePage\)\.given\.refused\(FilterStore\.engineSerial, keyOf\(uri\)\)/.test(bridge), 'noted in the tab\'s own cache, and for a private page in its private one');
+  assert.strictEqual((bridge.match(/keyOf\(/g) || []).length, 3, 'under the key the answers have');
+  assert(/scriptsRefused = cache\.given\.wasRefused\(serial, key\)/.test(bridge));
+  const storage = /STORAGE_CALLS = setOf\(([^)]*)\)/.exec(bridge)[1].match(/\w+/g);
+  const writing = [...injected('ISOLATED_SCRIPTLETS').matchAll(/case '(\w+)':[^\n]*setItem\(/g)].map((m) => m[1]);
+  assert.deepStrictEqual(storage, writing);
 });
 
 check('a blank frame in a page with a long address is looked up as that page, and by the isolated world on its own allowance', () => {

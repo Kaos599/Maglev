@@ -218,6 +218,44 @@ class CosmeticBridgeTest {
         assertTrue(CosmeticBridge.worldReply(a, startScript = true).has("script_calls"))
     }
 
+    private fun callsSent(given: Boolean, refused: Boolean = false, startScript: Boolean = true, script: Boolean = true): List<String> {
+        val json = JSONObject().put("generichide", true).put("script_calls", calls("removeAttr", "setLocalStorageItem", "setSessionStorageItem"))
+        if (script) json.put("script", "run()")
+        val a = UrlAnswer(json.toString(), stylesGiven = given, notYet = false, scriptsRefused = refused)
+        val sent = CosmeticBridge.worldReply(a, startScript).getJSONArray("script_calls")
+        return List(sent.length()) { sent.getJSONObject(it).getString("name") }
+    }
+
+    // The page's own scriptlets ran before anything of the page did. A second run would take away what it has written since.
+    @Test fun aStorageRuleRunsInOneOfTheTwoWorldsOnly() {
+        val all = listOf("removeAttr", "setLocalStorageItem", "setSessionStorageItem")
+        assertEquals(listOf("removeAttr"), callsSent(given = true))
+        assertEquals("the page's policy stopped them", all, callsSent(given = true, refused = true))
+        assertEquals("the start script got no answer", all, callsSent(given = false))
+        assertEquals("they were over the cap", all, callsSent(given = true, script = false))
+        assertEquals("there is no start script", all, callsSent(given = true, startScript = false))
+        val only = JSONObject().put("generichide", true).put("script", "run()").put("script_calls", calls("setLocalStorageItem"))
+        assertFalse(CosmeticBridge.worldReply(UrlAnswer(only.toString(), stylesGiven = true, notYet = false), startScript = true).has("script_calls"))
+    }
+
+    // Two frames with one address: the second one's question can come between the first one's refusal and its isolated world.
+    @Test fun aRefusalIsNotedUntilTheEngineChanges() {
+        val given = GivenStyles(max = 4)
+        // Any page can call this for any address. Only one the start script asked for has a note, so there is nothing to fill.
+        given.refused(1L, address)
+        assertFalse(given.wasRefused(1L, address))
+        given.note(1L, address, true)
+        assertFalse(given.wasRefused(1L, address))
+        given.refused(1L, address)
+        given.note(1L, address, true)
+        assertTrue(given.wasRefused(1L, address))
+        assertTrue(given.has(1L, address))
+        given.note(2L, address, true)
+        assertFalse(given.wasRefused(2L, address))
+        given.refused(1L, address)
+        assertFalse(given.wasRefused(2L, address))
+    }
+
     // The top frame is the page. Any other frame goes by the page around it, so an ad on a site that is switched off is left
     // alone too.
     @Test fun theSitesSwitchHoldsForEveryFrame() {

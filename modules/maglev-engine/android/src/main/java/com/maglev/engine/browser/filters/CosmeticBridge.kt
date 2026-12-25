@@ -97,6 +97,17 @@ class CosmeticBridge(
     @JavascriptInterface
     fun forUrl(url: String?, top: Boolean): String = startReply(answerUrl(url, top, LookupBucket.URL))
 
+    /**
+     * The start script of the frame at [url] had scriptlets, and the page's policy let none of them run. The isolated world
+     * then gets its copies of the storage rules too ([worldReply]). A page can say this of any address: all that follows is
+     * that those copies run, and they write safe values only.
+     */
+    @JavascriptInterface
+    fun scriptsRefused(url: String?) {
+        val uri = try { Uri.parse(shortAddress(url ?: return)) } catch (_: Exception) { return }
+        caches.of(page().privatePage).given.refused(FilterStore.engineSerial, keyOf(uri))
+    }
+
     /** The generic selectors for the classes and ids a page has. `{}` when nothing applies, [ASK_AGAIN] past the allowance. */
     @JavascriptInterface
     fun hiddenIds(classes: String?, ids: String?, exceptions: String?): String = answerIds(classes, ids, exceptions, fromWorld = false)
@@ -155,14 +166,22 @@ class CosmeticBridge(
         if (scheme != "http" && scheme != "https") return noAddress(asker, top)
         // WebView names the top frame for the isolated world. In the page's world any frame can say it is the one.
         val on = isOn(asker, top, if (bucket == LookupBucket.WORLD) uri.host else asker.topHost(uri.host))
-        val key = "$scheme://${uri.authority}${uri.path.orEmpty()}"
+        val key = keyOf(uri)
         val serial = FilterStore.engineSerial
         val cache = caches.of(asker.privatePage)
         // Only a lookup is charged, to the host the address names.
         val reply = if (on) cache.get(serial, key) ?: lookUp(address, uri.host.orEmpty(), bucket, asker, cache, serial, key) else EMPTY
         if (bucket == LookupBucket.URL) cache.given.note(serial, key, reply != null && reply != EMPTY)
-        return UrlAnswer(reply ?: EMPTY, stylesGiven = cache.given.has(serial, key), notYet = reply == null)
+        return UrlAnswer(
+            reply ?: EMPTY,
+            stylesGiven = cache.given.has(serial, key),
+            notYet = reply == null,
+            scriptsRefused = cache.given.wasRefused(serial, key),
+        )
     }
+
+    /** What an answer is kept under: the address without its query. */
+    private fun keyOf(uri: Uri): String = "${uri.scheme?.lowercase()}://${uri.authority}${uri.path.orEmpty()}"
 
     /** A fresh answer for [url], or null when there is none for now: the allowance is spent, or no engine is ready. */
     private fun lookUp(
@@ -305,6 +324,8 @@ class CosmeticBridge(
         const val MAX_SCRIPT_CALLS = 64
         /** The scriptlets `runIsolatedCalls` in [CosmeticScripts] has a copy of, by their function's name. None needs trust. */
         private val ISOLATED_CALLS = setOf("removeAttr", "removeClass", "setLocalStorageItem", "setSessionStorageItem")
+        /** Those of them that write the site's storage. Done twice, the second time undoes what the page wrote in between. */
+        private val STORAGE_CALLS = setOf("setLocalStorageItem", "setSessionStorageItem")
         /** Engine lookups per host per bucket per window: a cached answer costs nothing. */
         const val MAX_URL_CALLS = 200
         const val MAX_ID_CALLS = 120
@@ -362,23 +383,41 @@ class CosmeticBridge(
         /**
          * What the isolated world is sent for [a]. Without the scriptlets, which only work in the page's own world. The styles
          * are left out when the page has them already: [startScript] runs first in every document and asks for the same
-         * address. `again` asks the world to come back, since nothing could be looked up yet.
+         * address. The storage calls are left out when the page's own scriptlets ran, which did the same. `again` asks the
+         * world to come back, since nothing could be looked up yet (model: specs/filter-lists/FrameWorlds.tla).
          */
         internal fun worldReply(a: UrlAnswer, startScript: Boolean): JSONObject {
             val out = JSONObject(a.json)
+            val given = startScript && a.stylesGiven
+            if (given && out.has("script") && !a.scriptsRefused) dropStorageCalls(out)
             out.remove("script")
-            if (startScript && a.stylesGiven) out.remove("css")
+            if (given) out.remove("css")
             if (a.notYet) out.put("again", true)
             return out.put("t", "init")
+        }
+
+        private fun dropStorageCalls(answer: JSONObject) {
+            val calls = answer.optJSONArray("script_calls") ?: return
+            val left = JSONArray()
+            for (i in 0 until calls.length()) {
+                val call = calls.getJSONObject(i)
+                if (call.optString("name") !in STORAGE_CALLS) left.put(call)
+            }
+            if (left.length() > 0) answer.put("script_calls", left) else answer.remove("script_calls")
         }
     }
 }
 
 /**
  * The answer for one address. [stylesGiven]: the start script got it too, from the same engine. [notYet]: [json] is empty
- * only because nothing could be looked up at that moment.
+ * only because nothing could be looked up at that moment. [scriptsRefused]: the page's policy let none of its scriptlets run.
  */
-internal class UrlAnswer(val json: String, val stylesGiven: Boolean, val notYet: Boolean) {
+internal class UrlAnswer(
+    val json: String,
+    val stylesGiven: Boolean,
+    val notYet: Boolean,
+    val scriptsRefused: Boolean = false,
+) {
     companion object {
         val NONE = UrlAnswer(CosmeticBridge.EMPTY, stylesGiven = false, notYet = false)
     }
@@ -473,24 +512,37 @@ internal class ReplyCaches {
 }
 
 /**
- * The addresses whose styles the start script put in. A frame can't be told from another one with the same address, so one
+ * The addresses whose styles the start script put in, and whether the page's policy stopped the scriptlets there. A frame can't be told from another one with the same address, so one
  * that got nothing counts for all of them until the engine changes, and an address nobody noted, or one that fell out past
  * [max], counts as not given: styles that arrive twice do no harm, and styles that never arrive leave the page as it was.
  * Pure Kotlin, for the JVM tests.
  */
 internal class GivenStyles(private val max: Int) {
-    private class Note(val serial: Long, val given: Boolean)
+    private class Note(val serial: Long, val given: Boolean, val refused: Boolean)
 
     private val notes = LinkedHashMap<String, Note>(16, 0.75f, true)
 
     /** The start script asked for [key] when the engine was [serial], and got its answer or ([given] false) nothing. */
     @Synchronized
     fun note(serial: Long, key: String, given: Boolean) {
-        val last = notes[key]
-        notes[key] = Note(serial, given && (last == null || last.serial != serial || last.given))
+        val last = notes[key]?.takeIf { it.serial == serial }
+        notes[key] = Note(serial, given && last?.given != false, refused = last?.refused == true)
         // [key] was just used, so it is last; the first one is the least recently used.
         if (notes.size > max) notes.remove(notes.keys.first())
     }
+
+    /**
+     * A start script that got its answer for [key] couldn't run the scriptlets in it. That holds until the engine changes:
+     * another frame with the same address may ask before the first one's isolated world does.
+     */
+    @Synchronized
+    fun refused(serial: Long, key: String) {
+        val last = notes[key]?.takeIf { it.serial == serial } ?: return
+        notes[key] = Note(serial, last.given, refused = true)
+    }
+
+    @Synchronized
+    fun wasRefused(serial: Long, key: String): Boolean = notes[key]?.let { it.serial == serial && it.refused } ?: false
 
     /** Every start script that asked for [key] since the engine became [serial] got its styles, and at least one did. */
     @Synchronized
