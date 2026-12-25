@@ -165,6 +165,14 @@ class FoundClassifierTest {
         assertEquals("https://e.com/a.mp4", FoundClassifier.normalize("https://e.com/a.mp4?Range=0-1&BYTES=2"))
     }
 
+    /** A low-latency player asks for its playlist again with new ones each time. It stays one playlist. */
+    @Test fun normalizeDropsHlsDeliveryDirectives() {
+        assertEquals("https://e.com/lo.m3u8", FoundClassifier.normalize("https://e.com/lo.m3u8?_HLS_msn=273&_HLS_part=2"))
+        assertEquals("https://e.com/lo.m3u8?t=1", FoundClassifier.normalize("https://e.com/lo.m3u8?t=1&_HLS_msn=274&_hls_skip=YES"))
+        assertEquals("https://e.com/lo.m3u8?_HLS_other=1", FoundClassifier.normalize("https://e.com/lo.m3u8?_HLS_other=1"))
+        assertEquals("https://e.com/live?_HLS_msn=1", FoundClassifier.navigationAddress("https://e.com/live?_HLS_msn=1"))
+    }
+
     @Test fun normalizeKeepsOtherQueryParametersInOrder() =
         assertEquals("https://e.com/a.mp4?b=2&a=1", FoundClassifier.normalize("https://e.com/a.mp4?b=2&a=1"))
 
@@ -652,6 +660,18 @@ class FoundClassifierTest {
         t.clear()
         t.add(high)
         assertEquals(null, t.drain().single().partOf)
+    }
+
+    @Test fun aLowLatencyPlaylistAskedForAgainAddsNoRow() {
+        val main = playlist("main.m3u8", 1)
+        val t = FoundTracker()
+        t.add(main)
+        for (n in 1..3) t.add(playlist("low.m3u8?_HLS_msn=${270 + n}&_HLS_part=$n", 1L + n))
+        val rows = t.drain()
+        assertEquals(listOf("https://cdn.test/v/main.m3u8", "https://cdn.test/v/low.m3u8"), rows.map { x -> x.url })
+        assertTrue(t.names(main.url, listOf("https://cdn.test/v/low.m3u8")))
+        assertFalse("the next reload is known too", t.add(playlist("low.m3u8?_HLS_msn=274", 9)))
+        assertEquals(listOf(main.id), t.drain().map { x -> x.partOf })
     }
 
     @Test fun namesReadFromAPlaylistAreChecked() {

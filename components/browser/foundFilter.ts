@@ -347,11 +347,13 @@ export function foundDetail(item: Pick<FoundItem, 'stream' | 'height' | 'ext' | 
 }
 
 const MEDIA_URL_RE = /^(https?):\/\/([^/?#]*)([^?#]*)(\?[^#]*)?(#.*)?$/i;
-const DROP_RANGE_PARAMS = new Set(['range', 'bytes']);
+// A byte range, and what a low-latency HLS player adds to each reload of its playlist. The same as `dropParams` in
+// FoundClassifier.kt.
+const DROP_RANGE_PARAMS = new Set(['range', 'bytes', '_hls_msn', '_hls_part', '_hls_skip']);
 
 /**
- * Matches `FoundClassifier.normalize`: lowercase scheme and host, strip #fragment and `range`/`bytes` query params,
- * keep other query params in order. Returns null for non-http(s) URLs.
+ * Matches `FoundClassifier.normalize`: lowercase scheme and host, strip #fragment and the query params above, keep the
+ * others in order. Returns null for non-http(s) URLs.
  */
 export function normalizeMediaUrl(url: string): string | null {
   const m = MEDIA_URL_RE.exec(url.trim());

@@ -72,11 +72,13 @@ object FoundClassifier {
     const val MAX_ITEMS = 500
 
     private val urlRe = Regex("^(https?)://([^/?#]*)([^?#]*)(\\?[^#]*)?(#.*)?$", RegexOption.IGNORE_CASE)
-    private val dropParams = setOf("range", "bytes")
+    // A byte range, and what a low-latency HLS player adds to each reload of its playlist (RFC 8216bis, delivery
+    // directives). Neither says which file it is. Keep the same as DROP_RANGE_PARAMS in foundFilter.ts.
+    private val dropParams = setOf("range", "bytes", "_hls_msn", "_hls_part", "_hls_skip")
 
     /**
-     * The normalized form used for dedupe: lowercase scheme and host, no fragment, no `range`/`bytes` query
-     * parameters (other query parameters stay, in order). Null for anything that isn't http or https
+     * The normalized form used for dedupe: lowercase scheme and host, no fragment, none of [dropParams] in the query
+     * (other query parameters stay, in order). Null for anything that isn't http or https
      * (so `blob:` and `data:` are skipped).
      */
     fun normalize(url: String?): String? = address(url?.trim(), navigation = false)

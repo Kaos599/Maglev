@@ -31,6 +31,12 @@ for those in its folder. MainStands and OtherStands say that neither film is eve
 a film nobody can reach. Order goes by which playlist was asked for first and Arrival by which row came first, and both
 lose the main film to a short one before it. Cover goes on trusting the name after the text was read.
 
+Each playlist is one address in this model. A low-latency player adds new HLS delivery directives to every reload of a
+quality, and Maglev leaves those out of the address before anything is compared (`FoundClassifier.normalize`), so all
+reloads are the one Quality here. That is a pure function with no steps to interleave: FoundClassifierTest and
+`scripts/test-browser-found-files.js` check it. A server that puts a changing token of its own on each reload is not
+covered, and still adds rows.
+
 A piece folds into its stream even when it was sent as a row before. What counts as a piece is in
 [the boundary](../../handbook/engine-boundary.md): its place and its look, and for a `.ts` file one of them is enough.
 A piece no playlist claims stays a file, and one held back returns when the playlist that claimed it is withdrawn.

@@ -1694,6 +1694,19 @@ async function main() {
     everyOrder('one asked for after its sound', [proven('snd', V + 'snd.m3u8', { asked: 5 }), list('main', V + 'film.m3u8', { asked: 9 })], 'main');
     everyOrder('one called master that only the page names', [list('main', V + 'master.m3u8', { asked: null, source: 'page' }), ...parts.map((i) => ({ ...i, partOf: null }))], 'main');
     everyOrder('the main playlist asked for again with a new token', [list('main', V + 'main.m3u8?t=1', { asked: 11 }), parts[0], list('main2', V + 'main.m3u8?t=2', { asked: 20 })], 'main,main2');
+    {
+      // A low-latency player asks for the playlist it plays again and again, with new delivery directives each time.
+      const reload = (n) => V + 'lo.m3u8?t=1&_HLS_msn=' + (270 + n) + '&_HLS_part=' + n + (n % 2 ? '&_HLS_skip=YES' : '');
+      const addresses = [V + 'lo.m3u8?t=1', reload(1), reload(2), reload(3), V + 'lo.m3u8?_hls_msn=9&t=1'];
+      check('reloads of a low-latency playlist have one address', addresses.every((u) => f.normalizeMediaUrl(u) === addresses[0]), addresses.map(f.normalizeMediaUrl).join(' '));
+      check('any other query still tells two films apart', f.normalizeMediaUrl(V + 'lo.m3u8?t=2&_HLS_msn=1') === V + 'lo.m3u8?t=2' && f.normalizeMediaUrl(V + 'lo.m3u8?_HLS_other=1') === V + 'lo.m3u8?_HLS_other=1');
+      const live = [1, 2, 3].reduce((rows, n) => f.mergeFound(rows, [proven(f.normalizeMediaUrl(reload(n)), f.normalizeMediaUrl(reload(n)), { partOf: null, asked: 11 + n })]), []);
+      check('reloads of one quality are one row', visibleFound(live, new Set()).length === 1, live.length);
+      check('the row of a low-latency playlist is marked while it plays', f.isItemPlaying(live[0], [reload(9)]));
+      const dropped = (src, name) => [...new RegExp(name + '[^\\n]*?\\(\\[?([^)\\]]+)').exec(src)[1].matchAll(/["']([^"']+)["']/g)].map((m) => m[1]).sort().join();
+      const kotlin = dropped(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/FoundClassifier.kt'), 'val dropParams = setOf');
+      check('the app and Android leave the same parameters out of an address', kotlin.includes('_hls_msn') && kotlin === dropped(read('components/browser/foundFilter.ts'), 'const DROP_RANGE_PARAMS = new Set'), kotlin);
+    }
     // A row too many is better than a film nobody can reach, so the order of requests hides nothing.
     everyOrder('a short film asked for before the one called master', [list('main', V + 'master.m3u8', { asked: 9 }), list('ident', V + 'ident.m3u8', { asked: 5 }), { ...parts[0], asked: 12 }], 'ident,main');
     everyOrder('the same before anything was read', [list('main', V + 'master.m3u8', { asked: 9 }), list('ident', V + 'ident.m3u8', { asked: 5 })], 'main');
