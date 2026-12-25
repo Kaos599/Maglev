@@ -4136,8 +4136,9 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                         for (target in CnameUncloak.targetsFor(host)) {
                             val swapped = CnameUncloak.swapHost(url, target) ?: continue
                             // A site's own XHR stays first-party under its CDN's name, so only rules for that name whatever
-                            // the party block it. Check all candidates so fetch() returning text/html is handled too.
-                            val cnameFrom = if ("xmlhttprequest" in types) "https://$target/" else from
+                            // the party block it. A request that may be a script is judged from the page: that is how a
+                            // tracker hidden behind the site's name looks, and most rules for one are `$third-party`.
+                            val cnameFrom = if (RequestType.isFetch(types, headers)) "https://$target/" else from
                             if (blocksAll(swapped, cnameFrom, types, method)) {
                                 val stub = types.firstNotNullOfOrNull { RedirectResponse.responseFor(swapped, cnameFrom, it, method) }
                                 if (!privateTab) logBlocked(if (stub != null) "cname-redirect" else "cname", types, url, cnameFrom, target)

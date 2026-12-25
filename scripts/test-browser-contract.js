@@ -259,7 +259,9 @@ check('request interception fails blocked loads as a network error and counts pe
   assert(scripts.includes('b.blockBeacon') && bridge.includes('fun blockBeacon'), 'beacons are checked through a yes/no bridge call');
   // A $redirect stub is still served as a 200 the page can load, including redirect-only `script` lookup after blocking.
   assert(/val stub = types\.firstNotNullOfOrNull \{ RedirectResponse\.responseFor\(url, from, it, method\) \}\s*\?:\s*if \("script" !in types && \("other" in types \|\| "xmlhttprequest" in types\)\) \{\s*RedirectResponse\.responseFor\(url, from, "script", method\)\s*\} else \{\s*null\s*\}\s*if \(!privateTab\) logBlocked\([^\n]*\)\s*return stub \?: failedLoad\(headers\)/.test(view), 'redirects first, then redirect-only script fallback, then failure');
-  assert(/if \("xmlhttprequest" in types\) "https:\/\/\$target\/" else from/.test(view), 'CNAME XHR check inspects all candidate types');
+  // What counts as the site's own XHR is RequestType.isFetch (RequestTypeTest): never the fallback guess, which is also how
+  // a hidden tracker's script looks and would switch every $third-party rule off for it.
+  assert(/val cnameFrom = if \(RequestType\.isFetch\(types, headers\)\) "https:\/\/\$target\/" else from/.test(view), 'only a sure XHR is judged as first-party under its CNAME');
   assert(/RedirectResponse\.responseFor\(swapped, cnameFrom, it, method\)/.test(view), 'CNAME block checks redirect stubs on swapped target and cnameFrom');
   const redirect = stripKotlinComments(read(`${BROWSER}/filters/RedirectResponse.kt`));
   assert(/200,\s*"OK"/.test(redirect), 'redirect resources are a 200');
