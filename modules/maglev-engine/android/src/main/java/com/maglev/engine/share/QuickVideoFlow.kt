@@ -119,6 +119,8 @@ class QuickVideoFlow(
     /** The account switch: on puts the site under Sites that use your account. A new read starts with it off. */
     @Volatile private var accountOn = false
     private val accountLock = Any()
+    /** The list entry the account switch added: its site and `addedAt`. Read and written under [accountLock]. */
+    private var accountEntry: Pair<String, Long>? = null
     private var selection = PostSelection()
     private val postPreviews = PostPreviews<Bitmap>(::loadPreview)
     private var video: Result.Video? = null
@@ -255,8 +257,9 @@ class QuickVideoFlow(
     fun privateSettings() = host.launch("maglev://settings/browser-privacy", null)
 
     /**
-     * The account switch: on adds the site to Sites that use your account, off takes it out again. Two quick taps can reach
-     * the workers in any order, so each one saves what the switch says by then, and the last one saves the final answer.
+     * The account switch: on adds the site to Sites that use your account, off takes that entry back. A site listed some
+     * other way stays listed, and playlists already running keep the yes you gave them. Two quick taps can reach the
+     * workers in any order, so each one saves what the switch says by then, and the last one saves the final answer.
      */
     fun answerNextTime(yes: Boolean) {
         val site = video?.askSite ?: return
@@ -266,7 +269,14 @@ class QuickVideoFlow(
             synchronized(accountLock) {
                 val on = accountOn
                 try {
-                    if (on) SignInStore.addSite(app, site) else SignInStore.removeSite(app, site)
+                    if (on) {
+                        SignInStore.addSite(app, site)?.let { accountEntry = site to it }
+                    } else {
+                        accountEntry?.takeIf { it.first == site }?.let {
+                            SignInStore.takeBackSite(app, site, it.second)
+                            accountEntry = null
+                        }
+                    }
                 } catch (t: Throwable) {
                     Log.w(TAG, "account switch not saved: ${t.javaClass.simpleName}")
                     // The switch must not claim what isn't saved.

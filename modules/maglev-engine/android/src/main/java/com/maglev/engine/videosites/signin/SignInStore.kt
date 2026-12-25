@@ -99,17 +99,43 @@ object SignInStore {
 
     fun isDeclined(c: Context, site: String): Boolean = synchronized(SignInFiles.lock) { site in strings(readSites(c), "declined") }
 
-    /** `YouAddSite`: adds [site], or does nothing if listed; takes it off the declined list; empties the read cache. */
-    fun addSite(c: Context, site: String) {
-        locked(site) {
+    /**
+     * `YouAddSite`, `YouSwitchOn`: adds [site], or does nothing if listed; takes it off the declined list; empties the read
+     * cache. Returns the new entry's `addedAt`, which [takeBackSite] needs, or null when the site was listed already.
+     */
+    fun addSite(c: Context, site: String): Long? {
+        val added = locked(site) {
             val j = readSites(c)
             val sites = siteList(j)
-            if (sites.none { it.site == site }) sites.add(Site(site, System.currentTimeMillis()))
+            val at = if (sites.none { it.site == site }) System.currentTimeMillis() else null
+            if (at != null) sites.add(Site(site, at))
             putSites(j, sites)
             j.put("declined", JSONArray(strings(j, "declined").filter { it != site }))
             writeSites(c, j)
+            at
         }
         SignInFiles.clearReadCache(c)
+        return added
+    }
+
+    /**
+     * `YouSwitchOff`: removes the entry for [site] that [addSite] made at [addedAt], and nothing else. An entry made any
+     * other way stays, and so does every queue grant: a playlist you said yes to keeps running with your account. Returns
+     * whether the entry was there. To stop using the account on a site altogether, call [removeSite].
+     */
+    fun takeBackSite(c: Context, site: String, addedAt: Long): Boolean {
+        val was = locked(site) {
+            val j = readSites(c)
+            val sites = siteList(j)
+            val had = sites.removeAll { it.site == site && it.addedAt == addedAt }
+            if (had) {
+                putSites(j, sites)
+                writeSites(c, j)
+            }
+            had
+        }
+        if (was) SignInFiles.clearReadCache(c)
+        return was
     }
 
     /** The next-time question's No: the site goes on the declined list until you add it. */

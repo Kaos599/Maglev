@@ -994,8 +994,17 @@ async function main() {
   check('video card: Change, Add to queue, then More options sit above Close and Download',
     (flow.match(/changeButton\(\) \+ queueButton\(\) \+ more/g) || []).length === 2);
   check('video card: the account question is a switch that starts off and can be turned off again',
-    /private var accountOn = false/.test(flow) && /if \(on\) SignInStore\.addSite\(app, site\) else SignInStore\.removeSite\(app, site\)/.test(flow) &&
+    /private var accountOn = false/.test(flow) && /SignInStore\.addSite\(app, site\)\?\.let \{ accountEntry = site to it \}/.test(flow) && /SignInStore\.takeBackSite\(app, site, it\.second\)/.test(flow) &&
     /onAction\(if \(knob\.on\) CardAction\.ASK_YES else CardAction\.ASK_NO\)/.test(cardKt) && /"android\.widget\.Switch"/.test(cardKt));
+  // Off is not Stop using: a playlist already running keeps its yes, and a site listed elsewhere stays listed.
+  const signInStore = read(ENGINE_KT + 'videosites/signin/SignInStore.kt');
+  const takeBack = signInStore.split('    fun takeBackSite(')[1]?.split('\n    }')[0] ?? '';
+  const stopUsing = signInStore.split('    fun removeSite(')[1]?.split('\n    }')[0] ?? '';
+  check('video card: the account switch going off takes back only the entry it added, and no queue loses its permission',
+    /removeAll \{ it\.site == site && it\.addedAt == addedAt \}/.test(takeBack) && !/SignInGrants/.test(takeBack) && !/SignInGrants|removeSite/.test(flow));
+  check('Settings: Stop using my account still removes the site and every permission for it in one step',
+    /removeAll \{ it\.site == site \}[\s\S]*SignInGrants\.revokeLocked\(c, site\)/.test(stopUsing) &&
+    /AsyncFunction\("signInRemoveSite"\)[\s\S]{0,300}SignInStore\.removeSite\(c, s\)/.test(read(ENGINE_KT + 'MaglevEngineModule.kt')));
   const qtext = read(ENGINE_KT + 'share/QuickShareText.kt');
   check('video card: Snapchat errors have their own title and body and end on Close',
     /"SITE_SNAPCHAT_DOWN" -> "Try Snapchat again later"/.test(qtext) && /"SITE_SNAPCHAT_STORY" -> "Snapchat stories and profiles can't be saved\."/.test(qtext)
