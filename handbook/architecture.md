@@ -49,7 +49,7 @@ Here is a link download from the Add screen. A torrent follows the same path wit
 | 5 | Rust | The record is created. The link-download machine moves it `resolving` → `queued` or `downloading`, or straight to `paused` when a rule holds transfers. The record and a resume file beside the partial file are written to disk. | `RS/http_dl/machine.rs`, `RS/http_dl/sidecar.rs` |
 | 6 | Kotlin | `pollNow()` wakes the poll loop. Every poll calls `nativeListTorrents`, which returns torrents and link downloads. | `EngineHost.pollLocked` |
 | 7 | Kotlin | From the poll: start the foreground service when there is work, update its notification and the tile, count completions, schedule automatic retries. | `EngineHost.driveService`, `AutoRetryWorker.kt` |
-| 8 | Kotlin → TS | `onTelemetry` carries the snapshots. In the background it fires at most every 5 s. | `MaglevNativeBridge.ts` `bind` |
+| 8 | Kotlin → TS | `onTelemetry` carries the snapshots. In the background it fires at most every 5 s. Only one list is on its way at a time: the next leaves once JavaScript took the last. | `MaglevNativeBridge.ts` `bind` |
 | 9 | TS | `EngineContext` smooths the speeds, merges in pending taps (a pause shows at once) and hands the list to the Transfers screen. | `context/EngineContext.tsx`, `utils/optimistic.ts` |
 | 10 | Rust | All bytes arrive. The machine goes `verifying` (checksum or joining video and audio), then `finished`. | `RS/http_dl/driver.rs`, `KT/MuxJobs.kt` |
 | 11 | Kotlin | When a transfer finishes, copy staged files into the picked folder. Count a staged completion only after verified delivery or a move to the phone. Torrents use the `finished` flag. | `EngineHost.detectCompletions` |
@@ -124,6 +124,7 @@ Only numbers the code enforces. `scripts/test-power-budget.js` checks the servic
 |---|---|---|
 | Poll while busy | 1 s; in the background only while bytes move (the wake lock test below) | `EngineHost.kt` `BUSY_POLL_MS`, `pollFast` |
 | Poll while idle (nothing, or in the background idle seeding or a waiting queue) | 5 s | `IDLE_POLL_MS` |
+| Whole lists of downloads waiting for the JavaScript thread | 1 | `TelemetryGate.kt` |
 | Telemetry to JS with the app in the background | at most every 5 s, and one right away when you come back | `BACKGROUND_EMIT_MS` |
 | Wake lock and Wi-Fi lock | Held only while something downloads, resolves, checks or streams, or upload ran above 32 KiB/s in the last 60 s. Idle seeding holds none. | `MaglevTorrentService.wantsLocks` |
 | Wi-Fi lock | Only below API 34 | `MaglevTorrentService.kt` |

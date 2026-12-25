@@ -231,6 +231,10 @@ class MaglevEngineModule : Module() {
         }
         OnStopObserving("onNetworkChanged") { networkWatcher?.stop() }
 
+        // One whole list at a time: the next leaves once JS took this one, however busy its thread is (TelemetryGate).
+        OnStartObserving("onTelemetry") { EngineHost.telemetryListening() }
+        Function("telemetryTaken") { seq: Double -> EngineHost.telemetryTaken(seq.toLong()) }
+
         OnCreate {
             context?.let {
                 // Pull request builds only: WebView inspection over USB for every WebView of the app.

@@ -221,6 +221,7 @@ object EngineHost {
     /** Set when the app comes to the front: the next poll emits telemetry whatever the background throttle says. */
     @Volatile private var forceEmit = false
     @Volatile private var lastEmitAt = 0L
+    private val telemetryGate = TelemetryGate()
     @Volatile private var lastPollAt = 0L
     /** When upload last ran fast (elapsedRealtime), 0 before that; picks the poll period like the service's locks. */
     @Volatile private var lastFastUpAt = 0L
@@ -1422,12 +1423,16 @@ object EngineHost {
         refreshTile(summary)
         val nowMs = SystemClock.elapsedRealtime()
         if (emitter != null && (appInForeground || forceEmit || nowMs - lastEmitAt >= BACKGROUND_EMIT_MS)) {
-            forceEmit = false
-            lastEmitAt = nowMs
-            @Suppress("UNCHECKED_CAST")
-            val body = LinkedHashMap(Json.camelize(withFileMissing(res)) as Map<String, Any?>)
-            body["serviceBlocked"] = serviceBlocked
-            emit("onTelemetry", body)
+            // Held back while JS has not taken the last list: forceEmit and lastEmitAt then stay, so the next poll tries again.
+            telemetryGate.offer { number ->
+                forceEmit = false
+                lastEmitAt = nowMs
+                @Suppress("UNCHECKED_CAST")
+                val body = LinkedHashMap(Json.camelize(withFileMissing(res)) as Map<String, Any?>)
+                body["serviceBlocked"] = serviceBlocked
+                body["seq"] = number.toDouble()
+                emit("onTelemetry", body)
+            }
         }
         lastNoticeItems = items
         // Pruning and picking only here, after a good list call, so a half-started engine can't wipe the user's follows.
@@ -7096,12 +7101,26 @@ object EngineHost {
 
     // endregion
 
-    fun emit(name: String, body: Map<String, Any?>) {
-        try {
-            emitter?.invoke(name, body)
+    /** False when nothing was handed over: no module listens for events, or it refused. */
+    fun emit(name: String, body: Map<String, Any?>): Boolean {
+        val to = emitter ?: return false
+        return try {
+            to(name, body)
+            true
         } catch (t: Throwable) {
             Log.w(TAG, "event $name not delivered: ${t.message}")
+            false
         }
+    }
+
+    /** JS took the `onTelemetry` list with this number. What changed while it was on its way goes out as a fresh list. */
+    fun telemetryTaken(number: Long) {
+        if (telemetryGate.taken(number)) redrawNow()
+    }
+
+    /** JS listens for `onTelemetry` from now on. A list sent before may never have been heard. */
+    fun telemetryListening() {
+        if (telemetryGate.listening()) redrawNow()
     }
 }
 
