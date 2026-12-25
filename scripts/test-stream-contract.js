@@ -231,7 +231,9 @@ check('a single MPEG-TS stream is rewrapped into MP4 and kept as .ts when that f
   assert(/rec\.remux_to_mp4 = rewrap/.test(run), 'the flag is set when the name is picked');
   // The rewrap waits like a join, and a failed one finishes as .ts instead of MUX_FAILED.
   assert(/resolved\.mux_needed\(\) \|\| extract \|\| rewrap/.test(run), 'a rewrap waits in verifying');
-  assert(/fn keep_as_ts/.test(run) && /if self\.keep_as_ts\(id, message\)/.test(run), 'finish_mux keeps the .ts on a failed rewrap');
+  assert(/fn keep_as_ts/.test(run) && /if !closed && self\.keep_as_ts\(id, message\)/.test(run), 'finish_mux keeps the .ts on a failed rewrap');
+  // A folder without the access refuses the .ts as well, so there the rewrap waits instead.
+  assert(/let closed = [^;]*folder_access::must_wait\(/.test(run), 'a rewrap in a folder without access waits for the access');
   assert(/rec\.ts_fallback\.clone\(\)\.unwrap_or_else\(\|\| ts_name\(&old\)\)/.test(driver), 'the kept stream is renamed to .ts');
   // The .ts name is saved before the rename, so a restart between the two finds the renamed file.
   assert(/pub ts_fallback: Option<String>/.test(driver) && /self\.save\(\);\s*self\.dispatch_if/.test(run), 'the .ts name is saved before the rename');

@@ -109,7 +109,8 @@ function noticeApp() {
   const body = cut(ctx, '  const putNotice = useCallback(', '  /** Every change to the pending map')
     .replace('if (notice) return;', 'if (current()) return;').replace('[notice, putNotice]', '[]');
   const { VIEW_NOTICE_MS, viewNoticeMs } = require('../utils/viewNotice.ts');
-  const make = new Function('setTimeout', 'clearTimeout', 'setNotice', 'useEffect', 'current', 'viewNoticeMs', 'VIEW_NOTICE_MS',
+  const { saidLater } = require('../utils/accessRules.ts');
+  const make = new Function('setTimeout', 'clearTimeout', 'setNotice', 'useEffect', 'current', 'viewNoticeMs', 'VIEW_NOTICE_MS', 'saidLater',
     js(`const ERROR_NOTICE_MS = 4000; const useCallback = (f) => f;
       const ref = (current) => ({ current });
       const noticeSeq = ref(0), noticeTimer = ref(null), noticeHold = ref(null), noticeQueue = ref([]), noticeShown = ref(null), noticeAction = ref(null), briefTimeout = ref(VIEW_NOTICE_MS), screenReader = ref(false);
@@ -123,7 +124,7 @@ function noticeApp() {
     notice = next;
     queueMicrotask(effect);
   };
-  const api = make(() => 0, () => {}, set, (f) => { effect = f; }, () => notice, viewNoticeMs, VIEW_NOTICE_MS);
+  const api = make(() => 0, () => {}, set, (f) => { effect = f; }, () => notice, viewNoticeMs, VIEW_NOTICE_MS, saidLater);
   const flush = () => new Promise((r) => setImmediate(r));
 
   // Feeds' own add, with the downloader stopped until `app.up`.
