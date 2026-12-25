@@ -4214,14 +4214,17 @@ def save_to_pdf(p, screen):
 
 def save_here(p, files):
     """Taps Save on Android's file screen. A slow phone still has its list of places open then, and a tap beside an open
-    list only closes it, so Save is tapped again while that screen stays in front."""
+    list only closes it, so Save is tapped again while that screen stays in front. Its name field can open the keyboard,
+    which then lies over Save."""
     save = re.compile('(?i)^save$')
+    hide_keyboard(p)
     p.tap(save, package=files)
     for _ in range(3):
         try:
             p.wait(lambda: p.front() not in ('', files), 10, 'end of the file screen')
             return
         except Failed:
+            hide_keyboard(p)
             if p.find(save, package=files):
                 p.tap(save, package=files)
 
