@@ -304,6 +304,24 @@ check('Files list: closing it tells what was never in view, and nothing twice', 
   return t.told.map((n) => n.message).join() === 'failed,drm,open Files' && t.told[2].actionLabel === 'Open' && t.told.slice(1).every((n) => n.wait === true && !n.error);
 })());
 check('Files list: the list says which message was in view, and a held download has words for a closed list', /told\.current\.add\(inView\);\s*onNoteSeen\?\.\(inView\);/.test(read('components/browser/FoundTray.tsx')) && /onNoteSeen=\{noteSeen\}/.test(screen) && /say\(trayOpen \? \{ message: DOWNLOAD_HELD_LISTED, closed: held \} : held, 6000\)/.test(screen));
+check('Files list: two messages with a button are both told, and a Retry only as long as it works', (() => {
+  const t = trayNotes();
+  const { say } = t.draw(true);
+  const button = { keep: true, actionLabel: 'Retry', onAction() {} };
+  // Each error takes the screen and the one before it waits behind, so the button that ends first has to be told last.
+  say({ message: 'cut off', ...button, expiresAt: t.clock.now + 5000 }, 8000);
+  say({ message: 'batch', ...button }, 8000);
+  t.draw(true);
+  t.clock.now += 3000;
+  t.draw(false);
+  const both = t.told.map((n) => [n.message, n.ms, n.error, !!n.onAction, n.expiresAt].join()).join(' ');
+  const late = trayNotes();
+  late.draw(true).say({ message: 'cut off', ...button, expiresAt: late.clock.now + 5000 }, 8000);
+  late.draw(true);
+  late.clock.now += 4900;
+  late.draw(false);
+  return both === 'batch,8000,true,true, cut off,2000,true,true,6000' && late.told.length === 1 && !late.told[0].onAction && !late.told[0].actionLabel && late.told[0].ms === 5000;
+})());
 check('notices: one that waits its turn never replaces another still in its time', /\(held \|\| noticeQueue\.current\.length > 0 \|\| \(next\.wait && left > 0\)\)/.test(read('context/EngineContext.tsx')));
 check('screen: the hint shows once per page and ends with the tray or a timer', /foundHintDue\(foundCount, data\.hint, trayOpen, pageLoading\)/.test(screen) && /const pageLoading = page\?\.loading === true/.test(screen) && /FOUND_HINT_MS/.test(screen) && /d\.hint = 'idle'/.test(screen));
 check('screen: the note asks the live settings before it starts and while it shows', /const note = foundNote\(prefs\)/.test(screen) && /const hintShown = note === 'shown' && /.test(screen) && /if \(!note \|\| !hasPage \|\| !foundHintDue\(/.test(screen) && /\}, \[note, showPages, hasPage, foundCount, data\.hint/.test(screen));

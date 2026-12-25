@@ -24,8 +24,14 @@ export interface TrayNote {
  */
 const asNotice = ({ closed, keep, ...note }: TrayNote) => {
   const { message, actionLabel, onAction } = closed ?? note;
-  return { message, actionLabel, onAction, ...(keep ? { error: true } : {}) };
+  return { message, actionLabel, onAction, ...(keep ? { error: true } : {}), ...(note.expiresAt != null ? { expiresAt: note.expiresAt } : {}) };
 };
+/** How long a message shows after the list closed: one that needs an answer, and any other. */
+const ANSWER_MS = 8000;
+const PLAIN_MS = 5000;
+/** With less time than this left, a button would be gone before it could be tapped. */
+const MIN_ACTION_MS = 1000;
+const endsAt = (note: TrayNote) => note.expiresAt ?? Number.MAX_SAFE_INTEGER;
 
 /**
  * Messages of the browser screen that belong to the Files list. A notice is drawn at the app's root, behind an open
@@ -50,14 +56,19 @@ export function useTrayNotes(open: boolean) {
   const seen = useRef(new WeakSet<TrayNote>());
   const noteSeen = useCallback((note: TrayNote) => void seen.current.add(note), []);
   const handOver = useCallback((unseen: boolean) => {
-    const kept = left.current.filter((n) => n.keep);
+    // Each one takes the screen and the one before it comes back after it, so the button that ends first is told last.
+    const kept = left.current.filter((n) => n.keep).sort((a, b) => endsAt(b) - endsAt(a));
     // Notes wait while files are picked or the keyboard is up, so some were never in view.
     const rest = unseen ? left.current.filter((n) => !n.keep && !n.busy && !seen.current.has(n)) : [];
     left.current = [];
     if (!kept.length && !rest.length) return;
     afterSheetCloses(() => {
-      kept.forEach((n) => showNotice(asNotice(n), 8000));
-      rest.forEach((n) => showNotice({ ...asNotice(n), wait: true }, 5000));
+      kept.forEach((n) => {
+        const ms = Math.min(ANSWER_MS, endsAt(n) - Date.now());
+        if (ms >= MIN_ACTION_MS) showNotice(asNotice(n), ms);
+        else showNotice({ message: n.message, error: true }, PLAIN_MS);
+      });
+      rest.forEach((n) => showNotice({ ...asNotice(n), wait: true }, PLAIN_MS));
     });
   }, [showNotice]);
   useEffect(() => {
