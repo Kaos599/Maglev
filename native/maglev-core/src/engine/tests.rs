@@ -3454,14 +3454,23 @@ fn the_tick_loop_runs_both_passes_through_off_workers() {
     let body = &src[start..start + src[start..].find("\n    }\n").expect("its end")];
     let flat: String = body.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(flat.contains("off_workers(&handle, move || async move { e.tick().await })"), "the governance pass: {flat}");
-    // The notes of torrents that were moving on are looked at first, on the same thread.
+    // The notes of torrents that were moving on and the loads that a card refused are looked at first, on the same thread.
     assert!(
-        flat.contains("off_workers(&handle, move || async move { e.settle_move_ons(); e.scan_file_health().await; })"),
+        flat.contains(
+            "off_workers(&handle, move || async move { e.settle_move_ons(); e.settle_failed_loads(); e.scan_file_health().await; })"
+        ),
         "the file health scan: {flat}"
     );
-    // Two passes, and nothing of the engine is called outside them.
-    assert_eq!((flat.matches("off_workers(").count(), flat.matches(" e.").count()), (2, 3), "a pass on the workers: {flat}");
-    assert!(!flat.contains("tokio::spawn"), "a pass spawned on the workers: {flat}");
+    // Not async, and it waits for the engine in places, so it gets its blocking thread without `off_workers`.
+    assert!(
+        flat.contains("handle.spawn_blocking(move || { let _reset = ScanReset(&e.marking); e.mark_own_files(); })"),
+        "the look at Maglev's own files: {flat}"
+    );
+    // Three passes, and nothing of the engine is called outside them.
+    let count = |what: &str| flat.matches(what).count();
+    assert_eq!((count("off_workers("), count("spawn_blocking("), count(" e.")), (2, 1, 5), "a pass on the workers: {flat}");
+    // The loop is the only thing spawned on the workers.
+    assert_eq!((count(".spawn("), count("tokio::spawn")), (1, 0), "a pass spawned on the workers: {flat}");
 }
 
 #[test]
@@ -5066,9 +5075,54 @@ fn a_load_that_the_card_refuses_keeps_the_wait_and_its_questions() {
     std::fs::remove_file(show.join("a.bin")).unwrap();
     assert_eq!(engine.resume(&id).unwrap_err().code, ErrorCode::FilesMissing);
     until_row(&engine, &id, "asks", |r| r["health"] == HEALTH_FILES_MISSING);
+    // The first load had put the film on the list of files to judge. It is gone, so it is only asked about as gone.
+    for _ in 0..5 {
+        engine.run(OP_TIMEOUT, engine.tick()).unwrap();
+        assert_eq!(engine.meta.lock().get(&id).unwrap().health.as_deref(), Some(HEALTH_FILES_MISSING), "the question stays");
+        std::thread::sleep(Duration::from_millis(50));
+    }
     assert!(!show.join("a.bin").exists(), "never made again without an answer");
     engine.shutdown().unwrap();
     let _ = std::fs::remove_dir_all(&base);
+}
+
+// While the card was out a film was deleted and somebody else's file came to another name. Both are asked about, one after
+// the other, and an answer to one is none to the other.
+#[test]
+fn a_deleted_film_and_a_file_of_somebody_else_are_both_asked_about() {
+    for restart in [true, false] {
+        let (mut engine, base, card, id, show) = on_a_card(if restart { "card-both-start" } else { "card-both" });
+        if restart {
+            engine = start_without_the_card(engine, &base, &card, &id, |_| {});
+        } else {
+            engine.run(OP_TIMEOUT, engine.tick()).unwrap();
+            card.pull();
+            stop_with_an_error(&engine, &id);
+            engine.set_health(&id, HEALTH_STORAGE_UNAVAILABLE).unwrap();
+        }
+        std::thread::sleep(Duration::from_millis(50));
+        card.put_back();
+        std::fs::remove_file(show.join("a.bin")).unwrap();
+        std::fs::write(show.join("c.bin"), vec![99u8; 16_384]).unwrap();
+        engine.set_health(&id, "").unwrap();
+        if restart {
+            until_row(&engine, &id, "asks whose the file is", |r| r["health"] == HEALTH_FILES_MISMATCH);
+            assert_eq!(engine.meta.lock().get(&id).unwrap().mismatch, vec![2]);
+            assert!(!show.join("a.bin").exists());
+            engine.resolve_files(&id, "skip_mismatch", "[]", "").unwrap();
+        }
+        for _ in 0..5 {
+            engine.run(OP_TIMEOUT, engine.tick()).unwrap();
+            let m = engine.meta.lock().get(&id).cloned().unwrap();
+            assert_eq!(m.health.as_deref(), Some(HEALTH_FILES_MISSING), "restart {restart}: asks about the film");
+            assert!(restart || (m.check_first && m.gate.contains(&2)), "the other file is still to be judged");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(!show.join("a.bin").exists(), "never made again without an answer");
+        assert_eq!(std::fs::read(show.join("c.bin")).unwrap(), vec![99u8; 16_384]);
+        engine.shutdown().unwrap();
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }
 
 // Retry on a torrent that an error stopped reads its files first, stopped. Nothing is written before the verdict.

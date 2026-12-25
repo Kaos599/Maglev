@@ -617,7 +617,7 @@ pub struct MaglevEngine {
     /// Torrents whose files are read again because their folder was closed: the stay of the card the reading began in.
     read_in: Mutex<HashMap<String, crate::folder_access::Stay>>,
     /// The stay of the card in which a torrent's files were last seen as Maglev's own (`mark_own_files`).
-    own_in: Mutex<HashMap<String, crate::folder_access::Stay>>,
+    own_in: Mutex<HashMap<String, (PathBuf, crate::folder_access::Stay)>>,
     /// True while the files are looked at for their marks, and while failed loads are tried again.
     marking: AtomicBool,
     reloading: AtomicBool,
@@ -871,8 +871,8 @@ fn lost_in(session_dir: &Path, one: Option<&str>, row: impl Fn(&str) -> Option<T
             continue;
         }
         let Some(m) = row(&id) else { continue };
-        // A question that a closed folder has put off is still open.
-        let known_missing = m.health.as_deref() == Some(HEALTH_FILES_MISSING) || (waits_for_storage(&m) && !m.lost_files.is_empty()) || !m.had.is_empty();
+        // A question that a closed folder or another question has put off is still open.
+        let known_missing = m.health.as_deref() == Some(HEALTH_FILES_MISSING) || !m.lost_files.is_empty() || !m.had.is_empty();
         // Files that had data before a reading that was cut off are no longer in the record either.
         let counted: Vec<u32> = m.lost_files.iter().chain(&m.had).copied().collect();
         if m.max_progress_bytes == 0 && !known_missing {
@@ -1093,9 +1093,40 @@ fn forget_closed(m: &mut TorrentMeta) {
     if m.closed_at_ms <= m.own_seen_ms {
         m.closed_at_ms = now_ms();
     }
-    if m.health.as_deref() != Some(HEALTH_FILES_MISSING) {
+    let asks = |tag: &Option<String>| tag.as_deref().is_some_and(|t| [HEALTH_FILES_MISSING, HEALTH_FILES_MISMATCH].contains(&t));
+    if !asks(&m.health) && !asks(&m.tag_before) {
         m.lost_files.clear();
     }
+}
+
+/// Files that held data of the torrent are gone, so the person is asked before one of them is made again. When it is still
+/// open whose the files in the folder are, that is asked first, and `lost_files` keeps these until it is answered.
+fn ask_about_lost(m: &mut TorrentMeta, lost: &[u32]) {
+    let first = |tag: &String| [HEALTH_FILES_MISMATCH, HEALTH_FILES_FOREIGN].contains(&tag.as_str());
+    let before = m.tag_before.take();
+    let tag = m.health.take().filter(first).or(before.filter(first));
+    m.health = Some(tag.unwrap_or_else(|| HEALTH_FILES_MISSING.to_string()));
+    m.lost_files = lost.to_vec();
+    // A file that isn't there can't be a different one.
+    m.gate.retain(|i| !lost.contains(i));
+    grow_missing(m, lost);
+    if m.paused_by.as_deref().is_none_or(|t| t == HEALTH_STORAGE_UNAVAILABLE) {
+        m.paused_by = m.health.clone();
+    }
+    m.queued = false;
+}
+
+/// The ones of `files`, by index, that are not in the torrent's folder.
+fn gone_of(session_dir: &Path, id: &str, folder: &Path, files: &[u32]) -> Vec<u32> {
+    if files.is_empty() {
+        return Vec::new();
+    }
+    let raw = std::fs::read(session_dir.join(format!("{id}.torrent"))).unwrap_or_default();
+    let Some(layout) = crate::takeover::Layout::from_torrent(&raw) else { return Vec::new() };
+    let gone = |i: &u32| {
+        layout.files.get(*i as usize).is_some_and(|f| !f.padding && f.len > 0 && stat_path(&folder.join(&f.rel)) == OnDisk::Absent)
+    };
+    files.iter().copied().filter(gone).collect()
 }
 
 fn hold_for_access(m: &mut TorrentMeta) {
@@ -1355,15 +1386,7 @@ impl MaglevEngine {
         lost.retain(|(id, ..)| !waiting.iter().any(|(w, ..)| w == id) && !unfinished.iter().any(|u| u.id == *id));
         for (id, hash, files) in &lost {
             hold.insert(*hash);
-            meta.update(id, |m| {
-                m.health = Some(HEALTH_FILES_MISSING.to_string());
-                m.lost_files = files.clone();
-                grow_missing(m, files);
-                if m.paused_by.is_none() {
-                    m.paused_by = Some(HEALTH_FILES_MISSING.to_string());
-                }
-                m.queued = false;
-            });
+            meta.update(id, |m| ask_about_lost(m, files));
         }
         if !lost.is_empty() || !waiting.is_empty() {
             if let Err(e) = meta.save() {
@@ -1564,7 +1587,7 @@ impl MaglevEngine {
             own_in: Mutex::new(HashMap::new()),
             marking: AtomicBool::new(false),
             reloading: AtomicBool::new(false),
-            gate_looks: Arc::default(),
+            gate_looks: Mutex::default(),
         });
 
         let _ = debrid_host.engine.set(Arc::downgrade(&engine));

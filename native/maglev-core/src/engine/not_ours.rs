@@ -217,6 +217,11 @@ impl MaglevEngine {
             m.had.clear();
             m.own.clear();
             m.own_seen_ms = 0;
+            m.closed_files = None;
+            m.closed_at_ms = 0;
+            m.lost_files.clear();
+            m.missing.clear();
+            m.check_first = false;
             m.old_folder = Some(old.output_folder().to_string_lossy().into_owned());
             m.mismatch.clear();
             m.kept_aside.clear();
@@ -229,6 +234,7 @@ impl MaglevEngine {
                 m.queued = true;
             }
         });
+        self.read_in.lock().remove(id);
         // One that turned up since the look is asked about too.
         self.take_files(id, new, wanted)?;
         Ok(())

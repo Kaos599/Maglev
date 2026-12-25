@@ -54,8 +54,10 @@ pub(super) fn remember_had(m: &mut TorrentMeta, files: impl IntoIterator<Item = 
     m.had.dedup();
 }
 
-/// By torrent: the gate that is looked at, and the verdict once there is one.
-pub(super) type GateLooks = Arc<Mutex<HashMap<String, (Vec<u32>, Option<GateVerdict>)>>>;
+/// The gate that is looked at, and the verdict once there is one. Each look has a place of its own for it, so a slow look at
+/// files that the torrent has left says nothing about the ones it has now.
+type GateLook = (Vec<u32>, Arc<Mutex<Option<GateVerdict>>>);
+pub(super) type GateLooks = Mutex<HashMap<String, GateLook>>;
 
 /// How long a pass waits for files to be read, for all torrents together. A big file of zeros is read to its end, which
 /// takes minutes on a card: the pass goes on without that torrent then, and a later one finds the verdict.
@@ -91,10 +93,15 @@ impl MaglevEngine {
         if gate.iter().all(|i| verified.get(*i as usize).copied().unwrap_or(0) > 0) {
             return Some(judge_gate(gate, &verified, &length, &|_| true));
         }
-        let take = |looks: &mut HashMap<String, (Vec<u32>, Option<GateVerdict>)>| {
-            let done = looks.get(id).is_some_and(|(g, v)| g == gate && v.is_some());
-            done.then(|| looks.remove(id)).flatten().and_then(|(_, v)| v)
+        let take = |looks: &mut HashMap<String, GateLook>| {
+            let place = looks.get(id).filter(|(g, _)| g == gate).map(|(_, place)| place.clone())?;
+            let verdict = place.lock().take();
+            if verdict.is_some() {
+                looks.remove(id);
+            }
+            verdict
         };
+        let place = Arc::new(Mutex::new(None));
         {
             let mut looks = self.gate_looks.lock();
             if let Some(verdict) = take(&mut looks) {
@@ -103,14 +110,12 @@ impl MaglevEngine {
             if looks.get(id).is_some_and(|(g, _)| g == gate) {
                 return None;
             }
-            looks.insert(id.to_string(), (gate.to_vec(), None));
+            looks.insert(id.to_string(), (gate.to_vec(), place.clone()));
         }
-        let (looks, key, gate) = (self.gate_looks.clone(), id.to_string(), gate.to_vec());
+        let gate = gate.to_vec();
         let reading = tokio::task::spawn_blocking(move || {
             let verdict = judge_gate(&gate, &verified, &length, &|i| paths.get(i as usize).is_none_or(|p| file_is_blank(p)));
-            if let Some(look) = looks.lock().get_mut(&key).filter(|(g, _)| *g == gate) {
-                look.1 = Some(verdict);
-            }
+            *place.lock() = Some(verdict);
         });
         match tokio::time::timeout(until.saturating_duration_since(Instant::now()), reading).await {
             Ok(Ok(())) => take(&mut self.gate_looks.lock()),
@@ -158,9 +163,10 @@ impl MaglevEngine {
                 waiting.insert(id);
                 continue;
             }
-            let Some((gate, check_first, closed)) = self.meta.lock().get(&id).map(|m| {
+            let Some((gate, check_first, closed, missing)) = self.meta.lock().get(&id).map(|m| {
                 // A reading that could not begin has judged nothing. Retry begins it again.
-                (m.gate.clone(), m.check_first, waits_for_storage(m) || (m.check_first && m.last_error.is_some()))
+                let closed = waits_for_storage(m) || (m.check_first && m.last_error.is_some());
+                (m.gate.clone(), m.check_first, closed, m.health.as_deref() == Some(HEALTH_FILES_MISSING))
             }) else {
                 continue;
             };
@@ -169,6 +175,11 @@ impl MaglevEngine {
             }
             // Its files can't be judged in a folder that is closed for now, or that refused the reading.
             if closed {
+                waiting.insert(id);
+                continue;
+            }
+            // The person is asked about gone files before the others are read, so nothing has been read yet.
+            if check_first && missing && !self.read_in.lock().contains_key(&id) {
                 waiting.insert(id);
                 continue;
             }

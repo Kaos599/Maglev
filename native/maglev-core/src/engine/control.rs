@@ -255,14 +255,16 @@ impl MaglevEngine {
             let went = self.let_go(&id, hash)?;
             // You asked for it, so it goes on by itself: once the folder opens, or once its files have been read.
             let reading = self.meta.lock().update(&id, |m| {
-                if m.paused_by.as_deref() == Some(PAUSED_BY_USER) && (waits_for_storage(m) || m.check_first) {
+                // A question about its files is answered first, so a tap on Resume is refused below like any other.
+                let reading = m.check_first && m.health.is_none();
+                if m.paused_by.as_deref() == Some(PAUSED_BY_USER) && (waits_for_storage(m) || reading) {
                     m.paused_by = Some(HEALTH_STORAGE_UNAVAILABLE.to_string());
                     m.user_gen = m.user_gen.wrapping_add(1);
                 }
-                if allow && m.check_first {
+                if allow && reading {
                     m.allowed_anyway = true;
                 }
-                m.check_first
+                reading
             }).unwrap_or(false);
             self.save_meta();
             match went {
@@ -788,6 +790,7 @@ impl MaglevEngine {
                 None
             };
             let at = PathBuf::from(&folder);
+            let stay = crate::folder_access::stay_of(&at);
             // The file may not say it is private, so the restriction has to come from the torrent's record.
             let private = self.meta.lock().get(id).is_some_and(|m| m.private_discovery);
             let opts = AddTorrentOptions {
@@ -820,6 +823,11 @@ impl MaglevEngine {
             self.apply_readd_settings(id, &replacement);
             // A file that couldn't be made there: the torrent stops with the reason, and Recheck tries again.
             let refused = other.and_then(|other| self.settle_elsewhere(id, h, &replacement, other, &wanted).err());
+            // This check is the reading that a torrent with `check_first` waits for. An earlier look was at other files.
+            self.gate_looks.lock().remove(id);
+            if self.meta.lock().get(id).is_some_and(|m| m.check_first) {
+                self.read_in.lock().insert(id.to_string(), stay);
+            }
             // A later Recheck may publish as soon as we release the tick lock.
             self.forget_file_snapshot(id);
             let _admission = self.downloads.admission();

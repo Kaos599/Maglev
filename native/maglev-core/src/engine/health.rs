@@ -244,12 +244,12 @@ impl MaglevEngine {
             looked += 1;
             // The card was away between two looks and nobody told: a file that isn't Maglev's is asked about before more is
             // written.
-            let before = self.own_in.lock().insert(id.clone(), stay);
-            // When a card last came or went.
-            let came = stay.filter(|_| before.is_some_and(|b| b != stay)).map(|(_, secs, nanos)| secs * 1000 + nanos / 1_000_000);
+            let before = self.own_in.lock().insert(id.clone(), (folder.clone(), stay));
+            // When a card last came or went. After a move the torrent is on another one, and none was away.
+            let came = stay.filter(|_| before.is_some_and(|(at, b)| at == folder && b != stay)).map(|(_, secs, nanos)| secs * 1000 + nanos / 1_000_000);
             if came.is_some_and(|came| stamps.iter().any(|(i, (now, len))| now.size > 0 && !is_own(now, own.get(i), seen_ms, came, *len))) {
                 let held = self.meta.lock().update(&id, |m| {
-                    let free = m.health.is_none();
+                    let free = m.health.is_none() && self.owns_handle(&h);
                     if free {
                         hold_for_storage(m, Shut::Card);
                         m.closed_at_ms = came.unwrap_or(m.closed_at_ms);
@@ -265,7 +265,8 @@ impl MaglevEngine {
             let next: BTreeMap<u32, FileStamp> = stamps.into_iter().map(|(i, (now, _))| (i, now)).collect();
             let new_file = next.keys().any(|i| !own.contains_key(i));
             self.meta.lock().update(&id, |m| {
-                if m.health.is_none() && m.gate.is_empty() && !m.check_first {
+                // A handle that was replaced meanwhile can be of another folder.
+                if m.health.is_none() && m.gate.is_empty() && !m.check_first && self.owns_handle(&h) {
                     m.own = next;
                     m.own_seen_ms = at;
                     m.had.clear();
@@ -411,15 +412,24 @@ impl MaglevEngine {
             // Being checked, or not stopped yet: asked about again soon.
             return Ok(LetGo::NotYet);
         }
-        let mut gone = self.missing_files_now(id, &h);
+        // A file that was still to be judged and is gone is asked about as gone.
+        let look = || {
+            let gate = self.meta.lock().get(id).map(|m| m.gate.clone()).unwrap_or_default();
+            let mut gone = self.missing_files_now(id, &h);
+            gone.extend(self.still_gone(id, &h, &gate));
+            gone.sort_unstable();
+            gone.dedup();
+            gone
+        };
+        let mut gone = look();
         if !gone.is_empty() {
             // While Android takes a card away its folder can be there for a moment with nothing in it.
             std::thread::sleep(LOOK_AGAIN);
-            gone = self.missing_files_now(id, &h);
+            gone = look();
         }
         let whole = rq == RqState::Paused && !check_first && real_finished(&h, &stats);
-        let mut turned = if whole || !gone.is_empty() { TurnedUp::default() } else { self.turned_up(id, &h, &stats) };
-        if !whole && gone.is_empty() {
+        let mut turned = if whole { TurnedUp::default() } else { self.turned_up(id, &h, &stats) };
+        if !whole {
             // The list is not there after a card was pulled out, and it can be of a card that was already back.
             turned.look.extend(self.strange_files(id, &h, &stats));
             turned.check |= !turned.look.is_empty();
@@ -427,7 +437,7 @@ impl MaglevEngine {
         if !turned.theirs.is_empty() {
             // The check leaves a file with data and no right piece as it is, so all are judged together. Only a file that
             // is too long can't be checked: the question then names every file that may be somebody else's.
-            if longer_file_in(&folder, &included_files(&h)) {
+            if gone.is_empty() && longer_file_in(&folder, &included_files(&h)) {
                 turned.theirs.append(&mut turned.look);
             } else {
                 turned.look.append(&mut turned.theirs);
@@ -435,7 +445,7 @@ impl MaglevEngine {
             }
         }
         turned.check |= rq == RqState::Error || cut_off || check_first;
-        turned.check &= gone.is_empty() && turned.theirs.is_empty();
+        turned.check &= turned.theirs.is_empty();
         let had = if turned.check { files_with_data(&self.session_dir, id, &folder) } else { Vec::new() };
         if turned.check {
             // Files that held checked pieces before: with none left now, somebody has put another file there.
@@ -447,9 +457,14 @@ impl MaglevEngine {
                 .filter(|i| only.as_ref().is_none_or(|o| o.contains(i))).map(|i| i as u32));
             turned.look.sort_unstable();
             turned.look.dedup();
+            // There is nothing to ask about at a name that nothing has.
+            let absent = self.still_gone(id, &h, &turned.look);
+            turned.look.retain(|i| !absent.contains(i));
         }
         // A check gives every file the torrent's length, and a longer one would lose its end.
-        let longer = turned.check && longer_file_in(&folder, &included_files(&h));
+        // With files gone that question comes first. The check follows the answer, and `check_first` keeps the torrent stopped.
+        let reads = turned.check && gone.is_empty();
+        let longer = reads && longer_file_in(&folder, &included_files(&h));
         if let Some(why) = shut(&folder) {
             self.still_waits(id, why, None);
             return Ok(LetGo::Waits(why));
@@ -472,10 +487,7 @@ impl MaglevEngine {
                 m.closed_files = None;
                 m.stalled_since_ms = None;
                 m.health = None;
-                if !gone.is_empty() {
-                    m.health = Some(HEALTH_FILES_MISSING.to_string());
-                    grow_missing(m, &gone);
-                } else if !turned.theirs.is_empty() {
+                if !turned.theirs.is_empty() {
                     m.health = Some(HEALTH_FILES_MISMATCH.to_string());
                     m.mismatch.extend(turned.theirs.iter().copied());
                     m.mismatch.sort_unstable();
@@ -483,7 +495,7 @@ impl MaglevEngine {
                 } else if longer {
                     let e = longer_saved_file_error();
                     m.last_error = Some(ErrorInfo { code: e.code, message: e.message });
-                } else if turned.check {
+                } else if reads {
                     m.last_error = None;
                 }
                 if turned.check {
@@ -492,8 +504,13 @@ impl MaglevEngine {
                     add_to_gate(m, turned.look.iter().copied());
                     remember_had(m, had);
                 }
-                let before = m.tag_before.take();
-                m.health = m.health.take().or(before);
+                if gone.is_empty() {
+                    m.lost_files.clear();
+                    let before = m.tag_before.take();
+                    m.health = m.health.take().or(before);
+                } else {
+                    ask_about_lost(m, &gone);
+                }
                 if m.health.is_some() {
                     m.queued = false;
                     if m.paused_by.as_deref() == Some(HEALTH_STORAGE_UNAVAILABLE) {
@@ -501,7 +518,7 @@ impl MaglevEngine {
                     }
                 }
             });
-            if turned.check && !longer {
+            if reads && !longer {
                 self.read_in.lock().insert(id.to_string(), stay);
                 self.gate_looks.lock().remove(id);
                 reserved = Some(super::add::AdmissionGuard::new(self, id));
@@ -635,6 +652,14 @@ impl MaglevEngine {
             self.tick_soon().await;
         }
         held
+    }
+
+    /// The ones of `files` that the torrent downloads and that are not in its folder.
+    pub(super) fn still_gone(&self, id: &str, h: &Handle20, files: &[u32]) -> Vec<u32> {
+        let only = h.only_files();
+        let mut gone = gone_of(&self.session_dir, id, h.output_folder(), files);
+        gone.retain(|i| only.as_ref().is_none_or(|o| o.contains(&(*i as usize))));
+        gone
     }
 
     /// The files found gone at engine start, while the torrent still waits for the user's choice, or for its folder first.
@@ -860,6 +885,17 @@ impl MaglevEngine {
                 return Ok(room);
             }
         }
+        // Files that are still gone keep their question, and so does a torrent that isn't loaded, because nobody can look then.
+        if tag.is_empty() && self.meta.lock().get(&id).is_some_and(|m| m.health.as_deref() == Some(HEALTH_FILES_MISSING)) {
+            let gone = h.as_ref().map(|hh| self.missing_files_now(&id, hh));
+            if gone.as_ref().is_none_or(|gone| !gone.is_empty()) {
+                if let Some(gone) = gone {
+                    self.meta.lock().update(&id, |m| ask_about_lost(m, &gone));
+                    self.save_meta();
+                }
+                return Ok(Admitted::GO);
+            }
+        }
         let previous: Option<String> = self
             .meta
             .lock()
@@ -878,6 +914,10 @@ impl MaglevEngine {
                 if tag.is_empty() && before.as_deref() == Some(HEALTH_STORAGE_FULL) {
                     m.last_error = None;
                 }
+                if tag.is_empty() && before.as_deref() == Some(HEALTH_FILES_MISSING) {
+                    m.lost_files.clear();
+                    m.missing.clear();
+                }
                 // Keep trying (and any health change) starts the stall clock over.
                 m.stalled_since_ms = None;
                 before
@@ -887,19 +927,6 @@ impl MaglevEngine {
 
         if tag.is_empty() {
             match previous.as_deref() {
-                Some(HEALTH_FILES_MISSING) => {
-                    // The files_missing check runs before the torrent may resume: if files are still
-                    // gone the torrent stays stopped, now under the files_missing tag.
-                    if let Some(hh) = &h {
-                        let gone = self.missing_files_now(&id, hh);
-                        if !gone.is_empty() {
-                            self.meta.lock().update(&id, |m| {
-                                m.health = Some(HEALTH_FILES_MISSING.to_string());
-                                grow_missing(m, &gone);
-                            });
-                        }
-                    }
-                }
                 Some(HEALTH_NO_PEERS) => self.restart_lookup(&id),
                 Some(HEALTH_STORAGE_FULL) => {
                     if let Some(hh) = &h {

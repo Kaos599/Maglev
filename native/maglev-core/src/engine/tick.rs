@@ -101,7 +101,7 @@ impl MaglevEngine {
                     !fi.attrs.padding
                         && fi.len > 0
                         && only.as_ref().map(|o| o.contains(i)).unwrap_or(true)
-                        && (progress.is_empty()
+                        && ((progress.is_empty() && had_progress)
                             || progress.get(*i).copied().unwrap_or(0) > 0
                             || lost.contains(&(*i as u32)))
                         && !folder.join(&fi.relative_filename).exists()

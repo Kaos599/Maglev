@@ -690,10 +690,20 @@ impl MaglevEngine {
             let _ = self.run(OP_TIMEOUT, self.tick_soon());
             return Ok(LetGo::Goes);
         }
-        let mut lost = lost_of(&self.session_dir, id, &row);
+        let only = saved_selection(&self.session_dir, id);
+        let ticked = |i: &u32| only.as_ref().is_none_or(|o| o.contains(&(*i as usize)));
+        // A file that was still to be judged and is gone is asked about as gone.
+        let look_for_lost = || {
+            let mut lost = lost_of(&self.session_dir, id, &row);
+            lost.extend(gone_of(&self.session_dir, id, &folder, &row.gate).into_iter().filter(ticked));
+            lost.sort_unstable();
+            lost.dedup();
+            lost
+        };
+        let mut lost = look_for_lost();
         if !lost.is_empty() {
             std::thread::sleep(super::health::LOOK_AGAIN);
-            lost = lost_of(&self.session_dir, id, &row);
+            lost = look_for_lost();
         }
         let there = files_there(&self.session_dir, id, &folder);
         if let Some(why) = closed() {
@@ -705,8 +715,6 @@ impl MaglevEngine {
         }
         // Saved before the load, which can delete the record they come from. A file with nothing of the torrent in it is
         // Maglev's only when it knows it again.
-        let only = saved_selection(&self.session_dir, id);
-        let ticked = |i: &u32| only.as_ref().is_none_or(|o| o.contains(&(*i as usize)));
         let had: Vec<u32> = there.iter().filter(|f| f.had).map(|f| f.index).collect();
         let look: Vec<u32> = there.iter()
             .filter(|f| f.stamp.size > 0
@@ -718,7 +726,9 @@ impl MaglevEngine {
         self.gate_looks.lock().remove(id);
         self.meta.lock().update(id, |m| {
             super::gate::add_to_gate(m, look);
-            super::gate::remember_had(m, had);
+            super::gate::remember_had(m, had.into_iter().chain(lost.iter().copied()));
+            // A file that isn't there can't be judged. `had` knows it if this load fails.
+            m.gate.retain(|i| !lost.contains(i));
             // One that did not wait has no hold on its row. This keeps it stopped until its question is there.
             m.check_first = true;
         });
@@ -759,21 +769,15 @@ impl MaglevEngine {
             m.last_error = None;
             // What it said before the wait, or says now if it did not wait.
             let tag = m.tag_before.take().or_else(|| m.health.take().filter(|_| !waited));
-            if lost.is_empty() || matches!(tag.as_deref(), Some(HEALTH_FILES_MISMATCH | HEALTH_FILES_FOREIGN)) {
-                m.lost_files = lost;
-                m.health = tag;
-                m.check_first = true;
-                if m.health.is_some() && m.paused_by.as_deref() == Some(HEALTH_STORAGE_UNAVAILABLE) {
-                    m.paused_by = m.health.clone();
-                }
-            } else {
-                m.health = Some(HEALTH_FILES_MISSING.to_string());
-                grow_missing(m, &lost);
-                m.lost_files = lost;
-                m.queued = false;
-                if m.paused_by.as_deref() == Some(HEALTH_STORAGE_UNAVAILABLE) {
-                    m.paused_by = m.health.clone();
-                }
+            m.health = tag;
+            m.check_first = true;
+            if !lost.is_empty() {
+                ask_about_lost(m, &lost);
+                return;
+            }
+            m.lost_files.clear();
+            if m.health.is_some() && m.paused_by.as_deref() == Some(HEALTH_STORAGE_UNAVAILABLE) {
+                m.paused_by = m.health.clone();
             }
         });
         self.save_meta();
@@ -1611,6 +1615,7 @@ impl MaglevEngine {
                     }
                     m.health = None;
                     m.lost_files.clear();
+                    m.had.retain(|i| !indices.contains(i));
                     m.missing.clear();
                     release_for_download(m);
                 });
@@ -1785,6 +1790,10 @@ impl MaglevEngine {
                     }
                     self.forget_file_snapshot(&id);
                 }
+                // Files that were gone all along are asked about next.
+                let lost = self.meta.lock().get(&id).map(|m| m.lost_files.clone()).unwrap_or_default();
+                let mut lost = self.still_gone(&id, &h, &lost);
+                lost.retain(|i| !set.contains(&(*i as usize)));
                 self.meta.lock().update(&id, |m| {
                     m.health = None;
                     m.mismatch.clear();
@@ -1793,6 +1802,10 @@ impl MaglevEngine {
                     if m.paused_by.as_deref() == Some(HEALTH_FILES_MISMATCH) {
                         m.paused_by = None;
                         m.queued = true;
+                    }
+                    m.lost_files.clear();
+                    if !lost.is_empty() {
+                        ask_about_lost(m, &lost);
                     }
                 });
                 self.save_meta();
