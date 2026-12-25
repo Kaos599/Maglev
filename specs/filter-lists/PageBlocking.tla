@@ -37,10 +37,11 @@
    One race is left out. The on or off of a frame that isn't the top one, and
    of any request, is read from the page the view holds, and that moves on the
    UI thread, so a frame that asks at once can still be judged by the switch of
-   the page before. A new tab has no page before: there the page being loaded
-   counts already, and "noPageBlocks" shows what happens without that. So can a top page reached by a redirect WebView didn't report: any
-   frame can say it is the top one, so only an address that is known to be
-   loading counts. The model reads the switch at once and lets only the view's
+   the page before. So can a top page reached by a redirect WebView didn't
+   report: any frame can say it is the top one, so only an address that is
+   known to be loading counts. A new tab has no page before: there the page
+   being loaded counts already, and "noPageBlocks" shows what happens without
+   that. The model reads the switch at once and lets only the view's
    site lag ("shown"), to show that no frame's rules may depend on it. *)
 
 CONSTANT
