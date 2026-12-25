@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, StyleSheet, Text, View } from 'react-native';
+import { AccessibilityInfo, AppState, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import { maglevEngine, type DownloadOptions } from 'maglev-engine';
 import { passwordCopy as c } from '../../constants/passwordCopy';
@@ -106,6 +106,8 @@ export function SavedSignIn({ from, onPick }: {
     busy.current = true;
     setPicked(entryId);
     setLine(null);
+    // The row only changes its second line, which a screen reader doesn't read out, and the site can take a minute.
+    AccessibilityInfo.announceForAccessibility(c.download.signingIn);
     const said = await onPick(entryId);
     busy.current = false;
     if (!shown.current) return;
