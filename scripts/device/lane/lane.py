@@ -4221,6 +4221,7 @@ def one_link(title, href, word):
 def pages_and_apps(run):
     """Save as PDF, links that lead to an app, a video for another app, media a page hides"""
     for name, work in (('Save as PDF', page_as_pdf), ('Save as PDF, dark style', dark_style_as_pdf), ('Save as PDF, private', private_page_as_pdf),
+                       ('light page in a dark app', light_page_in_dark_app),
                        ('link to an app', link_to_an_app),
                        ('app that is not there', link_to_no_app), ('Open in another app', video_for_another_app), ('hidden media', hidden_media)):
         run.part(name, work)
@@ -4304,8 +4305,9 @@ def look_of_page(run):
     WebView can show a page dark at all: from 101 on (ALGORITHMIC_DARKENING)."""
     time.sleep(2)  # the page menu slides away
     look, version = page_tones(run.phone.raw_screen()), webview_in_use(run.phone)
-    if version and int(version.split('.')[0]) >= 101:
+    if run.phone.api >= 29 and version and int(version.split('.')[0]) >= 101:
         run.check(look[1] > 0.5, "the page is dark on screen in Maglev's dark theme", '%.3f light, %.3f dark' % look)
+        run.check(look[0] > 0.002, 'and its text is light, so it can be read', '%.3f light, %.3f dark' % look)
     return look
 
 
@@ -4425,6 +4427,23 @@ def dark_style_as_pdf(run):
     p.sh('input keyevent KEYCODE_BACK')
     p.wait(lambda: p.front() == PKG, 15, 'return to Maglev')
     has_its_look(run, look, 'with a dark style of its own, after going back')
+
+
+def light_page_in_dark_app(run):
+    """With Dark pages off nothing turns a page's text light, so what is behind a page without colours has to be light."""
+    p = run.phone
+    if not p.build_says("Opens Android's print screen."):
+        raise Skipped('this build has no Save as PDF, so it is older than this rule')
+    clean_start(p)
+    p.action('set_setting', {'key': 'browser.darkPages', 'value': False})
+    try:
+        p.open_page(letter_page(run, 'Lane plain letter'), 0)
+        time.sleep(3)
+        tones = page_tones(p.raw_screen())
+        picture(run, 't-light-page', "a page without colours in Maglev's dark theme, Dark pages off")
+        run.check(tones[0] > 0.7 and tones[1] > 0.002, 'with Dark pages off a page without colours is dark text on white', '%.3f light, %.3f dark' % tones)
+    finally:
+        p.action('set_setting', {'key': 'browser.darkPages', 'value': True})
 
 
 def private_page_as_pdf(run):
