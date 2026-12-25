@@ -3,7 +3,8 @@ import { ChipGroup } from '../components/settings/SettingsParts';
 import { PartsRow } from '../components/add/PartsRow';
 import { DownloadParts, partsDecidedByFile, useLinkDownloadPrefs } from '../utils/prefs/linkDownloads';
 import { Image, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useRouter } from 'expo-router';
+import { useLinkParams } from '../utils/useLinkParams';
 import * as Clipboard from 'expo-clipboard';
 import { consumeTrustedShare, getLinkHeaders, maglevEngine, infoHashToMagnet, isDownloadLink, isShareOpen, isTorrentSource, normalizeIncoming, sanitizeFileName, type SignInMode, type SignInUse, type UrlProbe } from 'maglev-engine';
 import { useTheme } from '../context/ThemeContext';
@@ -98,7 +99,7 @@ export default function AddDownloadScreen() {
   const { fontScale } = useWindowDimensions();
   const stackExt = Number.isFinite(fontScale) && fontScale >= STACK_EXT_FONT_SCALE;
   const router = useRouter();
-  const params = useLocalSearchParams<{ url?: string; source?: string; from?: string; private?: string }>();
+  const params = useLinkParams<{ url?: string; source?: string; from?: string; private?: string }>();
   const { downloads, probeUrl, probeStream, startDownload, showNotice, onMeteredNetwork, restartEngine } = useMaglevEngine();
   const { settings } = useSettings();
   // The browser adds `private=1` when it hands a video over from private browsing: Stats then stores no site for it.

@@ -15,6 +15,7 @@ import { shareBrowserRoute } from '../utils/browser/shareRoute';
 import { sharedDownloadRoute, stripShareMarker } from '../modules/maglev-engine/src/downloadLink';
 import { stripSignInParams } from '../utils/signIn';
 import { isSafeShareId } from '../utils/linkBatch';
+import { linkFromApp } from '../modules/maglev-engine/src/linkText';
 
 const ADD_ROUTE = '/add-torrent';
 
@@ -37,7 +38,9 @@ export function redirectSystemPath({ path, initial }: { path: string; initial: b
       const shared = takeStartLink();
       if (shared) return isRepickHandoff(shared) ? shared : redirectSystemPath({ path: shared, initial: false });
     }
-    const raw = (path ?? '').trim();
+    const given = (path ?? '').trim();
+    // A web link handed over as a link is one link, raw spaces and all ("...; filename=App.apk").
+    const raw = /\s/.test(given) ? linkFromApp(given) ?? given : given;
     // maglev://browser?url= opens that page in a new tab, through the link-tap refusals.
     const browser = browserIntentRoute(raw);
     // With the Browser tab on, it opens in that tab (tab bar stays); otherwise the /browser stack screen.

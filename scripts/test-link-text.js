@@ -1,0 +1,124 @@
+#!/usr/bin/env node
+// Links that hold raw spaces: what is one link and what is words (linkText.fixture.json, which LinkTextTest runs in Kotlin
+// too), and that every way in uses that rule. Such a link often holds an access key, so none may reach a search engine.
+// Needs Node 22.18+ (runs the TypeScript source directly via type stripping).
+
+process.removeAllListeners('warning');
+const fs = require('fs');
+const path = require('path');
+const root = path.join(__dirname, '..');
+const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
+
+let failed = 0;
+function check(name, cond, extra) {
+  if (cond) console.log(`  ok   ${name}`);
+  else {
+    failed++;
+    console.error(`  FAIL ${name}${extra === undefined ? '' : ` (${JSON.stringify(extra)})`}`);
+  }
+}
+
+/** Runs a file whose imports have no extension, with `stubs` for the ones that need the app around them. */
+function load(file, stubs) {
+  const ts = require('typescript');
+  const out = ts.transpileModule(read(file), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+  const mod = { exports: {} };
+  new Function('require', 'module', 'exports', out)((id) => {
+    if (id in stubs) return stubs[id];
+    const at = path.resolve(root, path.dirname(file), id);
+    return require(at.endsWith('.ts') ? at : `${at}.ts`);
+  }, mod, mod.exports);
+  return mod.exports;
+}
+
+async function main() {
+  const lt = await import('../modules/maglev-engine/src/linkText.ts');
+  const fixture = JSON.parse(read('modules/maglev-engine/src/linkText.fixture.json'));
+  const SIGNED = fixture.join[0].text;
+  const SIGNED_OUT = fixture.join[0].out;
+
+  console.log('the rule');
+  for (const v of fixture.join) {
+    check(`join: ${v.label}`, lt.joinLinks(v.text) === v.out, lt.joinLinks(v.text));
+    check(`join twice: ${v.label}`, lt.joinLinks(v.out) === v.out, lt.joinLinks(v.out));
+  }
+  for (const v of fixture.typed) check(`typed: ${v.label}`, lt.typedLink(v.text) === v.out, lt.typedLink(v.text));
+  for (const v of fixture.app) check(`from an app: ${v.label}`, lt.linkFromApp(v.text) === v.out, lt.linkFromApp(v.text));
+  for (const v of fixture.attachment) {
+    const got = lt.linkAttachment(v.url);
+    check(`attachment: ${v.label}`, (got !== null) === v.file && (got?.name ?? null) === v.name, got);
+  }
+  for (const v of fixture.expired) check(`expired: ${v.label}`, lt.isExpiredLink(v.url, fixture.now) === v.expired);
+
+  console.log('a link that travels through a route');
+  // expo-router reads the query (one decode) and useLocalSearchParams decodes the value again, so a link with an escape in
+  // it changed on the way: %2B in a signature became +, %20 a space. The route itself holds the link as it was sent. This
+  // runs the installed router, so an update that changes either half shows here.
+  {
+    const lib = (p) => require(path.join(root, 'node_modules', p));
+    const React = lib('react');
+    const { renderToString } = lib('react-dom/server');
+    const { getStateFromPath } = lib('expo-router/build/fork/getStateFromPath.js');
+    const { resolveHref } = lib('expo-router/build/link/href.js');
+    const { Route } = lib('expo-router/build/Route.js');
+    const { useLocalSearchParams } = lib('expo-router/build/hooks/useLocalSearchParams.js');
+    const { useRoute } = lib('expo-router/build/react-navigation/core/useRoute.js');
+    const { NavigationRouteContext } = lib('expo-router/build/react-navigation/core/NavigationProvider.js');
+    const { useLinkParams } = load('utils/useLinkParams.ts', { 'expo-router': { useRoute } });
+    const through = (href) => {
+      const route = getStateFromPath(resolveHref(href), { screens: { browser: 'browser' } }).routes[0];
+      const got = {};
+      const Screen = () => {
+        got.local = useLocalSearchParams().url;
+        got.link = useLinkParams().url;
+        return null;
+      };
+      const h = React.createElement;
+      renderToString(h(NavigationRouteContext.Provider, { value: route }, h(Route, { node: null, params: route.params }, h(Screen))));
+      return got;
+    };
+    for (const url of [SIGNED_OUT, 'https://x.test/a%20b?sig=ab%2Bc%3D&n=100%25', 'magnet:?xt=urn:btih:abc&dn=A%26B&tr=https%3A%2F%2Ft.test%2Fa%3Fkey%3D1%262']) {
+      const pushed = through({ pathname: '/browser', params: { url } });
+      const linked = through(`/browser?url=${encodeURIComponent(url)}`);
+      check(`useLinkParams keeps ${url.slice(0, 40)}`, pushed.link === url && linked.link === url, pushed.link);
+      check(`useLocalSearchParams would change ${url.slice(0, 40)}`, pushed.local !== url);
+    }
+  }
+  for (const f of ['app/browser.tsx', 'app/add-download.tsx', 'app/add-torrent.tsx', 'app/download-options.tsx', 'app/choose-videos.tsx']) {
+    check(`${f} reads its link with useLinkParams`, /useLinkParams</.test(read(f)) && !/useLocalSearchParams/.test(read(f)));
+  }
+
+  console.log('handed over by another app');
+  {
+    const { redirectSystemPath } = load('app/+native-intent.tsx', {
+      '../utils/shareHandoff': { isRepickHandoff: () => false, takeStartLink: () => null },
+      '../modules/maglev-engine/src/MaglevSettingsStore': { settingsStore: { getSettings: () => ({ onboarded: true }) } },
+      '../components/tabs/tabPrefs': { visibleTabs: () => [] },
+      '../components/tabs/tabPrefsStore': { getTabPrefs: () => ({}) },
+      '../utils/signIn': { stripSignInParams: (p) => p },
+      '../utils/linkBatch': { isSafeShareId: () => true },
+    });
+    const go = (p) => redirectSystemPath({ path: p, initial: false });
+    const url = (route) => new URL(route, 'file:').searchParams.get('url');
+    check('a link with a raw space opens Add a link whole', go(SIGNED).startsWith('/add-download?') && url(go(SIGNED)) === SIGNED_OUT, go(SIGNED));
+    check('a link with no space is not touched', url(go(SIGNED_OUT)) === SIGNED_OUT);
+    check('a .torrent link with a raw space opens Add torrent', go('https://x.test/my file.torrent') === '/add-torrent?source=https%3A%2F%2Fx.test%2Fmy%2520file.torrent&from=share', go('https://x.test/my file.torrent'));
+    for (const sent of [SIGNED, SIGNED_OUT]) {
+      const route = go(`maglev://browser?url=${encodeURIComponent(sent)}`);
+      check('the browser route opens the link whole', route.startsWith('/browser?') && url(route) === SIGNED_OUT, route);
+    }
+    const quote = "https://x.test/it's.zip?a=%27";
+    check('the browser route does not touch a quote', url(go(`maglev://browser?url=${encodeURIComponent(quote)}`)) === quote);
+  }
+
+  if (failed) {
+    console.error(`${failed} failed`);
+    process.exit(1);
+  }
+  console.log('link text: all good');
+}
+
+main().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

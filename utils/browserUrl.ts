@@ -2,6 +2,7 @@
  * Pure helpers for the browser screens. No React, no native modules,
  * so scripts/test-browser-ui.js runs them directly.
  */
+import { linkFromApp } from '../modules/maglev-engine/src/linkText.ts';
 
 export type SearchEngine = 'duckduckgo' | 'google' | 'bing' | 'brave';
 export const SEARCH_ENGINES: readonly SearchEngine[] = ['duckduckgo', 'google', 'bing', 'brave'];
@@ -239,6 +240,8 @@ export function browserIntentRoute(path: string, now: number = Date.now()): stri
     break;
   }
   url = url.trim();
+  // The whole value is the link, so a raw space in it is part of the link and never the start of a search.
+  if (/\s/.test(url)) url = linkFromApp(url) ?? '';
   if (!/^https?:\/\/[^\s/?#]+\S*$/i.test(url)) return '/browser';
   // source=link: the page did not come from the address bar, so the view applies the link-tap refusals.
   // open=<ms>: a fresh nonce per deep link, so the same page shared twice loads twice (app/browser.tsx).

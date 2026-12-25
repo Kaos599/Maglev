@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, Image, StyleSheet, Text, View } from 'react-native';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { useRouter } from 'expo-router';
+import { useLinkParams } from '../utils/useLinkParams';
 import { maglevEngine, type SignInMode, type VideoQueue } from 'maglev-engine';
 import { useTheme } from '../context/ThemeContext';
 import { ThemeColors, radius, spacing, touch, type } from '../constants/theme';
@@ -35,7 +36,7 @@ const QUALITY_OPTIONS = PLAYLIST_QUALITIES.map((q) => ({ value: q, label: C.qual
  * ones to the queue in Kotlin and moves to `?queue=<id>`, which shows the queue's progress and, once it ends, its results.
  */
 export default function ChooseVideosScreen() {
-  const params = useLocalSearchParams<{ url?: string; queue?: string }>();
+  const params = useLinkParams<{ url?: string; queue?: string }>();
   const router = useRouter();
   const close = useCallback(() => {
     if (router.canGoBack()) router.back();
