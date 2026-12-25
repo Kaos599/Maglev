@@ -16,6 +16,10 @@ appId: com.maglev
       visible: "Allow access to all files"
     commands:
       - tapOn: "Open settings"
+      # Maglev's page has a picture of the same row. A tap on it would only open Android's page again.
+      - extendedWaitUntil:
+          notVisible: "Open settings"
+          timeout: 10000
       - tapOn: "Allow access to manage all files"
       - back
 - extendedWaitUntil:

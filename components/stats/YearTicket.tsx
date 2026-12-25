@@ -15,7 +15,8 @@ import { PressableScale } from '../ui/PressableScale';
 import { PixelIcon } from '../PixelIcon';
 import { Card, SecHead, type SectionProps, useStatsStyles } from './cards';
 import { frameD, rectD, spriteD, SPRITES } from './pixels';
-import { MARK_BODY, MARK_CYAN, MARK_LIME, MARK_LINES, MARK_RAILS } from '../brand/markPaths';
+import { AppIcon } from '../brand/AppIcon';
+import { MARK_BODY, MARK_CYAN, MARK_LIME, MARK_RAILS } from '../brand/markPaths';
 import { getStatsStore } from '../../utils/stats';
 import { asSliceRange, type Slice } from '../../utils/stats/slice';
 import {
@@ -225,22 +226,6 @@ function CardScene({ height, k }: { height: number; k: number }) {
   );
 }
 
-/** The app icon: the mark with its speed lines on the teal tile. */
-function Tile({ size }: { size: number }) {
-  // The mark fills 20 of the tile's 26 units across, centred.
-  const s = 20 / 107;
-  return (
-    <Svg width={size} height={size} viewBox="0 0 26 26">
-      <Rect width={26} height={26} rx={6} fill={K.tile} />
-      <G transform={`translate(3 ${13 - (44 * s) / 2}) scale(${s}) translate(${-MARK_X0} ${-MARK_Y0})`}>
-        <Path d={MARK_LINES} fill={MARK_CYAN} />
-        <Path d={MARK_BODY} fill={MARK_LIME} fillRule="evenodd" />
-        <Path d={MARK_RAILS} fill={MARK_CYAN} />
-      </G>
-    </Svg>
-  );
-}
-
 /** What a screen reader says for the whole card. */
 const cardLabel = (l: TicketLines): string =>
   [
@@ -329,7 +314,7 @@ export function ShareCard({ lines, width, viewRef }: { lines: TicketLines; width
         {sceneH > 0 ? <CardScene height={sceneH} k={k} /> : null}
       </View>
       <View style={st.foot}>
-        <Tile size={26 * k} />
+        <AppIcon size={26 * k} />
         <Text allowFontScaling={false} style={st.word}>MAGLEV</Text>
         <Text allowFontScaling={false} style={st.tag}>{C.year.tagline}</Text>
       </View>

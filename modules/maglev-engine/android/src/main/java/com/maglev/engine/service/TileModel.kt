@@ -21,7 +21,7 @@ data class TileModel(val state: TileUiState, val subtitle: String, val tapAction
                 }
                 return TileModel(TileUiState.ACTIVE, subtitle, TileTap.PAUSE_ALL)
             }
-            val paused = s.pausedByUser + s.pausedByRules + s.pausedBySchedule
+            val paused = s.pausedByUser + s.pausedByRules + s.pausedBySchedule + s.waitingForCard
             // Rows added with Add to queue start in the app only, so the tile opens it instead of offering Resume all.
             if (paused == 0 && s.notStarted > 0) return TileModel(TileUiState.INACTIVE, "${s.notStarted} not started", TileTap.OPEN_APP)
             if (paused == 0) return TileModel(TileUiState.INACTIVE, "No transfers", TileTap.OPEN_APP)
@@ -36,6 +36,7 @@ data class TileModel(val state: TileUiState, val subtitle: String, val tapAction
                     else -> "Waiting for Wi-Fi"
                 }
                 s.pausedByUser == 0 && s.pausedBySchedule > 0 -> "Scheduled pause"
+                s.pausedByUser == 0 -> "SD card removed"
                 else -> "Paused"
             }
             return TileModel(TileUiState.INACTIVE, subtitle, TileTap.RESUME_ALL)

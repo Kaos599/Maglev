@@ -15,6 +15,10 @@ use crate::priority::FilePriorityEntry;
 use crate::timing::Timing;
 use crate::types::ErrorInfo;
 
+fn is_zero(n: &i64) -> bool {
+    *n == 0
+}
+
 pub const META_FILE: &str = "maglev_meta.json";
 
 /// The end of the name of a note about a removal the file doesn't have yet (`MetaStore::settle_removed`). librqbit's own
@@ -112,6 +116,13 @@ pub struct TorrentMeta {
     /// on, across restarts: a file that has turned up or changed by then is asked about before anything is written.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub closed_files: Option<std::collections::BTreeMap<u32, crate::file_health::FileStamp>>,
+    /// When `closed_files` was taken.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub closed_at_ms: i64,
+    /// The folder is open again and the files are being read, which decides what is asked. Until that has ended with the
+    /// folder open all the way, nothing is started and no file is judged.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub check_first: bool,
     /// The torrent's name, for its row while Android refuses its files and it can't be loaded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub saved_name: Option<String>,

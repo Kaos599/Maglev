@@ -6,7 +6,7 @@ import { ThemeColors, motion, spacing, type } from '../../constants/theme';
 import { MIN_PINNED_HEIGHT } from '../ui/Screen';
 
 export interface StepLayoutProps {
-  /** Illustration slot (brand mark or icon tile). */
+  /** Illustration slot (brand mark, icon tile or a picture as wide as the text). */
   hero: React.ReactNode;
   title: string;
   body: string;
@@ -62,7 +62,9 @@ export function StepLayout({ hero, title, body, detail, extra, actions }: StepLa
     <View style={styles.fill}>
     <ScrollView style={styles.fill} contentContainerStyle={styles.wrap}>
       <View style={styles.main}>
-        <Chunk delay={0}>
+        {/* The main column centres its children, so these wrappers must take the full width themselves: otherwise they
+            shrink to their content, and a card or rows inside that stretch collapse to a sliver. */}
+        <Chunk delay={0} style={styles.wide}>
           <View style={styles.hero}>{hero}</View>
         </Chunk>
         <Chunk delay={70}>
@@ -72,9 +74,7 @@ export function StepLayout({ hero, title, body, detail, extra, actions }: StepLa
           <Text style={styles.body}>{body}</Text>
           {detail ? <Text style={styles.detail}>{detail}</Text> : null}
         </Chunk>
-        {/* The main column centres its children, so this wrapper must take the full width itself:
-            otherwise it shrinks to its content and rows inside that stretch collapse to a sliver. */}
-        {extra ? <Chunk delay={140} style={styles.extra}>{extra}</Chunk> : null}
+        {extra ? <Chunk delay={140} style={styles.wide}>{extra}</Chunk> : null}
       </View>
       {pinned ? null : buttons}
     </ScrollView>
@@ -89,7 +89,7 @@ const makeStyles = (c: ThemeColors) =>
     wrap: { flexGrow: 1, justifyContent: 'space-between', paddingHorizontal: spacing.xxl, paddingBottom: spacing.xxl },
     main: { flexGrow: 1, justifyContent: 'center', alignItems: 'center' },
     hero: { alignItems: 'center', justifyContent: 'center', marginBottom: spacing.xxl },
-    extra: { alignSelf: 'stretch' },
+    wide: { alignSelf: 'stretch' },
     title: { ...type.bodyStrong, fontSize: type.size.xxl, lineHeight: 28, color: c.text, textAlign: 'center' },
     body: {
       ...type.body,

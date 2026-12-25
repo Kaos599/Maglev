@@ -3,6 +3,42 @@
 use super::*;
 use super::control::Admitted;
 
+/// Before a second look at files that seem gone.
+pub(super) const LOOK_AGAIN: Duration = if cfg!(test) { Duration::ZERO } else { Duration::from_secs(1) };
+
+/// What became of a torrent that waits for its folder when it was asked to go on.
+pub(super) enum LetGo {
+    Waits(Shut),
+    /// The folder is open, but its files can't be judged this moment. Asked again soon.
+    NotYet,
+    Goes,
+}
+
+/// The unfinished files that changed or turned up while the folder was closed.
+#[derive(Default)]
+struct TurnedUp {
+    /// Not Maglev's, whatever a check says.
+    theirs: Vec<u32>,
+    /// Asked about if a check finds nothing of the torrent in them.
+    look: Vec<u32>,
+    /// What is held is only known after a check.
+    check: bool,
+}
+
+/// The files a torrent downloads, by path and length.
+pub(super) fn included_files(h: &Handle20) -> Vec<(String, u64)> {
+    let only = h.only_files();
+    h.with_metadata(|md| {
+        md.file_infos
+            .iter()
+            .enumerate()
+            .filter(|(i, fi)| !fi.attrs.padding && only.as_ref().is_none_or(|o| o.contains(i)))
+            .map(|(_, fi)| (fi.relative_filename.to_string_lossy().into_owned(), fi.len))
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
 impl MaglevEngine {
     // ---- health: files, storage, no peers ----------------------------
 
@@ -122,41 +158,189 @@ impl MaglevEngine {
     }
 
     /// Remembers which files are there as a torrent's folder closes. The first look counts: later ones would take in what
-    /// turned up meanwhile.
+    /// turned up meanwhile. Nothing is noted with the card out, or a list with no file in it would make every file of the
+    /// torrent look new when the card is back.
     pub(super) fn note_closed_files(&self, id: &str, h: &Handle20) {
         if self.meta.lock().get(id).is_none_or(|m| m.closed_files.is_some() || !waits_for_storage(m)) {
             return;
         }
+        let stay = crate::folder_access::stay_of(h.output_folder());
         let stamps = self.collect_file_stamps(h);
+        if crate::http_dl::rules::card_is_out(h.output_folder()) || crate::folder_access::stay_of(h.output_folder()) != stay {
+            return;
+        }
         self.meta.lock().update(id, |m| {
-            if waits_for_storage(m) {
-                m.closed_files.get_or_insert(stamps);
+            if waits_for_storage(m) && m.closed_files.is_none() {
+                m.closed_files = Some(stamps);
+                m.closed_at_ms = now_ms();
             }
         });
         self.save_meta();
     }
 
-    /// The unfinished files that another app has changed or put at their names since the folder closed.
-    fn turned_up(&self, id: &str, h: &Handle20) -> Vec<u32> {
-        let Some(before) = self.meta.lock().get(id).and_then(|m| m.closed_files.clone()) else { return Vec::new() };
-        let progress = h.stats().file_progress;
+    /// Compares an unfinished torrent's files with those noted as its folder closed. Reads files, so no lock may be held.
+    fn turned_up(&self, id: &str, h: &Handle20, stats: &TorrentStats) -> TurnedUp {
+        let mut found = TurnedUp::default();
+        let Some((before, closed_at)) = self.meta.lock().get(id).and_then(|m| Some((m.closed_files.clone()?, m.closed_at_ms))) else {
+            return found;
+        };
+        // Empty after an error and during a check: nobody can say then what is held.
+        let known = !stats.file_progress.is_empty();
         let folder = h.output_folder().to_path_buf();
-        let files: Vec<(u64, std::path::PathBuf)> = h
+        let files: Vec<(u64, PathBuf)> = h
             .with_metadata(|md| md.file_infos.iter().map(|fi| (fi.len, folder.join(&fi.relative_filename))).collect())
             .unwrap_or_default();
-        self.collect_file_stamps(h)
-            .into_iter()
-            .filter(|(i, now)| {
-                let Some((len, path)) = files.get(*i as usize) else { return false };
-                let held = progress.get(*i as usize).copied().unwrap_or(0);
-                match before.get(i) {
-                    Some(then) => then != now && held < *len,
-                    // A file with bytes of ours that could not be seen while the folder was closed is ours.
-                    None => held == 0 && now.size > 0 && !crate::types::file_is_blank(path),
+        for (i, now) in self.collect_file_stamps(h) {
+            let Some((len, path)) = files.get(i as usize) else { continue };
+            let held = stats.file_progress.get(i as usize).copied().unwrap_or(0);
+            let then = before.get(&i);
+            if then == Some(&now) || now.size == 0 || (known && held >= *len) || (then.is_none() && held > 0) {
+                continue;
+            }
+            if known && held == 0 && now.size != *len {
+                // Maglev gives its files their full length, so this is somebody else's, and a check would lengthen it.
+                if !crate::types::file_is_blank(path) {
+                    found.theirs.push(i);
                 }
-            })
-            .map(|(i, _)| i)
-            .collect()
+                continue;
+            }
+            found.check = true;
+            // A file of the full length that was written before the folder closed is Maglev's own, unseen while it was closed.
+            if then.is_some() || now.size != *len || now.mtime_ms >= closed_at {
+                found.look.push(i);
+            }
+        }
+        found
+    }
+
+    /// The torrent's folder is still closed. Asked every few seconds, so it is saved only when it is news.
+    pub(super) fn still_waits(&self, id: &str, why: Shut, h: Option<&Handle20>) {
+        let access = why == Shut::Access;
+        let news = self.meta.lock().update(id, |m| waits_for_storage(m) && std::mem::replace(&mut m.access_off, access) != access);
+        if news == Some(true) {
+            self.save_meta();
+        }
+        if let Some(h) = h {
+            self.note_closed_files(id, h);
+        }
+    }
+
+    /// Lets go of a torrent that waits for its folder, in the session or outside it, if the folder is really open. Its
+    /// files are looked at without a lock, and what was seen counts only if the folder was open the whole time. Where that
+    /// isn't enough to tell whose a file is, everything is read again first and the gate decides (`run_gates`).
+    pub(super) fn let_go(self: &Arc<Self>, id: &str, hash: Id20) -> Result<LetGo, EngineError> {
+        self.reject_if_in_a_move(id)?;
+        if self.must_go_back_first(id) {
+            return Ok(LetGo::NotYet);
+        }
+        let outside = self.session.deferred_folders().into_iter().find(|(key, _)| key == id).map(|(_, folder)| folder);
+        let Some(h) = self.find(hash).filter(|_| outside.is_none()) else {
+            return self.go_on_held(id, hash, outside);
+        };
+        let folder = h.output_folder().to_path_buf();
+        let stay = crate::folder_access::stay_of(&folder);
+        if let Some(why) = shut(&folder) {
+            self.still_waits(id, why, Some(&h));
+            return Ok(LetGo::Waits(why));
+        }
+        let (check_first, noted) = self.meta.lock().get(id).map(|m| (m.check_first, m.closed_files.is_some())).unwrap_or_default();
+        if (check_first || noted) && matches!(rq_state(&h.stats()), RqState::Initializing { .. }) {
+            // A short check has ended by then, and nothing else waits for it.
+            let _ = self.run(Duration::from_secs(2), h.wait_until_initialized());
+        }
+        let stats = h.stats();
+        let rq = rq_state(&stats);
+        let stopped = matches!(rq, RqState::Paused | RqState::Error);
+        if !stopped && (check_first || noted) {
+            // Being checked, or not stopped yet: asked about again soon.
+            return Ok(LetGo::NotYet);
+        }
+        let mut gone = self.missing_files_now(id, &h);
+        if !gone.is_empty() {
+            // While Android takes a card away its folder can be there for a moment with nothing in it.
+            std::thread::sleep(LOOK_AGAIN);
+            gone = self.missing_files_now(id, &h);
+        }
+        let whole = rq == RqState::Paused && !check_first && real_finished(&h, &stats);
+        let mut turned = if whole || !gone.is_empty() { TurnedUp::default() } else { self.turned_up(id, &h, &stats) };
+        turned.check |= rq == RqState::Error || check_first;
+        turned.check &= gone.is_empty() && turned.theirs.is_empty();
+        if turned.check {
+            // Files that held checked pieces before: with none left now, somebody has put another file there.
+            let only = h.only_files();
+            turned.look.extend(files_with_data(&self.session_dir, id, &folder).into_iter()
+                .filter(|i| only.as_ref().is_none_or(|o| o.contains(&(*i as usize)))));
+            // A ticked file that Maglev never took is asked about too. The storage writes nothing to it meanwhile.
+            turned.look.extend(self.not_ours(id, &h).into_iter()
+                .filter(|i| only.as_ref().is_none_or(|o| o.contains(i))).map(|i| i as u32));
+            turned.look.sort_unstable();
+            turned.look.dedup();
+        }
+        // A check gives every file the torrent's length, and a longer one would lose its end.
+        let longer = turned.check && longer_file_in(&folder, &included_files(&h));
+        if let Some(why) = shut(&folder) {
+            self.still_waits(id, why, None);
+            return Ok(LetGo::Waits(why));
+        }
+        if crate::folder_access::stay_of(&folder) != stay {
+            return Ok(LetGo::NotYet);
+        }
+        // Keeps the planner, a recheck and a removal away until the check runs.
+        let mut reserved = None;
+        {
+            let _tick = self.run(OP_TIMEOUT, self.tick_lock.lock())?;
+            self.reject_if_moving(id)?;
+            let mut meta = self.meta.lock();
+            if self.admitting.lock().contains_key(id) || !self.owns_handle(&h) || !meta.get(id).is_some_and(waits_for_storage) {
+                return Ok(LetGo::NotYet);
+            }
+            meta.update(id, |m| {
+                m.access_off = false;
+                m.closed_files = None;
+                m.stalled_since_ms = None;
+                m.health = None;
+                if !gone.is_empty() {
+                    m.health = Some(HEALTH_FILES_MISSING.to_string());
+                    grow_missing(m, &gone);
+                } else if !turned.theirs.is_empty() {
+                    m.health = Some(HEALTH_FILES_MISMATCH.to_string());
+                    m.mismatch = turned.theirs.clone();
+                } else if longer {
+                    let e = super::control::longer_saved_file_error();
+                    m.last_error = Some(ErrorInfo { code: e.code, message: e.message });
+                } else if turned.check {
+                    m.last_error = None;
+                    m.check_first = true;
+                    m.gate = turned.look.clone();
+                }
+                if m.health.is_some() {
+                    m.queued = false;
+                    if m.paused_by.as_deref() == Some(HEALTH_STORAGE_UNAVAILABLE) {
+                        m.paused_by = m.health.clone();
+                    }
+                }
+            });
+            if turned.check && !longer {
+                self.read_in.lock().insert(id.to_string(), stay);
+                self.gate_looks.lock().remove(id);
+                reserved = Some(super::add::AdmissionGuard::new(self, id));
+            }
+        }
+        if reserved.is_some() {
+            if let Err(e) = self.run(OP_TIMEOUT, async { self.session.check_again(&h) })? {
+                let (code, message) = classify_runtime_error(&format!("{e:#}"));
+                warn!("could not check {id} again: {e:#}");
+                let why = shut(&folder);
+                self.meta.lock().update(id, |m| match why {
+                    Some(why) => hold_for_storage(m, why),
+                    None => m.last_error = Some(ErrorInfo { code, message }),
+                });
+            }
+        }
+        drop(reserved);
+        self.save_meta();
+        let _ = self.run(OP_TIMEOUT, self.tick_soon());
+        Ok(LetGo::Goes)
     }
 
     /// Recheck must still own the handle when it publishes these stamps.
@@ -269,12 +453,12 @@ impl MaglevEngine {
         held
     }
 
-    /// The files found gone at engine start, while the torrent still waits for the user's choice.
+    /// The files found gone at engine start, while the torrent still waits for the user's choice, or for its folder first.
     pub(super) fn lost_files(&self, id: &str) -> Vec<u32> {
         self.meta
             .lock()
             .get(id)
-            .filter(|m| m.health.as_deref() == Some(HEALTH_FILES_MISSING))
+            .filter(|m| m.health.as_deref() == Some(HEALTH_FILES_MISSING) || waits_for_storage(m))
             .map(|m| m.lost_files.clone())
             .unwrap_or_default()
     }
@@ -443,6 +627,9 @@ impl MaglevEngine {
     /// another clear lands between its reading and this call.
     pub fn set_health(self: &Arc<Self>, id: &str, tag: &str) -> Result<Admitted, EngineError> {
         let (id, hash) = Self::parse_id(id)?;
+        if tag.trim().is_empty() && self.meta.lock().get(&id).is_some_and(waits_for_storage) {
+            return self.let_go(&id, hash).map(|_| Admitted::GO);
+        }
         // A moving torrent is paused by the move and its files are being copied. Clearing a full disk
         // here would restart it in the middle of the copy (the copy frees space on the source).
         self.reject_if_moving(&id)?;
@@ -467,12 +654,6 @@ impl MaglevEngine {
             None
         };
         let h = self.find(hash);
-        if tag.is_empty() && h.is_none() && self.meta.lock().get(&id).is_some_and(waits_for_storage) {
-            drop(clear_lock);
-            self.go_on_held(&id, hash)?;
-            let _ = self.run(OP_TIMEOUT, self.tick_soon());
-            return Ok(Admitted::GO);
-        }
         let admission = (tag.is_empty() || tag == HEALTH_STORAGE_FULL).then(|| self.downloads.admission());
         let clearing_full = {
             let mut meta = self.meta.lock();
@@ -495,59 +676,17 @@ impl MaglevEngine {
                 return Ok(room);
             }
         }
-        // The card can be back, or the person can have opened the folder, and Android still refuses new files in it: the
-        // torrent goes on waiting, for that.
-        let waited = self.meta.lock().get(&id).is_some_and(|m| m.health.as_deref() == Some(HEALTH_STORAGE_UNAVAILABLE));
-        if tag.is_empty() && waited && h.as_ref().is_some_and(|hh| crate::folder_access::must_wait(hh.output_folder())) {
-            // Asked every few seconds while it waits: saved only when it is news.
-            if self.meta.lock().update(&id, |m| !std::mem::replace(&mut m.access_off, true)) == Some(true) {
-                self.save_meta();
-            }
-            if let Some(hh) = &h {
-                self.note_closed_files(&id, hh);
-            }
-            return Ok(Admitted::GO);
-        }
-        // Files that turned up meanwhile are asked about like those a new torrent finds, before the first write.
-        if let Some(hh) = h.as_ref().filter(|_| tag.is_empty() && waited) {
-            // Which files hold bytes of this torrent is known once it has been checked. With many files that takes longer
-            // than this, and then it is asked about again soon.
-            if matches!(rq_state(&hh.stats()), RqState::Initializing { .. })
-                && self.meta.lock().get(&id).is_some_and(|m| m.closed_files.is_some())
-                && self.run(Duration::from_secs(5), hh.wait_until_initialized()).is_err()
-            {
-                return Ok(Admitted::GO);
-            }
-            let turned = self.turned_up(&id, hh);
-            if !turned.is_empty() {
-                self.meta.lock().update(&id, |m| {
-                    m.health = Some(HEALTH_FILES_MISMATCH.to_string());
-                    m.mismatch = turned;
-                    m.access_off = false;
-                    m.closed_files = None;
-                    m.queued = false;
-                    if m.paused_by.as_deref() == Some(HEALTH_STORAGE_UNAVAILABLE) {
-                        m.paused_by = None;
-                    }
-                });
-                self.save_meta();
-                drop(admission);
-                drop(clear_lock);
-                if rq_state(&hh.stats()) == RqState::Error {
-                    // A refused write has stopped it, and an answer needs it stopped without an error. A check does that
-                    // and writes nothing.
-                    self.run(DELETE_TIMEOUT, self.recheck_async(&id, hash, hh, None, None, false))??;
-                }
-                let _ = self.run(OP_TIMEOUT, self.tick_soon());
-                return Ok(Admitted::GO);
-            }
-        }
         let previous: Option<String> = self
             .meta
             .lock()
             .update(&id, |m| {
                 m.access_off = false;
-                m.closed_files = None;
+                // Android says twice that a card goes, and the first look at the files counts.
+                if tag != HEALTH_STORAGE_UNAVAILABLE {
+                    m.closed_files = None;
+                } else if !waits_for_storage(m) {
+                    forget_closed(m);
+                }
                 let before = m.health.take();
                 m.health = if tag.is_empty() { None } else { Some(tag.to_string()) };
                 // The room is back: whatever error the hold sat on must not keep the planner off the torrent now,
@@ -564,7 +703,7 @@ impl MaglevEngine {
 
         if tag.is_empty() {
             match previous.as_deref() {
-                Some(HEALTH_FILES_MISSING) | Some(HEALTH_STORAGE_UNAVAILABLE) => {
+                Some(HEALTH_FILES_MISSING) => {
                     // The files_missing check runs before the torrent may resume: if files are still
                     // gone the torrent stays stopped, now under the files_missing tag.
                     if let Some(hh) = &h {
@@ -574,9 +713,6 @@ impl MaglevEngine {
                                 m.health = Some(HEALTH_FILES_MISSING.to_string());
                                 grow_missing(m, &gone);
                             });
-                        } else if previous.as_deref() == Some(HEALTH_STORAGE_UNAVAILABLE) {
-                            // A write that Android refused has stopped it in librqbit too.
-                            self.restart_after_disk_full(&id, hh)?;
                         }
                     }
                 }
@@ -587,10 +723,6 @@ impl MaglevEngine {
                     }
                 }
                 _ => {}
-            }
-        } else if tag == HEALTH_STORAGE_UNAVAILABLE {
-            if let Some(hh) = &h {
-                self.note_closed_files(&id, hh);
             }
         } else if tag == HEALTH_NO_PEERS {
             if let Some(t) = self.pending_tasks.lock().remove(&id) {
@@ -605,6 +737,10 @@ impl MaglevEngine {
         } else {
             // Applying a hold must not fill any slot it frees.
             self.run(OP_TIMEOUT, self.enforce_transfer_holds())?;
+            // Only now, stopped, does it change no file of its own any more.
+            if let Some(hh) = h.as_ref().filter(|_| tag == HEALTH_STORAGE_UNAVAILABLE) {
+                self.note_closed_files(&id, hh);
+            }
         }
         Ok(Admitted::GO)
     }

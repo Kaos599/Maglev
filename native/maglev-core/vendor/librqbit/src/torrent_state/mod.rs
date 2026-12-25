@@ -487,6 +487,23 @@ impl ManagedTorrent {
         g.state = ManagedTorrentState::Error(error)
     }
 
+    /// Puts the torrent where a write that failed leaves it. Only for tests of the engine.
+    #[doc(hidden)]
+    pub fn stop_with_error_for_test(&self) {
+        self.stop_with_error(anyhow::anyhow!("a write failed"));
+    }
+
+    /// What was checked before no longer counts: the next start reads every piece again.
+    pub(crate) fn forget_checked(&self) -> anyhow::Result<()> {
+        let mut g = self.locked.write();
+        match &g.state {
+            ManagedTorrentState::Paused(_) => g.state = ManagedTorrentState::Error(anyhow::anyhow!("to be checked again")),
+            ManagedTorrentState::Error(_) => {}
+            _ => bail!("only a stopped torrent can be checked again"),
+        }
+        Ok(())
+    }
+
     /// peer_rx: the peer stream. If start_paused=false, must be set.
     /// start_paused: if set, the torrent will initialize (check file integrity), but will not start
     pub(crate) fn start(

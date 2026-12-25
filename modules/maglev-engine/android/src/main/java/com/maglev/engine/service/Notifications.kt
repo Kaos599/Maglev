@@ -43,6 +43,8 @@ data class TransferSummary(
     val ruleReason: String? = null,
     /** Torrents paused by the schedule (not counted in [pausedByRules], so they never keep the service alive). */
     val pausedBySchedule: Int = 0,
+    /** Waiting for a card that is out. Not counted in [pausedByRules]: Android tells when it is back ([com.maglev.engine.CardReceiver]). */
+    val waitingForCard: Int = 0,
     /** "HH:MM" when the schedule next changes, for the scheduled-pause notification. */
     val scheduleResumeAt: String? = null,
     /** A player was fed stream bytes in the last 60 s. Counts as real work. */

@@ -408,6 +408,21 @@ impl MaglevEngine {
         // A torrent downloading that Boost may help (not private): Kotlin keeps mobile data up for it.
         let mut boost_wanted = false;
 
+        // Why the folder of a torrent stopped by an error is closed. Asks the drive, so before the metadata lock.
+        let closed: HashMap<String, Shut> = handles
+            .iter()
+            .filter_map(|h| {
+                let stats = h.stats();
+                let why = if is_access_stop(&stats, h.output_folder()) {
+                    Shut::Access
+                } else if rq_state(&stats) == RqState::Error && crate::http_dl::rules::card_is_out(h.output_folder()) {
+                    Shut::Card
+                } else {
+                    return None;
+                };
+                Some((h.info_hash().as_string(), why))
+            })
+            .collect();
         {
             let mut meta = self.meta.lock();
             for h in &handles {
@@ -475,13 +490,10 @@ impl MaglevEngine {
                     m.paused_by = Some(HEALTH_STORAGE_FULL.to_string());
                     m.queued = false;
                 }
-                // The same for a folder that Android closed while the torrent ran.
-                if m.health.is_none() && is_access_stop(&stats, h.output_folder()) {
-                    hold_for_access(m);
-                }
-                // And for a card that was pulled out, whatever the write that failed said.
-                if m.health.is_none() && rq == RqState::Error && crate::http_dl::rules::card_is_out(h.output_folder()) {
-                    hold_for_storage(m, Shut::Card);
+                // The same for a folder that Android closed while the torrent ran, and for a card that was pulled out,
+                // whatever the write that failed said.
+                if let Some(why) = closed.get(&id).filter(|_| m.health.is_none()) {
+                    hold_for_storage(m, *why);
                 }
                 let asks = super::move_on::waits_for_answer(h, &stats);
                 if asks && m.health.is_none() {

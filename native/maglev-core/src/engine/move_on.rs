@@ -5,7 +5,6 @@
 //! saved files are looked at once more, are the first files deleted. Where anything is not sure, both copies stay.
 
 use super::*;
-use crate::relocate::{copy_file_chunked, FileMove, MoveFailure};
 use crate::takeover::{claim, claim_key, piece_ok, Layout, Source as PieceSource};
 use serde::Deserialize;
 use std::io;
@@ -1149,32 +1148,6 @@ fn delete_first_files(note: &Note, may: impl Fn(&SavedFile, &Look) -> bool) -> b
     let rels: Vec<PathBuf> = note.files.iter().map(|f| f.rel.clone()).collect();
     remove_empty_dirs(&note.staged, &rels, note.own_folder);
     all
-}
-
-/// `execute_moves` for files that must stay where they are: each is copied. After a failure the copies are gone again.
-pub(super) fn execute_copies(moves: &[FileMove], progress: &MoveProgress) -> Result<Vec<FileMove>, MoveFailure> {
-    let mut done: Vec<FileMove> = Vec::with_capacity(moves.len());
-    for m in moves {
-        if !m.from.is_file() {
-            continue;
-        }
-        let parent = m.to.parent().map_or(Ok(()), std::fs::create_dir_all);
-        if let Err(error) = parent.and_then(|_| copy_file_chunked(&m.from, &m.to, progress)) {
-            remove_copies(&done);
-            return Err(MoveFailure { error, done: Vec::new() });
-        }
-        done.push(m.clone());
-    }
-    Ok(done)
-}
-
-/// Deletes what `execute_copies` made. The files they were made from are where they were.
-pub(super) fn remove_copies(done: &[FileMove]) {
-    for m in done {
-        if let Err(e) = std::fs::remove_file(&m.to) {
-            warn!("could not delete a copy: {e}");
-        }
-    }
 }
 
 #[cfg(test)]

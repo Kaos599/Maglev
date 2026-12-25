@@ -778,16 +778,16 @@ object EngineHost {
      * 3. Start the engine from Rust's persisted config, with governance rules restored from SharedPreferences.
      * 4. Poll once. If nothing is active or rule-paused, stop the service. Otherwise the poller keeps running.
      */
-    fun headlessStart(countKill: Boolean = true) {
+    fun headlessStart(countKill: Boolean = true, cardBack: Boolean = false) {
         // Taken at call time: a shutdown that lands before this coroutine gets the lock makes the epoch differ.
         val epochAtCall = shutdownEpoch.get()
         scope.launch {
-            synchronized(lifecycleLock) { headlessStartLocked(countKill, epochAtCall) }
+            synchronized(lifecycleLock) { headlessStartLocked(countKill, epochAtCall, cardBack) }
         }
     }
 
     /** Body of [headlessStart]. Runs under [lifecycleLock]; it calls [startEngine], never init or ensureStarted. */
-    private fun headlessStartLocked(countKill: Boolean, epochAtCall: Long) {
+    private fun headlessStartLocked(countKill: Boolean, epochAtCall: Long, cardBack: Boolean) {
         val c = ctx ?: return
         val p = prefs(c)
         if (shutdownEpoch.get() != epochAtCall) {
@@ -802,7 +802,7 @@ object EngineHost {
         // "Not wanted" used to stop the restart outright. It still does: a count of 0 vetoes the restart.
         // Video work on disk (a playlist queue, a Quick card's Download) is work too, or it would wait for the next app open.
         val videoWork = videoBusy(c)
-        val wanted = p.getBoolean(KEY_WANTED, false) || videoWork
+        val wanted = p.getBoolean(KEY_WANTED, false) || videoWork || cardBack
         val intent = RestartInput(
             userShutdown = p.getBoolean(KEY_USER_SHUTDOWN, false),
             userPausedAll = p.getBoolean(KEY_USER_PAUSED_ALL, false),
@@ -833,6 +833,7 @@ object EngineHost {
         notifyNeedsLink(downloads)
         // A file a page built is held for its download; the copy goes once that download is finished or removed.
         com.maglev.engine.browser.HandOver.reportDownloads(downloads)
+        RestartPrefs.recordCardWaits(c, summary.waitingForCard)
         val counted = summary.busy + summary.pausedByRules + summary.pausedBySchedule + (if (videoWork || deliveryWork(c, torrents, downloads)) 1 else 0)
         if (RestartPolicy.decide(intent.copy(activeTorrents = counted)) == RestartDecision.StayStopped) {
             setWanted(c, false)
@@ -1766,13 +1767,13 @@ object EngineHost {
 
     private fun summarize(torrents: List<Map<String, Any?>>, streaming: Boolean = false): TransferSummary {
         var dl = 0; var seed = 0; var queued = 0; var paused = 0; var byRules = 0
-        var checking = 0; var init = 0; var bySchedule = 0; var notStarted = 0
+        var checking = 0; var init = 0; var bySchedule = 0; var notStarted = 0; var forCard = 0
         var done = 0L; var total = 0L; var down = 0L; var up = 0L
         var dlDone = 0L; var dlTotal = 0L
         var seedId: String? = null
         var wifiPaused = false; var batteryPaused = false; var chargingPaused = false
         var unvalidatedPaused = false; var vpnPaused = false; var seedMeteredPaused = false
-        // Storage-paused torrents keep the service alive so the free-space poll and media receiver keep running.
+        // Torrents that wait for space keep the service alive so the free-space poll keeps running.
         var spacePaused = false; var volumePaused = false; var accessPaused = false
         var primary: Map<String, Any?>? = null
         var latest: Map<String, Any?>? = null
@@ -1810,8 +1811,10 @@ object EngineHost {
                     REASON_STARTUP -> byRules++
                     "storage_full" -> { byRules++; spacePaused = true }
                     "storage_unavailable" -> {
-                        byRules++
-                        val code = (t["error"] as? Map<*, *>)?.get("code")
+                        val code = (t["error"] as? Map<*, *>)?.get("code") as? String
+                        // Once its card is in it goes on by itself in a moment, so then it is work. The card can be out for good.
+                        val cardIn = (t["output_folder"] as? String)?.let(StorageHealthDriver::folderMounted) == true
+                        if (com.maglev.engine.service.StorageHealth.waitsForCard("storage_unavailable", code, cardIn)) forCard++ else byRules++
                         if (code == com.maglev.engine.service.StorageHealth.ACCESS_OFF) accessPaused = true else volumePaused = true
                     }
                     "schedule" -> bySchedule++
@@ -1858,6 +1861,7 @@ object EngineHost {
             singleTorrentId = singleId,
             ruleReason = reason,
             pausedBySchedule = bySchedule,
+            waitingForCard = forCard,
             scheduleResumeAt = if (bySchedule > 0) ctx?.let { ScheduleManager.nextBoundaryLabel(it) } else null,
             streaming = streaming,
             boostText = boost?.notice(),
@@ -6006,6 +6010,8 @@ object EngineHost {
                 "name" to d["name"],
                 "state" to state,
                 "paused_by" to d["paused_by"],
+                "output_folder" to d["folder"],
+                "error" to d["error"],
                 "progress_bytes" to Json.long(d["downloaded"]),
                 "total_bytes" to Json.long(d["size"]),
                 "down_bps" to Json.long(d["down_bps"]),
@@ -7183,6 +7189,7 @@ object EngineHost {
     private fun healthTick(torrents: List<Map<String, Any?>>, summary: TransferSummary) {
         val c = ctx ?: return
         StorageHealthDriver.onTelemetry(c, torrents)
+        RestartPrefs.recordCardWaits(c, summary.waitingForCard)
         RestartPrefs.recordTick(c, summary.busy + summary.pausedByRules + summary.pausedBySchedule + copying.size + pendingSaved(c) +
             if (copyObserved || copyFailures.hasTimedRetry(lastPollAt)) 1 else 0)
         ResolveRetry.sync(c, torrents.any { it["health"] == "no_peers" })

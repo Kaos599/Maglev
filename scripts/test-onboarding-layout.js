@@ -8,8 +8,8 @@
  * collapse to a sliver and wrap one letter per line, and the step renders blank (found on a device,
  * 0.12, step 5 "Download on mobile data?").
  *
- * Checks: Chunk forwards a style to its Animated.View, and the `extra` Chunk is stretched to the
- * column's full width.
+ * Checks: Chunk forwards a style to its Animated.View, and the `hero` and `extra` Chunks are stretched to the
+ * column's full width (the picture on the page about all files is a card, not an icon with a width of its own).
  */
 const fs = require('fs');
 const path = require('path');
@@ -37,6 +37,10 @@ const stretchKey = extraStyle && extraStyle[1];
 check('the extra Chunk gets a style', !!stretchKey);
 const stretchRule = stretchKey && new RegExp(`\\b${stretchKey}:\\s*\\{[^}]*alignSelf:\\s*'stretch'`).test(src);
 check("that style stretches it to the column width (alignSelf: 'stretch')", !!stretchRule);
+
+const heroChunk = src.match(/<Chunk delay=\{0\}([^>]*)>\s*<View style=\{styles\.hero\}>\{hero\}<\/View>/);
+const heroKey = heroChunk && (heroChunk[1].match(/style=\{styles\.(\w+)\}/) || [])[1];
+check('the hero Chunk is stretched the same way', !!heroKey && new RegExp(`\\b${heroKey}:\\s*\\{[^}]*alignSelf:\\s*'stretch'`).test(src));
 
 check(
   'the buttons are pinned under the scrolling text, and end it only in a low window',

@@ -201,13 +201,14 @@ object StorageHealthDriver {
     }
 
     /**
-     * True when the volume that holds [folder] is mounted and the folder is there. A removed card's path belongs
-     * to no volume, so Android reports it as unknown; an unknown volume counts only when the folder exists.
+     * True when the volume that holds [folder] is mounted. The folder itself may be gone from it: the engine then asks
+     * about the missing files, and waiting for the folder would never end. A removed card's path belongs to no volume, so
+     * Android reports it as unknown; an unknown volume counts only when the folder exists.
      */
     fun folderMounted(folder: String): Boolean = try {
         val f = File(folder)
         when (Environment.getExternalStorageState(f)) {
-            Environment.MEDIA_MOUNTED, Environment.MEDIA_MOUNTED_READ_ONLY -> f.isDirectory
+            Environment.MEDIA_MOUNTED, Environment.MEDIA_MOUNTED_READ_ONLY -> true
             Environment.MEDIA_UNKNOWN -> f.isDirectory
             else -> false
         }
