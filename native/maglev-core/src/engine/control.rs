@@ -1026,8 +1026,8 @@ impl MaglevEngine {
     /// `nativeRemoveFiles`: the files stop downloading, their data is deleted
     /// from disk and the pieces that overlap them lose their have bits. Returns the verified bytes freed.
     ///
-    /// Remove files, for files that are only read or that another download needs: they are skipped and stay on the phone. Their pieces are kept too, since
-    /// one they share with a file that goes on being shared could not be written again.
+    /// Remove files, for files that are only read or that another download needs: they are skipped and stay on the phone.
+    /// Their pieces are kept too, since one they share with a file that goes on being shared could not be written again.
     fn untick_only(
         &self, id: &str, h: &Handle20, remove: &HashSet<usize>, valid: &[usize],
     ) -> Result<serde_json::Value, EngineError> {

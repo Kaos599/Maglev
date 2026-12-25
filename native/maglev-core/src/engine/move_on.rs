@@ -104,7 +104,7 @@ impl Note {
 
     /// Something of the first copy is left. With nothing left there is no first copy to go back to.
     fn staged_has_any(&self) -> bool {
-        self.files.iter().any(|f| Look::at(&self.staged.join(&f.rel)).is_ok_and(|now| now.size == f.look.size))
+        self.files.iter().any(|f| Look::at(&self.staged.join(&f.rel)).is_ok_and(|now| now.size > 0 && now.size == f.look.size))
     }
 }
 
