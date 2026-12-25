@@ -560,6 +560,12 @@ class VideoSitesTest {
         assertEquals(2, VideoSiteInfo.build(out).photos.size)
     }
 
+    @Test fun aPhotoIsNotNamedAsAVideo() {
+        assertEquals("Photo by someone", VideoSites.photoTitle("Video by someone"))
+        assertEquals("Pinterest photo #123", VideoSites.photoTitle("Pinterest video #123"))
+        assertEquals("My Video by night", VideoSites.photoTitle("My Video by night"))
+    }
+
     @Test fun onlyInstagramPostsHavePhotos() {
         val raw = JSONObject().put("extractor_key", "Twitter").put("formats", org.json.JSONArray()).put("thumbnails", thumbs(640))
         assertFalse(VideoSites.trim(raw).has("images"))

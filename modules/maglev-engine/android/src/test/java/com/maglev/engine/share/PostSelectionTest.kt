@@ -249,7 +249,7 @@ class PostSelectionTest {
         assertEquals("Couldn't read this post", QuickShareText.errorTitle("SITE_NO_VIDEO", post = true))
         assertEquals("Maglev couldn't find any photos or videos to save. Open the post in Maglev's browser.",
             QuickShareText.errorBody("SITE_NO_VIDEO", post = true))
-        assertEquals("No video in this post", QuickShareText.errorTitle("SITE_NO_VIDEO"))
+        assertEquals("No media here", QuickShareText.errorTitle("SITE_NO_VIDEO"))
     }
 
     @Test fun instagramRanksPartialDimensionsButNeverAssumesAnUnknownIsLarger() {
