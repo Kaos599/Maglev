@@ -3839,7 +3839,8 @@ def found_looks(run):
         found_page(run, 'lane-s-look-stream', [stream])
         p.action('set_setting', {'key': 'appearance.mode', 'value': mode})
         p.tap(p.files_button())
-        p.tap(re.compile(r'^lane-s-choices(\.m3u8)?, '))
+        # The file never gets the name of the playlist, so the row has the title of the page, as the saved file will.
+        p.tap(re.compile('^Lane files, .*HLS'))
         p.see('Video stream', 60)
         p.see(re.compile('1080p'), 60)
         time.sleep(3)
