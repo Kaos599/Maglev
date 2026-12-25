@@ -57,8 +57,9 @@ internal class KeyAnswers(
         if (e.has<UserNotAuthenticatedException>()) return KeyState.ALIVE
         if (e.has<KeyPermanentlyInvalidatedException>()) return KeyState.LOST
         if (api >= Build.VERSION_CODES.S || e !is UnrecoverableKeyException) return KeyState.UNKNOWN
-        // Android 10 and 11 turn "permanently invalidated" into a failure with this text and no cause.
-        val cause = e.cause ?: return if (e.message == "User changed or deleted their auth credentials") KeyState.LOST else KeyState.UNKNOWN
+        // Android 10 and 11 say this, with no cause, of every key file that they can't unseal. One that they couldn't read to
+        // its end is among them, and that key still works.
+        val cause = e.cause ?: return if (e.message == "User changed or deleted their auth credentials") KeyState.SEEMS_LOST else KeyState.UNKNOWN
         return when {
             !lock && cause.message == secretGone -> KeyState.LOST
             // Android 8.0 and 9. A file that couldn't be read to its end gives it too.

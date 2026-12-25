@@ -66,13 +66,25 @@ class OldKeystoreTest {
         }
     }
 
-    /** What is called LOST is written down for good, so an answer that a failure gives too must not be. */
+    /**
+     * What is called LOST is written down for good, so an answer that a failure gives too must not be. On Android 10 and 11
+     * that is also a key file that was read only in part.
+     */
     @Test fun onlyAPlainAnswerIsForGood() {
         for (api in everyAndroid) {
             val phone = Phone(api)
             phone.removeLock()
             phone.lock = true
-            assertEquals("API $api", if (api in 26..28) KeyState.SEEMS_LOST else KeyState.LOST, phone.state())
+            assertEquals("API $api", if (api in 26..30) KeyState.SEEMS_LOST else KeyState.LOST, phone.state())
+        }
+    }
+
+    @Test fun aWorkingKeyThatWasReadOnlyInPartIsNotGoneForGood() {
+        for (api in 29..30) {
+            val phone = Phone(api)
+            phone.failures += UnrecoverableKeyException(AUTH_CHANGED)
+            assertEquals("API $api", KeyState.SEEMS_LOST, phone.state())
+            assertEquals("API $api, the next look", KeyState.ALIVE, phone.state())
         }
     }
 
