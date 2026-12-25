@@ -42,7 +42,7 @@ use super::machine::{step, DlError, Effect, Event, Notice, PauseReason, State, M
 use super::rules::{
     backoff_delay, backups_to_delete, bare_resume_holds, classify_probe, fits, has_secret_query, holds_secret, is_secret_key, judge_get, overruns, same_but_fresh, same_but_secrets, Pacer,
     is_lan_host, overlap_slices, parse_content_range, slot_free, stall_floor, waiting_for_server, Headers, LanScope, ProbeInfo, ProbeVerdict, Reply, StallCheck,
-    resume_room, Admitted, Space, StallClock, SPEED_QUIET, on_removable_card, card_is_out, card_fs_type, is_fat_type, is_known_card_type, too_big_for_card,
+    resume_room, Admitted, Space, StallClock, SPEED_QUIET, on_removable_card, card_is_out, folder_is_closed, card_fs_type, is_fat_type, is_known_card_type, too_big_for_card,
     parse_retry_after, OVERLAP_SLICE,
 };
 use super::sidecar::{complete_ranges, final_path, part_path, safe_url, sidecar_path, Segment, Sidecar};
@@ -1519,7 +1519,7 @@ impl Compared {
     /// What a part file that can't be read says. Only one that is really gone, or that ends too early, has lost its bytes.
     /// The advice then is to remove the download, and that would throw away good bytes in any other case.
     fn without(part: &Path, e: &io::Error) -> Self {
-        if part.parent().is_some_and(card_is_out) {
+        if part.parent().is_some_and(folder_is_closed) {
             return Compared::Unreadable(Event::StorageGone);
         }
         match e.kind() {

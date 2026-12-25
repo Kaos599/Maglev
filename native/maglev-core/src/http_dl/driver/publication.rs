@@ -120,7 +120,7 @@ impl OwnPart {
 pub(super) fn whose(r: &super::DlRecord, path: &Path) -> Whose {
     let answer = look(r, path);
     // Asked last. With the card pulled out meanwhile, every look above finds nothing.
-    if super::card_is_out(Path::new(&r.folder)) { Whose::CannotTell(super::Event::StorageGone) } else { answer }
+    if super::folder_is_closed(Path::new(&r.folder)) { Whose::CannotTell(super::Event::StorageGone) } else { answer }
 }
 
 fn look(r: &super::DlRecord, path: &Path) -> Whose {

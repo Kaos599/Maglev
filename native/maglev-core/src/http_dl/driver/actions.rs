@@ -634,7 +634,7 @@ impl Downloads {
         // looked at before the link is sent: one that is good for a few requests only would be used up without it.
         if opts.kept_link {
             let folder = self.update(id, |r, _| (!r.name.is_empty()).then(|| r.folder.clone())).flatten();
-            if folder.is_some_and(|folder| card_is_out(Path::new(&folder))) {
+            if folder.is_some_and(|folder| folder_is_closed(Path::new(&folder))) {
                 return Err(storage_error(&Event::StorageGone));
             }
         }

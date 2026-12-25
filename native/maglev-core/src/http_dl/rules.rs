@@ -488,6 +488,12 @@ pub fn card_is_out(folder: &std::path::Path) -> bool {
     on_removable_card(folder) && !folder.components().take(depth).collect::<std::path::PathBuf>().is_dir()
 }
 
+/// True when `folder` can't be used now, though its files may well be there: the card is out, or Android no longer lets
+/// Maglev write in it. A missing file then says nothing, so no byte may be given up for it.
+pub fn folder_is_closed(folder: &std::path::Path) -> bool {
+    card_is_out(folder) || crate::folder_access::must_wait(folder)
+}
+
 /// The biggest file FAT32 can hold: 4 GiB less one byte.
 pub const FAT32_MAX_FILE: u64 = u32::MAX as u64;
 

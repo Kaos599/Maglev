@@ -1033,8 +1033,9 @@ impl Downloads {
                 (PathBuf::from(&r.folder), r.name.clone(), r.size, r.validator.clone(), r.resumable, sidecar_url(r), sidecar_origin(r))
             })
             .ok_or(Event::Transient { attempts: MAX_ATTEMPTS })?;
-        // Making the folder would answer "no permission" where the card is what's missing.
-        if card_is_out(&folder) {
+        // Making the folder would answer "no permission" where the card is what's missing. Without access to the folder
+        // the part file can look gone, and the download would start over.
+        if folder_is_closed(&folder) {
             return Err(Event::StorageGone);
         }
         // A FAT32 card can never hold a file over 4 GB: refused before the part file is made, not when the write stops
