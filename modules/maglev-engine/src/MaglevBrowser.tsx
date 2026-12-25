@@ -382,6 +382,18 @@ export function webViewAvailable(): boolean {
 }
 
 /**
+ * True on a phone with little memory (a low-RAM device, or one sold as 2 GB): it should not build screens before they
+ * are opened. False where there is no such answer (web, the dev simulator).
+ */
+export function lowMemory(): boolean {
+  try {
+    return typeof Native?.lowMemory === 'function' && Native.lowMemory() === true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Asks Kotlin to probe the WebView again on the main thread, even after a load failure was kept, and clears the kept
  * answer on both sides when it now works. Resolves the fresh answer; never throws.
  */

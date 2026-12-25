@@ -815,6 +815,9 @@ class MaglevEngineModule : Module() {
         // browser, browser sign-in and the Cloudflare check are hidden. Sync, so a screen can decide before it renders.
         Function("webViewAvailable") { WebViewSupport.available(context) }
 
+        // Whether this is a phone where work ahead of time costs too much memory (WebViewSupport.lowMemory).
+        Function("lowMemory") { context?.let { WebViewSupport.lowMemory(it) } ?: false }
+
         // Asks the WebView again on the main thread, even after a kept load failure, so turning the WebView's app back
         // on and returning to Maglev brings the browser back without closing the app. Resolves the fresh answer.
         AsyncFunction("recheckWebView") { promise: Promise ->

@@ -18,6 +18,7 @@ import { noteAddedFrom } from '../../utils/search/addedFrom';
 import { DEBRID_SERVICES, useDebridAccounts, usableServices } from '../../utils/debridAccounts';
 import { debridOn, effectiveDefault, peerReadAllowed, unusableDefault } from '../../utils/debridAdd';
 import { useTabPrefs } from '../../components/tabs/tabPrefsStore';
+import { UntilOpened } from '../../components/tabs/UntilOpened';
 import { useOpenFeeds } from '../../components/tabs/useOpenFeeds';
 import { SORT_LABEL, SortFilterSheet, type SortKey } from '../../components/search/SortFilterSheet';
 import { FollowSheet } from '../../components/search/FollowSheet';
@@ -70,7 +71,16 @@ interface FixHintItem {
 type ListItem = MergedResult | FixHintItem;
 const FIX_AFTER = 3;
 
-export default function SearchScreen() {
+/** Built before it is opened (PrepareTabs), so it waits for that; from then on a search goes on while another tab is open. */
+export default function SearchTab() {
+  return (
+    <UntilOpened>
+      <SearchScreen />
+    </UntilOpened>
+  );
+}
+
+function SearchScreen() {
   const { colors } = useTheme();
   const { fontScale } = useWindowDimensions();
   const styles = useMemo(() => makeStyles(colors), [colors]);
