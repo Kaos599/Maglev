@@ -217,9 +217,17 @@ export function appPath(path: string): string {
  * scheme it came with. expo-router leaves a route alone, but with a scheme in front it decodes every value twice and
  * writes it back unescaped (expo-router build/fork/extractPathFromURL.js `fromDeepLink`). A link was cut there at its
  * first `&`, and what followed became parameters of the screen, after the checks here had passed them as part of a link.
+ *
+ * The router's URL parser also drops tabs and line breaks, reads `\` as `/` and resolves `..`, and it skips empty parts.
+ * All of that is done here, so the checks read the same route the router opens. Null for a route with `.` or `..` in it:
+ * no address of Maglev's has one. What stands after the `?` keeps its slashes and dots: they belong to a link.
  */
-export function plainRoute(path: string): string {
-  return `/${appPath(path).replace(/^[a-z][a-z0-9+.-]*:/i, '').replace(/^\/+/, '')}`;
+export function plainRoute(path: string): string | null {
+  const route = appPath(path.replace(/[\t\r\n]+/g, '')).replace(/^[a-z][a-z0-9+.-]*:/i, '');
+  const end = route.search(/[?#]/);
+  const parts = (end < 0 ? route : route.slice(0, end)).split(/[/\\]+/).filter(Boolean);
+  if (parts.some((part) => /^(?:\.|%2e){1,2}$/i.test(part))) return null;
+  return `/${parts.join('/')}${end < 0 ? '' : route.slice(end)}`;
 }
 
 /**

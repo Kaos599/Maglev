@@ -444,7 +444,7 @@ async function main() {
   check('appPath leaves other schemes', u.appPath('magnet:?xt=1') === 'magnet:?xt=1' && u.appPath('https://a.test/x') === 'https://a.test/x');
   {
     const src = read('app/+native-intent.tsx');
-    check('native intent normalises the full url for dl_ too', /appPath\(raw\)/.test(src));
+    check('native intent normalises the full url for dl_ too', /const plain = plainRoute\(raw\);/.test(src) && /torrent\\\/\(dl_\[0-9a-f\]\+\)\$\/i\.exec\(plain\.split/.test(src));
   }
   check('other routes are left alone', r('/add-download?url=x') === null && r('/settings/browser') === null);
 

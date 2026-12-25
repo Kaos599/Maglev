@@ -96,8 +96,6 @@ async function main() {
       '../modules/maglev-engine/src/MaglevSettingsStore': { settingsStore: { getSettings: () => ({ onboarded: true }) } },
       '../components/tabs/tabPrefs': { visibleTabs: () => [] },
       '../components/tabs/tabPrefsStore': { getTabPrefs: () => ({}) },
-      '../utils/signIn': { stripSignInParams: (p) => p },
-      '../utils/linkBatch': { isSafeShareId: () => true },
     });
     const go = (p) => redirectSystemPath({ path: p, initial: false });
     // The router's own way from an address to a screen's parameters: what redirectSystemPath returns goes through
@@ -117,7 +115,7 @@ async function main() {
     };
     const only = (address, name, params) => {
       const got = arrives(address);
-      check(`${address.slice(0, 60)} arrives as it was sent`, got.name === name && JSON.stringify(got.params) === JSON.stringify(params), got);
+      check(`${JSON.stringify(address.slice(0, 60))} arrives as it should`, got.name === name && JSON.stringify(got.params) === JSON.stringify(params), got);
     };
     const kept = ['https://x.test/v?id=1&sig=ab%2Bc%3D&k=2', 'https://www.youtube.com/watch?v=abc&list=PL1&index=3', SIGNED_OUT, 'https://x.test/a%20b?q=100%25#part'];
     for (const link of kept) for (const screen of ['download-options', 'choose-videos', 'add-download']) only(`maglev://${screen}?url=${encodeURIComponent(link)}`, screen, { url: link });
@@ -130,6 +128,34 @@ async function main() {
     }
     only('maglev://add-torrent?source=abc%26repick%3Dqueue', 'add-torrent', { source: 'abc&repick=queue' });
     only('maglev://download-options?url=abc%26signInTicket%3Dx', 'download-options', { url: 'abc&signInTicket=x' });
+    // However an address is spelled, the route is cleaned first and every rule then reads that one route. A web page can send
+    // any of these, so the browser must get its link as a tapped link, with nothing else the address asked for.
+    const urlIn = (route) => new URL(route, 'file:').searchParams.get('url');
+    const LOCAL = 'http://192.168.1.1/';
+    const asked = `url=${encodeURIComponent(LOCAL)}&relink=dl_1&open=5`;
+    for (const name of ['browser', 'browse']) {
+      for (const at of ['maglev://', 'maglev:', 'maglev:///', 'maglev://///', 'MAGLEV://', 'com.maglev://', '/', '//', '\\', 'maglev://\\', 'maglev://(tabs)/', 'maglev://(tabs)//', 'maglev:/\t/']) {
+        for (const end of ['', '/', '//', '\\', '\n']) {
+          const got = go(`${at}${name}${end}?${asked}`);
+          check(`${JSON.stringify(`${at}${name}${end}`)} opens as a tapped link`, /^\/browser\?url=http%3A%2F%2F192\.168\.1\.1%2F&source=link&open=\d+$/.test(got) && !/open=5$/.test(got), got);
+        }
+      }
+      for (const dots of ['./', 'x/../', '%2e/', 'x/%2E%2e/', 'x/.%2e/', 'x\\..\\', '.\t./']) {
+        check(`${JSON.stringify(`maglev://${dots}${name}`)} is refused`, go(`maglev://${dots}${name}?${asked}`) === '/', go(`maglev://${dots}${name}?${asked}`));
+      }
+      check(`a line break inside ${name} is dropped`, /&source=link&/.test(go(`maglev://${name.slice(0, 4)}\t${name.slice(4)}?${asked}`)) && /&source=link&/.test(go(`maglev://${name.slice(0, 2)}\r\n${name.slice(2)}?${asked}`)));
+    }
+    only('maglev://add-download?url=https%3A%2F%2Fx.test%2Fa&fr\tom=share', 'add-download', { url: 'https://x.test/a' });
+    only('maglev://add-download?url=https%3A%2F%2Fx.test%2Fa&f\r\nrom=share', 'add-download', { url: 'https://x.test/a' });
+    only('maglev://add-download?url=https%3A%2F%2Fx.test%2Fa&sign\tInFor=x&SIGNinRead=1', 'add-download', { url: 'https://x.test/a' });
+    only('maglev://add-torrent?source=abc&re\tpick=queue', 'add-torrent', { source: 'abc' });
+    only('maglev://x/y/../../add-download?url=https%3A%2F%2Fx.test%2Fa', undefined, {});
+    for (const at of ['add-links', 'add-links/', 'add-links//', '/add-links', 'add-\tlinks']) {
+      check(`${JSON.stringify(at)} takes only a plain id`, go(`maglev://${at}?file=ab12_-X`) === '/add-links?file=ab12_-X' && go(`maglev://${at}?x=1&file=ab12`) === '/add-links?file=ab12' && go(`maglev://${at}?file=a/b`) === '/' && go(`maglev://${at}?file=..%2Fx`) === '/' && go(`maglev://${at}?f%69le=..%2Fx`) === '/', go(`maglev://${at}?file=..%2Fx`));
+    }
+    check('slashes and dots inside a value are left alone', urlIn(go(`maglev://add-download?url=${encodeURIComponent('https://x.test/a/../b//c')}`)) === 'https://x.test/a/../b//c' && go('maglev://add-download?url=https://x.test/a/../b//c') === '/add-download?url=https://x.test/a/../b//c');
+    check('a .torrent path with no scheme is still that file', go('/storage/emulated/0/Download/my file.torrent') === '/add-torrent?source=file%3A%2F%2F%2Fstorage%2Femulated%2F0%2FDownload%2Fmy%20file.torrent&from=share', go('/storage/emulated/0/Download/my file.torrent'));
+    check('a magnet inside a route is still that magnet', go('/magnet:?xt=urn:btih:abc&tr=http://t.test//a').startsWith('/add-torrent?source=magnet%3A%3Fxt') && go('maglev://torrent/dl_1a') === '/download/dl_1a' && go('maglev://from/tile') === '/');
     check('a route with no query starts with a slash', go('maglev://settings/updates') === '/settings/updates' && go('maglev://free-space') === '/free-space');
     const url = (route) => new URL(route, 'file:').searchParams.get('url');
     check('a link with a raw space opens Add a link whole', go(SIGNED).startsWith('/add-download?') && url(go(SIGNED)) === SIGNED_OUT, go(SIGNED));

@@ -151,12 +151,9 @@ async function finder() {
   const { batchUndoWindowMs, setRecommendedUndoTimeout, BATCH_UNDO_BASE_MS } = await import('../utils/undoWindow.ts');
   check('the batch Undo window is at least 8 s and follows a longer accessibility timeout', batchUndoWindowMs() >= 8000 && BATCH_UNDO_BASE_MS >= 8000 && (setRecommendedUndoTimeout(20000), batchUndoWindowMs() === 20000) && (setRecommendedUndoTimeout(null), batchUndoWindowMs() === 8000));
 
-  // The route file is TSX, which plain node can't load, so its pattern is cut out of the source and run.
+  // scripts/test-link-text.js runs the route itself, with good and bad ids.
   const intent = read('app', '+native-intent.tsx');
-  const pat = /const shared = (\/.*\/i)\.exec\(raw\);/.exec(intent);
-  const sharedRe = pat ? eval(pat[1]) : /$^/;
-  const route = (raw) => { const m = sharedRe.exec(raw); return m ? (isSafeShareId(m[1]) ? `/add-links?file=${m[1]}` : '/') : null; };
-  check('native intent maps maglev://add-links?file=<id> to the review list, safe ids only', !!pat && /isSafeShareId\(shared\[1\]\)/.test(intent) && route('maglev://add-links?file=ab12_-X') === '/add-links?file=ab12_-X' && route('/add-links?file=ab12') === '/add-links?file=ab12' && route('maglev://add-links?file=..%2Fx') === '/' && route('maglev://add-links?file=a/b') === '/' && route('maglev://other?file=ab') === null);
+  check('native intent maps maglev://add-links?file=<id> to the review list, safe ids only', /return isSafeShareId\(id\) \? `\/add-links\?file=\$\{id\}` : '\/';/.test(intent) && isSafeShareId('ab12_-X') && !isSafeShareId('..%2Fx') && !isSafeShareId('a/b') && !isSafeShareId(''));
 
   const { MaglevMockEngine } = await import('../modules/maglev-engine/src/MaglevMockEngine.ts');
   const eng = new MaglevMockEngine();
