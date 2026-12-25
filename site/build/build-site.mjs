@@ -216,9 +216,9 @@ const icon = (name, cls = 'px') => {
   return `<svg class="${cls}" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false"><path fill="currentColor" d="${ICONS[name]}"/></svg>`;
 };
 
-const TITLE = 'Maglev APK: Free Video, Link & Torrent Downloader for Android';
+const TITLE = 'Maglev APK: Official Free Download Manager (No Ads, No Mod)';
 const DESC =
-  'Free Android app to download YouTube, Instagram, X, Reddit, and TikTok videos, files, magnets, and torrents. Open source, no ads, no account.';
+  'Official Maglev APK — free, open-source (GPL-3.0) download manager for videos, files & torrents on Android 7+. No ads, no account, no mod needed.';
 /** Alt text for the mark when it stands alone. The nav link keeps alt="" because the word Maglev is written beside it. */
 const MARK_ALT = 'Maglev logo, a pixel maglev train';
 const OG_ALT = 'The Maglev pixel train logo next to the words: Download almost any link. One small app.';
@@ -232,14 +232,17 @@ const APP_NODE = {
   '@type': ['SoftwareApplication', 'MobileApplication'],
   '@id': `${SITE_URL}#app`,
   name: 'Maglev',
+  alternateName: ['Maglev app', 'Maglev APK', 'Maglev download manager', 'Maglev torrent client'],
   url: SITE_URL,
   applicationCategory: 'UtilitiesApplication',
+  applicationSubCategory: 'Download manager',
   operatingSystem: 'Android 7.0 or later',
   offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
   isAccessibleForFree: true,
   license: LICENSE_URL,
   downloadUrl: RELEASES,
   installUrl: OBTAINIUM,
+  sameAs: [REPO, REDDIT_URL],
   author: PERSON_REF,
 };
 const SHARED_NODES = [SITE_NODE, APP_NODE];
@@ -470,9 +473,9 @@ function indexLd() {
         '@type': ['SoftwareApplication', 'MobileApplication'],
         '@id': `${SITE_URL}#app`,
         name: 'Maglev',
-        alternateName: ['Maglev app', 'Maglev download manager', 'Maglev APK'],
+        alternateName: ['Maglev app', 'Maglev APK', 'Maglev download manager', 'Maglev torrent client'],
         description:
-          'A small Android downloader for almost any link: YouTube, Instagram and X videos, files, magnets and torrents. Free, open source, no ads, no account.',
+          'Official Maglev APK — free, open-source (GPL-3.0) download manager and torrent client for Android 7+. No ads, no analytics, no account, no mod needed.',
         url: SITE_URL,
         applicationCategory: 'UtilitiesApplication',
         applicationSubCategory: 'Download manager',
