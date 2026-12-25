@@ -127,7 +127,7 @@ What Maglev makes of it:
 ## What the models leave out
 
 - **A full phone.** The note that a key is gone may not get written. The row shows it all the same, and the next look tries again. If a new lock was set by then, Android 8.1 may be less plain about the key.
-- **An export with several keys.** The passwords of a key that gives no clear answer are left out and counted, as long as another key opens its own.
+- **An export with several keys.** The passwords of a key that gives no clear answer, or that still asks when the person closes another unlock, are left out and counted, as long as another key opens its own.
 - **More than one save waiting at a time.** Each has its own ticket, and a clear ends them all.
 - **The question before an undo.** The screen asks with the counts and says that the passwords can't be got back. The model starts after the yes.
 - **The clock.** The day is counted by the phone's clock. Set back by a few hours, the undo lasts that much longer; set by more than a day either way, it is over.

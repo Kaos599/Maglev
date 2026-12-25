@@ -104,7 +104,7 @@ internal class PasswordVault(
      * Every password that opens, how many are erased, and how many others have a key that didn't open them while another key
      * worked: on some phones such a key never answers, and it must not hold back the rest. [keys] keeps what was unwrapped so
      * far, so that a call after another unlock goes on where this one stopped: the Keystore can take a second for each.
-     * [unlocked]: the last unlock brought nothing new, so a key that still asks for one is left out too.
+     * [unlocked]: the last unlock brought nothing new, or the person closed it, so a key that still asks for one is left out too.
      */
     fun openAll(keys: MutableMap<String, ByteArray>, unlocked: Boolean = false): Triple<List<ExportLogin>, Int, Int> {
         val (d, rows) = read { d, lost -> d to d.rows.filterNot { lost(it.current) } }
