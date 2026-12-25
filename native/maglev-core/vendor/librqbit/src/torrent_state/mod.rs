@@ -118,6 +118,8 @@ pub(crate) struct ManagedTorrentOptions {
     pub keep_missing_files: bool,
     /// MAGLEV PATCH: see `AddTorrentOptions::private_discovery`.
     pub private_discovery: bool,
+    /// MAGLEV PATCH (hunk 35): see `AddTorrentOptions::read_only_files`.
+    pub read_only_files: bool,
     pub output_folder: PathBuf,
     pub ratelimits: LimitsConfig,
     pub initial_peers: Vec<SocketAddr>,
@@ -270,6 +272,11 @@ impl ManagedTorrent {
     /// The resolved on-disk folder this torrent's files are written under.
     pub fn output_folder(&self) -> &Path {
         &self.shared.options.output_folder
+    }
+
+    /// MAGLEV PATCH (hunk 35): see `AddTorrentOptions::read_only_files`.
+    pub fn maglev_read_only(&self) -> bool {
+        self.shared.options.read_only_files
     }
 
     /// MAGLEV PATCH: true when this torrent may use only its own tracker, because its metadata says so or because it was
