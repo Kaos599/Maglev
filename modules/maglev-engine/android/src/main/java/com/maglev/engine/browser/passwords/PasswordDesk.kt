@@ -90,10 +90,7 @@ internal class PasswordDesk(
             "canSave" to (why == null), "whyNot" to why?.wire,
             "asking" to settings.asking, "firstLine" to !settings.lineShown,
             "saved" to (summary?.saved ?: 0), "lost" to (summary?.lost ?: 0), "never" to (summary?.never ?: 0),
-            "undo" to summary?.undo?.let { u ->
-                val added = u.rows.count { it.before == null }
-                mapOf("at" to u.at, "added" to added, "replaced" to u.rows.size - added)
-            },
+            "undo" to summary?.undo?.let { mapOf("at" to it.at, "added" to it.removed, "replaced" to it.restored) },
             "revision" to (summary?.rev ?: 0L),
         )
     }

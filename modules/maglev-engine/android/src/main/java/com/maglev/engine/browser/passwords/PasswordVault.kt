@@ -9,6 +9,7 @@ import com.maglev.engine.browser.passwords.file.Saved
 import java.io.IOException
 import java.security.GeneralSecurityException
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.abs
 
 /** A saved sign-in as a list may show it. No password. */
 internal class Entry(row: Row, val lost: Boolean, val hasPrevious: Boolean) {
@@ -34,8 +35,15 @@ internal enum class SaveResult(val wire: String) { SAVED("saved"), UPDATED("upda
 internal class Written(val id: String, val result: SaveResult)
 internal class Opened(val entry: Entry, val password: Secret)
 internal class Imported(val added: Int, val replaced: Int, val kept: Int, val same: Int, val keepFileFirst: Boolean)
-internal class Undone(val removed: Int, val restored: Int, val kept: Int)
-internal class VaultSummary(val saved: Int, val lost: Int, val never: Int, val undo: ImportUndo?, val rev: Long)
+
+/**
+ * What undoing the import of [at] does. [removed]: passwords that go with nothing in their place, also when the entry stays
+ * with the one the screen lock erased. [restored]: entries that get their old password back. [kept]: changed since.
+ */
+internal class Undone(val at: Long, val removed: Int, val restored: Int, val kept: Int)
+
+/** [undo]: what undoing the last import would do now, null when there is nothing left to undo. */
+internal class VaultSummary(val saved: Int, val lost: Int, val never: Int, val undo: Undone?, val rev: Long)
 
 /**
  * The saved passwords: one encrypted document, one lock, one write for each change (model: specs/password-store).
@@ -61,7 +69,8 @@ internal class PasswordVault(
     // Reading the list. No unlock.
 
     fun summary(): VaultSummary = read { d, lost ->
-        VaultSummary(d.rows.size, d.rows.count { lost(it.current) }, d.never.size, d.undo, d.rev)
+        val undo = undoNow(d)?.let { undone(d, it, lost).second }?.takeIf { it.removed + it.restored > 0 }
+        VaultSummary(d.rows.size, d.rows.count { lost(it.current) }, d.never.size, undo, d.rev)
     }
 
     fun list(): List<Entry> = read { d, lost -> d.rows.map { entry(it, lost) } }
@@ -179,10 +188,11 @@ internal class PasswordVault(
 
     // Taking away
 
+    /** Also what the undo of an import kept of it: the person wants it gone. */
     fun delete(id: String): Unit = synchronized(lock) {
         val d = load()
         val row = row(d, id)
-        write(d.with(rows = d.rows - row))
+        write(d.with(rows = d.rows - row, undo = d.undo?.without(id)))
         removedAt[row.account.key] = epoch.incrementAndGet()
     }
 
@@ -259,20 +269,9 @@ internal class PasswordVault(
     /** One write. A row that changed after the import stays as it is. */
     fun importUndo(): Undone = synchronized(lock) {
         val d = load()
-        val undo = d.undo ?: fail(PwCode.UNDO_GONE)
-        val byId = undo.rows.associateBy { it.id }
-        var removed = 0
-        var restored = 0
-        val rows = d.rows.mapNotNull { row ->
-            val was = byId[row.id]
-            when {
-                was == null || was.rev != row.rev -> row
-                was.before == null -> null.also { removed++ }
-                else -> was.before.also { restored++ }
-            }
-        }
+        val (rows, done) = undone(d, undoNow(d) ?: fail(PwCode.UNDO_GONE), lost(d))
         write(d.with(rows = rows, undo = null))
-        Undone(removed, restored, undo.rows.size - removed - restored)
+        done
     }
 
     // Inside. Everything below runs under the lock.
@@ -280,6 +279,26 @@ internal class PasswordVault(
     private inline fun <T> read(block: (Doc, (Sealed) -> Boolean) -> T): T = synchronized(lock) {
         val d = load()
         block(d, lost(d))
+    }
+
+    /**
+     * The import that can still be undone. Only for a day: later the person signs in with what it brought, the file is
+     * deleted, and one tap would take passwords nobody has anywhere else.
+     */
+    private fun undoNow(d: Doc): ImportUndo? = d.undo?.takeIf { abs(now() - it.at) < UNDO_MS }
+
+    /** The rows after undoing, and the counts. */
+    private fun undone(d: Doc, undo: ImportUndo, lost: (Sealed) -> Boolean): Pair<List<Row>, Undone> {
+        val byId = undo.rows.associateBy { it.id }
+        var removed = 0
+        var restored = 0
+        val rows = d.rows.mapNotNull { row ->
+            val was = byId[row.id]
+            if (was == null || was.rev != row.rev) return@mapNotNull row
+            if (was.before == null || lost(was.before.current)) removed++ else restored++
+            was.before
+        }
+        return rows to Undone(undo.at, removed, restored, undo.rows.size - removed - restored)
     }
 
     private fun load(): Doc {
@@ -294,7 +313,7 @@ internal class PasswordVault(
 
     private fun write(next: Doc) {
         val before = doc?.keyIds().orEmpty()
-        val made = next.next()
+        val made = next.with(undo = undoNow(next)).next()
         val bytes = Envelope.seal(crypto, made, stored)
         try { file.write(bytes) } catch (_: IOException) { fail(PwCode.WRITE_FAILED) }
         // Only now: a failed write must leave what the person sees as it was.
@@ -410,6 +429,7 @@ internal class PasswordVault(
 
     companion object {
         const val MAX_OLDER = 5
+        const val UNDO_MS = 24 * 60 * 60_000L
         const val BY_PAGE = "page"
         const val BY_BOX = "box"
         const val BY_HAND = "hand"
