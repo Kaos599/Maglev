@@ -106,6 +106,8 @@ pub struct DownloadOptions {
     /// With `session`: which open of the site's page asks. Another one than last time is you coming back to the page, and
     /// allows one more ask.
     pub session_open: Option<String>,
+    /// With `session`: you tapped Try the download again. Asks once whether anything changed or not, and a no isn't counted.
+    pub session_tap: bool,
     /// Only the post queue's generated photo extension may be corrected at the first probe.
     pub photo_suffix: bool,
     /// Kotlin gives back a link the phone's encrypted store kept (`KeptLinkStore`) to a download a restart left waiting

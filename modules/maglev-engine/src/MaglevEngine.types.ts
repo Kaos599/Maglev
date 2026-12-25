@@ -988,7 +988,7 @@ export interface DownloadSnapshot {
   /**
    * Set only on a `needs_link` download: `open` while its own link may be asked again with the browser's session, after
    * you passed the site's check or signed in there (`refreshDownloadUrl` with `session`), `over` once the site
-   * has said no three times, when only opening its page again allows one more (`sessionOpen`). Null or absent when no session can help (a video-site read, a debrid link, a download from a private
+   * has said no three times, when only opening its page again (`sessionOpen`) or a tap (`sessionTap`) allows one more. Null or absent when no session can help (a video-site read, a debrid link, a download from a private
    * tab, a link the restart lost).
    */
   sessionWait?: 'open' | 'over' | null;
@@ -1323,7 +1323,7 @@ export interface DownloadOptions {
   /**
    * `refreshDownloadUrl` only, with an empty url: ask the download's own link again with the browser's session in
    * `headers`. Refused with `INVALID_STATE`, nothing asked, unless the cookies the link's own site gets changed since its
-   * last no, or `sessionOpen` allows one more. Only the site's own no is counted.
+   * last no, or `sessionOpen` or `sessionTap` allows one more. Only the site's own no is counted.
    */
   session?: boolean;
   /**
@@ -1331,6 +1331,11 @@ export interface DownloadOptions {
    * opened the page again, which allows one more ask; once `sessionWait` is `over`, only with changed cookies.
    */
   sessionOpen?: string;
+  /**
+   * With `session`: you tapped Try the download again. Asks once whether anything changed or not, also when `sessionWait` is
+   * `over`, and a no isn't counted. A busy server is still left alone: `HTTP_STATUS` with `retryAfterSecs`, nothing asked.
+   */
+  sessionTap?: boolean;
   /**
    * The page the link was found on (in-app browser). The engine keeps it as
    * `pageUrl` on the download so the app can load the page again when the link expires or is refused. Saved without

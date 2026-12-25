@@ -446,16 +446,17 @@ export class MockDownloads {
       i.sessionOpen = options.sessionOpen;
     }
     const changed = session !== i.sessionUsed;
-    if (!wait || !(wait === 'over' ? changed && i.sessionMore : changed || i.sessionMore)) {
+    const tap = options.sessionTap === true;
+    if (!wait || !(tap || (wait === 'over' ? changed && i.sessionMore : changed || i.sessionMore))) {
       return fail('INVALID_STATE', "This download can't be asked again with that session");
     }
     const f = i.probeFail;
     const passed = !f || session.includes('passed');
     if (!passed) {
       i.sessionUsed = session;
-      if (!i.sessionMore) i.sessionTries = (i.sessionTries ?? 0) + 1;
+      if (!tap && !i.sessionMore) i.sessionTries = (i.sessionTries ?? 0) + 1;
     }
-    i.sessionMore = false;
+    if (!tap || passed) i.sessionMore = false;
     this.hooks.changed();
     if (f && !passed) return fail(f.code, f.message, f.httpStatus !== undefined ? { httpStatus: f.httpStatus } : {});
     i.probeFail = null;
