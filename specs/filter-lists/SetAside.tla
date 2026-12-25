@@ -15,7 +15,10 @@
      "big"    never does, alone or with others.
 
    After two compiles that didn't finish, the lists go one at a time, and each
-   waits longer after every further one. "Update now" asks for every list,
+   waits longer after every further one. A compile cut off because you left
+   Maglev is not counted, but its lists wait an hour and go one at a time from
+   then on: your visits may all be shorter than a compile with "big" in it, and
+   one with "small" alone may still fit. "Update now" asks for every list,
    whatever the wait, the battery or the link. A day here is one step of the
    wait: 1 stands for the first wait (a day), 2 for the longest (30 days). *)
 
@@ -37,15 +40,17 @@ VARIABLES
   job,        \* the lists being compiled now; none: {}
   last,       \* the lists of the compile before this one
   phone,      \* "fine", "low" (low battery) or "metered" (a link that costs money)
-  luck        \* ghost: how many more times something other than the lists may stop a compile (bounded, or no list could promise to come back)
+  luck,       \* ghost: how many more times something other than the lists may stop a compile without "big" in it (bounded, or no list could promise to come back)
+  cut         \* each list's last compile was cut off: "hour" (less than an hour ago), "past" (longer ago) or "no" (saved with the time its wait ends)
 
-vars == <<aside, text, tries, rested, asked, job, last, phone, luck>>
+vars == <<aside, text, tries, rested, asked, job, last, phone, luck, cut>>
 
 TypeOK ==
   /\ aside \subseteq Lists /\ asked \subseteq Lists /\ job \subseteq aside /\ last \subseteq Lists
   /\ text \in [Lists -> {"good", "bad", "none"}]
   /\ tries \in [Lists -> 0..MaxTries] /\ rested \in [Lists -> 0..MaxRest]
   /\ phone \in {"fine", "low", "metered"} /\ luck \in 0..1
+  /\ cut \in [Lists -> {"no", "hour", "past"}]
 
 Init ==
   /\ aside = Lists
@@ -57,6 +62,7 @@ Init ==
   /\ last = {}
   /\ phone = "fine"
   /\ luck = 1
+  /\ cut = [l \in Lists |-> "no"]
 
 \* The wait after n unfinished compiles. The first one may have been bad luck,
 \* so the next start tries again. "daily" (the code before this rule) never
@@ -70,15 +76,19 @@ Wait(n) == IF DESIGN = "daily" /\ n >= 2 THEN 1 ELSE LongerWait(n)
 PhoneCan(l) == phone # "low" /\ (text[l] = "none" => phone # "metered")
 
 Ready ==
-  {l \in aside : l \in asked \/ (rested[l] >= Wait(tries[l]) /\ (DESIGN = "anyPhone" \/ PhoneCan(l)))}
+  {l \in aside : l \in asked \/ (rested[l] >= Wait(tries[l]) /\ cut[l] # "hour" /\ (DESIGN = "anyPhone" \/ PhoneCan(l)))}
+
+\* The list has had a wait: after two failures, a refusal or a cut-off. "byCount"
+\* (the code before this rule) looks at the counted failures only.
+HadWait(l) == tries[l] >= 2 \/ (DESIGN # "byCount" /\ cut[l] # "no")
 
 \* What may be compiled now. Together at first: it is one compile instead of
-\* several. Once one of them failed twice, one at a time, and never the one
+\* several. Once one of them has had a wait, one at a time, and never the one
 \* just tried while another is ready. (The code takes the one whose wait ended
 \* first, and goes on to the next when it fails.) "allTogether" (the code
 \* before this rule) always takes them all.
 Picks ==
-  IF DESIGN = "allTogether" \/ \A l \in Ready : tries[l] < 2
+  IF DESIGN = "allTogether" \/ \A l \in Ready : ~HadWait(l)
     THEN {Ready}
     ELSE {{l} : l \in (IF Ready \ last # {} THEN Ready \ last ELSE Ready)}
 
@@ -91,13 +101,13 @@ Start(s) ==
   /\ job' = s
   /\ last' = s
   /\ asked' = asked \ s
-  /\ UNCHANGED <<aside, text, tries, rested, phone, luck>>
+  /\ UNCHANGED <<aside, text, tries, rested, phone, luck, cut>>
 
 UpdateNow ==
   /\ job = {}
   /\ asked # aside
   /\ asked' = aside
-  /\ UNCHANGED <<aside, text, tries, rested, job, last, phone, luck>>
+  /\ UNCHANGED <<aside, text, tries, rested, job, last, phone, luck, cut>>
 
 \* The compile goes live, and its lists are in use again.
 Live ==
@@ -106,6 +116,7 @@ Live ==
   /\ \A l \in job : text[l] # "bad"
   /\ aside' = aside \ job
   /\ job' = {}
+  /\ cut' = [l \in Lists |-> IF l \in job THEN "no" ELSE cut[l]]
   /\ UNCHANGED <<text, tries, rested, asked, last, phone, luck>>
 
 \* The compile runs out of time or takes Maglev down with it: counted for every
@@ -118,6 +129,7 @@ Fails ==
   /\ rested' = [l \in Lists |-> IF l \in job THEN 0 ELSE rested[l]]
   /\ \E closed \in BOOLEAN : asked' = IF closed THEN {} ELSE asked
   /\ job' = {}
+  /\ cut' = [l \in Lists |-> IF l \in job THEN "no" ELSE cut[l]]
   /\ UNCHANGED <<aside, text, last, phone>>
 
 \* The engine refuses a text, or a canary fails with it. Alone, the list is
@@ -131,21 +143,34 @@ Refused ==
   /\ tries' = [l \in Lists |-> IF l \in job THEN (IF tries[l] < 2 THEN 2 ELSE MaxTries) ELSE tries[l]]
   /\ rested' = [l \in Lists |-> IF l \in job THEN 0 ELSE rested[l]]
   /\ job' = {}
+  /\ cut' = [l \in Lists |-> IF l \in job THEN "no" ELSE cut[l]]
   /\ UNCHANGED <<aside, asked, last, phone, luck>>
 
 \* You leave Maglev during the compile, and Android stops or closes it. That
-\* says nothing about the lists, so it isn't counted.
+\* says nothing about the lists, so it isn't counted: they wait an hour, or
+\* what is left of a longer wait. With "big" in it this may happen every time,
+\* as each of your visits may be shorter than that compile.
 CutOff ==
   /\ job # {}
-  /\ luck > 0
-  /\ luck' = luck - 1
+  /\ IF "big" \in job THEN UNCHANGED luck ELSE luck > 0 /\ luck' = luck - 1
   /\ job' = {}
+  /\ cut' = [l \in Lists |-> IF l \in job THEN "hour" ELSE cut[l]]
   /\ \E closed \in BOOLEAN : asked' = IF closed THEN {} ELSE asked
   /\ UNCHANGED <<aside, text, tries, rested, last, phone>>
+
+\* An hour after a cut-off. After two failures the count says enough, so the
+\* cut-off needs no remembering (fewer states).
+HourOver == [l \in Lists |-> IF cut[l] = "hour" THEN (IF tries[l] >= 2 THEN "no" ELSE "past") ELSE cut[l]]
+
+Hour ==
+  /\ cut' = HourOver
+  /\ cut' # cut
+  /\ UNCHANGED <<aside, text, tries, rested, asked, job, last, phone, luck>>
 
 Day ==
   /\ \E l \in aside : rested[l] < MaxRest
   /\ rested' = [l \in Lists |-> IF l \in aside /\ rested[l] < MaxRest THEN rested[l] + 1 ELSE rested[l]]
+  /\ cut' = HourOver
   /\ UNCHANGED <<aside, text, tries, asked, job, last, phone, luck>>
 
 \* The battery and the link matter only as a compile starts.
@@ -153,11 +178,11 @@ PhoneBecomes(p) ==
   /\ job = {}
   /\ phone # p
   /\ phone' = p
-  /\ UNCHANGED <<aside, text, tries, rested, asked, job, last, luck>>
+  /\ UNCHANGED <<aside, text, tries, rested, asked, job, last, luck, cut>>
 
 Next ==
   \/ \E s \in SUBSET Lists : Start(s)
-  \/ UpdateNow \/ Live \/ Fails \/ Refused \/ CutOff \/ Day
+  \/ UpdateNow \/ Live \/ Fails \/ Refused \/ CutOff \/ Hour \/ Day
   \/ \E p \in {"fine", "low", "metered"} : PhoneBecomes(p)
 
 Spec == Init /\ [][Next]_vars
@@ -167,6 +192,7 @@ Spec == Init /\ [][Next]_vars
 \* again is compiled at some point.
 Fairness ==
   /\ WF_vars(Live \/ Fails \/ Refused \/ CutOff)
+  /\ WF_vars(Hour)
   /\ WF_vars(Day)
   /\ SF_vars(PhoneBecomes("fine"))
   /\ \A l \in Lists : SF_vars(\E s \in SUBSET Lists : l \in s /\ Start(s))
@@ -176,12 +202,13 @@ LiveSpec == Spec /\ Fairness
 \* Rules.
 
 \* A list that fits on this phone is in use again in the end, whatever else was
-\* set aside with it, and with nobody tapping Update now.
+\* set aside with it, however short your visits are for a compile with a list
+\* that doesn't fit, and with nobody tapping Update now.
 FitsComesBack == <>("small" \notin aside)
 
 \* A compile nobody asked for comes only after the wait for that many failures,
-\* and that wait grows.
-WaitGrows == [][\A l \in job' \ job : l \in asked \/ rested[l] >= LongerWait(tries[l])]_vars
+\* and that wait grows. Nor does one start in the hour after a cut-off.
+WaitGrows == [][\A l \in job' \ job : l \in asked \/ (rested[l] >= LongerWait(tries[l]) /\ cut[l] # "hour")]_vars
 
 \* A compile nobody asked for never runs on a low battery, nor downloads on a
 \* link that costs money.
