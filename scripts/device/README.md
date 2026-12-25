@@ -1,6 +1,6 @@
 # Device checks
 
-Scripts that run against a real phone over adb. They never install, uninstall, clear data or change settings,
+Scripts that run against a real phone over adb. Except for the emulator-only `check-password-apps.js`, they never install, uninstall, clear data or change settings,
 and they delete only the files they created.
 
 They test `com.maglev` by default. A pull request build is `com.maglev.pr` ("Maglev PR"), which installs next to the
@@ -64,6 +64,14 @@ Two sites for checking that a page behind an HTTP sign-in asks for it when it is
 what to expect are in [check-http-sign-in.md](check-http-sign-in.md).
 
     node scripts/device/http-sign-in-server.js
+
+## check-password-apps.js
+
+Whether the phone's password app fills in and offers to save in Maglev's browser, and hears nothing while Maglev is in
+charge. Emulators only: unlike the other scripts, it installs `com.maglev.pr` and a test password app and changes settings.
+Steps, and what is still open: [check-password-apps.md](check-password-apps.md).
+
+    node scripts/device/check-password-apps.js --apk app-x86_64-release.apk
 
 ## fetch-apk.sh
 

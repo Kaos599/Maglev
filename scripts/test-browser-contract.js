@@ -694,6 +694,37 @@ check('HTTP sign-in belongs to the active browser tab and consumes a matching ch
   assert(/active = value\s+if \(!value && AppUpdater\.inForeground\) cancelHttpAuth\(\)/.test(view));
 });
 
+check('while Maglev is in charge of passwords, Android is told nothing about a page', () => {
+  const web = view.slice(view.indexOf('private fun newWebView'), view.indexOf('private fun configureWebView'));
+  assert(/fun onProvideAutofillVirtualStructure\([^)]*\) \{\s*if \([^\n]*!pagePasswords\.silent\) super\./.test(web), 'an empty page description');
+  assert(/fun autofill\([^)]*\) \{\s*if \([^\n]*!pagePasswords\.silent\) super\./.test(web), 'a late fill is dropped');
+  const start = view.slice(view.indexOf('override fun onPageStarted'), view.indexOf('override fun onPageCommitVisible'));
+  assert(start.indexOf('passwordPageStarted(view)') > 0 && start.indexOf('passwordPageStarted(view)') < start.indexOf('pageCallbacks.start(url)'), 'every page start decides, also one the page state ignores');
+  assert(/pagePasswords\.silent\) View\.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS else View\.IMPORTANT_FOR_AUTOFILL_YES/.test(view));
+  assert(/pagePasswords\.silent\) PasswordCharge\.cancelPhone\(w\.context\)/.test(view), 'nothing stays open from the page before');
+  const change = view.slice(view.indexOf('private fun onPasswordChargeChanged'), view.indexOf('private fun whoIsInCharge'));
+  assert(/pagePasswords\.chosen\([\s\S]*cancelHttpAuth\(\)[\s\S]*cancelPhone\(/.test(change) && !change.includes('started('), 'a pick closes what is open and leaves the page with its app');
+});
+
+check('Maglev\'s own password boxes reach the phone\'s password app only for a site that asked, while that app is in charge', () => {
+  const box = stripKotlinComments(read(`${BROWSER}/passwords/PasswordBoxView.kt`));
+  assert(/if \(site != null\) \{\s*super\.dispatchProvideAutofillStructure\([^\n]*\s*\} else \{(?:(?!super|setText|newChild)[\s\S])*?\}\s*\}/.test(box), 'with no site, nothing inside is described');
+  const dialog = read('components/browser/HttpAuthDialog.tsx');
+  assert(dialog.includes('<PasswordBox site={phoneFills ? origin : undefined}'));
+  assert(dialog.indexOf('secureTextEntry') > dialog.indexOf('<PasswordBox') && dialog.indexOf('secureTextEntry') < dialog.indexOf('</PasswordBox>'));
+  assert(dialog.includes("{!phoneFills && 'privateMode' in site && canRemember(site) ?"), 'no save switch while the phone\'s app is in charge');
+  assert(dialog.includes('useState(phoneFills)'), 'nothing Maglev saved is read while the phone\'s app is in charge');
+  assert(view.includes('"inCharge" to whoIsInCharge().id'));
+});
+
+check('Maglev is no password app itself: the test one stays in scripts/device', () => {
+  const app = [`${ENGINE}/android`, 'plugins', 'app.json'].flatMap(function files(p) {
+    const at = path.join(ROOT, p);
+    return fs.statSync(at).isDirectory() ? fs.readdirSync(at).flatMap((name) => files(`${p}/${name}`)) : /\.(kt|java|xml|gradle|js|json)$/.test(p) ? [p] : [];
+  });
+  for (const file of app) assert(!/BIND_AUTOFILL_SERVICE|com\.maglev\.testpasswords|device\/password-app/.test(read(file)), file);
+});
+
 check('an https sign-in ends the https try, so its clock cannot swap the prompt for a plain http one', () => {
   const challenge = view.slice(view.indexOf('override fun onReceivedHttpAuthRequest'), view.indexOf('override fun shouldInterceptRequest'));
   const ends = challenge.indexOf('endTryIfCommitted(url)');

@@ -5,6 +5,8 @@ import com.maglev.engine.browser.filters.CosmeticScripts
 import com.maglev.engine.browser.filters.FilterStore
 import com.maglev.engine.browser.filters.RedirectResponse
 import com.maglev.engine.browser.filters.RequestType
+import com.maglev.engine.browser.passwords.PagePasswords
+import com.maglev.engine.browser.passwords.PasswordCharge
 import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.Context
@@ -27,7 +29,10 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import org.json.JSONObject
 import org.json.JSONTokener
+import android.util.SparseArray
 import android.view.View
+import android.view.ViewStructure
+import android.view.autofill.AutofillValue
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputConnectionWrapper
@@ -366,6 +371,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     // That request was a GET, so it may be sent again.
     @Volatile private var mainRequestGet = true
     private val httpAuth = HttpAuthTurn()
+    // Whether the phone's password app or Maglev is in charge of the page on screen.
+    internal val pagePasswords = PagePasswords()
     // The address the last main-frame server redirect pointed at; null once a navigation that is not a redirect starts.
     // A load that fails on it was reached through the site's own redirect, not typed or tapped by the user.
     private var redirectTarget: String? = null
@@ -600,6 +607,29 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     fun setGlobalPrivacyControl(value: Boolean) {
         globalPrivacyControl = value
         if (!destroyed) applyGpcScript(webView)
+    }
+
+    /** The person picked who is in charge. The page on screen keeps its app until the next load; what is open now closes. */
+    private fun onPasswordChargeChanged() {
+        if (destroyed || !pagePasswords.chosen(whoIsInCharge())) return
+        cancelHttpAuth()
+        PasswordCharge.cancelPhone(webView.context)
+    }
+
+    private fun whoIsInCharge() = PasswordCharge.now(context, appContext.currentActivity).inCharge
+
+    /**
+     * A page of [w] starts: it belongs to whoever is in charge now. For Maglev, Android gets no description of it
+     * (see [newWebView]) and the view is marked unimportant. The mark alone is not enough: Android 14 and later can
+     * describe unimportant views too, and Android 16 can be told to always include a WebView.
+     * https://android.googlesource.com/platform/frameworks/base/+/refs/heads/android16-release/core/java/android/view/ViewGroup.java
+     */
+    private fun passwordPageStarted(w: WebView) {
+        pagePasswords.started(whoIsInCharge())
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        // YES is what WebView's own constructor sets.
+        w.importantForAutofill = if (pagePasswords.silent) View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS else View.IMPORTANT_FOR_AUTOFILL_YES
+        if (pagePasswords.silent) PasswordCharge.cancelPhone(w.context)
     }
 
     /**
@@ -1579,6 +1609,16 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             override fun dispatchKeyEvent(event: KeyEvent): Boolean {
                 if (event.action == KeyEvent.ACTION_DOWN || event.action == KeyEvent.ACTION_UP) noteKey(event.keyCode)
                 return super.dispatchKeyEvent(event)
+            }
+
+            // While Maglev is in charge of sign-ins, the phone's password app is told nothing about the page and what it
+            // still sends is dropped. https://developer.android.com/reference/android/webkit/WebView#onProvideAutofillVirtualStructure(android.view.ViewStructure,%20int)
+            override fun onProvideAutofillVirtualStructure(structure: ViewStructure, flags: Int) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !pagePasswords.silent) super.onProvideAutofillVirtualStructure(structure, flags)
+            }
+
+            override fun autofill(values: SparseArray<AutofillValue>) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !pagePasswords.silent) super.autofill(values)
             }
 
             override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
@@ -2876,6 +2916,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             onHttpAuth(mapOf(
                 "id" to request.id, "origin" to HttpAuthRules.originOf(url), "realm" to realm.orEmpty(),
                 "privateMode" to privateMode, "reuse" to handler.useHttpAuthUsernamePassword(),
+                "inCharge" to whoIsInCharge().id,
             ))
         }
 
@@ -3223,6 +3264,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
             if (!currentView(view)) return
             httpAuth.started(url)
+            passwordPageStarted(view)
             if (!pageCallbacks.start(url)) return
             documentMode = desktopMode
             traversalMode = null
@@ -3701,6 +3743,11 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
 
         /** Views not yet destroyed. A service worker belongs to no view, so its requests are judged by all of them. */
         private val liveViews = CopyOnWriteArraySet<MaglevBrowserView>()
+
+        /** Every open tab hears that the person picked another app for passwords. Any thread. */
+        internal fun passwordChargeChanged() {
+            for (view in liveViews) view.mainHandler.post { view.onPasswordChargeChanged() }
+        }
 
         /**
          * The page address and found files of the tab on screen, for the pull request build's state dump. Falls back to

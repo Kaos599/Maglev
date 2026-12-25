@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Text, ToastAndroid, View } from 'react-native';
-import type { BrowserHttpAuthEvent, MaglevBrowserRef } from 'maglev-engine';
+import { PasswordBox, finishPhoneSignIn, type BrowserHttpAuthEvent, type MaglevBrowserRef } from 'maglev-engine';
 import { spacing, type } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
 import { canRemember, type Login } from '../../utils/browser/httpAuth';
@@ -42,6 +42,8 @@ function LoginForm({ visible = true, site, initial, warning, onClose, submit, re
   const [error, setError] = useState('');
   const { origin, realm } = site;
   const invalid = username.includes(':');
+  // The phone's password app fills in a site's own question, never the sign-ins Maglev saved.
+  const phoneFills = 'inCharge' in site && site.inCharge === 'phone';
   const save = async () => {
     if (busy) return;
     setBusy(true);
@@ -76,17 +78,17 @@ function LoginForm({ visible = true, site, initial, warning, onClose, submit, re
         <Note>{origin}</Note>
         {realm ? <Note lines={2}>Area: {realm}</Note> : null}
         {confirm ? <Note>Maglev will forget this password. The site may keep you signed in until you restart the app.</Note> : (
-          <>
+          <PasswordBox site={phoneFills ? origin : undefined} style={{ gap: spacing.sm }}>
             {warning ? <Note alert>{warning}</Note> : null}
             {!origin.startsWith('https://') ? <Note>This connection is not secure. Others may see your password.</Note> : null}
             <TextField label="Username" value={username} onChangeText={setUsername} autoCapitalize="none" autoCorrect={false}
-              autoComplete="off" error={invalid ? "Use a username without a colon." : undefined} />
+              autoComplete={phoneFills ? 'username' : 'off'} importantForAutofill={phoneFills ? 'yes' : 'no'} error={invalid ? "Use a username without a colon." : undefined} />
             <TextField label="Password" value={password} onChangeText={setPassword} secureTextEntry autoCapitalize="none"
-              autoComplete="off" autoCorrect={false} />
-            {'privateMode' in site && canRemember(site) ? (
+              autoComplete={phoneFills ? 'current-password' : 'off'} importantForAutofill={phoneFills ? 'yes' : 'no'} autoCorrect={false} />
+            {!phoneFills && 'privateMode' in site && canRemember(site) ? (
               <ListRow title="Save sign-in" accessory={<Toggle value={remember} onValueChange={setRemember} accessibilityLabel="Save sign-in" />} />
             ) : null}
-          </>
+          </PasswordBox>
         )}
         {error ? <Note alert>{error}</Note> : null}
       </View>
@@ -100,7 +102,9 @@ export function HttpAuthDialog({ visible, request, browser, close }: {
   browser: React.RefObject<MaglevBrowserRef | null>;
   close(): void;
 }) {
-  const [prompt, setPrompt] = useState(false);
+  // Only one app fills in sign-ins. While it is the phone's, a sign-in Maglev saved stays unread.
+  const phoneFills = request.inCharge === 'phone';
+  const [prompt, setPrompt] = useState(phoneFills);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     if (!visible || prompt) return;
@@ -127,6 +131,7 @@ export function HttpAuthDialog({ visible, request, browser, close }: {
       warning={failed ? "Couldn't read saved sign-ins." : !request.reuse ? 'The site rejected that sign-in. Try again.' : undefined}
       onClose={() => {
         browser.current?.answerHttpAuth(request.id, null, '').catch(() => {});
+        if (phoneFills) void finishPhoneSignIn(false);
         close();
       }}
       submit={async (login, remember) => {
@@ -137,7 +142,8 @@ export function HttpAuthDialog({ visible, request, browser, close }: {
             ToastAndroid.show("Couldn't save this sign-in.", ToastAndroid.LONG);
           });
         } else {
-          await accepted;
+          const worked = await accepted;
+          if (phoneFills) await finishPhoneSignIn(worked === true);
         }
       }}
     />

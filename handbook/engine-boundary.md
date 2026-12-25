@@ -448,6 +448,28 @@ The view takes its look from Maglev, not the phone:
 | Prop | `appDark` | Maglev's resolved look (light, dark, OLED; the phone's only on System). Default false. The WebView reads light or dark (`prefers-color-scheme`, plain text and JSON pages, the colour behind pages with no background) from the theme of the context it is built with, so a change builds a new WebView. The tab keeps its pages: the old view's `saveState` bundle goes into the blank new view's `restoreState` before anything loads, with the back-button flags. Only when no state can be saved does it load the current address instead. |
 | Prop | `darkPages` | Separate: whether light-only pages get algorithmic darkening. The app passes true when Maglev is dark and "Dark pages" is on. It is set on the live view and never rebuilds it. |
 
+### Who is in charge of sign-ins, and Maglev's own password boxes
+
+One app fills in and saves sign-ins: the phone's password app or Maglev. Kotlin decides (`browser/passwords/PasswordCharge.kt`), and the states are in [specs/password-owner/](../specs/password-owner/).
+
+| Kotlin | What it does |
+|---|---|
+| `PasswordCharge.now(context, activity)` | Who is in charge now and why. `fields(context)` gives the three fields a screen needs: `inCharge` (`phone` or `maglev`), `chosen` (the person's own pick, or null) and `phoneApp: {set, name}`. Only a pick is stored (`maglev_password_charge.xml`, key `passwordManager`). With none, a phone with a password app set stays with it, and any other phone gets Maglev. Android is asked every time. |
+| `PasswordCharge.choose(context, who)` | Stores the person's pick. Every open tab closes what is open and follows from its next page load. |
+| `MaglevBrowserView.pagePasswords.inCharge` | Who is in charge of the page on screen, set when it started to load. Whatever Maglev offers on a page reads this, never the setting, or both apps could ask on one page. |
+
+What Android says about the phone's app ([AutofillManager](https://developer.android.com/reference/android/view/autofill/AutofillManager)): Android 9 and later name it (`getAutofillServiceComponentName`; the name on screen is the service's own label, and the manifest has a `<queries>` entry for it). Android 8 says only on or off, and only for an activity. Android 7 has no password apps, so Maglev is in charge whatever was picked. When Android gives no answer, the phone's app counts as set: Maglev stays quiet.
+
+While Maglev is in charge, the WebView describes nothing of the page to Android, is marked unimportant for autofill, and drops a fill that still arrives. The mark alone would not do: Android 14 and later [can include unimportant views](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/android14-release/core/java/android/view/ViewGroup.java). Android's password app can still be told about other things by means Maglev doesn't control: an accessibility service, or a key on the keyboard.
+
+| Kind | Name | Notes |
+|---|---|---|
+| Event field | `inCharge` in `onHttpAuth` | `phone` or `maglev`, read when the site asked. While it is `phone`, the box names the site to the phone's app, reads nothing Maglev saved and offers no saving. |
+| Component | `PasswordBox` (native view `PasswordBoxView`, prop `site`) | Goes around every name and password box Maglev draws. Without `site`, the phone's app is told nothing about the boxes inside, on any Android version. With `site` (an address), Android gets [that site's address](https://developer.android.com/reference/android/view/ViewStructure#setWebDomain(java.lang.String)) with the boxes, so its app can offer that site's sign-in. Android keeps the scheme (from Android 9) and the host, not the port. |
+| Call | `finishPhoneSignIn(worked)` | A sign-in typed in a `PasswordBox` with a `site` ended. True: the phone's app may offer to save. False: what it has open closes. Never rejects. |
+
+**Open:** a page with a frame from another site. A password app can offer that frame the password of the page around it ([Chromium report](https://issues.chromium.org/issues/447660351), closed without a fix). Password apps should be kept out of such a page after a test; nothing is built for it. See [check-password-apps.md](../scripts/device/check-password-apps.md#still-open).
+
 ### Page script bridge (`MaglevFilters`, element hiding, phase 2)
 
 Element hiding reaches a page in two parts. Both are registered once per WebView (`browser/filters/CosmeticBridge.kt`) and need `androidx.webkit` 1.16 or later (the app uses 1.18.0, the newest stable on [Google Maven](https://dl.google.com/android/maven2/androidx/webkit/webkit/maven-metadata.xml)).

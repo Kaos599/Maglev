@@ -160,7 +160,16 @@ export type OpenAppResult = { opened: boolean; fallbackUrl: string | null; fallb
 
 export type BrowserHttpAuthEvent =
   | { id: number; cancelled: true }
-  | { id: number; cancelled?: false; origin: string; realm: string; privateMode: boolean; reuse: boolean };
+  | {
+      id: number;
+      cancelled?: false;
+      origin: string;
+      realm: string;
+      privateMode: boolean;
+      reuse: boolean;
+      /** Who fills in and saves this sign-in. While it is the phone's password app, Maglev offers and saves nothing. */
+      inCharge: 'phone' | 'maglev';
+    };
 
 export type MaglevBrowserProps = {
   onHttpAuth?: (e: BrowserHttpAuthEvent) => void;
