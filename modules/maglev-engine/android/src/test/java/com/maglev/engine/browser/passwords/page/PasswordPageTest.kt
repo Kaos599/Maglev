@@ -54,8 +54,8 @@ class PasswordPageTest {
 
     private companion object {
         const val HI = """{"t":"hi"}"""
-        const val SENT = """{"t":"sent","k":"login","u":"anna","p":"made-up-1"}"""
-        const val NEW = """{"t":"sent","k":"new","u":"anna","p":"made-up-1"}"""
+        const val SENT = """{"t":"sent","k":"login","u":"anna","p":"made-up-1","f":false}"""
+        const val NEW = """{"t":"sent","k":"new","u":"anna","p":"made-up-1","f":false}"""
         const val IN = """{"t":"in"}"""
         const val NO = """{"t":"no"}"""
         const val BLUR = """{"t":"blur"}"""
@@ -77,6 +77,15 @@ class PasswordPageTest {
         // The address is the one it was typed on.
         assertEquals(shop, t.forms.single().page)
         assertEquals("made-up-1", t.forms.single().password.text())
+    }
+
+    @Test fun theDeskHearsWhetherTheTextMayBeASavedOne() {
+        val t = Tab()
+        t.opens("a")
+        t.says("a", SENT)
+        t.says("a", SENT.replace("false", "true"))
+        t.says("a", SENT.replace(""","f":false""", ""))
+        assertEquals("a message that doesn't say it counts as filled in", listOf(false, true, true), t.forms.map { it.filled })
     }
 
     @Test fun nothingIsOfferedAfterARefusal() {

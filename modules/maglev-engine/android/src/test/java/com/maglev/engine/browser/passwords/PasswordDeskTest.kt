@@ -71,8 +71,8 @@ class PasswordDeskTest {
 
     private fun send(
         password: String = "one", name: String = "anna", page: String? = "$shop/login", isNew: Boolean = false,
-        privateTab: Boolean = false, certError: Boolean = false, typed: Boolean = true,
-    ) = desk.formSent(SentForm(1, page, privateTab, certError, typed, isNew, name, Secret(password)))
+        privateTab: Boolean = false, certError: Boolean = false, typed: Boolean = true, filled: Boolean = false, tab: Int = 1,
+    ) = desk.formSent(SentForm(tab, page, privateTab, certError, typed, filled, isNew, name, Secret(password)))
 
     private fun signedIn(password: String = "one", name: String = "anna") {
         send(password, name)
@@ -283,6 +283,53 @@ class PasswordDeskTest {
         assertEquals(setOf(UnlockFor.SHOW_TYPED), whys.toSet())
         during = { vault.clear(); desk.setCharge {} }
         assertEquals(PwCode.OFFER_GONE, code { desk.offerShow(id) })
+    }
+
+    /** Within the five minutes a fill asks nothing, so whoever holds the phone could read the saved password in the bar. */
+    @Test fun showInTheBarAsksForAPasswordMaglevFilledIn() = run {
+        val id = saved()
+        desk.fill(desk.fills.show(spot()), id, false)
+        val sent = listOf<() -> Unit>(
+            { signedIn(name = "x") },
+            { signedIn("onex") },
+            { send("onex", isNew = true) },
+            // A later page of the tab, and another tab of the site.
+            { desk.pageChanged(1); send("onex", page = "https://login.example/"); desk.formAccepted(1) },
+            { desk.tabClosed(1); send("onex", tab = 2, page = "https://www.shop.example/"); desk.formAccepted(2) },
+        )
+        for ((n, form) in sent.withIndex()) {
+            form()
+            whys.clear()
+            during = { fail(PwCode.UNLOCK_CANCELLED) }
+            assertEquals("form $n", PwCode.UNLOCK_CANCELLED, code { desk.offerShow(offerId()) })
+            assertNotNull("a no at the prompt leaves the question", desk.offer())
+            during = {}
+            repeat(2) { desk.offerShow(offerId()) }
+            assertEquals("form $n, every time", List(3) { UnlockFor.SHOW }, whys)
+            desk.offerAnswer(offerId(), "notNow", null, null)
+        }
+        asks = 0
+        send("own", tab = 3, page = "https://news.example/")
+        desk.formAccepted(3)
+        assertEquals("own", desk.offerShow(offerId())["password"])
+        assertEquals("typed in a tab and on a site with no fill", 0, asks)
+    }
+
+    @Test fun aFillThatThePageGotOnlyInPartCountsToo() = run {
+        val id = saved()
+        val broken = Spot(1, "d1", "b1", shop) { _, _ -> false }
+        assertEquals(PwCode.PAGE_CHANGED, code { desk.fill(desk.fills.show(broken), id, false) })
+        signedIn("onex")
+        asks = 0
+        desk.offerShow(offerId())
+        assertEquals(1, asks)
+    }
+
+    @Test fun showInTheBarAsksWhenThePageHadTextNobodyTyped() = run {
+        send("two", filled = true)
+        desk.formAccepted(1)
+        desk.offerShow(offerId())
+        assertEquals(listOf(UnlockFor.SHOW), whys)
     }
 
     @Test fun aFormWithNoNameAsksWhichAccount() = run {

@@ -316,6 +316,42 @@ const typeBoth = (p, name = 'anna@example.org', pw = 'made-up-1') => { p.type(p.
   check('and gets nothing, whatever arrives', only.pw.value === '');
 }
 
+// ---- A filled password that comes back ----
+// Show in the save bar gives out what the person typed. "f" says that the text may be a saved one instead.
+{
+  const filled = (more = {}) => {
+    const p = open({ build: q => { login(q, more); q.more = q.make('input', { type: 'password', name: 'again' }); q.go = q.make('button', {}, 'Go'); q.body.append(q.make('form', { id: 'login2' }, q.more, q.go)); } });
+    p.focus(p.pw); p.pass(100);
+    p.answer({ t: 'fill', n: p.last('box').n, k: 1, u: 'anna', p: 'made-up-2' });
+    return p;
+  };
+  const says = (name, p, button, text, want = true) => {
+    p.click(button); p.pass(10);
+    const m = p.last('sent');
+    check(name, m && m.p === text && m.f === want);
+  };
+  const own = open({ build: login });
+  typeBoth(own); says('typed by the person', own, own.button, 'made-up-1', false);
+  own.type(own.pw, 'x'); says('and typed on', own, own.button, 'made-up-1x', false);
+
+  let p = filled(); says('filled in', p, p.button, 'made-up-2');
+  p = filled(); p.type(p.name, 'x'); says('with another name', p, p.button, 'made-up-2');
+  p = filled(); p.type(p.pw, 'x'); says('with a letter added', p, p.button, 'made-up-2x');
+  p = filled(); p.pw.value = ''; p.type(p.pw, 'made-up-3'); says('emptied by the page and typed anew', p, p.button, 'made-up-3');
+  p = filled(); p.more.value = p.pw.value; p.type(p.more, 'x'); says('copied to a second form, with a letter added', p, p.go, 'made-up-2x');
+  p = filled(); p.type(p.more, 'made-up-3'); says('a second form of the page', p, p.go, 'made-up-3');
+  p = filled(); { const box = p.make('input', { type: 'password' }); p.pw.remove(); p.form.append(box); box.value = 'made-up-2'; p.type(box, 'x'); } says('in a box the page put in its place', p, p.button, 'made-up-2x');
+  p = filled(); p.answer({ t: 'stop' }); p.answer({ t: 'go', save: true }); p.type(p.pw, 'x'); says('after another choice of who is in charge', p, p.button, 'made-up-2x');
+  p = filled(); { const e = new p.Event('pageshow', { persisted: true }); e.isTrusted = true; p.window.dispatchEvent(e); } p.answer({ t: 'go', save: true }); p.type(p.pw, 'x'); says('on a page that Back brought back', p, p.button, 'made-up-2x');
+  p = open({ build: q => { login(q); q.pw.addEventListener('input', () => { if (q.pw.value === 'made-up-2') q.submit(q.form); }); } });
+  p.focus(p.pw); p.pass(100); p.answer({ t: 'fill', n: p.last('box').n, k: 1, u: 'anna', p: 'made-up-2' }); p.pass(10);
+  check('sent by the page while it is being filled in', p.last('sent') && p.last('sent').f === true);
+
+  // A page can keep what was filled in and put it back after a restart of Maglev, when nobody remembers the fill.
+  p = open({ build: login }); p.pw.value = 'made-up-2'; p.type(p.pw, 'x'); says('text that was in the box before the person typed', p, p.button, 'made-up-2x');
+  p = open({ build: login }); p.type(p.pw, 'a'); p.pw.value = 'made-up-2'; p.type(p.pw, 'x'); says('or that the page put there in between', p, p.button, 'made-up-2x');
+}
+
 // ---- A page that wants to be in the way ----
 {
   const clobber = open({ build: q => {

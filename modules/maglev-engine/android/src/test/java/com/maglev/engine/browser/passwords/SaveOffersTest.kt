@@ -14,8 +14,8 @@ class SaveOffersTest {
     private val offers = SaveOffers({ clock }) { said += it?.id }
     private val shop = "https://shop.example"
 
-    private fun form(isNew: Boolean = false, tab: Int = 1, name: String = "anna") =
-        Sent(tab, isNew, Ticket(Account(shop, null, name), Secret("one"), PasswordVault.BY_PAGE, 0))
+    private fun form(isNew: Boolean = false, tab: Int = 1, name: String = "anna", site: String = shop, filled: Boolean = false) =
+        Sent(tab, isNew, Ticket(Account(site, null, name), Secret("one"), PasswordVault.BY_PAGE, 0), filled)
 
     private fun asked(tab: Int = 1): Offer {
         offers.sent(form(tab = tab))
@@ -106,6 +106,32 @@ class SaveOffersTest {
         offers.front(true)
         offers.ask(offers.accepted(1)!!, OfferKind.SAVE)
         assertFalse("sent as Maglev was being left", offers.justTyped(offers.current()!!))
+    }
+
+    private fun justTyped(sent: Sent): Boolean {
+        offers.sent(sent)
+        offers.ask(offers.accepted(sent.tab)!!, OfferKind.SAVE)
+        val offer = offers.current()!!
+        return offers.justTyped(offer).also { offers.close(offer.id) }
+    }
+
+    @Test fun nothingCountsAsTypedWhereMaglevFilledInAPassword() {
+        assertTrue(justTyped(form()))
+        offers.filled(1, shop)
+        assertFalse(justTyped(form()))
+        assertFalse("the page can carry it to another address", justTyped(form(site = "https://login.example")))
+        assertFalse("or to another tab of the site", justTyped(form(tab = 2, site = "https://www.shop.example")))
+        assertTrue(justTyped(form(tab = 2, site = "https://news.example")))
+        offers.pageChanged(1)
+        offers.tabClosed(1)
+        offers.clear()
+        assertFalse("no page change, closed tab or clear takes it out of the page", justTyped(form()))
+        assertFalse(justTyped(form(tab = 3)))
+    }
+
+    @Test fun whatThePageScriptSaysWasFilledIsNotTyped() {
+        assertFalse(justTyped(form(filled = true)))
+        assertTrue("it says so for each form", justTyped(form()))
     }
 
     @Test fun theSecondPageAfterItWasSeenEndsTheQuestion() {
