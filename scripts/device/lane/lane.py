@@ -4300,6 +4300,7 @@ def video_for_another_app(run):
     with server_from_outside(run) as base:
         clean_start(p)
         p.action('open', {'route': '/download-options', 'params': {'url': base + path}}, must=False)
+        p.tap('Read this video', 60)  # the page names the site and reads nothing before this
         button = re.compile('^Open in another app$')
         found = p.offered(button, 150)
         picture(run, 't-video-failed', 'a video that could not be read, with Open in another app')
