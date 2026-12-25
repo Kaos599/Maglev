@@ -175,6 +175,11 @@ impl Downloads {
                 {
                     self.dispatch(&f.id, Event::GovClear(PauseReason::Storage));
                     writers = rows(self);
+                } else {
+                    // Still held, perhaps for the other reason by now: the card is back but full, or it was taken out.
+                    self.update(&f.id, |r, _| {
+                        if r.state == State::Paused(PauseReason::Storage) { r.paused_tag = Some(self.storage_tag(r, None)); }
+                    });
                 }
             }
         }

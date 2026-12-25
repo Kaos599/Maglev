@@ -22,12 +22,15 @@ pub(super) enum Inspect {
     Hold(Existing),
 }
 
-/// True when `part` is Maglev's own copy of this download's file from a Continue cut short: Maglev can write it, and
-/// its resume record names this link and size and holds exactly the bytes in it.
-fn own_leftover(part: &Path, side: &Path, side_url: &str, total: u64) -> bool {
-    let Some(rec) = Sidecar::load(side) else { return false };
-    let len = part.metadata().map(|m| m.len()).unwrap_or(u64::MAX);
-    crate::types::can_open_for_write(part) && rec.url == safe_url(side_url) && rec.total == Some(total) && rec.resume_offset() == len
+/// The number of `part` when it is Maglev's own copy of this download's file from a Continue cut short: Maglev can write
+/// it, and its resume record names this link and size and describes exactly the bytes in it.
+fn own_leftover(part: &Path, side: &Path, side_url: &str, total: u64) -> Option<publication::Identity> {
+    let rec = Sidecar::load(side)?;
+    let file = publication::read_regular(part).ok()?;
+    let own = crate::types::can_open_for_write(part) && rec.url == safe_url(side_url) && rec.total == Some(total)
+        && rec.resume_offset() == file.metadata().ok()?.len()
+        && rec.tail.is_some() && rec.tail == publication::tail_of(&file, &rec);
+    own.then(|| publication::identity(&file).ok()).flatten()
 }
 
 /// True when `side` is a resume record for this link and size.
@@ -281,8 +284,8 @@ impl Downloads {
                 let (side_url, total) = self.update(id, |r, _| (sidecar_url(r), r.size)).unwrap_or_default();
                 let (part, side) = (part_path(&folder, &name), sidecar_path(&folder, &name));
                 if let Some(total) = total.filter(|_| final_path(&folder, &name).symlink_metadata().is_ok()) {
-                    if own_leftover(&part, &side, &side_url, total) {
-                        super::publication::retire_path(&part, None);
+                    if let Some(own) = own_leftover(&part, &side, &side_url, total) {
+                        super::publication::retire_path(&part, Some(own));
                         super::publication::preserve_checkpoint(&side);
                     } else if part.symlink_metadata().is_err() && own_record(&side, &side_url, total) {
                         // Cut short after its record was saved and before the copy took the part's name: the record
@@ -318,11 +321,12 @@ impl Downloads {
             }
             (Kind::Part, "start_over") => {
                 self.update_side(id, |r, _| {
-                    Self::reset_partial(r);
+                    Self::reset_partial(r)?;
                     r.existing = None;
                     r.adopted = false;
                     r.held = 0;
-                });
+                    Ok(())
+                }).unwrap_or(Ok(())).map_err(|ev: Event| super::actions::storage_error(&ev))?;
                 self.save();
                 self.release_hold(id);
                 Ok(())
@@ -419,11 +423,13 @@ impl Downloads {
         if part.symlink_metadata().is_ok() {
             // Beside Maglev's record, an empty part is the name an earlier Continue had reserved for this copy.
             let reserved = own_record(&side, &side_url, total) && crate::moves::is_reserved(&part);
-            if !reserved && !own_leftover(&part, &side, &side_url, total) {
+            let gone = if reserved { publication::drop_empty(&part) } else {
+                own_leftover(&part, &side, &side_url, total).is_some_and(|own| publication::retire_path(&part, Some(own)))
+            };
+            if !gone {
                 let _ = std::fs::remove_file(&temp);
                 return Err(EngineError::new(ErrorCode::InvalidState, "Another part of this file is already here."));
             }
-            let _ = std::fs::remove_file(&part);
             let _ = std::fs::remove_file(&side);
         }
         // The record is saved before the copy takes the part's name. Android can close Maglev between the two steps:
@@ -431,6 +437,7 @@ impl Downloads {
         // record with no part holds no bytes, and the next Continue writes it again over this download's own temp copy.
         let mut record = Sidecar::new(&side_url, &name, Some(total), validator);
         record.set_single_pos(stamp.size);
+        record.tail = std::fs::File::open(&temp).ok().and_then(|f| publication::tail_of(&f, &record));
         if record.save(&side).is_err() {
             let _ = std::fs::remove_file(&temp);
             let _ = std::fs::remove_file(&side);
@@ -446,8 +453,7 @@ impl Downloads {
         // The copy is dropped only while the original still holds its bytes.
         let drop_copy = || {
             if fin.symlink_metadata().is_ok() {
-                let _ = std::fs::remove_file(&part);
-                let _ = std::fs::remove_file(&side);
+                if publication::retire_path(&part, Some(part_identity)) { let _ = std::fs::remove_file(&side); }
             }
         };
         // The other app's file goes only once Maglev's copy holds the same bytes and it hasn't changed meanwhile. The

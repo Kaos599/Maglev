@@ -159,7 +159,9 @@ impl Downloads {
         let inner = &mut *guard;
         if let Some(r) = inner.records.get_mut(id) {
             let live = inner.live.entry(id.to_string()).or_default();
-            Self::before_new_facts(r, live, reply.info.size, reply.info.validator.as_deref(), &reply.final_url);
+            if !Self::before_new_facts(r, live, reply.info.size, reply.info.validator.as_deref(), &reply.final_url) {
+                return Ok(());
+            }
         }
         // Keep both never adopts a file that appeared during a network hold.
         let kept = if let Some(r) = inner.records.get(id).filter(|r| r.keep_pending) {
@@ -206,15 +208,9 @@ impl Downloads {
     /// A probe may be followed by a long pause. Check again before either writer reads or rewrites metadata.
     pub(super) fn start_kept_copy(&self, id: &str) -> bool {
         {
-            let mut guard = self.inner.lock();
-            let inner = &mut *guard;
-            let Some(r) = inner.records.get_mut(id) else { return false };
-            if !r.keep_pending {
-                let live = inner.live.entry(id.to_string()).or_default();
-                if !Self::restart_if_kept_files_gone(r, live) { return Self::kept_resume_safe(r); }
-                // Nothing is left at the old name, so it is still this download's.
-                if !r.keep_pending { return true; }
-            }
+            let inner = self.inner.lock();
+            let Some(r) = inner.records.get(id) else { return false };
+            if !r.keep_pending { return true; }
         }
         // As with replacement, serialize publication with other list saves. Until the
         // new name is durable, a restart must still see an unowned reservation.
@@ -243,70 +239,6 @@ impl Downloads {
         r.keep_pending = false;
         r.keep_started = true;
         true
-    }
-
-    /// Settles a finish that was cut off, before anything looks for the part at its own name. A part that is this
-    /// download's goes back there, or to a free name when another file has taken it. A file that nothing shows to be this
-    /// download's stays, under a name the person can see, and the download starts again beside it. An error, with
-    /// everything left as it is, only while storage refuses.
-    pub(super) fn settle_cut_finish(&self, id: &str) -> Result<(), Event> {
-        for _ in 0..5 {
-            let look = self.update(id, |r, _| {
-                let found = files::recover_final_part(r);
-                let refused = found == CutFinish::Refused || (found == CutFinish::Unknown && !files::set_aside_final_part(r));
-                // With the part still at its own name too, the download goes on in that.
-                let restart = found == CutFinish::Unknown && !refused && !publication::is_at_home(r);
-                if restart {
-                    r.part_identity = None;
-                    r.part_created = false;
-                    r.part_migrated = false;
-                }
-                (r.clone(), found, refused, restart)
-            });
-            let Some((row, found, refused, restart)) = look else { return Ok(()) };
-            if refused {
-                return Err(if card_is_out(Path::new(&row.folder)) { Event::StorageGone } else { Event::Eacces });
-            }
-            if restart {
-                let record = Self::own_record(&row);
-                self.reserve_unidentified_restart(id, &row.name)?;
-                // It describes nothing that is left, and no row leads to it.
-                if record.is_some() {
-                    let _ = std::fs::remove_file(sidecar_path(Path::new(&row.folder), &row.name));
-                }
-                return Ok(());
-            }
-            if found != CutFinish::NameTaken {
-                return Ok(());
-            }
-            self.rename_cut_finish(id, &row)?;
-        }
-        Err(Event::Eacces)
-    }
-
-    /// Gives the row a free name, so its finished part can leave the folder it is in while another file has its own name.
-    /// The saved record is copied to the new name first and the old one goes last: a stop in between leaves the row, under
-    /// either name, with its record.
-    fn rename_cut_finish(&self, id: &str, old: &DlRecord) -> Result<(), Event> {
-        let folder = Path::new(&old.folder);
-        let record = Self::own_record(old);
-        {
-            let mut inner = self.inner.lock();
-            let name = self.keep_name(&inner, folder, &old.name, Some(id)).filter(|name| *name != old.name).ok_or(Event::Eacces)?;
-            let Some(r) = inner.records.get_mut(id).filter(|r| r.name == old.name) else { return Err(Event::Eacces) };
-            if let Some(mut sc) = record.clone() {
-                sc.name = name.clone();
-                sc.save(&sidecar_path(folder, &name)).map_err(|e| io_event(&e, 0))?;
-            }
-            r.name = name;
-        }
-        if !self.save() {
-            return Err(Event::StorageGone);
-        }
-        if record.is_some() {
-            let _ = std::fs::remove_file(sidecar_path(folder, &old.name));
-        }
-        Ok(())
     }
 
     /// The transfer task of one download: prepare the part file, then request, judge, write, retry.
@@ -402,21 +334,14 @@ impl Downloads {
                     DirectRead::Stop => return,
                 }
             }
-            if let Err(ev) = tokio::task::block_in_place(|| self.settle_cut_finish(&id)) {
-                self.dispatch(&id, ev);
-                return;
+            match tokio::task::block_in_place(|| self.claim_part(&id)) {
+                Ok(false) => {}
+                Ok(true) => return self.finish_whole(&id, &client).await,
+                Err(ev) => { self.dispatch(&id, ev); return; }
             }
             if !tokio::task::block_in_place(|| self.start_kept_copy(&id)) {
                 self.dispatch(&id, Event::ValidatorChanged);
                 return;
-            }
-            // Before several connections or one is decided: both would empty the part at this name.
-            let lost = self.update(&id, |r, _| publication::lost_its_record(r).then(|| r.name.clone())).flatten();
-            if let Some(name) = lost {
-                if let Err(ev) = tokio::task::block_in_place(|| self.reserve_unidentified_restart(&id, &name)) {
-                    self.dispatch(&id, ev);
-                    return;
-                }
             }
             // Several connections when the file allows it (and the download has not fallen back). A fallback comes
             // back here with the sidecar already cut down to the contiguous prefix, so the single connection resumes
@@ -616,10 +541,7 @@ impl Downloads {
                             // Nothing was written yet: the empty part file and its sidecar go, so nothing is left on
                             // the card (Remove that keeps files would keep them for good).
                             if offset == 0 && file.metadata().map(|m| m.len() == 0).unwrap_or(false) {
-                                if let Some(name) = self.update(&id, |r, _| r.name.clone()) {
-                                    let _ = std::fs::remove_file(part_path(&folder, &name));
-                                    let _ = std::fs::remove_file(sidecar_path(&folder, &name));
-                                }
+                                self.update_side(&id, |r, _| delete_partial(r));
                             }
                             self.dispatch(&id, Event::FileTooLarge);
                             return;
@@ -887,7 +809,7 @@ impl Downloads {
         // publish the new in-memory offset together so Pause cannot undo it.
         let committed = self.update(id, |rec, live| {
             if live.side_epoch != ticket || rec.state != State::Downloading { return Ok(None); }
-            if !Self::kept_resume_safe(rec) { return Err(Event::ValidatorChanged); }
+            if rec.keep_started && Self::owned_checkpoint(rec).is_err() { return Err(Event::ValidatorChanged); }
             staged.commit().map_err(failed)?;
             live.sidecar_changed();
             rec.held = 0;
@@ -911,33 +833,26 @@ impl Downloads {
         Ok(true)
     }
 
-    /// Puts a record at 0 in place of whatever is there, before a new part gets its size: a sized part is full of zeros,
-    /// and an older record would take them for bytes it holds once Android has closed Maglev in between. A record that
-    /// holds a position and can't be replaced stops the start, with the part not yet touched. The count in memory goes to 0
-    /// in the same lock: a pause writes it over the record while the part gets its size.
-    pub(super) fn start_from_zero(&self, id: &str, mut zero: Sidecar, path: &Path, resumes: bool) -> Result<(), Event> {
-        let stale = Sidecar::load(path).is_some_and(|s| s.held() > 0);
+    /// Puts a record at 0 beside a new part, in place of whatever is there, before the part gets its size: a sized part is
+    /// full of zeros, and an older record would take them for bytes it holds once Android has closed Maglev in between.
+    /// Every download gets one, also from a server that can't go on from the middle: it shows whose the part is. One that
+    /// can't be saved stops the start, with the part not yet touched. The count in memory goes to 0 in the same lock: a
+    /// pause writes it over the record while the part gets its size.
+    pub(super) fn start_from_zero(&self, id: &str, mut zero: Sidecar, path: &Path) -> Result<(), Event> {
         // Skipped when the download was removed meanwhile (see `flush_side`).
-        let saved = self.update_side(id, |r, _| {
+        self.update_side(id, |r, _| {
             r.held = 0;
-            r.unrecorded = !resumes && !stale;
-            if r.unrecorded { return Ok(()); }
             if r.keep_started { zero.origin = Self::keep_stamp(r, &zero.segments); }
             zero.save(path)
-        });
-        match saved {
-            Some(Err(e)) if stale => Err(io_event(&e, 0)),
-            _ => Ok(()),
-        }
+        }).unwrap_or(Ok(())).map_err(|e| storage_event(&e))
     }
 
     /// Creates the folder, decides whether the part file can be continued and opens it.
     /// `Err` carries the event to feed the machine.
     pub(super) fn prepare_part(self: &Arc<Self>, id: &str) -> Result<(File, u64), Event> {
-        let (folder, name, total, validator, resumable, url, origin, checked) = self
+        let (folder, name, total, validator, resumable, url, origin) = self
             .update(id, |r, _| {
-                let checked = r.keep_started.then(|| Self::kept_checkpoint(r));
-                (PathBuf::from(&r.folder), r.name.clone(), r.size, r.validator.clone(), r.resumable, sidecar_url(r), sidecar_origin(r), checked)
+                (PathBuf::from(&r.folder), r.name.clone(), r.size, r.validator.clone(), r.resumable, sidecar_url(r), sidecar_origin(r))
             })
             .ok_or(Event::Transient { attempts: MAX_ATTEMPTS })?;
         // Making the folder would answer "no permission" where the card is what's missing.
@@ -952,10 +867,7 @@ impl Downloads {
         std::fs::create_dir_all(&folder).map_err(|e| io_event(&e, 0))?;
         let part = part_path(&folder, &name);
         let side_path = sidecar_path(&folder, &name);
-        let side = match checked {
-            Some(result) => result.map_err(|_| Event::ValidatorChanged)?,
-            None => Sidecar::load(&side_path),
-        };
+        let side = Sidecar::load(&side_path);
         let part_len = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
         let side_held = side.as_ref().map(|s| s.resume_offset()).unwrap_or(0);
         let usable = can_resume(resumable, validator.as_deref(), total)
@@ -963,17 +875,6 @@ impl Downloads {
             && part_len >= side_held
             && side.as_ref().map(|s| s.validator == validator && s.total == total).unwrap_or(false);
         let had_data = part_len > 0 || side_held > 0;
-        // An old part that can't be gone on with and isn't provably Maglev's stays where it is, under its own name.
-        let resumes = can_resume(resumable, validator.as_deref(), total);
-        if !usable && part_len > 0
-            && self.update(id, |r, _| {
-                let known = publication::is_recorded(r);
-                (!resumes && !(r.part_created && known)) || publication::lost_its_record(r)
-            }).unwrap_or(false)
-        {
-            self.reserve_unidentified_restart(id, &name)?;
-            return self.prepare_part(id);
-        }
         let held = if usable { side_held } else { 0 };
         if !usable && had_data && !resumable {
             self.update(id, |r, _| r.notice = Some(NO_RESUME_NOTICE.to_string()));
@@ -981,7 +882,7 @@ impl Downloads {
         let file = self.open_download_part(id, &part, held == 0)?;
         if held == 0 {
             let zero = Sidecar::new(&url, &name, total, validator.clone()).with_origin(origin.clone());
-            self.start_from_zero(id, zero, &side_path, resumes)?;
+            self.start_from_zero(id, zero, &side_path)?;
             file.set_len(0).map_err(|e| io_event(&e, 0))?;
             if let Some(t) = total {
                 // Never allocate more than the storage can hold, with the reserve left over.
@@ -1001,10 +902,9 @@ impl Downloads {
             sc.set_single_pos(held);
             // Skipped when the download was removed meanwhile (see `flush_side`).
             self.update_side(id, |r, _| {
-                r.unrecorded = false;
                 if r.keep_started { sc.origin = Self::keep_stamp(r, &sc.segments); }
-                let _ = sc.save(&side_path);
-            });
+                if publication::describe(r, &mut sc) { sc.save(&side_path) } else { Ok(()) }
+            }).unwrap_or(Ok(())).map_err(|e| storage_event(&e))?;
         }
         self.update(id, |r, live| {
             r.held = held;
@@ -1467,6 +1367,7 @@ impl Downloads {
         };
         let Some(ext) = sniff_part(&folder, &name) else { return };
         let leftovers: Vec<PathBuf>;
+        let identity;
         {
             let mut guard = self.inner.lock();
             let inner = &mut *guard;
@@ -1486,8 +1387,10 @@ impl Downloads {
                     || part_path(&folder, n).exists()
                     || taken_by_others.contains(&format!("{key}\u{0}{n}"))
             });
+            let Whose::Own(own) = publication::whose(rec, &part_path(&folder, &name)) else { return };
             let Some(l) = stage_name(&folder, &name, &new) else { return };
             leftovers = l;
+            identity = own.id;
             rec.name = new;
             if let Some(live) = inner.live.get_mut(id) {
                 live.sidecar_changed();
@@ -1496,9 +1399,33 @@ impl Downloads {
         // The old names go only once the list on disk holds the new one; if the save failed, a later save writes it and
         // the extra links cost no space.
         if self.save() {
-            for f in leftovers {
-                let _ = std::fs::remove_file(f);
+            let mut leftovers = leftovers.into_iter();
+            if let Some(part) = leftovers.next() { publication::retire_path(&part, Some(identity)); }
+            for side in leftovers {
+                let _ = std::fs::remove_file(side);
             }
+        }
+    }
+
+    /// Every byte was already here. One that is still a part gets the same last look as after a transfer; the others had it
+    /// before their finish began, and only the finish is left.
+    async fn finish_whole(self: &Arc<Self>, id: &str, client: &Client) {
+        let opened = tokio::task::block_in_place(|| {
+            let r = self.update(id, |r, _| r.clone()).ok_or(Event::ValidatorChanged)?;
+            let part = part_path(Path::new(&r.folder), &r.name);
+            match publication::whose(&r, &part) {
+                Whose::Own(_) => self.open_download_part(id, &part, false).map(Some),
+                Whose::CannotTell(ev) => Err(ev),
+                _ => Ok(None),
+            }
+        });
+        match opened {
+            Ok(Some(file)) => self.finish_checked(id, client, &file, true).await,
+            Ok(None) => {
+                self.dispatch(id, Event::AllBytes);
+                if self.state_of(id) == Some(State::Verifying) { self.dispatch(id, Event::HashOk); }
+            }
+            Err(ev) => { self.dispatch(id, ev); }
         }
     }
 
@@ -1506,7 +1433,14 @@ impl Downloads {
     /// the machine goes `Verifying` to `Finished`, which renames the part file. When `extract_audio` is set, it
     /// waits in `Verifying` with `mux_needed = true` for Kotlin to copy out the audio track.
     fn finish(self: &Arc<Self>, id: &str, file: &File) {
-        let _ = tokio::task::block_in_place(|| file.sync_all());
+        tokio::task::block_in_place(|| {
+            let _ = file.sync_all();
+            // Android can close Maglev at any step from here on. The record then says that every byte is in.
+            let Some((ticket, r)) = self.side_ticket(id, Clone::clone) else { return };
+            if let Some(whole) = publication::whole_record(&r, file).filter(|_| r.stream.is_none()) {
+                self.put_side(id, ticket, &whole, &sidecar_path(Path::new(&r.folder), &r.name));
+            }
+        });
         if self.state_of(id) == Some(State::Downloading) {
             self.dispatch(id, Event::AllBytes);
         }

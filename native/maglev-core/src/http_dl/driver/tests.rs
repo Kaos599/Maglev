@@ -322,14 +322,15 @@ fn finishing_never_renames_a_name_that_has_an_extension_or_an_unknown_start() {
 fn a_stop_while_the_new_name_is_stored_leaves_a_part_file_under_the_stored_name() {
     let d = finish_dir("finish-stage");
     std::fs::write(part_path(&d, "clip"), b"abc").unwrap();
-    std::fs::write(sidecar_path(&d, "clip"), b"{}").unwrap();
+    let mut side = Sidecar::new("https://e.test/clip", "clip", Some(3), None);
+    side.save(&sidecar_path(&d, "clip")).unwrap();
     let leftovers = stage_name(&d, "clip", "clip.mp4").unwrap();
     // Stopped before the record was saved: the old name is still whole.
     assert_eq!(std::fs::read(part_path(&d, "clip")).unwrap(), b"abc");
     assert!(sidecar_path(&d, "clip").exists());
     // Stopped after the save, before the old names went: the new name is whole too.
     assert_eq!(std::fs::read(part_path(&d, "clip.mp4")).unwrap(), b"abc");
-    assert!(sidecar_path(&d, "clip.mp4").exists());
+    assert_eq!(Sidecar::load(&sidecar_path(&d, "clip.mp4")).unwrap().name, "clip.mp4");
     for f in leftovers {
         let _ = std::fs::remove_file(f);
     }
@@ -338,7 +339,8 @@ fn a_stop_while_the_new_name_is_stored_leaves_a_part_file_under_the_stored_name(
     assert!(stage_name(&d, "missing", "missing.mp4").is_none());
     // A link that can't be made changes nothing: the old name stays whole and no half-made new name is left.
     std::fs::write(part_path(&d, "talk"), b"xyz").unwrap();
-    std::fs::write(sidecar_path(&d, "talk"), b"{}").unwrap();
+    side.name = "talk".into();
+    side.save(&sidecar_path(&d, "talk")).unwrap();
     std::fs::write(sidecar_path(&d, "talk.mp3"), b"other").unwrap();
     assert!(stage_name(&d, "talk", "talk.mp3").is_none());
     assert_eq!(std::fs::read(part_path(&d, "talk")).unwrap(), b"xyz");
@@ -356,9 +358,13 @@ fn remove_keeps_or_deletes_the_files() {
     let d = std::env::temp_dir().join(format!("maglev-dl-remove-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
-    let rec = DlRecord { name: "a.bin".into(), folder: d.to_string_lossy().into_owned(), ..DlRecord::default() };
+    let mut rec = DlRecord { name: "a.bin".into(), folder: d.to_string_lossy().into_owned(), ..DlRecord::default() };
     std::fs::write(d.join("a.bin.part"), b"1").unwrap();
-    std::fs::write(d.join("a.bin.maglev-dl.json"), b"{}").unwrap();
+    rec.part_identity = publication::identity(&std::fs::File::open(d.join("a.bin.part")).unwrap()).ok();
+    rec.part_created = true;
+    let mut side = Sidecar::new(&rec.url, &rec.name, rec.size, None);
+    side.set_single_pos(1);
+    side.save(&d.join("a.bin.maglev-dl.json")).unwrap();
     delete_files(&rec, false, false);
     assert!(d.join("a.bin.part").exists());
     assert!(d.join("a.bin.maglev-dl.json").exists(), "a kept part keeps its resume record");
@@ -366,6 +372,8 @@ fn remove_keeps_or_deletes_the_files() {
     assert!(!d.join("a.bin.part").exists());
     assert!(!d.join("a.bin.maglev-dl.json").exists());
     std::fs::write(d.join("a.bin"), b"done").unwrap();
+    rec.part_identity = publication::identity(&std::fs::File::open(d.join("a.bin")).unwrap()).ok();
+    rec.state = State::Finished;
     delete_files(&rec, false, true);
     assert!(d.join("a.bin").exists());
     delete_files(&rec, true, true);
@@ -976,13 +984,20 @@ fn a_resume_in_the_band_under_the_reserve_stays_paused_as_storage_full_and_write
         r.size = Some(GIB);
         r.held = 100 * MIB;
     });
+    let part = std::fs::File::create(part_path(&dir, "a.bin")).unwrap();
+    part.set_len(100 * MIB).unwrap();
+    let identity = publication::identity(&part).unwrap();
+    let r = d.update("dl_a", |r, _| { r.part_identity = Some(identity); r.part_created = true; r.clone() }).unwrap();
+    let mut side = Sidecar::new(&sidecar_url(&r), &r.name, r.size, r.validator.clone());
+    side.set_single_pos(100 * MIB);
+    side.save(&sidecar_path(&dir, "a.bin")).unwrap();
     assert!(fits(Some(GIB), 100 * MIB, Some(1536 * MIB)), "the floor alone would let it write");
     d.resume("dl_a").unwrap();
     assert_eq!(d.state_of("dl_a"), Some(State::Paused(PauseReason::Storage)));
     assert_eq!(tag_of(&d, "dl_a").as_deref(), Some("storage_full"));
-    // Nothing started: no task, no part file, the bytes held are the same.
+    // Nothing started: no task, nothing written, the bytes held are the same.
     assert!(d.inner.lock().live.get("dl_a").map(|l| l.task.is_none()).unwrap_or(true));
-    assert!(!part_path(&dir, "a.bin").exists());
+    assert_eq!(part.metadata().unwrap().len(), 100 * MIB);
     assert_eq!(d.update("dl_a", |r, _| r.held), Some(100 * MIB));
     // A governance pass leaves it while the room is short.
     d.set_blocked(&[]);
@@ -1699,6 +1714,39 @@ fn a_staging_figure_not_known_yet_holds_a_resume_until_it_comes() {
     d.set_target_free((30 * GIB) as i64);
     assert_eq!(d.state_of("dl_a"), Some(State::Paused(PauseReason::Network)));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+// The SD card is pulled out: Kotlin can't measure the chosen folder. That is a missing folder, not a full phone, both for
+// a download tied to that folder and for one that follows the default.
+#[test]
+fn a_missing_card_is_never_called_full_storage() {
+    for tied in [true, false] {
+        let (rt, dir) = (rt(), tmp("card_gone"));
+        let d = manager(&rt, &dir, &["wifi_only"]);
+        *d.space_test.lock() = Some(Space { free: 30 * GIB, total: 64 * GIB });
+        put(&d, "dl_a", State::Paused(PauseReason::User), |r| {
+            r.paused_tag = Some("user".into());
+            r.size = Some(GIB);
+            r.delivery_tree = tied.then(|| "card".into());
+        });
+        let say = |free: i64| d.set_target_snapshot(if tied { super::TARGET_NOT_STAGING } else { free }, super::TargetSpaces {
+            free: if tied && free >= 0 { [("download:card".to_string(), free)].into() } else { Default::default() },
+            staging: Some(dir.join("Staging")),
+            ..Default::default()
+        });
+        let tag = || d.update("dl_a", |r, _| r.paused_tag.clone()).flatten();
+        say(super::TARGET_UNKNOWN);
+        assert!(d.resume("dl_a").unwrap().held);
+        assert_eq!(tag().as_deref(), Some("storage_unavailable"), "tied={tied}");
+        // The card is back but full, then has room.
+        say((GIB / 2) as i64);
+        assert_eq!(tag().as_deref(), Some("storage_full"), "tied={tied}");
+        say(super::TARGET_UNKNOWN);
+        assert_eq!(tag().as_deref(), Some("storage_unavailable"), "tied={tied}");
+        say((30 * GIB) as i64);
+        assert_eq!(tag().as_deref(), Some("wifi_only"), "tied={tied}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 #[test]

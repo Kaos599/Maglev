@@ -60,6 +60,10 @@ pub struct Sidecar {
     /// from another one; this can. Left out for a plain link download.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<String>,
+    /// A sum of the last bytes before each position, which shows the part again after a card gave it another number.
+    /// Records from before this field load as None.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tail: Option<String>,
 }
 
 /// `scheme://host[:port]/path`: no user name, password, query or fragment, except the file id of a share link
@@ -89,6 +93,7 @@ impl Sidecar {
             segments: vec![Segment { start: 0, end, pos: 0 }],
             stream: None,
             origin: None,
+            tail: None,
         }
     }
 

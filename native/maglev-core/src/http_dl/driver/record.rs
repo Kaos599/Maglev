@@ -44,6 +44,9 @@ pub struct DlRecord {
     /// Identity of the opened part file. Missing identities cannot authorize writes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part_identity: Option<(u64, u64)>,
+    /// A sum of the finished file's last bytes, for when a card gives it another number.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tail: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) legacy_recovery: Option<LegacyRecovery>,
     /// Only exclusive creation grants permission to delete the part on reset.
@@ -52,10 +55,6 @@ pub struct DlRecord {
     /// An exclusively created copy of a legacy part, retained on reset.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub part_migrated: bool,
-    /// The part was started from a server that can't go on from the middle, so no record was ever made for it. That is not
-    /// the same as a record that was lost, also when a later link check finds that the server can by now.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub unrecorded: bool,
     pub folder: String,
     pub state: State,
     pub paused_tag: Option<String>,
@@ -208,10 +207,10 @@ impl Default for DlRecord {
             keep_started: false,
             keep_generation: None,
             part_identity: None,
+            tail: None,
             legacy_recovery: None,
             part_created: false,
             part_migrated: false,
-            unrecorded: false,
             folder: String::new(),
             state: State::Resolving,
             paused_tag: None,

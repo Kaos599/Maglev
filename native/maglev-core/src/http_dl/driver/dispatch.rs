@@ -107,19 +107,35 @@ impl Downloads {
         folder.ancestors().find(|root| root.parent().is_some_and(|p| p.ends_with("Staging/.picked")))
     }
 
+    /// Why storage holds a download: the folder it saves to can't be reached (the SD card is out), or there is no room.
+    /// Both leave no free bytes to count, and only one of them is helped by freeing up space.
+    pub(super) fn storage_tag(&self, r: &DlRecord, tag: Option<&str>) -> String {
+        // Before Kotlin's first figures nothing is known about any folder.
+        let measured = self.targets.lock().staging.is_some();
+        let folder = Path::new(&r.folder);
+        let free = self.download_target(r.delivery_tree.as_deref()).map(|(_, free)| free).or_else(|| self.target_figure(folder));
+        if (measured && free == Some(TARGET_UNKNOWN)) || card_is_out(folder) {
+            return crate::scheduler::HEALTH_STORAGE_UNAVAILABLE.to_string();
+        }
+        storage_pause_tag(tag, None)
+    }
+
     /// Picked roots override the default, including when Settings changes during a pause.
     pub(crate) fn target_bytes(&self, folder: &Path) -> Option<u64> {
-        let bytes = if let Some(root) = Self::picked_root(folder) {
+        match self.target_figure(folder)? {
+            TARGET_UNKNOWN => Some(0),
+            n => u64::try_from(n).ok(),
+        }
+    }
+
+    fn target_figure(&self, folder: &Path) -> Option<i64> {
+        Some(if let Some(root) = Self::picked_root(folder) {
             self.targets.lock().free.get(root.to_string_lossy().as_ref()).copied().unwrap_or(TARGET_UNKNOWN)
         } else if folder.starts_with(&self.default_dir) {
             self.target_free.load(Ordering::SeqCst)
         } else {
             return None;
-        };
-        match bytes {
-            TARGET_UNKNOWN => Some(0),
-            n => u64::try_from(n).ok(),
-        }
+        })
     }
 
     fn copy_drive<'a>(&self, folder: &Path, targets: &'a TargetSpaces) -> Option<&'a str> {
@@ -501,7 +517,7 @@ impl Downloads {
         match next {
             State::Paused(PauseReason::User) => rec.paused_tag = Some("user".to_string()),
             State::Paused(PauseReason::Storage) => {
-                rec.paused_tag = Some(storage_pause_tag(tag, rec.paused_tag.as_deref()));
+                rec.paused_tag = Some(self.storage_tag(rec, tag));
             }
             State::Paused(_) => {
                 if before != next || tag.is_some() {
@@ -673,14 +689,11 @@ impl Downloads {
     /// `save_side` for a caller that has to know why nothing was saved: None when the write lost, else what storage said.
     pub(super) fn put_side(&self, id: &str, ticket: u64, side: &Sidecar, path: &Path) -> Option<io::Result<()>> {
         // Both periodic writers and split fallback publish their final offsets here.
-        let (epoch, stamp) = self.side_ticket(id, |r| Self::keep_stamp(r, &side.segments))?;
+        let (epoch, row) = self.side_ticket(id, Clone::clone)?;
         if epoch != ticket { return None; }
-        let mut kept;
-        let side = if let Some(stamp) = stamp {
-            kept = side.clone();
-            kept.origin = Some(stamp);
-            &kept
-        } else { side };
+        let mut side = side.clone();
+        if let Some(stamp) = Self::keep_stamp(&row, &side.segments) { side.origin = Some(stamp); }
+        if !publication::describe(&row, &mut side) { return None; }
         let staged = match side.stage(path) {
             Ok(staged) => staged,
             Err(e) => return Some(Err(e)),

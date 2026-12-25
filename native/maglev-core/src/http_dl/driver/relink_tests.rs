@@ -442,6 +442,7 @@ async fn start_over_under_a_rule_drops_the_old_file_and_probes_when_the_rule_cle
     // The battery rule holds it, so the start over ends paused for that rule and nothing is fetched yet.
     let d = build(&dir, &["battery"]);
     put(&d, &dir, port, State::Paused(PauseReason::User));
+    made(&d, &dir);
     d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/other.bin"), r#"{"restart":true}"#).await.unwrap();
     let r = rec(&d);
     assert_eq!(r.state, State::Paused(PauseReason::Battery));
@@ -863,6 +864,7 @@ async fn start_over_on_its_own_link_only_for_a_whole_file_no_link_can_prove() {
     }
     // A plain link that sent the file whole: offered, and Start over drops the bytes and downloads it from 0.
     put(&d, &dir, port, State::NeedsLink);
+    made(&d, &dir);
     d.inner.lock().records.get_mut("dl_a").unwrap().unproven_whole = true;
     assert!(offered(&d));
     d.retry("dl_a").unwrap();
@@ -1170,6 +1172,7 @@ async fn start_over_clears_a_leftover_copy_beside_the_original() {
     std::fs::write(part_path(&dir, "same.bin"), vec![7u8; 1000]).unwrap();
     let mut sc = Sidecar::new(&format!("http://127.0.0.1:{port}/same.bin"), "same.bin", Some(LEN as u64), Some("\"v1\"".into()));
     sc.set_single_pos(1000);
+    sc.tail = publication::tail_of(&File::open(part_path(&dir, "same.bin")).unwrap(), &sc);
     sc.save(&sidecar_path(&dir, "same.bin")).unwrap();
     d.resolve_existing("dl_a", "start_over").unwrap();
     assert!(!part_path(&dir, "same.bin").exists());
@@ -1716,7 +1719,7 @@ async fn duplicate_restore_finishes_interrupted_zero_publication() {
         let d = build(&dir, &["wifi_only"]);
         let restored = rec(&d);
         assert_eq!((restored.keep_generation, restored.held), (Some(1), 0));
-        assert!(Downloads::kept_resume_safe(&restored));
+        assert!(own_part(&restored));
         let stored = parse_store(&std::fs::read(&list).unwrap());
         assert_eq!(stored.records[0].keep_generation, Some(1));
         assert_eq!(stored.records[0].held, 0);
@@ -1755,7 +1758,7 @@ async fn duplicate_restore_rejects_other_successor_checkpoints() {
         let d = build(&dir, &["wifi_only"]);
         let restored = rec(&d);
         assert_eq!((restored.keep_generation, restored.held), (None, 1000), "{case}");
-        assert!(!Downloads::kept_resume_safe(&restored), "{case}");
+        assert!(!own_part(&restored), "{case}");
         assert_eq!(Sidecar::load(&side), Some(sc), "{case}");
     }
     let _ = std::fs::remove_dir_all(dir);
@@ -1836,16 +1839,12 @@ async fn duplicate_keep_progress_survives_pause_substitution_and_restart() {
                 }
                 assert_eq!(only(&d).held, 1000);
                 assert!(Downloads::owned_checkpoint(&only(&d)).is_err());
-                assert_eq!(d.resume(&id).unwrap_err().code, ErrorCode::InvalidState);
-                assert_eq!(only(&d).state, State::Paused(PauseReason::User));
-                // Automatic admission must also refuse, even if substitution follows Resume.
-                d.update(&id, |r, _| r.state = State::Downloading);
-                assert!(!d.start_kept_copy(&id));
-                if !split {
-                    assert!(matches!(d.prepare_part(&id), Err(Event::ValidatorChanged)));
-                }
-                d.dispatch(&id, Event::ValidatorChanged);
-                assert_eq!(d.retry(&id).unwrap_err().code, ErrorCode::InvalidState);
+                let row = only(&d);
+                // The opening of the part refuses too, when the record is exchanged after the claim.
+                assert!(matches!(d.open_download_part(&id, &part, false), Err(Event::ValidatorChanged)));
+                d.resume(&id).unwrap();
+                assert_eq!((only(&d).held, only(&d).name.as_str()), (0, "a (1).bin"));
+                d.update(&id, |r, _| *r = row);
                 assert_eq!(std::fs::read(&side).unwrap(), bytes);
                 assert_eq!(std::fs::metadata(&part).unwrap().len(), total);
                 assert_eq!(read_local(&part, 0, 1000).unwrap(), vec![7; 1000]);
@@ -2546,7 +2545,9 @@ async fn duplicate_start_over_preserves_substituted_paths_and_retires_identity()
     foreign_side.set_single_pos(r.held);
     foreign_side.save(&side).unwrap();
     let foreign_checkpoint = std::fs::read(&side).unwrap();
-    assert!(d.resume("dl_a").unwrap_err().message.contains("remounted"));
+    d.resume("dl_a").unwrap();
+    assert_eq!(rec(&d).name, "a (1).bin");
+    d.update("dl_a", |row, _| *row = r);
     d.update_side("dl_a", |r, _| Downloads::reset_partial(r));
     let reset = rec(&d);
     assert!(reset.keep_pending && !reset.keep_started && reset.part_identity.is_none());
@@ -2623,6 +2624,7 @@ async fn nonresumable_legacy_part_restarts_beside_unidentified_bytes() {
     let d = build(&dir, &["wifi_only"]);
     put(&d, &dir, 1234, State::Downloading);
     d.update("dl_a", |r, _| { r.resumable = false; r.validator = None; });
+    assert_eq!(d.claim_part("dl_a"), Ok(false));
     let (file, held) = d.prepare_part("dl_a").unwrap();
     assert_eq!(held, 0);
     assert_ne!(rec(&d).name, "a.bin");
@@ -2682,6 +2684,7 @@ fn checkpoint(d: &Arc<Downloads>, dir: &Path) {
     let r = rec(d);
     let mut side = Sidecar::new(&r.url, &r.name, r.size, r.validator.clone());
     side.set_single_pos(r.held);
+    side.tail = File::open(part_path(dir, &r.name)).ok().and_then(|f| publication::tail_of(&f, &side));
     side.save(&sidecar_path(dir, &r.name)).unwrap();
 }
 
@@ -2706,18 +2709,20 @@ async fn a_paused_download_resumes_after_its_file_identity_changed() {
 }
 
 #[tokio::test]
-async fn a_changed_identity_without_a_matching_record_is_still_refused() {
+async fn a_part_that_no_longer_fits_its_record_stays_and_the_download_takes_another_name() {
     let dir = tmp("identity-refuse");
-    let d = build(&dir, &["wifi_only"]);
-    put(&d, &dir, 1234, State::Paused(PauseReason::User));
-    checkpoint(&d, &dir);
-    renumber(&d, &dir);
-    // Shorter than the record says, then a record of another version of the file.
-    std::fs::write(part_path(&dir, "a.bin"), vec![7; 999]).unwrap();
-    assert!(d.resume("dl_a").is_err());
-    std::fs::write(part_path(&dir, "a.bin"), vec![7; 1000]).unwrap();
-    d.update("dl_a", |r, _| r.validator = Some("\"v2\"".into()));
-    assert!(d.resume("dl_a").is_err());
+    // Shorter than the record says, other bytes, then a record of another version of the file.
+    for (bytes, etag) in [(vec![7; 999], "\"v1\""), (vec![8; 1000], "\"v1\""), (vec![7; 1000], "\"v2\"")] {
+        let d = build(&dir, &["wifi_only"]);
+        put(&d, &dir, 1234, State::Paused(PauseReason::User));
+        checkpoint(&d, &dir);
+        renumber(&d, &dir);
+        std::fs::write(part_path(&dir, "a.bin"), &bytes).unwrap();
+        d.update("dl_a", |r, _| r.validator = Some(etag.into()));
+        d.resume("dl_a").unwrap();
+        assert_eq!((rec(&d).held, rec(&d).name.as_str()), (0, "a (1).bin"), "{etag}");
+        assert_eq!(std::fs::read(part_path(&dir, "a.bin")).unwrap(), bytes, "{etag}");
+    }
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -3045,7 +3050,7 @@ async fn a_finish_that_cannot_be_taken_up_yet_never_starts_over() {
 
 // Another file took the part's name meanwhile and may stay there for good. The finished file gets a free name.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_cut_off_finish_whose_part_name_is_taken_finishes_under_a_free_name() {
+async fn a_cut_off_finish_whose_part_name_is_taken_is_finished_from_where_it_is() {
     for kept in [false, true] {
         for state in [State::Error(DlError::Permission), State::Paused(PauseReason::User)] {
             let what = format!("kept={kept} {state:?}");
@@ -3056,7 +3061,7 @@ async fn a_cut_off_finish_whose_part_name_is_taken_finishes_under_a_free_name() 
             std::fs::write(&part, b"theirs").unwrap();
             if matches!(state, State::Error(_)) { d.retry("dl_a").unwrap(); } else { d.resume("dl_a").unwrap(); }
             let r = ended(&d).await;
-            assert_eq!((r.state, r.name.as_str()), (State::Finished, "a (1).bin"), "{what} {:?}", r.error);
+            assert_eq!((r.state, r.name.as_str()), (State::Finished, "a.bin"), "{what} {:?}", r.error);
             let file = File::open(dir.join(&r.name)).unwrap();
             assert_eq!(publication::identity(&file).unwrap(), identity, "{what}: not downloaded again");
             assert_eq!(std::fs::read(&part).unwrap(), b"theirs", "{what}");
@@ -3093,8 +3098,10 @@ async fn a_kept_copy_stopped_before_its_first_save_goes_on() {
         let url = format!("http://127.0.0.1:{port}/same.bin");
         kept_part(&d, &dir, url.clone(), None, 0, State::Downloading);
         if renumbered { renumber(&d, &dir); }
-        assert!(d.start_kept_copy("dl_a"), "renumbered={renumbered}");
-        assert_eq!((rec(&d).held, rec(&d).name.as_str()), (0, "a.bin"), "renumbered={renumbered}");
+        // A record at 0 knows no bytes: only the file's number can show whose it is.
+        assert_eq!(d.claim_part("dl_a"), Ok(false));
+        assert_eq!((rec(&d).held, rec(&d).name.as_str()), (0, if renumbered { "a (1).bin" } else { "a.bin" }));
+        d.update("dl_a", |r, _| r.name = "a.bin".into());
         kept_part(&d, &dir, url, None, 0, State::Paused(PauseReason::User));
         if renumbered { renumber(&d, &dir); }
         d.resume("dl_a").unwrap();
@@ -3154,6 +3161,17 @@ async fn a_server_that_learns_to_continue_leaves_no_second_part() {
 }
 
 /// FAT and exFAT give a file another number when the card is put back.
+fn own_part(r: &DlRecord) -> bool {
+    matches!(publication::whose(r, &part_path(Path::new(&r.folder), &r.name)), Whose::Own(_)) || publication::older_part(r)
+}
+
+/// The row made its part itself, and the record beside it says so.
+fn made(d: &Arc<Downloads>, dir: &Path) {
+    let identity = publication::identity(&File::open(part_path(dir, "a.bin")).unwrap()).unwrap();
+    d.update("dl_a", |r, _| { r.part_identity = Some(identity); r.part_created = true; });
+    checkpoint(d, dir);
+}
+
 fn put_back_in(slot: &Path) -> publication::Identity {
     let (pinned, copy) = (slot.join("part"), slot.join("copy"));
     std::fs::copy(&pinned, &copy).unwrap();
@@ -3283,7 +3301,7 @@ async fn a_kept_copy_without_its_part_or_record_starts_from_zero_under_a_free_na
                 own.set_single_pos(1000);
                 own.origin = Downloads::keep_stamp(&r, &own.segments);
                 own.save(&side).unwrap();
-                assert!(Downloads::kept_resume_safe(&r), "{what}");
+                assert!(own_part(&r), "{what}");
                 let saved = std::fs::read(&side).unwrap();
                 if lost != "record" { std::fs::remove_file(&part).unwrap(); }
                 if lost != "part" { std::fs::remove_file(&side).unwrap(); }
@@ -3302,6 +3320,214 @@ async fn a_kept_copy_without_its_part_or_record_starts_from_zero_under_a_free_na
                 assert_eq!(r.name == "a.bin", lost == "both", "{what}: {}", r.name);
                 let _ = std::fs::remove_dir_all(dir);
             }
+        }
+    }
+}
+
+// "Keep both", with Android closing Maglev at any point after the last byte. The list on disk still says downloading.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_kept_copy_killed_at_any_step_of_its_finish_goes_home_by_itself() {
+    for step in ["record at 0", "record whole", "captured", "published", "record removed"] {
+        for split in [false, true] {
+            let what = format!("{step} split={split}");
+            let (dir, port) = (tmp("kept-killed"), serve().await);
+            let d = build(&dir, &["wifi_only"]);
+            kept_part(&d, &dir, format!("http://127.0.0.1:{port}/same.bin"), None, 0, State::Downloading);
+            let (part, side, done) = (part_path(&dir, "a.bin"), sidecar_path(&dir, "a.bin"), dir.join("a.bin"));
+            write_all_at(&std::fs::OpenOptions::new().write(true).open(&part).unwrap(), &vec![7; LEN], 0).unwrap();
+            let mut r = rec(&d);
+            r.held = 0;
+            let mut sc = Sidecar::load(&side).unwrap();
+            if split { sc.segments = segments::plan_split(LEN as u64, 2); }
+            if step != "record at 0" { for s in &mut sc.segments { s.pos = s.end + 1; } }
+            sc.origin = Downloads::keep_stamp(&r, &sc.segments);
+            sc.save(&side).unwrap();
+            d.update("dl_a", |r, _| r.held = 0);
+            assert!(d.save());
+            let identity = r.part_identity.unwrap();
+            match step {
+                "captured" => {
+                    let (slot, _) = files::final_recovery_dir(&r).unwrap();
+                    std::fs::create_dir(&slot).unwrap();
+                    std::fs::rename(&part, slot.join("part")).unwrap();
+                }
+                "published" => std::fs::rename(&part, &done).unwrap(),
+                "record removed" => { std::fs::rename(&part, &done).unwrap(); std::fs::remove_file(&side).unwrap(); }
+                _ => {}
+            }
+            drop(d);
+            let d = build(&dir, &[]);
+            d.pump();
+            let r = ended(&d).await;
+            assert_eq!((r.state, r.name.as_str()), (State::Finished, "a.bin"), "{what} {:?}", r.error);
+            assert!(std::fs::read(&done).unwrap() == vec![7; LEN], "{what}");
+            if step != "record at 0" {
+                assert_eq!(publication::identity(&File::open(&done).unwrap()).unwrap(), identity, "{what}: not downloaded again");
+            }
+            let left: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap())
+                .filter(|n| n != "a.bin" && !n.starts_with("maglev-downloads")).collect();
+            assert!(left.is_empty(), "{what}: {left:?}");
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+}
+
+/// What is in the folder besides the list and the finished file.
+fn left_beside(dir: &Path, name: &str) -> Vec<String> {
+    let mut left: Vec<_> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap())
+        .filter(|n| n != name && !n.starts_with("maglev-downloads")).collect();
+    left.sort();
+    left
+}
+
+fn plain_part(d: &Arc<Downloads>, dir: &Path) {
+    let side = sidecar_path(dir, "a.bin");
+    let mut sc = Sidecar::load(&side).unwrap();
+    sc.origin = None;
+    sc.save(&side).unwrap();
+    d.update("dl_a", |r, _| r.keep_started = false);
+}
+
+// The link is checked again while the card is out, and answers with another address or ETag. Nothing of it may be taken
+// over, or the untouched part is refused for good once the card is back.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_try_again_with_the_card_out_changes_nothing_and_the_next_one_works() {
+    for path in ["/mirror.bin", "/kept-elsewhere.bin"] {
+        for kept in [true, false] {
+            let what = format!("{path} kept={kept}");
+            let (dir, port) = (tmp("try-card-out"), serve().await);
+            let d = build(&dir, &[]);
+            kept_part(&d, &dir, format!("http://127.0.0.1:{port}{path}"), Some("https://old.example/a.bin".into()), 1000, State::Error(DlError::StorageUnavailable));
+            if !kept { plain_part(&d, &dir); }
+            let home = rec(&d);
+            d.update("dl_a", |r, _| r.folder = "/storage/0A1B-2C3D/Download/Maglev".into());
+            let _ = d.retry("dl_a");
+            let r = ended(&d).await;
+            assert_eq!(r.state, State::Error(DlError::StorageUnavailable), "{what}");
+            assert_eq!((&r.validator, &r.final_url, r.size, r.held, &r.name), (&home.validator, &home.final_url, home.size, 1000, &home.name), "{what}");
+            d.update("dl_a", |r, _| r.folder = home.folder.clone());
+            d.retry("dl_a").unwrap_or_else(|e| panic!("{what}: {}", e.message));
+            let r = ended(&d).await;
+            assert_eq!((r.state, r.name.as_str()), (State::Finished, "a.bin"), "{what} {:?}", r.error);
+            assert!(std::fs::read(dir.join("a.bin")).unwrap() == vec![7; LEN], "{what}");
+            assert!(left_beside(&dir, "a.bin").is_empty(), "{what}: {:?}", left_beside(&dir, "a.bin"));
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_record_that_cant_be_saved_stops_a_try_again_before_anything_changes() {
+    use std::os::unix::fs::PermissionsExt;
+    let (dir, session, port) = (tmp("try-read-only"), tmp("try-read-only-list"), serve().await);
+    let d = Downloads::build(tokio::runtime::Handle::current(), None, &session, &dir, None, vec![]);
+    kept_part(&d, &dir, format!("http://127.0.0.1:{port}/kept-elsewhere.bin"), Some("https://old.example/a.bin".into()), 1000, State::Error(DlError::Network));
+    let before = rec(&d);
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let _ = d.retry("dl_a");
+    let r = ended(&d).await;
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(matches!(r.state, State::Error(_)));
+    assert_eq!((&r.final_url, r.held, &r.name), (&before.final_url, 1000, &before.name));
+    d.retry("dl_a").unwrap();
+    let r = ended(&d).await;
+    assert_eq!((r.state, r.name.as_str()), (State::Finished, "a.bin"), "{:?}", r.error);
+    assert!(left_beside(&dir, "a.bin").is_empty(), "{:?}", left_beside(&dir, "a.bin"));
+    let _ = std::fs::remove_dir_all(dir);
+    let _ = std::fs::remove_dir_all(session);
+}
+
+// The record beside the name says 0, so it knows no bytes that could show whose the file is.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn another_file_at_the_parts_name_is_never_emptied() {
+    for kept in [true, false] {
+        for paused in [true, false] {
+            let what = format!("kept={kept} paused={paused}");
+            let (dir, port) = (tmp("foreign-part"), serve().await);
+            let d = build(&dir, &[]);
+            let state = if paused { State::Paused(PauseReason::User) } else { State::Error(DlError::Network) };
+            kept_part(&d, &dir, format!("http://127.0.0.1:{port}/same.bin"), None, 0, state);
+            if !kept { plain_part(&d, &dir); }
+            std::fs::write(dir.join("new"), vec![1u8; 500]).unwrap();
+            std::fs::rename(dir.join("new"), part_path(&dir, "a.bin")).unwrap();
+            if paused { d.resume("dl_a").map(|_| ()) } else { d.retry("dl_a").map(|_| ()) }.unwrap_or_else(|e| panic!("{what}: {}", e.message));
+            let r = ended(&d).await;
+            assert_eq!(r.state, State::Finished, "{what} {:?}", r.error);
+            assert_ne!(r.name, "a.bin", "{what}");
+            assert!(std::fs::read(dir.join(&r.name)).unwrap() == vec![7; LEN], "{what}");
+            assert!(std::fs::read(part_path(&dir, "a.bin")).unwrap() == vec![1; 500], "{what}");
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+}
+
+#[tokio::test]
+async fn remove_with_files_deletes_the_downloads_own_file_and_not_another_of_the_same_length() {
+    for size in [6usize, LEN] {
+        let dir = tmp("foreign-remove");
+        let d = build(&dir, &["wifi_only"]);
+        let (slot, _) = cut_off_in_its_finish(&d, &dir, 1234, false, State::Error(DlError::Permission));
+        std::fs::write(part_path(&dir, "a.bin"), vec![1u8; size]).unwrap();
+        d.remove("dl_a", true).unwrap();
+        assert!(!slot.exists(), "{size}");
+        assert!(std::fs::read(part_path(&dir, "a.bin")).unwrap() == vec![1; size], "{size}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_whole_file_is_not_downloaded_again_from_a_server_without_ranges() {
+    let (dir, port) = (tmp("whole-no-ranges"), serve().await);
+    let d = build(&dir, &[]);
+    let (slot, identity) = cut_off_in_its_finish(&d, &dir, port, false, State::Error(DlError::Permission));
+    write_all_at(&std::fs::OpenOptions::new().write(true).open(slot.join("part")).unwrap(), &vec![5u8; LEN], 0).unwrap();
+    std::fs::remove_file(sidecar_path(&dir, "a.bin")).unwrap();
+    d.update("dl_a", |r, _| { r.url = format!("http://127.0.0.1:{port}/stuck.bin"); r.resumable = false; });
+    d.retry("dl_a").unwrap();
+    let r = ended(&d).await;
+    assert_eq!((r.state, r.name.as_str()), (State::Finished, "a.bin"), "{:?}", r.error);
+    assert_eq!(publication::identity(&File::open(dir.join("a.bin")).unwrap()).unwrap(), identity);
+    assert!(std::fs::read(dir.join("a.bin")).unwrap() == vec![5; LEN]);
+    assert!(left_beside(&dir, "a.bin").is_empty());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+// Such a server can't go on from the middle, and its part has a record all the same: it shows whose the part is.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn start_over_on_a_server_without_ranges_leaves_nothing_of_the_old_file() {
+    for typed in [false, true] {
+        for restart in [false, true] {
+            let what = format!("typed={typed} restart={restart}");
+            let (dir, port) = (tmp("no-ranges-over"), serve().await);
+            let mut d = build(&dir, &["battery"]);
+            put(&d, &dir, port, State::Downloading);
+            std::fs::remove_file(part_path(&dir, "a.bin")).unwrap();
+            d.update("dl_a", |r, _| {
+                r.url = format!("http://127.0.0.1:{port}/stuck.bin");
+                r.resumable = false;
+                r.held = 0;
+                r.requested_name = typed.then(|| "a.bin".into());
+            });
+            let (file, _) = d.prepare_part("dl_a").unwrap();
+            write_all_at(&file, &[7; 1000], 0).unwrap();
+            drop(file);
+            d.update("dl_a", |r, _| r.held = 1000);
+            d.pause("dl_a").unwrap();
+            if restart {
+                assert!(d.save());
+                drop(d);
+                d = build(&dir, &["battery"]);
+            }
+            d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/other.bin"), r#"{"restart":true}"#).await.unwrap();
+            assert!(!part_path(&dir, "a.bin").exists(), "{what}");
+            d.set_blocked(&[]);
+            d.pump();
+            let r = ended(&d).await;
+            let name = if typed { "a.bin" } else { "other.bin" };
+            assert_eq!((r.state, r.name.as_str()), (State::Finished, name), "{what} {:?}", r.error);
+            assert_eq!(std::fs::metadata(dir.join(name)).unwrap().len(), LEN as u64 + 7);
+            assert!(left_beside(&dir, name).is_empty(), "{what}: {:?}", left_beside(&dir, name));
+            let _ = std::fs::remove_dir_all(dir);
         }
     }
 }

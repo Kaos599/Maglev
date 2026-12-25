@@ -60,8 +60,8 @@ pub const DEFAULT_MAX_ACTIVE_DOWNLOADS: u32 = 3;
 /// `nativeSetTargetFree`: a folder's own free space is all a resume counts. Maglev isn't staging, or it stages into a
 /// SAF tree whose free space can't be read, where the storage guard counts the folder's own free space too.
 pub const TARGET_NOT_STAGING: i64 = -1;
-/// The engine doesn't know yet whether Maglev stages or how full the SAF target is: the value a new engine starts
-/// with, until Kotlin's first figure. Kotlin never sends it.
+/// The engine doesn't know how full the target is: the value a new engine starts with, until Kotlin's first figure, and
+/// what Kotlin sends for a folder it can't measure, as with the card out.
 pub const TARGET_UNKNOWN: i64 = -2;
 /// How long one wait for the next chunk lasts before the stall rule looks at the clock again.
 const STALL_TICK: Duration = Duration::from_secs(5);
@@ -120,6 +120,7 @@ pub use self::record::{DlErrInfo, DlRecord};
 // Code moved out of this file names `super::stream` and `super::content_disposition`; these keep both
 // paths pointing at the http_dl modules they meant before the move.
 use super::{content_disposition, stream};
+use self::publication::{Found, Whose};
 use self::files::{delete_files, delete_partial, finish_files, sniff_part, stage_name, ts_name, CutFinish};
 
 fn clip_text(s: Option<&str>, max: usize) -> String {
@@ -892,7 +893,7 @@ fn write_record_sidecar(rec: &DlRecord, live: &Live) {
         },
     }
     if rec.keep_started { sc.origin = Downloads::keep_stamp(rec, &sc.segments); }
-    let _ = sc.save(&path);
+    if publication::describe(rec, &mut sc) { let _ = sc.save(&path); }
 }
 
 /// With no split run live, the single offset to record, or None to keep the sidecar on disk.
@@ -1077,6 +1078,11 @@ struct NewLinkBind<'a> {
 }
 
 impl NewLinkBind<'_> {
+    /// What the saved record calls this link.
+    fn record_link(&self, rec: &DlRecord) -> String {
+        if rec.secret_link { origin_only(&self.final_url.to_string()) } else { self.clean.to_string() }
+    }
+
     fn apply(&self, rec: &mut DlRecord, live: &mut Live) {
         let h = self.opts.headers.clone().unwrap_or_default();
         let host_cookies = h.host_cookies();
@@ -1468,6 +1474,14 @@ fn is_too_large(e: &io::Error) -> bool {
 /// The folder is gone or the storage fails: ENOENT, EIO, ENXIO, ENODEV, ENOTDIR, ESTALE (a removed SD card).
 fn is_unavailable(e: &io::Error) -> bool {
     e.kind() == io::ErrorKind::NotFound || matches!(e.raw_os_error(), Some(2) | Some(5) | Some(6) | Some(19) | Some(20) | Some(116))
+}
+
+/// `io_event` where only storage can be the cause: an error with no reason of its own is not the network's.
+fn storage_event(e: &io::Error) -> Event {
+    match io_event(e, 0) {
+        Event::Transient { .. } => Event::StorageGone,
+        ev => ev,
+    }
 }
 
 fn io_event(e: &io::Error, attempts: u32) -> Event {

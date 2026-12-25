@@ -21,21 +21,24 @@ pub(super) enum CutFinish {
     /// A file that nothing shows to be this download's.
     Unknown,
     /// Storage can't be seen or refuses the move.
-    Refused,
+    Refused(Event),
 }
 
 /// Restore an interrupted rename-only publication before looking up the unfinished row's checkpoint. Run at start-up and
 /// before a transfer goes on: with the card out, the move back fails too and only the next try can make it. Until this
-/// answers `Settled` the row must not start over: a new part drops the identity the folder is named after, and the file in
+/// answers the row must not start over: a new part drops the identity the folder is named after, and the file in
 /// it would never be found again.
 pub(super) fn recover_final_part(rec: &DlRecord) -> CutFinish {
-    let Some((dir, identity)) = final_recovery_dir(rec) else { return CutFinish::Settled };
+    let Some((dir, _)) = final_recovery_dir(rec) else { return CutFinish::Settled };
+    let gone = |e: &io::Error| CutFinish::Refused(if card_is_out(Path::new(&rec.folder)) { Event::StorageGone } else {
+        match io_event(e, 0) { Event::Transient { .. } => Event::Eacces, ev => ev }
+    });
     match dir.symlink_metadata() {
         Ok(meta) if meta.is_dir() => {}
         Ok(_) => return CutFinish::Settled,
         // On a card that is out nothing can be seen, which says nothing about the folder.
         Err(e) if e.kind() == io::ErrorKind::NotFound && !card_is_out(Path::new(&rec.folder)) => return CutFinish::Settled,
-        Err(_) => return CutFinish::Refused,
+        Err(e) => return gone(&e),
     }
     let pinned = dir.join("part");
     let part = part_path(Path::new(&rec.folder), &rec.name);
@@ -44,13 +47,20 @@ pub(super) fn recover_final_part(rec: &DlRecord) -> CutFinish {
         let _ = std::fs::remove_dir(dir);
         return CutFinish::Settled;
     }
-    // The drive can have another number since the identity was saved, and a memory card new inode numbers too. The folder is
-    // named after this row and that identity, so the inode or the saved record is enough to know the part again.
-    let ours = publication::read_regular(&pinned).is_ok_and(|file| {
-        publication::identity(&file).is_ok_and(|now| now.1 == identity.1) || publication::matches_checkpoint(rec, &file)
-    });
-    if !ours {
-        return CutFinish::Unknown;
+    match publication::whose(rec, &pinned) {
+        publication::Whose::Own(_) => {}
+        publication::Whose::CannotTell(ev) => return CutFinish::Refused(ev),
+        _ => return CutFinish::Unknown,
+    }
+    // At the part's name only a record shows whose it is. Where another one is in the way it is finished from here.
+    let side = sidecar_path(Path::new(&rec.folder), &rec.name);
+    match publication::read_regular(&pinned) {
+        Ok(file) if !publication::matches_checkpoint(rec, &file) => {
+            if !duplicates::absent(&side) { return CutFinish::NameTaken; }
+            if let Some(Err(e)) = publication::whole_record(rec, &file).map(|sc| sc.save(&side)) { return gone(&e); }
+        }
+        Ok(_) => {}
+        Err(e) => return gone(&e),
     }
     // Stopped on the way back: the part's own name is only reserved.
     publication::drop_empty(&part);
@@ -61,7 +71,7 @@ pub(super) fn recover_final_part(rec: &DlRecord) -> CutFinish {
             CutFinish::Settled
         }
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => CutFinish::NameTaken,
-        Err(_) => CutFinish::Refused,
+        Err(e) => gone(&e),
     }
 }
 
@@ -109,12 +119,14 @@ fn finish_files_with(
         let len = std::fs::metadata(final_path(&folder, &rec.name)).map_err(|e| e.to_string())?.len();
         remove_stream_parts(&folder, &rec.name);
         let part = part_path(&folder, &rec.name);
-        if let Some(identity) = rec.part_identity {
-            publication::retire_path(&part, Some(identity));
-        } else {
+        if let publication::Whose::Own(own) = publication::whose(rec, &part) {
+            own.delete();
+        } else if rec.stream.is_some() {
             let _ = std::fs::remove_file(&part);
         }
         let _ = std::fs::remove_file(sidecar_path(&folder, &rec.name));
+        // The file Kotlin wrote has no number of its own on record.
+        rec.part_identity = None;
         rec.mux_needed = false;
         rec.mux_progress = None;
         rec.ts_fallback = None;
@@ -124,23 +136,47 @@ fn finish_files_with(
     }
     let old = rec.name.clone();
     let part = part_path(&folder, &old);
+    // A finish that was cut off left the whole file in its own folder, and another file has the part's name; or it was
+    // closed after the last rename. Neither goes by the part's name.
+    if rec.stream.is_none() && rec.part_identity.is_some() {
+        let final_name = final_path(&folder, &old);
+        if publication::read_regular(&part).is_err() && matches!(publication::whose(rec, &final_name), publication::Whose::Own(_)) {
+            return finished_as(rec, &old, old.clone());
+        }
+        if recover_final_part(rec) == CutFinish::NameTaken {
+            let Some((dir, _)) = final_recovery_dir(rec) else { return Err("The download folder is missing".into()) };
+            let pinned = dir.join("part");
+            let wanted = with_sniffed_extension(&old, publication::read_regular(&pinned).ok().as_ref());
+            for _ in 0..5 {
+                let name = unique_name(&wanted, |n| final_path(&folder, n).symlink_metadata().is_ok());
+                match rename_no_replace(&pinned, &final_path(&folder, &name)) {
+                    Ok(()) => {
+                        let _ = std::fs::remove_dir(dir);
+                        return finished_as(rec, &old, name);
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                    Err(e) => return Err(e.to_string()),
+                }
+            }
+            return Err("The download name is still taken. Try again.".into());
+        }
+    }
     let opened = publication::read_regular(&part);
     // A stream that couldn't be rewrapped into an MP4 (`finish_mux` cleared `mux_needed`) keeps its bytes as they came:
     // an MPEG-TS file, so it takes the `.ts` name it would have had without the rewrap.
     let wanted = if rec.remux_to_mp4 {
         rec.ts_fallback.clone().unwrap_or_else(|| ts_name(&old))
     } else if rec.stream.is_none() && !has_extension(&old) {
-        // Last look: a name that still has no extension takes one from the file's first bytes.
-        opened.as_ref().ok().and_then(|file| sniff_file(file)).map_or_else(|| old.clone(), |ext| format!("{old}.{ext}"))
+        with_sniffed_extension(&old, opened.as_ref().ok())
     } else {
         old.clone()
     };
-    let (name, file) = match opened {
+    let (name, _) = match opened {
         Ok(file) => {
             // A memory card can give a file another inode number while it downloads. What the saved record describes is
             // still published, under its new identity and with no right to delete it.
             let now = publication::identity(&file).map_err(|e| e.to_string())?;
-            if rec.part_identity.is_some_and(|id| id != now) && publication::matches_checkpoint(rec, &file) {
+            if rec.part_identity.is_some_and(|id| id != now) && matches!(publication::whose(rec, &part), publication::Whose::Own(_)) {
                 rec.part_identity = Some(now);
                 rec.part_created = false;
                 rec.part_migrated = true;
@@ -180,18 +216,30 @@ fn finish_files_with(
         }
         Err(e) => return Err(e.to_string()),
     };
-    let _ = std::fs::remove_file(sidecar_path(&folder, &old));
+    finished_as(rec, &old, name)
+}
+
+/// The file has its final name: the saved record goes and the row describes the file that is there.
+fn finished_as(rec: &mut DlRecord, old: &str, name: String) -> Result<(), String> {
+    let file = publication::read_regular(&final_path(Path::new(&rec.folder), &name)).map_err(|e| e.to_string())?;
+    let len = file.metadata().map_err(|e| e.to_string())?.len();
+    let _ = std::fs::remove_file(sidecar_path(Path::new(&rec.folder), old));
     rec.remux_to_mp4 = false;
     rec.ts_fallback = None;
     // A stream's size was an estimate until now.
-    if rec.stream.is_some() {
-        if let Ok(m) = file.metadata() {
-            rec.size = Some(m.len());
-        }
-    }
+    if rec.stream.is_some() { rec.size = Some(len); }
+    if rec.stream.is_none() { rec.tail = publication::tail(&file, &[(0, len)]); }
     rec.name = name;
     rec.held = rec.size.unwrap_or(rec.held);
     Ok(())
+}
+
+/// Last look: a name that still has no extension takes one from the file's first bytes.
+fn with_sniffed_extension(name: &str, file: Option<&File>) -> String {
+    match file.filter(|_| !has_extension(name)).and_then(sniff_file) {
+        Some(ext) => format!("{name}.{ext}"),
+        None => name.to_string(),
+    }
 }
 
 fn checked_identity(file: &File, expected: Option<publication::Identity>) -> io::Result<publication::Identity> {
@@ -285,7 +333,14 @@ pub(super) fn stage_name(folder: &Path, old: &str, new: &str) -> Option<Vec<Path
     let mut leftovers = vec![old_part];
     let (old_side, new_side) = (sidecar_path(folder, old), sidecar_path(folder, new));
     if old_side.exists() {
-        if hard_link(&old_side, &new_side).is_err() {
+        // The record names the file it is about.
+        let Some(mut sc) = Sidecar::load(&old_side) else {
+            let _ = std::fs::remove_file(&new_part);
+            return None;
+        };
+        sc.name = new.to_string();
+        // A record that is already there belongs to something else.
+        if !duplicates::absent(&new_side) || sc.save(&new_side).is_err() {
             let _ = std::fs::remove_file(&new_part);
             return None;
         }
@@ -334,9 +389,14 @@ pub(super) fn delete_partial(rec: &DlRecord) {
         return;
     }
     let folder = PathBuf::from(&rec.folder);
-    let _ = std::fs::remove_file(part_path(&folder, &rec.name));
-    let _ = std::fs::remove_file(sidecar_path(&folder, &rec.name));
-    remove_stream_parts(&folder, &rec.name);
+    let part = part_path(&folder, &rec.name);
+    if rec.stream.is_some() {
+        let _ = std::fs::remove_file(part);
+        remove_stream_parts(&folder, &rec.name);
+        let _ = std::fs::remove_file(sidecar_path(&folder, &rec.name));
+    } else if let publication::Whose::Own(own) = publication::whose(rec, &part) {
+        own.delete();
+    }
 }
 
 /// `Remove`: the part file (or, for a finished download, the file) goes when asked. The sidecar goes too, unless an
@@ -346,37 +406,35 @@ pub(super) fn delete_files(rec: &DlRecord, delete: bool, was_finished: bool) {
         return;
     }
     let folder = PathBuf::from(&rec.folder);
+    let own = |path: &Path| match publication::whose(rec, path) {
+        publication::Whose::Own(own) => Some(own),
+        _ => None,
+    };
     // Once the row is gone nothing leads to the folder of a finish that was cut off. Its file goes back to the part's name
     // and is handled as any part below. One that can't go back is deleted only when it is this download's.
-    let cut = if was_finished { CutFinish::Settled } else { recover_final_part(rec) };
-    match (cut, final_recovery_dir(rec)) {
-        (CutFinish::NameTaken, Some((dir, _))) if delete => {
-            let _ = std::fs::remove_file(dir.join("part"));
-            let _ = std::fs::remove_dir(dir);
+    if !was_finished && matches!(recover_final_part(rec), CutFinish::NameTaken | CutFinish::Unknown) {
+        let slot = final_recovery_dir(rec).filter(|_| delete).map(|(dir, _)| dir);
+        match slot.as_ref().and_then(|dir| own(&dir.join("part"))) {
+            Some(whole) => { if whole.delete() { let _ = slot.map(std::fs::remove_dir); } }
+            None => { set_aside_final_part(rec); }
         }
-        (CutFinish::NameTaken | CutFinish::Unknown, _) => {
-            set_aside_final_part(rec);
-        }
-        _ => {}
     }
-    let theirs = matches!(cut, CutFinish::NameTaken | CutFinish::Unknown) && !publication::is_at_home(rec);
-    let kept_part = !delete
-        && !was_finished
-        && (part_path(&folder, &rec.name).is_file()
-            || [".video.part", ".audio.part"].iter().any(|s| folder.join(format!("{}{s}", rec.name)).is_file()));
-    if !kept_part {
-        let _ = std::fs::remove_file(sidecar_path(&folder, &rec.name));
-    }
-    if delete && !was_finished {
-        remove_stream_parts(&folder, &rec.name);
-    }
+    let part = part_path(&folder, &rec.name);
     if delete {
-        if was_finished {
-            let _ = std::fs::remove_file(final_path(&folder, &rec.name));
-        } else if !theirs {
-            let _ = std::fs::remove_file(part_path(&folder, &rec.name));
+        // Rows from older versions, and files Kotlin wrote, have nothing on record but the name.
+        let unknown = if was_finished { rec.part_identity.is_none() } else { rec.stream.is_some() };
+        let path = if was_finished { final_path(&folder, &rec.name) } else { part.clone() };
+        if unknown {
+            let _ = std::fs::remove_file(path);
+        } else if let Some(own) = own(&path) {
+            own.delete();
         }
+        if !was_finished && rec.stream.is_some() { remove_stream_parts(&folder, &rec.name); }
     }
+    let kept_part = !was_finished
+        && (part.is_file() || [".video.part", ".audio.part"].iter().any(|s| folder.join(format!("{}{s}", rec.name)).is_file()));
+    // Beside a part that isn't this download's the record stays too.
+    if !kept_part || (delete && rec.stream.is_some()) { let _ = std::fs::remove_file(sidecar_path(&folder, &rec.name)); }
 }
 
 #[cfg(test)]
@@ -390,8 +448,8 @@ mod tests {
         let name = "report.bin";
         let part = part_path(&folder, name);
         std::fs::write(&part, b"downloaded").unwrap();
-        std::fs::write(sidecar_path(&folder, name), b"checkpoint").unwrap();
-        let identity = publication::identity(&File::open(part).unwrap()).unwrap();
+        let file = File::open(part).unwrap();
+        let identity = publication::identity(&file).unwrap();
         let rec = DlRecord {
             id: "dl_final".into(),
             folder: folder.to_string_lossy().into_owned(),
@@ -400,6 +458,7 @@ mod tests {
             size: Some(10),
             ..DlRecord::default()
         };
+        publication::whole_record(&rec, &file).unwrap().save(&sidecar_path(&folder, name)).unwrap();
         (folder, rec)
     }
 
@@ -441,7 +500,7 @@ mod tests {
 
         assert!(result.is_err());
         assert_eq!(substitute.as_deref(), Some(b"other data".as_slice()));
-        assert_eq!(checkpoint.as_deref(), Some(b"checkpoint".as_slice()));
+        assert!(checkpoint.is_some_and(|saved| !saved.is_empty()));
         assert!(!published);
         assert_eq!(rec.name, "report.bin");
     }
@@ -595,6 +654,7 @@ mod tests {
         assert!(finish_files(&mut rec).is_err(), "nothing but the name says whose file it is");
         let mut side = Sidecar::new(&rec.url, &rec.name, rec.size, rec.validator.clone());
         side.set_single_pos(10);
+        side.tail = publication::tail_of(&File::open(part_path(&folder, &rec.name)).unwrap(), &side);
         side.save(&sidecar_path(&folder, &rec.name)).unwrap();
         finish_files(&mut rec).unwrap();
         assert_eq!(left_in(&folder), ["report.bin"]);
@@ -639,7 +699,7 @@ mod tests {
         std::fs::remove_dir_all(folder).unwrap();
 
         assert_eq!(restored, rec.part_identity);
-        assert_eq!(checkpoint, b"checkpoint");
+        assert!(!checkpoint.is_empty());
         assert!(!staged);
     }
 

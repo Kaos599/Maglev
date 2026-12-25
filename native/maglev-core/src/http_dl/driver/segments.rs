@@ -1236,7 +1236,7 @@ impl Downloads {
         let held = if fresh { 0 } else { held };
         if !fits(Some(total), held, free_space(folder)) { return Err(Event::Enospc); }
         if let Some(zero) = zero {
-            self.start_from_zero(id, zero, &sidecar_path(folder, name), true)?;
+            self.start_from_zero(id, zero, &sidecar_path(folder, name))?;
             file.set_len(0).map_err(|e| io_event(&e, 0))?;
         }
         if file.metadata().map(|m| m.len()).unwrap_or(0) != total && !on_removable_card(folder) {

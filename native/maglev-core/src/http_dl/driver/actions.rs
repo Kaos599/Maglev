@@ -294,19 +294,9 @@ impl Downloads {
         // the same room in between. Let go before the governance pass, which takes it itself.
         let admission = self.admission();
         if matches!(self.state_of(id), Some(State::Paused(_))) {
-            // With the card out nothing can be said about the files. It stays paused, and Resume works once the card is back.
-            if self.update(id, |r, _| card_is_out(Path::new(&r.folder))) == Some(true) {
-                return Err(EngineError::new(ErrorCode::StorageUnavailable, error_message(DlError::StorageUnavailable, None)));
-            }
-            // A finish that was cut off left the whole file in a folder of its own.
-            if let Err(ev) = self.settle_cut_finish(id) {
-                return Err(cut_finish_error(&ev));
-            }
+            // With the card out nothing can be said about the files: it stays paused, and Resume works once the card is back.
             // Before the room is asked for: a part that is gone holds nothing.
-            self.update(id, |r, live| Self::restart_if_kept_files_gone(r, live));
-            if self.update(id, |r, _| Self::kept_resume_safe(r) && publication::resume_identity_matches(r)) != Some(true) {
-                return Err(EngineError::new(ErrorCode::InvalidState, "The saved download files changed or storage was remounted. Remove the download without deleting its files and add it again"));
-            }
+            self.claim_part(id).map_err(|ev| storage_error(&ev))?;
             let room = self.resume_admission(id);
             if !room.held {
                 self.dispatch(id, Event::UserResume);
@@ -360,13 +350,9 @@ impl Downloads {
             self.dispatch(id, Event::RetryMux);
             return Ok(Admitted::GO);
         }
-        // Before the link is checked again: a new address or ETag it finds would no longer match the saved record, which can
-        // be all that shows whose file a cut-off finish left behind. Where nothing is dropped the transfer tries this again.
-        let settled = self.settle_cut_finish(id);
         if matches!(e, DlError::FileChanged | DlError::ChangedWhileDownloading | DlError::ChecksumMismatch) {
-            let reset = self.update_side(id, |rec, live| {
-                if !Self::may_start_over(rec) { return false; }
-                Self::reset_partial(rec);
+            self.update_side(id, |rec, live| {
+                Self::reset_partial(rec)?;
                 // New file, new totals.
                 if e != DlError::ChecksumMismatch {
                     rec.timing.reset();
@@ -378,12 +364,8 @@ impl Downloads {
                 // A different file: splitting may be tried again after the new probe.
                 rec.split_off = false;
                 rec.boost_off = false;
-                true
-            });
-            if reset != Some(true) {
-                settled.map_err(|ev| cut_finish_error(&ev))?;
-                return Err(EngineError::new(ErrorCode::InvalidState, "The saved download files changed"));
-            }
+                Ok(())
+            }).unwrap_or(Ok(())).map_err(|ev: Event| storage_error(&ev))?;
         }
         // Wi-Fi-only, VPN-only, offline and the other reasons gate the request here too.
         if let Some(tag) = top_block(&self.blocked_for(id)).cloned() {
@@ -417,49 +399,35 @@ impl Downloads {
         Ok(Admitted::GO)
     }
 
-    /// Not while a finish that was cut off still holds the whole file, nor over files that may be something else's.
-    fn may_start_over(rec: &DlRecord) -> bool {
-        files::recover_final_part(rec) == CutFinish::Settled && (Self::kept_resume_safe(rec) || Self::kept_files_gone(rec))
-    }
-
-    /// A new file can reuse a row and filename, never its old checkpoints.
-    pub(super) fn reset_partial(rec: &mut DlRecord) {
-        // A finish that was cut off left the bytes in a folder that only the identity dropped below can name.
-        if files::recover_final_part(rec) != CutFinish::Settled {
-            files::set_aside_final_part(rec);
-        }
+    /// A new file can reuse a row and filename, never its old checkpoints. This download's own part goes, and anything else
+    /// at its names stays, with a free name for the new one. An error, with the row as it was, while storage can't tell.
+    pub(super) fn reset_partial(rec: &mut DlRecord) -> Result<(), Event> {
         if rec.stream.is_some() {
             delete_partial(rec);
         } else if !rec.keep_pending && !rec.name.is_empty() {
             let folder = Path::new(&rec.folder);
-            let part = part_path(folder, &rec.name);
-            // A legacy checkpoint can describe a substituted file. Only an
-            // identity recorded before this reset, beside this row's own
-            // record, authorizes deletion.
-            let side = sidecar_path(folder, &rec.name);
-            let retired = match rec.part_identity {
-                Some(expected) if rec.part_created && publication::has_record(rec) => publication::retire_path(&part, Some(expected)),
-                Some(_) => false,
-                None if side.symlink_metadata().is_err() && rec.held > 0 => {
-                    // Retain unidentified legacy bytes in recovery.
-                    publication::retire_path(&part, None)
-                }
-                None => false,
-            };
-            // A substituted part also invalidates authority over its checkpoint.
-            if retired && Sidecar::load(&side).is_some_and(|sc| sc.name == rec.name
-                && sc.url == safe_url(&sidecar_url(rec)) && sc.total == rec.size) {
-                publication::preserve_checkpoint(&side);
+            let (part, side) = (part_path(folder, &rec.name), sidecar_path(folder, &rec.name));
+            // Only the identity dropped below leads to the folder of a finish that was cut off.
+            match files::recover_final_part(rec) {
+                CutFinish::Refused(ev) => return Err(ev),
+                CutFinish::Settled => {}
+                CutFinish::NameTaken | CutFinish::Unknown => if !files::set_aside_final_part(rec) { return Err(Event::Eacces) },
             }
-            if part_path(folder, &rec.name).symlink_metadata().is_ok() || side.symlink_metadata().is_ok() {
-                rec.keep_pending = true;
+            match publication::whose(rec, &part) {
+                Whose::CannotTell(ev) => return Err(ev),
+                // A copy of an older version's part is not deleted: nothing shows that Maglev made the first one.
+                Whose::Own(own) if rec.part_created => { own.delete(); }
+                _ => {}
             }
+            rec.keep_pending = part.symlink_metadata().is_ok() || side.symlink_metadata().is_ok();
         }
         rec.part_identity = None;
         rec.part_created = false;
         rec.part_migrated = false;
+        rec.tail = None;
         Self::retire_checkpoint(rec);
         if rec.stream.is_none() { rec.keep_started = false; }
+        Ok(())
     }
 
     /// A whole-file response also discards the old progress, but keeps the open file.
@@ -482,7 +450,7 @@ impl Downloads {
             return Err(EngineError::new(ErrorCode::InvalidState, "The file is still there"));
         }
         self.update_side(id, |rec, live| {
-            Self::reset_partial(rec);
+            Self::reset_partial(rec)?;
             rec.timing.reset();
             live.acct = Some(0);
             rec.validator = None;
@@ -498,7 +466,8 @@ impl Downloads {
                 s.segments_done = 0;
                 s.segments_total = 0;
             }
-        });
+            Ok(())
+        }).unwrap_or(Ok(())).map_err(|ev: Event| storage_error(&ev))?;
         if let Some(tag) = top_block(&self.blocked_for(id)).cloned() {
             self.dispatch_tagged(id, Event::UserRedownloadBlocked(reason_for_tag(&tag)), Some(tag.as_str()));
             return Ok(());
@@ -689,6 +658,7 @@ impl Downloads {
             let _start = self.start_lock.lock();
             let mut waited = false;
             let mut held = false;
+            let mut refused = None;
             self.dispatch_if(id, None, None, |rec, live| {
                 if rec.state != State::NeedsLink {
                     return None;
@@ -702,8 +672,9 @@ impl Downloads {
                     // An older row with no file facts cannot continue its
                     // partial on a new link. Retire it before the fresh GET.
                     if rec.held > 0 && rec.size.is_none() && rec.validator.is_none() {
-                        Self::reset_partial(rec);
+                        if let Err(ev) = Self::reset_partial(rec) { refused = Some(ev); return None; }
                     }
+                    if let Err(ev) = Self::follow_link(rec, live, &bind.record_link(rec)) { refused = Some(ev); return None; }
                     bind.apply(rec, live);
                     // The hold is set in the same locked step that gives the link and saves it, so a list saved before
                     // the pause below restores the download paused. Add to queue keeps it. A download you paused before
@@ -716,6 +687,7 @@ impl Downloads {
                 waited = true;
                 Some(Event::NewLink { matches: same })
             });
+            if let Some(ev) = refused { return Err(storage_error(&ev)); }
             if !waited {
                 return Err(if self.state_of(id).is_none() {
                     EngineError::not_found()
@@ -777,21 +749,36 @@ impl Downloads {
                 // A resume trusts the record on disk only when its validator is the link's own (or both have none), so
                 // the bytes the overlap vouched for are recorded under the new validator, split layout and all.
                 let folder = PathBuf::from(&rec.folder);
+                match publication::whose(rec, &part_path(&folder, &rec.name)) {
+                    Whose::CannotTell(ev) => { refusal = Some(storage_error(&ev)); return None; }
+                    // A card can have given it another number meanwhile.
+                    Whose::Own(part) if rec.part_identity.is_some_and(|id| id != part.id) => {
+                        rec.part_identity = Some(part.id);
+                        rec.part_created = false;
+                        rec.part_migrated = true;
+                    }
+                    _ => {}
+                }
                 let mut sc = Sidecar::new(&reply.final_url, &rec.name, reply.info.size, reply.info.validator.clone()).with_origin(sidecar_origin(rec));
                 sc.segments = p.segments.clone();
                 if rec.keep_started { sc.origin = Self::keep_stamp(rec, &sc.segments); }
                 let path = sidecar_path(&folder, &rec.name);
-                let saved = if decision.is_some() {
+                let saved = if !publication::describe(rec, &mut sc) {
+                    // Another file is there now: it stays as it is, and Resume takes a free name.
+                    true
+                } else if decision.is_some() {
                     // The flush can stall. Recheck ownership immediately before the rename.
                     sc.stage(&path).is_ok_and(|staged| Self::sidecar_matches(rec) && staged.commit().is_ok())
                 } else {
-                    let _ = sc.save(&path);
-                    true
+                    sc.save(&path).is_ok()
                 };
                 if !saved {
                     refusal = Some(EngineError::new(ErrorCode::InvalidState, "Couldn't save the new link"));
                     return None;
                 }
+            } else if let Err(ev) = Self::follow_link(rec, live, &bind.record_link(rec)) {
+                refusal = Some(storage_error(&ev));
+                return None;
             }
             bind.apply(rec, live);
             // The file's facts as this link states them: the same size and ETag, and its own resume support.
@@ -854,9 +841,8 @@ impl Downloads {
             Some(t) => Event::UserStartOverBlocked(reason_for_tag(t)),
             None => Event::UserStartOver,
         };
-        // The step below drops the identity that leads to a cut-off finish.
-        self.settle_cut_finish(id).map_err(|ev| cut_finish_error(&ev))?;
         let mut moved_on = false;
+        let mut refused = None;
         let in_place = link.is_none();
         let queued = link.is_some_and(|(bind, _)| bind.opts.paused);
         let stepped = self.dispatch_if(id, tag.as_deref(), None, |rec, live| {
@@ -889,7 +875,7 @@ impl Downloads {
             } else {
                 ev
             };
-            Self::reset_partial(rec);
+            if let Err(ev) = Self::reset_partial(rec) { refused = Some(ev); return None; }
             rec.timing.reset();
             live.acct = Some(0);
             rec.split_off = false;
@@ -917,6 +903,7 @@ impl Downloads {
             moved_on = true;
             Some(event)
         });
+        if let Some(ev) = refused { return Err(storage_error(&ev)); }
         match stepped {
             Some(_) if moved_on => Ok(()),
             Some(_) | None if self.state_of(id).is_none() => Err(EngineError::not_found()),
@@ -1100,7 +1087,7 @@ impl Downloads {
 }
 
 /// What a tap says while storage keeps a cut-off finish where it is.
-fn cut_finish_error(ev: &Event) -> EngineError {
+pub(super) fn storage_error(ev: &Event) -> EngineError {
     let (code, e) = if *ev == Event::StorageGone {
         (ErrorCode::StorageUnavailable, DlError::StorageUnavailable)
     } else {

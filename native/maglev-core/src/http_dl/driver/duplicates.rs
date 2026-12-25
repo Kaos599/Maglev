@@ -153,25 +153,20 @@ impl Downloads {
             _ => return Err(()),
         }
         let sc = Sidecar::load(&path).ok_or(())?;
-        if sc.name != r.name || sc.total != r.size || sc.validator != r.validator
+        // The size can have been learned only after the record was made.
+        if sc.name != r.name || (sc.total != r.size && sc.total.is_some()) || sc.validator != r.validator
             || sc.stream.is_some()
             || (sc.url != safe_url(&sidecar_url(r)) && sc.url != safe_url(&r.url))
         {
             return Err(());
         }
         let valid = match sc.segments.as_slice() {
-            [s] => s.start == 0 && s.end == r.size.map_or(u64::MAX, |t| t.saturating_sub(1))
-                && s.pos <= r.size.unwrap_or(u64::MAX),
-            segs => r.size.is_some_and(|total| segments::valid_layout(segs, total)),
+            [s] => s.start == 0 && s.end == sc.total.map_or(u64::MAX, |t| t.saturating_sub(1))
+                && s.pos <= sc.total.unwrap_or(u64::MAX),
+            segs => sc.total.is_some_and(|total| segments::valid_layout(segs, total)),
         };
         if !valid || sc.origin != Self::keep_stamp(r, &sc.segments) { return Err(()); }
         Ok(Some(sc))
-    }
-
-    /// The saved record, when it is this row's.
-    pub(super) fn own_record(r: &DlRecord) -> Option<Sidecar> {
-        if r.keep_started { return Self::owned_checkpoint(r).ok().flatten(); }
-        publication::has_record(r).then(|| Sidecar::load(&sidecar_path(Path::new(&r.folder), &r.name))).flatten()
     }
 
     /// A verified link refresh may recreate missing metadata from the overlap proof.
@@ -183,71 +178,42 @@ impl Downloads {
         }
     }
 
-    /// Ordinary resume has no overlap proof. Never let a bad checkpoint turn
-    /// a kept partial into a fresh single download or a newly allocated split.
-    pub(super) fn kept_resume_safe(r: &DlRecord) -> bool {
-        !r.keep_started || Self::kept_checkpoint(r).is_ok()
-    }
-
-    /// The part or its record was deleted, which is not the same as one that belongs to something else: nothing is left to
-    /// go on from, so the download may start from 0. What is still there stays, and the new part gets a free name.
-    pub(super) fn kept_files_gone(r: &DlRecord) -> bool {
-        let dir = Path::new(&r.folder);
-        r.keep_started && r.legacy_recovery.is_none() && !card_is_out(dir) && !Self::kept_resume_safe(r)
-            && (absent(&part_path(dir, &r.name)) || absent(&sidecar_path(dir, &r.name)))
-    }
-
-    /// Starts such a download over. True when it did.
-    pub(super) fn restart_if_kept_files_gone(r: &mut DlRecord, live: &mut Live) -> bool {
-        // The connection dropped before the first save: only the count in memory knows of any bytes, and the record, which
-        // is this row's, says 0. It goes on from there, as a download that isn't a kept copy does.
-        if r.keep_started && r.held > 0 && matches!(Self::owned_checkpoint(r), Ok(Some(sc)) if sc.held() == 0) {
-            r.held = 0;
+    /// Puts the link a download is about to take into its saved record first, with the same file behind it.
+    pub(super) fn follow_link(r: &mut DlRecord, live: &mut Live, link: &str) -> Result<(), Event> {
+        if r.stream.is_some() || r.keep_pending || r.name.is_empty() { return Ok(()); }
+        match publication::whose(r, &part_path(Path::new(&r.folder), &r.name)) {
+            Whose::CannotTell(ev) => return Err(ev),
+            Whose::Own(_) => {}
+            _ => return Ok(()),
         }
-        if !Self::kept_files_gone(r) || files::recover_final_part(r) != CutFinish::Settled || !Self::kept_files_gone(r) { return false; }
-        live.sidecar_changed();
-        live.acct = Some(0);
-        Self::reset_partial(r);
-        true
+        let path = sidecar_path(Path::new(&r.folder), &r.name);
+        if let Some(mut sc) = Sidecar::load(&path).filter(|sc| sc.url != safe_url(link)) {
+            live.sidecar_changed();
+            sc.url = safe_url(link);
+            sc.save(&path).map_err(|e| storage_event(&e))?;
+        }
+        Ok(())
     }
 
-    /// Return the checked layout itself so the single writer cannot load a
-    /// different, unusable record and silently fall back to offset zero.
-    pub(super) fn kept_checkpoint(r: &DlRecord) -> Result<Option<Sidecar>, ()> {
-        let Some(sc) = Self::owned_checkpoint(r)? else {
-            return if r.held == 0 || r.unrecorded || !can_resume(r.resumable, r.validator.as_deref(), r.size) {
-                Ok(None)
-            } else {
-                Err(())
-            };
-        };
-        // Nothing was saved yet, whatever the count in memory says: `restart_if_kept_files_gone` lowers that.
-        if sc.held() == 0 { return Ok(Some(sc)); }
-        let part = part_path(Path::new(&r.folder), &r.name);
-        let meta = std::fs::symlink_metadata(part).map_err(|_| ())?;
-        let fits = if sc.is_split() { Some(meta.len()) == sc.total } else { meta.len() >= sc.resume_offset() };
-        if meta.is_file() && fits { Ok(Some(sc)) } else { Err(()) }
-    }
-
-    /// A link check can end at another mirror or find another file. Called before the row takes over what was found: the
-    /// saved record still fits the row then, and afterwards nothing would show that it is this download's, so neither
-    /// Resume nor Start over would touch it. The same file keeps its record, under the link the person gave, which no
-    /// redirect changes. For another file the download starts over.
-    pub(super) fn before_new_facts(r: &mut DlRecord, live: &mut Live, size: Option<u64>, validator: Option<&str>, final_url: &str) {
-        if !r.keep_started { return; }
-        let Ok(Some(mut sc)) = Self::owned_checkpoint(r) else { return };
-        if sc.total == size && sc.validator.as_deref() == validator {
-            let link = safe_url(&if r.secret_link { origin_only(final_url) } else { r.url.clone() });
-            if sc.url != link {
-                live.sidecar_changed();
-                sc.url = link;
-                let _ = sc.save(&sidecar_path(Path::new(&r.folder), &r.name));
-            }
-            return;
+    /// A link check can end at another mirror or find another file. Called in the step that takes over what was found, while
+    /// the saved record still fits the row: afterwards nothing would show that it is this download's. The same file keeps
+    /// its record, under the link the person gave, which no redirect changes. For another file the download starts over.
+    /// False when the row must keep the facts it has: the whole file is already there, or storage can't tell or save the
+    /// record. The transfer asks again before it touches anything, and ends on the storage's own error.
+    pub(super) fn before_new_facts(r: &mut DlRecord, live: &mut Live, size: Option<u64>, validator: Option<&str>, final_url: &str) -> bool {
+        if r.stream.is_some() || r.keep_pending || r.name.is_empty() { return true; }
+        match publication::find(r) {
+            Ok(Found::Part(part)) if !part.whole => {}
+            Err(_) | Ok(Found::Whole | Found::Part(_)) => return false,
+            Ok(_) => return true,
+        }
+        if r.size == size && r.validator.as_deref() == validator {
+            let link = if r.secret_link { origin_only(final_url) } else { r.url.clone() };
+            return Self::follow_link(r, live, &link).is_ok();
         }
         live.sidecar_changed();
         live.acct = Some(0);
-        Self::reset_partial(r);
+        Self::reset_partial(r).is_ok()
     }
 
     fn resume_work_safe(&self, inner: &Inner, r: &DlRecord) -> bool {

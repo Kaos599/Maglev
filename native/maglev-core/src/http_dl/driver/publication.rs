@@ -57,46 +57,186 @@ pub(super) fn read_regular(path: &Path) -> io::Result<File> {
     Ok(file)
 }
 
-/// Whether the part file is the very one this row recorded.
-pub(super) fn is_recorded(r: &super::DlRecord) -> bool {
-    let path = super::part_path(Path::new(&r.folder), &r.name);
-    r.part_identity.is_some() && read_regular(&path).and_then(|f| identity(&f)).ok() == r.part_identity
+/// Whose the file at a path is.
+pub(super) enum Whose {
+    /// This download's.
+    Own(OwnPart),
+    /// Somebody else's, or nothing shows whose. It is never touched, and the download goes on under a free name.
+    NotOwn,
+    /// There is no file.
+    Nobody,
+    /// The card is out or storage doesn't answer. Nothing changes until it does, in the list and the saved record either.
+    CannotTell(super::Event),
 }
 
-/// Whether a resume may start. The part's identity changes with the file untouched when a memory card is mounted again or
-/// a phone restart renumbers the drive, so the saved record decides: its position, the file's length and the server's own
-/// mark for the file. Only a file that is there and that the record speaks against stops the resume. With no part, no
-/// record, or a server that can't go on from the middle, the download starts from 0, beside whatever is there
-/// (`prepare_part`), and nothing is written over.
-pub(super) fn resume_identity_matches(r: &super::DlRecord) -> bool {
-    if r.stream.is_some() || r.held == 0 || r.part_identity.is_none() || is_recorded(r) { return true; }
-    let (folder, can_resume) = (Path::new(&r.folder), super::can_resume(r.resumable, r.validator.as_deref(), r.size));
-    match read_regular(&super::part_path(folder, &r.name)) {
-        Ok(_) if !can_resume => true,
-        Ok(file) => match super::Sidecar::load(&super::sidecar_path(folder, &r.name)) {
-            Some(sc) => checkpoint_matches(r, &file, &sc, false),
-            None => file.metadata().is_ok_and(|m| m.len() >= r.held),
-        },
-        Err(e) => e.kind() == ErrorKind::NotFound,
+/// A file that is this download's. Only `whose` makes one, and a part is opened for writing, or deleted by Start over or
+/// Remove, through it alone, so neither can work on a file by its name.
+pub(super) struct OwnPart {
+    path: std::path::PathBuf,
+    pub(super) id: Identity,
+    /// How many of its bytes count, as its saved record says.
+    pub(super) held: u64,
+    /// Every byte is in.
+    pub(super) whole: bool,
+    /// The saved record that fits it.
+    side: Option<std::path::PathBuf>,
+}
+
+impl OwnPart {
+    /// For writing. The open file is checked again: the name can have gone to another file since.
+    fn open(&self) -> io::Result<File> { open_part(&self.path, false, Some(self.id)).map(|(file, _)| file) }
+
+    /// Moves it out of reach first and looks again there, so a file put at the name meanwhile is never the one that goes.
+    /// The record that describes it goes too.
+    pub(super) fn delete(self) -> bool {
+        let gone = retire_entry(&self.path, Some(self.id), false);
+        if let Some(side) = self.side.filter(|_| gone) { let _ = std::fs::remove_file(side); }
+        gone
     }
 }
 
-/// Whether the saved record beside the part is this row's. Without it a recorded device and inode prove nothing: storage
-/// gives a deleted file's number to the next new file.
-pub(super) fn has_record(r: &super::DlRecord) -> bool {
-    super::Sidecar::load(&super::sidecar_path(Path::new(&r.folder), &r.name))
-        .is_some_and(|sc| sc.name == r.name && sc.total == r.size && same_link(r, &sc))
+/// The one answer to whose the file at `path` is: the part's own name, the folder of a finish that was cut off, or the
+/// final name. Its number says so while the storage keeps it, beside a saved record that fits. A card that was put back, or
+/// a restart, can change the number of an untouched file; then the bytes before the saved position do. A record at 0 knows
+/// no bytes, and length alone says nothing.
+pub(super) fn whose(r: &super::DlRecord, path: &Path) -> Whose {
+    let answer = look(r, path);
+    // Asked last. With the card pulled out meanwhile, every look above finds nothing.
+    if super::card_is_out(Path::new(&r.folder)) { Whose::CannotTell(super::Event::StorageGone) } else { answer }
 }
 
-/// A part with bytes in it whose record should be there and isn't. A server that can't go on from the middle never gets a
-/// record, so its part is not one of these, nor is one it started before it could (`unrecorded`).
-pub(super) fn lost_its_record(r: &super::DlRecord) -> bool {
+fn look(r: &super::DlRecord, path: &Path) -> Whose {
     let folder = Path::new(&r.folder);
-    r.part_identity.is_some()
-        && !(r.unrecorded && r.part_created && is_recorded(r))
-        && super::can_resume(r.resumable, r.validator.as_deref(), r.size)
-        && super::part_path(folder, &r.name).symlink_metadata().is_ok_and(|m| m.len() > 0)
-        && super::Sidecar::load(&super::sidecar_path(folder, &r.name)).is_none()
+    let refused = |e: &io::Error| Whose::CannotTell(super::storage_event(e));
+    let file = match read_regular(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Whose::Nobody,
+        // A folder, a link, or another app's file that Maglev may not read, in a folder that can be read.
+        Err(e) if e.kind() == ErrorKind::InvalidData || e.raw_os_error() == Some(libc::ELOOP)
+            || (e.kind() == ErrorKind::PermissionDenied && std::fs::read_dir(folder).is_ok()) => return Whose::NotOwn,
+        Err(e) => return refused(&e),
+    };
+    let side = super::sidecar_path(folder, &r.name);
+    let record = match File::open(&side) {
+        Ok(_) => super::Sidecar::load(&side),
+        Err(e) if e.kind() == ErrorKind::NotFound => None,
+        Err(e) => return refused(&e),
+    };
+    let (id, len) = match identity(&file).and_then(|id| Ok((id, file.metadata()?.len()))) {
+        Ok(found) => found,
+        Err(e) => return refused(&e),
+    };
+    // A drive can be renumbered on its own, so only the file's own number counts.
+    let same = r.part_identity.is_some_and(|saved| saved.1 == id.1);
+    let record = record.filter(|sc| checkpoint_matches(r, &file, sc, true));
+    let held = record.as_ref().map_or(0, |sc| sc.held());
+    let full = r.size == Some(len);
+    let own = if path == super::final_path(folder, &r.name) {
+        same && (full || r.state == super::State::Finished) || (r.tail.is_some() && r.tail == tail(&file, &[(0, len)]))
+    } else if path != super::part_path(folder, &r.name) {
+        // The folder it is in is named after this row and the file's number.
+        same || record.as_ref().is_some_and(|sc| sc.held() > 0 && sc.tail.as_ref().is_none_or(|t| tail_of(&file, sc).as_ref() == Some(t)))
+    } else {
+        match &record {
+            Some(sc) if sc.held() > 0 => match &sc.tail {
+                Some(saved) => tail_of(&file, sc).as_ref() == Some(saved),
+                // Saved by an older version. A row without a number goes by what is past the positions of its record.
+                None => same || (r.part_identity.is_none() && only_unwritten_past(&file, sc)),
+            },
+            Some(_) => same,
+            // Closed between making the part and saving its record, which comes before the first byte.
+            None => same && r.part_created && len == 0,
+        }
+    };
+    if !own { return Whose::NotOwn; }
+    // Only a finished part is ever moved to the other two places.
+    let whole = path != super::part_path(folder, &r.name) || (full && held == len);
+    Whose::Own(OwnPart { path: path.to_path_buf(), id, held, whole, side: record.map(|_| side) })
+}
+
+/// Where the bytes of a row are now.
+pub(super) enum Found {
+    /// Its part, at the part's name.
+    Part(OwnPart),
+    /// The whole file, in the folder of a finish that was cut off or already under the final name.
+    Whole,
+    /// Another file has the part's name, and it stays there.
+    Taken,
+    Nothing,
+}
+
+/// Looks for a row's own bytes in the three places they can be, and first brings back a finish that was cut off. An error,
+/// with nothing changed, while storage can't tell.
+pub(super) fn find(r: &super::DlRecord) -> Result<Found, super::Event> {
+    use super::CutFinish;
+    let folder = Path::new(&r.folder);
+    match super::files::recover_final_part(r) {
+        CutFinish::Settled => {}
+        CutFinish::NameTaken => return Ok(Found::Whole),
+        CutFinish::Refused(ev) => return Err(ev),
+        CutFinish::Unknown => if !super::files::set_aside_final_part(r) { return Err(super::Event::Eacces) },
+    }
+    match whose(r, &super::part_path(folder, &r.name)) {
+        Whose::CannotTell(ev) => return Err(ev),
+        Whose::Own(part) => return Ok(Found::Part(part)),
+        // An older version's part is copied before anything is written.
+        Whose::NotOwn if older_part(r) => return Ok(Found::Taken),
+        _ => {}
+    }
+    match whose(r, &super::final_path(folder, &r.name)) {
+        // Closed between the last rename and the save of the list.
+        Whose::Own(_) => Ok(Found::Whole),
+        Whose::CannotTell(ev) => Err(ev),
+        _ if super::duplicates::absent(&super::part_path(folder, &r.name)) => Ok(Found::Nothing),
+        _ => Ok(Found::Taken),
+    }
+}
+
+/// The last bytes before each saved position, as a short sum: another file of the same length has others.
+pub(super) fn tail_of(file: &File, sc: &super::Sidecar) -> Option<String> {
+    tail(file, &sc.segments.iter().map(|s| (s.start, s.pos.min(s.end.saturating_add(1)))).collect::<Vec<_>>())
+}
+
+pub(super) fn tail(file: &File, ranges: &[(u64, u64)]) -> Option<String> {
+    use std::os::unix::fs::FileExt;
+    let mut sum = 0xcbf2_9ce4_8422_2325_u64;
+    let mut any = false;
+    for (start, end) in ranges.iter().filter(|(start, end)| end > start) {
+        let n = (end - start).min(4096);
+        let mut buf = vec![0u8; n as usize];
+        file.read_exact_at(&mut buf, end - n).ok()?;
+        for b in buf { sum = (sum ^ u64::from(b)).wrapping_mul(0x100_0000_01b3); }
+        any = true;
+    }
+    any.then(|| format!("{sum:016x}"))
+}
+
+/// The record of a part with every byte in. None while the size isn't known.
+pub(super) fn whole_record(r: &super::DlRecord, file: &File) -> Option<super::Sidecar> {
+    let mut sc = super::Sidecar::new(&super::sidecar_url(r), &r.name, r.size, r.validator.clone()).with_origin(super::sidecar_origin(r));
+    sc.set_single_pos(r.size?);
+    if r.keep_started { sc.origin = super::Downloads::keep_stamp(r, &sc.segments); }
+    sc.tail = tail_of(file, &sc);
+    Some(sc)
+}
+
+/// Puts into a record what will show its file again. False, and nothing may be saved, when the file at the name isn't the
+/// one the row opened: the record that is there still describes the row's own.
+pub(super) fn describe(r: &super::DlRecord, sc: &mut super::Sidecar) -> bool {
+    let Some(saved) = r.part_identity.filter(|_| r.stream.is_none()) else { return true };
+    match read_regular(&super::part_path(Path::new(&r.folder), &r.name)) {
+        Ok(file) if identity(&file).is_ok_and(|id| id.1 == saved.1) => {
+            sc.tail = tail_of(&file, sc);
+            true
+        }
+        _ => false,
+    }
+}
+
+/// An older version's part, with a record and no number: its saved bytes are copied out and it stays as it is.
+pub(super) fn older_part(r: &super::DlRecord) -> bool {
+    r.part_identity.is_none() && super::can_resume(r.resumable, r.validator.as_deref(), r.size)
+        && read_regular(&super::part_path(Path::new(&r.folder), &r.name)).is_ok_and(|file| legacy_identity(r, &file, r.held == 0))
 }
 
 fn same_link(r: &super::DlRecord, sc: &super::Sidecar) -> bool {
@@ -107,12 +247,6 @@ fn same_link(r: &super::DlRecord, sc: &super::Sidecar) -> bool {
 /// Whether `file` is what the row's saved record describes, wherever the file is now.
 pub(super) fn matches_checkpoint(r: &super::DlRecord, file: &File) -> bool {
     legacy_identity(r, file, false)
-}
-
-/// Whether the saved record describes the file at the part's own name. Its number is no proof here: the row's part was
-/// elsewhere, and storage gives a freed number to the next new file.
-pub(super) fn is_at_home(r: &super::DlRecord) -> bool {
-    read_regular(&super::part_path(Path::new(&r.folder), &r.name)).is_ok_and(|file| matches_checkpoint(r, &file))
 }
 
 /// Removes an empty file, which is all a reserved name holds. True when there was one and it is gone.
@@ -135,7 +269,7 @@ fn checkpoint_matches(r: &super::DlRecord, file: &File, sc: &super::Sidecar, all
             && s.pos <= sc.total.unwrap_or(u64::MAX),
         segs => sc.total.is_some_and(|total| super::segments::valid_layout(segs, total)),
     };
-    layout && sc.stream.is_none() && sc.name == r.name && sc.total == r.size && sc.validator == r.validator
+    layout && sc.stream.is_none() && sc.name == r.name && (sc.total == r.size || sc.total.is_none()) && sc.validator == r.validator
         && same_link(r, sc)
         && (sc.held() > 0 || sc.is_split() || allow_zero) && length >= sc.resume_offset()
         && (!sc.is_split() || Some(length) == sc.total)
@@ -293,8 +427,8 @@ const BLANK: u64 = 1024 * 1024;
 fn only_unwritten_past(file: &File, sc: &super::Sidecar) -> bool {
     use std::os::unix::fs::FileExt;
     let Ok(length) = file.metadata().map(|m| m.len()) else { return false; };
-    // On a memory card the file only grows, so a file that isn't at its full length yet has its blank space past the end.
-    if length < sc.total.unwrap_or(0) { return true; }
+    // Nothing is unwritten in a complete file, or in one that only grows, as on a memory card.
+    if Some(sc.held()) == sc.total || length < sc.total.unwrap_or(0) { return false; }
     sc.segments.iter().all(|s| {
         let end = s.end.saturating_add(1).min(length);
         if s.pos >= end { return true; }
@@ -302,19 +436,6 @@ fn only_unwritten_past(file: &File, sc: &super::Sidecar) -> bool {
         let mut tail = vec![0u8; (end - from) as usize];
         file.read_exact_at(&mut tail, from).is_ok() && tail.iter().all(|b| *b == 0)
     })
-}
-
-/// Goes on in the file that is there, when the saved record describes it and explains every byte past its positions. The
-/// row then uses the file with no right to delete it. `None` when the file has to be kept as it is.
-fn adopt(path: &Path, row: &super::DlRecord, fresh: bool) -> io::Result<Option<(File, Identity)>> {
-    use std::os::unix::fs::OpenOptionsExt;
-    let file = OpenOptions::new().read(true).write(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path)?;
-    let id = identity(&file)?;
-    let side = super::sidecar_path(Path::new(&row.folder), &row.name);
-    let Some(sc) = super::Sidecar::load(&side) else { return Ok(None); };
-    if fresh && (row.held != 0 || sc.held() != 0) { return Ok(None); }
-    Ok((checkpoint_matches(row, &file, &sc, fresh) && only_unwritten_past(&file, &sc)).then_some((file, id)))
 }
 
 /// For a file that holds bytes its record doesn't explain. Copy only checkpointed ranges into an exclusively created file.
@@ -434,32 +555,52 @@ fn retire_entry(path: &Path, expected: Option<Identity>, preserve: bool) -> bool
 }
 
 impl super::Downloads {
-    /// Reserve a different name when an old, non-resumable part has no recorded identity, or when a part's saved record is
-    /// gone. Its bytes and checkpoint remain at their old paths.
-    pub(super) fn reserve_unidentified_restart(&self, id: &str, old: &str) -> Result<(), super::Event> {
+    /// Settles whose the files of this download are, before anything counts on them: for Resume, for the link check of a
+    /// retry and at every start of a transfer. True when the whole file is there and only has to be finished. A file that
+    /// isn't this download's stays, and the row gets a free name. An error, with nothing changed, while storage can't tell.
+    pub(super) fn claim_part(&self, id: &str) -> Result<bool, super::Event> {
         {
             let mut inner = self.inner.lock();
-            let r = inner.records.get(id).ok_or(super::Event::ValidatorChanged)?;
-            if r.name != old || (r.part_created && is_recorded(r) && !lost_its_record(r)) { return Err(super::Event::ValidatorChanged); }
-            let name = self.keep_name(&inner, Path::new(&r.folder), old, Some(id))
-                .filter(|name| name != old).ok_or(super::Event::ValidatorChanged)?;
-            let r = inner.records.get_mut(id).unwrap();
-            Self::retire_checkpoint(r);
+            let Some(r) = inner.records.get_mut(id) else { return Ok(false) };
+            if r.stream.is_some() || r.keep_pending || r.name.is_empty() { return Ok(false); }
+            let (folder, old) = (Path::new(&r.folder).to_path_buf(), r.name.clone());
+            let free = match find(r)? {
+                Found::Part(part) => {
+                    // The count in memory can be ahead of what was saved.
+                    r.held = part.held;
+                    return Ok(part.whole);
+                }
+                Found::Whole => return Ok(true),
+                Found::Taken if older_part(r) => return Ok(false),
+                Found::Taken => false,
+                // A record without its part is free to be replaced only when it is this download's.
+                Found::Nothing => super::duplicates::absent(&super::sidecar_path(&folder, &old))
+                    || (!r.keep_started && matches!(super::Downloads::owned_checkpoint(r), Ok(Some(_)))),
+            };
+            if free && r.held == 0 && r.part_identity.is_none() { return Ok(false); }
+            // Nothing is left to go on from. What is there, a record without its part too, stays as it is.
+            let name = if free { old } else {
+                self.keep_name(&inner, &folder, &old, Some(id)).filter(|name| *name != old).ok_or(super::Event::Eacces)?
+            };
+            let Some(r) = inner.records.get_mut(id) else { return Ok(false) };
+            super::Downloads::retire_checkpoint(r);
             r.name = name;
             r.part_identity = None;
             r.part_created = false;
             r.part_migrated = false;
-            r.keep_pending = false;
-            r.keep_started = false;
+            if !free { r.keep_started = false; }
+            if let Some(live) = inner.live.get_mut(id) {
+                live.sidecar_changed();
+                live.acct = Some(0);
+            }
         }
-        if !self.save() { return Err(super::Event::StorageGone); }
-        Ok(())
+        if self.save() { Ok(false) } else { Err(super::Event::StorageGone) }
     }
 
     pub(super) fn isolate_legacy_for_restart(&self, id: &str, source: &File) -> Result<File, super::Event> {
         let row = self.update(id, |r, _| r.clone()).ok_or(super::Event::ValidatorChanged)?;
         let path = super::part_path(Path::new(&row.folder), &row.name);
-        if !resume_identity_matches(&row) || read_regular(&path).and_then(|f| identity(&f)).ok() != identity(source).ok() {
+        if read_regular(&path).and_then(|f| identity(&f)).ok() != identity(source).ok() {
             return Err(super::Event::ValidatorChanged);
         }
         self.open_download_part(id, &path, true)
@@ -476,14 +617,19 @@ impl super::Downloads {
                 super::io_event(&e, 0)
             }
         };
-        let managed = (row.part_created || row.part_migrated) && expected.is_some();
-        let there = path.symlink_metadata().is_ok();
-        let known = managed && (!there || is_recorded(&row));
-        let adopted = if there && !known { adopt(path, &row, fresh).map_err(map_error)? } else { None };
-        let (file, actual, created, migrated) = if let Some((file, actual)) = adopted {
-            (file, actual, false, true)
-        } else if there && !known {
-            let (file, actual) = isolate_legacy(path, &row, fresh, |receipt| {
+        let (file, actual, created, migrated) = match whose(&row, path) {
+            Whose::CannotTell(ev) => return Err(ev),
+            Whose::Own(part) => {
+                let same = expected == Some(part.id) && (row.part_created || row.part_migrated);
+                (part.open().map_err(map_error)?, part.id, same && row.part_created, !same || row.part_migrated)
+            }
+            // Only exclusive creation may claim a new pathname.
+            Whose::Nobody if fresh && row.legacy_recovery.is_none() => {
+                let (file, actual) = open_part(path, true, None).map_err(map_error)?;
+                (file, actual, true, false)
+            }
+            Whose::NotOwn if older_part(&row) => {
+                let (file, actual) = isolate_legacy(path, &row, fresh, |receipt| {
                 let recorded = self.update(id, |r, _| {
                     // A receipt left by a try that put the original back describes nothing any more.
                     let open = r.legacy_recovery.as_ref().is_some_and(|old| old.original_identity != receipt.original_identity);
@@ -498,20 +644,9 @@ impl super::Downloads {
                 }
                 Ok(())
             }).map_err(map_error)?;
-            (file, actual, false, true)
-        } else if managed && !there && fresh && row.legacy_recovery.is_none() {
-            // The part was deleted, so the download starts over in a file of its own.
-            let (file, actual) = open_part(path, true, None).map_err(map_error)?;
-            (file, actual, true, false)
-        } else if !managed {
-            // A missing legacy path cannot be reopened with an inferred identity.
-            // Only exclusive creation may claim a new pathname.
-            if !fresh || expected.is_some() { return Err(super::Event::ValidatorChanged); }
-            let (file, actual) = open_part(path, true, None).map_err(map_error)?;
-            (file, actual, true, false)
-        } else {
-            let (file, actual) = open_part(path, fresh, expected).map_err(map_error)?;
-            (file, actual, row.part_created, row.part_migrated)
+                (file, actual, false, true)
+            }
+            _ => return Err(super::Event::ValidatorChanged),
         };
         let recorded = self.update(id, |r, _| {
             if r.part_identity != expected { return false; }
