@@ -602,6 +602,10 @@ impl Downloads {
             rec.queued = false;
             live.bps = 0;
         }
+        // A saved password lasts only as long as the download it was unlocked for (`specs/link-downloads/SignIn.tla`).
+        if matches!(next, State::Finished | State::NeedsLink | State::Gone) {
+            live.sign_in = None;
+        }
         if next != State::Downloading {
             live.bps = 0;
             live.stalled = false;

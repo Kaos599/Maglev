@@ -47,6 +47,7 @@ use super::sidecar::{complete_ranges, final_path, part_path, safe_url, sidecar_p
 pub use super::cookies::HostCookie;
 use super::cookies::pick_cookie;
 use super::redirect::{is_https, send_following, CookiePicker};
+use super::sign_in::SignIn;
 use super::share_link::{self, Resolved, ShareProblem};
 use super::stream::fetch::host_lower;
 use super::stream::{PartsSpec, StreamError, StreamKind, StreamRec, StreamSpec, PART_CHUNK};
@@ -110,6 +111,7 @@ mod manager;
 pub use manager::set_kept_links;
 mod dispatch;
 mod actions;
+mod sign_in;
 mod duplicates;
 mod publication;
 mod govern;
@@ -215,6 +217,9 @@ struct Live {
     /// Direct files: the `Origin` kept for the one retry after a refusal (never sent first).
     retry_origin: Option<String>,
     host_cookies: Vec<HostCookie>,
+    /// A saved password the person unlocked for this download (`driver/sign_in.rs`). Never stored; it goes when the
+    /// download finishes, is removed, waits for a link again or takes another one.
+    sign_in: Option<Arc<SignIn>>,
     /// `options.parts` of a video-site download (the audio link is signed, so it is memory only).
     two_files: Option<PartsSpec>,
     task: Option<JoinHandle<()>>,
@@ -1074,6 +1079,7 @@ fn boost_skips(r: &DlRecord, live: &Live) -> bool {
         || live.cookie.is_some()
         || !live.host_cookies.is_empty()
         || live.auth.is_some()
+        || live.sign_in.is_some()
         || boost::skip_host(&host_of(&r.url))
         || r.final_url.as_deref().is_some_and(|u| boost::skip_host(&host_of(u)))
 }
@@ -1145,6 +1151,7 @@ impl NewLinkBind<'_> {
         live.origin = h.origin;
         live.retry_origin = h.retry_origin;
         live.host_cookies = host_cookies;
+        live.sign_in = None;
         live.attempts = 0;
         live.denied = 0;
         // A new link is read again by the transfer, never sent to the old link's file address.
@@ -1957,6 +1964,8 @@ struct LinkHeaders {
     cookie: Option<String>,
     /// The in-app browser jar, each cookie with its scope (`cookies::pick_cookie`).
     host_cookies: Vec<HostCookie>,
+    /// `Live::sign_in`: no header by itself, only the answer to the site that asks for it.
+    sign_in: Option<Arc<SignIn>>,
 }
 
 impl LinkHeaders {
@@ -1967,6 +1976,7 @@ impl LinkHeaders {
             retry_origin: h.retry_origin.clone().or_else(|| h.origin.clone()),
             cookie: h.cookie.clone(),
             host_cookies: h.host_cookies(),
+            sign_in: None,
         }
     }
 
@@ -1977,6 +1987,7 @@ impl LinkHeaders {
             retry_origin: l.retry_origin.clone().or_else(|| l.origin.clone()),
             cookie: l.cookie.clone(),
             host_cookies: l.host_cookies.clone(),
+            sign_in: l.sign_in.clone(),
         };
         match &l.direct {
             Some(d) => h.for_direct(d),
@@ -2000,7 +2011,10 @@ impl LinkHeaders {
     /// The cookie for each host a request for `link_url` may be redirected to: the old host's cookie never goes
     /// along, each hop gets the one picked for its own host (`redirect::send_following`).
     fn picker(&self, link_url: &str) -> CookiePicker {
-        CookiePicker::for_link(link_url, self.cookie.as_deref(), &self.host_cookies).with_origin(self.retry_origin.as_deref())
+        let mut p = CookiePicker::for_link(link_url, self.cookie.as_deref(), &self.host_cookies)
+            .with_origin(self.retry_origin.as_deref());
+        p.sign_in = self.sign_in.clone();
+        p
     }
 
     /// The cookie for a request to `url` (the link itself).

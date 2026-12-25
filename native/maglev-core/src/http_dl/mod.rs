@@ -7,6 +7,7 @@
 //! - `stream`: HLS and DASH downloads: playlist parsers, plan, segment fetching.
 //! - `client`: the download client, HTTP/1.1 first and HTTP/2 when a host refuses it (and back).
 //! - `redirect`: following redirects by hand, one cookie per hop.
+//! - `sign_in`: a saved password for one download, sent only to the address and area that ask for it.
 //! - `share_link`: Google Drive, MediaFire and OneDrive share links, read to the file's own address.
 //! - `driver`: reqwest, files, the persisted list and the governance pass.
 
@@ -20,6 +21,7 @@ pub mod redirect;
 pub mod rules;
 pub mod share_link;
 pub mod sidecar;
+pub mod sign_in;
 pub mod stream;
 
 pub use driver::{AddedDownload, Downloads, ProbeResult};
