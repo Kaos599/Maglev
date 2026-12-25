@@ -399,6 +399,66 @@ test('access taken away later is asked for again', () => {
   assert.equal(app.shows('(tabs)', 'Scene'), false);
 });
 
+// The module that reads the access, run on its own with stand-ins for React and the app's state.
+function accessModule() {
+  const ts = require('typescript');
+  const code = ts.transpileModule(fs.readFileSync(path.join(__dirname, '..', 'utils', 'allFilesAccess.ts'), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+  const phone = { access: 'off', mounts: [] };
+  const stubs = {
+    react: { useSyncExternalStore: (subscribe, get) => { phone.mounts.push(() => subscribe(() => {})); return get(); } },
+    'react-native': { AppState: { addEventListener: () => ({ remove() {} }) } },
+    '../modules/maglev-engine/src/MaglevAllFiles': { allFilesState: () => phone.access },
+    '../modules/maglev-engine/src/MaglevQuickShare': { keepPendingShare() {} },
+  };
+  const mod = { exports: {} };
+  new Function('require', 'module', 'exports', code)((id) => stubs[id], mod, mod.exports);
+  return { phone, use: mod.exports.useAllFilesAccess };
+}
+
+test('screens built again in the same process ask Android, not what the screens before them heard', () => {
+  const { phone, use } = accessModule();
+  assert.equal(use(), 'off');
+  const gone = phone.mounts.pop()();
+  gone();
+  // Given in Android's settings while Maglev had no screen: no event reaches anyone.
+  phone.access = 'on';
+  assert.equal(use(), 'on');
+});
+
+test('a screen that starts while others are up asks Android too', () => {
+  const { phone, use } = accessModule();
+  use();
+  phone.mounts.pop()();
+  phone.access = 'on';
+  use();
+  phone.mounts.pop()();
+  assert.equal(use(), 'on');
+});
+
+test('a notice sent while the page covers the app waits, and is said once the page is gone', () => {
+  const said = [];
+  assert.equal(accessRules.saidLater(() => said.push('now')), false);
+  accessRules.coverApp(true);
+  assert.equal(accessRules.saidLater(() => said.push('a')), true);
+  assert.equal(accessRules.saidLater(() => said.push('b')), true);
+  assert.deepEqual(said, []);
+  accessRules.coverApp(false);
+  assert.deepEqual(said, ['a', 'b']);
+  accessRules.coverApp(false);
+  assert.deepEqual(said, ['a', 'b']);
+  const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
+  assert.match(read('context/EngineContext.tsx'), /const showNotice = useCallback\([\s\S]{0,200}if \(saidLater\(\(\) => showNotice\(next, autoDismissMs\)\)\) return;/);
+  assert.match(read('components/onboarding/AllFilesPage.tsx'), /coverApp\(true\);[\s\S]*?coverApp\(false\);/);
+});
+
+test('one failed try to open Android\'s page is not a phone without one', () => {
+  const kt = fs.readFileSync(path.join(__dirname, '..', 'modules/maglev-engine/android/src/main/java/com/maglev/engine/permissions/PermissionHelper.kt'), 'utf8');
+  assert.match(kt, /catch \(e: Exception\) \{[\s\S]{0,200}missing\.add\(e is ActivityNotFoundException\)/);
+  assert.match(kt, /if \(neitherPageExists\(missing\)\)[\s\S]{0,200}KEY_NO_ALL_FILES_PAGE, Build\.FINGERPRINT/);
+  const page = fs.readFileSync(path.join(__dirname, '..', 'components/onboarding/AllFilesPage.tsx'), 'utf8');
+  assert.match(page, /copy\.notOpened/);
+});
+
 test('a phone or build without this access is never asked', () => {
   const app = layout({ access: 'unavailable' });
   assert.equal(app.asks(), false);

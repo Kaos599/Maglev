@@ -28,6 +28,7 @@ import {
   type UrlProbe,
 } from 'maglev-engine';
 import { afterFirstFrame } from '../utils/afterFirstFrame';
+import { saidLater } from '../utils/accessRules';
 import { etaSecs, smoothRate } from '../utils/rates';
 import { fromCached, readTransferCache, saveTransferCache } from '../utils/transferCache';
 import {
@@ -639,6 +640,7 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, [notice, putNotice]);
 
   const showNotice = useCallback((next: Omit<EngineNotice, 'id'>, autoDismissMs: number | null = ERROR_NOTICE_MS) => {
+    if (saidLater(() => showNotice(next, autoDismissMs))) return;
     if (next.brief) autoDismissMs = viewNoticeMs(briefTimeout.current, screenReader.current);
     const now = Date.now();
     const cur = noticeShown.current;

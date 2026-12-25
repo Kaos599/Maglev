@@ -21,6 +21,8 @@ import { linkFromApp } from '../modules/maglev-engine/src/linkText';
 import { noteLinkArrived } from '../utils/linkArrivals';
 
 const ADD_ROUTE = '/add-torrent';
+/** How long the link of a tapped update notice is followed. */
+const UPDATE_LINK_MS = 10 * 60 * 1000;
 
 function addRoute(source: string): string {
   // Everything routed here came in through Android's share or open-with, so Stats files it under "Shared to Maglev".
@@ -40,7 +42,12 @@ function isTorrentLocation(url: string): boolean {
  */
 function waitForAccess(link: string, initial: boolean): string | null | undefined {
   const page = plainRoute(link);
-  if (/^(maglev:)?\/*$/i.test(link) || (page && opensWithoutAccess(page))) return undefined;
+  if (/^(maglev:)?\/*$/i.test(link)) return undefined;
+  if (page && opensWithoutAccess(page)) {
+    // An update notice's tap starts Maglev on this link, and Android repeats a start link when it rebuilds the task.
+    const at = Number(/[?&]at=(\d+)/.exec(page)?.[1] ?? NaN);
+    return initial && Date.now() - at > UPDATE_LINK_MS ? '/' : undefined;
+  }
   if (initial && settingsStore.getSettings().onboarded) return undefined;
   if (!holdLink(link)) return undefined;
   return initial ? '/' : null;

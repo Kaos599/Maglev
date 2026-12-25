@@ -2,6 +2,7 @@ package com.maglev.engine.permissions
 
 import android.Manifest
 import android.app.NotificationManager
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -53,7 +54,7 @@ object PermissionHelper {
         return allFilesAnswer(state, missingOn, Build.FINGERPRINT)
     }
 
-    /** [missingOn]: the Android build on which neither settings page opened. An update of Android may bring one. */
+    /** [missingOn]: the Android build on which neither settings page existed. An update of Android may bring one. */
     internal fun allFilesAnswer(state: String, missingOn: String?, build: String): String =
         if (state == AllFilesAccess.OFF && missingOn == build) AllFilesAccess.UNAVAILABLE else state
 
@@ -62,7 +63,7 @@ object PermissionHelper {
 
     /**
      * Opens Android's page with the switch for this app, or the list of apps that have one. Returns an error message or
-     * null. A phone with neither page can't give the access, so that is remembered and nobody stays locked out there.
+     * null. A phone where Android says neither page exists can't give the access, so that is remembered.
      */
     fun openAllFilesSettings(context: Context): String? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return "Not on this version of Android"
@@ -71,17 +72,27 @@ object PermissionHelper {
             Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION),
         )
         var error: String? = null
+        val missing = mutableListOf<Boolean>()
         for (page in pages) {
             try {
                 context.startActivity(page.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 return null
             } catch (e: Exception) {
                 error = e.message
+                missing.add(e is ActivityNotFoundException)
             }
         }
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_NO_ALL_FILES_PAGE, Build.FINGERPRINT).apply()
+        if (neitherPageExists(missing)) {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_NO_ALL_FILES_PAGE, Build.FINGERPRINT).apply()
+        }
         return error ?: "Android has no page for this access"
     }
+
+    /**
+     * [missing]: for each page that did not open, whether Android said there is no such page. Any other failure may pass,
+     * so it must not let the app go on without the access.
+     */
+    internal fun neitherPageExists(missing: List<Boolean>): Boolean = missing.isNotEmpty() && missing.all { it }
 
     /** "n/a" below API 36 (no Live Updates). Otherwise NotificationManager.canPostPromotedNotifications(). */
     private fun liveUpdates(context: Context): String {

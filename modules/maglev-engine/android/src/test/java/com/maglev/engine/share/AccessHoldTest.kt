@@ -2,6 +2,7 @@ package com.maglev.engine.share
 
 import com.maglev.engine.permissions.PermissionHelper
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -50,6 +51,13 @@ class AccessHoldTest {
         assertEquals("maglev://share?u=a", first?.link)
         assertEquals(listOf("maglev://share?u=b&u=c", link), rest.map { it.link })
         assertEquals("maglev://share?u=c" to emptyList<AccessHold.Item>(), AccessHold.pop(listOf(AccessHold.Item("maglev://share?u=c"))).let { it.first?.link to it.second })
+    }
+
+    @Test fun `only two pages Android says are not there count as none`() {
+        assertTrue(PermissionHelper.neitherPageExists(listOf(true, true)))
+        assertFalse(PermissionHelper.neitherPageExists(listOf(true, false)))
+        assertFalse(PermissionHelper.neitherPageExists(listOf(false, false)))
+        assertFalse(PermissionHelper.neitherPageExists(emptyList()))
     }
 
     @Test fun `a phone with no settings page for the access is not held back, until Android changes`() {

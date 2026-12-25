@@ -114,6 +114,8 @@ async function main() {
     check('a start leaves the waiting link in the store', go('maglev://', true) !== '/add-download?url=https%3A%2F%2Fx.test%2Fwaiting.zip&from=share' && held.length === 0);
     check('a start on a page keeps that page for later', go('maglev://torrent/dl_1a', true) === '/download/dl_1a' && held.length === 0);
     check('a link that arrives while the question is up waits in the store', go('maglev://add-torrent?source=abc', false) === null && JSON.stringify(held.pop()) === '["maglev://add-torrent?source=abc"]');
+    const hours = (n) => Date.now() - n * 3600_000;
+    check('the link of an update notice is not followed again later', go(`maglev://settings/updates?at=${hours(1)}`, true) === '/' && go(`maglev://settings/updates?at=${Date.now()}`, true).startsWith('/settings/updates') && held.length === 0);
     check('the page of updates still opens', go('maglev://settings/updates', false) === '/settings/updates' && go('maglev://settings/updates', true) === '/settings/updates' && held.length === 0);
     onboarded = false;
     check('a link that started setup waits for its end', go('maglev://add-torrent?source=abc', true) === '/' && JSON.stringify(held.pop()) === '["maglev://add-torrent?source=abc"]');
@@ -156,6 +158,17 @@ async function main() {
     now = 'on';
     readAllFilesAccess();
     check('with the access the link keeps its limit', kept === 1);
+  }
+
+  {
+    const { allFilesAccessCopy } = await import('../constants/copy.ts');
+    const { relinkOutcome } = load('components/transfers/relink.ts', {
+      '../../constants/copy': { RELINK: {}, allFilesAccessCopy },
+      '../../utils/blocks/reasons': {},
+      '../../utils/downloadCopy': {},
+    });
+    const got = relinkOutcome({ ok: false, code: 'ALL_FILES_ACCESS_OFF' }, 'paused');
+    check('a new link refused for want of the access says so', got.message === `${allFilesAccessCopy.held}.`, got);
   }
 
   console.log('handed over by another app');

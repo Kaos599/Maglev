@@ -46,7 +46,7 @@ stateDiagram-v2
 
 | Action | Code |
 |---|---|
-| `Read` | `utils/allFilesAccess.ts`: before the first frame, on each return to the front, and when the focus comes back in split screen. The answer is `PermissionHelper.allFiles`. |
+| `Read` | `utils/allFilesAccess.ts`: before the first frame, whenever a screen starts, on each return to the front, and when the focus comes back in split screen. The answer is `PermissionHelper.allFiles`. |
 | `Shown` | `app/_layout.tsx`: `AllFilesGate` covers the app. In setup it is a step of `app/onboarding.tsx`. |
 | `NoPage` | `PermissionHelper.openAllFilesSettings`, called by the button of `components/onboarding/AllFilesPage.tsx`. |
 | `EndSetup` | `finish` and `saveNetwork` in `app/onboarding.tsx`. |

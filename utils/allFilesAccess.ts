@@ -41,9 +41,13 @@ function subscribe(fn: () => void) {
     };
   }
   readers.add(fn);
+  // A screen that starts asks Android: the access can have changed while no screen was there to hear of it.
+  readAllFilesAccess();
   return () => {
     readers.delete(fn);
-    if (readers.size === 0) stop();
+    if (readers.size > 0) return;
+    stop();
+    state = null;
   };
 }
 let stop = () => {};

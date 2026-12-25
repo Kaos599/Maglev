@@ -404,7 +404,7 @@ class QuickShareActivity : Activity() {
         // An update must install without the access to all files too, so its page is the one that never waits in the store.
         if (link == UPDATES && PermissionHelper.allFilesOff(applicationContext)) {
             try {
-                startActivity(Intent(launcher).setComponent(main).setAction(Intent.ACTION_VIEW).setData(Uri.parse(UPDATES)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                startActivity(Intent(launcher).setComponent(main).setAction(Intent.ACTION_VIEW).setData(Uri.parse(UPDATES + "?at=" + System.currentTimeMillis())).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             } catch (e: Exception) {
                 // The notice stays, and Maglev's own page asks for the access.
             }

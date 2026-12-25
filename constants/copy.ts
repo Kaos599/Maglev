@@ -929,6 +929,7 @@ export const onboarding = {
     body: 'Maglev saves downloads straight into your folder. For that, Android needs you to turn on access to all files.',
     open: 'Open settings',
     stillOff: 'Access is still off. Turn it on for Maglev to go on.',
+    notOpened: "Android's settings didn't open. Try again.",
   },
   folder: {
     title: 'Download folder',

@@ -10,6 +10,7 @@ import { ThemeColors, spacing, type } from '../../constants/theme';
 import { onboarding } from '../../constants/copy';
 import { openAllFilesSettings } from '../../modules/maglev-engine/src/MaglevAllFiles';
 import { onReturnToFront, readAllFilesAccess } from '../../utils/allFilesAccess';
+import { coverApp } from '../../utils/accessRules';
 
 const copy = onboarding.allFiles;
 
@@ -22,6 +23,7 @@ export function AllFilesPage() {
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const opened = useRef(false);
   const [stillOff, setStillOff] = useState(false);
+  const [notOpened, setNotOpened] = useState(false);
 
   useEffect(
     () =>
@@ -32,10 +34,10 @@ export function AllFilesPage() {
   );
 
   const open = useCallback(async () => {
-    await openAllFilesSettings();
+    const ok = await openAllFilesSettings();
     // A phone with no page for this access answers differently from here on, and is let through.
-    readAllFilesAccess();
-    opened.current = true;
+    setNotOpened(readAllFilesAccess() === 'off' && !ok);
+    opened.current = ok;
   }, []);
 
   return (
@@ -44,7 +46,7 @@ export function AllFilesPage() {
         hero={<IconTile name="storage" />}
         title={copy.title}
         body={copy.body}
-        extra={stillOff ? <Text accessibilityLiveRegion="polite" style={styles.note}>{copy.stillOff}</Text> : undefined}
+        extra={notOpened || stillOff ? <Text accessibilityLiveRegion="polite" style={styles.note}>{notOpened ? copy.notOpened : copy.stillOff}</Text> : undefined}
         actions={<Button label={copy.open} size="lg" fullWidth onPress={open} />}
       />
     </View>
@@ -55,6 +57,7 @@ export function AllFilesPage() {
 export function AllFilesGate() {
   const { refreshPermissions } = useEngineActions();
   useEffect(() => {
+    coverApp(true);
     // The pages of the app wait under this one, and a Back that reached the navigator would close them unseen. The last
     // handler added is asked first, and the navigator adds its own after this page's effects, so this one goes in later.
     let sub: { remove(): void } | undefined;
@@ -67,6 +70,7 @@ export function AllFilesGate() {
     return () => {
       clearTimeout(later);
       sub?.remove();
+      coverApp(false);
       // The access is there: the folder in use may now be written directly.
       void refreshPermissions().catch(() => {});
     };

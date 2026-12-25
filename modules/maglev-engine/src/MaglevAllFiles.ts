@@ -22,11 +22,15 @@ export function allFilesState(): AllFilesState {
   }
 }
 
-/** Opens Android's page with the switch for Maglev. A phone that has no such page reads `unavailable` from then on. */
-export async function openAllFilesSettings(): Promise<void> {
+/**
+ * Opens Android's page with the switch for Maglev. A phone that has no such page reads `unavailable` from then on.
+ * False when no page opened.
+ */
+export async function openAllFilesSettings(): Promise<boolean> {
   try {
-    await Native?.openAllFilesSettings?.();
+    return (await Native?.openAllFilesSettings?.())?.ok !== false;
   } catch {
     // The page stays up with its button.
+    return false;
   }
 }
