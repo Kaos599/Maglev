@@ -3836,7 +3836,8 @@ def stream_with_choices(server):
         lines.append('#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",LANGUAGE="%s",NAME="%s",DEFAULT=%s,AUTOSELECT=YES,URI="/lane-s-part.m3u8"' % (code, name, 'NO' if n else 'YES'))
     for high in (1080, 720, 540, 480, 360, 240):
         lines += ['#EXT-X-STREAM-INF:BANDWIDTH=%d,RESOLUTION=%dx%d,CODECS="avc1.4d401f,mp4a.40.2",AUDIO="a"' % (high * 4000, high * 16 // 18 * 2, high), '/lane-s-part.m3u8']
-    return server.add('lane-s-choices.m3u8', 0, data='\n'.join(lines + ['']).encode(), kind='application/vnd.apple.mpegurl')
+    text = '\n'.join(lines + ['']).encode()
+    return server.add('lane-s-choices.m3u8', len(text), data=text, kind='application/vnd.apple.mpegurl')
 
 
 def found_looks(run):
