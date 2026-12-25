@@ -1,0 +1,161 @@
+#!/usr/bin/env node
+// Saved passwords, the screens' side: what each error says and offers, search, the import page's words, and the rules
+// that keep a password out of routes, logs and stores. Needs Node 22.18+ (runs TypeScript source directly).
+process.removeAllListeners('warning');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
+const root = path.join(__dirname, '..');
+const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
+
+let failed = 0;
+function check(name, fn) {
+  try {
+    fn();
+    console.log(`  ok   ${name}`);
+  } catch (e) {
+    failed++;
+    console.error(`  FAIL ${name}\n       ${e.message.split('\n').slice(0, 6).join('\n       ')}`);
+  }
+}
+
+(async () => {
+  const { failure } = await import('../utils/passwords/errors.ts');
+  const { accountLine, importCount, leftOutLines, searchRows, splitNames, offerAnswer, importFacts } = await import('../utils/passwords/logic.ts');
+  const { passwordCopy: copy } = await import('../constants/passwordCopy.ts');
+
+  console.log('errors');
+  const page = read('handbook/engine-boundary.md');
+  const table = page.slice(page.indexOf('### Saved passwords: errors')).split('\n###')[0];
+  const rows = table.split('\n').filter((l) => /^\| `PW_/.test(l)).map((l) => l.split('|').map((c) => c.trim()));
+  check('every code of the contract says what the contract says', () => {
+    assert(rows.length >= 24);
+    for (const [, codes, says] of rows) {
+      const names = [...codes.matchAll(/`(PW_\w+)`/g)].map((m) => m[1]);
+      const texts = [...says.matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+      names.forEach((code, i) => {
+        if (code === 'PW_OTHER_ADDRESS') return; // a question, not an error: asked by the sheet
+        const f = failure({ ok: false, code });
+        if (!texts.length) assert.equal(f, null, code);
+        else assert.equal(f?.text, texts[i], code);
+      });
+    }
+  });
+  check('every action the contract names has a button', () => {
+    for (const [, codes, , action] of rows) {
+      const code = codes.match(/PW_\w+/)[0];
+      if (code === 'PW_OTHER_ADDRESS') continue;
+      const f = failure({ ok: false, code });
+      if (!action) assert(!f?.action, code);
+      else assert(f?.action, `${code} needs ${action}`);
+    }
+  });
+  check('a file message that came with the reply is the one shown, and nothing else from a reply is', () => {
+    assert.equal(failure({ ok: false, code: 'PW_FILE_NOT_PASSWORDS', message: 'That file has bookmarks, not passwords.' }).text, 'That file has bookmarks, not passwords.');
+    assert.equal(failure({ ok: false, code: 'PW_BUSY', message: 'java.lang.Boom: hunter' }).text, "Your phone didn't open the passwords. Try again.");
+    assert.equal(failure({ ok: false, code: 'SOMETHING_NEW', message: 'x' }).text, copy.unknownError);
+  });
+
+  console.log('list');
+  const row = (host, username, more = {}) => ({ id: host + username, origin: `https://${host}`, host, username, realm: null, lost: false, hasPrevious: false, addedBy: 'page', changedAt: 0, usedAt: null, ...more });
+  const list = [row('cloud.example.com', 'anna@example.org'), row('nas.example.com', 'admin', { realm: 'Media' }), row('shop.example.org', '')];
+  check('search looks at the address, the name and the area', () => {
+    assert.deepEqual(searchRows(list, ' ANNA ').map((r) => r.host), ['cloud.example.com']);
+    assert.deepEqual(searchRows(list, 'media').map((r) => r.host), ['nas.example.com']);
+    assert.equal(searchRows(list, '').length, 3);
+    assert.equal(searchRows(list, 'nothing').length, 0);
+  });
+  check('a row names its area, and an account without a name says so', () => {
+    assert.equal(accountLine(list[1]), 'admin · Media');
+    assert.equal(accountLine(list[2]), copy.noName);
+  });
+  check('erased passwords come last above the keyboard', () => {
+    const names = [{ id: '1', username: 'a', lost: true }, { id: '2', username: 'b', lost: false }];
+    assert.deepEqual(splitNames(names).map((n) => n.id), ['2', '1']);
+  });
+
+  console.log('asking to save');
+  const offer = (more) => ({ offerId: 'o', kind: 'save', origin: 'https://a.example', username: 'anna', accounts: [], ...more });
+  check('the answer carries the corrected name, or the account that was picked', () => {
+    assert.deepEqual(offerAnswer(offer(), 'anna2', null), { answer: 'save', username: 'anna2' });
+    const two = offer({ username: '', accounts: [{ id: 'p1', username: 'x' }, { id: 'p2', username: 'y' }] });
+    assert.deepEqual(offerAnswer(two, '', 'p2'), { answer: 'save', entryId: 'p2' });
+    assert.equal(offerAnswer(two, '', null), null, 'nothing picked: ask first');
+    assert.deepEqual(offerAnswer(two, 'new name', null), { answer: 'save', username: 'new name' });
+  });
+
+  console.log('import');
+  const preview = { new: 112, same: 9, differs: [], differsCount: 4, leftOut: [], leftOutCounts: { app: 2, noAddress: 1, notSite: 1, notLogin: 5 }, repeated: 0, severalAccounts: 0, alsoHas: { passkey: 1, note: 3 }, cut: false };
+  check('the button counts what will be written', () => {
+    assert.equal(importCount(preview, 'keep'), 112);
+    assert.equal(importCount(preview, 'replace'), 116);
+  });
+  check('every reason of the contract has words', () => {
+    const why = ['app', 'http', 'noAddress', 'noPassword', 'tooLong', 'unreadable', 'notSite', 'notLogin'];
+    for (const w of why) assert(leftOutLines({ [w]: 1 })[0].length > 8 && leftOutLines({ [w]: 2 })[0] !== leftOutLines({ [w]: 1 })[0], w);
+    assert.equal(leftOutLines({ somethingNew: 2 }).length, 1, 'a reason this build does not know is still counted');
+  });
+  check('what the file also has, and a file that was cut short, are said', () => {
+    const lines = importFacts({ ...preview, cut: true, repeated: 2, severalAccounts: 3 });
+    assert(lines.some((l) => /passkey/.test(l)) && lines.some((l) => /note/.test(l)) && lines.some((l) => /cut short/.test(l)));
+    assert.equal(importFacts({ ...preview, alsoHas: {} }).length, 0);
+  });
+
+  console.log('rules');
+  const files = [];
+  const walk = (d) => { for (const e of fs.readdirSync(path.join(root, d), { withFileTypes: true })) e.isDirectory() ? walk(path.join(d, e.name)) : /\.tsx?$/.test(e.name) && files.push(path.join(d, e.name)); };
+  for (const d of ['app', 'components', 'utils', 'context', 'constants']) walk(d);
+  const all = files.map((f) => [f, read(f)]);
+  const mine = all.filter(([f]) => /passwords/.test(f) || /HttpAuthDialog/.test(f));
+  check('only four places take a password out of Kotlin', () => {
+    const users = (name) => all.filter(([f, t]) => new RegExp(`\\b${name}\\(`).test(t) && !/utils\/passwords\/(bridge|types)/.test(f)).map(([f]) => f);
+    assert.deepEqual(users('passwordShow'), ['app/settings/passwords-entry.tsx']);
+    assert.deepEqual(users('passwordEditBegin'), ['app/settings/passwords-entry.tsx']);
+    assert.deepEqual(users('passwordOfferShow'), ['components/passwords/SaveBar.tsx']);
+  });
+  check('no password screen logs, stores or routes anything but an id', () => {
+    for (const [f, t] of mine) {
+      assert(!/console\.|AsyncStorage|kv-store|setItem|uiTrace/.test(t), f);
+      for (const m of t.matchAll(/router\.(?:push|replace|navigate)\(([^;]*)\)/g)) assert(!/password[^-s'/]|\bsecret\b|\bsay\b/i.test(m[1].replace(/passwords-?\w*/g, '')), `${f}: ${m[1]}`);
+    }
+  });
+  check('a password is typed or drawn only inside PasswordBox, and a visible one keeps screenshots out', () => {
+    for (const [f, t] of mine) {
+      if (/secureTextEntry|<PasswordField/.test(t) && !/PasswordField\.tsx$/.test(f)) assert(/<PasswordBox/.test(t), f);
+    }
+    assert(/<PasswordBox [^>]*secure/.test(read('app/settings/passwords-entry.tsx')) && /<PasswordBox [^>]*secure/.test(read('components/passwords/SaveBar.tsx')) && /<PasswordBox [^>]*secure/.test(read('components/browser/HttpAuthDialog.tsx')) && /<PasswordBox [^>]*secure/.test(read('app/settings/passwords-add.tsx')));
+    const box = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/passwords/PasswordBoxView.kt');
+    assert(/FLAG_SECURE/.test(box) && /onDetachedFromWindow/.test(box) && /Prop\("secure"\)/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/PasswordBoxModulePart.kt')));
+  });
+  check('a shown password goes when the screen closes or Maglev leaves the front', () => {
+    const hook = read('utils/passwords/useSecret.ts');
+    assert(/AppState\.addEventListener/.test(hook) && /!== 'active'/.test(hook) && /useFocusEffect/.test(hook));
+    for (const f of ['app/settings/passwords-entry.tsx', 'components/passwords/SaveBar.tsx']) assert(/useSecret\(/.test(read(f)), f);
+  });
+  check('the simulator is for development on the web only', () => {
+    assert(/if \(__DEV__ && Platform\.OS === 'web'\)[\s\S]{0,200}require\('\.\/mock\.ts'\)/.test(read('utils/passwords/bridge.ts')));
+    assert(all.filter(([, t]) => /passwords\/mock|'\.\/mock/.test(t)).every(([f]) => f === 'utils/passwords/bridge.ts'));
+  });
+  check('the save bar is part of the page column: no scrim, no modal, no focus taken', () => {
+    const bar = read('components/passwords/SaveBar.tsx');
+    assert(!/<Sheet|<Dialog|Modal|overlay|autoFocus|absolute/.test(bar));
+    const browser = read('app/browser.tsx');
+    assert(browser.indexOf('<PasswordDock') > browser.indexOf('<HistorySuggestions') && browser.indexOf('<PasswordDock') < browser.indexOf('<GroupStrip\n'));
+  });
+  check('the pages can be reached from the browser menu, Settings and search', () => {
+    assert(/passwordCopy\.menuRow[\s\S]{0,200}'\/settings\/passwords'/.test(read('app/browser.tsx')));
+    assert(/passwordCopy\.title[\s\S]{0,120}\/settings\/passwords/.test(read('app/settings/browser.tsx')));
+    assert(/"browser-passwords"/.test(read('utils/settingsIndex.ts')));
+  });
+  check('Clear browsing data has its own Passwords choice, off at first, and an unlock that was closed clears nothing', () => {
+    const sheet = read('components/browser/ClearHistorySheet.tsx');
+    assert(/passwords: false/.test(sheet) && !/passwords: true/.test(sheet));
+    assert(sheet.indexOf('passwordsClear()') > 0 && sheet.indexOf('passwordsClear()') < sheet.indexOf('clearBrowserData({'), 'the unlock comes before anything is cleared');
+  });
+
+  if (failed) {
+    console.error(`\n${failed} check(s) failed`);
+    process.exit(1);
+  }
+  console.log('\nAll saved password screen checks passed.');
+})();
