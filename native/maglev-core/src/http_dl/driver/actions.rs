@@ -666,7 +666,7 @@ impl Downloads {
         let h = opts.headers.clone().unwrap_or_default();
         let (reply, found) = probe_any(&client, clean.as_str(), auth.as_ref(), &LinkHeaders::from_options(&h))
             .await
-            .map_err(probe_error)?;
+            .map_err(|f| session::answer_error(f, opts.session))?;
         // The overlap slices of a share link go to the file's address it was just read to, never to its page.
         let (slice_url, slice_hdrs) = match &found {
             Some(d) => (d.url.clone(), LinkHeaders::from_options(&h).for_direct(d)),
@@ -684,6 +684,11 @@ impl Downloads {
         if state == State::NeedsLink && decision.is_none() {
             // As it always was: the old comparison, the record's facts untouched.
             let same = link_matches(size, validator.as_deref(), &reply.info);
+            if opts.session && !same {
+                // You gave it no other link: the download's own answered with something else, perhaps a page of a sign-in
+                // that isn't done. It goes on waiting with its bytes.
+                return Err(EngineError::new(ErrorCode::FileChanged, FILE_CHANGED_MSG));
+            }
             if same && unproven && clean.as_str() == old_url {
                 // The same link that sent the file whole with nothing to prove it: resuming would only meet the same
                 // answer and wait again, so it starts over from 0 on it. A link that sent a real page keeps the bytes.
@@ -704,6 +709,10 @@ impl Downloads {
             let mut refused = None;
             self.dispatch_if(id, None, None, |rec, live| {
                 if rec.state != State::NeedsLink || !current() {
+                    return None;
+                }
+                // A session goes with the link it was asked for. One you gave meanwhile stays.
+                if opts.session && rec.url != clean.as_str() {
                     return None;
                 }
                 // A kept link given back is checked again in the step that takes it: the wait it was kept for and the

@@ -103,6 +103,9 @@ pub struct DownloadOptions {
     /// `nativeRefreshDownloadUrl` only: ask the download's own link again with the browser's session in `headers`. The
     /// link argument is ignored.
     pub session: bool,
+    /// With `session`: which open of the site's page asks. Another one than last time is you coming back to the page, and
+    /// allows one more ask.
+    pub session_open: Option<String>,
     /// Only the post queue's generated photo extension may be corrected at the first probe.
     pub photo_suffix: bool,
     /// Kotlin gives back a link the phone's encrypted store kept (`KeptLinkStore`) to a download a restart left waiting

@@ -209,7 +209,8 @@ pub struct DlRecord {
     /// What the site sent when it stopped the download for you; cleared when it leaves the wait.
     #[serde(default)]
     pub wait_for: Option<session::WaitFor>,
-    /// Browser sessions tried, and how much was saved at the last try (more since starts the count again).
+    /// The site's noes to a session of the browser, and how much was saved at the last one (more since starts the count
+    /// again).
     #[serde(default)]
     pub session_tries: u8,
     #[serde(default)]
@@ -217,8 +218,10 @@ pub struct DlRecord {
     /// Started from a private tab: never asked with the normal session.
     #[serde(default)]
     pub private_tab: bool,
-    /// The list saved the link without its query, so after a restart it is no longer the whole link.
-    #[serde(default)]
+    /// The list saved the link without its query, so after a restart it is no longer the whole link. A list from before
+    /// this was noted can't say so, nor whether the download came from a private tab, so its links count as cut until
+    /// they are whole again: the browser's session never goes with them.
+    #[serde(default = "cut_unless_noted")]
     pub link_cut: bool,
     /// The link's only secret is its query (a TorBox direct link with `?token=`, a signed CDN link): no user name and
     /// password, no cookie, not a debrid job's link, not a video-site read, not a stream. The list still saves it
@@ -226,6 +229,10 @@ pub struct DlRecord {
     /// start (`nativeSetKeptLinks`), so the restart doesn't lose it. Saved; not a secret.
     #[serde(default)]
     pub keep_link: bool,
+}
+
+fn cut_unless_noted() -> bool {
+    true
 }
 
 impl Default for DlRecord {

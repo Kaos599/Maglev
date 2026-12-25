@@ -4,7 +4,7 @@
 
 use super::*;
 
-/// Sessions tried since the last saved byte before Maglev stops asking.
+/// Noes from the site since the last saved byte before Maglev stops asking.
 const MAX_TRIES: u8 = 3;
 
 /// How much of a web page is read to tell a check from any other page, and for how long.
@@ -65,21 +65,104 @@ fn takes_session(r: &DlRecord) -> bool {
     !r.from_read && !r.secret_link && !r.private_tab && !r.link_cut && !r.link_login
 }
 
+/// Bytes, and a stream's pieces.
 fn progress(r: &DlRecord) -> u64 {
     r.held + r.stream.as_ref().map_or(0, |s| s.segments_done as u64)
 }
 
-/// The same cookies, in whatever order the browser lists them.
-fn same_jar(a: &[HostCookie], b: &[HostCookie]) -> bool {
-    a.len() == b.len() && a.iter().all(|c| b.contains(c)) && b.iter().all(|c| a.contains(c))
+/// What the link's own site gets of these cookies, and the host its last redirect ended on: each cookie of each of the
+/// two, in one order. Only a change here can change the site's answer. The rest of the page's cookies (an advertiser's
+/// changes on every load) say nothing about it.
+fn sent_to(r: &DlRecord, cookie: Option<&str>, jar: &[HostCookie]) -> Vec<String> {
+    let (host, https) = (host_lower(&r.url), is_https(&r.url));
+    let mut out = Vec::new();
+    for url in std::iter::once(r.url.as_str()).chain(r.final_url.as_deref()) {
+        let sent = pick_cookie(jar, cookie, &host, https, url).unwrap_or_default();
+        out.extend(sent.split(';').map(str::trim).filter(|p| !p.is_empty()).map(|p| format!("{} {p}", host_lower(url))));
+    }
+    out.sort();
+    out.dedup();
+    out
 }
 
-/// Tries since the last saved byte: new bytes start the count again.
+/// Did the site itself say no to the session? Without its answer, or with one that says only that it is busy, nothing was
+/// learned about the session.
+fn is_a_no(e: &EngineError) -> bool {
+    match e.code {
+        ErrorCode::SiteCheck
+        | ErrorCode::AuthRequired
+        | ErrorCode::LinkRefused
+        | ErrorCode::NotAFile
+        | ErrorCode::PageInstead
+        | ErrorCode::FileChanged
+        | ErrorCode::IsStream
+        | ErrorCode::StreamProtected
+        | ErrorCode::StreamLive
+        | ErrorCode::StreamUnsupported => true,
+        ErrorCode::HttpStatus => !matches!(e.http_status, None | Some(408 | 429 | 500..=599)),
+        _ => false,
+    }
+}
+
+/// The error of a link that was asked again. For a session it keeps how long a busy server wants to be left alone.
+pub(super) fn answer_error(f: ProbeFail, session: bool) -> EngineError {
+    let wait = match &f {
+        ProbeFail::Status(_, w) if session => *w,
+        _ => None,
+    };
+    let mut e = probe_error(f);
+    e.retry_after_secs = wait.map(|w| w.as_secs());
+    e
+}
+
+/// Where a download stands with the browser's session. Memory only, like the session itself.
+#[derive(Default)]
+pub(super) struct SessionAsks {
+    /// One try is on the network.
+    asking: bool,
+    /// The open of the site's page that asked last.
+    open: Option<String>,
+    /// You opened the page again, which allows one more ask that isn't counted.
+    more: bool,
+    /// A busy server named this moment.
+    not_before: Option<Instant>,
+}
+
+impl SessionAsks {
+    /// The download took a link or a session: what was allowed for the last wait is gone.
+    pub(super) fn done(&mut self) {
+        self.more = false;
+        self.not_before = None;
+    }
+}
+
+/// The link that is asked and the session it is asked with.
+struct Asked {
+    url: String,
+    cookie: Option<String>,
+    host_cookies: Vec<HostCookie>,
+    user_agent: Option<String>,
+}
+
+/// Frees the one try when the call ends, also when it is dropped half way.
+struct Asking<'a> {
+    downloads: &'a Downloads,
+    id: &'a str,
+}
+
+impl Drop for Asking<'_> {
+    fn drop(&mut self) {
+        self.downloads.update(self.id, |_, l| l.session.asking = false);
+    }
+}
+
+/// The site's noes since the last saved byte: new bytes start the count again.
 fn tries(r: &DlRecord) -> u8 {
     if progress(r) > r.session_held { 0 } else { r.session_tries }
 }
 
-/// The snapshot's `session_wait`: "open" while the browser's session may be tried, "over" after the last try.
+/// The snapshot's `session_wait`: "open" while the browser's session may be tried, "over" after
+/// the last no, when only opening the page again allows one more.
 pub(super) fn session_wait(r: &DlRecord) -> Option<&'static str> {
     let stopped = r
         .error
@@ -108,11 +191,11 @@ impl Downloads {
         });
     }
 
-    /// A web page came in place of the file. True when the download waits for you: the browser found the link as a
-    /// file, or (`saved`, a stream) some of it is on the phone. False: a real page, or a plain resume that waits as an
-    /// expired link, as before.
-    pub(super) fn page_waits(self: &Arc<Self>, id: &str, saved: bool) -> bool {
-        let waits = self.update(id, |r, _| found_on_page(r) || (saved && progress(r) > 0 && takes_session(r))).unwrap_or(false);
+    /// A web page came in place of the file. True when the download waits for you: the browser found the link as a file, so
+    /// the page may be a sign-in. False: a real page, or a resume that waits as an expired link, as before. That goes for a
+    /// stream too: one you pasted was found on no page, so there is none to look at.
+    pub(super) fn page_waits(self: &Arc<Self>, id: &str) -> bool {
+        let waits = self.update(id, |r, _| found_on_page(r)).unwrap_or(false);
         if waits {
             self.wait_for_you(id, WaitFor::Page, None);
         }
@@ -123,71 +206,95 @@ impl Downloads {
     pub(super) async fn refresh_session(
         self: &Arc<Self>, id: &str, mut opts: DownloadOptions, current: &(dyn Fn() -> bool + Sync),
     ) -> Result<(), EngineError> {
-        let url = self.claim_session(id, &mut opts)?;
-        let answer = self.refresh_with(id, &url, opts, current).await;
-        match answer {
-            Err(e) => Err(self.session_refused(id, e)),
+        let asked = self.claim_session(id, &mut opts)?;
+        let _asking = Asking { downloads: self.as_ref(), id };
+        match self.refresh_with(id, &asked.url, opts, current).await {
+            Err(e) => Err(self.session_refused(id, &asked, e)),
             ok => ok,
         }
     }
 
-    /// Claims a try in one step under the list's lock, before the network is asked: the download still waits, the
-    /// session is not the one it was last asked with, and it is not the fourth. The count is saved with it.
-    fn claim_session(&self, id: &str, opts: &mut DownloadOptions) -> Result<String, EngineError> {
+    /// Claims the one try in one step under the list's lock, before the network is asked: the download still waits, no
+    /// other try is on its way, and the link's site would get something it has not said no to, or you opened the page
+    /// again. After the last no it takes both, or that one more ask would be gone at the first page of a sign-in.
+    /// Nothing is counted here: only the site's answer can be a no.
+    fn claim_session(&self, id: &str, opts: &mut DownloadOptions) -> Result<Asked, EngineError> {
+        let open = opts.session_open.take();
         // Only what a session is. The rest of a refresh's options don't belong to this.
         *opts = DownloadOptions { headers: Some(opts.headers.take().unwrap_or_default()), session: true, ..Default::default() };
         let h = opts.headers.as_mut().expect("set above");
-        let claimed = self
-            .update(id, |r, l| {
-                if session_wait(r) != Some("open") {
-                    return None;
-                }
-                // What the browser sent when it found the file stays: a player inside the page has its own referer, and
-                // the app now knows the page alone. After a restart nothing is left of it, and the page's has to do.
-                if l.user_agent.is_some() {
-                    h.referer = l.referer.clone();
-                    h.origin = l.origin.clone();
-                    h.retry_origin = l.retry_origin.clone();
-                }
-                h.user_agent = h.user_agent.take().or_else(|| l.user_agent.clone());
-                let jar = h.host_cookies();
-                if l.cookie == h.cookie && same_jar(&l.host_cookies, &jar) && l.user_agent == h.user_agent {
-                    return None;
-                }
-                (l.cookie, l.host_cookies, l.user_agent) = (h.cookie.clone(), jar, h.user_agent.clone());
-                r.session_tries = tries(r) + 1;
-                r.session_held = progress(r);
-                Some(r.url.clone())
-            })
-            .ok_or_else(EngineError::not_found)?;
-        let url = claimed.ok_or_else(|| EngineError::new(ErrorCode::InvalidState, NOT_NOW))?;
-        self.save();
-        Ok(url)
+        let not_now = || EngineError::new(ErrorCode::InvalidState, NOT_NOW);
+        self.update(id, |r, l| {
+            if l.session.asking {
+                return Err(not_now());
+            }
+            let over = match session_wait(r) {
+                Some("open") => false,
+                Some(_) => true,
+                None => return Err(not_now()),
+            };
+            if open.is_some() && open != l.session.open {
+                l.session.more = l.session.open.is_some() || tries(r) > 0;
+                l.session.open = open;
+            }
+            // What the browser sent when it found the file stays: a player inside the page has its own referer, and
+            // the app now knows the page alone. After a restart nothing is left of it, and the page's has to do.
+            if l.user_agent.is_some() {
+                h.referer = l.referer.clone();
+                h.origin = l.origin.clone();
+                h.retry_origin = l.retry_origin.clone();
+            }
+            h.user_agent = h.user_agent.take().or_else(|| l.user_agent.clone());
+            let jar = h.host_cookies();
+            let changed = h.user_agent != l.user_agent
+                || sent_to(r, h.cookie.as_deref(), &jar) != sent_to(r, l.cookie.as_deref(), &l.host_cookies);
+            let more = l.session.more;
+            if !(if over { changed && more } else { changed || more }) {
+                return Err(not_now());
+            }
+            if l.session.not_before.is_some_and(|t| Instant::now() < t) {
+                return Err(EngineError::http_status(503, BUSY_PROBE_COPY));
+            }
+            l.session.asking = true;
+            Ok(Asked { url: r.url.clone(), cookie: h.cookie.clone(), host_cookies: jar, user_agent: h.user_agent.clone() })
+        })
+        .unwrap_or_else(|| Err(EngineError::not_found()))
     }
 
-    /// The answer was not the file. The download goes on waiting with its bytes and says what the site wants now. A web
-    /// page after the last try, with nothing saved, is a real page and ends it: before that it may be the sign-in page.
-    fn session_refused(self: &Arc<Self>, id: &str, e: EngineError) -> EngineError {
-        let status = e.http_status;
+    /// The answer was not the file. The download goes on waiting with its bytes, whatever came. Only the site's own no is
+    /// counted and changes what the download says; anything else leaves this session free to be tried again.
+    fn session_refused(&self, id: &str, asked: &Asked, e: EngineError) -> EngineError {
         let mut out = e;
-        let step = self.dispatch_if(id, None, None, |r, _| {
-            if r.state != State::NeedsLink {
-                return None;
+        let wait = out.retry_after_secs.take();
+        let (no, status) = (is_a_no(&out), out.http_status);
+        if out.code == ErrorCode::NotAFile {
+            out = EngineError::new(ErrorCode::PageInstead, PAGE_COPY);
+        }
+        let counted = self.update(id, |r, l| {
+            if let Some(secs) = wait {
+                l.session.not_before = Some(Instant::now() + Duration::from_secs(secs));
             }
-            let info = match out.code {
-                ErrorCode::SiteCheck => WaitFor::Check.info(status),
-                ErrorCode::NotAFile if progress(r) == 0 && tries(r) >= MAX_TRIES => return Some(Event::NotAFile),
-                ErrorCode::NotAFile => {
-                    out = EngineError::new(ErrorCode::PageInstead, PAGE_COPY);
-                    WaitFor::Page.info(None)
+            // A link you gave meanwhile has its own wait.
+            if !no || r.state != State::NeedsLink || r.url != asked.url {
+                return false;
+            }
+            let more = std::mem::take(&mut l.session.more);
+            r.session_tries = tries(r).saturating_add(u8::from(!more));
+            r.session_held = progress(r);
+            l.cookie = asked.cookie.clone();
+            l.host_cookies = asked.host_cookies.clone();
+            l.user_agent = asked.user_agent.clone();
+            match out.code {
+                ErrorCode::SiteCheck => r.error = Some(WaitFor::Check.info(status)),
+                ErrorCode::PageInstead => r.error = Some(WaitFor::Page.info(None)),
+                ErrorCode::AuthRequired | ErrorCode::LinkRefused => {
+                    r.error = Some(needs_link_info(status, r.needs_login, r.link_login, false, false));
                 }
-                ErrorCode::AuthRequired | ErrorCode::LinkRefused => needs_link_info(status, r.needs_login, r.link_login, false, false),
-                _ => return None,
-            };
-            r.error = Some(info);
-            None
+                _ => {}
+            }
+            true
         });
-        if step.is_none() {
+        if counted == Some(true) {
             self.save();
         }
         out

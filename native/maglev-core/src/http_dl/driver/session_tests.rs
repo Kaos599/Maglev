@@ -1,7 +1,8 @@
 //! A download the site stopped for you goes on with the browser's session (specs/link-downloads/PassedCheck.tla).
 
+use super::session::WaitFor;
 use super::*;
-use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering::SeqCst};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
@@ -22,6 +23,10 @@ struct Site {
     len: AtomicUsize,
     hits: AtomicUsize,
     starts: parking_lot::Mutex<Vec<usize>>,
+    /// Too busy to look at anyone's cookie: 503 with this Retry-After.
+    busy: parking_lot::Mutex<Option<&'static str>>,
+    /// Requests for /a.bin wait here before they are answered.
+    hold: AtomicBool,
 }
 
 fn body(len: usize) -> Vec<u8> {
@@ -40,6 +45,14 @@ async fn answer(mut sock: TcpStream, st: Arc<Site>) -> std::io::Result<()> {
     }
     let req = String::from_utf8_lossy(&req).to_ascii_lowercase();
     st.hits.fetch_add(1, SeqCst);
+    while st.hold.load(SeqCst) && req.starts_with("get /a.bin") {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let busy = *st.busy.lock();
+    if let Some(wait) = busy {
+        let out = format!("HTTP/1.1 503 Service Unavailable\r\nRetry-After: {wait}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        return sock.write_all(out.as_bytes()).await;
+    }
     let good = st.good.lock().clone();
     if !req.contains(&format!("sid={good}\r\n")) {
         let (head, text) = match st.mode.load(SeqCst) {
@@ -66,9 +79,12 @@ async fn answer(mut sock: TcpStream, st: Arc<Site>) -> std::io::Result<()> {
     sock.write_all(head.as_bytes()).await?;
     let cut = if end - start > 1 { st.cut_then.lock().take() } else { None };
     if let Some(next) = cut {
+        sock.write_all(&file[start..start + (end - start) / 2]).await?;
+        sock.flush().await?;
+        // Other parts asked meanwhile still get theirs, and this one's bytes are saved before the site changes its mind.
+        tokio::time::sleep(Duration::from_millis(200)).await;
         *st.good.lock() = next;
-        sock.write_all(&file[start..LEN / 2]).await?;
-        return sock.flush().await;
+        return Ok(());
     }
     sock.write_all(&file[start..end]).await
 }
@@ -81,6 +97,8 @@ async fn site(mode: u8) -> (u16, Arc<Site>) {
         len: AtomicUsize::new(LEN),
         hits: AtomicUsize::new(0),
         starts: parking_lot::Mutex::new(Vec::new()),
+        busy: parking_lot::Mutex::new(None),
+        hold: AtomicBool::new(false),
     });
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -125,6 +143,11 @@ fn found(sid: &str) -> String {
 
 fn session(sid: &str) -> String {
     format!(r#"{{"session":true,"headers":{{"Cookie":"sid={sid}"}}}}"#)
+}
+
+/// The same, from the named open of the site's page.
+fn session_from(open: &str, sid: &str) -> String {
+    format!(r#"{{"session":true,"session_open":"{open}","headers":{{"Cookie":"sid={sid}"}}}}"#)
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -173,7 +196,7 @@ async fn one_try_per_session_and_three_at_most() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_pasted_page_ends_and_a_found_one_ends_after_the_last_try() {
+async fn a_pasted_page_ends_and_a_found_one_goes_on_waiting_after_the_last_no() {
     let dir = tmpdir("page");
     let (port, _st) = site(PAGE).await;
     let url = format!("http://127.0.0.1:{port}/a.bin");
@@ -185,12 +208,11 @@ async fn a_pasted_page_ends_and_a_found_one_ends_after_the_last_try() {
     let d = engine(&dir2);
     let id = d.add(&url, &found("old")).unwrap().id;
     assert_eq!(wait_state(&d, "needs_link").await["error"]["code"], "PAGE_INSTEAD");
-    for sid in ["a", "b"] {
+    for (sid, then) in [("a", "open"), ("b", "open"), ("c", "over")] {
         assert_eq!(d.refresh_url(&id, "", &session(sid)).await.unwrap_err().code, ErrorCode::PageInstead);
-        assert_eq!(wait_state(&d, "needs_link").await["session_wait"], "open");
+        let snap = wait_state(&d, "needs_link").await;
+        assert_eq!((snap["error"]["code"].as_str(), snap["session_wait"].as_str()), (Some("PAGE_INSTEAD"), Some(then)));
     }
-    assert_eq!(d.refresh_url(&id, "", &session("c")).await.unwrap_err().code, ErrorCode::NotAFile);
-    assert_eq!(wait_state(&d, "error").await["error"]["code"], "NOT_A_FILE");
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&dir2);
 }
@@ -220,6 +242,9 @@ async fn another_file_is_never_written_after_the_saved_bytes() {
     assert_eq!(d.refresh_url(&id, "", &session("passed")).await.unwrap_err().code, ErrorCode::FileChanged);
     let part = std::fs::read(part_path(&dir, "a.bin")).unwrap();
     assert_eq!(&part[..held], &body(LEN)[..held]);
+    // You gave it no other link, so the answer to a session doesn't end it.
+    let snap = d.snapshots()[0].clone();
+    assert_eq!((snap["state"].as_str(), snap["session_wait"].as_str()), (Some("needs_link"), Some("open")));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -253,4 +278,199 @@ async fn a_download_from_a_private_tab_never_takes_a_session() {
     assert_eq!(d.refresh_url(&id, "", &session("ok")).await.unwrap_err().code, ErrorCode::InvalidState);
     assert_eq!(st.hits.load(SeqCst), hits);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_try_the_site_never_answered_costs_nothing() {
+    let dir = tmpdir("unanswered");
+    let (port, st) = site(CHECK).await;
+    let d = engine(&dir);
+    let id = d.add(&format!("http://127.0.0.1:{port}/a.bin"), &found("old")).unwrap().id;
+    wait_state(&d, "needs_link").await;
+    let hits = st.hits.load(SeqCst);
+    // Wi-Fi only, on mobile data: the site isn't asked, however often the page loads.
+    d.set_blocked(&["wifi".to_string()]);
+    assert!(d.network_blocked());
+    for sid in ["ok", "ok", "other", "third", "ok"] {
+        assert_eq!(d.refresh_url(&id, "", &session(sid)).await.unwrap_err().code, ErrorCode::Blocked, "{sid}");
+    }
+    assert_eq!(st.hits.load(SeqCst), hits);
+    d.set_blocked(&[]);
+    // A busy server says nothing about the session either.
+    *st.busy.lock() = Some("0");
+    for _ in 0..4 {
+        assert_eq!(d.refresh_url(&id, "", &session("ok")).await.unwrap_err().code, ErrorCode::HttpStatus);
+    }
+    let snap = d.snapshots()[0].clone();
+    assert_eq!((snap["error"]["code"].as_str(), snap["session_wait"].as_str()), (Some("SITE_CHECK"), Some("open")));
+    *st.busy.lock() = None;
+    d.refresh_url(&id, "", &session("ok")).await.unwrap();
+    wait_state(&d, "finished").await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_busy_server_is_left_alone_for_as_long_as_it_asks() {
+    let dir = tmpdir("busy");
+    let (port, st) = site(CHECK).await;
+    let d = engine(&dir);
+    let id = d.add(&format!("http://127.0.0.1:{port}/a.bin"), &found("old")).unwrap().id;
+    wait_state(&d, "needs_link").await;
+    *st.busy.lock() = Some("2");
+    assert_eq!(d.refresh_url(&id, "", &session("ok")).await.unwrap_err().code, ErrorCode::HttpStatus);
+    *st.busy.lock() = None;
+    let hits = st.hits.load(SeqCst);
+    assert_eq!(d.refresh_url(&id, "", &session("ok")).await.unwrap_err().code, ErrorCode::HttpStatus);
+    assert_eq!(st.hits.load(SeqCst), hits, "asked before the time it named");
+    tokio::time::sleep(Duration::from_millis(2100)).await;
+    d.refresh_url(&id, "", &session("ok")).await.unwrap();
+    wait_state(&d, "finished").await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cookie_the_links_site_never_gets_is_no_new_session() {
+    let dir = tmpdir("others");
+    let (port, st) = site(SIGN_IN).await;
+    let d = engine(&dir);
+    let id = d.add(&format!("http://127.0.0.1:{port}/a.bin"), &found("old")).unwrap().id;
+    wait_state(&d, "needs_link").await;
+    let jar = |sid: &str, ad: u32| {
+        format!(
+            r#"{{"session":true,"headers":{{"Cookie":"sid={sid}","Cookies":[{{"host":"127.0.0.1","cookie":"sid={sid}","host_only":true}},{{"host":"page.test","cookie":"seen={ad}","host_only":true}}]}}}}"#
+        )
+    };
+    assert_eq!(d.refresh_url(&id, "", &jar("a", 1)).await.unwrap_err().code, ErrorCode::AuthRequired);
+    let hits = st.hits.load(SeqCst);
+    for ad in 2..8 {
+        assert_eq!(d.refresh_url(&id, "", &jar("a", ad)).await.unwrap_err().code, ErrorCode::InvalidState, "{ad}");
+    }
+    assert_eq!(st.hits.load(SeqCst), hits);
+    d.refresh_url(&id, "", &jar("ok", 9)).await.unwrap();
+    wait_state(&d, "finished").await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_sign_in_in_more_steps_than_tries_goes_on_after_the_page_is_opened_again() {
+    let dir = tmpdir("steps");
+    let (port, st) = site(SIGN_IN).await;
+    let d = engine(&dir);
+    let id = d.add(&format!("http://127.0.0.1:{port}/a.bin"), &found("old")).unwrap().id;
+    wait_state(&d, "needs_link").await;
+    for step in ["name", "password", "code"] {
+        assert_eq!(d.refresh_url(&id, "", &session_from("one", step)).await.unwrap_err().code, ErrorCode::AuthRequired);
+    }
+    assert_eq!(d.snapshots()[0]["session_wait"], "over");
+    let hits = st.hits.load(SeqCst);
+    assert_eq!(d.refresh_url(&id, "", &session_from("one", "ok")).await.unwrap_err().code, ErrorCode::InvalidState);
+    // Opened again: the page you left off at changes nothing, the end of the sign-in does.
+    assert_eq!(d.refresh_url(&id, "", &session_from("two", "code")).await.unwrap_err().code, ErrorCode::InvalidState);
+    assert_eq!(st.hits.load(SeqCst), hits);
+    d.refresh_url(&id, "", &session_from("two", "ok")).await.unwrap();
+    wait_state(&d, "finished").await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn opening_the_page_again_allows_one_more_and_not_two() {
+    let dir = tmpdir("one-more");
+    let (port, st) = site(SIGN_IN).await;
+    let d = engine(&dir);
+    let id = d.add(&format!("http://127.0.0.1:{port}/a.bin"), &found("old")).unwrap().id;
+    wait_state(&d, "needs_link").await;
+    let ask = async |open: &str, sid: &str| d.refresh_url(&id, "", &session_from(open, sid)).await.unwrap_err().code;
+    assert_eq!(ask("one", "a").await, ErrorCode::AuthRequired);
+    // With tries left it asks at once, also with the same cookies, and that one isn't counted.
+    assert_eq!(ask("two", "a").await, ErrorCode::AuthRequired);
+    assert_eq!(ask("two", "a").await, ErrorCode::InvalidState);
+    assert_eq!(ask("two", "b").await, ErrorCode::AuthRequired);
+    assert_eq!(d.snapshots()[0]["session_wait"], "open");
+    assert_eq!(ask("two", "c").await, ErrorCode::AuthRequired);
+    assert_eq!(d.snapshots()[0]["session_wait"], "over");
+    assert_eq!(ask("three", "d").await, ErrorCode::AuthRequired);
+    let hits = st.hits.load(SeqCst);
+    assert_eq!(ask("three", "e").await, ErrorCode::InvalidState);
+    assert_eq!(st.hits.load(SeqCst), hits);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_download_in_several_parts_waits_for_you_and_goes_on_too() {
+    let dir = tmpdir("parts");
+    let (port, st) = site(PAGE).await;
+    let len = 9 * 1024 * 1024 + 123;
+    st.len.store(len, SeqCst);
+    *st.cut_then.lock() = Some("passed".into());
+    let d = engine(&dir);
+    let opts = found("ok").replace(r#""segments":1"#, r#""segments":4"#);
+    let id = d.add(&format!("http://127.0.0.1:{port}/a.bin"), &opts).unwrap().id;
+    let snap = wait_state(&d, "needs_link").await;
+    assert!(snap["downloaded"].as_u64().unwrap() > 0);
+    assert_eq!((snap["error"]["code"].as_str(), snap["session_wait"].as_str()), (Some("PAGE_INSTEAD"), Some("open")));
+    d.refresh_url(&id, "", &session("passed")).await.unwrap();
+    wait_state(&d, "finished").await;
+    assert!(std::fs::read(dir.join("a.bin")).unwrap() == body(len), "not the file");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_late_answer_never_brings_back_a_link_you_replaced() {
+    let dir = tmpdir("late");
+    let (port, st) = site(CHECK).await;
+    let d = engine(&dir);
+    let id = d.add(&format!("http://127.0.0.1:{port}/a.bin"), &found("old")).unwrap().id;
+    wait_state(&d, "needs_link").await;
+    let hits = st.hits.load(SeqCst);
+    st.hold.store(true, SeqCst);
+    let (asking, of) = (d.clone(), id.clone());
+    let late = tokio::spawn(async move { asking.refresh_url(&of, "", &session("late")).await });
+    while st.hits.load(SeqCst) == hits {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    // Your own link runs half way, and the site stops it as well.
+    *st.cut_then.lock() = Some("late".into());
+    d.refresh_url(&id, &format!("http://127.0.0.1:{port}/b.bin"), &found("ok")).await.unwrap();
+    let t0 = Instant::now();
+    while d.snapshots()[0]["state"] != "needs_link" || st.good.lock().as_str() != "late" {
+        assert!(t0.elapsed() < Duration::from_secs(30), "{}", d.snapshots()[0]);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    st.hold.store(false, SeqCst);
+    assert_eq!(late.await.unwrap().unwrap_err().code, ErrorCode::InvalidState);
+    let snap = d.snapshots()[0].clone();
+    assert_eq!(snap["state"], "needs_link");
+    assert!(snap["url_display"].as_str().unwrap().ends_with("/b.bin"), "{snap}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_signed_link_the_phone_keeps_is_still_kept_after_a_session() {
+    let dir = tmpdir("signed");
+    let (port, _st) = site(CHECK).await;
+    let d = engine(&dir);
+    let opts = r#"{"segments":1,"page_url":"https://page.test/files"}"#;
+    let id = d.add(&format!("http://127.0.0.1:{port}/a.bin?token=abcdef0123456789"), opts).unwrap().id;
+    wait_state(&d, "needs_link").await;
+    let kept = || d.inner.lock().records[&id].keep_link;
+    assert!(kept());
+    d.refresh_url(&id, "", &session("ok")).await.unwrap();
+    assert!(kept());
+    wait_state(&d, "finished").await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_record_from_before_the_marks_takes_no_session() {
+    let mut old = serde_json::to_value(DlRecord {
+        state: State::NeedsLink,
+        error: Some(WaitFor::Check.info(Some(403))),
+        ..DlRecord::default()
+    })
+    .unwrap();
+    let now: DlRecord = serde_json::from_value(old.clone()).unwrap();
+    assert_eq!(session::session_wait(&now), Some("open"));
+    old.as_object_mut().unwrap().remove("link_cut");
+    let before: DlRecord = serde_json::from_value(old).unwrap();
+    assert_eq!(session::session_wait(&before), None);
 }

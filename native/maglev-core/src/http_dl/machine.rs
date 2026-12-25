@@ -378,8 +378,6 @@ pub fn step(state: State, event: Event) -> (State, Vec<Effect>) {
             (S::Paused(PauseReason::User), vec![Effect::RebindUrl]),
         (S::NeedsLink, E::NewLink { matches: true }) => (S::Queued, vec![Effect::RebindUrl]),
         (S::NeedsLink, E::NewLink { matches: false }) => (S::Error(DlError::FileChanged), vec![]),
-        // The last session got a web page and nothing of the file is saved: the link is a page (PassedCheck.tla).
-        (S::NeedsLink, E::NotAFile) => (S::Error(DlError::NotAFile), vec![]),
         // Extra: a paused download takes a link to the same file and stays paused; resuming is the user's call.
         // Another file changes nothing here: the driver refuses it and the app asks Keep the old link or Start over.
         (S::Paused(r), E::NewLink { matches: true }) => (S::Paused(r), vec![Effect::RebindUrl]),

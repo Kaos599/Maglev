@@ -665,17 +665,23 @@ impl Downloads {
         auth: Option<(String, String)>,
         opts: DownloadOptions,
     ) -> Result<(), EngineError> {
-        let (spec, known_total, holds, other) = self
+        let (spec, known_total, holds, other, lan) = self
             .update(id, |r, _| {
                 let s = r.stream.as_ref();
-                (s.map(|s| s.spec()), s.map(|s| s.segments_total).unwrap_or(0), s.is_some_and(|s| s.segments_done > 0) || r.held > 0, another_video(r, &opts))
+                // A session asks the link it already has, so a device on your network you allowed for it stays allowed.
+                let lan = (opts.session && r.allow_lan).then(|| r.lan_pinned.clone());
+                (s.map(|s| s.spec()), s.map(|s| s.segments_total).unwrap_or(0), s.is_some_and(|s| s.segments_done > 0) || r.held > 0, another_video(r, &opts), lan)
             })
             .ok_or_else(EngineError::not_found)?;
         let spec = spec.ok_or_else(EngineError::not_found)?;
         if holds && other {
             return Err(EngineError::new(ErrorCode::FileChanged, FILE_CHANGED_MSG));
         }
-        let (client, pinned) = self.scoped_client(clean.as_str(), opts.allow_lan).await?;
+        let allow_lan = opts.allow_lan || lan.is_some();
+        let (client, pinned) = match lan {
+            Some(pinned) if !pinned.is_empty() => (self.client_for(clean.as_str(), true, &pinned)?, pinned),
+            _ => self.scoped_client(clean.as_str(), allow_lan).await?,
+        };
         let h = opts.headers.clone().unwrap_or_default();
         let host_cookies = h.host_cookies();
         let host = host_of(clean.as_str());
@@ -696,7 +702,7 @@ impl Downloads {
         let resolved = self
             .resolve_stream(id, &ctx, clean.as_str(), &spec, opts.parts.as_ref())
             .await
-            .map_err(|e| probe_error(with_link_login(probe_fail_of(e, &host), auth.is_some())))?;
+            .map_err(|e| session::answer_error(with_link_login(probe_fail_of(e, &host), auth.is_some()), opts.session))?;
         let same = known_total == 0 || resolved.total_items() == known_total;
         if opts.session && holds && !same {
             // Another video behind the same link: nothing changes, the saved pieces included.
@@ -712,6 +718,10 @@ impl Downloads {
             // Only while it still waits for a link (as in `refresh_url`): a concurrent Add to queue relink that already
             // took the link and paused it must not be overwritten, in the hold or in the link.
             if rec.state != State::NeedsLink {
+                return None;
+            }
+            // A session goes with the link it was asked for. One you gave meanwhile stays.
+            if opts.session && rec.url != clean.as_str() {
                 return None;
             }
             // The separate audio link is stored here, with the video link and not before: a relink that loses the race
@@ -736,7 +746,13 @@ impl Downloads {
             rec.status = None;
             rec.needs_login = needs_login;
             rec.link_login = auth.is_some();
-            rec.allow_lan = opts.allow_lan;
+            rec.link_cut = false;
+            // As for a file: the mark of a private tab never comes off, and a link you gave starts the count again.
+            rec.private_tab |= opts.private_tab;
+            if !opts.session {
+                rec.session_tries = 0;
+            }
+            rec.allow_lan = allow_lan;
             rec.lan_pinned = pinned;
             if let Some(p) = clean_page_url(opts.page_url.as_deref()) {
                 rec.page_url = Some(p);
@@ -750,6 +766,7 @@ impl Downloads {
             live.host_cookies = host_cookies;
             live.attempts = 0;
             live.denied = 0;
+            live.session.done();
             Some(Event::NewLink { matches: true })
         });
         if stepped.is_none() {
@@ -889,7 +906,7 @@ impl Downloads {
                         return;
                     }
                     Err(ProbeFail::Html) | Err(ProbeFail::Playlist) => {
-                        if !self.page_waits(&id, true) {
+                        if !self.page_waits(&id) {
                             self.dispatch(&id, Event::NotAFile);
                         }
                         return;
@@ -961,7 +978,7 @@ impl Downloads {
                         return;
                     }
                     ProbeFail::Html | ProbeFail::Playlist => {
-                        if !self.page_waits(&id, true) {
+                        if !self.page_waits(&id) {
                             self.dispatch(&id, Event::NotAFile);
                         }
                         return;
@@ -1146,7 +1163,7 @@ impl Downloads {
                         // download may stop it.
                         if matches!(self.flush_stream_side(&c, &runs), Some(Err(_))) {
                             self.sync_failed(&id, ev);
-                        } else if ev != Event::StreamRefused(DlError::NotAFile) || !self.page_waits(&id, true) {
+                        } else if ev != Event::StreamRefused(DlError::NotAFile) || !self.page_waits(&id) {
                             // A web page in place of a piece waits for you instead, with the pieces saved so far.
                             self.dispatch(&id, ev);
                         }

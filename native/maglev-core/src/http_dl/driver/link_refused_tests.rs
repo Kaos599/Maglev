@@ -1136,6 +1136,31 @@ async fn media_mime_segment() {
     media_case("media.m3u8", "Text/HTML; charset=utf-8", false, true).await;
 }
 
+/// The playlist the browser found on a page: the page in place of a piece may be a sign-in there, so it waits for you with
+/// the pieces it has. One you pasted (above) was found on no page and ends, as it always did.
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn a_found_stream_waits_for_you_when_a_page_comes_in_place_of_a_piece() {
+    let dir = tmpdir("found-stream");
+    let port = serve_media("text/html", false).await;
+    let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
+    let opts = r#"{"stream":{"kind":"hls","variantId":"v0"},"stream_chunks":3,"page_url":"https://page.test/watch"}"#;
+    d.add(&format!("http://127.0.0.1:{port}/media.m3u8"), opts).unwrap();
+    let start = Instant::now();
+    loop {
+        let cur = d.snapshots().first().cloned().unwrap_or(Value::Null);
+        assert_ne!(cur["state"], "error", "{cur}");
+        if cur["state"] == "needs_link" {
+            assert_eq!((cur["error"]["code"].as_str(), cur["session_wait"].as_str()), (Some("PAGE_INSTEAD"), Some("open")));
+            assert_eq!(std::fs::read(part_path(&dir, cur["name"].as_str().unwrap())).unwrap(), b"<html>\0A");
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(10), "{cur}");
+        tokio::time::sleep(Duration::from_millis(15)).await;
+    }
+    d.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
 async fn media_mime_range() {
     media_case("range.m3u8", "Application/XHTML+XML; charset=utf-8", false, true).await;

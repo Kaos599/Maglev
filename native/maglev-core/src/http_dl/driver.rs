@@ -42,6 +42,7 @@ use super::rules::{
     backoff_delay, backups_to_delete, bare_resume_holds, classify_probe, fits, has_secret_query, is_secret_key, judge_get, overruns, Pacer,
     is_lan_host, overlap_slices, parse_content_range, slot_free, stall_floor, waiting_for_server, Headers, LanScope, ProbeInfo, ProbeVerdict, Reply, StallCheck,
     resume_room, Admitted, Space, StallClock, SPEED_QUIET, on_removable_card, card_is_out, card_fs_type, is_fat_type, is_known_card_type, too_big_for_card,
+    parse_retry_after,
 };
 use super::sidecar::{complete_ranges, final_path, part_path, safe_url, sidecar_path, Segment, Sidecar};
 pub use super::cookies::HostCookie;
@@ -259,6 +260,8 @@ struct Live {
     /// back to the resume record. Held for as long as a sync runs, so the next one starts only once a failure is noted.
     /// Never locked while the list is.
     sync_error: Arc<Mutex<Option<Event>>>,
+    /// Asking the link again with the browser's session (`driver/session.rs`).
+    session: session::SessionAsks,
 }
 
 /// Where a transfer stopped, noted under the list lock.
@@ -1145,7 +1148,11 @@ impl NewLinkBind<'_> {
             rec.page_url = Some(p);
         }
         take_video(rec, self.opts);
-        rec.keep_link = keeps_whole_link(rec, self.auth.is_some() || h.cookie.is_some() || !host_cookies.is_empty());
+        // A session is asked with the download's own link, so whether the phone keeps that link whole stays as it was: the
+        // cookies are gone after a restart either way, and the signature need not be.
+        if !self.opts.session {
+            rec.keep_link = keeps_whole_link(rec, self.auth.is_some() || h.cookie.is_some() || !host_cookies.is_empty());
+        }
         live.auth = self.auth.clone();
         live.cookie = h.cookie;
         live.referer = h.referer;
@@ -1157,6 +1164,7 @@ impl NewLinkBind<'_> {
         live.denied = 0;
         // A new link is read again by the transfer, never sent to the old link's file address.
         live.direct = None;
+        live.session.done();
     }
 }
 
@@ -1941,7 +1949,7 @@ async fn probe_request(
         }
         ProbeVerdict::Auth => Err(ProbeFail::Auth(status)),
         ProbeVerdict::Refused => Err(with_link_login(ProbeFail::Refused(status), auth.is_some())),
-        ProbeVerdict::Status(s) => Err(ProbeFail::Status(s, None)),
+        ProbeVerdict::Status(s) => Err(ProbeFail::Status(s, parse_retry_after(headers.retry_after.as_deref()))),
         ProbeVerdict::Html => Err(ProbeFail::Html),
         ProbeVerdict::Check => Err(ProbeFail::Check(status)),
         ProbeVerdict::Stream => Err(ProbeFail::Playlist),
