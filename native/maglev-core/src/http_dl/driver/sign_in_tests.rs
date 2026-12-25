@@ -23,8 +23,12 @@ const ELSEWHERE: &str = "1700003600";
 const NO_RANGES: &str = "NoRanges";
 const FIRST_BYTE: &str = "FirstByte";
 /// The same, and what such a server says to any later range: it lets a link through once, or it is busy by then.
-const SLICE_SAYS: [(&str, &str); 3] =
-    [("OnceRefused", "403 Forbidden"), ("OnceGone", "410 Gone"), ("OnceBusy", "429 Too Many Requests\r\nRetry-After: 300")];
+const SLICE_SAYS: [(&str, &str); 4] = [
+    ("OnceRefused", "403 Forbidden"),
+    ("OnceAsked", "401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"Media\""),
+    ("OnceGone", "410 Gone"),
+    ("OnceBusy", "429 Too Many Requests\r\nRetry-After: 300"),
+];
 const SLICE: usize = crate::http_dl::rules::OVERLAP_SLICE as usize;
 /// What is on disk of a file behind such a link: more than one slice is compared.
 const HELD: usize = 3 * SLICE;
@@ -58,6 +62,8 @@ enum Asks {
     Busy,
     /// 401 for "Media", and too busy once the password is there.
     BusyAfter,
+    /// 401 for "Media" only past the first byte. It takes [`GOOD`] once and asks again after that.
+    TakesOnce,
 }
 
 /// One file behind a Basic sign-in for "Media". Logs the `Authorization` of each request, and takes `wait` to check one.
@@ -93,7 +99,11 @@ async fn changing_site(wait: Duration) -> (u16, Seen, Arc<Mutex<Asks>>) {
                     })
                 };
                 let auth = field("authorization");
-                log.lock().push(auth.clone());
+                let signed = {
+                    let mut log = log.lock();
+                    log.push(auth.clone());
+                    log.iter().filter(|a| a.as_deref() == Some(GOOD)).count()
+                };
                 if auth.is_some() {
                     tokio::time::sleep(wait).await;
                 }
@@ -124,6 +134,8 @@ async fn changing_site(wait: Duration) -> (u16, Seen, Arc<Mutex<Asks>>) {
                     Asks::Check => Some("401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"Media\"\r\ncf-mitigated: challenge".to_string()),
                     Asks::MarkedCheck => Some("401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"Media\"\r\nContent-Type: text/html".to_string()),
                     Asks::ClosedCheck => Some("403 Forbidden\r\ncf-mitigated: challenge".to_string()),
+                    Asks::TakesOnce if !span.is_some_and(|(_, b)| b > 0) || (auth.as_deref() == Some(GOOD) && signed == 1) => None,
+                    Asks::TakesOnce => Some("401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"Media\"".to_string()),
                     Asks::Busy | Asks::BusyAfter => Some("503 Service Unavailable\r\nRetry-After: 60".to_string()),
                 };
                 let later = SLICE_SAYS.iter().find(|(mark, _)| line.contains(mark) && span.is_some_and(|(_, b)| b > 0));
@@ -1113,9 +1125,10 @@ async fn given_a_bare_link(dir: &Path, given: &str) -> (u16, Arc<Mutex<Asks>>, A
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn what_the_site_says_while_the_bytes_are_compared_is_no_network_fault() {
-    // The password is good: the site took it a moment before. So its 403 is no no to the password.
+    // The password is good: the site took it a moment before. So its 401 or 403 is no no to the password.
     for (mark, by_name, by_link, status, wait) in [
         ("OnceRefused", ErrorCode::InvalidState, ErrorCode::LinkRefused, 403, None),
+        ("OnceAsked", ErrorCode::InvalidState, ErrorCode::AuthRequired, 401, None),
         ("OnceGone", ErrorCode::HttpStatus, ErrorCode::HttpStatus, 410, None),
         ("OnceBusy", ErrorCode::HttpStatus, ErrorCode::HttpStatus, 429, Some(300)),
     ] {
@@ -1131,6 +1144,20 @@ async fn what_the_site_says_while_the_bytes_are_compared_is_no_network_fault() {
         assert_eq!(d.snapshots()[0]["link_unproven"], true, "{mark}");
         let _ = std::fs::remove_dir_all(&dir);
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_password_that_the_site_took_for_one_slice_is_not_called_refused_at_the_next() {
+    let dir = tmpdir("takes-once");
+    let (port, asks, d, id) = given_a_bare_link(&dir, "ts=1700000000&token=Two").await;
+    let before = (shown(&d, &id), link_of(&d, &id));
+    *asks.lock() = Asks::TakesOnce;
+    assert_eq!(answer(&d, &id, port, PASSWORD).await.unwrap_err().code, ErrorCode::InvalidState);
+    assert_eq!((shown(&d, &id), link_of(&d, &id)), before);
+    assert!(!holds_one(&d, &id));
+    // A wrong one that is asked for only then is still told as refused.
+    assert_eq!(answer(&d, &id, port, "wrong").await.unwrap_err().code, ErrorCode::AuthRequired);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
