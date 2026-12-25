@@ -34,7 +34,9 @@ export function useTrayNotes(open: boolean) {
   const end = useCallback((note: TrayNote) => setNotes((n) => n.filter((x) => x !== note)), []);
   const say = useCallback((note: TrayNote, ms: number) => {
     if (isOpen.current) {
-      setNotes((n) => [...n, note]);
+      // A page can start any number of downloads: the same words are not told twice while they wait. One with a button is
+      // never dropped, because each button does its own work.
+      setNotes((n) => (!note.onAction && !note.busy && n.some((x) => !x.onAction && !x.busy && x.message === note.message) ? n : [...n, note]));
       if (note.expiresAt != null) setTimeout(() => end(note), Math.max(0, note.expiresAt - Date.now()));
     } else if (!note.busy) showNotice(asNotice(note), ms);
   }, [showNotice, end]);

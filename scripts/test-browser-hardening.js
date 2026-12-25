@@ -259,6 +259,37 @@ check('screen: what a page raises while the Files list is open is said in the li
   return raised.length > 0 && !/showNotice\(/.test(raised + newTab) && (raised + newTab).match(/\bsay\(/g)?.length === 8;
 })());
 check('Files list: a note whose action ends goes with it', /expiresAt\?: number/.test(read('components/browser/useTrayNotes.ts')) && /setTimeout\(\(\) => end\(note\), Math\.max\(0, note\.expiresAt - Date\.now\(\)\)\)/.test(read('components/browser/useTrayNotes.ts')));
+/** Runs the real hook behind the Files list's messages. `told` is every ordinary notice it raised, in order. */
+function trayNotes() {
+  const ts = require('typescript');
+  const js = ts.transpileModule(read('components/browser/useTrayNotes.ts'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
+  const slots = [], told = [], timers = [], clock = { now: 1000 };
+  let at = 0, effects = [], out;
+  const slot = (make) => { const i = at++; return slots[i] ??= make(); };
+  const same = (a, b) => a && b && a.length === b.length && a.every((x, i) => Object.is(x, b[i]));
+  const showNotice = (n, ms) => told.push({ ...n, ms });
+  const react = {
+    useState: (first) => { const s = slot(() => ({ v: first })); return [s.v, (next) => { s.v = typeof next === 'function' ? next(s.v) : next; }]; },
+    useRef: (first) => slot(() => ({ current: first })),
+    useCallback: (fn, deps) => { const s = slot(() => ({})); if (!same(s.deps, deps)) { s.v = fn; s.deps = deps; } return s.v; },
+    useEffect: (run, deps) => { const s = slot(() => ({})); if (!same(s.deps, deps)) effects.push(() => { s.off?.(); s.off = run(); s.deps = deps; }); },
+  };
+  const deps = { react, '../../context/EngineContext': { useEngineActions: () => ({ showNotice }) }, './FloatingSheet': { afterSheetCloses: (fn) => fn() } };
+  const exports = {};
+  require('vm').runInNewContext(js, { exports, require: (k) => deps[k], Date: { now: () => clock.now }, setTimeout: (fn) => timers.push(fn) });
+  const draw = (open) => { for (let i = 0; i < 3; i++) { at = 0; effects = []; out = exports.useTrayNotes(open); effects.forEach((run) => run()); } return out; };
+  return { draw, told, clock };
+}
+check('Files list: the same words waiting twice are said once, and a button is never dropped', (() => {
+  const t = trayNotes();
+  const { say, end } = t.draw(true);
+  for (let i = 0; i < 10; i++) say({ message: 'held' }, 6000);
+  say({ message: 'failed', keep: true, onAction() {} }, 8000);
+  say({ message: 'failed', keep: true, onAction() {} }, 8000);
+  const seen = [];
+  for (let n = t.draw(true).note; n; n = t.draw(true).note) { seen.push(n.message); end(n); }
+  return seen.join() === 'held,failed,failed';
+})());
 check('screen: the hint shows once per page and ends with the tray or a timer', /foundHintDue\(foundCount, data\.hint, trayOpen, pageLoading\)/.test(screen) && /const pageLoading = page\?\.loading === true/.test(screen) && /FOUND_HINT_MS/.test(screen) && /d\.hint = 'idle'/.test(screen));
 check('screen: the note asks the live settings before it starts and while it shows', /const note = foundNote\(prefs\)/.test(screen) && /const hintShown = note === 'shown' && /.test(screen) && /if \(!note \|\| !hasPage \|\| !foundHintDue\(/.test(screen) && /\}, \[note, showPages, hasPage, foundCount, data\.hint/.test(screen));
 check('screen: the spoken note says the same sentence once per page, only with the page in front', /if \(note === 'spoken'\) \{\s*if \(!showPages\) return;\s*announceFound\(foundCount\);\s*patch\(activeId, \(d\) => void \(d\.hint = 'done'\)\);\s*return;/.test(screen) && /announceFound = \(count: number\) => AccessibilityInfo\.announceForAccessibility\(foundHintText\(count\)\)/.test(read('components/browser/FilesButton.tsx')));
