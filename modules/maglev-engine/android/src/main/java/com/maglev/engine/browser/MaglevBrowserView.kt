@@ -4,6 +4,7 @@ import com.maglev.engine.browser.filters.BridgePage
 import com.maglev.engine.browser.filters.CosmeticBridge
 import com.maglev.engine.browser.filters.CosmeticScripts
 import com.maglev.engine.browser.filters.FilterStore
+import com.maglev.engine.browser.filters.ListNames
 import com.maglev.engine.browser.filters.RedirectResponse
 import com.maglev.engine.browser.filters.RequestType
 import android.annotation.SuppressLint
@@ -4170,38 +4171,13 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             if (!prBuild) return
             try {
                 val u = Uri.parse(url)
-                val path = u.path ?: ""
                 val line = "$how ${types.joinToString("|")} ${u.host}${u.path ?: ""} src=${Uri.parse(source).host}"
                 blockLog.execute {
                     val list = try {
-                        if (ruleHost == null) {
-                            "unknown"
-                        } else {
-                            val serial = FilterStore.engineSerial
-                            val key = ruleHost to path
-                            synchronized(blockLists) {
-                                if (blockListsSerial != serial) {
-                                    blockLists.clear()
-                                    blockListsSerial = serial
-                                }
-                                blockLists[key]
-                            } ?: (FilterStore.listFor(ruleHost) ?: "unknown").also { found ->
-                                synchronized(blockLists) {
-                                    if (blockListsSerial == serial) {
-                                        blockLists[key] = found
-                                        while (blockLists.size > MAX_BLOCK_LIST_CACHE) {
-                                            val oldest = blockLists.entries.iterator()
-                                            if (oldest.hasNext()) {
-                                                oldest.next()
-                                                oldest.remove()
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        if (ruleHost == null) ListNames.UNKNOWN
+                        else blockLists.of(ruleHost, { FilterStore.engineSerial }, FilterStore::listFor)
                     } catch (_: Throwable) {
-                        "unknown"
+                        ListNames.UNKNOWN
                     }
                     Log.i(BLOCK_TAG, "$line list=$list")
                 }
@@ -4211,9 +4187,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
 
         // Made on the first logged block, so the released app never starts the thread.
         private val blockLog by lazy { java.util.concurrent.Executors.newSingleThreadExecutor() }
-        private val blockLists = LinkedHashMap<Pair<String, String>, String>(64, 0.75f, true)
-        private var blockListsSerial = -1L
-        private const val MAX_BLOCK_LIST_CACHE = 512
+        private val blockLists = ListNames(max = 512)
 
         private const val BLOCK_TAG = "MaglevBlocked"
 

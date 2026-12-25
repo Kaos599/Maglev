@@ -767,7 +767,8 @@ check('page state snapshot, profile-scoped SW, and private-mode diagnostic guard
   assert(/if \(privateDocument && !privateMode\) cosmetic\.dropPrivate\(\)[\s\S]*?pageState = pageState\.starts\(/.test(body('onPageStarted')), 'and with the private page itself where the WebView stays');
   assert(/privateTab = profile != DEFAULT_PROFILE \|\| views\.any \{ it\.privateMode \|\| it\.privateDocument \}/.test(view), 'blockedAnswer receives private state from serviceWorkerAnswer');
   assert(/if \(!privateTab\) logBlocked\(/.test(view), 'private tabs never call logBlocked');
-  assert(/LinkedHashMap<Pair<String, String>, String>/.test(view) && /blockListsSerial != serial/.test(view), 'blockLists LRU is keyed by (host, path) and cleared on engineSerial change');
+  // How long an answer is kept is ListNames', run by ListNamesTest. Asked per address, every new path on a host read all lists again.
+  assert(/blockLists\.of\(ruleHost, \{ FilterStore\.engineSerial \}, FilterStore::listFor\)/.test(view), 'the list with a rule is asked for by host');
 });
 
 check('injected :style() helper is idempotent and respects quotes, parens, colons, !important, and custom properties', () => {
