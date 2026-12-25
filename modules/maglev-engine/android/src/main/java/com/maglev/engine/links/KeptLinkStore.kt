@@ -284,11 +284,14 @@ object KeptLinkStore {
     }
 
     /**
-     * The first key that can be read or made, and its number. One that can't be read while a waiting download's link
+     * The first key that can be read or made and that seals, and its number. One that can't be read while a waiting download's link
      * still needs it may be gone for good or only failing for now, which look the same, so that link stays and the key
      * is left alone.
      */
-    private fun sealingKey(c: Context): Pair<Int, SecretKey> = firstUsable { secretKey(c, it) }
+    private fun sealingKey(c: Context): Pair<Int, SecretKey> = firstUsable { n ->
+        // The Keystore can hand out a key it then refuses to use, so it seals nothing once before it is picked.
+        secretKey(c, n).also { encrypt(it, "") }
+    }
 
     internal fun <K> firstUsable(key: (Int) -> K): Pair<Int, K> {
         for (n in 1 until MOST_KEYS) {
@@ -297,6 +300,8 @@ object KeptLinkStore {
             } catch (_: KeyStoreException) {
                 // The next one.
             } catch (_: UnrecoverableKeyException) {
+                // The next one.
+            } catch (_: InvalidKeyException) {
                 // The next one.
             }
         }
