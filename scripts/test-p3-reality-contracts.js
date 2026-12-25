@@ -159,31 +159,41 @@ contract('C-ENG-2', 'P0',
   });
 
 contract('C-ENG-TLS', 'P0',
-  'Given a kernel without getrandom (Android 7), When the Rust core opens an https link, Then TLS takes its random bytes from ring, whose wait ends, and every client is built after ring is installed',
+  'Given a kernel without getrandom (Android 7), When the Rust core opens an https link, Then ring does TLS, whose wait for random bytes ends; Given any other kernel, Then nothing is installed and reqwest keeps its own aws-lc',
   () => {
-    // aws-lc's random source sleeps on such a kernel until it reports 256 bits of entropy, which may never happen, so
-    // no TLS crate may use it. The piece hash may: hashing asks for no random bytes, and ring's SHA-1 has no assembly.
+    // aws-lc's random source sleeps on such a kernel until it reports 256 bits of entropy, which may never happen.
+    // Everywhere else aws-lc stays: it has the post-quantum key exchange, and a site can tell clients apart by the handshake.
+    const [core, lib] = ['native/maglev-core/Cargo.toml', 'native/maglev-core/vendor/librqbit/Cargo.toml'].map((f) => read(f).replace(/^\s*#.*$/gm, ''));
+    assert(/\nreqwest = \{[^}\n]*features = \[[^\]]*"rustls"/.test(core) && /\nrust-tls = \[[^\]]*"reqwest\/rustls",/.test(lib), 'reqwest is built with its own provider, aws-lc');
+    const dep = (lib.match(/\n\[dependencies\.rustls\]\n([\s\S]*?)\n\n/) || [])[1] || '';
+    assert(/\nfeatures = \["ring"\]\n/.test(dep) && /default-features = false/.test(dep), 'librqbit adds ring to rustls and no other feature, which would reach every phone');
+
+    // Whatever takes random bytes from aws-lc hangs on such a kernel. The piece hash asks for none, and the TLS crates
+    // follow the provider. A new name here has to be looked at before it joins the list.
     const pkgs = read('native/maglev-core/Cargo.lock').split('[[package]]').slice(1).map((b) => ({
       name: (b.match(/\nname = "([^"]+)"/) || [])[1],
       deps: [...((b.match(/\ndependencies = \[([\s\S]*?)\n\]/) || [])[1] || '').matchAll(/"([^" ]+)/g)].map((m) => m[1]),
     }));
     const users = (dep) => pkgs.filter((p) => p.deps.includes(dep)).map((p) => p.name);
-    assert(pkgs.some((p) => p.name === 'rustls'), 'Cargo.lock has rustls');
-    assert(users('ring').includes('rustls'), 'rustls is built with ring');
-    const aws = [...users('aws-lc-rs'), ...users('aws-lc-sys')].filter((n) => n !== 'librqbit-sha1-wrapper' && n !== 'aws-lc-rs');
-    assert(aws.length === 0, `only the piece hash uses aws-lc (also: ${aws.join(', ') || 'none'})`);
+    assert(['ring', 'aws-lc-rs'].every((d) => users(d).includes('rustls')), 'rustls is built with ring and aws-lc');
+    const known = ['aws-lc-rs', 'librqbit-sha1-wrapper', 'rustls', 'rustls-webpki', 'quinn-proto'];
+    const other = [...users('aws-lc-rs'), ...users('aws-lc-sys')].filter((n) => !known.includes(n));
+    assert(other.length === 0, `only TLS and the piece hash use aws-lc (also: ${other.join(', ') || 'none'})`);
 
-    // reqwest without a provider of its own panics in build(), so one function installs ring and hands out builders.
+    // The kernel is asked once, before the first client, and ring is installed on its answer alone.
     const home = 'native/maglev-core/vendor/librqbit/src/maglev_tls.rs';
     const tls = code(home);
-    const builder = (tls.match(/pub fn client_builder\(\)[\s\S]*?\n\}/) || [''])[0];
-    assert(/crypto::ring::default_provider\(\)/.test(tls) && /\.install_default\(\)/.test(tls), 'maglev_tls installs the ring provider');
-    assert(/\binstall\(\);[\s\S]*reqwest::Client::builder\(\)/.test(builder), 'client_builder() installs it before it makes a builder');
+    const fn = (name) => (tls.match(new RegExp(`fn ${name}\\([\\s\\S]*?\\n\\}`)) || [''])[0];
+    assert(/call_once\(\|\| \{\s*if let Some\(provider\) = provider_for\(ask_getrandom\(\)\) \{[\s\S]*?install_default\(\);[\s\S]*reqwest::Client::builder\(\)/.test(fn('client_builder')), 'client_builder() chooses once, before it makes a builder');
+    assert(/SYS_getrandom[^;]*GRND_NONBLOCK/.test(fn('ask_getrandom')), 'the kernel is asked with the system call itself, without waiting');
+    assert(/!= Some\(nix::libc::ENOSYS\) \{\s*return None;\s*\}[\s\S]*crypto::ring::default_provider\(\)/.test(fn('provider_for')), 'ring is chosen on ENOSYS only');
+    const rust = ['native/maglev-core/src', 'native/maglev-core/vendor/librqbit/src'].flatMap((d) => walk(d, ['.rs']));
+    const installs = rust.flatMap((f) => (code(f).match(/\.install_default\(/g) || []).map(() => f));
+    assert(installs.length === 1 && installs[0] === home, 'nothing else installs a provider');
     const direct = /\breqwest::(?:blocking::)?(?:Client(?:Builder)?::(?:new|builder|default)|get)\s*\(|\buse\s+reqwest::(?:blocking::)?(?:\{[^}]*)?\bClient(?:Builder)?\b/;
-    const around = ['native/maglev-core/src', 'native/maglev-core/vendor/librqbit/src']
-      .flatMap((d) => walk(d, ['.rs'])).filter((f) => f !== home && direct.test(code(f)));
+    const around = rust.filter((f) => f !== home && direct.test(code(f)));
     assert(around.length === 0, `every client comes from maglev_tls::client_builder() (around it: ${around.join(', ') || 'none'})`);
-    // librqbit-upnp makes its own client, so the session's, which installs ring, has to come first.
+    // librqbit-upnp makes its own client, so the session's, which makes the choice, has to come first.
     const session = code('native/maglev-core/vendor/librqbit/src/session.rs');
     const [first, upnp] = ['maglev_tls::client_builder()', 'Self::task_upnp_port_forwarder('].map((s) => session.indexOf(s));
     assert(first > 0 && upnp > first, 'the session builds its client before it starts port forwarding');

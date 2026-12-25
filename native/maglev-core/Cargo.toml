@@ -11,8 +11,8 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 # default-features = false drops `default-tls` (native-tls / OpenSSL, which does not exist on Android)
-# and `http-api-client`. `rust-tls` selects rustls with ring (`librqbit::maglev_tls`) and the `sha1-ring` hash backend, which
-# is aws-lc in spite of its name. The hash stays there: it asks for no random bytes, and ring's SHA-1 has no assembly.
+# and `http-api-client`. `rust-tls` selects reqwest/rustls and the `sha1-ring` hash backend,
+# which is aws-lc in spite of its name.
 # `http-api`, `webui` and `upnp-serve-adapter` stay off, so no embedded web server or web UI is built.
 librqbit = { version = "=9.1.0", default-features = false, features = ["rust-tls"] }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "net", "io-util", "macros"] }
@@ -28,14 +28,14 @@ parking_lot = "0.12"
 bytes = "1"
 tracing = "0.1"
 # URL downloads. Same major as the reqwest librqbit pulls in, so cargo
-# resolves one copy. `rustls-no-provider` (already on through librqbit), `socks` (proxy, also on through librqbit) and
-# `http2` are selected; `Response::chunk` needs no feature. Never `rustls`: it brings aws-lc for TLS, whose random source can
-# hang on Android 7. Make every client with `librqbit::maglev_tls::client_builder()`; without a provider reqwest panics.
-# The rustls-platform-verifier patch below applies to this copy too.
+# resolves one copy. `rustls` (already on through librqbit), `socks` (proxy, also on through librqbit) and `http2`
+# are selected; `Response::chunk` needs no feature. The rustls-platform-verifier patch below applies to this copy too.
+# Make every client with `librqbit::maglev_tls::client_builder()`: where the kernel has no getrandom (Android 7), aws-lc,
+# which `rustls` brings for TLS, waits for ever for random bytes, and that builder has ring take its place there.
 # `http2` is for hosts that refuse HTTP/1.1 (some CDNs answer 403 to it and serve only HTTP/2): downloads start over
 # HTTP/1.1 and ask such a host again over HTTP/2 (`http_dl::client`). Features unify, so librqbit's own client offers
 # h2 and http/1.1 (ALPN) too and lets the server pick.
-reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "socks", "http2"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "socks", "http2"] }
 # statvfs for the free-space check of URL downloads (no helper existed). Already in the graph through tokio and librqbit.
 libc = "0.2"
 # HLS and DASH downloads. `roxmltree` parses the MPD: read-only, no unsafe, no
@@ -67,7 +67,7 @@ sha1w = { package = "librqbit-sha1-wrapper", version = "=9.1.0", default-feature
 librqbit-dualstack-sockets = "0.7"
 librqbit-utp = "0.7"
 
-# reqwest 0.13's rustls features hard-wire rustls-platform-verifier, which on Android needs a JNI
+# reqwest 0.13's `rustls` feature hard-wires rustls-platform-verifier, which on Android needs a JNI
 # init plus a Kotlin companion component. reqwest has no feature to pick another verifier and
 # librqbit builds its own reqwest::Client, so the crate is replaced by a local one with the same
 # API that verifies against the bundled Mozilla roots (webpki-roots). See vendor/ README comment.
