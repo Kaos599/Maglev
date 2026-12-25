@@ -33,6 +33,8 @@ enum Asks {
     ClosedCheck,
     /// Too busy to answer anyone.
     Busy,
+    /// 401 for "Media", and too busy once the password is there.
+    BusyAfter,
 }
 
 /// One file behind a Basic sign-in for "Media". Logs the `Authorization` of each request, and takes `wait` to check one.
@@ -78,11 +80,12 @@ async fn changing_site(wait: Duration) -> (u16, Seen, Arc<Mutex<Asks>>) {
                     Asks::Nobody => None,
                     Asks::Area("Media") if auth.as_deref() == Some(GOOD) => None,
                     Asks::Area(area) => Some(format!("401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"{area}\"")),
+                    Asks::BusyAfter if auth.is_none() => Some("401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"Media\"".to_string()),
                     Asks::Closed => Some("403 Forbidden".to_string()),
                     Asks::Check => Some("401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"Media\"\r\ncf-mitigated: challenge".to_string()),
                     Asks::MarkedCheck => Some("401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"Media\"\r\nContent-Type: text/html".to_string()),
                     Asks::ClosedCheck => Some("403 Forbidden\r\ncf-mitigated: challenge".to_string()),
-                    Asks::Busy => Some("503 Service Unavailable\r\nRetry-After: 60".to_string()),
+                    Asks::Busy | Asks::BusyAfter => Some("503 Service Unavailable\r\nRetry-After: 60".to_string()),
                 };
                 let (head, body) = if let Some(refusal) = refusal {
                     let page: &[u8] = if matches!(asks, Asks::MarkedCheck) { CHECK_PAGE } else { &[] };
@@ -424,4 +427,32 @@ async fn a_check_in_front_of_a_video_site_link_asks_for_a_fresh_one() {
     assert_eq!(d.sign_in_asking(&id).await.unwrap(), None);
     assert_eq!(stopped_by(&d), "LINK_REFUSED");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_busy_answer_during_a_sign_in_is_left_alone_for_its_time() {
+    // Met by the question at the tap, by the try, or by the password itself.
+    for (tag, now, by_question) in [("busy-question", Asks::Busy, true), ("busy-try", Asks::Busy, false), ("busy-password", Asks::BusyAfter, false)] {
+        let dir = tmpdir(tag);
+        let (port, seen, asks) = changing_site(Duration::ZERO).await;
+        let (d, id) = waiting(port, &dir, r#"{"segments":1}"#).await;
+        *asks.lock() = now;
+        let met = if by_question { d.sign_in_asking(&id).await.unwrap_err() } else { answer(&d, &id, port, PASSWORD).await.unwrap_err() };
+        assert_eq!((met.code, met.http_status, met.retry_after_secs), (ErrorCode::HttpStatus, Some(503), Some(60)), "{tag}");
+        assert_eq!(stopped_by(&d), "AUTH_REQUIRED", "it still waits for the sign-in");
+        // The next tap, with a site that would answer again.
+        *asks.lock() = Asks::Area("Media");
+        let before = seen.lock().len();
+        let tapped = [d.sign_in_asking(&id).await.unwrap_err(), answer(&d, &id, port, PASSWORD).await.unwrap_err()];
+        for e in tapped {
+            assert_eq!((e.code, e.http_status), (ErrorCode::HttpStatus, Some(503)), "{tag}");
+            assert!(e.retry_after_secs.is_some_and(|s| s > 30), "{tag}");
+        }
+        assert_eq!(seen.lock().len(), before, "{tag}: nothing was sent");
+        // Its time is over.
+        d.update(&id, |_, l| l.session.done());
+        answer(&d, &id, port, PASSWORD).await.unwrap();
+        wait_for(&d, &id, State::Finished).await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
