@@ -60,7 +60,7 @@ async function certificate() {
 const page = (title, body) => '<!doctype html><meta name="viewport" content="width=device-width"><title>' + title + '</title>' +
   '<style>input,button{display:block;width:80%;margin:16px;padding:12px;font-size:20px}</style>' + body;
 
-// The page tells the server where its boxes are and which text they hold. Reading that from the screen does not work:
+// The page tells the server where its boxes are, which text they hold and how long it is. Reading that from the screen does not work:
 // uiautomator gives nothing usable while Android's suggestion is open. Old WebViews have no visualViewport.
 const form = (visit) => page('Sign in', `<p id="state">Boxes: empty</p><form method="post" action="/in?visit=${visit}">
 <input id="pw-name" name="n" type="text" autocomplete="username"><input id="pw-pass" name="p" type="password" autocomplete="current-password">
@@ -72,7 +72,7 @@ function say() {
   const now = boxes.map(holds), v = window.visualViewport || { offsetTop: 0, offsetLeft: 0, scale: 1 };
   document.getElementById('state').textContent = 'Boxes: ' + (now.every((x) => x === 'filled') ? 'filled' : now.every((x) => x === 'empty') ? 'empty' : 'typed');
   const at = boxes.map((box) => { const r = box.getBoundingClientRect(); return [(r.left - v.offsetLeft) * v.scale, (r.top - v.offsetTop) * v.scale, r.width * v.scale, r.height * v.scale]; });
-  const text = JSON.stringify({ visit: '${visit}', holds: now, at, wide: innerWidth, cursor: boxes.indexOf(document.activeElement) });
+  const text = JSON.stringify({ visit: '${visit}', holds: now, long: boxes.map((box) => box.value.length), at, wide: innerWidth, cursor: boxes.indexOf(document.activeElement) });
   if (text === last) return;
   last = text;
   fetch('/say', { method: 'POST', body: text }).catch(() => { last = ''; });
@@ -346,11 +346,22 @@ async function enter(visit, box) {
   throw new Error(`a tap did not put the cursor into the ${box === NAME ? 'name' : 'password'} box`);
 }
 
+/** Types one letter after the other: a busy emulator loses letters of a word sent at once. One that never came is sent again. */
+async function type(visit, box, text) {
+  for (let i = 0; i < text.length; i++) {
+    const came = () => visit.said.long[box] > i;
+    for (let turn = 0; turn < 3 && !came(); turn++) {
+      await shell(`input text ${text[i]}`);
+      await until(5, came, 50);
+    }
+  }
+}
+
 /** Types the second pair into the form and sends it. between: what has to hold before it is sent. */
 async function signIn(visit, between = async () => {}) {
   for (const box of [NAME, PASSWORD]) {
     await enter(visit, box);
-    await shell(`input text ${TYPED[box]}`);
+    await type(visit, box, TYPED[box]);
     must(await until(20, () => visit.said.holds[box] === 'typed'), `the ${box === NAME ? 'name' : 'password'} box does not hold what was typed`);
   }
   await between();
