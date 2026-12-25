@@ -894,6 +894,20 @@ function judgeFooterList(allow, found) {
   pages.forEach((s, i) => { if (!/<NoSpaceBanner /.test(s)) problems.push(`page ${i + 1} has no warning in the part that scrolls`); });
   check('Add a link keeps its warnings in the page, so the pinned buttons stay on screen above the keyboard', problems);
 
+  // The message for a failed add is at the end of the page, often below the visible part, while Start stays pinned.
+  const effect = (add.match(/useEffect\(\(\) => \{(?:(?!\n  \})[\s\S])*?scrollToEnd[\s\S]*?\n  \}, \[[^\]]*\]\);/) || [''])[0];
+  const screen = src('components/ui/Screen.tsx');
+  check('Add a link scrolls to the message when an add fails, and not when a quality has no room', [
+    ...(/if \(!addError\) return/.test(effect) && /\[addError\b/.test(effect) ? [] : ['no effect on addError scrolls to the end']),
+    ...(/doesntFit/.test(effect) ? ['picking a quality with no room moves the list'] : []),
+    ...(/animated: !/.test(effect) ? [] : ['the scroll ignores Reduce motion']),
+    ...((add.match(/<Screen [^>]*scrollRef=\{scrollRef\}[^>]*footer=\{footer\}>/g) || []).length === 2 ? [] : ['a page with a footer has no scrollRef']),
+    ...(/<ScrollView ref=\{scrollRef\}/.test(screen) ? [] : ['Screen does not hand scrollRef to its ScrollView']),
+  ]);
+  check('Add a link says why Start is grey beside it, and the line leaves with the keyboard open', footers.flatMap((s, i) =>
+    (/<FooterExtras>[\s\S]*\bnoRoom\b[\s\S]*<\/FooterExtras>/.test(s) ? [] : [`page ${i + 1} greys out Start with no reason in view`]))
+    .concat(/const noRoom = doesntFit \?/.test(add) ? [] : ['noRoom does not follow doesntFit']));
+
   const signIn = button(src('components/settings/SignInSiteSheet.tsx'), 'onPress={signIn}');
   check('the signed-in site sheet says Sign in, short enough to sit beside Close, and TalkBack still hears the site',
     /\slabel=\{signInCopy\.signIn\}/.test(signIn) && /accessibilityLabel=\{signInCopy\.signInTo\(shown\)\}/.test(signIn) && /\n  signIn: 'Sign in',/.test(src('constants/copy.ts').split('export const signInCopy = {')[1] || '') ? [] : ['components/settings/SignInSiteSheet.tsx']);

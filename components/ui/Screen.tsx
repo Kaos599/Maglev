@@ -30,6 +30,8 @@ export interface ScreenProps {
    * button. Only with `scroll`. In a very low window (landscape) they end the scrolling content instead.
    */
   footer?: React.ReactNode;
+  /** The scrolling part, for a page that has to bring a message into view. Only with `scroll`. */
+  scrollRef?: React.Ref<ScrollView>;
   children?: React.ReactNode;
   testID?: string;
 }
@@ -67,6 +69,7 @@ export function Screen({
   edges = EDGES_ALL,
   contentStyle,
   footer,
+  scrollRef,
   children,
   testID,
 }: ScreenProps) {
@@ -92,7 +95,7 @@ export function Screen({
         </View>
       ) : null}
       {scroll ? (
-        <ScrollBody contentStyle={contentStyle} footer={footer ? <View style={styles.footer}>{footer}</View> : null}>{children}</ScrollBody>
+        <ScrollBody scrollRef={scrollRef} contentStyle={contentStyle} footer={footer ? <View style={styles.footer}>{footer}</View> : null}>{children}</ScrollBody>
       ) : (
         <View style={[styles.fill, contentStyle]}>{children}</View>
       )}
@@ -101,14 +104,14 @@ export function Screen({
 }
 
 /** Edge-to-edge Android does not resize for the keyboard, so the list shrinks by what it covers: its last field and button stay reachable. */
-function ScrollBody({ contentStyle, footer, children }: Pick<ScreenProps, 'contentStyle' | 'footer' | 'children'>) {
+function ScrollBody({ contentStyle, footer, scrollRef, children }: Pick<ScreenProps, 'contentStyle' | 'footer' | 'scrollRef' | 'children'>) {
   const { ref: kbRef, style: kbPadStyle, open } = useKeyboardPad();
   const pinned = useWindowDimensions().height >= MIN_PINNED_HEIGHT;
   return (
     <KeyboardUp.Provider value={open}>
     <View ref={kbRef} style={scrollFill}>
       <Animated.View style={[scrollFill, kbPadStyle]}>
-        <ScrollView style={scrollFill} contentContainerStyle={contentStyle} keyboardShouldPersistTaps="handled">
+        <ScrollView ref={scrollRef} style={scrollFill} contentContainerStyle={contentStyle} keyboardShouldPersistTaps="handled">
           {children}
           {pinned ? null : footer}
         </ScrollView>

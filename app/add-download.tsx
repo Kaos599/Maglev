@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ChipGroup } from '../components/settings/SettingsParts';
 import { PartsRow } from '../components/add/PartsRow';
 import { DownloadParts, partsDecidedByFile, useLinkDownloadPrefs } from '../utils/prefs/linkDownloads';
-import { Image, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Image, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useLinkParams } from '../utils/useLinkParams';
 import * as Clipboard from 'expo-clipboard';
@@ -16,6 +16,7 @@ import { StreamSheet } from '../components/browser/StreamSheet';
 import { streamKindOfLink } from '../components/browser/streamChoice';
 import type { DownloadOptions, FoundItem, VideoSitePeek } from 'maglev-engine';
 import { Banner, Button, ButtonPair, EmptyBlock, FooterExtras, MorphButton, PressableScale, ProgressBar, RadioCard, Screen, TextField, useMorphSettle } from '../components/ui';
+import { useMotion } from '../components/ui/useMotion';
 import { openBugReport } from '../utils/update/reportBug';
 import { useDownloadAdmission } from '../utils/useDownloadAdmission';
 import { duplicateNotice } from '../utils/duplicateNotice';
@@ -25,7 +26,7 @@ import { SaveToCard } from '../components/add/SaveToCard';
 import { useSaveTo } from '../components/add/useSaveTo';
 import { saveOptions } from '../utils/saveChoice';
 import { NoSpaceBanner } from '../components/add/NoSpaceBanner';
-import { probeErrorView } from '../utils/downloadCopy';
+import { CARD_TOO_BIG_TITLE, probeErrorView } from '../utils/downloadCopy';
 import { banners, empty, mobileDataLine, notices, queueCopy, recognisedCopy, videoReadErrorTitle } from '../constants/copy';
 import { isCloudShareLink, recognisedLink } from '../utils/linkRecognised';
 import { useSettings } from '../context/SettingsContext';
@@ -133,6 +134,15 @@ export default function AddDownloadScreen() {
   const nextTime = useNextTimeQuestion(signInUse);
   const [addError, setAddError] = useState<string | null>(null);
   const [addStopped, setAddStopped] = useState(false);
+  // The message for a failed add ends the page, under the qualities, while Start stays pinned: without this it can be
+  // out of view. The next frame has the message laid out. Both starts clear the error first, so the same one scrolls again.
+  const scrollRef = useRef<ScrollView>(null);
+  const reduceMotion = useMotion().disabled;
+  useEffect(() => {
+    if (!addError) return;
+    const frame = requestAnimationFrame(() => scrollRef.current?.scrollToEnd({ animated: !reduceMotion }));
+    return () => cancelAnimationFrame(frame);
+  }, [addError, reduceMotion]);
   /** The last add was Add to queue: that button shows the wait, and "Start the engine" tries the same add again. */
   const [queuedAdd, setQueuedAdd] = useState(false);
   const [previewFolder, setPreviewFolder] = useState<string | null>(null);
@@ -545,6 +555,8 @@ export default function AddDownloadScreen() {
     blockedProbe ? nameFromUrl(urlRef.current) : fullName, saveOptions(save.target), probe?.contentType,
   );
   const { doesntFit } = space;
+  // Why Start is grey, said beside it: the full banner is further down the page.
+  const noRoom = doesntFit ? (space.tooBigForCard ? CARD_TOO_BIG_TITLE : banners.addDownload.notEnoughSpace.title) : null;
   // A pick is for one link: the next one typed here starts from the settings again.
   const resetSave = save.select;
   useEffect(() => {
@@ -933,7 +945,7 @@ export default function AddDownloadScreen() {
     const footer = (
       <>
         <FooterExtras>
-          <Text style={styles.picked} accessibilityLiveRegion="polite">{picked.label}</Text>
+          <Text style={styles.picked} accessibilityLiveRegion="polite">{noRoom ? `${picked.label} · ${noRoom}` : picked.label}</Text>
           <Button label={queueCopy.addToQueue} variant="secondary" size="lg" fullWidth loading={adding && queuedAdd} disabled={(adding && !queuedAdd) || nameInvalid || save.blocked} onPress={() => void startSite(true)} />
         </FooterExtras>
         <ButtonPair>
@@ -943,7 +955,7 @@ export default function AddDownloadScreen() {
       </>
     );
     return (
-      <Screen title="Add a link" onBack={close} scroll contentStyle={styles.content} footer={footer}>
+      <Screen title="Add a link" onBack={close} scroll scrollRef={scrollRef} contentStyle={styles.content} footer={footer}>
         {already ? <Banner tone="info" title={notices.addDownload.alreadyDownloaded} body={already.name} /> : null}
         <View style={styles.nameField}>
           <TextField
@@ -1044,6 +1056,7 @@ export default function AddDownloadScreen() {
     const footer = asking ? null : (
       <>
         <FooterExtras>
+          {noRoom ? <Text style={styles.picked}>{noRoom}</Text> : null}
           <Button label={queueCopy.addToQueue} variant="secondary" size="lg" fullWidth loading={adding && queuedAdd} disabled={(adding && !queuedAdd) || nameInvalid || save.blocked || duplicate.slow} held={duplicate.checking} onPress={() => void start(false, true)} />
         </FooterExtras>
         <ButtonPair>
@@ -1053,7 +1066,7 @@ export default function AddDownloadScreen() {
       </>
     );
     return (
-      <Screen title="Add a link" onBack={close} scroll contentStyle={styles.content} footer={footer}>
+      <Screen title="Add a link" onBack={close} scroll scrollRef={scrollRef} contentStyle={styles.content} footer={footer}>
         <View style={styles.nameField}>
           <TextField
             value={baseName}
