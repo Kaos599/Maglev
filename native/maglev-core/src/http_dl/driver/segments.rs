@@ -23,10 +23,9 @@
 //!   about the server ends with it: on another network the phone has another address, and the server counts afresh.
 //! - A web page (or text, JSON, a 200 with no type) instead of a segment's bytes means the link now leads to a page:
 //!   every part stops, the layout is kept as it is and the download waits for a new link, which splits on from there.
-//! - A check that a person is there does the same, whatever status it has: a site that sends one with a 503 is not busy,
-//!   and asking again would never end it.
-//! - A 401, 403 or 410 on a segment is either about one connection more or about the link. One small request, alone,
-//!   tells: when that is refused as well, every part keeps its bytes and the download waits for you.
+//! - A check that a person is there, whatever status it has (a site that sends one with a 503 is not busy, and asking
+//!   again would never end it), and a 401, 403 or 410 are either about one connection more or about the download. One
+//!   small request, alone, tells: when that gets no byte either, every part keeps its bytes and the download waits for you.
 //! - Anything else unexpected on a segment (200, 416, a Content-Range that does not match, a changed
 //!   validator), or a refusal of parts by a server that does serve one connection, sets `split_off` for good and the
 //!   download goes on over ONE connection from the contiguous prefix.
@@ -554,7 +553,7 @@ enum SegEnd {
     Expired,
     /// A web page (or anything that isn't the file) came back for a part: every part stops and the layout is kept.
     Page,
-    /// The site wants to check that a person is there, and sent that with this status. The layout is kept.
+    /// The site wants to check that a person is there, and sent that with this status.
     Check(u16),
     /// A taker that got no tail. The slow part never stopped, so nothing is lost.
     NotTaken(NotTaken),
@@ -695,7 +694,8 @@ pub(super) enum PartsEnd {
 enum Outcome {
     AllDone,
     Fallback,
-    /// A part got a 401, 403 or 410. `refused_alone` finds out whether that was the link or one connection more.
+    /// A part got a 401, 403 or 410, or a check. `refused_alone` finds out whether that is what the download itself gets,
+    /// or only one connection more.
     Refused,
     Expired,
     Page,
@@ -1084,7 +1084,10 @@ impl Downloads {
                             Some(SegEnd::Fallback { .. }) => break Outcome::Fallback,
                             Some(SegEnd::Expired) => break Outcome::Expired,
                             Some(SegEnd::Page) => break Outcome::Page,
-                            Some(SegEnd::Check(status)) => break Outcome::Check(status),
+                            // A taken tail is asked for with nothing beside it, so its check is already the site's word to
+                            // one connection. Leaving the split over it would drop bytes for nothing.
+                            Some(SegEnd::Check(status)) if tail => break Outcome::Check(status),
+                            Some(SegEnd::Check(_)) => break Outcome::Refused,
                             Some(SegEnd::Fatal(ev)) => break Outcome::Event(ev),
                             Some(SegEnd::Exhausted) => break Outcome::Event(Event::Transient { attempts: MAX_ATTEMPTS }),
                             Some(SegEnd::Stopped) => break Outcome::Stopped,
@@ -1372,10 +1375,11 @@ impl Downloads {
         }
     }
 
-    /// A part got a 401, 403 or 410. Some servers answer that to a connection too many, and then one connection goes on.
-    /// Others mean the link: the sign-in ended, or the address ran out. Giving up the split first would throw away every
-    /// byte after the first gap, so with all parts stopped one byte is asked for where one connection would go on. A
-    /// refusal of that is judged as over one connection: a 403 counts after three in a row.
+    /// A part got a 401, 403 or 410, or a check. Some servers answer that to a connection too many, and then one connection
+    /// goes on. Others mean the download: the sign-in ended, the address ran out, or the site wants to see a person.
+    /// Giving up the split first would throw away every byte after the first gap, so with all parts stopped one byte is
+    /// asked for where one connection would go on. A refusal of that is judged as over one connection: a 403 counts after
+    /// three in a row, a check at once.
     async fn refused_alone(self: &Arc<Self>, id: &str, client: &Client, shared: &PartsShared, typed_host: &str) -> Outcome {
         let at = contiguous_prefix(&shared.snapshot());
         loop {
