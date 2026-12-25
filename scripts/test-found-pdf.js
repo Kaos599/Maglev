@@ -80,7 +80,8 @@ async function main() {
 
   console.log('native side');
   check('a declared PDF keeps the kind its own ending gives it', /"pdf" -> FoundClassifier\.classifyPage\(e\.url\) \?: PDF/.test(scan));
-  check('a PDF fetched by a sent form is left out: asking for it again would not give the same file', /private fun onPdfLoaded\([\s\S]{0,400}posted[\s\S]{0,60}return/.test(view));
+  check('a PDF fetched by a sent form is left out: asking for it again would not give the same file', /private fun onPdfLoaded\([\s\S]{0,400}url in posted[\s\S]{0,60}return/.test(view) && /posted\.note\(request\.method, url\)/.test(view));
+  check('and so is one whose request Maglev never saw', /private fun onPdfLoaded\([\s\S]{0,500}recentHeaders\.get\(url\) \?: return/.test(view));
 
   if (failed) { console.error('\n' + failed + ' failed'); process.exit(1); }
   console.log('\nall passed');

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Save as PDF in the browser's page menu: the row's words, what each answer shows, and the native rules the model in
-// specs/save-page/ asks for (one print screen for one page, a page that has gone is never asked again).
+// Save as PDF in the browser's page menu: the row's words, what each answer shows, and that the browser view uses
+// the native rules. The rules themselves (specs/save-page/) run in SavePageTest.kt.
 // Needs Node 22.18+ (runs the TypeScript source directly).
 process.removeAllListeners('warning');
 const fs = require('fs');
@@ -51,13 +51,14 @@ async function main() {
   const save = between(view, 'fun savePage(', '\n    }\n');
   check('a page still loading, gone or already being saved is refused before anything opens', /SavePage\.refusal\([^\n]*canScan\(webView\)[^\n]*loading[\s\S]*return[\s\S]*createPrintDocumentAdapter/.test(save));
   check('a phone without printing is told so', /FEATURE_PRINTING[\s\S]*SavePage\.NO_PRINT/.test(save));
-  check('a closed screen does not keep the page held', /isDestroyed/.test(save));
-  check('only this save clears its own note', /saving === mine/.test(save));
-  check('nothing thrown by Android leaves the page held', /catch \(e: RuntimeException\)[\s\S]*SavePage\.FAILED/.test(save));
-  check('a page that goes away stops answering', /saving\?\.adapter\?\.pageGone\(\)\s*saving = null/.test(between(view, 'private fun tearDown(', '\n    }\n')));
+  check('Maglev watches its own screen before the print screen opens', /val watch = SavePageWatch\(activity, save\)[\s\S]*watch\.start\(\)[\s\S]*prints\.print\(/.test(save) && /saving = saving\?\.open == true/.test(save));
+  check('the print screen talks to the page through this save only', /SavePageAdapter\(webView\.createPrintDocumentAdapter\(name\), save\)/.test(save));
+  check('a print screen that did not open leaves nothing held', (save.match(/watch\.stop\(\)\s*save\.ended\(\)\s*SavePage\.FAILED/g) || []).length === 2 && /catch \(e: RuntimeException\)/.test(save));
+  check('a page that goes away stops answering', /saving\?\.pageGone\(\)\s*saving = null/.test(between(view, 'private fun tearDown(', '\n    }\n')));
+  check('a page the site moves on to is never saved under the last one\'s name', /saving\?\.pageGone\(\)/.test(between(view, 'override fun onPageStarted(', '\n        }\n')) && /saving\?\.pageGone\(\)/.test(between(view, 'override fun onReceivedError(', '\n        }\n')));
   for (const fn of ['onLayout', 'onWrite']) {
     const body = between(kt, 'override fun ' + fn + '(', '\n    }\n');
-    check(fn + ' answers "failed" for a page that has gone, and for what WebView throws', /if \(gone\)/.test(body) && /catch \(e: RuntimeException\)/.test(body) && (body.match(/Failed\(null\)/g) || []).length === 2);
+    check(fn + ' answers "failed" for a page that has gone, and for what WebView throws', new RegExp('save\\.ask\\(\\{ callback\\.' + fn + 'Failed\\(null\\) \\}\\) \\{\\s*page\\.' + fn + '\\(').test(body));
   }
 
   console.log('wiring');

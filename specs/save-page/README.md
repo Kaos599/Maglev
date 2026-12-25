@@ -69,14 +69,14 @@ stateDiagram-v2
 | `PageLoads`, `NewPage` | `KT/browser/MaglevBrowserView.kt` `loading`, read by `savePage` |
 | `YouSave` | `app/browser.tsx` `savePage`, then `MaglevBrowserView.savePage` and `SavePage.refusal`; the note is a `PageSave` |
 | `YouCloseTheMenu` | Nothing: Maglev looks at its screen, not at the focus of its window. |
-| `PrintScreenCovers`, `MaglevComesBack` | `KT/browser/SavePage.kt` `SavePageWatch`: Maglev's screen is paused, then resumed; `PageSave.covered` and `PageSave.back` |
+| `PrintScreenCovers`, `MaglevComesBack` | `KT/browser/SavePage.kt` `SavePageWatch`: Maglev's screen is paused, then resumed, which calls `PageSave.ended` |
 | `AndroidAsksForPdf`, `AndroidAsksForLeftPage`, `AndroidAsksForGonePage` | `SavePageAdapter.onLayout` and `onWrite`, which go through `PageSave.ask` |
 | `PdfWritten` | WebView does this. Its answer goes straight to Android, so Maglev never sees it. |
-| `PrintScreenCloses`, `LateWord`, `OldPrintScreenCloses` | `SavePageAdapter.onFinish`, then `PageSave.finished`. Each save has its own `PageSave`, so a late word ends only its own. |
+| `PrintScreenCloses`, `LateWord`, `OldPrintScreenCloses` | `SavePageAdapter.onFinish`, then `PageSave.ended`. Each save has its own `PageSave`, so a late word ends only its own. |
 | `PrintScreenClosesSilently` | Android does this. `PrintActivity.doFinish` skips `onFinish` while it starts. |
 | `PageMovesOn` | `MaglevBrowserView` `onPageStarted`, and `onReceivedError` when Maglev's error page takes over: `PageSave.pageGone` |
 | `PageGoes` | `MaglevBrowserView.tearDown` |
-| `AndroidClosesTheScreen` | Android does this. `SavePageWatch.onActivityDestroyed`, then `PageSave.screenClosed` |
+| `AndroidClosesTheScreen` | Android does this. `SavePageWatch.onActivityDestroyed`, then `PageSave.pageGone` and `ended` |
 
 ## What the model leaves out
 

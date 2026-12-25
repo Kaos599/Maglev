@@ -729,6 +729,23 @@ class FoundClassifierTest {
         assertEquals(listOf(frame.id), tracker.drainRemoved())
     }
 
+    @Test fun aFileThatAnsweredAFormIsKnown() {
+        val sent = SentRequests(cap = 2)
+        val pdf = "https://site.test/statement?id=5"
+        sent.note("GET", pdf)
+        sent.note("HEAD", pdf)
+        sent.note(null, pdf)
+        assertFalse("a viewer that looks first sends nothing along", pdf in sent)
+        sent.note("POST", "$pdf#page=2")
+        assertTrue(pdf in sent)
+        sent.note("POST", "https://site.test/a")
+        sent.note("PUT", "https://site.test/b")
+        assertTrue("the newest are kept", "https://site.test/b" in sent)
+        assertFalse(pdf in sent)
+        sent.clear()
+        assertFalse("https://site.test/b" in sent)
+    }
+
     private fun small(i: Int) = it(i).copy(id = "small$i", kind = "image", source = "page-more")
 
     @Test fun aSmallPictureNeverTakesAFilesPlace() {

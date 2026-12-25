@@ -497,8 +497,8 @@ class FoundTracker(
 
     /**
      * A main playlist is found before the hundreds of pictures or pieces a long page goes on to load. Dropping it as the
-     * oldest would leave one of its qualities in its place, so pieces go first, then small
-     * pictures that only "Show all images" lists, then files.
+     * oldest would leave one of its qualities in its place, so pieces go first, then the small pictures that only
+     * "Show all images" lists, then files.
      */
     private fun makeRoom() {
         val id = pieces.firstOrNull() ?: (items.values.firstOrNull { it.source == MORE }
@@ -684,6 +684,30 @@ class RecentRequestHeaders(cap: Int = 256, rangedCap: Int = 64) {
         map.clear()
         ranged.clear()
     }
+}
+
+/**
+ * The last [cap] addresses the page asked for with something sent along (a form), by normalized address. Asking for one
+ * again without that gives another file. Thread-safe: requests arrive on WebView's threads.
+ */
+class SentRequests(private val cap: Int = 256) {
+    private val keys = LinkedHashSet<String>()
+
+    @Synchronized
+    fun note(method: String?, url: String) {
+        // A viewer can ask how big a file is (HEAD) before it gets it.
+        if (method == null || method.equals("GET", ignoreCase = true) || method.equals("HEAD", ignoreCase = true)) return
+        val key = FoundClassifier.normalize(url) ?: return
+        keys.remove(key)
+        keys.add(key)
+        if (keys.size > cap) keys.remove(keys.first())
+    }
+
+    @Synchronized
+    operator fun contains(url: String): Boolean = FoundClassifier.normalize(url)?.let { it in keys } ?: false
+
+    @Synchronized
+    fun clear() = keys.clear()
 }
 
 /**
