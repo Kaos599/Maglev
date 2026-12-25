@@ -49,7 +49,9 @@ async function certificate() {
   try {
     await run('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '30', '-subj', '/CN=localhost',
       '-addext', 'subjectAltName=DNS:localhost', '-keyout', path.join(dir, 'key.pem'), '-out', path.join(dir, 'cert.pem')]);
-    return { key: fs.readFileSync(path.join(dir, 'key.pem')), cert: fs.readFileSync(path.join(dir, 'cert.pem')) };
+    // The name Android gives a certificate in its own store.
+    const { stdout: hash } = await run('openssl', ['x509', '-in', path.join(dir, 'cert.pem'), '-noout', '-subject_hash_old']);
+    return { key: fs.readFileSync(path.join(dir, 'key.pem')), cert: fs.readFileSync(path.join(dir, 'cert.pem')), storeName: `${hash.trim()}.0` };
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -210,6 +212,20 @@ async function asked(isPage) {
   // Its Chromium has no AutofillProvider before 61: https://chromium.googlesource.com/chromium/src/+/refs/tags/58.0.3029.125/android_webview/java/src/org/chromium/android_webview/AwContents.java
   if (isPage && webView && webView < 61) throw new Skip(`WebView ${webView} of this image tells no password app about a page; that came with 61`);
   throw new Error(`the phone's app was never asked about a password box (${told('fill').length} requests without one)`);
+}
+
+const STORE = '/system/etc/security/cacerts';
+/**
+ * Puts the certificate among Android's own, for an image whose WebView is older than the switch that accepts it by its
+ * key (Android 8 has WebView 58). The store is read-only, so a copy in memory lies over it until it is unmounted.
+ */
+async function trustInStore(tls) {
+  const file = path.join(out, 'cert.pem');
+  const copy = '/data/local/tmp/password-apps-store';
+  fs.writeFileSync(file, tls.cert);
+  await shell(`mkdir -p ${copy} && cp ${STORE}/* ${copy}/`);
+  await adb('push', file, `${copy}/${tls.storeName}`);
+  await shell(`mount -t tmpfs tmpfs ${STORE} && cp ${copy}/* ${STORE}/ && chown root:root ${STORE} ${STORE}/* && chmod 755 ${STORE} && chmod 644 ${STORE}/* && chcon u:object_r:system_file:s0 ${STORE} ${STORE}/*`);
 }
 
 /** The answer of an action of the pull request build (DebugActionReceiver), which only the shell can send. */
@@ -406,6 +422,10 @@ async function main() {
     // https://chromium.googlesource.com/chromium/src/+/main/android_webview/docs/commandline-flags.md
     const spki = crypto.createHash('sha256').update(new crypto.X509Certificate(tls.cert).publicKey.export({ type: 'spki', format: 'der' })).digest('base64');
     await shell(`echo '_ --ignore-certificate-errors-spki-list=${spki}' > ${flags} && chmod 644 ${flags}`);
+    if (api < 28) {
+      undo.push(`umount ${STORE}`);
+      await trustInStore(tls);
+    }
     // A slow emulator's "isn't responding" question lies over Maglev and takes the taps.
     for (const setting of ['settings put global hide_error_dialogs 1', 'svc power stayon true', 'input keyevent KEYCODE_WAKEUP', 'wm dismiss-keyguard']) await shell(setting);
     await shell(`settings put secure autofill_service ${TEST_APP}/.TestPasswords`);
