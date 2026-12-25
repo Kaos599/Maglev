@@ -956,10 +956,11 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     }
 
     /**
-     * What is behind the page, and whether a light page is darkened. Dark hides the white flash before a page paints. Plain
-     * text and JSON pages draw no background of their own, so this colour shows through them: it must match the theme the
-     * text colour comes from. Old WebViews (Android 8 and 9) show it through every page without a background, so they get
-     * white.
+     * What is behind the page, and whether a light page is darkened. Black hides the white flash before a page paints, but
+     * this colour shows through every page without a background of its own, and the text of such a page is black unless
+     * WebView darkens the page. So it is black only where that happens: with Dark pages on, and from Android 10 on. Before
+     * that WebView goes by the light or dark mode of the app's own AppCompat theme, which follows the phone, not Maglev.
+     * https://chromium.googlesource.com/chromium/src/+/refs/tags/133.0.6943.137/android_webview/java/src/org/chromium/android_webview/DarkModeHelper.java
      *
      * A page on its way to paper is always light. WebView prints this colour under the page unless it is white, while
      * print gives the page its light style with dark text, so black made the PDF unreadable. Before version 108 it also
@@ -970,7 +971,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
      */
     private fun applyLook(w: WebView) {
         val paper = saving?.open == true
-        w.setBackgroundColor(if (appDark && !paper && supportsDarkPages()) Color.BLACK else Color.WHITE)
+        val darkens = appDark && darkPages && !paper && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && supportsDarkPages()
+        w.setBackgroundColor(if (darkens) Color.BLACK else Color.WHITE)
         try {
             if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
                 WebSettingsCompat.setAlgorithmicDarkeningAllowed(w.settings, darkPages && !paper)
