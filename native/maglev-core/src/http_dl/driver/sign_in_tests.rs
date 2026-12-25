@@ -29,6 +29,8 @@ enum Asks {
     Check,
     /// The same from a check that only its page names.
     MarkedCheck,
+    /// 403 from a check, without a word about a sign-in.
+    ClosedCheck,
     /// Too busy to answer anyone.
     Busy,
 }
@@ -79,6 +81,7 @@ async fn changing_site(wait: Duration) -> (u16, Seen, Arc<Mutex<Asks>>) {
                     Asks::Closed => Some("403 Forbidden".to_string()),
                     Asks::Check => Some("401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"Media\"\r\ncf-mitigated: challenge".to_string()),
                     Asks::MarkedCheck => Some("401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"Media\"\r\nContent-Type: text/html".to_string()),
+                    Asks::ClosedCheck => Some("403 Forbidden\r\ncf-mitigated: challenge".to_string()),
                     Asks::Busy => Some("503 Service Unavailable\r\nRetry-After: 60".to_string()),
                 };
                 let (head, body) = if let Some(refusal) = refusal {
@@ -374,4 +377,51 @@ async fn a_check_that_comes_after_the_tap_gets_no_password() {
         assert!(!holds_one(&d, &id));
         let _ = std::fs::remove_dir_all(&dir);
     }
+}
+
+/// The error a download shows.
+fn stopped_by(d: &Arc<Downloads>) -> Value {
+    d.snapshots()[0]["error"]["code"].clone()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_check_in_front_of_the_sign_in_offers_the_page_of_the_site() {
+    for (tag, now) in [("front-403", Asks::ClosedCheck), ("front-401", Asks::Check), ("front-page", Asks::MarkedCheck)] {
+        // Found by the question that looks for a saved name, or only by the try after a tap.
+        for by_tap in [false, true] {
+            let dir = tmpdir(tag);
+            let (port, seen, asks) = changing_site(Duration::ZERO).await;
+            let (d, id) = waiting(port, &dir, r#"{"segments":1}"#).await;
+            assert_eq!(offers(&d, &id), (Value::Null, true), "{tag}");
+            *asks.lock() = now;
+            if by_tap {
+                assert_eq!(answer(&d, &id, port, PASSWORD).await.unwrap_err().code, ErrorCode::SiteCheck, "{tag}");
+            } else {
+                assert_eq!(d.sign_in_asking(&id).await.unwrap(), None, "{tag}");
+            }
+            assert_eq!(stopped_by(&d), "SITE_CHECK", "{tag}");
+            assert_eq!(offers(&d, &id), (json!("open"), false), "{tag}");
+            assert_eq!(d.sign_in_asking(&id).await.unwrap_err().code, ErrorCode::InvalidState, "it waits for no sign-in now");
+            assert_eq!(seen.lock().iter().flatten().count(), 0, "{tag}");
+            // You did the check on the page: the session it gave gets the file.
+            *asks.lock() = Asks::Nobody;
+            let tap = r#"{"session":true,"session_tap":true,"session_open":"one","headers":{"Cookie":"sid=1"}}"#;
+            d.refresh_url(&id, "", tap).await.unwrap();
+            wait_for(&d, &id, State::Finished).await;
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_check_in_front_of_a_video_site_link_asks_for_a_fresh_one() {
+    let dir = tmpdir("front-read");
+    let (port, _, asks) = changing_site(Duration::ZERO).await;
+    let (d, id) = waiting(port, &dir, r#"{"segments":1}"#).await;
+    // The app reads such a page again by itself, and only for a refused or an expired link.
+    d.update(&id, |r, _| r.from_read = true);
+    *asks.lock() = Asks::ClosedCheck;
+    assert_eq!(d.sign_in_asking(&id).await.unwrap(), None);
+    assert_eq!(stopped_by(&d), "LINK_REFUSED");
+    let _ = std::fs::remove_dir_all(&dir);
 }
