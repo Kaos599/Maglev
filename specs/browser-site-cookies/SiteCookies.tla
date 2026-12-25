@@ -17,8 +17,10 @@ VARIABLES
     shown,   \* the site Maglev believes is in the tab
     going,   \* the site Maglev believes the tab is on its way to, or None
     spent,   \* the time the tab may be open early over the site shown is used up
-    last     \* how the last page came in: its site, and the tab's switch at that moment
-vars == <<list, page, nav, seen, told, newer, report, shown, going, spent, last>>
+    last,    \* how the last page came in: its site, and the tab's switch at that moment
+    clock,   \* history: the tab has been open early over the site shown
+    waited   \* history: that time ran out while the tab was open early
+vars == <<list, page, nav, seen, told, newer, report, shown, going, spent, last, clock, waited>>
 
 Any == Sites \cup {None}
 
@@ -28,10 +30,14 @@ Open ==
     ELSE /\ going \in list
          /\ \/ shown \in list \/ shown = None \/ ~spent \/ DESIGN = "noLimit"
 
+\* The tab is leaving a blocked page for an allowed site.
+Early == going \in list /\ shown # None /\ shown \notin list
+
 Init ==
     /\ list = {} /\ page = None /\ nav = None /\ seen = FALSE /\ told = TRUE /\ newer = FALSE /\ report = FALSE
     /\ shown = None /\ going = None /\ spent = FALSE
-    /\ last = [site |-> None, seen |-> FALSE, open |-> FALSE, allowed |-> FALSE, spent |-> FALSE]
+    /\ last = [site |-> None, seen |-> FALSE, open |-> FALSE, allowed |-> FALSE, waited |-> FALSE]
+    /\ clock = FALSE /\ waited = FALSE
 
 \* The switch in the page menu or in Site settings. The reload that follows is a Begin.
 YouSwitch(s) ==
@@ -55,7 +61,7 @@ PageMoves(s) ==
 PageComes ==
     /\ nav # None
     /\ page' = nav /\ nav' = None /\ told' = FALSE /\ newer' = FALSE
-    /\ last' = [site |-> nav, seen |-> seen, open |-> Open, allowed |-> nav \in list, spent |-> spent]
+    /\ last' = [site |-> nav, seen |-> seen, open |-> Open, allowed |-> nav \in list, waited |-> waited]
     /\ UNCHANGED <<list, seen, report, shown, going, spent>>
 
 \* The page start reaches Maglev. One that is late leaves the navigation begun since alone.
@@ -77,33 +83,51 @@ NoPage ==
 NoPageReport ==
     /\ report
     /\ report' = FALSE /\ going' = (IF DESIGN = "neverEnds" THEN going ELSE None) /\ shown' = page
-    /\ UNCHANGED <<list, page, nav, seen, told, newer, spent, last>>
+    /\ spent' = (spent /\ shown = page)
+    /\ UNCHANGED <<list, page, nav, seen, told, newer, last>>
+
+\* The server sends the tab on to an address Maglev refuses: another app, a magnet link, a listed address. The page that
+\* was there stays. WebView reports the end under the refused address, not the one Maglev expects, so that report is lost
+\* and Maglev has to take the navigation back as it refuses.
+RedirectRefused ==
+    /\ nav # None
+    /\ nav' = None /\ going' = (IF DESIGN = "refusalUnsaid" THEN going ELSE None)
+    /\ UNCHANGED <<list, page, seen, told, newer, report, shown, spent, last>>
 
 YouStop ==
     /\ nav # None
     /\ nav' = None /\ report' = FALSE /\ going' = None /\ shown' = page
-    /\ UNCHANGED <<list, page, seen, told, newer, spent, last>>
+    /\ spent' = (spent /\ shown = page)
+    /\ UNCHANGED <<list, page, seen, told, newer, last>>
 
-\* Ten seconds after the tab was first opened early over a blocked page.
+\* The tab was open early over the site shown for ten seconds in all. Only that time counts, not the time between.
 TimeUp ==
-    /\ ~spent /\ shown # None /\ shown \notin list
+    /\ ~spent /\ (IF DESIGN = "clockRunsOn" THEN clock ELSE Early)
     /\ spent' = TRUE
     /\ UNCHANGED <<list, page, nav, seen, told, newer, report, shown, going, last>>
 
-Next ==
-    \/ \E s \in Sites : YouSwitch(s) \/ Begin(s) \/ PageMoves(s)
-    \/ PageComes \/ PageStart \/ NoPage \/ NoPageReport \/ YouStop \/ TimeUp
+\* Joined to every action, after it.
+History ==
+    /\ clock' = (shown' = shown /\ (clock \/ Early))
+    /\ waited' = (shown' = shown /\ (waited \/ (Early /\ ~spent /\ spent')))
 
-Spec == Init /\ [][Next]_vars /\ WF_vars(PageStart) /\ WF_vars(NoPageReport) /\ WF_vars(TimeUp)
+Step ==
+    \/ \E s \in Sites : YouSwitch(s) \/ Begin(s) \/ PageMoves(s)
+    \/ PageComes \/ PageStart \/ NoPage \/ NoPageReport \/ RedirectRefused \/ YouStop \/ TimeUp
+Next == Step /\ History
+
+Spec ==
+    /\ Init /\ [][Next]_vars
+    /\ WF_vars(PageStart /\ History) /\ WF_vars(NoPageReport /\ History) /\ WF_vars(TimeUp /\ History)
 
 TypeOK ==
     /\ list \subseteq Sites /\ {page, nav, shown, going} \subseteq Any
-    /\ {seen, told, newer, report, spent} \subseteq BOOLEAN
-    /\ last \in [site : Any, seen : BOOLEAN, open : BOOLEAN, allowed : BOOLEAN, spent : BOOLEAN]
+    /\ {seen, told, newer, report, spent, clock, waited} \subseteq BOOLEAN
+    /\ last \in [site : Any, seen : BOOLEAN, open : BOOLEAN, allowed : BOOLEAN, waited : BOOLEAN]
 
 SettledPageKeepsItsRule == (told /\ nav = None /\ ~report) => (Open <=> page \in list)
 BlockedPageStartsBlocked == (last.seen /\ ~last.allowed) => ~last.open
-AllowedPageStartsAllowed == (last.seen /\ last.allowed /\ ~last.spent) => last.open
+AllowedPageStartsAllowed == (last.seen /\ last.allowed /\ ~last.waited) => last.open
 OpenOverBlocked == Open /\ page # None /\ page \notin list
 LeavingEnds == OpenOverBlocked ~> ~OpenOverBlocked
 ====
