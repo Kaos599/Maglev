@@ -76,6 +76,10 @@ internal class PasswordVault(
     fun list(): List<Entry> = read { d, lost -> d.rows.map { entry(it, lost) } }
     fun never(): List<String> = read { d, _ -> d.never }
     fun entry(id: String): Entry = read { d, lost -> entry(row(d, id), lost) }
+
+    /** False when the password is lost, and when its key may open nothing any more. */
+    fun opens(id: String): Boolean = read { d, lost -> lost.opens(row(d, id).current) }
+
     fun find(account: Account): Entry? = read { d, lost -> row(d, account)?.let { entry(it, lost) } }
 
     /** Every sign-in saved for the site of [origin], also those of its small boxes. */

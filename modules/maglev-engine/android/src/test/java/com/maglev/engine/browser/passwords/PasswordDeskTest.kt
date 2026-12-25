@@ -564,6 +564,24 @@ class PasswordDeskTest {
         assertEquals("once more for the key that still asks, and no more after that", 2, asks)
     }
 
+    /** Else the only way to type it again would be to delete the entry first. */
+    @Test fun editOpensWithAnEmptyBoxWhenTheKeyMayOpenNothing() = run {
+        val id = saved()
+        val key = crypto.states.keys.single()
+        crypto.alwaysAsks += key
+        assertEquals("a key that surely works", PwCode.USE_PIN, code { desk.editBegin(id) })
+        crypto.fromOldAndroid += key
+        val edit = desk.editBegin(id)
+        assertEquals("anna", edit["username"])
+        assertNull(edit["password"])
+        desk.editSave(edit["ticket"] as String, "anna", Secret("one"))
+        assertEquals("one", desk.show(id)["password"])
+        crypto.states[crypto.states.keys.single()] = KeyState.UNKNOWN
+        assertNull(desk.editBegin(id)["password"])
+        during = { fail(PwCode.UNLOCK_CANCELLED) }
+        assertEquals("not without the unlock", PwCode.UNLOCK_CANCELLED, code { desk.editBegin(id) })
+    }
+
     @Test fun oneEditTicketIsOneSave() = run {
         val id = saved()
         val ticket = desk.editBegin(id)["ticket"] as String

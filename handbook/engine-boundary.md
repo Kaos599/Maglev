@@ -561,7 +561,7 @@ A screen keeps such a value in component state only, drops it when it closes, an
 | `passwordAdd({address, username, password})` | No | `{id}`. An address with no scheme is taken as https. An empty name is allowed. `PW_EXISTS` carries `details.id`. |
 | `passwordShow(id)` | Every time | `{password}` |
 | `passwordCopy(id)` | Every time | `{}`. Kotlin writes the clipboard with the "sensitive" mark. No promise that it is cleared later. |
-| `passwordEditBegin(id)` | Every time | `{ticket, username, password}`. `password` is null for a lost one. The ticket is good for this entry and one save. |
+| `passwordEditBegin(id)` | Every time | `{ticket, username, password}`. `password` is null for a lost one, and for one that doesn't open and whose key may never open it. An empty box keeps what is saved, and a password typed there is saved with a new key. The ticket is good for this entry and one save. |
 | `passwordEditSave(ticket, {username, password})` | The ticket is the unlock for 5 minutes. Later it asks again | `{}`. `password` null keeps the saved one. The old password becomes the previous one. The address can't be changed: that would send a password to another site. `PW_EXISTS` when another entry of the same site and area has that name; the ticket stays good. |
 | `passwordEditDrop(ticket)` | No | `{}`. The edit page closed. |
 | `passwordRestorePrevious(id)` | Every time | `{}`. Puts the previous password back; the current one is kept as a previous one, so a second tap goes on to the next and none is lost. |

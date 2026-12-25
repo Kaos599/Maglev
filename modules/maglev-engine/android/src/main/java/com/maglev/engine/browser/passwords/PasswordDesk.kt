@@ -110,9 +110,16 @@ internal class PasswordDesk(
 
     suspend fun copy(id: String, clip: suspend (Secret) -> Unit) = clip(openEach(id, UnlockFor.COPY).password)
 
+    /** No password when it is lost, and none when it doesn't open and its key may never open it: the person can type it again. */
     suspend fun editBegin(id: String): Map<String, Any?> {
         val entry = withContext(io) { vault.entry(id) }
-        val password = if (entry.lost) { unlockEach(UnlockFor.EDIT); null } else openEach(id, UnlockFor.EDIT).password.text()
+        unlockEach(UnlockFor.EDIT)
+        val password = if (entry.lost) null else try {
+            opening { vault.open(id) }.password.text()
+        } catch (e: PasswordException) {
+            if (withContext(io) { vault.opens(id) }) throw e
+            null
+        }
         val e = synchronized(this) { Editing("e_${++tickets}", id, clock() + UnlockSession.LENGTH_MS) }.also { editing = it }
         return mapOf("ticket" to e.ticket, "username" to entry.username, "password" to password)
     }
