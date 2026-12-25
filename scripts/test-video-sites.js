@@ -654,7 +654,17 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     const RS = await import('../utils/readerSites.ts');
     const { READER_SITES } = await import('../constants/readerSites.generated.ts');
     check('the reader site list is generated from constants/readerSites.json', read('constants/readerSites.generated.ts') === require('./gen-video-hosts.js').renderSites());
-    check('the reader site list holds plain host names, once each', READER_SITES.length > 800 && new Set(READER_SITES).size === READER_SITES.length && READER_SITES.every((x) => /^[a-z0-9.-]+\.[a-z0-9-]+$/.test(x)));
+    check('the reader site list holds plain host names, once each', READER_SITES.length > 800 && new Set(READER_SITES).size === READER_SITES.length && READER_SITES.every((x) => /^(?:\*\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z0-9-]+$/.test(x) && !/^(?:\*\.)?www\./.test(x)));
+    {
+      // A host is left out when it, or a domain above it, is in the file of hashes.
+      const out = new Set(JSON.parse(read('scripts/fixtures/video-sites/left-out-sites.json')).sha256);
+      const sha = (x) => require('crypto').createHash('sha256').update(x).digest('hex');
+      const isOut = (h) => h.toLowerCase().replace(/^\*\./, '').split('.').some((_, i, all) => out.has(sha(all.slice(i).join('.'))));
+      check('the hashes of left out sites catch a host and any host under it', out.size > 40 && isOut('mail.google.com') && isOut('*.any.Mail.Google.com') && !isOut('google.com'));
+      const listed = [...READER_SITES, ...JSON.parse(read('constants/videoHosts.json')).hosts.flatMap((x) => [x.host, ...(x.also ?? [])])];
+      const shipped = listed.filter(isOut);
+      check('no site that is left out is in the reader site list or the video host list', listed.length > READER_SITES.length && shipped.length === 0, shipped.join(' '));
+    }
     for (const row of JSON.parse(read('scripts/fixtures/video-sites/file-check.json'))) {
       const { ok, code, http_status: httpStatus, content_type: contentType } = row.answer;
       const may = RS.mayBeReaderPage(row.url), then = RS.afterCheck({ ok, code, httpStatus, contentType }, may);

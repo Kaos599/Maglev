@@ -1,6 +1,7 @@
 package com.maglev.engine.videosites
 
 import java.io.File
+import java.security.MessageDigest
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -25,6 +26,20 @@ class ReaderSitesTest {
             assertEquals("$url may be a page", row.getBoolean("mayBePage"), may)
             assertEquals("$url $answer", row.getString("then").uppercase(), ReaderSites.afterCheck(probe, may).name)
         }
+    }
+
+    /** The file holds SHA-256 hashes: a host is left out when it, or a domain above it, is among them. */
+    @Test fun noSiteThatIsLeftOutIsInTheList() {
+        val arr = JSONObject(File("../../../scripts/fixtures/video-sites/left-out-sites.json").readText()).getJSONArray("sha256")
+        val out = (0 until arr.length()).mapTo(HashSet()) { arr.getString(it) }
+        fun sha(text: String) = MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
+        fun isOut(host: String): Boolean {
+            val labels = host.removePrefix("*.").split('.')
+            return labels.indices.any { sha(labels.drop(it).joinToString(".")) in out }
+        }
+        assertTrue(out.size > 40)
+        assertTrue(isOut("mail.google.com") && isOut("*.any.mail.google.com") && !isOut("google.com"))
+        assertEquals(emptyList<String>(), (sites + hosts.map { it.host }).filter { isOut(it) })
     }
 
     @Test fun anUnreadableListKnowsNoSite() {

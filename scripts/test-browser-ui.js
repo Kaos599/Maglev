@@ -323,15 +323,15 @@ async function main() {
     const FOUND = { ok: true, json: pageOf }, NONE = { ok: false, code: 'SITE_NO_VIDEO' }, LOGIN = { ok: false, code: 'SITE_NEEDS_LOGIN', details: { site: 'lego.com' } };
     const http = (httpStatus) => ({ ok: false, code: 'HTTP_STATUS', httpStatus }), DEAD = { ok: false, code: 'NETWORK' };
     const FILE = { ok: true, name: 'a.mp4', contentType: 'video/mp4' }, DATA = { ok: true, name: 'episode', contentType: 'application/json' };
-    for (const [what, answer] of [['an error', http(404)], ['no connection', DEAD], ['JSON', DATA]]) {
+    for (const [what, answer] of [['an error', http(500)], ['no connection', DEAD], ['JSON', DATA]]) {
       const r = await run(lego, { check: [500, answer], read: [2000, FOUND] });
       check(`Add a link reads a known site's page after ${what}`, r.reads === 1 && r.end === 'ready' && !!r.site && !r.probe, JSON.stringify(r.phases));
     }
-    let r = await run(lego, { check: [500, http(404)], read: [2000, NONE] });
-    check('the check\'s own error is shown when the page holds nothing', r.reads === 1 && r.end === 'error' && r.error?.body === shared.probeErrorView('HTTP_STATUS', undefined, 404, 'add', lego).body);
+    let r = await run(lego, { check: [500, http(500)], read: [2000, NONE] });
+    check('the check\'s own error is shown when the page holds nothing', r.reads === 1 && r.end === 'error' && r.error?.body === shared.probeErrorView('HTTP_STATUS', undefined, 500, 'add', lego).body);
     r = await run(lego, { check: [500, DATA], read: [2000, NONE] });
     check('JSON is still offered as a file when the page holds nothing', r.reads === 1 && r.end === 'ready' && r.probe?.name === 'episode');
-    r = await run(lego, { check: [500, http(404)], read: [2000, LOGIN] });
+    r = await run(lego, { check: [500, http(500)], read: [2000, LOGIN] });
     check('a sign-in the read ran into is shown, not the check\'s error', r.siteCode === 'SITE_NEEDS_LOGIN' && r.end === 'error');
     r = await run(lego, { check: [500, FILE], read: [2000, FOUND] });
     check('a real file on a known site is not read as a page', r.reads === 0 && r.probe?.name === 'a.mp4');
@@ -349,7 +349,7 @@ async function main() {
     }
     r = await run(lego, { check: [500, { ok: false, code: 'AUTH_REQUIRED', httpStatus: 401 }], read: [2000, FOUND] });
     check('a sign-in asked for by the server is never read around', r.reads === 0 && r.end === 'error');
-    for (const answer of [http(404), DEAD]) {
+    for (const answer of [http(500), DEAD]) {
       r = await run(unknown, { check: [500, answer], read: [2000, FOUND] });
       check('a link of no known site keeps its error at once', r.reads === 0 && r.end === 'error');
     }
