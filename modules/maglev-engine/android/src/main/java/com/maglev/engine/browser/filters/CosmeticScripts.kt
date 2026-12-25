@@ -24,7 +24,7 @@ object CosmeticScripts {
     /**
      * The hider. `host` is `{ask(kind, payload, cb), sheet(cssText)}`; `r` is the answer for the frame:
      * `{css, procedural, exceptions, generichide}`. `ask("ids", {classes, ids, exceptions}, cb)` calls `cb(selectors)`, or `cb(null)`
-     * when the tab has used its allowance for such questions (model: specs/filter-lists/HiderQuestions.tla).
+     * when the allowance for such questions is used up (model: specs/filter-lists/HiderQuestions.tla).
      */
     private const val HIDER_BODY = """
   function Hider(host, r) {
@@ -60,7 +60,7 @@ object CosmeticScripts {
       if (newC.length || newI.length) later();
     }
     function later() { if (!gTimer) gTimer = setTimeout(flush, 300); }
-    // All frames of a tab share the allowance, so one that asks late can find it used up. Its names go back in line, and it
+    // The frames in a page share an allowance, so one that asks late can find it used up. Its names go back in line, and it
     // asks nothing at all until the ten seconds the allowance is for are over. Every name gets its turn that way, and a
     // page that makes names without end is refused once in that time, not at every pass.
     var AGAIN = 11000, resting = false;

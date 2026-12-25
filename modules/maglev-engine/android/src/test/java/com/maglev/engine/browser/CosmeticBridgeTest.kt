@@ -141,6 +141,20 @@ class CosmeticBridgeTest {
         assertEquals(CosmeticBridge.MAX_ID_CALLS + 1, reads)
     }
 
+    // Dozens of ad frames ask at once. The page's own new ads must not wait for them, and its questions have an end too.
+    @Test fun framesCannotSpendThePagesOwnClassAndIdQuestions() {
+        var reads = 0
+        val bridge = CosmeticBridge(page = {
+            reads++
+            BridgePage("shop.example", "https", privatePage = false) { false }
+        })
+        for (top in listOf(false, true)) {
+            reads = 0
+            repeat(CosmeticBridge.MAX_ID_CALLS + 5) { bridge.answerIds("[]", "[]", "[]", fromWorld = true, top = top) }
+            assertEquals(CosmeticBridge.MAX_ID_CALLS, reads)
+        }
+    }
+
     // An empty answer means that no list hides these names. A question past the allowance must not look like one, or the hider
     // of a frame that came late would take its ads for page content.
     @Test fun aQuestionPastTheAllowanceIsToBeAskedAgain() {

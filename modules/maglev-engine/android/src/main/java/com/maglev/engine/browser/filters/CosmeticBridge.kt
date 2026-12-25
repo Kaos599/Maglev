@@ -55,6 +55,7 @@ class CosmeticBridge(
     private val budget = HostBudget(MAX_HOSTS, MAX_URL_CALLS, WINDOW_MS)
     private val idCalls = Window(MAX_ID_CALLS, WINDOW_MS)
     private val worldIdCalls = Window(MAX_ID_CALLS, WINDOW_MS)
+    private val topIdCalls = Window(MAX_ID_CALLS, WINDOW_MS)
     private val caches = ReplyCaches()
 
     /**
@@ -207,13 +208,15 @@ class CosmeticBridge(
 
     /**
      * [fromWorld]: the isolated world asks. It has an allowance of its own: a page that spent a shared one could hold back the
-     * hiding for as long as it likes. All frames of the tab share it, so past it the answer is [ASK_AGAIN] and nothing is looked
-     * up; the hider then waits for a new window (specs/filter-lists/HiderQuestions.tla).
+     * hiding for as long as it likes. The [top] frame there has one more to itself, so its ad frames can't hold it back
+     * either; all others share theirs. Past it the answer is [ASK_AGAIN] and nothing is looked up; the hider then waits for a
+     * new window (specs/filter-lists/HiderQuestions.tla).
      */
-    internal fun answerIds(classes: String?, ids: String?, exceptions: String?, fromWorld: Boolean): String {
+    internal fun answerIds(classes: String?, ids: String?, exceptions: String?, fromWorld: Boolean, top: Boolean = false): String {
         if (classes == null || ids == null || exceptions == null) return EMPTY
         if (classes.length > MAX_ARG_CHARS || ids.length > MAX_ARG_CHARS || exceptions.length > MAX_ARG_CHARS) return EMPTY
-        if (!(if (fromWorld) worldIdCalls else idCalls).take()) return ASK_AGAIN
+        val calls = if (!fromWorld) idCalls else if (top) topIdCalls else worldIdCalls
+        if (!calls.take()) return ASK_AGAIN
         // The hider only exists on a page that got a non-empty answer, but a page can call this directly.
         val asker = page()
         if (asker.host == null || !asker.blocking(asker.host)) return EMPTY
@@ -249,7 +252,7 @@ class CosmeticBridge(
             }
             "ids" -> {
                 val a = JSONObject(
-                    answerIds(m.optJSONArray("classes")?.toString(), m.optJSONArray("ids")?.toString(), m.optJSONArray("exceptions")?.toString(), fromWorld = true),
+                    answerIds(m.optJSONArray("classes")?.toString(), m.optJSONArray("ids")?.toString(), m.optJSONArray("exceptions")?.toString(), fromWorld = true, top = isMainFrame),
                 )
                 reply.postMessage(a.put("t", "ids").put("n", m.optInt("n")).toString())
             }

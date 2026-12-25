@@ -759,6 +759,8 @@ check('bridge methods are capped per host and ignore a caller-supplied page', ()
   assert(/answerUrl\(m\.optString\("url"\), isMainFrame, LookupBucket\.WORLD\)\s*reply\.postMessage\(worldReply\(a, startScriptActive, m\.optBoolean\("borrowed"\)\)/.test(bridge), 'the isolated world has an allowance no page can spend');
   // A page that spent this could hold back the hiding for as long as it likes.
   assert(/fun hiddenIds\([^)]*\): String = answerIds\(classes, ids, exceptions, fromWorld = false\)/.test(bridge) && /"ids" -> \{[\s\S]{0,300}?fromWorld = true/.test(bridge), 'the isolated world\'s class and id questions are not counted with the page\'s');
+  // The page and its ad frames sharing one, a page full of ads could keep its own new ones on screen.
+  assert(/"ids" -> \{[\s\S]{0,300}?fromWorld = true, top = isMainFrame\)/.test(bridge), 'WebView says which class and id questions are the page\'s own');
   // Any frame can say it is the top one and name any site: believed, the answer would tell whether that site is in Allowed sites.
   // Whom to believe is BridgePage.topHost, run by CosmeticBridgeTest.
   assert(/val own = if \(bucket == LookupBucket\.WORLD\) uri\.host else asker\.topHost\(uri\.host\)\s*val on = isOn\(asker, top, own\)/.test(bridge), 'only the isolated world, where WebView names the top frame, is taken at its word');
