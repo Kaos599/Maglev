@@ -327,6 +327,16 @@ class Node:
         return False
 
 
+# "Files, 3 found" up to Maglev 1.7, "Found, 3 files, 1 downloading" after it.
+FILES_BUTTON = re.compile(r'^(?:Files, (\d+) found|Found, (?:no|(\d+)) files?\b)')
+
+
+def files_in(label):
+    """The number of files the button's label says, or None for another label."""
+    m = FILES_BUTTON.search(label)
+    return m and int(m[1] or m[2] or 0)
+
+
 class Phone:
     def __init__(self, out, adb='adb'):
         self.out, self.adb_path = out, adb
@@ -766,10 +776,11 @@ class Phone:
     def share(self, url):
         self.sh('am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT %s -n %s' % (shlex.quote(url), MAIN))
 
-    def open_page(self, url, files):
-        """Opens a page in Maglev's browser and waits until that page's Files list has found this many."""
+    def open_page(self, url, files, route='/browse'):
+        """Opens a page in Maglev's browser and waits until that page's Files list has found this many. route: /browser is
+        the browser on top of the tabs, for when its own tab is hidden."""
         self.ids += 1
-        self.action('open', {'route': '/browse', 'params': {'url': url, 'open': 'lane%d' % self.ids}}, must=False)
+        self.action('open', {'route': route, 'params': {'url': url, 'open': 'lane%d' % self.ids}}, must=False)
 
         def loaded():
             # The button of the page before can still be on screen, so the dump has to name this page.
@@ -778,9 +789,10 @@ class Phone:
         self.wait(loaded, 60, 'page with %d files' % files)
 
     def files_button(self):
-        """The label of the button that opens the Files list. A page with a playing video can keep uiautomator from
-        reading the screen; then the label comes from the app's own list of buttons."""
-        label = re.compile(r'^Files, \d+ found')
+        """The label of the button that opens the list of files, which was called Files and is Found since 1.8. A page with
+        a playing video can keep uiautomator from reading the screen; then the label comes from the app's own list of
+        buttons."""
+        label = FILES_BUTTON
 
         def look():
             node = self.find(label)
@@ -939,6 +951,23 @@ def first_run(run):
     p.see('Get started', 120)
     run.check(True, 'the first screen shows', 'cold start %s ms' % ms)
     pid = p.pid()
+    walk_setup(run, False)
+    p.shot('transfers after setup')
+    run.check(p.pid() == pid, 'one process from the first screen to Transfers', '%s, then %s' % (pid, p.pid()))
+    p.sh('am force-stop ' + PKG)
+    p.launch()
+    first = p.see(re.compile('^(Get started|Transfers)$'), 90)
+    p.shot('second start')
+    run.check(first.matches('Transfers'), 'the second start goes straight to Transfers')
+    up = p.wait(lambda: ((p.state() or {}).get('transfers') or {}).get('engine') == 'up', 60, 'running engine in the state dump')
+    run.check(up, 'the engine runs')
+    run.part('reminders left alone', reminders_after_setup, False)
+    run.part('reminders turned on', setup_with_reminders)
+
+
+def walk_setup(run, remind):
+    """Every page of first-run setup, from Get started to Transfers. remind: whether reminders are turned on there."""
+    p = run.phone
     p.see('Download almost any link')
     p.tap('Get started')
     if p.api >= 33:
@@ -954,17 +983,37 @@ def first_run(run):
     p.see('Download on mobile data?')
     p.tap('Continue')
     p.see('Want occasional reminders?')
-    p.tap('Keep off')
+    # Two buttons until 1.8, then a switch that starts off, above Continue.
+    how = p.see(re.compile('^(Keep off|Occasional reminders)$'))
+    if how.matches('Keep off'):
+        p.tap('Turn on reminders' if remind else 'Keep off')
+    else:
+        switch = p.wait(lambda: switch_now(p, 'Occasional reminders'), 20, 'switch for reminders')
+        run.check(not switch.checked, 'setup: the reminders switch is off at first')
+        if remind:
+            turn(p, 'Occasional reminders', True)
+        p.shot('reminders ' + ('on' if remind else 'untouched'))
+        p.tap('Continue')
     p.see('Transfers', 40)
-    p.shot('transfers after setup')
-    run.check(p.pid() == pid, 'one process from the first screen to Transfers', '%s, then %s' % (pid, p.pid()))
+
+
+def reminders_after_setup(run, on):
+    """What setup saved, as Settings says it after a restart."""
+    p = run.phone
     p.sh('am force-stop ' + PKG)
+    p.ready()
+    p.action('open', {'route': '/settings/notifications'}, must=False)
+    run.check(the_switch(p, 'Reminders').checked == on, 'after setup %s reminders are %s' % (('with the switch turned on', 'on') if on else ('with Continue alone', 'off')))
+    p.shot('reminders in Settings')
+
+
+def setup_with_reminders(run):
+    p = run.phone
+    p.sh('pm clear ' + PKG)
     p.launch()
-    first = p.see(re.compile('^(Get started|Transfers)$'), 90)
-    p.shot('second start')
-    run.check(first.matches('Transfers'), 'the second start goes straight to Transfers')
-    up = p.wait(lambda: ((p.state() or {}).get('transfers') or {}).get('engine') == 'up', 60, 'running engine in the state dump')
-    run.check(up, 'the engine runs')
+    p.see('Get started', 120)
+    walk_setup(run, True)
+    reminders_after_setup(run, True)
 
 
 def pause_kill_resume(run):
@@ -1055,9 +1104,9 @@ def start_over_with_new_link(run, turn, seconds):
     p.tap(re.compile(r'^Link, .*Change the link\.$'))
     p.type_into('Paste a new link to the same file', s.url(new))
     p.sh('input keyevent KEYCODE_ENTER')
-    p.see('Start over with this link', 40)
+    over = p.see(re.compile('^Start over( with this link)?$'), 40)  # the short one since 1.8
     started = time.time()
-    p.tap('Start over with this link')
+    p.tap(over.text or over.desc)
     pause_after_start_over(run, new, download_id, started, seconds)
     d = p.wait_row(lambda d: d['state'] == 'finished', 90, 'finished ' + new.name, id=download_id)
     run.check_file(new, d['name'])
@@ -2404,12 +2453,12 @@ def open_by_name(run, page, count):
 
     def all_found():
         label[0] = p.files_button()
-        return re.match(r'Files, %d found' % count, label[0])
+        return files_in(label[0]) == count
     try:
         p.wait(all_found, 60, 'Files button that says %d' % count)
     except Failed as e:
         raise Failed('%s; it says %r' % (e, label[0]))
-    run.check(True, 'the Files button says %d found' % count, label[0])
+    run.check(True, 'the button says %d found' % count, label[0])
     p.tap(label[0])
 
 
@@ -3258,14 +3307,399 @@ def second_restart(run, had):
     picture(run, 'r-7-second-start', 'Transfers after the second start')
 
 
+
+# ---- the Found button, since 1.8
+
+# What the sign of the button is drawn in, on the OLED theme with the lime accent (constants/theme.ts).
+SIGN_COLOURS = {'failed': (0xFF, 0x4D, 0x79), 'downloading': (0x00, 0xE5, 0xFF), 'waiting': (0x8B, 0x94, 0x9E), 'finished': (0xCC, 0xFF, 0x00),
+                'found': (0xF3, 0xF4, 0xF6), 'none': (0x9C, 0xA3, 0xAF)}
+
+
+def dots(data, box, colour, step=1):
+    """The points of this colour in a part of a raw screencap, as (x, y)."""
+    width, height = struct.unpack('<II', data[:8]) if len(data) > 16 else (0, 0)
+    head = len(data) - width * height * 4
+    if head not in (12, 16):
+        raise Failed('no picture of the screen: %d bytes for %d by %d' % (len(data), width, height))
+    left, top, right, low = max(int(box[0]), 0), max(int(box[1]), 0), min(int(box[2]), width), min(int(box[3]), height)
+    got = []
+    for y in range(top, low, step):
+        row = data[head + (y * width + left) * 4:head + (y * width + right) * 4]
+        got += [(left + x, y) for x in range(0, right - left, step) if all(abs(row[x * 4 + i] - colour[i]) <= 5 for i in range(3))]
+    return got
+
+
+def dp_of(p):
+    return int(re.findall(r'(\d+)', p.sh('wm density'))[-1]) / 160
+
+
+def raw_screen(p):
+    return p.adb('exec-out', 'screencap')
+
+
+def sign_in(data, box, dp):
+    """The sign on the button by its colour. The number's tag ends 13 dp down, above every sign, and the line starts 41 dp down."""
+    face = (box[0] + 4 * dp, box[1] + 14 * dp, box[2] - 4 * dp, box[1] + 38 * dp)
+    count = {name: len(dots(data, face, colour, 2)) for name, colour in SIGN_COLOURS.items()}
+    best = max(count, key=count.get)
+    return best if count[best] >= 8 else 'no sign: %s' % count
+
+
+def line_in(data, box, dp):
+    """How much of the line at the foot of the button is filled, 0 to 1. The line is 3 dp high and 4 dp above the edge."""
+    left, right, y = box[0] + 8 * dp, box[2] - 8 * dp, int(box[3] - 5.5 * dp)
+    return len(dots(data, (left, y, right, y + 1), SIGN_COLOURS['downloading'])) / (right - left)
+
+
+def found_says(run, rule, words, sign, seconds=60, box=None):
+    """Waits until the button's spoken label has these words after Found and it shows this sign. Gives its box, or None.
+    box: where it was. Android 8 can't read a screen that changes all the time; then the sign alone decides, and a note says so."""
+    p, dp, last, read = run.phone, dp_of(run.phone), ['no button', ''], [False]
+
+    def look():
+        nodes = p.nodes()
+        if nodes is None:
+            return None
+        read[0] = True
+        node = p.find(FILES_BUTTON, nodes)
+        if not node:
+            return None
+        last[:] = node.desc or node.text, sign_in(raw_screen(p), node.box, dp)
+        return node.box if re.search('^Found, %s$' % words, last[0]) and last[1] == sign else None
+    try:
+        got = p.wait(look, seconds, 'that')
+    except Failed:
+        got = None
+        if box and not read[0]:
+            last[:] = 'nothing, the screen could not be read', sign_in(raw_screen(p), box, dp)
+            got = box if last[1] == sign else None
+            run.note('%s: only its sign was checked, the screen could not be read' % rule)
+    run.check(got, rule, 'it says %r with the sign %r' % tuple(last))
+    return got
+
+
+def clean_start(p):
+    """A newly started Maglev with nothing under way, on the theme the colours are known of. It asks Maglev and not the
+    screen where it is, since a download of the part before can still run."""
+    p.sh('am force-stop ' + PKG)
+    p.launch()
+    if 'onboarding' in where_it_opened(p, 120):
+        p.ready()
+    for row in p.rows():
+        if row.get('state') != 'finished':
+            p.action('transfer', {'id': row['id'], 'op': 'remove'}, must=False)
+    for key, value in {'appearance.mode': 'oled', 'appearance.accent': 'lime', 'bandwidth.maxActiveDownloads': 5, 'browser.filesSort': 'name',
+                       'browser.nameFilesAfterPage': False, 'browser.hideSmallFiles': False}.items():
+        p.action('set_setting', {'key': key, 'value': value})
+
+
+def found_page(run, name, served, route='/browse'):
+    """A page with links to these files, in a newly started Maglev."""
+    link_page(run.server, '/%s.html' % name, served)
+    clean_start(run.phone)
+    if route == '/browser':
+        run.phone.action('set_setting', {'key': 'tabs.browser', 'value': False})
+    run.phone.open_page(run.server.base + '/%s.html' % name, min(len(served), 100), route)
+
+
+def lane_files(run, name, count, size=40 * MB, rate=100 * KB):
+    """Slow enough that one percent takes four seconds: Android reads a screen only once it stood still for a second."""
+    return [run.server.add('lane-s-%s-%03d.zip' % (name, n), size, rate=rate, kind='application/zip') for n in range(1, count + 1)]
+
+
+def start_found(run, f):
+    """Starts one file of the page in front from its list, and waits for its first bytes."""
+    p = run.phone
+    p.tap(p.files_button())
+    p.tap(re.compile('^%s, ' % re.escape(f.name)))
+    p.tap('Start', 60)
+    return run.sent(f, 200 * KB, 60)
+
+
+def stop_it(f):
+    """The site refuses the file from now on, also to the connection that is open."""
+    f.status = 403
+    f.cut()
+
+
+def found_button(run):
+    """The Found button: number, line, pause, check, warning, Remove, all images, both sides, large text, no Browser tab"""
+    p = run.phone
+    if not p.build_says(' paused or waiting'):
+        raise Skipped('this build has no Found button')
+    p.sh('settings put secure accessibility_interactive_ui_timeout_ms 30000')
+    try:
+        for name, work in (('number', found_number), ('line, pause and check mark', found_line), ('warning for one file', found_warning), ('warning in a batch', found_batch),
+                           ('Remove and Undo', found_remove), ('download removed and back', found_removed_download), ('all images', found_all_images),
+                           ('both sides', found_both_sides), ('largest text', found_large_text), ('Browser tab hidden', found_without_the_tab)):
+            run.part('Found button, ' + name, work)
+    finally:
+        p.sh('settings delete secure accessibility_interactive_ui_timeout_ms')
+        p.sh('settings put system font_scale 1.0')
+        p.sh('am force-stop ' + PKG)
+
+
+def check_tag(run, what, box, shown, scale=1):
+    """The number's tag over the top right corner: there or not, and whole on the screen. Gives its width."""
+    p, dp = run.phone, dp_of(run.phone)
+    data = raw_screen(p)
+    width = struct.unpack('<I', data[:4])[0]
+    tag = dots(data, (box[0] - 9 * dp, box[1] - 22 * dp * scale, width, box[1] + 13 * dp + 1), SIGN_COLOURS['finished'])
+    if not shown:
+        run.check(not tag, '%s: there is no number' % what, '%d points in the accent colour' % len(tag))
+        return None
+    if not run.check(len(tag) > 100, '%s: there is a number in the corner' % what, '%d points in the accent colour' % len(tag)):
+        return None
+    left, right = min(x for x, _ in tag), max(x for x, _ in tag)
+    run.check(right < width - 1, '%s: the number is whole on the screen' % what, 'from %d to %d of %d' % (left, right, width))
+    return right - left
+
+
+def found_number(run):
+    p, wide = run.phone, {}
+    for count, words, sign in ((0, 'no files', 'none'), (3, '3 files', 'found'), (120, '120 files', 'found')):
+        found_page(run, 'lane-s-number-%d' % count, lane_files(run, 'n%d' % count, count, size=4 * KB, rate=0))
+        box = found_says(run, '%s: the button says so and has its sign' % words, words, sign)
+        picture(run, 's-number-%d' % count, 'the Found button of a page with %s%s' % (words, ': it has to read 99+' if count > 99 else ''))
+        if not box:
+            continue
+        dp = dp_of(p)
+        run.check(all(abs(n / dp - 48) <= 1 for n in (box[2] - box[0], box[3] - box[1])), '%s: the button is 48 dp wide and high' % words, box)
+        loose = [n.text for n in p.nodes() or [] if re.fullmatch(r'\d+\+?', n.text) and n.box[0] >= box[0] - 9 * dp and n.box[3] <= box[3] + 2]
+        run.check(not loose, '%s: a screen reader hears no loose number' % words, loose)
+        wide[count] = check_tag(run, words, box, count > 0)
+    if wide.get(3) and wide.get(120):
+        run.check(wide[120] > wide[3], 'the number of 120 files is wider than that of 3', wide)
+
+
+def found_line(run):
+    p = run.phone
+    files = lane_files(run, 'line', 3)
+    f = files[0]
+    found_page(run, 'lane-s-line', files)
+    at = found_says(run, 'before a download the button only counts', '3 files', 'found')
+    row = start_found(run, f)
+    box = found_says(run, 'one download: the button says it and turns cyan', '3 files, 1 downloading', 'downloading', 120, at)
+    if not box:
+        raise Failed('without a running download there is no line to look at')
+    dp = dp_of(p)
+    first = line_in(raw_screen(p), box, dp)
+    f.rate = 3 * MB
+    p.wait(lambda: f.sent_since(0) >= 20 * MB, 60, 'half of the file sent', every=0.1)
+    f.rate = 100 * KB
+    time.sleep(5)
+    second, done = line_in(raw_screen(p), box, dp), (p.row(id=row['id'])['progressBytes'] or 0) / f.size
+    picture(run, 's-line', 'the line at the foot of the Found button at about half')
+    run.check(second > first + 0.2 and abs(second - done) < 0.12, 'the line follows the download', '%.2f, then %.2f with %.2f of the file here' % (first, second, done))
+    p.action('transfer', {'id': row['id'], 'op': 'pause'})
+    box = found_says(run, 'paused: the button says it and shows the pause sign', '3 files, 1 paused or waiting', 'waiting') or box
+    run.check(line_in(raw_screen(p), box, dp) == 0, 'paused: the line is gone')
+    picture(run, 's-paused', 'the Found button with a paused download')
+    f.rate = 12 * MB
+    p.action('transfer', {'id': row['id'], 'op': 'resume'})
+    seen, _ = watch_for_check(run, box, 60, 's-check')
+    run.check(seen and 2 <= seen[-1] - seen[0] <= 9, 'finished: a check mark shows for about four seconds', 'from %.1f to %.1f s' % (seen[0], seen[-1]) if seen else 'never seen')
+    found_says(run, 'after the check mark the button is as before', '3 files', 'found')
+    p.wait_row(lambda d: d['state'] == 'finished', 30, 'finished ' + f.name, id=row['id'])
+    run.check_file(f)
+
+
+def watch_for_check(run, box, seconds, name=None):
+    """When the check mark was on the button, in seconds, and the last sign seen. Reading the screen is too slow for it, so
+    it goes by the colour in picture after picture. It stops once the mark has gone again."""
+    p, dp, seen, sign = run.phone, dp_of(run.phone), [], ''
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < seconds:
+        at, sign = time.monotonic() - t0, sign_in(raw_screen(p), box, dp)
+        if sign == 'finished':
+            seen.append(at)
+            if name and len(seen) == 1:
+                picture(run, name, 'the check mark on the Found button', settle=0)
+        elif seen:
+            break
+    return seen, sign
+
+
+def found_warning(run):
+    p = run.phone
+    files = lane_files(run, 'warn', 3)
+    found_page(run, 'lane-s-warn', files)
+    start_found(run, files[1])
+    stop_it(files[1])
+    found_says(run, 'one refused file: the button warns', '3 files, 1 failed', 'failed', 120)
+    picture(run, 's-warning', 'the warning on the Found button after the site refused a file')
+    p.tap(p.files_button())
+    p.wait(p.listed_files, 30, 'rows in Found')
+    picture(run, 's-warning-list', 'the list with the refused file')
+    p.sh('input keyevent KEYCODE_BACK')
+    found_says(run, 'once the list was opened the warning is gone', '3 files', 'found')
+
+
+def found_batch(run):
+    p = run.phone
+    files = lane_files(run, 'batch', 4)
+    found_page(run, 'lane-s-batch', files)
+    at = found_says(run, 'a batch: the button counts its files', '4 files', 'found')
+    p.tap(p.files_button())
+    select_files(p)
+    p.tap('Select all')
+    p.tap('Download (4)')
+    p.tap('Start')
+    for f in files:
+        run.sent(f, 100 * KB, 90)
+    found_says(run, 'a batch: the button counts its four downloads', '4 files, 4 downloading', 'downloading', 120, at)
+    stop_it(files[2])
+    found_says(run, 'a batch: one refused file warns while the others go on', '4 files, 1 failed, 3 downloading', 'failed', 120, at)
+    picture(run, 's-warning-batch', 'the warning while three files of the batch go on')
+
+
+def found_remove(run):
+    p = run.phone
+    files = lane_files(run, 'remove', 3, size=4 * KB, rate=0)
+    found_page(run, 'lane-s-remove', files)
+    p.tap(p.files_button())
+    p.tap('Remove %s from the list' % files[0].name)
+    undo_removal(run, 'Removed %s.' % files[0].name, 's-removed', 'the list after Remove, with Undo')
+    run.check(p.wait(lambda: len(p.listed_files()) == 3, 20, 'three rows after Undo'), 'Undo brings the row back')
+    p.sh('input keyevent KEYCODE_BACK')
+    found_says(run, 'after Undo the button counts three files again', '3 files', 'found')
+    p.tap(p.files_button())
+    p.tap('Remove %s from the list' % files[0].name)
+    p.wait(lambda: len(p.listed_files()) == 2, 20, 'two rows after Remove')
+    p.sh('input keyevent KEYCODE_BACK')
+    found_says(run, 'after Remove the button counts two files', '2 files', 'found')
+
+
+def found_removed_download(run):
+    """A finished download taken off Transfers and brought back is no news: no second check mark."""
+    p = run.phone
+    files = lane_files(run, 'back', 2, size=2 * MB, rate=0)
+    found_page(run, 'lane-s-back', files)
+    row = start_found(run, files[0])
+    p.wait_row(lambda d: d['state'] == 'finished', 60, 'finished ' + files[0].name, id=row['id'])
+    box = found_says(run, 'finished: the button is quiet again', '2 files', 'found')
+    if not box:
+        return
+    p.action('transfer', {'id': row['id'], 'op': 'remove_keep_files'})
+    p.action('undo')
+    seen, sign = watch_for_check(run, box, 6)
+    run.check(not seen, 'removed from Transfers and brought back: no second check mark', 'seen at %s, last sign %s' % (seen, sign))
+    run.check(p.row(id=row['id']), 'Undo brought the download back')
+    found_says(run, 'removed and brought back: the button stays quiet', '2 files', 'found')
+
+
+def found_all_images(run):
+    p, s = run.phone, run.server
+
+    def image(name, side):
+        data = noise_png(side, name)
+        return s.url(s.add('lane-s-%s.png' % name, len(data), data=data, kind='image/png'))
+    big, small, back = image('big', 240), [image('small-%d' % n, 48) for n in range(1, 6)], image('back', 64)
+    page = '<!doctype html><title>Lane images</title><img src="%s"><p>%s<div style="width:200px;height:90px;background-image:url(%s)"></div>' % (big, ''.join('<img src="%s"> ' % u for u in small), back)
+    clean_start(p)
+    s.pages['/lane-s-images.html'] = ('text/html', page.encode())
+    p.open_page(s.base + '/lane-s-images.html', 1)
+    found_says(run, 'at first only the large picture is counted', '1 file', 'found')
+
+    def switch(on):
+        word = 'on' if on else 'off'
+        p.tap(p.files_button())
+        p.tap(re.compile('^Sort and filter'))
+        turn(p, 'Show all images', on)
+        picture(run, 's-all-images-switch-' + word, 'Sort and filter with All images turned ' + word)
+        p.tap('Done')
+        picture(run, 's-all-images-' + word, 'the list with All images turned ' + word, settle=3)
+        p.sh('input keyevent KEYCODE_BACK')
+    switch(True)
+    found_says(run, 'All images: five small pictures and one background come too', '7 files', 'found')
+    switch(False)
+    found_says(run, 'All images off: they go again', '1 file', 'found')
+
+
+def hold_and_drag(p, start, end):
+    """Holds a finger still for a second and then moves it. A plain swipe never lifts the button."""
+    if 'motionevent' in p.sh('input 2>&1'):
+        points = [(start[0] + (end[0] - start[0]) * n // 4, start[1] + (end[1] - start[1]) * n // 4) for n in range(1, 5)]
+        p.sh('input motionevent DOWN %d %d; sleep 1; ' % start + ''.join('input motionevent MOVE %d %d; ' % at for at in points) + 'input motionevent UP %d %d' % end)
+    else:
+        p.sh('input draganddrop %d %d %d %d 5000' % (start + end))
+    p.step('hold at %s and drag to %s' % (start, end))
+    time.sleep(1)
+
+
+def found_both_sides(run):
+    p = run.phone
+    files = lane_files(run, 'side', 3, size=4 * KB, rate=0)
+    found_page(run, 'lane-s-side', files)
+    width, height = (int(n) for n in re.search(r'(\d+)x(\d+)', p.sh('wm size')).groups())
+    box = found_says(run, 'the button is there', '3 files', 'found')
+    if not box:
+        return
+    dp, right = dp_of(p), width - box[2]
+    run.check(box[0] > width // 2, 'it starts on the right', box)
+    middle, end = ((box[0] + box[2]) // 2, (box[1] + box[3]) // 2), (width // 4, height // 2)
+    p.sh('input swipe %d %d %d %d 200' % (middle + end))
+    time.sleep(1)
+    after = p.find(FILES_BUTTON)
+    run.check(after and after.box == box, 'a quick swipe over it does not move it', after and after.box)
+    hold_and_drag(p, middle, end)
+    box = found_says(run, 'held and dragged, it is still the same button', '3 files', 'found')
+    picture(run, 's-left', 'the Found button on the left side')
+    run.check(box and box[2] < width // 2 and abs(box[0] - right) <= dp + 1, 'on the left it is as far from the edge as on the right', '%s; it was %d from the right edge' % (box, right))
+    run.check(box and abs((box[1] + box[3]) // 2 - end[1]) < height // 6, 'it stays at the height it was let go', box)
+    clean_start(p)
+    p.open_page(run.server.base + '/lane-s-side.html', 3)
+    again = found_says(run, 'after a restart the button is there', '3 files', 'found')
+    run.check(again and box and max(abs(a - b) for a, b in zip(again, box)) <= 3, 'after a restart it is in the same place', '%s, then %s' % (box, again))
+    p.tap(p.files_button())
+    run.check(p.wait(lambda: len(p.listed_files()) == 3, 30, 'three rows'), 'on the left a tap opens the list')
+
+
+def found_large_text(run):
+    p = run.phone
+    p.sh('settings put system font_scale 2.0')
+    try:
+        for count in (3, 120):
+            found_page(run, 'lane-s-large-%d' % count, lane_files(run, 'large%d' % count, count, size=4 * KB, rate=0))
+            what = '200 percent text, %d files' % count
+            box = found_says(run, what + ': the button has its sign', '%d files' % count, 'found')
+            picture(run, 's-large-text-%d' % count, 'the Found button at 200 percent text on a page with %d files' % count)
+            if box:
+                check_tag(run, what, box, True, 1.6)
+                covered = dots(raw_screen(p), (box[0], box[1] + 14 * dp_of(p), box[2], box[3]), SIGN_COLOURS['finished'])
+                run.check(not covered, what + ': the number stays above the sign', covered[:3])
+    finally:
+        p.sh('settings put system font_scale 1.0')
+
+
+def found_without_the_tab(run):
+    p = run.phone
+    files = lane_files(run, 'tab', 3)
+    try:
+        found_page(run, 'lane-s-tab', files, '/browser')
+        run.check('/browser' in route_of(p), 'with the Browser tab hidden the browser opens on top of the tabs', route_of(p))
+        at = found_says(run, 'no Browser tab: the button is there', '3 files', 'found')
+        start_found(run, files[0])
+        found_says(run, 'no Browser tab: the button follows the download', '3 files, 1 downloading', 'downloading', 120, at)
+        picture(run, 's-tab-hidden', 'the Found button in the browser on top of the tabs')
+        p.action('back', must=False)
+        p.wait(lambda: '/browser' not in route_of(p), 20, 'end of the browser')
+        stop_it(files[0])
+        p.wait_row(lambda d: d['state'] not in ('downloading', 'queued', 'resolving'), 120, 'stop of ' + files[0].name, name=files[0].name)
+        p.open_page(run.server.base + '/lane-s-tab.html', 3, '/browser')
+        found_says(run, 'no Browser tab: a download that failed while the browser was closed still warns', '3 files, 1 failed', 'failed')
+    finally:
+        p.action('set_setting', {'key': 'tabs.browser', 'value': True}, must=False)
+
+
 SCENARIOS = {'a': first_run, 'b': pause_kill_resume, 'c': start_over_ignoring_ranges, 'd': keep_both, 'e': reboot_in_the_middle,
              'f': open_folder, 'g': sd_card, 'h': large_text, 'i': browser_media, 'j': private_trackers, 'k': pictures,
              'l': tab_names, 'm': files_list, 'n': links_with_a_space, 'o': five_hundred, 'p': video_pages,
-             'q': link_hand_offs, 'r': update_from_old}
+             'q': link_hand_offs, 'r': update_from_old, 's': found_button}
 # It takes the new build off the phone first, so it runs alone, and only with an old APK.
 ALONE = 'r'
 # Minutes a scenario can take beyond the 14 that are left after --minutes. It has to start that much sooner, or first.
-LONGER = {'o': 24}
+LONGER = {'o': 24, 's': 10}
 
 
 def in_order(ids):
