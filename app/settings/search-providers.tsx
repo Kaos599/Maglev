@@ -1,6 +1,6 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Stack } from 'expo-router';
+import { AccessibilityInfo, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Stack, useRouter } from 'expo-router';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
 import { Chip, EmptyBlock, ListRow, SectionHeader, Toggle } from '../../components/ui';
@@ -12,10 +12,14 @@ import { CATEGORY_LABEL, ProviderInfo, TORZNAB_PREFIX, allProviderInfo, coverage
 import { loadExtraProviders } from '../../components/search/extra';
 import { clearCookies } from 'maglev-engine';
 import { SearchPrefs, clearSiteChecks, deleteTorznabApiKey, setTorznabApiKey, useSearchPrefs } from '../../utils/prefs/search';
-import { empty, listsCopy } from '../../constants/copy';
+import { empty, listsCopy, refusedSourceCopy, sourceCheckCopy } from '../../constants/copy';
 import { useListsVersion } from '../../utils/lists/hooks';
 import { CloudflareSolverSheet } from '../../components/search/CloudflareSolverSheet';
 import { testProvider } from '../../utils/search/aggregate';
+import { checkPage, hasRefusals, notePassed, refusesAfterCheck, searchAddress } from '../../utils/search/siteCheck';
+import { useRefusalsVersion } from '../../components/search/useRefusals';
+import { openBrowser } from '../../utils/browser/openBrowser';
+import { returnFocusTo } from '../../utils/lastPressed';
 import { CATEGORY_ORDER, type Category } from '../../utils/search/types';
 import { providerCovers } from '../../utils/search/providerFilter';
 
@@ -61,11 +65,17 @@ export default function SearchProvidersSettings() {
   const [torznabOpen, setTorznabOpen] = useState(false);
   const [tests, setTests] = useState<Record<string, TestOutcome>>({});
   const [testing, setTesting] = useState<string | null>(null);
-  const [solving, setSolving] = useState<string | null>(null);
-  // When the check closes, TalkBack focus goes back to the source's "?" button, or, once it passed and the source moved
-  // under On, to its row there. Both are read when focus moves, after the list has re-rendered.
+  // Sources whose check was passed on this screen: a test that failed before that says nothing about the check.
+  const [passedHere, setPassedHere] = useState<ReadonlySet<string>>(() => new Set());
+  const router = useRouter();
+  // Another screen may have found out that a source refuses Maglev.
+  useRefusalsVersion();
+  // The source whose check is open, and the page it opens on: kept from the tap, so nothing reloads it meanwhile.
+  const [solving, setSolving] = useState<{ id: string; page: string } | null>(null);
+  // When the check closes, TalkBack focus goes back to the source's "?" button, or, once it answered and moved under On,
+  // to its row there. Both are read when focus moves, after the list has re-rendered.
   const checked = useRef<string | null>(null);
-  if (solving) checked.current = solving;
+  if (solving) checked.current = solving.id;
   const checkBtns = useRef(new Map<string, any>());
   const onRows = useRef(new Map<string, any>());
   const checkReturnRef = useMemo(
@@ -123,14 +133,38 @@ export default function SearchProvidersSettings() {
         const extraProviders = await loadExtraProviders(prefs.torznab);
         const r = await testProvider(id, { extraProviders, mirrorOverride: prefs.mirrorOverride, waitSeconds: prefs.waitSeconds });
         setTests((t) => ({ ...t, [id]: { ok: r.ok, ms: r.ms, message: r.message } }));
+        // Only an answer takes the mark away. A check that was passed says nothing about the search.
+        if (r.ok) update((p) => ({ needsCheck: p.needsCheck.filter((x) => x !== id) }));
+        return r.ok;
       } catch {
         setTests((t) => ({ ...t, [id]: { ok: false, ms: 0, message: "Didn't answer" } }));
+        return false;
       } finally {
         setTesting(null);
       }
     },
-    [prefs],
+    [prefs, update],
   );
+
+  const refuses = (p: ProviderInfo) => refusesAfterCheck(p.id, searchAddress(p, prefs.mirrorOverride[p.id]));
+  const sitePage = (p: ProviderInfo) => checkPage(p, prefs.mirrorOverride[p.id]);
+  const checkNote = (p: ProviderInfo): string => {
+    if (testing === p.id) return sourceCheckCopy.asking;
+    if (refuses(p)) return refusedSourceCopy.line(p.name);
+    return passedHere.has(p.id) && tests[p.id]?.ok === false ? sourceCheckCopy.noAnswer : sourceCheckCopy.tap;
+  };
+  /** After a check was passed: ask the source once, and say what came of it. The mark goes only when it answered. */
+  const askAfterCheck = async (p: ProviderInfo, page: string) => {
+    const address = searchAddress(p, prefs.mirrorOverride[p.id]);
+    notePassed(p.id, page);
+    setPassedHere((s) => new Set(s).add(p.id));
+    const ok = await runTest(p.id);
+    AccessibilityInfo.announceForAccessibility(
+      ok ? sourceCheckCopy.answered(p.name) : refusesAfterCheck(p.id, address) ? refusedSourceCopy.line(p.name) : sourceCheckCopy.noAnswer,
+    );
+    // Its row moved under On, or its button changed, so focus follows it.
+    returnFocusTo(checkReturnRef);
+  };
 
   const addTorznab = useCallback(
     async (draft: TorznabDraft) => {
@@ -200,7 +234,7 @@ export default function SearchProvidersSettings() {
     return { text: t?.ok ? `${coverage(p)} · ${formatSeconds(t.ms)}` : coverage(p), tone: 'normal' };
   };
 
-  const solvingProvider = solving ? byId.get(solving) : undefined;
+  const solvingProvider = solving ? byId.get(solving.id) : undefined;
   const open = openId ? byId.get(openId) ?? null : null;
   const openPos = open ? prefs.enabled.indexOf(open.id) : -1;
 
@@ -218,12 +252,14 @@ export default function SearchProvidersSettings() {
                 key={p.id}
                 provider={p}
                 enabled
-                note="Tap ? to open the site once"
-                noteTone="accent"
+                note={checkNote(p)}
+                noteTone={refuses(p) ? 'normal' : 'accent'}
+                wholeNote
                 first={i === 0}
                 onOpen={() => setOpenId(p.id)}
                 onToggle={(on) => setEnabled(p.id, on)}
-                onCheck={() => setSolving(p.id)}
+                onCheck={refuses(p) ? undefined : () => testing === p.id || setSolving({ id: p.id, page: sitePage(p) })}
+                onOpenSite={refuses(p) ? () => openBrowser(router, { url: searchAddress(p, prefs.mirrorOverride[p.id]) }) : undefined}
                 checkRef={keep(checkBtns.current, p.id)}
               />
             ))}
@@ -251,11 +287,11 @@ export default function SearchProvidersSettings() {
             subtitle="Mark results from sources known for fake or harmful uploads."
             accessory={<Toggle value={prefs.warnUnsafe} onValueChange={(warnUnsafe) => update({ warnUnsafe })} accessibilityLabel="Warn about risky sources" />}
           />
-          {prefs.clearances.length > 0 ? (
+          {prefs.clearances.length > 0 || hasRefusals() ? (
             <ListRow
               icon="trash"
               title="Clear robot-check passes"
-              subtitle={`Forget the checks you passed on ${prefs.clearances.length} ${prefs.clearances.length === 1 ? 'site' : 'sites'}. You'll be asked again.`}
+              subtitle={sourceCheckCopy.clear(prefs.clearances.length)}
               onPress={() => {
                 const hosts = clearSiteChecks();
                 void clearCookies(hosts.map((h) => `https://${h.host}/`));
@@ -392,17 +428,20 @@ export default function SearchProvidersSettings() {
         onAddress={(v) => open && setAddress(open, v)}
         onRemove={open?.custom ? () => removeTorznab(open.id) : undefined}
       />
-      {solvingProvider?.cloudflare ? (
+      {solving && solvingProvider?.cloudflare ? (
         <CloudflareSolverSheet
           visible
           providerName={solvingProvider.name}
-          solverUrl={solvingProvider.cloudflare.solverUrl}
+          solverUrl={solving.page}
           onClose={() => setSolving(null)}
           returnFocusRef={checkReturnRef}
           onSolved={() => {
-            const id = solving;
             setSolving(null);
-            if (id) update((p) => ({ needsCheck: p.needsCheck.filter((x) => x !== id) }));
+            void askAfterCheck(solvingProvider, solving.page);
+          }}
+          onOpenSite={() => {
+            setSolving(null);
+            openBrowser(router, { url: solving.page });
           }}
         />
       ) : null}

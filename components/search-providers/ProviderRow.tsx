@@ -2,6 +2,8 @@ import React, { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, alpha, radius, spacing, type, touch } from '../../constants/theme';
+import { refusedSourceCopy } from '../../constants/copy';
+import { PixelIcon } from '../PixelIcon';
 import { PressableScale, Toggle } from '../ui';
 import type { ProviderInfo } from '../search/meta';
 
@@ -30,6 +32,10 @@ export interface ProviderRowProps {
   onToggle: (next: boolean) => void;
   /** Set when the source needs a quick check: shows a "?" button that opens the site once. */
   onCheck?: () => void;
+  /** Shows a button that opens the source in the browser, in the place of "?". */
+  onOpenSite?: () => void;
+  /** The note keeps every line: a sentence that says what to do is never cut. */
+  wholeNote?: boolean;
   /** The source list turned this source off: the toggle can't be used. */
   locked?: boolean;
   /** Switch label for TalkBack. Search sources by default. */
@@ -39,7 +45,7 @@ export interface ProviderRowProps {
   checkRef?: React.Ref<any>;
 }
 
-export function ProviderRow({ provider, enabled, position, note, noteTone = 'normal', first, onOpen, onToggle, onCheck, locked, toggleLabel, rowRef, checkRef }: ProviderRowProps) {
+export function ProviderRow({ provider, enabled, position, note, noteTone = 'normal', first, onOpen, onToggle, onCheck, onOpenSite, wholeNote, locked, toggleLabel, rowRef, checkRef }: ProviderRowProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const noteColor = noteTone === 'accent' ? colors.accentText : noteTone === 'danger' ? colors.danger : noteTone === 'warning' ? colors.warning : colors.textMuted;
@@ -72,7 +78,7 @@ export function ProviderRow({ provider, enabled, position, note, noteTone = 'nor
               </View>
             ) : null}
           </View>
-          <Text style={[styles.note, { color: noteColor }]} numberOfLines={2}>
+          <Text style={[styles.note, { color: noteColor }]} numberOfLines={wholeNote ? undefined : 2}>
             {note}
           </Text>
         </View>
@@ -86,6 +92,17 @@ export function ProviderRow({ provider, enabled, position, note, noteTone = 'nor
           accessibilityLabel={`Open ${provider.name} once to pass its check`}
         >
           <Text style={styles.checkText}>?</Text>
+        </PressableScale>
+      ) : null}
+      {onOpenSite ? (
+        <PressableScale
+          pressableRef={checkRef}
+          onPress={onOpenSite}
+          style={[styles.check, styles.openSite]}
+          accessibilityRole="button"
+          accessibilityLabel={refusedSourceCopy.open(provider.name)}
+        >
+          <PixelIcon name="network" size={20} color={colors.text} />
         </PressableScale>
       ) : null}
       <Toggle value={enabled} onValueChange={onToggle} disabled={locked} accessibilityLabel={toggleLabel ?? `Use ${provider.name} for search`} />
@@ -114,6 +131,7 @@ const makeStyles = (c: ThemeColors) =>
     },
     badgeText: { ...type.bodyStrong, fontSize: type.size.xs, color: c.warning },
     check: { width: touch.min, height: touch.min, alignItems: 'center', justifyContent: 'center', borderRadius: radius.md, borderWidth: 1, borderColor: c.accent },
+    openSite: { borderColor: c.borderStrong },
     checkText: { ...type.monoBold, fontSize: type.size.xl, color: c.accentText },
     mono: {
       width: 36,

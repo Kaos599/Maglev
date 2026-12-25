@@ -1,4 +1,4 @@
-import { empty, notices } from '../constants/copy.ts';
+import { empty, notices, refusedSourceCopy } from '../constants/copy.ts';
 
 /** Button labels (buttons are not sentences, so they live here and not in the copy voice lint). */
 export const START_ENGINE_LABEL = 'Start the downloader';
@@ -32,10 +32,13 @@ export function engineStoppedBody(e: unknown): string {
 /**
  * Maps an engine add failure to plain copy. The Error carries `.code`.
  * `startEngine` (when given) becomes the "Start the downloader" button of the stopped-engine notice.
+ * `page` is the result's own page, for a source that shows the magnet only there: when it asks for a check, the browser
+ * can pass it and Maglev can't.
  */
 export function addErrorNotice(
   e: unknown,
   startEngine?: () => void,
+  page?: { source: string; open: () => void },
 ): { duplicate: boolean; notice: AddNotice } {
   const code = (e as { code?: string } | null)?.code;
   if (code === 'DUPLICATE') {
@@ -53,6 +56,12 @@ export function addErrorNotice(
         body: engineStoppedBody(e),
         ...(startEngine ? { actionLabel: START_ENGINE_LABEL, onAction: startEngine, durationMs: 12_000 } : {}),
       },
+    };
+  }
+  if (page && (e as { kind?: string } | null)?.kind === 'challenge') {
+    return {
+      duplicate: false,
+      notice: { tone: 'danger', title: notices.search.pageCheck(page.source), actionLabel: refusedSourceCopy.open(page.source), onAction: page.open, durationMs: 12_000 },
     };
   }
   const message = e instanceof Error && e.message ? e.message : notices.addError.tryAgain;

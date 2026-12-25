@@ -569,6 +569,7 @@ async function main() {
     ["youtube not working", "video-sites-keep-working"],
     ["block listed ips", "network-ip-blocklist"],
     ["clear site checks", "search-clear-checks"],
+    ["source refuses maglev", "search-clear-checks"],
     ["stop waiting for peers", "speed-peer-timeout"],
   ]) {
     check(`audit: '${q}' finds ${id} first`, top(q, 1)[0] === id, top(q, 3).join(","));
