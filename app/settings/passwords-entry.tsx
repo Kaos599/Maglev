@@ -15,7 +15,7 @@ import { PasswordPage } from '../../components/passwords/PasswordPage';
 import { useTell } from '../../components/passwords/useTell';
 import { passwordsApi as api } from '../../utils/passwords/bridge';
 import { failure } from '../../utils/passwords/errors';
-import { backInFront } from '../../utils/passwords/front';
+import { backInFront, watchFocus } from '../../utils/passwords/front';
 import { hostText } from '../../utils/passwords/logic';
 import type { PasswordRow } from '../../utils/passwords/types';
 import { useNewest } from '../../utils/passwords/useNewest';
@@ -55,11 +55,16 @@ export default function PasswordEntry() {
   };
   const edit = async () => {
     hide();
-    const reply = await api.passwordEditBegin(id);
-    if (!reply.ok) return tell(reply, { retry: () => void edit() });
-    const here = await backInFront(AppState);
-    if (!alive.current) return void api.passwordEditDrop(reply.ticket);
-    setEditing({ ticket: reply.ticket, username: reply.username, password: here ? reply.password : null });
+    const watch = watchFocus(onWindowFocus);
+    try {
+      const reply = await api.passwordEditBegin(id);
+      if (!reply.ok) return tell(reply, { retry: () => void edit() });
+      const here = await backInFront(AppState, Date.now, watch);
+      if (!alive.current) return void api.passwordEditDrop(reply.ticket);
+      setEditing({ ticket: reply.ticket, username: reply.username, password: here ? reply.password : null });
+    } finally {
+      watch.stop();
+    }
   };
   const alive = useRef(true);
   useEffect(() => {
@@ -232,10 +237,13 @@ function EditEntry({ start, row, onRead, onClose }: { start: Edit; row: Password
     setBusy(true);
     const wrote = touched.current;
     saving.current = true;
-    const reply = await api.passwordEditSave(start.ticket, { username, password: wrote ? typed : null });
-    saving.current = false;
+    const watch = watchFocus(onWindowFocus);
+    const reply = await api.passwordEditSave(start.ticket, { username, password: wrote ? typed : null }).finally(() => {
+      saving.current = false;
+    });
     setBusy(false);
-    if (!reply.ok && !(await backInFront(AppState))) empty();
+    if (!reply.ok && !(await backInFront(AppState, Date.now, watch))) empty();
+    watch.stop();
     if (reply.ok) {
       haptic('done');
       if (cleared) showNotice({ message: c.entry.keptOld(renamed) }, 5000);

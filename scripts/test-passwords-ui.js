@@ -126,6 +126,37 @@ function check(name, fn) {
       assert.equal(own.box().value, steps.at(-1));
     }
   });
+  await later('the recent apps over an unlock that is closing leave no saved password in the Edit box', async () => {
+    let reply, clock = 0;
+    const timed = { front: { backInFront: (from, _now, watch) => backInFront(from, () => clock, watch), onLeave, watchFocus } };
+    const answer = async (r) => { reply(r); await settle(); };
+    const page = (api) => open('app/settings/passwords-entry.tsx', { passwordEditBegin: async () => ({ ok: true, ticket: 't', username: 'anna', password: 'saved-1' }), passwordEditDrop: async () => ({ ok: true }), ...api }, { modules: timed });
+    for (const [away, box] of [[300, 'saved-1'], [60_000, '']]) {
+      const p = page({ passwordEditBegin: () => new Promise((done) => { reply = done; }) });
+      await p.tap(copy.entry.edit);
+      p.app.lookAway();
+      await answer({ ok: true, ticket: 't', username: 'anna', password: 'saved-1' });
+      assert.equal(p.all('PasswordField').length, 0, 'nothing is drawn before the window has the focus');
+      clock += away;
+      p.app.lookBack();
+      await settle();
+      assert.equal(p.one('PasswordField').value, box);
+      assert.equal(p.ears.box.size, 1, 'only the Edit box still listens');
+    }
+    for (const typed of ['saved-12', null]) {
+      const p = page({ passwordEditSave: () => new Promise((done) => { reply = done; }) });
+      await p.tap(copy.entry.edit);
+      if (typed) p.one('PasswordField').onChangeText(typed);
+      else p.one('NameField').onChangeText('ben');
+      await p.tap(copy.save);
+      p.app.lookAway();
+      await answer({ ok: false, code: 'PW_UNLOCK_CANCELLED' });
+      clock += 60_000;
+      p.app.lookBack();
+      await settle();
+      assert.equal(p.one('PasswordField').value, '');
+    }
+  });
   await later('the unlock for a late save takes nothing out of the Edit box', async () => {
     let reply;
     const p = open('app/settings/passwords-entry.tsx', {
@@ -912,7 +943,7 @@ function check(name, fn) {
   });
   check('an answer that arrives after Maglev was left is not shown, and the phone\'s own unlock screen is no leave', () => {
     assert.deepEqual(front, { there: true, soon: true, left: 0, late: false });
-    assert(/backInFront\(AppState, Date\.now, watch\)/.test(read('utils/passwords/useSecret.ts')) && /backInFront\(AppState\)/.test(read('app/settings/passwords-entry.tsx')));
+    assert(/backInFront\(AppState, Date\.now, watch\)/.test(read('utils/passwords/useSecret.ts')) && (read('app/settings/passwords-entry.tsx').match(/backInFront\(AppState, Date\.now, watch\)/g) ?? []).length === 2);
   });
   check('the Edit page empties its password box when Maglev leaves the front, says so, and keeps no second copy', () => {
     const entry = read('app/settings/passwords-entry.tsx');
