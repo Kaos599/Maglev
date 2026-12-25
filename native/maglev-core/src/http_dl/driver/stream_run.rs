@@ -1118,8 +1118,11 @@ impl Downloads {
                         }
                     }
                     TrackEnd::Fatal(ev) => {
-                        // After a failed sync this one fails with the same error, so the track may end with that.
-                        if self.stream_kept(&c, &runs) {
+                        // Its own reason is the one to show. After a failed sync, only the transfer that still has the
+                        // download may stop it.
+                        if matches!(self.flush_stream_side(&c, &runs), Some(Err(_))) {
+                            self.sync_failed(&id, ev);
+                        } else {
                             self.dispatch(&id, ev);
                         }
                         return;
@@ -1605,7 +1608,7 @@ impl Downloads {
                 last_space = Instant::now();
                 let free = tokio::task::block_in_place(|| free_space(c.folder));
                 if !fits(None, 0, free) {
-                    return self.end_track(c, runs, TrackEnd::Fatal(Event::Enospc));
+                    return TrackEnd::Fatal(Event::Enospc);
                 }
             }
             if last_flush.elapsed() >= SIDECAR_FLUSH {
