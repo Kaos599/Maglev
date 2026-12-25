@@ -304,7 +304,8 @@ impl MaglevEngine {
                 }
                 continue;
             }
-            if self.meta.lock().get(&id).is_some_and(|m| m.health.as_deref() == Some(HEALTH_STORAGE_FULL)) && !has_room(&note) {
+            let full = self.meta.lock().get(&id).is_some_and(|m| m.health.as_deref() == Some(HEALTH_STORAGE_FULL));
+            if full && !has_room(&note) {
                 continue;
             }
             let Some(guard) = self.mark_unfinished(&id, &note) else { continue };
@@ -423,8 +424,43 @@ impl MaglevEngine {
         move_note::forget(&self.session_dir, id);
     }
 
+    /// The check after a move begins a new record of checked pieces, so what the old one says about each file is kept first:
+    /// which ones held data, and which of those are in neither folder. The person deleted these, and is asked about them
+    /// before one is made again.
+    fn remember_before_move(&self, job: &MoveJob) {
+        let bits = std::fs::read(self.session_dir.join(format!("{}.bitv", job.id))).unwrap_or_default();
+        let Some(layout) = Layout::from_torrent(&job.torrent_bytes) else { return };
+        let whole = bitfield_complete(&bits, layout.hashes.len() as u32);
+        let ticked = |i: usize| job.only_files.as_ref().is_none_or(|only| only.contains(&i));
+        let gone = |rel: &str| [&job.old_folder, &job.new_folder].iter().all(|dir| stat_path(&dir.join(rel)) == OnDisk::Absent);
+        let (mut had, mut lost) = (Vec::new(), Vec::new());
+        for (i, f) in layout.files.iter().enumerate().filter(|(i, f)| !f.padding && f.len > 0 && ticked(*i)) {
+            let pieces = (f.offset / layout.piece_len) as u32..(f.offset + f.len).div_ceil(layout.piece_len) as u32;
+            let held = whole && may_have_had_data(&bits, true, pieces);
+            if gone(&f.rel) {
+                lost.push((i as u32, held));
+            } else if held {
+                had.push(i as u32);
+            }
+        }
+        if shut(&job.old_folder).or_else(|| shut(&job.new_folder)).is_some() {
+            return;
+        }
+        self.meta.lock().update(&job.id, |m| {
+            let asked = m.health.as_deref() == Some(HEALTH_FILES_MISSING);
+            let known = |i: &u32| m.lost_files.contains(i) || m.had.contains(i) || (asked && m.missing.contains(i));
+            // With no whole record nobody can say which files had data, so each one that is gone is asked about.
+            let unsure = !whole && m.max_progress_bytes > 0;
+            let lost: Vec<u32> = lost.iter().filter(|(i, held)| *held || unsure || known(i)).map(|(i, _)| *i).collect();
+            super::gate::remember_had(m, had.into_iter().chain(lost.iter().copied()));
+            m.lost_files = lost;
+        });
+        self.save_meta();
+    }
+
     /// Runs the move and records the outcome in the torrent's metadata. `done`: what an earlier run moved.
     async fn run_move(&self, job: MoveJob, mut note: MoveNote, done: Vec<Moved>) {
+        self.remember_before_move(&job);
         let outcome = self.do_move(&job, &mut note, done).await;
         {
             let mut meta = self.meta.lock();
@@ -441,6 +477,15 @@ impl MaglevEngine {
                 m.access_off = false;
                 m.closed_files = None;
             };
+            // Files that were gone before the move are still asked about, and a copy has a date that Maglev has yet to see.
+            let settled = |m: &mut TorrentMeta| {
+                m.own_seen_ms = 0;
+                m.closed_at_ms = 0;
+                let lost = std::mem::take(&mut m.lost_files);
+                if !lost.is_empty() {
+                    ask_about_lost(m, &lost);
+                }
+            };
             match &outcome {
                 Ok(()) => {
                     meta.update(&job.id, |m| {
@@ -450,6 +495,7 @@ impl MaglevEngine {
                         m.queued = m.paused_by.is_none() && m.health.is_none();
                         m.sorted_into = None;
                         m.sort_fallback = false;
+                        settled(m);
                     });
                 }
                 Err(Stopped::Failed(e)) => {
@@ -460,6 +506,7 @@ impl MaglevEngine {
                             message: e.message.clone(),
                         });
                         m.queued = false;
+                        settled(m);
                     });
                 }
                 Err(Stopped::Shut(why)) => {
@@ -607,13 +654,14 @@ impl MaglevEngine {
         }
         let row = self.session.deferred_id(&job.id).ok_or_else(EngineError::not_found)?;
         // The file may not say it is private, so the restriction has to come from the torrent's record.
-        let private = self.meta.lock().get(&job.id).is_some_and(|m| m.private_discovery);
+        let (private, asks) =
+            self.meta.lock().get(&job.id).map_or((false, false), |m| (m.private_discovery, !m.lost_files.is_empty()));
         let opts = AddTorrentOptions {
             preferred_id: Some(row),
             // With this a file that is too long is refused. One that is only read is never cut.
             restore_hash: (!read_only).then_some(job.hash),
             read_only_files: read_only,
-            keep_missing_files: keep_missing,
+            keep_missing_files: keep_missing || asks,
             ..Self::readd_options(&job.torrent_bytes, job.only_files.clone(), folder.to_string_lossy().into_owned(), None, private)
         };
         match self.session.add_torrent(AddTorrent::from_bytes(job.torrent_bytes.clone()), Some(opts)).await {

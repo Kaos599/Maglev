@@ -343,3 +343,58 @@ fn a_broken_note_of_a_move_changes_no_file() {
     assert_eq!(std::fs::read(cut.old.join("b.bin")).unwrap(), ours(1));
     end(cut.engine, cut.base);
 }
+
+// The person deleted a film, and moves the torrent before saying what to do about it.
+#[test]
+fn a_deleted_film_is_still_asked_about_after_a_move() {
+    let (engine, base, id, old, hash) = finished_then_b_deleted("move-asks");
+    let dest = base.join("elsewhere");
+    let new = dest.join("Show");
+    start(&engine, &id, &dest);
+    moved(&engine);
+    assert_eq!(last_error(&engine, &id), None);
+    let h = engine.find(hash).unwrap();
+    assert_eq!(h.output_folder(), new);
+    engine.run(OP_TIMEOUT, h.wait_until_initialized()).unwrap().unwrap();
+    for _ in 0..3 {
+        engine.run(OP_TIMEOUT, engine.tick()).unwrap();
+        engine.run(OP_TIMEOUT, engine.scan_file_health()).unwrap();
+        assert_eq!(engine.meta.lock().get(&id).unwrap().health.as_deref(), Some(HEALTH_FILES_MISSING));
+    }
+    assert!(!new.join("b.bin").exists() && !old.join("b.bin").exists(), "never made again without an answer");
+    assert_eq!(std::fs::read(new.join("c.bin")).unwrap(), ours(2));
+    end(engine, base);
+}
+
+#[test]
+fn a_film_deleted_while_a_move_was_cut_off_is_asked_about() {
+    let mut cut = Cut::new("move-cut-deleted", |cut, _| std::fs::remove_file(cut.old.join("c.bin")).unwrap());
+    cut.start();
+    until("the move is finished", || !cut.noted() && cut.engine.moves.lock().is_empty());
+    assert_eq!(cut.health().as_deref(), Some(HEALTH_FILES_MISSING));
+    assert!(!cut.new.join("c.bin").exists() && !cut.old.join("c.bin").exists(), "never made again without an answer");
+    assert_eq!(std::fs::read(cut.new.join("a.bin")).unwrap(), ours(0));
+    assert_eq!(std::fs::read(cut.new.join("b.bin")).unwrap(), ours(1));
+    end(cut.engine, cut.base);
+}
+
+// A look at Maglev's own files tells a card that was away by its stay. The one of another folder says nothing about that.
+#[test]
+fn a_torrent_moved_to_another_card_does_not_wait_for_it() {
+    let (engine, base, _card, id, _) = on_a_card("move-other-card");
+    let other = base.join("other/SD");
+    let _second = crate::folder_access::tests::Card::new(&other);
+    engine.mark_own_files();
+    start(&engine, &id, &other);
+    moved(&engine);
+    assert_eq!(last_error(&engine, &id), None);
+    let h = engine.find(MaglevEngine::parse_id(&id).unwrap().1).unwrap();
+    engine.run(OP_TIMEOUT, h.wait_until_initialized()).unwrap().unwrap();
+    engine.meta.lock().update(&id, |m| {
+        m.own.clear();
+        m.own_seen_ms = 1;
+    });
+    engine.mark_own_files();
+    assert_eq!(engine.meta.lock().get(&id).unwrap().health, None);
+    end(engine, base);
+}
