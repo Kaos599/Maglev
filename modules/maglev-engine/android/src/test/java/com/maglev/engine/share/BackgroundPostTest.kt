@@ -252,6 +252,7 @@ class BackgroundPostTest {
     }
 
     @Test fun aPrivatePostKeepsItsSiteOutOfStatsAndYourAccountOutOfItsReads() {
+        val page = "https://www.instagram.com/p/example/"
         val spec = mapOf("pageUrl" to page, "signIn" to VideoSites.SIGN_IN_AUTO)
         assertEquals(mapOf("pageUrl" to page, "signIn" to VideoSites.SIGN_IN_OFF, "noSite" to true), privatePostSpec(spec, account = false))
         // Read with your account because you asked: without it the items can't be read again.
