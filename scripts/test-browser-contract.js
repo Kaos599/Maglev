@@ -283,18 +283,22 @@ check('a failed sub-resource never counts as a failed page', () => {
 
 check('service workers go through the same block check, in every profile, without throwing', () => {
   assert(/ServiceWorkerController\.getInstance\(\)/.test(view) && /profile\?\.serviceWorkerController/.test(view), 'default and private profiles');
-  assert(/setServiceWorkerClient\(serviceWorkerClient\)/.test(view), 'client registered');
-  assert(/if \(!watchedProfiles\.add\(name\)\) return/.test(view), 'once per profile');
+  assert(/setServiceWorkerClient\(serviceWorkerClient\(name\)\)/.test(view), 'client registered');
+  assert(/if \(!watchedProfiles\.add\(name\)\) return/.test(view) && /catch \(t: Throwable\) \{\s*watchedProfiles\.remove\(name\)/.test(view), 'once per profile, and again when it failed');
   assert(/watchServiceWorkers\(w, profileName\)/.test(view), 'registered from createWebView');
   // WebView refuses setProfile once getProfile was called, and a tab learns that it is private after its WebView was built.
   const watch = /private fun watchServiceWorkers\([\s\S]*?\n        \}\n/.exec(view);
   assert(watch && /val profile = if \(ownProfile != null && [^\n]*MULTI_PROFILE\)\) WebViewCompat\.getProfile\(w\) else null/.test(watch[0]), 'getProfile only after setProfile');
   assert.strictEqual((view.match(/WebViewCompat\.getProfile\(/g) || []).length, 1, 'no other call can lock the profile');
   const client = /object : ServiceWorkerClient\(\) \{[\s\S]*?\n        \}/.exec(view);
-  assert(client && /try \{\s*serviceWorkerAnswer\(request\)\s*\} catch \(_: Throwable\) \{\s*null\s*\}/.test(client[0]), 'the client never throws');
+  assert(client && /try \{\s*serviceWorkerAnswer\(request, profile\)\s*\} catch \(_: Throwable\) \{\s*null\s*\}/.test(client[0]), 'the client never throws');
   const answer = /private fun serviceWorkerAnswer[\s\S]*?\n        \}/.exec(view);
-  assert(answer && answer[0].includes('it.blockingOn('), 'respects each view\'s switch for the site');
-  assert(answer[0].includes('blockedAnswer('), 'same decision as the page');
+  // Which tabs a worker is judged by is WorkerJudge's, run by WorkerJudgeTest. The view hands over every open tab and does
+  // what it says: an early return for want of a tab would let a miner through, which blockedAnswer checks first.
+  assert(answer && /val tabs = liveViews\.filter \{ !it\.destroyed \}\s*\.map \{ WorkerTab\(WorkerJudge\.profileOf\(it\.profileName\), it\.pageState, it\.privateMode, it\.switches\) \}\s*val verdict = WorkerJudge\.judge\(tabs, profile, page\)/.test(answer[0]), 'every open tab is judged, under the profile it was given');
+  assert(/return blockedAnswer\([^\n]*, verdict\.filtersOn, privateTab = verdict\.hidden\)/.test(answer[0]), 'same decision as the page');
+  assert.strictEqual((answer[0].match(/\breturn\b/g) || []).length, 3, 'only a request with no web address is left unchecked');
+  assert(/private fun blockingOn\(host: String\?, exempt: String\? = pageState\.exemptSite\): Boolean = switches\.blocks\(host, exempt\)/.test(view), 'a page\'s own requests follow the same switches');
   assert(view.includes('liveViews.add(this)') && view.includes('liveViews.remove(this)'), 'views join and leave the set');
 });
 
@@ -755,7 +759,6 @@ check('page state snapshot, profile-scoped SW, and private-mode diagnostic guard
   assert(/pageState = pageState\.newWebView\(\)/.test(body('swapWebView')), 'a crash keeps the exemption');
   assert(/pageState = pageState\.starts\(pageHost, url, privateMode\)/.test(body('onPageStarted')), 'a page start takes the tab\'s private setting');
   assert(/pageState = pageState\.shows\(/.test(body('acceptDocument')) && /prevState\.shows\(/.test(body('updateVisitedHistory')), 'a commit and a history change end the exemption on another site');
-  assert(/liveViews\.filter \{ !it\.destroyed && it\.swProfileName == profile \}/.test(view), 'ServiceWorkerClient isolates profiles');
   // false makes WebView write the message and the page's address to the log by itself, in every build.
   assert(/if \(fromPrivate\(\)\) return true\s*if \(prBuild && m\.messageLevel\(\) == ConsoleMessage\.MessageLevel\.ERROR\)[\s\S]*?return false/.test(body('onConsoleMessage')), 'no console message of a private page reaches the log, not even through WebView');
   // What is cut from a message is ConsoleTextTest's.
@@ -764,7 +767,6 @@ check('page state snapshot, profile-scoped SW, and private-mode diagnostic guard
   assert(/blockingOn\(page, snap\.exemptSite\), frame, privateTab = snap\.privatePage\)/.test(view), 'a request\'s switch, exemption and private state come from one page');
   assert(/cosmetic\.dropPrivate\(\)/.test(body('tearDown')), 'what private pages asked for goes with their WebView');
   assert(/if \(privateDocument && !privateMode\) cosmetic\.dropPrivate\(\)[\s\S]*?pageState = pageState\.starts\(/.test(body('onPageStarted')), 'and with the private page itself where the WebView stays');
-  assert(/privateTab = profile != DEFAULT_PROFILE \|\| views\.any \{ it\.privateMode \|\| it\.privateDocument \}/.test(view), 'blockedAnswer receives private state from serviceWorkerAnswer');
   assert(/if \(!privateTab\) logBlocked\(/.test(view), 'private tabs never call logBlocked');
   // How long an answer is kept is ListNames', run by ListNamesTest. Asked per address, every new path on a host read all lists again.
   assert(/blockLists\.of\(ruleHost, \{ FilterStore\.engineSerial \}, FilterStore::listFor\)/.test(view), 'the list with a rule is asked for by host');

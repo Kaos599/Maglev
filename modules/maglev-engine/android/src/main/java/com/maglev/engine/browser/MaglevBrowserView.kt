@@ -204,10 +204,9 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     // Volatile: noteNetwork reads it on WebView's background threads.
     @Volatile private var privateMode = false
     // The private profile this view's WebView uses (WebViewCompat.setProfile), or null for the Default profile. Its cookies
-    // never enter the Default jar a read with your account looks at. Main thread only.
-    private var profileName: String? = null
-    // The active WebView profile name registered with ServiceWorkerController, read off the main thread for SW isolation.
-    @Volatile private var swProfileName: String = DEFAULT_PROFILE
+    // never enter the Default jar a read with your account looks at. Only the main thread writes it; a service worker's
+    // request, which is judged by the tabs of its own profile, reads it on another one.
+    @Volatile private var profileName: String? = null
     // True while this view holds one count of the fallback private marker (phones with no profiles, or a setProfile that
     // threw). Main thread only.
     private var markedFallback = false
@@ -1777,7 +1776,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         requestView = w
         w.webViewClient = browserClient()
         // After applyPrivate: a private tab's service workers live in its own profile and need the check there too.
-        swProfileName = watchServiceWorkers(w, profileName)
+        watchServiceWorkers(w, profileName)
         w.webChromeClient = chromeClient()
         // Page icons for bookmarks and the start page: WebView fetches none until this is called.
         SiteIcons.turnOn(context)
@@ -2053,17 +2052,10 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         lastSentTotal = blockedTotal.get()
     }
 
-    private fun hostAllowsAds(host: String?): Boolean {
-        if (host == null) return false
-        val h = host.lowercase()
-        return allowHosts.any { h == it || h.endsWith(".$it") }
-    }
+    private val switches: BlockSwitches get() = BlockSwitches(adBlock, allowHosts)
 
     /** Blocking applies to a page on [host]: the main switch is on, the site isn't in Allowed sites, the visit isn't exempt. */
-    private fun blockingOn(host: String?, exempt: String? = pageState.exemptSite): Boolean {
-        if (!adBlock || hostAllowsAds(host)) return false
-        return exempt == null || !RegistrableHost.sameSite(host, exempt)
-    }
+    private fun blockingOn(host: String?, exempt: String? = pageState.exemptSite): Boolean = switches.blocks(host, exempt)
 
     private fun postBlockedPage(
         view: WebView, visit: PageCallbacks.FilterVisit, url: String, redirected: Boolean, reason: String, list: String?,
@@ -3964,10 +3956,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
          */
         private const val BLOCK_AS_NETWORK_ERROR = true
 
-        // Profile.DEFAULT_PROFILE_NAME, for WebViews too old to have profiles.
-        private const val DEFAULT_PROFILE = "Default"
-
-        /** Views not yet destroyed. A service worker belongs to no view, so its requests are judged by all of them. */
+        /** Views not yet destroyed. A service worker belongs to no view, so its requests are judged by them ([WorkerJudge]). */
         private val liveViews = CopyOnWriteArraySet<MaglevBrowserView>()
 
         /**
@@ -3986,82 +3975,61 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             return v.curUrl to v.tracker.snapshot()
         }
 
-        /** Profiles whose service workers already go through [serviceWorkerClient]. Main thread only. */
+        /** Profiles whose service workers already go through a [serviceWorkerClient]. Main thread only. */
         private val watchedProfiles = HashSet<String>()
 
         /**
          * WebViewClient.shouldInterceptRequest never sees what a service worker fetches, so a site's worker could load
-         * what the lists block. This client answers those requests the way [blockedAnswer] answers a page's. Never
-         * throws: an exception here would crash the app.
+         * what the lists block. This client answers those requests, for the workers of [profile], the way [blockedAnswer]
+         * answers a page's. Never throws: an exception here would crash the app.
          */
-        private val serviceWorkerClient = object : ServiceWorkerClient() {
+        private fun serviceWorkerClient(profile: String) = object : ServiceWorkerClient() {
             override fun shouldInterceptRequest(request: WebResourceRequest): WebResourceResponse? = try {
-                serviceWorkerAnswer(request)
+                serviceWorkerAnswer(request, profile)
             } catch (_: Throwable) {
                 null
             }
         }
 
-        private fun serviceWorkerClientFor(profile: String): ServiceWorkerClient =
-            if (profile == DEFAULT_PROFILE) serviceWorkerClient
-            else object : ServiceWorkerClient() {
-                override fun shouldInterceptRequest(request: WebResourceRequest): WebResourceResponse? = try {
-                    serviceWorkerAnswer(request, profile)
-                } catch (_: Throwable) {
-                    null
-                }
-            }
-
         /**
          * Sends the service workers of [w]'s profile through a client of its own, once per profile. Main thread.
          * [ownProfile]: the profile `setProfile` gave [w], or null. Without one the profile is not asked for: after
          * `getProfile` a WebView refuses `setProfile`, and a tab learns that it is private only after its WebView is built.
+         * When `getProfile` fails the profile stays unwatched, and the next WebView in it tries again.
          */
-        private fun watchServiceWorkers(w: WebView, ownProfile: String?): String {
-            var name = DEFAULT_PROFILE
+        private fun watchServiceWorkers(w: WebView, ownProfile: String?) {
+            val name = WorkerJudge.profileOf(ownProfile)
+            if (!watchedProfiles.add(name)) return
             try {
                 val profile = if (ownProfile != null && WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) WebViewCompat.getProfile(w) else null
-                name = profile?.name ?: DEFAULT_PROFILE
-                if (!watchedProfiles.add(name)) return name
                 val controller = profile?.serviceWorkerController ?: ServiceWorkerController.getInstance()
-                if (name == DEFAULT_PROFILE) {
-                    controller.setServiceWorkerClient(serviceWorkerClient)
-                } else {
-                    controller.setServiceWorkerClient(serviceWorkerClientFor(name))
-                }
+                controller.setServiceWorkerClient(serviceWorkerClient(name))
             } catch (t: Throwable) {
                 watchedProfiles.remove(name)
                 Log.w(PRIVACY_TAG, "service worker client not set: ${t.javaClass.simpleName}")
             }
-            return name
         }
 
         /**
-         * A service worker's request, scoped strictly to views in [profile] so a private tab's exemption never leaks to
-         * normal tabs (and vice versa). Its page is the Referer (or Origin) the worker sends, and blocking applies only
-         * when every open view in that profile has it on for that site. When the worker sends neither header the site is
-         * unknown: blocking then applies only if every open view in that profile has it on for the page it shows. These
-         * blocks are not added to a tab's count: the worker is not tied to one tab, and its page's own request may
-         * already have been counted.
+         * A request of a service worker in [profile]. Its page is the Referer (or Origin) the worker sends, or unknown, and
+         * [WorkerJudge] says which open tabs decide whether the lists apply. The miner list always does, also when no tab of
+         * the profile is open. These blocks are not added to a tab's count: the worker is not tied to one tab, and its
+         * page's own request may already have been counted.
          */
-        private fun serviceWorkerAnswer(request: WebResourceRequest, profile: String = DEFAULT_PROFILE): WebResourceResponse? {
+        private fun serviceWorkerAnswer(request: WebResourceRequest, profile: String): WebResourceResponse? {
             val uri = request.url ?: return null
             val scheme = uri.scheme?.lowercase()
             if (scheme != "http" && scheme != "https") return null
-            val views = liveViews.filter { !it.destroyed && it.swProfileName == profile }
-            if (views.isEmpty()) return null
             val headers = request.requestHeaders
             val from = headerValue(headers, "Referer") ?: headerValue(headers, "Origin")
             val fromUri = from?.let { Uri.parse(it) }
             val page = fromUri?.host?.lowercase()
             val url = uri.toString()
-            val filtersOn = if (page != null) views.all { it.blockingOn(page) } else views.all {
-                val ps = it.pageState
-                it.blockingOn(ps.host, ps.exemptSite)
-            }
+            val tabs = liveViews.filter { !it.destroyed }
+                .map { WorkerTab(WorkerJudge.profileOf(it.profileName), it.pageState, it.privateMode, it.switches) }
+            val verdict = WorkerJudge.judge(tabs, profile, page)
             val source = if (page != null) "${fromUri?.scheme ?: "https"}://$page/" else url
-            val privateTab = profile != DEFAULT_PROFILE || views.any { it.privateMode || it.privateDocument }
-            return blockedAnswer(url, uri.host, page, source, headers, request.method ?: "GET", filtersOn, privateTab = privateTab)
+            return blockedAnswer(url, uri.host, page, source, headers, request.method ?: "GET", verdict.filtersOn, privateTab = verdict.hidden)
         }
 
         private fun headerValue(headers: Map<String, String>?, name: String): String? =
