@@ -21,6 +21,7 @@ import { FloatingSheet, NoteRow, afterSheetCloses } from './FloatingSheet';
 import { CHECK_LIMIT_MS, askServer, batchGate, batchTotals, filesToAsk, namesToSend, pinnedReason, savedBatchName, type ServerFile } from './foundBatch';
 import { downloadHeaders } from './FoundDownload';
 import { isInstaller, warnsInstaller } from './foundFilter';
+import { returnFocusTo } from '../../utils/lastPressed';
 import { knownSizeOf } from './useFoundSize';
 
 /**
@@ -58,6 +59,12 @@ export function BatchSheet({
   const startedRef = useRef(false);
   const [customNames, setCustomNames] = useState<Record<string, string>>({});
   const [editingId, setEditingId] = useState<string | null>(null);
+  // The field and its Done button leave the row, so a screen reader goes on from the row's rename button.
+  const renameNodes = useRef(new Map<string, unknown>());
+  const doneRenaming = (id: string) => {
+    setEditingId(null);
+    returnFocusTo({ get current() { return renameNodes.current.get(id) ?? null; } });
+  };
   const [server, setServer] = useState<Record<string, ServerFile | null>>({});
   const open = useRef(false);
   const [waitedMs, setWaitedMs] = useState(0);
@@ -166,7 +173,7 @@ export function BatchSheet({
                 size="md"
                 autoFocus
                 returnKeyType="done"
-                onSubmitEditing={() => setEditingId(null)}
+                onSubmitEditing={() => doneRenaming(item.id)}
                 accessibilityLabel={foundTray.nameField(item.name)}
               />
             </View>
@@ -175,7 +182,7 @@ export function BatchSheet({
               feedback="sink"
               accessibilityRole="button"
               accessibilityLabel={foundTray.doneRenaming}
-              onPress={() => setEditingId(null)}
+              onPress={() => doneRenaming(item.id)}
             >
               <PixelIcon name="check" size={20} color={colors.accentText} />
             </PressableScale>
@@ -190,6 +197,10 @@ export function BatchSheet({
               style={styles.iconBtn}
               feedback="sink"
               accessibilityRole="button"
+              pressableRef={(node: unknown) => {
+                if (node) renameNodes.current.set(item.id, node);
+                else renameNodes.current.delete(item.id);
+              }}
               accessibilityLabel={foundTray.renameFile(shownName)}
               onPress={() => setEditingId(item.id)}
             >

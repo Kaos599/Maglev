@@ -76,8 +76,8 @@ export function FoundFilterSheet({ visible, onClose, sort, onSort, filters, onFi
           <View style={styles.section}>
             <SectionHeader title={foundTray.size} />
             <View style={[styles.sizeRow, narrow && styles.sizeRowAlone]}>
-              {/* One line for every size, or the slider would move under the finger. With large text it has the row to itself. */}
-              <Text style={styles.readout} numberOfLines={1} adjustsFontSizeToFit accessibilityLiveRegion="polite">{sizeLabel(filters.size)}</Text>
+              {/* One line for every size, or the slider would move under the finger. With large text it has the row to itself. Not a live region: the slider says its own value. */}
+              <Text style={styles.readout} numberOfLines={1} adjustsFontSizeToFit>{sizeLabel(filters.size)}</Text>
               {narrow ? null : customSize}
             </View>
             {/* The slider places its thumbs from the left, so it stays left to right in every language. */}

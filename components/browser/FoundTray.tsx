@@ -31,6 +31,8 @@ import type { TrayNote } from './useTrayNotes';
 const LOOKING_MS = 3000;
 /** Scan again has its answer this long after the last new file came in. */
 const FOUND_QUIET_MS = 700;
+/** A screen reader hears how many files a search matches this long after the last letter. */
+const SEARCH_SAID_MS = 700;
 /** How long "Copied" stands in for "Copy links". */
 const COPIED_MS = 2000;
 /** The tint on new rows after Show: how long it holds before it fades, and how long it stays with reduced motion. */
@@ -316,6 +318,12 @@ export function FoundTray({ visible, tab, items, playingIds = NONE_PLAYING, refu
   const shownCount = list.shown.length;
   const total = list.base.length;
   const smallShown = list.smallListed.size;
+  // The search box takes the place of the title and its count.
+  useEffect(() => {
+    if (!visible || !searching || !filters.query || !list.reader) return;
+    const t = setTimeout(() => AccessibilityInfo.announceForAccessibility(foundTray.countOf(shownCount, total)), SEARCH_SAID_MS);
+    return () => clearTimeout(t);
+  }, [visible, searching, filters.query, list.reader, shownCount, total]);
   const subtitle = !some || testing ? undefined
     : selecting ? selectedText(pickedItems, pickedHidden.length, list.sizeOf)
     : list.checking ? foundTray.checkingSizes(shownCount, total)
