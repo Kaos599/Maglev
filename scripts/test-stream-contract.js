@@ -45,6 +45,7 @@ const pkg = JSON.parse(read('package.json'));
 const CALLS = [
   { jni: 'nativeProbeStream', kotlin: /external fun nativeProbeStream\(url: String, optionsJson: String, timeoutMs: Long\): String/ },
   { jni: 'nativeFinishMux', kotlin: /external fun nativeFinishMux\(id: String, ok: Boolean, errorMessage: String\): String/ },
+  { jni: 'nativeStopMux', kotlin: /external fun nativeStopMux\(id: String, message: String\): String/ },
   { jni: 'nativeMuxProgress', kotlin: /external fun nativeMuxProgress\(id: String, permille: Int\): String/ },
   { jni: 'nativeMp3Open', kotlin: /external fun nativeMp3Open\(path: String, sampleRate: Int, channels: Int, kbps: Int, title: String, artist: String, album: String, track: Int, trackTotal: Int, lyrics: String, cover: ByteArray\): Long/ },
   { jni: 'nativeOpusOpen', kotlin: /external fun nativeOpusOpen\(path: String, head: ByteArray, title: String, artist: String, album: String, track: Int, trackTotal: Int, lyrics: String, cover: ByteArray, coverMime: String\): Long/ },

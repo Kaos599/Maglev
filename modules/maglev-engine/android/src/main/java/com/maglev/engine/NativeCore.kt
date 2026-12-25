@@ -123,6 +123,8 @@ object NativeCore {
     // Stream downloads, HLS and DASH. `errorMessage` is "" when there is none.
     @JvmStatic external fun nativeProbeStream(url: String, optionsJson: String, timeoutMs: Long): String
     @JvmStatic external fun nativeFinishMux(id: String, ok: Boolean, errorMessage: String): String
+    /** The join or rewrap wasn't tried: the download fails with `message` and keeps every part for Retry. */
+    @JvmStatic external fun nativeStopMux(id: String, message: String): String
     /** Kotlin's progress of a sound conversion in thousandths, -1 unknown. The reply is ignored. */
     @JvmStatic external fun nativeMuxProgress(id: String, permille: Int): String
     // MP3 encoder (not JSON). Open returns a handle, 0 on failure and -1 when the storage is full. Encode and Finish return

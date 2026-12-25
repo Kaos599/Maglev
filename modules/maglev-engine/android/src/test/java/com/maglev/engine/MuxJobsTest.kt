@@ -1,8 +1,10 @@
 package com.maglev.engine
 
+import android.app.ApplicationExitInfo
 import com.maglev.engine.storage.StreamMuxer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -247,51 +249,170 @@ class MuxJobsTest {
 
     // ---- A join that closes Maglev --------------------------------------------------------------------------
 
-    /** What a process that dies in the middle of a try leaves behind: no return, no report, only the saved count. */
-    private class Died : Error()
+    /** What is on disk, and Maglev as it starts, crashes and is closed. */
+    private class Phone {
+        var disk = JoinMarks()
+        var writable = true
+        private var crashed = false
+        lateinit var tries: JoinTries
 
-    private fun triesOf(saved: MutableMap<String, Int>) = JoinTries({ saved[it] ?: 0 }, { id, n -> if (n == 0) saved.remove(id) else saved[id] = n })
+        init { start(crash = false) }
 
-    @Test fun aJoinThatClosedMaglevThreeTimesIsNotStartedAgainAndTryAgainStartsOver() {
-        val j = job()
-        val saved = mutableMapOf<String, Int>()
-        val told = Told()
-        repeat(JoinTries.MAX) {
-            try {
-                MuxRunner.run(j, { _, _, _ -> throw Died() }, { _, _, _ -> throw Died() }, tries = triesOf(saved))
-                throw AssertionError("the try should have died")
-            } catch (_: Died) {}
+        /** The last process ended, by a crash or because Android closed it, and a new one starts. */
+        fun start(crash: Boolean) {
+            crashed = crash
+            tries = JoinTries({ disk }, { m -> if (writable) disk = m; writable }, { crashed })
         }
-        assertEquals("each try is saved before it starts", 3, saved["a"])
 
+        fun refuses(id: String): String? = try {
+            tries.begin(id)
+            null
+        } catch (e: JoinNotTried) {
+            e.message
+        }
+    }
+
+    @Test fun aJoinThatCrashedMaglevThreeTimesIsNotStartedAgainAndTryAgainStartsOver() {
+        val phone = Phone()
+        repeat(JoinTries.MAX) {
+            phone.tries.begin("a")
+            assertEquals("marked on disk before it runs", setOf("a"), phone.disk.running)
+            phone.start(crash = true)
+        }
+        val j = job()
+        val told = Told()
         var muxed = false
-        val r = MuxRunner.run(j, { _, _, _ -> muxed = true }, told::finish, tries = triesOf(saved))
+        val stopped = ArrayList<Pair<String, String>>()
+        val r = MuxRunner.run(j, { _, _, _ -> muxed = true }, told::finish, tries = phone.tries, notTried = { id, m -> stopped.add(id to m) })
         assertEquals(MuxOutcome.FAILED_REPORTED, r)
         assertFalse(muxed)
-        assertEquals(Triple("a", false, JoinTries.GAVE_UP), told.calls.single())
+        assertTrue("a refusal is not a failed try", told.calls.isEmpty())
+        assertEquals(listOf("a" to JoinTries.GAVE_UP), stopped)
         assertTrue(j.video.isFile && j.audio.isFile)
-        assertTrue("Try again starts over", saved.isEmpty())
-        assertEquals(MuxOutcome.JOINED, MuxRunner.run(j, writeOutput, told::finish, tries = triesOf(saved)))
-        assertTrue(saved.isEmpty())
+        assertEquals("Try again starts over", JoinMarks(), phone.disk)
+        assertEquals(MuxOutcome.JOINED, MuxRunner.run(j, writeOutput, told::finish, tries = phone.tries))
+        assertEquals(JoinMarks(), phone.disk)
+    }
+
+    @Test fun joinsBesideTheOneThatCrashesMaglevAreNeverRefused() {
+        val phone = Phone()
+        // Every start begins all of them, as the poll does; "bad" crashes Maglev whenever it runs.
+        for (id in listOf("good", "bad", "fine")) phone.tries.begin(id)
+        phone.start(crash = true)
+        assertNull("nobody knows yet whose crash it was", phone.refuses("bad"))
+        repeat(JoinTries.MAX) {
+            phone.start(crash = true)
+            if (it < JoinTries.MAX - 1) phone.tries.begin("bad")
+        }
+        assertEquals(JoinTries.GAVE_UP, phone.refuses("bad"))
+        phone.tries.end("bad")
+        for (id in listOf("good", "fine")) {
+            assertNull(phone.refuses(id))
+            phone.tries.end(id)
+        }
+        assertEquals(JoinMarks(), phone.disk)
+    }
+
+    @Test fun afterACrashJoinsRunOneAtATimeUntilTheSuspectsAreDone() {
+        val phone = Phone()
+        phone.tries.begin("a")
+        phone.tries.begin("b")
+        phone.start(crash = true)
+        phone.tries.begin("a")
+        val started = java.util.concurrent.CountDownLatch(1)
+        val waiting = Thread { phone.tries.begin("b"); started.countDown() }.apply { isDaemon = true; start() }
+        assertFalse("b waits for a", started.await(700, java.util.concurrent.TimeUnit.MILLISECONDS))
+        phone.tries.end("a")
+        assertTrue(started.await(5, java.util.concurrent.TimeUnit.SECONDS))
+        waiting.join(5000)
+        phone.tries.end("b")
+        // No suspect left: side by side again.
+        phone.tries.begin("c")
+        phone.tries.begin("d")
+        assertEquals(setOf("c", "d"), phone.disk.running)
+    }
+
+    @Test fun aRemovedDownloadStopsWaitingForItsTurn() {
+        val phone = Phone()
+        phone.tries.begin("a")
+        phone.start(crash = true)
+        phone.tries.begin("a")
+        try {
+            phone.tries.begin("b") { false }
+            throw AssertionError("b must not start beside a suspect")
+        } catch (_: JoinNotTried) {}
+        assertEquals(setOf("a"), phone.disk.running)
+    }
+
+    @Test fun aRestartedPhoneOrAndroidTakingTheMemoryCountsForNothing() {
+        val phone = Phone()
+        repeat(10) {
+            assertNull(phone.refuses("a"))
+            assertNull("and nothing waits in line", phone.refuses("b"))
+            phone.start(crash = false)
+        }
+        assertNull(phone.refuses("a"))
+        assertTrue(phone.disk.crashes.isEmpty())
+    }
+
+    @Test fun aJoinWhoseMarkCannotBeSavedIsNotStarted() {
+        val phone = Phone()
+        phone.writable = false
+        val j = job()
+        val told = Told()
+        var muxed = false
+        val stopped = ArrayList<String>()
+        MuxRunner.run(j, { _, _, _ -> muxed = true }, told::finish, tries = phone.tries, notTried = { _, m -> stopped.add(m) })
+        assertFalse("unmarked, it could close Maglev forever", muxed)
+        assertEquals(listOf(JoinTries.NOT_SAVED), stopped)
+        phone.writable = true
+        assertEquals(MuxOutcome.JOINED, MuxRunner.run(j, writeOutput, told::finish, tries = phone.tries))
+    }
+
+    @Test fun aRefusalTheEngineDidNotTakeIsRefusedAgain() {
+        val phone = Phone()
+        phone.disk = JoinMarks(crashes = mapOf("a" to JoinTries.MAX))
+        val r = MuxRunner.run(job(), writeOutput, Told()::finish, tries = phone.tries, notTried = { _, _ -> false })
+        assertEquals(MuxOutcome.NOT_REPORTED, r)
+        assertEquals(JoinTries.GAVE_UP, phone.refuses("a"))
+    }
+
+    @Test fun aSuspectThatNoLongerWaitsIsForgotten() {
+        val phone = Phone()
+        phone.disk = JoinMarks(crashes = mapOf("gone" to 1, "here" to 2))
+        phone.tries.keepOnly(setOf("here"))
+        assertEquals(mapOf("here" to 2), phone.disk.crashes)
     }
 
     @Test fun aTryThatEndsInAnErrorDoesNotCount() {
         val j = job()
-        val saved = mutableMapOf<String, Int>()
+        val phone = Phone()
         repeat(5) {
             val told = Told()
-            MuxRunner.run(j, { _, _, _ -> throw OutOfMemoryError() }, told::finish, tries = triesOf(saved))
+            MuxRunner.run(j, { _, _, _ -> throw OutOfMemoryError() }, told::finish, tries = phone.tries)
             assertEquals("Couldn't join the video and audio. Try again.", told.calls.single().third)
-            assertTrue(saved.isEmpty())
+            assertEquals(JoinMarks(), phone.disk)
         }
     }
 
     @Test fun aFinishedFileIsReportedHoweverOftenMaglevClosed() {
         val j = job()
         j.output.writeText("joined earlier")
-        val told = Told()
-        assertEquals(MuxOutcome.JOINED, MuxRunner.run(j, writeOutput, told::finish, tries = triesOf(mutableMapOf("a" to 3))))
+        val phone = Phone()
+        phone.disk = JoinMarks(crashes = mapOf("a" to JoinTries.MAX))
+        assertEquals(MuxOutcome.JOINED, MuxRunner.run(j, writeOutput, Told()::finish, tries = phone.tries))
         assertEquals("joined earlier", j.output.readText())
+    }
+
+    @Test fun onlyMaglevsOwnEndsCountAgainstAJoin() {
+        for (own in listOf(ApplicationExitInfo.REASON_CRASH, ApplicationExitInfo.REASON_CRASH_NATIVE, ApplicationExitInfo.REASON_ANR)) {
+            assertTrue(JoinMarksStore.endedByItself(own, phoneRestarted = false))
+        }
+        for (other in listOf(ApplicationExitInfo.REASON_LOW_MEMORY, ApplicationExitInfo.REASON_USER_REQUESTED, ApplicationExitInfo.REASON_SIGNALED)) {
+            assertFalse(JoinMarksStore.endedByItself(other, phoneRestarted = false))
+        }
+        assertFalse("the phone restarted: Android has no note", JoinMarksStore.endedByItself(null, phoneRestarted = true))
+        assertTrue("an Android that can't tell", JoinMarksStore.endedByItself(null, phoneRestarted = false))
     }
 
     // ---- extractAudio jobs ----------------------------------------------------------------------------------

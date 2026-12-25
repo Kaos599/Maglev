@@ -3,5 +3,7 @@
 native/maglev-core/src/http_dl/driver.rs
 native/maglev-core/src/http_dl/driver/stream_run.rs
 modules/maglev-engine/android/src/main/java/com/maglev/engine/MuxJobs.kt
+modules/maglev-engine/android/src/main/java/com/maglev/engine/JoinMarksStore.kt
+modules/maglev-engine/android/src/main/java/com/maglev/engine/storage/JoinSpace.kt
 modules/maglev-engine/android/src/main/java/com/maglev/engine/storage/StreamMuxer.kt
 modules/maglev-engine/android/src/main/java/com/maglev/engine/storage/Mp4FileWriter.kt

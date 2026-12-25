@@ -3622,16 +3622,15 @@ object EngineHost {
     /** Downloads whose join was started and whose state hasn't left `verifying` yet (see [MuxTracker]). */
     private val muxTracker = MuxTracker()
 
-    /** Tries of a join that never ended, saved at once: the next line may be the one that closes the app. */
-    private val joinTries = JoinTries(
-        saved = { id -> joinPrefs()?.getInt(id, 0) ?: 0 },
-        save = { id, n -> joinPrefs()?.edit()?.apply { if (n == 0) remove(id) else putInt(id, n) }?.commit() },
-    )
-
-    private fun joinPrefs() = ctx?.getSharedPreferences("maglev_joins", Context.MODE_PRIVATE)
+    /** Which joins run, and which ones closed the app before (see [JoinTries]). */
+    private val joinMarks = JoinMarksStore { ctx }
+    private val joinTries = JoinTries(joinMarks::load, joinMarks::save, joinMarks::crashed)
 
     /** Leftover join files are cleared once per process (see [runPendingMuxes]). Read and set under the poll lock. */
     private var joinWorkSwept = false
+
+    /** Crashes counted against downloads that no longer wait for a join are forgotten once per process. Under the poll lock. */
+    private var joinTriesSwept = false
 
     /** The lyrics copies an earlier run left are cleared once per process (see [sweepLyricsTemp]). Under the poll lock. */
     private var lyricsTempSwept = false
@@ -3667,8 +3666,8 @@ object EngineHost {
      * Joins them once per wait on an IO thread (no re-encode), then tells Rust. Runs before the copy into a chosen
      * folder, which only looks at `finished`. A failure goes to Rust as `MUX_FAILED`; Retry makes the state
      * `verifying` again and this joins again. After a process restart the wait is still there and starts again
-     * (an output finished before the restart is reported as joined), up to [JoinTries.MAX] times. The logic lives in
-     * [MuxRunner] (JVM-tested).
+     * (an output finished before the restart is reported as joined), unless this join is what keeps closing the app
+     * ([JoinTries]). The logic lives in [MuxRunner] (JVM-tested).
      */
     private fun runPendingMuxes(downloads: List<Map<String, Any?>>) {
         val c = ctx
@@ -3690,6 +3689,12 @@ object EngineHost {
             } catch (t: Throwable) {
                 Log.w(TAG, "mp3: couldn't clear old pictures (${t.javaClass.simpleName})")
             }
+        }
+        if (c != null && !joinTriesSwept && downloads.isNotEmpty()) {
+            joinTriesSwept = true
+            joinTries.keepOnly(
+                downloads.filter { it["state"] == "verifying" && it["mux_needed"] == true }.mapNotNull { it["id"] as? String }.toSet(),
+            )
         }
         val withCover = HashSet<String>()
         for (d in downloads) {
@@ -3737,9 +3742,14 @@ object EngineHost {
                     },
                     stillWanted = { muxTracker.isWaiting(job.id) },
                     tries = joinTries,
+                    notTried = { id, message ->
+                        val told = isOk(call { NativeCore.nativeStopMux(id, message) })
+                        Log.i(TAG, "join $id: not tried, engine accepted=$told")
+                        told
+                    },
                     convert = convert@{ src, o, spec ->
                         if (spec.format == "m4a") {
-                            joinTries.begin(job.id)
+                            joinTries.begin(job.id) { muxTracker.isWaiting(job.id) }
                             return@convert saveM4a(c, job.id, src, o, spec)
                         }
                         val opus = spec.format == "opus"
@@ -3754,7 +3764,7 @@ object EngineHost {
                             if (!stillWanted()) throw Mp3Converter.Cancelled()
                         }
                         try {
-                            joinTries.begin(job.id)
+                            joinTries.begin(job.id, stillWanted)
                             // Only a picture Maglev made for this download is read; anything else is ignored.
                             val cover = Mp3Converter.prepareCover(
                                 spec.coverPath.takeIf { it.isNotEmpty() }?.let { File(it) }?.takeIf { Mp3Converter.isOwnCover(c, it) },
