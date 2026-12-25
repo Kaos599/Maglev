@@ -4169,6 +4169,16 @@ def print_screen(run):
     return said
 
 
+def save_to_pdf(p, screen):
+    """Taps Save to PDF on Android's print screen. A phone that never printed says "Select a printer" there; the button
+    shows only once Save as PDF is picked in that list."""
+    button = re.compile('(?i)^save to pdf$')
+    if not p.find(button, package=screen):
+        p.tap(re.compile('^Select a printer$'), package=screen)
+        p.tap(re.compile('(?i)^save as pdf$'), package=screen)
+    p.tap(button, package=screen)
+
+
 def page_as_pdf(run):
     p = run.phone
     if not p.build_says("Opens Android's print screen."):
@@ -4189,7 +4199,7 @@ def page_as_pdf(run):
     time.sleep(2)
     print_screen(run)
     run.check(True, 'the same page opens the print screen a second time')
-    p.tap(re.compile(r'(?i)^save (to|as) pdf$'), package=None)
+    save_to_pdf(p, screen)
     files = p.wait(lambda: p.front() not in ('', PKG, screen) and p.front(), 30, 'screen to choose a place')
     field = p.wait(lambda: next((n for n in p.nodes() or [] if 'EditText' in n.kind and n.text), None), 30, 'field with the file name')
     run.check(field.text == title + '.pdf', 'the file is named after the page', field.text)
@@ -4207,7 +4217,10 @@ def page_as_pdf(run):
 
 
 def private_page_as_pdf(run):
-    """The page's title must not get into Android's print queue. The same look at a normal tab shows that it can be seen there."""
+    """A private page's print job is called Web page, so the queue and the notifications don't show its title. The document
+    inside the job keeps the title, since the print screen suggests it as the file name (savePage in
+    handbook/engine-boundary.md), and Android 9 and newer list that name in the same dump: only the labels of the jobs
+    count here. The same look at a normal tab shows that they can be read."""
     p = run.phone
     if not p.build_says("Opens Android's print screen."):
         raise Skipped('this build has no Save as PDF')
@@ -4222,10 +4235,10 @@ def private_page_as_pdf(run):
         p.wait(lambda: run.server.hits[before:], 60, 'request for the page')
         time.sleep(4)
         print_screen(run)
-        said = p.sh('dumpsys print')
+        jobs = re.findall(r'\blabel(?:: |=)([^,\n]*)', p.sh('dumpsys print'))
         picture(run, 't-print-%s' % ('private' if private else 'normal'), "Android's print screen for a page of a %s tab" % ('private' if private else 'normal'))
         p.sh('input keyevent KEYCODE_BACK')
-        return title in said, 'Web page' in said
+        return any(title in job for job in jobs), any(job.strip() == 'Web page' for job in jobs)
     try:
         if not queue(False)[0]:
             raise Skipped("this Android's print queue can't be read")
