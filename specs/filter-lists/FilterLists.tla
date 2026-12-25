@@ -370,8 +370,8 @@ StartUpdate ==
   /\ UNCHANGED AsideVars
 
 \* A kept list is tried again: once an engine is in use after a start, or after
-\* a job that didn't bring it. After two compiles that didn't finish, it waits a
-\* day first (Update now doesn't wait).
+\* a job that didn't bring it. How long it waits, and which of several goes
+\* first, is SetAside.tla: here there is only one.
 StartAside ==
   /\ proc = "up"
   /\ job = "idle"

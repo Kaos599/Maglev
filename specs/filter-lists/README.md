@@ -7,9 +7,10 @@ The in-app browser blocks ads with real filter lists (EasyList, EasyPrivacy and 
 These models check the parts that move between states:
 
 - **The lists and the engine** (`FilterLists.tla`): the lists that ship in the APK, the daily update, the 8-hour check of the quick fixes list, the compile, the canaries, the swap, a compile that fails or runs out of budget, a compile that takes the process down, Android closing Maglev at any step, an app update that changes the engine's file format, the list switches in Settings, and jobs given up halfway that still finish.
+- **The lists set aside** (`SetAside.tla`): which of the lists the APK's texts pushed out at start is compiled again next, and when.
 - **One tab** (`PageBlocking.tla`): when the network check, the element-hiding CSS and the scriptlets reach each frame, what the per-site switch does, and what "Reload without blocking" does for one visit.
 
-They check that a page never loads without an engine, never reads a half-built one, and never waits for ever; that a bad download never replaces a good list; that "Updated" moves only when a tested engine goes live; that a list switched off is gone from the next page and can't come back from a job that was given up; that Maglev always gets back to an engine even when a compile keeps killing it; that scriptlets are in before the page's own scripts; that a site switched off gets nothing; and that "Reload without blocking" lasts one visit.
+They check that a page never loads without an engine, never reads a half-built one, and never waits for ever; that a bad download never replaces a good list; that "Updated" moves only when a tested engine goes live; that a list switched off is gone from the next page and can't come back from a job that was given up; that Maglev always gets back to an engine even when a compile keeps killing it; that a list set aside at start comes back if it fits on the phone, whatever was set aside with it; that scriptlets are in before the page's own scripts; that a site switched off gets nothing; and that "Reload without blocking" lasts one visit.
 
 Check it:
 
@@ -101,6 +102,18 @@ stateDiagram-v2
 
 `PagesOpen` and `EngineComes` are about what happens eventually, so `FilterLists.cfg` checks them under `LiveSpec`: weak fairness only on what Maglev does by itself (it is reopened, it loads, fetches finish, a waiting compile starts once it may, each compile ends by finishing or by its budget, a tested engine is swapped or dropped, a waiting page opens or times out). Nothing forces a kill, a failure or a switch. Android's own kills are bounded to one (`MaxKills`), or a phone that kills Maglev at every start would break any promise; kills caused by the compile itself are not bounded.
 
+`SetAside.tla`:
+
+| Rule | In plain words |
+|---|---|
+| `FitsComesBack` (property) | A list that fits on this phone is in use again in the end, whatever else was set aside with it, and with nobody tapping Update now. |
+| `WaitGrows` | After two compiles that didn't finish, a list waits before Maglev tries it by itself again, and longer after every further one. |
+| `SparesPhone` | Maglev never tries one by itself on a low battery, nor downloads one by itself on a metered link. |
+| `GoodTextStays` | A good text is never thrown away because another list in the same compile was refused. |
+| `TypeOK` | As above. |
+
+`FitsComesBack` is checked under `LiveSpec`: every compile ends, days pass, the phone is charged and on Wi-Fi now and then, and a list that may be compiled again and again is compiled at some point. Trouble that isn't the lists' (Android closing Maglev, a slow moment) is bounded to one, as Android's kills are in `FilterLists.cfg`.
+
 `PageBlocking.tla`:
 
 | Rule | In plain words |
@@ -119,7 +132,9 @@ Decisions in the rules:
 - **Quick fixes are checked while you browse, not by a timer.** With Maglev closed no engine is loaded, and loading one to check a small list would cost more than the check. So a page that finishes loading starts the check when the copy is over 8 hours old. It rebuilds nothing when the list's rules are the ones in use, and it doesn't start on a low battery, on a metered link or on a 2 GB phone.
 - **A failed rebuild after a switch puts the switches back** to the lists the engine in use was built from, and says "Couldn't apply that change".
 - **A fall back to the APK's texts loses no list.** The texts of switched-on lists the APK doesn't carry are set aside in `kept/` as the APK's texts go live, and are then compiled again beside that engine with a download's limit, with no request and no page waiting. The files are moved, not copied, so it needs no space, and each is checked against its checksum before it is used. A list whose text is lost all the same stays on and is downloaded. Giving the compile at start that longer limit instead would hold pages: one that asks while it runs would wait for it, where today the APK's texts are already compiling or in use.
-- **A list set aside stays on until it is live again.** It was in use before, so a compile that fails says nothing about your choice. After two tries that didn't finish it is tried once a day, and with Update now. Its row says it is waiting whenever nothing is bringing it. An update never takes it along: it is compiled after the update, on its own.
+- **A list set aside stays on until it is live again.** It was in use before, so a compile that fails says nothing about your choice. Its row says it is waiting whenever nothing is bringing it. An update never takes it along: it is compiled after the update, on its own.
+- **One list that doesn't fit can't keep the others out.** Lists set aside are compiled together, which is one compile instead of several. After two that didn't finish they go one at a time, the one whose wait ended first before the others, and the next follows when one fails. When the engine refuses such a compile, only a list that was alone in it loses its text.
+- **The wait grows.** After two compiles that didn't finish a list waits a day, then 2, 4, 8 and 16 days, and 30 at most, as a list too big for the phone costs two minutes of work each time. By itself Maglev also doesn't try one on a low battery, download one on a metered link, or start one with neither a screen of Maglev in front nor a download running, since Android may then stop it half way. One that is cut off because you left isn't counted, and is tried again after an hour. Update now tries every list, whatever its wait, the battery or the link, but not against Wi-Fi only or VPN only.
 - **The texts in the APK are the floor.** CI compiles them with the same adblock-rust and runs the canaries, so they always build, and phase 1 measures that they fit a 2 GB phone's budget. The model assumes it: a compile of the APK's texts alone never fails and never takes the process down. After two starts in a row whose compile never finished, Maglev uses them.
 - **A switch during the first compile doesn't restart it.** That engine goes live, and the rebuild for the switch follows, so repeated taps can't keep a fresh install from ever getting an engine.
 
@@ -146,6 +161,11 @@ Decisions in the rules:
 | `AsideInUpdate.cfg` | An update takes the lists set aside along. | `AsideAlone` breaks in 20 steps: the daily update fetches a newer list and the one set aside, and compiles them together. If that is too much for the phone, it fails every day and no list gets newer. |
 | `RowFromText.cfg` | The code before `RowTellsTruth`: a row shows its rules and "Updated" time whenever the text is on the phone. | `RowTellsTruth` breaks in 17 steps: the text is set aside, it can't be staged, nothing runs any more, and the row looks like that of a list that blocks. |
 | `LeavesCancelled.cfg` | The code before `CancelledComesBack`: a rebuild that fails, or that a page stops waiting for, ends with nothing running. | `CancelledComesBack` breaks in 8 steps: you switch a list off, then one on that isn't on the phone, and a page stops waiting for the rebuild. The list is on and nothing fetches it before the next start. |
+| `SetAside.cfg` | Lists set aside at start go together at first and one at a time after two compiles that didn't finish, each waits longer after every further one, and nothing runs by itself on a low battery or downloads on a metered link. | All rules and properties hold in all 19,388 reachable states. |
+| `AsideTogether.cfg` | This pull request's code before the rule: always all of them in one compile. | `FitsComesBack` breaks: one list is too big for the phone, so every compile fails, and the one that fits never comes back. |
+| `AsideDaily.cfg` | The same code: after two failures, once a day for ever. | `WaitGrows` breaks in 8 steps: a list fails its third compile, and Maglev tries it again after one day, not two. |
+| `AsideAnyPhone.cfg` | The same code: no look at the battery or the link. | `SparesPhone` breaks in 2 steps: the battery is low, and the compile starts. |
+| `AsideThrowsAll.cfg` | The same code: a refused compile drops every text in it. | `GoodTextStays` breaks in 2 steps: two lists are compiled together, one is refused, and both have to be downloaded again. |
 | `PageBlocking.cfg` | A document-start script in every frame asks Maglev synchronously and puts the CSS and scriptlets in before it returns. The answer follows the top page's switch and this visit's exemption. Flipping either reloads the page. | All rules hold in all 216 reachable states. |
 | `OnPageStarted.cfg` | Today: one fixed stylesheet through `evaluateJavascript` from `onPageStarted`, top frame only. | `ScriptletsFirst` breaks in 3 steps: a page opens, its document is created, and its first script runs before `onPageStarted` gets to inject. The ad iframe never gets anything. |
 | `AsyncReply.cfg` | The start script asks through `addWebMessageListener`, and the answer arrives by message. | `ScriptletsFirst` breaks in 3 steps: a page opens, the start script posts its question, and the page's first script runs before the answer is back. |
@@ -174,7 +194,7 @@ An earlier draft model for the same feature (`specs/adblock-lists/` on the `spec
 | `CompileKilled` | The low-memory killer or a native crash ends the process during `nativeFiltersCompile`. |
 | `EngineFileBreaks` | An app update with another adblock-rust format, or a damaged file: the load answers an error and `startUp` compiles the stored texts. |
 | `StartUpdate` | `ListsUpdateWorker` (daily, unmetered, Maglev open or closed) or Update now, both into `FilterStore.update`. It leaves out the lists in `kept` (`Updated`). |
-| `StartAside` | `startAsideLocked`: after an engine went live or loaded (`afterLiveLocked`), after a download that didn't bring it, and after an update. `startFetchLocked` makes it wait out its day after two unfinished compiles; after Update now it doesn't wait. |
+| `StartAside` | `startAsideLocked`: after an engine went live or loaded (`afterLiveLocked`), after a download, after an update, and when Maglev comes back on screen (`onScreen`). Which lists go, and when, is `SetAside.tla`. |
 | `kept`, `gone`, `StaysOn` | `FilterStore.kept`, saved in `kept/manifest.json`: a list without a text there (`gone`) needs a download. `keepTextsLocked` names the lists first, then moves their texts, just before the APK's go live; the model does it as the APK's texts start to compile. `revertLocked` leaves these lists on. |
 | `Row`, `Coming` | `statusLocked` and `comingLocked`. |
 | `StartQuickFix` | `FilterStore.pageFinished`, then `checkQuickFixes`: the lists marked `fastRefresh` in `FilterCatalog` (uBlock Origin's quick fixes), when `QuickFixes.due` says the last answer is over 8 hours old and the page's view has Block ads on. It never uses the fallback. |
@@ -187,6 +207,19 @@ An earlier draft model for the same feature (`specs/adblock-lists/` on the `spec
 | `RequestPage`, `OpenPage` | `FilterStore.awaitPage` (from `shouldInterceptRequest` for the main frame, before anything else) waits until `canOpenLocked`. |
 | `PageTimeOut` | `awaitPage` runs out of time. With an engine in use: `giveUpLocked`, `undoLocked`, and the page opens on that engine. With none and a compile of stored texts: give it up and start the APK's texts. With the APK's texts compiling (`FloorCompile`): the model's `held`. The page is not let through, and in code it keeps waiting until that compile ends, since the compile has no limit. Only a failed floor shows "Blocking couldn't start", with Try again (`floorFailed`). |
 | `PageDone` | No code. |
+
+`SetAside.tla` (the choice is `SetAside.kt`, pure and covered by `SetAsideTest`; `FilterStore` keeps the state):
+
+| Action | Code |
+|---|---|
+| `aside`, `text`, `tries`, `rested`, `asked` | `FilterStore.kept` (a list without a text there: `"none"`), `retry` (the count, and the time its wait ends) and `asked`. |
+| `Wait`, `Ready`, `Picks`, `Start` | `SetAside.next`, asked by `startAsideLocked`. Of several, it takes the one whose wait ended first, then the one with the fewest rules. A list tried just before in the same run is left out, so each run tries a list once. |
+| `UpdateNow` | `retryAsideLocked`, from `FilterStore.update` when it isn't a background run. |
+| `Live` | `swap`, which drops the list from `kept` and its count. |
+| `Fails` | `SetAside.counted`, saved by `countTriesLocked` as the compile starts. |
+| `Refused` | `asideRefusedLocked`, for an engine that refuses the texts (`compileFailed`) and a failed canary (`runFetch`). |
+| `CutOff` | `leftScreen`, when Maglev leaves the screen and no download keeps it running: `SetAside.cutOff`. |
+| `Day`, `PhoneBecomes` | No code: time, the battery and the link. |
 
 `PageBlocking.tla`:
 
@@ -228,5 +261,5 @@ The design page lists every test for phase 1 on a real phone. These are the ones
 7. **One visit** (`SiteOffOnReload`). "Reload without blocking" on a site, follow a link to another site (blocked), come back (blocked). Allowed sites is still empty.
 8. **A switch that can't build** (`NoTimeOut`). A debug build with a tiny compile budget: switch a list on and open a page. The switch goes back with "Couldn't apply that change", and the page opens within the budget, blocked.
 9. **Killed at start** (`NoTries`). A debug build with a 5 s artificial compile: delete `engine.bin`, start, `am kill` during the compile, twice. The third start uses the APK's texts, and pages block.
-10. **A list set aside** (`RevertsAll`, `RowFromText`). With HaGeZi Pro on, a debug build with a tiny budget for the compile at start and for a download: delete `engine.bin` and start. HaGeZi Pro stays on and its row says it is waiting; after a restart with the normal budgets a day later, or Update now, it shows its rules again.
+10. **A list set aside** (`RevertsAll`, `RowFromText`). With HaGeZi Pro on, a debug build with a tiny budget for the compile at start and for a download: delete `engine.bin` and start. HaGeZi Pro stays on and its row says it is waiting; after a restart with the normal budgets a day later, or Update now, it shows its rules again. With a second list outside the APK on as well (StevenBlack) and a budget that only HaGeZi Pro runs over, StevenBlack comes back and HaGeZi Pro waits (`AsideTogether`).
 11. **Switch during an update** (`NoEpoch`). The same debug build: Update now, then switch EasyList off while it compiles. After both end, an EasyList ad loads, and the generation on disk has EasyList off.
