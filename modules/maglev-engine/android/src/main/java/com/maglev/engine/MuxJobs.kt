@@ -105,6 +105,33 @@ internal class MuxTracker {
     }
 }
 
+/**
+ * Stops a join that closes Maglev from doing it at every start. Android restarts Maglev by itself after it closed in
+ * the background, and the waiting join then starts again: when the join is what closed it, the app closes forever.
+ *
+ * So a try is saved before it starts and forgotten when it ends, well or badly. A count left from before is a try that
+ * Maglev did not live through. After [MAX] of them the next one is refused with [GAVE_UP], and Try again starts over.
+ * One or two are normal: the phone restarted, or Android needed the memory. [save] must be on disk when it returns.
+ */
+internal class JoinTries(private val saved: (id: String) -> Int, private val save: (id: String, tries: Int) -> Unit) {
+    /** Counts a try that is about to start; throws when too many never ended. */
+    fun begin(id: String) {
+        val n = saved(id)
+        if (n >= MAX) throw StreamMuxer.MuxException(GAVE_UP)
+        save(id, n + 1)
+    }
+
+    /** The try ended, you tapped Try again, or the download is gone. */
+    fun end(id: String) {
+        if (saved(id) != 0) save(id, 0)
+    }
+
+    companion object {
+        const val MAX = 3
+        const val GAVE_UP = "Maglev closed $MAX times while finishing this file. What was downloaded is kept. Try again."
+    }
+}
+
 /** What [MuxRunner.run] did. */
 internal enum class MuxOutcome {
     /** The join is in place (done now, or found done) and Rust was told. */
@@ -132,6 +159,8 @@ internal object MuxRunner {
      *   output holds the only bytes: it is moved back to the part instead, so the next poll starts over from the
      *   download, and kept when even that fails. When the download was removed meanwhile ([stillWanted] false) the moved
      *   output is deleted instead, since nobody owns the part any more.
+     * - Every try is counted in [tries] before it touches a file. A conversion waits in line first, so [convert] counts its
+     *   own when its turn comes.
      */
     fun run(
         job: MuxJob,
@@ -141,6 +170,7 @@ internal object MuxRunner {
         convert: (File, File, AudioConvert) -> Boolean = { _, _, _ -> throw StreamMuxer.MuxException("Audio conversion isn't configured") },
         remux: (File, File) -> Unit = { _, _ -> throw StreamMuxer.MuxException("The MP4 rewrap isn't configured") },
         stillWanted: () -> Boolean = { true },
+        tries: JoinTries? = null,
     ): MuxOutcome {
         val out = job.output
         var ok = false
@@ -154,6 +184,7 @@ internal object MuxRunner {
                 if (!job.source.isFile) {
                     message = "A downloaded part is missing"
                 } else {
+                    tries?.begin(job.id)
                     if (out.exists()) out.delete()
                     remux(job.source, out)
                     ok = true
@@ -164,13 +195,19 @@ internal object MuxRunner {
                     message = "A downloaded part is missing"
                 } else {
                     if (out.exists()) out.delete()
-                    if (job.convert != null) moved = convert(job.source, out, job.convert) else extract(job.source, out)
+                    if (job.convert != null) {
+                        moved = convert(job.source, out, job.convert)
+                    } else {
+                        tries?.begin(job.id)
+                        extract(job.source, out)
+                    }
                     ok = true
                     createdNow = true
                 }
             } else if (!job.video.isFile || !job.audio.isFile) {
                 message = "A downloaded part is missing"
             } else {
+                tries?.begin(job.id)
                 if (out.exists()) out.delete()
                 mux(job.video, job.audio, out)
                 ok = true
@@ -187,6 +224,7 @@ internal object MuxRunner {
             }
         }
         val told = finish(job.id, ok, message ?: "")
+        tries?.end(job.id)
         if (told) return if (ok) MuxOutcome.JOINED else MuxOutcome.FAILED_REPORTED
         if (ok && createdNow) {
             try {

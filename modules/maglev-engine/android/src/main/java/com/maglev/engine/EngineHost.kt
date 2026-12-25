@@ -3622,6 +3622,14 @@ object EngineHost {
     /** Downloads whose join was started and whose state hasn't left `verifying` yet (see [MuxTracker]). */
     private val muxTracker = MuxTracker()
 
+    /** Tries of a join that never ended, saved at once: the next line may be the one that closes the app. */
+    private val joinTries = JoinTries(
+        saved = { id -> joinPrefs()?.getInt(id, 0) ?: 0 },
+        save = { id, n -> joinPrefs()?.edit()?.apply { if (n == 0) remove(id) else putInt(id, n) }?.commit() },
+    )
+
+    private fun joinPrefs() = ctx?.getSharedPreferences("maglev_joins", Context.MODE_PRIVATE)
+
     /** Leftover join files are cleared once per process (see [runPendingMuxes]). Read and set under the poll lock. */
     private var joinWorkSwept = false
 
@@ -3659,7 +3667,8 @@ object EngineHost {
      * Joins them once per wait on an IO thread (no re-encode), then tells Rust. Runs before the copy into a chosen
      * folder, which only looks at `finished`. A failure goes to Rust as `MUX_FAILED`; Retry makes the state
      * `verifying` again and this joins again. After a process restart the wait is still there and starts again
-     * (an output finished before the restart is reported as joined). The logic lives in [MuxRunner] (JVM-tested).
+     * (an output finished before the restart is reported as joined), up to [JoinTries.MAX] times. The logic lives in
+     * [MuxRunner] (JVM-tested).
      */
     private fun runPendingMuxes(downloads: List<Map<String, Any?>>) {
         val c = ctx
@@ -3727,8 +3736,12 @@ object EngineHost {
                         }
                     },
                     stillWanted = { muxTracker.isWaiting(job.id) },
+                    tries = joinTries,
                     convert = convert@{ src, o, spec ->
-                        if (spec.format == "m4a") return@convert saveM4a(c, job.id, src, o, spec)
+                        if (spec.format == "m4a") {
+                            joinTries.begin(job.id)
+                            return@convert saveM4a(c, job.id, src, o, spec)
+                        }
                         val opus = spec.format == "opus"
                         if (c == null) throw StreamMuxer.MuxException(if (opus) OpusRoute.FAILED else Mp3Route.FAILED)
                         val stillWanted = { muxTracker.isWaiting(job.id) }
@@ -3741,6 +3754,7 @@ object EngineHost {
                             if (!stillWanted()) throw Mp3Converter.Cancelled()
                         }
                         try {
+                            joinTries.begin(job.id)
                             // Only a picture Maglev made for this download is read; anything else is ignored.
                             val cover = Mp3Converter.prepareCover(
                                 spec.coverPath.takeIf { it.isNotEmpty() }?.let { File(it) }?.takeIf { Mp3Converter.isOwnCover(c, it) },
@@ -3992,6 +4006,7 @@ object EngineHost {
     }
     fun retryDownload(id: String): Map<String, Any?> {
         ctx?.let { AutoRetry.reset(it, id) } // a retry by hand starts the automatic count again
+        joinTries.end(id)
         val list = call { NativeCore.nativeListTorrents() }
         val d = Json.list(list["downloads"]).firstOrNull { it["id"] == id }
         if (d != null && d["state"] == "finished") return downloadAgain(id, d)
@@ -4109,6 +4124,7 @@ object EngineHost {
             missingDownloads.remove(id)
             // Its site subtitles, fetched or still being fetched, go with it.
             ctx?.let { com.maglev.engine.videosites.SubtitleStaging.discard(it, id) }
+            joinTries.end(id)
             // So does what was kept to put inside the video.
             ctx?.let { com.maglev.engine.videosites.VideoEmbed.discard(it, id) }
             // The ones already saved next to the video go too when its files are deleted.

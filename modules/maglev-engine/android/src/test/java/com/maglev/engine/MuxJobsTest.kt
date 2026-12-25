@@ -245,6 +245,55 @@ class MuxJobsTest {
         assertEquals(2, told.calls.size)
     }
 
+    // ---- A join that closes Maglev --------------------------------------------------------------------------
+
+    /** What a process that dies in the middle of a try leaves behind: no return, no report, only the saved count. */
+    private class Died : Error()
+
+    private fun triesOf(saved: MutableMap<String, Int>) = JoinTries({ saved[it] ?: 0 }, { id, n -> if (n == 0) saved.remove(id) else saved[id] = n })
+
+    @Test fun aJoinThatClosedMaglevThreeTimesIsNotStartedAgainAndTryAgainStartsOver() {
+        val j = job()
+        val saved = mutableMapOf<String, Int>()
+        val told = Told()
+        repeat(JoinTries.MAX) {
+            try {
+                MuxRunner.run(j, { _, _, _ -> throw Died() }, { _, _, _ -> throw Died() }, tries = triesOf(saved))
+                throw AssertionError("the try should have died")
+            } catch (_: Died) {}
+        }
+        assertEquals("each try is saved before it starts", 3, saved["a"])
+
+        var muxed = false
+        val r = MuxRunner.run(j, { _, _, _ -> muxed = true }, told::finish, tries = triesOf(saved))
+        assertEquals(MuxOutcome.FAILED_REPORTED, r)
+        assertFalse(muxed)
+        assertEquals(Triple("a", false, JoinTries.GAVE_UP), told.calls.single())
+        assertTrue(j.video.isFile && j.audio.isFile)
+        assertTrue("Try again starts over", saved.isEmpty())
+        assertEquals(MuxOutcome.JOINED, MuxRunner.run(j, writeOutput, told::finish, tries = triesOf(saved)))
+        assertTrue(saved.isEmpty())
+    }
+
+    @Test fun aTryThatEndsInAnErrorDoesNotCount() {
+        val j = job()
+        val saved = mutableMapOf<String, Int>()
+        repeat(5) {
+            val told = Told()
+            MuxRunner.run(j, { _, _, _ -> throw OutOfMemoryError() }, told::finish, tries = triesOf(saved))
+            assertEquals("Couldn't join the video and audio. Try again.", told.calls.single().third)
+            assertTrue(saved.isEmpty())
+        }
+    }
+
+    @Test fun aFinishedFileIsReportedHoweverOftenMaglevClosed() {
+        val j = job()
+        j.output.writeText("joined earlier")
+        val told = Told()
+        assertEquals(MuxOutcome.JOINED, MuxRunner.run(j, writeOutput, told::finish, tries = triesOf(mutableMapOf("a" to 3))))
+        assertEquals("joined earlier", j.output.readText())
+    }
+
     // ---- extractAudio jobs ----------------------------------------------------------------------------------
 
     @Test fun extractAudioClaimSetsFlagAndSourcePart() {
