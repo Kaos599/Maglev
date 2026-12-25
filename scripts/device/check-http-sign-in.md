@@ -33,7 +33,7 @@ some of the 20 tries may give none.
 
 Saving needs https, so the server can't show it. `/slow` shows the part it can: sign in on **Slow page**, press Home at
 once, and open Maglev after 15 seconds. The page says "Signed in" and there is no second prompt. The same steps against
-a test HTTPS server with **Save sign-in** on must leave the sign-in in **Saved sign-ins**
+a test HTTPS server with **Save password** on must leave the sign-in in **Settings > Browser > Passwords > Saved passwords**
 ([specs/browser-http-auth/README.md](../../specs/browser-http-auth/README.md), check 9).
 
 ```sh

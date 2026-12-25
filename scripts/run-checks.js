@@ -102,15 +102,19 @@ test-watch|watch|Watch for a title: matching, new vs seen, schedule, store, noti
 test-manifest-permissions|build|The release manifest declares only permissions Maglev uses on purpose.
 test-browser-tray-video-first|browser|Found-files tray shows videos first, with the page title and size sort.
 test-browser-found-lifecycle|browser|Found list resets on navigation, native and TypeScript sides.
-test-browser-transfers|browser,downloads|Downloads chip and In Transfers tag in the browser.
+test-browser-transfers|browser,downloads|Found button: sign, progress, what it remembers. In Transfers tag in the browser.
 test-browser-batch|browser,downloads|Batch download from the tray: select, one admission check, cap of 25.
 test-browser-saveto|browser,downloads|Save to for one download reaches addDownload and never changes the engine target.
 test-browser-history|browser|History store, prefs, wiring and the Kotlin side.
 test-browser-tabs|browser|Tab and pop-up state machines, tab persistence, prefs.
 test-browser-tabs-ui|browser|Tabs, link menu, pop-up card and settings on the screens.
 test-browser-find|browser|Find in page and text size, Kotlin to screens.
+test-all-images|browser|Show all images lists small pictures and CSS backgrounds only while it is on.
+test-found-pdf|browser|A PDF inside a page joins the Found list when its address doesn't end in .pdf.
+test-save-page|browser|Save as PDF: the menu row, its messages and the native rules of the model.
 test-tab-swipe|browser|Address bar swipe between tabs and its pref.
 test-browser-history-ui|browser|History screens are wired to the store.
+test-passwords-ui|browser|Saved passwords: each error's words and action, search, import, and no password in a route, log or store.
 test-sheet-dismissal|browser|Closing or retrying a sheet retires late results and canceled drags keep it open.
 test-browser-overlay|browser|Browser controls float over the page; download sheets are floating cards.
 test-speed-totals|transfers,settings|The speed totals strip is off by default and the setting persists.

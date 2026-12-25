@@ -140,6 +140,11 @@ export const notices = {
     fileNoSpace: "There isn't enough space to save this file.",
     linkCopied: 'Link copied.',
     linkCopyFailed: "Couldn't copy the link.",
+    /** A refused file of a private tab, when no sign-in could go with it (components/browser/privateRefusal.ts). */
+    privateRefusal: {
+      closed: 'That private session has ended. Open the page and sign in again.',
+      none: 'This was treated as private, so no sign-in went with it.',
+    },
     addedToTransfers: 'Added to Transfers.',
     /** The app was closed while a big batch was still being added. */
     batchUnfinished: (n: number) => `${n} ${n === 1 ? 'file was' : 'files were'} not added before Maglev closed.`,
@@ -516,7 +521,7 @@ export const historyCopy = {
     rangeTitle: 'Clear history',
     rangeSubtitle: 'Removes pages you opened in the browser.',
     dataTitle: 'Clear browsing data',
-    dataSubtitle: 'Signs you out of sites and resets site checks passed in Search. A few sites may stay signed in until you restart Maglev. Saved sign-ins stay.',
+    dataSubtitle: 'Signs you out of sites and resets site checks passed in Search. A few sites may stay signed in until you restart Maglev. Saved passwords stay unless you tick them.',
     ranges: { hour: 'Last hour', today: 'Today', week: 'Last 7 days', all: 'All time' },
     history: 'History',
     cookies: 'Cookies and site data',
@@ -601,7 +606,7 @@ export const browserTabs = {
     /** On every page: WebView keeps an HTTP sign-in on plain http and in private tabs too. */
     clearSiteLive: ' If this site asked for a sign-in before showing the page, you may stay signed in until you restart Maglev.',
     /** Only where a sign-in can be saved: https, outside private browsing. */
-    clearSiteSignIns: ' Saved sign-ins stay. Maglev may use one here again.',
+    clearSiteSignIns: ' Saved passwords stay.',
     clearSiteAction: 'Clear',
     clearSiteDone: "Cleared this site's data",
   },
@@ -669,16 +674,25 @@ export const browserTabs = {
 
 /** Labels on the browser's found-files list. Short field names, not notices. */
 export const foundTray = {
-  title: 'Files',
-  /** The floating Files button's screen reader hint and actions (components/browser/FilesButton.tsx). */
+  title: 'Found',
+  /** The floating Found button (components/browser/FilesButton.tsx) shows no words: this is its spoken name, then its hint and actions. */
+  buttonLabel: (files: number, n: { failed: number; downloading: number; waiting: number; finished: number }) =>
+    [
+      'Found',
+      files === 0 ? 'no files' : `${files} ${files === 1 ? 'file' : 'files'}`,
+      n.failed > 0 && `${n.failed} failed`,
+      n.downloading > 0 && `${n.downloading} downloading`,
+      n.waiting > 0 && `${n.waiting} paused or waiting`,
+      n.finished > 0 && `${n.finished} finished`,
+    ].filter(Boolean).join(', '),
   buttonHint: 'Opens the list of files found on this page.',
   buttonOpen: 'Open',
   buttonMoveSide: 'Move to the other side',
   buttonMoveUp: 'Move up',
   buttonMoveDown: 'Move down',
-  buttonMovedVertical: (dir: 'up' | 'down') => `Files button moved ${dir}`,
+  buttonMovedVertical: (dir: 'up' | 'down') => `Found button moved ${dir}`,
   /** Read out after "Move to the other side", with the side the button now sits on. */
-  buttonMoved: (side: 'left' | 'right') => `Files button moved to the ${side}`,
+  buttonMoved: (side: 'left' | 'right') => `Found button moved to the ${side}`,
   count: (n: string | number) => `${n} found on this page`,
   /** The page has reached the most files one list holds. Older files made room. */
   countFull: (n: string | number, most: number) => `${n} found · the list is full at ${most}`,
@@ -718,6 +732,10 @@ export const foundTray = {
   unknownBody: "Some sites don't say how big a file is.",
   format: 'Format',
   hideSection: 'Hide',
+  showSection: 'Show',
+  allImages: 'All images',
+  allImagesBody: 'Small pictures and page backgrounds too, in this tab.',
+  allImagesLabel: 'Show all images',
   smallFiles: 'Small files',
   smallFilesBody: 'Kept for every page.',
   transferFiles: 'Files already in Transfers',
@@ -750,8 +768,6 @@ export const foundTray = {
   /** A file of a batch that sits on a device the person has not allowed. A tap on the row offers to allow it. */
   needsOk: (device: string) => `Needs your OK. It's on ${device}, a device on your network.`,
   view: 'View',
-  downloading: (n: string | number) => `${n} downloading`,
-  downloadingLabel: (text: string) => `${text}. Open Transfers`,
   select: 'Select',
   /** Button on the already-in-Transfers notice. */
   open: 'Open',
@@ -1738,7 +1754,6 @@ export const updateCopy = {
     whatsNew: "What's new",
     noNotes: 'No release notes.',
     download: 'Download',
-    downloadSize: (size: string) => `Download · ${size}`,
     unsigned: "Found without the update signature. Maglev still checks the file before it installs, and you'll confirm the install.",
     later: 'Later',
     openNetwork: 'Open network settings',
@@ -1886,8 +1901,7 @@ export const longNameCopy = {
 
 export const remindersCopy = {
   title: 'Want occasional reminders?',
-  enable: 'Turn on reminders',
-  skip: 'Keep off',
+  choose: 'Occasional reminders',
   body: 'Tips, updates and ways to support Maglev. At most once every 14 days. Download alerts stay the same.',
   stop: 'Choose “Not now” twice in a row to stop reminders for good.',
   locked: 'Off · Locked. You chose “Not now” twice. Reminders have stopped for good.',
@@ -2088,8 +2102,8 @@ export const networkCopy = {
 /** The browser's ⋮ page menu: icon-row labels and the Site settings row. */
 export const pageMenuCopy = {
   forward: 'Forward',
-  /** The icon row's Files: opens the found-files list, with the count once something is found. */
-  files: (n: number) => (n > 0 ? `Files · ${n}` : 'Files'),
+  /** The icon row's Found: opens the found-files list, with the count once something is found. */
+  files: (n: number) => (n > 0 ? `Found · ${n}` : 'Found'),
   /** The icon row's switch for "Blocking on this site", lit while it is on. */
   blockAds: 'Block ads',
   reload: 'Reload',
@@ -2097,6 +2111,11 @@ export const pageMenuCopy = {
   bookmark: 'Bookmark',
   share: 'Share',
   desktopSite: 'Desktop site',
+  savePdf: 'Save as PDF',
+  /** One site's exception to "Block cookies from other sites". The page menu and Site settings show the same row. */
+  siteCookies: 'Allow cookies from other sites',
+  siteCookiesOff: "Off. Turn on if a player or sign-in here doesn't work.",
+  siteCookiesOn: (site: string) => `On for ${site} only.`,
   siteSettings: 'Site settings',
   browserSettings: 'Browser settings',
   closeBrowser: 'Close browser',
@@ -2122,6 +2141,7 @@ export const siteSheetCopy = {
   adsSection: 'Ads and trackers',
   adsToggle: 'Blocking on this site',
   adsOff: 'Off. Ads and trackers load here.',
+  cookiesSection: 'Cookies',
   popupsSection: 'Pop-ups and redirects',
   blockedOnPage: (n: number | string) => `${n} blocked on this page`,
   ask: 'Ask',
@@ -2235,7 +2255,9 @@ export const PLAYLIST_COPY = {
   qualities: { best: 'Best', '720p': '720p', '480p': '480p', audio: 'Audio only' },
   unavailable: "Can't be downloaded",
   pickAtLeastOne: 'Pick at least one video',
-  download: (n: number) => `Download ${n} ${n === 1 ? 'video' : 'videos'}`,
+  download: 'Download',
+  /** Above Download: how many this add takes. */
+  toDownload: (n: number) => `${n} ${n === 1 ? 'video' : 'videos'} to download`,
   /** One add takes this many videos (the engine keeps the same cap), so a long playlist goes in several adds. */
   addLimit: 500,
   /** Shown under the picks when more than `addLimit` are picked: the first ones go in, the rest wait for another add. */
@@ -2291,7 +2313,7 @@ const PLAYLIST_SONGS_COPY = {
   reading: 'Reading the list…',
   readFailedTitle: "Couldn't read this list",
   noLink: (n: number) => (n === 1 ? '1 song left out. The site gave no link to it.' : `${n} songs left out. The site gave no links to them.`),
-  pickAtLeastOne: 'Pick at least one song',  download: (n: number) => `Download ${n} ${n === 1 ? 'song' : 'songs'}`,
+  pickAtLeastOne: 'Pick at least one song',  toDownload: (n: number) => `${n} ${n === 1 ? 'song' : 'songs'} to download`,
   capNote: (limit: number, picked: number) =>
     `Only the first ${limit.toLocaleString('en-US')} of ${picked.toLocaleString('en-US')} songs are added at once. Pick the rest again afterwards.`,
 } as const;
@@ -2312,6 +2334,8 @@ export const signInCopy = {
   needsTitleShort: 'Needs your account',
   needsBody: (site: string) => `${site} only shows this video to people who are signed in.`,
   signInTo: (site: string) => `Sign in to ${site}`,
+  /** Half of a button pair; the sheet's title already names the site. */
+  signIn: 'Sign in',
   signInToCaption: "Opens Maglev's browser. Come back here when you're done.",
   tryWithAccount: 'Try again with my account',
   signedInTo: (site: string) => `Signed in to ${site}`,
@@ -2498,7 +2522,7 @@ export const RELINK = {
   copyLink: 'Copy link',
   newLink: 'New link',
   checking: 'Checking the link…',
-  use: 'Use this link',
+  use: 'Use link',
   openSettings: 'Open settings',
   fromPage: 'Find it on the page',
   fieldLabel: 'Paste a new link to the same file',
@@ -2518,7 +2542,7 @@ export const RELINK = {
   /** A pasted link the site refused, after the download's own page gave a fresh one. */
   refusedReadPage: 'That link was refused. Got a fresh link from the page instead.',
   keepOld: 'Keep the old link',
-  startOver: 'Start over with this link',
+  startOver: 'Start over',
   choiceBody: 'Keep the old link, or start over from 0 with this one. Starting over deletes what this download has so far.',
   differentFile: 'That link is a different file.',
   failed: "Couldn't use that link.",

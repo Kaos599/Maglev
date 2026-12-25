@@ -3,7 +3,12 @@ package com.maglev.engine.browser
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import android.webkit.CookieManager
+import android.webkit.WebView
+import androidx.webkit.Profile
 import androidx.webkit.ProfileStore
+import androidx.webkit.WebStorageCompat
+import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 
 /**
@@ -11,15 +16,26 @@ import androidx.webkit.WebViewFeature
  * profile before anything touches it, so its cookies never enter the Default profile's jar, which is the only jar a read
  * with your account looks at (specs/video-sites-cookies, `SignInFiles.tla`, `DESIGN = "profiles"`).
  *
- * Maglev's own code only names and deletes profiles. `MaglevBrowserView` calls `WebViewCompat.setProfile(view, name)` on
- * the main thread, before `loadUrl` or `evaluateJavascript`; if that throws, the view is private through
- * [com.maglev.engine.videosites.signin.PrivateMarker] instead.
+ * A download from a private tab carries that session's own cookies while it is open ([jarFor], specs/private-download-cookies).
+ *
+ * A WebView never lets go of a profile it used, so `deleteProfile` throws for it until Maglev starts again. When the last
+ * private view closes, the profile is therefore emptied at once ([empty]), and its folder is deleted at the next start
+ * ([sweep]).
+ *
+ * Maglev names profiles, and reaches one through the WebView that uses it. Opening one by name through `ProfileStore` would
+ * load it, so that is done only to empty a profile that can't be deleted in this run anyway. `MaglevBrowserView` calls
+ * `WebViewCompat.setProfile(view, name)` on the main thread, before `loadUrl` or `evaluateJavascript`; if that throws, the
+ * view is private through [com.maglev.engine.videosites.signin.PrivateMarker] instead.
  *
  * Docs: https://developer.android.com/reference/androidx/webkit/ProfileStore
+ *       https://developer.android.com/reference/androidx/webkit/WebStorageCompat
  *       https://developer.android.com/reference/androidx/webkit/WebViewCompat#setProfile(android.webkit.WebView,java.lang.String)
  */
 object PrivateProfiles {
     private const val TAG = "MaglevPrivateProfiles"
+
+    /** How long after a closed session's cookies were removed they are removed a second time. Its name is never used again. */
+    private const val COOKIES_AGAIN_MS = 1_000L
 
     /** Every private profile's name starts with this; [sweep] deletes only such names. */
     const val PREFIX = "private-"
@@ -35,6 +51,8 @@ object PrivateProfiles {
     private val lock = Any()
     private var open = 0
     private var session = 0
+    /** The live session's profile, from a WebView in it. In memory, and let go when the session ends. */
+    private var profile: Profile? = null
 
     /**
      * True when private views can get their own profile. Asks androidx.webkit only once the WebView itself loaded
@@ -69,42 +87,106 @@ object PrivateProfiles {
      * another is open share the session's profile. Pair every call with [viewClosed] (also when `setProfile` throws).
      */
     fun viewOpened(): String = synchronized(lock) {
-        if (open == 0) session++
+        if (open == 0) {
+            session++
+            profile = null
+        }
         open++
         "${ownPrefix()}$session"
     }
 
     /**
      * A private view was destroyed, or left private mode, or never got its profile. [name] is the profile it had, if any.
-     * When it was the last private view, that session's profile is deleted: its cookies and storage would otherwise stay
-     * on disk until the next start. The delete is posted to the main thread, so it runs after the caller's own main-thread
-     * work, which includes destroying the WebView that used the profile (`deleteProfile` throws while a living WebView uses
-     * it). A failed delete is kept for [sweep] and for [deleteUnused].
+     * When it was the last private view the session is over: no read gets its jar any more, and its profile is emptied. That
+     * is posted to the main thread, so it runs after the caller's own main-thread work, which includes destroying the WebView.
+     * Chromium ends the page in a task of its own, which may still come later: a script on it could write one more cookie.
+     * So [empty] removes the cookies once more a moment after.
      */
     fun viewClosed(name: String? = null) {
+        var used: Profile? = null
         val last = synchronized(lock) {
             if (open > 0) open--
-            open == 0 && name != null
+            if (open == 0) {
+                used = profile
+                profile = null
+            }
+            open == 0
         }
-        if (last && name != null) onMain { deleteIfUnused(name) }
+        if (last && name != null) onMain { empty(name, used) }
     }
+
+    /** True when the next [viewClosed] ends the session. */
+    fun isLastView(): Boolean = synchronized(lock) { open == 1 }
+
+    /** True while a private view with its own profile is open: what is copied, shared or pasted now may come from it. */
+    fun anyOpen(): Boolean = synchronized(lock) { open > 0 }
+
+    /** Main thread, after `setProfile(w, name)` worked: keeps the session's jar for its own downloads. */
+    fun keepJar(name: String, w: WebView) {
+        val own = try {
+            WebViewCompat.getProfile(w).takeIf { it.name == name }
+        } catch (t: Throwable) {
+            Log.w(TAG, "private jar not kept: ${t.javaClass.simpleName}")
+            null
+        } ?: return
+        synchronized(lock) { if (name == liveName()) profile = own }
+    }
+
+    /** The jar of the private session [name], or null once that session closed or when it can't be reached. Never another session's. Any thread. */
+    fun jarFor(name: String): CookieManager? = synchronized(lock) { if (name == liveName()) profile else null }?.cookieManager
+
+    /** True while the private session [name] is open. */
+    fun isLive(name: String): Boolean = name == liveName()
 
     /** The profile name the open private views share, or null when none is open. */
     private fun liveName(): String? = synchronized(lock) { if (open > 0) "${ownPrefix()}$session" else null }
 
-    /** Main thread. Deletes [name] unless a view of the live session uses it. */
-    private fun deleteIfUnused(name: String) {
-        if (name == liveName()) return
-        try {
-            ProfileStore.getInstance().deleteProfile(name)
+    /**
+     * Main thread, once no WebView of the session is left: removes what its sites stored. [used] is the session's profile, or
+     * null when it was never reached. With `DELETE_BROWSING_DATA` that is everything a site can store, the page cache
+     * and service workers too. An older WebView has no call for service workers and cache storage: those stay until the
+     * profile is deleted at the next start.
+     */
+    private fun empty(name: String, used: Profile?) {
+        if (isLive(name)) return
+        val own = try {
+            used ?: ProfileStore.getInstance().getProfile(name)
         } catch (t: Throwable) {
-            Log.w(TAG, "profile kept: ${t.javaClass.simpleName}")
+            Log.w(TAG, "profile not emptied: ${t.javaClass.simpleName}")
+            null
+        } ?: return
+        // Each on its own: one that fails must not keep the others. The cookies first, they are the sign-in.
+        part("cookies") {
+            val jar = own.cookieManager
+            jar.removeAllCookies { jar.flush() }
+        }
+        Handler(Looper.getMainLooper()).postDelayed({
+            part("cookies") {
+                val jar = own.cookieManager
+                jar.removeAllCookies { jar.flush() }
+            }
+        }, COOKIES_AGAIN_MS)
+        part("location") { own.geolocationPermissions.clearAll() }
+        part("storage") {
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.DELETE_BROWSING_DATA)) {
+                WebStorageCompat.deleteBrowsingData(own.webStorage) { part("cookies") { own.cookieManager.flush() } }
+            } else {
+                own.webStorage.deleteAllData()
+            }
+        }
+    }
+
+    private fun part(what: String, block: () -> Unit) {
+        try {
+            block()
+        } catch (t: Throwable) {
+            Log.w(TAG, "private $what not emptied: ${t.javaClass.simpleName}")
         }
     }
 
     /**
-     * "Clear browsing data": deletes every private profile no live view uses (an earlier session whose delete failed).
-     * The live session's profile is left alone because its WebViews are still running; it goes when its last view closes.
+     * "Clear browsing data": deletes every private profile no live view uses, and empties one this run used (see the class
+     * comment). The live session's profile is left alone because its WebViews are still running.
      */
     fun deleteUnused() {
         if (!supported()) return
@@ -112,7 +194,12 @@ object PrivateProfiles {
             try {
                 val store = ProfileStore.getInstance()
                 for (name in store.allProfileNames) {
-                    if (isPrivateName(name)) deleteIfUnused(name)
+                    if (!isPrivateName(name) || isLive(name)) continue
+                    try {
+                        store.deleteProfile(name)
+                    } catch (_: IllegalStateException) {
+                        empty(name, null)
+                    }
                 }
             } catch (t: Throwable) {
                 Log.w(TAG, "clear skipped: ${t.javaClass.simpleName}")

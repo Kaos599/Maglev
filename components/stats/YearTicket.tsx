@@ -10,7 +10,7 @@ import { maglevEngine } from 'maglev-engine';
 import { useEngineActions } from '../../context/EngineContext';
 import { ThemeColors, alpha, shareCardColors as K, shareCardType as F, spacing, touch, type } from '../../constants/theme';
 import { notices, statsCopy as C } from '../../constants/copy';
-import { Button, Sheet } from '../ui';
+import { Button, ButtonPair, Sheet } from '../ui';
 import { PressableScale } from '../ui/PressableScale';
 import { PixelIcon } from '../PixelIcon';
 import { Card, SecHead, type SectionProps, useStatsStyles } from './cards';
@@ -420,7 +420,7 @@ export function TicketSheet({ visible, onClose, now }: { visible: boolean; onClo
       {failed && !lines ? (
         <View style={optStyles.preview}>
           <Text style={s.cap}>{C.year.loadFailed}</Text>
-          <Button label={C.year.retry} onPress={() => setAttempt((n) => n + 1)} />
+          <Button label={C.year.retry} variant="secondary" onPress={() => setAttempt((n) => n + 1)} />
         </View>
       ) : null}
       {lines ? (
@@ -443,7 +443,10 @@ export function TicketSheet({ visible, onClose, now }: { visible: boolean; onClo
         </PressableScale>
       ))}
       <Text style={[s.cap, { marginVertical: spacing.sm }]}>{C.year.privacyNote}</Text>
-      <Button label={C.year.shareImage} fullWidth disabled={!lines || busy} onPress={share} />
+      <ButtonPair>
+        <Button label={C.year.shareImage} fullWidth disabled={!lines || busy} onPress={share} />
+        <Button label="Cancel" variant="secondary" fullWidth onPress={onClose} />
+      </ButtonPair>
     </Sheet>
   );
 }

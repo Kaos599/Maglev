@@ -27,7 +27,7 @@ export function mergeUserAgents(incoming: readonly string[] | undefined, previou
 
 /** What the quality sheet needs from the page its stream came from. */
 type StreamPage = { url: string; title: string; userAgent: string };
-type LivePage = { documentId?: string; url: string; title?: string; userAgent?: string };
+type LivePage = { documentId?: string; url: string; title?: string; userAgent?: string; private?: boolean; session?: string | null };
 export type SelectedStream = FoundItem & {
   selectedTab?: string;
   selectedDocument?: string;
@@ -47,6 +47,10 @@ export function selectStream(item: FoundItem, tab: string, page: LivePage | null
   const showing = !!page && !isNewDocument(item.pageUrl, page.url);
   return {
     ...item,
+    // Kept with the stream: the sheet can outlive the page, and private browsing can end while it is open.
+    // A stream that says which tab it came from is not asked again: `page` can be another tab's by now.
+    private: item.private === undefined ? page?.private === true : item.private,
+    session: item.private === undefined ? page?.session : item.session,
     selectedTab: tab,
     selectedDocument: showing ? page.documentId : undefined,
     diagnosticTab,
@@ -75,7 +79,13 @@ export function withPlayerTitle(
   return usablePlayerTitle(match?.playerTitle) ? { ...selected, playerTitle: match?.playerTitle } : selected;
 }
 
-/** Adds new items to the list (newest last), merging header fields on known ids, keeping the newest MAX_FOUND. */
+/** Listed only by "Show all images": a small picture or a page background. */
+const isMore = (item: FoundItem) => item.source === 'page-more';
+
+/**
+ * Adds new items to the list (newest last), merging header fields on known ids, keeping the newest MAX_FOUND. A small
+ * picture never takes a file's place, as in FoundTracker.
+ */
 export function mergeFound(
   previous: readonly FoundItem[],
   incoming: readonly FoundItem[],
@@ -107,11 +117,15 @@ export function mergeFound(
       const promote = !!item.stream && !prev.stream;
       // Confirmation survives later declarations until this row is withdrawn or the document changes.
       const confirm = prev.provisional && !item.provisional;
+      // A picture that was only a background is now on the page itself, so it stays when Show all images goes off.
+      const shown = isMore(prev) && !isMore(item);
       const playerTitle = usablePlayerTitle(prev.playerTitle) ? prev.playerTitle : item.playerTitle;
-      if (confirm || promote || playerTitle !== prev.playerTitle || !!noReferer !== !!prev.noReferer || referer !== prev.referer || userAgent !== prev.userAgent || !sameUas) {
+      if (confirm || promote || shown || playerTitle !== prev.playerTitle || !!noReferer !== !!prev.noReferer || referer !== prev.referer || userAgent !== prev.userAgent || !sameUas) {
         const base = promote
           ? { ...prev, kind: item.kind, ext: item.ext, stream: item.stream, mime: item.mime ?? prev.mime, source: item.source, name: foundStreamItemName(item) }
-          : prev;
+          : shown
+            ? { ...prev, source: item.source, width: item.width ?? prev.width, height: item.height ?? prev.height }
+            : prev;
         next[idx] = {
           ...base,
           ...(confirm ? { provisional: false } : {}),
@@ -124,11 +138,15 @@ export function mergeFound(
       }
       continue;
     }
+    if (isMore(item) && next.length >= MAX_FOUND) continue;
     indexById.set(item.id, next.length);
     const name = foundStreamItemName(item);
     next.push(name === item.name ? item : { ...item, name });
   }
-  return next.length > MAX_FOUND ? next.slice(next.length - MAX_FOUND) : next;
+  let over = next.length - MAX_FOUND;
+  if (over <= 0) return next;
+  const kept = next.filter((item) => !(over > 0 && isMore(item) && over--));
+  return kept.slice(over);
 }
 
 const SMALL_MEDIA_BYTES = 1024 * 1024;
@@ -262,7 +280,10 @@ function documentOf(url: string): string {
   return i < 0 ? url : url.slice(0, i);
 }
 
-/** Match FoundClassifier.navigationAddress without changing the path, query or user information. */
+/**
+ * Matches FoundClassifier.navigationAddress for addresses WebView reports, which are ASCII already. That one also turns
+ * the other letters of a typed address into ASCII; this one leaves them.
+ */
 export function navigationAddress(url: string): string {
   const m = /^(https?):\/\/([^/?#]+)([^?#]*)(\?[^#]*)?/i.exec(url);
   if (!m) return documentOf(url);

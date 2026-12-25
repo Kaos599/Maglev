@@ -49,6 +49,7 @@ export type PausedBy =
 /**
  * The origin of an add. The engine keeps it as given and drops a text longer than 24 characters (`site`: 253) and a
  * `durationSec` outside 1 to 172800. `noSite` asks the Stats screen to store no host.
+ * `account` goes with it when that video page was read with your account because you asked for it.
  */
 export interface StatsTag {
   via?: string;
@@ -57,6 +58,7 @@ export interface StatsTag {
   batch?: string;
   site?: string;
   noSite?: boolean;
+  account?: boolean;
 }
 
 export interface TorrentTelemetry {
@@ -1291,8 +1293,12 @@ export interface DownloadOptions {
     Origin?: string;
     /** The page's origin for a direct file. Not sent on the first request; the engine adds it once after a 400, 401 or 403. */
     RetryOrigin?: string;
-    /** WebView jar cookies per host. Streams send each host its own. */
-    Cookies?: { host: string; cookie: string }[];
+    /**
+     * WebView jar cookies. Each request and each redirect gets the ones a browser would send there: `hostOnly` keeps an entry
+     * on its host (false: every host below it too), `path` on the addresses at or below it, `secure` off plain http. An entry
+     * without `hostOnly` goes to its host and those below it, the longest host only.
+     */
+    Cookies?: { host: string; cookie: string; hostOnly?: boolean; path?: string; secure?: boolean }[];
   };
   /** Refused with UNSUPPORTED until the engine can check it. */
   expectedHash?: { alg: 'sha256'; hex: string };
@@ -1891,7 +1897,7 @@ export interface MaglevEngineApi {
   /** Where the account for a site stands. Never returns a cookie name or value. `SIGN_IN_BAD_SITE` for text that isn't a site. */
   signInStatus(siteOrUrl: string): Promise<EngineResult<SignInStatus>>;
   signInSites(): Promise<EngineResult<{ sites: SignInSite[]; file: CookiesFileInfo | null }>>;
-  /** Adds the site (or does nothing when listed) and takes it off the declined list. */
+  /** Adds the site (or gives it a new `addedAt` when listed) and takes it off the declined list. */
   signInAddSite(siteOrUrl: string): Promise<EngineResult<{ site: string }>>;
   /** The next-time question's No: the question never shows for the site again. */
   signInDeclineSite(site: string): Promise<EngineResult<{}>>;

@@ -3,7 +3,7 @@ import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type, touch } from '../../constants/theme';
-import { Button, IconButton, PressableScale, SelectionRow, Sheet, TextField } from '../ui';
+import { Button, ButtonPair, IconButton, PressableScale, SelectionRow, Sheet, TextField } from '../ui';
 import { PixelIcon } from '../PixelIcon';
 import { parseTyped } from '../../utils/subtitles/parseName';
 import { looksLikeAnime } from '../../utils/subtitles/offSources';
@@ -165,17 +165,6 @@ export function MultiSubtitleSheet({ visible, asks, mode, onConfirm, onClose, no
         ) : null}
         </View>
 
-        {/* Saves each qualifying run's stored best candidate; only on this tap. */}
-        {mode === 'status' && (bestK >= 1 || prog) ? (
-          <Button
-            label={prog ? bulkProgress(bulkIndex(prog.done, prog.total), prog.total) : useBestMatchFor(bestK)}
-            fullWidth
-            disabled={!!prog || bulk.busy}
-            onPress={() => void bulk.start(keys)}
-            testID="subtitles-use-best-match"
-          />
-        ) : null}
-        {mode === 'status' && bulkLine && !prog ? <Text style={styles.summary}>{bulkLine}</Text> : null}
 
         <ScrollView style={styles.list} keyboardShouldPersistTaps="handled">
           {rows.map((r) => {
@@ -307,7 +296,7 @@ export function MultiSubtitleSheet({ visible, asks, mode, onConfirm, onClose, no
                   </PressableScale>
                 ) : null}
                 {editingRow ? (
-                  <Button label="Search" size="md" disabled={!draftOk} onPress={() => submit(a)} />
+                  <Button label="Search" variant="secondary" size="md" disabled={!draftOk} onPress={() => submit(a)} />
                 ) : canEdit ? (
                   <IconButton icon="pencil" accessibilityLabel={CHANGE_NAME_LABEL} onPress={() => startEdit(a)} />
                 ) : null}
@@ -317,7 +306,27 @@ export function MultiSubtitleSheet({ visible, asks, mode, onConfirm, onClose, no
         </ScrollView>
 
         {foot ? <Text style={styles.hint}>{foot}</Text> : null}
-        {mode === 'choose' ? <Button label={multiButton(ticked.length)} fullWidth disabled={ticked.length === 0} onPress={() => onConfirm(ticked.map((a) => a.key))} /> : null}
+        {mode === 'status' && bulkLine && !prog ? <Text style={styles.summary}>{bulkLine}</Text> : null}
+        {mode === 'choose' ? (
+          <ButtonPair>
+            <Button label={multiButton(ticked.length)} fullWidth disabled={ticked.length === 0} onPress={() => onConfirm(ticked.map((a) => a.key))} />
+            <Button label="Cancel" variant="secondary" fullWidth onPress={onClose} />
+          </ButtonPair>
+        ) : bestK >= 1 || prog ? (
+          // Saves each qualifying run's stored best candidate; only on this tap.
+          <ButtonPair>
+            <Button
+              label={prog ? bulkProgress(bulkIndex(prog.done, prog.total), prog.total) : useBestMatchFor(bestK)}
+              fullWidth
+              disabled={!!prog || bulk.busy}
+              onPress={() => void bulk.start(keys)}
+              testID="subtitles-use-best-match"
+            />
+            <Button label="Close" variant="secondary" fullWidth onPress={onClose} />
+          </ButtonPair>
+        ) : (
+          <Button label="Close" variant="secondary" fullWidth onPress={onClose} />
+        )}
       </View>
     </Sheet>
   );

@@ -67,7 +67,7 @@ Trace the approved rules through [completion receipts](../../native/maglev-core/
 
 | Action | Source and acceptance check |
 | --- | --- |
-| Init, Switch | [Notifications settings](../../app/settings/notifications.tsx) and [search](../../utils/settingsIndex.ts). Verify default off, persist, find, toggle, cancel and lock on API 24 and 36. |
+| Init, Switch | [Notifications settings](../../app/settings/notifications.tsx), the switch on the last [setup](../../app/onboarding.tsx) step (starts off; Continue with it off turns nothing on) and [search](../../utils/settingsIndex.ts). Verify default off, persist, find, toggle, cancel and lock on API 24 and 36. |
 | Add, Complete | Persist a generation before work starts and record success with the completed state. Test a re-add with the same ID, a cancelled transfer and a pre-rollout finished row. |
 | ObserveRunning, ObserveFinished, Finish | [EngineHost](../../modules/maglev-engine/android/src/main/java/com/maglev/engine/EngineHost.kt) currently requires a previous unfinished observation in both `detectCompletions` and `detectDownloadCompletions`. Keep those notification detectors separate. For each engine, start at four, add and finish before polling, then consume the durable success. Expect five and one milestone decision. Replay after restart, recheck and consume again. Expect no change. Race two distinct finishes and expect six with just one fifth milestone. |
 | Restart (Lifetimes) | Kill before receipt commit and after commit but before acknowledgement. Recover the count exactly once in both cases, with no delayed reminder. |

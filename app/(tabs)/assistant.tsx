@@ -4,7 +4,7 @@ import { useRouter } from 'expo-router';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
 import { PixelIcon, PixelIconName } from '../../components/PixelIcon';
-import { Button, EDGES_NO_BOTTOM, Screen } from '../../components/ui';
+import { Button, ButtonPair, EDGES_NO_BOTTOM, Screen } from '../../components/ui';
 import { AssistantChatView } from '../../components/assistant/AssistantChatView';
 import type { ToolRunner } from '../../utils/assistant/runtime';
 import { createAppToolRunner } from '../../utils/assistantApp/appToolRunner';
@@ -69,8 +69,10 @@ export default function AssistantTab() {
           ))}
           <Text style={styles.legal}>Only download what you have the right to.</Text>
           <View style={styles.actions}>
-            <Button label="I understand" fullWidth onPress={() => assistantPrefs.update({ warningAcceptedAt: Date.now() })} />
-            <Button label="Not now" variant="ghost" fullWidth onPress={() => router.navigate('/')} />
+            <ButtonPair>
+              <Button label="I understand" fullWidth onPress={() => assistantPrefs.update({ warningAcceptedAt: Date.now() })} />
+              <Button label="Not now" variant="secondary" fullWidth onPress={() => router.navigate('/')} />
+            </ButtonPair>
           </View>
         </ScrollView>
       </Screen>

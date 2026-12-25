@@ -4,7 +4,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, ErrorKind};
 use std::path::Path;
 
-use crate::moves::{rename_no_replace, rename_no_replace_at};
+use crate::moves::{is_reserved, rename_no_replace, rename_no_replace_at};
 
 pub(super) type Identity = (u64, u64);
 
@@ -315,9 +315,44 @@ pub(super) fn matches_checkpoint(r: &super::DlRecord, file: &File) -> bool {
     legacy_identity(r, file, false)
 }
 
-/// Removes an empty file, which is all a reserved name holds. True when there was one and it is gone.
+/// Removes an empty file, which is all a reserved name holds. True when there was one and it is gone. For a name only
+/// Maglev uses; a final name goes through [`retire_empty`].
 pub(super) fn drop_empty(path: &Path) -> bool {
-    path.symlink_metadata().is_ok_and(|m| m.is_file() && m.len() == 0) && std::fs::remove_file(path).is_ok()
+    is_reserved(path) && std::fs::remove_file(path).is_ok()
+}
+
+/// Removes the empty file at a name other apps use too. One of them can write into it after the first look, so it is moved
+/// into a hidden folder and looked at again there. With bytes it goes back to its name, or stays in that folder when the
+/// name has been taken meanwhile. True when there was an empty file and it is gone.
+pub(super) fn retire_empty(path: &Path) -> bool {
+    retire_empty_with(path, || {})
+}
+
+fn retire_empty_with(path: &Path, after_look: impl FnOnce()) -> bool {
+    if !is_reserved(path) { return false; }
+    after_look();
+    let Some(dir) = path.parent().and_then(hidden_dir) else { return false; };
+    let saved = dir.join("entry");
+    let moved = std::fs::rename(path, &saved).is_ok();
+    let gone = moved && is_reserved(&saved) && std::fs::remove_file(&saved).is_ok();
+    if moved && !gone { let _ = rename_no_replace(&saved, path); }
+    // Not empty when the file stayed, so then the folder stays too.
+    let _ = std::fs::remove_dir(&dir);
+    gone
+}
+
+/// A new folder in `parent` that file managers don't show, for a file on its way out.
+fn hidden_dir(parent: &Path) -> Option<std::path::PathBuf> {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    loop {
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = parent.join(format!(".maglev-recovery-{}-{n}", std::process::id()));
+        match std::fs::create_dir(&dir) {
+            Ok(()) => return Some(dir),
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+            Err(_) => return None,
+        }
+    }
 }
 
 /// Bind a pre-upgrade row to the file described by its checkpoint.
@@ -594,17 +629,7 @@ fn retire_entry(path: &Path, expected: Option<Identity>, preserve: bool) -> bool
     if expected.is_some_and(|id| id != actual) { return false; }
     let preserve = preserve || expected.is_none();
     let expected = Some(actual);
-    let Some(parent) = path.parent() else { return false; };
-    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let dir = loop {
-        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let dir = parent.join(format!(".maglev-recovery-{}-{n}", std::process::id()));
-        match std::fs::create_dir(&dir) {
-            Ok(()) => break dir,
-            Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
-            Err(_) => return false,
-        }
-    };
+    let Some(dir) = path.parent().and_then(hidden_dir) else { return false; };
     let saved = dir.join("entry");
     if std::fs::rename(path, &saved).is_err() { let _ = std::fs::remove_dir(&dir); return false; }
     if let Some(expected) = expected {
@@ -966,6 +991,29 @@ mod tests {
         }
         assert_eq!(std::fs::read(&path).unwrap(), b"original");
         assert_eq!(folders_in(&root), 0);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn an_empty_file_goes_only_while_it_is_still_empty() {
+        let root = std::env::temp_dir().join(format!("maglev-retire-empty-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir(&root).unwrap();
+        // Shared storage has no rename that refuses to replace, so the way back goes through a reserved name.
+        let _limits = crate::moves::refusing::storage(&root, libc::EINVAL, libc::EPERM);
+        let path = root.join("report.bin");
+        assert!(!retire_empty(&path), "there is none");
+        std::fs::write(&path, b"").unwrap();
+        assert!(retire_empty(&path));
+        assert!(!path.exists());
+        assert_eq!(folders_in(&root), 0);
+        // Another app writes into it right after the look.
+        std::fs::write(&path, b"").unwrap();
+        assert!(!retire_empty_with(&path, || std::fs::write(&path, b"theirs").unwrap()));
+        assert_eq!(std::fs::read(&path).unwrap(), b"theirs");
+        assert_eq!(folders_in(&root), 0);
+        assert!(!retire_empty(&path), "a file with bytes is never moved");
+        assert_eq!(std::fs::read(&path).unwrap(), b"theirs");
         std::fs::remove_dir_all(root).unwrap();
     }
 

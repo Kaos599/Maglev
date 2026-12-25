@@ -25,6 +25,15 @@ object PrivateMarker {
     /** How many private views are open now (fallback only). Guarded by [SignInFiles.lock]. */
     private var count = 0
 
+    /** Starts the name of a private session on a phone without profiles; the rest is the epoch it began with. */
+    private const val SESSION = "marker-"
+
+    /**
+     * The private session open now, or null. It begins with the first private view, not with each one: every private view
+     * uses the same jar until the last one closes. Memory only. Guarded by [SignInFiles.lock].
+     */
+    private var session: String? = null
+
     private fun file(c: Context) = File(SignInFiles.dir(c), FILE)
 
     /** Reads the marker. Call under [SignInFiles.lock]. */
@@ -52,14 +61,17 @@ object PrivateMarker {
     /**
      * `PrivateOn` (fallback): from creating a private view or `setPrivateMode(true)`, before any page loads. Count + 1,
      * epoch + 1, marker set, written and synced. Throws when it can't be written: the caller must not load the page.
+     * Returns the private session the view is in.
      */
-    fun mark(c: Context) {
-        synchronized(SignInFiles.lock) {
-            val s = stateLocked(c)
-            save(c, State(s.epoch + 1, true))
-            count++
-        }
+    fun mark(c: Context): String = synchronized(SignInFiles.lock) {
+        val s = stateLocked(c)
+        save(c, State(s.epoch + 1, true))
+        count++
+        session ?: "$SESSION${s.epoch + 1}".also { session = it }
     }
+
+    /** True while [name] is the private session open now: its own downloads may read the one jar it uses. */
+    fun isOpen(name: String): Boolean = synchronized(SignInFiles.lock) { name == session }
 
     /**
      * `PrivateOff`: from `setPrivateMode(false)` and the view's destroy. Count - 1. Returns true when no private view is
@@ -67,6 +79,7 @@ object PrivateMarker {
      */
     fun unmark(c: Context): Boolean = synchronized(SignInFiles.lock) {
         if (count > 0) count--
+        if (count == 0) session = null
         count == 0 && stateLocked(c).dirty
     }
 

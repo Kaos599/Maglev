@@ -2,8 +2,8 @@ use super::*;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
-fn pairs(v: &[(&str, &str)]) -> Vec<(String, String)> {
-    v.iter().map(|(h, c)| (h.to_string(), c.to_string())).collect()
+fn pairs(v: &[(&str, &str)]) -> Vec<HostCookie> {
+    v.iter().map(|&pair| pair.into()).collect()
 }
 
 fn hdrs() -> LinkHeaders {
@@ -54,13 +54,14 @@ fn the_longest_domain_wins() {
 #[test]
 fn the_cookie_option_goes_to_the_link_host_only() {
     let hc = pairs(&[("cdn.test", "c=1")]);
+    let at = |entries: &[HostCookie], url: &str| pick_cookie(entries, Some("sid=1"), "page.test", true, url);
     // The link's own host gets the `Cookie` option.
-    assert_eq!(pick_cookie(&hc, Some("sid=1"), "page.test", "page.test"), Some("sid=1"));
+    assert_eq!(at(&hc, "https://page.test/").as_deref(), Some("sid=1"));
     // After a redirect to another host the old host's cookie is not sent; the new host's own entry is.
-    assert_eq!(pick_cookie(&hc, Some("sid=1"), "page.test", "cdn.test"), Some("c=1"));
-    assert_eq!(pick_cookie(&hc, Some("sid=1"), "page.test", "other.test"), None);
-    assert_eq!(pick_cookie(&hc, Some("sid=1"), "page.test", "evilcdn.test"), None);
-    assert_eq!(pick_cookie(&[], Some("sid=1"), "page.test", "cdn.test"), None);
+    assert_eq!(at(&hc, "https://cdn.test/").as_deref(), Some("c=1"));
+    assert_eq!(at(&hc, "https://other.test/"), None);
+    assert_eq!(at(&hc, "https://evilcdn.test/"), None);
+    assert_eq!(at(&[], "https://cdn.test/"), None);
 }
 
 #[test]

@@ -35,8 +35,8 @@ const scan = read(`${BROWSER}/PageScan.kt`);
 
 // The events, commands, props and module functions the browser view exposes.
 const EVENTS = ['onPage', 'onFound', 'onBlockedCount', 'onDownloadRequest', 'onMagnet', 'onRefused', 'onCrashed', 'onBlockedPage'];
-const COMMANDS = ['goBack', 'goForward', 'reload', 'stop', 'loadUrl', 'scan', 'clearData', 'setVisitExempt', 'openAnyway'];
-const PROPS = ['url', 'adBlock', 'allowAdsHosts', 'desktopMode'];
+const COMMANDS = ['goBack', 'goForward', 'reload', 'stop', 'loadUrl', 'scan', 'clearData', 'setVisitExempt', 'openAnyway', 'savePage'];
+const PROPS = ['url', 'adBlock', 'allowAdsHosts', 'crossSiteAllowHosts', 'desktopMode'];
 // The filter list functions live in FilterModulePart.kt (definition() is near the JVM method limit).
 const MODULE_FUNCTIONS = ['clearBrowserData'];
 const FILTER_FUNCTIONS = ['filtersConfigure', 'filtersStatus', 'filtersUpdateNow'];
@@ -154,6 +154,27 @@ check('WebView settings', () => {
   assert(view.includes('setSafeBrowsingEnabled(true)'), 'safe browsing on');
   assert(/setAcceptThirdPartyCookies\(\w+, !blockThirdPartyCookies\)/.test(view), 'third-party cookies follow the Block cookies pref (default on)');
   assert(/blockThirdPartyCookies = true/.test(view), 'block third-party cookies is on by default');
+});
+
+check('cookies from other sites follow the site the tab goes to, before its page loads', () => {
+  const body = (name) => view.split(name)[1].split('\n    }')[0];
+  assert(body('private fun expectMain').includes('siteCookies.begin(url)'), 'every approved navigation moves the switch');
+  const load = body('private fun loadMain');
+  assert(load.indexOf('expectMain(url)') >= 0 && load.indexOf('expectMain(url)') < load.indexOf('webView.loadUrl'), 'before the load');
+  assert(body('fun stop()').includes('siteCookies.stopped('), 'Stop takes it back');
+  assert(body('private fun onDownload').includes('siteCookies.downloaded('), 'a download takes it back');
+  assert(/onReceivedError[\s\S]{0,400}siteCookies\.ended\(/.test(view), 'a failed load takes it back');
+  // A refused redirect ends under the refused address, so WebView's report can't take it back.
+  const override = view.split('override fun shouldOverrideUrlLoading')[1].split('\n        }\n')[0];
+  const refusals = override.split(/if \((?:request\.isForMainFrame && )?request\.isRedirect\) siteCookies\.refused\(\)/).slice(1);
+  assert.equal(refusals.length, 3, 'each way a redirect is refused takes the navigation back');
+  assert(/^\s+if \(request\.hasGesture\(\)\) onMagnet/.test(refusals[0]), 'a magnet link');
+  assert(/request\.isForMainFrame && request\.isRedirect\) siteCookies\.refused/.test(override), 'a frame that gets one leaves the page alone');
+  assert(/^\s+handleAppNavigation\(/.test(refusals[1]), 'another app, before the page the link offers instead can load');
+  assert(/^\s+refuse\(uri\.toString\(\), reason\)/.test(refusals[2]), 'a refused address');
+  assert(/siteCookies\.shows\(url\)\s+if \(!pageCallbacks\.start\(url\)\) return/.test(view), 'a late page start still counts');
+  assert(/if \(siteCookies\.open\) cookies\.setAcceptThirdPartyCookies\(w, true\)/.test(view), 'a rebuilt WebView keeps it');
+  assert.equal((view.match(/setAcceptThirdPartyCookies\(webView/g) || []).length, 1, 'one place moves a live tab');
 });
 
 check('Global Privacy Control', () => {
@@ -710,10 +731,10 @@ check('Maglev\'s own password boxes reach the phone\'s password app only for a s
   const box = stripKotlinComments(read(`${BROWSER}/passwords/PasswordBoxView.kt`));
   assert(/if \(site != null\) \{\s*super\.dispatchProvideAutofillStructure\([^\n]*\s*\} else \{(?:(?!super|setText|newChild)[\s\S])*?\}\s*\}/.test(box), 'with no site, nothing inside is described');
   const dialog = read('components/browser/HttpAuthDialog.tsx');
-  assert(dialog.includes('<PasswordBox site={phoneFills ? origin : undefined}'));
-  assert(dialog.indexOf('secureTextEntry') > dialog.indexOf('<PasswordBox') && dialog.indexOf('secureTextEntry') < dialog.indexOf('</PasswordBox>'));
-  assert(dialog.includes("{!phoneFills && 'privateMode' in site && canRemember(site) ?"), 'no save switch while the phone\'s app is in charge');
-  assert(dialog.includes('useState(phoneFills)'), 'nothing Maglev saved is read while the phone\'s app is in charge');
+  assert(/<PasswordBox [^>]*site=\{phoneFills \? origin : undefined\}/.test(dialog));
+  assert(dialog.indexOf('<PasswordField') > dialog.indexOf('<PasswordBox') && dialog.indexOf('<PasswordField') < dialog.indexOf('</PasswordBox>'));
+  assert(dialog.includes('{!phoneFills && canSave && !request.privateMode ?'), 'no save switch while the phone\'s app is in charge');
+  assert(/if \(phoneFills\) return;[\s\S]*passwordsForSite\(origin\)/.test(dialog) && dialog.includes('{phoneFills ? null : names.map('), 'nothing Maglev saved is read while the phone\'s app is in charge');
   assert(view.includes('"inCharge" to whoIsInCharge().id'));
 });
 

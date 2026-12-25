@@ -458,6 +458,15 @@ export function videoJobAction(code: string | undefined): VideoJobStep {
   return wire[step];
 }
 
+/**
+ * The read failed for no reason Maglev knows (Try again, then Maglev's browser): another app may still manage the link.
+ * A video the site locks, or one that needs an account, has its own answer and never comes here.
+ */
+export function offersOtherApps(code: string | undefined): boolean {
+  const { primary, secondary } = videoSiteErrorAction(code);
+  return primary === 'retry' && secondary === 'browser';
+}
+
 /** The error's main action opens Maglev's browser instead of offering a retry. */
 export function errorOffersBrowser(code: string | undefined): boolean {
   return videoSiteErrorAction(code).primary === 'browser';

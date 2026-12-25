@@ -28,6 +28,7 @@ object BrowserData {
      * shared cache.
      */
     fun clear(context: Context, view: WebView?, cookies: Boolean, cache: Boolean, done: () -> Unit) {
+        MediaHosts.clear()
         val run = Runnable {
             var finished = false
             fun finish() {

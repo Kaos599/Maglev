@@ -82,10 +82,13 @@ function decodeKey(s: string): string {
   }
 }
 
+/** Parameters only Maglev itself may add: `from=share` for a share, `foundOn` for the browser's page a video is on. */
+const OWN_PARAMS: ReadonlySet<string> = new Set(['from', 'foundon']);
+
 /**
- * Removes every `from` query parameter (compared after decoding, so `%66rom=share` goes too) from a route
+ * Removes every `from` and `foundOn` query parameter (compared after decoding, so `%66rom=share` goes too) from a route
  * or URL. The share handler is the only code that may add `from=share`; anything arriving from outside
- * (a `maglev://` link) passes through this first, so it cannot claim to be a share.
+ * (a `maglev://` link) passes through this first, so it cannot claim to be a share or to come from a page in the browser.
  */
 export function stripShareMarker(path: string): string {
   const s = path ?? '';
@@ -94,7 +97,7 @@ export function stripShareMarker(path: string): string {
   const hashAt = s.indexOf('#', q);
   const query = s.slice(q + 1, hashAt < 0 ? undefined : hashAt);
   const tail = hashAt < 0 ? '' : s.slice(hashAt);
-  const kept = query.split('&').filter((p) => p !== '' && decodeKey(p.split('=')[0]).trim().toLowerCase() !== 'from');
+  const kept = query.split('&').filter((p) => p !== '' && !OWN_PARAMS.has(decodeKey(p.split('=')[0]).trim().toLowerCase()));
   return s.slice(0, q) + (kept.length ? `?${kept.join('&')}` : '') + tail;
 }
 

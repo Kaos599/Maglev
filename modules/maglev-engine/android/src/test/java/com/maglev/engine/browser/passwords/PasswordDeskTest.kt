@@ -1,0 +1,417 @@
+package com.maglev.engine.browser.passwords
+
+import com.maglev.engine.browser.passwords.file.ExportLogin
+import com.maglev.engine.browser.passwords.file.FileDelete
+import com.maglev.engine.browser.passwords.file.FileExport
+import com.maglev.engine.browser.passwords.file.FileLogin
+import com.maglev.engine.browser.passwords.file.FileProblem
+import com.maglev.engine.browser.passwords.file.PasswordFile
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** What the unlock guards, what a page may cause, and that no reply carries a password that wasn't asked for. */
+class PasswordDeskTest {
+    private class Files : PasswordFiles {
+        var file: PasswordFile = PasswordFile.Refused(FileProblem.BOOKMARKS)
+        var written: List<ExportLogin> = emptyList()
+        var deleted: String? = null
+        var leftBehind: Boolean? = null
+        override fun read(uri: String) = file
+        override fun delete(uri: String) = FileDelete.DELETED.also { deleted = uri }
+        override fun export(folderUri: String, logins: List<ExportLogin>): FileExport {
+            leftBehind?.let { return FileExport.Failed(it) }
+            written = logins
+            return FileExport.Done("maglev-passwords.csv")
+        }
+    }
+
+    private class Settings : PasswordSettings {
+        override var asking = true
+        override var lineShown = false
+    }
+
+    private val crypto = FakeCrypto()
+    private var clock = 0L
+    private var charge = InCharge.MAGLEV
+    private val vault = PasswordVault(FakeFile(), crypto, { clock })
+    private val settings = Settings()
+    private val files = Files()
+    private var asks = 0
+    /** What happens while the prompt is open. The default is a yes. */
+    private var during: () -> Unit = { crypto.fresh = true }
+    private val heard = mutableListOf<Map<String, Any?>?>()
+    private val desk = PasswordDesk(
+        vault = vault,
+        files = files,
+        unlock = Unlock { asks++; during() },
+        settings = settings,
+        inCharge = { charge },
+        hasScreenLock = { crypto.screenLock },
+        clock = { clock },
+        scope = CoroutineScope(Dispatchers.Unconfined),
+        io = Dispatchers.Unconfined,
+        offerChanged = { heard += it },
+    )
+
+    private val shop = "https://shop.example"
+    private val filled = mutableListOf<String>()
+    private fun spot(origin: String = shop, document: String = "d1") =
+        Spot(1, document, "b1", origin) { name, password -> filled += "$name:${password.text()}"; true }
+
+    private fun saved(password: String = "one", name: String = "anna", origin: String = shop, realm: String? = null) =
+        vault.put(vault.expect(Account(origin, realm, name), Secret(password), PasswordVault.BY_PAGE)).id
+
+    private fun send(
+        password: String = "one", name: String = "anna", page: String? = "$shop/login", isNew: Boolean = false,
+        privateTab: Boolean = false, certError: Boolean = false, typed: Boolean = true,
+    ) = desk.formSent(SentForm(1, page, privateTab, certError, typed, isNew, name, Secret(password)))
+
+    private fun signedIn(password: String = "one", name: String = "anna") {
+        send(password, name)
+        desk.formAccepted(1)
+    }
+
+    private fun offerId() = desk.offer()!!["offerId"] as String
+    private fun code(block: suspend () -> Unit): PwCode? = codeOf { runBlocking { block() } }
+    private fun run(block: suspend () -> Unit): Unit = runBlocking { block() }
+
+    // What asks
+
+    @Test fun showingCopyingChangingDeletingAndExportingAskEveryTimeAlsoRightAfterAFill() = run {
+        val id = saved()
+        val ben = saved("old", "ben")
+        saved("new", "ben")
+        desk.fill(desk.fills.show(spot()), id, false)
+        assertEquals(1, asks)
+        val steps = listOf<suspend () -> Unit>(
+            { assertEquals("one", desk.show(id)["password"]) },
+            { desk.copy(id) { assertEquals("one", it.text()) } },
+            { assertEquals("one", desk.editBegin(id)["password"]) },
+            { desk.restorePrevious(ben) },
+            { desk.export("folder") },
+            { desk.delete(ben) },
+            { desk.clear() },
+        )
+        for ((n, step) in steps.withIndex()) {
+            step()
+            assertEquals("step $n", n + 2, asks)
+        }
+    }
+
+    @Test fun nothingIsShownWhenThePersonSaysNo() {
+        val id = saved()
+        during = { fail(PwCode.UNLOCK_CANCELLED) }
+        assertEquals(PwCode.UNLOCK_CANCELLED, code { desk.show(id) })
+        assertEquals(PwCode.UNLOCK_CANCELLED, code { desk.delete(id) })
+        assertEquals(PwCode.UNLOCK_CANCELLED, code { desk.fill(desk.fills.show(spot()), id, false) })
+        assertTrue(filled.isEmpty())
+        assertEquals(1, vault.list().size)
+    }
+
+    @Test fun aPhoneUnlockedAMomentAgoIsNoProof() = run {
+        val id = saved()
+        crypto.fresh = true
+        desk.fill(desk.fills.show(spot()), id, false)
+        assertEquals(1, asks)
+    }
+
+    @Test fun oneUnlockFillsForFiveMinutesOrUntilMaglevCloses() = run {
+        val id = saved()
+        val fill: suspend () -> Unit = { desk.fill(desk.fills.show(spot()), id, false) }
+        fill()
+        fill()
+        assertEquals(1, asks)
+        clock += UnlockSession.LENGTH_MS
+        fill()
+        assertEquals(2, asks)
+        desk.closed()
+        fill()
+        assertEquals(3, asks)
+        assertEquals(4, filled.size)
+    }
+
+    @Test fun anUnlockTheKeyDoesNotTakeSaysSo() {
+        val id = saved()
+        during = {}
+        assertEquals(PwCode.USE_PIN, code { desk.show(id) })
+    }
+
+    @Test fun withNoScreenLockOnlyDeletingGoesOn() = run {
+        val id = saved()
+        saved("x", "ben")
+        crypto.removeScreenLock()
+        assertEquals(PwCode.KEY_LOST, code { desk.show(id) })
+        assertEquals(PwCode.NO_SCREEN_LOCK, code { desk.add("a.example", "x", Secret("y")) })
+        desk.delete(id)
+        assertEquals("PW_NO_SCREEN_LOCK", desk.status(true)["whyNot"])
+        assertEquals(1, desk.clear()["removed"])
+        assertEquals(0, asks)
+    }
+
+    // Filling in
+
+    @Test fun aPageThatChangedDuringTheUnlockGetsNothing() {
+        val id = saved()
+        during = { crypto.fresh = true; desk.pageChanged(1) }
+        assertEquals(PwCode.PAGE_CHANGED, code { desk.fill(desk.fills.show(spot()), id, false) })
+        assertTrue(filled.isEmpty())
+    }
+
+    @Test fun anotherAddressNeedsAYesThatNamesBoth() = run {
+        val id = saved()
+        val fill = desk.fills.show(spot("https://login.example"))
+        try {
+            desk.fill(fill, id, false)
+        } catch (e: PasswordException) {
+            assertEquals(mapOf("savedFor" to shop, "fillOn" to "https://login.example"), e.details)
+        }
+        assertEquals(0, asks)
+        assertTrue(filled.isEmpty())
+        desk.fill(fill, id, true)
+        assertEquals(listOf("anna:one"), filled)
+    }
+
+    @Test fun theNamesAboveTheKeyboardHoldNoPassword() = run {
+        assertNull(desk.boxShown(spot()))
+        saved("secret-word", realm = "Media")
+        saved("secret-word")
+        val shown = desk.boxShown(spot("https://www.shop.example"))!!
+        assertFalse(shown.toString().contains("secret-word"))
+        assertEquals(listOf(null, "Media"), (shown["names"] as List<*>).map { (it as Map<*, *>)["realm"] })
+    }
+
+    // Asking to save
+
+    @Test fun onlyWhatAPersonTypedOnASecurePageIsAskedAbout() {
+        send(page = "http://shop.example"); desk.formAccepted(1)
+        send(privateTab = true); desk.formAccepted(1)
+        send(certError = true); desk.formAccepted(1)
+        send(typed = false); desk.formAccepted(1)
+        vault.neverAdd(shop)
+        signedIn()
+        vault.neverRemove(shop)
+        settings.asking = false
+        signedIn()
+        settings.asking = true
+        charge = InCharge.PHONE
+        signedIn()
+        assertNull(desk.offer())
+        assertTrue(heard.isEmpty())
+        charge = InCharge.MAGLEV
+        signedIn("secret-word")
+        assertEquals("save", desk.offer()!!["kind"])
+        assertFalse(heard.toString().contains("secret-word"))
+    }
+
+    @Test fun aSavedPasswordIsNotAskedAboutAgain() {
+        val id = saved()
+        signedIn()
+        assertNull(desk.offer())
+        assertTrue(vault.entry(id).worked)
+    }
+
+    @Test fun savingANewSignInAsksNothingAndChangingOneAsks() = run {
+        signedIn()
+        assertEquals("saved", desk.offerAnswer(offerId(), "save", null, null)["result"])
+        assertEquals(0, asks)
+        signedIn("two")
+        val id = offerId()
+        assertEquals("update", desk.offer()!!["kind"])
+        during = { fail(PwCode.UNLOCK_CANCELLED) }
+        assertEquals(PwCode.UNLOCK_CANCELLED, code { desk.offerAnswer(id, "save", null, null) })
+        assertNotNull("a no at the prompt leaves the question", desk.offer())
+        during = { crypto.fresh = true }
+        assertEquals("updated", desk.offerAnswer(id, "save", null, null)["result"])
+        assertNull(desk.offer())
+        assertTrue(vault.list().single().hasPrevious)
+    }
+
+    @Test fun aFormWithNoNameAsksWhichAccount() = run {
+        val anna = saved()
+        saved("x", "ben")
+        send("two", "", isNew = true)
+        val offer = desk.offer()!!
+        assertEquals("new", offer["kind"])
+        assertEquals(2, (offer["accounts"] as List<*>).size)
+        val id = offerId()
+        assertEquals(PwCode.PICK_ACCOUNT, code { desk.offerAnswer(id, "save", null, null) })
+        assertEquals(anna, desk.offerAnswer(id, "save", null, anna)["id"])
+        assertEquals(2, vault.list().size)
+    }
+
+    @Test fun theNameFromThePageBeforeIsUsed() {
+        desk.formNamed(1, "$shop/name", false, "anna")
+        signedIn(name = "")
+        assertEquals("anna", desk.offer()!!["username"])
+    }
+
+    @Test fun neverIsAskedNoMoreAndCanBeTakenBack() = run {
+        signedIn()
+        desk.offerAnswer(offerId(), "never", null, null)
+        signedIn()
+        assertNull(desk.offer())
+        desk.neverRemove(shop)
+        signedIn()
+        assertNotNull(desk.offer())
+    }
+
+    @Test fun aClearDuringTheUnlockSavesNothing() {
+        saved()
+        signedIn("two")
+        val id = offerId()
+        during = { crypto.fresh = true; vault.clear() }
+        assertEquals(PwCode.OFFER_GONE, code { desk.offerAnswer(id, "save", null, null) })
+        assertTrue(vault.list().isEmpty())
+    }
+
+    @Test fun anotherChoiceOfWhoIsInChargeEndsEverythingOpen() = run {
+        signedIn()
+        val fill = desk.fills.show(spot())
+        val box = desk.expectSignIn(shop, "Media", "anna", Secret("one"))
+        desk.setCharge { charge = InCharge.PHONE }
+        assertNull(desk.offer())
+        assertNull(desk.fills.spot(fill))
+        assertEquals("PW_OFFER_GONE", desk.signInAnswered(box, true)["saveCode"])
+        assertTrue(vault.list().isEmpty())
+    }
+
+    // Small sign-in boxes
+
+    @Test fun aTypedAnswerIsSavedOnlyAfterTheSiteLetThePersonIn() = run {
+        val wrong = desk.expectSignIn(shop, "Media", "anna", Secret("bad"))
+        assertEquals(mapOf("accepted" to false, "saved" to null), desk.signInAnswered(wrong, false))
+        assertTrue(vault.list().isEmpty())
+        val right = desk.expectSignIn(shop, "Media", "anna", Secret("good"))
+        assertEquals("saved", desk.signInAnswered(right, true)["saved"])
+        assertEquals("Media", vault.list().single().realm)
+        assertEquals(0, asks)
+    }
+
+    @Test fun changingASavedAnswerAsksBeforeAnythingIsSent() = run {
+        val id = saved(realm = "Media")
+        during = { fail(PwCode.UNLOCK_CANCELLED) }
+        assertEquals(PwCode.UNLOCK_CANCELLED, code { desk.expectSignIn(shop, "Media", "anna", Secret("two")) })
+        during = {}
+        assertEquals("updated", desk.signInAnswered(desk.expectSignIn(shop, "Media", "anna", Secret("two")), true)["saved"])
+        assertFalse("the site said yes, so the old one is done", vault.entry(id).hasPrevious)
+    }
+
+    @Test fun signingInWorksWhenSavingCannot() = run {
+        crypto.screenLock = false
+        val reply = desk.signInAnswered(desk.expectSignIn(shop, null, "anna", Secret("one")), true)
+        assertEquals(true, reply["accepted"])
+        assertNull(reply["saved"])
+        assertEquals("PW_NO_SCREEN_LOCK", reply["saveCode"])
+    }
+
+    @Test fun aSavedSignInGoesOnlyToItsOwnSite() = run {
+        val id = saved(realm = "Media")
+        assertEquals(PwCode.OTHER_ADDRESS, code { desk.openForSignIn(id, "https://other.example/file", "Media") })
+        assertEquals(PwCode.NOT_SECURE, code { desk.openForSignIn(id, "http://shop.example/file", "Media") })
+        assertEquals(0, asks)
+        assertEquals("one", desk.openForSignIn(id, "$shop/file", "Media").password.text())
+    }
+
+    @Test fun aYesFromAnotherAreaDropsNoPreviousPassword() = run {
+        val id = saved(realm = "Media")
+        saved("two", realm = "Media")
+        desk.signInWorked(desk.openForSignIn(id, shop, "Admin"))
+        assertTrue(vault.entry(id).hasPrevious)
+        desk.signInWorked(desk.openForSignIn(id, shop, "Media"))
+        assertFalse(vault.entry(id).hasPrevious)
+    }
+
+    // Files and edits
+
+    @Test fun replacingAsksAndAddingDoesNot() = run {
+        saved()
+        val logins = listOf(FileLogin(1, shop, "", "anna", "two", null), FileLogin(2, shop, "", "ben", "x", null))
+        files.file = PasswordFile.Read(logins, emptyList(), emptyMap(), false)
+        val first = desk.importOpen("content://file")
+        assertFalse(first.toString().contains("two"))
+        val id = first["importId"] as String
+        assertEquals(PwCode.IMPORT_GONE, code { desk.importDeleteFile(id) })
+        assertEquals(1, desk.importApply(id, false)["kept"])
+        assertEquals(0, asks)
+        assertEquals("deleted", desk.importDeleteFile(id)["result"])
+        assertEquals("content://file", files.deleted)
+        assertEquals(PwCode.IMPORT_GONE, code { desk.importApply(id, true) })
+        val second = desk.importOpen("content://file")["importId"] as String
+        assertEquals(1, desk.importApply(second, true)["replaced"])
+        assertEquals(1, asks)
+        assertEquals(1, desk.importUndo()["restored"])
+    }
+
+    @Test fun anImportThatNoLongerFitsShowsItselfAgain() = run {
+        files.file = PasswordFile.Read(listOf(FileLogin(1, shop, "", "anna", "two", null)), emptyList(), emptyMap(), false)
+        val id = desk.importOpen("content://file")["importId"] as String
+        saved()
+        try {
+            desk.importApply(id, false)
+        } catch (e: PasswordException) {
+            assertEquals(PwCode.IMPORT_CHANGED, e.code)
+            assertEquals(1, e.details!!["differsCount"])
+        }
+        assertEquals(1, desk.importApply(id, false)["kept"])
+    }
+
+    @Test fun aFileThatIsNoneSaysWhatItIs() = run {
+        try {
+            desk.importOpen("content://file")
+        } catch (e: PasswordException) {
+            assertEquals("PW_FILE_NOT_PASSWORDS", e.toMap()["code"])
+            assertEquals("That file has bookmarks, not passwords.", e.toMap()["message"])
+        }
+    }
+
+    @Test fun anExportAsksAgainWhenOneUnlockIsTooShort() = run {
+        for (n in 1..4) saved("p$n", "n$n")
+        crypto.tiresAfter = 2
+        assertEquals(4, desk.export("folder")["count"])
+        assertEquals(2, asks)
+        assertEquals(setOf("p1", "p2", "p3", "p4"), files.written.map { it.password }.toSet())
+        files.leftBehind = true
+        assertEquals(PwCode.EXPORT_FAILED, code { desk.export("folder") })
+    }
+
+    @Test fun oneEditTicketIsOneSave() = run {
+        val id = saved()
+        val ticket = desk.editBegin(id)["ticket"] as String
+        desk.editSave(ticket, "anna", Secret("two"))
+        assertEquals(1, asks)
+        assertEquals(PwCode.UNLOCK_FAILED, code { desk.editSave(ticket, "anna", Secret("three")) })
+        val late = desk.editBegin(id)["ticket"] as String
+        clock += UnlockSession.LENGTH_MS
+        desk.editSave(late, "anna", Secret("three"))
+        assertEquals("the late one asks again", 3, asks)
+    }
+
+    @Test fun theOldListMovesOnceAndNeverWinsOverTheStore() = run {
+        saved("mine", realm = "Media")
+        val raw = """[{"origin":"$shop","realm":"Media","username":"anna","password":"old"},
+            {"origin":"$shop","realm":"Admin","username":"anna","password":"two"},
+            {"origin":"http://plain.example","realm":"","username":"x","password":"y"}, 7]"""
+        assertEquals(mapOf("moved" to 1, "kept" to 1), desk.moveOld(raw))
+        assertEquals(mapOf("moved" to 0, "kept" to 2), desk.moveOld(raw))
+        assertEquals(mapOf("moved" to 0, "kept" to 0), desk.moveOld("not json"))
+        crypto.screenLock = false
+        val more = """[{"origin":"https://b.example","realm":"r","username":"u","password":"p"}]"""
+        assertEquals(PwCode.NO_SCREEN_LOCK, code { desk.moveOld(more) })
+    }
+
+    @Test fun theListAndTheStatusHoldNoPassword() = run {
+        saved("secret-word")
+        assertFalse(desk.list().toString().contains("secret-word"))
+        val status = desk.status(true)
+        assertEquals(true, status["canSave"])
+        assertEquals("PW_OLD_WEBVIEW", desk.status(false)["whyNot"])
+        assertEquals(1, status["saved"])
+    }
+}

@@ -1,8 +1,8 @@
 # Maglev settings reference
 
-_Complete index of all 39 Settings screens and 251 options in Maglev for Android, with plain-English explanations and defaults._
+_Complete index of all (Use Settings screens and `node options in Maglev for Android, with plain-English explanations and defaults._
 
-Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 251 options across 39 screens.
+Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all `node options across (Use screens.
 
 ## About
 
@@ -118,6 +118,7 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | Import bookmarks | Your pages | Adds bookmarks from an HTML file or a Safari ZIP. |
 | Export bookmarks | Your pages | Saves your bookmarks as an HTML file that other browsers can import. |
 | History | Your pages | Opens the pages you visited, grouped by day. |
+| Passwords | Privacy and safety | Opens the Passwords page, where you choose which app keeps your passwords and manage the ones Maglev saved. |
 | General | Browsing | Opens the browser's general settings: search engine, text size, pages, links and tabs. |
 | Start page | Browsing | Opens the start page settings for often visited sites and bookmarks. |
 | Privacy and site data | Privacy and safety | Opens private browsing, history, cookie and clear-data settings. |
@@ -133,7 +134,7 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | Ask me | Pop-ups and redirects | Asks with a card before a pop-up opens; this is the default. |
 | Always block | Pop-ups and redirects | Blocks pop-ups and redirects without asking. |
 | Always allow | Pop-ups and redirects | Lets pop-ups open in a new tab without asking. |
-| Sites with their own setting | Pop-ups and redirects | Every site where you set pop-up or redirect rules just for that site. |
+| Sites with their own setting | Pop-ups and redirects | Every site where you set pop-up, redirect or cookie rules just for that site. |
 | Filter lists | Ads | Opens the lists that decide what is blocked, with a switch for each. Open it to turn a list on or off, or to update them. |
 | Blocked pop-ups | Pop-ups and redirects | Lists the pop-ups blocked for each site, where you can unblock them or allow them instead. |
 
@@ -177,10 +178,10 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | Option | Section | Notes |
 |---|---|---|
 | Hide small files in Find videos | Found files | Hides video and audio under 1 MB and images under 50 KB in the list of found files. Default: On. |
-| Say when files are found | Found files | Says in a short note how many files a page has, once it has loaded. Only while the Files button is off, since the button already shows the count. Default: On. |
+| Say when files are found | Found files | Says in a short note how many files a page has, once it has loaded. Only while the Found button is off, since the button already shows the count. Default: On. |
 | Name found files after the page | Found files | Names a found file after the page when the site gives it a meaningless name. Default: On. |
-| Show Files button | Found files | Shows a Files button over web pages. Hold and drag it to move it, or choose its place; Files is always in the page's ⋮ menu too. Default: On. |
-| Files button place | Found files | Puts the Files button at the top, middle or bottom of the left or right side, without dragging it. It also moves the downloading chip, even with the button off. Default: Bottom right. |
+| Show Found button | Found files | Shows a download button over web pages, with the number of files the page has. Its sign shows how the files and videos you started from the page are doing, not torrents. Hold and drag it to move it, or choose its place; Found is always in the page's ⋮ menu too. Default: On. |
+| Found button place | Found files | Puts the Found button at the top, middle or bottom of the left or right side, without dragging it. The note about found files shows there too, even with the button off. Default: Bottom right. |
 | Use https when possible | Security | Tries the secure https address of a page before the plain http one. Default: On. |
 
 ## Browser · General
@@ -198,11 +199,22 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | Open links in this group | Tabs | Puts a link that a tab opens into that tab's group. Default: Off. Turn it on if you keep your tabs in groups. |
 | Dark pages | Pages | Darkens pages that only have a light look while Maglev is dark. Default: On. |
 
+## Browser · Passwords
+
+| Option | Section | Notes |
+|---|---|---|
+| Who saves and fills | General | Choose your phone's password app or Maglev. Only that one offers to save and fill in passwords in the browser. If your phone has a password app set, it stays in charge until you change this. |
+| Ask to save passwords | Saved in Maglev | Turns the question off on every site. Filling in saved passwords still works. Maglev never asks in private tabs or on pages without https. Default: On. |
+| Saved passwords | Saved in Maglev | Search, show, copy, edit and delete saved passwords, or add one by hand. Showing, copying, changing and deleting ask for your fingerprint or screen lock. |
+| Import passwords | Saved in Maglev | Reads a CSV or JSON file from another browser or password app. You see what is in it before anything is added, and you can undo the import. |
+| Export passwords | Saved in Maglev | Writes a CSV file that other browsers can import. Anyone who opens the file can read the passwords in it. |
+| Sites that never ask | Saved in Maglev | Sites where you tapped Never for this site. Remove one to be asked again. |
+
 ## Browser · Privacy and site data
 
 | Option | Section | Notes |
 |---|---|---|
-| Clear browsing data | Cookies and site data | Clears history, cookies, site data and cached pages, each with its own checkbox. Saved sign-ins stay. Use it when you want to sign out of sites or free space. |
+| Clear browsing data | Cookies and site data | Clears history, cookies, site data and cached pages, each with its own checkbox. Saved passwords stay unless you tick them. Use it when you want to sign out of sites or free space. |
 | Private browsing | History | Keeps no history or open tabs and clears cookies and cached pages when you leave the browser. Default: Off. Turn it on for browsing you don't want saved. |
 | Keep pop-up and ad choices from private tabs | History | Keeps the pop-up and ad choices you make in private tabs after private browsing ends. Default: Off. Turn it on if you want those choices to stick. |
 | Save history | History | Keeps the pages you open on this phone. Default: On. |
@@ -210,7 +222,6 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | Clear history when Maglev closes | History | Clears history when Maglev closes and again when it next starts. Default: Off. |
 | Clear history | History | Removes saved history for a range you choose, from the last hour to all time. |
 | Block cookies from other sites | Cookies and site data | Refuses cookies set by sites other than the one in the address bar. Default: On. |
-| Saved sign-ins | Cookies and site data | Edit or remove a username and password saved for a site. Private tabs and pages using plain HTTP cannot save or reuse these sign-ins. |
 | Ask sites not to sell or share my data | Cookies and site data | Sends the Global Privacy Control signal that asks sites not to sell or share your data. Default: On. |
 
 ## Browser · Sites with their own setting
@@ -220,7 +231,8 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | Block automatic redirects | General | Stops this site from moving you to another site by itself. Default: Off. Turn it on for a site that keeps redirecting you somewhere. |
 | Add destination | General | Adds an address that this site may redirect you to, even on its own. |
 | Pop-ups | General | Chooses this site's pop-ups: browser default, always allow or always block. Default: Use browser default. |
-| Add site | General | Opens a site's own settings after you type its address. Use it when one site needs its own pop-up or redirect rules. |
+| Allow cookies from other sites | General | Lets other sites use cookies on this site's pages, for a player or sign-in that comes from another site. When you go there from another page, that page can use them too for a moment, ten seconds at most. When you send a form from there to another site, the page that opens can use them until it starts to show. The same switch is in the page's ⋮ menu. Default: Off. Turn it on for a site whose player or sign-in doesn't work. |
+| Add site | General | Opens a site's own settings after you type its address. Use it when one site needs its own pop-up, redirect or cookie rules. |
 | Search sites | General | Filters the site list as you type part of an address. |
 
 ## Browser · Start page

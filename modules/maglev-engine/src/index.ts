@@ -12,6 +12,7 @@ export * from './MaglevTrustedShare.ts';
 export * from './downloadLink.ts';
 export * from './MaglevBrowser.tsx';
 export * from './MaglevPasswordBox.tsx';
+export * from './MaglevPasswords.ts';
 export * from './MaglevQuickShare.ts';
 export * from './sortFolders.ts';
 export * from './savedFolders.ts';

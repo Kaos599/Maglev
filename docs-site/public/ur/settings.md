@@ -177,7 +177,7 @@ Maglev میں **ترتیبات** ٹیب کے اوپر والے سرچ باکس �
 |---|---|---|
 | Hide small files in Find videos | Found files | پائی گئی فائلوں کی فہرست میں 1 MB سے چھوٹی ویڈیوز اور آڈیو اور 50 KB سے چھوٹی تصاویر چھپاتا ہے۔ ڈیفالٹ: آن۔ |
 | Name found files after the page | Found files | جب سائٹ کسی پائی گئی فائل کو بے معنی نام دے تو اسے صفحے کے نام سے نام دیتا ہے۔ ڈیفالٹ: آن۔ |
-| Show Files button | Found files | ویب صفحات کے اوپر Files بٹن دکھاتا ہے۔ اسے ہلانے کے لیے دبا کر کھینچیں؛ Files صفحے کے ⋮ مینو میں بھی ہمیشہ ہوتا ہے۔ ڈیفالٹ: آن۔ |
+| Show Found button | Found files | ویب صفحات کے اوپر Found بٹن دکھاتا ہے۔ اسے ہلانے کے لیے دبا کر کھینچیں؛ Found صفحے کے ⋮ مینو میں بھی ہمیشہ ہوتا ہے۔ ڈیفالٹ: آن۔ |
 | Use https when possible | Security | صفحے کے محفوظ https پتے کو سادہ http سے پہلے آزما تا ہے۔ ڈیفالٹ: آن۔ |
 
 ## Browser · General

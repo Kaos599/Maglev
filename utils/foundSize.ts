@@ -4,7 +4,13 @@
  * probeStream gives an estimate. Anything unknown stays null and the UI shows an em dash.
  */
 import type { StreamVariant } from '../modules/maglev-engine/src/MaglevEngine.types';
+import { guardedFetch } from './guardedFetch.ts';
 import { hostOf, isOwnNetworkHost } from './ownNetwork.ts';
+
+// Not the plain `fetch`: Android adds the normal session's cookies to that by itself, also for a file of a private tab, and
+// it follows a redirect with a Cookie header set by hand. This one sends only the headers given, and drops the login
+// headers on the way to another site.
+const askServer = guardedFetch as unknown as FetchLike;
 
 /** How long one size request may take before it counts as unknown. */
 export const PROBE_TIMEOUT_MS = 6000;
@@ -94,7 +100,7 @@ export function isPageType(contentType: string | null | undefined): boolean {
 export async function fetchFileInfo(
   url: string,
   headers: Record<string, string>,
-  fetchImpl: FetchLike = fetch as unknown as FetchLike,
+  fetchImpl: FetchLike = askServer,
   timeoutMs: number = PROBE_TIMEOUT_MS,
 ): Promise<{ size: number | null; page: boolean; restMs?: number }> {
   const ctl = new AbortController();
@@ -131,7 +137,7 @@ export async function fetchFileInfo(
 export async function fetchContentLength(
   url: string,
   headers: Record<string, string>,
-  fetchImpl: FetchLike = fetch as unknown as FetchLike,
+  fetchImpl: FetchLike = askServer,
   timeoutMs: number = PROBE_TIMEOUT_MS,
 ): Promise<number | null> {
   return (await fetchFileInfo(url, headers, fetchImpl, timeoutMs)).size;

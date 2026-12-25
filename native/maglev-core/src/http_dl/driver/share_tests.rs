@@ -470,12 +470,12 @@ async fn a_page_sent_as_a_206_after_a_fresh_read_keeps_the_part_file() {
 fn the_file_addresss_cookie_is_not_overridden_by_a_browser_cookie_for_its_host() {
     let h = LinkHeaders {
         cookie: Some("link=1".into()),
-        host_cookies: vec![("example.test".into(), "session=stale".into()), ("other.test".into(), "o=1".into())],
+        host_cookies: vec![("example.test", "session=stale").into(), ("other.test", "o=1").into()],
         ..LinkHeaders::default()
     };
     let d = Resolved { url: "https://files.example.test/f?sig=1".into(), cookie: Some("session=fresh; theme=dark".into()) };
     let direct = h.for_direct(&d);
-    assert_eq!(direct.cookie_for_url(&d.url), Some("session=fresh; theme=dark"));
+    assert_eq!(direct.cookie_for_url(&d.url).as_deref(), Some("session=fresh; theme=dark"));
     // An unrelated host's entry stays for a redirect that lands there.
-    assert_eq!(direct.cookie_for_url("https://other.test/x"), Some("o=1"));
+    assert_eq!(direct.cookie_for_url("https://other.test/x").as_deref(), Some("o=1"));
 }

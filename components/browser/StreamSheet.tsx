@@ -1,6 +1,6 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { getCookies, sanitizeFileName, type FoundItem, type StreamProbe } from 'maglev-engine';
+import { getCookies, getDownloadCookies, sanitizeFileName, type FoundItem, type StreamProbe } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { useEngineActions, useEngineState } from '../../context/EngineContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
@@ -14,15 +14,16 @@ import { duplicateNotice } from '../../utils/duplicateNotice';
 import { queuedNotice, toTransfers } from '../../utils/queueNotice';
 import { NoSpaceBanner } from '../add/NoSpaceBanner';
 import { hostOf } from '../../utils/browserUrl';
-import { Banner, Button, LoadingDots, MorphButton, RadioCard, TextField, useMorphSettle } from '../ui';
+import { Banner, Button, ButtonPair, LoadingDots, MorphButton, RadioCard, TextField, useMorphSettle } from '../ui';
 import { FloatingSheet, afterSheetCloses, NoteRow } from './FloatingSheet';
 import { useSettings } from '../../context/SettingsContext';
-import { streamHeaders } from './FoundDownload';
+import { privateRefusalText, streamHeaders } from './FoundDownload';
 import { probeStreamWithAgents, userAgentCandidates } from './streamProbe';
 import { SaveToCard } from '../add/SaveToCard';
 import { useSaveTo } from '../add/useSaveTo';
 import { saveOptions } from '../../utils/saveChoice';
 import { pageUrlOption } from './pageUrlOption';
+import { noteStarted, visitOf } from './foundButtonMarks';
 import { audioLabel, audioTracksFor, buildSelection, defaultAudio, isAudioOnly, needsAudioPicker, pickStreamVariant, qualityLabel } from './streamChoice';
 import { preferredStreamName } from './defaultName';
 import { getBrowserPrefs } from '../../utils/prefs/browser';
@@ -52,12 +53,14 @@ interface Props {
   onClose: () => void;
   /** Called instead of onClose after a download started (or was a duplicate). Defaults to onClose. */
   onStarted?: () => void;
+  /** Called with the new download's id by a screen that knows the page in front itself. Else `pageUrl` is that page. */
+  onAdded?: (id: string) => void;
   /** Resolves true once the link is on the clipboard: the check shows only then. */
   onCopyLink: (url: string) => Promise<boolean>;
 }
 
 /** Pick a quality (and audio language) of an HLS or DASH stream, then Start. */
-export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', allowLan = false, mediaDiagnostics: diagnosticsAllowed = false, pageLeft = false, onClose, onStarted, onCopyLink }: Props) {
+export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', allowLan = false, mediaDiagnostics: diagnosticsAllowed = false, pageLeft = false, onClose, onStarted, onAdded, onCopyLink }: Props) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { onMeteredNetwork } = useEngineState();
@@ -133,9 +136,9 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
             return probeStream(link, { ...options, mediaDiagnostics, listStreamQualities: true });
           },
           resolveFreshStreamLink,
-          cookieFor: getCookies,
+          cookieFor: (page, session) => (session ? getDownloadCookies([page], undefined, session).then((jar) => jar.cookie) : getCookies(page)),
         },
-        { url, pageUrl: item.pageUrl || pageUrl, referer, noReferer: item.noReferer, userAgents: userAgentCandidates(item, userAgent), settingsUa: userAgent, allowLan },
+        { url, pageUrl: item.pageUrl || pageUrl, referer, noReferer: item.noReferer, isPrivate: item.private === true, session: item.session, userAgents: userAgentCandidates(item, userAgent), settingsUa: userAgent, allowLan },
         () => mine !== token.current,
         () => pageLeftNow.current && !alreadyLeft,
       );
@@ -162,6 +165,8 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
         setPhase('ready');
         return;
       }
+      const secret = await privateRefusalText({ isPrivate: item.private === true, session: item.session }, res);
+      if (mine !== token.current) return;
       const known = STREAM_BANNERS[res.code as keyof typeof STREAM_BANNERS];
       if (known) {
         setMessage(res.debugMessage || known);
@@ -169,7 +174,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
       } else {
         // The engine's refusal words send people to "Maglev's browser", which is where they already are.
         const refused = (res.code ?? '').toUpperCase() === 'LINK_REFUSED';
-        setMessage((!refused && res.debugMessage) || probeErrorView(res.code, res.debugMessage, res.httpStatus, 'sheet').body);
+        setMessage(secret ?? ((!refused && res.debugMessage) || probeErrorView(res.code, res.debugMessage, res.httpStatus, 'sheet').body));
         setCanRetry(true);
       }
       setPhase('error');
@@ -228,6 +233,8 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
     startedRef.current = true;
     // A closed or re-probed sheet bumps the token and resets the ref itself, so a stale start must leave both alone.
     const mine = token.current;
+    const visit = visitOf(it.private === true || getBrowserPrefs().privateBrowsing);
+    const noteAdded = onAdded ?? ((id: string) => noteStarted(id, pageUrl || it.pageUrl, visit));
     setQueuedAdd(queued);
     setPhase('adding');
     setMessage(null);
@@ -236,18 +243,19 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
       // The pair the probe was answered with, so the download is fetched the way the probe was.
       const ok = accepted.current;
       const startUrl = ok?.url ?? it.url;
-      const headers = await streamHeaders({ url: startUrl, pageUrl: it.pageUrl || pageUrl, referer: it.referer, noReferer: it.noReferer, userAgent: ok?.userAgent ?? (it.userAgent || userAgent) }, () => mine !== token.current);
+      const headers = await streamHeaders({ url: startUrl, pageUrl: it.pageUrl || pageUrl, referer: it.referer, noReferer: it.noReferer, isPrivate: it.private === true, session: it.session, userAgent: ok?.userAgent ?? (it.userAgent || userAgent) }, () => mine !== token.current);
       if (!headers || mine !== token.current) return;
       const res = await startDownload(startUrl, {
         headers,
-        ...pageUrlOption(it.pageUrl || pageUrl),
+        ...(it.private ? {} : pageUrlOption(it.pageUrl || pageUrl)),
         ...(allowLan ? { allowLan: true } : {}),
-        ...statsOption(browserTag(getBrowserPrefs().privateBrowsing)),
+        ...statsOption(browserTag(it.private === true || getBrowserPrefs().privateBrowsing)),
         ...(clean ? { name: clean } : {}),
         ...saveOptions(save.target),
         stream: selection,
         ...(queued ? { paused: true, queued: true } : {}),
       });
+      if (res.ok) noteAdded(res.id);
       if (mine !== token.current) return;
       if (res.ok) {
         haptic('commit');
@@ -357,7 +365,18 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
         {message ? <Banner tone="danger" title={message} /> : null}
 
         <View style={styles.footer}>
-          {/* Its own row: three buttons side by side would not fit at large text sizes. It sits above Start so Start is the lowest button. It downloads nothing, so a full phone still allows it. */}
+          {/* The quieter actions sit above the pair, so Start stays the lowest button. */}
+          <Button
+            label="Copy link"
+            icon={copiedNow ? 'check' : 'copy'}
+            variant="secondary"
+            fullWidth
+            onPress={() => {
+              void onCopyLink(it.url).then((ok) => ok && flashCopied(copiedCopy.link));
+            }}
+            disabled={adding}
+          />
+          {/* Add to queue downloads nothing, so a full phone still allows it. */}
           {phase === 'error' ? null : (
             <Button
               label={queueCopy.addToQueue}
@@ -369,24 +388,18 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
               onPress={() => void start(true)}
             />
           )}
-          <View style={styles.actions}>
-            <Button
-              label="Copy link"
-              icon={copiedNow ? 'check' : 'copy'}
-              variant="ghost"
-              onPress={() => {
-                void onCopyLink(it.url).then((ok) => ok && flashCopied(copiedCopy.link));
-              }}
-              disabled={adding}
-            />
-            {phase === 'error' ? (
-              canRetry ? <Button label="Try again" onPress={() => setTries((n) => n + 1)} /> : <Button label="Close" onPress={closeSheet} />
-            ) : (
-              <View style={styles.startCell}>
+          {phase === 'error' && !canRetry ? (
+            <Button label="Close" fullWidth onPress={closeSheet} />
+          ) : (
+            <ButtonPair>
+              {phase === 'error' ? (
+                <Button label="Try again" fullWidth onPress={() => setTries((n) => n + 1)} />
+              ) : (
                 <MorphButton label="Start" morphed={adding && !queuedAdd} disabled={phase !== 'ready' || !variant || !selection || doesntFit || save.blocked} onPress={() => void start()} />
-              </View>
-            )}
-          </View>
+              )}
+              <Button label="Cancel" variant="secondary" size="lg" fullWidth disabled={adding} onPress={closeSheet} />
+            </ButtonPair>
+          )}
         </View>
       </View>
     </FloatingSheet>
@@ -400,8 +413,4 @@ const makeStyles = (c: ThemeColors) =>
     cards: { gap: spacing.sm },
     label: { ...type.bodyStrong, fontSize: type.size.md, color: c.textMuted },
     meta: { ...type.mono, fontSize: type.size.sm, color: c.textMuted },
-    // Wraps: on a 320 dp screen Copy link and Start are wider than the sheet, more so with large text.
-    actions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', alignItems: 'center', gap: spacing.sm },
-    footer: { marginTop: spacing.md, gap: spacing.sm },
-    startCell: { flex: 1, minWidth: 120 },
-  });
+    footer: { marginTop: spacing.md, gap: spacing.sm },  });

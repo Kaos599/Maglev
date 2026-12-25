@@ -8,9 +8,9 @@ import { ThemeColors, radius, spacing, touch, type } from '../constants/theme';
 import { haptic } from '../constants/haptics';
 import { PLAYLIST_COPY as C, playlistCopy, linkBatchCopy as BC, signInCopy, videoReadErrorTitle } from '../constants/copy';
 import { ArrivalSlide, useArrival } from '../components/ui/ArrivalSlide';
-import { Button, EmptyBlock, ListRow, MorphButton, PressableScale, ProgressBar, Screen, Sheet, TextField, Toggle, useMorphSettle, useNarrowText } from '../components/ui';
+import { Button, ButtonPair, EmptyBlock, ListRow, MorphButton, PressableScale, ProgressBar, Screen, Sheet, TextField, Toggle, useMorphSettle, useNarrowText } from '../components/ui';
 import { SignInErrorBlock } from '../components/videoSites/SignInBlock';
-import { isSignInCode } from '../utils/signIn';
+import { isSignInCode, privateReadMode } from '../utils/signIn';
 import { ChipGroup } from '../components/settings/SettingsParts';
 import { Checkbox } from '../components/detail/Checkbox';
 import { useBrowserPrefs } from '../utils/prefs/browser';
@@ -119,7 +119,8 @@ function PickerView({ url, privateOpen, onClose }: { url: string; privateOpen: b
 
   const newReadId = () => `playlist-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 
-  const read = useCallback(async (mode?: SignInMode) => {
+  const read = useCallback(async (asked?: SignInMode) => {
+    const mode = privateReadMode(asked, privateOpen);
     if (!url) {
       setErrorCode('PLAYLIST_EMPTY');
       setErrorDetails(null);
@@ -282,11 +283,14 @@ function PickerView({ url, privateOpen, onClose }: { url: string; privateOpen: b
         id: e.id, title: e.title, url: e.url, ...(prefs.playlistNumbering ? { number: playlistNumber(position, width) } : {}),
         trackNumber: position, ...(size ? { totalTracks: size } : {}),
       }));
+    const signIn = privateReadMode(modeRef.current, privateOpen);
     const res = await maglevEngine.videoQueueStart({
       title,
       pageUrl: url,
       quality: chosen,
       ...(privateOpen ? { noSite: true } : {}),
+      // Each video is read again by the queue: without your account too, unless you asked for it here.
+      ...(privateOpen && signIn === 'off' ? { signIn } : {}),
       ...(prefs.playlistFolders && title.trim() ? { subfolder: title.trim() } : {}),
       // The audio settings are snapshotted now, so a change in Settings mid-queue doesn't change later videos.
       ...(chosen === 'audio' ? { audio: { audioFormat: prefs.audioFormat, audioQuality: prefs.audioQuality, mp3Bitrate: prefs.mp3Bitrate } } : {}),
@@ -407,7 +411,7 @@ function PickerView({ url, privateOpen, onClose }: { url: string; privateOpen: b
                 importantForAccessibility="no"
                 accessibilityElementsHidden
               >
-                <RowThumb uri={item.thumbnail} style={styles.thumb} />
+                <RowThumb uri={privateOpen ? null : item.thumbnail} style={styles.thumb} />
                 <View style={styles.rowText}>
                   <Text style={[styles.rowTitle, item.unavailable && styles.rowMuted]} numberOfLines={2}>{`${index + 1}. ${item.title}`}</Text>
                   {item.unavailable ? <Text style={styles.rowMeta}>{C.unavailable}</Text> : dur ? <Text style={styles.rowMeta}>{dur}</Text> : null}
@@ -434,12 +438,11 @@ function PickerView({ url, privateOpen, onClose }: { url: string; privateOpen: b
         ) : null}
         {count > C.addLimit ? <Text style={styles.meta}>{C.capNote(C.addLimit, count)}</Text> : null}
         {startError ? <Text style={styles.error} accessibilityRole="alert">{startError}</Text> : null}
-        <MorphButton
-          label={count === 0 ? C.pickAtLeastOne : C.download(Math.min(count, C.addLimit))}
-          morphed={starting}
-          disabled={count === 0}
-          onPress={() => void start()}
-        />
+        <Text style={styles.picked}>{count === 0 ? C.pickAtLeastOne : C.toDownload(Math.min(count, C.addLimit))}</Text>
+        <ButtonPair>
+          <MorphButton label={C.download} morphed={starting} disabled={count === 0} onPress={() => void start()} />
+          <Button label="Cancel" variant="secondary" size="lg" fullWidth disabled={starting} onPress={onClose} />
+        </ButtonPair>
       </View>
       <Sheet visible={rangeOpen} onClose={() => setRangeOpen(false)} title={C.rangeTitle} subtitle={C.rangeHelper}>
         <View style={styles.sheetBody}>
@@ -455,7 +458,10 @@ function PickerView({ url, privateOpen, onClose }: { url: string; privateOpen: b
             maxLength={5}
             error={rangeBad ? C.rangeError(entries.length) : undefined}
           />
-          <Button label={C.pickThese} size="lg" fullWidth disabled={!rangeIdx} onPress={applyRange} />
+          <ButtonPair>
+            <Button label={C.pickThese} fullWidth disabled={!rangeIdx} onPress={applyRange} />
+            <Button label="Cancel" variant="secondary" fullWidth onPress={() => setRangeOpen(false)} />
+          </ButtonPair>
         </View>
       </Sheet>
     </Screen>
@@ -684,8 +690,8 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
       />
       {settled ? (
         <View style={styles.bottom}>
-          {reopen ? <Button label={C.chooseAgain} size="lg" fullWidth disabled={busy} onPress={() => router.push({ pathname: '/download-options', params: reopen })} /> : null}
-          {!reopen && canTryWithAccount(queue) ? <Button label={signInCopy.queueTryWithAccount} size="lg" fullWidth disabled={busy} onPress={() => void tryWithAccount()} /> : null}
+          {reopen ? <Button label={C.chooseAgain} variant="secondary" size="lg" fullWidth disabled={busy} onPress={() => router.push({ pathname: '/download-options', params: reopen })} /> : null}
+          {!reopen && canTryWithAccount(queue) ? <Button label={signInCopy.queueTryWithAccount} variant="secondary" size="lg" fullWidth disabled={busy} onPress={() => void tryWithAccount()} /> : null}
           {retryable > 0 ? <Button label={queue.state === 'done' ? C.tryAgainFailed(retryable) : C.tryAgain} variant="secondary" size="lg" fullWidth disabled={busy} onPress={() => void retry()} /> : null}
           <Button label={C.done} size="lg" fullWidth disabled={busy} onPress={() => void done()} />
         </View>
@@ -708,6 +714,7 @@ const makeStyles = (c: ThemeColors) =>
     header: { padding: spacing.lg, gap: spacing.md, alignItems: 'flex-start' },
     listTitle: { ...type.heading, fontSize: type.size.xl, color: c.text },
     meta: { ...type.body, fontSize: type.size.sm, color: c.textMuted },
+    picked: { ...type.body, fontSize: type.size.sm, color: c.textMuted, textAlign: 'center' },
     count: { ...type.bodyStrong, fontSize: type.size.lg, color: c.text },
     actions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
     row: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: spacing.sm, minHeight: touch.min },

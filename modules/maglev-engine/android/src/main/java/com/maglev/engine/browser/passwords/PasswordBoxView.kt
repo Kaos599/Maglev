@@ -4,8 +4,10 @@ import android.content.Context
 import android.os.Build
 import android.view.View
 import android.view.ViewStructure
+import android.view.WindowManager
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.views.ExpoView
+import java.util.WeakHashMap
 
 /**
  * Goes around Maglev's own name and password boxes and decides what the phone's password app sees of them.
@@ -22,6 +24,62 @@ import expo.modules.kotlin.views.ExpoView
  */
 class PasswordBoxView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
     var site: String? = null
+
+    /** A password can be read on screen: no screenshots, no recording and no picture in the recent apps, for this window. */
+    var secure: Boolean = false
+        set(value) {
+            field = value
+            guardWindow()
+        }
+
+    /** The window this view keeps out of screenshots now. A dialog is a window of its own. */
+    private var guarded: View? = null
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        guardWindow()
+    }
+
+    override fun onDetachedFromWindow() {
+        letGo()
+        super.onDetachedFromWindow()
+    }
+
+    private fun guardWindow() {
+        if (!secure || !isAttachedToWindow) return letGo()
+        if (guarded != null) return
+        val root = rootView
+        guarded = root
+        val before = secureViews[root] ?: 0
+        secureViews[root] = before + 1
+        if (before == 0) setSecure(root, true)
+    }
+
+    private fun letGo() {
+        val root = guarded ?: return
+        guarded = null
+        val left = (secureViews[root] ?: 1) - 1
+        if (left > 0) {
+            secureViews[root] = left
+        } else {
+            secureViews.remove(root)
+            setSecure(root, false)
+        }
+    }
+
+    private fun setSecure(root: View, on: Boolean) {
+        val flag = WindowManager.LayoutParams.FLAG_SECURE
+        val window = appContext.currentActivity?.window
+        if (window != null && window.decorView === root) {
+            if (on) window.addFlags(flag) else window.clearFlags(flag)
+            return
+        }
+        val params = root.layoutParams as? WindowManager.LayoutParams ?: return
+        params.flags = if (on) params.flags or flag else params.flags and flag.inv()
+        val windows = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+        // A dialog that is closing has already left the window manager, which then throws.
+        runCatching { windows?.updateViewLayout(root, params) }
+    }
 
     init {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_YES
@@ -41,5 +99,10 @@ class PasswordBoxView(context: Context, appContext: AppContext) : ExpoView(conte
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         super.onProvideAutofillStructure(structure, flags)
         site?.let { structure.setWebDomain(it) }
+    }
+
+    private companion object {
+        /** How many views keep each window secure. Main thread only. */
+        val secureViews = WeakHashMap<View, Int>()
     }
 }

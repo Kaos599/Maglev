@@ -3,6 +3,7 @@
  * reported (page, found list, blocked count, ...), the address each view loaded when it mounted, the pop-up prompts,
  * and who owns the native views. View refs are not here; they stay per screen instance.
  */
+import type { FillEvent } from '../passwords/types.ts';
 import type { BrowserBlockedPageEvent, BrowserLoadErrorEvent, BrowserPageEvent, BrowserPlayingMediaEvent, FoundItem } from 'maglev-engine';
 import { emptyPopups, type PopupsState } from './popups.ts';
 import type { FoundHintState } from './hardening.ts';
@@ -22,6 +23,8 @@ export type TabData = {
   refusedDevices?: Readonly<Record<string, string>>;
   /** The Files list's filters, search and ticks. */
   files: FilesView;
+  /** "Show all images" is on: small pictures and page backgrounds are in the list. Kept until it is turned off or the tab closes. */
+  allImages?: boolean;
   blocked: number;
   crashed: boolean;
   refused: 'ssl' | 'local' | null;
@@ -37,6 +40,8 @@ export type TabData = {
   loadError: BrowserLoadErrorEvent | null;
   /** Try again was tapped: Maglev's page stays over WebView's raw error page until the new load shows a page. */
   loadRetrying: boolean;
+  /** The saved names for the sign-in box that has the focus. Names only: no password is ever in here. */
+  passwordFill?: FillEvent;
 };
 
 const newTabData = (): TabData => ({ page: null, found: [], playing: null, dismissed: new Set(), files: newFilesView(), blocked: 0, crashed: false, refused: null, lastUrl: '', notes: new Set(), hint: 'idle', blockedPage: null, loadError: null, loadRetrying: false });

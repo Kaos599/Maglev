@@ -16,6 +16,8 @@ remain in force. `explicit` records whether that path reported in this generatio
   binding. CSS, XML and scripts or images each have a two-place limit, HTML one.
   XML is admitted because newer WebViews report a DASH list as `application/xml`, the type of any feed or advert. Only the body tells them apart.
   The shared probe count remains per frame across rebindings. The blob URL itself is never a candidate.
+* The same eight places also serve films and songs with no ending that a script loads for a player. They take at most
+  three, and none once the page has a playlist or a look found a piece of a stream.
 * Reserve a place when observed. A repeated URL consumes no second place in
   the generation. `VideoBlob(g)` latches a video blob signal. It enables
   `Start` for earlier observations and stays set for late arrivals. An admitted
@@ -26,6 +28,14 @@ remain in force. `explicit` records whether that path reported in this generatio
   embedded marker text, ambiguous or incomplete evidence and read failures
   produce no report. These are classifier obligations for implementation tests.
   TLC takes body classes as inputs and checks the decision for each class.
+  For a file the first bytes must name a film or song, unprotected, and not the short start of a stream. `FileAlone`:
+  it is never reported beside a playlist known before it, since it is then most likely a part of it (`ManifestFilePiece.cfg`).
+  A playlist found later leaves the row. `PieceAlone`: a piece found later takes back the rows that were only guessed
+  (`whole`), since the first piece of a stream can carry the start of a whole file (`ManifestPieceKept.cfg`).
+  `AskedKept`: a file the player asked for from start to end (`Range: bytes=0-`, `asked`) stays (`ManifestAskedLost.cfg`).
+* `Protect` is an `encrypted` event or a player that holds keys. `LockedAlone`: it takes every such file away and no
+  more are reported (`ManifestLockedKept.cfg`). A page that only asks which protection the phone has does not take it.
+  The model has one frame. In the app a piece takes back the files of its own frame only.
 * A reply, failure or timeout releases the slot once. `Leave(2)` replaces the
   owner on SPA navigation. `Leave(0)` models pagehide. Both clear the queue,
   blob latch, active reads and reports. Never replay the old timing buffer on
@@ -36,7 +46,7 @@ remain in force. `explicit` records whether that path reported in this generatio
 
 ## Bounds and progress
 
-Three URL identities compete for two total reservations and one concurrent
+Four URL identities compete for two total reservations and one concurrent
 read. The reduced limits exercise overflow and waiting behind a hung read.
 Navigation resets the candidate reservations for the next grant. The shared
 count of actual queued requests survives navigation, as checked in InspectionGrant. The current sniffer has limits of 40 probes, three concurrent probes
@@ -56,7 +66,9 @@ the body as well as waiting for headers.
 
 Pinned TLC 1.7.4, one worker per sequential run. `ManifestEvidence.cfg`
 passed all six invariants and all six generation/URL branches of `Settles`.
-TLC found 5,409 distinct states with none pending.
+TLC found 5,409 distinct states with none pending. That was with three URLs and no whole files. The edited model has
+not been run with TLC by hand: CI runs it. A small search written apart from it found 29,053 states and the expected
+verdict for each configuration. It does not check `Settles`.
 
 | Rejected configuration | Shortest observed sequence | Violation |
 | --- | --- | --- |

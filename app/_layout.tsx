@@ -296,6 +296,12 @@ function AppNavigation() {
           <Stack.Screen name="settings/network-advanced" />
           <Stack.Screen name="settings/notifications" />
           <Stack.Screen name="settings/opensubtitles" />
+          <Stack.Screen name="settings/passwords" />
+          <Stack.Screen name="settings/passwords-add" />
+          <Stack.Screen name="settings/passwords-entry" />
+          <Stack.Screen name="settings/passwords-import" />
+          <Stack.Screen name="settings/passwords-never" />
+          <Stack.Screen name="settings/passwords-saved" />
           <Stack.Screen name="settings/power" />
           <Stack.Screen name="settings/saved-folders" />
           <Stack.Screen name="settings/scheduling" />

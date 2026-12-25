@@ -16,6 +16,7 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
@@ -26,6 +27,8 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Message
 import android.os.SystemClock
+import android.print.PrintAttributes
+import android.print.PrintManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.view.ContextThemeWrapper
@@ -129,8 +132,9 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     private val archiveHandoff = ArchiveHandoff()
     // Headers of recent page requests, for playlists found later by their response type (StreamSniff).
     private val recentHeaders = RecentRequestHeaders()
+    private val posted = SentRequests()
     private val tracker = FoundTracker(askedAt = { recentHeaders.get(it)?.asked })
-    // Numbers the page's requests, so Files can tell a main playlist from its qualities whatever is recognised first.
+    // Numbers the page's requests, so Found can tell a main playlist from its qualities whatever is recognised first.
     private val requestsSeen = AtomicLong()
     // The WebView field still points at the retired renderer while its replacement is built.
     @Volatile private var requestView: WebView? = null
@@ -139,6 +143,13 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     @Volatile private var sniffBlobNoted = false
     // Per page load: a playlist (HLS or DASH) became an item, by address or by type.
     @Volatile private var streamFound = false
+    // Per page load: the note that a player can't be saved waits, because a file or playlist was found.
+    private var blobOwed = false
+    // Per page load: the page played something protected, so no file a script loaded is listed.
+    private var lockedSeen = false
+    // Per page load: files a script loaded, the frame that told of each, and whether its player asked for all of it.
+    private class ScriptedFile(val frame: JavaScriptReplyProxy, val whole: Boolean)
+    private val scripted = HashMap<String, ScriptedFile>()
     // Per page load: the items StreamSniff added. A frame reports a playlist once, so Scan again puts these back.
     private val sniffed = ArrayList<FoundItem>()
     private val playing = PlayingFrames<JavaScriptReplyProxy>()
@@ -177,11 +188,18 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     @Volatile private var adBlock = true
     @Volatile private var allowHosts: List<String> = emptyList()
     private var desktopMode = false
+    private var allImages = false
     // 28: text size in percent, 50..200. Applied again to every WebView this view creates.
     private var textZoom = 100
     // Third-party cookies are blocked unless the user turns "Block cookies from other sites" off.
     // Declared before init, which builds the first WebView and reads it.
     private var blockThirdPartyCookies = true
+    // The sites "Allow cookies from other sites" is on for, and when this tab's WebView follows them. Before init too.
+    private val siteCookies = SiteCookies(
+        now = { SystemClock.uptimeMillis() },
+        later = { ms, run -> mainHandler.postDelayed({ if (!destroyed) run() }, ms) },
+        onChange = { allow -> if (!destroyed) WebViewSupport.cookieManager()?.setAcceptThirdPartyCookies(webView, allow) },
+    )
     // Global Privacy Control: the Sec-GPC header on main-frame loads and navigator.globalPrivacyControl in pages.
     // Declared before init, like the cookie flag, because the first WebView reads it.
     private var globalPrivacyControl = true
@@ -191,7 +209,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     // "Try https first". Off: http:// addresses load as they are, with no https try.
     private var httpsFirst = true
     // Private browsing: the page cache is bypassed (LOAD_NO_CACHE). Cookies are wiped from JS when the browser is left.
-    private var privateMode = false
+    // Volatile: noteNetwork reads it on WebView's background threads.
+    @Volatile private var privateMode = false
     // The private profile this view's WebView uses (WebViewCompat.setProfile), or null for the Default profile. Its cookies
     // never enter the Default jar a read with your account looks at. Main thread only.
     private var profileName: String? = null
@@ -353,7 +372,11 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     private val declarations = LegacyPlaylists<JavaScriptReplyProxy>()
     private var legacySniff = false
     // A WebView without profiles can retain its private document when the setting changes.
-    private var privateDocument = false
+    @Volatile private var privateDocument = false
+    // The private session this view is in now (its profile's name or the marker's), and the one its page was loaded in. A
+    // download asks for the cookies of the page's session, also when the setting changed after the page was loaded.
+    @Volatile private var privateSession: String? = null
+    @Volatile private var documentSession: String? = null
     private val sniffers = mutableMapOf<JavaScriptReplyProxy, Boolean>()
     // Retain issued slots until the document changes. Replacing iframes cannot replenish this budget.
     private val inspections = mutableSetOf<JavaScriptReplyProxy>()
@@ -414,6 +437,9 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     private var restoreTried = false
     @Volatile private var pageForgotten = false
 
+    // Save as PDF: the last save of a page in this tab. Main thread.
+    private var saving: PageSave? = null
+
     // Fullscreen video.
     private var customView: View? = null
     private var customViewCallback: WebChromeClient.CustomViewCallback? = null
@@ -452,6 +478,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                     "referer" to (webView.url ?: curUrl).ifEmpty { null },
                     "handed" to true,
                     "installer" to f.installer,
+                    "private" to fromPrivate(),
+                    "session" to pageSession(),
                 ),
             )
         }
@@ -600,6 +628,13 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         if (idle && historyMode.canReload(webView.copyBackForwardList().currentIndex, webView.url)) reloadMainFrame()
     }
 
+    /** "Show all images" in the Found list. A page on screen is scanned again at once. */
+    fun setAllImages(value: Boolean) {
+        if (value == allImages) return
+        allImages = value
+        scan()
+    }
+
     /** 28: text size in percent. Clamped to 50..200. Pinch zoom is separate and stays on. */
     fun setTextZoom(value: Int) {
         val v = value.coerceIn(50, 200)
@@ -614,8 +649,11 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
      */
     fun setBlockThirdPartyCookies(value: Boolean) {
         blockThirdPartyCookies = value
-        if (!destroyed) WebViewSupport.cookieManager()?.setAcceptThirdPartyCookies(webView, !value)
+        siteCookies.setBlockAll(value)
     }
+
+    /** Sites with "Allow cookies from other sites" on. Applies to the page already open too. */
+    fun setCrossSiteAllowHosts(hosts: List<String>) = siteCookies.setHosts(hosts)
 
     /**
      * "Ask sites not to sell or share my data". Takes effect on the next load: the header is read at each load and the
@@ -692,6 +730,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             pageCallbacks.begin(url)
             mainRequests.expect(url)
         }
+        siteCookies.begin(url)
         archiveHandoff.clear()
     }
 
@@ -786,9 +825,11 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             }
         } else {
             val hadProfile = profileName != null
+            emptyPrivateCache()
             releasePrivacy()
             if (hadProfile) rebuildForPrivacy()
         }
+        if (value) documentSession = privateSession
         webView.settings.cacheMode = if (value) WebSettings.LOAD_NO_CACHE else WebSettings.LOAD_DEFAULT
     }
 
@@ -801,18 +842,22 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         if (kept != null) {
             try {
                 WebViewCompat.setProfile(w, kept)
+                PrivateProfiles.keepJar(kept, w)
                 return
             } catch (t: Throwable) {
                 Log.w(PRIVACY_TAG, "setProfile failed again: ${t.javaClass.simpleName}")
-                // The name goes along so the last view out deletes the profile the failed call may have created.
+                // The name goes along so the last view out empties the profile the failed call may have used.
                 PrivateProfiles.viewClosed(kept)
                 profileName = null
+                privateSession = null
             }
         } else if (PrivateProfiles.supportedAfterBuild()) {
             val name = PrivateProfiles.viewOpened()
             try {
                 WebViewCompat.setProfile(w, name)
                 profileName = name
+                privateSession = name
+                PrivateProfiles.keepJar(name, w)
                 return
             } catch (t: Throwable) {
                 // Not private through a profile: the marker keeps the Default jar's reads honest instead.
@@ -822,7 +867,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         }
         if (!markedFallback) {
             try {
-                PrivateMarker.mark(context)
+                privateSession = PrivateMarker.mark(context)
                 markedFallback = true
                 privateRefused = false
             } catch (t: Throwable) {
@@ -832,8 +877,23 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         }
     }
 
+    /**
+     * While the last private WebView is still there: its page cache goes. On a WebView without `DELETE_BROWSING_DATA` this is
+     * the only call that reaches the cache of a profile (`PrivateProfiles.empty` does the rest once the page is gone).
+     */
+    private fun emptyPrivateCache() {
+        if (profileName == null || !PrivateProfiles.isLastView()) return
+        try {
+            webView.clearCache(true)
+        } catch (t: Throwable) {
+            Log.w(PRIVACY_TAG, "private cache not cleared: ${t.javaClass.simpleName}")
+        }
+    }
+
     /** This view stops being private: gives back its profile count and its count on the marker (the last one cleans up). */
     private fun releasePrivacy() {
+        val session = privateSession
+        privateSession = null
         val name = profileName
         if (name != null) {
             PrivateProfiles.viewClosed(name)
@@ -851,6 +911,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 Log.w(PRIVACY_TAG, "private cleanup not started: ${t.javaClass.simpleName}")
             }
         }
+        if (session != null && !DownloadCookies.sessionOpen(session)) MediaHosts.forget(session)
     }
 
     /** Builds a new WebView in the profile [privateMode] now calls for and loads the current address in it. */
@@ -986,6 +1047,39 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         findActive = false
         webView.clearMatches()
         promise.resolve(null)
+    }
+
+    /**
+     * Save as PDF: gives this page to Android's print screen, where the person picks Save as PDF and a place. Answers one
+     * of [SavePage]'s words and never throws. The WebView stays on screen behind the print screen; its own docs suggest
+     * hiding it meanwhile, but a print screen that ends without saying so would leave the page hidden for good.
+     * https://developer.android.com/reference/android/webkit/WebView#createPrintDocumentAdapter(java.lang.String)
+     */
+    fun savePage(): String {
+        val refused = SavePage.refusal(page = !destroyed && canScan(webView), loading = !destroyed && loading, saving = saving?.open == true)
+        if (refused != null) return refused
+        val activity = appContext.currentActivity ?: return SavePage.FAILED
+        if (!activity.packageManager.hasSystemFeature(PackageManager.FEATURE_PRINTING)) return SavePage.NO_PRINT
+        // PrintManager opens its screen only from an activity: https://developer.android.com/reference/android/print/PrintManager
+        val prints = activity.getSystemService(Context.PRINT_SERVICE) as? PrintManager ?: return SavePage.NO_PRINT
+        val save = PageSave()
+        val watch = SavePageWatch(activity, save)
+        saving = save
+        return try {
+            watch.start()
+            val name = SavePage.fileName(if (titleStale) null else webView.title, webView.url)
+            val adapter = SavePageAdapter(webView.createPrintDocumentAdapter(name), save)
+            val job = prints.print(SavePage.jobName(name, fromPrivate()), adapter, PrintAttributes.Builder().build())
+            if (job != null) return SavePage.OPENED
+            watch.stop()
+            save.ended()
+            SavePage.FAILED
+        } catch (e: RuntimeException) {
+            Log.w("MaglevBrowserView", "The print screen didn't open: ${e.javaClass.simpleName}")
+            watch.stop()
+            save.ended()
+            SavePage.FAILED
+        }
     }
 
     fun setActive(value: Boolean) {
@@ -1268,6 +1362,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         clearTypedLoad()
         webView.stopLoading()
         applyViewport(webView)
+        siteCookies.stopped(webView.url)
         // stopLoading does not always end with onPageFinished; the bar must not stay on Stop.
         loading = false
         cancelUpgrade()
@@ -1477,7 +1572,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
 
     fun scan() {
         if (destroyed || !canScan(webView)) return
-        webView.evaluateJavascript(PageScan.scanScript(nonce.ifEmpty { newNonce() }), null)
+        webView.evaluateJavascript(PageScan.scanScript(nonce.ifEmpty { newNonce() }, allImages), null)
         if (mediaHitJs.isNotEmpty()) webView.evaluateJavascript(mediaHitJs, null)
         webView.evaluateJavascript(PageScan.RESCAN_JS, null)
     }
@@ -1544,9 +1639,10 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         fileJobs.abortAll()
         for (c in captures.toList()) destroyCapture(c)
         exitFullscreen()
+        emptyPrivateCache()
         tearDown(webView)
-        // After the WebView is gone: the profile's folder is deleted at the next start, and the last private view on a
-        // phone without profiles starts the cleanup that signs the browser out.
+        // After the WebView is gone: the last private view has its session's profile emptied (its folder is deleted at the
+        // next start) or, on a phone without profiles, starts the cleanup that signs the browser out.
         releasePrivacy()
     }
 
@@ -1711,6 +1807,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         WebViewSupport.cookieManager()?.let { cookies ->
             cookies.setAcceptCookie(true)
             cookies.setAcceptThirdPartyCookies(w, !blockThirdPartyCookies)
+            if (siteCookies.open) cookies.setAcceptThirdPartyCookies(w, true)
         }
 
         w.addJavascriptInterface(bridge, PageScan.BRIDGE_NAME)
@@ -1759,6 +1856,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         cancelHttpAuth()
         passwordPage.gone()
         archiveHandoff.clear()
+        saving?.pageGone()
+        saving = null
         requestView = null
         frameScanners.clear()
         sniffers.clear()
@@ -1842,6 +1941,15 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
 
     // region Events
 
+    /**
+     * What this view reports came from private browsing: the setting is on, or the page was loaded while it was. A download of
+     * it is then asked for with the cookies of [pageSession], never with the normal session's.
+     */
+    private fun fromPrivate(): Boolean = privateMode || privateDocument
+
+    /** The private session the page belongs to, open or closed by now. Null for a normal page. */
+    private fun pageSession(): String? = if (fromPrivate()) documentSession else null
+
     private fun emitPage() {
         // A forgotten page is on its way out: a late event would put its address back on the start page.
         if (destroyed || pageForgotten) return
@@ -1874,6 +1982,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 "committed" to pageCommitted,
                 "userAgent" to w.settings.userAgentString,
                 "visitExempt" to (exemptSite != null),
+                "private" to fromPrivate(),
+                "session" to pageSession(),
             ),
         )
     }
@@ -1893,7 +2003,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         val items = tracker.drain()
         val removed = tracker.drainRemoved()
         if (items.isNotEmpty() || removed.isNotEmpty()) {
-            onFound(mapOf("items" to items.map { it.toMap() }, "removedIds" to removed, "documentId" to documentId))
+            onFound(mapOf("items" to items.map { it.toMap() + mapOf("private" to fromPrivate(), "session" to pageSession()) }, "removedIds" to removed, "documentId" to documentId))
         }
         val p = blockedPage.get()
         val t = blockedTotal.get()
@@ -1962,7 +2072,11 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             newNonce()
             tracker.clear()
             recentHeaders.clear()
+            posted.clear()
             streamFound = false
+            blobOwed = false
+            lockedSeen = false
+            scripted.clear()
             hlsSeen = false
             if (freshLoad) loadFailed = false
             val early = mainRequests.start(startingUrl)
@@ -2030,7 +2144,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     private fun injectScripts(view: WebView) {
         applyViewport(view)
         // Main frame only: evaluateJavascript does not reach sub-frames.
-        if (canScan(view)) view.evaluateJavascript(PageScan.scanScript(nonce.ifEmpty { newNonce() }), null)
+        if (canScan(view)) view.evaluateJavascript(PageScan.scanScript(nonce.ifEmpty { newNonce() }, allImages), null)
         injectPageTools(view)
     }
 
@@ -2050,7 +2164,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
      *
      * Why the page world is acceptable: a page there can send the listener fake messages. Every message goes through
      * the same checks as before (size, address, response type, per-page cap), and each one only adds a row to the
-     * Files tray of that page, for an address the page could already list through its own scan. The row belongs to
+     * Found list of that page, for an address the page could already list through its own scan. The row belongs to
      * the current page, never to another tab, since the listener belongs to this WebView.
      */
     private fun installStreamSniff(w: WebView) {
@@ -2287,13 +2401,12 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             // The main frame's own blob: video is the page scan's to report.
             if (!isMainFrame && !sniffBlobNoted) {
                 sniffBlobNoted = true
-                // The note says the player can't be saved, which is wrong once its playlist is in the tray. The
-                // playlist usually arrives before the video has metadata, but its message may trail; wait a moment.
-                val page = nonce
-                mainHandler.postDelayed({
-                    if (!destroyed && page == nonce && !streamFound) onPageNote(mapOf("note" to "blob"))
-                }, BLOB_NOTE_WAIT_MS)
+                oweBlobNote(nonce)
             }
+            return
+        }
+        if (m.piece) {
+            dropFiles(reply, m.locked)
             return
         }
         val url = m.url ?: return
@@ -2302,8 +2415,16 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             if (!legacySniff && tracker.names(url, m.names)) scheduleFlush()
             return
         }
+        if (m.media == "pdf") {
+            onPdfLoaded(url)
+            return
+        }
         if (m.media != null) {
             onMediaLoaded(url, m.media)
+            return
+        }
+        if (m.whole != null) {
+            onWholeFile(reply, url, m.mime ?: return, m.whole)
             return
         }
         val c = FoundClassifier.classifyByMime(url, m.mime) ?: return
@@ -2338,6 +2459,77 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         if (tracker.loadedAlone(url) || added) scheduleFlush()
     }
 
+    /**
+     * A whole film or song a script loaded for a player, from an address with no ending, told by its first bytes. The
+     * GET request Maglev saw is what makes it a row. The first piece of a stream can look the same, so one whose [size] is
+     * not certain (0) counts only when the player asked for everything. With a playlist on the page it is a piece, and on
+     * a page that plays something protected it could not be watched.
+     */
+    private fun onWholeFile(reply: JavaScriptReplyProxy, url: String, mime: String, size: Long) {
+        if (streamFound || lockedSeen) return
+        val seen = recentHeaders.get(url) ?: return
+        if (!seen.byGet || (size == 0L && !seen.whole)) return
+        val c = FoundClassifier.classifyWhole(url, mime) ?: return
+        val ua = seen.userAgent ?: currentUserAgent.takeIf { it.isNotEmpty() }
+        val item = FoundClassifier.item(url, c, "network", curUrl, curTitle, mime = mime, referer = seen.referer, userAgent = ua, noReferer = seen.referer == null, asked = seen.asked) ?: return
+        scripted[item.id] = ScriptedFile(reply, seen.whole)
+        tracker.setPageUserAgents(null, currentUserAgent)
+        // The frame looks once, so Scan again needs its own copy.
+        synchronized(sniffed) { if (sniffed.size < MAX_SNIFFED) sniffed.add(item) }
+        if (tracker.add(item)) scheduleFlush()
+    }
+
+    /** A PDF that a viewer in the page fetched. Its address may not end in .pdf; the type is what the server answered. */
+    private fun onPdfLoaded(url: String) {
+        // The page sent something to get it (a form). Asking again without that gives another file, so it is no download.
+        // A request Maglev never saw (a service worker's) could be one of those too.
+        if (loadFailed || url in posted) return
+        val seen = recentHeaders.get(url) ?: return
+        val ua = seen.userAgent ?: currentUserAgent.takeIf { it.isNotEmpty() }
+        val c = FoundClassifier.classifyPage(url) ?: PageScan.PDF
+        val item = FoundClassifier.item(url, c, "page", curUrl, curTitle, mime = PageScan.PDF_MIME, referer = seen.referer, userAgent = ua, noReferer = seen.referer == null, asked = seen.asked) ?: return
+        // The page lists a load once, so Scan again needs its own copy.
+        synchronized(sniffed) { if (sniffed.size < MAX_SNIFFED) sniffed.add(item) }
+        if (tracker.add(item)) scheduleFlush()
+    }
+
+    /**
+     * [reply]'s frame found a piece of a stream, so the files it told of before were most likely the first pieces. Not one
+     * the player asked for from start to end. When the frame plays something protected ([locked]) all of them go.
+     */
+    private fun dropFiles(reply: JavaScriptReplyProxy, locked: Boolean) {
+        takeBack(scripted.filterValues { it.frame === reply && (locked || !it.whole) }.keys.toSet())
+        noteBlob()
+    }
+
+    /**
+     * The document of [page] has a player that streams from a `blob:` address. The note says it can't be saved, which is
+     * wrong once its playlist or file is in the tray. That usually arrives before the video has metadata, but its message
+     * may trail; wait a moment.
+     */
+    private fun oweBlobNote(page: String) {
+        mainHandler.postDelayed({
+            if (!destroyed && page == nonce) {
+                blobOwed = true
+                noteBlob()
+            }
+        }, BLOB_NOTE_WAIT_MS)
+    }
+
+    /** Says that the player can't be saved, unless something of the page can. */
+    private fun noteBlob() {
+        if (!blobOwed || streamFound || scripted.isNotEmpty()) return
+        blobOwed = false
+        onPageNote(mapOf("note" to "blob"))
+    }
+
+    private fun takeBack(ids: Set<String>) {
+        synchronized(sniffed) { sniffed.removeAll { it.id in ids } }
+        if (tracker.takeBack(ids)) scheduleFlush()
+        // A file the page names itself stays in the list. It can be saved, so it goes on holding back the note.
+        scripted.keys.removeAll { it in ids && it !in tracker }
+    }
+
     private fun onScanReport(json: String) {
         // Runs on a WebView bridge thread. The report is untrusted: parse() checks nonce, size and fields.
         val page = nonce
@@ -2355,8 +2547,16 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             for (item in items) if (tracker.add(item)) added = true
             if (added) scheduleFlush()
         }
-        if (report.eme) mainHandler.post { if (!destroyed && page == nonce) onPageNote(mapOf("note" to "drm")) }
-        if (report.blob) mainHandler.post { if (!destroyed && page == nonce) onPageNote(mapOf("note" to "blob")) }
+        if (report.eme) mainHandler.post {
+            if (!destroyed && page == nonce) {
+                if (report.locked) {
+                    lockedSeen = true
+                    takeBack(scripted.keys.toSet())
+                }
+                onPageNote(mapOf("note" to "drm"))
+            }
+        }
+        if (report.blob) oweBlobNote(page)
     }
 
     private enum class HandoffStage { ARMED, ABORT_PENDING, ABORT_EXPIRED, FILTERED, MATCHED, OFFERED, RETRY }
@@ -2418,6 +2618,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         if (destroyed || url == null) return
         val owner = synchronized(tracker) { mainRequests.current }
         archiveHandoff.listener(owner, url)
+        siteCookies.downloaded(url, webView.url)
         if (matchesNavigation(url)) navigationPending = false
         // A file the page built itself has no address to fetch: it is copied out of the page (blob:) or decoded (data:).
         val isBlob = url.startsWith("blob:", ignoreCase = true)
@@ -2442,7 +2643,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             loading = false
             emitPage()
         }
-        // A download counts as asked for when the user typed or tapped to get it. Otherwise it only joins the Files list.
+        // A download counts as asked for when the user typed or tapped to get it. Otherwise it only joins the Found list.
         // The tap vouches for the same document for 30 s (and while its load is in flight).
         // Only a download of the typed address (or where its server redirects led) is the typed file: older WebViews
         // report a page start before a load turns into a download, so the flag can't be cleared on page start, and a
@@ -2465,6 +2666,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 // A typed address sends no Referer, and the page the tab shows is not the one that asked for the file.
                 "referer" to if (typed) typedReferer else (webView.url ?: curUrl).ifEmpty { null },
                 "noReferer" to noReferer,
+                "private" to fromPrivate(),
+                "session" to pageSession(),
             ),
         )
         // Leave referer null here (pageUrl already covers it) so a later network hit's iframe Referer wins merge.
@@ -2915,6 +3118,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         if (!pageCallbacks.confirmRedirect(url, view.url, view.originalUrl)) return pageCallbacks.owns(url)
         docUrl = url
         pageHost = url?.let { Uri.parse(it).host?.lowercase() }
+        siteCookies.shows(url)
+        siteCookies.started()
         navigationUrl = url
         return true
     }
@@ -3015,6 +3220,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 val accepted = if (request.isForMainFrame) {
                     mainRequests.filtered(navigation, url, request.requestHeaders, pageNonce == nonce, loadFailed)
                 } else pageNonce == nonce && !loadFailed
+                if (accepted) posted.note(request.method, url)
                 if (accepted) {
                     if (navigation != null && request.isForMainFrame && request.method == "GET") {
                         val headers = request.requestHeaders.orEmpty()
@@ -3030,7 +3236,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                             }
                         }
                     }
-                    noteNetwork(url, request.requestHeaders, mainFrame = request.isForMainFrame)
+                    noteNetwork(url, request.requestHeaders, mainFrame = request.isForMainFrame, method = request.method)
                 }
             }
             return null
@@ -3041,6 +3247,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             val uri = request.url ?: return true
             val scheme = uri.scheme?.lowercase()
             if (scheme == "magnet") {
+                if (request.isForMainFrame && request.isRedirect) siteCookies.refused()
                 if (request.hasGesture()) onMagnet(mapOf("uri" to uri.toString())) else refuse(uri.toString(), "scheme")
                 return true
             }
@@ -3076,6 +3283,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                     stopSiteRedirect(uri.toString(), "app", source, canOpenOnce = false, serverRedirect = request.isRedirect)
                 } else {
                     redirectInFlight = false
+                    if (request.isRedirect) siteCookies.refused()
                     handleAppNavigation(uri.toString(), request.hasGesture(), source)
                 }
                 return true
@@ -3083,6 +3291,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             val reason = mainFrameRefusal(uri, asked = pendingUserNav && !request.isRedirect)
             if (reason != null) {
                 redirectInFlight = false
+                if (request.isRedirect) siteCookies.refused()
                 refuse(uri.toString(), reason)
                 return true
             }
@@ -3216,6 +3425,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             if (!request.isForMainFrame) return
             if (!currentView(view)) return
             val failed = request.url?.toString()
+            siteCookies.ended(failed, view.url)
             if (failed != null) {
                 val owner = synchronized(tracker) { mainRequests.current }
                 // Some WebViews report the cancelled navigation. The history callback still has to prove dismissal.
@@ -3274,12 +3484,14 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 else -> "other"
             }
             archiveHandoff.clear()
+            saving?.pageGone()
             // The page that failed has no files. The last page can keep reporting until something replaces it (its
             // scan, its own requests), so what it found is forgotten and nothing more is taken until the next load.
             synchronized(tracker) {
                 newNonce()
                 tracker.clear()
                 recentHeaders.clear()
+                posted.clear()
                 mainRequests.expect(null)
                 loadFailed = true
                 // The bar must end on an error: nothing more arrives for a load that never got a page.
@@ -3300,9 +3512,12 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             httpAuth.started(url)
             passwordPageStarted(view)
             passwordPage.started(url, pagePasswords.inCharge == InCharge.MAGLEV, privateMode)
+            // A start that is late still says which page is in the tab.
+            siteCookies.shows(url)
             if (!pageCallbacks.start(url)) return
             documentMode = desktopMode
             traversalMode = null
+            siteCookies.started()
             if (!HttpAuthRules.sameAddress(pendingAuth?.url, url) && !httpAuth.expects(url)) cancelHttpAuth()
             archiveHandoff.clear()
             queuedTraversal = null
@@ -3312,12 +3527,15 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             // The address WebView itself reports for the typed load (after its own rewriting and any redirects) is the typed
             // file's too; older WebViews report this page start even for a load that turns into a download.
             if (typedLoad && url != null) typedUrls += typedKey(url)
+            // A print screen still open for the last page must not save this one under its name.
+            saving?.pageGone()
             // A new load ends the last refusal; its own certificate error, if any, comes after this.
             sslRefusedUrl = null
             val freshLoad = !redirectInFlight
             if (url == null || HttpsFirst.historyKey(url) != failedTryKey) failedTryKey = null
             pageCommitted = false
             privateDocument = privateMode
+            documentSession = if (privateMode) privateSession else null
             frameScanners.clear()
             sniffers.clear()
             historyChanged = false
@@ -3374,6 +3592,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             if (!acceptDocument(view, url)) return
             if (!loadFailed) pageCallbacks.commit()
             navigationPending = false
+            // A navigation that was cancelled finishes too, with no page start before it.
+            siteCookies.ended(url, view.url)
             val retry = httpAuth.finished(url, mainRequestUrl)
             titleStale = false
             loading = false
@@ -3414,6 +3634,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             if (!isReload && matchesNavigation(url)) settleTraversal(view)
             if (url != null && !isReload) recordHistory(url)
             pageHost = url?.let { Uri.parse(it).host?.lowercase() } ?: pageHost
+            if (url != null) siteCookies.shows(url)
             // A redirect or the load committing can change the host while the tally is still empty; keep the label current.
             // A tab's last page is never logged: the tally is written only when the next page starts.
             if (loading) tallyHost = pageHost
@@ -3626,7 +3847,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     )
 
     /** A sub-resource or main request the page made. Background thread. */
-    private fun noteNetwork(url: String, headers: Map<String, String>?, mainFrame: Boolean = false) {
+    private fun noteNetwork(url: String, headers: Map<String, String>?, mainFrame: Boolean = false, method: String = "GET") {
         var accept: String? = null
         var range: String? = null
         var referer: String? = null
@@ -3645,12 +3866,18 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         val hasRange = range != null
         val asked = requestsSeen.incrementAndGet()
         val c = FoundClassifier.classifyNetwork(url, accept, hasRange, hlsSeen)
+        val session = pageSession()
+        // A private page can outlive its session when the setting goes off; that session's addresses are forgotten by then.
+        val listed = if (session == null) !fromPrivate() else session == privateSession
+        if (!mainFrame && !loadFailed && listed && MediaHosts.isMedia(url, hasRange, c?.kind)) {
+            MediaHosts.note(curUrl, url, others = siteCookies.lets(curUrl), session = session)
+        }
         if (c == null) {
             // Kept for StreamSniff: a playlist behind a fake extension looks like this until its response type is known.
             // Images, styles and documents are never playlists, so they don't push the player's requests out.
             val a = accept?.trim()?.lowercase().orEmpty()
             if (!a.startsWith("image/") && !a.startsWith("text/css") && !a.startsWith("text/html")) {
-                recentHeaders.put(url, referer, ua, hasRange, asked)
+                recentHeaders.put(url, referer, ua, hasRange, asked, FoundClassifier.asksForAll(range), byGet = method == "GET")
             }
             return
         }

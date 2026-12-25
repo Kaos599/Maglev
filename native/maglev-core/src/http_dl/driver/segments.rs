@@ -3121,7 +3121,7 @@ mod tests {
         job.debrid_job_id = Some("dj_1".into());
         assert!(boost_skips(&job, &Live::default()));
         assert!(boost_skips(&rec, &Live { cookie: Some("a=b".into()), ..Live::default() }));
-        assert!(boost_skips(&rec, &Live { host_cookies: vec![("x.test".into(), "a=b".into())], ..Live::default() }));
+        assert!(boost_skips(&rec, &Live { host_cookies: vec![("x.test", "a=b").into()], ..Live::default() }));
         assert!(boost_skips(&rec, &Live { auth: Some(("u".into(), "p".into())), ..Live::default() }));
         let tube = DlRecord { url: "https://rr3---sn-abc.googlevideo.com/videoplayback".into(), ..DlRecord::default() };
         assert!(boost_skips(&tube, &Live::default()));

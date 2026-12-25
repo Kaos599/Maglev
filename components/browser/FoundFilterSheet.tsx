@@ -23,22 +23,26 @@ export interface FoundFilterSheetProps {
   /** "Hide small files", the setting kept for every page. */
   hideSmall: boolean;
   onHideSmall: (next: boolean) => void;
+  /** "Show all images", for this tab. */
+  allImages: boolean;
+  onAllImages: (next: boolean) => void;
   shownCount: number;
   totalCount: number;
 }
 
 /** Sort and filter for the Files list. Every change shows at once in the list under it. */
-export function FoundFilterSheet({ visible, onClose, sort, onSort, filters, onFilters, formats, hideSmall, onHideSmall, shownCount, totalCount }: FoundFilterSheetProps) {
+export function FoundFilterSheet({ visible, onClose, sort, onSort, filters, onFilters, formats, hideSmall, onHideSmall, allImages, onAllImages, shownCount, totalCount }: FoundFilterSheetProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [customOpen, setCustomOpen] = useState(false);
   const customBtnRef = useRef<any>(null);
   const narrow = useNarrowText();
   const thumbs = useMemo(() => stopsFor(filters.size, FILE_SIZE_STOPS), [filters.size]);
-  const changed = sort !== 'largest' || filterCount(filters) > 0 || !hideSmall;
+  const changed = sort !== 'largest' || filterCount(filters) > 0 || !hideSmall || allImages;
   const reset = () => {
     onSort('largest');
     onHideSmall(true);
+    if (allImages) onAllImages(false);
     onFilters({ size: NO_FILTERS.size, unknownSize: true, formats: NO_FILTERS.formats, hideInTransfers: false });
   };
   const toggleFormat = (f: string) => onFilters({ formats: new Set(filters.formats.has(f) ? [...filters.formats].filter((x) => x !== f) : [...filters.formats, f]) });
@@ -60,7 +64,7 @@ export function FoundFilterSheet({ visible, onClose, sort, onSort, filters, onFi
             <Text style={styles.count} accessibilityLiveRegion="polite">{foundTray.showing(shownCount, totalCount)}</Text>
             <ButtonPair>
               <Button label={foundTray.done} variant="primary" fullWidth onPress={onClose} />
-              {changed ? <Button label={foundTray.reset} variant="ghost" fullWidth onPress={reset} /> : null}
+              {changed ? <Button label={foundTray.reset} variant="secondary" fullWidth onPress={reset} /> : null}
             </ButtonPair>
           </View>
         }
@@ -112,6 +116,15 @@ export function FoundFilterSheet({ visible, onClose, sort, onSort, filters, onFi
               </View>
             </View>
           ) : null}
+
+          <View style={styles.section}>
+            <SectionHeader title={foundTray.showSection} />
+            <ListRow
+              title={foundTray.allImages}
+              subtitle={foundTray.allImagesBody}
+              accessory={<Toggle value={allImages} onValueChange={onAllImages} accessibilityLabel={foundTray.allImagesLabel} />}
+            />
+          </View>
 
           <View style={styles.section}>
             <SectionHeader title={foundTray.hideSection} />

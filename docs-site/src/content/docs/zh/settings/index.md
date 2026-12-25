@@ -208,7 +208,7 @@ head:
 |---|---|---|
 | <span id="setting-browser-hide-small">Hide small files in Find videos</span> | Found files | 在已找到文件列表中隐藏小于 1 MB 的视频和音频，以及小于 50 KB 的图片。默认：开启。 |
 | <span id="setting-browser-name-after-page">Name found files after the page</span> | Found files | 当网站给出的文件名没有意义时，以页面标题命名找到的文件。默认：开启。 |
-| <span id="setting-browser-files-button">Show Files button</span> | Found files | 在网页上显示文件按钮。长按并拖动可移动它；页面的 ⋮ 菜单中也始终有“文件”。默认：开启。 |
+| <span id="setting-browser-files-button">Show Found button</span> | Found files | 在网页上显示 Found 按钮。长按并拖动可移动它；页面的 ⋮ 菜单中也始终有“Found”。默认：开启。 |
 | <span id="setting-browser-https-first">Use https when possible</span> | Security | 先尝试页面的安全 https 地址，再尝试普通 http 地址。默认：开启。 |
 
 ## Browser · General
