@@ -185,14 +185,14 @@ export default function AddDownloadScreen() {
     };
   }, [cancelRead]);
 
-  const leave = useLeaveScreen();
+  const { leave } = useLeaveScreen();
   const close = useCallback(() => {
     leftRef.current = true;
     cancelRead();
     leave(() => {
       if (router.canGoBack()) router.back();
       else router.dismissTo('/');
-    });
+    }, () => { leftRef.current = false; });
   }, [router, cancelRead, leave]);
 
   // Back to a blank slate for a new link, so nothing from the last one (an error, a quality list, a picked name) shows through.

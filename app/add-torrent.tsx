@@ -298,7 +298,9 @@ export default function AddTorrentScreen() {
       live?.repick === processed?.repick && live?.from === processed?.from;
   }, [navigation, route.key]);
 
-  const leaveScreen = useLeaveScreen();
+  const { leave: goLeave } = useLeaveScreen();
+  /** The way out. When this screen stays for a link that came in, it is not left after all. */
+  const leaveScreen = useCallback((go: () => void) => goLeave(go, () => { leftRef.current = false; }), [goLeave]);
   /** Ends what this screen was doing. Going away is `leaveScreen`'s to do: a link may be on its way to this screen. */
   const leave = useCallback(() => {
     if (leftRef.current) return false;

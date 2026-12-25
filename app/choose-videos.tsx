@@ -39,7 +39,7 @@ const QUALITY_OPTIONS = PLAYLIST_QUALITIES.map((q) => ({ value: q, label: C.qual
 export default function ChooseVideosScreen() {
   const params = useLinkParams<{ url?: string; queue?: string; private?: string }>();
   const router = useRouter();
-  const leave = useLeaveScreen();
+  const { leave } = useLeaveScreen();
   const close = useCallback(() => {
     leave(() => {
       if (router.canGoBack()) router.back();
@@ -49,7 +49,8 @@ export default function ChooseVideosScreen() {
   const queueId = typeof params.queue === 'string' ? params.queue : '';
   const url = typeof params.url === 'string' ? params.url.trim() : '';
   if (queueId) return <QueueView id={queueId} onClose={close} />;
-  return <PickerView privateOpen={params.private === '1'} url={url} onClose={close} />;
+  // One way to leave for the whole screen, so Back and a playlist that has started can't both close it.
+  return <PickerView privateOpen={params.private === '1'} url={url} onClose={close} leave={leave} />;
 }
 
 // ---------- Picker ----------
@@ -74,7 +75,7 @@ const RowThumb = React.memo(function RowThumb({ uri, style }: { uri: string | nu
   );
 });
 
-function PickerView({ url, privateOpen, onClose }: { url: string; privateOpen: boolean; onClose: () => void }) {
+function PickerView({ url, privateOpen, onClose, leave }: { url: string; privateOpen: boolean; onClose: () => void } & Pick<ReturnType<typeof useLeaveScreen>, 'leave'>) {
   // A music site's album or set is songs: the words say so there, and stay "videos" on video sites.
   const C = playlistCopy(isMusicLink(url));
   const { colors } = useTheme();
@@ -267,7 +268,6 @@ function PickerView({ url, privateOpen, onClose }: { url: string; privateOpen: b
   // The rows slide in as the playlist arrives, like the files of a torrent.
   const arriving = useArrival(entries.length > 0);
   const settleMorph = useMorphSettle();
-  const leave = useLeaveScreen();
   const start = async () => {
     if (startingRef.current || count === 0) return;
     startingRef.current = true;

@@ -499,7 +499,7 @@ async function startNowRouterFlow() {
       useLayoutEffect: f => { layoutEffects.push(f); layoutCleanups.push(f()); },
       navigation: { isFocused, getState: () => state }, setSending: noop,
       // No link comes in here. test-share-while-adding.js runs the real one with links.
-      useLeaveScreen: () => go => { if (isFocused()) go(); },
+      useLeaveScreen: () => ({ leave: go => { if (isFocused()) go(); } }),
       router: { canGoBack: () => state.index > 0, back: () => actions.push(back),
         replace: () => actions.push({ type: 'REPLACE', payload: { name: 'transfers' } }) },
       token: { current: 0 }, sourceRef: { current: 'A' }, startingRef: { current: false },

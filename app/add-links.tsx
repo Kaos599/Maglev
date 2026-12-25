@@ -150,7 +150,7 @@ export default function AddLinksScreen() {
     void refreshBatchUndoTimeout();
   }, []);
 
-  const leave = useLeaveScreen();
+  const { leave } = useLeaveScreen();
   const close = useCallback(() => {
     leave(() => {
       if (router.canGoBack()) router.back();

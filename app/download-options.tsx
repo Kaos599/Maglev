@@ -476,7 +476,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
     };
   }, []);
 
-  const leave = useLeaveScreen();
+  const { leave } = useLeaveScreen();
   const close = useCallback(() => {
     leftRef.current = true;
     cancelRead();
