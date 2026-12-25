@@ -116,7 +116,7 @@ export async function clearNormalSite(
 
 /**
  * "Clear this site's data" for a page of a private tab: expires the site's cookies in the jar of the page's own private
- * `session`. `closed` when that session is over, `failed` when its jar can't be reached: nothing was cleared then, and the
+ * `session`. `closed` when that session is over, `failed` when its jar can't be reached: nothing more is cleared then, and the
  * normal jar is never cleared in its place. `kept`, and the second clear, as in `clearNormalSite`.
  */
 export async function clearPrivateSite(
