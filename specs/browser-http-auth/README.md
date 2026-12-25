@@ -2,47 +2,86 @@
 
 A site can ask for a username and password before it shows a page. Maglev can remember a sign-in on this phone for the same HTTPS origin and realm. A private tab or an HTTP page always asks and cannot save.
 
+Two models check it. `BrowserHttpAuth.tla` follows one sign-in from the site's request to the saved entry. `CallbackOrder.tla` follows WebView's callbacks when a protected page is opened from a tab that still shows another site.
+
 Run `npm run models -- specs/browser-http-auth` and `node scripts/test-browser-ui.js`.
 
 ## Transitions
 
 | Action | Code | Result |
 |---|---|---|
-| Challenge | MaglevBrowserView.onReceivedHttpAuthRequest | The active tab holds one handler and sends the request ID and site to TabWebView. While a page of another origin still runs in the tab, the challenge is refused (`HttpAuthRules.canAnswer`). An https challenge also ends the https try, so its 3 second clock cannot swap the page for the http one. |
-| AskAgain | askAgain | The site's own 401 page has replaced the other page, so the same GET address loads once more and may ask. |
+| Challenge | MaglevBrowserView.onReceivedHttpAuthRequest, HttpAuthTurn.ask | The active tab holds one handler and sends the request ID and site to TabWebView. While a page of another origin still runs in the tab, the challenge is refused (`HttpAuthRules.canAnswer`). An https challenge also ends the https try, so its 3 second clock cannot swap the page for the http one. |
+| AskAgain | HttpAuthTurn.committed and finished, MaglevBrowserView.askAgain | The site's own 401 page has replaced the other page, so the same GET address loads once more and may ask. `CallbackOrder.tla` checks that this always happens. |
 | Lookup | httpAuthStore.lookup | An exact match can answer once. A rejected sign-in, a storage error or a missing match opens the prompt. |
 | Submit | HttpAuthDialog and answerHttpAuth | Send the answer without changing storage. |
-| Accept | finishHttpAuth | Save only on request after the matching page commits or becomes a download. A redirect on the same origin moves the wait to its target (`carryHttpAuth`). A retry, error or navigation away discards the attempt. |
+| Accept | HttpAuthTurn.shown and settle | Save only on request after the matching page commits or becomes a download, also when Maglev is behind another app by then. A redirect on the same origin moves the wait to its target (`carryHttpAuth`). A retry, error or navigation away discards the attempt. |
 | Cancel | cancelHttpAuth or a null username | Cancel on dismissal, navigation, a tab change or teardown. Going to another app keeps the prompt and what was typed. Stale IDs cannot answer another request. |
 | Finish | TabWebView | Retire the prompt for that ID. |
-| Manage | SavedSignIns | Edit or forget one entry. An existing WebView session may last until restart. |
-| Clear | BrowserData.clear, ClearHistorySheet or Clear this site's data | Clearing cookies forgets every saved sign-in. Clearing a site in a regular tab forgets every realm at that HTTPS origin. History, cache and private session cleanup leave saved sign-ins alone. |
+| Manage | SavedSignIns | Edit or forget one entry, or remove all of them when they can't be read. This page is the only place that deletes a saved sign-in. An existing WebView session may last until restart. |
+| Clear | BrowserData.clear | Clearing cookies ends every sign-in WebView holds in memory (on a WebView with DELETE_BROWSING_DATA) and keeps the saved ones, so a site with a saved sign-in opens again without asking. |
 
-Forgotten prevents an earlier lookup or a delayed acceptance from reusing or restoring a cleared sign-in. A new submission can opt in again.
+Clear this site's data removes the site's cookies and storage and keeps its saved sign-ins. WebView has no call that ends the live sign-in of one origin only, so that one can last until Maglev restarts. The dialog says so.
 
-The model represents one matching site and realm. Isolated keeps private and cleartext prompts away from storage. Reprompt prohibits automatic retries after rejection. Owned means a sign-in is never filled in or asked for on behalf of a different address: WebView names only the host and the realm, so another port, or plain http, on the same host looks the same. Once limits each handler to one decision. The browser UI tests cover multiple sites, ports and realms.
+## Rules
+
+| Rule | In plain words |
+|---|---|
+| `Isolated` | Private tabs and HTTP pages never read or write storage. |
+| `Reprompt` | A rejected sign-in is never sent again by itself. |
+| `Owned` | A sign-in is never filled in or asked for on behalf of a different address. WebView names only the host and the realm, so another port, or plain http, on the same host looks the same. |
+| `Once` | Each handler gets one decision. |
+| `Kept` | Clearing cookies never deletes a saved sign-in. |
+| `SignedOut` | After clearing cookies nobody is signed in until the next sign-in. |
+| `AskedAgain` | A challenge that was refused because another site was still running is asked again. |
+| `OnlyOnce` | The address is loaded at most twice. |
+| `SavedAfterEntry` | Nothing is saved before the site let the person in. |
+| `SaveLands` | A sign-in the site accepted is saved when the person asked for it. |
+
+The model represents one matching site and realm. The browser UI tests cover multiple sites, ports and realms.
+
+## The order of WebView's callbacks
+
+Read in Chromium's source at 41361f70cbe528f6d93c8cf333115ae07fec3cac (main, December 2026). Tags 100, 120 and 140 post in the same order.
+
+- With no body in the 401: onReceivedHttpError, onPageStarted, onPageFinished, doUpdateVisitedHistory. `didFinishNavigationInPrimaryMainFrame` calls `processFailedLoad`, which posts the start and the finish, before it posts the history callback: [AwWebContentsObserver.java](https://github.com/chromium/chromium/blob/41361f70cbe528f6d93c8cf333115ae07fec3cac/android_webview/java/src/org/chromium/android_webview/AwWebContentsObserver.java). An empty body becomes ERR_HTTP_RESPONSE_CODE_FAILURE in [http_error_navigation_throttle.cc](https://github.com/chromium/chromium/blob/41361f70cbe528f6d93c8cf333115ae07fec3cac/content/browser/renderer_host/http_error_navigation_throttle.cc). WebView does not report that error to onReceivedError: Chromium's own test `testOnPageStartedAndFinishedEmpty` counts one finish ([ClientOnReceivedHttpErrorTest.java](https://github.com/chromium/chromium/blob/41361f70cbe528f6d93c8cf333115ae07fec3cac/android_webview/javatests/src/org/chromium/android_webview/test/ClientOnReceivedHttpErrorTest.java)), and a reported error would add another.
+- With a body: onReceivedHttpError, onPageStarted, doUpdateVisitedHistory, and onPageFinished when the page has loaded.
+- onPageCommitVisible is not in that queue. The same method asks for it in a later task, and it comes when the page has been drawn, so it can arrive after onPageFinished and even after the next load has started.
+
+So the page that runs, and the end of a navigation, are taken from doUpdateVisitedHistory. Maglev loads again at whichever of onPageFinished and doUpdateVisitedHistory comes last.
 
 ## Designs tried
 
 | Design | What it did | Result |
 |---|---|---|
-| `BrowserHttpAuth.cfg` | Refuse while another origin's page runs, then ask again over the site's 401 page. | All rules hold. |
+| `BrowserHttpAuth.cfg` | Refuse while another origin's page runs, then ask again over the site's 401 page. Clearing cookies keeps saved sign-ins. | All rules hold. |
 | `AnswersAnyPage.cfg` | Answer any challenge on the host while its page loads. | `Owned` breaks: the page still on screen asks, and the saved password goes to it. |
+| `ClearDeletes.cfg` | Clearing cookies deletes the saved sign-ins too. | `Kept` breaks. |
+| `CallbackOrder.cfg` | Load again at the later of the finish and the commit. The commit ends the navigation. | All rules hold. |
+| `AsksAtFinishOnly.cfg` | Load again in onPageFinished, or give up. | `AskedAgain` breaks with an empty 401: the other site still counts as running when the finish comes. |
+| `AsksAtCommit.cfg` | Load again as soon as the 401 page commits. | `SavedAfterEntry` breaks: the 401 page's own finish ends the new navigation. |
+| `EndsWhenShown.cfg` | onPageCommitVisible ends the navigation. | `AskedAgain` breaks: the 401 page's late callback ends the new navigation, and its challenge is refused. |
+| `CountsOldPage.cfg` | Take every onPageCommitVisible of the address as the page that was asked for. | `SavedAfterEntry` breaks: the 401 page's late callback saves a sign-in the site has not accepted. |
+| `ShownNamesPage.cfg` | Let onPageCommitVisible say which page runs. | `AskedAgain` breaks: the other site's late callback puts it back after it is gone. |
 
-A page of the same origin can hold a frame from another site, and that frame can still ask on the same host while the tab loads another page of the origin. The check does not see frames.
+## Known limits
+
+- A page of the same origin can hold a frame from another site, and that frame can still ask on the same host while the tab loads another page of the origin. The check does not see frames.
+- A form that another site posts to a protected address is never sent twice, so the person gets the site's 401 page and no prompt. Opening the address again, by typing or tapping it, asks.
+- `CallbackOrder.tla` leaves out Stop, Back and a new address. Each of them drops the retry (`cancelHttpAuth`) and changes the page generation the posted load checks.
 
 ## Check on Android
+
+The first scenario, with a local test server, is in [scripts/device/check-http-sign-in.md](../../scripts/device/check-http-sign-in.md). The rest need a test HTTPS server.
 
 1. Use a test HTTPS server with two paths protected by different Basic realms and a disposable account. Open a protected page in the browser. Cancel, reload, then enter an incorrect password. Expect a fresh prompt.
 2. Enter the correct password with Save sign-in enabled. Stop and reopen the app. Visit the same page and expect it to open. Visit the other realm and expect a prompt.
 3. Open Settings → Browser → Privacy and site data → Saved sign-ins. Edit one sign-in. After restarting, verify the new account. Remove it, restart and verify the prompt returns.
 4. Repeat in a private tab. Check there is no save switch and no new entry in Settings. A plain HTTP challenge should warn about the connection and offer no save switch.
-5. Save sign-ins at two origins. Clear only the cache and check both remain. Clear one site's data and check the other remains. Clear cookies and site data, verify Saved sign-ins is empty, then restart and check both sites prompt again.
-
+5. Save sign-ins at two origins. Clear only the cache, then clear one site's data, then clear cookies and site data. After each one both sign-ins are still in Saved sign-ins, and both sites open without a prompt.
 6. With "Try https first" on, open an http:// address whose https side asks for a sign-in. Wait 10 seconds. The prompt must stay and must not warn about the connection.
 7. With the prompt open, switch to another app and back. The prompt and the typed text must still be there. Then switch tabs and back: the prompt is gone.
-8. Open the protected page from a link on another site, once with a server that sends a page with its 401 and once with an empty one. Expect one prompt, and Back returns to the first site.
-9. Sign in with Save on at an address that redirects to its slash address. The sign-in must be in Settings.
-10. Clear cookies and site data, then open the protected page without restarting. Expect a prompt on a current WebView.
+8. Sign in with Save on at an address that redirects to its slash address. The sign-in must be in Settings.
+9. Sign in with Save on at a page that takes 10 seconds to answer, and go to the home screen at once. Come back after 15 seconds. The sign-in must be in Settings.
+10. Sign in without Save, clear cookies and site data, then open the protected page without restarting. Expect a prompt on a current WebView.
 
 These checks cover WebView authentication. The separate download engine does not receive the password.
