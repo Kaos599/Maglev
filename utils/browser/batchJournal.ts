@@ -66,7 +66,7 @@ export function createBatchJournal(store: JournalStore) {
   let next = 0;
   // Files a private tab started. A Retry of them stays private, also once private browsing was turned off.
   const secret = new WeakSet<FoundItem>();
-  const wasPrivate = (items: readonly FoundItem[]): boolean => items.some((i) => secret.has(i));
+  const wasPrivate = (items: readonly FoundItem[]): boolean => items.some((i) => i.private === true || secret.has(i));
   return {
     /** Whether a private tab started any of these, so a Retry is started the same way. */
     wasPrivate,

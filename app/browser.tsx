@@ -13,6 +13,7 @@ import * as Clipboard from 'expo-clipboard';
 import {
   clearCookies,
   getCookies,
+  getDownloadCookies,
   nameFromUrl,
   sanitizeFileName,
   retainTabStates,
@@ -210,9 +211,14 @@ function linkGroup(openerId: string): string | null {
 let mountedScreens = 0;
 
 /** A bare lower-case site name such as `vimeo.com`, or null. The route can carry anything, so nothing else gets a sign-in tab. */
-/** The Add screen tags a video as private (no site stored) when this goes along. */
-function privateParam(): { private?: string } {
-  return getBrowserPrefs().privateBrowsing ? { private: '1' } : {};
+/** The Add screen tags a video as private (no site stored) when this goes along. `marked`: it was found in a private tab. */
+function privateParam(marked?: boolean): { private?: string } {
+  return marked === true || getBrowserPrefs().privateBrowsing ? { private: '1' } : {};
+}
+
+/** Whether what tab `id` asks for comes from private browsing: the view says so, or the setting is on. Your normal session then never goes along. */
+function tabIsPrivate(id: string, marked = getTabData(id).page?.private): boolean {
+  return marked === true || (getBrowserPrefs().privateBrowsing && !signInForTab(id));
 }
 
 function normalSite(raw: string): string | null {
@@ -706,7 +712,14 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   // cache with the page's cookie and referer; if that gives no torrent, the normal save sheet opens as before.
   const pendingTorrent = useRef<AbortController | null>(null);
   const openTarget = useCallback(
-    (t: DownloadTarget) => {
+    (raw: Omit<DownloadTarget, 'isPrivate'> & { isPrivate?: boolean }) => {
+      // A file can come from a tab that is not on screen any more: only one that doesn't say so is asked about the tab on screen.
+      const known = raw.isPrivate !== undefined;
+      const t: DownloadTarget = {
+        ...raw,
+        isPrivate: known ? raw.isPrivate === true : tabIsPrivate(activeIdRef.current),
+        session: known ? raw.session : getTabData(activeIdRef.current).page?.session,
+      };
       // A newer link replaces an older torrent read still loading, whatever kind it is: otherwise the old read could finish
       // later and open Add torrent over (or in place of) this link's save sheet.
       pendingTorrent.current?.abort();
@@ -718,7 +731,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       const ctl = new AbortController();
       pendingTorrent.current = ctl;
       showNotice({ message: torrentLinkCopy.opening }, 2500);
-      void fetchTorrentToCache(t, getCookies, ctl.signal).then((path) => {
+      void fetchTorrentToCache(t, getCookies, ctl.signal, getDownloadCookies).then((path) => {
         if (pendingTorrent.current === ctl) pendingTorrent.current = null;
         // The user left the browser (or tapped another link) while this was loading: do not pull them back, and
         // do not leave the file behind.
@@ -1203,7 +1216,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       // A playlist is a video, not a text file: it goes to the stream sheet.
       const streamKind = e.handed ? null : playlistKind(e.mime, e.url);
       if (streamKind) {
-        openStreamFor(e.url, streamKind, { pageUrl: e.referer || d.page?.url || '', pageTitle: d.page?.title ?? '', referer: e.referer, noReferer: e.noReferer, userAgent: e.userAgent || d.page?.userAgent || '' }, id);
+        openStreamFor(e.url, streamKind, { pageUrl: e.referer || d.page?.url || '', pageTitle: d.page?.title ?? '', referer: e.referer, noReferer: e.noReferer, userAgent: e.userAgent || d.page?.userAgent || '', isPrivate: tabIsPrivate(id, e.private), session: e.session }, id);
         return;
       }
       const name = e.name || nameFromUrl(e.url);
@@ -1221,6 +1234,8 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         pageTitle: isSameUrl(e.url, d.page?.url) || (getBrowserPrefs().nameFilesAfterPage && !!e.referer && isSameUrl(e.referer, d.page?.url)) ? d.page?.title ?? '' : '',
         userAgent: e.userAgent || d.page?.userAgent || '',
         installer: e.handed ? e.installer === true : isInstaller({ ext: null, name }),
+        isPrivate: tabIsPrivate(id, e.private),
+        session: e.session,
         ...(e.handed ? { fromPage: true } : {}),
       });
     },
@@ -1387,11 +1402,11 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const notify = useCallback((message: string) => showNotice({ message }, 2500), [showNotice]);
   // A video manifest from the media menu goes through the same stream sheet as a found one.
   // The request's referer (an iframe player) and user agent go with it: the host may check them, as the first probe did.
-  const openStreamFor = useCallback((url: string, kind: 'hls' | 'dash', from: { pageUrl: string; pageTitle: string; referer?: string | null; noReferer?: boolean; userAgent?: string; allowLan?: boolean }, tab = activeIdRef.current) => {
+  const openStreamFor = useCallback((url: string, kind: 'hls' | 'dash', from: { pageUrl: string; pageTitle: string; referer?: string | null; noReferer?: boolean; userAgent?: string; allowLan?: boolean; isPrivate?: boolean; session?: string | null }, tab = activeIdRef.current) => {
     setStreamItem({ ...selectStream({
       id: `media:${url}`, url, kind: 'video', mime: null, ext: kind === 'hls' ? 'm3u8' : 'mpd', name: nameFromUrl(url), size: null,
       width: null, height: null, source: 'page', stream: kind, pageUrl: from.pageUrl, pageTitle: from.pageTitle,
-      ...(from.referer ? { referer: from.referer } : {}), ...(from.noReferer ? { noReferer: true } : {}), ...(from.userAgent ? { userAgent: from.userAgent } : {}),
+      ...(from.referer ? { referer: from.referer } : {}), ...(from.noReferer ? { noReferer: true } : {}), ...(from.userAgent ? { userAgent: from.userAgent } : {}), private: from.isPrivate, session: from.session,
     }, tab, getData(tab).page), allowLan: from.allowLan });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -1539,7 +1554,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     // a file. The add sheet reads the page through Video sites and lists qualities, like long-press does (mediaHit.ts).
     const sitePage = isReadableSiteUrl(item.url) || isEmbeddedVideoPage(item.url) ? item.url : isReadableSiteUrl(item.pageUrl || page?.url || '') ? item.pageUrl || page?.url || '' : '';
     if (item.kind === 'video' && sitePage) {
-      const privacy = privateParam();
+      const privacy = privateParam(item.private);
       const pick = privacy.private ? {} : videoPick({ ...earlyVisit, url: sitePage }, randomUUID);
       // The video can belong to another site's page (a player in a blog): `foundOn` lets this page's button follow it.
       router.push({ pathname: '/add-download', params: { url: sitePage, foundOn: page?.url ?? '', ...privacy, ...pick } });
@@ -1558,6 +1573,8 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       ...(item.noReferer ? { noReferer: true } : {}),
       userAgent: item.userAgent || page?.userAgent || '',
       installer: isInstaller(item),
+      isPrivate: item.private,
+      session: item.session,
     });
   };
 
@@ -2139,7 +2156,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       <FoundWatcher pageUrl={page?.url} listOpen={trayOpen} />
       <FoundTray key={page?.documentId ?? activeId} tab={activeId} visible={trayOpen} items={found} playingIds={playing} refused={data.refusedDevices} userAgent={page?.userAgent ?? ''} onRemove={removeOne} onClear={clearAll} onOpenTransfer={openTransfer} onScanAgain={scanAgain} allImages={allImages} onAllImages={showAllImages} onRemoveMany={removeMany} onDownloadSelected={openBatch} onQueueSelected={queueSelected} note={trayNote} onNoteEnd={endNote} onNoteSeen={noteSeen} undo={undo} onUndo={undoDismiss} onClose={() => setTrayOpen(false)} onPick={pickFile} onPickStream={(item) => { setTrayOpen(false); pickTrayStream(item); }} />
       <BatchSheet items={batchItems} page={page ? { url: page.url, title: page.title, userAgent: page.userAgent } : null} onClose={() => setBatchItems(null)} names={retryNames} onStart={(items, queued, names, to, accepted) => void runBatchFor(items, queued, names, to, retryAllowed, accepted)} />
-      <FoundDownloadSheet target={target} onClose={() => setTarget(null)} onStream={(t, kind, allowLan) => { setTarget(null); openStreamFor(t.url, kind, { pageUrl: t.pageUrl, pageTitle: t.pageTitle ?? '', referer: t.referer, noReferer: t.noReferer, userAgent: t.userAgent, allowLan }); }} onView={openTransfer} relink={relink.target} onRelinkDone={relink.end} />
+      <FoundDownloadSheet target={target} onClose={() => setTarget(null)} onStream={(t, kind, allowLan) => { setTarget(null); openStreamFor(t.url, kind, { pageUrl: t.pageUrl, pageTitle: t.pageTitle ?? '', referer: t.referer, noReferer: t.noReferer, userAgent: t.userAgent, isPrivate: t.isPrivate, session: t.session, allowLan }); }} onView={openTransfer} relink={relink.target} onRelinkDone={relink.end} />
 
       <StreamSheet
         mediaDiagnostics={streamItem?.diagnosticTab === activeId && !prefs.privateBrowsing && !activeSignInSite}
@@ -2174,7 +2191,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
           Share.share({ message: u }).catch(() => {});
         }}
         onShowFound={() => setTrayOpen(true)}
-        onDownloadPage={(u) => router.push({ pathname: '/add-download', params: { url: u, foundOn: page?.url ?? '', ...privateParam() } })}
+        onDownloadPage={(u) => router.push({ pathname: '/add-download', params: { url: u, foundOn: page?.url ?? '', ...privateParam(page?.private) } })}
         onLinkOptions={(href) => afterSheetCloses(() => setLinkTarget({ kind: 'link', url: href, imageUrl: null, text: null }))}
       />
       <PopupCard prompt={prompt} onAllowOnce={popupOpen} onBlock={popupBlock} onAlwaysAllow={popupAlways} onDismiss={popupDismiss} />

@@ -1,6 +1,6 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { getCookies, sanitizeFileName, type FoundItem, type StreamProbe } from 'maglev-engine';
+import { getCookies, getDownloadCookies, sanitizeFileName, type FoundItem, type StreamProbe } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { useEngineActions, useEngineState } from '../../context/EngineContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
@@ -17,7 +17,7 @@ import { hostOf } from '../../utils/browserUrl';
 import { Banner, Button, ButtonPair, LoadingDots, MorphButton, RadioCard, TextField, useMorphSettle } from '../ui';
 import { FloatingSheet, afterSheetCloses, NoteRow } from './FloatingSheet';
 import { useSettings } from '../../context/SettingsContext';
-import { streamHeaders } from './FoundDownload';
+import { privateRefusalText, streamHeaders } from './FoundDownload';
 import { probeStreamWithAgents, userAgentCandidates } from './streamProbe';
 import { SaveToCard } from '../add/SaveToCard';
 import { useSaveTo } from '../add/useSaveTo';
@@ -136,9 +136,9 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
             return probeStream(link, { ...options, mediaDiagnostics, listStreamQualities: true });
           },
           resolveFreshStreamLink,
-          cookieFor: getCookies,
+          cookieFor: (page, session) => (session ? getDownloadCookies([page], undefined, session).then((jar) => jar.cookie) : getCookies(page)),
         },
-        { url, pageUrl: item.pageUrl || pageUrl, referer, noReferer: item.noReferer, userAgents: userAgentCandidates(item, userAgent), settingsUa: userAgent, allowLan },
+        { url, pageUrl: item.pageUrl || pageUrl, referer, noReferer: item.noReferer, isPrivate: item.private === true, session: item.session, userAgents: userAgentCandidates(item, userAgent), settingsUa: userAgent, allowLan },
         () => mine !== token.current,
         () => pageLeftNow.current && !alreadyLeft,
       );
@@ -165,6 +165,8 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
         setPhase('ready');
         return;
       }
+      const secret = await privateRefusalText({ isPrivate: item.private === true, session: item.session }, res);
+      if (mine !== token.current) return;
       const known = STREAM_BANNERS[res.code as keyof typeof STREAM_BANNERS];
       if (known) {
         setMessage(res.debugMessage || known);
@@ -172,7 +174,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
       } else {
         // The engine's refusal words send people to "Maglev's browser", which is where they already are.
         const refused = (res.code ?? '').toUpperCase() === 'LINK_REFUSED';
-        setMessage((!refused && res.debugMessage) || probeErrorView(res.code, res.debugMessage, res.httpStatus, 'sheet').body);
+        setMessage(secret ?? ((!refused && res.debugMessage) || probeErrorView(res.code, res.debugMessage, res.httpStatus, 'sheet').body));
         setCanRetry(true);
       }
       setPhase('error');
@@ -241,13 +243,13 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
       // The pair the probe was answered with, so the download is fetched the way the probe was.
       const ok = accepted.current;
       const startUrl = ok?.url ?? it.url;
-      const headers = await streamHeaders({ url: startUrl, pageUrl: it.pageUrl || pageUrl, referer: it.referer, noReferer: it.noReferer, userAgent: ok?.userAgent ?? (it.userAgent || userAgent) }, () => mine !== token.current);
+      const headers = await streamHeaders({ url: startUrl, pageUrl: it.pageUrl || pageUrl, referer: it.referer, noReferer: it.noReferer, isPrivate: it.private === true, session: it.session, userAgent: ok?.userAgent ?? (it.userAgent || userAgent) }, () => mine !== token.current);
       if (!headers || mine !== token.current) return;
       const res = await startDownload(startUrl, {
         headers,
-        ...pageUrlOption(it.pageUrl || pageUrl),
+        ...(it.private ? {} : pageUrlOption(it.pageUrl || pageUrl)),
         ...(allowLan ? { allowLan: true } : {}),
-        ...statsOption(browserTag(getBrowserPrefs().privateBrowsing)),
+        ...statsOption(browserTag(it.private === true || getBrowserPrefs().privateBrowsing)),
         ...(clean ? { name: clean } : {}),
         ...saveOptions(save.target),
         stream: selection,

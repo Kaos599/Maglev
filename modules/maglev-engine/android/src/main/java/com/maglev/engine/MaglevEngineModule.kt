@@ -10,6 +10,7 @@ import com.maglev.engine.appicon.AppIconManager
 import com.maglev.engine.browser.filters.FilterStore
 import com.maglev.engine.browser.BrowserData
 import com.maglev.engine.browser.PrivateProfiles
+import com.maglev.engine.share.LinkSignIn
 import com.maglev.engine.browser.HistoryWipe
 import com.maglev.engine.browser.MaglevBrowserView
 import com.maglev.engine.browser.StreamLinkRefresh
@@ -797,6 +798,15 @@ class MaglevEngineModule : Module() {
             promise.resolve(WebViewSupport.cookies(url))
         }
 
+        // The same jar for a download: {cookie, cookies: [{host, cookie, hostOnly, path, secure}]}, or null when this WebView
+        // can't tell what each cookie was set for (DownloadCookies).
+        // [session]: the private session of a private tab's file. Then only that session's jar is read, and never null:
+        // {closed: true} once it is over.
+        AsyncFunction("getDownloadCookies") { urls: List<String>, page: String?, session: String?, promise: Promise ->
+            val jar = com.maglev.engine.browser.DownloadCookies
+            promise.resolve(if (session != null) jar.readPrivate(urls, page, session) else jar.read(context, urls, page))
+        }
+
         // False when this phone has no working WebView (Chrome and Android System WebView both off or broken): the
         // browser, browser sign-in and the Cloudflare check are hidden. Sync, so a screen can decide before it renders.
         Function("webViewAvailable") { WebViewSupport.available(context) }
@@ -863,9 +873,13 @@ class MaglevEngineModule : Module() {
         }
 
         // The browser's sign-in for a pasted link: {Cookie, User-Agent}, or {} when the jar holds no cookie for that exact
-        // URL, the link is not http(s), or a private session may have used the jar.
+        // URL or the link is not http(s). {private: true} while private browsing holds the sign-in back.
         AsyncFunction("getLinkHeaders") { url: String, promise: Promise ->
-            promise.resolve(runCatching { com.maglev.engine.share.LinkSignIn.headersFor(context, url) }.getOrNull() ?: emptyMap<String, Any?>())
+            promise.resolve(
+                runCatching {
+                    if (LinkSignIn.heldBack(context)) mapOf("private" to true) else LinkSignIn.headersFor(context, url, privateNow = false)
+                }.getOrNull() ?: emptyMap<String, Any?>(),
+            )
         }
 
         // Expires every cookie the jar returns for each URL (hosts the user passed a check on, or a private session

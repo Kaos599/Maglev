@@ -64,8 +64,8 @@ object VideoStreams {
      * (a locked playlist comes back as `SITE_PROTECTED`, an unreadable one as `SITE_NO_FORMAT`, a live one as `STREAM_LIVE`).
      * [extra] goes into the options after them (an MP3's format, bitrate, title, artist and cover).
      */
-    fun add(info: VideoSiteInfo.Info, option: VideoSiteInfo.Option, pageUrl: String, folder: String?, extra: Map<String, Any?> = emptyMap(), batch: String? = null, format: String? = null, noSite: Boolean = false): Map<String, Any?> =
-        addStream(VideoSiteInfo.addOptions(info, option, pageUrl, folder, batch, format, noSite = noSite) + extra, option.video.url, option.height, option.audioOnly)
+    fun add(info: VideoSiteInfo.Info, option: VideoSiteInfo.Option, pageUrl: String, folder: String?, extra: Map<String, Any?> = emptyMap(), batch: String? = null, format: String? = null, noSite: Boolean = false, account: Boolean = false): Map<String, Any?> =
+        addStream(VideoSiteInfo.addOptions(info, option, pageUrl, folder, batch, format, noSite = noSite, account = account) + extra, option.video.url, option.height, option.audioOnly)
 
     /**
      * The same for a playlist at [streamUrl] with the finished [opts]: the Audio plan's stream source comes in here, since
@@ -130,10 +130,10 @@ internal object AudioAdd {
      * deletes the picture afterwards, whatever this returns. [extra] is merged into the add's options last (a batch's
      * `paused` and `origin`).
      */
-    fun add(info: VideoSiteInfo.Info, choice: Choice, pageUrl: String, folder: String?, coverPath: String?, batch: String? = null, extra: Map<String, Any?> = emptyMap(), noSite: Boolean = false): Map<String, Any?> {
+    fun add(info: VideoSiteInfo.Info, choice: Choice, pageUrl: String, folder: String?, coverPath: String?, batch: String? = null, extra: Map<String, Any?> = emptyMap(), noSite: Boolean = false, account: Boolean = false): Map<String, Any?> {
         val plan = choice.plan
         if (plan != null) {
-            val opts = AudioLadder.addOptions(info, plan, pageUrl, folder, coverPath, batch, noSite) + extra
+            val opts = AudioLadder.addOptions(info, plan, pageUrl, folder, coverPath, batch, noSite, account) + extra
             val source = plan.source
             return if (source.stream != null) VideoStreams.addStream(opts, source.part.url, null, true)
             else EngineHost.addDownload(source.part.url, opts)
@@ -143,10 +143,10 @@ internal object AudioAdd {
         // channel and its picture as tags; an MP3 setting makes it an MP3 that carries them.
         if (choice.prefs.format != "mp3") {
             val tags: Map<String, Any?> = if (tagsM4a(row)) AudioLadder.tagOptions(info, coverPath) + ("audioFormat" to "m4a") else emptyMap()
-            return if (row.stream != null) VideoStreams.add(info, row, pageUrl, folder, tags + extra, batch = batch, noSite = noSite)
-            else EngineHost.addDownload(row.video.url, VideoSiteInfo.addOptions(info, row, pageUrl, folder, batch, noSite = noSite) + tags + extra)
+            return if (row.stream != null) VideoStreams.add(info, row, pageUrl, folder, tags + extra, batch = batch, noSite = noSite, account = account)
+            else EngineHost.addDownload(row.video.url, VideoSiteInfo.addOptions(info, row, pageUrl, folder, batch, noSite = noSite, account = account) + tags + extra)
         }
-        val base = LinkedHashMap(VideoSiteInfo.addOptions(info, row, pageUrl, folder, batch, "mp3", noSite = noSite))
+        val base = LinkedHashMap(VideoSiteInfo.addOptions(info, row, pageUrl, folder, batch, "mp3", noSite = noSite, account = account))
         // The converter implies the extraction, as the Download options screen sends it.
         base.remove("extractAudio")
         base["name"] = VideoSiteInfo.fileName(info, row).substringBeforeLast('.') + ".mp3"

@@ -140,6 +140,11 @@ export const notices = {
     fileNoSpace: "There isn't enough space to save this file.",
     linkCopied: 'Link copied.',
     linkCopyFailed: "Couldn't copy the link.",
+    /** A refused file of a private tab, when no sign-in could go with it (components/browser/privateRefusal.ts). */
+    privateRefusal: {
+      closed: 'That private session has ended. Open the page and sign in again.',
+      none: 'This was treated as private, so no sign-in went with it.',
+    },
     addedToTransfers: 'Added to Transfers.',
     /** The app was closed while a big batch was still being added. */
     batchUnfinished: (n: number) => `${n} ${n === 1 ? 'file was' : 'files were'} not added before Maglev closed.`,

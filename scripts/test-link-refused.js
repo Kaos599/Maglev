@@ -98,7 +98,7 @@ async function main() {
   check('direct files share one header set (probe, GET, segments)', /LinkHeaders::from_live/.test(drv) && /fn probe_request\([\s\S]{0,200}hdrs: &LinkHeaders/.test(drv) && /LinkHeaders::from_live/.test(read('native/maglev-core/src/http_dl/driver/segments.rs')));
   // A direct file goes out without Origin (a browser's own file request has none); it is kept for one retry after a refusal.
   check('origin is held for one retry, not sent first', /with_origin\(self\.retry_origin\.as_deref\(\)\)/.test(drv) && !/b = b\.header\(ORIGIN/.test(drv) && /b\.header\(ORIGIN, o\.clone\(\)\)/.test(read('native/maglev-core/src/http_dl/redirect.rs')));
-  check('cookie picked by host with the stream rule', /pick_cookie\(&self\.host_cookies/.test(drv) && /pub\(crate\) fn pick_cookie/.test(read('native/maglev-core/src/http_dl/stream/fetch.rs')));
+  check('cookie picked by address with the stream rule', /pick_cookie\(&self\.host_cookies/.test(drv) && /pick_cookie\(&self\.host_cookies/.test(read('native/maglev-core/src/http_dl/stream/fetch.rs')) && /pub\(crate\) fn pick_cookie/.test(read('native/maglev-core/src/http_dl/cookies.rs')));
   const sr = read('native/maglev-core/src/http_dl/driver/stream_run.rs');
   check('streams: 401 Auth, 403 Refused', /Status\(401, _\) => ProbeFail::Auth\(401\)/.test(sr) && /Status\(403, _\) => ProbeFail::Refused\(403\)/.test(sr));
   check('Rust tests exist', /mod link_refused_tests/.test(drv) && /a_403_is_a_refused_link_unless_the_link_carried_a_login/.test(drv));

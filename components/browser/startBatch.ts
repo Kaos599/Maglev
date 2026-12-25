@@ -15,7 +15,10 @@ export interface BatchPlan {
   page: { url?: string; title?: string; userAgent?: string };
   nameFilesAfterPage: boolean;
   stats?: DownloadOptions['stats'];
-  /** Started from a private tab: no file carries its page, also once private browsing was turned off. */
+  /**
+   * Started while private browsing was on: no file carries its page, also once it was turned off. Which cookies a file gets
+   * is up to its own tab (`FoundItem.private`): a sign-in tab stays a normal one.
+   */
   private?: boolean;
   /** The private session it was started in (`visitOf`). Missing for a normal tab. */
   visit?: Visit;
@@ -28,7 +31,7 @@ export async function startBatchFile(deps: StartDeps, plan: BatchPlan, item: Fou
   const pageUrl = item.pageUrl || plan.page.url || '';
   const res = await startFound(
     deps,
-    { url: item.url, pageUrl, userAgent: item.userAgent || plan.page.userAgent || '', referer: item.referer, noReferer: item.noReferer, isPrivate: plan.private },
+    { url: item.url, pageUrl, userAgent: item.userAgent || plan.page.userAgent || '', referer: item.referer, noReferer: item.noReferer, isPrivate: item.private ?? plan.private, session: item.session, noPage: plan.private },
     { ...plan.to, ...(plan.stats ? { stats: plan.stats } : {}), ...(plan.queued ? { paused: true, queued: true } : {}), ...(allowLan ? { allowLan: true } : {}), ...(plan.mark ? { origin: batchMark(plan.mark, item) } : {}) },
     naming.suggest,
     naming.ifSlow,

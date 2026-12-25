@@ -149,7 +149,7 @@ async function main() {
       vm.runInNewContext(code, {
         ...f, ...u, getBrowserPrefs: () => ({ privateBrowsing: false, nameFilesAfterPage: false }), signInForTab: () => null,
         getData: () => ({ page: null }), patch() {}, opensSaveSheet: (tapped) => tapped, activeIdRef: { current: 't' },
-        showNotice() {}, playlistKind: () => null, isSameUrl: () => false,
+        showNotice() {}, playlistKind: () => null, isSameUrl: () => false, tabIsPrivate: (_id, marked) => marked === true,
         nameFromUrl: (url) => url.split('/').pop(), openTarget: (t) => { target = t; },
       })('t', { tapped: true, referer: null, ...event });
       return target;
@@ -158,6 +158,8 @@ async function main() {
       check('a tapped ' + name + ' warns', sheet({ url: 'https://a.test/get/1', name })?.installer === true);
     }
     check('an installer named only by its address warns', sheet({ url: 'https://a.test/app.apk', name: '' })?.installer === true);
+    check('a file a private page asked for stays private on the save sheet',
+      sheet({ url: 'https://a.test/film.mp4', name: 'film.mp4', private: true })?.isPrivate === true && sheet({ url: 'https://a.test/film.mp4', name: 'film.mp4', private: false })?.isPrivate === false);
     check('a tapped video does not warn', sheet({ url: 'https://a.test/film.mp4', name: 'film.mp4' })?.installer === false);
     check('a file the page built keeps the answer the view gave',
       sheet({ url: 'http://127.0.0.1/1', name: 'x.bin', handed: true, installer: true })?.installer === true &&
@@ -293,6 +295,7 @@ async function main() {
       return route?.params ?? {};
     };
     const signIn = await import('../utils/signIn.ts');
+    shared.privateReadMode = signIn.privateReadMode;
     const retry = /onTryWithAccount=\{([^}]+)\}/.exec(add)[1];
     const open = async (params, needsLogin = false) => {
       const reads = [], fields = [], phases = [], options = [];

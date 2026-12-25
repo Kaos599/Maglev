@@ -31,7 +31,7 @@ import { audioFormatOf, statsOption, videoFormat } from '../utils/stats/tag';
 import { photoFormatOf } from '../utils/stats/media';
 import { NextTimeQuestion, SignInErrorBlock, useNextTimeQuestion } from '../components/videoSites/SignInBlock';
 import { VideoReadFailed } from '../components/videoSites/VideoReadFailed';
-import { isSignInCode, openSignInTab, startFailureText, takeSignedInBack } from '../utils/signIn';
+import { isSignInCode, openSignInTab, privateReadMode, startFailureText, takeSignedInBack } from '../utils/signIn';
 import { signInCopy } from '../constants/copy';
 import { duplicateNotice } from '../utils/duplicateNotice';
 import { queuedNotice } from '../utils/queueNotice';
@@ -186,8 +186,9 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
   const [signInUse, setSignInUse] = useState<SignInUse | null>(null);
   const [accountSite, setAccountSite] = useState<string | null>(null);
   const [accountOn, setAccountOn] = useState(false);
-  // The account mode later reads keep (the stale-answer read must not undo a pick); null until the person picks one.
-  const accountModeRef = useRef<SignInMode | null>(null);
+  // The account mode later reads keep (the stale-answer read must not undo a pick); null until the person picks one, or
+  // off for a post from a private tab.
+  const accountModeRef = useRef<SignInMode | null>(privateReadMode(null, privateOpen) ?? null);
   const nextTime = useNextTimeQuestion(signInUse);
 
   // One read at a time: a new start kills the old read and makes its late answer count for nothing.
@@ -321,7 +322,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
         readIdRef.current = null;
         if (id) void maglevEngine.videoSitesCancel(id);
       }, limit);
-      if (mode) accountModeRef.current = mode;
+      if (mode) accountModeRef.current = privateReadMode(mode, privateOpen);
       if (!quiet && !privateOpen) void maglevEngine.noteNewsUse('video');
       const res = await maglevEngine.videoSitesOptions(url, readId, takeOver, fresh, takeOver ? since : null, accountModeRef.current ?? undefined);
       if (mine !== token.current) return;
@@ -535,7 +536,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
     const all = activeMode === 'all';
     if (!all && photos.length === 1) {
       const p = photoPicks[0];
-      const res = await startDownload(p.url, { pageUrl: photoPage(url, p.position, photos.length), fromRead: true, origin: postId(itemTiles[0]), name: `${base}.${p.ext}`, ...saveOptions(save.target), ...statsOption({ via: 'video', format: photoFormatOf(`x.${p.ext}`) ?? undefined, ...(privateOpen ? { noSite: true } : {}) }) });
+      const res = await startDownload(p.url, { pageUrl: photoPage(url, p.position, photos.length), fromRead: true, origin: postId(itemTiles[0]), name: `${base}.${p.ext}`, ...saveOptions(save.target), ...statsOption({ via: 'video', format: photoFormatOf(`x.${p.ext}`) ?? undefined, ...(privateOpen ? { noSite: true, ...(accountOn ? { account: true } : {}) } : {}) }) });
       if (res.ok) {
         noteAdded(res.id);
         haptic('commit');
@@ -638,7 +639,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
             via: 'video',
             format: activeMode === 'audio' ? audioFormatOf(convertTo, !(audioFormat === 'm4a' || audioSave?.extractAudio || picked.extractAudio), outExt) : videoFormat(picked.height),
             durationSec: durationSec ?? undefined,
-            ...(privateOpen ? { noSite: true } : {}),
+            ...(privateOpen ? { noSite: true, ...(accountOn ? { account: true } : {}) } : {}),
           }),
           name: `${sanitizeFileName(baseName.trim()) || 'Video'}.${outExt}`,
           ...saveOptions(save.target),
@@ -811,7 +812,8 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
       />
     ) : null;
   const siteName = siteDisplayName(url, info);
-  const thumbUri = photos.length ? (itemTiles.length === 1 ? itemTiles[0].preview : null) : info.thumbnail && /^https:\/\//i.test(info.thumbnail) ? info.thumbnail : null;
+  // Android's picture loader always uses the normal session, so a private page's pictures are left out.
+  const thumbUri = privateOpen ? null : photos.length ? (itemTiles.length === 1 ? itemTiles[0].preview : null) : info.thumbnail && /^https:\/\//i.test(info.thumbnail) ? info.thumbnail : null;
   const headImage =
     thumbUri && failedThumb !== thumbUri ? (
       <Image source={{ uri: thumbUri }} style={styles.thumb} resizeMode="cover" onError={() => setFailedThumb(thumbUri)} accessibilityIgnoresInvertColors />
@@ -959,7 +961,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
               <View style={[styles.tileCell, columns > 1 && styles.tileCellHalf]}>
                 <ArrivalSlide index={itemsArriving ? index : undefined}>
                   <PostTile
-                    tile={item}
+                    tile={privateOpen ? { ...item, preview: null } : item}
                     visible={visibleItems.has(item.position)}
                     onPreview={() => setPreview(item)}
                     disabled={adding}
@@ -971,7 +973,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
           />
 
           <Sheet visible={!!preview} title={preview?.name ?? ''} onClose={() => setPreview(null)}>
-            {preview?.preview ? <Image source={{ uri: preview.preview }} style={styles.enlarged} resizeMode="contain" accessible={false} /> : null}
+            {preview?.preview && !privateOpen ? <Image source={{ uri: preview.preview }} style={styles.enlarged} resizeMode="contain" accessible={false} /> : null}
           </Sheet>
           <View style={styles.footer}>
             <Text style={styles.footerSize} accessibilityLiveRegion="polite">{summary}</Text>
