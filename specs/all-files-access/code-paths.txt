@@ -8,4 +8,7 @@ native/maglev-core/src/http_dl/driver.rs
 native/maglev-core/src/http_dl/driver/govern.rs
 native/maglev-core/src/engine/health.rs
 native/maglev-core/src/engine/move_on.rs
+native/maglev-core/src/engine/shared_files.rs
+native/maglev-core/src/engine/control.rs
+native/maglev-core/src/engine/tick.rs
 modules/maglev-engine/android/src/main/java/com/maglev/engine/EngineHost.kt
