@@ -764,6 +764,8 @@ check('bridge methods are capped per host and ignore a caller-supplied page', ()
   assert(/val own = if \(bucket == LookupBucket\.WORLD\) uri\.host else asker\.topHost\(uri\.host\)\s*val on = isOn\(asker, top, own\)/.test(bridge), 'only the isolated world, where WebView names the top frame, is taken at its word');
   assert.strictEqual((bridge.match(/isOn\(/g) || []).length, 3, 'nothing else judges a frame: answerUrl and noAddress ask isOn, and noAddress names no host');
   assert(/if \(bucket == LookupBucket\.URL\) cache\.given\.note\(/.test(bridge), 'every answer to a start script is noted, an empty one too');
+  // Kept from a load with blocking off, the note would have the storage rules of every later load run twice.
+  assert(/cache\.given\.note\(serial, key, [^\n]*, newPage = top\)/.test(bridge), 'the page\'s own start script begins the note of its address anew');
   const scripts = read(`${BROWSER}/filters/CosmeticScripts.kt`);
   assert(!scripts.includes("e.style.cssText += ';' + act.arg"), 'procedural :style() does not append infinitely');
 });

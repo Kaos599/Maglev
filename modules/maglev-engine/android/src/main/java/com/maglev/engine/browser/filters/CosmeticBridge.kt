@@ -172,7 +172,7 @@ class CosmeticBridge(
         val cache = caches.of(asker.privatePage)
         // Only a lookup is charged, to the host the address names.
         val reply = if (on) cache.get(serial, key) ?: lookUp(address, uri.host.orEmpty(), bucket, asker, cache, serial, key) else if (tooEarly(asker, top, own)) null else EMPTY
-        if (bucket == LookupBucket.URL) cache.given.note(serial, key, reply != null && reply != EMPTY)
+        if (bucket == LookupBucket.URL) cache.given.note(serial, key, reply != null && reply != EMPTY, newPage = top)
         return UrlAnswer(
             reply ?: EMPTY,
             stylesGiven = cache.given.has(serial, key),
@@ -547,9 +547,9 @@ internal class ReplyCaches {
 
 /**
  * The addresses whose styles the start script put in, and whether the page's policy stopped the scriptlets there. A frame
- * can't be told from another one with the same address, so one that got nothing counts for all of them until the engine
- * changes, and an address nobody noted, or one that fell out past [max], counts as not given: styles that arrive twice do no
- * harm, and styles that never arrive leave the page as it was.
+ * can't be told from another one with the same address, so one that got nothing counts for all of them until the page loads
+ * again or the engine changes, and an address nobody noted, or one that fell out past [max], counts as not given: styles
+ * that arrive twice do no harm, and styles that never arrive leave the page as it was.
  * Pure Kotlin, for the JVM tests.
  */
 internal class GivenStyles(private val max: Int) {
@@ -557,18 +557,22 @@ internal class GivenStyles(private val max: Int) {
 
     private val notes = LinkedHashMap<String, Note>(16, 0.75f, true)
 
-    /** The start script asked for [key] when the engine was [serial], and got its answer or ([given] false) nothing. */
+    /**
+     * The start script asked for [key] when the engine was [serial], and got its answer or ([given] false) nothing.
+     * [newPage]: it is the top frame's, which asks before any frame of its page. What was noted before is about an earlier
+     * load, perhaps one with blocking off. A frame can say so too, which changes only what its own tab's page gets late.
+     */
     @Synchronized
-    fun note(serial: Long, key: String, given: Boolean) {
-        val last = notes[key]?.takeIf { it.serial == serial }
+    fun note(serial: Long, key: String, given: Boolean, newPage: Boolean = false) {
+        val last = if (newPage) null else notes[key]?.takeIf { it.serial == serial }
         notes[key] = Note(serial, given && last?.given != false, refused = last?.refused == true)
         // [key] was just used, so it is last; the first one is the least recently used.
         if (notes.size > max) notes.remove(notes.keys.first())
     }
 
     /**
-     * A start script that got its answer for [key] couldn't run the scriptlets in it. That holds until the engine changes:
-     * another frame with the same address may ask before the first one's isolated world does.
+     * A start script that got its answer for [key] couldn't run the scriptlets in it. That holds until the page loads again or
+     * the engine changes: another frame with the same address may ask before the first one's isolated world does.
      */
     @Synchronized
     fun refused(serial: Long, key: String) {
@@ -579,7 +583,7 @@ internal class GivenStyles(private val max: Int) {
     @Synchronized
     fun wasRefused(serial: Long, key: String): Boolean = notes[key]?.let { it.serial == serial && it.refused } ?: false
 
-    /** Every start script that asked for [key] since the engine became [serial] got its styles, and at least one did. */
+    /** Every start script that asked for [key] since the page loaded and the engine became [serial] got its styles, and one did. */
     @Synchronized
     fun has(serial: Long, key: String): Boolean = notes[key]?.let { it.serial == serial && it.given } ?: false
 }

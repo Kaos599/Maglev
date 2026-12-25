@@ -268,6 +268,24 @@ class CosmeticBridgeTest {
         }
     }
 
+    // A site was switched off, or its page's policy stopped the scriptlets. After a reload with neither, the page's own
+    // scriptlets run, and a note from before would have the isolated world run the storage rules a second time.
+    @Test fun aPageThatLoadsAgainBeginsANewNote() {
+        val given = GivenStyles(max = 4)
+        given.note(1L, address, false, newPage = true)
+        assertFalse(given.has(1L, address))
+        given.note(1L, address, true, newPage = true)
+        assertTrue(given.has(1L, address))
+        given.refused(1L, address)
+        given.note(1L, address, true, newPage = true)
+        assertFalse(given.wasRefused(1L, address))
+        assertTrue(given.has(1L, address))
+        // A frame in the page only adds to its note.
+        given.note(1L, address, false)
+        given.note(1L, address, true)
+        assertFalse(given.has(1L, address))
+    }
+
     // Two frames with one address: the second one's question can come between the first one's refusal and its isolated world.
     @Test fun aRefusalIsNotedUntilTheEngineChanges() {
         val given = GivenStyles(max = 4)
