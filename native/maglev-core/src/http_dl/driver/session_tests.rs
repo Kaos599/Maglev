@@ -145,6 +145,11 @@ fn session(sid: &str) -> String {
     format!(r#"{{"session":true,"headers":{{"Cookie":"sid={sid}"}}}}"#)
 }
 
+/// Your tap on Try the download again, in the named open of the site's page.
+fn tapped(open: &str, sid: &str) -> String {
+    format!(r#"{{"session":true,"session_tap":true,"session_open":"{open}","headers":{{"Cookie":"sid={sid}"}}}}"#)
+}
+
 /// The same, from the named open of the site's page.
 fn session_from(open: &str, sid: &str) -> String {
     format!(r#"{{"session":true,"session_open":"{open}","headers":{{"Cookie":"sid={sid}"}}}}"#)
@@ -304,6 +309,11 @@ async fn a_try_the_site_never_answered_costs_nothing() {
     let snap = d.snapshots()[0].clone();
     assert_eq!((snap["error"]["code"].as_str(), snap["session_wait"].as_str()), (Some("SITE_CHECK"), Some("open")));
     *st.busy.lock() = None;
+    // It named 0 seconds, and is left alone for a moment all the same.
+    let hits = st.hits.load(SeqCst);
+    assert_eq!(d.refresh_url(&id, "", &session("ok")).await.unwrap_err().code, ErrorCode::HttpStatus);
+    assert_eq!(st.hits.load(SeqCst), hits, "a named 0 switched the wait off");
+    tokio::time::sleep(Duration::from_millis(5100)).await;
     d.refresh_url(&id, "", &session("ok")).await.unwrap();
     wait_state(&d, "finished").await;
     let _ = std::fs::remove_dir_all(&dir);
@@ -316,13 +326,19 @@ async fn a_busy_server_is_left_alone_for_as_long_as_it_asks() {
     let d = engine(&dir);
     let id = d.add(&format!("http://127.0.0.1:{port}/a.bin"), &found("old")).unwrap().id;
     wait_state(&d, "needs_link").await;
-    *st.busy.lock() = Some("2");
-    assert_eq!(d.refresh_url(&id, "", &session("ok")).await.unwrap_err().code, ErrorCode::HttpStatus);
+    *st.busy.lock() = Some("6");
+    let busy = d.refresh_url(&id, "", &session("ok")).await.unwrap_err();
+    assert_eq!((busy.code, busy.retry_after_secs), (ErrorCode::HttpStatus, Some(6)));
     *st.busy.lock() = None;
     let hits = st.hits.load(SeqCst);
-    assert_eq!(d.refresh_url(&id, "", &session("ok")).await.unwrap_err().code, ErrorCode::HttpStatus);
+    // Your tap waits like any other ask, and hears how long.
+    for ask in [session("ok"), tapped("one", "ok")] {
+        let soon = d.refresh_url(&id, "", &ask).await.unwrap_err();
+        assert_eq!(soon.code, ErrorCode::HttpStatus);
+        assert!(matches!(soon.retry_after_secs, Some(1..=6)), "{:?}", soon.retry_after_secs);
+    }
     assert_eq!(st.hits.load(SeqCst), hits, "asked before the time it named");
-    tokio::time::sleep(Duration::from_millis(2100)).await;
+    tokio::time::sleep(Duration::from_millis(6100)).await;
     d.refresh_url(&id, "", &session("ok")).await.unwrap();
     wait_state(&d, "finished").await;
     let _ = std::fs::remove_dir_all(&dir);
@@ -353,16 +369,96 @@ async fn a_busy_server_that_names_no_time_is_left_alone_too() {
 #[test]
 fn only_an_answer_about_the_link_is_a_no() {
     let e = |code| EngineError::new(code, "");
-    for code in [ErrorCode::SiteCheck, ErrorCode::LocalRedirect, ErrorCode::SharePrivate, ErrorCode::ShareGone, ErrorCode::StreamLive] {
+    for code in [ErrorCode::SiteCheck, ErrorCode::SharePrivate, ErrorCode::ShareGone, ErrorCode::StreamLive] {
         assert!(session::is_a_no(&e(code)), "{code:?}");
     }
-    for code in [ErrorCode::Network, ErrorCode::Blocked, ErrorCode::ShareQuota, ErrorCode::InvalidState] {
+    // A Wi-Fi with a sign-in page sends every plain link to an address of its own: the link's site said nothing.
+    for code in [ErrorCode::Network, ErrorCode::Blocked, ErrorCode::ShareQuota, ErrorCode::InvalidState, ErrorCode::LocalRedirect] {
         assert!(!session::is_a_no(&e(code)), "{code:?}");
     }
     assert!(session::is_a_no(&EngineError::http_status(404, "")));
     for status in [408, 429, 500, 503] {
         assert!(!session::is_a_no(&EngineError::http_status(status, "")), "{status}");
     }
+}
+
+#[test]
+fn how_long_a_link_is_left_alone() {
+    let wait = |e: EngineError, named| session::wait_after(&EngineError { retry_after_secs: named, ..e }).map(|w| w.as_secs());
+    let status = |s| EngineError::http_status(s, "");
+    let code = |c| EngineError::new(c, "");
+    assert_eq!(wait(status(503), None), Some(30));
+    assert_eq!(wait(status(429), Some(90)), Some(90));
+    assert_eq!(wait(status(429), Some(0)), Some(5), "a named 0 is no reason to ask at every load");
+    assert_eq!(wait(code(ErrorCode::ShareQuota), None), Some(30));
+    assert_eq!(wait(code(ErrorCode::LocalRedirect), None), Some(30));
+    for e in [status(404), code(ErrorCode::Network), code(ErrorCode::Blocked), code(ErrorCode::SiteCheck)] {
+        assert_eq!(wait(e.clone(), None), None, "{e}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_tap_asks_once_with_the_same_cookies_and_after_the_last_no() {
+    let dir = tmpdir("tap");
+    let (port, st) = site(SIGN_IN).await;
+    let d = engine(&dir);
+    let id = d.add(&format!("http://127.0.0.1:{port}/a.bin"), &found("old")).unwrap().id;
+    wait_state(&d, "needs_link").await;
+    let ask = async |json: String| d.refresh_url(&id, "", &json).await.unwrap_err().code;
+    let wait = || d.snapshots()[0]["session_wait"].clone();
+    // The site takes the session it already gave you, so nothing changed. Your tap costs none of the three.
+    for n in 1..=4 {
+        let hits = st.hits.load(SeqCst);
+        assert_eq!(ask(tapped("one", "old")).await, ErrorCode::AuthRequired, "{n}");
+        assert_eq!(st.hits.load(SeqCst), hits + 1, "one tap is one request");
+        assert_eq!(wait(), "open");
+    }
+    assert_eq!(ask(session_from("one", "old")).await, ErrorCode::InvalidState, "by itself it still isn't asked");
+    for sid in ["a", "b", "c"] {
+        assert_eq!(ask(session_from("one", sid)).await, ErrorCode::AuthRequired);
+    }
+    assert_eq!(wait(), "over");
+    assert_eq!(ask(session_from("one", "ok")).await, ErrorCode::InvalidState);
+    assert_eq!(ask(tapped("one", "c")).await, ErrorCode::AuthRequired);
+    // Opening the page again still allows its one more after a tap there.
+    assert_eq!(ask(tapped("two", "d")).await, ErrorCode::AuthRequired);
+    assert_eq!(ask(session_from("two", "e")).await, ErrorCode::AuthRequired);
+    assert_eq!(ask(session_from("two", "f")).await, ErrorCode::InvalidState);
+    *st.good.lock() = "f".into();
+    d.refresh_url(&id, "", &tapped("two", "f")).await.unwrap();
+    wait_state(&d, "finished").await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_tap_never_asks_beside_another_try_nor_for_a_private_download() {
+    let dir = tmpdir("tap-twice");
+    let (port, st) = site(CHECK).await;
+    let d = engine(&dir);
+    let url = format!("http://127.0.0.1:{port}/a.bin");
+    let id = d.add(&url, &found("old")).unwrap().id;
+    wait_state(&d, "needs_link").await;
+    let hits = st.hits.load(SeqCst);
+    st.hold.store(true, SeqCst);
+    let (asking, of) = (d.clone(), id.clone());
+    let first = tokio::spawn(async move { asking.refresh_url(&of, "", &tapped("one", "old")).await });
+    while st.hits.load(SeqCst) == hits {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(d.refresh_url(&id, "", &tapped("one", "old")).await.unwrap_err().code, ErrorCode::InvalidState);
+    st.hold.store(false, SeqCst);
+    assert_eq!(first.await.unwrap().unwrap_err().code, ErrorCode::SiteCheck);
+    assert_eq!(st.hits.load(SeqCst), hits + 1);
+
+    let dir2 = tmpdir("tap-private");
+    let d = engine(&dir2);
+    let id = d.add(&url, r#"{"segments":1,"page_url":"https://page.test/files","private_tab":true}"#).unwrap().id;
+    wait_state(&d, "needs_link").await;
+    let hits = st.hits.load(SeqCst);
+    assert_eq!(d.refresh_url(&id, "", &tapped("one", "ok")).await.unwrap_err().code, ErrorCode::InvalidState);
+    assert_eq!(st.hits.load(SeqCst), hits);
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&dir2);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

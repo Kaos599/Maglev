@@ -25,15 +25,20 @@ function rig(H, over = {}) {
   const r = {
     view: { state: 'needs_link', sessionWait: 'open', tabPrivate: false },
     jar: { Cookie: 'a=1', 'User-Agent': 'UA' },
-    asked: [], open: [], done: 0, noes: 0, reads: 0, ...over,
+    asked: [], tapped: [], open: [], taps: [], timers: [], done: 0, noes: 0, reads: 0, ...over,
   };
   r.h = H.createSessionHandOff({
     view: () => r.view,
     readHeaders: async () => { r.reads++; return r.jar; },
-    ask: (headers) => { r.asked.push(headers); return new Promise((resolve) => r.open.push(resolve)); },
+    ask: (headers, tapped) => { r.asked.push(headers); r.tapped.push(tapped === true); return new Promise((resolve) => r.open.push(resolve)); },
     onTaken: () => { r.done++; },
     onNo: () => { r.noes++; },
+    onTap: (t) => { r.taps.push(t); },
+    later: (ms, fn) => { const t = { ms, fn, off: false }; r.timers.push(t); return () => { t.off = true; }; },
   });
+  r.tap = async () => { r.h.tap(); await tick(); };
+  /** The time of the last timer is over. */
+  r.pass = async () => { const t = r.timers.at(-1); if (t && !t.off) { t.off = true; t.fn(); } await tick(); };
   r.answer = async (res) => { r.open.shift()(res); await tick(); };
   r.load = async (page) => { r.h.looked(page); await tick(); };
   return r;
@@ -131,6 +136,91 @@ async function main() {
   await tick();
   check('a page seen before the download is known still gets its look', r.asked.length === 1);
 
+  console.log('a sign-in finished while a busy site is left alone');
+  const BUSY = (secs) => ({ ok: false, code: 'HTTP_STATUS', httpStatus: 503, retryAfterSecs: secs });
+  r = rig(H);
+  await r.load('page-1');
+  await r.answer(BUSY(30));
+  check('one look is due when the time is over, not before', r.timers.length === 1 && r.timers[0].ms === 30000 && r.asked.length === 1);
+  r.jar = { ...r.jar, Cookie: 'signed=1' };
+  await r.load('page-2');
+  await r.answer(BUSY(15));
+  check('the page you signed in on keeps its look', r.timers.filter((t) => !t.off).length === 1 && r.timers.at(-1).ms === 15000);
+  await r.pass();
+  check('and is asked once the time is over, with the session you have now', r.asked.length === 3 && r.asked[2].Cookie === 'signed=1');
+  await r.answer(BUSY(30));
+  check('busy again: no look after look', r.timers.every((t) => t.off) && r.asked.length === 3);
+  await r.load('page-3');
+  await r.answer(BUSY(30));
+  check('the next page gets its own', r.timers.filter((t) => !t.off).length === 1);
+  r.h.close();
+  check('closed: nothing is due any more', r.timers.every((t) => t.off));
+  r = rig(H);
+  await r.load('page-1');
+  await r.answer({ ok: false, code: 'NETWORK' });
+  check('no network names no time: nothing is due', r.timers.length === 0);
+
+  console.log('a sign-in that ends on the same page');
+  r = rig(H);
+  await r.load('page-1');
+  await r.answer(REFUSED);
+  await r.load('page-1');
+  check('the same page with the same session is not asked', r.asked.length === 1);
+  r.jar = { ...r.jar, Cookie: 'a=2' };
+  await r.load('page-1');
+  check('the same page with a changed session is asked once', r.asked.length === 2);
+  await r.answer({ ok: false, code: 'NETWORK' });
+  await r.load('page-1');
+  check('and not at every change of its title', r.asked.length === 2);
+
+  console.log('Try the download again');
+  r = rig(H);
+  await r.load('page-1');
+  await r.answer(REFUSED);
+  await r.tap();
+  check('a tap asks with a session the site said no to, and says it is a tap', r.asked.length === 2 && eq(r.tapped, [false, true]) && eq(r.taps, ['asking']));
+  await r.tap(); await r.tap();
+  check('more taps before the answer are nothing', r.asked.length === 2 && r.taps.length === 1);
+  await r.answer(REFUSED);
+  check('its no is told to the strip and is not one of the automatic ones', eq(r.taps, ['asking', 'no']) && r.noes === 1 && r.asked.length === 2);
+  await r.load('page-1'); await r.load('page-2');
+  check('it starts nothing after it', r.asked.length === 2);
+  r = rig(H, { view: { state: 'needs_link', sessionWait: 'over', tabPrivate: false, more: false } });
+  await r.load('page-1');
+  await r.tap();
+  check('after the last no it still asks', r.asked.length === 1 && r.tapped[0]);
+  await r.answer({ ok: true });
+  check('and the download goes on', r.done === 1);
+  r = rig(H);
+  await r.load('page-1');
+  await r.tap(); await r.tap();
+  check('a tap during another try waits for its answer', r.asked.length === 1 && eq(r.taps, ['asking']));
+  await r.answer(REFUSED);
+  check('and is then one request', r.asked.length === 2 && r.tapped[1]);
+  r = rig(H);
+  await r.load('page-1');
+  await r.tap();
+  await r.answer({ ok: true });
+  check('unless that answer was the file', r.asked.length === 1 && r.done === 1);
+  r = rig(H);
+  await r.tap();
+  await r.answer(BUSY(24));
+  check('a busy site: the strip hears how long, and nothing is asked by itself after a tap', eq(r.taps[1], { wait: 24 }) && r.timers.length === 0);
+  r = rig(H);
+  await r.tap();
+  await r.answer({ ok: false, code: 'NETWORK' });
+  check('no network is told as what it is', eq(r.taps[1], { failed: 'NETWORK' }));
+  r = rig(H, { view: { state: 'needs_link', sessionWait: 'open', tabPrivate: true } });
+  await r.tap();
+  check('a private tab: a tap reads and asks nothing', r.reads === 0 && r.asked.length === 0 && r.taps.length === 0);
+  r = rig(H, { view: { state: 'needs_link', sessionWait: null, tabPrivate: false } });
+  await r.tap();
+  check('nor for a download that takes no session', r.reads === 0 && r.asked.length === 0);
+  r = rig(H);
+  r.h.close();
+  await r.tap();
+  check('closed: a tap is nothing', r.asked.length === 0);
+
   console.log("the site's own no, as the engine counts it");
   const no = (code, httpStatus) => H.saidNo({ code, httpStatus });
   check('a status that is no busy server is a no', no('HTTP_STATUS', 404) && no('HTTP_STATUS', 410) && ![408, 429, 500, 503, 599, null, undefined].some((n) => no('HTTP_STATUS', n)));
@@ -203,10 +293,12 @@ async function main() {
   const find1 = (code, over) => H.findPage(err(code, { sessionWait: 'over', ...over }));
   check('Find it on the page, after the last no: the page with the file, opened for the check only where the check is',
     eq(find1('SITE_CHECK', { pageUrl: 'https://files.example/p' }), { url: 'https://files.example/p', why: 'check' }) &&
-    eq(find1('SITE_CHECK', { pageUrl: 'https://page.test/p' }), { url: 'https://page.test/p', why: 'page' }) &&
+    eq(find1('SITE_CHECK', { pageUrl: 'https://page.test/p' }), { url: 'https://page.test/p', why: 'find' }) &&
     eq(find1('AUTH_REQUIRED', { pageUrl: 'https://page.test/p' }), { url: 'https://page.test/p', why: 'signin' }));
   check('with no page, the site of its link', eq(find1('SITE_CHECK'), { url: 'https://files.example/', why: 'check' }) && find1('SITE_CHECK', { urlDisplay: 'files.example' }) === null);
-  check('why it is opened', H.sessionWhy(d()) === 'check' && H.sessionWhy(err('AUTH_REQUIRED')) === 'signin' && H.sessionWhy(err('LINK_REFUSED')) === 'page' && H.sessionWhy(err('PAGE_INSTEAD')) === 'page');
+  check('why it is opened', H.sessionWhy(d()) === 'check' && H.sessionWhy(err('AUTH_REQUIRED')) === 'signin' && H.sessionWhy(err('LINK_REFUSED')) === 'refused' && H.sessionWhy(err('PAGE_INSTEAD')) === 'page');
+  check('a page in place of the file is often the sign-in, so it opens up like one; a plain refusal, a page opened to find the file and anything unknown keep your settings',
+    ['check', 'signin', 'page'].every(H.opensUp) && !['refused', 'find', '', undefined, 'x'].some(H.opensUp));
 
   console.log('words while the session may be tried');
   const kinds = (x) => copy.downloadActions(x).map((a) => a.kind);
@@ -261,6 +353,7 @@ async function main() {
   check('three tries, then over', find(a).sessionWait === 'over' && (await m.refreshUrl(a, '', ses('passed=1'))).code === 'INVALID_STATE');
   const again = (c) => m.refreshUrl(a, '', { ...ses(c), sessionOpen: 'two' });
   check('opened again: a changed session is asked once more', (await again('no=3')).code === 'INVALID_STATE' && (await again('no=4')).code === 'SITE_CHECK' && (await again('no=5')).code === 'INVALID_STATE');
+  check('a tap asks after the last no with the same cookies, and costs nothing', (await m.refreshUrl(a, '', { ...ses('no=4'), sessionOpen: 'two', sessionTap: true })).code === 'SITE_CHECK' && find(a).sessionWait === 'over');
   check('and the next time the check is done', (await m.refreshUrl(a, '', { ...ses('passed=1'), sessionOpen: 'three' })).ok === true);
   const o = await stopped('https://x.test/sitecheck/o.bin');
   const other = (n) => ({ session: true, headers: { Cookie: 'no=1', Cookies: [{ host: 'ads.test', cookie: `n=${n}` }] } });
@@ -279,7 +372,7 @@ async function main() {
     check(`${code} is never retried by itself`, !new RegExp(`"${code}"`).test(read(KT + 'AutoRetryWorker.kt')) && read(KT + 'AutoRetryWorker.kt').includes(code));
     check(`the assistant has plain words for ${code}`, read('utils/assistant/toolRunner.ts').includes(`case '${code}': return '`));
   }
-  check('the options and the snapshot field are typed', /\n  session\?: boolean;/.test(types) && /\n  privateTab\?: boolean;/.test(types) && /\n  sessionWait\?: 'open' \| 'over' \| null;/.test(types));
+  check('the options and the snapshot field are typed', /\n  session\?: boolean;/.test(types) && /\n  sessionTap\?: boolean;/.test(types) && /pub session_tap: bool,/.test(read('native/maglev-core/src/http_dl/driver/options.rs')) && /\n  privateTab\?: boolean;/.test(types) && /\n  sessionWait\?: 'open' \| 'over' \| null;/.test(types));
   const card = read(KT + 'share/QuickShareAdd.kt');
   check('the share card reads a check as it read the refusal', /"LINK_REFUSED", "SITE_CHECK" -> Answer\.Forbidden/.test(card));
   check('and marks a link shared while private browsing holds the sign-in back', /EngineHost\.addDownload\(url, login \+ heldMark\(c\) \+ mapOf\(/.test(card) && /fun heldMark\(c: Context\)[^=]*=\s+if \(LinkSignIn\.heldBack\(c\)\) mapOf\("privateTab" to true\) else emptyMap\(\)/.test(card));
@@ -291,17 +384,21 @@ async function main() {
   console.log('wiring');
   const br = read('app/browser.tsx');
   const hook = read('components/browser/useSessionHandOff.ts');
-  check('asks its own link: an empty url with session, the open it came from and the headers, nothing else', /refreshDownloadUrl\(downloadId, '', \{ session: true, sessionOpen: openId, headers \}\)/.test(hook));
+  check('asks its own link: an empty url with session, the open it came from, a tap and the headers, nothing else', /refreshDownloadUrl\(downloadId, '', \{ session: true, sessionOpen: openId, \.\.\.\(tapped \? \{ sessionTap: true \} : \{\}\), headers \}\)/.test(hook));
+  check('with the session the tab has now: the cookies of the page it shows too', /also: \[page\?\.url\]/.test(hook));
   const strip = read('components/browser/SessionBar.tsx');
   check('with private browsing on, the strip says the tab is a normal one whatever it was opened for', /privateOn && page\.phase === 'waiting' \?[^:]*signInCopy\.tabNotPrivate/.test(strip));
-  check('the strip says what helps when nothing starts by itself', /page\.phase === 'waiting' \?[^:]*sessionCopy\.stuck/.test(strip) && sessionCopy.stuck.length < 90 && /open the page again/i.test(sessionCopy.stuck) && /tap the file/i.test(sessionCopy.stuck));
+  check('the strip has the button while the download waits and after the last no, and only then', sessionCopy.tryAgain === 'Try the download again' && /const waits = page\.phase === 'waiting' \|\| page\.phase === 'over';/.test(strip) && /\{waits \? \(\s*<Button\s+label=\{sessionCopy\.tryAgain\}\s+icon="retry"\s+variant="secondary"\s+fullWidth\s+loading=\{page\.tap === 'asking'\}/.test(strip));
+  check('its words are true in every case: no line beside the button, and a page opened to find the file never says to sign in', !('stuck' in sessionCopy) && /page\.why === 'find'\) return sessionCopy\.stripOver/.test(strip));
+  check('too soon: it says how long, in words', sessionCopy.stripWait(1) === "The site can't answer yet. Try again in 1 second." && sessionCopy.stripWait(24).endsWith('in 24 seconds.') && sessionCopy.stripWait(91).endsWith('in 2 minutes.') && sessionCopy.stripWait(600).endsWith('in 10 minutes.') && /sessionCopy\.stripWait\(/.test(strip));
   check('and after the last no what still helps there', /'over'\) return sessionCopy\.stripOver/.test(strip) && /Tap the file/.test(sessionCopy.stripOver) && !/open the page/i.test(sessionCopy.stripOver));
   const tabs = read('components/browser/useTabs.ts');
-  check('ads, pop-ups and other sites\' cookies are let through for a check or a sign-in only', /adBlock=\{prefs\.adBlock && !isOpenedUp\(t\.id\)\}/.test(br) && /blockThirdPartyCookies=\{prefs\.blockThirdPartyCookies && !isOpenedUp\(t\.id\)\}/.test(br)
+  check('ads, pop-ups and other sites\' cookies are let through where a sign-in can be, and no longer once the site only refuses', /adBlock=\{prefs\.adBlock && !isOpenedUp\(t\.id\)\}/.test(br) && /blockThirdPartyCookies=\{prefs\.blockThirdPartyCookies && !isOpenedUp\(t\.id\)\}/.test(br)
     && /e\.gesture && isOpenedUp\(id\)\) \{\s+const r = tabs\.openFromTab/.test(br) && /e\.kind === 'window' && e\.gesture && isOpenedUp\(id\)/.test(br)
-    && /openSession\(sessionId, hostOf\(t\.url\), t\.url, params\.why === 'check' \|\| params\.why === 'signin'\)/.test(br) && /return !!t && !t\.asSet;/.test(tabs));
+    && /openSession\(sessionId, hostOf\(t\.url\), t\.url, opensUp\(params\.why\)\)/.test(br) && /return !!t && !t\.asSet;/.test(tabs)
+    && /if \(!opensUp\(sessionWhy\(d\)\)\) keepOwnSettings\(d\.id\)/.test(hook) && /function keepOwnSettings\(download: string\)[\s\S]{0,300}t\.download === download && !t\.asSet[\s\S]{0,120}asSet: true/.test(tabs));
   check('the tab stays a normal one either way', /privateMode=\{prefs\.privateBrowsing && !signInForTab\(t\.id\)\}/.test(br));
-  check('no timers', !/setTimeout|setInterval/.test(hook + read('utils/browser/sessionHandOff.ts')));
+  check('no timers but the one look after a busy site', !/setTimeout|setInterval/.test(read('utils/browser/sessionHandOff.ts')) && !/setInterval/.test(hook) && (hook.match(/setTimeout/g) ?? []).length === 1 && /later: \(ms, look\) => \{\s+const t = setTimeout\(look, ms\);\s+return \(\) => clearTimeout\(t\);/.test(hook));
   check('a finished load in a tab is looked at', /if \(e\.loading === false && e\.url && !e\.loadFailed\) session\.looked\(id, e\.documentId\)/.test(br));
   check('and a download that starts in it', /onDownloadRequest: \(id, e\) => \{[\s\S]{0,200}session\.looked\(id\)/.test(br));
   check('the tab is a normal one', /function openSession[\s\S]{0,900}private: false/.test(read('components/browser/useTabs.ts')));
