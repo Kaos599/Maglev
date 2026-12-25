@@ -38,6 +38,8 @@ const SITE_DONE = /^https?:\/\/[^\s/?#"'<>]+[/?]/i;
 const NEXT_VALUE = /^[^?]*?&[a-z0-9_.*[\]%-]+=/i;
 const FIRST_VALUE = /[^?]\?[a-z0-9_.*[\]%-]+=/i;
 const DISPOSITION = /[?&][^?&="<>]*=(?:attachment|inline)(?:;|%3B)/gi;
+/** The space before the name is already escaped, so whoever wrote the link escaped the name too: a raw space after it ends the link. */
+const ESCAPED_NAME = /(?:;|%3B)(?:%20|\+)+filename\*?(?:=|%3D)[^&]*$/i;
 const FILE_END = new RegExp(`\\.(?:${NAME_ENDINGS.join('|')})$`, 'i');
 /** Words looked at past a space. A file name with more words than this is not told apart from a sentence. */
 const MAX_WORDS = 12;
@@ -67,8 +69,9 @@ function linkStart(word: string): number {
   return at;
 }
 
-/** How many of `words` go on with a content disposition at the end of a link. */
-function goesOnWithName(link: string, words: readonly string[]): number {
+/** How many of `words` go on with a content disposition at the end of a link. `written` is the link before anything was joined. */
+function goesOnWithName(link: string, written: string, words: readonly string[]): number {
+  if (ESCAPED_NAME.test(written)) return 0;
   const start = [...link.matchAll(DISPOSITION)].pop()?.index ?? -1;
   if (start < 0 || words.length === 0 || link.includes('#') || !link.slice(0, start + 1).includes('?') || /["<>]/.test(link.slice(0, start))) return 0;
   const value = link.slice(start + 1);
@@ -133,7 +136,7 @@ export function joinLinks(text: string, typed = false): string {
         k++;
       }
       const whole = (shut && open !== '<') || (typed && i === 0 && start === 0 && k === words.length);
-      const take = goesOnWithName(link, ahead) || (whole && goesOnWithQuery(link, ahead) ? ahead.length : 0);
+      const take = goesOnWithName(link, cut(first), ahead) || (whole && goesOnWithQuery(link, ahead) ? ahead.length : 0);
       if (take === 0) break;
       for (let j = last + 1; j <= last + take; j++) {
         const w = cut(words[j]);

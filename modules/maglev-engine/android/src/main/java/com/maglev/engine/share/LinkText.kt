@@ -42,6 +42,8 @@ object LinkText {
     private val STARTS_NAME = Regex("^filename\\*?(?:=|%3D)", I)
     private val OPEN_NAME = Regex("filename\\*?(?:=|%3D)[^\"]*$", I)
     private val HAS_PATH = Regex("^https?://[^/?#]+/[^?#]", I)
+    /** The space before the name is already escaped, so whoever wrote the link escaped the name too: a raw space after it ends the link. */
+    private val ESCAPED_NAME = Regex("(?:;|%3B)(?:%20|\\+)+filename\\*?(?:=|%3D)[^&]*$", I)
     private val FILE_END = Regex("\\.(?:" + NAME_ENDINGS.joinToString("|") + ")$", I)
     private val ENDS_LINK = Regex("[\"<>]")
     private val ENDS_PART = Regex("(?:;|%3B)$", I)
@@ -74,7 +76,9 @@ object LinkText {
         return at
     }
 
-    private fun goesOnWithName(link: String, words: List<String>): Int {
+    /** [written] is the link before anything was joined. */
+    private fun goesOnWithName(link: String, written: String, words: List<String>): Int {
+        if (ESCAPED_NAME.containsMatchIn(written)) return 0
         val start = DISPOSITION.findAll(link).lastOrNull()?.range?.first ?: return 0
         if (words.isEmpty() || link.contains('#') || !link.substring(0, start + 1).contains('?') || ENDS_LINK.containsMatchIn(link.substring(0, start))) return 0
         val value = link.substring(start + 1)
@@ -141,7 +145,7 @@ object LinkText {
                     shut = cut(words[k]) != words[k]
                     k++
                 }
-                var take = goesOnWithName(link, ahead)
+                var take = goesOnWithName(link, cut(first), ahead)
                 if (take == 0 && shut && closer != ">" && goesOnWithQuery(link, ahead)) take = ahead.size
                 if (take == 0) break
                 for (j in last + 1..last + take) {

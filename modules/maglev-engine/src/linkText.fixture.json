@@ -79,6 +79,10 @@
     {"label":"a link in quotes","text":"\"https://x.test/find?q=two words&page=2\" thanks","out":"\"https://x.test/find?q=two%20words&page=2\" thanks"},
     {"label":"a sentence in quotes","text":"\"https://x.test/story great read\"","out":"\"https://x.test/story great read\""},
     {"label":"a link in angle brackets","text":"<https://x.test/find?q=two words&page=2>","out":"<https://x.test/find?q=two words&page=2>"},
+    {"label":"an escaped link with its name in quotes, then the file name","text":"https://s3.test/k?sig=a&rscd=attachment%3B%20filename%3D%22report.pdf%22 report.pdf","out":"https://s3.test/k?sig=a&rscd=attachment%3B%20filename%3D%22report.pdf%22 report.pdf"},
+    {"label":"an escaped link with its name in quotes, then a sentence","text":"https://s3.test/k?sig=a&rscd=attachment%3B%20filename%3D%22report.pdf%22 - here is the report.pdf you asked for","out":"https://s3.test/k?sig=a&rscd=attachment%3B%20filename%3D%22report.pdf%22 - here is the report.pdf you asked for"},
+    {"label":"a link with only its spaces and quotes escaped, then a file name","text":"https://s3.test/k?sig=a&rscd=attachment;%20filename=%22a.zip%22 report.pdf","out":"https://s3.test/k?sig=a&rscd=attachment;%20filename=%22a.zip%22 report.pdf"},
+    {"label":"an escaped link with an ending the list does not have, then words","text":"https://s3.test/k?sig=a&rscd=attachment%3B%20filename%3Dmodel.blend and notes.pdf","out":"https://s3.test/k?sig=a&rscd=attachment%3B%20filename%3Dmodel.blend and notes.pdf"},
     {"label":"no link","text":"hello & world=1","out":"hello & world=1"},
     {"label":"nothing","text":"","out":""}
   ],
