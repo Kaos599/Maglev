@@ -125,7 +125,7 @@ object VideoNotices {
     /**
      * The queue's result. Everything in: "Added all 8 links." on Finished, silent, gone after 10 s, under the one shared
      * [ID_ADDED]. Something to fix: "Added 22 of 24. 2 couldn't be downloaded." on Needs you with Show details, until
-     * handled. While Transfers is on screen the confirmation is not posted (the toast says it), and the progress goes.
+     * handled. A list its site stopped says so and why under it. While Transfers is on screen the confirmation is not posted (the toast says it), and the progress goes.
      */
     fun queueEnded(c: Context, q: JSONObject) {
         val id = q.optString("id")
@@ -152,7 +152,10 @@ object VideoNotices {
             .setCategory(if (allAdded) NotificationCompat.CATEGORY_STATUS else NotificationCompat.CATEGORY_ERROR)
             .setContentIntent(open(c, queueRoute(id), nid))
             .addAction(0, "Show details", open(c, queueRoute(id), nid + 1))
-        if (counts.omittedVideos > 0) b.setStyle(NotificationCompat.BigTextStyle().bigText(result))
+        val stopped = QueueText.stoppedLine(q)
+        if (stopped != null) b.setContentText(stopped)
+        val long = listOfNotNull(result.takeIf { counts.omittedVideos > 0 }, stopped)
+        if (long.isNotEmpty()) b.setStyle(NotificationCompat.BigTextStyle().bigText(long.joinToString("\n")))
         // A confirmation is not work: it goes by itself, quietly, and a later batch's takes its place.
         if (allAdded) b.setSilent(true).setTimeoutAfter(ADDED_TIMEOUT_MS)
         post(c, nid, b.build())
@@ -240,6 +243,27 @@ object QueueText {
     }
 
     /**
+     * Why a list stopped itself, in the words its screen and Transfers use (`listStoppedLine`), so the entries the result
+     * leaves out are explained. Null for a list that didn't, and for a batch, whose sites stop one by one.
+     */
+    fun stoppedLine(q: JSONObject): String? {
+        val by = q.optString("listStoppedBy")
+        if (by.isEmpty() || q.optBoolean("batch")) return null
+        val site = q.optString("listStoppedSite").ifEmpty { null }
+        val why = when (by) {
+            "SIGN_IN_MISSING" -> site?.let { "Maglev isn't signed in to $site." }
+            "SITE_RATE_LIMITED" ->
+                if (site != null && site != "youtube.com") "$site is limiting your account or connection for now."
+                else "YouTube is limiting your account for up to an hour."
+            "SIGN_IN_PRIVATE" -> "Private browsing is on."
+            "SIGN_IN_FILE_UNREADABLE" -> "Import your cookies file again."
+            "SIGN_IN_BROWSER_UNSUPPORTED" -> "Maglev's browser can't share its sign-in on this phone."
+            else -> null
+        }
+        return if (why == null) "The list stopped" else "The list stopped. $why"
+    }
+
+    /**
      * A playlist says what it added apart from what was already in Maglev, so adding the same list again never reads as
      * new downloads ("Added 0 of 11. 11 already in Maglev."). A batch keeps its own words, where both count as added.
      */
@@ -257,14 +281,16 @@ object QueueText {
         return when {
             state == "full" -> "Storage full. Added ${n.added} of ${n.total}.$alreadyLine"
             state == "stopped" -> "Stopped. Added ${n.added} of ${n.total}.$alreadyLine"
-            // Nothing failed, but the list stopped before the end: only how far it got.
-            n.notAdded == 0 && n.unreached > 0 -> "Added ${n.added + if (batch) n.already else 0} of ${n.total}.$alreadyLine"
-            batch -> if (n.notAdded == 0) {
+            // A batch can't go on with the links a site stopped, so they count as not added.
+            batch -> if (n.notAdded + n.unreached == 0) {
                 if (n.total == 1) "Added 1 link." else "Added all ${n.total} links."
             } else {
-                val couldnt = if (n.notAdded == 1) "1 couldn't be added." else "${n.notAdded} couldn't be added."
+                val left = n.notAdded + n.unreached
+                val couldnt = if (left == 1) "1 couldn't be added." else "$left couldn't be added."
                 "Added ${n.added + n.already} of ${n.total}. $couldnt"
             }
+            // Nothing failed, but the list stopped before the end: only how far it got.
+            n.notAdded == 0 && n.unreached > 0 -> "Added ${n.added} of ${n.total}.$alreadyLine"
             n.already > 0 -> {
                 val couldnt = if (n.notAdded == 0) "" else " ${n.notAdded} couldn't be downloaded."
                 "Added ${n.added} of ${n.total}.$alreadyLine$couldnt"
