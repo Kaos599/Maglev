@@ -7733,14 +7733,15 @@ def add_list(run, url):
 
 
 def update_now(run):
-    """Taps Update now, at the end of the page, and waits until the button can be tapped again."""
+    """Taps Update now, at the end of the page, and goes on once the button can be tapped again. A list that fails puts a
+    message at the top of the page, which pushes the button below the edge, so it is scrolled to and not only waited for."""
     p, button = run.phone, re.compile('^Update now$')
     lists_page(p)
     swipes(p, 10, down=True)
     p.scroll_to(button, PKG, 120)
     p.tap(button)
     time.sleep(1)
-    p.see(button, 120)
+    p.scroll_to(button, PKG, 120)
 
 
 def own_list(run):
