@@ -1763,7 +1763,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     if (listNamed) {
       update = async () => ({ ok: true, status: 'failed', failure: 'blocked' });
       listButtons().primary.onPress();
-      check('Update now on Choose videos stops a read still on its way and shows that it works', stoppedReads === 1 && list.phase === 'reading');
+      check('Update now on Choose videos stops a read still on its way and shows that it works', stoppedReads === 1 && list.phase === 'updating');
       await settle();
       check('a failed update on Choose videos says why and keeps the button', list.phase === 'error' && list.error === copy.videoSitesCopy.notices.blocked &&
         listButtons().primary.label === copy.videoSitesCopy.add.updateNow && !listReads.length && !timers.size);
@@ -1788,6 +1788,54 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       list.phase = 'error';
       listButtons().secondary.onPress();
       check('Back on that card closes Choose videos', wentBack === 1);
+    }
+
+    // While the update runs, each screen with that button says so. Afterwards it says again that it reads.
+    const spoken = (source, from, to, scope) => {
+      const at = source.indexOf(from);
+      const js = ts.transpileModule('function renderReading() { const { phase } = state; ' + source.slice(at, source.indexOf(to, at)) + '}\nrenderReading', {
+        compilerOptions: { target: ts.ScriptTarget.ES2020, jsx: ts.JsxEmit.React },
+      }).outputText;
+      return (phase) => {
+        const state = { phase }, live = [];
+        const walk = (node) => {
+          if (Array.isArray(node)) node.forEach(walk);
+          else if (node?.props?.accessibilityLiveRegion === 'polite') live.push(node.children.flat().join(''));
+          else if (node?.children) walk(node.children);
+        };
+        walk(require('node:vm').runInNewContext(js, {
+          ...copy, state, styles: {}, close() {}, onClose() {}, Screen: 'Screen', View: 'View', Text: 'Text', ProgressBar: 'ProgressBar', Button: 'Button',
+          React: { createElement: (type, props, ...children) => ({ type, props, children }) }, ...scope,
+        })());
+        return live.join('|');
+      };
+    };
+    const reads = 'reads it';
+    const says = {
+      'Download options': spoken(optionsSrc, '  // ---------- Reading ----------', '  // ---------- Error ----------', { url: 'u', fresh: true, errorCode: null, raw: null, C: { readingFor: () => reads } }),
+      'Choose videos': spoken(chooseSource, "  if (phase === 'updating' || phase === 'reading')", "  if (phase === 'error' && errorCode && isSignInCode", { C: { reading: reads } }),
+      'Add a link': spoken(addReader, '  // ---------- Reading a video page ----------', '  // ---------- Probing ----------', { peek: null, pageRead: false }),
+    };
+    for (const [screen, say] of Object.entries(says)) {
+      check(`${screen} says that video support is updating, and TalkBack reads it`, say('updating') === 'Updating video support…');
+      check(`${screen} says that it reads once the update is over`, say('reading') === (screen === 'Add a link' ? 'Reading the video…' : reads));
+    }
+    for (const [screen, source, name] of [['Download options', optionsSrc, 'updateReader'], ['Choose videos', chooseSource, 'updateReader'], ['Add a link', addReader, 'updateReaderAndRetry']]) {
+      const at = source.indexOf(`  const ${name} = useCallback(`);
+      const js = ts.transpileModule(source.slice(at, source.indexOf('  }, [', at)) + `  }, []);\n${name}`, { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
+      const steps = [];
+      let answer;
+      const run = require('node:vm').runInNewContext(js, {
+        ...copy, Promise, useCallback: (fn) => fn, token: { current: 0 }, limitTimer: { current: null }, modeRef: {}, urlRef: {}, cancelRead() {}, stopRead() {}, dropLimit() {},
+        maglevEngine: { videoSitesUpdate: () => new Promise((resolve) => { answer = resolve; }) }, readerWait: (call) => call(),
+        setTimeout: () => 0, clearTimeout() {}, setPhase: (p) => steps.push(p), startRead: () => steps.push('read'), read: () => steps.push('read'), submit: () => steps.push('read'),
+      });
+      const running = run();
+      await settle();
+      const during = steps.join();
+      answer({ ok: true, status: 'updated' });
+      await running;
+      check(`${screen} is updating until the update is over, then reads again`, during === 'updating' && steps.join() === 'updating,reading,read');
     }
 
     // Run the actual two Add callbacks and the error card they select. Supply only the screen and bridge edges.

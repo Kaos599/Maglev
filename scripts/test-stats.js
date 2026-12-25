@@ -93,7 +93,7 @@ async function main() {
   {
     const picker = require('fs').readFileSync(require('path').join(__dirname, '../app/choose-videos.tsx'), 'utf8');
     const start = picker.indexOf('const start = async () =>');
-    const submit = picker.slice(start, picker.indexOf("if (phase === 'reading')", start));
+    const submit = picker.slice(start, picker.indexOf("if (phase === 'updating' || phase === 'reading')", start));
     const { rememberSnapshots, deriveStats } = await import('../utils/stats/derive.ts');
     const { newsHistory } = await import('../utils/news.ts');
     const { privateReadMode } = await import('../utils/signIn.ts');

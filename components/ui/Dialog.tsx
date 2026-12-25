@@ -103,7 +103,7 @@ function DialogContent({
   const m = useMotion();
   useOverlayTracking(visible, 'dialog', testID);
   // A tall dialog (large font on a small phone) scrolls inside itself; the hero stays on top.
-  const { height: windowHeight } = useWindowDimensions();
+  const { height: windowHeight, fontScale } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   // Android does not resize the window for the keyboard. Without this it covers the buttons of a dialog with text fields.
   const keyboard = useKeyboardPad();
@@ -111,8 +111,9 @@ function DialogContent({
     ? dialogMaxHeight(windowHeight - keyboard.inset, insets.top, 0, spacing.lg, 0)
     : dialogMaxHeight(windowHeight, insets.top, insets.bottom, spacing.lg);
 
-  // The buttons stay under the text instead of scrolling away with it, unless there is too little height for both.
-  const pinned = windowHeight >= MIN_PINNED_HEIGHT && maxHeight >= DIALOG_MIN_HEIGHT;
+  // The buttons stay under the text instead of scrolling away with it, unless there is too little height for both. Large
+  // text makes the buttons taller, so it takes that much more height.
+  const pinned = windowHeight >= MIN_PINNED_HEIGHT && maxHeight >= DIALOG_MIN_HEIGHT * Math.max(1, fontScale);
   const buttons = actions ? <View style={styles.actions}>{actions}</View> : null;
 
   const progress = useSharedValue(0);
