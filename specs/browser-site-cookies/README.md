@@ -67,8 +67,9 @@ stateDiagram-v2
 ## What the model leaves out
 
 - Form posts and a page's own history.back() are here (`PageMoves`), but only the first two rules' settled half covers them: WebView asks nobody before they begin, so the switch moves at the page start.
-- While the tab leaves a blocked page for an allowed site, that page's own last requests can carry cookies from other sites too. The switch is per tab, so the choice is this short time or a player that fails on its first load. The limit bounds it, and the guide and the settings reference say so.
+- While the tab leaves a blocked page for an allowed site, that page's own last requests can carry cookies from other sites too. The switch is per tab, so the choice is this short time or a player that fails on its first load. The limit bounds it, and the guide and the settings reference say so. They also name the form sent from an allowed page to a blocked site, whose page starts with the switch still open.
 - Two navigations in a row to the same address. The end of the first can be taken for the end of the second. The switch then follows the page still in the tab until the new page starts.
+- Older WebViews that report a page start before the server answers. When that server then sends the tab to an address Maglev refuses, `SiteCookies` takes the site that never came for the page shown. The page that stayed keeps that site's rule, without the ten second limit, until the next navigation.
 - Which hosts belong to a site. That is the rule "Blocking on this site" uses, the host without "www." and everything under it, with one difference: a host whose subdomains belong to different people (`tumblr.com`, `github.io`) covers only itself.
 - Private tabs. Each has a list of its own, in memory only, and the same machine runs on it.
 - Sign-in tabs and "Block cookies from other sites" turned off: every site's cookies are allowed there, so the list has no effect.

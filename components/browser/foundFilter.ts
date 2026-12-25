@@ -276,7 +276,10 @@ function documentOf(url: string): string {
   return i < 0 ? url : url.slice(0, i);
 }
 
-/** Match FoundClassifier.navigationAddress without changing the path, query or user information. */
+/**
+ * Matches FoundClassifier.navigationAddress for addresses WebView reports, which are ASCII already. That one also turns
+ * the other letters of a typed address into ASCII; this one leaves them.
+ */
 export function navigationAddress(url: string): string {
   const m = /^(https?):\/\/([^/?#]+)([^?#]*)(\?[^#]*)?/i.exec(url);
   if (!m) return documentOf(url);

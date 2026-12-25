@@ -86,7 +86,9 @@ object FoundClassifier {
 
     /**
      * WebView can rewrite the authority. Navigation still needs the exact path and query. A typed address can hold
-     * letters outside ASCII; it is written the way WebView reports it, or the two would never match.
+     * letters outside ASCII; it is written close to the way WebView reports it, or the two would never match. Two cases still
+     * don't: ASCII that WebView rewrites itself (`/a/../b.zip`, a `{` in the path), and a host whose letters the newer
+     * rules for names keep (WebView goes to `xn--strae-oqa.example` for `straße.example`, [IDN] makes it `strasse.example`).
      */
     internal fun navigationAddress(url: String): String =
         address(url, navigation = true) ?: url.substringBefore('#')
