@@ -84,13 +84,13 @@ function extensionOf(segment: string): string {
   return dot < 0 ? '' : segment.slice(dot + 1).toLowerCase();
 }
 
-/** The first link that names a .torrent, up to that name or, when a query follows it, whole. One pass over the text. */
+/** The first link that names a .torrent: whole when a query follows the name or the link's file is that torrent, else up to the name. One pass over the text. */
 function torrentLink(text: string): string | null {
   for (const [link] of text.matchAll(/https?:\/\/[^\s"'<>]+/gi)) {
     const at = [...link.matchAll(/\.torrent/gi)].pop()?.index ?? -1;
     if (at <= link.indexOf('//') + 2) continue;
     const end = at + '.torrent'.length;
-    return '?&#'.includes(link[end] ?? ' ') ? link : link.slice(0, end);
+    return '?&#'.includes(link[end] ?? ' ') || /\.torrent$/i.test(linkAttachment(link)?.name ?? '') ? link : link.slice(0, end);
   }
   return null;
 }

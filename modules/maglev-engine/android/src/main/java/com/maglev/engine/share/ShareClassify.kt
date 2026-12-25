@@ -78,14 +78,15 @@ object ShareClassify {
         return if (dot < 0) "" else segment.substring(dot + 1).lowercase()
     }
 
-    /** The first link that names a .torrent, up to that name or, when a query follows it, whole. One pass over the text. */
+    /** The first link that names a .torrent: whole when a query follows the name or the link's file is that torrent, else up to the name. One pass over the text. */
     private fun torrentLink(text: String): String? {
         for (m in WEB_URL.findAll(text)) {
             val link = m.value
             val at = TORRENT_NAME.findAll(link).lastOrNull()?.range?.first ?: continue
             if (at <= link.indexOf("//") + 2) continue
             val end = at + ".torrent".length
-            return if (end < link.length && link[end] in "?&#") link else link.substring(0, end)
+            val whole = (end < link.length && link[end] in "?&#") || LinkText.attachment(link)?.name?.endsWith(".torrent", ignoreCase = true) == true
+            return if (whole) link else link.substring(0, end)
         }
         return null
     }

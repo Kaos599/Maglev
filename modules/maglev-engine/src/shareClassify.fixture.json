@@ -33,6 +33,7 @@
   { "label": "a file name that is not UTF-8 keeps its escape", "text": "https://x.example/caf%E9.apk", "mime": null, "kind": "file_link", "source": "https://x.example/caf%E9.apk", "name": "caf%E9.apk", "infoHash": null },
   { "label": "a link and a file name after it", "text": "https://gofile.io/d/AbC123 Show.S01E01.mkv", "mime": null, "kind": "web_page", "source": "https://gofile.io/d/AbC123", "name": null, "infoHash": null },
   { "label": "signed torrent link keeps what follows the name", "text": "https://x.example/get/1?rscd=attachment; filename=My Linux.torrent&sig=abc", "mime": null, "kind": "torrent_file", "source": "https://x.example/get/1?rscd=attachment;%20filename=My%20Linux.torrent&sig=abc", "name": "My Linux", "infoHash": null },
+  { "label": "signed torrent link with its name in quotes keeps what follows", "text": "https://x.example/get/1?rscd=attachment; filename=\"My Linux.torrent\"&sig=abc", "mime": null, "kind": "torrent_file", "source": "https://x.example/get/1?rscd=attachment;%20filename=%22My%20Linux.torrent%22&sig=abc", "name": "My Linux", "infoHash": null },
   { "label": "signed link that shows its file in the page", "text": "https://x.example/get/1?rscd=inline%3B%20filename%3Da.pdf", "mime": null, "kind": "web_page", "source": "https://x.example/get/1?rscd=inline%3B%20filename%3Da.pdf", "name": null, "infoHash": null },
   { "label": "question about a site", "text": "https://example.org is this site down", "mime": "text/plain", "kind": "web_page", "source": "https://example.org", "name": null, "infoHash": null }
 ]
