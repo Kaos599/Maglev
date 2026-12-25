@@ -491,8 +491,8 @@ object CosmeticScripts {
       if (!doc || watched.has(doc)) return;
       if (frame.hasAttribute('sandbox') && !frame.sandbox.contains('allow-scripts')) mute = true;
       if (frame.hasAttribute('srcdoc') && !mute) return;
-      // document.open() gives the frame the address of the page that called it.
-      if (/^about:/i.test(doc.URL) || doc.URL === document.URL) watch(doc, mute);
+      // document.open() gives the frame the address of the page that called it, without the part from # on.
+      if (/^about:/i.test(doc.URL) || doc.URL.split('#')[0] === document.URL.split('#')[0]) watch(doc, mute);
     }
     function watch(doc, mute) {
       watched.add(doc);
