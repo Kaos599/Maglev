@@ -320,12 +320,15 @@ export function FoundTray({ visible, tab, items, playingIds = NONE_PLAYING, refu
   const shownCount = list.shown.length;
   const total = list.base.length;
   const smallShown = list.smallListed.size;
-  // The search box takes the place of the title and its count.
+  // The search box takes the place of the title and its count. A page that goes on adding files the search does not match
+  // changes only the total, which is not worth saying again.
+  const totalNow = useRef(total);
+  totalNow.current = total;
   useEffect(() => {
     if (!visible || !searching || !filters.query || !list.reader) return;
-    const t = setTimeout(() => AccessibilityInfo.announceForAccessibility(foundTray.countOf(shownCount, total)), SEARCH_SAID_MS);
+    const t = setTimeout(() => AccessibilityInfo.announceForAccessibility(foundTray.countOf(shownCount, totalNow.current)), SEARCH_SAID_MS);
     return () => clearTimeout(t);
-  }, [visible, searching, filters.query, list.reader, shownCount, total]);
+  }, [visible, searching, filters.query, list.reader, shownCount]);
   const subtitle = !some || testing ? undefined
     : selecting ? selectedText(pickedItems, pickedHidden.length, list.sizeOf)
     : list.checking ? foundTray.checkingSizes(shownCount, total)

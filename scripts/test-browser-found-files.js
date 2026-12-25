@@ -1712,7 +1712,8 @@ async function main() {
     const stream = (chunks) => ({ body: { getReader() { let i = 0; return { read: async () => (i < chunks.length ? { done: false, value: chunks[i++] } : { done: true }), cancel: async () => { i = chunks.length; } }; } } });
     const traySrc = read('components/browser/FoundTray.tsx');
     const batchSrc = read('components/browser/BatchSheet.tsx');
-    check('a search says how many files match once typing pauses', /if \(!visible \|\| !searching \|\| !filters\.query \|\| !list\.reader\) return;[\s\S]{0,160}announceForAccessibility\(foundTray\.countOf\(shownCount, total\)\)/.test(traySrc));
+    check('a search says how many files match once typing pauses', /if \(!visible \|\| !searching \|\| !filters\.query \|\| !list\.reader\) return;[\s\S]{0,160}announceForAccessibility\(foundTray\.countOf\(shownCount, totalNow\.current\)\)/.test(traySrc));
+    check('a file the page adds that the search does not match is not spoken', /\[visible, searching, filters\.query, list\.reader, shownCount\]\);/.test(traySrc));
     check('Done renaming hands focus to the row it was on', (batchSrc.match(/doneRenaming\(item\.id\)/g) ?? []).length === 2 && /returnFocusTo\(/.test(batchSrc) && /pressableRef=\{/.test(batchSrc));
     check('a moved size thumb is read once', !/styles\.readout\}[^>]*accessibilityLiveRegion/.test(read('components/browser/FoundFilterSheet.tsx')));
     check('a body under the cap is read whole', (await t.readCappedBody(stream([enc([100, 1]), enc([2, 3])]), 8)).length === 4);
