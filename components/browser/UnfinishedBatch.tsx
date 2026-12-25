@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { AppState } from 'react-native';
-import { router } from 'expo-router';
+import { useRouter } from 'expo-router';
 import { maglevEngine, sanitizeFileName, type FoundItem } from 'maglev-engine';
 import { useEngineActions, useEngineNotice } from '../../context/EngineContext';
 import { foundTray, notices, quickShareCopy } from '../../constants/copy';
@@ -35,6 +35,7 @@ interface Part {
 export function UnfinishedBatch() {
   const { showNotice, probeUrl, startDownload } = useEngineActions();
   const { notice } = useEngineNotice();
+  const router = useRouter();
   const covered = useSyncExternalStore(onOverlaysChanged, overlayUp);
   const active = useSyncExternalStore(onAppState, inFront);
   const [left, setLeft] = useState<readonly SavedBatch[]>([]);
