@@ -44,7 +44,7 @@ stateDiagram-v2
 |---|---|---|
 | `PasswordShown.cfg` | Every window with a password tells about its own focus. A saved password that arrives without the focus waits for it, two seconds at most. | All rules hold. |
 | `MainWindowOnly.cfg` | Only the main window told about its focus. | `ShownOnlyInFront` breaks: in the small sign-in box you open the eye and then the recent apps, and the password stays readable in the card. |
-| `ShowsAtOnce.cfg` | Whatever happened to the focus while a password was on its way was taken for the unlock. | `ShownOnlyInFront` breaks: you unlock and open the recent apps at once, and the password appears in the card. |
+| `ShowsAtOnce.cfg` | Whatever happened to the focus while a password was on its way was taken for the unlock. | `ShownOnlyInFront` breaks: a password that arrives while the unlock is still closing is shown before Maglev is in front, so opening the recent apps at once can put it in the card. |
 | `UnlockIsLeave.cfg` | A lost focus always ended the question. | `UnlockLosesNothing` breaks: you tap Show, the unlock opens, and what it brings is dropped. |
 
 ## Actions and the code they stand for

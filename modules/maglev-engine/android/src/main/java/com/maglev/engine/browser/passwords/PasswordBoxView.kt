@@ -2,6 +2,8 @@ package com.maglev.engine.browser.passwords
 
 import android.content.Context
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.view.View
 import android.view.ViewStructure
 import android.view.WindowManager
@@ -97,7 +99,8 @@ class PasswordBoxView(context: Context, appContext: AppContext) : ExpoView(conte
             secureViews[root] = left
         } else {
             secureViews.remove(root)
-            setSecure(root, false)
+            // The dots are drawn a frame after this. Until then a recording would still see the password.
+            later.postDelayed({ if (secureViews[root] == null) setSecure(root, false) }, DOTS_DRAWN_MS)
         }
     }
 
@@ -138,5 +141,9 @@ class PasswordBoxView(context: Context, appContext: AppContext) : ExpoView(conte
     private companion object {
         /** How many views keep each window secure. Main thread only. */
         val secureViews = WeakHashMap<View, Int>()
+
+        val later = Handler(Looper.getMainLooper())
+
+        const val DOTS_DRAWN_MS = 100L
     }
 }

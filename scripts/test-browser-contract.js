@@ -777,6 +777,12 @@ check('a password box tells about the focus of its own window, since a dialog ha
   assert(/window\.decorView === root[\s\S]*root\.layoutParams as\? WindowManager\.LayoutParams[\s\S]*updateViewLayout\(root, params\)/.test(box), 'screenshots of a dialog');
 });
 
+check('screenshots stay blocked until the dots are drawn, and still are if a box asked again meanwhile', () => {
+  const box = stripKotlinComments(read(`${BROWSER}/passwords/PasswordBoxView.kt`));
+  assert(/postDelayed\(\{ if \(secureViews\[root\] == null\) setSecure\(root, false\) \}, DOTS_DRAWN_MS\)/.test(box));
+  assert.equal((box.match(/setSecure\(root, false\)/g) ?? []).length, 1, 'no other way takes the block off at once');
+});
+
 check('the keyboard is asked to learn nothing from a name or password box', () => {
   const box = stripKotlinComments(read(`${BROWSER}/passwords/PasswordBoxView.kt`));
   // Android tells the parents of a box about its focus before it tells the keyboard about the box.
