@@ -2160,8 +2160,11 @@ mod tests {
         Normal,
         /// A closed range that does not start at 0 is answered with the whole file (a server that ignores it).
         Segment200,
-        /// A part that does not start at 0 gets 403, as from a server that refuses a second connection that way.
-        Segment403,
+        /// A part that does not start at 0 gets this status (with any headers after it), as from a server that refuses a
+        /// second connection that way. The requests that follow for anything but a part, so with nothing beside them, get
+        /// these in turn, and are served once the list is over: 206 serves one, 0 hangs up without an answer, any other is
+        /// a status, a 503 with `Retry-After: 3`.
+        ExtraRefused(&'static str, &'static [u16]),
         /// 50 ms between 64 KiB pieces, so a download can be paused while it runs.
         Slow,
         /// Like Slow, but at most this many bodies of closed ranges at once; the rest get 429 + `Retry-After: 1`
@@ -2232,6 +2235,8 @@ mod tests {
         refused_after_silence: std::sync::atomic::AtomicBool,
         /// `LastBusy`, `BusyAfterFirst`: when a part was last refused.
         refused_at: Mutex<Option<Instant>>,
+        /// `ExtraRefused`: range and time of every request after the first refusal that was not for a part.
+        alone: Mutex<Vec<(String, Instant)>>,
     }
 
     struct Admitted(Arc<Stats>);
@@ -2325,10 +2330,31 @@ mod tests {
             sock.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await?;
             return sock.shutdown().await;
         }
-        if mode == Mode::Segment403 && matches!(parsed, Some((a, b, true)) if a > 0 && b > a) {
-            st.refused.fetch_add(1, Ordering::SeqCst);
-            sock.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await?;
-            return sock.shutdown().await;
+        if let Mode::ExtraRefused(extra, alone) = mode {
+            let more_than_a_byte = matches!(parsed, Some((a, b, true)) if b > a);
+            if more_than_a_byte && matches!(parsed, Some((a, _, _)) if a > 0) {
+                st.refused.fetch_add(1, Ordering::SeqCst);
+                let head = format!("HTTP/1.1 {extra}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                sock.write_all(head.as_bytes()).await?;
+                return sock.shutdown().await;
+            }
+            if !more_than_a_byte && st.refused.load(Ordering::SeqCst) > 0 {
+                let nth = {
+                    let mut asked = st.alone.lock();
+                    asked.push((range.clone().unwrap_or_default(), Instant::now()));
+                    asked.len() - 1
+                };
+                match alone.get(nth).copied().unwrap_or(206) {
+                    206 => {}
+                    0 => return Ok(()),
+                    status => {
+                        let wait = if status == 503 { "Retry-After: 3\r\n" } else { "" };
+                        let head = format!("HTTP/1.1 {status} No\r\n{wait}Content-Length: 0\r\nConnection: close\r\n\r\n");
+                        sock.write_all(head.as_bytes()).await?;
+                        return sock.shutdown().await;
+                    }
+                }
+            }
         }
         let busy = match mode {
             Mode::Limit(n) | Mode::LimitFor(n, _) => Some(n),
@@ -2625,7 +2651,7 @@ mod tests {
     async fn a_403_on_a_segment_ends_the_split_when_one_connection_is_served() {
         let dir = tmpdir("segment-403");
         let data = Arc::new(sample(BIG));
-        let (port, stats) = serve(data.clone(), Mode::Segment403).await;
+        let (port, stats) = serve(data.clone(), Mode::ExtraRefused("403 Forbidden", &[])).await;
         let d = manager(&dir);
         d.add(&format!("http://127.0.0.1:{port}/big.bin"), r#"{"segments":4}"#).unwrap();
         wait_for(&d, "finished").await;
@@ -2633,6 +2659,25 @@ mod tests {
         assert!(stats.refused.load(Ordering::SeqCst) >= 1, "no part was refused");
         assert!(d.inner.lock().records.values().all(|r| r.split_off));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The same with a check, whatever status it has: a site that sends one only to a connection too many gives the file
+    /// over one, so nobody has to open its page.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_check_on_an_extra_part_stops_nothing_when_one_connection_is_served() {
+        let one = |status: &'static str| async move {
+            let dir = tmpdir(&format!("extra-check-{}", &status[..3]));
+            let data = Arc::new(sample(BIG));
+            let (port, stats) = serve(data.clone(), Mode::ExtraRefused(status, &[])).await;
+            let d = manager(&dir);
+            d.add(&format!("http://127.0.0.1:{port}/big.bin"), r#"{"segments":4}"#).unwrap();
+            wait_for(&d, "finished").await;
+            assert_eq!(std::fs::read(dir.join("big.bin")).unwrap(), *data, "{status}");
+            assert!(stats.refused.load(Ordering::SeqCst) >= 1, "{status}: no part was refused");
+            assert!(d.inner.lock().records.values().all(|r| r.split_off), "{status}");
+            let _ = std::fs::remove_dir_all(&dir);
+        };
+        tokio::join!(one("503 Service Unavailable\r\ncf-mitigated: challenge"), one("403 Forbidden\r\ncf-mitigated: challenge"));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
