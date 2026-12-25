@@ -104,6 +104,16 @@ async function main() {
   check('a bound torrent survives telemetry conversion and owes only its own card',
     pendingNeedOf([bound], [], '/storage/A/Other') === 8 * GiB &&
     pendingNeedOf([bound], [], '/storage/B/Other') === 0);
+  // The picked folder became a direct one (access to all files was given) while older downloads still wait in staging.
+  const nowDirect = { mode: 'direct', path: '/storage/emulated/0/Torrents' };
+  const stagedFor = (finished, progress) => snapshotToTelemetry(camelizeKeys({
+    output_folder: '/storage/emulated/0/Android/data/app/files/Download/Staging/A', copy_target_path: nowDirect.path, state: finished ? 'SEEDING' : 'DOWNLOADING',
+    finished, copy_pending: finished, included_bytes: 8 * GiB, progress_bytes: progress,
+  }));
+  check('a folder written directly asks for one copy', stagingFactorOf(nowDirect) === 1);
+  check('a staged download that waits for its copy still owes that copy to a direct folder on its drive',
+    pendingNeedOf([stagedFor(true, 8 * GiB)], [], nowDirect.path) === 8 * GiB &&
+    pendingNeedOf([stagedFor(false, 6 * GiB)], [], nowDirect.path) === 10 * GiB);
   const activeCopy = { folder: '/data/Staging', state: 'finished', size: 8 * GiB, downloaded: 8 * GiB,
     copyTargetPath: '/storage/A', copyPending: true, copyProgress: 0.75 };
   for (const change of [{ copyFailed: true }, { copyProgress: NaN }, { copyProgress: 1.1 }, { copyProgress: -1 }]) {
