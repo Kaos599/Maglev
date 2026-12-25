@@ -115,7 +115,7 @@ export function PrivacySheets({ privacy, onClosePrivacy, forget, onCloseForget }
         <View style={styles.actions}>
           <ButtonPair>
             <Button label={C.forget.confirm} variant="dangerFilled" fullWidth disabled={busy} onPress={doForget} />
-            <Button label={C.forget.cancel} variant="ghost" fullWidth onPress={onCloseForget} />
+            <Button label={C.forget.cancel} variant="secondary" fullWidth onPress={onCloseForget} />
           </ButtonPair>
         </View>
       </Sheet>

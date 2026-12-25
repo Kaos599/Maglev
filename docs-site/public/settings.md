@@ -1,8 +1,8 @@
 # Maglev settings reference
 
-_Complete index of all 39 Settings screens and 251 options in Maglev for Android, with plain-English explanations and defaults._
+_Complete index of all 39 Settings screens and 252 options in Maglev for Android, with plain-English explanations and defaults._
 
-Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 251 options across 39 screens.
+Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 252 options across 39 screens.
 
 ## About
 
@@ -133,7 +133,7 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | Ask me | Pop-ups and redirects | Asks with a card before a pop-up opens; this is the default. |
 | Always block | Pop-ups and redirects | Blocks pop-ups and redirects without asking. |
 | Always allow | Pop-ups and redirects | Lets pop-ups open in a new tab without asking. |
-| Sites with their own setting | Pop-ups and redirects | Every site where you set pop-up or redirect rules just for that site. |
+| Sites with their own setting | Pop-ups and redirects | Every site where you set pop-up, redirect or cookie rules just for that site. |
 | Filter lists | Ads | Opens the lists that decide what is blocked, with a switch for each. Open it to turn a list on or off, or to update them. |
 | Blocked pop-ups | Pop-ups and redirects | Lists the pop-ups blocked for each site, where you can unblock them or allow them instead. |
 
@@ -177,10 +177,10 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | Option | Section | Notes |
 |---|---|---|
 | Hide small files in Find videos | Found files | Hides video and audio under 1 MB and images under 50 KB in the list of found files. Default: On. |
-| Say when files are found | Found files | Says in a short note how many files a page has, once it has loaded. Only while the Files button is off, since the button already shows the count. Default: On. |
+| Say when files are found | Found files | Says in a short note how many files a page has, once it has loaded. Only while the Found button is off, since the button already shows the count. Default: On. |
 | Name found files after the page | Found files | Names a found file after the page when the site gives it a meaningless name. Default: On. |
-| Show Files button | Found files | Shows a Files button over web pages. Hold and drag it to move it, or choose its place; Files is always in the page's ⋮ menu too. Default: On. |
-| Files button place | Found files | Puts the Files button at the top, middle or bottom of the left or right side, without dragging it. It also moves the downloading chip, even with the button off. Default: Bottom right. |
+| Show Found button | Found files | Shows a download button over web pages, with the number of files the page has. Its sign shows how the files and videos you started from the page are doing, not torrents. Hold and drag it to move it, or choose its place; Found is always in the page's ⋮ menu too. Default: On. |
+| Found button place | Found files | Puts the Found button at the top, middle or bottom of the left or right side, without dragging it. The note about found files shows there too, even with the button off. Default: Bottom right. |
 | Use https when possible | Security | Tries the secure https address of a page before the plain http one. Default: On. |
 
 ## Browser · General
@@ -220,7 +220,8 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | Block automatic redirects | General | Stops this site from moving you to another site by itself. Default: Off. Turn it on for a site that keeps redirecting you somewhere. |
 | Add destination | General | Adds an address that this site may redirect you to, even on its own. |
 | Pop-ups | General | Chooses this site's pop-ups: browser default, always allow or always block. Default: Use browser default. |
-| Add site | General | Opens a site's own settings after you type its address. Use it when one site needs its own pop-up or redirect rules. |
+| Allow cookies from other sites | General | Lets other sites use cookies on this site's pages, for a player or sign-in that comes from another site. When you go there from another page, that page can use them too for a moment, ten seconds at most. When you send a form from there to another site, the page that opens can use them until it starts to show. The same switch is in the page's ⋮ menu. Default: Off. Turn it on for a site whose player or sign-in doesn't work. |
+| Add site | General | Opens a site's own settings after you type its address. Use it when one site needs its own pop-up, redirect or cookie rules. |
 | Search sites | General | Filters the site list as you type part of an address. |
 
 ## Browser · Start page

@@ -7,6 +7,7 @@ import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, motion, radius, spacing, type } from '../../constants/theme';
 import { PixelIcon, PixelIconName } from '../PixelIcon';
 import { useMotion } from './useMotion';
+import { MIN_PINNED_HEIGHT } from './Screen';
 import { useOverlayTracking } from '../../utils/overlayTracker';
 import { OverlayScope } from '../../utils/debug/debugControls';
 import { dialogMaxHeight } from '../../utils/dialogLayout';
@@ -105,6 +106,10 @@ function DialogContent({
   const insets = useSafeAreaInsets();
   const maxHeight = dialogMaxHeight(windowHeight, insets.top, insets.bottom, spacing.lg);
 
+  // The buttons stay under the text instead of scrolling away with it, unless the window is too low for both.
+  const pinned = windowHeight >= MIN_PINNED_HEIGHT;
+  const buttons = actions ? <View style={styles.actions}>{actions}</View> : null;
+
   const progress = useSharedValue(0);
   const titleRef = useRef<any>(null);
   const focusTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -194,8 +199,9 @@ function DialogContent({
               {title}
             </Animated.Text>
             {children ? <View style={styles.content}>{children}</View> : null}
-            {actions ? <View style={styles.actions}>{actions}</View> : null}
+            {pinned ? null : buttons}
           </ScrollView>
+          {pinned ? buttons : null}
         </Animated.View>
       </View>
     </Modal>

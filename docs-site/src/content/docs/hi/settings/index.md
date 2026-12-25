@@ -208,7 +208,7 @@ Maglev के **Settings** टैब में ऊपर दिए खोज ब
 |---|---|---|
 | <span id="setting-browser-hide-small">Hide small files in Find videos</span> | Found files | मिली फ़ाइलों की सूची में 1 MB से छोटे वीडियो-ऑडियो और 50 KB से छोटी तस्वीरें छिपाता है। डिफ़ॉल्ट: On। |
 | <span id="setting-browser-name-after-page">Name found files after the page</span> | Found files | जब साइट कोई बेमतलब नाम देती है, तो मिली फ़ाइल का नाम पेज पर रखता है। डिफ़ॉल्ट: On। |
-| <span id="setting-browser-files-button">Show Files button</span> | Found files | वेब पेजों पर एक Files बटन दिखाता है। हिलाने के लिए दबाकर खींचें; Files पेज के ⋮ मेन्यू में भी हमेशा रहता है। डिफ़ॉल्ट: On। |
+| <span id="setting-browser-files-button">Show Found button</span> | Found files | वेब पेजों पर एक Found बटन दिखाता है। हिलाने के लिए दबाकर खींचें; Found पेज के ⋮ मेन्यू में भी हमेशा रहता है। डिफ़ॉल्ट: On। |
 | <span id="setting-browser-https-first">Use https when possible</span> | Security | सादे http से पहले पेज का सुरक्षित https पता आज़माता है। डिफ़ॉल्ट: On। |
 
 ## Browser · General

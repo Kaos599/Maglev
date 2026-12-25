@@ -68,6 +68,8 @@ export interface TabWebViewProps {
   adBlock: boolean;
   allowAdsHosts: string[];
   desktopMode: boolean;
+  /** "Show all images" in this tab's Found list. */
+  allImages?: boolean;
   /** Page text size in percent (applies to every live tab). */
   textZoom: number;
   /** Private browsing: the view bypasses the page cache. */
@@ -83,6 +85,8 @@ export interface TabWebViewProps {
   pullToRefresh: boolean;
   /** Refuse third-party cookies (Settings › Browser › Privacy). Optional: defaults to true, today's behaviour. */
   blockThirdPartyCookies?: boolean;
+  /** Sites with "Allow cookies from other sites" on in this tab (utils/browser/crossSiteCookies.ts). */
+  crossSiteAllowHosts: string[];
   /** Try https:// first for http:// addresses (Settings › Browser › More). Optional: defaults to true. */
   httpsFirst?: boolean;
   /** Send Global Privacy Control (Settings › Browser › Privacy). Default true. */
@@ -167,7 +171,7 @@ export function PageSlot({ slot, offset, pageWidth, pointerEvents, children }: P
  * ignores touches but stays mounted, so switching back is instant. A neighbour of the active tab is shown beside it
  * during a swipe, still paused (native `active` false) and without touches.
  */
-export const TabWebView = React.memo(function TabWebView({ id, url, urlSource, referrer, active, slot, offset, pageWidth, adBlock, allowAdsHosts, desktopMode, textZoom, privateMode, mediaInspection, popupPolicy, popupAllowHosts, popupBlockHosts, redirectBlockHosts, redirectAllowPairs, pullToRefresh, blockThirdPartyCookies = true, httpsFirst = true, globalPrivacyControl = true, refreshColor, refreshBackground, appDark, darkPages, handlers: h, register }: TabWebViewProps) {
+export const TabWebView = React.memo(function TabWebView({ id, url, urlSource, referrer, active, slot, offset, pageWidth, adBlock, allowAdsHosts, desktopMode, allImages = false, textZoom, privateMode, mediaInspection, popupPolicy, popupAllowHosts, popupBlockHosts, redirectBlockHosts, redirectAllowPairs, pullToRefresh, blockThirdPartyCookies = true, crossSiteAllowHosts, httpsFirst = true, globalPrivacyControl = true, refreshColor, refreshBackground, appDark, darkPages, handlers: h, register }: TabWebViewProps) {
   const ref = useRef<MaglevBrowserRef>(null);
   const [auth, setAuth] = React.useState<Exclude<BrowserHttpAuthEvent, { cancelled: true }>>();
   const closeAuth = React.useCallback(() => {
@@ -217,6 +221,7 @@ export const TabWebView = React.memo(function TabWebView({ id, url, urlSource, r
       adBlock={adBlock}
       allowAdsHosts={allowAdsHosts}
       desktopMode={desktopMode}
+      allImages={allImages}
       textZoom={textZoom}
       privateMode={privateMode}
       mediaInspection={mediaInspection}
@@ -227,6 +232,7 @@ export const TabWebView = React.memo(function TabWebView({ id, url, urlSource, r
       redirectAllowPairs={redirectAllowPairs}
       pullToRefresh={pullToRefresh}
       blockThirdPartyCookies={blockThirdPartyCookies}
+      crossSiteAllowHosts={crossSiteAllowHosts}
       httpsFirst={httpsFirst}
       globalPrivacyControl={globalPrivacyControl}
       refreshColor={refreshColor}

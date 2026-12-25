@@ -127,7 +127,7 @@ function checkHttpAuthScreens() {
   check('both clears say that saved sign-ins stay', /dataSubtitle: '[^']*Saved sign-ins stay\.'/.test(copy) && /clearSiteSignIns: ' Saved sign-ins stay\./.test(copy));
   const page = dialog.slice(dialog.indexOf('export function SavedSignIns'));
   check('an unreadable store has a way out on its own page, and it asks first',
-    /failed[\s\S]*label="Remove all sign-ins" variant="danger"[^>]*onPress=\{\(\) => setAsk\(true\)\}/.test(page) && /label="Remove all" variant="danger"[^>]*onPress=\{removeAll\}/.test(page) && /await logins\.removeAll\(\)/.test(page));
+    /failed[\s\S]*label="Remove all sign-ins" variant="dangerFilled"[^>]*onPress=\{\(\) => setAsk\(true\)\}/.test(page) && /label="Remove all" variant="dangerFilled"[^>]*guardKey="remove-all"[^>]*onPress=\{removeAll\}/.test(page) && /await logins\.removeAll\(\)/.test(page));
 }
 
 async function main() {
@@ -149,7 +149,7 @@ async function main() {
       vm.runInNewContext(code, {
         ...f, ...u, getBrowserPrefs: () => ({ privateBrowsing: false, nameFilesAfterPage: false }), signInForTab: () => null,
         getData: () => ({ page: null }), patch() {}, opensSaveSheet: (tapped) => tapped, activeIdRef: { current: 't' },
-        showNotice() {}, playlistKind: () => null, isSameUrl: () => false,
+        showNotice() {}, playlistKind: () => null, isSameUrl: () => false, tabIsPrivate: (_id, marked) => marked === true,
         nameFromUrl: (url) => url.split('/').pop(), openTarget: (t) => { target = t; },
       })('t', { tapped: true, referer: null, ...event });
       return target;
@@ -158,6 +158,8 @@ async function main() {
       check('a tapped ' + name + ' warns', sheet({ url: 'https://a.test/get/1', name })?.installer === true);
     }
     check('an installer named only by its address warns', sheet({ url: 'https://a.test/app.apk', name: '' })?.installer === true);
+    check('a file a private page asked for stays private on the save sheet',
+      sheet({ url: 'https://a.test/film.mp4', name: 'film.mp4', private: true })?.isPrivate === true && sheet({ url: 'https://a.test/film.mp4', name: 'film.mp4', private: false })?.isPrivate === false);
     check('a tapped video does not warn', sheet({ url: 'https://a.test/film.mp4', name: 'film.mp4' })?.installer === false);
     check('a file the page built keeps the answer the view gave',
       sheet({ url: 'http://127.0.0.1/1', name: 'x.bin', handed: true, installer: true })?.installer === true &&
@@ -293,6 +295,7 @@ async function main() {
       return route?.params ?? {};
     };
     const signIn = await import('../utils/signIn.ts');
+    shared.privateReadMode = signIn.privateReadMode;
     const retry = /onTryWithAccount=\{([^}]+)\}/.exec(add)[1];
     const open = async (params, needsLogin = false) => {
       const reads = [], fields = [], phases = [], options = [];
@@ -593,6 +596,8 @@ async function main() {
   const removedSb = prefs.normalizeBrowserPrefs({ blocklistUrls: ['https://lists.test/hosts'] });
   check('migration: StevenBlack removed stays off', !removedSb.filterLists.includes('stevenblack') && removedSb.customLists.length === 1);
   check('no usable old list falls back to the defaults', prefs.normalizeBrowserPrefs({ blocklistUrls: ['http://x'] }).filterLists.join() === SEVEN);
+  const cross = prefs.normalizeBrowserPrefs({ crossSiteAllowHosts: ['Player.Example', 'player.example', 7] });
+  check('cookies from other sites: no site is on the list to start with, and a saved list is cleaned', d.crossSiteAllowHosts.length === 0 && cross.crossSiteAllowHosts.join() === 'player.example' && cross.blockThirdPartyCookies === true);
   check('garbage gives defaults', JSON.stringify(prefs.normalizeBrowserPrefs(null)) === JSON.stringify(d));
 
   console.log('uBlock Origin catalog');
@@ -798,7 +803,7 @@ async function main() {
   }));
   check('unreported stream rates are unknown', [0, -1, NaN, Infinity].every(n => streamBitrate?.(n) === 'Bitrate unknown'));
   check('small positive stream rates never round to zero', streamBitrate?.(32000) === '32 kbps' && streamBitrate?.(512000) === '0.5 Mbps');
-  check('the stream sheet wraps Start under Copy link when they do not fit side by side', /\n    actions: \{[^}]*flexWrap: 'wrap'/.test(read('components/browser/StreamSheet.tsx')));
+  check('the stream sheet keeps Start in a pair with Cancel, under Copy link', /label="Copy link"[\s\S]*<ButtonPair>[\s\S]*label="Start"[\s\S]*label="Cancel"[\s\S]*<\/ButtonPair>/.test(read('components/browser/StreamSheet.tsx')));
   check('the stream sheet formats the advertised bitrate', read('components/browser/StreamSheet.tsx').includes('streamBitrate(v.bandwidth)'));
   check('default is the tallest', sc.defaultVariant(vs).id === 'b' && sc.defaultVariant([]) === null);
   check('default without heights is the biggest bandwidth', sc.defaultVariant([V('x', null, 1e6, null), V('y', null, 3e6, null)]).id === 'y');

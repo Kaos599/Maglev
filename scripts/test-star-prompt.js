@@ -69,7 +69,7 @@ const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
   const screen = read('app/settings/notifications.tsx');
   check('one switch with a searchable anchor', screen.includes('accessibilityRole="switch"') && screen.includes("rowKey('Reminders')"));
   check('blocked channel has a separate action', screen.includes("openNotificationSettings('news')") && screen.includes('Open reminder settings'));
-  check('setup makes opt-in separate from permission', read('app/onboarding.tsx').includes("step === 'news'") && read('app/onboarding.tsx').includes('setNewsEnabled(enabled)') && read('app/onboarding.tsx').includes('saveReminders(true)'));
+  check('setup makes opt-in separate from permission', read('app/onboarding.tsx').includes("step === 'news'") && read('app/onboarding.tsx').includes('setNewsEnabled(enabled)') && read('app/onboarding.tsx').includes('saveReminders(remind)') && read('app/onboarding.tsx').includes('[remind, setRemind] = useState(false)'));
   for (const file of ['MaglevEngine.types', 'MaglevNativeBridge', 'MaglevMockEngine']) {
     const api = read('modules/maglev-engine/src/' + file + '.ts');
     check(file + ' supports reminder contract', ['newsState', 'setNewsEnabled', 'newsReady', 'noteNewsUse'].every(method => api.includes(method + '(')));
@@ -84,19 +84,29 @@ const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
   console.log('[copy]');
   const copy = await import('../constants/copy.ts');
   const c = copy.remindersCopy;
-  check('setup copy', c?.title === 'Want occasional reminders?' && c.enable === 'Turn on reminders' && c.skip === 'Keep off');
+  check('setup copy', c?.title === 'Want occasional reminders?' && c.choose === 'Occasional reminders');
   // Render the actual Android setup actions with an interrupted native opt-in.
   const ts = require('typescript');
   const js = ts.transpileModule(read('app/onboarding.tsx') + '\nexport { STEPS };', {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, jsx: ts.JsxEmit.React },
   }).outputText;
-  async function press(label, write, setTimeout = () => 0) {
+  let toggle;
+  async function press(label, write, setTimeout = () => 0, switchOn = false) {
     const buttons = new Map();
     let finished = false;
+    const state = [];
+    let at = 0;
     const react = {
-      createElement: (_, props) => { if (props?.label) buttons.set(props.label, props.onPress); },
+      createElement: (_, props) => {
+        if (props?.label) buttons.set(props.label, props.onPress);
+        if (props?.onValueChange) toggle = props;
+      },
       useCallback: fn => fn, useEffect() {}, useMemo: () => ({}), useRef: current => ({ current }),
-      useState: initial => [initial === 0 && label !== 'Skip setup' ? exports.STEPS.indexOf('news') : initial, () => {}],
+      useState: initial => {
+        const i = at++;
+        if (!(i in state)) state[i] = initial === 0 && label !== 'Skip setup' ? exports.STEPS.indexOf('news') : initial;
+        return [state[i], next => { state[i] = next; }];
+      },
     };
     const deps = {
       react: { ...react, default: react }, 'react-native': { Platform: { OS: 'android', Version: 36 } },
@@ -108,11 +118,14 @@ const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
     };
     const exports = {};
     require('vm').runInNewContext(js, { exports, setTimeout, clearTimeout() {}, require: key => deps[key] ?? {} });
-    exports.default();
+    const render = () => { at = 0; exports.default(); };
+    render();
+    if (switchOn) { toggle.onValueChange(true); render(); }
     await buttons.get(label)();
     return finished;
   }
-  for (const label of [c.skip, 'Skip setup']) {
+  // The switch on the reminders step starts off, and Continue is the only button there.
+  for (const label of ['Continue', 'Skip setup']) {
     let enabled = true;
     const finished = await press(label, async value => {
       enabled = value;
@@ -127,11 +140,15 @@ const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
     ]));
     check(label + ' accepts permanently locked off', await press(label, async () => ({ enabled: false, locked: true })));
   }
-  check('opt-in saves true before finishing', await press(c.enable, async enabled => ({ enabled, locked: false })));
-  check('locked opt-in cannot finish as enabled', !(await press(c.enable, async () => ({ enabled: false, locked: true }))));
-  check('a failed opt-in stays on the step and can be tried again', !(await press(c.enable, async () => { throw Error(); })));
+  const optIn = (write, timer) => press('Continue', write, timer, true);
+  const sent = [];
+  await press('Continue', async enabled => { sent.push(enabled); return { enabled, locked: false }; });
+  check('the reminders switch starts off, so Continue alone never turns reminders on', toggle.value === false && sent.join() === 'false');
+  check('opt-in saves true before finishing', await optIn(async enabled => ({ enabled, locked: false })));
+  check('locked opt-in cannot finish as enabled', !(await optIn(async () => ({ enabled: false, locked: true }))));
+  check('a failed opt-in stays on the step and can be tried again', !(await optIn(async () => { throw Error(); })));
   check('an opt-in that never answers gives the buttons back', !(await Promise.race([
-    press(c.enable, () => new Promise(() => {}), run => { setImmediate(run); return 0; }),
+    optIn(() => new Promise(() => {}), run => { setImmediate(run); return 0; }),
     new Promise(done => setTimeout(done, 200, true)),
   ])));
   const { newsHistory, reminderRow } = await import('../utils/news.ts');

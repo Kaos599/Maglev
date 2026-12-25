@@ -2,7 +2,7 @@
 
 ## Goal
 
-A page that says where its video is lists it in Files before play: in the main page, in a frame from another site, and in the page's own data (structured data, player meta tags, scripts).
+A page that says where its video is lists it in Found before play: in the main page, in a frame from another site, and in the page's own data (structured data, player meta tags, scripts).
 
 ## Rules
 
@@ -13,10 +13,11 @@ A page that says where its video is lists it in Files before play: in the main p
 - An item a frame declared carries that frame's origin as its Referer, never the frame's full address.
 - A frame declares media only (video, audio, player meta): its images and file links stay the main page's scan's.
 - A frame too small to show a player withdraws any previous declarations and a resize scans again. The final batch of a changed scan lists live slots. A missing slot removes its row only when no other frame, main document or network hit owns it. A poster-hidden or tiny video can declare media before Play. Skip videos marked by the blocker and hidden players with ad or tracking hints. With blocking on, the browser checks the reporting origin and original embed address against subdocument rules. One frame reports at most 100 distinct items in batches of up to 50. The page's tracker caps the whole page as before (500).
-- The page's own statements are read: JSON-LD `VideoObject` (`contentUrl`, `embedUrl`), `twitter:player:stream`, `data-src`/`data-video-src` on media elements, and quoted `.m3u8`/`.mpd`/`.mp4`/`.webm` addresses in inline scripts and in a player's `data-` settings (a fixed list of names, 60 elements at most, never inside a link, nor on an element other than a video or audio one that holds a link to another page of the same site: both are previews). Escaped slashes, quotes and character codes are decoded first, and an address with `{` or `}` is a template, not a file. An address with no ending counts when the `type` in its own entry names HLS or DASH, and then it is listed as that stream. Only that entry's own keys count, `file` and `src` before `url`. A player's type also covers the untyped entries of its own `source` or `sources`, and an address that names another kind of file never becomes a stream.
+- The page's own statements are read: JSON-LD `VideoObject` (`contentUrl`, `embedUrl`), `twitter:player:stream`, `data-src`/`data-video-src` on media elements, and quoted `.m3u8`/`.mpd`/`.mp4`/`.webm` addresses in inline scripts and in a player's `data-` settings (a fixed list of names, 60 elements at most, never inside a link, nor on an element other than a video or audio one that holds a link to another page of the same site: both are previews). Escaped slashes, quotes and character codes are decoded first, and an address with `{` or `}` is a template, not a file. An address with no ending counts when the `type` in its own entry names HLS or DASH, and then it is listed as that stream. Only that entry's own keys count, `file` and `src` before `url`. A player's type also covers the untyped entries of its own `source` or `sources`, and an address that names another kind of file never becomes a stream. An address kept in base64 counts when the text decodes to a whole `http(s)` address of a video or playlist; at most ten a script.
+- An open web component is searched like the page for media elements, player settings and known embeds, also before play, and watched for changes. No search finds a component, so the first 4,000 elements of a page are asked one by one, for at most 20 components, nested ones included. A blocked component, one inside a link and a clip inside a link of one add nothing.
 - Structured data, scripts and settings share one 200,000-character text budget per document, in that order. Ordinary scripts contribute up to 20,000 characters each. A longer script is searched for media addresses and only the text around them is read, over at most 2,000,000 characters per document; past that a long script gives only its first 20,000. Scan again resets both limits for the main document.
 - A known YouTube, Vimeo or Dailymotion embed (iframe, or a JSON-LD `embedUrl`) becomes a row for the video's own page, named by the iframe's title when it has one. So does one that keeps its address in `data-src` or `data-lazy-src` until a tap or a scroll. The original address still goes to the blocker's subdocument rules.
-- An element the scan cannot reach (never added to the page, or inside a web component) is known from the page's own list of loaded media, reported by `StreamSniff`. The page's word is only a hint: a row needs a request Maglev let through with a Range header in the same document, which a blocked file, a poster and a made-up address all lack. An address whose ending already says what it is has a row from its request; there the report tells that it is a file of its own and no piece of a stream. An address with no such ending is not taken once a playlist was seen, because it would be a piece of it. The browser lists a load when it ends, so a file of more than a few megabytes shows up once it has loaded or the player moves on. A request for the whole file (`Range: bytes=0-`), which is how an element asks, says the same at once. One frame reports at most 50 of each kind for each page it shows, and nothing is read from the network.
+- An element the scan cannot reach (never added to the page, or inside a closed web component) is known from the page's own list of loaded media, reported by `StreamSniff`. The page's word is only a hint: a row needs a request Maglev let through with a Range header in the same document, which a blocked file, a poster and a made-up address all lack. An address whose ending already says what it is has a row from its request; there the report tells that it is a file of its own and no piece of a stream. An address with no such ending is not taken once a playlist was seen, because it would be a piece of it. The browser lists a load when it ends, so a file of more than a few megabytes shows up once it has loaded or the player moves on. A request for the whole file (`Range: bytes=0-`), which is how an element asks, says the same at once. One frame reports at most 50 of each kind for each page it shows, and nothing is read from the network.
 - The main frame also reports the UA, DRM and blob notes. Scan again asks every committed frame to report current declarations, including previously shown items. The [delivery model](../video-sites-quick/FrameDelivery.tla) covers the reset and history races. A reset does not refill a subframe’s script or item allowance.
 
 ## A stream and its parts
@@ -41,6 +42,36 @@ A piece folds into its stream even when it was sent as a row before. What counts
 [the boundary](../../handbook/engine-boundary.md): its place and its look, and for a `.ts` file one of them is enough.
 A piece no playlist claims stays a file, and one held back returns when the playlist that claimed it is withdrawn.
 Sticky never takes a sent row back, Always drops every piece and AnyPage accepts the batch of the page before.
+
+## Files a script loads, and playlists a service worker answers
+
+A script can load a whole file and hand it to a player as a blob. An address with no ending then says nothing, so a player
+frame that may inspect reads the first 4 KB: three files a page at most, out of its eight checks, and none once the page
+has a playlist or one look found a piece of a stream. The bytes have to name a film or song and show that it is not
+protected: an MP4 whose `moov` box, or a WebM whose track list, is not in those 4 KB is left out.
+
+The first piece of a stream can carry the same start as a whole file. So a row needs more than 128 KB, and a size that
+its bytes agree with. Without that (a fragmented MP4, a WebM or WAV of another length than it states, an MP3 with no tag,
+an Ogg file, a size nobody told) it counts only when the player asked for everything (`Range: bytes=0-`). A piece found
+later takes back that frame's rows that were only guessed; a file the player asked for from start to end stays. Once the
+main page plays something protected (an `encrypted` event, or a player that holds keys), the files of every frame go and
+no more are listed. In an embedded frame only the `encrypted` event tells it, and only that frame's files go: other
+frames keep theirs and can still list more. Asking which protection the phone has does not count. FileAlone, PieceAlone, AskedKept and LockedAlone in
+[ManifestEvidence](ManifestEvidence.tla) cover the order.
+
+A film a player adds piece by piece to Media Source gives no row when its script loaded it with one plain request. Such a
+file is always written as a stream of pieces, so its bytes can't show that it is all of it. A missing row is better than a
+few seconds saved as the film.
+
+What a service worker answers never passes the app as a request of the page. The page's own list shows it, with a
+`workerStart` time, so an address ending in `.m3u8` or `.mpd` there is reported by its ending. Nothing is asked for a
+second time, and a refused one is left out. The app saw no headers for it, so it gets the frame's origin as its Referer.
+
+Not covered, by choice: a playlist with a disguised ending that a web worker fetched. No list the page keeps names it, and
+the app can't tell such a request from the page's own. Asking for it again could use up a link or upset a chat session.
+
+Not covered, by choice: a playlist written inside a JSON reply. It has no address, so nothing could be saved from it, and
+reading the reply again repeats the page's own request, which may work only once.
 
 ## Legacy child declarations
 
@@ -67,7 +98,7 @@ independent network evidence for the same item. Withdrawal of the last
 declaring owner removes a provisional row but preserves an observed one.
 History replacement and full navigation clear both kinds of ownership.
 FoundOwnership covers multiple frame owners. PlayerTitle covers naming.
-In PlayerTitle, Reset is another document replacing the page. It empties Files
+In PlayerTitle, Reset is another document replacing the page. It empties Found
 but leaves an open quality sheet alone: someone picked that stream on purpose,
 and an advert or a timed refresh may be what replaced the page. selectStream
 copies the page's title, address and user agent when the sheet opens, and
@@ -91,14 +122,14 @@ refunds the document's reservations.
 
 The models abstract URL parsing, DOM timing and actual network traffic.
 Check a cross-origin child with a titled video and nested source before
-play. Open Files and verify zero extra requests. Remove the source before
+play. Open Found and verify zero extra requests. Remove the source before
 and after a real request, hide and show the tab, change history with a
 message in flight, and repeat Scan again at capacity. Check that private
 and sign-in tabs never receive a declaration grant.
 
 ## Opening qualities
 
-An explicit Files tap can open qualities on a supported public single-video page even with early reads off. The first read keeps the account off. A login challenge offers an explicit account retry, which starts a fresh read for that link. Neither action grants background permission. Private, sign-in, hidden and ambiguous visits stay manual.
+An explicit Found tap can open qualities on a supported public single-video page even with early reads off. The first read keeps the account off. A login challenge offers an explicit account retry, which starts a fresh read for that link. Neither action grants background permission. Private, sign-in, hidden and ambiguous visits stay manual.
 
 | Model step and rule | Code and check |
 | --- | --- |
@@ -139,7 +170,7 @@ Pending phone checks with synthetic pages and early reads off — a blog post wi
 
 The main report includes the address captured from document.URL at injection. PageScan checks it against the document address, ignoring fragments. Both StreamSniff worlds register reply channels (up to 128) and use a document ID separate from the scanner nonce. They observe buffered entries on first binding only. A new binding ends previous probes and forgets queued work while retaining per-frame budgets. A cached page requests another binding on pageshow. The same ID keys the tray, including its selection and connection test, so a same-address reload cannot reuse a previous row. Scan again retains this ID.
 
-On a device, open a page with 25 text links and navigate to a different path with no links. Check Files immediately and after the delayed flush. Reload a fixed address whose next response omits the player. Verify zero old rows after reload and one new row when the player returns. Change history during a delayed playlist probe and verify that only a fresh request is listed.
+On a device, open a page with 25 text links and navigate to a different path with no links. Check Found immediately and after the delayed flush. Reload a fixed address whose next response omits the player. Verify zero old rows after reload and one new row when the player returns. Change history during a delayed playlist probe and verify that only a fresh request is listed.
 
 
 One shared URL has two frame origins. Overlap and Release map to FoundTracker.add and reconcile. Durable gives the main page or a request priority. Owner requires the surviving origin. Flush maps to drain and mergeFound before buildDownloadHeaders. Current requires convergence after the last change, with fair flushing, commit and delivery. FoundClassifierTest and test-browser-found-files exercise replacement on either side of a flush.
@@ -171,7 +202,7 @@ declaration. Isolated rejects LeakRequest. Settles assumes scans and flushes
 run unless the page changes. Repeated scans require no new request.
 FoundClassifierTest covers duplicate observations, eviction and headers.
 
-FoundRescan follows the Files list over Scan again: listed, removed and ticked
+FoundRescan follows the Found list over Scan again: listed, removed and ticked
 files, and one the page added since. NothingDropped: a scan drops no file and
 no tick. RemovedStay: a removed file returns only when the list is empty.
 BringsBack: an empty list is filled again. Scan maps to scanAgain in

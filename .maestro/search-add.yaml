@@ -16,9 +16,9 @@ name: search-add
     text: "Add .*"
     index: 0
 - extendedWaitUntil:
-    visible: "Start download.*"
+    visible: "Start"
     timeout: 90000
-- tapOn: "Start download.*"
+- tapOn: "Start"
 - extendedWaitUntil:
     visible: "Files"
     timeout: 30000

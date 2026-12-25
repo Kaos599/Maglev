@@ -2,7 +2,7 @@ import React, { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
-import { siteSheetCopy } from '../../constants/copy';
+import { pageMenuCopy, siteSheetCopy } from '../../constants/copy';
 import { browserSettingsCopy } from '../../constants/browserSettingsCopy';
 import { PixelIcon } from '../PixelIcon';
 import { Button, ListRow, RadioCard, Sheet, Toggle } from '../ui';
@@ -27,6 +27,10 @@ export interface SiteSettingsSheetProps {
   adsAllowed: boolean;
   adsBlockedCount: number;
   onToggleAds: () => void;
+  /** The site "Allow cookies from other sites" is on for here, if any. */
+  cookieSite?: string;
+  /** Left out where the switch would do nothing. */
+  onToggleCookies?: () => void;
   popupMode: SitePopupMode;
   onPopupMode: (mode: SitePopupMode) => void;
   popupsBlockedCount: number;
@@ -53,6 +57,8 @@ export function SiteSettingsSheet({
   adsAllowed,
   adsBlockedCount,
   onToggleAds,
+  cookieSite,
+  onToggleCookies,
   popupMode,
   onPopupMode,
   popupsBlockedCount,
@@ -96,6 +102,20 @@ export function SiteSettingsSheet({
             title={c.adsToggle}
             subtitle={adsAllowed ? c.adsOff : adsBlockedCount > 0 ? c.blockedOnPage(adsBlockedCount) : undefined}
             accessory={<Toggle value={!adsAllowed} onValueChange={onToggleAds} accessibilityLabel={c.adsToggle} />}
+          />
+        </>
+      ) : null}
+
+      {onToggleCookies ? (
+        <>
+          <Text style={styles.section} accessibilityRole="header">
+            {c.cookiesSection}
+          </Text>
+          <ListRow
+            icon="browser"
+            title={pageMenuCopy.siteCookies}
+            subtitle={cookieSite ? pageMenuCopy.siteCookiesOn(cookieSite) : pageMenuCopy.siteCookiesOff}
+            accessory={<Toggle value={!!cookieSite} onValueChange={onToggleCookies} accessibilityLabel={pageMenuCopy.siteCookies} />}
           />
         </>
       ) : null}

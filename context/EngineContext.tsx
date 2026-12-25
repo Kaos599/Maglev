@@ -289,7 +289,10 @@ export type EngineActions = Pick<EngineContextType, ActionKeys>;
 /** Engine start state only. Changes at start, restart and failure, never on a telemetry tick. */
 export type EngineStatusValue = Pick<EngineContextType, 'engineStatus' | 'hasCachedList'>;
 /** Rows, link downloads and whether they came from the engine. Changes on a telemetry tick. */
-export type EngineTelemetryValue = Pick<EngineContextType, 'telemetry' | 'downloads' | 'debridJobs' | 'listsLive'>;
+export type EngineTelemetryValue = Pick<EngineContextType, 'telemetry' | 'downloads' | 'debridJobs' | 'listsLive'> & {
+  /** `downloads` and the ones hidden while their removal can be undone. */
+  allDownloads: DownloadSnapshot[];
+};
 /** Slow-moving state: network, storage, permissions, clipboard. */
 export type EngineStateValue = Pick<
   EngineContextType,
@@ -386,7 +389,7 @@ const EMPTY_AGGREGATE: TransferAggregate = {
  * a render every second.
  */
 const telemetryStore = (() => {
-  let value: EngineTelemetryValue = { telemetry: EMPTY_AGGREGATE, downloads: [], debridJobs: NO_JOBS, listsLive: false };
+  let value: EngineTelemetryValue = { telemetry: EMPTY_AGGREGATE, downloads: [], allDownloads: [], debridJobs: NO_JOBS, listsLive: false };
   const listeners = new Set<() => void>();
   return {
     subscribe(fn: () => void) {
@@ -1610,7 +1613,7 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     ]
   );
   const status = useMemo<EngineStatusValue>(() => ({ engineStatus, hasCachedList }), [engineStatus, hasCachedList]);
-  const telemetryValue = useMemo<EngineTelemetryValue>(() => ({ telemetry, downloads, debridJobs, listsLive }), [telemetry, downloads, debridJobs, listsLive]);
+  const telemetryValue = useMemo<EngineTelemetryValue>(() => ({ telemetry, downloads, allDownloads, debridJobs, listsLive }), [telemetry, downloads, allDownloads, debridJobs, listsLive]);
   useEffect(() => telemetryStore.publish(telemetryValue), [telemetryValue]);
   const noticeValue = useMemo<EngineNoticeValue>(() => ({ notice }), [notice]);
   const completedValue = useMemo<EngineCompletedValue>(() => ({ lastCompleted }), [lastCompleted]);

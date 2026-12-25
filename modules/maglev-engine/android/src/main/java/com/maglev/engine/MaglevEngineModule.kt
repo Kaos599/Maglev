@@ -10,6 +10,7 @@ import com.maglev.engine.appicon.AppIconManager
 import com.maglev.engine.browser.filters.FilterStore
 import com.maglev.engine.browser.BrowserData
 import com.maglev.engine.browser.PrivateProfiles
+import com.maglev.engine.share.LinkSignIn
 import com.maglev.engine.browser.HistoryWipe
 import com.maglev.engine.browser.MaglevBrowserView
 import com.maglev.engine.browser.StreamLinkRefresh
@@ -301,7 +302,8 @@ class MaglevEngineModule : Module() {
         filterFunctions { context }
         siteCheckFunctions()
         subtitleFunctions()
-        browserFunctions()
+        browserDataFunctions()
+        browserViewFunctions()
         // After the browser view: the first view registered is the module's default one.
         passwordBoxFunctions { appContext.currentActivity }
         updateFunctions()
@@ -798,6 +800,15 @@ class MaglevEngineModule : Module() {
             promise.resolve(WebViewSupport.cookies(url))
         }
 
+        // The same jar for a download: {cookie, cookies: [{host, cookie, hostOnly, path, secure}]}, or null when this WebView
+        // can't tell what each cookie was set for (DownloadCookies).
+        // [session]: the private session of a private tab's file. Then only that session's jar is read, and never null:
+        // {closed: true} once it is over.
+        AsyncFunction("getDownloadCookies") { urls: List<String>, page: String?, session: String?, promise: Promise ->
+            val jar = com.maglev.engine.browser.DownloadCookies
+            promise.resolve(if (session != null) jar.readPrivate(urls, page, session) else jar.read(context, urls, page))
+        }
+
         // False when this phone has no working WebView (Chrome and Android System WebView both off or broken): the
         // browser, browser sign-in and the Cloudflare check are hidden. Sync, so a screen can decide before it renders.
         Function("webViewAvailable") { WebViewSupport.available(context) }
@@ -864,9 +875,13 @@ class MaglevEngineModule : Module() {
         }
 
         // The browser's sign-in for a pasted link: {Cookie, User-Agent}, or {} when the jar holds no cookie for that exact
-        // URL, the link is not http(s), or a private session may have used the jar.
+        // URL or the link is not http(s). {private: true} while private browsing holds the sign-in back.
         AsyncFunction("getLinkHeaders") { url: String, promise: Promise ->
-            promise.resolve(runCatching { com.maglev.engine.share.LinkSignIn.headersFor(context, url) }.getOrNull() ?: emptyMap<String, Any?>())
+            promise.resolve(
+                runCatching {
+                    if (LinkSignIn.heldBack(context)) mapOf("private" to true) else LinkSignIn.headersFor(context, url, privateNow = false)
+                }.getOrNull() ?: emptyMap<String, Any?>(),
+            )
         }
 
         // Expires every cookie the jar returns for each URL (hosts the user passed a check on, or a private session
@@ -947,8 +962,8 @@ class MaglevEngineModule : Module() {
         }
     }
 
-    /** Browser: data, history wipe, tab states and the browser view. */
-    private fun ModuleDefinitionBuilder.browserFunctions() {
+    /** Browser: data, history wipe and tab states. */
+    private fun ModuleDefinitionBuilder.browserDataFunctions() {
         // Checks a signed list file against the key embedded in the app. Never throws.
         AsyncFunction("verifyListSignature") { body: String, sigB64: String, promise: Promise ->
             promise.resolve(com.maglev.engine.lists.ListSignature.verify(body, sigB64))
@@ -1016,7 +1031,10 @@ class MaglevEngineModule : Module() {
             TabStates.clear()
             promise.resolve(null)
         }
+    }
 
+    /** The browser view. */
+    private fun ModuleDefinitionBuilder.browserViewFunctions() {
         View(MaglevBrowserView::class) {
             Events("onPage", "onFound", "onPlayingMedia", "onBlockedCount", "onHttpAuth", "onDownloadRequest", "onMagnet", "onRefused", "onCrashed", "onPageNote",
                 "onNewWindow", "onPopupRequest", "onPopupBlocked", "onLongPress", "onFindResult", "onMediaHit",
@@ -1036,11 +1054,13 @@ class MaglevEngineModule : Module() {
             Prop("popupBlockHosts") { view: MaglevBrowserView, hosts: List<String> -> view.setPopupBlockHosts(hosts) }
             Prop("redirectBlockHosts") { view: MaglevBrowserView, hosts: List<String> -> view.setRedirectBlockHosts(hosts) }
             Prop("redirectAllowPairs") { view: MaglevBrowserView, pairs: List<List<String>> -> view.setRedirectAllowPairs(pairs) }
+            Prop("allImages") { view: MaglevBrowserView, value: Boolean -> view.setAllImages(value) }
             Prop("textZoom") { view: MaglevBrowserView, value: Int -> view.setTextZoom(value) }
             Prop("mediaInspection") { view: MaglevBrowserView, value: Boolean -> view.mediaInspection = value }
             Prop("privateMode") { view: MaglevBrowserView, value: Boolean -> view.setPrivateMode(value) }
             Prop("pullToRefresh") { view: MaglevBrowserView, value: Boolean -> view.setPullToRefresh(value) }
             Prop("blockThirdPartyCookies") { view: MaglevBrowserView, value: Boolean -> view.setBlockThirdPartyCookies(value) }
+            Prop("crossSiteAllowHosts") { view: MaglevBrowserView, hosts: List<String> -> view.setCrossSiteAllowHosts(hosts) }
             Prop("httpsFirst") { view: MaglevBrowserView, value: Boolean -> view.setHttpsFirst(value) }
             Prop("globalPrivacyControl") { view: MaglevBrowserView, value: Boolean -> view.setGlobalPrivacyControl(value) }
             Prop("refreshColor") { view: MaglevBrowserView, value: String -> view.setRefreshColor(value) }
@@ -1072,6 +1092,7 @@ class MaglevEngineModule : Module() {
             AsyncFunction("clearSiteStorage") { view: MaglevBrowserView -> view.clearSiteStorage() }
             AsyncFunction("findInPage") { view: MaglevBrowserView, query: String, promise: Promise -> view.findInPage(query, promise) }
             AsyncFunction("findNext") { view: MaglevBrowserView, forward: Boolean, promise: Promise -> view.findNext(forward, promise) }
+            AsyncFunction("savePage") { view: MaglevBrowserView -> view.savePage() }
             AsyncFunction("clearFind") { view: MaglevBrowserView, promise: Promise -> view.clearFind(promise) }
 
             OnViewDidUpdateProps { view: MaglevBrowserView -> view.applyProps() }
@@ -1163,7 +1184,7 @@ class MaglevEngineModule : Module() {
         AsyncFunction("signInAddSite") { siteOrUrl: String, promise: Promise ->
             signInWork(promise) { c ->
                 val s = site(siteOrUrl)
-                SignInStore.addSite(c, s)
+                SignInStore.addSite(c, s, restamp = true)
                 mapOf("site" to s)
             }
         }

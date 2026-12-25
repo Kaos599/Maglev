@@ -278,6 +278,11 @@ object PlaylistQueue {
             .put("state", "running")
             .put("createdAt", System.currentTimeMillis())
             .put("entries", arr)
+        // The links may come from the private tab that is open now: the queue then asks for them without the browser's session,
+        // also after a restart or once private browsing is off. On a phone without profiles the marker says so.
+        // A video page among them is read without your account, unless you tap Try these with my account.
+        // `noSite` marks its downloads as private, so a later fresh link is asked for without your account as well.
+        if (LinkSignIn.heldBack(c)) q.put("noSession", true).put("signIn", VideoSites.SIGN_IN_OFF).put("noSite", true)
         if (quality == "audio") q.put("audio", audioSnapshot(c, spec))
         (spec["folder"] as? String)?.takeIf { it.isNotBlank() }?.let { q.put("folder", it) }
         try {
@@ -1256,7 +1261,7 @@ object PlaylistQueue {
         if (!isRunning(c, qid)) return
         // The browser's sign-in for this link (its exact address only; none in a private session), so a file behind a login
         // is not refused. The same headers go with the add below.
-        val signIn = LinkSignIn.headersFor(c, url).let { if (it.isEmpty()) emptyMap<String, Any?>() else mapOf<String, Any?>("headers" to it) }
+        val signIn = LinkSignIn.headersFor(c, url, q.optBoolean("noSession", false)).let { if (it.isEmpty()) emptyMap<String, Any?>() else mapOf<String, Any?>("headers" to it) }
         val probe = EngineHost.probeUrl(url, signIn, PROBE_MS)
         if (probe["ok"] != true) {
             when (val code = (probe["code"] as? String)?.uppercase()) {
@@ -1399,12 +1404,12 @@ object PlaylistQueue {
         // A failed download of this page was added from an earlier read, whose file links the engine refuses to take twice:
         // the page is read afresh (not from the read cache), so adding the list again gets that video back.
         val failedCopy = !isPhoto(q, e) && Json.list(iterSnap["downloads"]).any { d -> d["state"] == "error" && VideoWork.pageLinkMatches(d["page_url"] as? String, url) }
-        val json: String? = try {
+        val read: VideoSites.Answer? = try {
             // The queue's `signIn` and its id: a read that needs your account may use it only for a listed site or a site the
             // queue has a grant for, checked again where the cookies file is written.
             // A photo reads its post without the place, so the read cache answers every photo of one post after the first.
             val readUrl = if (isPhoto(q, e)) VideoHosts.postLink(url) else url
-            VideoSites.read(c, readUrl, holder, failedCopy, null, q.optString("signIn", VideoSites.SIGN_IN_AUTO), qid).json
+            VideoSites.read(c, readUrl, holder, failedCopy, null, q.optString("signIn", VideoSites.SIGN_IN_AUTO), qid)
         } catch (x: VideoSites.VideoSitesException) {
             when {
                 timedOut.get() -> update(c, qid, eid, settled = true) { _, y -> y.put("result", "timeout") }
@@ -1420,8 +1425,11 @@ object PlaylistQueue {
             currentHolder = null
             currentQueue = null
         }
-        if (json == null) return
-        val info = try { VideoSiteInfo.build(JSONObject(json), QuickSharePrefs.soundLanguage(c), CodecProbe.get(c)) { VideoHosts.siteOf(VideoHosts.all(c), it) != null } } catch (t: Throwable) { null }
+        if (read == null) return
+        // A private save remembers that you let your account read it: its later fresh links may then use it too.
+        val hidden = q.optBoolean("noSite", false)
+        val account = hidden && (q.optBoolean("useAccount", false) || read.signIn.used)
+        val info = try { VideoSiteInfo.build(JSONObject(read.json), QuickSharePrefs.soundLanguage(c), CodecProbe.get(c)) { VideoHosts.siteOf(VideoHosts.all(c), it) != null } } catch (t: Throwable) { null }
         // Compare the actual selected video or original photo before handing any bytes to the engine.
         // A backup restore has a saved page (restore-N) and no picker snapshot.
         if (!batch && (isPhoto(q, e) && eid.startsWith("photo-") || e.has("kind"))) {
@@ -1433,7 +1441,7 @@ object PlaylistQueue {
                 return
             }
         }
-        if (isPhoto(q, e)) { addPhoto(c, q, e, info); return }
+        if (isPhoto(q, e)) { addPhoto(c, q, e, info, hidden, account); return }
         // A song (a JioSaavn album's entries) has no picture to pick a height for: it saves as Audio whatever the chip says,
         // as the Quick card does for a sound-only read.
         val postVideo = if (!batch && e.optString("kind") == "video") PostMediaAdmission(url, eid) else null
@@ -1488,7 +1496,6 @@ object PlaylistQueue {
         var duplicateSnap = claimSnap
         try {
             val tag = batchOf(qid)
-            val hidden = q.optBoolean("noSite", false)
             // A video of a post's photos and videos (All) is named by the title the screen gave it, with its place in the post,
             // like its photos. A batch's title is only the review row's label, so a batch video keeps the name its read gives.
             val named = if (!batch && e.optString("kind") == "video") e.optString("title").ifEmpty { null } else null
@@ -1503,10 +1510,10 @@ object PlaylistQueue {
                 // The hold is read from the copy loaded under the lock, so a Start all that landed meanwhile is seen.
                 val add = extra + holdOf(fresh)
                 val res: Map<String, Any?> = if (audio != null) {
-                    AudioAdd.add(info, audio, url, folder, cover, tag, add + trackExtra(q, info, e), hidden)
+                    AudioAdd.add(info, audio, url, folder, cover, tag, add + trackExtra(q, info, e), noSite = hidden, account = account)
                 } else {
                     val row = option!!
-                    if (row.stream != null) VideoStreams.add(info, row, url, folder, add, batch = tag, noSite = hidden) else EngineHost.addDownload(row.video.url, VideoSiteInfo.addOptions(info, row, url, folder, tag, named = named, noSite = hidden) + add)
+                    if (row.stream != null) VideoStreams.add(info, row, url, folder, add, batch = tag, noSite = hidden, account = account) else EngineHost.addDownload(row.video.url, VideoSiteInfo.addOptions(info, row, url, folder, tag, named = named, noSite = hidden, account = account) + add)
                 }
                 val checked = if (postVideo != null && res["code"] == "DUPLICATE") {
                     postVideo.checkedAdd(res, Json.list(duplicateSnap["downloads"]), option?.video?.url)
@@ -1685,7 +1692,7 @@ object PlaylistQueue {
      * added as a plain file that keeps the entry's link as its page, with the selection mark for refresh. The same
      * steps as a video entry: "adding" on disk first, then the add under the lock Stop takes, only while the queue runs.
      */
-    private fun addPhoto(c: Context, q: JSONObject, e: JSONObject, info: VideoSiteInfo.Info?) {
+    private fun addPhoto(c: Context, q: JSONObject, e: JSONObject, info: VideoSiteInfo.Info?, hidden: Boolean, account: Boolean) {
         val qid = q.getString("id")
         val eid = e.getString("id")
         val url = e.getString("url")
@@ -1712,7 +1719,7 @@ object PlaylistQueue {
             // Held by Stop Maglev, as in `commit`.
             if (EngineHost.videoAddHeld(c, qid)) return
             val folder = q.optString("folder").ifEmpty { null }
-            val res = EngineHost.addDownload(photo.url, VideoSiteInfo.photoAddOptions(photo, url, name, folder, fresh.optBoolean("noSite", false)) + ("origin" to BatchRules.mark(qid, eid)) + playlistExtra(q, e) + holdOf(fresh))
+            val res = EngineHost.addDownload(photo.url, VideoSiteInfo.photoAddOptions(photo, url, name, folder, noSite = hidden, account = account) + ("origin" to BatchRules.mark(qid, eid)) + playlistExtra(q, e) + holdOf(fresh))
             val x = entries(fresh).first { it.optString("id") == eid }
             when {
                 res["ok"] == true -> { x.put("result", "added"); (res["id"] as? String)?.let { x.put("downloadId", it) } }

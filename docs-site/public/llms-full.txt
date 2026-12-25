@@ -540,7 +540,7 @@ Code: SITE_NEEDS_LOGIN
 
 Maglev could not finish reading the video details from this site.
 
-**What to do:** Tap **Try again**. If it still fails, run **Settings → Video sites → Update now**.
+**What to do:** Tap **Try again**. If it still fails, run **Settings → Video sites → Update now**. **Open in another app** passes the link, and nothing else, to another app on your phone.
 
 Code: SITE_FAILED
 
@@ -989,6 +989,9 @@ In **Settings → Browser → Privacy and site data**:
 - **Save history**, **Suggest from history** and **Clear history when Maglev closes** control what is kept.
 - **Keep pop-up and ad choices from private tabs** decides whether the choices you make in a private tab survive it.
 - **Clear browsing data** clears cookies, cache and history at once.
+- **Block cookies from other sites** stops other sites from following you across pages.
+
+Some video players and sign-ins sit inside a page but come from another site, and they need those cookies. Open the page, tap **⋮** and turn on **Allow cookies from other sites**. It is for that site only, and the page reloads. When you go there from another page, that page can use those cookies too for a moment, ten seconds at most. When you send a form from there to another site, the page that opens can use them until it starts to show. Turn it off again there, in **Site settings**, or in **Settings → Browser → Ads and pop-ups → Sites with their own setting**. In a private tab it lasts until you close the tab.
 
 Private browsing never sends your signed-in account cookies, so video downloads that need an account are refused there. Use a normal tab or **Sites that use your account**.
 
@@ -1162,6 +1165,7 @@ Type an address or search words in the bar, or tap it to pick a bookmarked or re
 - Pull down on a page to reload it.
 - Tabs can be grouped, and a group collapses into one row.
 - **Find in page**, **Desktop site** and text size live in the page menu and browser settings.
+- **Save as PDF** in the page menu opens Android's print screen for the page. Pick **Save as PDF** there, then a folder. The file is named after the page. Wait for the page to load first, and scroll down once on pages that load as you scroll.
 - **Dark pages** darkens sites that only have a light look.
 - Set your own search engine, such as SearXNG or Kagi, in **Settings → Browser → General**.
 
@@ -1169,14 +1173,14 @@ Type an address or search words in the bar, or tap it to pick a bookmarked or re
 
 Play a video on a page, then open **Find videos** and tap the video to pick a quality or download it. A site that sends the video in small stream pieces is combined into one playable file when it finishes. DRM-protected streams cannot be saved.
 
-Long-press a video or a link for a direct menu too. Files a page offers land in the **Files** list, where you can add them one at a time or together. Downloads keep the page's cookies and referrer, so sites that check where a file came from still work.
+Long-press a video or a link for a direct menu too. Files a page offers land in the **Found** list, where you can add them one at a time or together. A PDF shown inside a page is listed too, whatever its address looks like. The download button over the page opens it. The number is how many files the page has, and the sign follows the files and videos you started from that page, not torrents: a line while they download, a pause sign, a check when one finishes, and a warning if one fails. Downloads keep the page's cookies and referrer, so sites that check where a file came from still work.
 
-In the **Files** list:
+In the **Found** list:
 
 - **Scan again** (the circular arrow at the top) looks for files the page added since. Nothing listed goes away, and your order, filters and ticks stay. **Show** takes you to the new files, which are marked **New**. Files you removed stay removed, unless the list is empty.
 - **Select**, then **Select all**, ticks everything your filters show. Streams, apps, files already in Transfers and, with a size limit on, files of unknown size are left out. Tap **Why?** to see how many of each.
 - **Add to queue** puts the ticked files in Transfers under **Not started**, in your usual folder. **Download** lets you check names and the folder first. Many files are fine: they start a few at a time, as set in **Downloads at once**.
-- **Sort and filter** sorts by size, newest, name or the order the files were found in.
+- **Sort and filter** sorts by size, newest, name or the order the files were found in. Turn on **All images** there to list small pictures and page backgrounds too, in this tab.
 
 One page can list 500 files. After that, new files push out the oldest.
 
@@ -2974,9 +2978,9 @@ One row lists the ways to support the app. Maglev is free and has no ads.
 
 URL: https://harshdayal.dev/maglev/docs/settings
 
-Complete index of all 39 Settings screens and 251 options in Maglev for Android, with plain-English explanations and defaults.
+Complete index of all 39 Settings screens and 252 options in Maglev for Android, with plain-English explanations and defaults.
 
-Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 251 options across 39 screens.
+Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 252 options across 39 screens.
 
 ## About
 
@@ -3107,7 +3111,7 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | Ask me | Pop-ups and redirects | Asks with a card before a pop-up opens; this is the default. |
 | Always block | Pop-ups and redirects | Blocks pop-ups and redirects without asking. |
 | Always allow | Pop-ups and redirects | Lets pop-ups open in a new tab without asking. |
-| Sites with their own setting | Pop-ups and redirects | Every site where you set pop-up or redirect rules just for that site. |
+| Sites with their own setting | Pop-ups and redirects | Every site where you set pop-up, redirect or cookie rules just for that site. |
 | Filter lists | Ads | Opens the lists that decide what is blocked, with a switch for each. Open it to turn a list on or off, or to update them. |
 | Blocked pop-ups | Pop-ups and redirects | Lists the pop-ups blocked for each site, where you can unblock them or allow them instead. |
 
@@ -3151,10 +3155,10 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | Option | Section | Notes |
 |---|---|---|
 | Hide small files in Find videos | Found files | Hides video and audio under 1 MB and images under 50 KB in the list of found files. Default: On. |
-| Say when files are found | Found files | Says in a short note how many files a page has, once it has loaded. Only while the Files button is off, since the button already shows the count. Default: On. |
+| Say when files are found | Found files | Says in a short note how many files a page has, once it has loaded. Only while the Found button is off, since the button already shows the count. Default: On. |
 | Name found files after the page | Found files | Names a found file after the page when the site gives it a meaningless name. Default: On. |
-| Show Files button | Found files | Shows a Files button over web pages. Hold and drag it to move it, or choose its place; Files is always in the page's ⋮ menu too. Default: On. |
-| Files button place | Found files | Puts the Files button at the top, middle or bottom of the left or right side, without dragging it. It also moves the downloading chip, even with the button off. Default: Bottom right. |
+| Show Found button | Found files | Shows a download button over web pages, with the number of files the page has. Its sign shows how the files and videos you started from the page are doing, not torrents. Hold and drag it to move it, or choose its place; Found is always in the page's ⋮ menu too. Default: On. |
+| Found button place | Found files | Puts the Found button at the top, middle or bottom of the left or right side, without dragging it. The note about found files shows there too, even with the button off. Default: Bottom right. |
 | Use https when possible | Security | Tries the secure https address of a page before the plain http one. Default: On. |
 
 ## Browser · General
@@ -3194,7 +3198,8 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | Block automatic redirects | General | Stops this site from moving you to another site by itself. Default: Off. Turn it on for a site that keeps redirecting you somewhere. |
 | Add destination | General | Adds an address that this site may redirect you to, even on its own. |
 | Pop-ups | General | Chooses this site's pop-ups: browser default, always allow or always block. Default: Use browser default. |
-| Add site | General | Opens a site's own settings after you type its address. Use it when one site needs its own pop-up or redirect rules. |
+| Allow cookies from other sites | General | Lets other sites use cookies on this site's pages, for a player or sign-in that comes from another site. When you go there from another page, that page can use them too for a moment, ten seconds at most. When you send a form from there to another site, the page that opens can use them until it starts to show. The same switch is in the page's ⋮ menu. Default: Off. Turn it on for a site whose player or sign-in doesn't work. |
+| Add site | General | Opens a site's own settings after you type its address. Use it when one site needs its own pop-up, redirect or cookie rules. |
 | Search sites | General | Filters the site list as you type part of an address. |
 
 ## Browser · Start page

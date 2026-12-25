@@ -9,7 +9,7 @@ import { useEngineActions } from '../../context/EngineContext';
 import { ThemeColors, radius, spacing, touch, type } from '../../constants/theme';
 import { KOFI_URL, SPONSORS_URL, UPI_ID, aboutExtrasCopy } from '../../constants/aboutCopy';
 import { UPI_QR_TILE, UPI_QR_XML } from '../../constants/upiQr';
-import { Button, ListRow, PressableScale, Sheet } from '../ui';
+import { Button, ButtonPair, ListRow, PressableScale, Sheet } from '../ui';
 import { PixelIcon } from '../PixelIcon';
 
 const copy = aboutExtrasCopy.support;
@@ -112,8 +112,11 @@ export function SupportSheet({ visible, onClose }: { visible: boolean; onClose: 
           <Text style={s.id} selectable>
             {UPI_ID}
           </Text>
-          <Button label={upi.copy} fullWidth onPress={() => void onCopy()} />
           <Text style={s.note}>{upi.note}</Text>
+          <ButtonPair>
+            <Button label={upi.copy} fullWidth onPress={() => void onCopy()} />
+            <Button label="Back" variant="secondary" fullWidth onPress={onBack} />
+          </ButtonPair>
         </View>
       )}
     </Sheet>

@@ -93,3 +93,16 @@ export function openLinksState(): { on: boolean; isDefault: boolean } | null {
     return null;
   }
 }
+
+/**
+ * Opens Android's share sheet with [url] and nothing else, without Maglev among the choices. `noApp`: no other app takes
+ * a shared link, so nothing opened. `failed`: Android refused, or there is no native module (web, mock).
+ */
+export function openLinkElsewhere(url: string): 'opened' | 'noApp' | 'failed' {
+  try {
+    const answer = Native?.openLinkElsewhere?.(url);
+    return answer === 'opened' || answer === 'noApp' ? answer : 'failed';
+  } catch {
+    return 'failed';
+  }
+}

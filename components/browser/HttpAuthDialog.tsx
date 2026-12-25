@@ -67,7 +67,7 @@ function LoginForm({ visible = true, site, initial, warning, onClose, submit, re
         <>
           {remove && !confirm ? <Button fullWidth label="Remove sign-in" variant="danger" disabled={busy} onPress={() => setConfirm(true)} /> : null}
           <ButtonPair>
-            <Button fullWidth label={confirm ? 'Remove' : initial ? 'Save' : 'Sign in'} variant={confirm ? 'danger' : 'primary'}
+            <Button fullWidth label={confirm ? 'Remove' : initial ? 'Save' : 'Sign in'} variant={confirm ? 'dangerFilled' : 'primary'} guardKey={confirm ? 'remove' : undefined}
               loading={busy} disabled={busy || (!confirm && (!username || invalid))} onPress={save} />
             <Button fullWidth label="Cancel" variant="secondary" disabled={busy} onPress={onClose} />
           </ButtonPair>
@@ -181,7 +181,7 @@ export function SavedSignIns({ onClose }: { onClose(): void }) {
   if (ask) return (
     <Dialog visible title="Remove all sign-ins?" onClose={() => { if (!busy) setAsk(false); }} actions={
       <ButtonPair>
-        <Button fullWidth label="Remove all" variant="danger" loading={busy} disabled={busy} onPress={removeAll} />
+        <Button fullWidth label="Remove all" variant="dangerFilled" guardKey="remove-all" loading={busy} disabled={busy} onPress={removeAll} />
         <Button fullWidth label="Cancel" variant="secondary" disabled={busy} onPress={() => setAsk(false)} />
       </ButtonPair>
     }>
@@ -198,7 +198,7 @@ export function SavedSignIns({ onClose }: { onClose(): void }) {
     <Dialog visible title="Saved sign-ins" onClose={onClose} actions={
       failed ? (
         <ButtonPair>
-          <Button fullWidth label="Remove all sign-ins" variant="danger" onPress={() => setAsk(true)} />
+          <Button fullWidth label="Remove all sign-ins" variant="dangerFilled" onPress={() => setAsk(true)} />
           <Button fullWidth label="Close" variant="secondary" onPress={onClose} />
         </ButtonPair>
       ) : <Button fullWidth label="Close" variant="secondary" onPress={onClose} />

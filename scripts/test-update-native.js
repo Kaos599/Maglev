@@ -153,6 +153,7 @@ check('Report a bug sends version, Android release and device', /Platform\.const
 check('the device name goes through deviceLabel (no repeated maker)', /deviceLabel\(c\.Manufacturer, c\.Model\)/.test(reportBug));
 check('managed installs see "Updates come from"', /updateCopy\.managedBy\(managedBy\)/.test(updates));
 check('the card uses the app Sheet and shows release notes as plain text', /<Sheet/.test(updates) && /plainNotes\(notes\)/.test(updates));
+check('the card ends in Later and one main button, with Check again and Skip outlined above, and the size in the text', /canRecheck \? \([\s\S]*?canSkip \? \([\s\S]*?<ButtonPair>[\s\S]*?label=\{c\.later\}\s+variant="secondary"[\s\S]*?<\/ButtonPair>/.test(updates) && !/variant="ghost"/.test(updates) && /info\.size > 0 \? <Caption>\{formatBytes\(info\.size\)\}<\/Caption>/.test(updates) && !/downloadSize/.test(updates));
 check('no raw hex colours in the updater UI', !/#[0-9a-fA-F]{6}\b/.test(about + updates));
 
 const idx = read('utils/update/index.ts');

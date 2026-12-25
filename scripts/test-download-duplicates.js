@@ -238,7 +238,7 @@ async function checkDuplicates() {
   assert.match(askUi, /above\.map\([\s\S]*?<ButtonPair>\s*\{choiceButton\(main, 'primary'\)\}\s*\{choiceButton\('cancel', 'secondary'\)\}\s*<\/ButtonPair>/,
     'the other choices sit above the last row, which is Cancel on the left and the main action on the right');
   assert.match(askUi, /above\.map\(c => choiceButton\(c, 'secondary'\)\)/, 'only the main action is filled');
-  assert.match(confirmUi, /<ButtonPair>[\s\S]*?'Replace and start over'[\s\S]*?'Keep old link' : 'Cancel'[\s\S]*?<\/ButtonPair>/,
+  assert.match(confirmUi, /<ButtonPair>[\s\S]*?'Replace'[\s\S]*?'Keep old link' : 'Cancel'[\s\S]*?<\/ButtonPair>/,
     'replacing is on the right and the way back on the left');
   assert.ok(panel.includes("if (!hit || hit.state === 'staging') return null"));
   assert.ok(panel.includes('pendingConflict(current?.hit, removingDl)'));

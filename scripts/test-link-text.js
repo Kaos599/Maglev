@@ -68,10 +68,11 @@ async function main() {
     const { useLinkParams } = load('utils/useLinkParams.ts', { 'expo-router': { useRoute } });
     const through = (href) => {
       const route = getStateFromPath(resolveHref(href), { screens: { browser: 'browser' } }).routes[0];
-      const got = {};
+      const got = { route };
       const Screen = () => {
         got.local = useLocalSearchParams().url;
-        got.link = useLinkParams().url;
+        got.params = useLinkParams();
+        got.link = got.params.url;
         return null;
       };
       const h = React.createElement;
@@ -84,6 +85,13 @@ async function main() {
       check(`useLinkParams keeps ${url.slice(0, 40)}`, pushed.link === url && linked.link === url, pushed.link);
       check(`useLocalSearchParams would change ${url.slice(0, 40)}`, pushed.local !== url);
     }
+    // The router gives a list for a parameter that is there twice, and every screen that reads one expects text.
+    const twice = through('/browser?url=https%3A%2F%2Fa.test%2F1.zip&url=https%3A%2F%2Fa.test%2F2.zip&private=1&foundOn=a&foundOn=b');
+    check('the router gives a list for a repeated parameter', Array.isArray(twice.route.params.url) && Array.isArray(twice.route.params.foundOn));
+    check('useLinkParams leaves a repeated parameter out and keeps the rest', JSON.stringify(twice.params) === '{"private":"1"}', twice.params);
+    const once = through('/browser?url=x&open=5');
+    check('it hands over the same object when there is nothing to leave out, so a screen sees no change', once.params === once.route.params);
+    check('no parameters at all are none', JSON.stringify(through('/browser').params) === '{}');
   }
   for (const f of ['app/browser.tsx', 'app/add-download.tsx', 'app/add-torrent.tsx', 'app/download-options.tsx', 'app/choose-videos.tsx']) {
     check(`${f} reads its link with useLinkParams`, /useLinkParams</.test(read(f)) && !/useLocalSearchParams/.test(read(f)));
@@ -126,6 +134,9 @@ async function main() {
       only(`${scheme}add-download?url=http%3A%2F%2F192.168.1.1%2Fx%3Fa%3D1%26from%3Dshare`, 'add-download', { url: 'http://192.168.1.1/x?a=1&from=share' });
       only(`${scheme}add-download?url=https%3A%2F%2Fx.test%2Fa&from=share`, 'add-download', { url: 'https://x.test/a' });
     }
+    // The page a video was found on is the browser's own word too, however the name is spelled.
+    for (const name of ['foundOn', 'FOUNDON', 'found%4Fn', 'found\tOn']) only(`maglev://add-download?url=https%3A%2F%2Fx.test%2Fa&${name}=https%3A%2F%2Fknown.test%2F`, 'add-download', { url: 'https://x.test/a' });
+    only('maglev://add-download?url=http%3A%2F%2Fx.test%2F%3Ffrom%3Da%26foundOn%3Db', 'add-download', { url: 'http://x.test/?from=a&foundOn=b' });
     only('maglev://add-torrent?source=abc%26repick%3Dqueue', 'add-torrent', { source: 'abc&repick=queue' });
     only('maglev://download-options?url=abc%26signInTicket%3Dx', 'download-options', { url: 'abc&signInTicket=x' });
     // However an address is spelled, the route is cleaned first and every rule then reads that one route. A web page can send
@@ -332,6 +343,12 @@ async function main() {
     const adds = read(`${SHARE_KT}/QuickShareAdd.kt`);
     check('the card asks the date only after a refusal', /if \(refused\(probe\) && LinkText\.expired\(url, System\.currentTimeMillis\(\)\)\) Answer\.Expired/.test(adds));
     check('the card says so, with Paste another link', /info\.expired && e == null -> CardState\([\s\S]{0,240}LINK_EXPIRED_BODY[\s\S]{0,120}PASTE_ANOTHER[\s\S]{0,120}info\.plan == null/.test(act) && /QuickShareAdd\.Answer\.Expired ->/.test(act));
+    // Add without asking has no card yet, so the add itself has to say why it stopped.
+    const adding = adds.slice(adds.indexOf('    fun add('));
+    const finish = act.slice(act.indexOf('    private fun finishAdd('), act.indexOf('    private fun toast('));
+    const told = adding.indexOf('if (candidate?.expired == true) return Outcome(false, "CHECK_LINK", false, false, expired = true)');
+    check('an add without a card tells an expired link apart', told > 0 && told < adding.indexOf('candidate.name.isNullOrBlank()'));
+    check('its card then says Link expired too', /out\.code == "CHECK_LINK"[\s\S]*?if \(out\.expired\) info = QuickShareAdd\.Info\(null, null, null, null, expired = true\)\s+render\(\)/.test(finish));
   }
 
   if (failed) {

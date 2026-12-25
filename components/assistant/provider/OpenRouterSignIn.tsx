@@ -4,7 +4,7 @@ import * as Clipboard from 'expo-clipboard';
 import { parseAuthCode } from '../../../utils/assistantApp/openrouterAuth';
 import { useTheme } from '../../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../../constants/theme';
-import { Button } from '../../ui';
+import { Button, ButtonPair } from '../../ui';
 import { Field } from './Field';
 
 /** OpenRouter's own page talks about a terminal; this is not one. */
@@ -85,8 +85,10 @@ export function OpenRouterCodeEntry({
       )}
       <View style={s.actions}>
         {exchanging ? null : <Button label="Paste code" variant="secondary" onPress={paste} testID="assistant-code-paste" />}
-        {exchanging ? null : <Button label="Continue" onPress={() => onSubmit(code)} disabled={!code.trim()} testID="assistant-code-continue" />}
-        <Button label="Cancel" variant="ghost" onPress={onCancel} testID="assistant-sign-in-cancel" />
+        <ButtonPair>
+          {exchanging ? null : <Button label="Continue" fullWidth onPress={() => onSubmit(code)} disabled={!code.trim()} testID="assistant-code-continue" />}
+          <Button label="Cancel" variant="secondary" fullWidth onPress={onCancel} testID="assistant-sign-in-cancel" />
+        </ButtonPair>
       </View>
     </View>
   );
@@ -98,5 +100,5 @@ const makeStyles = (c: ThemeColors) =>
     title: { ...type.bodyStrong, fontSize: type.size.lg, color: c.text },
     caption: { ...type.body, fontSize: type.size.sm, lineHeight: 17, color: c.textMuted },
     error: { ...type.body, fontSize: type.size.sm, color: c.danger },
-    actions: { flexDirection: 'row', gap: spacing.sm, justifyContent: 'flex-end' },
+    actions: { gap: spacing.sm },
   });

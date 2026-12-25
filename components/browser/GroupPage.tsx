@@ -10,7 +10,7 @@ import { haptic } from '../../constants/haptics';
 import { hostOf } from '../../utils/browserUrl';
 import { isBlank, type Tab, type TabGroup } from '../../utils/browser/tabs';
 import { notePressed } from '../../utils/lastPressed';
-import { useReduceMotion } from '../motion';
+import { NEVER_DP, useReduceMotion } from '../motion';
 import { PixelIcon } from '../PixelIcon';
 import { IconButton, ListRow, PressableScale, Sheet } from '../ui';
 import { GroupDot, colourName, groupTitle } from './groupParts';
@@ -91,6 +91,7 @@ function GroupTabRow({ tab, index, count, active, drag, removeTop, onLift, onOve
 
   const pan = usePanGesture({
     activateAfterLongPress: LONG_PRESS_MS,
+    minDistance: NEVER_DP,
     runOnJS: true,
     onActivate: () => {
       lifted.current = true;
