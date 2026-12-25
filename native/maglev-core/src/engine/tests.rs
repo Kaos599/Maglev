@@ -4817,6 +4817,135 @@ fn a_torrent_waits_for_its_card() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+fn on_a_card(tag: &str) -> (Arc<MaglevEngine>, PathBuf, crate::folder_access::tests::Card, String, PathBuf) {
+    let (engine, base) = debrid_test_engine(tag);
+    engine.set_transfers_allowed(true, STARTUP_HOLD).unwrap();
+    let sd = base.join("cards/SD");
+    let card = crate::folder_access::tests::Card::new(&sd);
+    let show = sd.join("Show");
+    std::fs::create_dir_all(&show).unwrap();
+    // One file is whole, one is Maglev's own and still empty of checked pieces, one has yet to come.
+    std::fs::write(show.join("a.bin"), vec![1u8; 16_384]).unwrap();
+    let file = base.join("card.torrent");
+    std::fs::write(&file, three_file_torrent(&std::array::from_fn(|n| vec![n as u8 + 1; 16_384]))).unwrap();
+    let opts = serde_json::json!({ "output_folder": sd.to_string_lossy(), "sort": false }).to_string();
+    let id = engine.add_torrent(&file.to_string_lossy(), &opts).unwrap().id;
+    until_row(&engine, &id, "one file is there", |r| r["progress_bytes"] == 16_384 && r["state"] == "DOWNLOADING");
+    (engine, base, card, id, show)
+}
+
+fn stop_with_an_error(engine: &Arc<MaglevEngine>, id: &str) {
+    let h = engine.find(MaglevEngine::parse_id(id).unwrap().1).unwrap();
+    engine.run(OP_TIMEOUT, engine.ensure_paused(&h)).unwrap();
+    h.stop_with_error_for_test();
+    assert!(h.stats().file_progress.is_empty(), "nobody knows what is held after an error");
+}
+
+// The card is pulled out during a download: a write fails, and what is held isn't known any more. Maglev's own files,
+// whole or half done, are never taken for somebody else's when the card is back.
+#[test]
+fn a_card_pulled_during_a_download_asks_nothing_when_it_is_back() {
+    let (engine, base, card, id, show) = on_a_card("card-pulled");
+    // A part of a piece has arrived in the second file.
+    let mut half = vec![0u8; 16_384];
+    half[..4096].fill(2);
+    std::fs::write(show.join("b.bin"), &half).unwrap();
+    card.pull();
+    stop_with_an_error(&engine, &id);
+    // Android tells about the card twice.
+    for _ in 0..2 {
+        engine.set_health(&id, HEALTH_STORAGE_UNAVAILABLE).unwrap();
+    }
+    assert!(engine.meta.lock().get(&id).unwrap().closed_files.is_none(), "a card that is out has no list");
+    assert_eq!(engine.recheck(&id, true).unwrap_err().message, "The SD card isn't there.");
+    assert_eq!(engine.resume(&id).unwrap_err().message, "The SD card isn't there.");
+    card.put_back();
+    engine.set_health(&id, "").unwrap();
+    until_row(&engine, &id, "goes on", |r| r["health"].is_null() && r["error"].is_null() && r["state"] == "DOWNLOADING");
+    assert_eq!(std::fs::read(show.join("a.bin")).unwrap(), vec![1u8; 16_384]);
+    assert_eq!(std::fs::read(show.join("b.bin")).unwrap(), half);
+    engine.shutdown().unwrap();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// A file that held checked pieces and holds none after the card was away is somebody else's: asked about, not written over.
+#[test]
+fn a_file_replaced_while_its_card_was_away_is_asked_about() {
+    let (engine, base, card, id, show) = on_a_card("card-replaced");
+    engine.set_health(&id, HEALTH_STORAGE_UNAVAILABLE).unwrap();
+    stop_with_an_error(&engine, &id);
+    card.pull();
+    card.put_back();
+    std::fs::write(show.join("a.bin"), vec![99u8; 16_384]).unwrap();
+    engine.set_health(&id, "").unwrap();
+    until_row(&engine, &id, "asks", |r| r["health"] == HEALTH_FILES_MISMATCH);
+    assert_eq!(engine.meta.lock().get(&id).unwrap().mismatch, vec![0]);
+    assert_eq!(std::fs::read(show.join("a.bin")).unwrap(), vec![99u8; 16_384]);
+    engine.shutdown().unwrap();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// A check that a card came out of has read nothing true, also when the card is back before anybody looked.
+#[test]
+fn a_check_the_card_left_is_done_again() {
+    let (engine, base, card, id, _) = on_a_card("card-left-check");
+    card.pull();
+    stop_with_an_error(&engine, &id);
+    engine.set_health(&id, HEALTH_STORAGE_UNAVAILABLE).unwrap();
+    card.put_back();
+    engine.meta.lock().update(&id, |m| {
+        m.health = None;
+        m.check_first = true;
+        m.gate = vec![0];
+    });
+    engine.read_in.lock().insert(id.clone(), Some((0, 0, 0)));
+    engine.run(OP_TIMEOUT, engine.tick()).unwrap();
+    assert_eq!(engine.meta.lock().get(&id).unwrap().health.as_deref(), Some(HEALTH_STORAGE_UNAVAILABLE), "it waits again");
+    engine.set_health(&id, "").unwrap();
+    until_row(&engine, &id, "goes on", |r| r["health"].is_null() && r["state"] == "DOWNLOADING");
+    engine.shutdown().unwrap();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// Maglev starts with the card out. A film deleted from the card meanwhile is asked about, and a file that can't be used
+// is said as it is, not as a missing access.
+#[test]
+fn a_torrent_loaded_after_its_card_is_back_asks_about_deleted_files_and_says_what_is_wrong() {
+    for longer in [false, true] {
+        let (engine, base, card, id, show) = on_a_card(if longer { "card-longer" } else { "card-deleted" });
+        engine.run(OP_TIMEOUT, engine.tick()).unwrap();
+        engine.shutdown().unwrap();
+        drop(engine);
+        card.pull();
+        // Nothing can be made where a card was, as on a phone.
+        let mode = |m: u32| std::fs::set_permissions(base.join("cards"), std::os::unix::fs::PermissionsExt::from_mode(m)).unwrap();
+        mode(0o555);
+        let cfg = r#"{"listen_port":0,"enable_upnp":false,"enable_dht":false,"enable_lsd":false}"#;
+        let engine = MaglevEngine::new(cfg, base.join("session").to_str().unwrap(), base.join("dl").to_str().unwrap()).unwrap();
+        engine.set_transfers_allowed(true, STARTUP_HOLD).unwrap();
+        until_row(&engine, &id, "waits", |r| r["health"] == HEALTH_STORAGE_UNAVAILABLE && r["error"].is_null());
+        engine.pause(&id).unwrap();
+        assert_eq!(engine.meta.lock().get(&id).unwrap().paused_by.as_deref(), Some(PAUSED_BY_USER));
+        assert!(engine.release_to_health(&id).unwrap());
+        mode(0o755);
+        card.put_back();
+        if longer {
+            std::fs::write(show.join("a.bin"), vec![1u8; 20_000]).unwrap();
+            assert_eq!(engine.set_health(&id, "").unwrap_err().code, ErrorCode::Permission);
+            until_row(&engine, &id, "says so", |r| r["health"].is_null() && r["error"]["code"] == "PERMISSION");
+            assert_eq!(std::fs::metadata(show.join("a.bin")).unwrap().len(), 20_000);
+        } else {
+            std::fs::remove_file(show.join("a.bin")).unwrap();
+            engine.set_health(&id, "").unwrap();
+            until_row(&engine, &id, "asks", |r| r["health"] == HEALTH_FILES_MISSING);
+            assert!(!show.join("a.bin").exists(), "never made again without an answer");
+        }
+        engine.shutdown().unwrap();
+        drop(card);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
 // Android 11 doesn't open a file again that Maglev made while it had the access, in Download either.
 #[test]
 fn a_torrent_whose_own_files_are_refused_waits_for_the_access() {

@@ -64,6 +64,8 @@ object RestartPrefs {
     const val KEY_RESUME_AFTER_RESTART = "resumeAfterRestart"
     /** Timestamp of the newest user-requested exit already acted on, so one exit restarts the service once. */
     const val KEY_EXIT_HANDLED = "user_exit_handled_at"
+    /** Downloads that waited for a card that was out when Maglev last looked. */
+    private const val KEY_CARD_WAITS = "card_waits"
     private const val HEARTBEAT_EVERY_MS = 10_000L
 
     @Volatile private var lastBeat = 0L
@@ -85,6 +87,12 @@ object RestartPrefs {
         if (now - lastBeat >= HEARTBEAT_EVERY_MS) { lastBeat = now; e.putLong(KEY_HEARTBEAT, now); dirty = true }
         if (p.getInt(KEY_LAST_ACTIVE, Int.MIN_VALUE) != activeCount) { e.putInt(KEY_LAST_ACTIVE, activeCount); dirty = true }
         if (dirty) e.apply()
+    }
+
+    fun cardWaits(c: Context): Int = c.getSharedPreferences(ENGINE, Context.MODE_PRIVATE).getInt(KEY_CARD_WAITS, 0)
+
+    fun recordCardWaits(c: Context, count: Int) {
+        if (cardWaits(c) != count) c.getSharedPreferences(ENGINE, Context.MODE_PRIVATE).edit().putInt(KEY_CARD_WAITS, count).apply()
     }
 
     /** Persisted intent plus the last known active count. A missing count (older install) is UNKNOWN. */
@@ -119,6 +127,23 @@ object RestartEntry {
             if (plan.remind && !started) Notifications.notifyContinue(c, input.activeTorrents)
         } catch (t: Throwable) {
             Log.w(TAG, "restart entry $kind failed", t)
+        }
+    }
+
+    /**
+     * A card is back. While the service runs it hears that itself. Otherwise Maglev starts for the downloads that waited
+     * for a card, or says so where Android allows no start from the background.
+     */
+    fun cardBack(context: Context) {
+        val c = context.applicationContext
+        try {
+            EngineHost.attach(c)
+            val waits = RestartPrefs.cardWaits(c)
+            if (MaglevTorrentService.instance != null || waits == 0) return
+            if (RestartPolicy.decide(RestartPrefs.input(c).copy(activeTorrents = waits)) == RestartDecision.StayStopped) return
+            if (!BackgroundStart.start(c, MaglevTorrentService.ACTION_CARD_BACK)) Notifications.notifyContinue(c, waits)
+        } catch (t: Throwable) {
+            Log.w(TAG, "could not go on after a card came back", t)
         }
     }
 

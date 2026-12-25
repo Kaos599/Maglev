@@ -83,6 +83,18 @@ pub fn file_refused(path: &Path) -> bool {
         && path.is_file()
 }
 
+/// Which stay of its card a folder is in, or `None` when it is on no card: the card's drive, and when a card last came or
+/// went beside it. A look at files counts only when this is the same before and after it.
+pub type Stay = Option<(u64, i64, i64)>;
+
+pub fn stay_of(folder: &Path) -> Stay {
+    use std::os::unix::fs::MetadataExt;
+    let root = crate::http_dl::rules::card_root(folder)?;
+    let drive = std::fs::metadata(&root).map(|m| m.dev()).unwrap_or(0);
+    let beside = root.parent().and_then(|p| std::fs::metadata(p).ok());
+    Some((drive, beside.as_ref().map_or(0, |m| m.mtime()), beside.as_ref().map_or(0, |m| m.mtime_nsec())))
+}
+
 /// How long `must_wait_lately` keeps an answer. Each try is a file that Android's media library sees.
 const KEPT: Duration = if cfg!(test) { Duration::ZERO } else { Duration::from_secs(5) };
 

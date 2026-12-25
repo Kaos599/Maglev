@@ -3531,7 +3531,8 @@ async fn a_try_again_with_the_card_out_changes_nothing_and_the_next_one_works() 
             d.update("dl_a", |r, _| r.folder = "/storage/0A1B-2C3D/Download/Maglev".into());
             let _ = d.retry("dl_a");
             let r = ended(&d).await;
-            assert_eq!(r.state, State::Error(DlError::StorageUnavailable), "{what}");
+            // A card that is out is waited for, not an error.
+            assert_eq!(r.state, State::Paused(PauseReason::Storage), "{what}");
             assert_eq!((&r.validator, &r.final_url, r.size, r.held, &r.name), (&home.validator, &home.final_url, home.size, 1000, &home.name), "{what}");
             d.update("dl_a", |r, _| r.folder = home.folder.clone());
             d.retry("dl_a").unwrap_or_else(|e| panic!("{what}: {}", e.message));

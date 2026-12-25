@@ -129,6 +129,10 @@ object StorageHealth {
     fun countPaused(torrents: List<HealthTorrent>, tag: String): Int =
         torrents.count { it.health == tag && it.pausedBy != "user" }
 
+    /** One of its rows waits for a card that is out. Waiting for the access to all files is not that. */
+    fun waitsForCard(pausedBy: String?, errorCode: String?, cardIn: Boolean): Boolean =
+        pausedBy == UNAVAILABLE && errorCode != ACCESS_OFF && !cardIn
+
     /** Torrents that wait for a missing card. */
     fun countGone(torrents: List<HealthTorrent>): Int = countPaused(torrents.filter { it.errorCode != ACCESS_OFF }, UNAVAILABLE)
 
