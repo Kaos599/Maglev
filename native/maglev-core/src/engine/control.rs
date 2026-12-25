@@ -757,9 +757,9 @@ impl MaglevEngine {
                 })?;
             #[cfg(test)]
             super::tests::pause_recheck_after_detach().await;
+            let at = PathBuf::from(&folder);
             // The file may not say it is private, so the restriction has to come from the torrent's record.
             let private = self.meta.lock().get(id).is_some_and(|m| m.private_discovery);
-            let at = PathBuf::from(&folder);
             let opts = AddTorrentOptions {
                 preferred_id: Some(h.id()),
                 restore_hash: Some(hash),

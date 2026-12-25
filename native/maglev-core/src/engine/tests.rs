@@ -4083,7 +4083,7 @@ fn startup_restore_tick_cannot_start_installing_handle() {
     engine.set_transfers_allowed(true, STARTUP_HOLD).unwrap();
     engine.set_target_free(0, Default::default());
     // Stop after librqbit has installed the paused handle, before the engine admits it.
-    engine.handle.block_on(engine.session.retry_restore(hash, Some(bytes.into()))).unwrap();
+    engine.handle.block_on(engine.session.retry_restore(hash, Some(bytes.into()), false)).unwrap();
     let h = engine.find(hash).unwrap();
     engine.run(OP_TIMEOUT, h.wait_until_initialized()).unwrap().unwrap();
     engine.run(OP_TIMEOUT, engine.tick()).unwrap();
