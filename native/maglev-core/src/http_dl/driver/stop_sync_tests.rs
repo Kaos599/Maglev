@@ -388,3 +388,24 @@ fn a_change_of_network_after_a_failed_sync_goes_back_to_the_older_record() {
     d.dispatch("dl_a", Event::Remove { delete_files: true });
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// A transfer can wait a long while before it reads the record, here for the address of a host that doesn't answer. The list
+// still counts the bytes of the failed sync then, so a pause and a new link in that time must not have a sync believed.
+#[test]
+fn a_failed_sync_stays_noted_until_the_count_is_back_at_the_record() {
+    let (_rt, dir, d) = stopped_download("note_waits", false);
+    let file = OpenOptions::new().write(true).open(part_path(&dir, "a.bin")).unwrap();
+    d.update("dl_a", |rec, _| rec.allow_lan = true);
+    *d.sync_fails_test.lock() = Some(libc::EIO);
+    assert_eq!(d.sync_bytes("dl_a", || file.sync_data()), Err(Event::StorageGone));
+    d.network_changed();
+    let t0 = Instant::now();
+    while d.update("dl_a", |_, live| live.attempts) == Some(0) {
+        assert!(t0.elapsed() < LONG * 4, "the transfer never looked the host up");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(d.snapshots()[0]["downloaded"], 600);
+    assert_eq!(d.sync_bytes("dl_a", || file.sync_data()), Err(Event::StorageGone), "a sync counts again with the lost bytes still counted");
+    d.dispatch("dl_a", Event::Remove { delete_files: true });
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -33,8 +33,8 @@ CONSTANTS
   MaxEpoch,   \* bounds the steps you take between two starts of Maglev
   DESIGN      \* "fixed" (SidecarFlush.cfg), "pauseNoSync" (PauseNoSync.cfg, PowerCutHole.cfg), "shutdownNoBump"
               \* (ShutdownNoBump.cfg), "noStartSweep" (NoStartSweep.cfg), "syncErrorDropped" (SyncErrorDropped.cfg),
-              \* "finishUnsynced" (FinishUnsynced.cfg), "syncAgain" (SyncAgain.cfg, FinishSyncAgain.cfg) or "switchNoSave"
-              \* (SwitchNoSave.cfg)
+              \* "finishUnsynced" (FinishUnsynced.cfg), "syncAgain" (SyncAgain.cfg, FinishSyncAgain.cfg), "switchNoSave"
+              \* (SwitchNoSave.cfg) or "noteClearedFirst" (NoteClearedFirst.cfg)
 
 VARIABLES
   engine,     \* "up", "shutDown" (Shut down ran, the process lives on a moment) or "dead" (Maglev is closed)
@@ -50,7 +50,8 @@ VARIABLES
   lastEvent,  \* the bytes the newest sidecar of a pause, a new link or Shut down claimed when it was put in place
   removed,    \* the download was removed
   wpc,        \* the periodic write: "idle", "ticketed" (ticket taken) or "staged" (part synced, temp file flushed); "whole"
-              \* once every byte is in and the last sync is over
+              \* once every byte is in and the last sync is over; "opening" while a transfer that starts has not opened its
+              \* part yet (Live::opening)
   wticket,    \* the epoch the periodic write read with its ticket
   wsnap,      \* the bytes the periodic write claims
   stop,       \* Live::stopped: where a pause or Shut down stopped the transfer, not in the sidecar yet; NoStop = none
@@ -82,7 +83,7 @@ TypeOK ==
   /\ saved \in Bytes
   /\ lastEvent \in Bytes
   /\ removed \in BOOLEAN
-  /\ wpc \in {"idle", "ticketed", "staged", "whole"}
+  /\ wpc \in {"idle", "ticketed", "staged", "whole", "opening"}
   /\ wticket \in 0..MaxEpoch
   /\ wsnap \in Bytes
   /\ stop \in Stops
@@ -141,11 +142,14 @@ StopsHere(token) ==
     ELSE /\ stop' = [token |-> token, bytes |-> written]
          /\ UNCHANGED <<saved, lastEvent>>
 
+\* The count goes back to what the sidecar claims, so whatever a failed sync lost is fetched again.
+BackToSidecar == written' = saved /\ synced' = Min(synced, saved) /\ lost' = FALSE
+
 \* ---- the transfer ----
 
 \* Bytes reach the part file. They are in the phone's memory until a sync.
 TransferWritesBytes ==
-  /\ engine = "up" /\ listed /\ task /\ written < MaxBytes
+  /\ engine = "up" /\ listed /\ task /\ wpc # "opening" /\ written < MaxBytes
   /\ written' = written + 1
   /\ justSwept' = FALSE
   /\ UNCHANGED <<engine, listed, st, task, epoch, synced, saved, lastEvent, removed, Writer, stop, switched, landing, Temps, Fault>>
@@ -190,18 +194,29 @@ TransferCommitsWrite ==
   /\ UNCHANGED <<engine, listed, st, task, epoch, written, synced, lastEvent, removed, wticket, wsnap, stop, switched, landing, Temps, Fault>>
 
 \* The transfer of a resumed download, or of one that ran when Maglev closed, goes on from what the sidecar claims. It
-\* first waits for the task before it (Live::turn) and lands the stop that task left, if one is still open. Whatever a
-\* failed sync lost is past that place, so it is fetched again, and syncs are believed again.
+\* first waits for the task before it (Live::turn) and lands the stop that task left, if one is still open. Under
+\* the lock the count goes back to that place (claim_part). In "noteClearedFirst" the note of a failed sync goes first.
 TransferStarts ==
   /\ engine = "up" /\ listed /\ st = "running" /\ ~task /\ wpc = "idle" /\ stop = NoStop
   /\ task' = TRUE
-  /\ written' = saved
-  /\ synced' = Min(synced, saved)
-  /\ lost' = FALSE
-  /\ failed' = FALSE
+  /\ wpc' = "opening"
+  /\ IF DESIGN = "noteClearedFirst"
+       THEN failed' = FALSE /\ UNCHANGED <<written, synced, lost>>
+       ELSE BackToSidecar /\ UNCHANGED failed
   /\ switched' = 0
   /\ justSwept' = FALSE
-  /\ UNCHANGED <<engine, listed, st, epoch, saved, lastEvent, removed, Writer, stop, landing, Temps>>
+  /\ UNCHANGED <<engine, listed, st, epoch, saved, lastEvent, removed, wticket, wsnap, stop, landing, Temps>>
+
+\* No list lock: only then is the note of a failed sync forgotten (trust_syncs), and the transfer opens its part. A pause
+\* in between leaves no place to note, and doesn't stop this step.
+TransferOpens ==
+  /\ engine # "dead" /\ wpc = "opening"
+  /\ wpc' = "idle"
+  /\ IF DESIGN = "noteClearedFirst"
+       THEN BackToSidecar /\ UNCHANGED failed
+       ELSE failed' = FALSE /\ UNCHANGED <<written, synced, lost>>
+  /\ justSwept' = FALSE
+  /\ UNCHANGED <<engine, listed, st, task, epoch, saved, lastEvent, removed, wticket, wsnap, stop, switched, landing, Temps>>
 
 \* No lock: every byte is in, and the last sync puts them on storage. The sidecar that then claims the whole file is a
 \* periodic write like any other (TransferTakesTicket and on).
@@ -292,21 +307,21 @@ YouPause ==
   /\ Bump
   /\ st' = "paused"
   /\ task' = FALSE
-  /\ IF task THEN StopsHere(epoch + 1) ELSE UNCHANGED <<saved, lastEvent, stop>>
+  /\ IF task /\ wpc # "opening" THEN StopsHere(epoch + 1) ELSE UNCHANGED <<saved, lastEvent, stop>>
   /\ justSwept' = FALSE
   /\ UNCHANGED <<engine, listed, written, synced, removed, Writer, switched, landing, Temps, Fault>>
 
 \* The phone goes from one network to another, say from mobile data to Wi-Fi: the connections of the old one are dead, so
 \* the transfer stops and starts again at once, with no pause. It notes its place like a pause does, and TransferStarts
 \* waits for that to land, or for MaglevGivesUpStop when a sync has failed: then the transfer goes on from the older
-\* sidecar. In "switchNoSave" it notes nothing.
+\* sidecar. In "switchNoSave" it notes nothing. A transfer that hasn't opened its part has no place to note.
 NetworkChanges ==
   /\ engine = "up" /\ listed /\ st = "running" /\ task
-  /\ IF DESIGN = "switchNoSave"
+  /\ IF DESIGN = "switchNoSave" \/ wpc = "opening"
        THEN UNCHANGED <<epoch, saved, lastEvent, stop>>
        ELSE Bump /\ StopsHere(epoch + 1)
   /\ task' = FALSE
-  /\ switched' = written
+  /\ switched' = IF wpc = "opening" THEN 0 ELSE written
   /\ justSwept' = FALSE
   /\ UNCHANGED <<engine, listed, st, written, synced, removed, Writer, landing, Temps, Fault>>
 
@@ -362,7 +377,7 @@ YouShutDown ==
   /\ IF listed /\ task
        THEN /\ epoch < MaxEpoch
             /\ epoch' = IF DESIGN = "shutdownNoBump" THEN epoch ELSE epoch + 1
-            /\ StopsHere(epoch + 1)
+            /\ IF wpc = "opening" THEN UNCHANGED <<saved, lastEvent, stop>> ELSE StopsHere(epoch + 1)
        ELSE UNCHANGED <<epoch, saved, lastEvent, stop>>
   /\ justSwept' = FALSE
   /\ UNCHANGED <<listed, st, written, synced, removed, Writer, switched, landing, Temps, Fault>>
@@ -405,7 +420,7 @@ MaglevStarts ==
   /\ justSwept' = TRUE
   /\ IF st = "finished"
        THEN UNCHANGED <<written, synced, lost>>
-       ELSE written' = saved /\ synced' = Min(synced, saved) /\ lost' = FALSE
+       ELSE BackToSidecar
   /\ UNCHANGED <<listed, st, task, epoch, failed, saved, lastEvent, removed, Writer, stop, switched, landing, youngTemps>>
 
 MinutesPass ==
@@ -422,6 +437,7 @@ Next ==
   \/ TransferSyncFails
   \/ TransferCommitsWrite
   \/ TransferStarts
+  \/ TransferOpens
   \/ TransferSyncsWholeFile
   \/ WholeFileSyncFails
   \/ TransferFinishes

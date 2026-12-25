@@ -713,9 +713,10 @@ impl Downloads {
     }
 
     /// Forgets a failed sync, for a transfer that has gone back to the resume record: whatever the sync lost is fetched
-    /// and written again. Waits for a sync that still runs.
+    /// and written again. Waits for a sync that still runs. With a stop open the count hasn't gone back (`claim_part`),
+    /// so the note stays.
     pub(super) fn trust_syncs(&self, id: &str) {
-        if let Some(gate) = self.update(id, |_, live| live.sync_error.clone()) {
+        if let Some(gate) = self.update(id, |_, live| live.stopped.is_none().then(|| live.sync_error.clone())).flatten() {
             *gate.lock() = None;
         }
     }
