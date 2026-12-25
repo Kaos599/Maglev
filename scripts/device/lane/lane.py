@@ -705,9 +705,28 @@ class Phone:
         """Maglev as after an install, so no scenario depends on what an earlier one left behind."""
         # Files of an earlier run would bring up "Open file, Keep both". Only names this script gives.
         self.sh('rm -f {0}/lane-* {0}/*/lane-*'.format(SAVE_DIR))
+        self.clear()
+
+    def clear(self):
+        """Takes Maglev's data away. Android's media store hears of that later: after a second, or most of a minute when the
+        phone has just started. It then takes every file Maglev has made up to that moment from it, also the part of a
+        download begun since, and Maglev may not open it any more. So nothing begins before that. From Android 14 on the
+        media store writes a line when it is done; before that there is none to wait for."""
+        log_from = os.path.getsize(self.logcat_path)
         said = self.sh('pm clear ' + PKG)
         if 'Success' not in said:
             raise Failed('pm clear: ' + said.strip()[-200:])
+        if self.api < 34:
+            return
+
+        def done():
+            with open(self.logcat_path, 'rb') as f:
+                f.seek(log_from)
+                return re.search(rb'media_grants for [^\n]*\b%s\b[^\n]*Package orphaned' % re.escape(PKG.encode()), f.read())
+        try:
+            self.wait(done, 120, 'line of the media store')
+        except Failed:
+            self.step('the media store said nothing about the data that was cleared')
 
     def front(self):
         """The package of the screen in front."""
@@ -1026,7 +1045,7 @@ class Run:
 def first_run(run):
     """Start-up without a crash and first-run screens"""
     p = run.phone
-    p.sh('pm clear ' + PKG)
+    p.clear()
     ms = p.launch()
     p.see('Get started', 120)
     run.check(True, 'the first screen shows', 'cold start %s ms' % ms)
@@ -1089,7 +1108,7 @@ def reminders_after_setup(run, on):
 
 def setup_with_reminders(run):
     p = run.phone
-    p.sh('pm clear ' + PKG)
+    p.clear()
     p.launch()
     p.see('Get started', 120)
     walk_setup(run, True)
