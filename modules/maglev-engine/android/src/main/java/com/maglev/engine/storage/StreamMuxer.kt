@@ -47,6 +47,9 @@ object StreamMuxer {
     /** A failure with a message that is safe to hand to Rust (no paths, no links). */
     open class MuxException(message: String) : Exception(message)
 
+    /** Memory ran out, or a very long plain MP4 would take too much of it ([Mp4IndexMemory]). Another try can work. */
+    class NoMemory : MuxException(NO_MEMORY)
+
     /**
      * A last step on a finished join before it takes the real name: writes [to] from the join [from], whole and synced to
      * disk, and returns true; or returns false and leaves no [to], and the join is kept as it is. Must never throw.
@@ -86,9 +89,12 @@ object StreamMuxer {
     private const val EXTRACT_FAILED = "Couldn't take the sound from this video. Try again."
     private const val STORAGE_FULL = "Not enough space. Free up some storage, then try again."
 
-    /** For a very long plain MP4 ([Mp4IndexMemory]), and for memory that runs out anyway. */
+    /**
+     * Says only what helps: other apps have memory of their own, so closing them frees none for Maglev, and a lower quality
+     * mostly has as many pictures. What Maglev itself does at the same time is what counts.
+     */
     internal const val NO_MEMORY =
-        "There isn't enough memory to finish this file. What was downloaded is kept. Try again, or download it in a lower quality."
+        "This file needs more memory than Maglev has free. What was downloaded is kept. Trying again when no other download is finishing can help."
     private const val NO_SOUND = "This video has no sound track"
     private const val AUDIO_UNSUPPORTED = "This video's sound format isn't supported for audio only"
 
@@ -177,10 +183,10 @@ object StreamMuxer {
     internal fun failedMessage(extractAudio: Boolean): String = if (extractAudio) EXTRACT_FAILED else JOIN_FAILED
 
     /** What to say about [t]: the cause a person can do something about, or [otherwise]. */
-    private fun messageFor(t: Throwable, otherwise: String): String = when {
-        isOutOfSpace(t) -> STORAGE_FULL
-        isOutOfMemory(t) -> NO_MEMORY
-        else -> otherwise
+    internal fun failureFor(t: Throwable, otherwise: String): MuxException = when {
+        isOutOfSpace(t) -> MuxException(STORAGE_FULL)
+        isOutOfMemory(t) -> NoMemory()
+        else -> MuxException(otherwise)
     }
 
     /** The platform's own words and class name stay in the log: they can carry a path and mean nothing to a person. */
@@ -466,7 +472,7 @@ object StreamMuxer {
         } catch (t: Throwable) {
             work.delete()
             tmp.delete()
-            throw MuxException(messageFor(t, stage)).also { logFailure(t, stage) }
+            throw failureFor(t, stage).also { logFailure(t, stage) }
         }
     }
 
@@ -531,7 +537,7 @@ object StreamMuxer {
             tmp.delete()
             finished.delete()
             logFailure(t, runMsg)
-            throw MuxException(messageFor(t, runMsg))
+            throw failureFor(t, runMsg)
         }
     }
 
@@ -562,7 +568,7 @@ object StreamMuxer {
      * MPEG-TS parts: count a key frame that isn't an IDR picture (a stream that opens on a recovery point), or Media3's
      * muxer drops the video until a flagged key frame and a stream that never has one loses all of it.
      */
-    private fun extractors(input: FileInputStream): ExtractorsFactory {
+    private fun extractors(input: FileInputStream, watch: ReadWatch): ExtractorsFactory {
         // Only inspect the header when a track actually has the two edits. Positional reads
         // leave the extractor's descriptor alone. Large or unfamiliar layouts stay untouched.
         val empty by lazy {
@@ -578,9 +584,8 @@ object StreamMuxer {
             DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS,
         )
         return ExtractorsFactory {
-            defaults.createExtractors().apply {
-                for (i in indices) if (this[i] is FragmentedMp4Extractor) this[i] = TimedFragments { empty }
-            }
+            val all = defaults.createExtractors()
+            Array(all.size) { i -> watch.over(if (all[i] is FragmentedMp4Extractor) TimedFragments { empty } else all[i]) }
         }
     }
 
@@ -649,20 +654,32 @@ object StreamMuxer {
     }
 
     /** One downloaded part, open for reading. The descriptor must outlive the extractor, which reads through it. */
-    private class Part(file: File) : AutoCloseable {
+    internal class Part(file: File) : AutoCloseable {
         private val input = FileInputStream(file)
-        val ex = MediaExtractorCompat(extractors(input), FileDataSource.Factory())
+        private val watch = ReadWatch()
+        val ex = MediaExtractorCompat(extractors(input, watch), FileDataSource.Factory())
 
         init {
             try {
-                if (!Mp4IndexMemory.fits(input.channel)) {
-                    Log.w(TAG, "The index of a part doesn't fit in memory")
-                    throw MuxException(NO_MEMORY)
-                }
-                ex.setDataSource(input.fd)
+                Mp4IndexMemory.whenItFits(input.channel) { ex.setDataSource(input.fd) }
             } catch (t: Throwable) {
                 close()
                 throw t
+            }
+        }
+
+        /** Call it when [ex] has no more samples and before the output counts as whole: throws when this part has more. */
+        fun checkReadToTheEnd(otherwise: String) = watch.check(otherwise)
+
+        /** What to throw when something threw [t] while this part was read: memory, when it ran out before. */
+        fun reasonFor(t: Throwable): Throwable = watch.reasonFor(t)
+
+        /** `use`, with [reasonFor] what [block] throws. */
+        fun <T> reading(block: (Part) -> T): T = use {
+            try {
+                block(it)
+            } catch (t: Throwable) {
+                throw reasonFor(t)
             }
         }
 
@@ -817,8 +834,8 @@ object StreamMuxer {
      * path, so the platform doesn't sync it on every write.
      */
     private fun writeJoin(video: File, audio: File, dest: File, durable: Boolean, rewrap: Boolean = false) {
-        Part(video).use { vp ->
-            Part(audio).use { ap ->
+        Part(video).reading { vp ->
+            Part(audio).reading { ap ->
                 val vx = vp.ex
                 val ax = ap.ex
                 val vIdx = firstTrack(vx, "video/")
@@ -888,6 +905,9 @@ object StreamMuxer {
                         }
                         ex.advance()
                     }
+                    vp.checkReadToTheEnd(JOIN_FAILED)
+                    // Without a sound track nothing was read from it.
+                    if (aFormat != null) ap.checkReadToTheEnd(JOIN_FAILED)
                     // A track with no samples would still be written as an empty track and counted as a success.
                     if (videoSamples == 0L || (aFormat != null && audioSamples == 0L)) throw MuxException(JOIN_FAILED)
                     val audioShort = aMedia != null && endsTooEarly(lastAudioUs, durationOf(aMedia))
@@ -903,12 +923,15 @@ object StreamMuxer {
 
     /** Copies only the audio track from a combined video file into [dest] (an mp4 container, no re-encoding). */
     private fun writeExtractAudio(source: File, dest: File, durable: Boolean) {
-        Part(source).use { part ->
+        Part(source).reading { part ->
             val ex = part.ex
             val aIdx = firstTrack(ex, "audio/")
             if (aIdx < 0) throw MuxException(NO_SOUND)
             ex.selectTrack(aIdx)
-            if (ex.sampleTrackIndex < 0) throw MuxException(NO_SOUND)
+            if (ex.sampleTrackIndex < 0) {
+                part.checkReadToTheEnd(EXTRACT_FAILED)
+                throw MuxException(NO_SOUND)
+            }
             val aMedia = ex.getTrackFormat(aIdx)
             if (!canExtractAudio(mimeOf(ex, aIdx))) throw MuxException(AUDIO_UNSUPPORTED)
             val aFormat = toFormat(aMedia)
@@ -930,6 +953,7 @@ object StreamMuxer {
                     lastUs = t
                     ex.advance()
                 }
+                part.checkReadToTheEnd(EXTRACT_FAILED)
                 if (!wroteSample) throw MuxException(NO_SOUND)
                 if (endsTooEarly(lastUs, durationOf(aMedia))) throw MuxException(EXTRACT_FAILED)
                 muxer.finish()
