@@ -274,12 +274,14 @@ The texts in the APK are the floor: CI compiles them with the same adblock-rust 
 
 It reuses #267's shape: the daily WorkManager job (`ListsUpdateWorker`), conditional requests, the jsDelivr fallback, the "Updated" time written inside the file, and the rule that a bad update never replaces the good one. What changes is that an update now ends in a compile, and that the result is a binary file.
 
+Quick fixes are also checked between two daily updates, as uBlock Origin does every 8 hours: when a page finishes loading and the copy is over 8 hours old. No timer does it, because with Maglev closed no engine is loaded and no page needs the list. A changed rule rebuilds the whole engine, so the check waits while the battery is low or the link is metered, does nothing when the rules are the ones in use, and never runs on a 2 GB phone.
+
 Upstream lists are not signed. EasyList and uBO publish over https only, and none of the seven lists downloaded for this page carries ABP's old `! Checksum` line. A Maglev-signed manifest of list hashes would need a Maglev server updating daily, which #267 set out to avoid. So the checks are about content:
 
 1. **Transport**: https only, redirects stay on https, 10 MB cap per list (today's cap), conditional requests.
 2. **Shape**: after `!#include` and `!#if`, the parser's count of rules must be at least a floor per list (for example 30,000 for EasyList) and the share of lines that fail to parse under 5%.
-3. **Shrink**: as today, a list under half the size of the one in use from the same address is refused.
-4. **Change cap**: a list whose new text adds or removes more than 5% of its rules in one update, plus 1% for every day since the copy in use was updated, is held back, and the old one is kept. The copy that came with the APK is exempt: it is as old as the build, so its first update is whatever the list became since. A held change is not an error and shows nothing. A sample of the diff (the first 50 added and removed rules) goes into the debug log, so a report can show what changed. The same change is accepted once it has been served by the list's own host for three days in a row; real list rewrites are rare and stay, while a hijacked list is usually put right faster than that.
+3. **Shrink**: as today, a list under half the size of the one in use from the same address is refused. uBlock Origin's quick fixes are the exception: its makers move fixes on into their main list, so it may really shrink one day. When half of its rules or more are gone, the new text is held like a change over the cap (point 4), and that also goes for the copy that came with the APK. Under 200 rules it is refused (it held 274 to 543 through 2026).
+4. **Change cap**: a list whose new text adds or removes more than 5% of its rules in one update, plus 1% for every day since the copy in use was updated, is held back, and the old one is kept. The copy that came with the APK is exempt: it is as old as the build, so its first update is whatever the list became since. A held change is not an error and shows nothing. A sample of the diff (the first 50 added and removed rules) goes into the debug log, so a report can show what changed. The same change is accepted once it has been served by the list's own host for three days in a row; real list rewrites are rare and stay, while a hijacked list is usually put right faster than that. When the host serves the copy in use again, the three days start over, and a list cut short waits its own three days whatever was held before it. Quick fixes may always change by 40 rules: through 2026, 28 of its 373 8-hour changes were over 5%, and 21 of those were 40 rules or fewer, so the share alone would hold real fixes back for three days. Quick fixes that were cut short are taken back at once when they are about the APK's text again.
 5. **Canaries**: the new engine must still block a short fixed set of known ad URLs (for example `https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js` as a script from a third-party page) and must not block a fixed set of plain pages and scripts (`https://www.wikipedia.org/`, a first-party `app.js`). Zephium added the same guard after a list stopped blocking known ads ([Zephium 1.0.5](https://github.com/zephium-browser/Zephium/releases/tag/v1.0.5)).
 6. **Load test**: the compiled file is written, read back and deserialized before it is used.
 
@@ -357,10 +359,10 @@ stateDiagram-v2
   state "Verified - read back, loads, canaries pass" as Verified
   [*] --> Bundled: install or app update
   Bundled --> InUse: first launch compiles it (pages wait silently)
-  InUse --> Fetching: daily job (Maglev open or closed), or Update now
+  InUse --> Fetching: daily job (Maglev open or closed), Update now, or quick fixes over 8 hours old while you browse
   Fetching --> InUse: 304 - nothing changes, Update now says Up to date
   Fetching --> InUse: host didn't answer - old text kept, Couldn't update
-  Fetching --> InUse: refused (cut short, HTML, too small, under half, over the change cap) - old text kept
+  Fetching --> InUse: refused or held (cut short, HTML, too small, half gone, over the change cap) - old text kept
   Fetching --> Staged: passes
   Staged --> InUse: compile fails or runs over budget - staging deleted
   Staged --> Compiled: compiled with the other lists
