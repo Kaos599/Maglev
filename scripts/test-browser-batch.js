@@ -234,6 +234,18 @@ async function main() {
   check('a renamed installer still warns', ff.warnsInstaller(true, ['notes.txt']) === true);
   check('the sheet and the single download share the rule', /warnsInstaller\(/.test(read('components/browser/BatchSheet.tsx')) && /warnsInstaller\(/.test(read('components/browser/FoundDownload.tsx')));
 
+  console.log('batch installer warning uses the type the server gave');
+  {
+    const line = /const installers = (.*);\n/.exec(read('components/browser/BatchSheet.tsx'))[1];
+    const sheetWarns = new Function('list', 'server', 'shown', 'isInstaller', 'warnsInstaller', `return ${line};`);
+    const bin = item('b', { name: 'payload.bin', ext: 'bin', kind: 'other', mime: '' });
+    const appType = { b: { name: 'payload.bin', contentType: 'application/vnd.android.package-archive' } };
+    const warns = (server, name) => sheetWarns([bin], server, () => name, ff.isInstaller, ff.warnsInstaller);
+    check('payload.bin served as an app warns', warns(appType, 'payload.bin') === true);
+    check('and still warns under a typed name', warns(appType, 'holiday.jpg') === true);
+    check('a plain content type does not', warns({ b: { name: 'payload.bin', contentType: 'application/octet-stream' } }, 'payload.bin') === false);
+  }
+
   console.log('batch rename copy');
   check('rename labels come from the copy file', !/accessibilityLabel=(?:"|\{`)(?:File name|Done renaming|Rename )/.test(read('components/browser/BatchSheet.tsx')));
   check('each name field says which file it renames', copy.foundTray.nameField('a.pdf') === 'File name for a.pdf');
@@ -522,24 +534,26 @@ async function main() {
   const kept = b.noteRefused({ 'https://old.test/a': 'old.test', [nas[0].url]: 'nas.test:8080' }, nas, {});
   check('a new try replaces what was noted for its files only', JSON.stringify(kept) === JSON.stringify({ 'https://old.test/a': 'old.test' }), JSON.stringify(kept));
   check('the Files list says why', copy.foundTray.needsOk('nas.test:8080') === "Needs your OK. It's on nas.test:8080, a device on your network.");
-  check('on the row, and to a screen reader', (read('components/browser/FoundTray.tsx').match(/foundTray\.needsOk\(device\)/g) ?? []).length === 2 && /refused=\{data\.refusedDevices\}/.test(scr8));
+  check('on the row, and to a screen reader', (read('components/browser/FoundRow.tsx').match(/foundTray\.needsOk\(device\)/g) ?? []).length === 2 && /refused=\{data\.refusedDevices\}/.test(scr8));
 
   console.log('wiring');
-  const tray = read('components/browser/FoundTray.tsx');
+  const tray = ['FoundTray.tsx', 'FoundRows.tsx', 'FoundRow.tsx', 'FoundChips.tsx', 'FoundFilterSheet.tsx', 'useFoundList.ts'].map((n) => read('components/browser/' + n)).join('\n');
   const scr = read('app/browser.tsx');
   const sheet = read('components/browser/BatchSheet.tsx');
   check('a long press selects (it no longer copies)', /onLongPress/.test(tray) && /setPicked\(new Set\(\[item\.id\]\)\)/.test(tray) && !/copyLink\(item\)/.test(tray));
   check('the tray offers Select all and Download (N)', /foundTray\.selectAll/.test(tray) && /foundTray\.downloadN/.test(tray));
   check('the tray can copy a link from the selection bar', /foundTray\.copyLink/.test(tray));
   check('the tray hands the picked rows to the screen', /onDownloadSelected/.test(tray) && /onDownloadSelected=/.test(scr));
-  check('Select all uses selectAllIds', /selectAllIds\(/.test(tray));
+  check('Select all takes the next files up to the limit and leaves out what the list knows better', /selectMore\(list\.shown, picked \?\? new Set\(\), list\.skip\)/.test(tray) && /selectAllIds\(/.test(read('components/browser/foundList.ts')));
+  check('ticks last until Start: the tray does not drop them, the batch does', !/onDownloadSelected\(pickedItems\);/.test(tray) && /updateFilesView\(activeId, afterBatch\(filesNow, items, null\)\)/.test(scr) && /d\.files = afterBatch\(d\.files, items, result\.failed\)/.test(scr));
   check('the batch sheet checks space once for the summed size', /useDownloadAdmission\(/.test(sheet) && /batchTotals\(/.test(sheet));
   check('the batch sheet says when sizes are unknown', /foundTray\.unknownSizes|batch\.unknown/.test(sheet));
   check('the batch sheet warns about installers', /banners\.browser\.installer/.test(sheet) && /warnsInstaller\(/.test(sheet));
   check('each item goes through probeUrl then addDownload', /startFound\(/.test(scr) && /probeUrl/.test(read('components/browser/startFound.ts')) && /startDownload/.test(read('components/browser/startFound.ts')));
   check('the summary notice offers Retry for failures', /batchDone\(/.test(scr) && /actionLabel:\s*['"]Retry['"]/.test(scr));
   check('the batch sheet has a pencil rename button and inline TextField', /name="pencil"/.test(sheet) && /<TextField\b/.test(sheet) && /name="check"/.test(sheet));
-  check('the batch sheet bounds the file list in a nested ScrollView', /<ScrollView\b/.test(sheet) && /nestedScrollEnabled/.test(sheet) && /maxHeight:\s*260/.test(sheet));
+  check('the sheet is the only scroller: no list scrolls inside it', !/ScrollView|FlatList/.test(sheet));
+  check('the card hands its pinned part to the sheet', /footer=\{footer\}/.test(read('components/browser/FloatingSheet.tsx')));
   check('the batch sheet asks the server for names and sends what it shows', /askServer\(/.test(sheet) && /probeUrl,/.test(sheet) && /savedBatchName\(/.test(sheet) && /onStart\(list,\s*queued,\s*finalNames,\s*saveOptions\(save\.target\),\s*save\.remember\)/.test(sheet));
   check('browser forwards page and custom names into runBatchFor', /<BatchSheet\b[^>]*page=/.test(scr) && /onStart=\{\(items,\s*queued,\s*names,\s*to,\s*accepted\)\s*=>\s*void runBatchFor\(items,\s*queued,\s*names,\s*to,\s*\[\],\s*accepted\)\}/.test(scr));
   check('the batch sheet shows the one Save to card', /useSaveTo\(\{ batch: true \}\)/.test(sheet) && /<SaveToCard save=\{save\}/.test(sheet));

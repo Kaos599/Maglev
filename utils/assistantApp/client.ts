@@ -3,7 +3,7 @@
 // No React, no react-native, no `expo/fetch` import: the fetch is injected (useAssistantChat.ts passes expo/fetch),
 // so Node tests run this file with a fake.
 
-import { chatCompletionsUrl, type PresetId } from '../prefs/assistant.ts';
+import { chatCompletionsUrl, type AssistantPair, type PresetId } from '../prefs/assistant.ts';
 import { attributionHeaders } from '../assistant/models.ts';
 import { MAX_DETAIL_CHARS, STREAM_COPY, createStreamParser, requestExtras, sanitizeSnippet } from '../assistant/sse.ts';
 import type { RequestEffect, TurnEvent } from '../assistant/turnMachine.ts';
@@ -32,6 +32,18 @@ export interface StreamParams {
 
 /** Runs one request and reports TurnEvents through `onEvent`. Resolves when the stream is over. Never rejects. */
 export type StreamFn = (params: StreamParams, onEvent: (event: TurnEvent) => void, signal: AbortSignal) => Promise<void>;
+
+/**
+ * [stream], with the provider, address and key read as one pair when the request goes out. The key a chat loaded earlier
+ * may belong to an address that was changed in Settings since.
+ */
+export function withSavedPair(stream: StreamFn, readPair: () => Promise<AssistantPair>): StreamFn {
+  return async (params, onEvent, signal) => {
+    const { prefs, key } = await readPair();
+    if (signal.aborted) return;
+    await stream({ ...params, presetId: prefs.presetId, baseUrl: prefs.baseUrl, model: prefs.model, apiKey: key }, onEvent, signal);
+  };
+}
 
 /** Abort when nothing arrives for this long. */
 const FIRST_BYTE_TIMEOUT_MS = 20_000;

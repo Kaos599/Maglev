@@ -615,6 +615,18 @@ object StreamSniff {
       });
       return held;
     }
+    /**
+     * Whether a segment can be one of this playlist's. Below a folder everything counts. A playlist at the root of its
+     * host has the whole host below it, so there only a numbered media file that carries the playlist's name does:
+     * /live.m3u8 owns /live0.ts and /live/12.ts, not /other0.ts. After a name that ends in a digit the number has to
+     * stand apart, or /cam12.m3u8 could prove /cam1.m3u8.
+     */
+    function ownsSegment(l, at){
+      if (l.dir) return at.indexOf(l.dir) === 0;
+      if (!l.stem || at.indexOf(l.stem) !== 0) return false;
+      var rest = at.slice(l.stem.length);
+      return /^[-_.\/]?\d+\.(?:ts|m4s|mp4|m4v|m4a|aac|cmf[av])$/i.test(rest) && (/^\D/.test(rest) || !/\d$/.test(l.stem));
+    }
     function heard(u, t, start){
       var p;
       try { p = new URL(u); } catch (e) { return; }
@@ -622,15 +634,26 @@ object StreamSniff {
       var list = dash || !!TYPES[t] || /\.m3u8$/i.test(p.pathname);
       if (!list && !lists.length) return;
       var at = p.origin + p.pathname, full = at + p.search;
-      var above = lists.filter(function(l){ return l.dir && l.at !== at && at.indexOf(l.dir) === 0; });
-      // The tray folds an HLS playlist into the first one above it. A segment counts only when one playlist can own it.
-      var owned = list ? (dash ? null : above.filter(function(l){ return !l.dash; })[0]) : (above.length === 1 ? above[0] : null);
+      var owned = null;
+      if (!list) {
+        // A segment counts only when one playlist can own it.
+        var owners = lists.filter(function(l){ return l.at !== at && ownsSegment(l, at); });
+        if (owners.length === 1) owned = owners[0];
+      } else if (!dash) {
+        // The tray folds an HLS playlist into the first one above it, but never into one at the root of a host.
+        owned = lists.filter(function(l){ return !l.dash && l.dir && l.at !== at && at.indexOf(l.dir) === 0; })[0];
+      }
       if (list && !owned) {
         var same = lists.findIndex(function(l){ return l.at === at; });
         if (same >= 0 && lists[same].u === full) return;
         if (same < 0 && lists.length >= 50) { crowded = true; return; }
         // One path with a new query is the same playlist with a new token, so the newest address stands for it.
-        lists[same < 0 ? lists.length : same] = { u: full, at: at, dash: dash, dir: p.pathname.lastIndexOf('/') > 0 ? at.slice(0, at.lastIndexOf('/') + 1) : '' };
+        var root = p.pathname.lastIndexOf('/') <= 0, stem = at.replace(/\.(?:m3u8|mpd)$/i, '');
+        lists[same < 0 ? lists.length : same] = {
+          u: full, at: at, dash: dash,
+          dir: root ? '' : at.slice(0, at.lastIndexOf('/') + 1),
+          stem: root && stem.slice(-1) !== '/' ? stem : ''
+        };
       } else if (!owned || start === undefined || !note(owned, start)) return;
       if (waiting) later();
     }

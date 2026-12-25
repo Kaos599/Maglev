@@ -432,6 +432,15 @@ async function main() {
     await start('custom', HOME, null);
     r1 = await restore({ presetId: 'custom', baseUrl: 'https://other.example/v1', model: 'm' });
     check('assistant key: with no key on this phone there is nothing to say', r1.key === null && r1.said === '', show(r1));
+    // The prefs name no key, but one is still stored: an older release only dropped the name, or the app closed before
+    // the removal was done.
+    for (const [what, address] of [['another address', 'https://other.example/v1'], ['the same address', HOME]]) {
+      await start('custom', HOME, 'FAKE');
+      store.update({ keyRef: null });
+      check('assistant key: a stored key the prefs do not name is never read', (await store.readKey('custom')) === null);
+      r1 = await restore({ presetId: 'custom', baseUrl: address, model: 'm' });
+      check('assistant key: a restore with ' + what + ' deletes it, without a word', r1.stored === 0 && r1.said === '', show(r1));
+    }
 
     // Search sources: a key stays with the address it was saved for.
     search = { torznab: [{ id: 'mine', name: 'Mine', url: 'https://indexer.home.example/api' }] };
@@ -453,12 +462,79 @@ async function main() {
       p1 = await proxied({ enabled: true, ...change });
       check('proxy login: another ' + what + ' removes it, and the result says so', !p1.username && !p1.password && p1.said === 'proxyLogin', JSON.stringify(p1));
     }
+    p1 = await proxied(DEFAULT_SETTINGS.network.proxy);
+    check('proxy login: a backup with no proxy removes it, and the result gives that reason', !p1.username && !p1.password && p1.said === 'proxyLoginNoProxy', JSON.stringify(p1));
+    const { backupCopy } = await import('../constants/copy.ts');
+    check('proxy login: only a backup with a proxy is said to use another address', /uses another proxy address/.test(backupCopy.secretRemoved.proxyLogin) && /doesn't use a proxy/.test(backupCopy.secretRemoved.proxyLoginNoProxy));
     const noLogin = JSON.parse(JSON.stringify(settings));
     delete noLogin.network.proxy.username;
     delete noLogin.network.proxy.password;
     p1 = await proxied({ enabled: true, host: 'other.example', port: 1 }, noLogin);
     check('proxy login: with none on this phone there is nothing to say', !p1.username && !p1.password && p1.said === '', JSON.stringify(p1));
+    // The settings store reads its saved copy once, at every app start. A login has no default, and must still be read.
+    const { migrateSettings } = await import('../modules/maglev-engine/src/MaglevSettingsStore.ts');
+    const { toNativeConfig } = await import('../modules/maglev-engine/src/toNativeConfig.ts');
+    const reopened = (s) => migrateSettings(JSON.parse(JSON.stringify({ version: 5, settings: s })));
+    const again = reopened(settings);
+    check('proxy login: still there after the app starts again', again.network.proxy.username === 'bob' && again.network.proxy.password === 'hunter2', JSON.stringify(again.network.proxy));
+    check('proxy login: the engine is started with it', toNativeConfig(again).proxy_url === toNativeConfig(settings).proxy_url && toNativeConfig(again).proxy_url.includes('bob:hunter2@'), toNativeConfig(again).proxy_url);
+    const without = reopened(noLogin).network.proxy;
+    check('proxy login: none stays none', !('username' in without) && !('password' in without), JSON.stringify(without));
+    const odd = JSON.parse(JSON.stringify(settings));
+    Object.assign(odd.network.proxy, { username: 5, password: '' });
+    check('proxy login: a saved value that is not text is dropped', JSON.stringify(reopened(odd).network.proxy) === JSON.stringify(without));
     check('the restore screen names every removed secret', /for \(const kind of r\.secretsRemoved\) lines\.push\(copy\.secretRemoved\[kind\]\)/.test(read('app/settings/backup.tsx')));
+  }
+
+  // ---- A feed that lost the private key in its link: the restore says so, and only then -------
+  {
+    const ts = require('typescript');
+    let phone = [];
+    const real = {
+      '../feeds': { loadFeeds: () => phone, saveFeeds: (v) => { phone = v; }, refreshFeedsNewCountFromStorage() {} },
+      './format': F, './migrate': M, './export': E, './import': I,
+    };
+    const js = ts.transpileModule(read('utils/backup/io.ts'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+    const io = {};
+    new Function('require', 'exports', js)((id) => real[id] ?? {}, io);
+    const FEEDS = 'maglev.feeds.list.v1';
+    const saved = async (feeds) => E.serializeBackup(await E.buildBackup({ ...deps, readPref: (k) => (k === FEEDS ? feeds : undefined) }));
+    /** Restores the feeds of a file on a phone that has [here]; gives what the result says. */
+    const said = async (file, here, parts = ['feeds']) => {
+      phone = here;
+      const res = await I.restoreBackup(M.parseBackup(file).backup, new Set(parts), mk({ applyPref: io.applyPref }));
+      return res.secretsRemoved.join();
+    };
+    const open = { id: 'o', name: 'Open', url: 'https://open.example/rss?&cat=1' };
+    const keyed = { id: 'k', name: 'Private', url: 'https://t.example/rss?passkey=FAKE&cat=1' };
+    const file = await saved([open, keyed]);
+    check('feed key: never in the file', !file.includes('FAKE'));
+    check('feed key: restoring on a new phone says a link is needed again', (await said(file, [])) === 'feedKey');
+    check('feed key: the feeds are saved as plain feeds, the open one untouched', phone.length === 2 && phone.every((f) => Object.keys(f).sort().join() === 'id,name,url') && phone[1].url === 'https://t.example/rss?cat=1', JSON.stringify(phone));
+    check('feed key: a login in the link counts too', (await said(await saved([{ ...open, url: 'https://me:FAKE@t.example/rss' }]), [])) === 'feedKey');
+    check('feed key: nothing is said for feeds without one', (await said(await saved([open]), [open])) === '');
+    check('feed key: nothing is said when the feeds are not restored', (await said(file, [], ['schedule'])) === '');
+    const bare = (feeds) => JSON.stringify({ format: 'maglev-backup', v: 2, prefs: { [FEEDS]: feeds } });
+    check('feed key: a file from an older release says it when this phone had the key for another address', (await said(bare([{ ...keyed, url: 'https://t.example/rss?cat=2' }]), [keyed])) === 'feedKey');
+    check('feed key: a file that still holds one says it too', (await said(bare([keyed]), [])) === 'feedKey' && !JSON.stringify(phone).includes('FAKE'));
+    // The same phone still has the full link, so nothing is lost and nothing is said.
+    const same = await said(file, [open, keyed]);
+    check('feed key: the same phone keeps its full link, and nothing is said', same === '' && phone[1].url === keyed.url && phone[1].id === 'k', same + ' ' + JSON.stringify(phone));
+    const login = { ...open, url: 'https://me:FAKE@t.example:8443/rss' };
+    check('feed key: a login is kept the same way', (await said(await saved([login]), [login])) === '' && phone[0].url === login.url);
+    check('feed key: an older file keeps the full link too', (await said(bare([{ ...keyed, url: 'https://t.example/rss?cat=1' }]), [keyed])) === '' && phone[0].url === keyed.url);
+    // A changed address never gets this phone's key.
+    for (const url of ['https://evil.example/rss?cat=1', 'http://t.example/rss?cat=1', 'https://t.example:444/rss?cat=1', 'https://t.example/other?cat=1', 'https://t.example/rss?cat=2', 'https://t.example@evil.example/rss?cat=1']) {
+      const got = await said(bare([{ ...keyed, url, needsLink: true }]), [keyed]);
+      check('feed key: not sent to ' + url, got === 'feedKey' && !JSON.stringify(phone).includes('FAKE'), got + ' ' + JSON.stringify(phone));
+    }
+    check('feed key: another id does not get it', (await said(bare([{ ...keyed, id: 'x', url: 'https://t.example/rss?cat=1', needsLink: true }]), [keyed])) === 'feedKey' && !JSON.stringify(phone).includes('FAKE'));
+    const monkey = { id: 'm', name: 'Zoo', url: 'https://t.example/rss?monkey=1' };
+    const zoo = await saved([monkey]);
+    check('feed key: ?monkey=1 is not a key', zoo.includes('monkey=1') && (await said(zoo, [])) === '' && phone[0].url === monkey.url);
+    check('feed key: names that are keys still are', ['key', 'apikey', 'api_key', 'passkey', 'rsskey', 'authkey', 'userkey'].every((n) => F.hasUrlSecret('https://t.example/rss?' + n + '=1')));
+    const { backupCopy } = await import('../constants/copy.ts');
+    check('feed key: the result screen has words for it', /private key/.test(backupCopy.secretRemoved.feedKey ?? ''));
   }
 
   // ---- Feed and source addresses: cleaned under any field name ------------------------------

@@ -215,8 +215,11 @@ function videoGroups(items: readonly DownloadPlanItem[], defaultQuality: VideoQu
   return out;
 }
 
-/** A secret saved on this phone that a restore removed, because the backup points its owner at another address. */
-export type RemovedSecret = 'assistantKey' | 'proxyLogin';
+/**
+ * A secret the restore left out. One saved on this phone goes when the backup points its owner at another address, or uses
+ * no proxy at all; the private key in a feed's link (`feedKey`) is never in a backup.
+ */
+export type RemovedSecret = 'assistantKey' | 'proxyLogin' | 'proxyLoginNoProxy' | 'feedKey';
 
 export interface RestoreResult {
   settingsApplied: boolean;
@@ -272,7 +275,9 @@ export async function restoreBackup(backup: Backup, parts: ReadonlySet<RestorePa
     try {
       deps.applySettings(mergeDeviceBound(backup.settings, deps.currentSettings));
       result.settingsApplied = true;
-      if (proxyLoginMoves(backup.settings, deps.currentSettings)) result.secretsRemoved.push('proxyLogin');
+      if (proxyLoginMoves(backup.settings, deps.currentSettings)) {
+        result.secretsRemoved.push(backup.settings.network.proxy.enabled ? 'proxyLogin' : 'proxyLoginNoProxy');
+      }
       result.resetSortFolders = backup.resetSortFolders ? [...backup.resetSortFolders] : [];
     } catch {
       // settings stay as they were
