@@ -222,7 +222,7 @@ pub(super) struct PartsShared {
 }
 
 impl PartsShared {
-    fn new(file: File, segs: Vec<Segment>, total: u64, validator: String, limit: u64, mobile_bytes: Arc<AtomicU64>) -> Self {
+    pub(super) fn new(file: File, segs: Vec<Segment>, total: u64, validator: String, limit: u64, mobile_bytes: Arc<AtomicU64>) -> Self {
         PartsShared {
             refresh_direct: false,
             mobile_active: AtomicU32::new(0),
@@ -1929,6 +1929,7 @@ mod tests {
             assert!(t1.elapsed() < Duration::from_secs(5), "parts kept running: {}", snap[0]);
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
+        super::super::tests::stop_saved(&d, &id);
         let saved = Sidecar::load(&sidecar_path(&dir, "big.bin")).expect("sidecar after a pause");
         assert!(saved.is_split());
         assert!(saved.held() > 0 && saved.held() < BIG as u64);

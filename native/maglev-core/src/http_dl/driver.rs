@@ -67,6 +67,8 @@ pub const TARGET_UNKNOWN: i64 = -2;
 const STALL_TICK: Duration = Duration::from_secs(5);
 const STORE_FILE: &str = "maglev-downloads.json";
 const SIDECAR_FLUSH: Duration = Duration::from_secs(2);
+/// How long the shutdown waits for the part files of the downloads it stopped to reach the storage.
+const SHUTDOWN_SYNC_WAIT: Duration = Duration::from_secs(5);
 const REPORT_EVERY: Duration = Duration::from_millis(250);
 const USER_AGENT_DEFAULT: &str = "Maglev";
 const WHOLE_FILE_NOTICE: &str = "Server sent the whole file again; starting over.";
@@ -238,6 +240,19 @@ struct Live {
     /// snapshot: anything in between has written or deleted the sidecar itself, and an older snapshot landing after
     /// it would undo that. Bumped through `Live::sidecar_changed` only. `specs/sidecar-flush` models this.
     side_epoch: u64,
+    /// Where a pause, a rule, a full disk or the shutdown stopped the transfer, while that place is not in the sidecar
+    /// yet (`Downloads::save_stop`). Whatever else writes or deletes the sidecar meanwhile clears it.
+    stopped: Option<StoppedAt>,
+}
+
+/// Where a transfer stopped, noted under the list lock.
+#[derive(Clone)]
+struct StoppedAt {
+    /// `Live::side_epoch` when it was noted: tells this stop from a later one.
+    token: u64,
+    /// The offsets of every segment, when the download ran over several connections.
+    segments: Option<Vec<Segment>>,
+    held: u64,
 }
 
 impl Live {
@@ -826,22 +841,27 @@ fn persisted_page_url(url: &str) -> Option<String> {
     (!kept.trim().is_empty()).then_some(kept)
 }
 
-/// Writes the resume record of a download that stops now: one offset, or the offsets of every segment when it runs
-/// over several connections.
-fn write_record_sidecar(rec: &DlRecord, live: &Live) {
-    if !(can_resume(rec.resumable, rec.validator.as_deref(), rec.size) && !rec.name.is_empty()) {
-        return;
-    }
-    let path = sidecar_path(Path::new(&rec.folder), &rec.name);
+/// Where a download that stops now stands: one offset, or the offsets of every segment when it runs over several
+/// connections. None for one that can't go on from a position.
+fn stopped_at(rec: &DlRecord, live: &Live) -> Option<StoppedAt> {
+    let resumes = can_resume(rec.resumable, rec.validator.as_deref(), rec.size) && !rec.name.is_empty();
+    resumes.then(|| StoppedAt { token: live.side_epoch, segments: live.parts.as_ref().map(|p| p.snapshot()), held: rec.held })
+}
+
+/// The resume record of a download that stopped at `at`, or None to keep the one on disk (`single_pos_to_write`).
+fn stop_sidecar(rec: &DlRecord, at: &StoppedAt, on_disk: Option<&Sidecar>) -> Option<Sidecar> {
     let mut sc = Sidecar::new(&sidecar_url(rec), &rec.name, rec.size, rec.validator.clone()).with_origin(sidecar_origin(rec));
-    match &live.parts {
-        Some(p) => sc.segments = p.snapshot(),
-        None => match single_pos_to_write(Sidecar::load(&path).as_ref(), rec.held) {
-            Some(pos) => sc.set_single_pos(pos),
-            None => return,
-        },
+    match &at.segments {
+        Some(s) => sc.segments = s.clone(),
+        None => sc.set_single_pos(single_pos_to_write(on_disk, at.held)?),
     }
-    let _ = sc.save(&path);
+    Some(sc)
+}
+
+/// Puts everything written to `part` so far on storage. A power cut loses what was only written, so no position is saved
+/// before this. Blocking, for as long as the card takes.
+fn sync_part(part: &Path) -> io::Result<()> {
+    OpenOptions::new().write(true).open(part)?.sync_data()
 }
 
 /// With no split run live, the single offset to record, or None to keep the sidecar on disk.
@@ -1687,6 +1707,10 @@ pub struct Downloads {
     /// Runs once between a periodic sidecar write's flush and its rename, so a test can step an event in that gap.
     #[cfg(test)]
     side_gap_test: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// Runs once just before the part file of a stopped download is synced, so a test can look at the disk at that moment
+    /// or make the card slow.
+    #[cfg(test)]
+    stop_sync_test: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// Held by every resume admission (torrents and link downloads) from reading free space and what the other
     /// writers still need until the outcome is written, so two resumes, or a resume and a storage clear, can't both
     /// pass against the same reading and together write past the reserve. Taken after the engine's tick lock and
@@ -1975,6 +1999,9 @@ mod tests;
 
 #[cfg(test)]
 mod split_sidecar_tests;
+
+#[cfg(test)]
+mod stop_sync_tests;
 
 #[cfg(test)]
 mod resume_anyway_tests;

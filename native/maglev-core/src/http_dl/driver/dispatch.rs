@@ -198,6 +198,11 @@ impl Downloads {
         let (me, id, turn) = (self.clone(), id.to_string(), live.turn.clone());
         let jh = self.handle.spawn(async move {
             let _turn = turn.lock().await;
+            // The transfer reads its offset from the sidecar, so a stop that isn't in it yet goes there first.
+            if me.update(&id, |_, live| live.stopped.is_some()) == Some(true) {
+                let (d, of) = (me.clone(), id.clone());
+                let _ = tokio::task::spawn_blocking(move || d.save_stop(&of)).await;
+            }
             if probe {
                 me.run_probe(id).await
             } else {
@@ -355,7 +360,7 @@ impl Downloads {
                         t.abort();
                     }
                 }
-                Effect::FlushSidecar => write_record_sidecar(rec, live),
+                Effect::FlushSidecar => self.note_stop(rec, live, id),
                 Effect::Notice(Notice::ServerSentWholeFile) => rec.notice = Some(WHOLE_FILE_NOTICE.to_string()),
                 Effect::Notice(Notice::DiskFull) => rec.notice = None,
                 Effect::RenamePart => {
@@ -402,8 +407,54 @@ impl Downloads {
     pub(super) fn update_side<R>(&self, id: &str, f: impl FnOnce(&mut DlRecord, &mut Live) -> R) -> Option<R> {
         self.update(id, |rec, live| {
             live.sidecar_changed();
+            live.stopped = None;
             f(rec, live)
         })
+    }
+
+    /// Notes where a transfer that stops now stands. Its sidecar is written on a thread of its own, since the sync before
+    /// it can take seconds on a slow card, and the caller holds the list's lock. A stop still open stays as it is: no
+    /// transfer has run since, as `start_task` settles it first.
+    fn note_stop(self: &Arc<Self>, rec: &DlRecord, live: &mut Live, id: &str) {
+        if live.stopped.is_some() {
+            return;
+        }
+        live.stopped = stopped_at(rec, live);
+        if live.stopped.is_some() {
+            let (me, id) = (self.clone(), id.to_string());
+            self.handle.spawn_blocking(move || me.save_stop(&id));
+        }
+    }
+
+    /// Writes the sidecar of a stopped download: the part file is synced, and only then is the position saved, both with
+    /// the list unlocked. The rename runs under the lock, and only while the download still has this very stop: a
+    /// removal, a new link or Start over has cleared it, and two calls for one stop (the pause's own and the resumed
+    /// transfer's) land once. When the sync fails the older sidecar stays, which claims less. Blocking file IO.
+    pub(super) fn save_stop(&self, id: &str) {
+        let Some((at, rec)) = self.update(id, |rec, live| live.stopped.clone().map(|at| (at, rec.clone()))).flatten() else {
+            return;
+        };
+        #[cfg(test)]
+        {
+            let hook = self.stop_sync_test.lock().take();
+            if let Some(hook) = hook {
+                hook();
+            }
+        }
+        let folder = Path::new(&rec.folder);
+        let path = sidecar_path(folder, &rec.name);
+        let staged = sync_part(&part_path(folder, &rec.name))
+            .ok()
+            .and_then(|()| stop_sidecar(&rec, &at, Sidecar::load(&path).as_ref()))
+            .and_then(|side| side.stage(&path).ok());
+        self.update(id, |_, live| {
+            if live.stopped.as_ref().is_some_and(|s| s.token == at.token) {
+                live.stopped = None;
+                if let Some(staged) = staged {
+                    let _ = staged.commit();
+                }
+            }
+        });
     }
 
     pub(super) fn state_of(&self, id: &str) -> Option<State> {

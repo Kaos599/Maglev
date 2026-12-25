@@ -91,6 +91,8 @@ impl Downloads {
             space_test: Mutex::new(None),
             #[cfg(test)]
             side_gap_test: Mutex::new(None),
+            #[cfg(test)]
+            stop_sync_test: Mutex::new(None),
             admission: Mutex::new(()),
             // Unknown until Kotlin's first figure. Unit tests have no Kotlin to send one, so they start as not staging.
             target_free: std::sync::atomic::AtomicI64::new(if cfg!(test) { TARGET_NOT_STAGING } else { TARGET_UNKNOWN }),

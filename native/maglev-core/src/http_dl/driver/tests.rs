@@ -1404,11 +1404,9 @@ fn a_secret_link_never_reaches_the_sidecar_the_saved_list_or_the_snapshot() {
         r.debrid_job_id = Some("dj_1".into());
         r.file_key = Some("f.bin".into());
     });
-    let (rec, live) = {
-        let inner = d.inner.lock();
-        (inner.records["dl_s"].clone(), Live::default())
-    };
-    write_record_sidecar(&rec, &live);
+    let rec = d.inner.lock().records["dl_s"].clone();
+    let at = stopped_at(&rec, &Live::default()).unwrap();
+    stop_sidecar(&rec, &at, None).unwrap().save(&sidecar_path(&d.default_dir, "f.bin")).unwrap();
     let side = std::fs::read_to_string(sidecar_path(&d.default_dir, "f.bin")).unwrap();
     d.save();
     let saved = std::fs::read_to_string(dir.join(STORE_FILE)).unwrap();
@@ -2007,6 +2005,7 @@ fn a_sidecar_write_from_before_a_pause_a_removal_or_the_shutdown_never_lands() {
         r.size = Some(1000);
         r.held = 600;
     });
+    std::fs::write(part_path(&d.default_dir, "a.bin"), [0u8; 1000]).unwrap();
     let path = sidecar_path(&d.default_dir, "a.bin");
     let at = |pos| {
         let mut s = Sidecar::new("https://x.test/a.bin", "a.bin", Some(1000), Some("\"v\"".into()));
@@ -2027,15 +2026,25 @@ fn a_sidecar_write_from_before_a_pause_a_removal_or_the_shutdown_never_lands() {
     let (t, ()) = d.side_ticket("dl_a", |_| ()).unwrap();
     d.pause("dl_a").unwrap();
     assert!(!d.save_side("dl_a", t, &at(50), &path));
+    stop_saved(&d, "dl_a");
     assert_eq!(Sidecar::load(&path).unwrap().resume_offset(), 650);
     // A removal after the ticket deletes the sidecar, and the older write does not bring it back.
     let (t, ()) = d.side_ticket("dl_a", |_| ()).unwrap();
-    d.remove("dl_a", false).unwrap();
+    d.remove("dl_a", true).unwrap();
     assert!(d.side_ticket("dl_a", |_| ()).is_none());
     assert!(!d.save_side("dl_a", t, &at(700), &path));
     assert!(!path.exists());
     assert_eq!(temp_files(&d.default_dir), Vec::<String>::new());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Waits until the place a pause stopped at is in the sidecar: the part file is synced first, off the list's lock.
+pub(super) fn stop_saved(d: &Arc<Downloads>, id: &str) {
+    let t0 = Instant::now();
+    while d.update(id, |_, live| live.stopped.is_some()) == Some(true) {
+        assert!(t0.elapsed() < Duration::from_secs(5), "the stop was never saved");
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 /// The `.tmp` files in `dir`.
@@ -2084,6 +2093,7 @@ pub(super) fn flush_across_gap(rt: &tokio::runtime::Runtime, dir: &Path, d: &Arc
     });
     rt.block_on(rt.spawn(async move { flush() })).unwrap();
     assert!(d.side_gap_test.lock().is_none(), "{event}: the flush never reached its rename");
+    stop_saved(d, "dl_a");
     let side = Sidecar::load(&sidecar_path(dir, "a.bin"));
     match event {
         "remove" => assert!(side.is_none(), "a removed download's sidecar came back"),
