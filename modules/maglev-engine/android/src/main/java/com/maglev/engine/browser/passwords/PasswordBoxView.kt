@@ -69,8 +69,8 @@ class PasswordBoxView(context: Context, appContext: AppContext) : ExpoView(conte
     /**
      * With the eye open a password is plain text to the keyboard, which may learn it as a word. Android calls this before
      * it tells the keyboard about the box (View.handleFocusGainInternal). The flag is there from Android 8, and it is a
-     * request: it depends on the keyboard. React Native has no way to set it, and its "visible-password" keyboard replaces
-     * the text class of a box, which breaks the way back to dots.
+     * request: it depends on the keyboard. React Native has no way to set it, and its "visible-password" keyboard takes
+     * the text class away from a box, so the keyboard would no longer be told that it types text.
      */
     override fun requestChildFocus(child: View?, focused: View?) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && focused is TextView) {

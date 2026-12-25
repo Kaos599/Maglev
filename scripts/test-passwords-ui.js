@@ -748,6 +748,12 @@ function check(name, fn) {
     const box = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/passwords/PasswordBoxView.kt');
     assert(/FLAG_SECURE/.test(box) && /onDetachedFromWindow/.test(box) && /Prop\("secure"\)/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/PasswordBoxModulePart.kt')));
   });
+  check('no other box can open its eye, so every window that can show a password is one with a PasswordBox', () => {
+    for (const [f, t] of all) {
+      if (f !== 'components/passwords/PasswordField.tsx') assert(!/secureTextEntry(=\{(?!true\}|secure\})|: (?!true\b))/.test(t), f);
+      assert(!/[\s{]secure=\{[^}]*(readable|show|visible)/i.test(t) || /<PasswordBox /.test(t), f);
+    }
+  });
   check('a shown password goes when the screen closes or Maglev leaves the front', () => {
     const hook = read('utils/passwords/useSecret.ts');
     assert(/onLeave\(AppState, /.test(hook) && /useFocusEffect/.test(hook) && /onLeave\(AppState, /.test(read('components/passwords/PasswordField.tsx')));

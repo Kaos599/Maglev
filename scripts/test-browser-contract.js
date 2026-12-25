@@ -781,7 +781,7 @@ check('the keyboard is asked to learn nothing from a name or password box', () =
   const box = stripKotlinComments(read(`${BROWSER}/passwords/PasswordBoxView.kt`));
   // Android tells the parents of a box about its focus before it tells the keyboard about the box.
   assert(/override fun requestChildFocus\(child: View\?, focused: View\?\) \{[\s\S]*?IME_FLAG_NO_PERSONALIZED_LEARNING[\s\S]*?super\.requestChildFocus\(child, focused\)/.test(box));
-  // React Native's visible-password drops the text class of a box, and with the eye closed again the dots could stay away.
+  // React Native's visible-password takes the text class away from a box, and with it the kind of keyboard.
   const field = read('components/passwords/PasswordField.tsx');
   assert(!/keyboardType/.test(field) && (field.match(/autoCorrect=\{false\}/g) ?? []).length === 2);
 });
