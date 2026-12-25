@@ -110,7 +110,7 @@ frames".
 | Tap **Reload without blocking**, then switch **Private browsing** on. Then the other way round | `BLOCKING ON` both times |
 | Tap **Reload without blocking** on **Service worker** in a private tab, then open that page in a normal tab | `BLOCKING ON` in the normal tab. The same with the two tabs swapped |
 | Open **Service worker** in a normal tab, open a private tab, and close the normal one within 20 seconds | No `REACHED` line: the worker, which asks once a second, is still checked |
-| In a private tab: `adb logcat -c`, open **Scripts, XHR and frames**, then `adb logcat -d --pid=$(adb shell pidof $app) \| grep -E 'fixture-\|ads\.test'` | Nothing. In a normal tab there are `MaglevBlocked` lines with `list=maglev-fixes` |
+| In a private tab: `adb logcat -c`, open **Scripts, XHR and frames**, then `adb logcat -d --pid=$(adb shell pidof $app) \| grep -E 'fixture-\|ads\.test'` | Nothing. In a normal tab there are `MaglevBlocked` lines with `list=maglev-fixes` and one `page error: fixture-console`, and no line has `fixture-secret` or `CONSOLE` |
 
 To time what a blank frame costs, print the rules with `--rules --heavy` in the setup above: 3000 hiding rules and 30
 scriptlets more for `shop.test`. Open `http://shop.test:18893/many?n=30`, attach `chrome://inspect` to the page, set
