@@ -237,9 +237,18 @@ pub(crate) type ReadPlace = (Vec<SavedFile>, usize);
 /// A saved copy that was read back, or found different, and what its files looked like.
 #[derive(Clone)]
 pub(crate) struct SavedRead {
+    /// Where the first copy was when the read began. The person can move the torrent during a long read, and the files in
+    /// the folder they chose are not a first copy to free.
+    staged: PathBuf,
     saved: PathBuf,
     files: Vec<SavedFile>,
     whole: bool,
+}
+
+impl SavedRead {
+    fn is_for(&self, plan: &Plan) -> bool {
+        self.staged == plan.staged && self.saved == plan.saved
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -260,11 +269,15 @@ pub struct MoveOnAnswer {
     pub result: MoveOnResult,
 }
 
+/// The start of 2020. No torrent of Maglev is older: a phone whose clock was never set says 1970.
+const CLOCK_IS_SET: i64 = 1_577_836_800;
+
 /// Whether the files may be taken for a torrent that finished at `finished_at` without a proof that Maglev made them. An
 /// earlier version recorded a file the person already had like one it wrote itself. Its copies were written after the
-/// torrent finished, and a file it found there was older. A time that is unknown or in the future says nothing.
+/// torrent finished, and a file it found there was older. A time that is unknown, from a clock that was not set or in the
+/// future says nothing.
 fn written_after(files: &[SavedFile], finished_at: i64, now: i64) -> bool {
-    finished_at > 0 && files.iter().all(|f| f.look.mtime.0 > finished_at && f.look.mtime.0 <= now)
+    finished_at >= CLOCK_IS_SET && files.iter().all(|f| f.look.mtime.0 > finished_at && f.look.mtime.0 <= now)
 }
 
 /// The torrent only reads its files and can't share them as they are now: a piece doesn't match any more. It needs the
@@ -370,6 +383,10 @@ impl MaglevEngine {
         if self.moves.lock().contains_key(id) || self.admitting.lock().contains_key(id) || !saved.is_absolute() {
             return None;
         }
+        // Its files may be the person's, so they are no first copy to free.
+        if h.maglev_read_only() {
+            return None;
+        }
         let ready = self.meta.lock().get(id).is_some_and(|m| {
             m.health.is_none() && m.gate.is_empty() && m.pending.is_none() && m.last_error.is_none() && m.host_ticket.is_none()
         });
@@ -419,7 +436,7 @@ impl MaglevEngine {
     /// differs is not read again and again.
     fn read_saved(&self, id: &str, plan: &Plan) -> Seen {
         let Some(before) = plan.looks() else { return Seen::Differs };
-        let known = self.saved_reads.lock().get(id).filter(|r| r.saved == plan.saved && r.files == before).map(|r| r.whole);
+        let known = self.saved_reads.lock().get(id).filter(|r| r.is_for(plan) && r.files == before).map(|r| r.whole);
         if let Some(whole) = known {
             return if whole { Seen::Whole } else { Seen::Differs };
         }
@@ -447,7 +464,8 @@ impl MaglevEngine {
         }
         match seen {
             Seen::Whole | Seen::Differs => {
-                let read = SavedRead { saved: plan.saved.clone(), files: before, whole: seen == Seen::Whole };
+                let (staged, saved) = (plan.staged.clone(), plan.saved.clone());
+                let read = SavedRead { staged, saved, files: before, whole: seen == Seen::Whole };
                 self.saved_reads.lock().insert(id.to_string(), read);
             }
             Seen::Unsure => self.count_try(id, before, 1),
@@ -653,9 +671,10 @@ impl MaglevEngine {
         let h = self.find(hash).ok_or_else(EngineError::not_found)?;
         let later = Ok(MoveOnAnswer { result: MoveOnResult::Later });
         let Some(plan) = self.move_on_plan(&id, &h, h.output_folder(), Path::new(folder)) else { return later };
+        // Claimed before it is asked who else uses the files: an add that comes after the answer waits for the claim.
+        let Some(_claim) = self.claim_both(&plan) else { return later };
         let Some(note) = self.note_for(&id, &plan, unproven, stream_active()) else { return later };
         let Some(_moving) = self.mark_moving_on(&id, &h) else { return later };
-        let Some(_claim) = self.claim_both(&plan) else { return later };
         if !crate::http_dl::driver::free_space(&self.session_dir).is_some_and(|free| free >= SWITCH_ROOM) {
             return Err(EngineError::new(ErrorCode::DiskFull, "Storage is full. Free up some space, then try again."));
         }
@@ -680,7 +699,7 @@ impl MaglevEngine {
     /// The note for a saved copy that this run of Maglev read whole and that still looks the same. None while a video plays,
     /// while another download uses one of the files, and when the first copy is not whole or is the same file.
     fn note_for(&self, id: &str, plan: &Plan, unproven: bool, playing: bool) -> Option<Note> {
-        let read = self.saved_reads.lock().get(id).filter(|r| r.whole && r.saved == plan.saved).cloned()?;
+        let read = self.saved_reads.lock().get(id).filter(|r| r.whole && r.is_for(plan)).cloned()?;
         if playing || plan.looks().as_ref() != Some(&read.files) || self.others_use(id, plan) {
             return None;
         }
@@ -830,7 +849,11 @@ impl MaglevEngine {
             return Some(MoveOnResult::Differs);
         }
         let _claim = self.claim_both(&plan)?;
-        let read = self.saved_reads.lock().get(id).cloned()?;
+        // Another download can have come to these files during the read. The next look sends the torrent back.
+        if self.others_use(id, &plan) {
+            return Some(MoveOnResult::Later);
+        }
+        let read = self.saved_reads.lock().get(id).filter(|r| r.whole && r.is_for(&plan)).cloned()?;
         Some(self.free_or_go_back(id, &h, &Note { files: read.files, ..note }))
     }
 
@@ -853,13 +876,18 @@ impl MaglevEngine {
         Some(FirstCopy { note, plan })
     }
 
-    /// The torrent is removed while its first copy is still there. With its files, that copy goes too. Without, the saved copy
-    /// is the one kept, and the first (`left`) goes only after every piece of the saved one was read.
+    /// The torrent is removed while its first copy is still there. With its files, that copy goes too, unless another download
+    /// came to use it. Without, the saved copy is the one kept, and the first (`left`) goes only after every piece of the
+    /// saved one was read.
     pub(super) fn forget_move_on(self: &Arc<Self>, id: &str, delete_files: bool, left: Option<FirstCopy>) {
         self.unsettled.lock().remove(id);
         if delete_files {
             if let Some(note) = Note::load(&self.session_dir, id) {
-                delete_first_files(&note, |_, _| true);
+                let first: Vec<PathBuf> = note.files.iter().map(|f| note.staged.join(&f.rel)).collect();
+                let claimed = claim(first.iter().map(|path| claim_key(path)).collect());
+                if claimed.is_some() && self.used_elsewhere(id, &first, &SavedElsewhere::new()).is_empty() {
+                    delete_first_files(&note, |_, _| true);
+                }
             }
         }
         Note::drop_from(&self.session_dir, id);
@@ -894,7 +922,7 @@ impl MaglevEngine {
                 std::thread::sleep(READ_LOOKS);
             }
         };
-        let read = self.saved_reads.lock().get(id).filter(|r| r.whole && r.saved == plan.saved).cloned();
+        let read = self.saved_reads.lock().get(id).filter(|r| r.whole && r.is_for(&plan)).cloned();
         let Some(read) = read.filter(|_| seen == Seen::Whole) else { return false };
         let Some(_claim) = self.claim_both(&plan) else { return false };
         let back = Self::parse_id(id).is_ok_and(|(_, hash)| self.find(hash).is_some())
@@ -1304,7 +1332,7 @@ mod tests {
     fn files_without_proof_older_than_the_finish_are_not_taken() {
         // Seconds since the torrent finished, and since one of the three files was changed.
         for (name, finished, changed) in
-            [("theirs", 100, 200), ("same second", 100, 100), ("unknown", now_secs(), 50), ("future", -1000, 50), ("file from the future", 100, -1000)]
+            [("theirs", 100, 200), ("same second", 100, 100), ("no clock", now_secs(), 50), ("unknown", 100, 50), ("future", -1000, 50), ("file from the future", 100, -1000)]
         {
             let mut f = Fixture::new("move-on-older");
             f.changed("a.bin", 50);
@@ -1314,6 +1342,9 @@ mod tests {
             assert_eq!(f.check(), MoveOnResult::Whole, "{name}");
             // Once more in the switch itself: the finish can't be taken from an answer about proven files.
             f.unproven(finished);
+            if name == "unknown" {
+                f.engine.meta.lock().update(&f.id, |m| m.timing.finished_at = 0).unwrap();
+            }
             assert!(f.engine.note_for(&f.id, &f.plan().unwrap(), true, false).is_none(), "{name}");
             assert_eq!(f.check(), MoveOnResult::Differs, "{name}");
             assert_eq!(f.engine.share_from_saved(&f.id, f.saved.to_str().unwrap(), true).unwrap().result, MoveOnResult::Later, "{name}");
@@ -1378,6 +1409,13 @@ mod tests {
         f.unproven(100);
         assert_eq!(f.check(), MoveOnResult::Whole);
         assert_eq!(f.share(), MoveOnResult::Moved);
+        // Not on to a third copy either: that would free these files.
+        let third = f.base.join("third");
+        std::fs::create_dir_all(&third).unwrap();
+        for name in NAMES {
+            std::fs::copy(f.saved.join(name), third.join(name)).unwrap();
+        }
+        assert_eq!(f.check_in(&third), MoveOnResult::Later);
         let dest = f.base.join("elsewhere");
         std::fs::create_dir_all(&dest).unwrap();
         f.engine.move_storage(&f.id, dest.to_str().unwrap()).unwrap();
@@ -1385,6 +1423,46 @@ mod tests {
         let h = f.handle();
         assert!(h.output_folder().starts_with(&dest) && !h.maglev_read_only(), "the new copy is Maglev's own");
         assert!(Fixture::whole(h.output_folder()) && Fixture::whole(&f.saved));
+        f.end();
+    }
+
+    // The saved copy was read while the files were in Maglev's own folder. Then the person moved the torrent somewhere.
+    #[test]
+    fn a_torrent_moved_after_the_read_keeps_the_files_where_the_person_put_them() {
+        let f = Fixture::new("move-on-moved-away");
+        assert_eq!(f.check(), MoveOnResult::Whole);
+        let dest = f.base.join("elsewhere");
+        std::fs::create_dir_all(&dest).unwrap();
+        f.engine.move_storage(&f.id, dest.to_str().unwrap()).unwrap();
+        f.until("the move ends", || f.engine.moves.lock().is_empty());
+        let there = f.handle().output_folder().to_path_buf();
+        assert!(there.starts_with(&dest));
+        assert!(f.engine.move_on_plan(&f.id, &f.handle(), &there, &f.saved).is_some(), "only the read stands in the way");
+        let answer = f.engine.share_from_saved(&f.id, f.saved.to_str().unwrap(), f.unproven).unwrap().result;
+        assert_eq!(answer, MoveOnResult::Later);
+        f.shares_from(&there);
+        assert!(Fixture::whole(&f.saved) && !f.noted());
+        f.end();
+    }
+
+    // Another torrent of the same release came to the first folder while the first copy was still owed a delete.
+    #[test]
+    fn a_first_copy_another_torrent_uses_stays_when_this_one_goes() {
+        let f = Fixture::new("move-on-first-shared");
+        f.switched();
+        let mut bytes = three_file_torrent(&std::array::from_fn(|n| vec![n as u8 + 1; 16_384]));
+        // The same files in the same folder, and another info hash.
+        let end = bytes.len() - 2;
+        drop(bytes.splice(end..end, *b"6:source5:other"));
+        let file = f.base.join("second.torrent");
+        std::fs::write(&file, bytes).unwrap();
+        let opts = serde_json::json!({ "output_folder": f.staged.parent().unwrap(), "sort": false, "paused": true }).to_string();
+        let second = f.engine.add_torrent(&file.to_string_lossy(), &opts).unwrap().id;
+        assert_ne!(second, f.id);
+        let theirs = f.engine.find(MaglevEngine::parse_id(&second).unwrap().1).unwrap();
+        assert_eq!(theirs.output_folder(), f.staged);
+        f.engine.delete(&f.id, true).unwrap();
+        assert!(Fixture::whole(&f.staged) && !f.noted());
         f.end();
     }
 

@@ -3705,9 +3705,11 @@ object EngineHost {
      * to be made by Maglev and unchanged since, or an earlier version saved them all and kept no proofs. The engine then
      * looks at their dates, and only ever reads them. A file this version found there already is the person's: it stays out.
      */
-    private fun moveOnPlan(c: Context, id: String, tree: String): MoveOnPlan? {
+    private fun moveOnPlan(c: Context, id: String, folder: String, tree: String): MoveOnPlan? {
         val root = SafStorageManager.treeToPosixPath(Uri.parse(tree)) ?: return null
         val detail = call { NativeCore.nativeGetDetail(id) }
+        // The person can have moved the torrent since the list was read. Its files are then where they want them.
+        if ((detail["snapshot"] as? Map<*, *>)?.get("output_folder") != folder) return null
         val files = if (isOk(detail)) Json.list(detail["files"]) else emptyList()
         val rels = files.mapNotNull { f -> (f["path"] as? String)?.takeIf { f["included"] != false } }
         if (rels.isEmpty() || rels.size != files.size) return null
@@ -3726,7 +3728,7 @@ object EngineHost {
 
     private fun moveOn(c: Context, id: String, folder: String, tree: String) {
         fun again(ms: Long) { moveOnWait[id] = SystemClock.elapsedRealtime() + ms }
-        val plan = moveOnPlan(c, id, tree) ?: return again(MOVE_ON_REFUSED_MS)
+        val plan = moveOnPlan(c, id, folder, tree) ?: return again(MOVE_ON_REFUSED_MS)
         // Nothing is held while it reads. What it saw is checked again before anything changes.
         val read = call { NativeCore.nativeCheckSaved(id, plan.saved, plan.unproven) }
         if (read["result"] != "whole") return again(if (read["result"] == "differs") MOVE_ON_REFUSED_MS else MOVE_ON_AGAIN_MS)
@@ -3734,7 +3736,7 @@ object EngineHost {
             if (mayMoveOn(c, id, folder, tree)) copying.reserveCleanup(null, copyTargets(folder, tree) + "row:$id") else null
         } ?: return again(MOVE_ON_AGAIN_MS)
         try {
-            if (moveOnPlan(c, id, tree) != plan) return again(MOVE_ON_REFUSED_MS)
+            if (moveOnPlan(c, id, folder, tree) != plan) return again(MOVE_ON_REFUSED_MS)
             val moved = call { NativeCore.nativeShareFromSaved(id, plan.saved, plan.unproven) }
             again(if (isOk(moved)) MOVE_ON_AGAIN_MS else MOVE_ON_REFUSED_MS)
             Log.i(TAG, "moving on to the saved copy: ${moved["result"] ?: moved["code"]}")
