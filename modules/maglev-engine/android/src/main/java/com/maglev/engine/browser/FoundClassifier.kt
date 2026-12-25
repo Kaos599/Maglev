@@ -195,6 +195,12 @@ object FoundClassifier {
     }
 
     /**
+     * Whether a request's [range] asks for a whole file, the way a video or audio element does. A script that fetches a
+     * stream asks for each piece without a range, or for a part with an end.
+     */
+    fun asksForAll(range: String?): Boolean = range?.trim().equals("bytes=0-", ignoreCase = true)
+
+    /**
      * An address the page lists as loaded by a [media] element ("video" or "audio"). Only one without an ending the
      * browser knows: [classifyNetwork] already judged the rest by their request. Once a playlist was seen on the page
      * ([hlsSeen]) an unnamed load is most likely a piece of it.

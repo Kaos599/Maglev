@@ -619,6 +619,18 @@ class FoundClassifierTest {
         assertFalse("an address the page made up", t.loadedAlone("https://cdn.test/v/none.mp4"))
     }
 
+    @Test fun tracksAnElementPlaysBesideAStreamStayWhenTheyCountOn() {
+        assertTrue(FoundClassifier.asksForAll("bytes=0-"))
+        for (part in listOf(null, "", "bytes=0-99", "bytes=100-", "bytes=-500")) assertFalse("$part", FoundClassifier.asksForAll(part))
+        val tracks = (1..3).map { n -> request("https://cdn.test/v/track-$n.mp3", 1L + n, "audio") }
+        val t = FoundTracker()
+        t.add(playlist("master.m3u8", 1))
+        for (track in tracks) t.add(track)
+        assertEquals("nothing says they are files", listOf("master.m3u8"), t.drain().map { x -> x.name })
+        for (track in tracks) assertTrue(t.loadedAlone(track.url))
+        assertEquals(tracks.map { x -> x.name }.toSet(), t.drain().map { x -> x.name }.toSet())
+    }
+
     @Test fun aLongFilmNeverPushesItsOwnPlaylistOut() {
         val t = FoundTracker(cap = 10)
         val sent = linkedSetOf<String>()

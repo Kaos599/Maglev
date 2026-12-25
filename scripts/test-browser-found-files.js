@@ -550,10 +550,15 @@ async function main() {
             sent().join() === 'a https://cdn.test/stream/77,v https://cdn.test/media/9' && page.sent.every(m => m.n === 'A'));
           load([['https://cdn.test/a.mp3', 'audio'], ['https://cdn.test/poster.jpg', 'video'], ['https://cdn.test/cover', 'video', 'image/webp'],
             ['https://cdn.test/subs', 'track'], ['https://cdn.test/data', 'fetch'], ['blob:https://cdn.test/1', 'video']]);
-          check(world + ' leaves out posters, captions, script fetches and files the request already named', sent().length === 2);
+          check(world + ' leaves out posters, captions and script fetches, and names a file beside a stream',
+            sent().slice(2).join() === 'a https://cdn.test/a.mp3');
+          load(Array.from({ length: 80 }, (_, i) => ['https://cdn.test/v/ep-' + i + '.mp4', 'video']));
+          check(world + ' files with a known ending have a cap of their own', sent().length === 52);
+          page.sent.length = 0;
+          load([song, clip]);
           const before = page.started();
           load(Array.from({ length: 80 }, (_, i) => ['https://cdn.test/s/' + i, 'audio']));
-          check(world + ' reported media has its own cap and reads nothing', sent().length === 50 && page.started() === before);
+          check(world + ' reported media has its own cap and reads nothing', sent().length === 48 && page.started() === before);
           load([['https://cdn.test/late', 'fetch', 'application/dash+xml']]);
           check(world + ' a page full of media still reports a playlist', page.sent.at(-1).m === 'application/dash+xml');
           page.bind('B');

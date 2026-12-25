@@ -787,14 +787,18 @@ object StreamSniff {
     var visit = 0, pending = '';
     var routeStart = null, styles = 0, pages = 0, xmls = 0;
     // Media a page plays from an element the scan cannot reach (never added to the page, or inside a web component).
-    var KNOWN = /\.(?:mp4|m4v|webm|mkv|mov|avi|ts|mp3|m4a|aac|flac|ogg|opus|wav|m3u8|mpd|jpe?g|png|gif|webp|avif|svg)$/i;
-    var played = {}, loads = 0;
+    var NOT_FILE = /\.(?:ts|m3u8|mpd|jpe?g|png|gif|webp|avif|svg)$/i;
+    var MEDIA = /\.(?:mp4|m4v|webm|mkv|mov|avi|mp3|m4a|aac|flac|ogg|opus|wav)$/i;
+    var played = {}, loads = 0, files = 0;
     // The browser lists a poster as loaded by the video too, so this is only a hint: the app checks it against the
-    // request it saw. An address with a known ending needs none, its request already said what it is.
+    // request it saw. A request already says what an address with a media ending is, but not that it is a whole file
+    // and no piece of a stream. Those have a cap of their own, so a wall of clips leaves room for the unnamed ones.
     function loaded(u, by, t, generation){
-      if (played[u] || loads >= $MAX_PER_FRAME || /^(?:image|text)\//.test(t) || KNOWN.test(u.split(/[?#]/)[0])) return;
+      var path = u.split(/[?#]/)[0], named = MEDIA.test(path);
+      if (played[u] || (named ? files : loads) >= $MAX_PER_FRAME || /^(?:image|text)\//.test(t) || NOT_FILE.test(path)) return;
       played[u] = true;
-      loads++;
+      if (named) files++;
+      else loads++;
       send({ t: by === 'audio' ? 'a' : 'v', u: u, n: generation });
     }
     function route(url){
@@ -1099,7 +1103,7 @@ object StreamSniff {
       pendingHeaders = [];
       candidates = [];
       reserved = 0;
-      assets = styles = pages = xmls = loads = 0;
+      assets = styles = pages = xmls = loads = files = 0;
       inspect = false;
       active.forEach(function(finish){ finish(); });
       if (observer && observer.disconnect) observer.disconnect();

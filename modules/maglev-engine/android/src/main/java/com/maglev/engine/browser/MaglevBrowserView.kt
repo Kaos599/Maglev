@@ -3420,20 +3420,21 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     /** A sub-resource or main request the page made. Background thread. */
     private fun noteNetwork(url: String, headers: Map<String, String>?, mainFrame: Boolean = false) {
         var accept: String? = null
-        var hasRange = false
+        var range: String? = null
         var referer: String? = null
         var ua: String? = null
         if (headers != null) {
             for ((k, v) in headers) {
                 when {
                     k.equals("Accept", ignoreCase = true) -> accept = v
-                    k.equals("Range", ignoreCase = true) -> hasRange = true
+                    k.equals("Range", ignoreCase = true) -> range = v
                     k.equals("Referer", ignoreCase = true) -> referer = v
                     k.equals("User-Agent", ignoreCase = true) -> ua = v
                 }
             }
         }
         if (accept == StreamSniff.INSPECTION_ACCEPT) return
+        val hasRange = range != null
         val asked = requestsSeen.incrementAndGet()
         val c = FoundClassifier.classifyNetwork(url, accept, hasRange, hlsSeen)
         if (c == null) {
@@ -3458,7 +3459,9 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         if (loadFailed && !mainFrame) return
         // Every distinct UA a request carried is kept (the playlist's may differ from the one the player page was served to).
         tracker.setPageUserAgents(null, currentUserAgent)
-        if (tracker.add(item)) scheduleFlush()
+        val added = tracker.add(item)
+        // The page lists a load only when it ends, which for a long song can be minutes after it started to play.
+        if ((FoundClassifier.asksForAll(range) && tracker.loadedAlone(url)) || added) scheduleFlush()
     }
 
     // endregion
