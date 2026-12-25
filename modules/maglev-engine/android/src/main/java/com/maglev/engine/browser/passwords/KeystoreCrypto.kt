@@ -27,10 +27,14 @@ import javax.crypto.spec.PSource
 /**
  * Android 11 and older keep a password key after the screen lock was turned off, sealed with a secret that went with that
  * lock. With the next lock on, getKey fails on it for good and doesn't say so plainly: Android 8 and 9 call the key
- * corrupted, and 10 and 11 give a failure with no cause, while each that may pass has one. Sources: specs/password-store/README.md.
+ * corrupted, and 10 and 11 give a failure with no cause and this text, while each that may pass has a cause. Sources: specs/password-store/README.md.
  */
 internal object OldKeystore {
-    fun lost(e: Throwable): Boolean = e is UnrecoverableKeyException && (e.cause == null || e.cause?.message == "Key blob corrupted")
+    fun lost(e: Throwable): Boolean {
+        if (e !is UnrecoverableKeyException) return false
+        val cause = e.cause ?: return e.message == "User changed or deleted their auth credentials"
+        return cause.message == "Key blob corrupted"
+    }
 }
 
 /**

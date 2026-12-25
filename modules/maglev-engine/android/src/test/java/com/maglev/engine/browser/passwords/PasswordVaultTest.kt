@@ -264,6 +264,19 @@ class PasswordVaultTest {
         assertEquals("one", word(id))
     }
 
+    /** Only a key that nothing names any more is deleted. */
+    @Test fun aKeyCalledLostThatAnswersAgainStillOpensWhatItSealed() {
+        val old = save("one").id
+        val key = crypto.states.keys.single()
+        crypto.states[key] = KeyState.LOST
+        val later = save("two", Account(shop, null, "ben")).id
+        assertEquals(PwCode.KEY_LOST, codeOf { vault.open(old) })
+        assertEquals(2, crypto.states.size)
+        crypto.states[key] = KeyState.ALIVE
+        assertEquals("one", word(old))
+        assertEquals("two", word(later))
+    }
+
     @Test fun aKeystoreThatGivesNoAnswerLosesNothing() {
         val id = save("one").id
         crypto.busy = true

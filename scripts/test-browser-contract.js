@@ -768,6 +768,24 @@ check('what is inside PasswordBox stays where React Native puts it', () => {
   assert(/override fun onMeasure\([^)]*\)/.test(box) && !box.includes('super.onMeasure'), 'onMeasure does not measure the children again');
 });
 
+check('a password box tells about the focus of its own window, since a dialog has one the app state never mentions', () => {
+  const box = stripKotlinComments(read(`${BROWSER}/passwords/PasswordBoxView.kt`));
+  assert(/override fun onWindowFocusChanged\(hasWindowFocus: Boolean\) \{\s*super\.onWindowFocusChanged\(hasWindowFocus\)\s*onWindowFocus\(mapOf\("focused" to hasWindowFocus\)\)/.test(box));
+  assert(/View\(PasswordBoxView::class\) \{\s*Events\("onWindowFocus"\)/.test(read(`${ENGINE}/android/src/main/java/com/maglev/engine/PasswordBoxModulePart.kt`)));
+  assert(/<NativeBox [^>]*onWindowFocus=\{tell\}/.test(read(`${ENGINE}/src/MaglevPasswordBox.tsx`)));
+  // A dialog's window has no Window object to ask for, so its flag goes through the window manager.
+  assert(/window\.decorView === root[\s\S]*root\.layoutParams as\? WindowManager\.LayoutParams[\s\S]*updateViewLayout\(root, params\)/.test(box), 'screenshots of a dialog');
+});
+
+check('the keyboard is asked to learn nothing from a name or password box', () => {
+  const box = stripKotlinComments(read(`${BROWSER}/passwords/PasswordBoxView.kt`));
+  // Android tells the parents of a box about its focus before it tells the keyboard about the box.
+  assert(/override fun requestChildFocus\(child: View\?, focused: View\?\) \{[\s\S]*?IME_FLAG_NO_PERSONALIZED_LEARNING[\s\S]*?super\.requestChildFocus\(child, focused\)/.test(box));
+  // React Native's visible-password takes the text class away from a box, and with it the kind of keyboard.
+  const field = read('components/passwords/PasswordField.tsx');
+  assert(!/keyboardType/.test(field) && (field.match(/autoCorrect=\{false\}/g) ?? []).length === 2);
+});
+
 check('Maglev is no password app itself: the test one stays in scripts/device', () => {
   const app = [`${ENGINE}/android`, 'plugins', 'app.json'].flatMap(function files(p) {
     const at = path.join(ROOT, p);

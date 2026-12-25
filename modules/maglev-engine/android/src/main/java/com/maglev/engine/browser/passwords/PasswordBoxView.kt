@@ -5,7 +5,10 @@ import android.os.Build
 import android.view.View
 import android.view.ViewStructure
 import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
+import android.widget.TextView
 import expo.modules.kotlin.AppContext
+import expo.modules.kotlin.viewevent.EventDispatcher
 import expo.modules.kotlin.views.ExpoView
 import java.util.WeakHashMap
 
@@ -32,6 +35,9 @@ class PasswordBoxView(context: Context, appContext: AppContext) : ExpoView(conte
             guardWindow()
         }
 
+    /** The name must match Events(...) in PasswordBoxModulePart. */
+    private val onWindowFocus by EventDispatcher<Map<String, Any?>>()
+
     /** The window this view keeps out of screenshots now. A dialog is a window of its own. */
     private var guarded: View? = null
 
@@ -52,6 +58,25 @@ class PasswordBoxView(context: Context, appContext: AppContext) : ExpoView(conte
     override fun onDetachedFromWindow() {
         letGo()
         super.onDetachedFromWindow()
+    }
+
+    /** Android calls this for the window the view is in. React Native tells its app state about the activity's window only. */
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        super.onWindowFocusChanged(hasWindowFocus)
+        onWindowFocus(mapOf("focused" to hasWindowFocus))
+    }
+
+    /**
+     * With the eye open a password is plain text to the keyboard, which may learn it as a word. Android calls this before
+     * it tells the keyboard about the box (View.handleFocusGainInternal). The flag is there from Android 8, and it is a
+     * request: it depends on the keyboard. React Native has no way to set it, and its "visible-password" keyboard takes
+     * the text class away from a box, so the keyboard would no longer be told that it types text.
+     */
+    override fun requestChildFocus(child: View?, focused: View?) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && focused is TextView) {
+            focused.imeOptions = focused.imeOptions or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+        }
+        super.requestChildFocus(child, focused)
     }
 
     private fun guardWindow() {
