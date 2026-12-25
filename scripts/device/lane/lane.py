@@ -6261,11 +6261,125 @@ def after_a_clear(run, site, works):
     traces(run, 'after the clear', USED)
 
 
+
+BOOST_RUNS = ('waiting', 'boosting', 'unavailable', 'mobileFailing')
+BOOST_ASKS = 'boost asks Android for mobile data'
+
+
+def warmth(p, tenths, status):
+    """The temperature of the battery in tenths of a degree, and Android's own thermal status, which came with Android 10."""
+    if p.api >= 29:
+        p.sh('cmd thermalservice override-status %d' % status)
+        if not re.search(r'Thermal Status: %d\b' % status, p.sh('dumpsys thermalservice')):
+            raise Failed('Android did not take the thermal status %d' % status)
+        # Maglev hears of the status first, so a battery that cools under CRITICAL leaves no moment for Boost mode to run in.
+        time.sleep(2)
+    p.sh('dumpsys battery set temp %d' % tenths)
+    if not re.search(r'temperature: %d\b' % tenths, p.sh('dumpsys battery')):
+        raise Skipped('this Android has no way to set the temperature of the battery')
+    p.step('battery at %.1f degrees, thermal status %d' % (tenths / 10, status))
+
+
+def boost_now(p):
+    return (p.state() or {}).get('boost') or {}
+
+
+def boost_line(p):
+    """What the notification of the running downloads says about Boost mode."""
+    m = re.search(r'android\.subText=\w*String \((Boost mode.*)\)\s*$', p.sh('dumpsys notification --noredact'), re.M)
+    return m[1] if m else None
+
+
+def paused_for_heat(run, what, degrees):
+    """Boost mode is paused for heat, and says so with the battery's degrees, or with no number when they are not the reason."""
+    p, last = run.phone, None
+
+    def look():
+        nonlocal last
+        last = boost_now(p)
+        return last.get('state') == 'hot' and last.get('downloading') and last.get('hotTempC') == degrees
+    try:
+        p.wait(look, 40, 'pause for heat')
+    except Failed:
+        pass
+    run.check(last.get('state') == 'hot', what + ': Boost mode is paused', last)
+    run.check(last.get('hotTempC') == degrees, what + ': the app has %s' % ('%d degrees to show' % degrees if degrees else 'no number to show'), last)
+    want = 'Boost mode paused \xb7 phone is hot' + (' (%d\xb0C)' % degrees if degrees else '')
+    try:
+        p.wait(lambda: boost_line(p) == want, 20, 'line in the notification')
+    except Failed:
+        pass
+    said = boost_line(p)
+    run.check(said == want, what + ': the notification says so', said)
+
+
+def boost_and_heat(run):
+    """Boost mode on a warm and on a hot phone: pauses above 42 degrees, runs again at 40, and SEVERE alone never pauses it"""
+    p = run.phone
+    if not p.build_says('Your phone is hot'):
+        raise Skipped('this build still pauses Boost mode on a warm phone')
+    if 'inet ' not in p.sh('ip -4 addr show wlan0'):
+        raise Skipped('this emulator has no Wi-Fi, and Boost mode only runs beside one')
+    try:
+        # Hot from the start: a server on the local network can't be reached over mobile data, so once Boost mode has run,
+        # Maglev may keep this download on Wi-Fi for good, and then there is nothing left to say about it.
+        warmth(p, 430, 0)
+        clean_start(p)
+        p.action('set_setting', {'key': 'network.boost.enabled', 'value': True})
+        log_from = os.path.getsize(p.logcat_path)
+        f = run.server.add('lane-heat.zip', 200 * MB, rate=300 * KB, kind='application/zip')
+        add_by_action(run, f)
+        run.sent(f, 200 * KB, 90)
+        paused_for_heat(run, 'battery at 43', 43)
+        at_transfers(p)
+        picture(run, 'aa-hot', 'Transfers with Boost mode paused on a hot phone', settle=6)
+        since = time.time()
+        time.sleep(5)
+        run.check(f.sent_since(since) > 0, 'battery at 43: the download itself goes on over Wi-Fi', f.sent_since(since))
+
+        p.kill()
+        p.launch()
+        paused_for_heat(run, 'after a restart at 43', 43)
+        run.check(not p.log_since(log_from, BOOST_ASKS), 'at 43 Boost mode never asked for mobile data, also not at the start')
+
+        warmth(p, 410, 0)
+        paused_for_heat(run, 'cooled to 41', 41)
+        if p.api >= 29:
+            warmth(p, 300, 4)
+            paused_for_heat(run, 'battery at 30 and thermal status CRITICAL', None)
+        run.check(not p.log_since(log_from, BOOST_ASKS), 'Boost mode asked for no mobile data in any of these pauses')
+
+        log_from = os.path.getsize(p.logcat_path)
+        warmth(p, 400, 3)
+        seen = []
+
+        def runs():
+            seen.append(boost_now(p).get('state'))
+            return seen[-1] in BOOST_RUNS or p.log_since(log_from, BOOST_ASKS)
+        try:
+            p.wait(runs, 40, 'Boost mode that runs')
+        except Failed:
+            pass
+        run.check(seen[-1] in BOOST_RUNS or p.log_since(log_from, BOOST_ASKS), 'at 40 with thermal status SEVERE Boost mode runs again', seen[-5:])
+        for tenths in (410, 420):
+            warmth(p, tenths, 3)
+            time.sleep(4)
+            states = [boost_now(p).get('state') for _ in range(3)]
+            run.check(None not in states and 'hot' not in states, 'at %d with thermal status SEVERE it is not paused for heat' % (tenths // 10), states)
+    finally:
+        # Every later scenario runs on this emulator too.
+        p.sh('dumpsys battery reset')
+        if p.api >= 29:
+            p.sh('cmd thermalservice reset')
+        p.step('battery and thermal status are the emulator\'s own again')
+
+
 SCENARIOS = {'a': first_run, 'b': pause_kill_resume, 'c': start_over_ignoring_ranges, 'd': keep_both, 'e': reboot_in_the_middle,
              'f': open_folder, 'g': sd_card, 'h': large_text, 'i': browser_media, 'j': private_trackers, 'k': pictures,
              'l': tab_names, 'm': files_list, 'n': links_with_a_space, 'o': five_hundred, 'p': video_pages,
              'q': link_hand_offs, 'r': update_from_old, 's': found_button,
-             't': pages_and_apps, 'u': cookies_and_sign_ins, 'v': continue_after_a_check, 'w': failed_add, 'x': saving_and_filling, 'y': saved_passwords_page, 'z': nothing_leaks}
+             't': pages_and_apps, 'u': cookies_and_sign_ins, 'v': continue_after_a_check, 'w': failed_add, 'x': saving_and_filling, 'y': saved_passwords_page, 'z': nothing_leaks,
+             'aa': boost_and_heat}
 # It takes the new build off the phone first, so it runs alone, and only with an old APK.
 ALONE = 'r'
 # Minutes a scenario can take beyond the 14 that are left after --minutes. It has to start that much sooner, or first.
