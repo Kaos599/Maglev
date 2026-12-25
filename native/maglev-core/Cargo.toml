@@ -46,7 +46,7 @@ cbc = { version = "=0.1.2", features = ["alloc"] }
 # default features are named again: without them domain parsing and regex matching change without a word.
 # `css-validation` is off by default and is what parses `:has-text(..)`, `:remove()` and the other procedural
 # operators; without it every such rule is read as plain CSS, which a page ignores.
-# https://docs.rs/crate/adblock/0.13.7/features
+# https://docs.rs/crate/adblock/0.13.11/features
 adblock = { version = "=0.13.11", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling", "css-validation"] }
 # One pointer swap for the engine pages read. Already in the graph through librqbit.
 arc-swap = "1"
