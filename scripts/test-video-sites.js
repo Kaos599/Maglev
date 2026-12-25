@@ -1078,27 +1078,67 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     check('kotlin card: user picks reach the queue, empty picks cannot start it', flow.includes('val picked = selection.picked(postTiles(v.info, withVideos))') &&
       flow.includes('if (picked.isEmpty()) return') && flow.includes('itemsSpec(v.info, link, withVideos, quality, picked)') && flow.includes('postEntries(picked, count, base, withVideos)'));
     const picker = read(`${KT}share/PostPicker.kt`);
-    check('large boards build only one page of cells and reset preview bindings before paging',
-      !picker.includes('for (tile in post.tiles)') && picker.includes('postPage(') &&
-      /post.previews.show\(emptyList\(\)\)[\s\S]*strip.removeAllViews\(\)/.test(picker) && picker.includes('pictures.clear()'));
+    check('large boards recycle their views, and a recycled one lets go of its picture and its preview',
+      !picker.includes('for (tile in post.tiles)') && !/post\.tiles\.(map|forEach)/.test(picker) && picker.includes('RecyclerView.Adapter<Holder>') &&
+      picker.includes('override fun onViewRecycled(holder: Holder) = holder.tile.free()') && /fun free\(\) \{\s*preview = null\s*put\(null\)/.test(picker));
+    check('the picture area gets one exact height, so a long post never lays out every item to be measured',
+      /class PictureArea[\s\S]*?room \?: return setMeasuredDimension\(width, 0\)[\s\S]*?makeMeasureSpec\(height, MeasureSpec\.EXACTLY\)/.test(picker) &&
+      read(`${KT}share/QuickShareCard.kt`).includes('scroll.pictures = view.pictures'));
+    check('the carousel and the album share the ticks and the place, and a new read starts both over',
+      /selection = PostSelection\(\)\s*place = PostPlace\(\)/.test(flow) && flow.includes('PostChoices(tiles, selection, place, !leaving, postPreviews)') &&
+      picker.includes('post.place.switchView(post.tiles.size)'));
     const runVideo = pq.slice(pq.indexOf('private fun runVideo('));
     check('legacy post recovery requires an exact mark before another read',
       pq.split('if (legacyPost(q, e)) return@recoveredAdd null').length === 3 &&
       runVideo.indexOf('if (legacyPost(q, e)) {') > runVideo.indexOf('BatchRules.recoveredAdd(list, qid, eid, batch)') &&
       runVideo.indexOf('if (legacyPost(q, e)) {') < runVideo.indexOf('val holder = "queue-$qid-$eid"'));
-    check('kotlin card: Select all, Previous and Next are spoken as buttons', /private val bulk = TextView\(context\)\.apply \{ spokenAsButton\(\) \}/.test(picker) && /private fun pageButton[\s\S]*?spokenAsButton\(\)/.test(picker) && picker.includes('info.className = "android.widget.Button"'));
+    check('kotlin card: Select all, the view switch, Close and the whole-screen button are spoken as buttons, ticks are check boxes',
+      ['bulk', 'switchView', 'close', 'button'].every((b) => picker.includes(`${b}.spokenAs(BUTTON)`)) && picker.includes('BUTTON = "android.widget.Button"') &&
+      picker.includes('info.className = type') && /class TickBox\([^)]*\) : CheckBox\(context\)/.test(picker));
+    check('kotlin card: a picture says its state, the switch names what it does and the count is announced',
+      picker.includes('QuickShareText.pictureState(name, picked)') && picker.includes('switchView.contentDescription = if (asAlbum) QuickShareText.SHOW_ONE_BY_ONE else QuickShareText.SHOW_ALBUM') &&
+      picker.includes('count.accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE'));
+    check('kotlin card: the picker takes every colour from the palette', !/parseColor|Color\.(?!TRANSPARENT)|0x[0-9A-Fa-f]{6}|"#/.test(picker));
     check('both pickers disable unidentified videos and count only available choices',
       gridSrc.includes('disabled={disabled || !tile.selectable}') && gridSrc.includes('itemCount === available') &&
       gridSrc.includes("itemTiles.filter(t => t.kind === 'video' && t.checked)") &&
-      picker.includes('isEnabled = post.enabled && tile.selectable') && picker.includes('n == available') &&
+      picker.includes('it.isEnabled = ready && tile.selectable') && picker.includes('n == available') &&
       read(`${KT}share/QuickShareText.kt`).includes(CP.photoCopy.unknownVideo));
-    check('native previews: evict drawables and click closures, release every slot on detach',
-      picker.includes('image.setImageDrawable(null)') && picker.includes('frame.setOnClickListener(null)') &&
-      picker.includes('post.previews.show(emptyList())') && picker.includes('getLocalVisibleRect'));
+    check('native previews: evict drawables, the whole screen included, and release every slot on detach',
+      picker.includes('if (bitmap == null) image.setImageDrawable(null)') && /setOnDismissListener \{\s*image\.setImageDrawable\(null\)/.test(picker) &&
+      /override fun onDetachedFromWindow\(\) \{[\s\S]*?dialog\?\.dismiss\(\)[\s\S]*?if \(!isAttachedToWindow\) post\.previews\.show\(emptyList\(\)\)/.test(picker));
     check('native previews: one loader across card redraws and rejected URLs finish the request',
       flow.includes('private val postPreviews = PostPreviews<Bitmap>') && flow.includes('return done(null)'));
-    check('kotlin card: only visible tiles load and tapping the bitmap enlarges it', read(`${KT}share/QuickShareCard.kt`).includes('PostPicker(') &&
-      read(`${KT}share/PostPicker.kt`).includes('getLocalVisibleRect') && read(`${KT}share/PostPicker.kt`).includes('setImageBitmap(bitmap)'));
+    check('kotlin card: only the views a list has on screen ask for a preview, and tapping a picture shows it whole', read(`${KT}share/QuickShareCard.kt`).includes('PostPicker(') &&
+      picker.includes('previewsNear(whole, near(') && /fun near\(list: RecyclerView\)[\s\S]*?eachTile\(list\)/.test(picker) && /private fun eachTile[^\n]*\n\s*for \(i in 0 until list\.childCount\)/.test(picker) &&
+      picker.includes('else showWhole(index)') && picker.includes('setImageBitmap(bitmap)'));
+    const tilesOf = flow.slice(flow.indexOf('private fun postTiles('), flow.indexOf('fun itemsSpec('));
+    check('kotlin card: a picture is scaled to its box, and the carousel and the whole screen ask for the larger size, never the original',
+      flow.includes('pictureSize(bounds.outWidth, bounds.outHeight, box)') && /private fun showWhole[\s\S]*?tile\.whole\?\.let \{ link ->\s*PreviewCell<Bitmap>\(link/.test(picker) && !picker.includes('identity') &&
+      /if \(shape == Shape\.PAGE\) tile\.whole else tile\.preview/.test(picker) && tilesOf.includes('photoPreview(it.url, it.preview)') && tilesOf.includes('photoPreview(it.url, it.whole)'));
+    check('kotlin: with no size of the original\'s shape, the longest of the nearest shape is shown, not the list thumbnail',
+      /val near = known\.minByOrNull[^\n]*\?: return null\s*if \(!sameShape\(near, best\)\) \{\s*val cut = known\.filter \{ sameShape\(it, near\) \}\.sortedBy \{ it\.side \}\s*return \(cut\.firstOrNull \{ minOf\(it\.w, it\.h\) >= CUT_WIDTH \} \?: cut\.last\(\)\)\.url/.test(read(`${KT}videosites/VideoSiteInfo.kt`)));
+    check('kotlin card: the row of small pictures does not wait for the large ones beside the page in the middle',
+      /listOfNotNull\(whole\) \+ pages\.take\(1\) \+ outwards\(small, at\) \+ pages\.drop\(1\)/.test(read(`${KT}share/PostPreviews.kt`)));
+    {
+      const bytes = (name) => (new RegExp('const val ' + name + ' = ([\\d *]+)').exec(flow)?.[1] ?? '0').split('*').reduce((n, part) => n * Number(part), 1);
+      // The largest rendition asked for is X's, 1200 by 1200, and a PNG of a photo can come close to its bare pixels.
+      check('kotlin card: a picture of 1200 by 1200 fits the size limit in any format, and three of them are kept where an eighth of the app\'s memory allows it',
+        bytes('MAX_PICTURE') >= 1200 * 1200 * 3 && bytes('MAX_PICTURE') < 5e6 &&
+        /const val PREVIEW_BYTES = 3 \* MAX_PICTURE\n/.test(flow) && flow.includes('LruCache<String, ByteArray>(minOf(PREVIEW_BYTES.toLong(), Runtime.getRuntime().maxMemory() / 8).toInt())'));
+    }
+    check('kotlin card: the small row is centred by a width that is known before the row is shown',
+      /private fun centre\([\s\S]*?scrollToPositionWithOffset\(index, \(pictures\.width - item\) \/ 2/.test(picker) && !picker.includes('list.width'));
+    check('kotlin card: the album\'s cropped square never stands in for the whole picture',
+      /if \(inView === pages\) eachTile\(pages\) \{ if \(it\.index == index\) seen = it\.shown \}/.test(picker) && picker.split('seen = it.shown').length === 2);
+    check('kotlin card: the one big picture is neither fetched nor drawn while the picker shows the pictures',
+      /private fun fetchCardPicture\(\) \{[^}]*if \(picture != null \|\| choosing\(\)\) return/.test(flow) && /picture = b\s*if \(!choosing\(\)\) host\.render\(\)/.test(flow) &&
+      /setKind\(next\)\s*fetchCardPicture\(\)\s*host\.render\(\)/.test(flow));
+    check('kotlin card: a larger size that doesn\'t come leaves the small one, under the same address rules, before "No preview"',
+      flow.includes('listOfNotNull(cell.link, cell.spare).distinct().filter(::mayFetch)') && /private fun mayFetch\([\s\S]*?startsWith\("https:\/\/", ignoreCase = true\)[\s\S]*?!LocalHost\.isLanHost/.test(flow) &&
+      flow.includes('links.firstNotNullOfOrNull { pictureAt(it, cell.box) }') && picker.includes('?.let { cellOf(it, tile.preview) }') && picker.includes('spare = if (seen == null) tile.preview else null'));
+    check('kotlin card: a picture that lands after its view took another item is dropped',
+      /cell = PreviewCell\(link, box\(shape\), spare\) \{ if \(preview === cell\) put\(it\) \}/.test(picker) && !picker.includes('::put'));
     check('kotlin card: Photo and All go to the queue, All with the videos and each photo marked', /if \(photo \|\| all\) \{ downloadItems\(all\); return \}/.test(flow) && /if \(withVideos\) e \+ \("kind" to \(if \(isPhoto\) "photo" else "video"\)\)/.test(read(`${KT}share/PostSelection.kt`)) && /PlaylistQueue\.start\(app, granted\)/.test(flow));
     const qt = read(`${KT}share/QuickShareText.kt`);
     const C = (await import('../constants/copy.ts')).photoCopy;
@@ -1857,7 +1897,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
         let backs = 0;
         const canceled = [];
         const setters = Object.fromEntries(['AddError', 'BaseName', 'ErrorView', 'Message', 'NoVideo', 'NotAFile',
-          'PageRead', 'Peek', 'Phase', 'Probe', 'ReaderOld', 'SiteCode', 'SiteDetails', 'StreamAllowLan', 'StreamItem']
+          'PageRead', 'Peek', 'Phase', 'Probe', 'ReaderOld', 'SignInLink', 'SiteCode', 'SiteDetails', 'StreamAllowLan', 'StreamItem']
           .map(key => ['set' + key, value => {
             state[key[0].toLowerCase() + key.slice(1)] = value;
             if (key === 'Phase') phases.push(value);
@@ -1884,6 +1924,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
           },
           React: { createElement: (type, props, ...children) => ({ type, props, children }) },
           Screen: 'Screen', EmptyBlock: 'EmptyBlock', ExistingAfterError: 'ExistingAfterError', styles: {},
+          SavedSignIn: 'SavedSignIn', signInLink: null, signsInHere: false, // these pages are refused for other reasons than a sign-in
           nameFromUrl: () => null, saveOptions: () => ({}), save: {}, close() {}, backToInput() { backs++; },
         });
         await add.submit(page);

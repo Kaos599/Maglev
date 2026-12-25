@@ -3133,7 +3133,7 @@ mod tests {
         let host = "googlevideo.com";
         // The name leads to the test server.
         let here = std::net::SocketAddr::from(([127, 0, 0, 1], port));
-        let client = reqwest::Client::builder().no_proxy().resolve(host, here).build().unwrap();
+        let client = librqbit::maglev_tls::client_builder().no_proxy().resolve(host, here).build().unwrap();
         d.clients.lock().insert((None, LanScope::for_host(host, false, &[])), Client::plain(client));
         d.add(&format!("http://{host}:{port}/videoplayback"), r#"{"segments":4,"name":"big.bin"}"#).unwrap();
         wait_for(&d, "finished").await;

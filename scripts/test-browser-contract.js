@@ -1170,9 +1170,14 @@ check('HTTP sign-in belongs to the active browser tab and consumes a matching ch
   const answer = view.slice(view.indexOf('fun answerHttpAuth'), view.indexOf('private fun browserClient'));
   assert(/it.id == id[\s\S]*pendingAuth = null[\s\S]*handler.proceed/.test(answer));
   assert(/httpAuth\.submit\(request\.url\)[\s\S]*handler.proceed/.test(answer));
+  // The unlock takes time, so the request is looked at again right before the answer goes out.
+  assert(/pendingAuth !== request[\s\S]*pendingAuth = null[\s\S]*httpAuth\.submit/.test(answer), 'a prompt that is gone by now is not answered');
   // Maglev may be behind another app when the page commits. A tab change has already reported false by then.
-  assert(/httpAuth\.submit\(request\.url\) \{ promise\.resolve\(it && !destroyed\) \}/.test(answer), 'a sign-in accepted in the background is saved');
-  assert(!answer.includes('promise.resolve(true)'), 'submitting is not acceptance');
+  assert(/httpAuth\.submit\(request\.url\) \{ accepted\.complete\(it && !destroyed\) \}/.test(answer), 'a sign-in accepted in the background is saved');
+  assert(!/accepted\.complete\(true\)|"accepted" to true/.test(answer), 'submitting is not acceptance');
+  assert(/val keep = save && !privateMode/.test(answer), 'a private tab saves nothing');
+  assert(/if \(accepted && !privateMode\) signInWorked\(/.test(answer), 'a saved sign-in used in a private tab leaves no date');
+  assert(mod.includes('AsyncFunction("answerHttpAuthSaved")') && !/onHttpAuth\([^\n]*password/i.test(answer), 'a saved answer never passes through JavaScript');
   assert(challenge.includes('finishHttpAuth(null, false)'), 'a retry rejects the previous attempt');
   const httpErrors = view.match(/override fun onReceivedHttpError\([\s\S]*?\n        \}/g) || [];
   assert.strictEqual(httpErrors.length, 1, 'one HTTP error callback handles both paths');
@@ -1182,6 +1187,91 @@ check('HTTP sign-in belongs to the active browser tab and consumes a matching ch
   assert(/onPageCommitVisible\(view:[\s\S]{0,250}httpAuth\.shown\(url, mainRequestUrl, !loadFailed && sslRefusedUrl == null\)/.test(view));
   assert(/fun tearDown[^{]+\{\s*cancelHttpAuth\(\)/.test(view));
   assert(/active = value\s+if \(!value && AppUpdater\.inForeground\) cancelHttpAuth\(\)/.test(view));
+});
+
+check('while Maglev is in charge of passwords, Android is told nothing about a page', () => {
+  const web = view.slice(view.indexOf('private fun newWebView'), view.indexOf('private fun configureWebView'));
+  assert(/fun onProvideAutofillVirtualStructure\([^)]*\) \{\s*if \([^\n]*!pagePasswords\.silent\) super\./.test(web), 'an empty page description');
+  assert(/fun autofill\([^)]*\) \{\s*if \([^\n]*!pagePasswords\.silent\) super\./.test(web), 'a late fill is dropped');
+  const start = view.slice(view.indexOf('override fun onPageStarted'), view.indexOf('override fun onPageCommitVisible'));
+  assert(start.indexOf('passwordPageStarted(view)') > 0 && start.indexOf('passwordPageStarted(view)') < start.indexOf('pageCallbacks.start(url)'), 'every page start decides, also one the page state ignores');
+  assert(/pagePasswords\.silent\) View\.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS else View\.IMPORTANT_FOR_AUTOFILL_YES/.test(view));
+  assert(/pagePasswords\.silent\) PasswordCharge\.cancelPhone\(w\.context\)/.test(view), 'nothing stays open from the page before');
+  const change = view.slice(view.indexOf('private fun onPasswordChargeChanged'), view.indexOf('private fun whoIsInCharge'));
+  assert(/pagePasswords\.chosen\([\s\S]*cancelHttpAuth\(\)[\s\S]*cancelPhone\(/.test(change) && !change.includes('started('), 'a pick closes what is open and leaves the page with its app');
+});
+
+check('Maglev\'s own password boxes reach the phone\'s password app only for a site that asked, while that app is in charge', () => {
+  const box = stripKotlinComments(read(`${BROWSER}/passwords/PasswordBoxView.kt`));
+  assert(/if \(site != null\) \{\s*super\.dispatchProvideAutofillStructure\([^\n]*\s*\} else \{(?:(?!super|setText|newChild)[\s\S])*?\}\s*\}/.test(box), 'with no site, nothing inside is described');
+  const dialog = read('components/browser/HttpAuthDialog.tsx');
+  assert(/<PasswordBox [^>]*site=\{phoneFills \? origin : undefined\}/.test(dialog));
+  assert(dialog.indexOf('<PasswordField') > dialog.indexOf('<PasswordBox') && dialog.indexOf('<PasswordField') < dialog.indexOf('</PasswordBox>'));
+  assert(dialog.includes('{!phoneFills && canSave && !request.privateMode ?'), 'no save switch while the phone\'s app is in charge');
+  assert(/if \(phoneFills\) return;[\s\S]*passwordsForSite\(origin\)/.test(dialog) && dialog.includes('{phoneFills ? null : names.map('), 'nothing Maglev saved is read while the phone\'s app is in charge');
+  assert(view.includes('"inCharge" to whoIsInCharge().id'));
+});
+
+check('what is inside PasswordBox stays where React Native puts it', () => {
+  // Expo's base view is a horizontal LinearLayout, and React Native lays out a new view after its children. Left alone it
+  // then puts them side by side, so only the first one is on the screen: no name and no password box under the address.
+  const box = stripKotlinComments(read(`${BROWSER}/passwords/PasswordBoxView.kt`));
+  assert(/override fun onLayout\([^)]*\)\s*(\{\s*\}|= Unit)/.test(box), 'onLayout leaves the children alone');
+  assert(/override fun onMeasure\([^)]*\)/.test(box) && !box.includes('super.onMeasure'), 'onMeasure does not measure the children again');
+});
+
+check('a password box tells about the focus of its own window, since a dialog has one the app state never mentions', () => {
+  const box = stripKotlinComments(read(`${BROWSER}/passwords/PasswordBoxView.kt`));
+  assert(/override fun onWindowFocusChanged\(hasWindowFocus: Boolean\) \{\s*super\.onWindowFocusChanged\(hasWindowFocus\)\s*onWindowFocus\(mapOf\("focused" to hasWindowFocus\)\)/.test(box));
+  assert(/View\(PasswordBoxView::class\) \{\s*Events\("onWindowFocus"\)/.test(read(`${ENGINE}/android/src/main/java/com/maglev/engine/PasswordBoxModulePart.kt`)));
+  assert(/<NativeBox [^>]*onWindowFocus=\{tell\}/.test(read(`${ENGINE}/src/MaglevPasswordBox.tsx`)));
+  // A dialog's window has no Window object to ask for, so its flag goes through the window manager.
+  assert(/window\.decorView === root[\s\S]*root\.layoutParams as\? WindowManager\.LayoutParams[\s\S]*updateViewLayout\(root, params\)/.test(box), 'screenshots of a dialog');
+});
+
+check('screenshots stay blocked until the dots are drawn, and still are if a box asked again meanwhile', () => {
+  const box = stripKotlinComments(read(`${BROWSER}/passwords/PasswordBoxView.kt`));
+  assert(/removeCallbacksAndMessages\(root\)\s*later\.postAtTime\(\{ if \(secureViews\[root\] == null\) setSecure\(root, false\) \}, root, SystemClock\.uptimeMillis\(\) \+ DOTS_DRAWN_MS\)/.test(box), 'one wait for each window');
+  assert.equal((box.match(/setSecure\(root, false\)/g) ?? []).length, 1, 'no other way takes the block off at once');
+});
+
+check('a password box in a dialog tells Android that the cursor came, so the phone\'s password app is asked', () => {
+  const box = stripKotlinComments(read(`${BROWSER}/passwords/PasswordBoxView.kt`));
+  // Android holds the message back until a box is laid out in its window, and React Native lays a dialog out only before that.
+  assert(/override fun requestChildFocus\([\s\S]*?if \(site != null && !focused\.isLaidOut\) \{\s*focused\.layout\(focused\.left, focused\.top, focused\.right, focused\.bottom\)\s*\}[\s\S]*?super\.requestChildFocus\(child, focused\)/.test(box));
+});
+
+check('on Android 8 the phone\'s password app is told about the boxes in a dialog', () => {
+  const box = stripKotlinComments(read(`${BROWSER}/passwords/PasswordBoxView.kt`));
+  // Android 8 leaves out a window that does not say which screen it belongs to, and a dialog of React Native no longer does.
+  assert(/override fun onWindowFocusChanged\([^)]*\) \{[\s\S]*?if \(hasWindowFocus && site != null && onAndroid8\) nameScreen\(\)\s*\}/.test(box), 'before Android looks at the boxes, and only for a site');
+  assert(/fun nameScreen\(\) \{\s*val params = rootView\.layoutParams as\? WindowManager\.LayoutParams \?: return\s*if \(params\.token == null\) params\.token = appContext\.currentActivity\?\.window\?\.attributes\?\.token\s*\}/.test(box));
+});
+
+check('the phone\'s password app is told about the boxes in a dialog on every Android version', () => {
+  const box = stripKotlinComments(read(`${BROWSER}/passwords/PasswordBoxView.kt`));
+  // Android describes nothing inside a view that was not laid out in its window, and React Native lays a dialog out before that.
+  const describe = /override fun dispatchProvideAutofillStructure\([^)]*\) \{([\s\S]*?)\n    \}/.exec(box)?.[1] ?? '';
+  assert(/if \(site != null\) layOutInPlace\(this\)\s*if \(site != null\) \{\s*super\.dispatchProvideAutofillStructure\(/.test(describe), 'laid out before Android looks inside');
+  assert(!/onAndroid8|VERSION_CODES\.(?!O\b)/.test(describe), 'not on one version only');
+  assert(/fun layOutInPlace\(view: View\) \{\s*if \(!view\.isLaidOut\) view\.layout\(view\.left, view\.top, view\.right, view\.bottom\)\s*if \(view is ViewGroup\) for \(i in 0 until view\.childCount\) layOutInPlace\(view\.getChildAt\(i\)\)\s*\}/.test(box));
+});
+
+check('the keyboard is asked to learn nothing from a name or password box', () => {
+  const box = stripKotlinComments(read(`${BROWSER}/passwords/PasswordBoxView.kt`));
+  // Android tells the parents of a box about its focus before it tells the keyboard about the box.
+  assert(/override fun requestChildFocus\(child: View\?, focused: View\?\) \{[\s\S]*?IME_FLAG_NO_PERSONALIZED_LEARNING[\s\S]*?super\.requestChildFocus\(child, focused\)/.test(box));
+  // React Native's visible-password takes the text class away from a box, and with it the kind of keyboard.
+  const field = read('components/passwords/PasswordField.tsx');
+  assert(!/keyboardType/.test(field) && (field.match(/autoCorrect=\{false\}/g) ?? []).length === 2);
+});
+
+check('Maglev is no password app itself: the test one stays in scripts/device', () => {
+  const app = [`${ENGINE}/android`, 'plugins', 'app.json'].flatMap(function files(p) {
+    const at = path.join(ROOT, p);
+    return fs.statSync(at).isDirectory() ? fs.readdirSync(at).flatMap((name) => files(`${p}/${name}`)) : /\.(kt|java|xml|gradle|js|json)$/.test(p) ? [p] : [];
+  });
+  for (const file of app) assert(!/BIND_AUTOFILL_SERVICE|com\.maglev\.testpasswords|device\/password-app/.test(read(file)), file);
 });
 
 check('an https sign-in ends the https try, so its clock cannot swap the prompt for a plain http one', () => {
@@ -1203,6 +1293,12 @@ check('a sign-in is answered only when no other site is still running in the tab
   assert(!link.includes('httpAuth.requested()'), 'a jump that is refused later must not count as a navigation');
 });
 
+check('a failed load ends the answer that went to it, so an older failure cannot', () => {
+  const error = view.slice(view.indexOf('override fun onReceivedError'), view.indexOf('override fun onPageStarted'));
+  const settles = error.indexOf('finishHttpAuth(failed, false)');
+  assert(settles > 0 && settles < error.indexOf('!pageCallbacks.owns(failed)'), 'also when a jump already named the next address');
+});
+
 check('a refused sign-in is asked again once, whichever of finish and commit comes last', () => {
   const http = view.match(/override fun onReceivedHttpError\([\s\S]*?\n        \}/)[0];
   assert(/statusCode == 401 && httpAuth\.answered401\(request\.url\.toString\(\)\)\) endTryIfCommitted\(/.test(http));
@@ -1212,7 +1308,7 @@ check('a refused sign-in is asked again once, whichever of finish and commit com
   const finished = view.split('override fun onPageFinished(')[1].split('override fun doUpdateVisitedHistory(')[0];
   assert(/val retry = httpAuth\.finished\(url, mainRequestUrl\)[\s\S]*askAgain\(retry\)\s*\}\s*$/.test(finished));
   const committed = view.split('override fun doUpdateVisitedHistory(')[1].split('private fun updateVisitedHistory(')[0];
-  assert(/val retry = if \(currentView\(view\)\) httpAuth\.committed\(url, mainRequestUrl, !loadFailed && sslRefusedUrl == null\) else null[\s\S]*askAgain\(retry\)/.test(committed));
+  assert(/val retry = if \(currentView\(view\)\) httpAuth\.committed\(url, mainRequestUrl, !HttpAuthRules\.sameAddress\(sslRefusedUrl, url\)\) else null[\s\S]*askAgain\(retry\)/.test(committed));
   // The 401 page can show after the second load began.
   const shown = view.split('override fun onPageCommitVisible(')[1].split('override fun onPageFinished(')[0];
   assert(!/httpAuth\.(ended|committed|finished)\(/.test(shown), 'the late callback ends nothing');

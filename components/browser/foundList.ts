@@ -21,8 +21,18 @@ const ARCHIVE_MIME = new Set([
   'application/x-tar', 'application/gzip', 'application/x-gzip', 'application/x-bzip2', 'application/x-xz', 'application/zstd',
 ]);
 
+type Typed = Pick<FoundItem, 'kind' | 'ext' | 'name' | 'mime'>;
+// A file that changes is a new object, so its type is read once however often the list is sorted and counted.
+const typeCache = new WeakMap<Typed, FileType>();
+
 /** By extension and MIME type first: a subtitle is not a document, and an app is what the installer warning says. */
-export function fileTypeOf(item: Pick<FoundItem, 'kind' | 'ext' | 'name' | 'mime'>): FileType {
+export function fileTypeOf(item: Typed): FileType {
+  let type = typeCache.get(item);
+  if (!type) typeCache.set(item, (type = readType(item)));
+  return type;
+}
+
+function readType(item: Typed): FileType {
   if (isInstaller(item)) return 'app';
   const ext = (item.ext ?? /\.([A-Za-z0-9]+)$/.exec(item.name)?.[1] ?? '').replace(/^\./, '').toLowerCase();
   const mime = (item.mime ?? '').split(';')[0].trim().toLowerCase();
@@ -375,6 +385,21 @@ export function listFiles(o: {
   };
 }
 
+const sameRows = (a: readonly FoundItem[], b: readonly FoundItem[]) => a.length === b.length && a.every((item, i) => item === b[i]);
+const sameIds = (a: ReadonlySet<string>, b: ReadonlySet<string>) => a.size === b.size && [...a].every((id) => b.has(id));
+
+/** `next` with the parts of `before` that say the same, so sizes that change nothing in the list draw none of its rows. */
+export function keepParts(before: FileList | null, next: FileList): FileList {
+  if (!before) return next;
+  return {
+    ...next,
+    base: sameRows(before.base, next.base) ? before.base : next.base,
+    shown: sameRows(before.shown, next.shown) ? before.shown : next.shown,
+    smallListed: sameIds(before.smallListed, next.smallListed) ? before.smallListed : next.smallListed,
+    outside: sameIds(before.outside, next.outside) ? before.outside : next.outside,
+  };
+}
+
 /** How many sizes one page is asked for just to sort by size. */
 export const SORT_LOOKUP_CAP = 60;
 /** The likely largest first, so the order is right early. */
@@ -389,7 +414,11 @@ export function lookupPlan(
   items: readonly FoundItem[],
   o: { sort: FileSort; sizeLimited: boolean; types: ReadonlySet<FileType>; metered: boolean },
 ): FoundItem[] {
-  const inOrder = (types: readonly FileType[]) => types.flatMap((type) => items.filter((i) => fileTypeOf(i) === type));
+  const inOrder = (types: readonly FileType[]) => {
+    const byType = new Map<FileType, FoundItem[]>(types.map((type) => [type, []]));
+    for (const i of items) byType.get(fileTypeOf(i))?.push(i);
+    return [...byType.values()].flat();
+  };
   if (o.sizeLimited) return inOrder(LOOKUP_TYPES.filter((t) => !o.types.size || o.types.has(t)));
   if (o.sort !== 'largest' || o.metered) return [];
   return inOrder(LOOKUP_TYPES.filter((t) => !NOT_FOR_SORT.has(t)));

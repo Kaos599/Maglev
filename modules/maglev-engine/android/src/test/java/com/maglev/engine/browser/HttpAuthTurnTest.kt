@@ -275,6 +275,27 @@ class HttpAuthTurnTest {
         assertEquals(listOf(true), tab.saves)
     }
 
+    @Test fun aJumpThatRedirectsDoesNotTakeAnUncheckedAnswerAlong() {
+        val tab = tabThatSentAnAnswer()
+        val giveUp = tab.turn.jumped()
+        tab.main = "https://files.example/public"
+        // The redirect is a direct call, so it can come before the posted give-up.
+        assertFalse(tab.turn.carry("https://files.example/public/"))
+        tab.main = "https://files.example/public/"
+        tab.commits()
+        giveUp()
+        assertEquals(listOf(false), tab.saves)
+    }
+
+    @Test fun aRejectedAnswerWithAJumpIsReportedOnce() {
+        val tab = tabThatSentAnAnswer()
+        val giveUp = tab.turn.jumped()
+        tab.turn.settle(books, false, tab.main)
+        tab.commits(books)
+        giveUp()
+        assertEquals(listOf(false), tab.saves)
+    }
+
     @Test fun aNewWebViewHasNoPage() {
         val tab = tabOn(other)
         tab.turn.newView()

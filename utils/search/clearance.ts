@@ -60,9 +60,12 @@ export function clearanceForSite(url: string): Clearance | undefined {
   return undefined;
 }
 
-/** A cleared host answered with a challenge again: forget it so the chip returns. */
-export function dropClearance(host: string): void {
-  if (table.delete(host.toLowerCase())) emit();
+/** A cleared host answered with a challenge again: forget the check that request used, never a newer one. */
+export function dropClearance(used: Clearance): void {
+  const h = used.host.toLowerCase();
+  if (table.get(h) !== used) return;
+  table.delete(h);
+  emit();
 }
 
 /** Forgets every cleared host and returns what was there (to remove their cookies). */

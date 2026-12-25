@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Handler
 import android.util.Log
+import android.util.LruCache
 import com.maglev.engine.CodecProbe
 import com.maglev.engine.EngineHost
 import com.maglev.engine.storage.Admission
@@ -122,7 +123,13 @@ class QuickVideoFlow(
     /** The list entry the account switch added: its site and `addedAt`. Read and written under [accountLock]. */
     private var accountEntry: Pair<String, Long>? = null
     private var selection = PostSelection()
+    /** The view and the place of the post's pictures. A new read starts them over, with the selection. */
+    private var place = PostPlace()
     private val postPreviews = PostPreviews<Bitmap>(::loadPreview)
+    /** The files of the last pictures, so a picture's other view, the whole screen and its return to the screen fetch nothing again. */
+    private val previewBytes = object : LruCache<String, ByteArray>(minOf(PREVIEW_BYTES.toLong(), Runtime.getRuntime().maxMemory() / 8).toInt()) {
+        override fun sizeOf(key: String, value: ByteArray) = value.size
+    }
     private var video: Result.Video? = null
     private var answerAt = 0L
     private var playlist: Result.Playlist? = null
@@ -305,6 +312,7 @@ class QuickVideoFlow(
         pickedKind = next.takeIf { it == Kind.VIDEO || it == Kind.AUDIO }
         if (next == kind()) return
         setKind(next)
+        fetchCardPicture()
         host.render()
     }
 
@@ -630,12 +638,12 @@ class QuickVideoFlow(
         when (r) {
             is Result.Video -> {
                 selection = PostSelection()
+                place = PostPlace()
                 video = r
                 setKind(kindAfterRead(pickedKind, kind(), kinds(keepPicked = false)))
                 answerAt = System.currentTimeMillis()
                 phase = Phase.VIDEO
-                val thumb = if (!hasPhoto()) r.info.thumbnail else r.info.photos.singleOrNull()?.let { photoPreview(it.url, it.preview) }
-                if (picture == null) thumb?.let { fetchPicture(it) }
+                fetchCardPicture()
             }
             is Result.Playlist -> { playlist = r; phase = Phase.PLAYLIST }
             is Result.Failed -> {
@@ -721,44 +729,78 @@ class QuickVideoFlow(
         }
     }
 
-    /** The thumbnail, fetched off the main thread: https only, never a local address, at most 2 MB. */
+    /** The thumbnail, fetched off the main thread: https only, never a local address, at most [MAX_PICTURE] bytes. */
     private fun fetchPicture(link: String) {
         if (!link.startsWith("https://", ignoreCase = true) || pictureFrom == link) return
         pictureFrom = link
-        loadPreview(link) { b ->
-            if (b != null && pictureFrom == link) { picture = b; host.render() }
+        loadPreview(PreviewCell(link, CARD_PICTURE) {}) { b ->
+            if (b != null && pictureFrom == link) {
+                picture = b
+                if (!choosing()) host.render()
+            }
         }
     }
 
-    /** A row requests only visible thumbnails. No account headers, redirects or original fallback. */
-    private fun loadPreview(link: String, done: (Bitmap?) -> Unit) {
-        if (host.gone() || !link.startsWith("https://", ignoreCase = true)) return done(null)
-        val h = Uri.parse(link).host ?: return done(null)
-        if (LocalHost.isLanHost(h)) return done(null)
+    /** True while the card shows the picker, which has no place for the one big picture. Drawing the card again would close an open one. */
+    private fun choosing(): Boolean = (photo || all) && video?.info?.let { postTiles(it, all).size > 1 } == true
+
+    /** The one big picture of a video or a single photo, once the card has a place for it. */
+    private fun fetchCardPicture() {
+        val info = video?.info ?: return
+        if (picture != null || choosing()) return
+        val link = if (!hasPhoto()) info.thumbnail else info.photos.singleOrNull()?.let { photoPreview(it.url, it.preview) }
+        link?.let { fetchPicture(it) }
+    }
+
+    /** The picker asks only for previews on screen. No account headers, redirects or original fallback. */
+    private fun loadPreview(cell: PreviewCell<Bitmap>, done: (Bitmap?) -> Unit) {
+        val links = listOfNotNull(cell.link, cell.spare).distinct().filter(::mayFetch)
+        if (host.gone() || links.isEmpty()) return done(null)
         worker.execute {
-            val b = try {
-                val c = URL(link).openConnection() as HttpURLConnection
-                c.connectTimeout = 5000
-                c.readTimeout = 5000
-                c.instanceFollowRedirects = false
-                try {
-                    if (c.responseCode != 200 || c.contentLength > MAX_PICTURE) null
-                    else c.inputStream.use { s ->
-                        val bytes = readAtMost(s, MAX_PICTURE) ?: return@use null
-                        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-                        var sample = 1
-                        while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 768) sample *= 2
-                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
-                    }
-                } finally {
-                    c.disconnect()
-                }
-            } catch (t: Throwable) {
-                null
-            }
+            val b = links.firstNotNullOfOrNull { pictureAt(it, cell.box) }
             ui.post { done(if (host.gone()) null else b) }
         }
+    }
+
+    private fun mayFetch(link: String): Boolean {
+        if (!link.startsWith("https://", ignoreCase = true)) return false
+        val h = Uri.parse(link).host ?: return false
+        return !LocalHost.isLanHost(h)
+    }
+
+    private fun pictureAt(link: String, box: PreviewBox): Bitmap? = try {
+        (previewBytes.get(link) ?: fetchPreview(link)?.also { previewBytes.put(link, it) })?.let { scaled(it, box) }
+    } catch (t: Throwable) {
+        null
+    }
+
+    private fun fetchPreview(link: String): ByteArray? {
+        val c = URL(link).openConnection() as HttpURLConnection
+        c.connectTimeout = 5000
+        c.readTimeout = 5000
+        c.instanceFollowRedirects = false
+        try {
+            if (c.responseCode != 200 || c.contentLength > MAX_PICTURE) return null
+            return c.inputStream.use { readAtMost(it, MAX_PICTURE) }
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    /** The picture at the size it is shown. A box to fill gets the middle of it, any other the whole picture. */
+    private fun scaled(bytes: ByteArray, box: PreviewBox): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        val size = pictureSize(bounds.outWidth, bounds.outHeight, box) ?: return null
+        val read = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = size.sample }) ?: return null
+        val part = if (!box.fill) read else {
+            val w = minOf(read.width, read.height * size.width / size.height).coerceAtLeast(1)
+            val h = minOf(read.height, read.width * size.height / size.width).coerceAtLeast(1)
+            Bitmap.createBitmap(read, (read.width - w) / 2, (read.height - h) / 2, w, h)
+        }
+        // A picture decoded smaller than its box, to spare memory, is left as it is.
+        if (part.width <= size.width && part.height <= size.height) return part
+        return Bitmap.createScaledBitmap(part, size.width, size.height, true)
     }
 
     // endregion
@@ -1027,7 +1069,7 @@ class QuickVideoFlow(
             listOf(VButton(CardAction.MORE_OPTIONS, QuickShareText.MORE_OPTIONS, enabled = !leaving)), downloadButton(), null,
             if (hasSwitch()) segment() else emptyList(),
             question = nextTimeQuestion(v),
-            post = if (tiles.size > 1) PostChoices(tiles, selection, !leaving, postPreviews) else null,
+            post = if (tiles.size > 1) PostChoices(tiles, selection, place, !leaving, postPreviews) else null,
         )
     }
 
@@ -1072,7 +1114,15 @@ class QuickVideoFlow(
         const val HARD_MS = 3 * 60_000L
         /** How long a read of an unlisted page, guessed from the server check, may take before the card gives up. */
         const val PAGE_MS = 20_000L
-        private const val MAX_PICTURE = 2 * 1024 * 1024
+        /**
+         * The most bytes one picture may have, 4.3 MB: the bare pixels of 1200 by 1200, the size the carousel asks X for.
+         * A JPEG of that size has about a tenth of it, but a PNG stays a PNG on X and Reddit, and a photo in one can pass 2 MB.
+         */
+        private const val MAX_PICTURE = 1200 * 1200 * 3
+        /** The page in the middle and both neighbours at their largest, 13 MB. A phone that gives an app under 104 MB keeps less. */
+        private const val PREVIEW_BYTES = 3 * MAX_PICTURE
+        /** The card's one big picture of a video or a single photo. */
+        private val CARD_PICTURE = PreviewBox(768, 768, false)
         private const val PLAYLIST = "PLAYLIST"
         private const val SIGN_AUTO = VideoSites.SIGN_IN_AUTO
         private const val SIGN_ON = VideoSites.SIGN_IN_ON
@@ -1126,7 +1176,7 @@ class QuickVideoFlow(
             if (count > 1 || position > 1) VideoHosts.photoLink(url, position) else VideoHosts.postLink(url)
 
         private fun postTiles(info: VideoSiteInfo.Info, withVideos: Boolean): List<PostTile> {
-            val photos = info.photos.map { PostTile(it.position, true, photoPreview(it.url, it.preview), it.identity) }
+            val photos = info.photos.map { PostTile(it.position, true, photoPreview(it.url, it.preview), it.identity, photoPreview(it.url, it.whole)) }
             val videos = if (withVideos) info.videoItems.map { PostTile(it.position, false, it.thumbnail, it.mediaId) } else emptyList()
             return (photos + videos).sortedBy { it.position }
         }

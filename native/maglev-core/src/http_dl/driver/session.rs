@@ -37,9 +37,17 @@ const BUSY_WAIT: Duration = Duration::from_secs(30);
 const BUSY_LEAST: Duration = Duration::from_secs(5);
 const NOT_NOW: &str = "This download can't be asked again with that session";
 
+/// What `mark_check` found in a page, kept with the answer: the page can be read only once, and a saved password asks first.
+#[derive(Clone, Copy)]
+struct Looked(bool);
+
 /// Marks an answer whose page is a known check. Only an answer that is a web page is read, and none of it is kept: a
 /// page is never the file, so nothing else wants its body.
 pub(super) async fn mark_check(resp: &mut reqwest::Response, status: u16, h: &mut Headers) {
+    if let Some(Looked(check)) = resp.extensions().get::<Looked>().copied() {
+        h.check = check;
+        return;
+    }
     if h.check || !matches!(status, 200 | 401 | 403 | 429 | 503) || !crate::http_dl::rules::is_page(h.content_type.as_deref()) {
         return;
     }
@@ -55,6 +63,7 @@ pub(super) async fn mark_check(resp: &mut reqwest::Response, status: u16, h: &mu
     .await;
     start.truncate(MARKS_IN);
     h.check = crate::http_dl::rules::is_check_page(&String::from_utf8_lossy(&start));
+    resp.extensions_mut().insert(Looked(h.check));
 }
 
 /// Did the browser find this link as a file on a page? A page in its place is then worth one look by you; a link you
@@ -65,7 +74,7 @@ fn found_on_page(r: &DlRecord) -> bool {
 
 /// Can this download use the browser's normal session at all? A video-site read and a debrid job fetch their own fresh
 /// link. A private tab's session stays with that tab. A link that lost its secret to a restart is no longer the link.
-fn takes_session(r: &DlRecord) -> bool {
+pub(super) fn takes_session(r: &DlRecord) -> bool {
     !r.from_read && !r.secret_link && !r.private_tab && !r.link_cut && !r.link_login
 }
 
@@ -100,6 +109,7 @@ pub(super) fn is_a_no(e: &EngineError) -> bool {
         | ErrorCode::NotAFile
         | ErrorCode::PageInstead
         | ErrorCode::FileChanged
+        | ErrorCode::AddAgain
         | ErrorCode::IsStream
         | ErrorCode::StreamProtected
         | ErrorCode::StreamLive
@@ -138,7 +148,8 @@ pub(super) fn answer_error(f: ProbeFail, session: bool) -> EngineError {
     e
 }
 
-/// Where a download stands with the browser's session. Memory only, like the session itself.
+/// Where a download stands with the browser's session. Memory only, like the session itself. A saved password's question and
+/// try keep to the busy time as well.
 #[derive(Default)]
 pub(super) struct SessionAsks {
     /// One try is on the network.
@@ -151,7 +162,21 @@ pub(super) struct SessionAsks {
     not_before: Option<Instant>,
 }
 
+/// An error while a busy server wants to be left alone until `not_before`, with the time left.
+pub(super) fn left_alone(not_before: Option<Instant>) -> Result<(), EngineError> {
+    let left = not_before.map_or(Duration::ZERO, |t| t.saturating_duration_since(Instant::now()));
+    if left.is_zero() {
+        return Ok(());
+    }
+    let secs = left.as_secs_f64().ceil() as u64;
+    Err(EngineError { retry_after_secs: Some(secs), ..EngineError::http_status(503, BUSY_PROBE_COPY) })
+}
+
 impl SessionAsks {
+    pub(super) fn left_alone(&self) -> Result<(), EngineError> {
+        left_alone(self.not_before)
+    }
+
     /// The download took a link or a session: what was allowed for the last wait is gone.
     pub(super) fn done(&mut self) {
         self.more = false;
@@ -210,7 +235,7 @@ pub(super) fn session_wait(r: &DlRecord) -> Option<&'static str> {
 impl Downloads {
     /// The site stopped a running download or its probe. It waits for you with its bytes.
     pub(super) fn wait_for_you(self: &Arc<Self>, id: &str, why: WaitFor, status: Option<u16>) {
-        self.dispatch_if(id, None, None, |r, _| {
+        self.dispatch_if(id, None, None, |r, l| {
             let ev = match r.state {
                 State::Resolving => Event::ProbeAuth,
                 State::Downloading => Event::Auth,
@@ -218,8 +243,15 @@ impl Downloads {
             };
             // A video-site read or a debrid job gets a fresh link by itself, which a refused link asks for.
             let own_way = r.from_read || r.secret_link;
-            r.status = if own_way && why == WaitFor::Check { Some(403) } else { status };
-            r.wait_for = if own_way { None } else { Some(why) };
+            // One that ran with a saved password and that no session can go with has no way past a check, and any link of
+            // this site would only meet the sign-in again. So it waits for that, and the name is there once the check is gone.
+            let signs_in = why == WaitFor::Check && !own_way && l.sign_in.is_some() && !takes_session(r);
+            r.status = match why {
+                WaitFor::Check if own_way => Some(403),
+                WaitFor::Check if signs_in => Some(401),
+                _ => status,
+            };
+            r.wait_for = if own_way || signs_in { None } else { Some(why) };
             Some(ev)
         });
     }
@@ -287,11 +319,7 @@ impl Downloads {
             if !tap && !(if over { changed && more } else { changed || more }) {
                 return Err(not_now());
             }
-            let left = l.session.not_before.map_or(Duration::ZERO, |t| t.saturating_duration_since(Instant::now()));
-            if !left.is_zero() {
-                let secs = left.as_secs_f64().ceil() as u64;
-                return Err(EngineError { retry_after_secs: Some(secs), ..EngineError::http_status(503, BUSY_PROBE_COPY) });
-            }
+            l.session.left_alone()?;
             l.session.asking = true;
             Ok(Asked {
                 url: r.url.clone(),
@@ -304,6 +332,35 @@ impl Downloads {
             })
         })
         .unwrap_or_else(|| Err(EngineError::not_found()))
+    }
+
+    /// The error of an answer to a saved password's question or try. A busy server is left alone from then on, for as long as
+    /// after a try with a session.
+    pub(super) fn note_busy(&self, id: &str, url: &str, f: ProbeFail) -> EngineError {
+        let mut out = answer_error(f, true);
+        self.update(id, |r, l| {
+            let wait = wait_after(&out, r.allow_lan);
+            out.retry_after_secs = wait.map(|w| w.as_secs());
+            // A link you gave meanwhile has its own wait.
+            if let Some(wait) = wait.filter(|_| r.state == State::NeedsLink && r.url == url) {
+                l.session.not_before = Some(Instant::now() + wait);
+            }
+        });
+        out
+    }
+
+    /// The same for a question about a link that isn't a download yet. `own`: it may reach a device on your network.
+    pub(super) fn note_busy_link(&self, url: &str, own: bool, f: ProbeFail) -> EngineError {
+        let mut out = answer_error(f, true);
+        let wait = wait_after(&out, own);
+        out.retry_after_secs = wait.map(|w| w.as_secs());
+        if let Some(wait) = wait {
+            let now = Instant::now();
+            let mut busy = self.busy_links.lock();
+            busy.retain(|_, until| *until > now);
+            busy.insert(url.to_string(), now + wait);
+        }
+        out
     }
 
     /// The answer was not the file. The download goes on waiting with its bytes, whatever came. Only the site's own no is

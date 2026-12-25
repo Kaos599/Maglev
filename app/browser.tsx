@@ -61,6 +61,7 @@ import { useSessionHandOff } from '../components/browser/useSessionHandOff';
 import { opensUp } from '../utils/browser/sessionHandOff';
 import { SessionStrip, SessionTray } from '../components/browser/SessionBar';
 import { SignInBar } from '../components/browser/SignInBar';
+import { PasswordDock } from '../components/passwords/PasswordDock';
 import { afterSheetCloses } from '../components/browser/FloatingSheet';
 import { HistorySuggestions } from '../components/browser/HistorySuggestions';
 import { StartPage } from '../components/browser/StartPage';
@@ -132,6 +133,7 @@ import { hostOf, isAllowedHost, noticeAllowed, siteKey, toBrowserUrl, toggleAllo
 import { useLinkParams } from '../utils/useLinkParams';
 import { recordPopupBlockStored } from '../utils/browser/popupLog';
 import { browserSettingsCopy } from '../constants/browserSettingsCopy';
+import { passwordCopy } from '../constants/passwordCopy';
 /**
  * A gesture-handler press that a screen reader can make too: its double tap sends no touch, and inside the bar's own
  * gestures the press then never fires. The activate action runs the same onPress.
@@ -1171,6 +1173,8 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
           newDocument = true;
           d.lastUrl = e.url;
           d.notes.clear();
+          d.passwordFill = undefined;
+          d.passwordCharge = undefined;
           d.hint = 'idle';
           // A reload can replace every item without changing the address.
           d.found = pruneToPage(d.found, e.url, previousId, e.documentId);
@@ -1236,6 +1240,8 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         d.files = newFilesView(d.allImages && d.files.showSmall);
         d.hint = 'idle';
       }),
+    onPasswordFill: (id, e) => patch(id, (d) => void (d.passwordFill = e.fillId ? e : undefined)),
+    onPasswordCharge: (id, e) => patch(id, (d) => void (d.passwordCharge = e)),
     onReloadState: (id, e) => {
       if (e.state === 'start' && getData(id).blockedRedirects?.length) {
         patch(id, (d) => { d.blockedRedirects = undefined; });
@@ -2220,6 +2226,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       </View>
 
       <View collapsable={false} {...behindSwitcher}>
+      {isOwner ? <PasswordDock fill={pageCovered || !hasPage ? undefined : data.passwordFill} charge={pageCovered || !hasPage ? undefined : data.passwordCharge} onLeft={() => patch(activeId, (d) => void (d.passwordCharge = undefined))} focused={focused} visible={focused && !editing && !switcherOpen} /> : null}
       {isOwner && group && tabsState ? (
         <GroupStrip
           group={group}
@@ -2435,6 +2442,14 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
           onPress={() => {
             setMenuOpen(false);
             router.push('/browser-history');
+          }}
+        />
+        <ListRow
+          icon="lock"
+          title={passwordCopy.menuRow}
+          onPress={() => {
+            setMenuOpen(false);
+            router.push('/settings/passwords' as never);
           }}
         />
         <ListRow

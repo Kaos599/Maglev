@@ -1,6 +1,7 @@
 // How many search sources actually answered. Pure: no React, no IO.
 import type { SourceStatus } from './types';
 import { API_KEY_REFUSED_MESSAGE, REFUSED_MESSAGE } from './http.ts';
+import { refusedSourceCopy } from '../../constants/copy.ts';
 
 /**
  * A source answered when it returned a list (with or without hits). A source that is still searching,
@@ -65,7 +66,8 @@ export function resultsSummary(count: number, t: SourceTally, stopped: boolean):
 export function unansweredReason(s: SourceStatus): string {
   if (s.state === 'timeout') return "Didn't answer in time";
   if (s.state === 'blocked') {
-    return s.message === REFUSED_MESSAGE || s.message === API_KEY_REFUSED_MESSAGE ? s.message : 'Blocked by a bot check';
+    const known = [REFUSED_MESSAGE, API_KEY_REFUSED_MESSAGE, refusedSourceCopy.reason];
+    return s.message !== undefined && known.includes(s.message) ? s.message : 'Blocked by a bot check';
   }
   if (s.state === 'challenge') return 'Needs a quick check';
   const m = s.message ?? '';
@@ -86,6 +88,14 @@ export function unansweredSources(sources: SourceStatus[], nameOf: (id: string) 
   return sources
     .filter((s) => s.state !== 'searching' && !hasAnswered(s))
     .map((s) => ({ providerId: s.providerId, name: nameOf(s.providerId), reason: unansweredReason(s) }));
+}
+
+/** True for a status the source gave by refusing: a check, or a plain refusal. */
+export const isRefusal = (s: SourceStatus): boolean => s.state === 'challenge' || s.state === 'blocked';
+
+/** A source that refused Maglev right after its check needs no check any more: it counts as one that didn't respond. */
+export function asRefused(s: SourceStatus): SourceStatus {
+  return { ...s, state: 'blocked', message: refusedSourceCopy.reason };
 }
 
 /** After the user closes the "needs a quick check" line, it stays away this long. */

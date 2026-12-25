@@ -396,7 +396,14 @@ fn a_change_of_network_waits_for_a_slow_card_and_keeps_every_byte() {
     assert!(saves(&dir, 600), "the position was never saved, still {:?}", saved(&dir));
     std::thread::sleep(Duration::from_millis(200));
     assert_eq!(d.snapshots()[0]["downloaded"], 600, "the transfer went back to the older record");
-    assert_eq!((saved(&dir), temp_files(&dir)), (Some(600), Vec::<String>::new()));
+    assert_eq!(saved(&dir), Some(600));
+    // The new transfer runs by now and saves the list, so a temp file can be one that is just being written. That one gets
+    // its real name or is deleted. One that was left behind stays.
+    let t0 = Instant::now();
+    while !temp_files(&dir).is_empty() {
+        assert!(t0.elapsed() < LONG, "left behind: {:?}", temp_files(&dir));
+        std::thread::sleep(Duration::from_millis(5));
+    }
     d.dispatch("dl_a", Event::Remove { delete_files: true });
     let _ = std::fs::remove_dir_all(&dir);
 }

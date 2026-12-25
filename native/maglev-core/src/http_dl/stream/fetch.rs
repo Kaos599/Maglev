@@ -105,6 +105,7 @@ impl ReqCtx {
             link_host: self.origin_host.clone(),
             link_https: self.origin_https,
             origin: None,
+            sign_in: None,
         };
         send_following(&self.client, self.request(url, range), &picker).await
     }

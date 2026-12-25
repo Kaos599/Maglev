@@ -31,7 +31,9 @@ async function main() {
   const { SETTINGS_INDEX, searchSettings, SYNONYM_GROUPS } = await import(pathToFileURL(indexPath).href);
 
   // Pages: every app/settings/*.tsx except redirects and host-parameterized detail screens must have at least one entry.
-  const paramPages = new Set(["browser-blocked-popups-site", "browser-site-rules"]);
+  const paramPages = new Set(["browser-blocked-popups-site", "browser-site-rules", "passwords-entry"]);
+  // Pages with no setting of their own: the row that opens them is what a search finds, and it must lead there.
+  const openedBy = { "passwords-saved": "passwords-saved", "passwords-add": "passwords-saved", "passwords-import": "passwords-import", "passwords-never": "passwords-never" };
   const settingsDir = path.join(root, "app/settings");
   const pages = fs
     .readdirSync(settingsDir)
@@ -65,6 +67,12 @@ async function main() {
     }
     if (paramPages.has(p)) {
       check(`${p} is a parameterized detail screen (indexed via parent)`, true);
+      continue;
+    }
+    if (openedBy[p]) {
+      const entry = SETTINGS_INDEX.find((e) => e.id === openedBy[p]);
+      const opener = p === "passwords-add" ? "passwords-saved" : entry?.page;
+      check(`page "${p}" opens from an indexed row`, !!entry && read(`app/settings/${opener}.tsx`).includes(p));
       continue;
     }
     check(`page "${p}" has at least one entry`, indexedPages.has(p));
@@ -561,6 +569,7 @@ async function main() {
     ["youtube not working", "video-sites-keep-working"],
     ["block listed ips", "network-ip-blocklist"],
     ["clear site checks", "search-clear-checks"],
+    ["source refuses maglev", "search-clear-checks"],
     ["stop waiting for peers", "speed-peer-timeout"],
   ]) {
     check(`audit: '${q}' finds ${id} first`, top(q, 1)[0] === id, top(q, 3).join(","));

@@ -2,6 +2,7 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { Animated, StyleSheet, Text, View, useWindowDimensions, type GestureResponderEvent } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, motion, radius, spacing, type, touch } from '../../constants/theme';
+import { perTheme } from '../../constants/perTheme';
 import { PixelIcon, PixelIconName } from '../PixelIcon';
 import { PressableScale } from './PressableScale';
 import { useReduceMotion } from '../motion';
@@ -159,7 +160,7 @@ export function Button({
   );
 }
 
-const makeStyles = (c: ThemeColors) =>
+const makeStyles = perTheme((c: ThemeColors) =>
   StyleSheet.create({
     base: {
       flexDirection: 'row',
@@ -194,4 +195,5 @@ const makeStyles = (c: ThemeColors) =>
     dangerFilled: { backgroundColor: c.danger, borderColor: c.danger },
     dangerFilledPressed: { backgroundColor: c.danger, opacity: 0.88 },
     disabled: { opacity: 0.4 },
-  });
+  }),
+);

@@ -201,7 +201,7 @@ async function main() {
     check(`${name}: admission goes through EngineHost.admitNew`, /admitNew\(/.test(src) && !/if \(staged\) 2 else 1/.test(src));
   }
   const hook = fs.readFileSync(path.join(__dirname, '..', 'utils', 'useDownloadAdmission.ts'), 'utf8');
-  check('a closed sheet does not follow the live rows', /useEngineTelemetryWhile\(active\)/.test(hook) && !/useEngineTelemetry\(\)/.test(hook));
+  check('a closed sheet does not follow the live rows', /useEngineFactWhile\(active, ask\)/.test(hook) && !/useEngineTelemetry\w*\(|useEngineFact\(/.test(hook));
   check('the admission hook returns the no-space body', /noSpaceBody\(/.test(hook));
   for (const f of ['app/add-download.tsx', 'app/download-options.tsx', 'components/browser/FoundDownload.tsx', 'components/browser/StreamSheet.tsx', 'components/browser/BatchSheet.tsx']) {
     const src = fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
@@ -225,7 +225,7 @@ async function main() {
       /cardOwedOf\(\w+, telemetry.torrents, downloads, sample\)/.test(screen));
   }
   check('progress is captured before asking for free bytes and published with them',
-    /const sample = rows.current;[\s\S]*await maglevEngine.getFreeSpace[\s\S]*free: res, sample/.test(hook));
+    /newestEngineRows\(\);\s*const sample = \{ torrents: telemetry.torrents, downloads \};[\s\S]*await maglevEngine.getFreeSpace[\s\S]*free: res, sample/.test(hook));
   const admitNew = feed.slice(feed.indexOf('fun admitNew('), feed.indexOf('data class NewAdmission('));
   check('background admission reads progress before free space',
     /val list = listTorrents\(\)[\s\S]*val space = freeSpace\(folder\)/.test(admitNew) &&

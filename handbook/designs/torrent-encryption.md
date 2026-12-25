@@ -142,7 +142,7 @@ Hooks into existing files. Each is a `MAGLEV PATCH` block recorded in `MAGLEV_PA
 
 `src/maglev_diag.rs` is Maglev's own file (hunk 29); its changes are listed under [Diagnostics](#diagnostics) and recorded under hunk 29.
 
-Dependencies: `rc4` 0.2 and `crypto-bigint` 0.7 (both MIT OR Apache-2.0, RustCrypto, compatible with GPL-3.0). SHA-1 goes through the crate's existing `sha1w` wrapper (`ring` under Maglev's `rust-tls` feature, `vendor/Cargo.toml:54-58`), not a new crate. `rand` is already a dependency.
+Dependencies: `rc4` 0.2 and `crypto-bigint` 0.7 (both MIT OR Apache-2.0, RustCrypto, compatible with GPL-3.0). SHA-1 goes through the crate's existing `sha1w` wrapper (`aws-lc` under Maglev's `rust-tls` feature, `vendor/Cargo.toml:54-58`), not a new crate. `rand` is already a dependency.
 
 Outside the vendored crate:
 

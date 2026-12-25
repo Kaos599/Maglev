@@ -117,6 +117,7 @@ export const notices = {
     insecureLink: "This link isn't secure, so Maglev won't download it.",
     following: (title: string | number) => `Following ${toName(title)}.`,
     alreadyFollowing: (title: string | number) => `Already following ${toName(title)}.`,
+    pageCheck: (source: string | number) => `${toName(source)} asks for a check. Open the result in the browser.`,
   },
   /** An add from Search or Feeds that didn't go through (utils/addErrorNotice.ts). */
   addError: {
@@ -280,6 +281,25 @@ export const banners = {
 export const SEARCH_TURN_ON_MORE = 'Turn on more sources';
 /** The button on the idle Search screen that opens Settings → Search sources. */
 export const SEARCH_ADD_SOURCES = 'Add sources';
+/** A source that refused a search right after you passed its check, in Search and in Settings → Search sources. */
+export const refusedSourceCopy = {
+  line: (source: string | number): string => `${toName(source)} still refuses Maglev after the check. You can search it in the browser.`,
+  open: (source: string | number): string => `Open ${toName(source)}`,
+  dismiss: (source: string | number): string => `Hide this line about ${toName(source)}`,
+  /** The short reason in the list of sources that did not answer. */
+  reason: 'Refused Maglev after the check',
+};
+/** In Settings → Search sources, after a check was passed. */
+export const sourceCheckCopy = {
+  tap: 'Tap ? to open the site once',
+  asking: 'Asking the source…',
+  answered: (source: string | number): string => `${toName(source)} answered`,
+  noAnswer: "Passed, but it didn't answer. Tap ? to try again.",
+  /** In the check itself, after a minute on a page that shows no check. */
+  noCheck: (source: string | number): string => `No check on this page? Try again, or search ${toName(source)} in the browser.`,
+  /** Under "Clear robot-check passes". A source that refuses Maglev leaves no pass, only the refusal to forget. */
+  clear: (sites: number): string => `Forget ${sites === 0 ? 'which sources refused Maglev' : `the checks you passed on ${sites} ${sites === 1 ? 'site' : 'sites'}`}. You'll be asked again.`,
+};
 export const offSourcesSentence = (k: number): string => (k === 1 ? '1 more source is off.' : `${k} more sources are off.`);
 
 /** The button on empty.engineStuck, on the waiting screen and over the saved list. */
@@ -521,7 +541,7 @@ export const historyCopy = {
     rangeTitle: 'Clear history',
     rangeSubtitle: 'Removes pages you opened in the browser.',
     dataTitle: 'Clear browsing data',
-    dataSubtitle: 'Signs you out of sites and resets site checks passed in Search. A few sites may stay signed in until you restart Maglev. Saved sign-ins stay.',
+    dataSubtitle: 'Signs you out of sites and resets site checks passed in Search. A few sites may stay signed in until you restart Maglev. Saved passwords stay unless you tick them.',
     ranges: { hour: 'Last hour', today: 'Today', week: 'Last 7 days', all: 'All time' },
     history: 'History',
     cookies: 'Cookies and site data',
@@ -606,7 +626,7 @@ export const browserTabs = {
     /** On every page: WebView keeps an HTTP sign-in on plain http and in private tabs too. */
     clearSiteLive: ' If this site asked for a sign-in before showing the page, you may stay signed in until you restart Maglev.',
     /** Only where a sign-in can be saved: https, outside private browsing. */
-    clearSiteSignIns: ' Saved sign-ins stay. Maglev may use one here again.',
+    clearSiteSignIns: ' Saved passwords stay.',
     clearSiteAction: 'Clear',
     clearSiteDone: "Cleared this site's data",
     /** In a private tab whose session closed before its data was cleared. Your normal sign-in was not touched. */
@@ -2088,7 +2108,7 @@ export const networkCopy = {
     stripVpn: 'Boost mode is off while a VPN is on',
     stripVpnLine: 'Your VPN keeps your address hidden.',
     stripRoaming: 'Boost mode is off while roaming',
-    stripHot: 'Your phone is warm. Boost mode comes back when it cools.',
+    stripHot: (tempC: number | null) => `Your phone is hot${tempC === null ? '' : ` (${tempC}°C)`}. Boost mode comes back when it cools.`,
     stripBatterySaver: 'Battery saver is on.',
     stripCharging: 'Boost mode runs only while charging.',
     stripDataSaver: 'Boost mode is off',
@@ -2552,6 +2572,10 @@ export const RELINK = {
   choiceBody: 'Keep the old link, or start over from 0 with this one. Starting over deletes what this download has so far.',
   differentFile: 'That link is a different file.',
   failed: "Couldn't use that link.",
+  /** The site asks for a sign-in, and nothing the download has could tell whether a new link leads to its file, or the site's answer can't be compared with it. */
+  addAgain: "Couldn't use that link. Remove this download and add the link again.",
+  /** The engine has one code for a card that is out and for storage that fails, the phone's own too, so no card is blamed. */
+  storageFailed: "Maglev couldn't save to this folder. Try again. If it's on an SD card, check that the card is in.",
   blocked: "Maglev can't check a link while your Wi-Fi-only or VPN setting blocks downloads. Try again on Wi-Fi, or change it in Settings.",
 } as const;
 

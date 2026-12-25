@@ -20,6 +20,8 @@ internal class HttpAuthTurn {
     private class Submitted(val url: String, val report: (Boolean) -> Unit) {
         /** onPageStarted came after the answer was sent. */
         var started = false
+        /** The page went elsewhere by itself. Only a commit that is already on the way still counts. */
+        var left = false
     }
 
     // From the request until the page commits. After that a request on the same host belongs to the page.
@@ -58,8 +60,8 @@ internal class HttpAuthTurn {
     }
 
     /**
-     * doUpdateVisitedHistory. A page that is [loaded] without an error behind a sent answer is the site letting the
-     * person in. Returns the address to load again when this was the last callback to wait for.
+     * doUpdateVisitedHistory. A page that is [loaded] behind a sent answer is the site letting the person in: a load that
+     * failed has ended the answer with [settle] before this. Returns the address to load again when this was the last callback to wait for.
      */
     fun committed(url: String?, main: String?, loaded: Boolean): Retry? {
         if (url == null) return null
@@ -106,11 +108,12 @@ internal class HttpAuthTurn {
      * still be on the way. Post the result behind them: it gives the save up when no commit came.
      */
     fun jumped(): () -> Unit {
-        val left = submitted
+        val last = submitted
+        last?.left = true
         return {
-            if (left != null && submitted === left) {
+            if (last != null && submitted === last) {
                 submitted = null
-                left.report(false)
+                last.report(false)
             }
         }
     }
@@ -123,10 +126,13 @@ internal class HttpAuthTurn {
         target.report(accepted && url != null && HttpAuthRules.sameAddress(target.url, main))
     }
 
-    /** A signed-in folder often answers with a redirect to its own slash address. The save waits for that page. */
+    /**
+     * A signed-in folder often answers with a redirect to its own slash address. The save waits for that page. After a
+     * jump the redirect belongs to the jump, which says nothing about the password.
+     */
     fun carry(target: String): Boolean {
         val from = submitted ?: return false
-        if (!HttpAuthRules.sameOrigin(from.url, target)) return false
+        if (from.left || !HttpAuthRules.sameOrigin(from.url, target)) return false
         submitted = Submitted(target, from.report)
         return true
     }

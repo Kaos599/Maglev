@@ -25,6 +25,7 @@ import {
   type MaglevBrowserRef,
 } from 'maglev-engine';
 import { HttpAuthDialog } from './HttpAuthDialog';
+import type { ChargeEvent, FillEvent } from '../../utils/passwords/types';
 import type { PopupPolicy } from '../../utils/prefs/browser';
 import { mediaHitScript } from '../../utils/browser/mediaHitScript';
 
@@ -54,6 +55,10 @@ export type TabHandlers = {
   onBlockedPage(id: string, e: BrowserBlockedPageEvent): void;
   onLoadError(id: string, e: BrowserLoadErrorEvent): void;
   onReloadState(id: string, e: BrowserReloadStateEvent): void;
+  /** A sign-in box with saved names has the focus, or lost it. Names only. */
+  onPasswordFill(id: string, e: FillEvent): void;
+  /** A sign-in box without saved names has the focus. Only until the line about who is in charge was shown. */
+  onPasswordCharge(id: string, e: ChargeEvent): void;
 };
 
 export interface TabWebViewProps {
@@ -205,6 +210,8 @@ export const TabWebView = React.memo(function TabWebView({ id, url, urlSource, r
       onBlockedPage: (e: BrowserBlockedPageEvent) => h.onBlockedPage(id, e),
       onLoadError: (e: BrowserLoadErrorEvent) => h.onLoadError(id, e),
       onReloadState: (e: BrowserReloadStateEvent) => h.onReloadState(id, e),
+      onPasswordFill: (e: FillEvent) => h.onPasswordFill(id, e),
+      onPasswordCharge: (e: ChargeEvent) => h.onPasswordCharge(id, e),
     }),
     [id, h],
   );

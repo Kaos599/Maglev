@@ -8,6 +8,7 @@ import React, { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
+import { perTheme } from '../../constants/perTheme';
 import { PixelIcon, type PixelIconName } from '../PixelIcon';
 import { PressableScale, useNarrowText } from '../ui';
 import type { Parts } from '../../utils/stats/format';
@@ -121,7 +122,7 @@ export function StatCard({ title, onPress, value, pre, sub, picture, box = 'half
   );
 }
 
-export const makeStyles = (c: ThemeColors) =>
+export const makeStyles = perTheme((c: ThemeColors) =>
   StyleSheet.create({
     card: {
       backgroundColor: c.surface,
@@ -150,4 +151,5 @@ export const makeStyles = (c: ThemeColors) =>
     unit: { ...type.bodyStrong, fontSize: type.size.sm },
     subRow: { minHeight: 16, marginTop: -4, justifyContent: 'center' },
     sub: { ...type.body, fontSize: type.size.sm, lineHeight: 16, color: c.textMuted },
-  });
+  }),
+);

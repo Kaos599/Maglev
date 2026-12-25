@@ -37,13 +37,15 @@ export interface FilesButtonProps {
 }
 
 const EDGE = spacing.md;
-/** The button's square, in dp. */
+/** The button's width and height, in dp. */
 const FACE = 48;
+/** Round ends for the button and its number, however wide or tall the text makes it. */
+const ROUND = FACE / 2;
 /**
  * The number's tag, in dp at the default text size. It hangs over the button's top right corner. Its bottom edge stays at
  * TAG_BOTTOM however tall it gets, which is above the highest pixel of every sign (14 dp down), so it never covers one.
  */
-const TAG = { height: 20, bottom: 13, side: 9, step: 3 } as const;
+const TAG = { height: 20, bottom: 13, side: 9 } as const;
 /** The number stops growing here: past it "99+" would be wider than the button and its margin. */
 const TAG_MAX_SCALE = 1.6;
 const tagHeightAt = (fontScale: number) => Math.round(TAG.height * Math.min(TAG_MAX_SCALE, Math.max(1, fontScale)));
@@ -74,12 +76,11 @@ function ProgressLine({ pageUrl, styles }: { pageUrl: string; styles: ReturnType
   );
 }
 
-/** The number, on an accent tag with stepped corners. Two crossed bars make the steps, so it fits any width and text size. */
+/** The number, on a plain grey tag with round ends. The tint lies on an opaque colour, so no page shows through. */
 function CountTag({ text, height, styles }: { text: string; height: number; styles: ReturnType<typeof makeStyles> }) {
   return (
     <View style={[styles.tag, { height, minWidth: height, top: TAG.bottom - height }]}>
-      <View style={styles.tagWide} />
-      <View style={styles.tagTall} />
+      <View style={styles.tagTint} />
       <Text style={styles.tagText} numberOfLines={1} maxFontSizeMultiplier={TAG_MAX_SCALE}>
         {text}
       </Text>
@@ -113,7 +114,7 @@ export function FilesButton({ found, pageUrl, showButton, spot, onMove, onOpen, 
   const { fontScale } = useWindowDimensions();
   const tagHeight = tagHeightAt(fontScale);
   const height = buttonHeight(fontScale);
-  const ring = useFocusRing({ borderRadius: radius.md });
+  const ring = useFocusRing({ borderRadius: ROUND });
   const [area, setArea] = useState<Size>(NONE);
   const [group, setGroup] = useState<Size>(NONE);
   const [dragging, setDragging] = useState(false);
@@ -340,18 +341,18 @@ const makeStyles = (c: ThemeColors) =>
     group: { position: 'absolute', left: 0, top: 0 },
     // Measured but not yet placed: drawn nowhere for the one frame before the page area is known.
     unplaced: { opacity: 0 },
-    holder: { width: FACE, height: FACE, borderRadius: radius.md },
-    // The strong hairline: the button lies on any page, light or dark.
-    face: { width: FACE, height: FACE, alignItems: 'center', justifyContent: 'center', borderRadius: radius.md, borderWidth: 1, borderColor: c.borderStrong, backgroundColor: c.surface },
-    track: { position: 'absolute', left: spacing.sm, right: spacing.sm, bottom: spacing.xs, height: 3, backgroundColor: c.border },
+    holder: { width: FACE, height: FACE, borderRadius: ROUND },
+    // No outline: the sign stands out on the face by itself, on any page.
+    face: { width: FACE, height: FACE, alignItems: 'center', justifyContent: 'center', borderRadius: ROUND, backgroundColor: c.surfaceRaised },
+    // Short enough for the round face at that height.
+    track: { position: 'absolute', left: spacing.md, right: spacing.md, bottom: spacing.xs, height: 3, backgroundColor: c.border },
     fill: { height: 3, backgroundColor: c.download },
-    tag: { position: 'absolute', right: -TAG.side, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.xs + 1 },
-    tagWide: { position: 'absolute', left: 0, right: 0, top: TAG.step, bottom: TAG.step, backgroundColor: c.accent },
-    tagTall: { position: 'absolute', left: TAG.step, right: TAG.step, top: 0, bottom: 0, backgroundColor: c.accent },
+    tag: { position: 'absolute', right: -TAG.side, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.xs + 1, borderRadius: ROUND, overflow: 'hidden', backgroundColor: c.surfaceRaised },
+    tagTint: { ...StyleSheet.absoluteFill, backgroundColor: alpha(c.text, 0.16) },
     // The phone scales the line height with the text, so it is the tag's height before scaling.
-    tagText: { ...type.monoBold, fontSize: type.size.sm, lineHeight: TAG.height, color: c.onAccent, includeFontPadding: false, textAlign: 'center' },
-    // While held: an accent tint and border over the button, flat and still.
-    lifted: { ...StyleSheet.absoluteFill, borderRadius: radius.md, borderWidth: 1, borderColor: alpha(c.accent, 0.7), backgroundColor: alpha(c.accent, 0.18) },
+    tagText: { ...type.monoBold, fontSize: type.size.sm, lineHeight: TAG.height, color: c.text, includeFontPadding: false, textAlign: 'center' },
+    // While held: an accent tint over the button, flat and still.
+    lifted: { ...StyleSheet.absoluteFill, borderRadius: ROUND, backgroundColor: alpha(c.accent, 0.3) },
     hint: {
       position: 'absolute',
       maxWidth: '80%',

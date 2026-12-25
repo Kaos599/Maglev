@@ -57,6 +57,8 @@ i.px{display:inline-flex;flex-shrink:0}i.px svg{width:100%;height:100%;shape-ren
 .btn.danger{border-color:var(--danger);color:var(--danger)}
 /* components/ui/RadioCard.tsx: gap 12, minHeight 64, pad 12, radius 10; icon box 32; title monoBold 13; radio 18 */
 .rc{display:flex;align-items:center;gap:12px;min-height:64px;padding:12px;border:1px solid var(--border);border-radius:10px;background:var(--bg)}
+/* without a description: minHeight 48, pad 8 */
+.rc.short{min-height:48px;padding:8px 12px}.rc.short .main{min-height:0}
 .rc.on{border-color:var(--sel-border);background:var(--sel-bg)}
 .rc .ibox{width:32px;height:32px;display:flex;align-items:center;justify-content:center;border:1px solid var(--border);border-radius:6px;color:var(--muted)}
 .rc .main{flex:1;min-height:24px}.rc .rt{font:600 13px/16px Inter;font-variant-numeric:tabular-nums}

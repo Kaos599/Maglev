@@ -26,6 +26,17 @@ again. Where a row starts with "Restart", force-stop Maglev PR, open it again an
 | Go to the links. Tap **Empty 401** and press Back before the prompt | The page of links, and no prompt afterwards | One or two lines |
 | Tap **Form to a protected page** | "No entry" and no prompt. This is a known limit | One `POST` line |
 
+The box is a window of its own, so what keeps a password from others has to work there too. Do these on Android 7, 8, 14 and 16:
+
+| Do this | Expect |
+|---|---|
+| Restart. Tap **Small 401, 300 ms**, type a password and take a screenshot (`adb -s "$serial" exec-out screencap -p`) | The box with dots. It can be pictured: no password shows |
+| Tap the eye, take a screenshot | Black, or without the box. Below Android 14 `screencap` may fail instead |
+| With the eye open, open the recent apps and look at the card while they are open (gesture and buttons) | Dots or an empty card, never the password. On return: dots with the eye closed, and the typed text still there unless Maglev went to the background |
+| With the eye open, turn the phone, then take a screenshot | Still protected, or dots |
+| Close the eye, take a screenshot. Cancel the prompt, take another | Both show the screen |
+| With the eye open, type a made-up word, sign in, and type its first letters in the address bar | The keyboard doesn't suggest the word |
+
 Write down how many of the 20 tries showed a prompt. Fewer than 20 is a failure, even once.
 
 To see that the check can fail, run it on a build of 4388e4d77, before the fix. The empty 401 should give no prompt, and
@@ -33,7 +44,7 @@ some of the 20 tries may give none.
 
 Saving needs https, so the server can't show it. `/slow` shows the part it can: sign in on **Slow page**, press Home at
 once, and open Maglev after 15 seconds. The page says "Signed in" and there is no second prompt. The same steps against
-a test HTTPS server with **Save sign-in** on must leave the sign-in in **Saved sign-ins**
+a test HTTPS server with **Save password** on must leave the sign-in in **Settings > Browser > Passwords > Saved passwords**
 ([specs/browser-http-auth/README.md](../../specs/browser-http-auth/README.md), check 9).
 
 ```sh

@@ -237,8 +237,9 @@ object KeptLinkStore {
     /**
      * How a give-back ended ([code]: the engine's error code, null when it went through; [httpStatus] with
      * `HTTP_STATUS`). Only a failure that may pass is given again, after this download's backoff: no network yet,
-     * Wi-Fi only on mobile data, a busy server. Any other answer settles it, so a link that ran out or was refused is
-     * never sent again: the download waits for a link you paste, and the store drops the link once it stops waiting.
+     * Wi-Fi only on mobile data, a busy server, an SD card that isn't in yet. Any other answer settles it, so a link
+     * that ran out or was refused is never sent again: the download waits for a link you paste, and the store drops the
+     * link once it stops waiting.
      */
     fun afterGiveBack(id: String, code: String?, httpStatus: Int?) {
         synchronized(lock) {
@@ -252,7 +253,7 @@ object KeptLinkStore {
     }
 
     /** The failures of a give-back that may pass. Everything else is settled. */
-    internal val RETRYABLE = setOf("NETWORK", "BLOCKED", "TIMEOUT", "INTERNAL", "ENGINE_UNAVAILABLE", "NOT_INITIALIZED")
+    internal val RETRYABLE = setOf("NETWORK", "BLOCKED", "TIMEOUT", "INTERNAL", "ENGINE_UNAVAILABLE", "NOT_INITIALIZED", "STORAGE_UNAVAILABLE")
     internal val RETRYABLE_HTTP = setOf(429, 503)
 
     private fun retryable(code: String, httpStatus: Int?) =

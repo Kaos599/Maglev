@@ -5,6 +5,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::time::{Duration, Instant};
 
 use super::machine::Event;
+use super::sidecar::safe_url;
 
 /// The response headers the driver cares about, already read as text.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -1070,6 +1071,53 @@ pub fn is_secret_key(key: &str) -> bool {
         || k.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| WORDS.contains(&w))
 }
 
+/// Is what this query key names only a token, a signature or the time it runs out? Narrower than `is_secret_key`: a `key`, a
+/// `session` or a `sign` is a secret on one site and names the file on another, and so can any name that isn't known here.
+/// A plain `token` counts, though a site can have one for each file: without it no fresh link would ever be known as one.
+fn is_fresh_key(key: &str) -> bool {
+    let k = key.to_ascii_lowercase();
+    k.starts_with("x-amz-")
+        || k.starts_with("x-goog-")
+        || k.ends_with("signature")
+        // `sig` is Azure's and `hm` Discord's.
+        || matches!(k.as_str(), "token" | "access_token" | "auth_token" | "sig" | "hm" | "jwt" | "expires" | "expire" | "expiry" | "exp")
+}
+
+/// Times and rules that a signed link renews with its signature (Discord's `ex` and `is`, Azure's `st` and `se`), but that
+/// say which file it is on another site: the start of a recording, or an episode.
+fn may_name_the_file(key: &str) -> bool {
+    matches!(key.to_ascii_lowercase().as_str(), "ts" | "timestamp" | "st" | "se" | "is" | "ex" | "policy")
+}
+
+/// Is `b` the same link as `a`, maybe with a fresh token, signature or time?
+pub fn same_but_fresh(a: &str, b: &str) -> bool {
+    same_but_for(a, b, is_fresh_key)
+}
+
+/// The same, but any other secret and any time may differ too. Whether that names another file can't be seen from the link.
+pub fn same_but_secrets(a: &str, b: &str) -> bool {
+    same_but_for(a, b, |k| is_fresh_key(k) || is_secret_key(k) || may_name_the_file(k))
+}
+
+/// Do both links have the same address and the same names in the query, and the same values but for the names that `may`
+/// differ? One that is blank in only one of them is a difference: that link lost its secret.
+fn same_but_for(a: &str, b: &str, may: fn(&str) -> bool) -> bool {
+    let parts = |url: &str| -> Option<(String, Vec<(String, Option<String>)>)> {
+        let u = reqwest::Url::parse(url).ok()?;
+        let query = u.query_pairs().map(|(k, v)| {
+            let v = if may(&k) && !v.is_empty() { None } else { Some(v.into_owned()) };
+            (k.into_owned(), v)
+        });
+        Some((safe_url(url), query.collect()))
+    };
+    parts(a).is_some_and(|a| parts(b) == Some(a))
+}
+
+/// Does this link carry a secret in its query, not only the name of one?
+pub fn holds_secret(url: &str) -> bool {
+    reqwest::Url::parse(url).is_ok_and(|u| u.query_pairs().any(|(k, v)| is_secret_key(&k) && !v.is_empty()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::{overlap_slices, OVERLAP_SLICE};
@@ -2111,6 +2159,50 @@ mod tests {
         del.sort();
         assert_eq!(del, vec!["maglev-downloads.corrupt-100.json", "maglev-downloads.corrupt-200.json"]);
         assert!(backups_to_delete(&names[..2], 3).is_empty());
+    }
+
+    #[test]
+    fn a_fresh_link_differs_only_in_its_token_signature_or_time() {
+        for (a, b) in [
+            ("id=1&token=a", "id=1&token=b"),
+            ("access_token=a&expires=1", "access_token=b&expires=2"),
+            ("expires=1&hm=abc", "expires=2&hm=def"),
+            ("sp=r&sig=a", "sp=r&sig=b"),
+            ("X-Amz-Date=1&X-Amz-Expires=60&X-Amz-Signature=a", "X-Amz-Date=2&X-Amz-Expires=60&X-Amz-Signature=b"),
+        ] {
+            assert!(same_but_fresh(&format!("https://x.test/f?{a}"), &format!("https://x.test/f?{b}")), "{b}");
+        }
+        for (a, b) in [
+            ("id=1&token=a", "id=2&token=b"),
+            ("key=a", "key=b"),
+            ("session=a", "session=b"),
+            ("sign=a", "sign=b"),
+            ("token_id=1", "token_id=2"),
+            // The start of a recording, an episode of a season, and a token that names its file.
+            ("cam=1&ts=1&token=a", "cam=1&ts=2&token=a"),
+            ("timestamp=1&token=a", "timestamp=2&token=a"),
+            ("se=1&token=a", "se=2&token=a"),
+            ("st=1&sig=a", "st=2&sig=b"),
+            ("ex=1&hm=a", "ex=2&hm=b"),
+            ("is=1&hm=a", "is=2&hm=b"),
+            ("policy=1&sig=a", "policy=2&sig=b"),
+            ("filetoken=a", "filetoken=b"),
+            ("token=a", "token="),
+            ("token=a", "token=b&part=2"),
+            ("a=1&token=a", "token=a"),
+        ] {
+            assert!(!same_but_fresh(&format!("https://x.test/f?{a}"), &format!("https://x.test/f?{b}")), "{b}");
+        }
+        assert!(!same_but_fresh("https://x.test/f?token=a", "https://x.test/g?token=a"));
+        assert!(!same_but_fresh("https://x.test/f?token=a", "http://x.test/f?token=a"));
+    }
+
+    #[test]
+    fn a_value_that_may_name_the_file_is_left_to_the_file() {
+        for (a, b) in [("ts=1&token=a", "ts=2&token=b"), ("ex=1&is=1&hm=a", "ex=2&is=2&hm=b"), ("st=1&se=1&sig=a", "st=2&se=2&sig=b"), ("policy=1&sig=a", "policy=2&sig=b"), ("filetoken=a", "filetoken=b"), ("key=a", "key=b")] {
+            assert!(same_but_secrets(&format!("https://x.test/f?{a}"), &format!("https://x.test/f?{b}")), "{b}");
+        }
+        assert!(!same_but_secrets("https://x.test/f?id=1&token=a", "https://x.test/f?id=2&token=a"));
     }
 
     #[test]
