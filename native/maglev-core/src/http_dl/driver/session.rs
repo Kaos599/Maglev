@@ -74,7 +74,7 @@ fn found_on_page(r: &DlRecord) -> bool {
 
 /// Can this download use the browser's normal session at all? A video-site read and a debrid job fetch their own fresh
 /// link. A private tab's session stays with that tab. A link that lost its secret to a restart is no longer the link.
-fn takes_session(r: &DlRecord) -> bool {
+pub(super) fn takes_session(r: &DlRecord) -> bool {
     !r.from_read && !r.secret_link && !r.private_tab && !r.link_cut && !r.link_login
 }
 

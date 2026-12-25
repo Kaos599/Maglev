@@ -49,8 +49,8 @@ fn wants_sign_in(r: &DlRecord) -> bool {
 
 impl Downloads {
     /// Which address and area ask for the sign-in. Asked anew each time, so nothing about it is stored. `None` when a
-    /// saved password can't answer: a plain http address, another kind of sign-in, a check for a person, or a site that
-    /// doesn't ask any more.
+    /// saved password can't answer: a plain http address, another kind of sign-in, or a site that doesn't ask any more. A
+    /// check for a person is `SITE_CHECK`, so that a tap which meets one can say so.
     pub async fn sign_in_asking(&self, id: &str) -> Result<Option<Asking>, EngineError> {
         let end = Instant::now() + FIRST_CHECK;
         while self.state_of(id) == Some(State::Resolving) && Instant::now() < end {
@@ -58,13 +58,12 @@ impl Downloads {
         }
         let (url, hdrs) = self.waits_for_sign_in(id)?;
         let client = self.sign_in_client(id).await?;
-        let (status, asker) = match who_asks(&client, &url, &hdrs).await {
-            Err(ProbeFail::Check(s)) => {
-                self.now_a_check(id, &url, s);
-                return Ok(None);
+        let (status, asker) = who_asks(&client, &url, &hdrs).await.map_err(|why| {
+            if let ProbeFail::Check(s) = &why {
+                self.now_a_check(id, &url, *s);
             }
-            said => said.map_err(|why| self.note_busy(id, &url, why))?,
-        };
+            self.note_busy(id, &url, why)
+        })?;
         if status == 401 {
             // A list from before this was noted can't say that the site asks for a password itself. The page would offer
             // Sign in, which does nothing for such a site, beside the saved name.
@@ -183,10 +182,12 @@ impl Downloads {
     }
 
     /// The site put a check that a person is there in front of its sign-in. The download waits on with its bytes, but now for
-    /// that check, as if it had stopped the download itself (`wait_for_you`): the way on is the site's own page.
+    /// that check, as if it had stopped the download itself (`wait_for_you`): the way on is the site's own page. For a
+    /// download that no session of the browser can go with that page is no way on, and nothing would bring its sign-in back
+    /// once the check is gone. So nothing changes there, and the next question may find the sign-in again.
     fn now_a_check(&self, id: &str, url: &str, status: u16) {
         let changed = self.update(id, |r, _| {
-            if !wants_sign_in(r) || r.url != url {
+            if !wants_sign_in(r) || r.url != url || !(r.from_read || session::takes_session(r)) {
                 return false;
             }
             r.asks_password = false;
