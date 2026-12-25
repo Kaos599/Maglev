@@ -151,6 +151,17 @@ ROW_TARGET="$PKG/com.maglev.OpenWebLink" row "Open with, MediaFire"         link
 ROW_TARGET="$PKG/com.maglev.OpenWebLink" row "Open with, OneDrive folder"   link -a android.intent.action.VIEW -d "https://1drv.ms/f/s!AkSxI62eEcpbgQB3Zx9d4yXQnOqR"
 row "Drive share link, BROWSABLE VIEW" link -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d "https://drive.google.com/file/d/1cKSdgtWrPgvEsBGmjWALOH33taGyVXKb/view?usp=sharing"
 row "OneDrive link, BROWSABLE VIEW"    link -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d "https://1drv.ms/u/s!AkSxI62eEcpbiHLweuem6riY6lVK"
+# A signed download link whose file name follows a raw space, as some browsers hand it over (issue #1137). The link names a
+# file, so every way in shows the file card, never Maglev's browser with a search for the link. Its host doesn't exist.
+SIGNED_HEAD="https://release-assets.example.com/github-production-release-asset/1/abc?sp=r&sig=ab%2Bc%3D&rscd=attachment;"
+SIGNED_TAIL="filename=Maglev-v1.7-arm64-v8a.apk&rsct=application%2Fvnd.android.package-archive&jwt=eyJ0.eyJl.sig"
+ROW_TARGET="$PKG/com.maglev.OpenWebLink" row "Open with, signed link, raw space" link -a android.intent.action.VIEW -d "$SIGNED_HEAD $SIGNED_TAIL"
+ROW_TARGET="$PKG/com.maglev.OpenWebLink" row "Open with, signed link, %20"       link -a android.intent.action.VIEW -d "$SIGNED_HEAD%20$SIGNED_TAIL"
+row "Typed VIEW, signed link, raw space" link -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d "$SIGNED_HEAD $SIGNED_TAIL" -t application/vnd.android.package-archive
+row "Share, signed link, raw space" link -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "$SIGNED_HEAD $SIGNED_TAIL"
+row "Share, file path with spaces"  link -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "https://example.com/files/My Great Movie.mkv"
+# A page with a raw space in its address is still a page: Maglev's browser opens it.
+ROW_TARGET="$PKG/com.maglev.OpenWebLink" row "Open with, page with a raw space"  app -a android.intent.action.VIEW -d "https://example.com/search?q=two words"
 # A maglev:// route Maglev can't read: the only hand-off allowed to close silently.
 row "Unreadable maglev:// route"   closed -d "maglev://not-a-route"
 
