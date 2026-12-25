@@ -3376,6 +3376,10 @@ SIGN_COLOURS = {'failed': (0xFF, 0x4D, 0x79), 'downloading': (0x00, 0xE5, 0xFF),
                 'found': (0xF3, 0xF4, 0xF6), 'none': (0x9C, 0xA3, 0xAF)}
 
 
+# The number's tag: 16% of the text colour over the raised surface of the dark theme, as in FilesButton.tsx.
+TAG_COLOUR = tuple(round(a + 0.16 * (b - a)) for a, b in zip((0x16, 0x1B, 0x22), SIGN_COLOURS['found']))
+
+
 def dots(data, box, colour, step=1):
     """The points of this colour in a part of a raw screencap, as (x, y)."""
     width, height, head = raw_size(data)
@@ -3407,7 +3411,7 @@ def sign_in(data, box, dp):
 
 def line_in(data, box, dp):
     """How much of the line at the foot of the button is filled, 0 to 1. The line is 3 dp high and 4 dp above the edge."""
-    left, right, y = box[0] + 8 * dp, box[2] - 8 * dp, int(box[3] - 5.5 * dp)
+    left, right, y = box[0] + 12 * dp, box[2] - 12 * dp, int(box[3] - 5.5 * dp)
     return len(dots(data, (left, y, right, y + 1), SIGN_COLOURS['downloading'])) / (right - left)
 
 
@@ -3504,11 +3508,11 @@ def check_tag(run, what, box, shown, scale=1):
     p, dp = run.phone, dp_of(run.phone)
     data = raw_screen(p)
     width = struct.unpack('<I', data[:4])[0]
-    tag = dots(data, (box[0] - 9 * dp, box[1] - 22 * dp * scale, width, box[1] + 13 * dp + 1), SIGN_COLOURS['finished'])
+    tag = dots(data, (box[0] - 9 * dp, box[1] - 22 * dp * scale, width, box[1] + 13 * dp + 1), TAG_COLOUR)
     if not shown:
-        run.check(not tag, '%s: there is no number' % what, '%d points in the accent colour' % len(tag))
+        run.check(not tag, '%s: there is no number' % what, '%d points in the colour of the tag' % len(tag))
         return None
-    if not run.check(len(tag) > 100, '%s: there is a number in the corner' % what, '%d points in the accent colour' % len(tag)):
+    if not run.check(len(tag) > 100, '%s: there is a number in the corner' % what, '%d points in the colour of the tag' % len(tag)):
         return None
     left, right = min(x for x, _ in tag), max(x for x, _ in tag)
     run.check(right < width - 1, '%s: the number is whole on the screen' % what, 'from %d to %d of %d' % (left, right, width))
