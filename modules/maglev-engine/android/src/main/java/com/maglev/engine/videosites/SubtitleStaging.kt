@@ -1,15 +1,18 @@
 package com.maglev.engine.videosites
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.net.Uri
 import android.util.Log
 import androidx.documentfile.provider.DocumentFile
 import com.maglev.engine.EngineHost
 import com.maglev.engine.storage.SafStorageManager
 import com.maglev.engine.storage.StorageManager
+import com.maglev.engine.subtitles.SubtitleException
 import com.maglev.engine.subtitles.SubtitleFiles
 import kotlinx.coroutines.launch
 import java.io.File
+import java.security.MessageDigest
 
 /**
  * The site's subtitles for one video download (Download options' "Save subtitles").
@@ -131,21 +134,75 @@ object SubtitleStaging {
 
     private fun placedPrefs(context: Context) = context.getSharedPreferences("subtitle-placed", Context.MODE_PRIVATE)
 
+    /** Beside the places of a download: "<sum> <place>" for each, noted before the file is written where its place is known. */
+    private fun sumsKey(id: String) = "sums:$id"
+
+    internal fun sumOf(data: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(data).joinToString("") { "%02x".format(it) }
+
+    /** Tried before a subtitle counts as one that can't be written. */
+    private const val MAX_NAMES = 50
+
+    /**
+     * Writes one subtitle beside its video and returns its place. A file that is there already stays: it can be the
+     * person's, one of another video, or Maglev's own after somebody changed it. The next name is then `Film.2.en.srt`,
+     * which still starts like the video and ends in the language, so players find it.
+     *
+     * [folder] is the video's folder, or null where only Android's file picker leads to it. [noted] has the sum of what this
+     * download was about to write at a place, and [note] keeps one, on disk, before the write: Maglev can end in between, and
+     * the next try then knows its own file by it, whole or still empty. [save] writes without replacing.
+     */
+    internal fun placeBeside(
+        folder: File?, base: String, tail: String, data: ByteArray, noted: Map<String, String>,
+        note: (place: String, sum: String) -> Unit, save: (name: String) -> String,
+    ): String {
+        val sum = sumOf(data)
+        for (n in 1..MAX_NAMES) {
+            val name = if (n == 1) "$base.$tail" else "$base.$n.$tail"
+            val file = folder?.let { File(it, name) }
+            if (file != null) {
+                if (noted[file.path] == sum && file.isFile) {
+                    if (sumOf(file.readBytes()) == sum) return file.path
+                    if (file.length() == 0L) file.delete()
+                }
+                if (file.exists()) continue
+                note(file.path, sum)
+            }
+            try {
+                val place = save(name)
+                if (file == null) note(place, sum)
+                return place
+            } catch (e: SubtitleException) {
+                if (e.code != "NAME_TAKEN") throw e
+            }
+        }
+        throw SubtitleException("NAME_TAKEN", "A file with this name already exists")
+    }
+
+    /** Whether Remove may delete what is at a place: only while it is what Maglev wrote. Older versions noted no [sum]. */
+    internal fun isUnchanged(sum: String?, now: ByteArray?): Boolean = sum == null || (now != null && sumOf(now) == sum)
+
+    private fun sumsOf(prefs: SharedPreferences, id: String): Map<String, String> =
+        prefs.getStringSet(sumsKey(id), null).orEmpty().associate { it.substringAfter(' ') to it.substringBefore(' ') }
+
     /**
      * Delete files on a video also removes the subtitle files Maglev wrote next to it, and only those: the paths or
-     * document URIs [placeOne] recorded. A subtitle the user added by hand, or another video's, is never touched.
-     * The record is dropped either way, since the download is gone.
+     * document URIs [placeOne] recorded, while they are as it wrote them. A subtitle the user added or changed by hand, or
+     * another video's, is never touched. The record is dropped either way, since the download is gone.
      */
     fun removePlaced(context: Context, downloadId: String, deleteFiles: Boolean) {
         val prefs = placedPrefs(context)
-        val saved = synchronized(lock) {
-            val set = prefs.getStringSet(downloadId, null)?.toList() ?: emptyList()
-            prefs.edit().remove(downloadId).apply()
-            set
+        val (saved, sums) = synchronized(lock) {
+            val sums = sumsOf(prefs, downloadId)
+            // A place that was only noted counts too: Maglev can have ended right after the write.
+            val places = prefs.getStringSet(downloadId, null).orEmpty() + sums.keys
+            prefs.edit().remove(downloadId).remove(sumsKey(downloadId)).apply()
+            places to sums
         }
         if (!deleteFiles) return
         for (where in saved) {
             try {
+                if (!isUnchanged(sums[where], sums[where]?.let { SubtitleFiles.read(context, where) })) continue
                 if (where.startsWith("content://")) SafStorageManager.deleteDocument(context, Uri.parse(where))
                 else File(where).delete()
             } catch (t: Throwable) {
@@ -229,11 +286,17 @@ object SubtitleStaging {
             synchronized(lock) {
                 val files = File(dir(context, id), FILES).listFiles()?.filter { it.isFile } ?: emptyList()
                 val written = HashSet<String>()
+                val prefs = placedPrefs(context)
+                val beside = if (video.startsWith("content://")) null else File(video).parentFile
                 for (f in files) {
                     // yt-dlp wrote "sub.<language>.<ext>".
                     val tail = f.name.removePrefix("sub.")
                     try {
-                        written += SubtitleFiles.save(context, video, "$base.$tail", f.readBytes(), replace = true)
+                        val data = f.readBytes()
+                        written += placeBeside(beside, base, tail, data, sumsOf(prefs, id), note = { place, sum ->
+                            val notes = sumsOf(prefs, id) + (place to sum)
+                            prefs.edit().putStringSet(sumsKey(id), notes.map { "${it.value} ${it.key}" }.toSet()).commit()
+                        }) { name -> SubtitleFiles.save(context, video, name, data, replace = false) }
                     } catch (t: Throwable) {
                         Log.w(TAG, "could not write a subtitle: ${t.javaClass.simpleName}")
                         wrote = false
@@ -241,7 +304,7 @@ object SubtitleStaging {
                 }
                 if (files.isEmpty()) wrote = false
                 // Remembered so removing the download with its files can take these away too.
-                if (written.isNotEmpty()) placedPrefs(context).edit().putStringSet(id, written).apply()
+                if (written.isNotEmpty()) prefs.edit().putStringSet(id, written).apply()
             }
         }
         synchronized(lock) {

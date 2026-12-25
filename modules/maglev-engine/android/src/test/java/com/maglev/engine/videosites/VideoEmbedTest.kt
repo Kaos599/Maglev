@@ -1,7 +1,10 @@
 package com.maglev.engine.videosites
 
+import com.maglev.engine.subtitles.SubtitleException
+import com.maglev.engine.subtitles.SubtitleFiles
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -104,5 +107,69 @@ class VideoEmbedTest {
         } finally {
             folder.deleteRecursively()
         }
+    }
+
+    /** One download's subtitles as [SubtitleStaging] keeps them: the notes are what is on disk after a stop. */
+    private class Subtitles(val dir: File) {
+        val notes = HashMap<String, String>()
+
+        fun place(words: String, stop: String = "") = SubtitleStaging.placeBeside(
+            dir, "Film", "en.srt", words.toByteArray(), notes.toMap(),
+            note = { place, sum -> notes[place] = sum; if (stop == "noted") throw IllegalStateException() },
+        ) { name ->
+            if (stop == "claimed") { File(dir, name).createNewFile(); throw IllegalStateException() }
+            val place = SubtitleFiles.savePosix(File(dir, "Film.mp4").path, name, words.toByteArray(), replace = false)
+            if (stop == "written") throw IllegalStateException()
+            place
+        }
+    }
+
+    private fun withSubtitles(block: (Subtitles) -> Unit) {
+        val dir = Files.createTempDirectory("subs-beside").toFile()
+        try {
+            block(Subtitles(dir))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun aSubtitleThatIsThereStaysAndTheNewOneKeepsTheLanguageAtTheEnd() = withSubtitles { s ->
+        File(s.dir, "Film.en.srt").writeText("by hand")
+        assertEquals(File(s.dir, "Film.2.en.srt").path, s.place("fetched"))
+        // Another video of the same name that ends in .webm has subtitles of its own.
+        assertEquals(File(s.dir, "Film.3.en.srt").path, Subtitles(s.dir).place("fetched"))
+        assertEquals("by hand", File(s.dir, "Film.en.srt").readText())
+        assertEquals("fetched", File(s.dir, "Film.2.en.srt").readText())
+    }
+
+    @Test fun afterAStopTheSameSubtitleIsNotWrittenTwice() {
+        for (stop in listOf("noted", "claimed", "written")) withSubtitles { s ->
+            assertTrue(stop, runCatching { s.place("fetched", stop) }.isFailure)
+            assertEquals(stop, File(s.dir, "Film.en.srt").path, s.place("fetched"))
+            assertEquals(stop, listOf("Film.en.srt"), s.dir.list().orEmpty().toList())
+            assertEquals(stop, "fetched", File(s.dir, "Film.en.srt").readText())
+        }
+    }
+
+    @Test fun aSubtitleChangedByHandIsNeitherReplacedNorRemoved() = withSubtitles { s ->
+        val place = s.place("fetched")
+        assertTrue(SubtitleStaging.isUnchanged(s.notes[place], File(place).readBytes()))
+        File(place).writeText("by hand")
+        assertFalse(SubtitleStaging.isUnchanged(s.notes[place], File(place).readBytes()))
+        assertFalse("one that can't be read", SubtitleStaging.isUnchanged(s.notes[place], null))
+        assertEquals(File(s.dir, "Film.2.en.srt").path, s.place("fetched"))
+        assertEquals("by hand", File(place).readText())
+        // Older versions noted the place alone.
+        assertTrue(SubtitleStaging.isUnchanged(null, null))
+    }
+
+    @Test fun aSubtitleNeverTakesANameThatIsThere() = withSubtitles { s ->
+        val theirs = File(s.dir, "Film.en.srt").also { it.writeText("theirs") }
+        val e = assertThrows(SubtitleException::class.java) {
+            SubtitleFiles.savePosix(File(s.dir, "Film.mp4").path, theirs.name, "new".toByteArray(), replace = false)
+        }
+        assertEquals("NAME_TAKEN", e.code)
+        assertEquals("theirs", theirs.readText())
+        assertEquals(1, s.dir.list().orEmpty().size)
     }
 }
