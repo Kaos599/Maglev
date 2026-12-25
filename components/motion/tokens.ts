@@ -7,6 +7,13 @@ export const easeOut = Easing.out(Easing.cubic);
 export const PRESS_SINK = 2;
 
 /**
+ * Further than any finger moves: the `minDistance` of a pan that only a hold may start. Without a distance of its own such
+ * a pan also starts once the finger has moved the touch slop, and it gives up only past that. A scroll whose step ends
+ * exactly on it would lift the row with no hold.
+ */
+export const NEVER_DP = 100_000;
+
+/**
  * Animate a value on the native driver, or jump straight to the target when motion is reduced.
  * Starting a new timing on the same value interrupts the old one, so this is safe to call mid-flight.
  */

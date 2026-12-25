@@ -7,7 +7,7 @@ import { ThemeColors, motion, radius, spacing, touch, type } from '../../constan
 import { tabsCopy } from '../../constants/copy';
 import { haptic } from '../../constants/haptics';
 import { useAssistantPrefs } from '../../utils/prefs/assistantApp';
-import { useReduceMotion } from '../motion';
+import { NEVER_DP, useReduceMotion } from '../motion';
 import { ListRow, Toggle } from '../ui';
 import { Caption } from '../settings/SettingsParts';
 import { LOCKED_TABS, moveTab, reorderTabs, setTabShown, type TabId } from './tabPrefs';
@@ -17,11 +17,6 @@ import { ReorderTabsSheet } from './ReorderTabsSheet';
 /** Every row has this height, so a slot is a plain multiple of it. */
 const ROW_HEIGHT = 64;
 const LONG_PRESS_MS = 250;
-/**
- * Further than any finger moves. Without a distance of its own the pan also starts once the finger has moved the touch
- * slop, and it gives up only past that. A scroll whose step ends exactly on it would lift the row with no hold.
- */
-const NEVER_DP = 100_000;
 const LIFT_SCALE = 1.03;
 
 /** Says where a tab landed after a reorder (drag drop or the Move up / Move down actions). `to` is zero-based. */
