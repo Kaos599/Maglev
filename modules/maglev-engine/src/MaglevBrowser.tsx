@@ -2,6 +2,7 @@ import * as React from 'react';
 import { Platform, requireNativeViewManager, requireOptionalNativeModule } from 'expo-modules-core';
 import { AppState, StyleSheet, Text, View } from 'react-native';
 import type { StyleProp, ViewStyle } from 'react-native';
+import type { PasswordFailure } from './MaglevPasswords.ts';
 
 /**
  * Binding for the native browser view `MaglevBrowserView` and the block list calls of the `MaglevEngine` module.
@@ -263,8 +264,17 @@ export type MaglevBrowserProps = {
   onLoadError?: (e: BrowserLoadErrorEvent) => void;
 };
 
+/** saveCode: the site let the person in, but the sign-in could not be saved. */
+export type BrowserBoxAnswer = { accepted: boolean; saved?: 'saved' | 'updated' | 'same' | null; saveCode?: string };
+
 export type MaglevBrowserRef = {
-  answerHttpAuth(id: number, username: string | null, password: string): Promise<boolean>;
+  /**
+   * What the person typed, or a null username to close the box. The site's answer, or a failure when nothing was sent (the
+   * unlock was closed): then the box is still open.
+   */
+  answerHttpAuth(id: number, username: string | null, password: string, save: boolean): Promise<BrowserBoxAnswer | PasswordFailure>;
+  /** Kotlin answers with a saved sign-in after the unlock. Its password never comes here. */
+  answerHttpAuthSaved(id: number, entryId: string): Promise<BrowserBoxAnswer | PasswordFailure>;
   goBack(): void;
   goForward(): void;
   reload(): void;
@@ -525,7 +535,8 @@ export const MaglevBrowser = React.forwardRef<MaglevBrowserRef, MaglevBrowserPro
   React.useImperativeHandle(
     ref,
     () => ({
-      answerHttpAuth: (id, username, password) => nativeRef.current?.answerHttpAuth(id, username, password) ?? Promise.resolve(false),
+      answerHttpAuth: (id, username, password, save) => nativeRef.current?.answerHttpAuth(id, username, password, save) ?? Promise.resolve({ accepted: false }),
+      answerHttpAuthSaved: (id, entryId) => nativeRef.current?.answerHttpAuthSaved(id, entryId) ?? Promise.resolve({ accepted: false }),
       goBack: () => nativeRef.current?.goBack(),
       goForward: () => nativeRef.current?.goForward(),
       reload: () => nativeRef.current?.reload(),
