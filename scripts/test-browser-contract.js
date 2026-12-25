@@ -417,8 +417,25 @@ check('the APK carries the nine filter lists, eight fetched at build time, one c
   // LIST_TRIES is what ends a loop of compiles that kill Maglev. Left out, their rows would say on, with nothing under it.
   const live = (/private fun afterLiveLocked\(\) \{[\s\S]*?\n    \}\n/.exec(store) || [''])[0];
   assert(/val missing = enabled - a\.have/.test(live) && (live.match(/idleLocked\(\)/g) || []).length === 1, 'every engine that goes live fetches the lists it misses');
-  const worker = read(`${ENGINE}/android/src/main/java/com/maglev/engine/lists/ListsUpdateWorker.kt`);
-  assert(/killedQuickFixRuns/.test(worker) && /UNIQUE_QUICK_FIX/.test(worker), 'quick-fix worker uses a separate kill counter and unique name');
+  // The 8-hour check of the quick fixes: a finished page starts it, because with Maglev closed no engine is loaded and a
+  // timer would start the process for nothing.
+  const bare = stripKotlinComments(store);
+  const fn = (name) => (new RegExp(`fun ${name}\\([\\s\\S]*?\\n    \\}\\n`).exec(bare) || [''])[0];
+  const worker = stripKotlinComments(read(`${ENGINE}/android/src/main/java/com/maglev/engine/lists/ListsUpdateWorker.kt`));
+  assert((worker.match(/PeriodicWorkRequest\.Builder\(/g) || []).length === 1 && /1, TimeUnit\.DAYS/.test(worker), 'the daily job is the only timer for the lists');
+  assert(/FilterStore\.pageFinished\(\)/.test(view) && /quickFixesSoon\(\)/.test(fn('pageFinished')) && /checkQuickFixes\(c\)/.test(fn('quickFixesSoon')), 'a finished page starts the check');
+  const quick = fn('checkQuickFixes');
+  for (const [gate, why] of [
+    [/lowMemory\(c\) \|\| !ListsUpdater\.autoOn\(c\)\) return/, 'not on a 2 GB phone, nor with "Update lists automatically" off'],
+    [/batteryLow\(c\) ->/, 'not on a low battery'],
+    [/isActiveNetworkMetered ->/, 'not on a metered link'],
+    [/BrowserGovernance\.blockedReason\(c\) \?: ListsUpdater\.quickFixHoldReason\(c\)/, 'not against Wi-Fi only or VPN only, nor after two compiles that never finished'],
+    [/active == null \|\| job != "idle"\) return/, 'only beside an engine in use, with nothing else running'],
+  ]) assert(gate.test(quick) && quick.search(gate) < quick.indexOf('runFetch('), `the quick-fix check runs ${why}`);
+  assert(/fastRefresh == true/.test(fn('quickFixesDueLocked')) && /QuickFixes\.due\(/.test(fn('quickFixesDueLocked')) && /quickFixesDueLocked\(c\)/.test(quick), 'only the fast lists, and only when they are due');
+  const fetched = fn('runFetch');
+  assert(/if \(kind == "quickFix" && !checked\.changed\) \{\s+target\.delete\(\)\s+continue/.test(fetched), 'the same rules under a new date rebuild nothing');
+  assert(/if \(kind == "quickFix"\) ListsUpdater\.markQuickFixRun\(c, true\)/.test(fetched) && /finally \{\s+if \(kind == "quickFix"\) ListsUpdater\.markQuickFixRun\(c, false\)/.test(fetched) && !/markRun\(/.test(fetched + quick), 'its killed compiles are counted, and never against the daily job');
   // Three days in a row: both ways a host says the copy in use is current end the wait of a held change, so one short
   // answer now and another next week is not three days of the same answer.
   const fetchJob = (/private fun runFetch\([\s\S]*?\n    \}\n/.exec(store) || [''])[0];
