@@ -412,6 +412,9 @@ check('the APK carries the nine filter lists, eight fetched at build time, one c
   assert(floors.every((n) => n >= 200), `a quick fixes list under 200 rules is refused, got ${floors}`);
   const store = read(`${ENGINE}/android/src/main/java/com/maglev/engine/browser/filters/FilterStore.kt`);
   assert(/filterKeys \{ id -> FilterCatalog\.builtIn\(id\)\?\.fastRefresh != true \}/.test(store), 'deferredUpdate excludes fastRefresh lists');
+  // A fallback copy, or an answer that changes nothing, leaves the lists' own times old: the last run has a time of its
+  // own, or a 2 GB phone asks for every list again at each start.
+  assert(/if \(!outcome\.stale && outcome\.reached\)[^\n]*putLong\("checkedAt", System\.currentTimeMillis\(\)\)/.test(store) && /val f = FilterFetch\.fetch\([^\n]*\n\s+o\.reached = true/.test(store) && /listOfNotNull\(newest, checked\)\.any \{ it <= now && now - it < DAY_MS \}/.test(store), 'a run that got answers counts for a day');
   assert(/jobKind = "quickFix"/.test(store), 'the quick-fix check is a job of its own kind');
   // After the APK's texts took over at start, the other lists that are on are fetched right away, as after any start:
   // LIST_TRIES is what ends a loop of compiles that kill Maglev. Left out, their rows would say on, with nothing under it.
@@ -442,7 +445,7 @@ check('the APK carries the nine filter lists, eight fetched at build time, one c
   assert(/if \(jobKind != "quickFix"\) failedUpdate = failedUpdate \+ \(jobStagedIds/.test(fn('compileFailed')), 'a quick fix that fails a canary marks no row');
   // The fallback's copy is one to two days old, so it must not put back a list that went live since, nor look new.
   assert(/fallback = kind != "quickFix"/.test(fetched) && /if \(list\.pinnedFirst \|\| !fallback\) throw e/.test(read(`${ENGINE}/android/src/main/java/com/maglev/engine/browser/filters/FilterFetch.kt`)), 'the 8-hour check never asks for the fallback copy');
-  assert(/if \(fallback && !ListChange\.fallbackFits\(now, old\?\.updatedAt\)\) continue/.test(fetched) && fetched.indexOf('fallbackFits(') < fetched.indexOf('writeText('), 'a fallback copy never replaces one that went live since it was made');
+  assert(/if \(fallback && !ListChange\.fallbackFits\(now, old\?\.updatedAt\)\) \{\s+o\.failed\.add\(id\)\s+FilterFetch\.hostOf\(list\.url\)\?\.let \{ o\.failedHosts\.add\(it\) \}\s+continue\s+\}/.test(fetched) && fetched.indexOf('fallbackFits(') < fetched.indexOf('writeText('), 'a fallback copy never replaces one that went live since it was made, and the update says the host didn\'t answer');
   assert(/if \(!fallback\) \{\s+noteAnswered\(c, list\)/.test(fetched) && /at = if \(fallback\) now - ListChange\.FALLBACK_AGE_MS else null/.test(fetched) && /m\.copy\(updatedAt = it\.at \?: now\)/.test(bare), 'a fallback copy is no answer of the host, and is not shown as just updated');
   // An app update with another engine format compiles the stored texts at start. When that takes over a page's wait, the
   // APK's texts take over; a list the APK doesn't carry must keep its text then and come back with no request. The
