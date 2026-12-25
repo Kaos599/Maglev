@@ -126,6 +126,20 @@ class SafStorageManagerPathTest {
         assertEquals(listOf("downloads"), revealFolder(location, grants = setOf("B")))
     }
 
+    @Test fun aFlatDebridFileOpensWhereItWasSavedAndNeverTodaysDefault() {
+        val staging = "/data/Staging"
+        val folder = "$staging/.debrid/receipt"
+        fun place(copied: String?, prefix: String, admitted: String?) = FileActions.stagedFolder(staging, folder, copied,
+            binding = { null },
+            defaultTree = { DebridDestination.admittedTree(staging, folder, "today") { if (it == "receipt") admitted else null } },
+            parent = { tree -> if (tree == copied) prefix else "" })
+        assertEquals(FileActions.FolderLocation.Tree("card", "Video"), place("card", "Video", "phone"))
+        assertEquals(FileActions.FolderLocation.Tree("card", ""), place("card", "", null))
+        assertEquals("not copied yet", FileActions.FolderLocation.Tree("phone", ""), place(null, "", "phone"))
+        assertNull("the picked folder is not on record", place(null, "", null))
+        assertEquals("access taken back", listOf("downloads"), revealFolder(place("card", "Video", "phone"), grants = setOf("phone", "today")))
+    }
+
     @Test fun ordinaryStagingCapturesSettingsBeforeHandoff() {
         val staging = "/data/Staging"
         var settings = "A"

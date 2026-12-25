@@ -645,6 +645,9 @@ impl DebridJobs {
         if svc == Service::RealDebrid {
             self.client.rd_forget_except(key);
         }
+        if svc == Service::Premiumize {
+            self.client.forget_direct();
+        }
         self.confirmed.lock().remove(&svc);
         self.checking.lock().remove(&svc);
         if key.is_empty() {
@@ -726,6 +729,7 @@ impl DebridJobs {
 
     fn user_event(&self, id: &str, ev: Event) -> Result<(), EngineError> {
         let me = self.get(id).ok_or_else(EngineError::not_found)?;
+        check_debrid_source(&me.source)?;
         // Without a key the job would go to "adding" and wait there for nothing: ask for the sign-in instead.
         if matches!(ev, Event::Approve | Event::TryAgain) && self.token_for_job(&me).is_none() {
             return Err(self.no_key_error(me.service));
@@ -814,6 +818,7 @@ impl DebridJobs {
         if !matches!(job.phase, Phase::Downloading | Phase::Ready) {
             return Err(EngineError::new(ErrorCode::InvalidState, "This transfer can't do that right now"));
         }
+        check_debrid_source(&job.source)?;
         for c in &job.children {
             self.last_refresh.lock().remove(&c.download_id);
         }
@@ -874,6 +879,7 @@ impl DebridJobs {
                 if !gone {
                     return Err(EngineError::new(ErrorCode::InvalidState, "This transfer can't do that right now"));
                 }
+                check_debrid_source(&j.source)?;
                 if j.sent && self.busy.lock().contains(id) {
                     return Err(waiting_for_answer(j.service));
                 }
@@ -885,19 +891,31 @@ impl DebridJobs {
                 // Keep partial local files. Send again starts a new service transfer under the current account.
                 let children = std::mem::take(&mut j.children);
                 let mut retained = std::mem::take(&mut j.retained_copies);
-                if j.still_on_service {
+                let gone = j.service_id.is_some() && j.error.as_ref().is_some_and(|e| e.code == "DEBRID_GONE");
+                // Premiumize can't look a torrent up by hash, so after a missing file nothing would find this transfer
+                // again: record it even when the job has no record of it yet.
+                let unfindable = gone && !j.transfer_gone && j.service == Service::Premiumize && j.may_have_copy();
+                if j.still_on_service || unfindable {
                     let receipt = super::machine::RetainedCopy {
                         account_id: Self::job_owner(j).map(str::to_owned),
                         service_id: j.service_id.clone(),
+                        spent: false,
                     };
-                    if !retained.contains(&receipt) {
+                    if !retained.iter().any(|c| c.account_id == receipt.account_id && c.service_id == receipt.service_id) {
                         retained.push(receipt);
                     }
                 }
-                // The service said this transfer is gone, so an older record of it must not be picked up again.
-                if !j.still_on_service && j.service_id.is_some() && j.error.as_ref().is_some_and(|e| e.code == "DEBRID_GONE") {
+                // The service said this transfer is gone, so an older record of it must not be picked up again. When its
+                // own list said so, the record goes. A file it no longer hands out says nothing about the transfer, so
+                // then the record stays on show.
+                if gone {
                     let owner = Self::job_owner(j);
-                    retained.retain(|c| c.service_id != j.service_id || c.account_id.as_deref() != owner);
+                    let transfer_gone = j.transfer_gone;
+                    retained.retain_mut(|c| {
+                        let same = c.service_id == j.service_id && c.account_id.as_deref() == owner;
+                        c.spent |= same;
+                        !(same && transfer_gone)
+                    });
                 }
                 // A create that may still land on this account keeps its minute.
                 let settles = j.settle_at_ms.filter(|_| j.sent && Self::job_owner(j).is_none_or(|owner| owner == account.id));
@@ -915,8 +933,36 @@ impl DebridJobs {
             .ok_or_else(EngineError::not_found)?
     }
 
+    /// A file choice from the app. Adding files reopens a finished TorBox job, so its plan is read first: a restart
+    /// forgets it, and a plan that lets no app fetch a file would only turn the finished job into a failed one.
+    /// A restricted source is refused before that read, so its finished job stays finished.
+    pub async fn pick_files(&self, id: &str, keys: Option<Vec<String>>, now_ms: i64) -> Result<(), EngineError> {
+        let svc = Service::TorBox;
+        let job = self.get(id).ok_or_else(EngineError::not_found)?;
+        check_debrid_source(&job.source)?;
+        let adds = Some(job).filter(|j| j.service == svc && j.has_remaining());
+        if let Some(tok) = adds.and_then(|j| self.token_for_job(&j)) {
+            match self.client.account(svc, &tok).await {
+                Ok(a) => self.note_plan_for(svc, &tok, a.plan),
+                Err(e) => {
+                    if e.code == DebridCode::SignIn {
+                        self.on_error("", e.clone(), now_ms, Some(&tok));
+                    }
+                    // With a plan already known the job can wait for the service. Without one nothing says it may start.
+                    if self.plan_of(svc).is_none() {
+                        return Err(engine_error(&e));
+                    }
+                }
+            }
+            if self.no_apps(svc) {
+                return Err(engine_error(&DebridError::new(svc, DebridCode::PlanNoApps, None, None)));
+            }
+        }
+        self.choose_files(id, keys)
+    }
+
     /// Initial choices and additional picks share the bridge. A stale picker cannot replace an active selection.
-    pub fn choose_files(&self, id: &str, keys: Option<Vec<String>>) -> Result<(), EngineError> {
+    fn choose_files(&self, id: &str, keys: Option<Vec<String>>) -> Result<(), EngineError> {
         let mut inner = self.inner.lock();
         let job = inner.jobs.get(id).ok_or_else(EngineError::not_found)?;
         let mut next = job.clone();
@@ -948,7 +994,7 @@ impl DebridJobs {
     /// Recheck the live setting and account when a picker opened on an older snapshot submits.
     fn can_extend(&self, job: &Job, pol: &Policy) -> bool {
         !pol.remove_done && job.has_remaining() && self.tokens.has(job.service) && !self.no_apps(job.service)
-            && self.same_account(job) && distinct_paths(job)
+            && self.same_account(job) && distinct_paths(job) && check_debrid_source(&job.source).is_ok()
     }
 
     fn same_account(&self, job: &Job) -> bool {
@@ -1098,6 +1144,15 @@ impl DebridJobs {
     /// account or a refused network is a question; everything else is the job's reason to stop. `sent` is never touched
     /// here: only the add itself can prove that nothing was added (`on_add_error`).
     pub fn on_error(&self, id: &str, e: DebridError, now_ms: i64, used: Option<&Token>) {
+        self.settle_error(id, e, now_ms, used, false);
+    }
+
+    /// A failed status call. It reads the account's own list, so `Gone` here is about the transfer itself.
+    fn on_status_error(&self, id: &str, e: DebridError, now_ms: i64, tok: &Token) {
+        self.settle_error(id, e, now_ms, Some(tok), true);
+    }
+
+    fn settle_error(&self, id: &str, e: DebridError, now_ms: i64, used: Option<&Token>, from_list: bool) {
         let svc = e.service;
         let mut je = job_error(&e);
         if e.code == DebridCode::SignIn {
@@ -1110,6 +1165,9 @@ impl DebridJobs {
             }
             if svc == Service::RealDebrid {
                 self.client.rd_forget();
+            }
+            if svc == Service::Premiumize {
+                self.client.forget_direct();
             }
             for j in inner.jobs.values_mut().filter(|j| j.service == svc) {
                 j.apply(Event::BadToken(je.clone()), &pol);
@@ -1132,7 +1190,9 @@ impl DebridJobs {
                 }
             }
             _ => {
-                j.apply(Event::Fail(je), pol);
+                if j.apply(Event::Fail(je), pol) {
+                    j.transfer_gone = from_list && e.code == DebridCode::Gone;
+                }
             }
         });
     }
@@ -1288,14 +1348,25 @@ impl DebridJobs {
             return;
         }
         let _busy = Busy(&self.busy, id.to_string());
-        let Some(job) = self.get(id) else { return };
+        let Some(mut job) = self.get(id) else { return };
         let restricted = check_debrid_source(&job.source).is_err();
+        // Files that are here or on their way need nothing more from the service, so no wait, key, account, plan or
+        // restricted source may stop the job: it ends when the last one arrives.
+        if job.phase == Phase::Ready {
+            job = self.reap_gone(&job);
+            if self.all_linked(&job) && self.apply(id, Event::LinkGot) {
+                job.phase = Phase::Downloading;
+            }
+        }
         // A removal with nothing Maglev may take off the service needs no key and no connection: the row goes at once.
         // Neither does one for a restricted source, whose copy stays (see `step_remove`).
         if matches!(job.phase, Phase::Cancelling | Phase::Cleaning) && (restricted || !Self::has_removal_proof(&job)) {
             return self.step_remove(&job, now_ms).await;
         }
         if restricted {
+            if job.phase == Phase::Downloading {
+                return self.step_children(&job);
+            }
             // Old saved jobs may predate admission checks. Keep the record and any remote copy, but never
             // look up its hash, send its source, or dispatch another service operation.
             self.with(id, |j, _| {
@@ -1307,7 +1378,7 @@ impl DebridJobs {
                         http_status: None,
                         service_code: None,
                     });
-                    j.still_on_service |= j.sent || j.service_id.is_some();
+                    j.still_on_service |= j.may_have_copy();
                     j.retry_at_ms = None;
                 }
             });
@@ -1620,7 +1691,7 @@ impl DebridJobs {
     /// that was never answered, so the job stops instead of sending a second one.
     fn reuse_earlier_transfer(&self, job: &Job, tok: &Token, customer: &Option<String>, now: i64) -> bool {
         let earlier: Vec<_> = job.retained_copies.iter()
-            .filter(|c| c.account_id == *customer && !c.service_id.as_deref().is_some_and(|id| id.starts_with("magnet:")))
+            .filter(|c| c.account_id == *customer && !c.spent && !c.service_id.as_deref().is_some_and(|id| id.starts_with("magnet:")))
             .collect();
         if let Some(service_id) = earlier.iter().rev().find_map(|c| c.service_id.clone()) {
             self.with_current(&job.id, Some(tok), |j, pol| {
@@ -1737,7 +1808,11 @@ impl DebridJobs {
                 self.ok_call(&job.id, &tok);
                 self.on_error(&job.id, DebridError::new(job.service, code, None, None), now, Some(&tok));
             }
-            Err(e) => self.on_error(&job.id, e, now, Some(&tok)),
+            Ok(Status::FilesGone) => {
+                self.ok_call(&job.id, &tok);
+                self.on_error(&job.id, DebridError::new(job.service, DebridCode::Gone, None, None), now, Some(&tok));
+            }
+            Err(e) => self.on_status_error(&job.id, e, now, &tok),
         }
     }
 
@@ -1854,7 +1929,8 @@ impl DebridJobs {
                 }
                 Ok(Status::Working { .. }) | Ok(Status::NeedsSelection { .. }) => {}
                 Ok(Status::Failed(code)) => self.on_error(&job.id, DebridError::new(job.service, code, None, None), now, Some(&tok)),
-                Err(e) => self.on_error(&job.id, e, now, Some(&tok)),
+                Ok(Status::FilesGone) => self.on_error(&job.id, DebridError::new(job.service, DebridCode::Gone, None, None), now, Some(&tok)),
+                Err(e) => self.on_status_error(&job.id, e, now, &tok),
             }
             return;
         }
@@ -1946,20 +2022,23 @@ impl DebridJobs {
 
     /// After one link was got: when every chosen file now runs or is finished, the job moves on at once.
     fn finish_links(&self, id: &str, tok: &Token) {
-        let Some(job) = self.get(id) else { return };
-        if job.phase != Phase::Ready || job.needs_choice() {
-            return;
+        if self.get(id).is_some_and(|job| self.all_linked(&job)) {
+            self.apply_current(id, tok, Event::LinkGot);
         }
-        let linked = job.wanted_files().iter().all(|f| {
+    }
+
+    /// Whether every chosen file of a ready job already runs or is finished.
+    fn all_linked(&self, job: &Job) -> bool {
+        let wanted = job.wanted_files();
+        // Two files under one path or key would count one download twice.
+        let told_apart = distinct_paths(job) && !(job.service == Service::Premiumize && duplicate_keys(job));
+        job.phase == Phase::Ready && told_apart && !wanted.is_empty() && wanted.iter().all(|f| {
             job.children
                 .iter()
                 .find(|c| c.file_key == f.key)
                 .map(|c| matches!(self.host.child_state(&c.download_id), ChildState::Running | ChildState::Finished))
                 .unwrap_or(false)
-        });
-        if linked {
-            self.apply_current(id, tok, Event::LinkGot);
-        }
+        })
     }
 
     /// Whether a link got with `tok` may still start or refresh a download of this job: the job gets or uses links
@@ -3381,9 +3460,9 @@ mod tests {
             j.still_on_service = true;
             j.service_id = Some("active-id".into());
             j.retained_copies = vec![
-                super::super::machine::RetainedCopy { account_id: Some("old-owner".into()), service_id: Some("old-id".into()) },
-                super::super::machine::RetainedCopy { account_id: Some("new-owner".into()), service_id: Some("new-id".into()) },
-                super::super::machine::RetainedCopy { account_id: None, service_id: None },
+                super::super::machine::RetainedCopy { account_id: Some("old-owner".into()), service_id: Some("old-id".into()), spent: false },
+                super::super::machine::RetainedCopy { account_id: Some("new-owner".into()), service_id: Some("new-id".into()), spent: false },
+                super::super::machine::RetainedCopy { account_id: None, service_id: None, spent: false },
             ];
         });
         let states = r.jobs.account_states();
@@ -3484,7 +3563,7 @@ mod tests {
                 r.jobs.with(&id, |j, _| {
                     j.waiting_since_ms = 1;
                     // A different account's copy with the same number is another transfer.
-                    j.retained_copies = vec![super::super::machine::RetainedCopy { account_id: Some("303".into()), service_id: Some("42".into()) }];
+                    j.retained_copies = vec![super::super::machine::RetainedCopy { account_id: Some("303".into()), service_id: Some("42".into()), spent: false }];
                 });
                 let endpoint = match svc {
                     Service::TorBox => "torbox.controltorrent",
@@ -3533,8 +3612,8 @@ mod tests {
             j.still_on_service = true;
             j.service_id = Some("42".into());
             j.retained_copies = vec![
-                super::super::machine::RetainedCopy { account_id: Some("A".into()), service_id: Some("42".into()) },
-                super::super::machine::RetainedCopy { account_id: Some("B".into()), service_id: Some("42".into()) },
+                super::super::machine::RetainedCopy { account_id: Some("A".into()), service_id: Some("42".into()), spent: false },
+                super::super::machine::RetainedCopy { account_id: Some("B".into()), service_id: Some("42".into()), spent: false },
             ];
         });
         // The same torrent, added again, found the copy the first job left behind.
@@ -3597,6 +3676,133 @@ mod tests {
             ticks(&r, 2).await;
             assert_eq!(r.net.count("premiumize.transfer_create"), 1);
             assert_eq!(only_job(&r).service_id.as_deref(), Some("second"));
+        }
+    }
+
+    #[tokio::test]
+    async fn send_again_after_a_refused_link_still_shows_what_is_left_on_the_account() {
+        let svc = Service::Premiumize;
+        let r = rig("pm-link-gone");
+        r.jobs.restore_account(svc, KEY, "101").unwrap();
+        let id = r.jobs.add(MAGNET, svc, AddOptions { approved: true, ..Default::default() }, 100).unwrap();
+        // An earlier Send again kept the first transfer's receipt, and the job uses that transfer again.
+        r.jobs.with(&id, |j, _| {
+            j.phase = Phase::Ready;
+            j.service_id = Some("t".into());
+            j.premiumize_account = Some("101".into());
+            j.retained_copies = vec![super::super::machine::RetainedCopy { account_id: Some("101".into()), service_id: Some("t".into()), spent: false }];
+            j.files = vec![file("x")];
+        });
+        let shown = || r.jobs.snapshots(1)[0]["still_on_service"] == true;
+        assert!(shown());
+        // The file is gone. Nothing says that the transfer is.
+        r.net.on("premiumize.account", PM_A);
+        r.net.on("premiumize.item_details", r#"{"status":"error","code":"not_found"}"#);
+        ticks(&r, 1).await;
+        assert_eq!(only_job(&r).error.unwrap().code, "DEBRID_GONE");
+        r.jobs.resend(&id).unwrap();
+        assert!(shown());
+        assert_eq!(r.jobs.account_states().iter().find(|a| a["service"] == "premiumize").unwrap()["still_on_service"], 1);
+        // The old transfer has no file to give, so this one starts a new one. The notice outlives a restart.
+        let r = rig_in(r.dir, Settings::default());
+        r.jobs.restore_account(svc, KEY, "101").unwrap();
+        r.net.on("premiumize.cache_check", PM_MISS);
+        ticks(&r, 1).await;
+        r.jobs.approve(&id).unwrap();
+        r.net.on("premiumize.account", PM_A);
+        r.net.on("premiumize.transfer_list", PM_EMPTY);
+        r.net.on("premiumize.transfer_create", r#"{"status":"success","id":"second"}"#);
+        ticks(&r, 2).await;
+        assert_eq!(only_job(&r).service_id.as_deref(), Some("second"));
+        assert_eq!(r.jobs.snapshots(1)[0]["still_on_service"], true);
+    }
+
+    // The first Send again has no older record to keep. The transfer the job just used is what is left on the account.
+    #[tokio::test]
+    async fn the_first_send_again_after_a_missing_file_records_what_is_left() {
+        let svc = Service::Premiumize;
+        let not_found = r#"{"status":"error","code":"not_found"}"#;
+        let listed = r#"{"status":"success","transfers":[{"id":"t","status":"finished","file_id":"x"}]}"#;
+        // A cached torrent never had a transfer, and one that is missing from the list left nothing.
+        for (case, left) in [("link", 1), ("listed", 1), ("cached", 0), ("list", 0)] {
+            let r = rig("pm-first-gone");
+            r.jobs.restore_account(svc, KEY, "101").unwrap();
+            let id = r.jobs.add(MAGNET, svc, AddOptions { approved: true, ..Default::default() }, 100).unwrap();
+            r.jobs.with(&id, |j, _| {
+                j.phase = if matches!(case, "link" | "cached") { Phase::Ready } else { Phase::Cloud };
+                j.service_id = Some(if case == "cached" { super::super::premiumize::magnet_for_hash(HASH) } else { "t".into() });
+                j.premiumize_account = Some("101".into());
+                if j.phase == Phase::Ready { j.files = vec![file("x")]; }
+            });
+            r.net.on("premiumize.account", PM_A);
+            r.net.on("premiumize.transfer_list", if case == "list" { PM_EMPTY } else { listed });
+            r.net.on("premiumize.item_details", not_found);
+            r.net.on("premiumize.directdl", not_found);
+            ticks(&r, 1).await;
+            assert_eq!(only_job(&r).error.unwrap().code, "DEBRID_GONE", "{case}");
+            r.jobs.resend(&id).unwrap();
+            let r = rig_in(r.dir, Settings::default());
+            r.jobs.restore_account(svc, KEY, "101").unwrap();
+            assert_eq!(r.jobs.snapshots(1)[0]["still_on_service"], left == 1, "{case}");
+            assert_eq!(r.jobs.account_states().iter().find(|a| a["service"] == "premiumize").unwrap()["still_on_service"], left, "{case}");
+            // The leftover transfer is only on show: it is neither picked up again nor deleted.
+            r.net.on("premiumize.cache_check", PM_MISS);
+            ticks(&r, 1).await;
+            r.jobs.approve(&id).unwrap();
+            r.net.on("premiumize.account", PM_A);
+            r.net.on("premiumize.transfer_list", PM_EMPTY);
+            r.net.on("premiumize.transfer_create", r#"{"status":"success","id":"second"}"#);
+            ticks(&r, 2).await;
+            assert_eq!(only_job(&r).service_id.as_deref(), Some("second"), "{case}");
+            assert_eq!(r.jobs.snapshots(1)[0]["still_on_service"], left == 1, "{case}");
+            assert_eq!(r.net.count("premiumize.transfer_delete"), 0);
+        }
+    }
+
+    // The account's list still has the transfer, but its file or folder was deleted. Only a transfer that is missing from
+    // that list is gone.
+    #[tokio::test]
+    async fn a_listed_transfer_without_its_files_stays_on_show_after_send_again() {
+        let svc = Service::Premiumize;
+        let not_found = r#"{"status":"error","code":"not_found"}"#;
+        let listed = |field: &str| format!(r#"{{"status":"success","transfers":[{{"id":"t","status":"finished","{field}":"x"}}]}}"#);
+        for phase in [Phase::Cloud, Phase::Ready] {
+            for (list, files, left) in [
+                (listed("file_id"), "premiumize.item_details", 1),
+                (listed("folder_id"), "premiumize.folder_list", 1),
+                (PM_EMPTY.to_string(), "", 0),
+            ] {
+                let r = rig("pm-files-gone");
+                r.jobs.restore_account(svc, KEY, "101").unwrap();
+                let id = r.jobs.add(MAGNET, svc, AddOptions { approved: true, ..Default::default() }, 100).unwrap();
+                r.jobs.with(&id, |j, _| {
+                    j.phase = phase;
+                    j.service_id = Some("t".into());
+                    j.premiumize_account = Some("101".into());
+                    j.retained_copies = vec![super::super::machine::RetainedCopy { account_id: Some("101".into()), service_id: Some("t".into()), spent: false }];
+                });
+                r.net.on("premiumize.account", PM_A);
+                r.net.on("premiumize.transfer_list", &list);
+                if left == 1 { r.net.on(files, not_found); }
+                ticks(&r, 1).await;
+                assert_eq!(only_job(&r).error.unwrap().code, "DEBRID_GONE", "{phase:?} {files}");
+                // What the list said outlives a restart.
+                let r = rig_in(r.dir, Settings::default());
+                r.jobs.restore_account(svc, KEY, "101").unwrap();
+                r.jobs.resend(&id).unwrap();
+                assert_eq!(r.jobs.snapshots(1)[0]["still_on_service"], left == 1, "{phase:?} {files}");
+                assert_eq!(r.jobs.account_states().iter().find(|a| a["service"] == "premiumize").unwrap()["still_on_service"], left);
+                // The transfer has nothing to give, so it is not picked up again.
+                r.net.on("premiumize.cache_check", PM_MISS);
+                ticks(&r, 1).await;
+                r.jobs.approve(&id).unwrap();
+                r.net.on("premiumize.account", PM_A);
+                r.net.on("premiumize.transfer_list", &list);
+                r.net.on("premiumize.transfer_create", r#"{"status":"success","id":"second"}"#);
+                ticks(&r, 2).await;
+                assert_eq!(only_job(&r).service_id.as_deref(), Some("second"), "{phase:?} {files}");
+                assert_eq!(r.net.count("premiumize.transfer_delete"), 0);
+            }
         }
     }
 
@@ -4201,6 +4407,7 @@ mod tests {
         assert!(r.host.started.lock().is_empty());
         r.jobs.choose_files(&id, Some(vec!["b".into()])).unwrap();
         ticks(&r, 2).await;
+        assert_eq!(r.net.count("premiumize.directdl"), 1, "the first download uses the list already read");
         assert_eq!(r.host.started.lock()[0].0, LINK);
         r.host.children.lock().insert("dl_1".into(), ChildState::NeedsLink);
         ticks(&r, 2).await;
@@ -4611,6 +4818,70 @@ mod tests {
         let j = only_job(&r);
         assert_eq!((j.phase, j.still_on_service, j.error.is_none()), (Phase::Done, true, true));
         assert!(r.net.log.lock().is_empty());
+    }
+
+    /// Mark a saved job as an older version may have left it: sent to a service although its source is restricted.
+    fn restrict(r: &Rig, id: &str) {
+        r.jobs.with(id, |j, _| j.source = format!("{MAGNET}&x.maglev.private=1"));
+    }
+
+    #[tokio::test]
+    async fn a_restricted_kept_transfer_refuses_more_files_before_any_request() {
+        let (r, id) = partial("restricted-more", true);
+        assert_eq!(r.jobs.snapshots(1)[0]["can_add_files"], true);
+        restrict(&r, &id);
+        let before = only_job(&r);
+        assert_eq!(r.jobs.snapshots(1)[0]["can_add_files"], false);
+        // The plan is not known here, so an unguarded pick would read the account first.
+        let refused = r.jobs.pick_files(&id, Some(vec![SECOND.into()]), 1).await;
+        assert_eq!(refused.unwrap_err().code, ErrorCode::InvalidSource);
+        assert!(r.jobs.choose_files(&id, Some(vec![SECOND.into()])).is_err());
+        assert_eq!(r.jobs.retry(&id).unwrap_err().code, ErrorCode::InvalidSource);
+        assert_eq!(r.jobs.approve(&id).unwrap_err().code, ErrorCode::InvalidSource);
+        ticks(&r, 2).await;
+        assert_eq!(only_job(&r).phase, Phase::Done);
+        assert_eq!(only_job(&r).chosen, before.chosen);
+
+        r.jobs.with(&id, |j, _| j.phase = Phase::Downloading);
+        assert_eq!(r.jobs.refresh_link(&id, 1).await.unwrap_err().code, ErrorCode::InvalidSource);
+        assert_eq!(only_job(&r).phase, Phase::Downloading);
+        r.jobs.with(&id, |j, _| {
+            j.phase = Phase::Failed;
+            j.error = Some(job_error(&DebridError::new(Service::TorBox, DebridCode::Gone, None, None)));
+        });
+        assert_eq!(r.jobs.resend(&id).unwrap_err().code, ErrorCode::InvalidSource);
+        assert!(r.net.log.lock().is_empty(), "nothing is asked of the service");
+    }
+
+    #[tokio::test]
+    async fn a_restricted_kept_transfer_ends_done_only_when_its_files_need_no_link() {
+        for second_started in [true, false] {
+            let (r, id) = partial("restricted-kept", true);
+            r.jobs.choose_files(&id, Some(vec![SECOND.into()])).unwrap();
+            restrict(&r, &id);
+            if second_started {
+                r.jobs.with(&id, |j, _| j.children.push(Child { file_key: SECOND.into(), download_id: "dl_2".into() }));
+            }
+            let r = rig_in(r.dir, Settings { remove_done: false, ..Settings::default() });
+            r.jobs.restore_account(Service::TorBox, KEY, "one").unwrap();
+            r.host.children.lock().insert("dl_1".into(), ChildState::Finished);
+            if second_started {
+                r.host.children.lock().insert("dl_2".into(), ChildState::Running);
+                ticks(&r, 2).await;
+                assert_eq!(only_job(&r).phase, Phase::Downloading);
+                r.host.children.lock().insert("dl_2".into(), ChildState::Finished);
+            }
+            ticks(&r, 2).await;
+            let j = only_job(&r);
+            if second_started {
+                assert_eq!((j.phase, j.error.is_none(), j.children.len()), (Phase::Done, true, 2));
+            } else {
+                assert_eq!((j.phase, j.still_on_service, j.children.len()), (Phase::Failed, true, 1));
+                assert_eq!(j.error.unwrap().code, "INVALID_SOURCE");
+            }
+            assert!(r.host.started.lock().is_empty());
+            assert!(r.net.log.lock().is_empty(), "nothing is asked of the service");
+        }
     }
 
     #[tokio::test]
@@ -6051,6 +6322,71 @@ mod tests {
         ticks(&r, 3).await;
         assert_eq!(r.net.count("torbox.controltorrent"), 0);
         assert_eq!(only_job(&r).phase, Phase::Done);
+    }
+
+    /// `partial` after the app started again: the key is back, and what the plan was is forgotten.
+    fn partial_restarted(name: &str) -> (Rig, String) {
+        let (r, id) = partial(name, true);
+        let r = rig_in(r.dir, Settings { remove_done: false, ..Settings::default() });
+        r.jobs.restore_account(Service::TorBox, KEY, "one").unwrap();
+        r.host.children.lock().insert("dl_1".into(), ChildState::Finished);
+        (r, id)
+    }
+
+    #[tokio::test]
+    async fn more_files_on_a_free_plan_is_refused_and_the_job_stays_done() {
+        let (r, id) = partial_restarted("more-free");
+        r.net.on("torbox.user_me", TB_ME_FREE);
+        r.net.on("torbox.requestdl", TB_NO_APPS);
+        let refused = r.jobs.pick_files(&id, Some(vec![SECOND.into()]), 1).await;
+        ticks(&r, 2).await;
+        assert_eq!(only_job(&r).phase, Phase::Done);
+        assert_eq!(refused.unwrap_err().code, ErrorCode::Debrid(DebridCode::PlanNoApps));
+        assert_eq!(only_job(&r).chosen, Some(vec![FIRST.to_string()]));
+        assert_eq!(r.net.count("torbox.requestdl"), 0);
+        // The plan is known now. An upgrade is seen on the next try.
+        r.net.on("torbox.user_me", TB_ME_PAID);
+        r.jobs.pick_files(&id, Some(vec![SECOND.into()]), 2).await.unwrap();
+        assert_eq!(only_job(&r).phase, Phase::Ready);
+    }
+
+    #[tokio::test]
+    async fn more_files_waits_for_an_answer_when_the_plan_is_unknown() {
+        let (r, id) = partial_restarted("more-unreachable");
+        r.net.fail("torbox.user_me", DebridError::unreachable(Service::TorBox));
+        let refused = r.jobs.pick_files(&id, Some(vec![SECOND.into()]), 1).await;
+        assert_eq!(refused.unwrap_err().code, ErrorCode::Debrid(DebridCode::Unavailable));
+        assert_eq!(only_job(&r).phase, Phase::Done);
+        // With a plan that is known to work, a missed answer stops nothing: the job waits for the service as always.
+        r.jobs.note_plan(Service::TorBox, KEY, Plan::Paid);
+        r.net.fail("torbox.user_me", DebridError::unreachable(Service::TorBox));
+        r.jobs.pick_files(&id, Some(vec![SECOND.into()]), 2).await.unwrap();
+        assert_eq!(only_job(&r).phase, Phase::Ready);
+    }
+
+    #[tokio::test]
+    async fn a_job_whose_files_are_all_here_ends_done_on_a_free_plan_or_without_a_key() {
+        for plan in [Some(Plan::Free), None] {
+            let (r, id) = partial("all-here", true);
+            r.jobs.choose_files(&id, Some(vec![SECOND.into()])).unwrap();
+            r.net.on("torbox.requestdl", TB_LINK);
+            ticks(&r, 2).await;
+            assert_eq!(only_job(&r).phase, Phase::Downloading);
+            // The app starts again with the second file still on its way.
+            let r = rig_in(r.dir, Settings { remove_done: false, ..Settings::default() });
+            if let Some(plan) = plan {
+                r.jobs.restore_account(Service::TorBox, KEY, "one").unwrap();
+                r.jobs.note_plan(Service::TorBox, KEY, plan);
+            }
+            r.host.children.lock().insert("dl_1".into(), ChildState::Finished);
+            r.host.children.lock().insert("dl_2".into(), ChildState::Running);
+            ticks(&r, 2).await;
+            assert_eq!(only_job(&r).phase, Phase::Downloading, "{plan:?}");
+            r.host.children.lock().insert("dl_2".into(), ChildState::Finished);
+            ticks(&r, 2).await;
+            assert_eq!(only_job(&r).phase, Phase::Done, "{plan:?}");
+            assert!(r.net.log.lock().is_empty(), "nothing is asked of the service");
+        }
     }
 
     const FIRST: &str = "Show/A/clip.mkv";
