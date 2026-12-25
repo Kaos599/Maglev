@@ -161,15 +161,19 @@ pub(super) struct SessionAsks {
     not_before: Option<Instant>,
 }
 
+/// An error while a busy server wants to be left alone until `not_before`, with the time left.
+pub(super) fn left_alone(not_before: Option<Instant>) -> Result<(), EngineError> {
+    let left = not_before.map_or(Duration::ZERO, |t| t.saturating_duration_since(Instant::now()));
+    if left.is_zero() {
+        return Ok(());
+    }
+    let secs = left.as_secs_f64().ceil() as u64;
+    Err(EngineError { retry_after_secs: Some(secs), ..EngineError::http_status(503, BUSY_PROBE_COPY) })
+}
+
 impl SessionAsks {
-    /// An error while a busy server wants to be left alone, with the time left.
     pub(super) fn left_alone(&self) -> Result<(), EngineError> {
-        let left = self.not_before.map_or(Duration::ZERO, |t| t.saturating_duration_since(Instant::now()));
-        if left.is_zero() {
-            return Ok(());
-        }
-        let secs = left.as_secs_f64().ceil() as u64;
-        Err(EngineError { retry_after_secs: Some(secs), ..EngineError::http_status(503, BUSY_PROBE_COPY) })
+        left_alone(self.not_before)
     }
 
     /// The download took a link or a session: what was allowed for the last wait is gone.
@@ -334,6 +338,20 @@ impl Downloads {
                 l.session.not_before = Some(Instant::now() + wait);
             }
         });
+        out
+    }
+
+    /// The same for a question about a link that isn't a download yet. `own`: it may reach a device on your network.
+    pub(super) fn note_busy_link(&self, url: &str, own: bool, f: ProbeFail) -> EngineError {
+        let mut out = answer_error(f, true);
+        let wait = wait_after(&out, own);
+        out.retry_after_secs = wait.map(|w| w.as_secs());
+        if let Some(wait) = wait {
+            let now = Instant::now();
+            let mut busy = self.busy_links.lock();
+            busy.retain(|_, until| *until > now);
+            busy.insert(url.to_string(), now + wait);
+        }
         out
     }
 

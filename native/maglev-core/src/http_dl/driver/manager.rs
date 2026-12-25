@@ -97,6 +97,7 @@ impl Downloads {
             blocked: Mutex::new(download_tags(&blocked)),
             proxy: Mutex::new(proxy),
             clients: Mutex::new(HashMap::new()),
+            busy_links: Mutex::new(HashMap::new()),
             counter: AtomicU64::new(1),
             max_active: AtomicU32::new(DEFAULT_MAX_ACTIVE_DOWNLOADS),
             start_lock: Mutex::new(()),

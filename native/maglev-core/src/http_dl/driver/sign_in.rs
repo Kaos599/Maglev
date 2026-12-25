@@ -79,7 +79,8 @@ impl Downloads {
     }
 
     /// The same for a link that isn't a download yet, with the options of its `probe_url`. A share link has a sign-in of
-    /// its own, and a user name inside the link stays out of the question.
+    /// its own, and a user name inside the link stays out of the question. A busy server is left alone as after a question about
+    /// a download.
     pub async fn link_sign_in_asking(&self, url: &str, options_json: &str) -> Result<Option<Asking>, EngineError> {
         let opts = parse_options(options_json)?;
         let (clean, _) = parse_http_url(url)?;
@@ -89,11 +90,13 @@ impl Downloads {
         if self.network_blocked() {
             return Err(EngineError::new(ErrorCode::Blocked, BLOCKED_MSG));
         }
+        session::left_alone(self.busy_links.lock().get(clean.as_str()).copied())?;
         let (client, _) = self.scoped_client(clean.as_str(), opts.allow_lan).await?;
         let hdrs = LinkHeaders::from_options(&opts.headers.unwrap_or_default());
         match who_asks(&client, clean.as_str(), &hdrs).await {
-            Err(ProbeFail::Check(_) | ProbeFail::Status(..)) => Ok(None),
-            said => Ok(said.map_err(probe_error)?.1),
+            Err(ProbeFail::Check(_)) => Ok(None),
+            Err(why) => Err(self.note_busy_link(clean.as_str(), opts.allow_lan, why)),
+            Ok((_, asker)) => Ok(asker),
         }
     }
 

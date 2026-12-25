@@ -1819,6 +1819,9 @@ pub struct Downloads {
     proxy: Mutex<Option<String>>,
     /// One client per proxy and local-network scope (a handful at most).
     clients: Mutex<HashMap<(Option<String>, LanScope), Client>>,
+    /// Links that aren't downloads yet whose server was too busy to say who wants a sign-in, and until when it is left
+    /// alone. In memory only: a link can hold a secret.
+    busy_links: Mutex<HashMap<String, Instant>>,
     counter: AtomicU64,
     /// `NativeConfig.max_active_downloads`; 0 = no limit.
     max_active: AtomicU32,

@@ -475,6 +475,10 @@ async fn a_busy_answer_about_a_link_is_no_answer_and_is_left_alone_for_its_time(
     assert_eq!(seen.lock().len(), 1, "nothing was sent");
     // Another link has no wait.
     assert_eq!(d.link_sign_in_asking(&format!("{link}?b"), "{}").await.unwrap(), None);
+    // Its time is over.
+    d.busy_links.lock().values_mut().for_each(|until| *until = Instant::now());
+    assert_eq!(d.link_sign_in_asking(&link, "{}").await.unwrap(), None);
+    assert_eq!(seen.lock().len(), 3);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
