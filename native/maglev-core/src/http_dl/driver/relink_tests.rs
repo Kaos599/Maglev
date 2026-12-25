@@ -3716,3 +3716,29 @@ async fn a_copied_older_part_goes_with_the_finish_or_the_removal_only_when_it_is
         }
     }
 }
+
+// From mobile data to Wi-Fi with 600 bytes more in the part than the last 2 s write had saved: the transfer goes on from
+// the last byte, and the server isn't asked for those 600 again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_change_of_network_asks_only_for_the_bytes_that_are_missing() {
+    let (dir, port) = (tmp("switched"), serve().await);
+    let d = build(&dir, &[]);
+    put(&d, &dir, port, State::Downloading);
+    let own = publication::identity(&File::open(part_path(&dir, "a.bin")).unwrap()).unwrap();
+    d.update("dl_a", |r, _| {
+        r.url = format!("http://127.0.0.1:{port}/switched.bin");
+        r.part_identity = Some(own);
+        r.part_created = true;
+        r.held = 400;
+    });
+    checkpoint(&d, &dir);
+    d.update("dl_a", |r, _| r.held = 1000);
+    d.network_changed();
+    let r = ended(&d).await;
+    assert_eq!(r.state, State::Finished, "{:?}", r.error);
+    assert!(std::fs::read(dir.join(&r.name)).unwrap() == vec![7; LEN]);
+    let asked: Vec<String> =
+        RANGES.lock().unwrap().iter().filter(|(path, _)| path == "/switched.bin").map(|(_, range)| range.clone()).collect();
+    assert!(!asked.is_empty() && asked.iter().all(|range| range.starts_with("bytes=1000-")), "{asked:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}

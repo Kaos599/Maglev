@@ -3,7 +3,7 @@
 
 use std::sync::mpsc::{channel, Receiver, Sender};
 
-use super::tests::{gap_download, temp_files};
+use super::tests::{gap_download, stop_saved, temp_files};
 use super::*;
 
 const LONG: Duration = Duration::from_secs(5);
@@ -210,5 +210,73 @@ fn shut_down_gives_a_slow_card_up_and_nothing_lands_later() {
     std::thread::sleep(Duration::from_millis(200));
     assert_eq!(saved(&dir), Some(100));
     assert_eq!(temp_files(&dir), Vec::<String>::new());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// The phone goes from mobile data to Wi-Fi: the transfer starts again at once, from where it stood and not from the last
+// 2 s write. The test holds the turn, so the new transfer waits and only the save touches the record.
+#[test]
+fn a_change_of_network_syncs_the_part_file_and_then_saves_the_position() {
+    for split in [false, true] {
+        let (_rt, dir, d) = stopped_download("switch_order", split);
+        let turn = d.update("dl_a", |_, live| live.turn.clone()).unwrap();
+        let _before = turn.try_lock_owned().unwrap();
+        let (tx, at_sync) = channel();
+        let (d2, dir2) = (d.clone(), dir.clone());
+        *d.stop_sync_test.lock() = Some(Box::new(move || {
+            let _ = tx.send((saved(&dir2), d2.inner.try_lock_for(LONG).is_some()));
+        }));
+        d.network_changed();
+        assert_eq!(d.state_of("dl_a"), Some(State::Downloading));
+        assert!(saves(&dir, 600), "split {split}: the position was never saved, still {:?}", saved(&dir));
+        let (before, unlocked) = at_sync.try_recv().unwrap_or_else(|_| panic!("split {split}: the part file was never synced"));
+        assert_eq!(before, Some(100), "split {split}: saved before the sync");
+        assert!(unlocked, "split {split}: the sync held the list");
+        // A second change before the new transfer has started keeps the place of the first.
+        d.network_changed();
+        assert_eq!(saved(&dir), Some(600), "split {split}");
+        assert_eq!(temp_files(&dir), Vec::<String>::new());
+        d.dispatch("dl_a", Event::Remove { delete_files: true });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+// Two savers wait for a slow card: the one the change of network starts, and the new transfer's own, which comes once the
+// old transfer has let go of its turn. The transfer waits only a moment and goes on from the older record, and the late
+// saves then change nothing.
+#[test]
+fn a_slow_card_holds_a_change_of_network_up_only_for_a_moment() {
+    let (_rt, dir, d) = stopped_download("switch_slow", false);
+    let turn = d.update("dl_a", |_, live| live.turn.clone()).unwrap();
+    let before = turn.try_lock_owned().unwrap();
+    let (began, end) = slow_card(&d);
+    d.network_changed();
+    began.recv_timeout(LONG).expect("the change of network never synced the part file");
+    let (began_too, end_too) = slow_card(&d);
+    drop(before);
+    began_too.recv_timeout(LONG).expect("the new transfer never looked at the open stop");
+    assert_eq!(saved(&dir), Some(100), "saved before the sync ended");
+    // Fails after 5 s: the card is slow until the test says otherwise.
+    stop_saved(&d, "dl_a");
+    d.dispatch("dl_a", Event::UserPause);
+    end.send(()).unwrap();
+    end_too.send(()).unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(saved(&dir), Some(100), "a save that was given up landed");
+    assert_eq!(temp_files(&dir), Vec::<String>::new());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// A server that can't go on from the middle has no place to save. A write that was on its way still counts then.
+#[test]
+fn a_change_of_network_with_no_place_to_save_drops_no_write_on_its_way() {
+    let (_rt, dir, d) = stopped_download("switch_no_place", false);
+    let turn = d.update("dl_a", |_, live| live.turn.clone()).unwrap();
+    let _before = turn.try_lock_owned().unwrap();
+    d.update("dl_a", |rec, _| rec.resumable = false);
+    let (ticket, ()) = d.side_ticket("dl_a", |_| ()).unwrap();
+    d.network_changed();
+    assert_eq!(d.side_ticket("dl_a", |_| ()).unwrap().0, ticket);
+    assert_eq!(d.update("dl_a", |_, live| live.stopped.is_some()), Some(false));
     let _ = std::fs::remove_dir_all(&dir);
 }
