@@ -6474,8 +6474,8 @@ def picked_line(p, count):
     return p.see(exactly('%d of 4 picked' % count), 20)
 
 
-def post_card(run):
-    """The share card with the four pictures of the post, all picked."""
+def post_card(run, sign='4 of 4 picked'):
+    """The share card with the four pictures of the post, all picked. sign: what tells on this screen that they are there."""
     p = run.phone
     p.sh('am force-stop ' + PKG)
     hand_over(p, CARD, '-a', 'android.intent.action.SEND', '-t', 'text/plain', '--es', 'android.intent.extra.TEXT', POST)
@@ -6485,7 +6485,7 @@ def post_card(run):
         error = p.find(POST_ERROR, nodes)
         if error:
             raise SiteSilent('the site did not answer the card: ' + (error.text or error.desc))
-        return p.find(exactly('4 of 4 picked'), nodes)
+        return p.find(exactly(sign), nodes)
     try:
         return p.wait(answer, 100, 'pictures of the post')
     except SiteSilent:
@@ -6661,7 +6661,8 @@ def pictures_on_a_small_screen(run):
         for what, scale, name in (('small screen', '1.0', 'c2-7-small'), ('200 percent text', '2.0', 'c2-8-large-text')):
             p.sh('settings put system font_scale ' + scale)
             time.sleep(2)
-            post_card(run)
+            # With large text the line that counts them is below the edge, and the dump has only what is on the screen.
+            post_card(run, '4 of 4 picked' if scale == '1.0' else 'Photo 1 of 4, picked')
             download_in_reach(run, what)
             box = post_picture(p, 1).box
             _, _, dp = screen_of(p)
@@ -6672,6 +6673,7 @@ def pictures_on_a_small_screen(run):
                     break
                 p.sh('input swipe %d %d %d %d 400' % (width // 2, width * 3 // 4, width // 2, width // 3))
                 time.sleep(1)
+            run.check(p.offered(exactly('4 of 4 picked'), 10), what + ': the line that counts the pictures can be reached')
             p.tap(exactly('Show as an album'))
             p.see(exactly('Show one at a time'))
             download_in_reach(run, what + ', album')
