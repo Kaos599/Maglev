@@ -153,13 +153,13 @@ export function toBrowserUrl(
   if (!t) return { kind: 'empty' };
   if (/^magnet:/i.test(t)) return { kind: 'magnet', uri: t };
   if (/^https?:\/\/[^\s/?#]+\S*$/i.test(t)) return { kind: 'url', url: t };
-  const link = typedLink(t);
-  if (link) return { kind: 'url', url: link };
   if (!/\s/.test(t) && HOST_LIKE.test(t)) {
     // A port other than the default is never tried as https first, so such an address keeps its old `https://`.
     const tryFirst = httpsFirst && !/^[^/?#]*:\d/.test(t);
     return { kind: 'url', url: `${LOCAL_LIKE.test(t) || tryFirst ? 'http' : 'https'}://${t}` };
   }
+  const link = typedLink(t);
+  if (link) return { kind: 'url', url: link };
   return { kind: 'url', url: searchUrlFor(resolveEngine(engine, customs).template, t) };
 }
 

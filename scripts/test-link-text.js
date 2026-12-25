@@ -180,6 +180,12 @@ async function main() {
       // Nothing in the fixture is an address without a scheme, so what is not a link is a search.
       check(`address bar: ${v.label}`, got === (v.out ?? searchUrlFor(SEARCH_TEMPLATES.duckduckgo, v.text.trim())), got);
     }
+    // An address typed without https:// may hold a second link in its path or query. It is still the first site's address.
+    for (const own of [
+      'web.archive.org/web/2024/https://example.org/?p=1', 'web.archive.org/web/2024/https://example.org/page#part',
+      'translate.google.com/translate?sl=ja&u=https://a.test/x?id=1', 'x.test/go?to=https://me:secret@a.test/',
+    ]) check(`address bar: ${own} keeps its site`, toBrowserUrl(own).url === `https://${own}`, toBrowserUrl(own).url);
+    check('address bar: a numeric address keeps its site', toBrowserUrl('192.168.1.5:8080/proxy?url=https://a.test/x?id=1').url === 'http://192.168.1.5:8080/proxy?url=https://a.test/x?id=1');
     // The copied row shows and picks what toBrowserUrl opens, so a link with words after it names the link alone.
     check('the copied row shows the link it opens', /sub: t\.kind === 'url' && !isSearch && \/\\s\/\.test\(clip\) \? t\.url : clip/.test(read('components/browser/HistorySuggestions.tsx')));
 
@@ -233,6 +239,9 @@ async function main() {
       known('typedLink', lt.typedLink(text));
       const typed = toBrowserUrl(text);
       if (/\s/.test(lt.trimUnseen(text)) && typed.kind === 'url' && !typed.url.startsWith('https://html.duckduckgo.com/')) known('toBrowserUrl', typed.url);
+      // Without a space, text that starts with a site's name is that site's address, whatever stands after it.
+      const own = /^((?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d{1,5})?)[/?#]\S*$/i.exec(lt.trimUnseen(text));
+      if (own && site(typed.url) !== own[1].toLowerCase()) bad.push(['toBrowserUrl', typed.url]);
       const shared = classifyShare(text, null);
       // A share ends a torrent link at its ".torrent", also inside a site's name.
       const torrents = all.map((a) => /^.*\.torrent/.exec(a)?.[0]);
