@@ -314,6 +314,20 @@ function check(name, fn) {
     assert.equal(p.spoken.length, 2);
   });
 
+  await later('a line about the link goes once the download has another link, and stays when it has not', async () => {
+    const p = await signIns([NAMES, NAMES], { onPick: async () => copy.download.wrongLink, linksTaken: 0 });
+    const line = () => p.all('Text').flatMap((t) => t.props.children).filter((t) => t === copy.download.wrongLink).length;
+    p.one('ListRow').onPress();
+    await settle();
+    assert.equal(line(), 1);
+    p.gets({ linksTaken: 0 });
+    await settle();
+    assert.equal(line(), 1);
+    p.gets({ linksTaken: 1 });
+    await settle();
+    assert.deepEqual([line(), p.rows(), p.asked.length], [0, ['anna'], 1], 'the names stay, and the site is not asked again');
+  });
+
   // The whole page of a download, with only the parts around it played here.
   const { sessionCopy } = await import('../constants/copy.ts');
   const real = {
@@ -369,6 +383,15 @@ function check(name, fn) {
       await settle();
       assert.equal(p.one('LinkFields').error, line);
     }
+  });
+
+  await later('the saved names hear of a link that the download took, and of no other', async () => {
+    let answer = { ok: false, code: 'ADD_AGAIN' };
+    const p = downloadPage({}, {}, { newLink: async () => answer, showNotice() {} });
+    const paste = async () => { p.one('LinkFields').onChangeText('https://nas.example/a.bin?token=SECRET'); p.one('LinkFields').onUse(); await settle(); return p.one('SavedSignIn').linksTaken; };
+    assert.equal(await paste(), 0);
+    answer = { ok: true };
+    assert.deepEqual([await paste(), await paste()], [1, 2]);
   });
 
   await later('the same link that brings a saved name back leaves no error and no link behind, on the page and in Change link', async () => {
