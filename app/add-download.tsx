@@ -8,7 +8,7 @@ import { useLinkParams } from '../utils/useLinkParams';
 import * as Clipboard from 'expo-clipboard';
 import { consumeTrustedShare, getLinkHeaders, maglevEngine, infoHashToMagnet, isDownloadLink, isShareOpen, isTorrentSource, nameFromUrl, normalizeIncoming, sanitizeFileName, type SignInMode, type SignInUse, type UrlProbe } from 'maglev-engine';
 import { useTheme } from '../context/ThemeContext';
-import { useMaglevEngine } from '../context/EngineContext';
+import { useEngineActions, useEngineFact, useEngineState, type EngineTelemetryValue } from '../context/EngineContext';
 import { ThemeColors, radius, spacing, type } from '../constants/theme';
 import { formatBytes } from '../constants/format';
 import { haptic } from '../constants/haptics';
@@ -108,7 +108,8 @@ export default function AddDownloadScreen() {
   const stackExt = Number.isFinite(fontScale) && fontScale >= STACK_EXT_FONT_SCALE;
   const router = useRouter();
   const params = useLinkParams<{ url?: string; source?: string; from?: string; private?: string; foundOn?: string }>();
-  const { downloads, probeUrl, probeStream, startDownload, showNotice, onMeteredNetwork, restartEngine } = useMaglevEngine();
+  const { probeUrl, probeStream, startDownload, showNotice, restartEngine } = useEngineActions();
+  const { onMeteredNetwork } = useEngineState();
   const { settings } = useSettings();
   // The browser adds `private=1` when it hands a video over from private browsing: Stats then stores no site for it.
   const privateOpen = params.private === '1';
@@ -616,6 +617,22 @@ export default function AddDownloadScreen() {
   };
 
   const spotlight = spotlightPage(urlRef.current, site);
+  // The same link was downloaded before: say so, and still allow another copy. The name of that copy, as text.
+  const askedUrl = urlRef.current;
+  const soundOnly = !!picked?.audioOnly;
+  const already = useEngineFact(
+    useCallback(
+      ({ downloads }: EngineTelemetryValue) => {
+        const copy = !site
+          ? null
+          : spotlight
+            ? (privateOpen ? null : findFinishedSpotlight(askedUrl, spotlight, downloads, soundOnly))
+            : findFinishedDownload(askedUrl, downloads);
+        return copy ? JSON.stringify(copy.name) : '';
+      },
+      [askedUrl, site, spotlight, privateOpen, soundOnly],
+    ),
+  );
 
   // `queued` adds the link paused ("Add to queue"): nothing downloads until it is started from Transfers.
   const start = async (fromError = false, queued = false, decision: DownloadOptions = {}) => {
@@ -971,10 +988,6 @@ export default function AddDownloadScreen() {
   if ((phase === 'ready' || phase === 'adding') && site && picked) {
     const adding = phase === 'adding';
     // A video shared from a playlist (`watch?v=…&list=…`): offer the whole list, from Choose videos.
-    // The same link was downloaded before: say so, and still allow another copy.
-    const already = spotlight
-      ? (privateOpen ? null : findFinishedSpotlight(urlRef.current, spotlight, downloads, picked.audioOnly))
-      : findFinishedDownload(urlRef.current, downloads);
     const fullPlaylistUrl = extractYouTubePlaylistUrl(urlRef.current);
     const mobileNote = mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, picked.estBytes, picked.sizeExact);
     const siteExt = picked.ext ? `.${picked.ext}` : '';
@@ -992,7 +1005,7 @@ export default function AddDownloadScreen() {
     );
     return (
       <Screen title="Add a link" onBack={close} scroll scrollRef={scrollRef} contentStyle={styles.content} footer={footer}>
-        {already ? <Banner tone="info" title={notices.addDownload.alreadyDownloaded} body={already.name} /> : null}
+        {already ? <Banner tone="info" title={notices.addDownload.alreadyDownloaded} body={JSON.parse(already)} /> : null}
         <View style={styles.nameField}>
           <TextField
             value={baseName}

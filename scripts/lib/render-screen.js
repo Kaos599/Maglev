@@ -68,6 +68,9 @@ function createApp({ stubs = {}, engine = {}, params = {}, sheets = [] } = {}) {
   // Like the real list: it draws again only when its own props change, and then asks renderItem for every row.
   const FlatList = React.memo((props) => {
     draws.FlatList = (draws.FlatList ?? 0) + 1;
+    const entry = React.useRef({ name: 'FlatList', props });
+    entry.current.props = props;
+    React.useLayoutEffect(() => { live.add(entry.current); return () => { live.delete(entry.current); }; }, []);
     const rows = props.data ?? [];
     return React.createElement(React.Fragment, null, props.ListHeaderComponent,
       rows.length === 0 ? props.ListEmptyComponent : null,

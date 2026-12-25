@@ -252,7 +252,7 @@ async function repairFlow() {
       failAdd: () => 'stopped', restartEngine: () => { events.push('restart'); return restarting; },
       setFileUnreadable: noop, setAddError: noop, setQueuedAdd: noop, setPhase: phase => events.push(phase),
       takePrefetchedMetadata: () => null, waitForPrefetchCancellation: () => null, privateFileHash, RESOLVE_TIMEOUT_MS: 10, maglevEngine: { resolveMetadata: async () => meta },
-      telemetry: { torrents: mode === 'fresh' ? [] : [{ id: 'match' }] }, showDuplicate: () => events.push('duplicate'),
+      inTransfers: (infoHash) => mode !== 'fresh' && infoHash === 'match', showDuplicate: () => events.push('duplicate'),
       latestAdd: { current: { doAdd: (_, __, hash) => events.push(hash) } }, setMeta: noop, setSelected: noop, setFirsts: noop, resetBrowser: noop, lastAdd: {}, selected: new Set([0]),
       firsts: new Set(), meta, saveOptions: () => ({}), shareStats: () => ({}), save: { remember: () => events.push('remember') },
       addTorrent: async (_, options) => {
@@ -508,7 +508,7 @@ async function startNowRouterFlow() {
       showNotice: () => events.push(['notice']), showDuplicate: () => events.push(['duplicate']),
       setAddError: noop, failAdd: () => 'failed', setMessage: noop, setAddStopped: noop, setFileUnreadable: noop,
       takePrefetchedMetadata: () => null, waitForPrefetchCancellation: () => null, privateFileHash, RESOLVE_TIMEOUT_MS: 100, setMeta: row => { if (row) events.push(['meta', row.infoHash]); },
-      setSelected: noop, setFirsts: noop, resetBrowser: noop, telemetry: { torrents: [] },
+      setSelected: noop, setFirsts: noop, resetBrowser: noop, inTransfers: () => false,
       notices: { addTorrent: { addedWaiting: 'added', addFailed: 'failed' } },
       maglevEngine: { cancelResolve: hash => addRequest(cancels, 'cancel', hash),
         resolveMetadata: source => addRequest(probes, 'resolve', source) },

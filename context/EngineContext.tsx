@@ -418,6 +418,24 @@ export function useEngineFact<T extends string | number | boolean>(pick: (rows: 
   return useSyncExternalStore(telemetryStore.subscribe, get, get);
 }
 
+/**
+ * As useEngineFact while `active`. While it is off, the answer comes from the rows last seen, so a sheet that is starting
+ * a download does not count that download against itself.
+ */
+export function useEngineFactWhile<T extends string | number | boolean>(active: boolean, pick: (rows: EngineTelemetryValue) => T): T {
+  const held = useRef<EngineTelemetryValue | null>(null);
+  const get = useCallback(() => {
+    if (active || !held.current) held.current = telemetryStore.get();
+    return pick(held.current);
+  }, [active, pick]);
+  return useSyncExternalStore(telemetryStore.subscribe, get, get);
+}
+
+/** The rows at this moment, for a check that runs on a tap or after a wait: rows kept from a render can be old by then. */
+export function newestEngineRows(): EngineTelemetryValue {
+  return telemetryStore.get();
+}
+
 const torrentIdsKey = (rows: EngineTelemetryValue) => rows.telemetry.torrents.map((t) => t.id.toLowerCase()).join(',');
 
 /** Lowercase ids of the torrents in Transfers. The same set until one is added or removed. */

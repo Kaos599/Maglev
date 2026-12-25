@@ -5,7 +5,7 @@ import { useLinkParams } from '../utils/useLinkParams';
 import { consumeTrustedShare, maglevEngine, sanitizeFileName, type SignInMode, type SignInUse } from 'maglev-engine';
 import { useTheme } from '../context/ThemeContext';
 import { findFinishedSpotlight, spotlightPage } from '../utils/alreadyDownloaded';
-import { useEngineActions, useEngineState, useEngineTelemetry } from '../context/EngineContext';
+import { useEngineActions, useEngineFact, useEngineState, type EngineTelemetryValue } from '../context/EngineContext';
 import { useSettings } from '../context/SettingsContext';
 import { ThemeColors, alpha, radius, spacing, type } from '../constants/theme';
 import { haptic } from '../constants/haptics';
@@ -115,11 +115,18 @@ export default function DownloadOptionsScreen() {
   );
 }
 
-/** Subscribe only this notice to transfer updates while a public Spotlight clip is open. */
+/** The copy of a public Spotlight clip already on the phone. Draws when there is one, not on every tick. */
 function SpotlightNotice({ url, page, sound }: { url: string; page: string; sound: boolean }) {
-  const { downloads } = useEngineTelemetry();
-  const saved = findFinishedSpotlight(url, page, downloads, sound);
-  return saved ? <Banner tone="info" title={notices.addDownload.alreadyDownloaded} body={saved.name} /> : null;
+  const saved = useEngineFact(
+    useCallback(
+      ({ downloads }: EngineTelemetryValue) => {
+        const copy = findFinishedSpotlight(url, page, downloads, sound);
+        return copy ? JSON.stringify(copy.name) : '';
+      },
+      [url, page, sound],
+    ),
+  );
+  return saved ? <Banner tone="info" title={notices.addDownload.alreadyDownloaded} body={JSON.parse(saved)} /> : null;
 }
 
 function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fresh, privateOpen, foundOn }: { url: string; holder: string | null; since: number | null; handoff: boolean; ticketSite: { current: string | null }; account: SignInMode | null; fresh: boolean; privateOpen: boolean; foundOn?: string }) {

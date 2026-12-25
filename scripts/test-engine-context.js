@@ -256,6 +256,15 @@ const SCREENS = {
     await app.run(() => app.find('PressableScale', (p) => /^notes\.txt/.test(p.accessibilityLabel)).onPress());
     const drawnRows = boxes.drawn.filter((name) => /^Include/.test(name));
     check('ticking one file draws that row only', drawnRows.length === 1 && /notes/.test(drawnRows[0]), drawnRows.join(', '));
+    // A row scrolled into view later is drawn by the list alone, with nothing else drawing the screen.
+    const now = Date.now;
+    const { data, renderItem } = app.find('FlatList');
+    const slides = () => renderItem({ item: data[0], index: 0 }).props.arrivalIndex;
+    const early = slides();
+    Date.now = () => now() + 2000;
+    const later = slides();
+    Date.now = now;
+    check('rows slide in as the files arrive, one scrolled to later does not', early === 0 && later === undefined);
     await app.tick({ downloads: [link('one', { size: 9 * GB })] });
     check('another download that takes the room turns Start off', start().disabled === true && /Biggest first/i.test(app.text));
     await app.tick({ downloads: [] });

@@ -5,7 +5,7 @@ import { maglevEngine } from 'maglev-engine';
 import { useTheme } from '../context/ThemeContext';
 import { useSettings } from '../context/SettingsContext';
 import { effectiveDefault } from '../utils/debridAdd';
-import { useMaglevEngine } from '../context/EngineContext';
+import { useEngineActions, useEngineFact, useEngineState, type EngineTelemetryValue } from '../context/EngineContext';
 import { ThemeColors, spacing, touch, type } from '../constants/theme';
 import { haptic } from '../constants/haptics';
 import { PLAYLIST_COPY, empty, linkBatchCopy as C, mobileDataCountLine, notices } from '../constants/copy';
@@ -96,7 +96,8 @@ export default function AddLinksScreen() {
   const router = useRouter();
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const { telemetry, downloads, onMeteredNetwork, restartEngine, defaultStoragePath, storageStatus } = useMaglevEngine();
+  const { restartEngine } = useEngineActions();
+  const { onMeteredNetwork } = useEngineState();
   const [prefs] = useBrowserPrefs();
   const { settings } = useSettings();
   // A download service is a privacy choice made for magnets: this list never sends one to peers behind it. The
@@ -153,10 +154,14 @@ export default function AddLinksScreen() {
     else router.dismissTo('/');
   }, [router]);
 
-  const haveKeys = useMemo(
-    () => matchTransfers(links ?? [], telemetry.torrents.map((t) => t.id), downloads),
-    [links, telemetry.torrents, downloads],
+  // The links already in Transfers, as text: the list draws when one comes or goes, not on every tick of a download.
+  const have = useEngineFact(
+    useCallback(
+      ({ telemetry, downloads }: EngineTelemetryValue) => JSON.stringify([...matchTransfers(links ?? [], telemetry.torrents.map((t) => t.id), downloads)]),
+      [links],
+    ),
   );
+  const haveKeys = useMemo(() => new Set(JSON.parse(have) as string[]), [have]);
   const rows: Row[] = useMemo(
     () =>
       (links ?? []).map((link) => {
