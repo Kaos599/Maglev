@@ -4622,3 +4622,71 @@ fn a_torrent_waits_for_the_access_to_its_folder() {
     drop(shared);
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// Runs ticks until the row says what `f` waits for.
+fn until_row(engine: &Arc<MaglevEngine>, id: &str, what: &str, f: impl Fn(&serde_json::Value) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let list = engine.list().unwrap();
+        let row = list["torrents"].as_array().unwrap().iter().find(|r| r["id"] == id).cloned().unwrap_or_default();
+        if f(&row) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "{what}: {row}");
+        let _ = engine.run(OP_TIMEOUT, engine.tick());
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+// Sent straight to a folder that Android keeps closed, a new torrent is taken in and waits. It does not fail.
+#[test]
+fn a_new_torrent_for_a_closed_folder_waits_for_the_access() {
+    let (engine, base) = debrid_test_engine("access-new");
+    engine.set_transfers_allowed(true, STARTUP_HOLD).unwrap();
+    let dl = base.join("closed");
+    std::fs::create_dir_all(&dl).unwrap();
+    let shared = crate::folder_access::tests::Shared::new(&dl);
+    if shared.close() {
+        let file = base.join("s.torrent");
+        std::fs::write(&file, three_file_torrent(&std::array::from_fn(|n| vec![n as u8 + 1; 16_384]))).unwrap();
+        let opts = serde_json::json!({ "output_folder": dl.to_string_lossy(), "sort": false }).to_string();
+        let id = engine.add_torrent(&file.to_string_lossy(), &opts).unwrap().id;
+        until_row(&engine, &id, "waits", |r| r["error"]["code"] == "ALL_FILES_ACCESS_OFF" && r["state"] != "ERROR");
+        assert!(std::fs::read_dir(&dl).unwrap().next().is_none());
+        shared.open();
+        engine.set_health(&id, "").unwrap();
+        until_row(&engine, &id, "goes on", |r| r["health"].is_null() && r["error"].is_null() && dl.join("Show").is_dir());
+    }
+    engine.shutdown().unwrap();
+    drop(shared);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// The scan, Remove with files, Delete files and Save .torrent in a closed folder: each is an answer, and nothing is lost.
+#[test]
+fn a_closed_folder_answers_the_scan_and_every_delete() {
+    let (engine, base, id, h) = finished_torrent("access-calls");
+    let folder = h.output_folder().to_path_buf();
+    let shared = crate::folder_access::tests::Shared::new(&folder);
+    std::fs::remove_file(folder.join("b.bin")).unwrap();
+    if shared.close() {
+        let code = |r: Result<(), EngineError>| r.unwrap_err().code;
+        assert_eq!(code(engine.remove_files(&id, "[0]").map(|_| ())), ErrorCode::AllFilesAccessOff);
+        assert!(h.only_files().is_none_or(|o| o.contains(&0)), "a file that stays keeps its tick");
+        assert_eq!(code(engine.export_torrent(&id, &folder.join("x.torrent").to_string_lossy()).map(|_| ())), ErrorCode::AllFilesAccessOff);
+        assert_eq!(code(engine.delete(&id, true)), ErrorCode::AllFilesAccessOff);
+        assert!(folder.join("a.bin").exists() && engine.meta.lock().contains(&id), "still there to be removed later");
+        engine.scan_file_health_now().unwrap();
+        until_row(&engine, &id, "waits", |r| r["health"] == HEALTH_STORAGE_UNAVAILABLE && r["error"]["code"] == "ALL_FILES_ACCESS_OFF");
+        shared.open();
+        // Only now can a file be told to be gone.
+        engine.set_health(&id, "").unwrap();
+        until_row(&engine, &id, "missing", |r| r["health"] == HEALTH_FILES_MISSING);
+        drop(h);
+        engine.delete(&id, true).unwrap();
+        assert!(!folder.join("a.bin").exists());
+    }
+    engine.shutdown().unwrap();
+    drop(shared);
+    let _ = std::fs::remove_dir_all(&base);
+}

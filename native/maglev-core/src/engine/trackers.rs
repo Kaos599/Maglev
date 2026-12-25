@@ -319,6 +319,10 @@ impl MaglevEngine {
             warn!("could not write the .torrent file: {e}");
             let (code, message) = classify_runtime_error(&e.to_string());
             match code {
+                ErrorCode::Permission if dest.parent().is_some_and(crate::folder_access::must_wait) => EngineError::new(
+                    ErrorCode::AllFilesAccessOff,
+                    "Maglev needs access to your files to save here. Allow it, then try again.",
+                ),
                 ErrorCode::DiskFull | ErrorCode::Permission => EngineError::new(code, message),
                 _ => EngineError::internal("Couldn't save the .torrent file. Try again."),
             }

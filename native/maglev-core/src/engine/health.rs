@@ -209,6 +209,28 @@ impl MaglevEngine {
         written
     }
 
+    /// Holds a torrent for the access to its folder, under the same conditions as a verdict of the scan.
+    async fn hold_for_access_if_current(&self, id: &str, judged: &Handle20) -> bool {
+        let mut held = false;
+        {
+            let _tick = self.tick_lock.lock().await;
+            if !self.find(judged.info_hash()).is_some_and(|cur| Arc::ptr_eq(&cur, judged)) {
+                return false;
+            }
+            self.meta.lock().update(id, |m| {
+                if scan_owns(m.health.as_deref()) {
+                    hold_for_access(m);
+                    held = true;
+                }
+            });
+        }
+        if held {
+            self.save_meta();
+            self.tick_soon().await;
+        }
+        held
+    }
+
     /// The files found gone at engine start, while the torrent still waits for the user's choice.
     pub(super) fn lost_files(&self, id: &str) -> Vec<u32> {
         self.meta
@@ -255,6 +277,12 @@ impl MaglevEngine {
         let Some((probes, states)) = self.judge_files(id, h, &stats) else {
             return false;
         };
+        let found = rollup(&states);
+        // Without the access a file can look gone that is still there, and no new one can be made. That is no reason to
+        // give up its bytes, so the torrent waits and is looked at again once the folder opens.
+        if found == Some(HEALTH_FILES_MISSING) && crate::folder_access::must_wait_lately(h.output_folder()) {
+            return self.hold_for_access_if_current(id, h).await;
+        }
         for p in probes
             .iter()
             .filter(|p| p.included && !p.padding && p.on_disk == OnDisk::Absent)
@@ -263,7 +291,6 @@ impl MaglevEngine {
                 warn!("could not close the handle of file {}: {e:#}", p.index);
             }
         }
-        let found = rollup(&states);
         let missing: Vec<u32> = states
             .iter()
             .filter(|(_, s)| *s == FileState::Missing)

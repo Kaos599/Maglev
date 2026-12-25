@@ -11,6 +11,36 @@ fn longer_saved_file_error() -> EngineError {
     )
 }
 
+fn delete_needs_access() -> EngineError {
+    EngineError::new(ErrorCode::AllFilesAccessOff, "Maglev needs access to your files to delete these. Allow it, then try again.")
+}
+
+/// Android can refuse to delete too while it keeps a folder closed. Tried while the torrent is still in the list, because
+/// one that is gone from it could not be asked to delete its files again. An open folder is left to the removal itself.
+/// `only`: the files to delete, all of them without it.
+fn delete_from_closed_folder(h: &Handle20, only: Option<&HashSet<usize>>) -> Result<(), EngineError> {
+    let folder = h.output_folder().to_path_buf();
+    if !crate::folder_access::must_wait(&folder) {
+        return Ok(());
+    }
+    let files: Vec<PathBuf> = h
+        .with_metadata(|m| {
+            m.file_infos
+                .iter()
+                .enumerate()
+                .filter(|(i, f)| !f.attrs.padding && only.is_none_or(|o| o.contains(i)))
+                .map(|(_, f)| folder.join(&f.relative_filename))
+                .collect()
+        })
+        .unwrap_or_default();
+    for file in files {
+        if std::fs::remove_file(&file).is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied) {
+            return Err(delete_needs_access());
+        }
+    }
+    Ok(())
+}
+
 fn membership_busy() -> EngineError {
     EngineError::new(ErrorCode::Unsupported, "This torrent is changing. Try again in a moment.")
 }
@@ -770,6 +800,11 @@ impl MaglevEngine {
                 .map_err(|_| EngineError::internal("Couldn’t remove this torrent. Try again."))?;
         }
         let had_handle = !deferred && self.find(hash).is_some();
+        if delete_files {
+            if let Some(h) = self.find(hash) {
+                delete_from_closed_folder(&h, None)?;
+            }
+        }
         if had_handle {
             self.run(DELETE_TIMEOUT, async {
                 self.session
@@ -1002,6 +1037,10 @@ impl MaglevEngine {
                 "Wait until the torrent has been checked, then remove files",
             )
         };
+        // A refusal in the middle would leave the file on the phone and its box unticked.
+        if matches!(h.stats().state, TorrentStatsState::Live | TorrentStatsState::Paused) {
+            delete_from_closed_folder(&h, Some(&remove))?;
+        }
         let freed = self.run(DELETE_TIMEOUT, async {
             let _tick = self.tick_lock.lock().await;
             // The state may have changed while this call waited for the lock.
