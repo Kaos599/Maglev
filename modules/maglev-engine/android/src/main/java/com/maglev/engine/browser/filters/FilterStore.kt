@@ -1408,7 +1408,8 @@ object FilterStore {
             Log.w(TAG, "${list.id}: refused, $rules rules is under half of the ${old?.rules} in use")
             return Checked.Refused
         }
-        if (verdict == ListChange.Verdict.OVER_CAP || verdict == ListChange.Verdict.SHRUNK) {
+        val back = verdict == ListChange.Verdict.OVER_CAP && old != null && rules > old.rules && wholeAgain(c, list, file)
+        if (!back && (verdict == ListChange.Verdict.OVER_CAP || verdict == ListChange.Verdict.SHRUNK)) {
             val why = if (verdict == ListChange.Verdict.SHRUNK) "half or more of its rules gone" else "over the change cap of ${"%.0f".format(ListChange.cap(ageDays) * 100)}%"
             Log.w(TAG, "${list.id}: ${added} rules added and ${removed} removed, $why")
             logDiffSample(list.id, file, oldFile)
@@ -1425,6 +1426,19 @@ object FilterStore {
         }
         saveHold(prefs, list.id, null)
         return Checked.Ok(rules, bad)
+    }
+
+    /** [file] is about the text the APK carries: a fast-tier list that was cut short is whole again ([ListChange.wholeAgain]). */
+    private fun wholeAgain(c: Context, list: FilterList, file: File): Boolean {
+        if (!list.fastRefresh || !list.bundled) return false
+        val apk = File("${file.path}.apk")
+        try {
+            val m = copyAsset(c, list.id, apk) ?: return false
+            val r = JSONObject(NativeCore.nativeFiltersInspect(file.path, list.format, apk.path))
+            return r.optBoolean("ok") && ListChange.wholeAgain(r.optInt("rules"), r.optInt("added"), r.optInt("removed"), m.rules)
+        } finally {
+            apk.delete()
+        }
     }
 
     private fun readHold(p: SharedPreferences, id: String): ListChange.Hold? {

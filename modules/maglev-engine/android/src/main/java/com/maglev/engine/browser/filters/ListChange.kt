@@ -29,6 +29,13 @@ internal object ListChange {
     /** The copy in use. [fromApk]: it came with the APK, so it is as old as the build. */
     class Copy(val rules: Int, val fromApk: Boolean, val ageDays: Long)
 
+    /**
+     * Whether a fast-tier list is about the APK's copy again, after a short one was taken: [added] and [removed] compare
+     * it with that copy. The APK's age gives no allowance here, or on an old install any text would pass.
+     */
+    fun wholeAgain(rules: Int, added: Int, removed: Int, apkRules: Int): Boolean =
+        judge(fast = true, rules = rules, added = added, removed = removed, old = Copy(apkRules, fromApk = false, ageDays = 0)) == Verdict.FITS
+
     /** A change being held: what is wrong with it, and since when the host has served one like it. */
     class Hold(val verdict: Verdict, val since: Long)
 
