@@ -58,6 +58,7 @@ object PermissionHelper {
             "notifications" to notifications(context),
             "batteryUnrestricted" to (pm?.isIgnoringBatteryOptimizations(context.packageName) == true),
             "legacyStorage" to legacyStorage(context),
+            "allFiles" to com.maglev.engine.storage.AllFilesAccess.state(context),
             "liveUpdates" to liveUpdates(context),
             // What a failed video download needs to reach you: notifications on and the Problems channel not blocked.
             "videoAlerts" to (if (com.maglev.engine.videosites.VideoNotices.canPost(context)) "granted" else "denied"),

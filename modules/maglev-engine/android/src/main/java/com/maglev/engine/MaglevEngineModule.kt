@@ -1661,6 +1661,7 @@ class MaglevEngineModule : Module() {
      * grant made in system settings is covered too. The last answer is remembered, so a change is acted on once.
      */
     private fun legacyAccessMayHaveChanged(c: Context, status: Map<String, Any?>) {
+        allFilesMayHaveChanged(c, status["allFiles"] as? String)
         val now = status["legacyStorage"] as? String ?: return
         val before = lastLegacyAccess.getAndSet(now)
         if (before == null || before == now) return
@@ -1671,6 +1672,23 @@ class MaglevEngineModule : Module() {
     }
 
     private val lastLegacyAccess = java.util.concurrent.atomic.AtomicReference<String?>(null)
+
+    /**
+     * All files access is given on Android's own page, also while Maglev is closed, so the first read after a start
+     * counts as a change too.
+     */
+    private fun allFilesMayHaveChanged(c: Context, now: String?) {
+        if (now == null || lastAllFiles.getAndSet(now) == now) return
+        if (now != com.maglev.engine.storage.AllFilesAccess.ON) return
+        EngineHost.scope.launch {
+            if (StorageManager.adoptAllFilesAccess(c)) {
+                com.maglev.engine.storage.GalleryHide.apply(c)
+                EngineHost.emitStorageStatus(probeTypes = true)
+            }
+        }
+    }
+
+    private val lastAllFiles = java.util.concurrent.atomic.AtomicReference<String?>(null)
 
     private fun startFolderPicker(promise: Promise, saveAsDefault: Boolean, initialPath: String? = null) {
         if (pendingPick != null) {
@@ -1718,7 +1736,8 @@ class MaglevEngineModule : Module() {
             val persisted = SafStorageManager.takePersistablePermission(c, tree) &&
                 runCatching { SafStorageManager.hasPersistedPermission(c, tree) }.getOrDefault(false)
             val path = SafStorageManager.treeToPosixPath(tree)
-            val direct = path != null && StorageManager.probeWritable(File(path))
+            // Asked afresh: the access may have been given since this folder was last tried.
+            val direct = path != null && StorageManager.probeNow(File(path))
             // A temporary grant can disappear before the staged file is ready to copy.
             if (saves && !direct && !persisted) {
                 promise.resolve(mapOf("cancelled" to true, "permissionPersisted" to false))

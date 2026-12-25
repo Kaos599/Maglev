@@ -101,6 +101,9 @@ object StorageManager {
         return probeNow(dir)
     }
 
+    /** Answers from before the access to files changed no longer count. */
+    private fun forgetProbes() = probeCache.clear()
+
     /** [probeWritable] without the cached answer. */
     fun probeNow(dir: File): Boolean =
         probeUncached(dir).also { probeCache[dir.absolutePath] = it to android.os.SystemClock.elapsedRealtime() }
@@ -150,6 +153,28 @@ object StorageManager {
         prefs(context).edit()
             .putString(KEY_URI, uri).putString(KEY_PATH, path).putString(KEY_MODE, mode).putString(KEY_NAME, name)
             .apply()
+    }
+
+    /**
+     * With access to all files, the picked folder is written directly from now on. Only new downloads follow: one that is
+     * already staged keeps its own folder and is still copied through the tree, which stays the same. True when it changed.
+     */
+    fun adoptAllFilesAccess(context: Context): Boolean {
+        forgetProbes()
+        val p = prefs(context)
+        val uri = p.getString(KEY_URI, null) ?: return false
+        if (p.getString(KEY_MODE, null) != "staging") return false
+        val path = SafStorageManager.treeToPosixPath(android.net.Uri.parse(uri))
+        if (!AllFilesAccess.writesDirectly(path, AllFilesAccess.granted()) { probeNow(File(it)) }) return false
+        var changed = false
+        destinationStatus.change {
+            // Another folder may have been picked while the file was tried.
+            if (p.getString(KEY_URI, null) == uri) {
+                p.edit().putString(KEY_PATH, path).putString(KEY_MODE, "direct").apply()
+                changed = true
+            }
+        }
+        return changed
     }
 
     fun clearCustomFolder(context: Context) = destinationStatus.change {

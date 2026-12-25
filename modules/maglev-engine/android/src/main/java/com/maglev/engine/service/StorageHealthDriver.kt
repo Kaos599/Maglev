@@ -186,7 +186,7 @@ object StorageHealthDriver {
     }
 
     /**
-     * True when the volume that holds [folder] is mounted and the folder is there. A removed card's path belongs
+     * True when the volume that holds [folder] is mounted, the folder is there and Android lets Maglev write in it. A removed card's path belongs
      * to no volume, so Android reports it as unknown; an unknown volume counts only when the folder exists.
      */
     fun folderMounted(folder: String): Boolean = try {
@@ -195,7 +195,7 @@ object StorageHealthDriver {
             Environment.MEDIA_MOUNTED, Environment.MEDIA_MOUNTED_READ_ONLY -> f.isDirectory
             Environment.MEDIA_UNKNOWN -> f.isDirectory
             else -> false
-        }
+        } && com.maglev.engine.storage.AllFilesAccess.reachable(folder)
     } catch (_: Exception) {
         false
     }
