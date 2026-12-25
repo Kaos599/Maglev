@@ -20,7 +20,7 @@ internal object ListChange {
         FITS,
         /** A bigger change than the copy's age explains: held back. */
         OVER_CAP,
-        /** A fast-tier list that lost half its rules or more: held back like a change over the cap. */
+        /** A fast-tier list that lost half its rules or more, a quarter against the APK's copy: held back like a change over the cap. */
         SHRUNK,
         /** Any other list under half the copy in use: refused. */
         REFUSED,
@@ -62,6 +62,9 @@ internal object ListChange {
         // One short answer must not take most of the quick fixes away, the copy from the APK included. Its makers may
         // still empty the list one day (its fixes move into their main list), so it is held, not refused for good.
         if (fast && rules * 2 <= old.rules) return Verdict.SHRUNK
+        // The APK's copy has no cap below, so a first update could lose nearly half and pass. On an older build the whole
+        // list may no longer be close to that copy ([wholeAgain]), and would then be kept out for three days itself.
+        if (fast && old.fromApk && rules * 4 < old.rules * 3) return Verdict.SHRUNK
         if (!fast && rules * 2 < old.rules) return Verdict.REFUSED
         // A text from the APK is as old as the build, and lists change every day: its first update is whatever the
         // list became since, so the cap doesn't apply to it.

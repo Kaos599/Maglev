@@ -1487,7 +1487,7 @@ object FilterStore {
         }
         val back = verdict == ListChange.Verdict.OVER_CAP && old != null && rules > old.rules && wholeAgain(c, list, file)
         if (!back && (verdict == ListChange.Verdict.OVER_CAP || verdict == ListChange.Verdict.SHRUNK)) {
-            val why = if (verdict == ListChange.Verdict.SHRUNK) "half or more of its rules gone" else "over the change cap of ${"%.0f".format(ListChange.cap(ageDays) * 100)}%"
+            val why = if (verdict == ListChange.Verdict.SHRUNK) "too many of its rules gone" else "over the change cap of ${"%.0f".format(ListChange.cap(ageDays) * 100)}%"
             Log.w(TAG, "${list.id}: ${added} rules added and ${removed} removed, $why")
             logDiffSample(list.id, file, oldFile)
             // A copy from jsDelivr's pinned commit is only a fallback for the list's own host, so it never passes the cap
