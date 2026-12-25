@@ -45,17 +45,38 @@ export function restAfter(res: { status: number; headers: { get(name: string): s
   return ms > 0 ? Math.min(ms, REST_MAX_MS) : REST_MS;
 }
 
-/** The servers that asked for a break, by host, until it is over. */
+/** After this many refusals in a row a server is not asked for sizes any more. */
+const REFUSALS_MAX = 3;
+
+/**
+ * The servers that asked for a break, by host, until it is over. Each break is twice as long as the server asked for
+ * after the one before, and a server that only ever refuses is given up: its sizes stay unknown until `forget`.
+ */
 export function createHostRests(now: () => number = Date.now) {
-  const until = new Map<string, number>();
+  const hosts = new Map<string, { until: number; refusals: number }>();
+  const gaveUp = (url: string): boolean => (hosts.get(hostOf(url))?.refusals ?? 0) >= REFUSALS_MAX;
   return {
     rest(url: string, ms: number): void {
       const host = hostOf(url);
-      until.set(host, Math.max(until.get(host) ?? 0, now() + ms));
+      const was = hosts.get(host) ?? { until: 0, refusals: 0 };
+      // Requests that ran side by side are refused together: that is one refusal.
+      const refusals = Math.max(1, now() >= was.until ? was.refusals + 1 : was.refusals);
+      const wait = Math.max(ms, Math.min(ms * 2 ** (refusals - 1), REST_MAX_MS));
+      hosts.set(host, { until: Math.max(was.until, now() + wait), refusals });
     },
-    /** Milliseconds left of the break, 0 when there is none. */
+    /** The server told a size: it is not one that only refuses. A break it asked for goes on. */
+    answered(url: string): void {
+      const host = hosts.get(hostOf(url));
+      if (host) host.refusals = 0;
+    },
+    gaveUp,
+    /** Milliseconds left of the break, 0 when there is none or the server is not asked again anyway. */
     left(url: string): number {
-      return Math.max(0, (until.get(hostOf(url)) ?? 0) - now());
+      return gaveUp(url) ? 0 : Math.max(0, (hosts.get(hostOf(url))?.until ?? 0) - now());
+    },
+    /** Every server may be asked again, after the break it asked for last. */
+    forget(): void {
+      for (const host of hosts.values()) host.refusals = 0;
     },
   };
 }

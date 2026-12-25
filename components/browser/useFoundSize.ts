@@ -38,10 +38,10 @@ const missing = (item: FoundItem): boolean => askable(item) && prober.peek(sizeK
 
 /**
  * True when there is nothing to wait for now: the size is known, was asked for without an answer, can't be asked, or its
- * server asked for a break.
+ * server asked for a break or only ever refuses.
  */
 export function sizeSettled(item: FoundItem): boolean {
-  return !missing(item) || rests.left(item.url) > 0;
+  return !missing(item) || rests.gaveUp(item.url) || rests.left(item.url) > 0;
 }
 
 /** How long until a size that is still missing may be asked for, because its server asked for a break. Mostly 0. */
@@ -49,8 +49,11 @@ export function restLeft(item: FoundItem): number {
   return missing(item) ? rests.left(item.url) : 0;
 }
 
-/** "Scan again": asks again for the files whose size nobody would tell. */
-export const forgetUnknownSizes = (): void => prober.forgetUnknown();
+/** "Scan again": asks again for the files whose size nobody would tell, also at servers that only refused. */
+export const forgetUnknownSizes = (): void => {
+  rests.forget();
+  prober.forgetUnknown();
+};
 /** The end of private browsing: forgets every address. */
 export const clearFoundSizes = (): void => {
   prober.clear();
@@ -59,13 +62,14 @@ export const clearFoundSizes = (): void => {
 
 /**
  * Asks for a size once: a HEAD (or ranged GET) for a direct file, or the stream probe for HLS and DASH. Undefined when
- * the server asked for a break: see restLeft.
+ * the server asked for a break: see restLeft. Unknown, without a request, when it only ever refuses.
  */
 export function lookUpSize(item: FoundItem, userAgent: string, probeStream: ProbeStream, wanted: () => boolean): Promise<FoundSize | undefined> {
   const resting = rests;
   return prober.run<FoundSize | undefined>(
     sizeKey(item),
     async () => {
+      if (resting.gaveUp(item.url)) return UNKNOWN;
       const headers = await downloadHeaders({ url: item.url, pageUrl: item.pageUrl, referer: item.referer, noReferer: item.noReferer, userAgent: item.userAgent || userAgent });
       if (item.stream) {
         const res = await probeStream(item.url, { headers });
@@ -77,8 +81,9 @@ export function lookUpSize(item: FoundItem, userAgent: string, probeStream: Prob
       const info = await fetchFileInfo(item.url, plain as Record<string, string>);
       if (info.restMs) {
         resting.rest(item.url, info.restMs);
-        return undefined;
+        return resting.gaveUp(item.url) ? UNKNOWN : undefined;
       }
+      if (info.size !== null || info.page) resting.answered(item.url);
       return { size: info.size, estimate: false, height: null, page: info.page };
     },
     () => resting.left(item.url) === 0 && wanted(),

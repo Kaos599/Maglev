@@ -1478,8 +1478,8 @@ async function main() {
     const ts = require('typescript');
     const js = ts.transpileModule(read('components/browser/useFoundSize.ts'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
     const asks = [];
-    let clock = 0, busy = true;
-    const net = async (url, init) => { asks.push(init.method + ' ' + url); return busy && url.includes('busy.test') ? resp(429, { 'retry-after': '30' }) : resp(200, { 'content-length': '500' }); };
+    let clock = 0, busy = true, after = '30', refuses = () => busy;
+    const net = async (url, init) => { asks.push(init.method + ' ' + url); return url.includes('busy.test') && refuses() ? resp(429, { 'retry-after': after }) : resp(200, { 'content-length': '500' }); };
     const modules = {
       react: {},
       '../../utils/videoSites': { isVideoSiteUrl: () => false, isEmbeddedVideoPage: () => false },
@@ -1506,6 +1506,41 @@ async function main() {
     await look(file('d', 'busy.test'));
     lib.clearFoundSizes();
     check('the end of private browsing forgets which server that was', lib.restLeft(file('e', 'busy.test')) === 0);
+
+    // A server that answers 429 with Retry-After: 1 every time. The open list waits each break out and asks again.
+    asks.length = 0;
+    clock = 0;
+    after = '1';
+    const files = ['g', 'h', 'i', 'j', 'k'].map((id) => file(id, 'busy.test'));
+    const rounds = async () => {
+      const at = [];
+      for (let n = 0; n < 50; n++) {
+        const before = asks.length;
+        await Promise.all(files.map(look));
+        if (asks.length > before) at.push(clock);
+        const waits = files.map(lib.restLeft).filter((ms) => ms > 0);
+        if (!waits.length) break;
+        clock += Math.min(...waits);
+      }
+      return at;
+    };
+    const at = await rounds();
+    check('a server that always refuses is asked three times, with a longer break each time', at.join() === '0,1000,3000', at.join());
+    check('files refused together count as one refusal', asks.length <= 3 * s.PROBE_CONCURRENCY, asks.length);
+    check('its sizes are unknown from then on, and nobody waits', files.every((i) => lib.sizeSettled(i) && lib.restLeft(i) === 0) && (await look(files[4]))?.size === null);
+    clock += 3_600_000;
+    const asked = asks.length;
+    const late = file('m', 'busy.test');
+    check('also for a file found later', (await look(late))?.size === null && lib.sizeSettled(late) && asks.length === asked);
+    lib.forgetUnknownSizes();
+    check('Scan again asks afresh', (await rounds()).length === 3 && asks.length > asked);
+    lib.forgetUnknownSizes();
+    check('but not before the break that server asked for last is over', lib.restLeft(files[0]) === 4000, lib.restLeft(files[0]));
+    // One that answers between its refusals is not given up: every round brings sizes.
+    clock += 4000;
+    let turn = 0;
+    refuses = () => ++turn % 2 === 0;
+    check('a server that answers now and then is asked until every size is there', (await rounds()).length > 0 && files.every((i) => lib.knownSizeOf(i) === 500), files.map(lib.knownSizeOf).join());
   }
 
   console.log('stream estimate');
