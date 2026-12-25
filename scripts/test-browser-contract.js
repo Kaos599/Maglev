@@ -358,7 +358,7 @@ check('page scan bridge exposes exactly one method and validates input', () => {
   // A failed phone check must be readable: pull request builds log each step of a page-built file, whether the hook and
   // bridge are in the page after a load, and the page's own script errors. The released app writes none of it.
   assert(/fun trace\(line: String\)/.test(jobs) && jobs.includes('blob reported by the page') && jobs.includes('blob refused: '), 'each step of a page-built file is traced');
-  assert(/override fun trace\(line: String\) \{\s*if \(prBuild\) Log\.i\(FILE_TAG, line\)/.test(view), 'tracing is for pull request builds only');
+  assert(/override fun trace\(line: String\) \{\s*if \(prBuild && !fromPrivate\(\)\) Log\.i\(FILE_TAG, line\)/.test(view), 'tracing is for pull request builds only, and never of a private page');
   assert(/onConsoleMessage[\s\S]{0,160}if \(prBuild &&/.test(view) && view.includes('traceFileHook(view)'), 'page errors and the hook check are logged in pull request builds only');
 });
 
