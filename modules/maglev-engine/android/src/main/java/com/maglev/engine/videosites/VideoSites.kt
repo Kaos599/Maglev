@@ -1629,12 +1629,30 @@ object VideoSites {
         "has_drm", "dynamic_range", "manifest_url",
     )
 
+    /**
+     * What one item of yt-dlp's answer can be saved from: its `formats`, or a list of one when the site gave a single
+     * address. yt-dlp then lists no `formats` and the file's own fields (address, extension, protocol, codecs, headers,
+     * cookies, lock) stand on the item itself. With a `formats` list the item's own address only repeats the format
+     * yt-dlp would have picked. An item of type `url` or `url_transparent` names another page, not a file, and a list
+     * holds items: neither has an address of its own.
+     */
+    private fun formatsOf(item: JSONObject?): JSONArray? {
+        if (item == null) return null
+        if (item.has("formats")) return item.optJSONArray("formats")
+        val type = if (item.isNull("_type")) "" else item.optString("_type", "")
+        if ((type.isNotEmpty() && type != "video") || item.has("entries")) return null
+        val url = if (item.isNull("url")) "" else item.optString("url", "")
+        return if (url.isBlank()) null else JSONArray().put(item)
+    }
+
+    private fun hasFormats(item: JSONObject?): Boolean = (formatsOf(item)?.length() ?: 0) > 0
+
     /** Reject a vanished slot or a photo slot that would make [trim] substitute another video. */
     fun requestedVideoMissing(raw: JSONObject, position: Int?): Boolean {
         if (position == null) return false
-        if (raw.has("formats")) return position != 1
+        if (raw.has("formats") || formatsOf(raw) != null) return position != 1
         val entries = raw.optJSONArray("entries") ?: return true
-        fun hasVideo(i: Int) = (entries.optJSONObject(i)?.optJSONArray("formats")?.length() ?: 0) > 0
+        fun hasVideo(i: Int) = hasFormats(entries.optJSONObject(i))
         if (position !in 1..entries.length()) return true
         if (hasVideo(position - 1)) return false
         return (0 until entries.length()).any { hasVideo(it) }
@@ -1652,19 +1670,19 @@ object VideoSites {
      * Keeps only what the app needs: title, thumbnail, duration, site, live state, the formats' addresses, codecs,
      * sizes and headers, and the subtitle languages (`{language: [ext]}`, no links: they expire, so subtitles are
      * fetched again at add time). A page with several videos gives its first one and says how many in `playlist_count`;
-     * with [position] (1-based) it gives the video at that place when there is one there. yt-dlp's per-format `cookies`
+     * with [position] (1-based) it gives the video at that place when there is one there. A single plain address becomes a
+     * list of one ([formatsOf]). yt-dlp's per-format `cookies`
      * never go into the answer; with [cookies] each kept format's field is put there by its link, for [ReadCookies].
      */
     fun trim(raw: JSONObject, position: Int? = null, cookies: MutableMap<String, String>? = null): JSONObject {
         val entries = raw.optJSONArray("entries")
         val picked = if (!raw.has("formats") && entries != null) {
             var found: JSONObject? = position?.let { entries.optJSONObject(it - 1) }
-                ?.takeIf { (it.optJSONArray("formats")?.length() ?: 0) > 0 }
+                ?.takeIf { hasFormats(it) }
             for (i in 0 until entries.length()) {
                 if (found != null) break
                 val entry = entries.optJSONObject(i) ?: continue
-                val fmts = entry.optJSONArray("formats")
-                if (fmts != null && fmts.length() > 0) {
+                if (hasFormats(entry)) {
                     found = entry
                     break
                 }
@@ -1700,12 +1718,12 @@ object VideoSites {
                 val videos = JSONArray()
                 for (i in 0 until entries.length()) {
                     val entry = entries.optJSONObject(i) ?: continue
-                    val hasFormats = (entry.optJSONArray("formats")?.length() ?: 0) > 0
+                    val savable = hasFormats(entry)
                     val d = entry.optDouble("duration", 0.0)
                     // imagesOf rejects a video's cover even when the site omitted its formats.
-                    if (!hasFormats && !(d > 0)) continue
+                    if (!savable && !(d > 0)) continue
                     val v = JSONObject().put("position", i + 1)
-                    if (!hasFormats) v.put("unavailable", true)
+                    if (!savable) v.put("unavailable", true)
                     if (!entry.isNull("id")) v.put("media_id", entry.optString("id"))
                     val thumb = if (entry.isNull("thumbnail")) "" else entry.optString("thumbnail", "")
                     if (thumb.startsWith("https://", ignoreCase = true)) v.put("thumbnail", thumb)
@@ -1716,13 +1734,13 @@ object VideoSites {
                 if (videos.length() > 0) out.put("video_items", videos)
             }
             // A post of photos only: the post is the title, and it is one page, not a playlist to pick from.
-            if ((src.optJSONArray("formats")?.length() ?: 0) == 0) {
+            if (!hasFormats(src)) {
                 if (raw.has("title") && !raw.isNull("title")) out.put("title", photoTitle(raw.optString("title", "")))
                 if (out.optString("_type") == "playlist") out.remove("_type")
             }
         }
         val formats = JSONArray()
-        val list = src.optJSONArray("formats")
+        val list = formatsOf(src)
         if (list != null) {
             for (i in 0 until list.length()) {
                 val f = list.optJSONObject(i) ?: continue
@@ -1768,7 +1786,7 @@ object VideoSites {
         val out = JSONArray()
         fun add(item: JSONObject, position: Int) {
             if (out.length() >= MAX_IMAGES) return
-            if ((item.optJSONArray("formats")?.length() ?: 0) > 0) return
+            if (hasFormats(item)) return
             // A video whose formats didn't come (a refused or partial read) still has a length: its cover is not a photo.
             if (item.optDouble("duration", 0.0) > 0) return
             val list = item.optJSONArray("thumbnails") ?: return

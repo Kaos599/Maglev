@@ -371,8 +371,19 @@ object VideoSiteInfo {
         val v = str(f, "vcodec")
         if (v == "none") return Kind.AUDIO
         if (str(f, "acodec") == "none" && !v.isNullOrEmpty()) return Kind.VIDEO
-        return Kind.SINGLE
+        return if (isUnmarkedSound(f)) Kind.AUDIO else Kind.SINGLE
     }
+
+    /** Extensions that only ever name a sound file. As `SOUND_EXT` in utils/videoSites.ts. */
+    private val SOUND_EXT = setOf("mp3", "m4a", "aac", "ogg", "oga", "opus", "flac", "wav")
+
+    /**
+     * A sound file the site didn't mark as one: a plain file (not a playlist) with a sound extension, no picture codec and
+     * no picture size. A file with any other extension is not guessed to be sound. As `isUnmarkedSound` in utils/videoSites.ts.
+     */
+    private fun isUnmarkedSound(f: JSONObject): Boolean =
+        str(f, "vcodec").isNullOrEmpty() && num(f, "width") == null && num(f, "height") == null && streamKindOf(f) == null &&
+            (str(f, "ext") ?: "").lowercase() in SOUND_EXT
 
     private fun quality(c: Cand): Double = num(c.f, "tbr") ?: num(c.f, "abr") ?: 0.0
 
@@ -501,7 +512,9 @@ object VideoSiteInfo {
             ac == "mp3" -> "mp3"
             ac == "flac" -> "flac"
             ac.startsWith("pcm") || ext == "wav" -> "wav"
-            ac.isEmpty() && ext == "m4a" -> "aac"
+            // QingTing names the extension as the codec.
+            (ac.isEmpty() || ac == "m4a") && ext == "m4a" -> "aac"
+            ac.isEmpty() && (ext == "mp3" || ext == "opus" || ext == "flac") -> ext
             else -> null
         }
     }
@@ -686,13 +699,13 @@ object VideoSiteInfo {
                 options += Option("audio-${str(c.f, "format_id") ?: c.index}", null, true, false, "m4a", streamSizeOf(c.f, duration), streamPart(c.f), null, false, streamKindOf(c.f))
             }
         }
-        // A page whose only sound is a plain MP3 file (Bandcamp) has no row yet, so no screen could save it: offer that
-        // file as it is (an MP3 plays as saved; Opus stays left out). Only when nothing else is offered, so no other site's list changes. As the same step in buildVideoSiteInfo.
+        // A page whose only sound is a plain MP3 file (Bandcamp), or a FLAC or WAV one, has no row yet, so no screen could
+        // save it: offer that file as it is (it plays as saved; Opus stays left out). Only when nothing else is offered, so no other site's list changes. As the same step in buildVideoSiteInfo.
         if (options.isEmpty()) {
-            val plainSounds = all.filter {
-                kindOf(it.f) == Kind.AUDIO && !(str(it.f, "format_id") ?: "").endsWith("-drc") && !it.f.optBoolean("has_drm", false) && audioCodecOf(it.f) == "mp3"
+            fun plainSounds(vararg codecs: String) = all.filter {
+                kindOf(it.f) == Kind.AUDIO && !(str(it.f, "format_id") ?: "").endsWith("-drc") && !it.f.optBoolean("has_drm", false) && audioCodecOf(it.f) in codecs
             }
-            best(plainSounds)?.let { c ->
+            (best(plainSounds("mp3")) ?: best(plainSounds("flac", "wav")))?.let { c ->
                 val est = sizeOf(c.f) ?: streamSizeOf(c.f, duration)
                 options += Option("audio-${str(c.f, "format_id") ?: c.index}", null, true, false, str(c.f, "ext")?.ifEmpty { null } ?: SOURCE_EXT.getValue(audioCodecOf(c.f)!!), est, part(c.f), null, est != null && isExactSize(c.f))
             }

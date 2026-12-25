@@ -156,6 +156,64 @@ class VideoSitesTest {
         assertFalse(f.has("fragments"))
     }
 
+    private val oneAddress = JSONObject(File("../../../scripts/fixtures/video-sites/one-address.json").readText())
+
+    /** JSON as maps and lists, so two objects compare by what they hold and not by the order of their keys. */
+    private fun plain(v: Any?): Any? = when (v) {
+        is JSONObject -> v.keys().asSequence().associateWith { plain(v.get(it)) }
+        is org.json.JSONArray -> (0 until v.length()).map { plain(v.get(it)) }
+        is Number -> v.toDouble()
+        else -> v
+    }
+
+    @Test fun oneAddressBecomesAListOfOne() {
+        for (site in oneAddress.keys()) {
+            val c = oneAddress.getJSONObject(site)
+            val out = VideoSites.trim(JSONObject(c.getJSONObject("raw").toString()))
+            assertEquals(site, plain(c.getJSONObject("read")), plain(out))
+            assertEquals(site, null, VideoSites.checkReadable(out))
+        }
+    }
+
+    @Test fun oneAddressInAListIsAVideoLikeAnyOther() {
+        val raw = oneAddress.getJSONObject("nekohacker").getJSONObject("raw")
+        assertEquals("1713", VideoSites.trim(raw, 2).getString("id"))
+        assertFalse(VideoSites.requestedVideoMissing(raw, 2))
+        assertTrue(VideoSites.requestedVideoMissing(raw, 3))
+        val single = oneAddress.getJSONObject("tmz").getJSONObject("raw")
+        assertFalse(VideoSites.requestedVideoMissing(single, 1))
+        assertTrue(VideoSites.requestedVideoMissing(single, 2))
+        // An entry with nothing to save is passed over for the first one with an address.
+        val gap = JSONObject("""{"_type":"playlist","entries":[{"id":"a","title":"A"},{"id":"b","title":"B","url":"https://a.test/b.mp3","ext":"mp3","protocol":"https"}]}""")
+        assertEquals("b", VideoSites.trim(gap).getString("id"))
+    }
+
+    @Test fun anAddressOfAnotherPageIsNoFile() {
+        for (type in listOf("url", "url_transparent")) {
+            val raw = JSONObject().put("_type", type).put("id", "1").put("title", "T").put("url", "https://other.test/watch/1")
+            assertEquals(type, 0, VideoSites.trim(raw).getJSONArray("formats").length())
+            val list = JSONObject().put("_type", "playlist").put("entries", org.json.JSONArray().put(raw))
+            assertEquals(type, 0, VideoSites.trim(list).getJSONArray("formats").length())
+        }
+        // With a formats list, even an empty one, the top address is not a file of its own.
+        assertEquals(0, VideoSites.trim(JSONObject("""{"url":"https://a.test/x.mp4","formats":[]}""")).getJSONArray("formats").length())
+        assertEquals(1, VideoSites.trim(JSONObject("""{"url":"https://a.test/x.mp4","formats":[{"format_id":"1","url":"https://a.test/1.mp4"}]}""")).getJSONArray("formats").length())
+    }
+
+    @Test fun oneAddressGetsTheSameChecksAsAList() {
+        fun one(extra: String) = JSONObject("""{"id":"1","title":"T","url":"https://a.test/1.mp3","ext":"mp3","protocol":"https"$extra}""")
+        assertEquals(VideoSites.LIVE, VideoSites.checkReadable(VideoSites.trim(one(""","is_live":true""")))?.code)
+        assertEquals(VideoSites.PROTECTED, VideoSites.checkReadable(VideoSites.trim(one(""","has_drm":true""")))?.code)
+        assertEquals(null, VideoSites.checkReadable(VideoSites.trim(one(""))))
+        val cookies = HashMap<String, String>()
+        val out = VideoSites.trim(one(""","cookies":"a=b; Domain=.a.test; Path=/","http_headers":{"Referer":"https://a.test/","Cookie":"secret=1"}"""), null, cookies)
+        assertEquals("a=b; Domain=.a.test; Path=/", cookies["https://a.test/1.mp3"])
+        val f = out.getJSONArray("formats").getJSONObject(0)
+        assertFalse(f.has("cookies") || out.has("cookies") || out.has("url"))
+        assertEquals("https://a.test/", f.getJSONObject("http_headers").getString("Referer"))
+        assertFalse(f.getJSONObject("http_headers").has("Cookie"))
+    }
+
     // A TikTok format as yt-dlp lists it (yt-dlp issue 9997): the link is signed for the page's `tt_chain_token`.
     private val tiktokLink = "https://v16-webapp-prime.tiktok.com/video/tos/a/o1/?mime_type=video_mp4&expire=1716376898&signature=s&tk=tt_chain_token"
     private val tiktokCookies = "ttwid=1%7Cq%7C1716355292%7C2a; Domain=.tiktok.com; Path=/; Expires=1747459292; " +

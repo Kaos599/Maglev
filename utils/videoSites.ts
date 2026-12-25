@@ -632,14 +632,26 @@ function isStream(f: RawFormat): boolean {
 
 type Kind = 'audio' | 'video' | 'single';
 
+/** Extensions that only ever name a sound file. Kotlin's `VideoSiteInfo.SOUND_EXT` is the same list. */
+const SOUND_EXT = /^(?:mp3|m4a|aac|ogg|oga|opus|flac|wav)$/i;
+
 /**
- * `vcodec: none` is audio only. A real video codec with `acodec: none` is video only. Anything else is one file with
- * sound (X reports neither codec; Instagram's plain files report a missing video codec and `acodec: none`).
+ * A sound file the site didn't mark as one: a plain file (not a playlist) with a sound extension, no picture codec and
+ * no picture size. A file with any other extension is not guessed to be sound.
+ */
+function isUnmarkedSound(f: RawFormat): boolean {
+  return !f.vcodec && num(f.width) === null && num(f.height) === null && streamKindOf(f) === null && SOUND_EXT.test(f.ext ?? '');
+}
+
+/**
+ * `vcodec: none` is audio only, and so is a sound file nobody marked (`isUnmarkedSound`). A real video codec with
+ * `acodec: none` is video only. Anything else is one file with sound (X reports neither codec; Instagram's plain files
+ * report a missing video codec and `acodec: none`).
  */
 function kindOf(f: RawFormat): Kind {
   if (f.vcodec === 'none') return 'audio';
   if (f.acodec === 'none' && typeof f.vcodec === 'string' && f.vcodec !== '') return 'video';
-  return 'single';
+  return isUnmarkedSound(f) ? 'audio' : 'single';
 }
 
 const quality = (c: Cand): number => num(c.fmt.tbr) ?? num(c.fmt.abr) ?? 0;
@@ -898,7 +910,9 @@ function audioCodecOf(f: RawFormat): AudioCodec | null {
   if (ac === 'mp3') return 'mp3';
   if (ac === 'flac') return 'flac';
   if (ac.startsWith('pcm') || ext === 'wav') return 'wav';
-  return ac === '' && ext === 'm4a' ? 'aac' : null;
+  // QingTing names the extension as the codec.
+  if ((ac === '' || ac === 'm4a') && ext === 'm4a') return 'aac';
+  return ac === '' && (ext === 'mp3' || ext === 'opus' || ext === 'flac') ? ext : null;
 }
 
 const SOURCE_EXT: Record<AudioCodec, string> = { opus: 'opus', aac: 'm4a', mp3: 'mp3', flac: 'flac', wav: 'wav' };
@@ -1343,10 +1357,12 @@ export function buildVideoSiteInfo(raw: unknown, pick: SoundPick = {}, support: 
     }
   }
 
-  // A page whose only sound is a plain MP3 file (Bandcamp) has no row yet, so no screen could save it: offer that
-  // file as it is (an MP3 plays as saved; Opus stays left out). Only when nothing else is offered, so no other site's list changes.
+  // A page whose only sound is a plain MP3 file (Bandcamp), or a FLAC or WAV one, has no row yet, so no screen could save
+  // it: offer that file as it is (it plays as saved; Opus stays left out). Only when nothing else is offered, so no other site's list changes.
   if (options.length === 0) {
-    const c = best(all.filter((x) => kindOf(x.fmt) === 'audio' && !/-drc$/.test(x.fmt.format_id ?? '') && x.fmt.has_drm !== true && audioCodecOf(x.fmt) === 'mp3'));
+    const plainSounds = (...codecs: AudioCodec[]) =>
+      all.filter((x) => kindOf(x.fmt) === 'audio' && !/-drc$/.test(x.fmt.format_id ?? '') && x.fmt.has_drm !== true && codecs.includes(audioCodecOf(x.fmt) as AudioCodec));
+    const c = best(plainSounds('mp3')) ?? best(plainSounds('flac', 'wav'));
     if (c) {
       const est = sizeOf(c.fmt) ?? streamSizeOf(c.fmt, duration);
       options.push({
