@@ -768,7 +768,7 @@ async fn a_key_that_may_name_another_file_never_swaps_the_file() {
     let d = opened(&dir);
     let id = d.add(&link("A"), LOSES[0].2).unwrap().id;
     wait_for(&d, &id, State::NeedsLink).await;
-    give(&d, &id, &link("B"), "whole").await;
+    assert_eq!(d.refresh_url(&id, &link("B"), "{}").await.unwrap_err().code, ErrorCode::AddAgain);
     assert_eq!(link_of(&d, &id), (link("A"), false));
     let d = reopened(d, &dir);
     for key in ["B", "A"] {
@@ -989,7 +989,7 @@ async fn no_link_you_gave_ends_the_wait_when_it_leads_to_another_file() {
         wait_for(&d, &id, State::NeedsLink).await;
         if !alone {
             // Nothing is known about the file, so nothing could show later that this is another one.
-            give(&d, &id, &link(other), tag).await;
+            assert_eq!(d.refresh_url(&id, &link(other), "{}").await.unwrap_err().code, ErrorCode::AddAgain, "{tag}");
             assert_eq!(link_of(&d, &id), (link(own), false), "{tag}");
         }
         knows_its_file(&d, &id);
@@ -1002,6 +1002,31 @@ async fn no_link_you_gave_ends_the_wait_when_it_leads_to_another_file() {
         answer(&d, &id, port, PASSWORD).await.unwrap();
         wait_for(&d, &id, State::Finished).await;
         assert_eq!(std::fs::read(dir.join("a.bin")).unwrap(), FILE, "{tag}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_new_link_that_nothing_can_prove_says_to_add_the_download_again() {
+    // Every new link of these sites differs in a value that can name the file.
+    for (tag, own, new) in [("add-times", "st=1&se=2&sig=A", "st=3&se=4&sig=B"), ("add-session", "session=A", "session=B"), ("add-sign", "id=1&sign=A", "id=1&sign=B")] {
+        let dir = tmpdir(tag);
+        let (port, _) = site(Duration::ZERO).await;
+        let link = |query: &str| format!("http://127.0.0.1:{port}/a.bin?{query}");
+        let d = opened(&dir);
+        let id = d.add(&link(own), r#"{"segments":1}"#).unwrap().id;
+        wait_for(&d, &id, State::NeedsLink).await;
+        let before = (shown(&d, &id), link_of(&d, &id));
+        assert_eq!(d.refresh_url(&id, &link(new), "{}").await.unwrap_err().code, ErrorCode::AddAgain, "{tag}");
+        // These are only the wrong link.
+        for other in [format!("{}&part=2", link(new)), format!("http://127.0.0.1:{port}/b.bin?{new}"), link("")] {
+            give(&d, &id, &other, tag).await;
+        }
+        assert_eq!((shown(&d, &id), link_of(&d, &id)), before, "{tag}: nothing changed");
+        // Once the file is known, the sign-in can tell.
+        knows_its_file(&d, &id);
+        d.refresh_url(&id, &link(new), "{}").await.unwrap();
+        assert_eq!(link_of(&d, &id), (link(new), false), "{tag}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
