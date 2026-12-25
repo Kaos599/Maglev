@@ -1186,6 +1186,7 @@ class MaglevEngineModule : Module() {
                         linkedMapOf<String, Any?>(
                             "state" to "idle", "downloading" to false, "mobileBps" to 0.0, "usedBytes" to 0.0,
                             "limitBytes" to 0.0, "period" to "day", "mobileConnections" to 0.0,
+                            "hotTempC" to null,
                         )
                     },
                 )
