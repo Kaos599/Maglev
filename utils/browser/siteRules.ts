@@ -18,6 +18,15 @@ export function cookieSiteCovers(site: string, host: string): boolean {
   return h !== '' && (h === site || (!SHARED_SUFFIXES.has(site) && h.endsWith(`.${site}`)));
 }
 
+/**
+ * Blocking on the page's site, for "Blocking on this site" in Site settings and "Block ads" in the ⋮ menu: whether it is
+ * on, and what a tap changes. During "Reload without blocking" it is off though the site is not an Allowed site, so a
+ * tap ends that visit; adding the site there would turn blocking off for good.
+ */
+export function siteBlocking(allowed: boolean, visitExempt: boolean): { on: boolean; tap: 'site' | 'visit' } {
+  return { on: !allowed && !visitExempt, tap: visitExempt && !allowed ? 'visit' : 'site' };
+}
+
 export function redirectSiteKey(address: string): string {
   const host = hostFrom(address, true);
   const base = registrablePart(host);

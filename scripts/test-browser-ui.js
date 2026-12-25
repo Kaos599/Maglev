@@ -618,11 +618,11 @@ async function main() {
     check('blocking: off for an allowed site, and a tap takes it off the list', is(true, false, false, 'site') && is(true, true, false, 'site'));
     check('blocking: off for a visit, and a tap ends the visit instead of allowing the site for good', is(false, true, false, 'visit'));
     const screen = read('app/browser.tsx');
-    check('blocking: the menu tile and Site settings show and do the same', /active: prefs\.adBlock && blockingHere\.on,/.test(screen) && /onPress: blockingHere\.tap === 'visit' \? \(\) => setVisitExempt\(false\) : toggleAdsFromMenu/.test(screen)
-      && /onToggleAds=\{blockingHere\.tap === 'visit' \? endVisitExempt : toggleAds\}/.test(screen) && /value=\{blockingOn\}/.test(read('components/browser/SiteSettingsSheet.tsx')) && /blockingOn=\{blockingHere\.on\}/.test(screen));
+    check('blocking: the menu tile and Site settings show and do the same', /active: prefs\.adBlock && blockingHere\.on,/.test(screen) && /const toggleAdsFromMenu = \(\) => \{\s+if \(blockingHere\.tap === 'visit'\) return setVisitExempt\(false\);\s+toggleAds\(\);/.test(screen)
+      && /const blocking = siteBlocking\(adsAllowed, visitExempt\);[\s\S]*value=\{blocking\.on\}\s+onValueChange=\{blocking\.tap === 'visit' \? onEndVisitExempt : onToggleAds\}/.test(read('components/browser/SiteSettingsSheet.tsx')));
     // One reload for both switches: the site they were flipped on is the one looked up, once the new lists reached the view.
     const close = (/const closeSiteSettings = [\s\S]*?\n  \};/.exec(screen) || [''])[0];
-    check('blocking: closing Site settings reloads once for a changed ads or cookies switch, of the site it was changed on', /allowAdsHosts, r\.host\) !== r\.wasAllowed/.test(close) && /cookiesAllowedIn\(r\.id, r\.host\) !== r\.cookies/.test(close) && (close.match(/\.reload\(\)/g) || []).length === 1
+    check('blocking: closing Site settings reloads once for a changed ads or cookies switch, of the site it was changed on', /allowAdsHosts, r\.host\) !== r\.wasAllowed/.test(close) && /pageHost === r\.host && cookiesAllowedIn\(r\.id\) !== r\.cookies/.test(close) && (close.match(/\.reload\(\)/g) || []).length === 1
       && /id: activeId, host: pageHost,/.test((/const noteSiteSwitch = [\s\S]*?\n  \};/.exec(screen) || [''])[0]));
   }
 

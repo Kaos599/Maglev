@@ -104,7 +104,7 @@ import { flushTabs, recordVisit } from '../utils/history';
 import { isEmbeddedVideoPage, isReadableSiteUrl, isVideoPageUrl, videoSiteName } from '../utils/videoSites';
 import { activeGroup, activeTab, backTarget, getGroup, getTab, groupTabs, isBlank, liveTabs, nextGroupColor, swipeStrip, switcherEntries, type GroupMeta } from '../utils/browser/tabs';
 import * as popupsApi from '../utils/browser/popups';
-import { cookieSiteCovers, redirectSiteKey, setRedirectBlock } from '../utils/browser/siteRules';
+import { cookieSiteCovers, redirectSiteKey, setRedirectBlock, siteBlocking } from '../utils/browser/siteRules';
 import { clearSignedInBack, noteSignedInBack } from '../utils/signIn';
 import { appendBlockedRedirect, type BlockedRedirect } from '../utils/browser/blockedRedirects';
 import { redirectPair } from '../utils/browser/redirects';
@@ -1665,8 +1665,8 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const allowedHere = isAllowedHost(prefs.allowAdsHosts, pageHost);
   const cookieSites = (id: string) => crossSiteHosts(id, getBrowserPrefs().privateBrowsing && !signInForTab(id), getBrowserPrefs().crossSiteAllowHosts);
   // The entry that covers this page, so a page under it names the site the switch belongs to.
-  const cookieSiteIn = (id: string, host = pageHost) => cookieSites(id).find((site) => cookieSiteCovers(site, host));
-  const cookiesAllowedIn = (id: string, host = pageHost) => cookieSiteIn(id, host) !== undefined;
+  const cookieSiteIn = (id: string) => cookieSites(id).find((site) => cookieSiteCovers(site, pageHost));
+  const cookiesAllowedIn = (id: string) => cookieSiteIn(id) !== undefined;
   const cookieSite = cookieSiteIn(activeId);
   const redirectHost = redirectSiteKey(pageHost);
   const redirectsBlockedHere = prefs.redirectBlockHosts.includes(redirectHost);
@@ -1706,6 +1706,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
 
   // "Reload without blocking" for this visit only; the view ends it when the tab goes to another site.
   const visitExempt = !!page?.visitExempt;
+  const blockingHere = siteBlocking(allowedHere, visitExempt);
   const setVisitExempt = (on: boolean) => {
     haptic('select');
     setMenuOpen(false);
@@ -1797,6 +1798,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
 
   // The menu's Block ads: flip the site's switch, then reload once as closing Site settings does.
   const toggleAdsFromMenu = () => {
+    if (blockingHere.tap === 'visit') return setVisitExempt(false);
     toggleAds();
     closeSiteSettings();
   };
@@ -1813,7 +1815,8 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       requestAnimationFrame(() => {
         requestAnimationFrame(() => {
           const adsChanged = isAllowedHost(getBrowserPrefs().allowAdsHosts, r.host) !== r.wasAllowed;
-          const cookiesChanged = cookiesAllowedIn(r.id, r.host) !== r.cookies;
+          // A page of another site by now was loaded after the switch, so it already follows the new list.
+          const cookiesChanged = pageHost === r.host && cookiesAllowedIn(r.id) !== r.cookies;
           if (!adsChanged && !cookiesChanged) return;
           if (adsChanged && r.exempt) view(r.id)?.setVisitExempt(false);
           else view(r.id)?.reload();
@@ -2321,7 +2324,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
               key: 'ads',
               icon: 'shield',
               label: pageMenuCopy.blockAds,
-              active: prefs.adBlock && !allowedHere,
+              active: prefs.adBlock && blockingHere.on,
               disabled: !(pageHost && isWebPage && prefs.adBlock),
               onPress: toggleAdsFromMenu,
             },
