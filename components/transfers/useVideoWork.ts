@@ -3,7 +3,7 @@ import { useIsFocused } from 'expo-router';
 import { maglevEngine, type VideoJob, type VideoQueue } from 'maglev-engine';
 import { linkBatchCopy, messageBarCopy, signInCopy } from '../../constants/copy';
 import { useEngineActions } from '../../context/EngineContext';
-import { addedCount, alreadyCount, retryableEntries } from '../../utils/videoPlaylist';
+import { addedCount, alreadyCount, retryableEntries, waitingCount } from '../../utils/videoPlaylist';
 import { UNDO_BASE_MS, batchUndoWindowMs } from '../../utils/undoWindow';
 import { refreshBatchUndoTimeout } from '../../utils/batchUndoNative';
 import { markSeenQueues, seenQueues } from '../../utils/prefs/seenQueues';
@@ -57,13 +57,14 @@ export function endedWithProblems(q: VideoQueue): boolean {
  * from before a restart is not news), and every one but the newest of its kind (a batch or a playlist), so an "Added 3
  * of 5" never stacks under a later one. A batch inside its Undo window stays, since Undo needs the saved list, and so
  * does one whose Needs you notice is still in the shade: its Show details opens that queue, which must still be there.
+ * One with entries that still wait stays too: they are only in that list, and the person was told to come back later.
  */
 export function staleQueueIds(queues: readonly VideoQueue[], carried: ReadonlySet<string>, now: number): string[] {
   // An omission has no failed entry to revisit. Keep its explanation until explicitly dismissed.
   const ended = queues.filter(q => !q.omittedVideos && endedWithProblems(q));
   const newest = (batch: boolean) => Math.max(-1, ...ended.filter((q) => !!q.batch === batch).map((q) => q.createdAt ?? 0));
   return ended
-    .filter((q) => !batchCanUndo(q, now) && q.noticeShowing !== true && (carried.has(q.id) || (q.createdAt ?? 0) < newest(!!q.batch)))
+    .filter((q) => !batchCanUndo(q, now) && q.noticeShowing !== true && waitingCount(q) === 0 && (carried.has(q.id) || (q.createdAt ?? 0) < newest(!!q.batch)))
     .map((q) => q.id);
 }
 

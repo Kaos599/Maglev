@@ -21,7 +21,7 @@ import { isMusicLink, isPostLink, isVideoSiteErrorCode, videoSiteErrorAction, vi
 import { openBrowser } from '../utils/browser/openBrowser';
 import {
   PLAYLIST_QUALITIES, addedCount, alreadyCount, buildVideoPlaylistInfo, canTryWithAccount, defaultPlaylistQuality, needAccountCount, entryResultLabel, formatPlaylistDuration,
-  blocksRetry, failedCount, notAddedCount, reselectPost, playlistNumber, rangeIndexes, retryableEntries, unreachedCount, type PlaylistQuality, type VideoPlaylistEntry,
+  blocksRetry, failedCount, notAddedCount, reselectPost, playlistNumber, rangeIndexes, retryableEntries, unreachedCount, waitingCount, type PlaylistQuality, type VideoPlaylistEntry,
 } from '../utils/videoPlaylist';
 import { batchDone, listStoppedLine } from '../components/transfers/useVideoWork';
 
@@ -602,7 +602,8 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
   const done = async () => {
     if (busy) return;
     setBusy(true);
-    await maglevEngine.videoWorkDismiss(id);
+    // Entries that wait are only in this list, so Done just closes it. Remove in Transfers forgets it.
+    if (!queue || waitingCount(queue) === 0) await maglevEngine.videoWorkDismiss(id);
     onClose();
   };
 
@@ -681,7 +682,7 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
   const reopen = settled ? reselectPost(queue) : null;
   // What a finished list's site stopped before its turn has not failed: one tap on Resume goes on with all of it.
   const unreached = reopen ? 0 : unreachedCount(queue);
-  const retryable = isBatch || reopen ? 0 : queue.state === 'done' ? failedCount(queue.entries) + unreached : retryableEntries(queue.entries, queue.state).length;
+  const retryable = isBatch || reopen ? 0 : queue.state === 'done' ? failedCount(queue.entries, queue.stoppedWhy) + unreached : retryableEntries(queue.entries, queue.state).length;
   const batchFailed = (queue.counts?.failed ?? 0) + (queue.counts?.timeout ?? 0);
   const requested = queue.total + (queue.omittedVideos ?? 0);
   const headline = isBatch

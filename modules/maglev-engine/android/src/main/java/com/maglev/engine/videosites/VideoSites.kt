@@ -1546,7 +1546,7 @@ object VideoSites {
 
     /**
      * Whether [errors] is the answer of post site [site] and not of a page its post links to, when no known reader is named.
-     * A line that names no reader is a crash in the post site's own. The plain reader (`generic`) opens links the site's own
+     * A line that names no reader is a crash, mostly in the post site's own (one in an outside player's reader looks the same). The plain reader (`generic`) opens links the site's own
      * reader doesn't know, such as pin.it, redd.it and Reddit's `/s/` share links, and an outside page too: its line then
      * holds the end of the address it was given, which is [link]'s own only for the first.
      */

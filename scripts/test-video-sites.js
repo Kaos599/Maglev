@@ -410,7 +410,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     const pqSrc = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/PlaylistQueue.kt');
     const rowsSrc = read('components/transfers/WorkRows.tsx');
     check('the bulk retry in Kotlin and the Transfers row count skip songs the site blocked',
-      /val again = list\.filter \{ x ->[\s\S]{0,300}if \(x\.optString\("code"\) == VideoSites\.BLOCKS_READER\) return@filter false/.test(pqSrc) && /failures = failedCount\(q\.entries\)/.test(rowsSrc) && PLb.failedCount(blockedQueue) === 2);
+      /val again = list\.filter \{ x ->[\s\S]{0,300}if \(x\.optString\("code"\) == VideoSites\.BLOCKS_READER\) return@filter false/.test(pqSrc) && /failures = failedCount\(q\.entries, q\.stoppedWhy\)/.test(rowsSrc) && PLb.failedCount(blockedQueue) === 2);
   }
   for (const code of ['SITE_NOT_SUPPORTED', 'SITE_NO_VIDEO', 'SITE_FAILED', 'VIDEO_SITES_UNAVAILABLE', 'SITE_STREAM_ONLY', 'SITE_PROTECTED', 'SITE_UNAVAILABLE', 'SITE_UPCOMING', 'STREAM_LIVE', 'PLAYLIST_EMPTY', 'SITE_SNAPCHAT_DOWN', 'SITE_SNAPCHAT_STORY', 'SITE_BLOCKS_READER', 'SITE_READER_FAILED', 'SITE_JS_ENGINE_FAILED']) {
     check(`kotlin message for ${code} matches the app copy`, kt.includes(JSON.stringify(M[code]).slice(1, -1)));
@@ -2325,6 +2325,35 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     check('a stopped list: entries never tried are not counted as failed', PL.notAddedCount(limited.entries) === 1 && PL.failedCount(limited.entries) === 1);
     check('a stopped list: everything it never reached can go on, also after a rate limit', PL.unreachedCount(limited) === 3 && PL.retryableEntries(limited.entries, 'done').length === 4);
     check('a list stopped for a missing account goes on through Try these with my account', PL.unreachedCount(stopped) === 0 && PL.unreachedCount({ ...limited, batch: true }) === 0 && PL.unreachedCount({ ...limited, state: 'running' }) === 0);
+    // Whatever stopped the list and whatever became of the entry that failed: a button goes on with what waits.
+    const wants = (q) => ({ resume: PL.unreachedCount(q) > 0, account: PL.canTryWithAccount(q) });
+    for (const [what, first] of Object.entries({ failed: { result: 'failed', code: 'SIGN_IN_MISSING' }, 'went in alone': { result: 'added' }, 'already in Maglev': { result: 'duplicate' }, 'took too long': { result: 'timeout' }, 'failed for another reason': { result: 'failed', code: 'SITE_FAILED' } })) {
+      const q = { ...stopped, entries: [{ id: 'a', ...first }, ...stopped.entries.slice(1)] };
+      check('a stopped list: a button goes on with the rest when the first entry ' + what, wants(q).account && !wants(q).resume && ['SITE_RATE_LIMITED', 'SIGN_IN_PRIVATE', 'SIGN_IN_FILE_UNREADABLE', 'SIGN_IN_BROWSER_UNSUPPORTED'].every((by) => wants({ ...q, listStoppedBy: by, stoppedWhy: 'other' }).resume), wants(q));
+    }
+    check('a list stopped for a missing account with nothing left waiting or asking offers no account', !PL.canTryWithAccount({ ...stopped, entries: [{ id: 'a', result: 'added' }] }) && !PL.canTryWithAccount({ ...stopped, state: 'stopped', entries: [{ id: 'a', result: 'added' }, { id: 'b', result: 'stopped' }] }));
+    check('a list stopped for a missing account: Try again counts only what runs without one', PL.failedCount(stopped.entries, stopped.stoppedWhy) === 0 && PL.failedCount([...stopped.entries, { result: 'timeout' }], stopped.stoppedWhy) === 1 && PL.failedCount(stopped.entries) === 1);
+    // Transfers clears old rows by itself, but never one with entries that wait.
+    {
+      const ts = require('typescript'), VW = {};
+      require('node:vm').runInNewContext(ts.transpileModule(read('components/transfers/useVideoWork.ts'), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText,
+        { exports: VW, require: (id) => (id === '../../utils/videoPlaylist' ? PL : {}) });
+      const list = (id, createdAt, q) => ({ ...q, id, createdAt, total: q.entries.length, noticeShowing: false });
+      const newer = list('newer', 3000, { state: 'done', entries: [{ id: 'x', result: 'added' }, { id: 'y', result: 'failed', code: 'SITE_FAILED' }] });
+      const old = { rate: list('rate', 1000, limited), account: list('account', 1100, stopped), resumed: list('resumed', 1200, { ...limited, state: 'stopped' }), full: list('full', 1300, { ...limited, state: 'full' }) };
+      const all = new Set([...Object.keys(old), 'newer', 'plain']);
+      check('a stopped list with entries that wait stays after a restart and when a newer list ends', VW.staleQueueIds([...Object.values(old), newer], all, 9e9).join() === 'newer', VW.staleQueueIds([...Object.values(old), newer], all, 9e9));
+      const plain = list('plain', 1000, { ...limited, entries: limited.entries.slice(0, 2) });
+      check('a list with nothing left waiting is still cleared', VW.staleQueueIds([plain, newer], new Set(), 9e9).join() === 'plain' && VW.staleQueueIds([plain], all, 9e9).join() === 'plain');
+      check('Done on the list closes it and keeps what waits', /const done = async[\s\S]{0,260}if \(!queue \|\| waitingCount\(queue\) === 0\) await maglevEngine\.videoWorkDismiss\(id\);\s*onClose\(\);/.test(read('app/choose-videos.tsx')));
+    }
+    // The notice of a stopped list says why with the same sentences as the list itself.
+    {
+      const notices = read(`${ktDir}videosites/VideoNotices.kt`), C = (await import('../constants/copy.ts')).signInCopy;
+      const kotlin = (s) => notices.includes('"' + s.replace('pinterest.com', '$site') + '"');
+      check('the notice of a stopped list has the words of the list', [C.listStoppedNotSignedIn('pinterest.com'), C.listStoppedRateLimited('pinterest.com'), C.listStoppedRateLimited('youtube.com'), C.listStoppedReasons.SIGN_IN_PRIVATE, C.listStoppedReasons.SIGN_IN_FILE_UNREADABLE, C.listStoppedReasons.SIGN_IN_BROWSER_UNSUPPORTED, C.queueListStopped].every(kotlin)
+        && notices.includes('"' + C.queueListStoppedLine('$why') + '"') && /val stopped = QueueText\.stoppedLine\(/.test(notices));
+    }
     const words = (await import('../constants/copy.ts'));
     check('a stopped list: an entry never tried says Waiting', PL.entryResultLabel(limited.entries[2], words.PLAYLIST_COPY.results) === 'Waiting');
     const resumes = /unreachedCount\((q|queue)\)[\s\S]*?unreached > 0 \? workRowCopy\.resume : C\.tryAgainFailed\(/;

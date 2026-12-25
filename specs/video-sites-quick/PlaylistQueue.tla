@@ -230,16 +230,24 @@ YouDismiss ==
   /\ UNCHANGED <<picker, picked, result, preexisting, current, checked, readProc, removing, hangs, tx, adds,
                  frozen, disk, pausedFull, fullAdds, wifi, alive, deaths, stoppedSites, removedOther, held, started>>
 
+\* Whether the screen shows Try these with my account for site s: an entry failed, or the site stopped for want of an
+\* account and entries still wait. Not when it stopped for any other reason: running it again at once would fail the same
+\* way. The rejected "accountByFailure" design asks only for a failed entry, so it goes once that entry is in.
+AccountOffered(s) ==
+  /\ stoppedSites[s] # "other"
+  /\ \/ \E e \in Entries : SiteOf(e) = s /\ result[e] = "readFailed"
+     \/ /\ DESIGN # "accountByFailure"
+        /\ stoppedSites[s] = "account"
+        /\ \E e \in Entries : SiteOf(e) = s /\ result[e] = "listStopped"
+
 \* Try these with my account, for one site: on a queue that is done, that
 \* site's entries whose read failed and the ones it stopped go back to
-\* waiting and the queue runs again. Not offered when the site stopped itself
-\* for any reason but a missing account: running it again at once would fail
-\* the same way. The account's grant is modelled in
+\* waiting and the queue runs again. The account's grant is modelled in
 \* specs/video-sites-cookies/QueueAccount.tla; here any failed read stands in.
 YouRetryWithAccount(s) ==
   /\ alive
   /\ queue = "done"
-  /\ stoppedSites[s] # "other"
+  /\ AccountOffered(s)
   /\ LET again == {e \in Entries : SiteOf(e) = s /\ result[e] \in {"readFailed", "listStopped"}}
      IN /\ again # {}
         /\ result' = [e \in Entries |-> IF e \in again THEN "waiting" ELSE result[e]]
@@ -251,18 +259,20 @@ YouRetryWithAccount(s) ==
                  fullAdds, wifi, alive, deaths, removedOther, held, started>>
 
 \* What Try again on a queue that is done may run: what failed or took too long, and what its site stopped before its
-\* turn, whatever the reason. Those never failed, and if the site still refuses, the first read stops the rest again. The
+\* turn, unless it stopped for want of an account: the queue is taken to run without one, and Kotlin then leaves those to
+\* YouRetryWithAccount. The others never failed, and if the site still refuses, the first read stops the rest again. The
 \* rejected "restLeftBehind" design leaves them out after a rate limit, so once the one entry that failed is in, nothing
 \* runs the others any more.
 RunsAgain ==
   {e \in Entries : \/ result[e] \in {"readFailed", "tooLong"}
-                   \/ result[e] = "listStopped" /\ (DESIGN # "restLeftBehind" \/ stoppedSites[SiteOf(e)] # "other")}
+                   \/ /\ result[e] = "listStopped"
+                      /\ stoppedSites[SiteOf(e)] # "account"
+                      /\ DESIGN # "restLeftBehind" \/ stoppedSites[SiteOf(e)] # "other"}
 
 \* Try again on a queue that is done (videoQueueRetryFailed), which says Resume when its site stopped some: the entries
-\* in RunsAgain go back to waiting in the same queue, and it runs again. The rest of a list that stopped for want of an
-\* account runs here only with the account, else through YouRetryWithAccount, so a tap may run a part of them. One failed
-\* entry can run alone. Entries that were added keep their result, so nothing is added twice. A site's reason to stop is cleared
-\* only when none of its entries is left stopped (a stopped entry always has a reason, `ListStoppedNeverAdded`).
+\* in RunsAgain go back to waiting in the same queue, and it runs again. An entry that needs an account stays where it is,
+\* so a tap may run a part of them. One failed entry can run alone. Entries that were added keep their result, so nothing
+\* is added twice. A site's reason to stop is cleared only when none of its entries is left stopped (a stopped entry always has a reason, `ListStoppedNeverAdded`).
 YouRetryFailed(again) ==
   /\ alive
   /\ queue = "done"
@@ -685,9 +695,10 @@ ListStoppedNeverAdded == \A e \in Entries : result[e] = "listStopped" => tx[e] #
 OtherSitesUnaffected ==
   \A e \in Entries : result[e] = "listStopped" => Kind(e) = "video" /\ stoppedSites[SiteOf(e)] # "none"
 
-\* What a list never reached can always go on: no entry its site stopped is left with no tap that runs it.
+\* What a playlist or a board never reached can always go on: each entry its site stopped is run by a button the screen
+\* shows, whatever became of the entry that failed. (A batch of links has no Try again. It says those were not added.)
 RestCanGoOn ==
-  queue = "done" => \A e \in Entries : result[e] = "listStopped" => e \in RunsAgain
+  queue = "done" => \A e \in Entries : result[e] = "listStopped" => (e \in RunsAgain \/ AccountOffered(SiteOf(e)))
 
 \* Undo never removes a download the queue didn't add: not one that was in
 \* Transfers before, not one added from elsewhere, also after a kill at
