@@ -36,9 +36,9 @@ export interface TabPrefs {
   showNames: boolean;
 }
 
-/** Height of the bar in dp, without the system navigation area below it. 48 is the least a tab can be to stay easy to hit. */
+/** Height of the bar in dp, without the system navigation area below it. Never under 48, or a tab gets hard to hit. */
 export function tabBarHeight(showNames: boolean): number {
-  return showNames ? 64 : 48;
+  return showNames ? 64 : 56;
 }
 
 export function defaultTabPrefs(): TabPrefs {

@@ -81,7 +81,7 @@ check('names off survives hiding, showing, moving, dragging and the Browser migr
   t.setTabShown(noNames, 'search', false), t.setTabShown(noNames, 'feeds', true), t.moveTab(noNames, 'index', 'down'),
   t.reorderTabs(noNames, d.order, 0, 2), t.migrateTabPrefs({ ...noNames, hidden: ['browse'] }),
 ].every((p) => p.showNames === false));
-check('the bar is 64 high with names and 48 without', t.tabBarHeight(true) === 64 && t.tabBarHeight(false) === 48);
+check('the bar is 64 high with names and 56 without', t.tabBarHeight(true) === 64 && t.tabBarHeight(false) === 56);
 
 // visibleTabs follows order
 const moved = t.setTabShown(t.moveTab(t.moveTab(d, 'settings', 'up'), 'settings', 'up'), 'feeds', true);
@@ -109,7 +109,7 @@ check('section uses a 44px target', /touch\./.test(section) || /44/.test(section
 // The bar's height: one source, read live by the bar, its tabs and the notice that floats above it.
 const barStyle = read('components/tabBarStyle.ts');
 const notice = read('components/ui/NoticeHost.tsx');
-check('bar style takes its height from the prefs, plus the system navigation inset', /tabBarHeight\(useTabPrefs\(\)\.showNames\)/.test(barStyle) && /height: barHeight \+ insets\.bottom/.test(barStyle) && !/\b(64|48)\b/.test(barStyle));
+check('bar style takes its height from the prefs, plus the system navigation inset', /tabBarHeight\(useTabPrefs\(\)\.showNames\)/.test(barStyle) && /height: barHeight \+ insets\.bottom/.test(barStyle) && !/\b(64|56)\b/.test(barStyle));
 check('each tab is as high as the bar', /tabBarItemStyle: \{ height: barHeight/.test(layout) && /useTabBarHeight\(\)/.test(layout));
 check('each tab gets the saved choice for its name', /showName=\{prefs\.showNames\}/.test(layout));
 check('the notice sits above the bar at its real height', /useTabBarHeight\(\)/.test(notice) && /screen === '\(tabs\)' \? barHeight/.test(notice) && !/\b(56|64|48)\b/.test(notice));
