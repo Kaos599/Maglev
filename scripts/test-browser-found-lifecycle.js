@@ -252,7 +252,7 @@ check('one identity accompanies page, tray and playback deliveries including sam
   (wrapper.match(/documentId\?: string/g) ?? []).length === 3);
 check('main scan rejects an outgoing DOM before updating page headers',
   /PageScan.parse\(json, page, docUrl\) \?: return[\s\S]*tracker.setPageUserAgents/.test(view));
-check('the document url is tracked from onPageStarted', /docUrl\s*=/.test(block(view, /override fun onPageStarted\(/)));
+check('the document url is tracked from onPageStarted', /pageState = pageState\.starts\(pageHost, url, privateMode\)/.test(block(view, /override fun onPageStarted\(/)));
 check('destroy cancels the scheduled scan', /mainHandler\.removeCallbacksAndMessages\(null\)/.test(block(view, /fun destroyBrowser\(/)));
 
 console.log('a failed load (view)');
@@ -330,7 +330,7 @@ console.log('a failed load (view)');
     guarded(dh, 'if (!pageCallbacks.history(url, view.url)) return', 'recordHistory('));
   const acceptDocument = block(view, /private fun acceptDocument\(/);
   check('a confirmed redirect binds discovery to its visible destination before commit or finish',
-    guarded(acceptDocument, 'if (!pageCallbacks.confirmRedirect(url, view.url, view.originalUrl)) return pageCallbacks.owns(url)', 'docUrl = url') &&
+    guarded(acceptDocument, 'if (!pageCallbacks.confirmRedirect(url, view.url, view.originalUrl)) return pageCallbacks.owns(url)', 'pageState = pageState.shows(url?.let { Uri.parse(it).host?.lowercase() }, url)') &&
     !acceptDocument.includes('if (pageCallbacks.owns(url)) return true') &&
     [committed, finished].every(body => guarded(body, 'if (!acceptDocument(view, url)) return', 'bindSniffers()')));
   check('a replacement or forgotten WebView cannot publish late network headers',

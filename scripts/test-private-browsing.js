@@ -423,7 +423,8 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
     check('the view says which private session a page belongs to, noted when the page started',
       (kt.match(/"session" to pageSession\(\)/g) || []).length === 4 && /private fun pageSession\(\): String\? = if \(fromPrivate\(\)\) documentSession else null/.test(kt) &&
-      /privateDocument = privateMode\s+documentSession = if \(privateMode\) privateSession else null/.test(kt));
+      /documentSession = if \(privateMode\) privateSession else null[\s\S]{0,400}?pageState = pageState\.starts\(pageHost, url, privateMode\)/.test(kt) &&
+      /private val privateDocument: Boolean get\(\) = pageState\.privatePage/.test(kt));
     const sessionKt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/PrivateProfiles.kt');
     const closing = /fun viewClosed\([\s\S]*?\n    \}\n/.exec(sessionKt)?.[0] ?? '';
     const emptying = /private fun empty\([\s\S]*?\n    \}\n/.exec(sessionKt)?.[0] ?? '';

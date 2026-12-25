@@ -736,8 +736,17 @@ check('bridge methods are capped per host and ignore a caller-supplied page', ()
 });
 
 check('page state snapshot, profile-scoped SW, and private-mode diagnostic guards', () => {
+  // How the state moves is PageState's own functions, run by PageStateTest. The view may only store what they return.
   assert(/@Volatile private var pageState = PageState\(\)/.test(view), 'PageState snapshot is volatile and atomic');
-  assert(/pageState = pageState\.copy\(exemptSite = null\)/.test(view), 'setPrivateMode clears visit exemption');
+  const moves = [...view.matchAll(/\bpageState = (?!PageState\(\)\n)([^\n]*)/g)].map((m) => m[1]);
+  assert(moves.length >= 9 && moves.every((m) => /^(pageState|prevState)\.(shows|starts|exempted|privateChanged|newWebView|forgotten)\(/.test(m)), `the view builds no page state by hand: ${moves.join(' | ')}`);
+  assert(!/pageState\.copy\(|private data class PageState/.test(view), 'the view changes no page state by hand');
+  const body = (name) => (new RegExp(`\\n( *)(?:private |override )*fun ${name}\\([\\s\\S]*?\\n\\1\\}\\n`).exec(view) || [''])[0];
+  assert(/pageState = pageState\.privateChanged\(value\)/.test(body('setPrivateMode')), 'a private change ends the exemption');
+  assert(/if \(exemptionEnded && !rebuilt\) reload\(\)/.test(body('setPrivateMode')), 'a page that stays is loaded again once its exemption ended');
+  assert(/pageState = pageState\.newWebView\(\)/.test(body('swapWebView')), 'a crash keeps the exemption');
+  assert(/pageState = pageState\.starts\(pageHost, url, privateMode\)/.test(body('onPageStarted')), 'a page start takes the tab\'s private setting');
+  assert(/pageState = pageState\.shows\(/.test(body('acceptDocument')) && /prevState\.shows\(/.test(body('updateVisitedHistory')), 'a commit and a history change end the exemption on another site');
   assert(/liveViews\.filter \{ !it\.destroyed && it\.swProfileName == profile \}/.test(view), 'ServiceWorkerClient isolates profiles');
   assert(/onConsoleMessage[\s\S]{0,160}if \(prBuild && !privateMode && !privateDocument &&/.test(view), 'onConsoleMessage skips private tabs');
   assert(/privateTab = privateMode \|\| privateDocument/.test(view), 'blockedAnswer receives private state from shouldInterceptRequest');
