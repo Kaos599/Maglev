@@ -38,6 +38,15 @@ function fakePage(build, { width = 400, height = 800 } = {}) {
     get shadowRoot() { return this._root && !this._closed ? this._root : null; }
     get assignedSlot() { const r = this._parent && this._parent._root; return r && !this._parent._closed ? find(r, (n) => n._tag === 'SLOT') : null; }
     get title() { return ''; }
+    get style() {
+      const n = this;
+      return {
+        getPropertyValue: (k) => (n._inline || {})[k] || '', getPropertyPriority: () => '',
+        setProperty: (k, v) => { n._inline = { ...n._inline, [k]: v }; },
+        removeProperty: (k) => { delete (n._inline || {})[k]; },
+      };
+    }
+    removeAttribute(k) { if (k === 'style') delete this._inline; else delete this._at[k]; }
     get href() { return this._at.href || ''; }
     getAttribute(k) { return this._at[k] === undefined ? null : this._at[k]; }
     getBoundingClientRect() { const [l, t, w, h] = this._box; return { left: l, top: t, width: w, height: h, right: l + w, bottom: t + h }; }
@@ -58,8 +67,10 @@ function fakePage(build, { width = 400, height = 800 } = {}) {
   class ShadowRoot extends Node {
     get host() { return this._host; }
     elementsFromPoint(x, y) { return stackFor(this, x, y); }
+    querySelectorAll() { return inside(this); }
   }
   class Document extends Node {
+    querySelectorAll() { return inside(this); }
     get baseURI() { return 'https://pins.test/'; }
     elementsFromPoint(x, y) { return stackFor(this, x, y); }
     createRange() { return new Range(); }
@@ -78,6 +89,9 @@ function fakePage(build, { width = 400, height = 800 } = {}) {
     content: 'normal', width: 'auto', height: 'auto',
   };
   const listeners = {};
+  const inside = (n) => n._kids.filter((k) => k._type === 1).flatMap((k) => [k, ...inside(k)]);
+  // Inherited, as in a browser: what is set on a box holds for all it holds until one says otherwise.
+  const touchOf = (n) => (n && n._type === 11 ? touchOf(n._host) : n && n._type === 1 ? (n._inline || {})['pointer-events'] || n._css['pointer-events'] || touchOf(n._parent) : 'auto');
   const find = (n, ok) => { if (ok(n)) return n; for (const k of n._kids) { const f = find(k, ok); if (f) return f; } return null; };
   const has = (n, x, y) => { const [l, t, w, h] = n._box; return x >= l && x < l + w && y >= t && y < t + h; };
   // Every box in paint order, topmost first. A higher z lifts a box with all it holds.
@@ -85,7 +99,7 @@ function fakePage(build, { width = 400, height = 800 } = {}) {
     const all = [];
     const walk = (n, z) => {
       const at = n._z === undefined ? z : n._z;
-      if (n._type === 1 && n._tag !== 'SLOT' && n._css.display !== 'none' && (has(n, x, y) || (n._reach && has({ _box: n._reach }, x, y)))) all.push([at, all.length, n]);
+      if (n._type === 1 && n._tag !== 'SLOT' && n._css.display !== 'none' && touchOf(n) !== 'none' && (has(n, x, y) || (n._reach && has({ _box: n._reach }, x, y)))) all.push([at, all.length, n]);
       const kids = n._root ? n._root._kids : n._tag === 'SLOT' ? n.getRootNode()._host._kids : n._kids;
       for (const k of kids) walk(k, at);
     };
@@ -119,7 +133,7 @@ function fakePage(build, { width = 400, height = 800 } = {}) {
   adopt(body, build(page) || []);
   page.window = {
     Node, Element, HTMLImageElement, ShadowRoot, Document, Range, CSSStyleDeclaration, innerWidth: width, innerHeight: height,
-    getComputedStyle: (n, which) => Object.assign(new CSSStyleDeclaration(), { _v: { ...PLAIN, ...(which === '::before' ? n._before : which === '::after' ? n._after : n._css) } }),
+    getComputedStyle: (n, which) => Object.assign(new CSSStyleDeclaration(), { _v: { ...PLAIN, ...(which === '::before' ? n._before : which === '::after' ? n._after : n._css), ...(which ? {} : { 'pointer-events': touchOf(n) }) } }),
   };
   return page;
 }
@@ -193,6 +207,26 @@ function heldPictures(M, S) {
   finds('an SVG image', PIN, (p) => [p.el('svg', FULL, { svg: true }, p.el('image', FULL, { svg: true, at: { href: PIN } })), link(p)]);
   finds('a clear SVG shape over it', PIN, (p) => [card(p), p.el('svg', FULL, { svg: true, z: 2 }, p.el('rect', FULL, { svg: true, css: { fill: 'rgba(0, 0, 0, 0)' } }))]);
   none('a filled SVG shape over it', (p) => [card(p), p.el('svg', FULL, { svg: true, z: 2 }, p.el('rect', FULL, { svg: true }))]);
+
+  // ---- boxes that let touches through: the browser leaves them out of what is at a point, the person still sees them
+  const through = { 'pointer-events': 'none' };
+  const WHITE = 'rgb(255, 255, 255)', ADVERT = 'https://ads.test/advert.jpg';
+  finds('an advert that lets touches through, over a pin: never the pin under it', ADVERT, (p) => [card(p), pic(p, ADVERT, FULL, { z: 2, css: through })]);
+  none('a notice that lets touches through, over a pin', (p) => [card(p), p.el('div', FULL, { z: 2, css: { ...through, 'background-color': WHITE } })]);
+  none('words in a box that lets touches through, over a pin', (p) => [card(p), p.el('div', FULL, { z: 2, css: { ...through, 'background-color': WHITE } }, p.el('p', [30, 90, 200, 20], {}, p.text('Log in to see more', [30, 90, 200, 20])))]);
+  none('a notice in a component that lets touches through', (p) => [card(p), p.shadow(p.el('login-box', FULL, { z: 3, css: through }), false, p.el('div', FULL, { css: { 'background-color': WHITE } }))]);
+  finds('a sharp picture that lets touches through, over its blurred copy', PIN, (p) => [pic(p, DOG, [0, 0, 400, 800]), pic(p, PIN, FULL, { z: 2, css: through }), p.el('div', FULL, { z: 3 })]);
+  finds('a clear box that lets touches through hides nothing', PIN, (p) => [card(p), p.el('div', FULL, { z: 2, css: through })]);
+  finds('a hidden notice that lets touches through hides nothing', PIN, (p) => [card(p), p.el('div', FULL, { z: 2, css: { ...through, 'background-color': WHITE, opacity: '0' } })]);
+  let notice;
+  const left = start(fakePage((p) => [card(p), (notice = p.el('div', FULL, { z: 2, css: through }))]));
+  hold(left, 100, 100);
+  check('the page is left as it was after a look under a box that lets touches through', !notice._inline, notice._inline);
+
+  // ---- a small sign in the middle of a thumbnail
+  finds('a play sign in the middle of a thumbnail: the thumbnail', PIN, (p) => [pic(p), pic(p, 'https://pins.test/play.png', [58, 118, 64, 64], { z: 2 }), link(p)], 90, 150);
+  finds('a play sign with nothing larger under it is itself the picture', 'https://pins.test/play.png', (p) => [pic(p, 'https://pins.test/play.png', [58, 118, 64, 64])], 90, 150);
+  finds('a small picture on the edge of a large one is what is held', DOG, (p) => [pic(p, PIN, [0, 0, 400, 300]), pic(p, DOG, [10, 250, 64, 64], { z: 2 })], 40, 280);
 
   // ---- open shadow roots
   finds('picture and overlay in an open shadow root', PIN, (p) => [p.shadow(p.el('pin-card', FULL), false, pic(p), link(p))]);

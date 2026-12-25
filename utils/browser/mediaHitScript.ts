@@ -10,7 +10,8 @@
  *
  * A picture often lies under something else: a clear link or an empty box above it, or inside a component. The script
  * walks everything painted at the finger, topmost first, and takes the first real picture. Whatever hides the picture
- * from the person (a dialog, words, a filled box) ends the walk: what they hold is then not a picture.
+ * from the person (a dialog, words, a filled box) ends the walk: what they hold is then not a picture. A box that lets
+ * touches through is left out by the browser's own answer, so it takes touches for one more look and is put back.
  *
  * Channel: `window.ReactNativeWebView.postMessage` when it exists, else the page bridge `window.MaglevScan.report`
  * with the per-page nonce (see PageScan.kt). It calls preventDefault on `contextmenu` only when it found media,
@@ -84,6 +85,7 @@ const SOURCE = String.raw`
         var style = un(w.getComputedStyle), value = un(w.CSSStyleDeclaration.prototype.getPropertyValue);
         return {
           docStack: un(D.elementsFromPoint), rootStack: un(w.ShadowRoot.prototype.elementsFromPoint),
+          docAll: un(D.querySelectorAll), rootAll: un(w.ShadowRoot.prototype.querySelectorAll),
           rootOf: un(N.getRootNode), contains: un(N.contains), type: get(N, 'nodeType'), parent: get(N, 'parentNode'),
           first: get(N, 'firstChild'), next: get(N, 'nextSibling'), data: get(N, 'nodeValue'), words: get(N, 'textContent'),
           tag: get(E, 'tagName'), space: get(E, 'namespaceURI'), shadow: get(E, 'shadowRoot'), slot: get(E, 'assignedSlot'),
@@ -100,6 +102,8 @@ const SOURCE = String.raw`
     var SPACER = 8;       // image pixels a side: smaller is a stretched spacer or a tracking pixel
     var HIDDEN = 0.5;     // how much of the picture may be covered by colour before the person no longer sees it
     var LONGEST = 4096;   // the longest address the app takes
+    var SIGN = 96;        // CSS pixels a side: under this, a picture in the middle of a much larger one is a sign on it
+    var MOST = 30000;     // elements looked through for boxes that let touches through; a bigger page is not guessed at
     var STOP = {};        // something other than a picture is what the person sees here
 
     function inBox(r, x, y, slack) { return x >= r.left - slack && x <= r.right + slack && y >= r.top - slack && y <= r.bottom + slack; }
@@ -232,31 +236,86 @@ const SOURCE = String.raw`
       return inBox(box, x, y, 0) ? paintOf(css) : 0;
     }
 
+    // A play sign or a badge: small, and near the middle of a picture at least four times its size.
+    function signOn(small, big) {
+      var dx = Math.abs(small.left + small.width / 2 - big.left - big.width / 2), dy = Math.abs(small.top + small.height / 2 - big.top - big.height / 2);
+      return big.width * big.height >= 4 * small.width * small.height && dx <= big.width * 0.2 && dy <= big.height * 0.2;
+    }
+
+    // elementsFromPoint leaves out a box that lets touches through (pointer-events: none), though the person sees it: an
+    // advert or a notice. These are the ones at the point, in the page and its open components. Null when they can't be told.
+    function ghostsAt(x, y) {
+      var out = [], roots = [null], seen = 0, r, i, all, el;
+      for (r = 0; r < roots.length; r++) {
+        all = r ? dom.rootAll(roots[r], '*') : dom.docAll(document, '*');
+        for (i = 0; i < all.length; i++) {
+          if (++seen > MOST) return null;
+          el = all[i];
+          if (dom.shadow(el)) roots.push(dom.shadow(el));
+          if (inBox(dom.box(el), x, y, 0) && dom.css(el)('pointer-events') === 'none') out.push(el);
+        }
+      }
+      return out;
+    }
+
+    // What the person sees at the point. When a picture is found and something there lets touches through, those boxes
+    // take touches for the length of one more look, so the browser names them in their painted place, and are put back.
+    function seenAt(x, y) {
+      var hit = pictureAt(x, y);
+      if (!hit) return null;
+      var ghosts = ghostsAt(x, y);
+      if (!ghosts) return null;
+      if (!ghosts.length) return hit;
+      var was = [];
+      try {
+        for (var i = 0; i < ghosts.length; i++) {
+          var el = ghosts[i], st = el.style;
+          was.push([el, dom.attr(el, 'style'), st.getPropertyValue('pointer-events'), st.getPropertyPriority('pointer-events')]);
+          st.setProperty('pointer-events', 'auto', 'important');
+        }
+        return pictureAt(x, y);
+      } finally {
+        for (var j = was.length - 1; j >= 0; j--) {
+          var w = was[j];
+          if (w[2]) w[0].style.setProperty('pointer-events', w[2], w[3]);
+          else w[0].style.removeProperty('pointer-events');
+          if (w[1] === null) w[0].removeAttribute('style');
+        }
+      }
+    }
+
     function pictureAt(x, y) {
       if (!dom || typeof x !== 'number' || typeof y !== 'number') return null;
+      var held = null; // a small picture, kept while looking for a much larger one that it sits on
       var groups = unfold(dom.docStack(document, x, y), document, x, y, 0), before = [], left = 1, linkWords = false;
       for (var g = 0; g < groups.length; g++) {
         for (var i = 0; i < groups[g].length; i++) {
           var el = groups[g][i];
           if (before.indexOf(el) >= 0) continue;
-          if (before.length >= DEEPEST) return null;
+          if (before.length >= DEEPEST) return held;
           var tag = s(dom.tag(el)).toUpperCase(), svg = /svg$/.test(s(dom.space(el))), css = dom.css(el), shown = shownOf(el, css);
           if (shown) {
             var box = dom.box(el), src = '';
             left *= 1 - shown * overOf(el, x, y);
-            if (left <= HIDDEN) return null;
+            if (left <= HIDDEN) return held;
             if (inBox(box, x, y, 0)) src = pictureOf(el, tag, svg, css, box);
             // A link with words on a picture as large as the page is a link on a background.
-            if (src === STOP || (src && linkWords && pageSized(box))) return null;
-            if (src) return { el: el, src: src };
+            if (src === STOP || (src && linkWords && pageSized(box))) return held;
+            if (src && held) return signOn(held.box, box) ? { el: el, src: src } : held;
+            if (src) {
+              if (box.width >= SIGN || box.height >= SIGN) return { el: el, src: src };
+              held = { el: el, src: src, box: box };
+              before.push(el);
+              continue;
+            }
             left *= 1 - shown * coverOf(el, tag, svg, css, box, x, y, before);
-            if (!(left > HIDDEN)) return null;
+            if (!(left > HIDDEN)) return held;
             if (tag === 'A' && /\S/.test(s(dom.words(el)))) linkWords = true;
           }
           before.push(el);
         }
       }
-      return null;
+      return held;
     }
 
     function find(t, x, y) {
@@ -274,7 +333,7 @@ const SOURCE = String.raw`
       try {
         var m = find(t, x, y), p = null;
         if (!m || m.tagName !== 'VIDEO') {
-          p = pictureAt(x, y);
+          p = seenAt(x, y);
           // A picture held directly that has no address to offer keeps its answer, so no other menu opens on it.
           if (p) m = p.el;
           else if (m && (m !== mediaOf(t) || (dom && /^https?:/i.test(imageSrc(m))))) m = null;
