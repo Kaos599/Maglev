@@ -65,7 +65,22 @@ export const passwordCopy = {
     unreadable: { title: "Can't read your passwords", body: "Maglev can't read your saved passwords. Try again before you delete them.", deleteAll: 'Delete all' },
     deleteAll: { title: 'Delete all passwords?', body: "Every password saved in Maglev goes, and the list of sites that never ask. You can't undo this.", action: 'Delete all', done: 'Passwords deleted.' },
     undoImport: 'Undo the last import',
-    undoLine: (added: number, replaced: number) => `${passwords(added)} added${replaced ? `, ${replaced} replaced` : ''}`,
+    undoLine: (added: number, replaced: number) => (added ? `${passwords(added)} added${replaced ? `, ${replaced} replaced` : ''}` : `${passwords(replaced)} replaced`),
+  },
+
+  /** The question before an import is undone. */
+  undoImport: {
+    title: 'Undo the last import?',
+    body: (added: number, replaced: number) => {
+      const go = n(added, 'imported password goes', 'imported passwords go');
+      const back = added
+        ? n(replaced, 'replaced one goes back to its old password', 'replaced ones go back to their old password')
+        : n(replaced, 'replaced password goes back to the old one', 'replaced passwords go back to the old ones');
+      return `${added ? (replaced ? `${go}, and ${back}` : go) : back}. You can't get the imported ones back without the file.`;
+    },
+    action: 'Undo import',
+    done: 'Import undone.',
+    doneKept: (count: number) => `Import undone. ${passwords(count)} changed since then stayed.`,
   },
 
   list: {
@@ -80,7 +95,7 @@ export const passwordCopy = {
 
   entry: {
     gone: { title: 'Not saved any more', body: 'This password was deleted.' },
-    usedOn: (origin: string) => `Used only on ${origin}. Screenshots are off while a password shows.`,
+    usedOn: (origin: string) => `Saved for ${origin}. Maglev asks before it fills it in anywhere else. Screenshots are off while a password shows.`,
     copyName: 'Copy username',
     copyPassword: 'Copy password',
     nameCopied: 'Username copied.',
@@ -88,7 +103,7 @@ export const passwordCopy = {
     edit: 'Edit',
     delete: 'Delete',
     restore: 'Use the previous password',
-    restoreLine: "The one saved now hasn't worked yet. It is kept too.",
+    restoreLine: (worked: boolean) => (worked ? 'The one saved now is kept too.' : "The one saved now hasn't worked yet. It is kept too."),
     restored: 'The previous password is back.',
     lost: 'This password was erased when the screen lock was turned off. Type it again.',
     deleteTitle: 'Delete this password?',
@@ -98,13 +113,14 @@ export const passwordCopy = {
     editTitle: 'Edit password',
     editLine: 'This changes only what Maglev saved, not your password on the site.',
     unchanged: 'Leave empty to keep the saved one.',
+    cleared: 'Cleared when you left Maglev. Type it again, or leave it empty to keep the saved one.',
   },
 
   add: {
     title: 'Add password',
     address: 'Address',
     addressPlaceholder: 'example.com',
-    addressHelp: 'Maglev fills it in only on this address.',
+    addressHelp: 'Maglev asks before it fills it in anywhere else.',
     done: 'Password saved.',
   },
 
@@ -192,9 +208,6 @@ export const passwordCopy = {
     done: (count: number) => `${passwords(count)} imported`,
     doneLine: 'They are locked in Maglev now.',
     replaced: (count: number) => `${passwords(count)} replaced. The old ones are kept as previous passwords.`,
-    undo: 'Undo import',
-    undone: 'Import undone.',
-    undoneKept: (count: number) => `Import undone. ${passwords(count)} changed since then stayed.`,
     deleteTitle: 'Delete the file?',
     deleteBody: (name: string) => `${name} is still on your phone. Anyone who opens it can read every password in it.`,
     keepBody: (name: string) => `Not everything in ${name} is in Maglev, so keep it until you have moved the rest. Anyone who opens it can read every password in it.`,

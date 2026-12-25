@@ -6,10 +6,10 @@ import { passwordCopy as c } from '../../constants/passwordCopy';
 import { haptic } from '../../constants/haptics';
 import { ThemeColors, radius, spacing, type } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
-import { useEngineActions } from '../../context/EngineContext';
 import { Banner, Button, ButtonPair, EmptyBlock, ListRow, LoadingDots, SegmentedControl } from '../../components/ui';
 import { Card } from '../../components/settings/SettingsParts';
 import { PasswordPage } from '../../components/passwords/PasswordPage';
+import { UndoImport, type UndoCounts } from '../../components/passwords/UndoImport';
 import { openScreenLockSettings, useTell } from '../../components/passwords/useTell';
 import { passwordsApi as api } from '../../utils/passwords/bridge';
 import { failure } from '../../utils/passwords/errors';
@@ -35,12 +35,12 @@ export default function ImportPasswords() {
   const router = useRouter();
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const { showNotice } = useEngineActions();
   const tell = useTell();
   const [step, setStep] = useState<Step>({ at: 'pick' });
   const [differs, setDiffers] = useState<Differs>('keep');
   const [open, setOpen] = useState<'differs' | 'leftOut' | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [undo, setUndo] = useState<UndoCounts | null>(null);
   const live = useRef(true);
   const waiting = useRef<string | null>(null);
   const picking = useRef(false);
@@ -111,12 +111,6 @@ export default function ImportPasswords() {
     tell(reply, { retry: () => void run(s) });
   };
 
-  const undo = async () => {
-    const reply = await api.passwordsImportUndo();
-    if (!reply.ok) return tell(reply, { retry: () => void undo() });
-    showNotice({ message: reply.kept ? words.undoneKept(reply.kept) : words.undone }, 5000);
-    if (live.current) router.back();
-  };
   const removeFile = async (importId: string) => {
     if (deleting) return;
     setDeleting(true);
@@ -231,7 +225,7 @@ export default function ImportPasswords() {
     return (
       <PasswordPage title={words.title} footer={
         <>
-          <Button fullWidth label={words.undo} variant="ghost" disabled={deleting} onPress={() => void undo()} />
+          <Button fullWidth label={c.undoImport.action} variant="ghost" disabled={deleting} onPress={() => { haptic('warn'); setUndo({ added: result.added, replaced: result.replaced }); }} />
           <ButtonPair>{keepFirst ? keep : remove}{keepFirst ? remove : keep}</ButtonPair>
         </>
       }>
@@ -243,6 +237,7 @@ export default function ImportPasswords() {
         </View>
         <Banner tone="warning" title={words.deleteTitle} body={keepFirst ? words.keepBody(file.name) : words.deleteBody(file.name)} />
         <Text style={muted}>{words.lockLine}</Text>
+        <UndoImport undo={undo} onAsk={setUndo} onDone={() => { if (live.current) router.back(); }} />
       </PasswordPage>
     );
   }

@@ -10,6 +10,7 @@ import { useTheme } from '../../context/ThemeContext';
 import { useEngineActions } from '../../context/EngineContext';
 import { Banner, Button, ButtonPair, Dialog, ListRow, RadioCard, Toggle } from '../../components/ui';
 import { Caption, Card, Section, SettingsPage } from '../../components/settings/SettingsParts';
+import { UndoImport, type UndoCounts } from '../../components/passwords/UndoImport';
 import { openScreenLockSettings, useTell } from '../../components/passwords/useTell';
 import { passwordsApi as api } from '../../utils/passwords/bridge';
 import { failure } from '../../utils/passwords/errors';
@@ -27,6 +28,7 @@ export default function PasswordsSettings() {
   const { data: s, error, reload } = usePasswordsStatus();
   const hasWebView = useWebViewAvailable();
   const [ask, setAsk] = useState<'export' | 'clear' | null>(null);
+  const [undo, setUndo] = useState<UndoCounts | null>(null);
   const [busy, setBusy] = useState(false);
   /** An export that stopped and couldn't take its half file away. It stays on the page: that file has passwords in it. */
   const [half, setHalf] = useState<string | null>(null);
@@ -43,11 +45,6 @@ export default function PasswordsSettings() {
     const reply = await api.passwordsSetAsking(on);
     if (!reply.ok) tell(reply, { retry: () => void setAsking(on) });
     void reload();
-  };
-  const undoImport = async () => {
-    const reply = await api.passwordsImportUndo();
-    if (!reply.ok) return tell(reply, { retry: () => void undoImport() });
-    showNotice({ message: reply.kept ? c.import.undoneKept(reply.kept) : c.import.undone }, 5000);
   };
   const run = async (work: () => Promise<void>) => {
     if (busy) return;
@@ -128,7 +125,7 @@ export default function PasswordsSettings() {
                 accessory={<Toggle value={s.asking && !onPhone} disabled={onPhone} onValueChange={(on) => void setAsking(on)} accessibilityLabel={c.page.asking} />} />
               <ListRow icon="lock" title={c.page.saved} subtitle={onPhone && s.saved ? c.page.savedUnused(s.saved, phone) : c.page.savedCount(s.saved)} onPress={go('passwords-saved')} />
               <ListRow icon="download" title={c.page.import} subtitle={c.page.importLine} onPress={go('passwords-import')} />
-              {s.undo ? <ListRow icon="undo" title={c.page.undoImport} subtitle={c.page.undoLine(s.undo.added, s.undo.replaced)} onPress={() => void undoImport()} /> : null}
+              {s.undo ? <ListRow icon="undo" title={c.page.undoImport} subtitle={c.page.undoLine(s.undo.added, s.undo.replaced)} onPress={() => { haptic('warn'); setUndo(s.undo); }} /> : null}
               <ListRow icon="upload" title={c.page.export} subtitle={c.page.exportLine} disabled={!s.saved || broken} onPress={() => { haptic('warn'); setAsk('export'); }} />
               <ListRow icon="close" title={c.page.never} subtitle={c.page.neverCount(s.never)} onPress={go('passwords-never')} />
             </Card>
@@ -136,6 +133,7 @@ export default function PasswordsSettings() {
         </>
       ) : null}
 
+      <UndoImport undo={undo} onAsk={setUndo} />
       <Dialog visible={ask === 'export'} title={c.export.title} icon="warning" onClose={() => { if (!busy) setAsk(null); }} actions={
         <ButtonPair>
           <Button fullWidth label={c.export.action} loading={busy} disabled={busy} onPress={() => void exportAll()} />

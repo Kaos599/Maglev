@@ -14,7 +14,7 @@ let rows: Entry[] = [
   entry('p1', 'cloud.example.com', 'anna@example.org', 'green-bicycle-77'),
   entry('p2', 'forum.example.net', 'anna_reads', 'paper-lantern-08', { previous: ['old-lantern-07'], hasPrevious: true, worked: false }),
   entry('p3', 'nas.example.com', 'admin', 'quiet-harbour-3', { realm: 'Media', addedBy: 'box' }),
-  entry('p4', 'shop.example.org', 'anna@example.org', 'blue-kettle-41'),
+  entry('p4', 'shop.example.org', 'anna@example.org', 'blue-kettle-41', { previous: ['blue-kettle-40'], hasPrevious: true }),
   entry('p5', 'shop.example.org', 'work@example.org', '', { lost: true }),
 ];
 let never = ['https://bank.example.com'];
@@ -97,7 +97,7 @@ export const mockPasswords: PasswordsApi & { addListener<K extends keyof Passwor
   },
   passwordEditDrop: async () => ok(),
   passwordRestorePrevious: async (id) => {
-    rows = rows.map((x) => (x.id === id && x.previous.length ? { ...x, password: x.previous[0], previous: [...x.previous.slice(1), x.password] } : x));
+    rows = rows.map((x) => (x.id === id && x.previous.length ? { ...x, password: x.previous[0], previous: [...x.previous.slice(1), x.password], worked: false } : x));
     changed();
     return ok();
   },
