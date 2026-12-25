@@ -86,6 +86,26 @@ class CosmeticBridgeTest {
         assertTrue(CosmeticBridge.shortAddress("data:text/html," + "x".repeat(3000)).startsWith("data:"))
     }
 
+    private fun pageLoading(host: String?, vararg loading: String) =
+        BridgePage(host, "https", privatePage = false, loading = { loading.toList() }) { it != "allowed.example" }
+
+    // An ad frame can call itself the top one and name any site. The answer must not say whether that site is switched off.
+    @Test fun aFrameThatSaysItIsTheTopOneLearnsNothingAboutOtherSites() {
+        val page = pageLoading("shop.example", "shop.example")
+        assertEquals("shop.example", page.topHost("allowed.example"))
+        assertEquals("shop.example", page.topHost("news.example"))
+        assertEquals("shop.example", page.topHost(null))
+        // A tab with no page yet, or on about:blank.
+        assertNull(pageLoading(null).topHost("allowed.example"))
+    }
+
+    // The start script of a new page can ask before the view has moved to it, and before a redirect has reached the view.
+    @Test fun aPageStillLoadingIsJudgedByItsOwnSite() {
+        assertEquals("allowed.example", pageLoading("shop.example", "short.example", "allowed.example").topHost("allowed.example"))
+        assertEquals("news.example", pageLoading(null, "news.example").topHost("News.Example"))
+        assertEquals("shop.example", pageLoading("shop.example", "news.example").topHost("shop.example"))
+    }
+
     // The page can change while a question is answered. Read twice, it could take one page's host and the next one's switch.
     @Test fun aQuestionReadsThePageOnce() {
         var reads = 0

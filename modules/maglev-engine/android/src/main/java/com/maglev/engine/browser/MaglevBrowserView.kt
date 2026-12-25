@@ -251,7 +251,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     private var redirectAllowPairs: Set<Pair<String, String>> = emptySet()
     private val pageCallbacks = PageCallbacks()
     // A server hop can arrive before WebView's visible URL changes. Keep the last main-frame request for its source.
-    private var navigationUrl: String? = null
+    @Volatile private var navigationUrl: String? = null
         set(value) {
             field = value
             traversalMode = null
@@ -352,7 +352,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     private val cosmetic = CosmeticBridge(
         page = {
             val page = pageState
-            BridgePage(page.host, page.scheme, page.privatePage) { host -> blockingOn(host, page.exemptSite) }
+            BridgePage(page.host, page.scheme, page.privatePage, ::loadingHosts) { host -> blockingOn(host, page.exemptSite) }
         },
         // Never called for a private page.
         onTruncated = { kind, size, cap -> if (prBuild) Log.i(FILTERS_TAG, "cosmetic dropped $kind: $size > $cap") },
@@ -3073,6 +3073,10 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         navigationUrl = url
         return true
     }
+
+    /** Where a main-frame load is going: the last address requested or redirected to, and the last one Maglev asked for. */
+    private fun loadingHosts(): List<String> =
+        listOfNotNull(mainRequestUrl, navigationUrl).mapNotNull { Uri.parse(FoundClassifier.navigationAddress(it)).host?.lowercase() }
 
     private fun currentView(view: WebView) = view === requestView && !destroyed && !pageForgotten
 

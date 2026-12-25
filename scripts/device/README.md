@@ -96,6 +96,7 @@ uses it up for 10 seconds, so wait that long before the next page. That page nee
 | Open every page | `BLOCKING ON` on each, and no `REACHED` line |
 | Tap **Reload without blocking** on each | `BLOCKING OFF`. The ad server is reached |
 | After that, open `http://friend.test:18893/frame`, then a page of the site again | `BLOCKING ON`: another site ends the exemption |
+| Open `http://friend.test:18893/frame`, switch blocking off for that site, then open **Scripts, XHR and frames** of `shop.test` | `BLOCKING ON`: a page can't read which sites are in Allowed sites |
 | Tap **Reload without blocking**, then `adb shell pkill -9 -f webview:sandboxed_process` and reload | `BLOCKING OFF`: a crash keeps it |
 | Tap **Reload without blocking**, then switch **Private browsing** on. Then the other way round | `BLOCKING ON` both times |
 | Tap **Reload without blocking** on **Service worker** in a private tab, then open that page in a normal tab | `BLOCKING ON` in the normal tab. The same with the two tabs swapped |

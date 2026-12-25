@@ -41,8 +41,10 @@ const CHECKS = {
     title: 'Scripts, XHR and frames',
     // The script's address has no ending, so its type is a guess: it gets the stand-in, which loads and does nothing. The
     // XHR to the same address must fail, not get JavaScript.
-    on: { script: 'loaded', scriptRan: false, xhr: 'failed', adFrame: 'none', friendFrame: 'inline' },
-    off: { script: 'loaded', scriptRan: true, xhr: 'answered', adFrame: 'inline', friendFrame: 'inline' },
+    // friendOn: asked about another site as if it were the page, Maglev must answer for this one. Otherwise a page could read
+    // which sites are in Allowed sites.
+    on: { script: 'loaded', scriptRan: false, xhr: 'failed', adFrame: 'none', friendFrame: 'inline', friendOn: true },
+    off: { script: 'loaded', scriptRan: true, xhr: 'answered', adFrame: 'inline', friendFrame: 'inline', friendOn: false },
   },
   '/sockets': {
     title: 'Sockets and beacons',
@@ -119,7 +121,7 @@ location.replace('/late/' + Date.now());
 
 const REQUESTS_JS = String.raw`
 console.error('fixture-console ' + location.origin + '/a(b)?token=fixture-secret');
-var got = {}, left = 2;
+var got = { friendOn: window.MaglevFilters ? MaglevFilters.forUrl(document.getElementById('friend').src, true) !== '{}' : 'no bridge' }, left = 2;
 function next() {
   if (--left) return;
   setTimeout(function () {

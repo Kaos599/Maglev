@@ -23,8 +23,9 @@ import org.json.JSONObject
  * one and talk through [onWorldMessage]; otherwise they run inside the start script and call [hiddenIds].
  *
  * Every answer is judged by the page the WebView shows, never by the frame's own address (`FrameOrigin`): the top
- * frame by its own address (it is the page), any other frame by [BridgePage.host]. Each question reads [page] once, so
- * it never mixes two pages. [BridgePage.blocking] is the same switch the network check uses, so a site in Allowed sites,
+ * frame by its own address (it is the page), any other frame by [BridgePage.host]. A caller in the page's world only says
+ * that it is the top frame, so its address counts only for a page that is being loaded ([BridgePage.topHost]). Each question
+ * reads [page] once, so it never mixes two pages. [BridgePage.blocking] is the same switch the network check uses, so a site in Allowed sites,
  * an exempt visit and the main switch all give an empty answer (`OffMeansOff`).
  *
  * Answers carry only public list data and are kept per tab ([ReplyCaches]), private pages apart from the others. The
@@ -151,7 +152,11 @@ class CosmeticBridge(
         if (scheme != "http" && scheme != "https") return UrlAnswer.NONE
         // The top frame is the page; any other frame is judged by the page the WebView shows.
         val asker = page()
-        val host = if (top) uri.host else asker.host
+        val host = when {
+            !top -> asker.host
+            bucket == LookupBucket.WORLD -> uri.host
+            else -> asker.topHost(uri.host)
+        }
         val on = host != null && asker.blocking(host)
         val key = "$scheme://${uri.authority}${uri.path.orEmpty()}"
         val serial = FilterStore.engineSerial
@@ -346,8 +351,20 @@ class BridgePage(
     val host: String?,
     val scheme: String,
     val privatePage: Boolean,
+    /** The hosts of the addresses a main-frame load is on its way to, or came from. Asked for only by [topHost]. */
+    private val loading: () -> List<String> = { emptyList() },
     val blocking: (host: String?) -> Boolean,
-)
+) {
+    /**
+     * The host a caller is judged by that says it is the top frame, at [claimed]. The start script can ask before the view has
+     * moved to its page, so a site that is being loaded is believed. Any other is not: every frame can call the bridge, and
+     * the answer would tell it which sites are in Allowed sites, and link a private tab to a normal one by them.
+     */
+    internal fun topHost(claimed: String?): String? {
+        val own = claimed?.lowercase()
+        return if (own != null && own != host && own in loading()) own else host
+    }
+}
 
 internal enum class LookupBucket {
     URL,
