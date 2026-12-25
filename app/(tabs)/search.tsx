@@ -126,6 +126,9 @@ export default function SearchScreen() {
     previewIntent.current = hash === null ? null : { hash };
     setPreviewHash(hash);
   }, []);
+  // Closing keeps the last key: a new one would take the sheet away before it can slide out.
+  const previewKey = useRef(previewHash);
+  if (previewHash) previewKey.current = previewHash;
   const preview = previewHash ? update?.results.find((row) => row.infoHash === previewHash) ?? null : null;
   const [recents, setRecents] = useState<string[]>(() => prefs.recents);
   // Adds in flight: each row with its add under way shows a spinner, however many are running.
@@ -949,7 +952,7 @@ export default function SearchScreen() {
         }}
       />
       <ResultPreviewSheet
-        key={previewHash}
+        key={previewKey.current}
         result={
           preview
             ? {

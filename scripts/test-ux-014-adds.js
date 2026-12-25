@@ -41,6 +41,7 @@ const pill = src('components/ui/ViewNotice.tsx');
 const ctx = read('context/EngineContext.tsx');
 check(/notice\.brief && notice\.onAction/.test(host) && /<ViewNotice\s+key=\{notice\.id\}/.test(host), 'NoticeHost draws a brief notice as a ViewNotice, one per notice');
 check(/accessibilityActions=/.test(pill) && /usePanGesture/.test(pill) && /useMotion\(\)/.test(pill) && /minHeight: touch\.min/.test(pill), 'ViewNotice: swipe, TalkBack dismiss, reduced motion, 44 pt target');
+check(/if \(e\.canceled \|\| !swipeDismisses\(/.test(pill), 'ViewNotice: a drag Android cancels puts the notice back, however far it went');
 check(/next\.brief/.test(ctx) && /viewNoticeMs\(/.test(ctx) && /screenReaderChanged/.test(ctx), 'EngineContext times a brief notice and follows the screen reader');
 check((src('utils/queueNotice.ts').match(/brief: true/g) || []).length === 2, 'the shared added and queued notices are brief');
 check((read('components/browser/FoundDownload.tsx').match(/brief: true/g) || []).length === 3, 'FoundDownload: its 3 success notices are brief');
@@ -112,7 +113,7 @@ check(/showNotice\(queuedNotice\(\)\)/.test(read('components/browser/StreamSheet
   }
   check(/noticeLooks\(/.test(host) && /keepSpans\(/.test(host) && /opacity/.test(host), 'NoticeHost measures in one go and stays unseen until it has');
   check(/noticeBottom\(/.test(host) && /noticeObstacleReads\(/.test(host), 'NoticeHost asks what floats at its height');
-  for (const f of ['components/browser/FilesButton.tsx', 'components/FloatingActionButton.tsx', 'components/transfers/BulkBar.tsx'])
+  for (const f of ['components/browser/FilesButton.tsx', 'components/FloatingActionButton.tsx', 'components/transfers/BulkBar.tsx', 'app/browser-bookmarks.tsx'])
     check(/useNoticeObstacle\(/.test(read(f)), `${f} tells the notice where it is`);
   if (failed) { console.log(`${failed} failed`); process.exit(1); }
   console.log('all ok');

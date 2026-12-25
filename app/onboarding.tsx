@@ -16,6 +16,17 @@ import { haptic } from '../constants/haptics';
 import Constants from 'expo-constants';
 import { setLastSeenVersion } from '../utils/prefs/highlights';
 
+/** The reminder store gets this long to answer. After that the save counts as failed, so no step stays locked. */
+const REMINDER_SAVE_MS = 3000;
+
+function inTime<T>(work: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('The reminder choice was not saved in time')), REMINDER_SAVE_MS);
+  });
+  return Promise.race([work, limit]).finally(() => clearTimeout(timer));
+}
+
 type StepId = 'welcome' | 'notifications' | 'folder' | 'background' | 'mobileData' | 'news';
 
 const API_LEVEL = typeof Platform.Version === 'number' ? Platform.Version : parseInt(String(Platform.Version), 10) || 0;
@@ -159,25 +170,25 @@ export default function OnboardingScreen() {
       ? 'App storage'
       : DEFAULT_FOLDER_LABEL;
 
-  // A previous opt-in may have reached Android before setup was interrupted.
-  // Both ways to skip must confirm off before marking setup complete.
+  // A previous opt-in may have reached Android before setup was interrupted, so both ways to skip ask for off.
+  // Setup ends even when that can't be saved: a full or damaged store must never lock someone out of the app, and
+  // Settings has the same switch. Only turning reminders on needs the save, so only that one can fail here.
   const saveReminders = async (enabled: boolean) => {
     if (busy || writingNews.current) return;
     writingNews.current = true;
     setNewsError(null);
     setBusy(true);
     try {
-      const saved = await maglevEngine.setNewsEnabled(enabled);
-      if (enabled && saved.locked) setNewsError(remindersCopy.locked);
-      else if (saved.enabled !== enabled) setNewsError(remindersCopy.failed);
-      else if (step === 'welcome') finish();
-      else saveNetwork();
+      const saved = await inTime(maglevEngine.setNewsEnabled(enabled));
+      if (enabled && (saved.locked || !saved.enabled)) return setNewsError(saved.locked ? remindersCopy.locked : remindersCopy.failed);
     } catch {
-      setNewsError(remindersCopy.failed);
+      if (enabled) return setNewsError(remindersCopy.failed);
     } finally {
       writingNews.current = false;
       setBusy(false);
     }
+    if (step === 'welcome') finish();
+    else saveNetwork();
   };
 
   const reminderError = newsError ? <Text accessibilityLiveRegion="polite" style={styles.caption}>{newsError}</Text> : undefined;

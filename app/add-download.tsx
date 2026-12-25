@@ -798,13 +798,15 @@ export default function AddDownloadScreen() {
   if (phase === 'error' && errorView?.primary === 'blocked') {
     return (
       <Screen title="Add a link" onBack={close} scroll contentStyle={styles.content}>
-        {duplicate.checking ? <Text style={styles.meta}>Checking Transfers…</Text> : duplicate.recovery ? (
-          <LookupRecovery recovery={duplicate.recovery} />
+        {duplicate.recovery ? (
+          <LookupRecovery recovery={duplicate.recovery} checking={duplicate.checking} slow={duplicate.slow} onCancel={close} />
         ) : duplicate.hit ? (
           <DuplicateChoices key={duplicate.hit.ticket} hit={{ ...duplicate.hit, resumable: false, replaceable: false }}
-            request={duplicate.request} plan={duplicate.plan} blocked={save.blocked} onRecheck={duplicate.recheck} unverified
+            request={duplicate.request} plan={duplicate.plan} blocked={save.blocked} checking={duplicate.checking} slow={duplicate.slow} onRecheck={duplicate.recheck} unverified
             headers={async () => ({})} onStart={decision => void start(true, false, decision)} onCancel={close}
             onView={id => router.replace({ pathname: '/download/[id]', params: { id } })} />
+        ) : duplicate.checking ? (
+          <Text style={styles.meta} accessibilityLiveRegion="polite">Checking Transfers…</Text>
         ) : (
         <EmptyBlock
           icon="warning"
@@ -1044,7 +1046,7 @@ export default function AddDownloadScreen() {
           />
           {stackExt && probeExt ? <Text style={styles.extBelow}>{`File extension: ${probeExt}`}</Text> : null}
         </View>
-        <Text style={styles.meta}>{size != null ? formatBytes(size) : 'Size unknown'}</Text>
+        <Text style={styles.meta} accessibilityLiveRegion={duplicate.slow ? 'polite' : 'none'}>{duplicate.slow ? 'Checking Transfers…' : size != null ? formatBytes(size) : 'Size unknown'}</Text>
         <Text style={styles.meta} numberOfLines={2}>{probe.urlDisplay}</Text>
         <Text style={styles.meta}>
           {probe.resumable ? 'You can pause and resume this one.' : "This server can't resume. It starts over if it stops."}
@@ -1055,19 +1057,26 @@ export default function AddDownloadScreen() {
         <PartsRow defaultParts={linkPrefs.downloadParts} picked={partsOverride} onPick={setPartsOverride} decided={partsDecidedByFile(probe)} disabled={adding} />
         {mobileNote ?<Banner tone="info" title={mobileNote} /> : null}
         <NoSpaceBanner admission={space} />
-        {addError ? <Banner tone="danger" title={addError} /> : null}
-        {duplicate.checking ? <Text style={styles.meta}>Checking Transfers…</Text> : duplicate.recovery ? (
-          <LookupRecovery recovery={duplicate.recovery} />
+        {addError && !addStopped ? <Banner tone="danger" title={addError} /> : null}
+        {addStopped ? (
+          <StoppedProbe error={{ engineStopped: true }} reason={addError ?? undefined} retry={() => {
+            // Transfers may have changed while the downloader was off, so the file is checked again and Start is the user's.
+            setAddStopped(false);
+            setAddError(null);
+            duplicate.recheck();
+          }} onCancel={close} />
+        ) : duplicate.recovery ? (
+          <LookupRecovery recovery={duplicate.recovery} checking={duplicate.checking} slow={duplicate.slow} onCancel={close} />
         ) : duplicate.hit ? (
           <DuplicateChoices key={duplicate.hit.ticket} hit={duplicate.hit} request={duplicate.request} plan={duplicate.plan}
-            blocked={doesntFit || save.blocked || nameInvalid} onRecheck={duplicate.recheck}
+            blocked={doesntFit || save.blocked || nameInvalid} checking={duplicate.checking} slow={duplicate.slow} onRecheck={duplicate.recheck}
             headers={async () => ({ ...linkHeadersRef.current, allowLan: allowLanRef.current })}
             onStart={decision => void start(false, false, decision)} onCancel={close}
             onView={id => router.replace({ pathname: '/download/[id]', params: { id } })} />
         ) : (
         <View style={styles.buttons}>
-          <Button label={queueCopy.addToQueue} variant="secondary" size="lg" fullWidth loading={adding && queuedAdd} disabled={(adding && !queuedAdd) || nameInvalid || save.blocked} onPress={() => void start(false, true)} />
-          <MorphButton label="Start" morphed={adding && !queuedAdd} disabled={doesntFit || nameInvalid || save.blocked || (adding && queuedAdd)} onPress={() => void start()} />
+          <Button label={queueCopy.addToQueue} variant="secondary" size="lg" fullWidth loading={adding && queuedAdd} disabled={(adding && !queuedAdd) || nameInvalid || save.blocked || duplicate.slow} held={duplicate.checking} onPress={() => void start(false, true)} />
+          <MorphButton label="Start" morphed={adding && !queuedAdd} disabled={doesntFit || nameInvalid || save.blocked || (adding && queuedAdd) || duplicate.slow} held={duplicate.checking} onPress={() => void start()} />
           <Button label="Cancel" variant="ghost" size="lg" fullWidth disabled={adding} onPress={close} />
         </View>
         )}

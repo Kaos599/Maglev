@@ -20,6 +20,8 @@ const DOWNLOAD_VOUCH_MS = 30_000;
 /** Shown when a download is held. A download is never held silently, and the view still lists it in Files. */
 export const DOWNLOAD_HELD_NOTICE = 'A download was held. Open Files to save it.';
 export const DOWNLOAD_HELD_ACTION = 'Open';
+/** The same news while the Files list is already open. */
+export const DOWNLOAD_HELD_LISTED = 'A download was held. You can save it from this list.';
 
 /** The save sheet opens only for a download the user asked for. An event with no `tapped` (an old build) counts as asked for. */
 export const opensSaveSheet = (tapped: boolean | undefined): boolean => tapped !== false;

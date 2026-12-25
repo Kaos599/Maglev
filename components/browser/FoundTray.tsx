@@ -31,6 +31,8 @@ import type { TrayNote } from './useTrayNotes';
 const LOOKING_MS = 3000;
 /** Scan again has its answer this long after the last new file came in. */
 const FOUND_QUIET_MS = 700;
+/** A screen reader hears how many files a search matches this long after the last letter. */
+const SEARCH_SAID_MS = 700;
 /** How long "Copied" stands in for "Copy links". */
 const COPIED_MS = 2000;
 /** The tint on new rows after Show: how long it holds before it fades, and how long it stays with reduced motion. */
@@ -68,6 +70,8 @@ export interface FoundTrayProps {
   /** A message of the browser screen, for the line under the chips. `onNoteEnd` takes it away. */
   note?: TrayNote | null;
   onNoteEnd: (note: TrayNote) => void;
+  /** The note is on screen. One that never was is told when the list closes. */
+  onNoteSeen?: (note: TrayNote) => void;
   /** A row tagged "In Transfers" was tapped. */
   onOpenTransfer?: (downloadId: string) => void;
   /** Set for a few seconds after Remove or Clear all: the line under the chips offers Undo. */
@@ -89,7 +93,7 @@ function useKeyboardUp(): boolean {
 }
 
 /** The files the page loaded or links to: search, filter and sort them, tap one to download it, or select several. */
-export function FoundTray({ visible, tab, items, playingIds = NONE_PLAYING, refused, onClose, onPick, onPickStream, onRemove, onRemoveMany, onClear, onScanAgain, onDownloadSelected, onQueueSelected, note = null, onNoteEnd, undo = null, onUndo, onOpenTransfer, userAgent = '' }: FoundTrayProps) {
+export function FoundTray({ visible, tab, items, playingIds = NONE_PLAYING, refused, onClose, onPick, onPickStream, onRemove, onRemoveMany, onClear, onScanAgain, onDownloadSelected, onQueueSelected, note = null, onNoteEnd, onNoteSeen, undo = null, onUndo, onOpenTransfer, userAgent = '' }: FoundTrayProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { height, fontScale } = useWindowDimensions();
@@ -316,6 +320,15 @@ export function FoundTray({ visible, tab, items, playingIds = NONE_PLAYING, refu
   const shownCount = list.shown.length;
   const total = list.base.length;
   const smallShown = list.smallListed.size;
+  // The search box takes the place of the title and its count. A page that goes on adding files the search does not match
+  // changes only the total, which is not worth saying again.
+  const totalNow = useRef(total);
+  totalNow.current = total;
+  useEffect(() => {
+    if (!visible || !searching || !filters.query || !list.reader) return;
+    const t = setTimeout(() => AccessibilityInfo.announceForAccessibility(foundTray.countOf(shownCount, totalNow.current)), SEARCH_SAID_MS);
+    return () => clearTimeout(t);
+  }, [visible, searching, filters.query, list.reader, shownCount]);
   const subtitle = !some || testing ? undefined
     : selecting ? selectedText(pickedItems, pickedHidden.length, list.sizeOf)
     : list.checking ? foundTray.checkingSizes(shownCount, total)
@@ -341,10 +354,11 @@ export function FoundTray({ visible, tab, items, playingIds = NONE_PLAYING, refu
     if (!inView) return;
     if (!told.current.has(inView)) AccessibilityInfo.announceForAccessibility([inView.message, inView.actionLabel].filter(Boolean).join(' '));
     told.current.add(inView);
+    onNoteSeen?.(inView);
     if (inView.busy) return;
     const t = setTimeout(() => endMessage(inView), batchUndoWindowMs());
     return () => clearTimeout(t);
-  }, [inView, endMessage]);
+  }, [inView, endMessage, onNoteSeen]);
   const resetFilters = () => updateFilesView(tab, { filters: NO_FILTERS, searching: false });
   const usualEnd = list.unseen.size > 0 ? { label: foundTray.showNew(list.unseen.size), onPress: showNew }
     : list.stale ? { label: foundTray.sortAgain, onPress: list.sortNow }

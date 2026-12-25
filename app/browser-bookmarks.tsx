@@ -1,5 +1,5 @@
-import React, { useCallback, useMemo, useState } from 'react';
-import { BackHandler, FlatList, StyleSheet, Text, View } from 'react-native';
+import React, { useCallback, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
+import { BackHandler, FlatList, StyleSheet, Text, View, type ViewStyle } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useTheme } from '../context/ThemeContext';
 import { useEngineActions } from '../context/EngineContext';
@@ -8,6 +8,7 @@ import { haptic } from '../constants/haptics';
 import { bookmarkCopy } from '../constants/bookmarkCopy';
 import { PixelIcon } from '../components/PixelIcon';
 import { Button, ButtonPair, EmptyBlock, IconButton, ListRow, PressableScale, Screen, SelectionRow, Sheet, TextField } from '../components/ui';
+import { noticeObstaclesChanged, useNoticeObstacle } from '../components/ui/noticeObstacles';
 import { BookmarkSheet } from '../components/browser/BookmarkSheet';
 import { FolderNameSheet } from '../components/browser/FolderNameSheet';
 import { FolderPicker } from '../components/browser/FolderPicker';
@@ -33,6 +34,13 @@ import {
 import { openBrowser } from '../utils/browser/openBrowser';
 import { useSiteIcons } from '../utils/browser/siteIcons';
 import { exportBookmarksToFile, importBookmarksFromFile } from '../utils/browser/bookmarkTransfer';
+
+/** The bar at the bottom. The app's notice, Undo above all, sits above it. */
+function BottomBar({ style, children }: { style: ViewStyle | ViewStyle[]; children: ReactNode }) {
+  const bar = useRef<ComponentRef<typeof View>>(null);
+  useNoticeObstacle(bar, (y, h) => ({ top: y, bottom: y + h }), '');
+  return <View ref={bar} collapsable={false} onLayout={noticeObstaclesChanged} style={style}>{children}</View>;
+}
 
 type Row = { folder: string; count: number; bookmark?: undefined } | { bookmark: Bookmark; folder?: undefined };
 
@@ -75,6 +83,8 @@ export default function BrowserBookmarksScreen() {
     return [...top, ...shown.map((bookmark) => ({ bookmark }))];
   }, [bookmarks, folders, current, searching, shown]);
   const nothingSaved = bookmarks.length === 0 && folders.length === 0;
+  /** The bar with New folder. The menu offers it wherever the bar doesn't. */
+  const folderBar = !selecting && !nothingSaved && !current && !searching;
 
   const M = bookmarkCopy.menu;
   const T = bookmarkCopy.transfer;
@@ -290,27 +300,29 @@ export default function BrowserBookmarksScreen() {
       ) : null}
       <View style={styles.fill}>{body()}</View>
       {selecting ? (
-        <View style={styles.footer}>
+        <BottomBar style={styles.footer}>
           <ButtonPair>
             <Button label={S.moveTo} fullWidth onPress={() => setMoving(true)} />
             <Button label={S.remove} variant="danger" fullWidth onPress={removeSelected} />
           </ButtonPair>
-        </View>
-      ) : !nothingSaved && !current && !searching ? (
-        <View style={[styles.footer, styles.footerEnd]}>
+        </BottomBar>
+      ) : folderBar ? (
+        <BottomBar style={[styles.footer, styles.footerEnd]}>
           <Button label={F.newFolder} icon="folder" variant="secondary" onPress={() => setNaming('')} />
-        </View>
+        </BottomBar>
       ) : null}
 
       <Sheet visible={optionsOpen} onClose={() => setOptionsOpen(false)} title={bookmarkCopy.screenTitle}>
-        <ListRow
-          icon="folder"
-          title={F.newFolder}
-          onPress={() => {
-            setOpenName('');
-            runAfterClose(() => setNaming(''));
-          }}
-        />
+        {folderBar ? null : (
+          <ListRow
+            icon="folder"
+            title={F.newFolder}
+            onPress={() => {
+              setOpenName('');
+              runAfterClose(() => setNaming(''));
+            }}
+          />
+        )}
         <ListRow icon="download" title={T.importRow} subtitle={T.importSubtitle} onPress={() => runAfterClose(() => void importBookmarksFromFile(showNotice))} />
         {bookmarks.length > 0 ? (
           <ListRow icon="upload" title={T.exportRow} subtitle={T.exportSubtitle} onPress={() => runAfterClose(() => void exportBookmarksToFile(showNotice))} />

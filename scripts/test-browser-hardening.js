@@ -253,6 +253,76 @@ check('view: offline maps to the offline kind for lookups, connects and IO, and 
 check('kotlin: fallback hosts live for the app session (companion set)', /private val httpsFallbackHosts[\s\S]{0,120}newSetFromMap/.test(view));
 check('kotlin: the crash rebuild resets history and the upgrade', /history\.clear\(\)[\s\S]{0,80}upgrade = null/.test(view));
 check('screen: an untapped download does not open the save sheet', /if \(!opensSaveSheet\(e\.tapped\)\) \{[\s\S]{0,400}DOWNLOAD_HELD_NOTICE[\s\S]{0,200}return;/.test(screen));
+check('screen: what a page raises while the Files list is open is said in the list, not behind it', (() => {
+  const raised = screen.slice(screen.indexOf('onDownloadRequest: (id, e) =>'), screen.indexOf('onPopupBlocked: (id, e) =>'));
+  const newTab = screen.slice(screen.indexOf('const openTabChecked = useCallback('), screen.indexOf('// Loads an address in the active tab.'));
+  return raised.length > 0 && !/showNotice\(/.test(raised + newTab) && (raised + newTab).match(/\bsay\(/g)?.length === 8;
+})());
+check('Files list: a note whose action ends goes with it', /expiresAt\?: number/.test(read('components/browser/useTrayNotes.ts')) && /setTimeout\(\(\) => end\(note\), Math\.max\(0, note\.expiresAt - Date\.now\(\)\)\)/.test(read('components/browser/useTrayNotes.ts')));
+/** Runs the real hook behind the Files list's messages. `told` is every ordinary notice it raised, in order. */
+function trayNotes() {
+  const ts = require('typescript');
+  const js = ts.transpileModule(read('components/browser/useTrayNotes.ts'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
+  const slots = [], told = [], timers = [], clock = { now: 1000 };
+  let at = 0, effects = [], out;
+  const slot = (make) => { const i = at++; return slots[i] ??= make(); };
+  const same = (a, b) => a && b && a.length === b.length && a.every((x, i) => Object.is(x, b[i]));
+  const showNotice = (n, ms) => told.push({ ...n, ms });
+  const react = {
+    useState: (first) => { const s = slot(() => ({ v: first })); return [s.v, (next) => { s.v = typeof next === 'function' ? next(s.v) : next; }]; },
+    useRef: (first) => slot(() => ({ current: first })),
+    useCallback: (fn, deps) => { const s = slot(() => ({})); if (!same(s.deps, deps)) { s.v = fn; s.deps = deps; } return s.v; },
+    useEffect: (run, deps) => { const s = slot(() => ({})); if (!same(s.deps, deps)) effects.push(() => { s.off?.(); s.off = run(); s.deps = deps; }); },
+  };
+  const deps = { react, '../../context/EngineContext': { useEngineActions: () => ({ showNotice }) }, './FloatingSheet': { afterSheetCloses: (fn) => fn() } };
+  const exports = {};
+  require('vm').runInNewContext(js, { exports, require: (k) => deps[k], Date: { now: () => clock.now }, setTimeout: (fn) => timers.push(fn) });
+  const draw = (open) => { for (let i = 0; i < 3; i++) { at = 0; effects = []; out = exports.useTrayNotes(open); effects.forEach((run) => run()); } return out; };
+  return { draw, told, clock };
+}
+check('Files list: the same words waiting twice are said once, and a button is never dropped', (() => {
+  const t = trayNotes();
+  const { say, end } = t.draw(true);
+  for (let i = 0; i < 10; i++) say({ message: 'held' }, 6000);
+  say({ message: 'failed', keep: true, onAction() {} }, 8000);
+  say({ message: 'failed', keep: true, onAction() {} }, 8000);
+  const seen = [];
+  for (let n = t.draw(true).note; n; n = t.draw(true).note) { seen.push(n.message); end(n); }
+  return seen.join() === 'held,failed,failed';
+})());
+check('Files list: closing it tells what was never in view, and nothing twice', (() => {
+  const t = trayNotes();
+  const { say, noteSeen } = t.draw(true);
+  const [read, busy] = [{ message: 'read' }, { message: 'adding', busy: true }];
+  [busy, read, { message: 'drm' }, { message: 'in this list', closed: { message: 'open Files', actionLabel: 'Open', onAction() {} } }, { message: 'failed', keep: true, onAction() {} }].forEach((n) => say(n, 5000));
+  t.draw(true);
+  noteSeen(read);
+  t.draw(false);
+  t.draw(true);
+  t.draw(false);
+  // The one that failed takes the screen, so the others wait behind it; none replaces another.
+  return t.told.map((n) => n.message).join() === 'failed,drm,open Files' && t.told[2].actionLabel === 'Open' && t.told.slice(1).every((n) => n.wait === true && !n.error);
+})());
+check('Files list: the list says which message was in view, and a held download has words for a closed list', /told\.current\.add\(inView\);\s*onNoteSeen\?\.\(inView\);/.test(read('components/browser/FoundTray.tsx')) && /onNoteSeen=\{noteSeen\}/.test(screen) && /say\(trayOpen \? \{ message: DOWNLOAD_HELD_LISTED, closed: held \} : held, 6000\)/.test(screen));
+check('Files list: two messages with a button are both told, and a Retry only as long as it works', (() => {
+  const t = trayNotes();
+  const { say } = t.draw(true);
+  const button = { keep: true, actionLabel: 'Retry', onAction() {} };
+  // Each error takes the screen and the one before it waits behind, so the button that ends first has to be told last.
+  say({ message: 'cut off', ...button, expiresAt: t.clock.now + 5000 }, 8000);
+  say({ message: 'batch', ...button }, 8000);
+  t.draw(true);
+  t.clock.now += 3000;
+  t.draw(false);
+  const both = t.told.map((n) => [n.message, n.ms, n.error, !!n.onAction, n.expiresAt].join()).join(' ');
+  const late = trayNotes();
+  late.draw(true).say({ message: 'cut off', ...button, expiresAt: late.clock.now + 5000 }, 8000);
+  late.draw(true);
+  late.clock.now += 4900;
+  late.draw(false);
+  return both === 'batch,8000,true,true, cut off,2000,true,true,6000' && late.told.length === 1 && !late.told[0].onAction && !late.told[0].actionLabel && late.told[0].ms === 5000;
+})());
+check('notices: one that waits its turn never replaces another still in its time', /\(held \|\| noticeQueue\.current\.length > 0 \|\| \(next\.wait && left > 0\)\)/.test(read('context/EngineContext.tsx')));
 check('screen: the hint shows once per page and ends with the tray or a timer', /foundHintDue\(foundCount, data\.hint, trayOpen, pageLoading\)/.test(screen) && /const pageLoading = page\?\.loading === true/.test(screen) && /FOUND_HINT_MS/.test(screen) && /d\.hint = 'idle'/.test(screen));
 check('screen: the note asks the live settings before it starts and while it shows', /const note = foundNote\(prefs\)/.test(screen) && /const hintShown = note === 'shown' && /.test(screen) && /if \(!note \|\| !hasPage \|\| !foundHintDue\(/.test(screen) && /\}, \[note, showPages, hasPage, foundCount, data\.hint/.test(screen));
 check('screen: the spoken note says the same sentence once per page, only with the page in front', /if \(note === 'spoken'\) \{\s*if \(!showPages\) return;\s*announceFound\(foundCount\);\s*patch\(activeId, \(d\) => void \(d\.hint = 'done'\)\);\s*return;/.test(screen) && /announceFound = \(count: number\) => AccessibilityInfo\.announceForAccessibility\(foundHintText\(count\)\)/.test(read('components/browser/FilesButton.tsx')));

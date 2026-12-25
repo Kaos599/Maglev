@@ -56,6 +56,7 @@ async function main() {
   check('queue repick uses direct file resolution and never sends to debrid',
     /submit\(decodeURI\(asset\.uri\.replace\([\s\S]*?true, repickQueue \? 'maglev' : choice\)/.test(addScreen) &&
     /if \(repickQueue\) \{\s*if \(!debridOn\) void doAdd\(false, true\);\s*return;\s*\}/.test(addScreen));
+  check('a queue repick that a service answered says why it can\'t be queued', /\{debridOn && repickQueue \? <Text style=\{styles\.meta\} accessibilityLiveRegion="polite">\{debridCopy\.queueNeedsDirect\}<\/Text> : null\}/.test(addScreen));
   check('normal queued adds disable the primary action and repeated repick handoffs open a fresh screen',
     /\(queuedAdd && phase === 'adding' && !repickQueue\)/.test(addScreen) &&
     /isRepickHandoff\(link\)[\s\S]*?router\.push\(/.test(warmHandoff));
