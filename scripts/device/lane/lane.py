@@ -4415,6 +4415,7 @@ def cookies_and_sign_ins(run):
     try:
         for name, work, *args in (('cookies from other sites', other_sites_cookies), ('private browsing', private_cookies),
                            ('private browsing in the light theme', private_in_the_light), ("Clear this site's data", clear_the_site),
+                           ("Clear this site's data below the top", clear_below_the_top),
                            ('sign-in from another site', to_outside, sign_in_from_another_site), ('leaving before the sign-in', to_outside, leave_before_the_sign_in)):
             run.part(name, work, *args)
     finally:
@@ -4510,6 +4511,20 @@ def private_in_the_light(run):
         p.action('set_setting', {'key': 'appearance.mode', 'value': 'oled'}, must=False)
 
 
+def tap_clear(run, pictures):
+    """Clear data for this site, for the page in front."""
+    p = run.phone
+    p.tap('More')
+    p.tap(re.compile('^Site settings'))
+    p.scroll_to('Clear data for this site', PKG)  # below the edge of a small screen
+    picture(run, pictures + 'site-settings', 'Site settings')
+    p.tap('Clear data for this site')
+    p.see("Clear this site's data?")
+    time.sleep(1)  # its button ignores a finger for half a second
+    picture(run, pictures + 'clear', "the question before a site's data is cleared", settle=0)
+    p.tap(re.compile('^Clear$'))
+
+
 def clear_the_site(run):
     p, jar, s = run.phone, Jar(run), run.server
     clean_start(p)
@@ -4517,20 +4532,33 @@ def clear_the_site(run):
     old = jar.visit()
     run.check(old, 'before clearing, the page has its cookie', jar.sent)
     before, hits = len(jar.sent), len(s.hits)
-    p.tap('More')
-    p.tap(re.compile('^Site settings'))
-    p.scroll_to('Clear data for this site', PKG)  # below the edge of a small screen
-    picture(run, 'u-site-settings', 'Site settings')
-    p.tap('Clear data for this site')
-    p.see("Clear this site's data?")
-    time.sleep(1)  # its button ignores a finger for half a second
-    picture(run, 'u-clear', "the question before a site's data is cleared", settle=0)
-    p.tap(re.compile('^Clear$'))
+    tap_clear(run, 'u-')
     p.wait(lambda: len(jar.sent) > before, 30, 'reload after clearing', every=0.3)
     time.sleep(3)
     run.check(jar.sent[before] is None, 'after clearing, the page is loaded again without the cookie', jar.sent[before:])
     kept = [query for path, query in s.hits[hits:] if path == '/lane-u/kept']
     run.check(kept and kept[0] == 'nothing', 'what the page itself had stored is gone too', kept)
+
+
+def clear_below_the_top(run):
+    """Cookies that a page gets for its own folder only, as a router's sign-in does. Over https, which a partitioned one needs."""
+    p, site = run.phone, SignInSite()
+    try:
+        clean_start(p)
+        trust(run, site)
+        look_at(run, site, '/admin/page')
+        look_at(run, site, '/admin/page')
+        run.check(site.sent[-1] == ['folder', 'partitioned'], 'before clearing, a page in /admin has the cookies of that folder', site.sent)
+        before = len(site.sent)
+        tap_clear(run, 'u-below-')
+        p.wait(lambda: len(site.sent) > before, 30, 'reload after clearing', every=0.3)
+        after = site.sent[before]
+        run.check('folder' not in after, 'after clearing, the cookie with Path=/admin is gone', after)
+        run.check('partitioned' not in after, 'after clearing, the partitioned cookie is gone', after)
+    finally:
+        p.sh('rm ' + SWITCHES + ' 2>/dev/null')
+        p.sh('am force-stop ' + PKG)
+        site.close()
 
 
 class Library:
@@ -4734,6 +4762,7 @@ class SignInSite:
     def __init__(self):
         self.right = {ADA: WORD['first'], BO: WORD['second'], CY: WORD['private'], DOT: WORD['box']}
         self.docs, self.signs, self.says, self.asked, self.refused = [], [], [], [], []
+        self.sent = []  # which cookies came with each request for /admin/page
         self.lock = threading.Lock()
         self.paper = own_certificate([SHOP, TWIN, ELSEWHERE])
         site = self
@@ -4811,6 +4840,12 @@ class SignInSite:
             page = self.page(host, path, 'Lane attic' if good else 'No entry', '<h1>%s</h1>' % ('Attic' if good else 'No entry'))
         elif path == '/one':
             page = self.page(host, path, 'Lane sign-in', BOXES % '/in')
+        elif path == '/admin/page':
+            sent = sorted(re.findall(r'\blane_(\w+)=', h.headers.get('Cookie') or ''))
+            self.sent.append(sent)
+            if not sent:
+                more = [('Set-Cookie', 'lane_folder=1; Path=/admin; HttpOnly'), ('Set-Cookie', 'lane_partitioned=1; Path=/admin; Secure; HttpOnly; Partitioned')]
+            page = self.page(host, path, 'Lane admin', '<h1>Lane admin</h1>')
         elif path in ('/frame', '/both'):
             inner = '<iframe id="frame" src="%s/one"></iframe>' % self.base(ELSEWHERE if host == SHOP else SHOP)
             page = self.page(host, path, 'Lane frames', (BOXES % '/in' if path == '/both' else '') + inner)
@@ -6190,7 +6225,7 @@ SCENARIOS = {'a': first_run, 'b': pause_kill_resume, 'c': start_over_ignoring_ra
 # It takes the new build off the phone first, so it runs alone, and only with an old APK.
 ALONE = 'r'
 # Minutes a scenario can take beyond the 14 that are left after --minutes. It has to start that much sooner, or first.
-LONGER = {'o': 24, 's': 10, 't': 4, 'u': 6, 'v': 12, 'x': 20, 'y': 20, 'z': 18}
+LONGER = {'o': 24, 's': 10, 't': 4, 'u': 9, 'v': 12, 'x': 20, 'y': 20, 'z': 18}
 
 
 def in_order(ids):
