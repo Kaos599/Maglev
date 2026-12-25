@@ -1397,6 +1397,28 @@ mod tests {
         rt.shutdown_background();
     }
 
+    /// A track can stop (a stall, a broken connection) in the moment a later segment has arrived and nobody has
+    /// collected it yet. That one is there: it is kept, not fetched again.
+    #[test]
+    fn a_segment_that_had_just_arrived_when_the_track_stopped_is_kept() {
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+        let arrived = rt.spawn(async { Ok(vec![7u8; 3]) as Fetched });
+        while !arrived.is_finished() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let open = rt.spawn(std::future::pending::<Fetched>());
+        let flight = |seq, handle| Flight { seq, handle: Some(handle), weight: 1, mobile: false, result: None, lane: 0 };
+        let mut w = Window(VecDeque::from([flight(0, open), flight(1, arrived)]));
+        let budget = stream::ByteBudget::new(1024);
+        rt.block_on(w.give_back(0, &budget));
+        assert_eq!(w.0.len(), 2);
+        assert!(w.0.iter().all(|f| f.handle.is_none()));
+        assert_eq!(w.0[0].arrived(), None, "an open request ends and is asked for again");
+        assert_eq!(w.0[1].arrived(), Some(3), "the bytes that had arrived are gone");
+        drop(w);
+        rt.shutdown_background();
+    }
+
     #[test]
     fn stream_errors_map_to_download_errors() {
         assert_eq!(stream_dl_error(StreamError::Protected), DlError::StreamProtected);
@@ -1745,6 +1767,18 @@ mod tests {
         asked_behind_slow: AtomicUsize,
         /// The slow second segment then hangs up without an answer, the first time.
         slow_second_breaks: std::sync::atomic::AtomicBool,
+        /// Every body comes over one link (`one_link_answer`): 1 shares it fairly, 2 serves the first segment last.
+        one_link: AtomicUsize,
+        link: tokio::sync::Mutex<()>,
+        /// Bodies on that link, not counting the first segment's.
+        behind: AtomicUsize,
+    }
+
+    struct Behind(Arc<HlsStats>);
+    impl Drop for Behind {
+        fn drop(&mut self) {
+            self.0.behind.fetch_sub(1, Ordering::SeqCst);
+        }
     }
 
     struct WifiOne(Arc<HlsStats>);
@@ -1759,6 +1793,42 @@ mod tests {
         let mut v: Vec<u8> = (0..PIECE_LEN).map(|i| ((i * 7 + n * 13) & 0xff) as u8).collect();
         v[0] = TS_SYNC_BYTE;
         v
+    }
+
+    /// The segments of the one-link stream: the first is more than four times the size of the others.
+    fn link_piece(n: usize) -> Vec<u8> {
+        let len = if n == 0 { 640 * 1024 } else { 144 * 1024 };
+        let mut v: Vec<u8> = (0..len).map(|i| ((i * 7 + n * 13) & 0xff) as u8).collect();
+        v[0] = TS_SYNC_BYTE;
+        v
+    }
+
+    /// Every body goes over one link of 64 KiB/s whose connections take turns of 8 KiB. With `first_last` the first
+    /// segment gets no turn while any other body is on its way.
+    async fn one_link_answer(mut sock: TcpStream, st: Arc<HlsStats>, n: usize, first_last: bool) -> std::io::Result<()> {
+        let body = link_piece(n);
+        let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: video/mp2t\r\nConnection: close\r\n\r\n", body.len());
+        sock.write_all(head.as_bytes()).await?;
+        let waits = n == 0 && first_last;
+        let _behind = (n != 0).then(|| {
+            st.behind.fetch_add(1, Ordering::SeqCst);
+            Behind(st.clone())
+        });
+        if waits {
+            // The requests that start together are all in by then.
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        for part in body.chunks(8 * 1024) {
+            while waits && st.behind.load(Ordering::SeqCst) > 0 {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            {
+                let _turn = st.link.lock().await;
+                tokio::time::sleep(Duration::from_millis(125)).await;
+            }
+            sock.write_all(part).await?;
+        }
+        sock.shutdown().await
     }
 
     async fn hls_answer(mut sock: TcpStream, st: Arc<HlsStats>, refuse_mobile: bool) -> std::io::Result<()> {
@@ -1787,6 +1857,10 @@ mod tests {
         }
         let n: usize = path.trim_start_matches("/seg").trim_end_matches(".ts").parse().unwrap_or(0);
         st.nets.lock().push((path.clone(), mobile));
+        let one_link = st.one_link.load(Ordering::SeqCst);
+        if one_link > 0 {
+            return one_link_answer(sock, st, n, one_link == 2).await;
+        }
         if refuse_mobile && mobile {
             // Refused late, after the first two Wi-Fi segments were written and two more began behind it: the
             // segment it gives back is then the next to write while both of those are still open.
@@ -1961,6 +2035,51 @@ mod tests {
         assert_eq!(paths.iter().filter(|q| *q == "/seg1.ts").count(), 2, "{paths:?}");
     }
 
+    /// The only download's snapshot once it is finished. There is no Kotlin here to rewrap it, so it ends as `.ts`.
+    async fn stream_finished(m: &Arc<Downloads>, within: Duration) -> Value {
+        let t0 = Instant::now();
+        loop {
+            let cur = m.snapshots().first().cloned().unwrap_or(Value::Null);
+            if cur["state"] == "finished" {
+                return cur;
+            }
+            if cur["state"] == "verifying" && cur["mux_needed"] == true {
+                m.finish_mux(cur["id"].as_str().unwrap(), false, None).unwrap();
+                continue;
+            }
+            assert!(cur["state"] != "error", "stream failed: {cur}");
+            assert!(t0.elapsed() < within, "timed out: {cur}");
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        }
+    }
+
+    /// The segment next to write is a big one, and the ones behind it take the link: a fair share of it, so its bytes
+    /// need a minute, or all of it, so it gets none until they are done. The stall rule gives up after 40 s without a
+    /// written byte, which would throw away the big segment and every half-fetched one. Neither may happen: each segment
+    /// is asked for once. (The whole stream takes about 62 s on this link in any order.)
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_big_segment_next_to_write_is_never_cut_for_the_ones_behind_it() {
+        let one = |mode: usize| async move {
+            let d = dir(&format!("hls-one-link-{mode}"));
+            let (port, stats) = serve_hls(false).await;
+            stats.one_link.store(mode, Ordering::SeqCst);
+            let m = Downloads::build(tokio::runtime::Handle::current(), None, &d, &d, None, vec![]);
+            let opts = r#"{"stream":{"kind":"hls","variantId":"v0"},"stream_chunks":6}"#;
+            m.add(&format!("http://127.0.0.1:{port}/index.m3u8"), opts).unwrap();
+            let snap = stream_finished(&m, Duration::from_secs(180)).await;
+            let want: Vec<u8> = (0..PIECES).flat_map(link_piece).collect();
+            assert!(std::fs::read(d.join(snap["name"].as_str().unwrap())).unwrap() == want, "mode {mode}: wrong bytes");
+            let mut asked: Vec<String> = stats.nets.lock().iter().map(|(p, _)| p.clone()).collect();
+            assert_eq!(asked.iter().filter(|p| *p == "/seg0.ts").count(), 1, "mode {mode}: the first segment was cut: {asked:?}");
+            let total = asked.len();
+            asked.sort();
+            asked.dedup();
+            assert_eq!((asked.len(), total), (PIECES, PIECES), "mode {mode}: segments were fetched twice");
+            let _ = std::fs::remove_dir_all(&d);
+        };
+        tokio::join!(one(1), one(2));
+    }
+
     /// Downloads the test stream, four segments at once, with a slow second one. Returns every segment asked for.
     async fn slow_second(tag: &str, breaks: bool) -> Vec<String> {
         let _g = crate::boost::test_lock();
@@ -1972,20 +2091,7 @@ mod tests {
         let m = Downloads::build(tokio::runtime::Handle::current(), None, &d, &d, None, vec![]);
         let opts = r#"{"stream":{"kind":"hls","variantId":"v0"},"stream_chunks":4}"#;
         m.add(&format!("http://127.0.0.1:{port}/index.m3u8"), opts).unwrap();
-        let t0 = Instant::now();
-        let snap = loop {
-            let cur = m.snapshots().first().cloned().unwrap_or(Value::Null);
-            if cur["state"] == "finished" {
-                break cur;
-            }
-            if cur["state"] == "verifying" && cur["mux_needed"] == true {
-                m.finish_mux(cur["id"].as_str().unwrap(), false, None).unwrap();
-                continue;
-            }
-            assert!(cur["state"] != "error", "stream failed: {cur}");
-            assert!(t0.elapsed() < Duration::from_secs(60), "timed out: {cur}");
-            tokio::time::sleep(Duration::from_millis(15)).await;
-        };
+        let snap = stream_finished(&m, Duration::from_secs(60)).await;
         assert_eq!(std::fs::read(d.join(snap["name"].as_str().unwrap())).unwrap(), whole_stream());
         assert!(stats.wifi_max.load(Ordering::SeqCst) <= 4, "more requests open than the setting");
         // The first, the slow second, and more than the three that fit beside it.

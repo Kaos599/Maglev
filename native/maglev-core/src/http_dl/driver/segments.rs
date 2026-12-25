@@ -1871,6 +1871,15 @@ mod tests {
         /// Like SlowFirst, at 64 KiB per 100 ms, and any request for a tail (one that ends where the slow part ends) is
         /// answered with this status: 200 is the whole file, as from a server that stopped giving ranges.
         NoTail(u16),
+        /// Like NoTail, but the first request for the tail gets its range and hangs up after 256 KiB. This many
+        /// requests for what is left of it get 403, as from a link that ran out; later ones are served.
+        TailBreaks(usize),
+        /// Three parts: the first at 64 KiB per 100 ms, the second at 64 KiB per 40 ms, the third at full speed. Any
+        /// request for a tail gets 429 with this many seconds as `Retry-After`.
+        TailBusy(u64),
+        /// The first request for the last of three parts gets 429 with this many seconds as `Retry-After`. Everything
+        /// else comes at full speed.
+        LastBusy(u64),
     }
 
     #[derive(Default)]
@@ -1892,6 +1901,10 @@ mod tests {
         refused: AtomicUsize,
         /// When the first part was asked for.
         first_part: Mutex<Option<Instant>>,
+        /// `TailBreaks`: the tail's first body has been cut.
+        tail_broke: std::sync::atomic::AtomicBool,
+        /// `LastBusy`: when the last part was refused.
+        refused_at: Mutex<Option<Instant>>,
     }
 
     struct Admitted(Arc<Stats>);
@@ -2008,6 +2021,37 @@ mod tests {
                 return sock.shutdown().await;
             }
         }
+        let mut breaks = false;
+        if let Mode::TailBreaks(refusals) = mode {
+            let slow_end = plan_split(total, 2)[0].end;
+            if matches!(parsed, Some((a, b, true)) if a > 0 && b == slow_end) {
+                breaks = !st.tail_broke.swap(true, Ordering::SeqCst);
+                if !breaks && st.refused.load(Ordering::SeqCst) < refusals {
+                    st.refused.fetch_add(1, Ordering::SeqCst);
+                    sock.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await?;
+                    return sock.shutdown().await;
+                }
+            }
+        }
+        if let Mode::TailBusy(secs) | Mode::LastBusy(secs) = mode {
+            let plan = plan_split(total, 3);
+            let busy = match parsed {
+                Some((a, _, true)) if part && matches!(mode, Mode::TailBusy(_)) => !plan.iter().any(|s| s.start == a),
+                Some((a, _, true)) if a == plan[2].start => {
+                    let mut at = st.refused_at.lock();
+                    let first = at.is_none();
+                    at.get_or_insert_with(Instant::now);
+                    first
+                }
+                _ => false,
+            };
+            if busy {
+                st.refused.fetch_add(1, Ordering::SeqCst);
+                let head = format!("HTTP/1.1 429 Too Many Requests\r\nRetry-After: {secs}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                sock.write_all(head.as_bytes()).await?;
+                return sock.shutdown().await;
+            }
+        }
         let too_many = match mode {
             Mode::Limit(_) | Mode::LimitAtFirst(..) if part && busy.is_some() => {
                 let n = busy.unwrap_or(0);
@@ -2063,8 +2107,14 @@ mod tests {
             if slow || (mode == Mode::Gap && !gapped) {
                 pause(&mut sock, Duration::from_millis(50)).await?;
             }
-            if matches!(mode, Mode::NoTail(_)) && part && start == 0 {
+            if matches!(mode, Mode::NoTail(_) | Mode::TailBreaks(_) | Mode::TailBusy(_)) && part && start == 0 {
                 pause(&mut sock, Duration::from_millis(100)).await?;
+            }
+            if matches!(mode, Mode::TailBusy(_)) && part && start as u64 == plan_split(total, 3)[1].start {
+                pause(&mut sock, Duration::from_millis(40)).await?;
+            }
+            if breaks && at - start >= 256 * 1024 {
+                return Ok(());
             }
             if (mode == Mode::SlowMobile && mobile) || (mode == Mode::SlowFirst && part && start == 0) {
                 pause(&mut sock, Duration::from_millis(200)).await?;
@@ -2962,6 +3012,92 @@ mod tests {
             let _ = std::fs::remove_dir_all(&dir);
         };
         tokio::join!(one(200), one(403), one(429));
+    }
+
+    /// The server is busy and says for how long. A tail is asked for to save time, not because it is needed, so a refused
+    /// one is not asked for again before `Retry-After`, also when another connection becomes free meanwhile.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_refused_tail_is_not_asked_for_again_before_retry_after() {
+        let dir = tmpdir("tail-busy");
+        let data = Arc::new(sample(24 * 1024 * 1024 + 5));
+        let (port, stats) = serve(data.clone(), Mode::TailBusy(60)).await;
+        let d = manager(&dir);
+        d.add(&format!("http://127.0.0.1:{port}/big.bin"), r#"{"segments":3}"#).unwrap();
+        let run = split_run(&d).await;
+        wait_for(&d, "finished").await;
+        assert_eq!(std::fs::read(dir.join("big.bin")).unwrap(), *data);
+        assert_written_once(&run);
+        // The third part is done at once and the second about 5 s in, when the first still has seconds to go.
+        assert_eq!(stats.refused.load(Ordering::SeqCst), 1, "tails asked for: {:?}", closed_ranges(&stats));
+        assert!(d.inner.lock().records.values().all(|r| !r.split_off));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The same for a part that has to be asked for again: a connection that becomes free waits with it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_refused_part_is_not_asked_for_again_before_retry_after() {
+        let dir = tmpdir("part-busy");
+        let data = Arc::new(sample(BIG));
+        let (port, stats) = serve(data.clone(), Mode::LastBusy(4)).await;
+        let d = manager(&dir);
+        d.add(&format!("http://127.0.0.1:{port}/big.bin"), r#"{"segments":3}"#).unwrap();
+        wait_for(&d, "finished").await;
+        assert_eq!(std::fs::read(dir.join("big.bin")).unwrap(), *data);
+        assert_eq!(stats.refused.load(Ordering::SeqCst), 1);
+        let refused = stats.refused_at.lock().expect("the last part was refused");
+        let last = plan_split(BIG as u64, 3)[2].start;
+        let served = stats.windows.lock().iter().find(|w| w.0 == last).map(|w| w.2).expect("the last part was served");
+        assert!(served - refused >= Duration::from_secs(4), "asked again after {:?}", served - refused);
+        assert!(d.inner.lock().records.values().all(|r| !r.split_off));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The connection that took a tail breaks, and the server answers the next request for it with 403. The download
+    /// needed no other request before the tail was cut off, so this must not end the split and drop what the other
+    /// connections have: the tail waits until they are done and is asked for again.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_taken_tail_that_breaks_and_is_refused_does_not_end_the_split() {
+        let dir = tmpdir("tail-breaks");
+        let data = Arc::new(sample(16 * 1024 * 1024 + 5));
+        let (port, stats) = serve(data.clone(), Mode::TailBreaks(1)).await;
+        let d = manager(&dir);
+        d.add(&format!("http://127.0.0.1:{port}/big.bin"), r#"{"segments":2}"#).unwrap();
+        let run = split_run(&d).await;
+        wait_for(&d, "finished").await;
+        assert_eq!(std::fs::read(dir.join("big.bin")).unwrap(), *data);
+        assert_written_once(&run);
+        assert_eq!(stats.refused.load(Ordering::SeqCst), 1, "the broken tail was never refused");
+        assert!(!stats.ranges.lock().iter().any(|r| r.ends_with('-')), "fell back to one connection");
+        assert!(d.inner.lock().records.values().all(|r| !r.split_off));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The same with a link that has run out for good: the download waits for a new link with every byte it has,
+    /// still split, so the new link only has to bring the rest of the tail.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_taken_tail_that_stays_refused_waits_for_a_new_link_with_every_byte() {
+        let dir = tmpdir("tail-expired");
+        let data = Arc::new(sample(16 * 1024 * 1024 + 5));
+        let total = data.len() as u64;
+        let (port, stats) = serve(data.clone(), Mode::TailBreaks(usize::MAX)).await;
+        let d = manager(&dir);
+        d.add(&format!("http://127.0.0.1:{port}/big.bin"), r#"{"segments":2}"#).unwrap();
+        let snap = wait_for(&d, "needs_link").await;
+        assert_eq!(snap["error"]["http_status"].as_u64(), Some(403), "{snap}");
+        assert!(!stats.ranges.lock().iter().any(|r| r.ends_with('-')), "fell back to one connection");
+        assert!(d.inner.lock().records.values().all(|r| !r.split_off));
+        let saved = Sidecar::load(&sidecar_path(&dir, "big.bin")).expect("sidecar").segments;
+        assert!(valid_layout(&saved, total), "{saved:?}");
+        // Only the tail is missing something: the slow part and the other one are whole.
+        let missing = saved.iter().filter(|s| s.pos <= s.end).count();
+        assert_eq!((saved.len(), missing), (3, 1), "{saved:?}");
+        assert_eq!(snap["downloaded"].as_u64(), Some(held_of(&saved)));
+        let part = std::fs::read(part_path(&dir, "big.bin")).unwrap();
+        for s in &saved {
+            let (a, b) = (s.start as usize, s.pos as usize);
+            assert!(part[a..b] == data[a..b], "wrong bytes in {s:?}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A pause and a kill just after a tail changed hands: both go on from the resume file, and the file is right.

@@ -2169,6 +2169,45 @@ fn post_photo_preserves_unmarked_names_and_unknown_types() {
     assert_eq!(proposed(&rec, Some("image/png")), "Garden.jpeg");
 }
 
+/// A file that ends while the engine shuts down (a restart when the VPN comes back, for example) still runs a governance
+/// pass. By then the shutdown has stopped the others, and a running download without a task looks like one that
+/// crashed: it was saved as a network error instead of going on after the restart. Nor may the pass start a waiting one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_pass_during_a_shutdown_leaves_every_download_as_it_is() {
+    let dir = tmp("closing-pass");
+    let build = || Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, vec![]);
+    let d = build();
+    d.set_max_active(1);
+    {
+        let mut inner = d.inner.lock();
+        for (id, state) in [("dl_a", State::Downloading), ("dl_b", State::Queued)] {
+            let task = (state == State::Downloading).then(|| tokio::spawn(std::future::pending::<()>()));
+            let rec = DlRecord {
+                id: id.into(),
+                url: format!("https://x.test/{id}.bin"),
+                name: format!("{id}.bin"),
+                folder: dir.to_string_lossy().into_owned(),
+                state,
+                ..DlRecord::default()
+            };
+            inner.live.insert(id.into(), Live { task, ..Live::default() });
+            inner.records.insert(id.into(), rec);
+        }
+    }
+    d.pump();
+    assert_eq!(d.state_of("dl_a"), Some(State::Downloading), "its task runs");
+    d.shutdown();
+    d.pump();
+    assert_eq!(d.state_of("dl_a"), Some(State::Downloading));
+    assert_eq!(d.state_of("dl_b"), Some(State::Queued));
+    assert!(d.inner.lock().live.values().all(|l| l.task.is_none()), "a task was started in a closing engine");
+    // The next start puts both in the queue.
+    let d = build();
+    assert_eq!(d.state_of("dl_a"), Some(State::Queued));
+    assert_eq!(d.state_of("dl_b"), Some(State::Queued));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// With one download at once, the next one starts when the one before it ends. No engine runs here, so nothing but the
 /// end itself can start it: waiting for the engine's pass costs every small file of a long list up to a second.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
