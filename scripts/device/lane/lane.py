@@ -5351,7 +5351,7 @@ def passwords_ready(run):
     p = run.phone
     if not p.build_says('Ask to save passwords'):
         raise Skipped('this build saves no passwords')
-    p.locked = False
+    p.locked, p.copied = False, {}
     app = p.sh('settings get secure autofill_service').strip()
     p.sh('settings delete secure autofill_service')
     site = None
@@ -5655,6 +5655,8 @@ def saved_word(run, site, row, why='copy this password'):
 
 
 def has_word(run, site, row, key, rule):
+    # From here on the phone's keyboard may know this word: it reads the clipboard by itself.
+    run.phone.copied.setdefault(key, os.path.getsize(run.phone.logcat_path))
     got = saved_word(run, site, row)
     run.check(got == WORD[key], rule, next(('it is the one called ' + k for k, w in WORD.items() if w == got), 'it is none of the test'))
 
@@ -6031,6 +6033,30 @@ def packed(p, folder):
         raise Failed('%s could not be read: %s, %d bytes' % (folder, e, len(data)))
 
 
+def from_the_keyboard(p, log, words):
+    """The lines the phone's own keyboard wrote about a word that was copied before, and the log without them. Gboard on
+    Android 14 logs what it finds in the clipboard, and a copy that no keyboard can read could not be pasted. Whose line it
+    is comes from the number of the process, which Android tells at each start."""
+    keyboard = p.sh('settings get secure default_input_method').partition('/')[0].strip().encode()
+    raws = {key: set(disguises(word).values()) for key, word in words.items()}
+    owners, theirs, rest, at = {}, [], [], 0
+    for line in log.splitlines(keepends=True):
+        start = re.search(rb'ActivityManager: Start proc (\d+):([\w.]+)', line)
+        if start:
+            owners[start[1]] = start[2]
+        elif b'Entered the Android system server' in line:
+            owners.clear()  # after a restart of Android the old numbers belong to others
+        held = [key for key, forms in raws.items() if any(raw in line for raw in forms)]
+        if held:
+            writer = re.match(rb'\S+ \S+\s+(\d+)\s', line)
+            known = bool(keyboard and writer) and owners.get(writer[1]) == keyboard and all(p.copied.get(key, len(log)) <= at for key in held)
+        else:
+            known = False
+        (theirs if known else rest).append(line)
+        at += len(line)
+    return theirs, b''.join(rest)
+
+
 def traces(run, when, keys):
     """Looks for these passwords in the whole log and in every file of Maglev."""
     p, words = run.phone, dict({k: WORD[k] for k in keys}, control=CONTROL)
@@ -6043,8 +6069,13 @@ def traces(run, when, keys):
         log = f.read()
     said = find_words(log, words)
     run.check([s for s in said if s.startswith('control')], when + ': the search finds what was planted in the log', len(log))
-    bad = [s for s in said if not s.startswith('control')]
-    lines = [line[:60].decode('utf-8', 'replace') for line in log.splitlines() if find_words(line, {k: WORD[k] for k in keys})] if bad else []
+    asked = {k: WORD[k] for k in keys}
+    bad = find_words(log, asked)
+    known, rest = from_the_keyboard(p, log, asked) if bad else ([], log)
+    if known:
+        run.note("%s: the phone's own keyboard wrote a copied password into Android's log, %d times. It reads the clipboard by itself, and Maglev can't keep it from that" % (when, len(known)))
+        bad = find_words(rest, asked)
+    lines = [line[:60].decode('utf-8', 'replace') for line in rest.splitlines() if find_words(line, asked)] if bad else []
     run.check(not bad, when + ': no password in the whole log', '%s %s' % (bad, lines[:5]))
     hits, count, planted = [], 0, False
     for folder in ('/data/data/' + PKG, '/data/user_de/0/' + PKG, '/sdcard/Android/data/' + PKG, SAVE_DIR):
