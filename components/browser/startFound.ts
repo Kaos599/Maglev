@@ -20,7 +20,7 @@ const CHECK_TIMED_OUT = 'That took too long. Try again.';
 export async function startFound(
   deps: StartDeps,
   t: { url: string; pageUrl: string; userAgent: string; referer?: string | null; noReferer?: boolean },
-  extra: Pick<DownloadOptions, 'name' | 'sort' | 'category' | 'folder' | 'stats' | 'paused' | 'queued' | 'allowLan'> = {},
+  extra: Pick<DownloadOptions, 'name' | 'sort' | 'category' | 'folder' | 'stats' | 'paused' | 'queued' | 'allowLan' | 'origin'> = {},
   suggestName?: (probe: UrlProbe) => string | undefined,
   /** Set for a file whose type is already known: a check that only timed out adds it, under this name or the engine's. */
   ifSlow?: { name?: string },

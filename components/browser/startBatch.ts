@@ -1,5 +1,6 @@
 /** One file of a batch into the engine, for the browser and for a batch that is picked up again after a restart. */
 import type { DownloadOptions, FoundItem } from 'maglev-engine';
+import { batchMark } from '../../utils/browser/batchJournal';
 import { queueNaming } from './foundBatch';
 import { startFound, type StartDeps } from './startFound';
 
@@ -13,6 +14,8 @@ export interface BatchPlan {
   page: { url?: string; title?: string; userAgent?: string };
   nameFilesAfterPage: boolean;
   stats?: DownloadOptions['stats'];
+  /** Set by the journal (batchJournal.ts): the engine keeps it with each file. Missing for a private tab. */
+  mark?: string;
 }
 
 export function startBatchFile(deps: StartDeps, plan: BatchPlan, item: FoundItem, allowLan: boolean, sanitize: (raw: string) => string) {
@@ -20,7 +23,7 @@ export function startBatchFile(deps: StartDeps, plan: BatchPlan, item: FoundItem
   return startFound(
     deps,
     { url: item.url, pageUrl: item.pageUrl || plan.page.url || '', userAgent: item.userAgent || plan.page.userAgent || '', referer: item.referer, noReferer: item.noReferer },
-    { ...plan.to, ...(plan.stats ? { stats: plan.stats } : {}), ...(plan.queued ? { paused: true, queued: true } : {}), ...(allowLan ? { allowLan: true } : {}) },
+    { ...plan.to, ...(plan.stats ? { stats: plan.stats } : {}), ...(plan.queued ? { paused: true, queued: true } : {}), ...(allowLan ? { allowLan: true } : {}), ...(plan.mark ? { origin: batchMark(plan.mark, item) } : {}) },
     naming.suggest,
     naming.ifSlow,
   );

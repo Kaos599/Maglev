@@ -945,7 +945,7 @@ export interface DownloadSnapshot {
   allowedAnyway?: boolean;
   /** The page a browser download was found on, or null. Saved without the query keys that look like a secret. */
   pageUrl?: string | null;
-  /** The mark the batch queue saved with this download (`<batchId>:<entryId>`), or null for any other add. */
+  /** The mark the add carried (`DownloadOptions.origin`), or null. */
   origin?: string | null;
   /** Started from a video-site read (see handbook/engine-boundary.md). Absent or false on downloads from before the field. */
   fromRead?: boolean;
@@ -1306,7 +1306,8 @@ export interface DownloadOptions {
    */
   pageUrl?: string;
   /**
-   * A mark the engine saves with the download and returns as `origin` in the list. The batch queue sets `<batchId>:<entryId>`.
+   * A mark the engine saves with the download and returns as `origin` in the list. The batch queue sets `<batchId>:<entryId>`,
+   * files ticked in the browser get `files:<batch>:<file id>` (utils/browser/batchJournal.ts).
    * One photo or video of a post saved alone sets the entry id by itself.
    */
   origin?: string;
