@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// A PDF a page shows without ".pdf" in its address joins the Files list: one the page declares by type (embed, object,
+// A PDF a page shows without ".pdf" in its address joins the Found list: one the page declares by type (embed, object,
 // a typed link) and one its own viewer fetches. Runs the real page scripts out of PageScan.kt against a fake page.
 const fs = require('fs');
 const path = require('path');

@@ -669,16 +669,25 @@ export const browserTabs = {
 
 /** Labels on the browser's found-files list. Short field names, not notices. */
 export const foundTray = {
-  title: 'Files',
-  /** The floating Files button's screen reader hint and actions (components/browser/FilesButton.tsx). */
+  title: 'Found',
+  /** The floating Found button (components/browser/FilesButton.tsx) shows no words: this is its spoken name, then its hint and actions. */
+  buttonLabel: (files: number, n: { failed: number; downloading: number; waiting: number; finished: number }) =>
+    [
+      'Found',
+      files === 0 ? 'no files' : `${files} ${files === 1 ? 'file' : 'files'}`,
+      n.failed > 0 && `${n.failed} failed`,
+      n.downloading > 0 && `${n.downloading} downloading`,
+      n.waiting > 0 && `${n.waiting} paused or waiting`,
+      n.finished > 0 && `${n.finished} finished`,
+    ].filter(Boolean).join(', '),
   buttonHint: 'Opens the list of files found on this page.',
   buttonOpen: 'Open',
   buttonMoveSide: 'Move to the other side',
   buttonMoveUp: 'Move up',
   buttonMoveDown: 'Move down',
-  buttonMovedVertical: (dir: 'up' | 'down') => `Files button moved ${dir}`,
+  buttonMovedVertical: (dir: 'up' | 'down') => `Found button moved ${dir}`,
   /** Read out after "Move to the other side", with the side the button now sits on. */
-  buttonMoved: (side: 'left' | 'right') => `Files button moved to the ${side}`,
+  buttonMoved: (side: 'left' | 'right') => `Found button moved to the ${side}`,
   count: (n: string | number) => `${n} found on this page`,
   /** The page has reached the most files one list holds. Older files made room. */
   countFull: (n: string | number, most: number) => `${n} found · the list is full at ${most}`,
@@ -754,8 +763,6 @@ export const foundTray = {
   /** A file of a batch that sits on a device the person has not allowed. A tap on the row offers to allow it. */
   needsOk: (device: string) => `Needs your OK. It's on ${device}, a device on your network.`,
   view: 'View',
-  downloading: (n: string | number) => `${n} downloading`,
-  downloadingLabel: (text: string) => `${text}. Open Transfers`,
   select: 'Select',
   /** Button on the already-in-Transfers notice. */
   open: 'Open',
@@ -2090,8 +2097,8 @@ export const networkCopy = {
 /** The browser's ⋮ page menu: icon-row labels and the Site settings row. */
 export const pageMenuCopy = {
   forward: 'Forward',
-  /** The icon row's Files: opens the found-files list, with the count once something is found. */
-  files: (n: number) => (n > 0 ? `Files · ${n}` : 'Files'),
+  /** The icon row's Found: opens the found-files list, with the count once something is found. */
+  files: (n: number) => (n > 0 ? `Found · ${n}` : 'Found'),
   /** The icon row's switch for "Blocking on this site", lit while it is on. */
   blockAds: 'Block ads',
   reload: 'Reload',

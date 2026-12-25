@@ -17,7 +17,7 @@ export const FRAMES = [
   { id: 'any-link', l1: 'One app for', l2: 'any link', sub: 'Videos, posts, torrents, APKs, PDFs and images.', screen: core.transfersScreen, fade: 110, site: 'transfers' },
   { id: 'quality', l1: 'Pick quality,', l2: 'then save', sub: 'Choose the size, or save just the sound.', screen: core.qualityScreen, key: ['.rc.on'], scale: 1.25, pad: -1, site: 'quality' },
   { id: 'search', l1: 'Search torrents', l2: 'across many sites', sub: 'One search, every source in one list.', screen: core.searchScreen, key: ['#list .row'], scale: 1.25, site: 'search' },
-  { id: 'browser', l1: 'Save videos from', l2: 'any page', sub: 'Play it, then save it from the tray.', screen: core.browserScreen, key: ['.overlay .btn'], scale: 2.0, pad: 10, bg: '#0F1012', r: 14, pinned: true },
+  { id: 'browser', l1: 'Save videos from', l2: 'any page', sub: 'Play it, then save it from the tray.', screen: core.browserScreen, key: ['.overlay .fbtn'], scale: 2.0, pad: 10, bg: '#0F1012', r: 14, pinned: true },
   { id: 'subtitles', l1: 'Subtitles in', l2: 'one tap', sub: 'Results from several sources, best match first.', screen: core.subtitlesScreen, key: ['.srow.on'], scale: 1.25, pad: -1, pinned: true, lift: 22, site: 'subtitles' },
   { id: 'ad-blocker', l1: 'Browse without', l2: 'the ads', sub: 'Ads and trackers stop before they load.', screen: more.adblockScreen, key: ['.sect', '.adrow'], scale: 1.12, pad: [-8, 4, 4, 4], bg: '#0D1117', pinned: true, lift: 14, site: 'ad-blocker' },
   { id: 'boost', l1: 'Faster downloads', l2: 'with Boost mode', sub: 'Wi-Fi and mobile data together, with a daily limit.', screen: more.boostScreen, key: ['.boost'], scale: 1.15, site: 'boost' },

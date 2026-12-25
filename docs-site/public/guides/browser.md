@@ -24,9 +24,9 @@ Type an address or search words in the bar, or tap it to pick a bookmarked or re
 
 Play a video on a page, then open **Find videos** and tap the video to pick a quality or download it. A site that sends the video in small stream pieces is combined into one playable file when it finishes. DRM-protected streams cannot be saved.
 
-Long-press a video or a link for a direct menu too. Files a page offers land in the **Files** list, where you can add them one at a time or together. A PDF shown inside a page is listed too, whatever its address looks like. Downloads keep the page's cookies and referrer, so sites that check where a file came from still work.
+Long-press a video or a link for a direct menu too. Files a page offers land in the **Found** list, where you can add them one at a time or together. A PDF shown inside a page is listed too, whatever its address looks like. The download button over the page opens it. The number is how many files the page has, and the sign follows the files and videos you started from that page, not torrents: a line while they download, a pause sign, a check when one finishes, and a warning if one fails. Downloads keep the page's cookies and referrer, so sites that check where a file came from still work.
 
-In the **Files** list:
+In the **Found** list:
 
 - **Scan again** (the circular arrow at the top) looks for files the page added since. Nothing listed goes away, and your order, filters and ticks stay. **Show** takes you to the new files, which are marked **New**. Files you removed stay removed, unless the list is empty.
 - **Select**, then **Select all**, ticks everything your filters show. Streams, apps, files already in Transfers and, with a size limit on, files of unknown size are left out. Tap **Why?** to see how many of each.

@@ -20,11 +20,11 @@ const scr = read('app/browser.tsx');
 console.log('overlay');
 check('no full-width footer bar is left', !/styles\.footer\b/.test(scr) && !/\n    footer: \{/.test(scr));
 const overlay = styleBlock(scr, 'overlay');
-check('the overlay fills the page area the Files button moves in', /overlay: \{ \.\.\.StyleSheet\.absoluteFill \}/.test(scr));
-check('the refused-page banner is drawn above the Files button, so its Dismiss can be pressed, and not over a page that covers it', scr.indexOf('<FilesButton') < scr.indexOf('banners.browser.sslRefused.title') && /\{data\.refused && !pageCovered \?/.test(scr));
+check('the overlay fills the page area the Found button moves in', /overlay: \{ \.\.\.StyleSheet\.absoluteFill \}/.test(scr));
+check('the refused-page banner is drawn above the Found button, so its Dismiss can be pressed, and not over a page that covers it', scr.indexOf('<FilesButton') < scr.indexOf('banners.browser.sslRefused.title') && /\{data\.refused && !pageCovered \?/.test(scr));
 check('the overlay lets touches through to the page', /styles\.overlay\} pointerEvents="box-none"/.test(scr));
 check('the overlay sits inside the body, above the web view', scr.indexOf('<TabWebView') < scr.indexOf('styles.overlay}') && scr.indexOf('styles.overlay}') < scr.indexOf('<FoundTray'));
-check('Files label and accessibility label give the one found count', /label=\{`Files · \$\{foundCount\}`\}/.test(scr) && /accessibilityLabel=\{`Files, \$\{foundCount\} found`\}/.test(scr));
+check('the button gets the one found count and the page in front, and its spoken name gives the count', /found=\{foundCount\}\s+pageUrl=\{page\?\.url \?\? ''\}/.test(scr) && /accessibilityLabel=\{foundTray\.buttonLabel\(found, counts\)\}/.test(read('components/browser/FilesButton.tsx')));
 
 console.log('address and layers');
 {
@@ -39,9 +39,9 @@ console.log('address and layers');
 
 console.log('files button');
 const fb = read('components/browser/FilesButton.tsx');
-check('the overlay draws the Files button with the remembered spot and the setting', /<FilesButton\b/.test(scr) && /showButton=\{prefs\.showFilesButton\}/.test(scr) && /spot=\{prefs\.filesButtonSpot\}/.test(scr) && /updateBrowserPrefs\(\{ filesButtonSpot \}\)/.test(scr));
+check('the overlay draws the Found button with the remembered spot and the setting', /<FilesButton\b/.test(scr) && /showButton=\{prefs\.showFilesButton\}/.test(scr) && /spot=\{prefs\.filesButtonSpot\}/.test(scr) && /updateBrowserPrefs\(\{ filesButtonSpot \}\)/.test(scr));
 check('the button is dragged with a pan and opened with a tap', /usePanGesture\(/.test(fb) && /useTapGesture\(/.test(fb) && /useExclusiveGestures\(pan, tap\)/.test(fb));
-check('a hold of 400 ms picks it up; a swipe before that never moves it', /activateAfterLongPress: HOLD_MS/.test(fb) && /HOLD_MS = 400/.test(fb) && !/activeOffset/.test(fb));
+check('a hold of 400 ms picks it up; a swipe before that never moves it, also one that covers exactly the touch slop', /activateAfterLongPress: HOLD_MS,\s*minDistance: NEVER_DP,/.test(fb) && /HOLD_MS = 400/.test(fb) && !/activeOffset/.test(fb));
 check('held: tint and border', /styles\.lifted/.test(fb));
 check('a drop snaps to a side and is stored', /pointToSpot\(/.test(fb) && /live\.current\.onMove\(to\)/.test(fb));
 check('Reduce Motion: no slide', /useMotion\(\)/.test(fb) && /if \(still\.value\) \{\s*x\.value = at\.x;/.test(fb));
@@ -53,15 +53,41 @@ check('placement is laid out left to right in every language, the side mirrored 
 check('the found-files note shows with the button turned off too', /\{hint && rest && placed && !dragging \?/.test(fb) && /const placed = showButton \? ready : !!rest;/.test(fb) && /const startDrag = useCallback\(/.test(fb) && /const dropped = useCallback\(/.test(fb) && !/hint && showButton/.test(fb));
 check('screen readers can open and move it', /name: 'activate'/.test(fb) && /name: 'moveSide'/.test(fb) && /accessibilityRole="button"/.test(fb));
 check('the screen reader hint only says how to open the list; moves are actions (side, up, down) that announce the result', !/drag|long-press/i.test(read('constants/copy.ts').match(/buttonHint: '[^']*'/)[0]) && /name: 'moveUp'/.test(fb) && /name: 'moveDown'/.test(fb) && /buttonMovedVertical\(/.test(fb) && /announceForAccessibility\(foundTray\.buttonMoved\(/.test(fb));
-check('a keyboard reaches the button once, with a focus ring, and Enter opens the list', /focusable\s+onClick=\{onOpen\}/.test(fb) && /useFocusRing\(\{ borderRadius: radius\.md \}\)/.test(fb) && /onFocus=\{ring\.onFocus\}/.test(fb) && /onBlur=\{ring\.onBlur\}/.test(fb) && /styles\.holder, ring\.focusStyle/.test(fb) && /focusable=\{focusable\}/.test(read('components/ui/Button.tsx')));
-// On Android an accessible view takes keyboard focus whatever `focusable` says, so both must be off on the inner picture.
-check('the Button drawn inside is no keyboard stop of its own', /accessible=\{focusable\}/.test(read('components/ui/Button.tsx')));
-check('a screen reader gets one element: the holder has the name, the Button inside is hidden', /<View\s+collapsable=\{false\}\s+pointerEvents="box-only"\s+accessible\s/.test(fb) && /<View importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>\s*<Button label=\{label\}/.test(fb));
-check('the button keeps the 44 dp Button and no hex or shadow', /<Button label=\{label\} icon="file" variant="secondary" focusable=\{false\} \/>/.test(fb) && !HEX.test(fb) && !/shadow|elevation/.test(fb));
+check('a keyboard reaches the button once, with a focus ring, and Enter opens the list', /focusable\s+onClick=\{onOpen\}/.test(fb) && /useFocusRing\(\{ borderRadius: radius\.md \}\)/.test(fb) && /onFocus=\{ring\.onFocus\}/.test(fb) && /onBlur=\{ring\.onBlur\}/.test(fb) && /styles\.holder, ring\.focusStyle/.test(fb));
+check('a screen reader gets one element: the holder has the name, the sign and the number inside are hidden', /<View\s+collapsable=\{false\}\s+pointerEvents="box-only"\s+accessible\s/.test(fb) && (fb.match(/<View importantForAccessibility="no-hide-descendants" accessibilityElementsHidden /g) || []).length === 2);
+check('the button is a 48 dp icon with no words, no hex and no shadow', /const FACE = 48;/.test(fb) && /holder: \{ width: FACE, height: FACE/.test(fb) && !/<Button\b/.test(fb) && !HEX.test(fb) && !/shadow|elevation/.test(fb));
+check('the sign and its colour come from one table', /<PixelIcon name=\{FOUND_SIGNS\[sign\]\.icon\} size=\{24\} color=\{colors\[FOUND_SIGNS\[sign\]\.color\]\} \/>/.test(fb) && /const sign = foundSign\(counts, found\);/.test(fb));
+{
+  // The number stands over the corner, and its bottom edge never moves down.
+  const tag = fb.match(/const TAG = \{ height: (\d+), bottom: (\d+), side: (\d+), step: (\d+) \}/).slice(1).map(Number);
+  const max = Number(fb.match(/const TAG_MAX_SCALE = ([\d.]+);/)[1]);
+  const icons = read('components/icons.generated.ts');
+  // The highest point of an icon's path. The icons use straight lines only.
+  const top = (name) => {
+    let x = 0, y = 0, start = [0, 0], min = Infinity;
+    for (const [, c, args] of icons.match(new RegExp(`"${name}": "([^"]*)"`))[1].matchAll(/([a-zA-Z])([^a-zA-Z]*)/g)) {
+      const n = (args.match(/-?[\d.]+/g) || []).map(Number);
+      if (c === 'M') { [x, y] = n; start = [x, y]; } else if (c === 'm') { x += n[0]; y += n[1]; start = [x, y]; }
+      else if (c === 'H') x = n[0]; else if (c === 'h') x += n[0]; else if (c === 'V') y = n[0]; else if (c === 'v') y += n[0];
+      else if (/z/i.test(c)) [x, y] = start; else throw new Error(`${name}: path command ${c}`);
+      min = Math.min(min, y);
+    }
+    return min;
+  };
+  const tops = ['download', 'pause', 'check', 'warning'].map((n) => (48 - 24) / 2 + top(n));
+  check('the number never covers the sign, however tall the text makes it', tops.every((t) => t >= tag[1]) && Math.min(...tops) === 14 && /top: TAG\.bottom - height/.test(fb));
+  check('the number is never cut: the button keeps room for it above, with or without one, and beside it the edge margin is wider than what hangs over', /showButton && \{ paddingTop: height - FACE \}/.test(fb) && /buttonHeight = \(fontScale: number\) => FACE \+ tagHeightAt\(fontScale\) - TAG\.bottom;/.test(fb) && /const EDGE = spacing\.md;/.test(fb) && tag[2] < 12);
+  check('the button rests at the same distance from both edges, as nothing beside it is part of its size', !/padding(Right|Left|Horizontal|End|Start):/.test(fb.slice(fb.indexOf('styles.group,'), fb.indexOf('groupStyle,'))));
+  check('the "Blocking is off" note clears the button and its number at any text size', /bottom: spacing\.md \+ foundButtonHeight \+ spacing\.sm/.test(scr) && /const foundButtonHeight = useFoundButtonHeight\(\);/.test(scr) && !/visitNote: \{[^}]*bottom/.test(scr));
+  check('the line height of the number is scaled once, by the phone', /lineHeight: TAG\.height/.test(fb) && !/lineHeight: height/.test(fb));
+  check('"99+" at the largest size still fits the button and its margin', 3 * 0.66 * 12 * max + 10 <= 48 + tag[2]);
+  check('stepped corners are two crossed bars of the accent, so they fit any width', /tagWide: \{ position: 'absolute', left: 0, right: 0, top: TAG\.step, bottom: TAG\.step, backgroundColor: c\.accent \}/.test(fb) && /tagTall: \{ position: 'absolute', left: TAG\.step, right: TAG\.step, top: 0, bottom: 0, backgroundColor: c\.accent \}/.test(fb));
+  check('the line shows only a known percent', /if \(percent === null\) return null;/.test(fb) && /sign === 'downloading' \? <ProgressLine/.test(fb));
+}
 check('the setting row exists in Found files', /prefs\.showFilesButton/.test(read('app/settings/browser-more.tsx')));
 const menuStart = scr.indexOf('<IconActionRow');
 const menuRow = scr.slice(menuStart, scr.indexOf('/>', scr.indexOf(']}', menuStart)));
-check('menu icon row: Bookmark, Reload, Share, Block ads, Files in that order; no Back or Forward', ['bookmark', 'reload', 'share', 'ads', 'files'].every((k, n, a) => menuRow.includes(`key: '${k}'`) && (n === 0 || menuRow.indexOf(`key: '${a[n - 1]}'`) < menuRow.indexOf(`key: '${k}'`))) && !/key: 'back'|key: 'forward'/.test(menuRow));
+check('menu icon row: Bookmark, Reload, Share, Block ads, Found in that order; no Back or Forward', ['bookmark', 'reload', 'share', 'ads', 'files'].every((k, n, a) => menuRow.includes(`key: '${k}'`) && (n === 0 || menuRow.indexOf(`key: '${a[n - 1]}'`) < menuRow.indexOf(`key: '${k}'`))) && !/key: 'back'|key: 'forward'/.test(menuRow));
 const cookieRow = /<ListRow\s+icon="browser"\s+title=\{pageMenuCopy\.siteCookies\}[\s\S]*?\/>\s*\) : null\}/.exec(scr)?.[0] ?? '';
 check('Allow cookies from other sites sits right after Desktop site and says which site it is for',
   /title=\{pageMenuCopy\.desktopSite\}[\s\S]{0,260}\{cookieSwitch \? \(\s*<ListRow\s+icon="browser"\s+title=\{pageMenuCopy\.siteCookies\}/.test(scr) && /siteCookiesOn\(cookieSite\)/.test(cookieRow) && /siteCookiesOff/.test(cookieRow));
@@ -75,12 +101,7 @@ check('menu Block ads reuses the site switch and its reload', /onPress: toggleAd
 check('Forward is a row shown only with a page ahead', /page\?\.canGoForward \? \(\s*<ListRow\s+icon="forward"/.test(scr));
 check('the blocked count is not an overlay pill', !/blockedPill/.test(scr));
 check('the blocked count shows in Site settings (ads toggle subtitle) and in the menu summary', /adsBlockedCount > 0 \? c\.blockedOnPage\(adsBlockedCount\)/.test(read('components/browser/SiteSettingsSheet.tsx')) && /blockedHereTotal > 0 \? pageMenuCopy\.blockedHere\(blockedHereTotal\)/.test(scr));
-const chip = read('components/browser/ActiveDownloadChip.tsx');
-check('the downloading chip keeps its accessibility label', /foundTray\.downloadingLabel\(/.test(chip) && /activeLabel\(active\)/.test(chip));
-const pills = styleBlock(scr, 'overlay') + styleBlock(chip, 'activeChip');
-check('the pills have a card background and a hairline border', /backgroundColor: c\.surface/.test(styleBlock(chip, 'activeChip')) && /borderWidth: 1/.test(pills));
-check('no hex colour in the overlay styles', pills.length > 0 && !HEX.test(pills));
-check('no shadows on the pills', !/shadow|elevation/.test(pills));
+check('the button has a card background and a hairline border', /backgroundColor: c\.surface/.test(styleBlock(fb, 'face')) && /borderWidth: 1/.test(styleBlock(fb, 'face')));
 
 console.log('floating sheets');
 const fl = read('components/browser/FloatingSheet.tsx');
@@ -176,7 +197,7 @@ for (const f of ['FoundDownload', 'StreamSheet']) {
   check('in a right-to-left language a chip names the side seen on screen', s.spotForPlace('top-left', true).side === 'right');
   check('a height it was dragged to matches no chip', s.placeOfSpot({ side: 'left', y: 0.37 }, false) === null);
   const more = read('app/settings/browser-more.tsx');
-  check('Settings always offers the places: with the button off they still move the downloading chip, and settings search finds them', /<ChipGroup\s+label=\{c\.filesButtonPlace\}/.test(more) && !/prefs\.showFilesButton (\?|&&)/.test(more) && /caption=\{c\.filesButtonPlaceCaption\}/.test(more) && /value=\{placeOfSpot\(prefs\.filesButtonSpot, I18nManager\.isRTL\)\}/.test(more) && /spotForPlace\(place, I18nManager\.isRTL\)/.test(more));
+  check('Settings always offers the places: with the button off they still move the note about found files, and settings search finds them', /<ChipGroup\s+label=\{c\.filesButtonPlace\}/.test(more) && !/prefs\.showFilesButton (\?|&&)/.test(more) && /caption=\{c\.filesButtonPlaceCaption\}/.test(more) && /value=\{placeOfSpot\(prefs\.filesButtonSpot, I18nManager\.isRTL\)\}/.test(more) && /spotForPlace\(place, I18nManager\.isRTL\)/.test(more));
   check('the other side of left is right', s.otherSide('left') === 'right' && s.otherSide('right') === 'left');
   if (failed) { console.error(`\n${failed} failed`); process.exit(1); }
   console.log('\nall ok');

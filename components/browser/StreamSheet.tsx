@@ -23,6 +23,7 @@ import { SaveToCard } from '../add/SaveToCard';
 import { useSaveTo } from '../add/useSaveTo';
 import { saveOptions } from '../../utils/saveChoice';
 import { pageUrlOption } from './pageUrlOption';
+import { noteStarted, visitOf } from './foundButtonMarks';
 import { audioLabel, audioTracksFor, buildSelection, defaultAudio, isAudioOnly, needsAudioPicker, pickStreamVariant, qualityLabel } from './streamChoice';
 import { preferredStreamName } from './defaultName';
 import { getBrowserPrefs } from '../../utils/prefs/browser';
@@ -52,12 +53,14 @@ interface Props {
   onClose: () => void;
   /** Called instead of onClose after a download started (or was a duplicate). Defaults to onClose. */
   onStarted?: () => void;
+  /** Called with the new download's id by a screen that knows the page in front itself. Else `pageUrl` is that page. */
+  onAdded?: (id: string) => void;
   /** Resolves true once the link is on the clipboard: the check shows only then. */
   onCopyLink: (url: string) => Promise<boolean>;
 }
 
 /** Pick a quality (and audio language) of an HLS or DASH stream, then Start. */
-export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', allowLan = false, mediaDiagnostics: diagnosticsAllowed = false, pageLeft = false, onClose, onStarted, onCopyLink }: Props) {
+export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', allowLan = false, mediaDiagnostics: diagnosticsAllowed = false, pageLeft = false, onClose, onStarted, onAdded, onCopyLink }: Props) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { onMeteredNetwork } = useEngineState();
@@ -228,6 +231,8 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
     startedRef.current = true;
     // A closed or re-probed sheet bumps the token and resets the ref itself, so a stale start must leave both alone.
     const mine = token.current;
+    const visit = visitOf(getBrowserPrefs().privateBrowsing);
+    const noteAdded = onAdded ?? ((id: string) => noteStarted(id, pageUrl || it.pageUrl, visit));
     setQueuedAdd(queued);
     setPhase('adding');
     setMessage(null);
@@ -248,6 +253,7 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
         stream: selection,
         ...(queued ? { paused: true, queued: true } : {}),
       });
+      if (res.ok) noteAdded(res.id);
       if (mine !== token.current) return;
       if (res.ok) {
         haptic('commit');

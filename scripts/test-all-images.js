@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// "Show all images" in the Files list's filters: the page's small pictures and CSS backgrounds join the list only while
+// "Show all images" in the Found list's filters: the page's small pictures and CSS backgrounds join the list only while
 // it is on. Runs the real page scan out of PageScan.kt against a fake page.
 // Needs Node 22.18+ (runs the TypeScript source directly).
 const fs = require('fs');

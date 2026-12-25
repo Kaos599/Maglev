@@ -12,6 +12,7 @@ import { useMaglevEngine } from '../context/EngineContext';
 import { ThemeColors, radius, spacing, type } from '../constants/theme';
 import { formatBytes } from '../constants/format';
 import { haptic } from '../constants/haptics';
+import { noteStarted, visitOf } from '../components/browser/foundButtonMarks';
 import { StreamSheet } from '../components/browser/StreamSheet';
 import { streamKindOfLink } from '../components/browser/streamChoice';
 import type { DownloadOptions, FoundItem, VideoSitePeek } from 'maglev-engine';
@@ -94,6 +95,10 @@ const PAGE_READ_KEEPS: ReadonlySet<string> = new Set([
 /** Matches the compact font-scale threshold in components/transfers/speedHold.ts (Android reports 1.3 as 1.2999999). */
 const STACK_EXT_FONT_SCALE = 1.295;
 
+/** The browser's page a link was handed over from. Nothing once another link was typed over it. */
+const foundOnParam = (handed: { url: string; page: string }, link: string): { foundOn?: string } =>
+  handed.page && [handed.url, normalizeIncoming(handed.url)].includes(link) ? { foundOn: handed.page } : {};
+
 const INVALID_TEXT = "That isn't a link. Use a link that starts with http or https.";
 
 export default function AddDownloadScreen() {
@@ -102,13 +107,19 @@ export default function AddDownloadScreen() {
   const { fontScale } = useWindowDimensions();
   const stackExt = Number.isFinite(fontScale) && fontScale >= STACK_EXT_FONT_SCALE;
   const router = useRouter();
-  const params = useLinkParams<{ url?: string; source?: string; from?: string; private?: string }>();
+  const params = useLinkParams<{ url?: string; source?: string; from?: string; private?: string; foundOn?: string }>();
   const { downloads, probeUrl, probeStream, startDownload, showNotice, onMeteredNetwork, restartEngine } = useMaglevEngine();
   const { settings } = useSettings();
   // The browser adds `private=1` when it hands a video over from private browsing: Stats then stores no site for it.
   const privateOpen = params.private === '1';
   // Still the link a share opened this screen with (not one typed or pasted over it): Stats files it under "Shared to Maglev".
   const shareHere = () => isShareOpen({ url: params.url, from: params.from }) && [(params.url ?? '').trim(), normalizeIncoming((params.url ?? '').trim())].includes(urlRef.current);
+
+  // The Found button on the page in front follows what is started here. The engine still gets the video's own page.
+  const handed = useRef({ url: '', page: '' });
+  handed.current = { url: (params.url ?? '').trim(), page: params.foundOn ?? '' };
+  const visit = useMemo(() => visitOf(privateOpen), [privateOpen]);
+  const noteAdded = (id: string) => noteStarted(id, foundOnParam(handed.current, urlRef.current).foundOn, visit);
 
   const [text, setText] = useState('');
   // After a failed read the old link is selected, so typing replaces it. One tap in the field still places the cursor to fix a typo.
@@ -293,7 +304,7 @@ export default function AddDownloadScreen() {
         // read succeeded with, and `private` keeps the host out of Stats.
         router.push({
           pathname: '/download-options',
-          params: { url: input, from: 'add-link', ...(signIn === 'on' || signIn === 'off' ? { account: signIn } : {}), ...(privateOpen ? { private: '1' } : {}) },
+          params: { url: input, from: 'add-link', ...(signIn === 'on' || signIn === 'off' ? { account: signIn } : {}), ...(privateOpen ? { private: '1' } : {}), ...foundOnParam(handed.current, input) },
         });
         return true;
       }
@@ -376,6 +387,7 @@ export default function AddDownloadScreen() {
             ...(signIn === 'on' || signIn === 'off' ? { account: signIn } : {}),
             ...(fresh ? { fresh: '1' } : {}),
             ...(privateOpen ? { private: '1' } : {}),
+            ...foundOnParam(handed.current, input),
           },
         });
         return;
@@ -621,6 +633,7 @@ export default function AddDownloadScreen() {
         segments: parts,
         ...(queued ? { paused: true, queued: true } : {}),
       });
+      if (res.ok) noteAdded(res.id);
       if (mine !== token.current || leftRef.current) return;
       if (res.ok) {
         haptic('commit');
@@ -717,6 +730,7 @@ export default function AddDownloadScreen() {
         dropCover(cover);
       }
       if (res.ok) {
+        noteAdded(res.id);
         haptic('commit');
         save.remember();
         if (queued) showNotice(queuedNotice());
@@ -1154,7 +1168,7 @@ export default function AddDownloadScreen() {
       <View style={styles.gap}>
         <Button label="Get info" size="lg" fullWidth disabled={!canSubmit} onPress={() => void submit(text)} />
       </View>
-      <StreamSheet item={streamItem} allowLan={streamAllowLan} onClose={() => setStreamItem(null)} onStarted={() => { setStreamItem(null); close(); }} onCopyLink={(u) => Clipboard.setStringAsync(u).then(() => true, () => false)} />
+      <StreamSheet item={streamItem} allowLan={streamAllowLan} onAdded={noteAdded} onClose={() => setStreamItem(null)} onStarted={() => { setStreamItem(null); close(); }} onCopyLink={(u) => Clipboard.setStringAsync(u).then(() => true, () => false)} />
     </Screen>
   );
 }

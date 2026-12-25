@@ -15,6 +15,7 @@ import { ArrivalSlide, useArrival } from '../components/ui/ArrivalSlide';
 import { Banner, Button, ButtonPair, EmptyBlock, ListRow, MorphButton, PressableScale, ProgressBar, RadioCard, Screen, SegmentedControl, SelectionRow, Sheet, TextField, Toggle, useMorphSettle, useNarrowText } from '../components/ui';
 import { PixelIcon } from '../components/PixelIcon';
 import { useKeyboardInset } from '../components/assistant/useKeyboardInset';
+import { noteStarted, visitOf } from '../components/browser/foundButtonMarks';
 import { ChipGroup } from '../components/settings/SettingsParts';
 import { saveOptions } from '../utils/saveChoice';
 import { useDownloadAdmission } from '../utils/useDownloadAdmission';
@@ -69,7 +70,7 @@ const dotExt = (ext: string) => (ext ? `.${ext}` : '');
  * this download only.
  */
 export default function DownloadOptionsScreen() {
-  const params = useLinkParams<{ url?: string; holder?: string; since?: string; signInTicket?: string; from?: string; account?: string; fresh?: string; private?: string }>();
+  const params = useLinkParams<{ url?: string; holder?: string; since?: string; signInTicket?: string; from?: string; account?: string; fresh?: string; private?: string; foundOn?: string }>();
   const router = useRouter();
   const url = typeof params.url === 'string' ? params.url.trim() : '';
   const ticket = typeof params.signInTicket === 'string' ? params.signInTicket.trim() : '';
@@ -109,6 +110,7 @@ export default function DownloadOptionsScreen() {
       account={handoff && (params.account === 'on' || params.account === 'off') ? params.account : null}
       fresh={handoff && params.fresh === '1'}
       privateOpen={params.private === '1'}
+      foundOn={handoff ? params.foundOn : undefined}
     />
   );
 }
@@ -120,7 +122,7 @@ function SpotlightNotice({ url, page, sound }: { url: string; page: string; soun
   return saved ? <Banner tone="info" title={notices.addDownload.alreadyDownloaded} body={saved.name} /> : null;
 }
 
-function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fresh, privateOpen }: { url: string; holder: string | null; since: number | null; handoff: boolean; ticketSite: { current: string | null }; account: SignInMode | null; fresh: boolean; privateOpen: boolean }) {
+function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fresh, privateOpen, foundOn }: { url: string; holder: string | null; since: number | null; handoff: boolean; ticketSite: { current: string | null }; account: SignInMode | null; fresh: boolean; privateOpen: boolean; foundOn?: string }) {
   const { colors } = useTheme();
   // Edge-to-edge Android does not resize for the keyboard, so lift the list and the Download button by what it covers.
   const { ref: kbRef, inset: kbInset } = useKeyboardInset();
@@ -131,6 +133,10 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
   const { settings } = useSettings();
   // The Video sites defaults are where this screen starts; every change below is for this download only.
   const [videoPrefs] = useBrowserPrefs();
+
+  // The browser's page the link came from: the Found button there follows what is started here.
+  const [visit] = useState(() => visitOf(privateOpen));
+  const noteAdded = (id: string) => noteStarted(id, foundOn, visit);
 
   const [phase, setPhase] = useState<Phase>(url ? 'ask' : 'error');
   const [errorCode, setErrorCode] = useState<string | null>(url ? null : 'SITE_FAILED');
@@ -531,6 +537,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
       const p = photoPicks[0];
       const res = await startDownload(p.url, { pageUrl: photoPage(url, p.position, photos.length), fromRead: true, origin: postId(itemTiles[0]), name: `${base}.${p.ext}`, ...saveOptions(save.target), ...statsOption({ via: 'video', format: photoFormatOf(`x.${p.ext}`) ?? undefined, ...(privateOpen ? { noSite: true } : {}) }) });
       if (res.ok) {
+        noteAdded(res.id);
         haptic('commit');
         save.remember();
         router.dismissTo('/');
@@ -673,6 +680,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
         dropCover(cover);
       }
       if (res.ok) {
+        noteAdded(res.id);
         haptic('commit');
         save.remember();
         // The subtitles are fetched in the background and saved next to the video when it finishes.

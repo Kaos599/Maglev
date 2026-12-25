@@ -177,7 +177,7 @@ _فهرس كامل لكل شاشات الإعدادات التسع والثلا�
 |---|---|---|
 | Hide small files in Find videos | Found files | يخفي الفيديو والصوت دون 1 MB والصور دون 50 KB في قائمة الملفات المكتشفة. الافتراضي: On. |
 | Name found files after the page | Found files | يسمّي الملف المكتشف باسم الصفحة عندما يعطيه الموقع اسمًا بلا معنى. الافتراضي: On. |
-| Show Files button | Found files | يعرض زر Files فوق صفحات الويب. اضغط مطولًا واسحب لتحريكه؛ وFiles موجود دائمًا في قائمة ⋮ للصفحة أيضًا. الافتراضي: On. |
+| Show Found button | Found files | يعرض زر Found فوق صفحات الويب. اضغط مطولًا واسحب لتحريكه؛ وFound موجود دائمًا في قائمة ⋮ للصفحة أيضًا. الافتراضي: On. |
 | Use https when possible | Security | يجرّب عنوان https الآمن للصفحة قبل عنوان http العادي. الافتراضي: On. |
 
 ## Browser · General

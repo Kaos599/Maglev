@@ -56,16 +56,16 @@ export interface BrowserPrefs {
    */
   nameFilesAfterPage: boolean;
   /**
-   * The Files button floating over web pages. On by default; a missing or non-boolean value reads as on. Off hides only
-   * the button: Files stays in the page menu. UI only; read by app/browser.tsx.
+   * The Found button floating over web pages. On by default; a missing or non-boolean value reads as on. Off hides only
+   * the button: Found stays in the page menu. UI only; read by app/browser.tsx.
    */
   showFilesButton: boolean;
   /**
-   * With the Files button off, say in a short note how many files a page has. On by default; a missing or non-boolean value
+   * With the Found button off, say in a short note how many files a page has. On by default; a missing or non-boolean value
    * reads as on. UI only; read by app/browser.tsx.
    */
   sayFilesFound: boolean;
-  /** Where the Files button was last dropped: a side and a height (utils/browser/filesButton.ts). UI only. */
+  /** Where the Found button was last dropped: a side and a height (utils/browser/filesButton.ts). UI only. */
   filesButtonSpot: FilesButtonSpot;
   /** A preset id, or `custom:<id>` of an entry in customEngines. Anything unknown reads as DuckDuckGo. */
   searchEngine: SearchEngineId;

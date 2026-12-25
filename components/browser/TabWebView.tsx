@@ -68,7 +68,7 @@ export interface TabWebViewProps {
   adBlock: boolean;
   allowAdsHosts: string[];
   desktopMode: boolean;
-  /** "Show all images" in this tab's Files list. */
+  /** "Show all images" in this tab's Found list. */
   allImages?: boolean;
   /** Page text size in percent (applies to every live tab). */
   textZoom: number;
