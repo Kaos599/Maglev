@@ -15,7 +15,7 @@ action, which calls the same handler, and the step is marked "pressed by action"
 Only com.maglev.pr, only on an emulator: anything else is refused before the first command that changes something.
 Standard library only.
 """
-import argparse, base64, contextlib, hashlib, json, os, re, shlex, shutil, socket, sqlite3, ssl, struct, subprocess, sys, tempfile, threading, time, traceback, urllib.parse, zipfile, zlib
+import argparse, base64, contextlib, hashlib, io, json, os, re, shlex, shutil, socket, sqlite3, ssl, struct, subprocess, sys, tarfile, tempfile, threading, time, traceback, urllib.parse, zipfile, zlib
 import xml.etree.ElementTree as ET
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -5743,15 +5743,336 @@ def seen_from_outside(run, name, text):
             picture(run, name, text, data=f.read())
 
 
+
+# -- what must never happen to a password
+
+CONTROL = 'Gumble-3390-lattice'  # never typed into Maglev: planted, to see that the search finds what is there
+
+
+def disguises(word):
+    """A word as it can lie in a file or a log: as it is, in two bytes a letter as WebView keeps the state of a page, and
+    in base64, whichever of the three places in a group of three bytes it starts at."""
+    found = {'plain': word.encode(), 'two bytes a letter': word.encode('utf-16-le')}
+    for kind, raw in list(found.items()):
+        for shift in range(3):
+            text = base64.b64encode(b'\0' * shift + raw)
+            # The first and last letters also hold bits of the neighbours.
+            middle = text[4 if shift else 0:(len(shift * b'0' + raw) // 3) * 4]
+            found['%s in base64, %d' % (kind, shift)] = middle
+            found['%s in base64 for addresses, %d' % (kind, shift)] = middle.replace(b'+', b'-').replace(b'/', b'_')
+    return found
+
+
+def find_words(data, words):
+    """Which words are in these bytes and how, by the names they have here: a report never repeats one."""
+    return ['%s, %s' % (key, kind) for key, word in words.items() for kind, raw in disguises(word).items() if raw in data]
+
+
+def packed(p, folder):
+    """Every file under a folder of the phone, as (name, bytes)."""
+    data = p.adb('exec-out', 'su 0 tar -cf - %s 2>/dev/null' % folder, timeout=300)
+    try:
+        with tarfile.open(fileobj=io.BytesIO(data), mode='r:') as tar:
+            return [(m.name, tar.extractfile(m).read()) for m in tar if m.isfile()]
+    except tarfile.TarError as e:
+        raise Failed('%s could not be read: %s, %d bytes' % (folder, e, len(data)))
+
+
+def traces(run, when, keys):
+    """Looks for these passwords in the whole log and in every file of Maglev."""
+    p, words = run.phone, dict({k: WORD[k] for k in keys}, control=CONTROL)
+    p.state()  # writes a new debug dump, which is one of the files
+    plant = '/data/data/%s/cache/lane-control' % PKG
+    put_file(p, '/data/local/tmp/lane-control', CONTROL + '\n' + base64.b64encode(b'x' + CONTROL.encode()).decode())
+    p.sh('su 0 cp /data/local/tmp/lane-control %s; log -t lane-control "$(head -n 1 /data/local/tmp/lane-control)"; rm /data/local/tmp/lane-control' % plant)
+    time.sleep(3)
+    with open(p.logcat_path, 'rb') as f:
+        log = f.read()
+    said = find_words(log, words)
+    run.check([s for s in said if s.startswith('control')], when + ': the search finds what was planted in the log', len(log))
+    bad = [s for s in said if not s.startswith('control')]
+    lines = [line[:60].decode('utf-8', 'replace') for line in log.splitlines() if find_words(line, {k: WORD[k] for k in keys})] if bad else []
+    run.check(not bad, when + ': no password in the whole log', '%s %s' % (bad, lines[:5]))
+    hits, count, planted = [], 0, False
+    for folder in ('/data/data/' + PKG, '/data/user_de/0/' + PKG, '/sdcard/Android/data/' + PKG, SAVE_DIR):
+        if p.sh('su 0 ls -d %s 2>/dev/null' % folder).strip() != folder:
+            continue
+        for name, data in packed(p, folder):
+            count += 1
+            found = find_words(data, words)
+            planted = planted or (name.endswith('lane-control') and any('plain' == s.rpartition(', ')[2] for s in found) and any('base64' in s for s in found))
+            hits += ['%s: %s' % (name, s) for s in found if not name.endswith('lane-control')]
+    p.sh('su 0 rm ' + plant)
+    run.check(planted, when + ': the search finds what was planted among the files, plain and in base64', '%d files' % count)
+    run.check(not hits, when + ': no password in any file of Maglev', hits[:8] or '%d files' % count)
+
+
+def colours(data, top=0.1, low=0.85, step=8):
+    """How many different colours a part of the screen has, sampled."""
+    width, height = struct.unpack('<II', data[:8]) if len(data) > 16 else (0, 0)
+    head = len(data) - width * height * 4
+    if head not in (12, 16):
+        return 0  # older Android gives no picture at all of a protected screen
+    return len({data[head + (y * width + x) * 4:head + (y * width + x) * 4 + 3] for y in range(int(height * top), int(height * low), step) for x in range(0, width, step)})
+
+
+def kept_secret(p):
+    """Whether Maglev's own window has Android's mark for a screen nobody may take a picture of."""
+    said = p.sh('dumpsys window windows')
+    block = re.search(r'Window #\d+ Window\{[^\n]*%s\}.*?(?=\n\s*Window #|\Z)' % re.escape(MAIN), said, re.S)
+    if not block:
+        raise Failed("Maglev's window is not in Android's list")
+    flags = re.search(r'\bfl=([^\n]*)', block[0])
+    number = re.match(r'#?([0-9a-fA-F]{6,8})\b', flags[1]) if flags else None
+    return bool(int(number[1], 16) & 0x2000) if number else bool(flags and re.search(r'\bSECURE\b', flags[1]))
+
+
+def guarded(run, what, name):
+    p = run.phone
+    run.check(kept_secret(p), what + ': the screen is marked as protected')
+    count = colours(raw_screen(p))
+    picture(run, name, 'a screenshot while a password shows: it has to be blank (%s)' % what, settle=0)
+    run.check(count <= 2, what + ': a screenshot of it is blank', '%d colours' % count)
+
+
+def stains(before, after):
+    """The points in which two pictures differ, and how much of them has one colour in the second one. A blank card is one
+    colour; letters that were not there before are not."""
+    width, height = struct.unpack('<II', before[:8])
+    if before[:8] != after[:8] or len(before) != len(after):
+        raise Failed('two pictures of different size')
+    head, tally = len(before) - width * height * 4, {}
+    for y in range(int(height * 0.06), height, 3):
+        a, b = before[head + y * width * 4:head + (y + 1) * width * 4], after[head + y * width * 4:head + (y + 1) * width * 4]
+        if a == b:
+            continue
+        for x in range(0, width * 4, 12):
+            if any(abs(a[x + i] - b[x + i]) > 24 for i in range(3)):
+                tone = tuple(v // 16 for v in b[x:x + 3])
+                tally[tone] = tally.get(tone, 0) + 1
+    count = sum(tally.values())
+    return count, max(tally.values()) / count if count else 1.0
+
+
+def recent_apps(run, name, text):
+    p = run.phone
+    p.sh('input keyevent KEYCODE_APP_SWITCH')
+    time.sleep(4)
+    picture(run, name, text, settle=0)
+    return raw_screen(p)
+
+
+def nothing_leaks(run):
+    """Where a password must never be: the log, Maglev's files, the debug dump, a screenshot, the recent apps; and what must be gone after the unlock ran out, a clear and a restart"""
+    p = run.phone
+    with passwords_ready(run) as site:
+        works = works_in_pages(run)
+        for name, work, *args in (('everything once', use_them_all, works), ('screenshots', no_screenshots), ('recent apps', not_in_recent_apps),
+                                  ('after the unlock ran out', after_the_unlock, works), ('after a restart', after_a_restart), ('after a clear', after_a_clear, works)):
+            run.part('no leak, ' + name, work, site, *args)
+        run.note('looked for as it is, in two bytes a letter and in base64. Not seen: a password inside something packed or encrypted, in the memory of the app, or in what a keyboard or another app keeps')
+
+
+USED = ('first', 'wrong', 'private', 'edited')
+
+
+def use_them_all(run, site, works):
+    """Every way a password goes through Maglev, and then the search."""
+    p, row = run.phone, row_of(site, ADA)
+    sign_in_by_hand(run, site, ADA, WORD['wrong'])
+    sign_in_by_hand(run, site, ADA, WORD['first'])
+    if works:
+        p.see(QUESTIONS['save'], 25)
+        p.tap('Details')
+        p.tap('Show password')
+        guarded(run, 'the question to save', 'z-question')
+        p.tap('Hide password')
+        p.tap('Save')
+        time.sleep(3)
+        doc = fill(run, site, ADA)
+        unlock(run)
+        holds(run, site, doc, 'the password is filled in', (ADA, WORD['first']))
+    else:
+        add_by_hand(run, site.base(), ADA, WORD['first'])
+    p.wait(lambda: row in saved_rows(p), 30, 'saved row')
+    p.action('set_setting', {'key': 'browser.privateBrowsing', 'value': True})
+    sign_in_by_hand(run, site, CY, WORD['private'])
+    p.action('set_setting', {'key': 'browser.privateBrowsing', 'value': False}, must=False)
+    time.sleep(3)
+    has_word(run, site, row, 'first', 'the saved password is copied and pasted')
+    open_entry(p, row)
+    p.tap('Show password')
+    unlock(run)
+    run.check(is_shown(p), 'the password shows')
+    traces(run, 'while a password shows', USED)
+    awake(p)
+    open_entry(p, row)
+    p.tap('Edit')
+    unlock(run)
+    p.see('Edit password', 20)
+    type_secret(p, re.compile('^Password$'), WORD['edited'])
+    p.sh('input keyevent KEYCODE_HOME')
+    time.sleep(3)
+    p.launch()
+    said = p.offered(re.compile('^Cleared when you left Maglev'), 20)
+    run.check(said, 'a password typed on the Edit page is gone after Maglev was left, and a line says so')
+    picture(run, 'z-edit-left', 'Edit password after Maglev was left halfway')
+    p.sh('am force-stop ' + PKG)
+    traces(run, 'after Maglev was closed', USED)
+
+
+def no_screenshots(run, site):
+    p, row = run.phone, row_of(site, ADA)
+    open_entry(p, row)
+    time.sleep(1)
+    dots = colours(raw_screen(p))
+    run.check(dots > 2, 'with dots a screenshot has a picture, so the look at it works', '%d colours' % dots)
+    p.tap('Show password')
+    unlock(run)
+    run.check(is_shown(p), 'the password shows')
+    guarded(run, 'the page of a password', 'z-shown')
+    seen_from_outside(run, 'z-shown-outside', 'the same moment as the person sees it, taken outside the phone')
+    p.tap('Hide password')
+    p.wait(lambda: not kept_secret(p), 15, 'end of the protection')
+    run.check(True, 'with the dots back a screenshot is allowed again')
+    passwords_page(p, 'passwords-add')
+    type_secret(p, re.compile('^Password$'), WORD['edited'])
+    hide_keyboard(p)
+    p.tap('Show password')
+    time.sleep(1)
+    guarded(run, 'Add password with the eye open', 'z-add')
+    p.tap('Hide password')
+    p.tap('Cancel')
+
+
+def not_in_recent_apps(run, site):
+    p, row = run.phone, row_of(site, ADA)
+    open_entry(p, row)
+    time.sleep(3)
+    before = recent_apps(run, 'z-recent-dots', 'the recent apps with the page of a password, never shown')
+    p.launch()
+    for name, home in (('straight to the recent apps', False), ('home first', True)):
+        open_entry(p, row)
+        p.tap('Show password')
+        unlock(run)
+        if not is_shown(p):
+            raise Failed('the password does not show')
+        if home:
+            p.sh('input keyevent KEYCODE_HOME')
+            time.sleep(3)
+        after = recent_apps(run, 'z-recent-' + ('home' if home else 'straight'), 'the recent apps right after a password was on screen, %s: blank or dots' % name)
+        count, one = stains(before, after)
+        run.check(count < 60 or one > 0.95, 'the recent apps show no password, ' + name, '%d points differ from the picture with dots, %d percent of them in one colour' % (count, one * 100))
+        p.launch()
+        run.check(p.offered('Password, hidden', 20), 'back in Maglev the password is hidden again, ' + name)
+
+
+def after_the_unlock(run, site, works):
+    p = run.phone
+    if not works:
+        raise Skipped('only a fill in a page keeps an unlock')
+    p.sh('am force-stop ' + PKG)
+    p.ready()
+    doc = fill(run, site, ADA)
+    unlock(run)
+    t0 = time.monotonic()
+    holds(run, site, doc, 'the unlock fills in', (ADA, WORD['first']))
+    open_entry(p, row_of(site, ADA))
+    p.tap('Show password')
+    run.check(prompt_opens(p, 20), 'the five minutes are for filling only: showing asks at once')
+    cancel_unlock(run)
+    time.sleep(max(0, 315 - (time.monotonic() - t0)))
+    doc = fill(run, site, ADA)
+    run.check(prompt_opens(p, 20), 'after the five minutes a fill asks')
+    cancel_unlock(run)
+    time.sleep(3)
+    holds(run, site, doc, 'and gives the page nothing without an answer', ('', ''))
+
+
+def enter_android(p):
+    """The phone's own lock after a restart. Until it is opened no app can read its files."""
+    def inside():
+        return 'RUNNING_UNLOCKED' in p.sh('dumpsys user | grep State')
+    for _ in range(5):
+        if inside():
+            break
+        p.sh('input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard')
+        time.sleep(3)
+        p.sh('input text ' + PIN)
+        p.sh('input keyevent KEYCODE_ENTER')
+        time.sleep(5)
+    p.wait(inside, 60, 'unlocked phone after its restart')
+    time.sleep(5)
+
+
+def after_a_restart(run, site):
+    p, row = run.phone, row_of(site, ADA)
+    p.sh('am force-stop ' + PKG)
+    open_entry(p, row)
+    run.check(p.find('Password, hidden'), 'after a restart of Maglev the password is hidden')
+    p.reboot(lambda: None)
+    enter_android(p)
+    p.ready()
+    trust(run, site)
+    run.check(row in saved_rows(p), 'after a restart of Android the password is still saved')
+    if works_in_pages(run):
+        doc = fill(run, site, ADA)
+        run.check(prompt_opens(p, 20), "a fill asks again: the phone's own unlock does not count")
+        cancel_unlock(run)
+        holds(run, site, doc, 'and nothing is filled in without an answer', ('', ''))
+    has_word(run, site, row, 'first', 'it still opens with the screen lock')
+    p.sh('am force-stop ' + PKG)
+    traces(run, 'after a restart of Android', USED)
+
+
+def clear_browsing_data(p, passwords):
+    p.action('open', {'route': '/settings/browser-privacy'}, must=False)
+    row = re.compile('^Clear browsing data')
+    p.scroll_to(row, PKG)
+    p.tap(row)
+    p.see('Cookies and site data')
+    if passwords:
+        p.tap(re.compile(r'^Passwords\. '))
+        time.sleep(1)
+
+
+def after_a_clear(run, site, works):
+    p, row = run.phone, row_of(site, ADA)
+    awake(p)
+    clear_browsing_data(p, False)
+    picture(run, 'z-clear', 'Clear browsing data: Passwords is not ticked at first')
+    p.tap('Clear')
+    time.sleep(5)
+    run.check(row in saved_rows(p), 'clearing browsing data without a tick at Passwords keeps them')
+    clear_browsing_data(p, True)
+    picture(run, 'z-clear-passwords', 'Clear browsing data with Passwords ticked')
+    p.tap('Clear')
+    cancel_unlock(run)
+    run.check(row in saved_rows(p), 'without the unlock nothing is deleted')
+    clear_browsing_data(p, True)
+    p.tap('Clear')
+    unlock(run, 'delete all your passwords')
+    run.check(p.wait(lambda: saved_rows(p) == [], 40, 'empty list'), 'with the unlock every password is gone')
+    p.sh('am force-stop ' + PKG)
+    run.check(saved_rows(p) == [], 'and they do not come back with a restart')
+    picture(run, 'z-cleared', 'Saved passwords after the clear and a restart')
+    if works:
+        doc = look_at(run, site, '/one')
+        tap_in_page(run, site, doc, 'word')
+        offers(run, 'the page is offered no name any more', [])
+    p.sh('am force-stop ' + PKG)
+    traces(run, 'after the clear', USED)
+
+
 SCENARIOS = {'a': first_run, 'b': pause_kill_resume, 'c': start_over_ignoring_ranges, 'd': keep_both, 'e': reboot_in_the_middle,
              'f': open_folder, 'g': sd_card, 'h': large_text, 'i': browser_media, 'j': private_trackers, 'k': pictures,
              'l': tab_names, 'm': files_list, 'n': links_with_a_space, 'o': five_hundred, 'p': video_pages,
              'q': link_hand_offs, 'r': update_from_old, 's': found_button,
-             't': pages_and_apps, 'u': cookies_and_sign_ins, 'v': continue_after_a_check, 'w': failed_add, 'x': saving_and_filling, 'y': saved_passwords_page}
+             't': pages_and_apps, 'u': cookies_and_sign_ins, 'v': continue_after_a_check, 'w': failed_add, 'x': saving_and_filling, 'y': saved_passwords_page, 'z': nothing_leaks}
 # It takes the new build off the phone first, so it runs alone, and only with an old APK.
 ALONE = 'r'
 # Minutes a scenario can take beyond the 14 that are left after --minutes. It has to start that much sooner, or first.
-LONGER = {'o': 24, 's': 10, 't': 4, 'u': 6, 'v': 12, 'x': 20, 'y': 20}
+LONGER = {'o': 24, 's': 10, 't': 4, 'u': 6, 'v': 12, 'x': 20, 'y': 20, 'z': 18}
 
 
 def in_order(ids):
