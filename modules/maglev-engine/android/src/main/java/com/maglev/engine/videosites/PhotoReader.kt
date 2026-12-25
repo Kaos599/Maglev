@@ -72,11 +72,14 @@ object PhotoReader {
             for (c in active) try { c.disconnect() } catch (_: Throwable) { }
         }
 
-        internal fun begin() {
+        internal fun begin(ms: Long = limitMs) {
             refused = false
             limited = false
-            deadline = System.nanoTime() + limitMs * 1_000_000
+            deadline = System.nanoTime() + ms * 1_000_000
         }
+
+        /** The longest one request may still wait, so a short limit holds for a stalled answer too. */
+        internal fun wait(): Int = ((deadline - System.nanoTime()) / 1_000_000).coerceIn(1L, TIMEOUT_MS.toLong()).toInt()
 
         internal fun over(): Boolean = stopped || System.nanoTime() > deadline
 
@@ -221,8 +224,8 @@ object PhotoReader {
             stop?.track(conn)
             try {
                 conn.instanceFollowRedirects = false
-                conn.connectTimeout = TIMEOUT_MS
-                conn.readTimeout = TIMEOUT_MS
+                conn.connectTimeout = stop?.wait() ?: TIMEOUT_MS
+                conn.readTimeout = stop?.wait() ?: TIMEOUT_MS
                 conn.setRequestProperty("User-Agent", ua)
                 conn.setRequestProperty("Accept-Language", "en")
                 for ((name, value) in headers) conn.setRequestProperty(name, value)
@@ -345,7 +348,7 @@ object PhotoReader {
      */
     fun pinPictures(id: String, stop: Stop): JSONArray? = try {
         current.set(stop)
-        stop.begin()
+        stop.begin(PIN_PICTURES_MS)
         val ask = JSONObject().put("options", JSONObject().put("field_set_key", "unauth_react_main_pin").put("id", id))
         get(
             "https://www.pinterest.com/resource/PinResource/get/?data=${enc(ask.toString())}",
@@ -390,6 +393,9 @@ object PhotoReader {
         if (items.size < 2) return null
         return answer("Pinterest", "", "https://www.pinterest.com/pin/$pinId/", items)?.optJSONArray("images")
     }
+
+    /** The pin is already read: its other pictures are worth a few seconds more, then the cover is what there is. */
+    private const val PIN_PICTURES_MS = 6_000L
 
     private val PIN_IMAGE = Regex("^https://i\\.pinimg\\.com/[^\\\\\\s]+$")
 
