@@ -1231,7 +1231,7 @@ impl Downloads {
 
     /// A healthy window advances the clock even on a replay, but only new committed bytes
     /// can forgive past stalls. Otherwise replaying a fast prefix buys unlimited retries.
-    fn check_body_stall(&self, id: &str, limit: u64, clock: &mut StallClock, advanced: bool) -> bool {
+    pub(super) fn check_body_stall(&self, id: &str, limit: u64, clock: &mut StallClock, advanced: bool) -> bool {
         let now = Instant::now();
         match clock.check(now, self.floor_for_limit(limit)) {
             StallCheck::Stalled => true,

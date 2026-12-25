@@ -240,6 +240,9 @@ async fn fetch_vec_in(
             return Err(too_big());
         }
         out.extend_from_slice(&chunk);
+        if let Some((b, seq)) = budget {
+            b.came(seq, chunk.len() as u64);
+        }
     }
     if labelled_page && is_document(&String::from_utf8_lossy(&out[..out.len().min(PAGE_START_BYTES)])) {
         return Err(FetchFail::Page);
