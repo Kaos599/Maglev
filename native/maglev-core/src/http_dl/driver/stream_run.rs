@@ -4,9 +4,10 @@
 //! math) are in `http_dl::stream`; this file holds what needs the list, the files and the machine:
 //!
 //! - `do_probe_stream`: reads the playlist, picks the name, sets the size estimate (`estBytes`).
-//! - `transfer_stream`: reads the playlist again, then fetches the segments of each track: up to 3 at once, written
-//!   strictly in order, each through the download client (headers, proxy, LAN rules). Retries, stall rule, speed
-//!   limits, free-space checks and governance behave as for any link download.
+//! - `transfer_stream`: reads the playlist again, then fetches the segments of each track: as many at once as the
+//!   setting says, written strictly in order, each through the download client (headers, proxy, LAN rules). A segment
+//!   that has arrived waits in memory for the ones before it and gives its request to the next segment. Retries, stall
+//!   rule, speed limits, free-space checks and governance behave as for any link download.
 //! - `finish_mux`: Kotlin joined the video and audio parts (or failed).
 //! - `refresh_stream_url`: a new playlist link for a download that needs one.
 //! - `probe_stream`: the add sheet's probe.
@@ -14,6 +15,9 @@
 //! Keys and links are never logged. AES keys live in the `keys` map of one transfer only.
 
 use std::collections::VecDeque;
+use std::future::Future;
+use std::pin::Pin;
+use std::task::Poll;
 
 use tokio::task::JoinError;
 
@@ -116,17 +120,27 @@ type Fetched = Result<Vec<u8>, FetchFail>;
 struct Flight {
     /// The segment's number in its track.
     seq: usize,
-    /// `None` while the segment waits for a Wi-Fi slot after a mobile fetch of it ended, or once its mobile fetch was
-    /// collected into `result`.
+    /// The open request. `None` while the segment waits for a Wi-Fi slot (again), or once its fetch was collected into
+    /// `result`.
     handle: Option<JoinHandle<Fetched>>,
     /// What the request is expected to weigh (decides how many open at once).
     weight: u64,
     /// Fetched (or being fetched) over mobile data.
     mobile: bool,
-    /// A mobile fetch that ended before its turn to be written.
+    /// A fetch that ended and waits for its turn to be written.
     result: Option<Result<Fetched, JoinError>>,
     /// The request slot (`lanes` or `mobile_lanes` in `run_track`) whose client the request went out on.
     lane: usize,
+}
+
+impl Flight {
+    /// The bytes that wait in memory, when the segment has arrived.
+    fn arrived(&self) -> Option<u64> {
+        match &self.result {
+            Some(Ok(Ok(b))) => Some(b.len() as u64),
+            _ => None,
+        }
+    }
 }
 
 /// A lane of `n` that no open request of that network holds, so two requests never share one lane's connection (one
@@ -148,6 +162,48 @@ impl Drop for Window {
             if let Some(h) = &f.handle {
                 h.abort();
             }
+        }
+    }
+}
+
+impl Window {
+    /// Waits until a request ends and keeps every result there is. Cancelling it loses nothing.
+    async fn arrival(&mut self) {
+        std::future::poll_fn(|cx| {
+            let mut any = false;
+            for f in self.0.iter_mut() {
+                if let Some(Poll::Ready(r)) = f.handle.as_mut().map(|h| Pin::new(h).poll(cx)) {
+                    f.handle = None;
+                    f.result = Some(r);
+                    any = true;
+                }
+            }
+            if any { Poll::Ready(()) } else { Poll::Pending }
+        })
+        .await
+    }
+
+    /// The first segment whose Wi-Fi fetch failed. The track ends there once it is that segment's turn.
+    fn failed(&self) -> Option<usize> {
+        self.0.iter().position(|f| !f.mobile && f.result.as_ref().is_some_and(|r| !matches!(r, Ok(Ok(_)))))
+    }
+
+    /// The track stopped before segment `next` was written: the open requests end, and every segment that has not
+    /// arrived is asked for again by the next run. Those that have arrived stay, so one broken connection does not
+    /// cost the bytes that waited behind it.
+    async fn give_back(&mut self, next: usize, budget: &stream::ByteBudget) {
+        for f in self.0.iter_mut().filter(|f| !matches!(f.result, Some(Ok(Ok(_))))) {
+            if let Some(h) = f.handle.take() {
+                h.abort();
+                let _ = h.await;
+            }
+            f.result = None;
+            f.mobile = false;
+            budget.release(f.seq);
+        }
+        if self.0.front().is_some_and(|f| f.seq > next) {
+            budget.release(next);
+            self.0.push_front(Flight { seq: next, handle: None, weight: stream::UNKNOWN_SEGMENT_BYTES, mobile: false, result: None, lane: 0 });
         }
     }
 }
@@ -793,7 +849,7 @@ impl Downloads {
         let c = StreamCtx { id: &id, ctx: &ctx, folder: &folder, name: &name, url: &url, est, tracks };
         // Boost, decided once for the whole download: its fetches may also go over mobile data.
         let mut boost = self.boost_client(&id).map(|client| {
-            let chunks = self.update(&id, |r, _| r.stream.as_ref().map(|s| s.chunks)).flatten().unwrap_or(stream::DEFAULT_IN_FLIGHT as u32);
+            let chunks = self.stream_chunks(&id);
             // The same headers as the Wi-Fi fetches; only the client (the one that reaches mobile data) differs.
             let mut mobile_ctx = ctx.clone();
             mobile_ctx.client = client;
@@ -812,11 +868,18 @@ impl Downloads {
         let mut keys: HashMap<String, [u8; 16]> = HashMap::new();
         let mut clock = StallClock::new(Instant::now());
         for ti in 0..tracks.len() {
+            let mut window = Window(VecDeque::new());
+            // The estimates of `may_open_next` only decide how many requests to open; this counts the real bytes of
+            // every body.
+            let chunks = self.stream_chunks(&id);
+            let budget = Arc::new(stream::ByteBudget::new(stream::in_flight_bytes_cap(chunks)));
             loop {
                 if runs[ti].done >= tracks[ti].items.len() {
                     break;
                 }
-                match self.run_track(&c, ti, &mut runs, &mut keys, &mut clock, &mut boost).await {
+                let end = self.run_track(&c, ti, &mut runs, &mut keys, &mut clock, &mut boost, chunks, &mut window, &budget).await;
+                window.give_back(runs[ti].done, &budget).await;
+                match end {
                     TrackEnd::Done => break,
                     TrackEnd::Stopped => return,
                     TrackEnd::Broken => {
@@ -886,6 +949,11 @@ impl Downloads {
         if !mux && self.state_of(&id) == Some(State::Verifying) {
             self.dispatch(&id, Event::HashOk);
         }
+    }
+
+    /// The stream's own Video stream chunks setting.
+    fn stream_chunks(&self, id: &str) -> u32 {
+        self.update(id, |r, _| r.stream.as_ref().map(|s| s.chunks)).flatten().unwrap_or(stream::DEFAULT_IN_FLIGHT as u32)
     }
 
     /// Starts the request for one segment of a track on the network `ctx` belongs to.
@@ -965,7 +1033,9 @@ impl Downloads {
         }
     }
 
-    /// Fetches the rest of one track: up to the stream's chunk count of segments (and `in_flight_bytes_cap` of them) at once, written strictly in order.
+    /// Fetches the rest of one track: up to `chunks` requests at once, the segments (at most `in_flight_bytes_cap` of
+    /// them in memory) written strictly in order. `window` holds what an earlier run of the same track had fetched.
+    #[allow(clippy::too_many_arguments)]
     async fn run_track(
         self: &Arc<Self>,
         c: &StreamCtx<'_>,
@@ -974,6 +1044,9 @@ impl Downloads {
         keys: &mut HashMap<String, [u8; 16]>,
         clock: &mut StallClock,
         boost: &mut Option<StreamBoost>,
+        chunks: u32,
+        window: &mut Window,
+        budget: &Arc<stream::ByteBudget>,
     ) -> TrackEnd {
         let items = &c.tracks[ti].items;
         let total = items.len();
@@ -1033,12 +1106,8 @@ impl Downloads {
             };
         }
 
-        let chunks = self.update(c.id, |r, _| r.stream.as_ref().map(|s| s.chunks)).flatten().unwrap_or(stream::DEFAULT_IN_FLIGHT as u32);
-        let mut next = runs[ti].done;
-        let mut window = Window(VecDeque::new());
+        let mut next = runs[ti].done + window.0.len();
         let mut biggest_seen: u64 = 0;
-        // The estimates above only decide how many requests to open; this counts the real bytes of every body.
-        let budget = std::sync::Arc::new(stream::ByteBudget::new(stream::in_flight_bytes_cap(chunks)));
         // One client per request slot, so the segments in flight go over as many connections as the setting asks, also
         // when the server speaks HTTP/2 (one client keeps one HTTP/2 connection per host; see `own_client`).
         let lane = |base: &ReqCtx, mobile: bool| {
@@ -1061,14 +1130,15 @@ impl Downloads {
         let mut report_held: u64 = runs.iter().map(|r| r.bytes).sum();
         let mut bps_smooth = 0.0_f64;
 
-        let mut quiet_for = Duration::ZERO;
+        // When the stall rule last looked, or a segment was last written.
+        let mut looked = Instant::now();
 
         loop {
             if self.state_of(c.id) != Some(State::Downloading) {
                 return TrackEnd::Stopped;
             }
             if let Some(m) = boost.as_mut() {
-                self.mobile_housekeeping(c.id, m, &mut window, &budget).await;
+                self.mobile_housekeeping(c.id, m, window, budget).await;
             }
             // A segment mobile data gave back can be the next to write while Wi-Fi's slots are taken by later ones. It
             // must start now, so the newest open Wi-Fi requests behind it are stopped and asked again later; the
@@ -1089,8 +1159,10 @@ impl Downloads {
                 }
             }
             // Wi-Fi first: a segment that mobile data gave back, then the next new ones, as many as the setting allows
-            // (the next to write is always started, or the track could never go on).
-            for i in 0..window.0.len() {
+            // (the next to write is always started, or the track could never go on). Behind a segment that failed nothing
+            // starts: the track ends there, and a server that refused one is not asked for more meanwhile.
+            let failed = window.failed();
+            for i in 0..failed.unwrap_or(window.0.len()) {
                 let f = &window.0[i];
                 if f.mobile || f.handle.is_some() || f.result.is_some() {
                     continue;
@@ -1100,25 +1172,28 @@ impl Downloads {
                     break;
                 }
                 let seq = f.seq;
-                let l = free_lane(&window, false, lanes.len());
-                let handle = self.spawn_piece(&lanes[l], &items[seq].url, items[seq].range, seq, &budget);
+                let l = free_lane(window, false, lanes.len());
+                let handle = self.spawn_piece(&lanes[l], &items[seq].url, items[seq].range, seq, budget);
                 window.0[i].handle = Some(handle);
                 window.0[i].lane = l;
             }
-            while next < total {
+            let ahead = limit == 0 && self.global_down_bps().is_none();
+            while failed.is_none() && next < total {
                 let weight = stream::segment_weight(items[next].range, biggest_seen);
                 let flying: Vec<u64> = window.0.iter().filter(|f| !f.mobile && f.handle.is_some()).map(|f| f.weight).collect();
-                if !stream::may_start(&flying, weight, chunks) {
+                let arrived: Vec<u64> = window.0.iter().filter(|f| !f.mobile).filter_map(Flight::arrived).collect();
+                if !stream::may_open_next(&flying, &arrived, weight, chunks, ahead) {
                     break;
                 }
-                let l = free_lane(&window, false, lanes.len());
-                let handle = self.spawn_piece(&lanes[l], &items[next].url, items[next].range, next, &budget);
+                let l = free_lane(window, false, lanes.len());
+                let handle = self.spawn_piece(&lanes[l], &items[next].url, items[next].range, next, budget);
                 window.0.push_back(Flight { seq: next, handle: Some(handle), weight, mobile: false, result: None, lane: l });
                 next += 1;
             }
             // Mobile data takes the next new segments on top of the Wi-Fi slots.
             if let Some(m) = boost.as_ref() {
                 let open = !m.off
+                    && failed.is_none()
                     && boost::enabled()
                     && m.pause_until.is_none_or(|t| Instant::now() >= t)
                     && boost::network_on()
@@ -1129,50 +1204,32 @@ impl Downloads {
                     && !boost::skip_host(&host_lower(&items[next].url))
                 {
                     let weight = stream::segment_weight(items[next].range, biggest_seen);
-                    let l = free_lane(&window, true, mobile_lanes.len());
+                    let l = free_lane(window, true, mobile_lanes.len());
                     let cx = mobile_lanes.get(l).unwrap_or(&m.ctx);
-                    let handle = self.spawn_piece(cx, &items[next].url, items[next].range, next, &budget);
+                    let handle = self.spawn_piece(cx, &items[next].url, items[next].range, next, budget);
                     window.0.push_back(Flight { seq: next, handle: Some(handle), weight, mobile: true, result: None, lane: l });
                     next += 1;
                 }
             }
             let running_mobile = window.0.iter().filter(|f| f.mobile && f.handle.is_some()).count() as u32;
             self.update(c.id, |_, live| live.stream_mobile = running_mobile);
-            // With mobile fetches running, a mobile one behind the front is looked at every half second; the stall rule
-            // still runs every `STALL_TICK`.
+            // With mobile fetches running, whether mobile data may go on is looked at every half second.
             let slice = if window.0.iter().any(|f| f.mobile && f.handle.is_some()) { Duration::from_millis(500) } else { STALL_TICK };
             let Some(front) = window.0.front_mut() else { break };
-            let joined = if let Some(r) = front.result.take() {
-                r
-            } else if let Some(h) = front.handle.as_mut() {
-                match tokio::time::timeout(slice, h).await {
-                    Ok(j) => {
-                        if front.mobile {
-                            // A mobile fetch is judged with the others (a miss goes back to Wi-Fi), at the top.
-                            front.handle = None;
-                            front.result = Some(j);
-                            continue;
-                        }
-                        j
-                    }
-                    Err(_) => {
-                        // Nothing finished for a short while.
-                        quiet_for += slice;
-                        if quiet_for >= STALL_TICK {
-                            quiet_for = Duration::ZERO;
-                            if self.stall_step(c.id, limit, clock) {
-                                self.flush_stream_side(c, runs);
-                                return TrackEnd::Stalled;
-                            }
-                        }
-                        continue;
+            let Some(joined) = front.result.take() else {
+                // Any segment that arrives frees its request, so the loop goes round for it (and judges a mobile one).
+                let _ = tokio::time::timeout(slice, window.arrival()).await;
+                // The stall rule counts what is written, so it also looks while later segments go on arriving.
+                if looked.elapsed() >= STALL_TICK {
+                    looked = Instant::now();
+                    if self.stall_step(c.id, limit, clock) {
+                        self.flush_stream_side(c, runs);
+                        return TrackEnd::Stalled;
                     }
                 }
-            } else {
-                // Not reachable: the segment at the front was just started above.
                 continue;
             };
-            quiet_for = Duration::ZERO;
+            looked = Instant::now();
             let was_mobile = window.0.pop_front().is_some_and(|f| f.mobile);
             let bytes = match joined {
                 Err(_) => return TrackEnd::Broken,
@@ -1686,6 +1743,8 @@ mod tests {
         /// The second segment takes 2 s to begin, and how many segments had been asked for when it did.
         slow_second: std::sync::atomic::AtomicBool,
         asked_behind_slow: AtomicUsize,
+        /// The slow second segment then hangs up without an answer, the first time.
+        slow_second_breaks: std::sync::atomic::AtomicBool,
     }
 
     struct WifiOne(Arc<HlsStats>);
@@ -1752,7 +1811,10 @@ mod tests {
             r = sock.read(&mut tmp) => if matches!(r, Ok(0) | Err(_)) { return Ok(()) },
         }
         if slow {
-            st.asked_behind_slow.store(st.wifi_asked.load(Ordering::SeqCst), Ordering::SeqCst);
+            st.asked_behind_slow.fetch_max(st.wifi_asked.load(Ordering::SeqCst), Ordering::SeqCst);
+            if st.slow_second_breaks.swap(false, Ordering::SeqCst) {
+                return Ok(());
+            }
         }
         let body = piece(n);
         let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: video/mp2t\r\nConnection: close\r\n\r\n", body.len());
@@ -1880,17 +1942,35 @@ mod tests {
 
     /// One slow segment holds one request, not all of them: the ones behind it that have arrived wait in memory, and
     /// their requests go to the next segments. The file is still written in order, and no more requests than the
-    /// setting are ever open.
+    /// setting are ever open. (Below four chunks the byte budget may hold nothing beside a segment whose size the
+    /// server has not stated yet, 48 MiB at worst, so there the memory limit decides and not the requests.)
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    #[ignore = "fails today: a segment that has arrived keeps its request slot until every earlier one is written"]
     async fn segments_that_arrived_behind_a_slow_one_free_their_requests() {
+        slow_second("hls-slow-second", false).await;
+    }
+
+    /// The slow segment's connection breaks while the ones behind it have arrived: only the broken one is asked for
+    /// again, so a bad connection doesn't cost the bytes of the others twice.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn segments_that_arrived_are_kept_when_the_slow_one_breaks() {
+        let paths = slow_second("hls-slow-breaks", true).await;
+        for i in 2..5 {
+            let p = format!("/seg{i}.ts");
+            assert_eq!(paths.iter().filter(|q| **q == p).count(), 1, "{p} had arrived: {paths:?}");
+        }
+        assert_eq!(paths.iter().filter(|q| *q == "/seg1.ts").count(), 2, "{paths:?}");
+    }
+
+    /// Downloads the test stream, four segments at once, with a slow second one. Returns every segment asked for.
+    async fn slow_second(tag: &str, breaks: bool) -> Vec<String> {
         let _g = crate::boost::test_lock();
         boost_reset();
-        let d = dir("hls-slow-second");
+        let d = dir(tag);
         let (port, stats) = serve_hls(false).await;
         stats.slow_second.store(true, Ordering::SeqCst);
+        stats.slow_second_breaks.store(breaks, Ordering::SeqCst);
         let m = Downloads::build(tokio::runtime::Handle::current(), None, &d, &d, None, vec![]);
-        let opts = r#"{"stream":{"kind":"hls","variantId":"v0"},"stream_chunks":2}"#;
+        let opts = r#"{"stream":{"kind":"hls","variantId":"v0"},"stream_chunks":4}"#;
         m.add(&format!("http://127.0.0.1:{port}/index.m3u8"), opts).unwrap();
         let t0 = Instant::now();
         let snap = loop {
@@ -1907,11 +1987,13 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(15)).await;
         };
         assert_eq!(std::fs::read(d.join(snap["name"].as_str().unwrap())).unwrap(), whole_stream());
-        assert!(stats.wifi_max.load(Ordering::SeqCst) <= 2, "more requests open than the setting");
-        // The first, the slow second, and more than the one segment that fits beside it today.
+        assert!(stats.wifi_max.load(Ordering::SeqCst) <= 4, "more requests open than the setting");
+        // The first, the slow second, and more than the three that fit beside it.
         let asked = stats.asked_behind_slow.load(Ordering::SeqCst);
-        assert!(asked >= 4, "only {asked} segments were asked for while the second one was slow");
+        assert!(asked > 5, "only {asked} segments were asked for while the second one was slow");
         let _ = std::fs::remove_dir_all(&d);
+        let nets = stats.nets.lock();
+        nets.iter().map(|(p, _)| p.clone()).collect()
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

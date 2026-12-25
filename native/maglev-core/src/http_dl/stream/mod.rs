@@ -70,6 +70,27 @@ pub fn may_start(weights: &[u64], next: u64, chunks: u32) -> bool {
     weights.len() < chunks as usize && weights.iter().sum::<u64>().saturating_add(next) <= in_flight_bytes_cap(chunks)
 }
 
+/// How many segments a track may have asked for and not written yet, per chunk of the setting: the open requests and
+/// the segments that have arrived and wait in memory for an earlier one. It bounds what a slow segment lets pile up
+/// behind it when the segments are too small to fill the byte budget, and so what a kill can lose.
+const AHEAD_PER_CHUNK: usize = 4;
+
+/// True when the next segment of the track, of `next` bytes, may be requested beside the `open` requests (their
+/// weights) while the segments that `arrived` (their sizes) wait to be written. Only an open request takes one of the
+/// `chunks`; the memory of both counts. Without `ahead` an arrived segment keeps its place in the count: under a speed
+/// limit, fetching further ahead would only run past the limit.
+pub fn may_open_next(open: &[u64], arrived: &[u64], next: u64, chunks: u32, ahead: bool) -> bool {
+    if open.is_empty() && arrived.is_empty() {
+        return true;
+    }
+    let most = chunks.clamp(1, MAX_IN_FLIGHT as u32) as usize;
+    let waiting = open.len() + arrived.len();
+    let held: u64 = open.iter().chain(arrived).sum();
+    open.len() < most
+        && waiting < if ahead { most * AHEAD_PER_CHUNK } else { most }
+        && held.saturating_add(next) <= in_flight_bytes_cap(chunks)
+}
+
 /// The bytes the segments of one track hold in memory, counted from what each body really is, not from estimates.
 ///
 /// `may_start` decides from estimates how many requests to open, and an estimate can be wrong: a segment with no byte
@@ -683,6 +704,13 @@ mod tests {
         assert_eq!(in_flight_bytes_cap(99), MAX_IN_FLIGHT_BYTES, "a count past 12 is pulled to 12");
         assert_eq!(in_flight_bytes_cap(0), IN_FLIGHT_BYTES_PER_CHUNK, "0 is pulled to 1");
         assert!(may_start(&[], MAX_SEGMENT_BYTES, 1));
+        // Segments that arrived free their requests, up to four per chunk and never past the byte cap.
+        let kib = 1024;
+        assert!(may_open_next(&[small], &[kib; 22], small, 6, true));
+        assert!(!may_open_next(&[small], &[kib; 23], small, 6, true), "24 asked for and not written");
+        assert!(!may_open_next(&[small; 6], &[], kib, 6, true), "six requests are open");
+        assert!(!may_open_next(&[small], &[in_flight_bytes_cap(6) - small], small, 6, true), "no room left in memory");
+        assert!(!may_open_next(&[small], &[kib; 5], kib, 6, false), "with a speed limit an arrived one still counts");
         // An announced range is the weight; an unannounced one follows the biggest seen.
         assert_eq!(segment_weight(Some((0, 1000)), 0), 1000);
         assert_eq!(segment_weight(None, 0), UNKNOWN_SEGMENT_BYTES);
