@@ -329,13 +329,14 @@ internal class PasswordVault(
         val before = doc?.keyIds().orEmpty()
         val made = next.with(undo = undoNow(next)).next()
         val bytes = Envelope.seal(crypto, made, stored)
-        try { file.write(bytes) } catch (_: IOException) { fail(PwCode.WRITE_FAILED) }
+        val lasts = try { file.write(bytes) } catch (_: IOException) { fail(PwCode.WRITE_FAILED) }
         // Only now: a failed write must leave what the person sees as it was.
         doc = made
         stored = true
         lastRev = made.rev
         val keep = made.keyIds()
-        if (keep != before) crypto.dropKeys(keep)
+        // Not while the old document could come back: it needs the old keys. The next change of keys tries again.
+        if (lasts && keep != before) crypto.dropKeys(keep)
         changed(made.rev)
     }
 

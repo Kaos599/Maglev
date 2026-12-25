@@ -441,6 +441,26 @@ class PasswordVaultTest {
         assertEquals(1, crypto.states.size)
     }
 
+    @Test fun aKeyThatTheOldFileNeedsStaysWhileAPowerCutCanBringThatFileBack() {
+        val id = save("one").id
+        crypto.states[crypto.states.keys.single()] = KeyState.UNKNOWN
+        val before = file.bytes
+        file.lasts = false
+        save("two", sure = true)
+        crypto.states.keys.forEach { crypto.states[it] = KeyState.ALIVE }
+        val after = file.bytes
+        file.bytes = before
+        restart()
+        assertEquals("one", word(id))
+        file.bytes = after
+        file.lasts = true
+        restart()
+        crypto.states[crypto.states.keys.last()] = KeyState.UNKNOWN
+        save("three", sure = true)
+        assertEquals("the next change of keys takes the unused ones", 1, crypto.states.size)
+        assertEquals("three", word(id))
+    }
+
     // ImportWhole, LaterKept
 
     @Test fun anImportIsOneWriteWithOneKey() {

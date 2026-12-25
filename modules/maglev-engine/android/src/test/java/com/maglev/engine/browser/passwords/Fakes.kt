@@ -85,14 +85,17 @@ internal class FakeCrypto : PasswordCrypto {
 internal class FakeFile : StoreFile {
     var bytes: ByteArray? = null
     var full = false
+    /** Whether a power cut can't bring the old file back. */
+    var lasts = true
     var writes = 0
 
     override fun read() = bytes
 
-    override fun write(bytes: ByteArray) {
+    override fun write(bytes: ByteArray): Boolean {
         if (full) throw IOException("full")
         writes++
         this.bytes = bytes
+        return lasts
     }
 
     override fun delete() {

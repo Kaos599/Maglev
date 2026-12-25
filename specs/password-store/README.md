@@ -51,7 +51,7 @@ node scripts/check-models.js specs/password-store
 | `Show` | `PasswordDesk.unlockEach` |
 | `KeystoreFails`, `KeystoreWorksAgain`, `SetLock` | Nothing: Android and the person do this. |
 
-Each row is one lock (`PasswordVault`) and one write of the whole file: a temporary file, a sync, a rename.
+Each row is one lock (`PasswordVault`) and one write of the whole file: a temporary file, a sync, a rename, a sync of the folder. A key that nothing uses any more goes after that, and stays when the folder couldn't be synced.
 
 ## Designs tried
 
