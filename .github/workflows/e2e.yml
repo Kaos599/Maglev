@@ -13,6 +13,12 @@ on:
         description: 'Scenarios to run, in this order (a to k, see scripts/device/lane/lane.py)'
         required: false
         default: 'a,b,c'
+      newest:
+        description: 'System image of the newest entry (google_apis, x86_64). Newer than 36 brings a newer WebView.'
+        required: false
+        type: choice
+        options: ['36', '36.1', '37.0']
+        default: '36'
 
 permissions:
   actions: read
@@ -33,7 +39,8 @@ jobs:
           - { api: 27, target: default }
           - { api: 29, target: google_apis }
           - { api: 34, target: google_apis }
-          - { api: 36, target: google_apis }
+          # google_apis, not Play Store: the lane needs `su`.
+          - { api: "${{ inputs.newest || '36' }}", target: google_apis }
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -85,7 +92,9 @@ jobs:
           # Older images get a small data partition, and Maglev keeps 500 MB to 1 GB free before it downloads.
           disk-size: 6G
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
-          script: python3 -I scripts/device/lane/lane.py run --apk ci-apks/app-x86_64-release.apk --scenarios "$SCENARIOS" --out lane-out
+          script: |
+            adb shell dumpsys webviewupdate | grep -E 'Current WebView package' || echo 'WebView version unknown'
+            python3 -I scripts/device/lane/lane.py run --apk ci-apks/app-x86_64-release.apk --scenarios "$SCENARIOS" --out lane-out
 
       - name: See whether the emulator went away
         id: lost
@@ -109,7 +118,9 @@ jobs:
           cores: 4
           disk-size: 6G
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
-          script: python3 -I scripts/device/lane/lane.py run --apk ci-apks/app-x86_64-release.apk --scenarios "$SCENARIOS" --out lane-out/second --minutes 15
+          script: |
+            adb shell dumpsys webviewupdate | grep -E 'Current WebView package' || echo 'WebView version unknown'
+            python3 -I scripts/device/lane/lane.py run --apk ci-apks/app-x86_64-release.apk --scenarios "$SCENARIOS" --out lane-out/second --minutes 15
 
       - name: Write the job summary
         if: always()
