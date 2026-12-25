@@ -386,7 +386,6 @@ export function StreamSheet({ item, pageTitle, userAgent = '', pageUrl = '', all
                       disabled={adding}
                       key={t.id}
                       title={audioLabel(t, probe.audioTracks.indexOf(t))}
-                      description=""
                       icon="play"
                       selected={t.id === audioId}
                       onPress={() => {

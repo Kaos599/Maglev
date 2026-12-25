@@ -901,7 +901,7 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
         </View>
         {single ? (
           <View style={styles.cards} accessibilityRole="radiogroup">
-            <RadioCard title={photoCopy.one(photos[0].width, photos[0].height)} description="" icon="file-image" selected onPress={() => haptic('select')} />
+            <RadioCard title={photoCopy.one(photos[0].width, photos[0].height)} icon="file-image" selected onPress={() => haptic('select')} />
           </View>
         ) : (
           <View style={styles.countRow}>
@@ -1057,7 +1057,6 @@ function DownloadOptions({ url, holder, since, handoff, ticketSite, account, fre
                 <RadioCard
                   key={`${r.lossless ? 'lossless' : 'kbps'}-${r.kbps ?? 'none'}`}
                   title={rungLabel(r, audioFormat, mp3Rate, durationSec)}
-                  description=""
                   icon="file-audio"
                   selected={r === rung}
                   onPress={() => {
