@@ -65,6 +65,51 @@ what to expect are in [check-http-sign-in.md](check-http-sign-in.md).
 
     node scripts/device/http-sign-in-server.js
 
+## anti-adblock-fixture.js
+
+A made-up site (`shop.test`) and its ad server (`ads.test`) for checking the browser's blocker. Each page compares what the
+blocker did to it with what blocking on and off must give and shows `BLOCKING ON`, `BLOCKING OFF` or `WRONG`; `--expected`
+prints the values. The server prints a `REACHED` line for every request that got to the ad server.
+
+Use a disposable emulator whose image allows `adb root` (Google APIs, not Google Play), with the Maglev PR build. Open the
+browser once and wait until a page shows, so the lists are on the emulator. The names lead to this Mac through a WebView
+flag, and the rules go into Maglev's own list, which is never downloaded again. Run this once:
+
+```sh
+export ANDROID_SERIAL=emulator-5554 app=com.maglev.pr
+lists=/data/data/$app/files/browser/filters
+adb root && adb wait-for-device
+adb shell "echo '_ --host-resolver-rules=\"MAP *.test 10.0.2.2\" --unsafely-treat-insecure-origin-as-secure=http://shop.test:18893' > /data/local/tmp/webview-command-line"
+adb shell am force-stop $app
+gen=$(adb shell cat $lists/current | tr -d '\r')
+node scripts/device/anti-adblock-fixture.js --rules | adb shell "cat >> $lists/$gen/lists/maglev-fixes.txt"
+adb shell rm $lists/$gen/engine.bin        # Maglev builds the engine from the stored texts at its next start
+node scripts/device/anti-adblock-fixture.js
+```
+
+Type `http://shop.test:18893/` in the browser and open each page from there. "Hiding after the page spent its allowance"
+uses it up for 10 seconds, so wait that long before the next page. That page needs a WebView with isolated worlds
+(`JS_INJECTION_IN_FRAME_AND_WORLD`); on an older one its styles are missing until it loads again.
+
+| Do this | Expect |
+|---|---|
+| Open every page | `BLOCKING ON` on each, and no `REACHED` line |
+| Tap **Reload without blocking** on each | `BLOCKING OFF`. The ad server is reached |
+| After that, open `http://friend.test:18893/frame`, then a page of the site again | `BLOCKING ON`: another site ends the exemption |
+| Tap **Reload without blocking**, then `adb shell pkill -9 -f webview:sandboxed_process` and reload | `BLOCKING OFF`: a crash keeps it |
+| Tap **Reload without blocking**, then switch **Private browsing** on. Then the other way round | `BLOCKING ON` both times |
+| Tap **Reload without blocking** on **Service worker** in a private tab, then open that page in a normal tab | `BLOCKING ON` in the normal tab. The same with the two tabs swapped |
+| Open **Service worker** in a normal tab, open a private tab, and close the normal one within 20 seconds | No `REACHED` line: the worker, which asks once a second, is still checked |
+| In a private tab: `adb logcat -c`, open **Scripts, XHR and frames**, then `adb logcat -d --pid=$(adb shell pidof $app) \| grep -E 'fixture-\|ads\.test'` | Nothing. In a normal tab there are `MaglevBlocked` lines with `list=maglev-fixes` |
+
+To see that the pages can fail, switch **Maglev fixes** off in Filter lists: every page then says `BLOCKING OFF`.
+Afterwards, take the flag and the rules off again:
+
+```sh
+adb shell rm /data/local/tmp/webview-command-line $lists/current
+adb shell am force-stop $app               # the next start uses the lists that came with the app
+```
+
 ## fetch-apk.sh
 
 Downloads the APK a CI run built, for testing on a phone. It takes the unzipped arm64 artifact (one file, about a quarter
