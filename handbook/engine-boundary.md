@@ -518,11 +518,11 @@ Maglev's own store for browser passwords. Everything in it is Kotlin: the encryp
 |---|---|---|
 | Kotlin to JS | `passwordShow(id)` | One saved password, after an unlock, to draw it on the entry page. |
 | Kotlin to JS | `passwordEditBegin(id)` | One saved password, after an unlock, as the starting text of the edit box. |
-| Kotlin to JS | `passwordOfferShow(offerId)` | The password the person typed into the page a moment ago, when they tap Show before saving. It is not a saved one. |
+| Kotlin to JS | `passwordOfferShow(offerId)` | The password the person typed into the page, when they tap Show before saving. Without an unlock only a moment after it was typed. |
 | JS to Kotlin | `passwordAdd`, `passwordEditSave`, `answerHttpAuth` | Typed in a Maglev text box. |
 | JS to Kotlin | `passwordsMoveOld(raw)` | Once, for test builds: the text #1043 kept in SecureStore, handed over unread. |
 
-A screen keeps such a value in component state only, drops it when it closes, and never logs it or puts it in a route, a store or an error. When Maglev goes to the background, a password that was loaded or shown is dropped too. Text the person typed on the Add or Edit page may stay, masked, since leaving to look something up must not lose it. **Everything else has no password in it:** the list, both events, the names above the keyboard, a fill, a saved answer to a sign-in box, copy, import, export and every failure. A field named `password` in any other reply is a bug.
+A screen keeps such a value in component state only, drops it when it closes, and never logs it or puts it in a route, a store or an error. When Maglev goes to the background, a password that was loaded or shown is dropped too, and so is one whose answer arrives after that. The box on the Edit page is emptied whatever was typed in it, since its text started as the saved password, and a line says so when something was typed. Text typed on the Add page may stay, masked, since leaving to look something up must not lose it. **Everything else has no password in it:** the list, both events, the names above the keyboard, a fill, a saved answer to a sign-in box, copy, import, export and every failure. A field named `password` in any other reply is a bug.
 
 **Who is in charge**
 
@@ -545,7 +545,7 @@ A screen keeps such a value in component state only, drops it when it closes, an
   "asking": true,
   "firstLine": true,       // the line that names who is in charge was never shown
   "saved": 5, "lost": 0, "never": 1,
-  "undo": { "at": 1766620800000, "added": 112, "replaced": 4 } | null,   // the last import, while it can be undone
+  "undo": { "at": 1766620800000, "added": 112, "replaced": 4 } | null,   // the last import, while it can be undone, and what undoing would do now. added: passwords that would go with nothing in their place. replaced: entries that would get their old password back. Null when nothing is left to undo
   "revision": 42 }
 ```
 
@@ -553,7 +553,7 @@ A screen keeps such a value in component state only, drops it when it closes, an
 
 | Function | Unlock | Returns and rules |
 |---|---|---|
-| `passwordsList()` | No | `{entries: PasswordRow[], never: string[]}`, sorted by host, then name. Search runs in JS over these rows. An entry is one account: the site, the name and the area (`realm`) together. Two areas of one site can have the same name with different passwords, and neither ever overwrites the other, so show `realm` wherever it is set. |
+| `passwordsList()` | No | `{entries: PasswordRow[], never: string[]}`, sorted by host, then name. Search runs in JS over these rows. An entry is one account: the site, the name and the area (`realm`) together. Two areas of one site can have the same name with different passwords, and neither ever overwrites the other, so show `realm` wherever it is set. Spaces around an area don't count, also in a file. |
 | `passwordAdd({address, username, password})` | No | `{id}`. An address with no scheme is taken as https. An empty name is allowed. `PW_EXISTS` carries `details.id`. |
 | `passwordShow(id)` | Every time | `{password}` |
 | `passwordCopy(id)` | Every time | `{}`. Kotlin writes the clipboard with the "sensitive" mark. No promise that it is cleared later. |
@@ -561,11 +561,30 @@ A screen keeps such a value in component state only, drops it when it closes, an
 | `passwordEditSave(ticket, {username, password})` | The ticket is the unlock for 5 minutes. Later it asks again | `{}`. `password` null keeps the saved one. The old password becomes the previous one. The address can't be changed: that would send a password to another site. `PW_EXISTS` when another entry of the same site and area has that name; the ticket stays good. |
 | `passwordEditDrop(ticket)` | No | `{}`. The edit page closed. |
 | `passwordRestorePrevious(id)` | Every time | `{}`. Puts the previous password back; the current one is kept as a previous one, so a second tap goes on to the next and none is lost. |
-| `passwordDelete(id)` | Every time | `{}`. The entry and its previous passwords. |
+| `passwordDelete(id)` | Every time | `{}`. The entry and its previous passwords, also what the undo of an import kept of it. |
 | `passwordsNeverRemove(origin)` | No | `{}`. Also the Undo of "Never for this site". |
 | `passwordsClear()` | Yes | `{removed}`. Every entry, the never list and the undo, then the Keystore key itself. Works on a store that can't be read. Open offers, fills, edits and imports end, and a save that finishes later is dropped. Clear browsing data calls it only when its own **Passwords** choice is on. Clearing cookies, history or one site's data never touches this store. |
 
 "Unlock" is Maglev's own fingerprint or screen-lock prompt. Android would also accept a phone that was unlocked a moment ago, so Maglev never takes "the key works" as proof that the person is there. On a phone with no screen lock there is nothing to ask: the passwords are already lost, and only `passwordDelete` and `passwordsClear` go on without a prompt.
+
+The prompt says what it is for, so that nobody unlocks for one thing and gets another. Its text is "Maglev needs this to …" and one of these (`UnlockFor` in `UnlockSession.kt`):
+
+| For | The text ends with |
+|---|---|
+| `passwordShow` | "show this password." |
+| `passwordOfferShow` | "show the password you typed." |
+| `passwordCopy` | "copy this password." |
+| `passwordEditBegin`, a late `passwordEditSave` | "edit this password." |
+| `passwordRestorePrevious` | "bring back the previous password." |
+| `passwordDelete` | "delete this password." |
+| `passwordsClear` | "delete all your passwords." |
+| `passwordOfferAnswer`, `answerHttpAuth` | "change a saved password." |
+| `passwordFill` | "fill in a saved password." |
+| `passwordFill` on another address | "fill in this password on another address." |
+| `answerHttpAuthSaved`, a download's sign-in | "sign in with a saved password." |
+| `passwordsImportApply` | "replace saved passwords with the file's." |
+| `passwordsImportUndo` | "undo the last import." |
+| `passwordsExport` | "export your passwords." |
 
 ```jsonc
 // PasswordRow
@@ -576,7 +595,7 @@ A screen keeps such a value in component state only, drops it when it closes, an
   "realm": "Media" | null,                 // the site's own name for the area, for a sign-in from a small box
   "lost": false,                           // the screen lock was turned off since: the address and name are left, the password is not
   "hasPrevious": false,
-  "worked": true,                          // a sign-in with this password seems to have gone through since it was saved. Offer the previous one only while this is false
+  "worked": true,                          // a sign-in with this password seems to have gone through since it was saved. From a page that is a guess, and a wrong password can look the same: offer the previous one whenever hasPrevious is true. This only changes the words
   "addedBy": "page" | "box" | "hand" | "import",
   "changedAt": 1766620800000, "usedAt": 1766620800000 | null }
 ```
@@ -588,7 +607,7 @@ A screen keeps such a value in component state only, drops it when it closes, an
 | Event | `onPasswordOffer` | `{offer: PasswordOffer \| null}`. There is something to ask, or the open question ended. At most one offer is open; the next one waits. |
 | Call | `passwordOffer()` | `{offer}`: the open one, for a screen that has just mounted. |
 | Call | `passwordOfferSeen(offerId)` | `{}`. The bar is on screen. From here on the second page change in that tab ends the offer. An offer nobody saw waits longer. |
-| Call | `passwordOfferShow(offerId)` | `{password}`, see above. |
+| Call | `passwordOfferShow(offerId)` | `{password}`. No unlock while Maglev has stayed in front since the form was sent and that was less than 2 minutes ago, by a clock that also runs while the phone sleeps. After that it asks every time: somebody else may have the phone by then. Cancelling leaves the offer open. |
 | Call | `passwordOfferAnswer(offerId, {answer, username?, entryId?})` | `answer` is `save`, `notNow` or `never`. `save` resolves `{id, result: "saved" \| "updated" \| "same"}`. The name in the bar can be corrected, and the corrected name decides whether this is a new entry or a change. Changing a saved password asks for the unlock. Cancelling it leaves the offer open. |
 
 ```jsonc
@@ -608,13 +627,15 @@ An offer lives in Kotlin's memory only. It ends when it is answered, after the s
 |---|---|---|
 | View event | `onPasswordFill` | `{fillId, origin, names: FillName[]}` when a sign-in box of the page itself has the focus and this site has something saved. `{fillId: null}` when the box lost the focus or the page went away. Names only. Nothing is sent when there is nothing to fill. |
 | View event | `onPasswordCharge` | `{inCharge}`, `phone` or `maglev`. The person tapped a sign-in box and no names come for it: nothing is saved for the site, or the phone's app is in charge. Sent only while `firstLine` is true, so that the line can be shown at the first box. `inCharge` is the page's app, so the line names that one. No event ends it: the line goes with the keyboard or the page. No name, address or password in it. |
-| Call | `passwordFill(fillId, entryId, otherAddress?)` | `{}` once the page has it. An entry saved for another address answers `PW_OTHER_ADDRESS` with `details: {savedFor, fillOn}`; ask the person with both addresses, then call again with `otherAddress` true. |
+| Call | `passwordFill(fillId, entryId, otherAddress?)` | `{}` once the page has it. An entry saved for another address answers `PW_OTHER_ADDRESS` with `details: {savedFor, fillOn}`; ask the person with both addresses, then call again with `otherAddress` true. That call always asks for a new unlock: a page can read what is filled in, so on somebody's own page a fill is as good as Show. |
 
 `FillName` is `{id, username, origin, realm, lost}`. A `fillId` stands for one tab, one document and one box, and stays good until one of them is another one. Losing the focus doesn't end it, since the unlock, the list of all passwords and the question with both addresses all take the focus from the page. If the document, the tab or the box is another one after the unlock, nothing is filled (`PW_PAGE_CHANGED`). Same site means https, the same port and the same host, where `www.example.org` and `example.org` count as one. Nothing goes to an http page, a page with a certificate error or a frame of another address, with or without a question. Maglev never sends the form.
 
+The names stand below the page and make it shorter, so a page may tell from its height that something is saved for its own address. Accepted: it learns no name and nothing about another site.
+
 A private tab fills in the same way. Nothing of it is written down: `usedAt` and `worked` stay as they were, for a page and for a small box.
 
-One unlock is good for filling for 5 minutes, or until Maglev is closed. Filling, a saved answer to a small box and a download's sign-in share it. Nothing else uses it.
+One unlock is good for filling for 5 minutes, or until Maglev is closed. Filling, a saved answer to a small box and a download's sign-in share it. Nothing else uses it. A fill on another address than the saved one doesn't use the 5 minutes and doesn't start them.
 
 **Sites that ask in a small box (HTTP sign-in)**
 
@@ -636,7 +657,7 @@ These are view calls. The event `onHttpAuth` is [above](#browser-filter-lists).
 | `passwordsImportApply(importId, differs)` | Only with `replace` | `{added, replaced, kept, same, keepFileFirst}`. `differs` is `keep` or `replace`. One write: all of it or nothing. `PW_IMPORT_CHANGED` carries a new preview in `details` when the store changed in between. A replaced password becomes the previous one. `keepFileFirst`: the file still has something Maglev didn't take (left out, a note, a code, a kept difference, a file that was cut), so **Keep** is the main button and **Delete the file** the second one. |
 | `passwordsImportDeleteFile(importId)` | No | `{result}`: `deleted`, `notAllowed` (the file app doesn't let Maglev delete it: say so and tell the person to delete it there) or `failed`. Only `deleted` may say that the file is gone. Works only for an import that was applied, until its page closes; before that, and later, `PW_IMPORT_GONE`. Kotlin remembers which file it was, so no address is passed. |
 | `passwordsImportDrop(importId)` | No | `{}`. The page closed: the rows and the file's address are forgotten. |
-| `passwordsImportUndo()` | Yes | `{removed, restored, kept}`. One write. An entry changed after the import stays as it is and counts as `kept`. Works after a restart, until the next import or a clear. |
+| `passwordsImportUndo()` | Every time | `{removed, restored, kept}`. One write. An entry changed after the import stays as it is and counts as `kept`; one that was only used counts as unchanged. A deleted entry is no longer part of it. Works after a restart, for one day: after that, after the next import and after a clear it answers `PW_UNDO_GONE`, and the next write takes what it kept out of the file. The screen asks first, with the counts of `undo`, and says that the passwords can't be got back: the file may be deleted by then. |
 | `passwordsExport(folderUri)` | Every time | `{name, count, lost}`. Kotlin writes a CSV file (`name,url,username,password,httpRealm`) into the picked folder. `lost` entries are left out. A file that couldn't be finished is deleted; when that fails too, `PW_EXPORT_FAILED` carries `details.leftBehind` true and its own text. |
 
 ```jsonc
@@ -659,7 +680,7 @@ These are view calls. The event `onHttpAuth` is [above](#browser-filter-lists).
 
 | Function | Notes |
 |---|---|
-| `passwordsMoveOld(raw)` | `{moved, kept}`. Takes over the sign-ins a test build with #1043 saved. JS reads SecureStore's `browser.httpAuth`, passes the text on without parsing it, and deletes the item only after `ok`. Running it twice changes nothing, and an entry already in the store wins. |
+| `passwordsMoveOld(raw)` | `{moved, kept}`. Takes over the sign-ins a test build with #1043 saved. JS reads SecureStore's `browser.httpAuth`, passes the text on without parsing it, and deletes the item only after `ok`. Running it twice changes nothing, and an entry already in the store wins. Text that isn't a list answers `PW_STORE_UNREADABLE`, so the item stays. |
 
 ### Subtitles
 
