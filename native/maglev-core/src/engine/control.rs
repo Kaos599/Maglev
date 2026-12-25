@@ -803,12 +803,12 @@ impl MaglevEngine {
     }
 
     #[cfg(test)]
-    pub fn delete(&self, id: &str, delete_files: bool) -> Result<(), EngineError> {
+    pub fn delete(self: &Arc<Self>, id: &str, delete_files: bool) -> Result<(), EngineError> {
         self.delete_unshared(id, delete_files, &SavedElsewhere::new())
     }
 
     /// Removes a torrent. A file another download needs stays, also with `delete_files`. `saved`: see `SavedElsewhere`.
-    pub fn delete_unshared(&self, id: &str, delete_files: bool, saved: &SavedElsewhere) -> Result<(), EngineError> {
+    pub fn delete_unshared(self: &Arc<Self>, id: &str, delete_files: bool, saved: &SavedElsewhere) -> Result<(), EngineError> {
         let (id, hash) = Self::parse_id(id)?;
         let deferred = self.session.is_restore_deferred(&id);
         let _runtime = if deferred {
@@ -830,6 +830,7 @@ impl MaglevEngine {
                 .map_err(|_| EngineError::internal("Couldn’t remove this torrent. Try again."))?;
         }
         let had_handle = !deferred && self.find(hash).is_some();
+        let left = self.first_copy(&id);
         let mut shared = None;
         if delete_files {
             if let Some(h) = self.find(hash) {
@@ -860,7 +861,7 @@ impl MaglevEngine {
             })??;
         }
         let deleted = shared.map_or(Ok(()), |(h, keep)| super::shared_files::delete_but(&h, &keep));
-        self.forget_move_on(&id, delete_files);
+        self.forget_move_on(&id, delete_files, left);
         let in_meta = self.meta.lock().remove(&id).is_some();
         let _ = std::fs::remove_file(held_torrent_path(&self.session_dir, &id));
         self.forget_take_over(&id);

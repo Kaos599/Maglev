@@ -2222,6 +2222,27 @@ fn replace_deletes_the_file_that_matched_nothing_so_it_downloads_fresh() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+// Kotlin knows that a second torrent took the file as its saved copy.
+#[test]
+fn replace_leaves_a_file_another_download_needs() {
+    let theirs = vec![9u8; 16_384];
+    let (engine, base, id, dir) = add_over_existing("own-mismatch-shared", &[("b.bin", theirs.clone())]);
+    let mut bytes = three_file_torrent(&std::array::from_fn(|n| vec![n as u8 + 1; 16_384]));
+    let at = bytes.windows(6).position(|w| w == b"4:Show").unwrap();
+    drop(bytes.splice(at..at + 6, *b"5:Other"));
+    let file = base.join("second.torrent");
+    std::fs::write(&file, bytes).unwrap();
+    let opts = serde_json::json!({ "output_folder": base.join("other"), "sort": false, "paused": true }).to_string();
+    let second = engine.add_torrent(&file.to_string_lossy(), &opts).unwrap().id;
+    let saved = SavedElsewhere::from([(second, vec![dir.join("b.bin")])]);
+    let err = engine.resolve_unshared_files(&id, "replace_mismatch", "[]", "", &saved).unwrap_err();
+    assert_eq!(err.code, ErrorCode::Permission);
+    assert_eq!(std::fs::read(dir.join("b.bin")).unwrap(), theirs);
+    assert_eq!(engine.meta.lock().get(&id).unwrap().health.as_deref(), Some(HEALTH_FILES_MISMATCH), "it still waits for an answer");
+    let _ = engine.shutdown();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 // ---- another app's files, taken over through the folder the user allowed ------------------------------------------
 
 /// Stands in for Kotlin's provider side: opens read-only and deletes by path, as the provider's own process can.

@@ -46,7 +46,7 @@ impl Look {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-struct SavedFile {
+pub(crate) struct SavedFile {
     rel: PathBuf,
     look: Look,
 }
@@ -196,13 +196,16 @@ enum Seen {
     Unsure,
     /// This storage can't say whether it kept the bytes, so the first copy is never given up for them.
     NeverSure,
-    /// Maglev is closing.
+    /// Maglev is closing, or the read has to rest. It goes on at the same piece.
     Stopped,
 }
 
 /// A long read is not tried for ever: this often, further and further apart, and then both copies stay.
 const READ_TRIES: u32 = 3;
 const READ_WAITS: [Duration; 2] = [Duration::from_secs(600), Duration::from_secs(3600)];
+
+/// How often a read looks whether it has to rest.
+const READ_LOOKS: Duration = Duration::from_secs(1);
 
 /// On disk, so a start doesn't begin the tries again.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -227,6 +230,9 @@ impl Tries {
             .map_or(0, |t| t.count)
     }
 }
+
+/// The files a read was at, and its next piece.
+pub(crate) type ReadPlace = (Vec<SavedFile>, usize);
 
 /// A saved copy that was read back, or found different, and what its files looked like.
 #[derive(Clone)]
@@ -317,25 +323,25 @@ impl Plan {
             .collect()
     }
 
-    /// Reads every piece of the saved copy.
-    fn read_pieces(&self, stop: &AtomicBool) -> Seen {
+    /// Reads the pieces of the saved copy from `from` on, and says where it ended.
+    fn read_pieces(&self, from: usize, mut stop: impl FnMut() -> bool) -> (Seen, usize) {
         let sources: Vec<PieceSource> = self
             .files
             .iter()
             .map(|(rel, _, padding)| if *padding { PieceSource::Zeros } else { PieceSource::Own(self.saved.join(rel)) })
             .collect();
         let mut buf = Vec::new();
-        for p in 0..self.layout.hashes.len() {
-            if stop.load(Ordering::SeqCst) {
-                return Seen::Stopped;
+        for p in from..self.layout.hashes.len() {
+            if stop() {
+                return (Seen::Stopped, p);
             }
             match piece_ok(&self.layout, &sources, p, &mut buf) {
                 Some(true) => {}
-                Some(false) => return Seen::Differs,
-                None => return Seen::Unsure,
+                Some(false) => return (Seen::Differs, p),
+                None => return (Seen::Unsure, p),
             }
         }
-        Seen::Whole
+        (Seen::Whole, self.layout.hashes.len())
     }
 
     /// Whether the bytes that were read are on the storage itself, and librqbit can open the files.
@@ -417,7 +423,22 @@ impl MaglevEngine {
         if let Some(whole) = known {
             return if whole { Seen::Whole } else { Seen::Differs };
         }
-        let mut seen = plan.read_pieces(&self.shutting_down);
+        let from = self.read_places.lock().remove(id).filter(|(files, _)| *files == before).map_or(0, |(_, at)| at);
+        let paused = self.paused_by_person(id);
+        let mut next_look = Instant::now();
+        let (mut seen, at) = plan.read_pieces(from, || {
+            if self.shutting_down.load(Ordering::SeqCst) {
+                return true;
+            }
+            if Instant::now() < next_look {
+                return false;
+            }
+            next_look = Instant::now() + READ_LOOKS;
+            self.read_must_rest(id, paused)
+        });
+        if seen == Seen::Stopped && at > 0 {
+            self.read_places.lock().insert(id.to_string(), (before.clone(), at));
+        }
         if seen == Seen::Whole {
             seen = plan.kept_by_storage();
         }
@@ -434,6 +455,20 @@ impl MaglevEngine {
             Seen::Stopped => {}
         }
         seen
+    }
+
+    /// None when the torrent is not in the list.
+    fn paused_by_person(&self, id: &str) -> Option<bool> {
+        self.meta.lock().get(id).map(|m| m.paused_by.as_deref() == Some(PAUSED_BY_USER))
+    }
+
+    /// A long read makes way for a video that plays, for the person's battery rules unless they let this torrent run anyway,
+    /// and for a torrent that was paused or removed since it began (`paused`: what `paused_by_person` said then).
+    fn read_must_rest(&self, id: &str, paused: Option<bool>) -> bool {
+        let power = self.blocked.lock().iter().any(|t| t == "battery" || t == "charging_only");
+        let anyway = self.meta.lock().get(id).is_some_and(|m| m.allowed_anyway);
+        let now = self.paused_by_person(id);
+        stream_active() || (power && !anyway) || (now != paused && now != Some(false))
     }
 
     fn count_try(&self, id: &str, files: Vec<SavedFile>, tries: u32) {
@@ -809,18 +844,73 @@ impl MaglevEngine {
         back
     }
 
-    /// The torrent is removed while its first copy is still there. With its files, that copy goes too. Without, the saved copy
-    /// is the one kept, and the first goes only when the saved one is as it was when every piece of it matched. The change
-    /// time counts here: nothing reads the files again after this, and an edit that puts the date back still moves it.
-    pub(super) fn forget_move_on(&self, id: &str, delete_files: bool) {
-        self.saved_reads.lock().remove(id);
-        self.read_waits.lock().remove(id);
-        self.unsettled.lock().remove(id);
-        let _ = std::fs::remove_file(tries_path(&self.session_dir, id));
-        let Some(note) = Note::load(&self.session_dir, id) else { return Note::drop_from(&self.session_dir, id) };
-        delete_first_files(&note, |f, now| delete_files || (f.look.same_after_start(now) && f.look.ctime == now.ctime));
-        Note::drop_from(&self.session_dir, id);
+    /// The first copy of a torrent that already shares from its saved one. Asked before the torrent is removed, since what
+    /// its pieces are goes with it.
+    pub(super) fn first_copy(&self, id: &str) -> Option<FirstCopy> {
+        let note = Note::load(&self.session_dir, id)?;
+        let h = self.find(Self::parse_id(id).ok()?.1).filter(|h| h.output_folder() == note.saved)?;
+        let plan = Self::plan_between(&h, &note.staged, &note.saved)?;
+        Some(FirstCopy { note, plan })
     }
+
+    /// The torrent is removed while its first copy is still there. With its files, that copy goes too. Without, the saved copy
+    /// is the one kept, and the first (`left`) goes only after every piece of the saved one was read.
+    pub(super) fn forget_move_on(self: &Arc<Self>, id: &str, delete_files: bool, left: Option<FirstCopy>) {
+        self.unsettled.lock().remove(id);
+        if delete_files {
+            if let Some(note) = Note::load(&self.session_dir, id) {
+                delete_first_files(&note, |_, _| true);
+            }
+        }
+        Note::drop_from(&self.session_dir, id);
+        let Some(left) = left.filter(|_| !delete_files) else { return self.forget_reads(id) };
+        let (me, id) = (self.clone(), id.to_string());
+        self.handle.spawn_blocking(move || {
+            me.free_left_copy(&id, left);
+            me.forget_reads(&id);
+        });
+    }
+
+    fn forget_reads(&self, id: &str) {
+        self.saved_reads.lock().remove(id);
+        self.read_places.lock().remove(id);
+        self.read_waits.lock().remove(id);
+        let _ = std::fs::remove_file(tries_path(&self.session_dir, id));
+    }
+
+    /// Frees the first copy of a torrent that is not in the list any more, once its saved copy was read whole. In any doubt
+    /// both stay, also when Maglev ends before that, or when the torrent was added again.
+    fn free_left_copy(&self, id: &str, left: FirstCopy) -> bool {
+        let FirstCopy { note, plan } = left;
+        let seen = loop {
+            let seen = self.read_saved(id, &plan);
+            if seen != Seen::Stopped {
+                break seen;
+            }
+            for _ in 0..30 {
+                if self.shutting_down.load(Ordering::SeqCst) {
+                    return false;
+                }
+                std::thread::sleep(READ_LOOKS);
+            }
+        };
+        let read = self.saved_reads.lock().get(id).filter(|r| r.whole && r.saved == plan.saved).cloned();
+        let Some(read) = read.filter(|_| seen == Seen::Whole) else { return false };
+        let Some(_claim) = self.claim_both(&plan) else { return false };
+        let back = Self::parse_id(id).is_ok_and(|(_, hash)| self.find(hash).is_some())
+            || self.session.is_restore_deferred(id)
+            || self.admitting.lock().contains_key(id);
+        if back || self.others_use("", &plan) || self.shutting_down.load(Ordering::SeqCst) {
+            return false;
+        }
+        delete_first_files(&Note { files: read.files, ..note }, |f, now| f.look == *now)
+    }
+}
+
+/// See `MaglevEngine::first_copy`.
+pub(super) struct FirstCopy {
+    note: Note,
+    plan: Plan,
 }
 
 /// Deletes the staged files of `note` one by one. `may` is asked before each with the saved file as it is right now; a no, or a
@@ -935,7 +1025,19 @@ mod tests {
         }
 
         fn check(&self) -> MoveOnResult {
-            self.engine.check_saved(&self.id, self.saved.to_str().unwrap(), self.unproven).unwrap().result
+            self.check_in(&self.saved)
+        }
+
+        /// A video another test plays makes every read of this process rest, so "later" is asked again then.
+        fn check_in(&self, folder: &Path) -> MoveOnResult {
+            let deadline = Instant::now() + Duration::from_secs(60);
+            loop {
+                let result = self.engine.check_saved(&self.id, folder.to_str().unwrap(), self.unproven).unwrap().result;
+                if result != MoveOnResult::Later || !stream_active() || Instant::now() > deadline {
+                    return result;
+                }
+                std::thread::sleep(Duration::from_millis(200));
+            }
         }
 
         /// A video another test plays at this moment counts for the whole process, so "later" is asked again.
@@ -1069,7 +1171,7 @@ mod tests {
         for name in NAMES {
             std::fs::hard_link(f.staged.join(name), hard.join(name)).unwrap();
         }
-        assert_eq!(f.engine.check_saved(&f.id, hard.to_str().unwrap(), false).unwrap().result, MoveOnResult::Whole);
+        assert_eq!(f.check_in(&hard), MoveOnResult::Whole);
         assert_eq!(f.engine.share_from_saved(&f.id, hard.to_str().unwrap(), false).unwrap().result, MoveOnResult::Later);
 
         // A second torrent has the same files in the picked folder.
@@ -1439,9 +1541,67 @@ mod tests {
             let f = Fixture::new(&format!("move-on-remove-{with_files}"));
             f.switched();
             f.engine.delete(&f.id, with_files).unwrap();
-            assert!(!f.staged.exists() && !f.noted());
+            assert!(!f.noted());
+            f.until("the first copy goes", || !f.staged.exists());
             assert_eq!(Fixture::whole(&f.saved), !with_files);
             f.end();
         }
+    }
+
+    // After a restart nothing in this run has read the saved copy, and a card can keep a date that says nothing.
+    #[test]
+    fn removing_a_torrent_frees_its_first_copy_only_after_a_read() {
+        let f = Fixture::new("move-on-remove-read");
+        f.switched();
+        std::fs::write(f.saved.join("c.bin"), vec![9; 16_384]).unwrap();
+        let mut note = Note::load(&f.engine.session_dir, &f.id).unwrap();
+        for file in &mut note.files {
+            file.look = Look::at(&f.saved.join(&file.rel)).unwrap();
+        }
+        note.save(&f.engine.session_dir, &f.id).unwrap();
+        f.engine.saved_reads.lock().clear();
+        let left = f.engine.first_copy(&f.id).unwrap();
+        f.engine.delete(&f.id, false).unwrap();
+        assert!(!f.engine.free_left_copy(&f.id, left));
+        assert!(Fixture::whole(&f.staged), "it is the only good copy");
+        assert_eq!(std::fs::read(f.saved.join("c.bin")).unwrap(), vec![9; 16_384]);
+        f.end();
+    }
+
+    #[test]
+    fn a_read_rests_for_the_battery_rules_and_goes_on_where_it_was() {
+        let f = Fixture::new("move-on-rests");
+        for rule in ["battery", "charging_only"] {
+            f.engine.set_transfers_allowed(false, rule).unwrap();
+            assert_eq!(f.check(), MoveOnResult::Later, "{rule}");
+            assert!(f.engine.saved_reads.lock().is_empty() && !tries_path(&f.engine.session_dir, &f.id).exists());
+            f.engine.meta.lock().update(&f.id, |m| (m.allowed_anyway, m.allowed_anyway_seeding) = (true, true)).unwrap();
+            assert_eq!(f.check(), MoveOnResult::Whole, "{rule}: the person let it run anyway");
+            f.engine.meta.lock().update(&f.id, |m| (m.allowed_anyway, m.allowed_anyway_seeding) = (false, false)).unwrap();
+            f.engine.saved_reads.lock().clear();
+            f.engine.set_transfers_allowed(true, rule).unwrap();
+        }
+        assert!(f.engine.read_must_rest(&"0".repeat(40), Some(false)), "the torrent was removed");
+        f.engine.meta.lock().update(&f.id, |m| m.paused_by = Some(PAUSED_BY_USER.into())).unwrap();
+        assert!(f.engine.read_must_rest(&f.id, Some(false)), "paused since the read began");
+
+        let plan = f.plan().unwrap();
+        let mut asked = 0;
+        let ended = plan.read_pieces(0, || {
+            asked += 1;
+            asked > 2
+        });
+        assert_eq!(ended, (Seen::Stopped, 2));
+        assert_eq!(plan.read_pieces(2, || false), (Seen::Whole, 3));
+        let place = || (f.id.clone(), (plan.looks().unwrap(), 2));
+        f.engine.read_places.lock().extend([place()]);
+        assert_eq!(f.check(), MoveOnResult::Whole);
+        assert!(f.engine.read_places.lock().is_empty());
+        // A file changed meanwhile, so what was read before counts for nothing.
+        f.engine.saved_reads.lock().clear();
+        f.engine.read_places.lock().extend([place()]);
+        std::fs::write(f.saved.join("a.bin"), vec![9; 16_384]).unwrap();
+        assert_eq!(f.check(), MoveOnResult::Differs);
+        f.end();
     }
 }

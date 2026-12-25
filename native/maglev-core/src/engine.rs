@@ -588,6 +588,8 @@ pub struct MaglevEngine {
     /// Torrents that point at their saved copy while their first one is still there. They don't run until the saved copy
     /// was read again, since a download would write over what the person changed in it.
     unsettled: Mutex<HashSet<String>>,
+    /// How far the read of a saved copy got before it had to rest, by torrent: the files as they were, and the next piece.
+    read_places: Mutex<HashMap<String, move_on::ReadPlace>>,
     /// When a saved copy that couldn't be read may be read again.
     read_waits: Mutex<HashMap<String, Instant>>,
     /// Downloads from http(s) links, persisted in `maglev-downloads.json`.
@@ -1416,6 +1418,7 @@ impl MaglevEngine {
             saved_reads: Mutex::new(HashMap::new()),
             settling: AtomicBool::new(false),
             unsettled: Mutex::new(unsettled),
+            read_places: Mutex::new(HashMap::new()),
             read_waits: Mutex::new(HashMap::new()),
             downloads,
             debrid,
