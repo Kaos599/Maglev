@@ -4512,11 +4512,73 @@ def leave_before_the_sign_in(run):
 
 
 
+
+# ---- Add a link: a failed start is seen from the top of the page, since 1.8
+
+def failed_add(run):
+    """Add a link: a start that fails shows its message, also from the top, with the keyboard, at 200 percent text and 320 dp"""
+    p = run.phone
+    p.ready()
+    width = int(re.search(r'(\d+)x\d+', p.sh('wm size'))[1])
+    try:
+        for name, narrow, scale, keyboard in (('normal size', False, '1.0', False), ('keyboard open', False, '1.0', True), ('200 percent text', False, '2.0', False),
+                                              ('320 dp', True, '1.0', False), ('320 dp and 200 percent text', True, '2.0', False),
+                                              ('320 dp, 200 percent text and keyboard', True, '2.0', True)):
+            p.sh('wm density %s' % (width // 2 if narrow else 'reset'))
+            p.sh('settings put system font_scale ' + scale)
+            run.part('failed add, ' + name, start_that_fails, name, keyboard)
+    finally:
+        p.sh('wm density reset')
+        p.sh('settings put system font_scale 1.0')
+        p.sh('am force-stop ' + PKG)
+
+
+def start_that_fails(run, name, keyboard):
+    """The download folder turns into a file between the look at the link and the tap on Start. With files sorted by type
+    (on by default) Maglev makes the type's folder at the start, can't, and refuses the start."""
+    p, key = run.phone, re.sub(r'\W+', '-', name)
+    f = run.server.add('lane-w-%s-with-a-name-that-is-long-enough-for-several-lines-on-a-narrow-screen.zip' % key.lower(), MB, kind='application/zip')
+    clean_start(p)
+    p.action('set_setting', {'key': 'storage.sortByType.enabled', 'value': True})
+    known = {d['id'] for d in p.rows()}
+    said = re.compile("^Couldn't start this download\\.")
+    away = SAVE_DIR + '-lane-away'
+    p.sh('mkdir -p ' + SAVE_DIR)
+    try:
+        p.action('add_link', {'url': run.server.url(f), 'start': False})
+        start = re.compile('^Start$')
+        p.see(start, 30)
+        if keyboard:
+            p.focus('File name')
+            time.sleep(3)
+            run.check('mInputShown=true' in p.sh('dumpsys input_method'), name + ': the keyboard is open')
+        p.sh('mv %s %s && echo lane > %s' % (SAVE_DIR, away, SAVE_DIR))
+        button = p.wait(lambda: p.find(start), 20, 'button Start')
+        picture(run, 'w-%s-1' % key, 'Add a link before Start: ' + name)
+        run.check(not p.find(said), name + ': no message before the start')
+        p.tap(start)
+        node = p.offered(said, 40)
+        time.sleep(2)  # the page is still scrolling
+        nodes = p.nodes() or []
+        node, button = p.find(said, nodes) or node, p.find(start, nodes) or button
+        picture(run, 'w-%s-2' % key, 'the same after a start that failed')
+        if not run.check(node, name + ': the message is on the screen', labels(nodes)[:15]):
+            return
+        whole = node.box[3] - node.box[1] >= 16 * dp_of(p)
+        covered = node.box[1] < button.box[3] and button.box[1] < node.box[3]
+        run.check(whole and not covered, name + ': it can be read and Start does not cover it', 'message %s, Start %s' % (node.box, button.box))
+        run.check(p.find(start, nodes), name + ': Start is there for another try', labels(nodes)[:15])
+        run.check(not [d for d in p.rows() if d['id'] not in known], name + ': no half download is left in Transfers')
+    finally:
+        p.sh('[ -d {1} ] && rm {0} && mv {1} {0}'.format(SAVE_DIR, away))
+
+
+
 SCENARIOS = {'a': first_run, 'b': pause_kill_resume, 'c': start_over_ignoring_ranges, 'd': keep_both, 'e': reboot_in_the_middle,
              'f': open_folder, 'g': sd_card, 'h': large_text, 'i': browser_media, 'j': private_trackers, 'k': pictures,
              'l': tab_names, 'm': files_list, 'n': links_with_a_space, 'o': five_hundred, 'p': video_pages,
              'q': link_hand_offs, 'r': update_from_old, 's': found_button,
-             'v': continue_after_a_check, 't': pages_and_apps, 'u': cookies_and_sign_ins}
+             't': pages_and_apps, 'u': cookies_and_sign_ins, 'v': continue_after_a_check, 'w': failed_add}
 # It takes the new build off the phone first, so it runs alone, and only with an old APK.
 ALONE = 'r'
 # Minutes a scenario can take beyond the 14 that are left after --minutes. It has to start that much sooner, or first.
