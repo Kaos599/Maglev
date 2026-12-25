@@ -373,6 +373,9 @@ pub(super) struct PartsShared {
     refresh_direct: bool,
     /// The parts ask a share link's file address. Its refusals and checks mean that the address ran out.
     share: bool,
+    /// The most bytes one request asks for, or 0 for the whole rest of a part. Set once one part at a time is asked for,
+    /// from a server that slows a long request down.
+    piece: AtomicU64,
     /// The parts of this run that began as a taken tail. Only locked while `segs` is, or alone.
     taken: Mutex<HashSet<usize>>,
 }
@@ -382,6 +385,7 @@ impl PartsShared {
         PartsShared {
             refresh_direct: false,
             share: false,
+            piece: AtomicU64::new(0),
             taken: Mutex::new(HashSet::new()),
             resting: AtomicU32::new(0),
             mobile_active: AtomicU32::new(0),
@@ -1348,6 +1352,9 @@ impl Downloads {
                 Outcome::Fallback | Outcome::Refused => return self.fall_back(id, &shared, &mut side, &side_path),
                 Outcome::OneByOne => {
                     one_by_one = true;
+                    // YouTube slows one long request to a crawl, so its parts come in the pieces a plain connection uses.
+                    let piece = self.update(id, |rec, _| chunk_span(&rec.url)).flatten();
+                    shared.piece.store(piece.unwrap_or(0), Ordering::Relaxed);
                     room = Room::new(1);
                     resume_at = None;
                     mobile = None;
@@ -1698,16 +1705,20 @@ impl Downloads {
         let _mobile = mobile.then(|| MobileTick::new(shared));
         let mut attempts = 0u32;
         loop {
-            let (end, mut pos) = match &take {
+            let (part_end, mut pos) = match &take {
                 Some(t) => (t.end, t.mid),
                 None => {
                     let g = shared.segs.lock();
                     (g[idx].end, g[idx].pos)
                 }
             };
-            if pos > end {
+            if pos > part_end {
                 return SegEnd::Done;
             }
+            let end = match shared.piece.load(Ordering::Relaxed) {
+                0 => part_end,
+                piece => part_end.min(pos.saturating_add(piece - 1)),
+            };
             if self.state_of(id) != Some(State::Downloading) {
                 return SegEnd::Stopped;
             }
@@ -1855,6 +1866,10 @@ impl Downloads {
             publish(shared, idx, &wb, &mut pos, mobile);
             if pos > shared.segs.lock()[idx].end {
                 return SegEnd::Done;
+            }
+            // The piece is whole. Nothing broke, so the next one is asked for at once.
+            if pos > end {
+                continue;
             }
             // The connection broke or ended early: a mobile part goes back to the queue, any other asks again for what
             // is missing.
