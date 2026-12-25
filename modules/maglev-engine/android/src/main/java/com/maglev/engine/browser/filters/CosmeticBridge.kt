@@ -32,8 +32,8 @@ import org.json.JSONObject
  * address, so caps keep one page from making this expensive: sizes, the cache's total size, and engine lookups per
  * window. Only a lookup costs: an answer from the cache is free. Lookups are counted per host across three separate
  * buckets (`URL` for [forUrl], `FRAME` for [blockFrame], and `NETWORK` for [blockSocket]/[blockBeacon]), so flooding one
- * surface cannot starve another or fail-close sockets. When a bucket is spent, a non-LAN socket or beacon is blocked
- * (`true`), LAN/local hosts answer `false`, and a frame is left alone (`false`).
+ * surface cannot starve another. When a bucket is spent, a socket or beacon is blocked (`true`) and a frame is left alone
+ * (`false`). Only a page on the home network keeps its sockets to the home network then ([spentFallback]).
  */
 class CosmeticBridge(
     private val blockingFor: (host: String?) -> Boolean,
@@ -91,8 +91,8 @@ class CosmeticBridge(
      * Whether a `$websocket` rule blocks [url], asked by the page's wrapped `WebSocket` before it connects. Judged by the
      * view's own page, never by anything the caller says: any frame can call this, so a caller-supplied page would let it
      * probe the lists as another site. Uses the `NETWORK` bucket, separate from [forUrl] and [blockFrame]. A spent
-     * budget answers true (blocked) for non-LAN hosts so a page cannot get a socket past the blocker by spamming; LAN
-     * hosts answer false so local development traffic is not fail-closed.
+     * budget answers true (blocked), so a page cannot get a socket past the blocker by spamming; [spentFallback] has the
+     * one exception.
      */
     @JavascriptInterface
     fun blockSocket(url: String?): Boolean = askNetwork(url, setOf("ws", "wss"), "websocket", "GET", LookupBucket.NETWORK, whenSpent = true)
@@ -123,7 +123,7 @@ class CosmeticBridge(
         val page = pageHost()
         if (page == null || !blockingFor(page)) return false
         val host = uri.host.orEmpty()
-        if (!takeLookup(bucket, host)) return spentFallback(host, whenSpent)
+        if (!takeLookup(bucket, host)) return spentFallback(page, host, whenSpent)
         val scheme = pageScheme()?.lowercase()?.takeIf { it == "http" || it == "https" } ?: "https"
         val source = "$scheme://$page/"
         if (FilterStore.check(url, source, type, method) != 1) return false
@@ -251,9 +251,13 @@ class CosmeticBridge(
         /** Shared across all WebViews so duplicate public list replies are cached once per process. */
         internal val sharedCache = CosmeticCache(CACHE_SIZE, MAX_CACHE_CHARS)
 
-        /** Spent-budget answer: block non-LAN sockets/beacons, never fail-close local/LAN hosts or frames. */
-        internal fun spentFallback(host: String, whenSpent: Boolean): Boolean =
-            whenSpent && !LocalHost.isLanHost(host)
+        /**
+         * The answer once the allowance for [host] is spent: [whenSpent], except that a [page] on the home network keeps its
+         * sockets and beacons to the home network. A page on the web doesn't: it can spend the allowance itself, WebView
+         * never shows a socket to the network check, and the lists block such pages from looking for ports on the phone.
+         */
+        internal fun spentFallback(page: String, host: String, whenSpent: Boolean): Boolean =
+            whenSpent && !(LocalHost.isLanHost(page) && LocalHost.isLanHost(host))
     }
 }
 

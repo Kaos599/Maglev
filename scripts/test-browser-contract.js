@@ -719,8 +719,8 @@ check('bridge methods are capped per host and ignore a caller-supplied page', ()
   for (const m of ['blockSocket', 'blockBeacon', 'blockFrame']) {
     assert(new RegExp(`fun ${m}\\(url: String\\?\\): Boolean`).test(bridge), `${m} takes only the address`);
   }
-  assert(/takeLookup\(bucket, host\)\) return spentFallback\(host, whenSpent\)/.test(bridge), 'the per-host bucket applies with LAN exemption');
-  assert(/whenSpent && !LocalHost\.isLanHost\(host\)/.test(bridge), 'LAN hosts are exempt from fail-close when spent');
+  // What a spent allowance answers for a page and a host is CosmeticBridgeTest's.
+  assert(/takeLookup\(bucket, host\)\) return spentFallback\(page, host, whenSpent\)/.test(bridge), 'a spent allowance is judged with the page the view shows');
   assert(/forUrl[\s\S]*LookupBucket\.URL/.test(bridge) && /answerUrl[\s\S]*LookupBucket\.URL/.test(bridge), 'forUrl uses URL bucket');
   assert(/blockSocket[^\n]*LookupBucket\.NETWORK[^\n]*whenSpent = true/.test(bridge) && /blockBeacon[^\n]*LookupBucket\.NETWORK[^\n]*whenSpent = true/.test(bridge), 'sockets and beacons share NETWORK bucket and fail closed');
   assert(/blockFrame[^\n]*LookupBucket\.FRAME[^\n]*whenSpent = false/.test(bridge), 'frames use FRAME bucket and stay alone when spent');

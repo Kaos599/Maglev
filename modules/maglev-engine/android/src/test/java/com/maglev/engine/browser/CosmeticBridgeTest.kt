@@ -47,15 +47,27 @@ class CosmeticBridgeTest {
         assertFalse(budget.take(LookupBucket.URL, "alpha.example"))
     }
 
-    @Test fun spentFallbackExemptsLanHosts() {
-        assertTrue(CosmeticBridge.spentFallback("metrics.example", whenSpent = true))
-        assertTrue(CosmeticBridge.spentFallback("", whenSpent = true))
-        assertFalse(CosmeticBridge.spentFallback("127.0.0.1", whenSpent = true))
-        assertFalse(CosmeticBridge.spentFallback("localhost", whenSpent = true))
-        assertFalse(CosmeticBridge.spentFallback("::1", whenSpent = true))
-        assertFalse(CosmeticBridge.spentFallback("192.168.1.5", whenSpent = true))
-        assertFalse(CosmeticBridge.spentFallback("device.local", whenSpent = true))
-        assertFalse(CosmeticBridge.spentFallback("metrics.example", whenSpent = false))
+    // Any page can spend the allowance itself. If that opened the home network to it, a page on the web could look for
+    // open ports on the phone and the router, which the lists block.
+    @Test fun aSpentAllowanceNeverOpensTheHomeNetworkToAPageOnTheWeb() {
+        val web = "shop.example"
+        for (host in listOf("127.0.0.1", "localhost", "::1", "[::1]", "0.0.0.0", "192.168.1.5", "device.local", "nas.lan", "router")) {
+            assertTrue(host, CosmeticBridge.spentFallback(web, host, whenSpent = true))
+        }
+        assertTrue(CosmeticBridge.spentFallback(web, "metrics.example", whenSpent = true))
+        assertTrue(CosmeticBridge.spentFallback(web, "", whenSpent = true))
+    }
+
+    // A device's own page keeps its sockets to itself and its neighbours, however many it opens.
+    @Test fun aSpentAllowanceLeavesAHomeNetworkPageItsOwnNetwork() {
+        assertFalse(CosmeticBridge.spentFallback("192.168.1.5", "192.168.1.5", whenSpent = true))
+        assertFalse(CosmeticBridge.spentFallback("localhost", "127.0.0.1", whenSpent = true))
+        assertTrue(CosmeticBridge.spentFallback("192.168.1.5", "metrics.example", whenSpent = true))
+    }
+
+    @Test fun aFrameIsLeftAloneWhenTheAllowanceIsSpent() {
+        assertFalse(CosmeticBridge.spentFallback("shop.example", "ads.example", whenSpent = false))
+        assertFalse(CosmeticBridge.spentFallback("shop.example", "127.0.0.1", whenSpent = false))
     }
 
     @Test fun cacheSeparatesSerialsAndIgnoresStaleWrites() {
