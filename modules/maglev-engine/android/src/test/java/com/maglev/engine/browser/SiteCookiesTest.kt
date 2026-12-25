@@ -225,6 +225,19 @@ class SiteCookiesTest {
         assertFalse(open)
     }
 
+    @Test fun aPageIsAskedAboutByItselfWhileTheTabIsOnItsWay() {
+        cookies.setHosts(listOf("player.example"))
+        show(other)
+        cookies.begin(player)
+        assertTrue(open)
+        // The blocked page is still shown: what it asks for doesn't get the allowed site's rule.
+        assertFalse(cookies.lets(other))
+        assertTrue(cookies.lets(player))
+        assertFalse(cookies.lets(null))
+        cookies.setBlockAll(false)
+        assertTrue(cookies.lets(other))
+    }
+
     @Test fun aPageWithNoSiteIsBlocked() {
         cookies.setHosts(listOf("player.example"))
         show(player)

@@ -5,7 +5,7 @@ package com.maglev.engine.browser
  * when nothing is blocked. WebView has one switch per tab and reports a page start only after the page's first requests
  * may have left, so the switch moves when a navigation begins and is taken back when no page comes of it.
  *
- * Main thread only. [onChange] sets the tab's switch, [later] runs a task after a number of milliseconds, [now] is the
+ * Main thread only, except [lets]. [onChange] sets the tab's switch, [later] runs a task after a number of milliseconds, [now] is the
  * clock it runs by.
  */
 internal class SiteCookies(
@@ -16,8 +16,9 @@ internal class SiteCookies(
     private class Going(val address: String?, val host: String?)
     private class Early(val since: Long)
 
-    private var blockAll = true
-    private var hosts: List<String> = emptyList()
+    // Volatile for [lets]. The list is replaced, never changed.
+    @Volatile private var blockAll = true
+    @Volatile private var hosts: List<String> = emptyList()
     private var shown: String? = null
     private var going: Going? = null
     // Where the last approved navigation went, kept after its page started.
@@ -42,6 +43,9 @@ internal class SiteCookies(
         hosts = list.map { it.trim().lowercase().trim('.') }.filter { it.isNotEmpty() }
         update()
     }
+
+    /** Whether the page at [url] itself may use other sites' cookies, whatever the tab is on its way to. Any thread. */
+    fun lets(url: String?): Boolean = !blockAll || allowed(HttpsFirst.hostOf(url))
 
     /** A navigation Maglev approved is about to start. */
     fun begin(url: String?) {

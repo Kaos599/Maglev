@@ -183,7 +183,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     private var textZoom = 100
     // Third-party cookies are blocked unless the user turns "Block cookies from other sites" off.
     // Declared before init, which builds the first WebView and reads it.
-    @Volatile private var blockThirdPartyCookies = true
+    private var blockThirdPartyCookies = true
     // The sites "Allow cookies from other sites" is on for, and when this tab's WebView follows them. Before init too.
     private val siteCookies = SiteCookies(
         now = { SystemClock.uptimeMillis() },
@@ -3791,7 +3791,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         // A private page can outlive its session when the setting goes off; that session's addresses are forgotten by then.
         val listed = if (session == null) !fromPrivate() else session == privateSession
         if (!mainFrame && !loadFailed && listed && MediaHosts.isMedia(url, hasRange, c?.kind)) {
-            MediaHosts.note(curUrl, url, others = !blockThirdPartyCookies, session = session)
+            MediaHosts.note(curUrl, url, others = siteCookies.lets(curUrl), session = session)
         }
         if (c == null) {
             // Kept for StreamSniff: a playlist behind a fake extension looks like this until its response type is known.

@@ -469,7 +469,7 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     // A browser asks a page for its media wherever the page says; which cookies may follow is decided per site.
     const jar = read(eng + 'browser/DownloadCookies.kt');
     check('a host a page only named gets cookies when it is the page\'s own site, or when its cookies are open to other sites and the tab allows them',
-      /MediaHosts\.seenOn\(page/.test(jar) && /RegistrableHost\.sameSite\(/.test(jar) && /MediaHosts\.note\(curUrl, url, others = !blockThirdPartyCookies, /.test(kt));
+      /MediaHosts\.seenOn\(page/.test(jar) && /RegistrableHost\.sameSite\(/.test(jar) && /MediaHosts\.note\(curUrl, url, others = siteCookies\.lets\(curUrl\), /.test(kt));
     check('the one read of a player page sends its cookie to that page\'s host only', /cookieGoesTo\(owner, u\)/.test(read(eng + 'browser/StreamLinkRefresh.kt')));
 
     const queue = read(eng + 'videosites/PlaylistQueue.kt');

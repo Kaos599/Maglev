@@ -103,7 +103,7 @@ object DownloadCookies {
     /**
      * The media addresses of [page] whose cookies may go along; true when only the cookies their site opened to other sites
      * may. A page can make the browser ask any host, and must not reach a session there that the browser held back from it:
-     * so a host of another site counts only when the tab let other sites keep cookies.
+     * so a host of another site counts only when the page could use other sites' cookies.
      */
     internal fun mediaOf(page: String?, seen: List<MediaHosts.Seen>): Map<String, Boolean> {
         val home = page?.let { SignInSites.hostOf(it) } ?: return emptyMap()
