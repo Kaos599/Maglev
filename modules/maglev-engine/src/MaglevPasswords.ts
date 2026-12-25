@@ -116,7 +116,7 @@ export const passwordsClear = () => callNative<{ removed: number }>('passwordsCl
 
 export const passwordOffer = () => callNative<{ offer: PasswordOffer | null }>('passwordOffer');
 export const passwordOfferSeen = (offerId: string) => callNative('passwordOfferSeen', offerId);
-/** Answers with what the person typed into the page. Asks for the unlock unless that was a moment ago. */
+/** Answers with the password of the sent form. Asks for the unlock unless the person typed it a moment ago; always where Maglev filled one in. */
 export const passwordOfferShow = (offerId: string) => callNative<{ password: string }>('passwordOfferShow', offerId);
 export const passwordOfferAnswer = (offerId: string, a: PasswordOfferAnswer) =>
   callNative<{ id?: string; result?: 'saved' | 'updated' | 'same' }>('passwordOfferAnswer', offerId, a.answer, a.username ?? null, a.entryId ?? null);

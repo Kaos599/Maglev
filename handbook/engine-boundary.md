@@ -518,7 +518,7 @@ Maglev's own store for browser passwords. Everything in it is Kotlin: the encryp
 |---|---|---|
 | Kotlin to JS | `passwordShow(id)` | One saved password, after an unlock, to draw it on the entry page. |
 | Kotlin to JS | `passwordEditBegin(id)` | One saved password, after an unlock, as the starting text of the edit box. |
-| Kotlin to JS | `passwordOfferShow(offerId)` | The password the person typed into the page, when they tap Show before saving. Without an unlock only a moment after it was typed. |
+| Kotlin to JS | `passwordOfferShow(offerId)` | The password of the sent form, when the person taps Show before saving. Without an unlock only a moment after they typed it, and never where Maglev has filled one in. |
 | JS to Kotlin | `passwordAdd`, `passwordEditSave`, `answerHttpAuth` | Typed in a Maglev text box. |
 | JS to Kotlin | `passwordsMoveOld(raw)` | Once, for test builds: the text #1043 kept in SecureStore, handed over unread. |
 
@@ -571,7 +571,7 @@ The prompt says what it is for, so that nobody unlocks for one thing and gets an
 
 | For | The text ends with |
 |---|---|
-| `passwordShow` | "show this password." |
+| `passwordShow`, and `passwordOfferShow` where Maglev has filled one in | "show this password." |
 | `passwordOfferShow` | "show the password you typed." |
 | `passwordCopy` | "copy this password." |
 | `passwordEditBegin`, a late `passwordEditSave` | "edit this password." |
@@ -607,7 +607,7 @@ The prompt says what it is for, so that nobody unlocks for one thing and gets an
 | Event | `onPasswordOffer` | `{offer: PasswordOffer \| null}`. There is something to ask, or the open question ended. At most one offer is open; the next one waits. |
 | Call | `passwordOffer()` | `{offer}`: the open one, for a screen that has just mounted. |
 | Call | `passwordOfferSeen(offerId)` | `{}`. The bar is on screen. From here on the second page change in that tab ends the offer. An offer nobody saw waits longer. |
-| Call | `passwordOfferShow(offerId)` | `{password}`. No unlock while Maglev has stayed in front since the form was sent and that was less than 2 minutes ago, by a clock that also runs while the phone sleeps. After that it asks every time: somebody else may have the phone by then. Cancelling leaves the offer open. |
+| Call | `passwordOfferShow(offerId)` | `{password}`. No unlock while Maglev has stayed in front since the form was sent and that was less than 2 minutes ago, by a clock that also runs while the phone sleeps. After that it asks every time: somebody else may have the phone by then. It also asks every time where Maglev has filled in a password since it started, in that tab or on that site, whatever was typed there later: a page can keep a saved password, copy it to another box or bring it back, so the text may be the saved one with a letter added. The same goes for a page with text in a password box that nobody typed. Cancelling leaves the offer open. |
 | Call | `passwordOfferAnswer(offerId, {answer, username?, entryId?})` | `answer` is `save`, `notNow` or `never`. `save` resolves `{id, result: "saved" \| "updated" \| "same"}`. The name in the bar can be corrected, and the corrected name decides whether this is a new entry or a change. Changing a saved password asks for the unlock. Cancelling it leaves the offer open. |
 
 ```jsonc
