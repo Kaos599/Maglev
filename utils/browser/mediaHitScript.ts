@@ -8,19 +8,16 @@
  * its own long-press fires and which returns the last hit as a JSON string, or '' when there is none).
  * Injecting it twice does nothing the second time.
  *
- * A picture often lies under something else: a clear link, a shade or a title. The topmost picture the browser names at
- * the finger is given whatever lies over it, because picture grids and news cards look like that. Only two things take it
- * away: a dialog that the page marks as one and that is filled at the finger, and a frame that covers the whole picture.
- *
- * When the browser names no picture, or only one nobody can see, the script walks everything painted at the finger,
- * topmost first, and takes the first real picture: a background, an SVG image or one inside a component. There whatever
- * hides the picture (words, a filled box) ends the walk.
+ * A picture held directly is named by Android itself, and the app takes that. The rest is found here: a picture often lies
+ * under a clear link or an empty box, or inside a component. The script walks everything painted at the finger, topmost
+ * first, and takes the first real picture. A thin shade or words over it are part of many cards and don't matter. Anything
+ * solid at the finger ends the walk (a header, a menu, a text field, a filled box, an advert), and so does a shade as large
+ * as the page, which lies behind a dialog: what the person holds is then not the picture.
  *
  * A box that lets touches through (snow, a watermark, but also an advert) is left out by the browser's own answer, and
  * whether it is painted on top can't be read without changing the page. So it counts for nothing.
  *
- * The page is only read, never changed, and it is read when the finger comes down: a page may show a shade or words under
- * a finger that rests, and those must not hide the picture the person chose.
+ * The page is only read, never changed, and only on a long press: a touch notes where the finger came down, nothing more.
  *
  * Channel: `window.ReactNativeWebView.postMessage` when it exists, else the page bridge `window.MaglevScan.report`
  * with the per-page nonce (see PageScan.kt). It calls preventDefault on `contextmenu` only when it found media,
@@ -33,7 +30,7 @@ const SOURCE = String.raw`
     Object.defineProperty(window, '__maglevMH', { value: 1, enumerable: false });
     var NONCE = "%NONCE%";
     var TYPE = 'maglev-media-hit';
-    var last = null, lastAt = 0, timer = 0, sx = 0, sy = 0, held = null;
+    var last = null, lastAt = 0, timer = 0, sx = 0, sy = 0, down = null, held = null;
     var LAZY = ['data-src', 'data-original', 'data-lazy-src', 'data-lazy', 'data-url'];
 
     function s(v) { return typeof v === 'string' ? v : ''; }
@@ -95,11 +92,10 @@ const SOURCE = String.raw`
         return {
           docStack: un(D.elementsFromPoint), rootStack: un(w.ShadowRoot.prototype.elementsFromPoint),
           rootOf: un(N.getRootNode), contains: un(N.contains), type: get(N, 'nodeType'), parent: get(N, 'parentNode'),
-          first: get(N, 'firstChild'), next: get(N, 'nextSibling'), data: get(N, 'nodeValue'), words: get(N, 'textContent'),
+          words: get(N, 'textContent'),
           tag: get(E, 'tagName'), space: get(E, 'namespaceURI'), shadow: get(E, 'shadowRoot'), slot: get(E, 'assignedSlot'),
           host: get(w.ShadowRoot.prototype, 'host'), attr: un(E.getAttribute), box: un(E.getBoundingClientRect),
           current: get(I, 'currentSrc'), wide: get(I, 'naturalWidth'), high: get(I, 'naturalHeight'), done: get(I, 'complete'),
-          range: un(D.createRange), select: un(w.Range.prototype.selectNodeContents), lines: un(w.Range.prototype.getClientRects),
           css: function (el, which) { var st = style(w, el, which || null); return function (name) { return s(value(st, name)); }; }
         };
       } catch (e) { return null; }
@@ -108,7 +104,8 @@ const SOURCE = String.raw`
     var DEEPEST = 100;    // boxes looked at under one finger
     var SMALLEST = 48;    // CSS pixels a side: smaller is an icon
     var SPACER = 8;       // image pixels a side: smaller is a stretched spacer or a tracking pixel
-    var HIDDEN = 0.5;     // how much of the picture may be covered by colour before the person no longer sees it
+    var SOLID = 0.9;      // how much colour over a picture hides it, 0 to 1
+    var SHEET = 0.5;      // the same for a layer as large as the page: the dark sheet behind a dialog
     var LONGEST = 4096;   // the longest address the app takes
     var STOP = {};        // something other than a picture is what the person sees here
 
@@ -161,36 +158,18 @@ const SOURCE = String.raw`
       return a;
     }
 
-    // What an element sits in on the screen: a component's own box counts, not only the page's.
-    function outer(el) {
-      var p = dom.slot(el) || dom.parent(el);
-      return p && dom.type(p) === 11 ? dom.host(p) : p;
-    }
-
     // How much of an element shows: its own opacity and that of everything it sits in.
     function shownOf(el, css) {
       if (css('visibility') !== 'visible') return 0;
-      var o = 1, v;
-      for (var at = el, i = 0; at && dom.type(at) === 1 && i < 300; at = outer(at), i++) {
+      var o = 1, at = el, p, v;
+      for (var i = 0; at && dom.type(at) === 1 && i < 300; i++) {
         v = parseFloat(at === el ? css('opacity') : dom.css(at)('opacity'));
         if (v < 1) o *= v;
         if (o < 0.1) return 0;
+        p = dom.slot(at) || dom.parent(at);
+        at = p && dom.type(p) === 11 ? dom.host(p) : p;
       }
       return o;
-    }
-
-    // The element's own words at the point. A few pixels around a line count too: between two lines is still the text.
-    function wordsAt(el, x, y) {
-      var n = dom.first(el), range = null, lines, i, seen = 0;
-      for (; n; n = dom.next(n)) {
-        if (++seen > 300) return true;
-        if (dom.type(n) !== 3 || !/\S/.test(s(dom.data(n)))) continue;
-        range = range || dom.range(document);
-        dom.select(range, n);
-        lines = dom.lines(range);
-        for (i = 0; i < lines.length; i++) if (inBox(lines[i], x, y, 4)) return true;
-      }
-      return false;
     }
 
     // ::before and ::after are painted by the page's styles and have no box to ask for, so what they paint counts everywhere.
@@ -199,11 +178,8 @@ const SOURCE = String.raw`
       if (!what || what === 'none' || what === 'normal' || css('visibility') === 'hidden' || css('display') === 'none') return 0;
       if (parseFloat(css('width')) === 0 || parseFloat(css('height')) === 0) return 0;
       var o = parseFloat(css('opacity'));
-      return (/^(""|"\s*")$/.test(what) && css('background-image').indexOf('url(') < 0 ? paintOf(css) : 1) * (o < 1 ? o : 1);
+      return (what.indexOf('url(') < 0 && css('background-image').indexOf('url(') < 0 ? paintOf(css) : 1) * (o < 1 ? o : 1);
     }
-
-    // What lies over the element's own background: words, and what its styles add.
-    function overOf(el, x, y) { return wordsAt(el, x, y) ? 1 : Math.max(extraOf(el, '::before'), extraOf(el, '::after')); }
 
     // The address of the picture this element shows, '' when it shows none, STOP when it shows something Maglev can't offer.
     function pictureOf(el, tag, svg, css, box) {
@@ -235,7 +211,7 @@ const SOURCE = String.raw`
     // How much an element that is no picture hides of what lies below it, 0 to 1.
     function coverOf(el, tag, svg, css, box, x, y, before) {
       if (svg && tag !== 'SVG') {
-        if (/^(G|A|IMAGE|FOREIGNOBJECT)$/.test(tag)) return 0;
+        if (/^(G|A|IMAGE|FOREIGNOBJECT|TEXT|TSPAN)$/.test(tag)) return 0;
         var fill = alphaOf(css('fill')) * parseFloat(css('fill-opacity')), line = alphaOf(css('stroke')) * parseFloat(css('stroke-opacity'));
         return Math.max(fill, line);
       }
@@ -255,59 +231,29 @@ const SOURCE = String.raw`
       return out;
     }
 
-    // The picture the person sees at the point, or null when that is no picture.
-    function pictureAt(layers, x, y) {
-      var left = 1, linkWords = false;
+    // The picture the person sees at the point, or null when that is no picture. m is the one the browser names, if any.
+    function pictureAt(layers, m, x, y) {
+      var left = 1, sheet = 1, linkWords = false;
+      function hides(cover, box) {
+        left *= 1 - cover;
+        if (pageSized(box)) sheet *= 1 - cover;
+        return !(left > 1 - SOLID && sheet > 1 - SHEET);
+      }
       for (var i = 0; i < layers.length; i++) {
         var el = layers[i], tag = s(dom.tag(el)).toUpperCase(), svg = /svg$/.test(s(dom.space(el))), css = dom.css(el), shown = shownOf(el, css);
         if (!shown) continue;
         var box = dom.box(el), src = '';
-        left *= 1 - shown * overOf(el, x, y);
-        if (left <= HIDDEN) return null;
+        if (hides(shown * Math.max(extraOf(el, '::before'), extraOf(el, '::after')), box)) return null;
+        if (m && mediaOf(el) === m) return linkWords && pageSized(box) ? null : { el: m, src: '' };
         if (inBox(box, x, y, 0)) src = pictureOf(el, tag, svg, css, box);
         // A link with words on a picture as large as the page is a link on a background.
         if (src === STOP || (src && linkWords && pageSized(box))) return null;
-        if (src) return { el: el, src: src };
-        left *= 1 - shown * coverOf(el, tag, svg, css, box, x, y, layers.slice(0, i));
-        if (!(left > HIDDEN)) return null;
+        // A background over the picture the browser names may be a pattern on it or an advert, and nothing says which.
+        if (src) return m && tag !== 'IMG' ? null : { el: el, src: src };
+        if (hides(shown * coverOf(el, tag, svg, css, box, x, y, layers.slice(0, i)), box)) return null;
         if (tag === 'A' && /\S/.test(s(dom.words(el)))) linkWords = true;
       }
       return null;
-    }
-
-    // The dialog an element sits in, or null. Only the page's own mark counts: a filled box may as well be part of a card.
-    function dialogOf(el) {
-      for (var at = el, i = 0; at && dom.type(at) === 1 && i < 300; at = outer(at), i++) {
-        if (s(dom.tag(at)).toUpperCase() === 'DIALOG' || /(^|\s)(alert)?dialog(\s|$)/i.test(s(dom.attr(at, 'role'))) || dom.attr(at, 'aria-modal') === 'true') return at;
-      }
-      return null;
-    }
-
-    function holds(box, el) {
-      for (var at = el, i = 0; at && dom.type(at) === 1 && i < 300; at = outer(at), i++) if (at === box) return true;
-      return false;
-    }
-
-    // Whether the frame covers all of the picture that is on the screen. A smaller one is a button or a sign on it.
-    function coversAll(frame, m) {
-      var f = dom.box(frame), b = dom.box(m);
-      return f.left <= Math.max(b.left, 0) + 1 && f.top <= Math.max(b.top, 0) + 1 &&
-        f.right >= Math.min(b.right, window.innerWidth) - 1 && f.bottom >= Math.min(b.bottom, window.innerHeight) - 1;
-    }
-
-    // Whether a dialog or a frame surely hides the picture m at the point.
-    function behind(m, layers, x, y) {
-      var left = 1;
-      for (var i = 0; i < layers.length && mediaOf(layers[i]) !== m; i++) {
-        var el = layers[i], css = dom.css(el), shown = shownOf(el, css), tag = s(dom.tag(el)).toUpperCase(), dialog;
-        if (!shown) continue;
-        if (tag === 'IFRAME' && shown > HIDDEN && coversAll(el, m)) return true;
-        dialog = dialogOf(el);
-        if (!dialog || holds(dialog, m)) continue;
-        left *= 1 - shown * Math.max(overOf(el, x, y), coverOf(el, tag, /svg$/.test(s(dom.space(el))), css, dom.box(el), x, y, layers.slice(0, i)));
-        if (left <= HIDDEN) return true;
-      }
-      return false;
     }
 
     function find(t, x, y) {
@@ -327,16 +273,24 @@ const SOURCE = String.raw`
       return !!shownOf(m, dom.css(m)) && !(w > 0 && w <= SPACER && h <= SPACER && imageSrc(m) === dom.current(m));
     }
 
-    // The browser's own answer for the touch is m. It gives way to a better one only when nobody can see it, and to none
-    // only when a dialog or a frame hides it. When the look can't be done, it stands.
+    // Whether m, which nobody can see yet, is the picture itself: still fading in over its placeholder, or laid over the shown
+    // one to zoom into. It then covers all of what is shown and has more pixels. How many a background has can't be read.
+    function fuller(m, shown) {
+      var a = dom.box(m), b = dom.box(shown);
+      return /^https?:\/\//i.test(imageSrc(m)) && dom.wide(m) > (s(dom.tag(shown)).toUpperCase() === 'IMG' ? dom.wide(shown) : SPACER) &&
+        a.left <= b.left + 1 && a.top <= b.top + 1 && a.right >= b.right - 1 && a.bottom >= b.bottom - 1;
+    }
+
+    // The picture to offer, given the one the browser names (m, or null). One held directly stands. When the look can't be
+    // done, nothing says that the person sees any other.
     function better(m, t, x, y) {
-      var own = m ? { el: m, src: '' } : null;
+      var own = m ? { el: m, src: '' } : null, direct = m && m === mediaOf(t);
       try {
-        var clear = own && seen(m);
-        if (clear && m === mediaOf(t)) return own;
-        var layers = layersAt(x, y), p = clear ? null : pictureAt(layers, x, y);
-        return p || (own && !behind(m, layers, x, y) ? own : null);
-      } catch (e) { return own; }
+        var clear = m && seen(m);
+        if (clear && direct) return own;
+        var p = pictureAt(layersAt(x, y), clear ? m : null, x, y);
+        return p && m && !clear && fuller(m, p.el) ? own : p;
+      } catch (e) { return direct ? own : null; }
     }
 
     function hitFor(t, x, y) {
@@ -346,7 +300,7 @@ const SOURCE = String.raw`
           var p = better(m, t, x, y);
           if (!p) return null;
           m = p.el; src = p.src;
-        }
+        } else if (!dom && m && m.tagName === 'IMG' && m !== mediaOf(t)) return null;
         if (!m) return null;
         var link = m.closest ? m.closest('a[href]') : null;
         var o = { type: TYPE, kind: 'image', src: '', pageUrl: location.href };
@@ -381,18 +335,23 @@ const SOURCE = String.raw`
       post(o);
     }
 
-    function drop() { if (timer) { clearTimeout(timer); timer = 0; } held = null; last = null; }
+    function drop() { if (timer) { clearTimeout(timer); timer = 0; } down = held = last = null; }
+
+    // What the touch holds, looked for once, when the touch has become a long press.
+    function look() {
+      if (down) { var t = down; down = null; held = hitFor(t, sx, sy); }
+      return held;
+    }
 
     Object.defineProperty(window, '__maglevMediaHit', {
-      value: function () { try { return last ? JSON.stringify(last) : ''; } catch (e) { return ''; } },
+      value: function () { try { last = last || look(); return last ? JSON.stringify(last) : ''; } catch (e) { return ''; } },
       enumerable: false
     });
 
-    // Android WebView fires contextmenu on a long press on most versions; the timer covers the rest. What the touch found
-    // stands when the page has since put something over it.
+    // Android WebView fires contextmenu on a long press on most versions; the timer covers the rest.
     document.addEventListener('contextmenu', function (e) {
       try {
-        var o = hitFor(e.target, e.clientX, e.clientY) || held;
+        var o = hitFor(e.target, e.clientX, e.clientY) || look();
         if (!o) return;
         last = o;
         e.preventDefault();
@@ -405,8 +364,8 @@ const SOURCE = String.raw`
         drop();
         if (!e.touches || e.touches.length !== 1) return;
         sx = e.touches[0].clientX; sy = e.touches[0].clientY;
-        held = last = hitFor(e.target, sx, sy);
-        if (held) timer = setTimeout(function () { timer = 0; if (last) send(last); }, 550);
+        down = e.target;
+        timer = setTimeout(function () { timer = 0; last = last || look(); if (last) send(last); }, 550);
       } catch (x) {}
     }, { capture: true, passive: true });
 

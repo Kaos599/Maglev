@@ -3052,7 +3052,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             }
             else -> {
                 // Usually UNKNOWN_TYPE over a <video>. The listener must answer now, so it answers false (a text
-                // selection starts as usual) and asks the page script, which cached the hit on touch start. The page
+                // selection starts as usual) and asks the page script, which looks at what the finger holds. The page
                 // script also cancels its own contextmenu event on a hit, so no system menu opens over the video.
                 selectionHold = true
                 askMediaHit(w)
