@@ -632,9 +632,11 @@ async fn the_same_link_brings_the_sign_in_back_after_a_restart() {
         *asks.lock() = Asks::Area("Media");
         assert_eq!(d.refresh_url(&id, &format!("{link}?b=2"), "{}").await.unwrap_err().code, ErrorCode::AuthRequired, "{tag}");
         assert_eq!(shown(&d, &id), lost, "{tag}");
-        // Given twice, it is the same wait.
-        for _ in 0..2 {
-            assert_eq!(d.refresh_url(&id, &link, "{}").await.unwrap_err().code, ErrorCode::AuthRequired, "{tag}");
+        // Given twice, it is the same wait. The second time the download has that very link, and nothing is wrong with it. But
+        // a user name in the link was sent too, and the site said no to it.
+        for again in [false, true] {
+            let said = d.refresh_url(&id, &link, "{}").await.map_err(|e| e.code);
+            assert_eq!(said, if again && own.is_empty() { Ok(()) } else { Err(ErrorCode::AuthRequired) }, "{tag}");
             assert_eq!(shown(&d, &id), (json!("AUTH_REQUIRED"), json!(401), (Value::Null, true)), "{tag}");
         }
         assert_eq!(sent(&seen), before, "{tag}: no password without a tap");
