@@ -35,6 +35,15 @@ class PasswordBoxView(context: Context, appContext: AppContext) : ExpoView(conte
     /** The window this view keeps out of screenshots now. A dialog is a window of its own. */
     private var guarded: View? = null
 
+    /**
+     * React Native has already given this view and the boxes inside their places. Expo's base class is a horizontal
+     * LinearLayout: left alone it puts the boxes side by side, and all but the first end up off the screen.
+     */
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) =
+        setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), MeasureSpec.getSize(heightMeasureSpec))
+
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) = Unit
+
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         guardWindow()

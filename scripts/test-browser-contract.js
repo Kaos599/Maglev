@@ -285,11 +285,12 @@ check('service workers go through the same block check, in every profile, withou
 
 check('a WebView gets its private profile before it is set up, never after', () => {
   // On a WebView that is set up already, setProfile numbers its start scripts anew, and a kept handle takes off another one.
-  const at = [...view.matchAll(/^ +(?:if \(privateMode\) )?applyPrivate\((\w+)\)$/gm)];
-  assert.strictEqual(at.length, 1, 'one place gives a WebView its profile');
+  assert.strictEqual((view.match(/\bfun applyPrivate\(/g) || []).length, 1);
+  assert.strictEqual((view.match(/\bapplyPrivate\(/g) || []).length, 3, 'called where a WebView is set up, and where there are no profiles');
   assert(/private fun configureWebView\(w: WebView\) \{\s*(?:\/\/[^\n]*\s*)*if \(privateMode\) applyPrivate\(w\)/.test(view), 'first thing in configureWebView');
   const set = /fun setPrivateMode\([\s\S]*?\n    \}\n/.exec(view);
-  assert(set && /if \(restoreTried \|\| webView\.url != null\) rebuildForPrivacy\(\) else swapWebView\(webView\)/.test(set[0]), 'a new tab gets a new WebView, a loaded one its page again');
+  // Without profiles applyPrivate only writes the marker, which a WebView that is set up can take: no second one is built for it.
+  assert(set && /when \{\s*restoreTried \|\| webView\.url != null -> rebuildForPrivacy\(\)\s*PrivateProfiles\.supportedAfterBuild\(\) -> swapWebView\(webView\)\s*(?:\/\/[^\n]*\s*)*else -> applyPrivate\(webView\)\s*\}/.test(set[0]), 'a new tab gets a new WebView where there are profiles, a loaded one its page again');
   assert(/if \(destroyed\) return\s+if \(value\) documentSession = privateSession/.test(set[0]), 'nothing touches a WebView whose rebuild failed');
   // A tab opened in the background is hidden while its WebView is swapped, and a paused WebView may not load its page.
   assert(/if \(!active\) \{\s*if \(firstLoadDone\) webView\.onPause\(\) else applyActive\(\)\s*\}/.test(view), 'a hidden tab still loads its first page');
@@ -757,6 +758,14 @@ check('Maglev\'s own password boxes reach the phone\'s password app only for a s
   assert(dialog.includes('{!phoneFills && canSave && !request.privateMode ?'), 'no save switch while the phone\'s app is in charge');
   assert(/if \(phoneFills\) return;[\s\S]*passwordsForSite\(origin\)/.test(dialog) && dialog.includes('{phoneFills ? null : names.map('), 'nothing Maglev saved is read while the phone\'s app is in charge');
   assert(view.includes('"inCharge" to whoIsInCharge().id'));
+});
+
+check('what is inside PasswordBox stays where React Native puts it', () => {
+  // Expo's base view is a horizontal LinearLayout, and React Native lays out a new view after its children. Left alone it
+  // then puts them side by side, so only the first one is on the screen: no name and no password box under the address.
+  const box = stripKotlinComments(read(`${BROWSER}/passwords/PasswordBoxView.kt`));
+  assert(/override fun onLayout\([^)]*\)\s*(\{\s*\}|= Unit)/.test(box), 'onLayout leaves the children alone');
+  assert(/override fun onMeasure\([^)]*\)/.test(box) && !box.includes('super.onMeasure'), 'onMeasure does not measure the children again');
 });
 
 check('Maglev is no password app itself: the test one stays in scripts/device', () => {

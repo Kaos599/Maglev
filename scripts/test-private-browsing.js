@@ -53,7 +53,13 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     await clearSite('http://nas?x=/y', site(false));
     check('a router\'s path is asked without its port, by name, number or IPv6 address',
       same(asked, [['https://192.168.1.1/', 'https://192.168.1.1/admin/login'], ['https://[fd00::12]/', 'https://[fd00::12]/admin/'], ['https://nas/']]), JSON.stringify(asked));
+    asked.length = looked.length = 0;
     check('a cookie that stayed is never called cleared', (await clearSite('https://www.site.com/', site(true))) === 'kept');
+    check('the site is cleared twice at most', asked.length === 2 && same(asked[0], asked[1]) && looked.length === 2, JSON.stringify([asked, looked]));
+    asked.length = 0;
+    const answersOf = [true, false];
+    check('a cookie the open page wrote meanwhile goes too, and the site is then called cleared',
+      (await clearSite('https://www.site.com/', { ...site(), cookiesLeft: async () => answersOf.shift() })) === 'cleared' && asked.length === 2 && answersOf.length === 0, JSON.stringify(asked));
     asked.length = 0;
     check('a host kept for Search is never called cleared, and nothing of it is', (await clearSite('http://192.168.1.2:8080/', site(false, ['http://192.168.1.2:9117/api']))) === 'kept' && asked.length === 0);
     check('a clear that fails is never called cleared', (await clearSite('https://site.com/', { ...site(false), clearCookies: async () => { throw new Error('x'); } })) === 'kept');
@@ -460,7 +466,18 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
         (await clear(page, 'private-1-x-2', answers({ removed: 2 }))) === 'cleared' && calls.length === 1 && calls[0][1] === 'private-1-x-2' &&
         same([...(calls[0]?.[0] ?? [])].sort(), ['https://site.test/', 'https://www.site.test/', 'https://www.site.test/account']) &&
         same(left, [['https://www.site.test/account', 'private-1-x-2']]), JSON.stringify([calls, left]));
+      calls.length = 0;
       check('a cookie that stayed in a private session is never called cleared', (await clear(page, 'private-1-x-2', answers({ removed: 2 }, true))) === 'kept');
+      check('a private session is cleared twice at most, both times in its own jar', calls.length === 2 && same(calls[0], calls[1]) && calls[1][1] === 'private-1-x-2', JSON.stringify(calls));
+      // The page writes a cookie during the first clear. `second` is what the second one answers.
+      const again = (second) => {
+        const said = [{ removed: 2 }, second];
+        const stays = [true, false];
+        return { ...answers(), clearCookies: async () => said.shift(), cookiesLeft: async () => stays.shift() };
+      };
+      check('a cookie the open private page wrote meanwhile goes too', (await clear(page, 'private-1-x-2', again({ removed: 1 }))) === 'cleared');
+      check('a private session that closes before the second clear is said to be over', (await clear(page, 'private-1-x-2', again({ removed: 0, closed: true }))) === 'closed');
+      check('a jar that can\'t be reached for the second clear leaves the site not cleared', (await clear(page, 'private-1-x-2', again({ removed: 0, unreadable: true }))) === 'kept');
       calls.length = 0;
       const heldBack = await clear(page, 'marker-4', answers({ removed: 0 }));
       check('without profiles the private tab uses the one jar, where a site Search uses is left alone and not called cleared', same(calls, [[[], 'marker-4']]) && heldBack === 'kept', JSON.stringify([calls, heldBack]));
