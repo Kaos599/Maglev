@@ -436,7 +436,7 @@ async function main() {
   check('the options and the snapshot field are typed', /\n  session\?: boolean;/.test(types) && /\n  sessionTap\?: boolean;/.test(types) && /pub session_tap: bool,/.test(read('native/maglev-core/src/http_dl/driver/options.rs')) && /\n  privateTab\?: boolean;/.test(types) && /\n  sessionWait\?: 'open' \| 'over' \| null;/.test(types));
   const card = read(KT + 'share/QuickShareAdd.kt');
   check('the share card reads a check as it read the refusal', /"LINK_REFUSED", "SITE_CHECK" -> Answer\.Forbidden/.test(card));
-  check('and marks a link shared while private browsing holds the sign-in back', /EngineHost\.addDownload\(url, login \+ heldMark\(c\) \+ mapOf\(/.test(card) && /fun heldMark\(c: Context\)[^=]*=\s+if \(LinkSignIn\.heldBack\(c\)\) mapOf\("privateTab" to true\) else emptyMap\(\)/.test(card));
+  check('and marks a link shared while private browsing holds the sign-in back', /val held = LinkSignIn\.heldBack\(c\)\s+EngineHost\.addDownload\(url, login \+ heldMark\(held\) \+ mapOf\(\s+"stats" to shareTag\(held\)/.test(card) && /fun heldMark\(held: Boolean\)[^=]*=\s+if \(held\) mapOf\("privateTab" to true\) else emptyMap\(\)/.test(card));
   const queue = read(KT + 'videosites/PlaylistQueue.kt');
   check('so does a batch', /"NOT_A_FILE", "LINK_REFUSED", "SITE_CHECK" ->/.test(queue));
   check('a batch from a private tab marks its downloads', /fun batchExtra[\s\S]{0,700}if \(q\.optBoolean\("noSession", false\)\) put\("privateTab", true\)/.test(queue));

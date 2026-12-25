@@ -346,21 +346,25 @@ object QuickShareAdd {
     internal fun addNamed(c: Context, url: String, name: String, paused: Boolean, noSession: Boolean): Map<String, Any?> =
         EngineHost.addDownload(url, namedOptions(name, paused, noSession) { LinkSignIn.headersFor(c, url, privateNow = false) })
 
-    /** With [noSession] the download is marked as private, and the normal session ([signIn]) isn't even read. */
+    /** With [noSession] the download is marked as private, Stats keeps no site for it, and the normal session ([signIn]) isn't even read. */
     internal fun namedOptions(name: String, paused: Boolean, noSession: Boolean, signIn: () -> Map<String, Any?>): Map<String, Any?> {
         val opts = LinkedHashMap<String, Any?>()
         val headers = if (noSession) emptyMap<String, Any?>() else signIn()
         if (headers.isNotEmpty()) opts["headers"] = headers
         if (noSession) opts["privateTab"] = true
-        opts["stats"] = mapOf("via" to "share")
+        opts["stats"] = shareTag(noSession)
         if (name.isNotEmpty()) opts["name"] = name
         if (paused) { opts["paused"] = true; opts["queued"] = true }
         return opts
     }
 
     /** A link shared while private browsing holds the sign-in back never gets the normal session later either. */
-    private fun heldMark(c: Context): Map<String, Any?> =
-        if (LinkSignIn.heldBack(c)) mapOf("privateTab" to true) else emptyMap()
+    private fun heldMark(held: Boolean): Map<String, Any?> =
+        if (held) mapOf("privateTab" to true) else emptyMap()
+
+    /** How Stats files a shared link. It never keeps the site of one shared while private browsing was open ([held]). */
+    private fun shareTag(held: Boolean): Map<String, Any?> =
+        if (held) mapOf("via" to "share", "noSite" to true) else mapOf("via" to "share")
 
     /**
      * Adds the source. Starts the engine and the foreground service first (the card is on screen, so Android allows it).
@@ -406,8 +410,9 @@ object QuickShareAdd {
                 restorePauseEpoch = restorePauseEpoch,
             )
         } else if (cls.kind == ShareKind.FILE_LINK) {
-            EngineHost.addDownload(url, login + heldMark(c) + mapOf(
-                "stats" to mapOf("via" to "share"), "duplicateAction" to "check",
+            val held = LinkSignIn.heldBack(c)
+            EngineHost.addDownload(url, login + heldMark(held) + mapOf(
+                "stats" to shareTag(held), "duplicateAction" to "check",
                 "name" to file?.name, "duplicateMime" to file?.mime, "duplicatePlan" to file?.plan,
             ) + hold)
         } else {
