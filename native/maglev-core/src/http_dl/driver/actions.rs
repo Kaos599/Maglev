@@ -905,6 +905,11 @@ impl Downloads {
 
     /// Flushes every sidecar and stops every task. Called from the engine's shutdown.
     pub fn shutdown(self: &Arc<Self>) {
+        {
+            // Under the lock every start takes, so one that is on its way is in the list below and is stopped too.
+            let _start = self.start_lock.lock();
+            self.inner.lock().closing = true;
+        }
         let ids: Vec<String> = self.inner.lock().records.keys().cloned().collect();
         for id in ids {
             let working = matches!(self.state_of(&id), Some(State::Downloading));

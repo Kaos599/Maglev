@@ -33,6 +33,11 @@ impl Downloads {
         }
         let facts: Vec<Fact> = {
             let inner = self.inner.lock();
+            // A file that ends during a shutdown still gets here. The shutdown has stopped the others by then, which
+            // looks like a crash below and would be saved as an error.
+            if inner.closing {
+                return;
+            }
             inner
                 .records
                 .values()
