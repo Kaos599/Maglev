@@ -45,11 +45,11 @@ node scripts/check-models.js specs/password-store
 | `Save` (keys) | `PasswordVault.sealingKey` |
 | `RemoveLock` | Nothing: Android gives the key up. `KeyAnswers.state` notices. |
 | `Look` | `PasswordVault.read`: `KeyAnswers.state` for each key that isn't written down as lost, then `PasswordVault.note` |
-| `Add` | `PasswordVault.sealingKey`, `PasswordVault.provenKey` |
+| `Add` | `PasswordVault.sealingKey`, `PasswordVault.provenKey`, `KeyAnswers.mayBeDead` for a key from before Android 12 |
 | `AskToFill`, `Fill`, `FiveMinutes`, `CloseMaglev` | `UnlockSession`, `PasswordDesk.unlockToFill` (inside `fill` and `openForSignIn`), `PasswordDesk.closed` |
 | `FillElsewhere` | `PasswordDesk.fill` for another address: `unlockEach`, never the five minutes |
 | `Show` | `PasswordDesk.unlockEach` |
-| `KeystoreFails`, `KeystoreWorksAgain`, `SetLock` | Nothing: Android and the person do this. |
+| `KeystoreFails`, `KeystoreWorksAgain`, `SetLock`, `Update` | Nothing: Android and the person do this. |
 
 Each row is one lock (`PasswordVault`) and one write of the whole file: a temporary file, a sync, a rename, a sync of the folder. A key that nothing uses any more goes after that, and stays when the folder couldn't be synced.
 
@@ -71,10 +71,12 @@ Each row is one lock (`PasswordVault`) and one write of the whole file: a tempor
 | `FiveMinutesShows.cfg` | The five minutes also open the entry page. | `ShowAsks` breaks: hand the phone over and the password can be read. |
 | `FiveMinutesElsewhere.cfg` | The five minutes also fill in on another address, after the question. | `ShowAsks` breaks: whoever has the phone fills any saved password in on a page of their own and reads it there. |
 | `KeepsDeadKey.cfg` | Saving goes on with the public half of a lost key. | `SavedOpens` breaks: the new password can never be read. |
-| `LostKey.cfg` | A plain "gone for good" is written in the file. An answer that a passing failure gives too is only shown. A key with no clear answer is left alone, and the save makes a new one next to it. | All rules hold. |
+| `LostKey.cfg` | A plain "gone for good" is written in the file. An answer that a passing failure gives too is only shown. A key with no clear answer is left alone, and the save makes a new one next to it. So it does for a key from before Android 12 once the phone runs 12 or later. | All rules hold. |
 | `AsksEveryTime.cfg` | Nothing is written down: Android is asked at every look. | `ErasedStays` breaks: turn the lock off, look, turn it on, look. Android 8.1 is no longer plain about the key, and the row looks saved again. |
 | `TrustsVague.cfg` | The vague answer is written down too. | `NeverCosts` breaks: one failure of the Keystore at the wrong moment and a good password is gone. |
+| `TrustsAlmost.cfg` | The answer of Android 10 and 11 to a key file that they can't unseal is written down. | `NeverCosts` breaks: the file of a good key is read only in part once, and its passwords are gone. |
 | `WaitsForAnswer.cfg` | A save waits until the old key gives a clear answer. | `SavesAgain` breaks: on Android 8.1 that answer never comes, so nothing can be saved any more. |
+| `KeepsKeyOn12.cfg` | After an update to Android 12 a save goes on with the old key, since it answers like one that works. | `SavedOpens` breaks: turn the lock off, set a new one, update, save. The key was dead, and the new password can never be read. |
 
 ## How it is kept
 
@@ -124,6 +126,8 @@ What Maglev makes of it:
 
 ## What the models leave out
 
+- **A full phone.** The note that a key is gone may not get written. The row shows it all the same, and the next look tries again. If a new lock was set by then, Android 8.1 may be less plain about the key.
+- **An export with several keys.** The passwords of a key that gives no clear answer are left out and counted, as long as another key opens its own.
 - **More than one save waiting at a time.** Each has its own ticket, and a clear ends them all.
 - **The question before an undo.** The screen asks with the counts and says that the passwords can't be got back. The model starts after the yes.
 - **The clock.** The day is counted by the phone's clock. Set back by a few hours, the undo lasts that much longer; set by more than a day either way, it is over.
