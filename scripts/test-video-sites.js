@@ -1692,6 +1692,53 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     check('Add preserves a network hold without diagnosing a reader failure',
       errors.at(-1) === copy.videoSitesCopy.notices.blocked && lookups === 0);
 
+    // Download options shows the same words, so its card has the button they name, and a tap reads the link again.
+    const optionsSrc = read('app/download-options.tsx');
+    const between = (from, to) => (optionsSrc.includes(from) ? optionsSrc.slice(optionsSrc.indexOf(from), optionsSrc.indexOf(to)) : '');
+    const optionsJs = ts.transpileModule(between('  const updateReader = useCallback(', '  // Back from the sign-in tab with') +
+      'function renderError() { const { phase, errorCode, errorText } = state; ' +
+      between("  if (phase === 'error' || !info ||", '  const switchKinds = modeOptions(') + '}\nrenderError', {
+      compilerOptions: { target: ts.ScriptTarget.ES2020, jsx: ts.JsxEmit.React },
+    }).outputText;
+    const card = { phase: 'error', errorCode: 'VIDEO_SITES_OUTDATED', errorText: null }, freshReads = [];
+    const optionsToken = { current: 0 }, optionsTimer = { current: null };
+    const dropLimit = () => { timers.delete(optionsTimer.current); optionsTimer.current = null; };
+    const renderOptions = require('node:vm').runInNewContext(optionsJs, {
+      ...V, ...copy, ...modules['maglev-engine'], state: card, info: null, picked: null, itemMode: false, url: 'https://example.test/video-page',
+      Promise, useCallback: fn => fn, token: optionsToken, limitTimer: optionsTimer, dropLimit,
+      cancelRead() { optionsToken.current++; dropLimit(); }, startRead(...args) { freshReads.push(args); },
+      setPhase: p => { card.phase = p; }, setErrorText: t => { card.errorText = t; },
+      setTimeout: (fn, ms) => { timers.set(fn, ms); return fn; }, videoReadErrorTitle: () => 'title', C: { close: 'Close', tryAgain: 'Try again' }, close() {}, router: {},
+      React: { createElement: (type, props, ...children) => ({ type, props, children }) }, Screen: 'Screen', EmptyBlock: 'EmptyBlock',
+    });
+    const optionsButton = () => renderOptions().children[0].props.primary;
+    const named = optionsButton().label === copy.videoSitesCopy.add.updateNow;
+    check('Download options has the Update now its words name', V.videoSiteErrorMessage('VIDEO_SITES_OUTDATED').includes(copy.videoSitesCopy.add.updateNow) && named);
+    if (named) {
+      update = async () => ({ ok: true, status: 'failed', failure: 'blocked' });
+      optionsButton().onPress();
+      await settle();
+      check('a failed update on Download options says why and keeps the button', card.phase === 'error' &&
+        card.errorText === copy.videoSitesCopy.notices.blocked && optionsButton().label === copy.videoSitesCopy.add.updateNow && !freshReads.length && !timers.size);
+      update = async () => ({ ok: true, status: 'updated', version: '2026.12.06' });
+      optionsButton().onPress();
+      await settle();
+      check('after the update Download options reads the link again', card.phase === 'reading' && freshReads.length === 1 && freshReads[0][0] === true && !timers.size);
+      update = () => new Promise(() => {});
+      optionsButton().onPress();
+      await settle();
+      for (const expire of [...timers.keys()]) expire();
+      await settle();
+      check('a stalled update releases Download options', card.phase === 'error' && card.errorText === copy.videoSitesCopy.add.updateFailed && !timers.size);
+      update = () => new Promise(resolve => { late = resolve; });
+      optionsButton().onPress();
+      optionsToken.current++;
+      late({ ok: true, status: 'updated' });
+      await settle();
+      check('leaving Download options during an update starts no read', freshReads.length === 1);
+      timers.clear();
+    }
+
     // Run the actual two Add callbacks and the error card they select. Supply only the screen and bridge edges.
     const { empty } = await import('../constants/copy.ts');
     const { isSignInCode, privateReadMode } = await import('../utils/signIn.ts');
