@@ -9,9 +9,12 @@ CONSTANT Design
 VARIABLES step, receipt, first, second, seenGone
 vars == <<step, receipt, first, second, seenGone>>
 
+\* The job has a receipt from the other account, or uses its first transfer and
+\* has none yet.
 Init ==
-  /\ step = "otherAccount" /\ receipt \in {"id", "unanswered"}
-  /\ first \in (IF receipt = "id" THEN {"whole"} ELSE {"none", "whole"})
+  /\ receipt \in {"id", "unanswered", "none"}
+  /\ step = (IF receipt = "none" THEN "using" ELSE "otherAccount")
+  /\ first \in (IF receipt = "unanswered" THEN {"none", "whole"} ELSE {"whole"})
   /\ second = 0 /\ seenGone = FALSE
 
 SignBackIn ==
@@ -51,7 +54,8 @@ SendAgainAfterGone ==
   /\ UNCHANGED <<first, second, seenGone>>
 SendAgainAfterLinkGone ==
   /\ step = "linkGone" /\ step' = "adding"
-  /\ receipt' = (IF Design = "dropOnLink" THEN "none" ELSE "spent")
+  /\ receipt' = (IF Design = "dropOnLink" \/ (Design = "onlyOld" /\ receipt = "none")
+                  THEN "none" ELSE "spent")
   /\ UNCHANGED <<first, second, seenGone>>
 
 Next == SignBackIn \/ SendAgain \/ DeletedOnWebsite \/ FileDeletedOnWebsite \/ Add \/ Poll
@@ -62,8 +66,10 @@ Spec == Init /\ [][Next]_vars /\ WF_vars(SignBackIn) /\ WF_vars(SendAgain)
         /\ WF_vars(SendAgainAfterGone) /\ WF_vars(SendAgainAfterLinkGone)
 \* A second transfer never joins one that still has the file.
 OneCopy == second = 0 \/ first # "whole"
+\* The job itself names the first transfer until it is sent again.
+Named == step \in {"using", "linking", "linkGone", "gone"} \/ (step = "done" /\ second = 0)
 \* What is left on the account stays on show.
-LeftoverShown == first = "none" \/ receipt # "none"
+LeftoverShown == first = "none" \/ receipt # "none" \/ Named
 FreshAfterGone == step = "adding" /\ seenGone => receipt = "none"
 Settles == <>(step \in {"done", "stopped"})
 =============================================================================

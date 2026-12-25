@@ -890,20 +890,24 @@ impl DebridJobs {
                 // Keep partial local files. Send again starts a new service transfer under the current account.
                 let children = std::mem::take(&mut j.children);
                 let mut retained = std::mem::take(&mut j.retained_copies);
-                if j.still_on_service {
+                let gone = j.service_id.is_some() && j.error.as_ref().is_some_and(|e| e.code == "DEBRID_GONE");
+                // Premiumize can't look a torrent up by hash, so after a missing file nothing would find this transfer
+                // again: record it even when the job has no record of it yet.
+                let unfindable = gone && !j.transfer_gone && j.service == Service::Premiumize && j.may_have_copy();
+                if j.still_on_service || unfindable {
                     let receipt = super::machine::RetainedCopy {
                         account_id: Self::job_owner(j).map(str::to_owned),
                         service_id: j.service_id.clone(),
                         spent: false,
                     };
-                    if !retained.contains(&receipt) {
+                    if !retained.iter().any(|c| c.account_id == receipt.account_id && c.service_id == receipt.service_id) {
                         retained.push(receipt);
                     }
                 }
                 // The service said this transfer is gone, so an older record of it must not be picked up again. When its
                 // own list said so, the record goes. A file it no longer hands out says nothing about the transfer, so
                 // then the record stays on show.
-                if !j.still_on_service && j.service_id.is_some() && j.error.as_ref().is_some_and(|e| e.code == "DEBRID_GONE") {
+                if gone {
                     let owner = Self::job_owner(j);
                     let transfer_gone = j.transfer_gone;
                     retained.retain_mut(|c| {
@@ -3695,6 +3699,48 @@ mod tests {
         ticks(&r, 2).await;
         assert_eq!(only_job(&r).service_id.as_deref(), Some("second"));
         assert_eq!(r.jobs.snapshots(1)[0]["still_on_service"], true);
+    }
+
+    // The first Send again has no older record to keep. The transfer the job just used is what is left on the account.
+    #[tokio::test]
+    async fn the_first_send_again_after_a_missing_file_records_what_is_left() {
+        let svc = Service::Premiumize;
+        let not_found = r#"{"status":"error","code":"not_found"}"#;
+        let listed = r#"{"status":"success","transfers":[{"id":"t","status":"finished","file_id":"x"}]}"#;
+        // A cached torrent never had a transfer, and one that is missing from the list left nothing.
+        for (case, left) in [("link", 1), ("listed", 1), ("cached", 0), ("list", 0)] {
+            let r = rig("pm-first-gone");
+            r.jobs.restore_account(svc, KEY, "101").unwrap();
+            let id = r.jobs.add(MAGNET, svc, AddOptions { approved: true, ..Default::default() }, 100).unwrap();
+            r.jobs.with(&id, |j, _| {
+                j.phase = if matches!(case, "link" | "cached") { Phase::Ready } else { Phase::Cloud };
+                j.service_id = Some(if case == "cached" { super::super::premiumize::magnet_for_hash(HASH) } else { "t".into() });
+                j.premiumize_account = Some("101".into());
+                if j.phase == Phase::Ready { j.files = vec![file("x")]; }
+            });
+            r.net.on("premiumize.account", PM_A);
+            r.net.on("premiumize.transfer_list", if case == "list" { PM_EMPTY } else { listed });
+            r.net.on("premiumize.item_details", not_found);
+            r.net.on("premiumize.directdl", not_found);
+            ticks(&r, 1).await;
+            assert_eq!(only_job(&r).error.unwrap().code, "DEBRID_GONE", "{case}");
+            r.jobs.resend(&id).unwrap();
+            let r = rig_in(r.dir, Settings::default());
+            r.jobs.restore_account(svc, KEY, "101").unwrap();
+            assert_eq!(r.jobs.snapshots(1)[0]["still_on_service"], left == 1, "{case}");
+            assert_eq!(r.jobs.account_states().iter().find(|a| a["service"] == "premiumize").unwrap()["still_on_service"], left, "{case}");
+            // The leftover transfer is only on show: it is neither picked up again nor deleted.
+            r.net.on("premiumize.cache_check", PM_MISS);
+            ticks(&r, 1).await;
+            r.jobs.approve(&id).unwrap();
+            r.net.on("premiumize.account", PM_A);
+            r.net.on("premiumize.transfer_list", PM_EMPTY);
+            r.net.on("premiumize.transfer_create", r#"{"status":"success","id":"second"}"#);
+            ticks(&r, 2).await;
+            assert_eq!(only_job(&r).service_id.as_deref(), Some("second"), "{case}");
+            assert_eq!(r.jobs.snapshots(1)[0]["still_on_service"], left == 1, "{case}");
+            assert_eq!(r.net.count("premiumize.transfer_delete"), 0);
+        }
     }
 
     // The account's list still has the transfer, but its file or folder was deleted. Only a transfer that is missing from
