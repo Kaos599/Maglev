@@ -76,7 +76,7 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) eme();", after = "    v
     }
   } catch (e) {}
   try { document.addEventListener('encrypted', eme, true); } catch (e) {}
-  window.__maglevScanNow = function(reset){ if (reset) { sent = {}; titled = {}; count = 0; budget = 200000; look = 2000000; scriptsSeen = new WeakMap(); longText = new WeakMap(); } if (timer) { clearTimeout(timer); timer = 0; } scan(); };
+  window.__maglevScanNow = function(reset){ if (reset) { sent = {}; titled = {}; typed = {}; count = 0; budget = 200000; look = 2000000; scriptsSeen = new WeakMap(); longText = new WeakMap(); } if (timer) { clearTimeout(timer); timer = 0; } scan(); };
   scan();
 })();
 """
@@ -96,7 +96,7 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) eme();", after = "    v
   // How far a page's long scripts are searched for an address, over all of them, and what was found in each.
   var look = 2000000, longText = new WeakMap();
   // Script text rarely changes: one WeakMap keeps a rescan from regexing the same bundles every second.
-  var titled = {}, live = {}, forceReport = false, scriptKeys = new WeakMap(), collecting = null;
+  var titled = {}, typed = {}, live = {}, forceReport = false, scriptKeys = new WeakMap(), collecting = null;
   var scriptsSeen = new WeakMap(), budget = 200000;
   var FILE = /\.(pdf|epub|mobi|djvu|docx?|xlsx?|pptx?|od[tsp]|txt|rtf|csv|md|zip|rar|7z|tar|gz|bz2|xz|iso|apk|exe|msi|dmg|bat|cmd|scr|torrent|srt|vtt|ass|mp4|m4v|webm|mkv|mov|avi|mp3|m4a|aac|flac|ogg|opus|wav|m3u8|mpd)([?#]|${'$'})/i;
   $post
@@ -115,10 +115,10 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) eme();", after = "    v
     // Cache only admitted keys. Reuse them while the same script still declares them.
     if ($frame && collecting && (known[k] || count < MAX)) collecting[k] = true;
     pt = playerTitle(pt);
-    // A title may arrive after src. Allow one enrichment without consuming another URL slot.
+    // A title or a playlist type may arrive after src. Send each once, without consuming another URL slot.
     if (sent[k]) {
       if ($frame) live[k] = sent[k];
-      if (!pt || titled[k]) return;
+      if ((!pt || titled[k]) && (!mime || typed[k])) return;
     }
     // Frame retries may repeat a known item but never create a second allowance.
     if (!sent[k] && (!$frame || !known[k])) {
@@ -127,6 +127,7 @@ ${sources(max = 500, scanExtra = "      if (m.mediaKeys) eme();", after = "    v
       count++;
     }
     if (pt) titled[k] = true;
+    if (mime) typed[k] = true;
     sent[k] = $frame ? (live[k] = known[k]) : 1;
     // Stay below both native report limits, even with long addresses and player titles.
     if (list.length >= 50) post({ items: list.splice(0) });
