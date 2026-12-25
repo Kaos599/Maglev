@@ -107,7 +107,7 @@ class PostPreviewsTest {
     @Test fun previewsAreAskedForFromThePlaceOutwards() {
         val inView = mapOf(6 to "p6", 7 to "p7", 8 to "p8")
         val small = mapOf(4 to "s4", 7 to "s7", 9 to "s9")
-        assertEquals(listOf("p7", "p6", "p8", "s7", "s9", "s4"), previewsNear(null, inView, small, 7))
+        assertEquals(listOf("p7", "s7", "s9", "s4", "p6", "p8"), previewsNear(null, inView, small, 7))
         assertEquals(listOf("whole", "p7"), previewsNear("whole", inView, small, 7).take(2))
         // The album has no small row: only what is on screen, never the other 480.
         assertEquals((20..37).toSet(), previewsNear(null, (20..37).associateWith { it }, emptyMap(), 21).toSet())

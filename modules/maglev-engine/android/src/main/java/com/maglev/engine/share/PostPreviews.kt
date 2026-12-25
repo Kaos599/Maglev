@@ -26,9 +26,16 @@ fun pictureSize(width: Int, height: Int, box: PreviewBox): PictureSize? {
     return PictureSize(sample, minOf(w, box.width), minOf(h, box.height))
 }
 
-/** Which previews to ask for, in order: the whole-screen picture, the ones in view from the place outwards, then the small row. */
-internal fun <P> previewsNear(whole: P?, inView: Map<Int, P>, small: Map<Int, P>, at: Int): List<P> =
-    listOfNotNull(whole) + listOf(inView, small).flatMap { row -> row.entries.sortedBy { abs(it.key - at) }.map { it.value } }
+/**
+ * Which previews to ask for, in order: the whole-screen picture, the one at the place, the small row, then the others in view.
+ * A page can be a hundred times the size of a small one, so its neighbours would keep the row empty on a slow network.
+ */
+internal fun <P> previewsNear(whole: P?, inView: Map<Int, P>, small: Map<Int, P>, at: Int): List<P> {
+    val pages = outwards(inView, at)
+    return listOfNotNull(whole) + pages.take(1) + outwards(small, at) + pages.drop(1)
+}
+
+private fun <P> outwards(row: Map<Int, P>, at: Int): List<P> = row.entries.sortedBy { abs(it.key - at) }.map { it.value }
 
 /** Each binding belongs to one view, even if two previews share the same URL. */
 class PreviewCell<T : Any>(val link: String, val box: PreviewBox, val display: (T?) -> Unit) {

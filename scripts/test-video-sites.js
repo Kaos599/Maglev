@@ -1118,6 +1118,8 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       /if \(shape == Shape\.PAGE\) tile\.whole else tile\.preview/.test(picker) && tilesOf.includes('photoPreview(it.url, it.preview)') && tilesOf.includes('photoPreview(it.url, it.whole)'));
     check('kotlin: with no size of the original\'s shape, the longest of the nearest shape is shown, not the list thumbnail',
       /val near = known\.minByOrNull[^\n]*\?: return null\s*if \(!sameShape\(near, best\)\) return known\.filter \{ sameShape\(it, near\) \}\.maxByOrNull \{ it\.side \}\?\.url/.test(read(`${KT}videosites/VideoSiteInfo.kt`)));
+    check('kotlin card: the row of small pictures does not wait for the large ones beside the page in the middle',
+      /listOfNotNull\(whole\) \+ pages\.take\(1\) \+ outwards\(small, at\) \+ pages\.drop\(1\)/.test(read(`${KT}share/PostPreviews.kt`)));
     {
       const bytes = (name) => (new RegExp('const val ' + name + ' = ([\\d *]+)').exec(flow)?.[1] ?? '0').split('*').reduce((n, part) => n * Number(part), 1);
       // The largest rendition asked for is X's, 1200 by 1200, and a PNG of a photo can come close to its bare pixels.
