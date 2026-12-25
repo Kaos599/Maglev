@@ -38,6 +38,10 @@ object RestartEntryPolicy {
         return RestartPlan(start = canStartFromBoot(useSpecialUse, sdk), remind = true)
     }
 
+    /** A card is back: does Maglev start for the [waits] downloads on it? A start of the phone tells of its card too. */
+    fun goesOnWithCard(waits: Int, resumeAfterRestart: Boolean, input: RestartInput): Boolean =
+        waits > 0 && resumeAfterRestart && RestartPolicy.decide(input.copy(activeTorrents = waits)) != RestartDecision.StayStopped
+
     fun reminderTitle(count: Int): String = when {
         count == 1 -> "Tap to continue 1 download"
         count > 1 -> "Tap to continue $count downloads"
@@ -52,6 +56,24 @@ object RestartEntryPolicy {
         heartbeatAtMs > 0L && nowMs - heartbeatAtMs > GAP_MS && wasRunning && !serviceRunning
 }
 
+/** The cards that downloads wait for, each as "how many, its folder". The folder has the card's own id in it. No android.* imports. */
+object CardWaits {
+    private val card = Regex("^/storage/([^/]+)")
+
+    private fun root(path: String?): String? =
+        path?.let { card.find(it) }?.takeIf { it.groupValues[1].lowercase() !in setOf("emulated", "self") }?.value?.uppercase()
+
+    fun of(folders: List<String?>): Set<String> =
+        folders.filter { root(it) != null }.groupBy { root(it) }.values
+            .map { same -> "${same.size} ${card.find(same.first()!!)!!.value}" }.toSet()
+
+    /** How many wait for the drive that Android mounted at [mounted]. */
+    fun on(waits: Set<String>, mounted: String?): Int {
+        val root = root(mounted) ?: return 0
+        return waits.filter { root(it.substringAfter(' ')) == root }.sumOf { it.substringBefore(' ').toIntOrNull() ?: 0 }
+    }
+}
+
 /** SharedPreferences keys read headless. The literals match the private constants in EngineHost. */
 object RestartPrefs {
     const val ENGINE = "maglev_engine"
@@ -64,8 +86,8 @@ object RestartPrefs {
     const val KEY_RESUME_AFTER_RESTART = "resumeAfterRestart"
     /** Timestamp of the newest user-requested exit already acted on, so one exit restarts the service once. */
     const val KEY_EXIT_HANDLED = "user_exit_handled_at"
-    /** Downloads that waited for a card that was out when Maglev last looked. */
-    private const val KEY_CARD_WAITS = "card_waits"
+    /** The cards that were out, and waited for, when Maglev last looked ([CardWaits]). */
+    private const val KEY_CARD_WAITS = "card_waits_for"
     private const val HEARTBEAT_EVERY_MS = 10_000L
 
     @Volatile private var lastBeat = 0L
@@ -89,10 +111,13 @@ object RestartPrefs {
         if (dirty) e.apply()
     }
 
-    fun cardWaits(c: Context): Int = c.getSharedPreferences(ENGINE, Context.MODE_PRIVATE).getInt(KEY_CARD_WAITS, 0)
+    fun cardWaits(c: Context): Set<String> =
+        c.getSharedPreferences(ENGINE, Context.MODE_PRIVATE).getStringSet(KEY_CARD_WAITS, null).orEmpty()
 
-    fun recordCardWaits(c: Context, count: Int) {
-        if (cardWaits(c) != count) c.getSharedPreferences(ENGINE, Context.MODE_PRIVATE).edit().putInt(KEY_CARD_WAITS, count).apply()
+    /** [folders]: of every download that waits for a card that is out. */
+    fun recordCardWaits(c: Context, folders: List<String?>) {
+        val waits = CardWaits.of(folders)
+        if (cardWaits(c) != waits) c.getSharedPreferences(ENGINE, Context.MODE_PRIVATE).edit().putStringSet(KEY_CARD_WAITS, waits).apply()
     }
 
     /** Persisted intent plus the last known active count. A missing count (older install) is UNKNOWN. */
@@ -131,16 +156,16 @@ object RestartEntry {
     }
 
     /**
-     * A card is back. While the service runs it hears that itself. Otherwise Maglev starts for the downloads that waited
+     * A card is back, at [mounted]. Android tells of every drive, and of each one again after a start of the phone. While the service runs it hears that itself. Otherwise Maglev starts for the downloads that waited
      * for a card, or says so where Android allows no start from the background.
      */
-    fun cardBack(context: Context) {
+    fun cardBack(context: Context, mounted: String?) {
         val c = context.applicationContext
         try {
             EngineHost.attach(c)
-            val waits = RestartPrefs.cardWaits(c)
+            val waits = CardWaits.on(RestartPrefs.cardWaits(c), mounted)
             if (MaglevTorrentService.instance != null || waits == 0) return
-            if (RestartPolicy.decide(RestartPrefs.input(c).copy(activeTorrents = waits)) == RestartDecision.StayStopped) return
+            if (!RestartEntryPolicy.goesOnWithCard(waits, RestartPrefs.resumeAfterRestart(c), RestartPrefs.input(c))) return
             if (!BackgroundStart.start(c, MaglevTorrentService.ACTION_CARD_BACK)) Notifications.notifyContinue(c, waits)
         } catch (t: Throwable) {
             Log.w(TAG, "could not go on after a card came back", t)

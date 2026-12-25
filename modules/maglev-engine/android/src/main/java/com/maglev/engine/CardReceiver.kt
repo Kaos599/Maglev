@@ -11,6 +11,6 @@ import android.content.Intent
  */
 class CardReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
-        if (intent?.action == Intent.ACTION_MEDIA_MOUNTED) RestartEntry.cardBack(context)
+        if (intent?.action == Intent.ACTION_MEDIA_MOUNTED) RestartEntry.cardBack(context, intent.data?.path)
     }
 }

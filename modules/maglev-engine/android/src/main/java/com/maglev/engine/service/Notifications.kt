@@ -45,6 +45,8 @@ data class TransferSummary(
     val pausedBySchedule: Int = 0,
     /** Waiting for a card that is out. Not counted in [pausedByRules]: Android tells when it is back ([com.maglev.engine.CardReceiver]). */
     val waitingForCard: Int = 0,
+    /** The folders of those. */
+    val cardFolders: List<String?> = emptyList(),
     /** "HH:MM" when the schedule next changes, for the scheduled-pause notification. */
     val scheduleResumeAt: String? = null,
     /** A player was fed stream bytes in the last 60 s. Counts as real work. */
@@ -614,6 +616,7 @@ object Notifications {
                 .setContentTitle(com.maglev.engine.RestartEntryPolicy.reminderTitle(count))
                 .setContentText(if (PermissionHelper.allFilesOff(context)) DownloadNoticeText.NEEDS_ACCESS else null)
                 .setAutoCancel(true)
+                .setOnlyAlertOnce(true)
                 .setCategory(NotificationCompat.CATEGORY_REMINDER)
                 .setContentIntent(contentIntent(context))
                 .build(),

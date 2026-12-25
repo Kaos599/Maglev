@@ -26,6 +26,8 @@ object StorageHealthDriver {
     private var lastFreePollAt = 0L
     private var lastMountCheckAt = 0L
     private const val MOUNT_CHECK_MS = 10_000L
+    /** A round can take seconds for each torrent, and the next one waits for its end. */
+    @Volatile private var mountCheckRuns = false
     private var shownFull = -1
     private var shownGone = -1
     private val seenState = HashMap<String, String?>()
@@ -191,12 +193,17 @@ object StorageHealthDriver {
         if (torrents.none { it.health == StorageHealth.UNAVAILABLE }) return
         val now = android.os.SystemClock.elapsedRealtime()
         synchronized(lock) {
-            if (lastMountCheckAt != 0L && now - lastMountCheckAt < MOUNT_CHECK_MS) return
+            if (mountCheckRuns || (lastMountCheckAt != 0L && now - lastMountCheckAt < MOUNT_CHECK_MS)) return
             lastMountCheckAt = now
+            mountCheckRuns = true
         }
         EngineHost.ioScope.launch {
-            val ids = StorageHealth.remountTargets(torrents, ::accessBack, ::folderMounted)
-            if (ids.isNotEmpty()) EngineHost.scope.launch { ids.forEach { EngineHost.setHealth(it, "") } }
+            try {
+                val ids = StorageHealth.remountTargets(torrents, ::accessBack, ::folderMounted)
+                if (ids.isNotEmpty()) EngineHost.scope.launch { ids.forEach { EngineHost.setHealth(it, "") } }.join()
+            } finally {
+                mountCheckRuns = false
+            }
         }
     }
 

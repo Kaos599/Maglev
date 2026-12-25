@@ -33,6 +33,26 @@ class RestartEntryTest {
     @Test fun stickyRestartNeverStartsAgain() = assertEquals(RestartPlan(false, false), plan(kind = RestartEntryKind.StickyRestart))
     @Test fun appOpenHasItsOwnCheck() = assertEquals(RestartPlan(false, false), plan(kind = RestartEntryKind.AppOpen))
 
+    @Test fun aCardThatIsBackOnlyConcernsTheDownloadsOnIt() {
+        val waits = CardWaits.of(listOf("/storage/1A2B-3C4D/Films", "/storage/1a2b-3c4d/x", "/storage/9999-0000", "/storage/emulated/0/Torrents", null))
+        assertEquals(setOf("2 /storage/1A2B-3C4D", "1 /storage/9999-0000"), waits)
+        assertEquals(2, CardWaits.on(waits, "/storage/1A2B-3C4D"))
+        assertEquals(2, CardWaits.on(waits, "/storage/1a2b-3c4d/"))
+        assertEquals(0, CardWaits.on(waits, "/storage/5555-5555"))
+        assertEquals(0, CardWaits.on(waits, "/storage/emulated/0"))
+        assertEquals(0, CardWaits.on(waits, null))
+    }
+
+    @Test fun aCardThatIsBackFollowsTheSettingAndThePauses() {
+        val back = { waits: Int, setting: Boolean, i: RestartInput -> RestartEntryPolicy.goesOnWithCard(waits, setting, i) }
+        assertTrue(back(1, true, input(active = 0)))
+        assertFalse(back(0, true, input()))
+        assertFalse(back(1, false, input()))
+        assertFalse(back(1, true, input(shutdown = true)))
+        assertFalse(back(1, true, input(pausedAll = true)))
+        assertFalse(back(1, true, input(held = true)))
+    }
+
     @Test fun reminderCopy() {
         assertEquals("Tap to continue 1 download", RestartEntryPolicy.reminderTitle(1))
         assertEquals("Tap to continue 3 downloads", RestartEntryPolicy.reminderTitle(3))

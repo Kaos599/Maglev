@@ -833,7 +833,7 @@ object EngineHost {
         notifyNeedsLink(downloads)
         // A file a page built is held for its download; the copy goes once that download is finished or removed.
         com.maglev.engine.browser.HandOver.reportDownloads(downloads)
-        RestartPrefs.recordCardWaits(c, summary.waitingForCard)
+        RestartPrefs.recordCardWaits(c, summary.cardFolders)
         val counted = summary.busy + summary.pausedByRules + summary.pausedBySchedule + (if (videoWork || deliveryWork(c, torrents, downloads)) 1 else 0)
         if (RestartPolicy.decide(intent.copy(activeTorrents = counted)) == RestartDecision.StayStopped) {
             setWanted(c, false)
@@ -1768,6 +1768,7 @@ object EngineHost {
     private fun summarize(torrents: List<Map<String, Any?>>, streaming: Boolean = false): TransferSummary {
         var dl = 0; var seed = 0; var queued = 0; var paused = 0; var byRules = 0
         var checking = 0; var init = 0; var bySchedule = 0; var notStarted = 0; var forCard = 0
+        val cardFolders = ArrayList<String?>()
         var done = 0L; var total = 0L; var down = 0L; var up = 0L
         var dlDone = 0L; var dlTotal = 0L
         var seedId: String? = null
@@ -1814,7 +1815,10 @@ object EngineHost {
                         val code = (t["error"] as? Map<*, *>)?.get("code") as? String
                         // Once its card is in it goes on by itself in a moment, so then it is work. The card can be out for good.
                         val cardIn = (t["output_folder"] as? String)?.let(StorageHealthDriver::folderMounted) == true
-                        if (com.maglev.engine.service.StorageHealth.waitsForCard("storage_unavailable", code, cardIn)) forCard++ else byRules++
+                        if (com.maglev.engine.service.StorageHealth.waitsForCard("storage_unavailable", code, cardIn)) {
+                            forCard++
+                            cardFolders.add(t["output_folder"] as? String)
+                        } else byRules++
                         if (code == com.maglev.engine.service.StorageHealth.ACCESS_OFF) accessPaused = true else volumePaused = true
                     }
                     "schedule" -> bySchedule++
@@ -1862,6 +1866,7 @@ object EngineHost {
             ruleReason = reason,
             pausedBySchedule = bySchedule,
             waitingForCard = forCard,
+            cardFolders = cardFolders,
             scheduleResumeAt = if (bySchedule > 0) ctx?.let { ScheduleManager.nextBoundaryLabel(it) } else null,
             streaming = streaming,
             boostText = boost?.notice(),
@@ -7189,7 +7194,7 @@ object EngineHost {
     private fun healthTick(torrents: List<Map<String, Any?>>, summary: TransferSummary) {
         val c = ctx ?: return
         StorageHealthDriver.onTelemetry(c, torrents)
-        RestartPrefs.recordCardWaits(c, summary.waitingForCard)
+        RestartPrefs.recordCardWaits(c, summary.cardFolders)
         RestartPrefs.recordTick(c, summary.busy + summary.pausedByRules + summary.pausedBySchedule + copying.size + pendingSaved(c) +
             if (copyObserved || copyFailures.hasTimedRetry(lastPollAt)) 1 else 0)
         ResolveRetry.sync(c, torrents.any { it["health"] == "no_peers" })
