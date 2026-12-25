@@ -5150,6 +5150,18 @@ def type_secret(p, label, word):
 def add_by_hand(run, address, name, word):
     p = run.phone
     passwords_page(p, 'passwords-add')
+    missing, seen = [], []
+
+    def all_boxes():
+        seen[:] = p.nodes() or []
+        missing[:] = [label for label in ('Address', 'Username', 'Password') if not p.find(re.compile('^%s$' % label), seen, field=True)]
+        return not missing
+    try:
+        # Before the first key, so that no keyboard covers one: all three fit on every screen used here.
+        p.wait(all_boxes, 40, 'three boxes on Add password')
+    except Failed:
+        run.check(False, 'Add password shows a box for the address, the name and the password', 'missing: %s; on screen: %s' % (missing, labels(seen)[:12]))
+        raise
     p.type_into(re.compile('^Address$'), address)
     p.type_into(re.compile('^Username$'), name)
     type_secret(p, re.compile('^Password$'), word)
