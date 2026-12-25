@@ -2684,6 +2684,21 @@ mod tests {
         tokio::join!(one("503 Service Unavailable\r\ncf-mitigated: challenge"), one("403 Forbidden\r\ncf-mitigated: challenge"));
     }
 
+    /// Only three 403s in a row mean the link. The one byte asked for alone was served in between, so a refusal after it, as
+    /// while the server still counts an old connection, is the first again.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_served_request_alone_starts_the_count_of_refusals_again() {
+        let dir = tmpdir("alone-count");
+        let data = Arc::new(sample(BIG));
+        let (port, stats) = serve(data.clone(), Mode::ExtraRefused("403 Forbidden", &[403, 403, 206, 403])).await;
+        let d = manager(&dir);
+        d.add(&format!("http://127.0.0.1:{port}/big.bin"), r#"{"segments":4}"#).unwrap();
+        wait_for(&d, "finished").await;
+        assert_eq!(std::fs::read(dir.join("big.bin")).unwrap(), *data);
+        assert!(stats.alone.lock().len() >= 5, "the fourth request was not refused");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn each_segment_resumes_from_its_own_saved_offset() {
         let dir = tmpdir("resume");
