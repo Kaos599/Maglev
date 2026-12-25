@@ -2,7 +2,8 @@
 (* The browser's Found button: a download arrow whose sign follows the downloads
    you started from the page in front. Three of its signs remember something:
    the warning stays until you open the list, the check stays a few seconds,
-   and neither may come from a download of an earlier day.
+   and neither may come from a download of an earlier day, nor from one whose
+   removal you undo.
    The rule worth checking: a failure you were not shown never goes quiet, and
    one you were shown does not come back until it fails again. *)
 
@@ -14,6 +15,7 @@ VARIABLES
   home,       \* the page each download was started from
   old,        \* downloads that were in Transfers before Maglev opened
   engine,     \* what each download does now, in the engine
+  hidden,     \* removed in Transfers, while Undo can still bring it back; the engine keeps it until then
   rows,       \* what the app last heard about each download
   front,      \* the page in front: 1, 2, or 0 for a blank tab with no button
   failed,     \* remembered: failures not shown in an opened list yet
@@ -22,7 +24,7 @@ VARIABLES
   owed,       \* only for the rules: failures of this run you have not opened the list on
   fresh       \* only for the rules: downloads that finished in this run a moment ago
 
-vars == <<home, old, engine, rows, front, failed, ticked, opened, owed, fresh>>
+vars == <<home, old, engine, hidden, rows, front, failed, ticked, opened, owed, fresh>>
 
 Pages == {1, 2}
 States == {"none", "running", "stopped", "broken", "done", "gone"}
@@ -32,6 +34,7 @@ TypeOK ==
   /\ old \subseteq Downloads
   /\ engine \in [Downloads -> States]
   /\ rows \in [Downloads -> States]
+  /\ hidden \subseteq Downloads
   /\ front \in {0} \cup Pages
   /\ failed \subseteq Downloads /\ ticked \subseteq Downloads /\ opened \subseteq Downloads
   /\ owed \subseteq Downloads /\ fresh \subseteq Downloads
@@ -43,6 +46,7 @@ Init ==
   /\ engine \in [Downloads -> {"none", "running", "stopped", "broken", "done"}]
   /\ \A d \in Downloads : (engine[d] = "none") <=> (d \notin old)
   /\ rows = [d \in Downloads |-> "none"]
+  /\ hidden = {}
   /\ front = 1
   /\ failed = {} /\ ticked = {} /\ opened = {} /\ owed = {} /\ fresh = {}
 
@@ -54,6 +58,7 @@ Moves(d, from, to) ==
   /\ engine' = [engine EXCEPT ![d] = to]
   /\ owed' = IF to = "broken" THEN owed \cup {d} ELSE owed \ {d}
   /\ fresh' = IF to = "done" THEN fresh \cup {d} ELSE fresh \ {d}
+  /\ hidden' = IF to = "gone" THEN hidden \ {d} ELSE hidden
   /\ UNCHANGED <<home, old, rows, front, failed, ticked, opened>>
 
 \* You start it from the page in front.
@@ -62,27 +67,41 @@ YouPause(d) == Moves(d, "running", "stopped")
 YouResume(d) == Moves(d, "stopped", "running")
 \* Try again, or Download again on a finished one.
 YouRunAgain(d) == Moves(d, "broken", "running") \/ Moves(d, "done", "running")
-\* A new try runs long enough for the app to hear of it before it ends the same way.
-Breaks(d) == rows[d] # "broken" /\ Moves(d, "running", "broken")
-Finishes(d) == rows[d] # "done" /\ Moves(d, "running", "done")
-YouRemove(d) == engine[d] \notin {"none", "gone"} /\ Moves(d, engine[d], "gone")
+\* A new try runs long enough for the app to hear of it before it ends the same way. That holds while a browser screen
+\* is there and Maglev is in front. "notListening" is what happens otherwise.
+Breaks(d) == (rows[d] # "broken" \/ DESIGN = "notListening") /\ Moves(d, "running", "broken")
+Finishes(d) == (rows[d] # "done" \/ DESIGN = "notListening") /\ Moves(d, "running", "done")
+
+\* Remove in Transfers takes the row away. The engine drops the download once Undo is gone.
+YouRemove(d) ==
+  /\ rows[d] \notin {"none", "gone"} /\ engine[d] # "gone" /\ d \notin hidden
+  /\ hidden' = hidden \cup {d}
+  /\ UNCHANGED <<home, old, engine, rows, front, failed, ticked, opened, owed, fresh>>
+YouUndo(d) ==
+  /\ d \in hidden
+  /\ hidden' = hidden \ {d}
+  /\ UNCHANGED <<home, old, engine, rows, front, failed, ticked, opened, owed, fresh>>
+RemovalEnds(d) == d \in hidden /\ Moves(d, engine[d], "gone")
 
 \* ---- the app ----
+
+\* What the app hears of each download. One hidden for Undo is still heard as it is; it is only left out of the sign.
+Told == [d \in Downloads |-> IF DESIGN = "undoIsNew" /\ d \in hidden THEN "gone" ELSE engine[d]]
 
 \* Downloads now in this state whose mark is up: it was up already, or they came to the state in this run.
 Marked(marks, state) ==
   {d \in Downloads :
-    /\ engine[d] = state
+    /\ Told[d] = state
     /\ \/ (rows[d] = state /\ d \in marks)
        \/ (rows[d] # state /\ (rows[d] # "none" \/ d \notin old \/ DESIGN = "marksOld"))}
 
-\* The list of downloads arrives, whatever is on screen.
+\* The list of downloads arrives, whatever page or tab is on screen.
 AppHears ==
-  /\ rows # engine
-  /\ rows' = engine
+  /\ rows # Told
+  /\ rows' = Told
   /\ failed' = Marked(failed, "broken") \ (IF DESIGN = "openedForGood" THEN opened ELSE {})
   /\ ticked' = Marked(ticked, "done")
-  /\ UNCHANGED <<home, old, engine, front, opened, owed, fresh>>
+  /\ UNCHANGED <<home, old, engine, hidden, front, opened, owed, fresh>>
 
 \* The list of the page in front opens, from the button, the menu or a notice.
 YouOpenList ==
@@ -92,24 +111,25 @@ YouOpenList ==
      IN /\ failed' = failed \ here
         /\ opened' = opened \cup (failed \cap here)
         /\ owed' = owed \ (failed \cap mine)
-  /\ UNCHANGED <<home, old, engine, rows, front, ticked, fresh>>
+  /\ UNCHANGED <<home, old, engine, hidden, rows, front, ticked, fresh>>
 
 \* A link, Back, another tab or a blank tab.
 YouChangePage(p) ==
   /\ p # front
   /\ front' = p
   /\ failed' = IF DESIGN = "pageForgets" THEN {} ELSE failed
-  /\ UNCHANGED <<home, old, engine, rows, ticked, opened, owed, fresh>>
+  /\ UNCHANGED <<home, old, engine, hidden, rows, ticked, opened, owed, fresh>>
 
 CheckTimesOut(d) ==
   /\ d \in ticked
   /\ ticked' = ticked \ {d}
   /\ fresh' = fresh \ {d}
-  /\ UNCHANGED <<home, old, engine, rows, front, failed, opened, owed>>
+  /\ UNCHANGED <<home, old, engine, hidden, rows, front, failed, opened, owed>>
 
 Next ==
   \/ \E d \in Downloads :
-       \/ YouStart(d) \/ YouPause(d) \/ YouResume(d) \/ YouRunAgain(d) \/ YouRemove(d)
+       \/ YouStart(d) \/ YouPause(d) \/ YouResume(d) \/ YouRunAgain(d)
+       \/ YouRemove(d) \/ YouUndo(d) \/ RemovalEnds(d)
        \/ Breaks(d) \/ Finishes(d) \/ CheckTimesOut(d)
   \/ AppHears
   \/ YouOpenList
@@ -119,7 +139,7 @@ Spec == Init /\ [][Next]_vars /\ \A d \in Downloads : WF_vars(CheckTimesOut(d))
 
 \* ---- the sign ----
 
-Mine == {d \in Downloads : home[d] = front}
+Mine == {d \in Downloads : home[d] = front /\ d \notin hidden}
 Says(state) == \E d \in Mine : rows[d] = state
 Warns == IF DESIGN = "stateOnly" THEN Says("broken") ELSE Mine \cap failed # {}
 
@@ -133,7 +153,7 @@ Sign ==
 \* ---- the rules ----
 
 \* The app has heard everything there is to hear.
-Heard == rows = engine
+Heard == rows = Told
 
 \* A failure you have not opened the list on shows whenever its page is in front.
 FailureStays == Heard /\ Mine \cap owed # {} => Sign = "failed"
