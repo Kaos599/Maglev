@@ -2,7 +2,7 @@
 import type { DownloadOptions, FoundItem } from 'maglev-engine';
 import { batchMark } from '../../utils/browser/batchJournal';
 import { queueNaming } from './foundBatch';
-import { noteStarted } from './foundButtonMarks';
+import { noteStarted, type Visit } from './foundButtonMarks';
 import { startFound, type StartDeps } from './startFound';
 
 /** What a batch was started with. It does not change while the batch is being added. */
@@ -17,6 +17,8 @@ export interface BatchPlan {
   stats?: DownloadOptions['stats'];
   /** Started from a private tab: no file carries its page, also once private browsing was turned off. */
   private?: boolean;
+  /** The private session it was started in (`visitOf`). Missing for a normal tab. */
+  visit?: Visit;
   /** Set by the journal (batchJournal.ts): the engine keeps it with each file. Missing for a private tab. */
   mark?: string;
 }
@@ -31,6 +33,6 @@ export async function startBatchFile(deps: StartDeps, plan: BatchPlan, item: Fou
     naming.suggest,
     naming.ifSlow,
   );
-  if (res.ok) noteStarted(res.id, pageUrl);
+  if (res.ok) noteStarted(res.id, pageUrl, plan.private ? (plan.visit ?? 0) : null);
   return res;
 }

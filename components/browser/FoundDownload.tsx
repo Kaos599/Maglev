@@ -21,7 +21,7 @@ import { SaveToCard } from '../add/SaveToCard';
 import { useSaveTo } from '../add/useSaveTo';
 import { saveOptions } from '../../utils/saveChoice';
 import { pageUrlOption } from './pageUrlOption';
-import { noteStarted } from './foundButtonMarks';
+import { noteStarted, visitOf } from './foundButtonMarks';
 import { getBrowserPrefs } from '../../utils/prefs/browser';
 import { browserTag, statsOption } from '../../utils/stats/tag';
 import { foundMediaType, playlistKind, preferredFoundFileName } from './defaultName';
@@ -37,6 +37,8 @@ export interface DownloadTarget {
   size: number | null;
   /** The page it came from. */
   pageUrl: string;
+  /** The page in front, when `pageUrl` can be another one (a player's frame). The Found button follows the download there. */
+  foundOn?: string;
   /** The title of the page, set only when the file is that page's own resource. Names the file when its own name is a placeholder. */
   pageTitle?: string;
   /** The type the page reported for the file, used to give a title an extension. */
@@ -279,6 +281,7 @@ export function FoundDownloadSheet({
     startedRef.current = true;
     // A closed or re-probed sheet bumps the token and resets the ref itself, so a stale start must leave both alone.
     const mine = token.current;
+    const visit = visitOf(getBrowserPrefs().privateBrowsing);
     setQueuedAdd(queued);
     setPhase('adding');
     setMessage(null);
@@ -296,7 +299,7 @@ export function FoundDownloadSheet({
         ...saveOptions(save.target),
         ...(queued ? { paused: true, queued: true } : {}),
       });
-      if (res.ok) noteStarted(res.id, t.pageUrl);
+      if (res.ok) noteStarted(res.id, t.foundOn || t.pageUrl, visit);
       if (mine !== token.current) return;
       if (res.ok) {
         haptic('commit');

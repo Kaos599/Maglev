@@ -3,7 +3,8 @@
  * opened the list on, which checks are still up, and the page each download was started from. In memory only.
  */
 import type { DownloadSnapshot } from 'maglev-engine';
-import { endChecks, foundPageKey, hearDownloads, newMarks, nextCheckEnd, openFound, type FoundMarks, type FoundRowPhase } from '../../utils/browser/foundButton';
+import { endChecks, foundPageKey, foundPhase, hearDownloads, newMarks, nextCheckEnd, openFound, type FoundMarks } from '../../utils/browser/foundButton';
+import { getBrowserPrefs } from '../../utils/prefs/browser';
 
 let marks = newMarks(Date.now());
 /**
@@ -13,6 +14,8 @@ let marks = newMarks(Date.now());
 const startedFrom = new Map<string, string>();
 /** Download id to the page the engine saved, as last heard. */
 let savedPages: ReadonlyMap<string, string | null> = new Map();
+/** Counts the private sessions, so a download still being added when one ends is not noted in the next. */
+let privateSession = 1;
 let version = 0;
 let timer: ReturnType<typeof setTimeout> | null = null;
 const listeners = new Set<() => void>();
@@ -41,36 +44,45 @@ export function subscribeFoundMarks(fn: () => void): () => void {
   };
 }
 
-/** The downloads as they are now. */
-export function hear(rows: readonly FoundRowPhase[]): void {
-  savedPages = new Map(rows.map((r) => [r.id, r.page]));
+/** The downloads as they are now, with those hidden while their removal can be undone. */
+export function hear(downloads: readonly DownloadSnapshot[]): void {
+  const pages = new Map(downloads.map((d) => [d.id, foundPageKey(d.pageUrl)]));
+  const moved = downloads.some((d) => savedPages.get(d.id) !== pages.get(d.id));
+  savedPages = pages;
   const before = marks;
-  const next = hearDownloads(before, rows, Date.now());
+  const next = hearDownloads(before, downloads.map((d) => ({ id: d.id, phase: foundPhase(d), addedAt: d.addedAt })), Date.now());
   if (next !== before) for (const id of before.phases.keys()) if (!next.phases.has(id)) startedFrom.delete(id);
-  keep(next);
+  if (next === before && moved) changed();
+  else keep(next);
 }
 
-/** A download was started from a file of this page. */
-export function noteStarted(id: string, pageUrl: string | null | undefined): void {
+/** The private session a download is started in: null for a normal tab, 0 for one that is over. */
+export type Visit = number | null;
+
+/** Taken when the start begins: adding can take longer than the private session lasts. */
+export const visitOf = (isPrivate: boolean): Visit => (isPrivate ? (getBrowserPrefs().privateBrowsing ? privateSession : 0) : null);
+
+/** A download was started from a file of this page. Not kept once the private session it was started in is over. */
+export function noteStarted(id: string, pageUrl: string | null | undefined, visit: Visit): void {
   const page = foundPageKey(pageUrl);
-  if (!page) return;
+  if (!page || (visit !== null && visit !== privateSession)) return;
   startedFrom.set(id, page);
   changed();
 }
 
 /** The private session ended: no page is remembered. A download keeps the page the engine saved for it, if any. */
 export function forgetStartedPages(): void {
+  privateSession++;
   if (startedFrom.size === 0) return;
   startedFrom.clear();
   changed();
 }
 
 /** Was this download started from the page (a `foundPageKey`)? */
-export const isFromPage = (d: Pick<DownloadSnapshot, 'id' | 'pageUrl'>, page: string): boolean =>
-  startedFrom.get(d.id) === page || (!!d.pageUrl && foundPageKey(d.pageUrl) === page);
+export const isFromPage = (id: string, page: string): boolean => startedFrom.get(id) === page || savedPages.get(id) === page;
 
 /** The list of this page was opened, with these downloads on it. */
 export function foundListOpened(pageUrl: string | null | undefined): void {
   const page = foundPageKey(pageUrl);
-  if (page) keep(openFound(marks, (id) => savedPages.get(id) === page || startedFrom.get(id) === page));
+  if (page) keep(openFound(marks, (id) => isFromPage(id, page)));
 }

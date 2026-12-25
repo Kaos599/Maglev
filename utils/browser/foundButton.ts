@@ -63,12 +63,27 @@ export interface FoundRowPhase {
   phase: FoundPhase;
   /** Unix seconds. */
   addedAt: number;
-  /** The page the engine saved for it (a `foundPageKey`), or null. */
-  page: string | null;
 }
 
-/** The downloads as they are now. Returns the same object when nothing the button remembers has changed. */
-export function hearDownloads(m: FoundMarks, downloads: readonly Omit<FoundRowPhase, 'page'>[], now: number): FoundMarks {
+type HeardInput = PhaseInput & Pick<DownloadSnapshot, 'id' | 'addedAt' | 'pageUrl'>;
+
+/** Whether two lists tell the button the same. It runs on every tick, so it builds nothing and skips rows that are the same object. */
+export function sameDownloads(a: readonly HeardInput[], b: readonly HeardInput[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i];
+    const y = b[i];
+    if (x !== y && (x.id !== y.id || x.addedAt !== y.addedAt || x.pageUrl !== y.pageUrl || foundPhase(x) !== foundPhase(y))) return false;
+  }
+  return true;
+}
+
+/**
+ * The downloads as they are now, also those hidden while their removal can be undone: one that went and came back would
+ * read as news. Returns the same object when nothing the button remembers has changed.
+ */
+export function hearDownloads(m: FoundMarks, downloads: readonly FoundRowPhase[], now: number): FoundMarks {
   const phases = new Map<string, FoundPhase>();
   const failed = new Set<string>();
   const finished = new Map<string, number>();

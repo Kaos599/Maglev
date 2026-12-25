@@ -51,6 +51,10 @@ async function foundButton(dl) {
   check('one that ended before its first tick still counts', b.foundCounts(fast, m).finished === 1 && b.foundCounts(fast, m).failed === 1);
   check('the same list again changes nothing', b.hearDownloads(m, rows(fast), at + 1000) === m);
   m = b.openFound(m, () => true);
+  const busy = [d('a', 'downloading', { downloaded: 1, pageUrl: 'https://site.test/a' }), d('b', 'paused')];
+  const with0 = (over) => [{ ...busy[0], ...over }, busy[1]];
+  check('a tick that only moves bytes is no news', b.sameDownloads(busy, busy) && b.sameDownloads(busy, with0({ downloaded: 9, state: 'verifying' })));
+  check('another phase, page, download or number of downloads is', [with0({ state: 'paused' }), with0({ pageUrl: null }), with0({ id: 'c' }), busy.slice(1), []].every((l) => !b.sameDownloads(busy, l)));
   check('opening the list ends the warning', sign(m, fast) === 'finished');
   check('the check goes after a few seconds', b.nextCheckEnd(m) === at + b.FINISHED_MS && sign(b.endChecks(m, b.nextCheckEnd(m)), fast) === 'found' && b.FINISHED_MS >= 2000 && b.FINISHED_MS <= 6000);
   const again = (state) => fast.map((x) => (x.id === 'b' ? { ...x, state } : x));
@@ -69,38 +73,45 @@ async function foundButton(dl) {
   console.log('found button: every path of the model, over the real functions');
   const walked = walk(b);
   check(`the four rules hold in all ${walked.states} states`, walked.broken === null && walked.states > 1000, walked.broken);
+  const rejected = walk(b, true);
+  check('the walk finds what Undo brought back when the button did not hear hidden downloads', rejected.broken !== null);
 }
 
-/** specs/found-button/FoundButton.tla with two downloads: the engine is the model's, the button is the app's own code. */
-function walk(b) {
+/**
+ * specs/found-button/FoundButton.tla with two downloads: the engine is the model's, the button is the app's own code.
+ * `undoIsNew` is the rejected design of UndoIsNew.cfg: a download hidden for Undo is not in the list the button hears.
+ */
+function walk(b, undoIsNew = false) {
   const STATE = { running: 'downloading', stopped: 'paused', broken: 'error', done: 'finished' };
   const ids = ['a', 'b'];
   const flip = (list, id, on) => (on ? [...new Set([...list, id])].sort() : list.filter((x) => x !== id));
   const seen = new Set();
   const queue = [];
   const push = (s) => {
-    const key = JSON.stringify([s.home, s.old, s.engine, s.rows, s.front, s.owed, s.fresh, [...s.m.failed].sort(), [...s.m.finished.keys()].sort()]);
+    const key = JSON.stringify([s.home, s.old, s.engine, s.hidden, s.rows, s.front, s.owed, s.fresh, [...s.m.failed].sort(), [...s.m.finished.keys()].sort()]);
     if (!seen.has(key)) { seen.add(key); queue.push(s); }
   };
   const snap = (s, from) => ids.filter((id) => STATE[from[id]]).map((id) => ({ id, state: STATE[from[id]], addedAt: s.old.includes(id) ? 1 : 2000, size: null, downloaded: 0 }));
   const kinds = ['none', 'running', 'stopped', 'broken', 'done'];
   for (const home of [{ a: 1, b: 1 }, { a: 1, b: 2 }])
     for (const ea of kinds) for (const eb of kinds)
-      push({ home, old: ids.filter((id) => (id === 'a' ? ea : eb) !== 'none'), engine: { a: ea, b: eb }, rows: { a: 'none', b: 'none' }, front: 1, owed: [], fresh: [], m: b.newMarks(1000 * 1000) });
+      push({ home, old: ids.filter((id) => (id === 'a' ? ea : eb) !== 'none'), engine: { a: ea, b: eb }, hidden: [], rows: { a: 'none', b: 'none' }, front: 1, owed: [], fresh: [], m: b.newMarks(1000 * 1000) });
   for (let at = 0; at < queue.length; at++) {
     const s = queue[at];
     const mine = (id) => s.home[id] === s.front;
-    const heard = ids.every((id) => s.rows[id] === s.engine[id]);
-    const sign = b.foundSign(b.foundCounts(snap(s, s.rows).filter((x) => mine(x.id)), s.m), 1);
-    const owed = s.owed.some(mine);
+    const shown = (id) => mine(id) && !s.hidden.includes(id);
+    const told = Object.fromEntries(ids.map((id) => [id, undoIsNew && s.hidden.includes(id) ? 'gone' : s.engine[id]]));
+    const heard = ids.every((id) => s.rows[id] === told[id]);
+    const sign = b.foundSign(b.foundCounts(snap(s, s.rows).filter((x) => shown(x.id)), s.m), 1);
+    const owed = s.owed.some(shown);
     const say = (rule) => ({ states: seen.size, broken: `${rule}: ${JSON.stringify({ ...s, m: [...s.m.failed] })}` });
     if (heard && owed && sign !== 'failed') return say('FailureStays');
     if (heard && sign === 'failed' && !owed) return say('WarningIsNews');
-    if (heard && sign === 'finished' && !s.fresh.some(mine)) return say('CheckIsNews');
+    if (heard && sign === 'finished' && !s.fresh.some(shown)) return say('CheckIsNews');
     if (s.m.finished.size > 0 && b.endChecks(s.m, b.nextCheckEnd(s.m)).finished.size >= s.m.finished.size) return say('CheckEnds');
     const move = (id, from, to) => {
       if (s.engine[id] !== from || (s.old.includes(id) && s.rows[id] === 'none')) return;
-      push({ ...s, engine: { ...s.engine, [id]: to }, owed: flip(s.owed, id, to === 'broken'), fresh: flip(s.fresh, id, to === 'done') });
+      push({ ...s, engine: { ...s.engine, [id]: to }, hidden: to === 'gone' ? flip(s.hidden, id, false) : s.hidden, owed: flip(s.owed, id, to === 'broken'), fresh: flip(s.fresh, id, to === 'done') });
     };
     for (const id of ids) {
       if (mine(id)) move(id, 'none', 'running');
@@ -110,14 +121,17 @@ function walk(b) {
       move(id, 'done', 'running');
       if (s.rows[id] !== 'broken') move(id, 'running', 'broken');
       if (s.rows[id] !== 'done') move(id, 'running', 'done');
-      if (!['none', 'gone'].includes(s.engine[id])) move(id, s.engine[id], 'gone');
+      if (s.hidden.includes(id)) {
+        push({ ...s, hidden: flip(s.hidden, id, false) });
+        move(id, s.engine[id], 'gone');
+      } else if (!['none', 'gone'].includes(s.rows[id]) && s.engine[id] !== 'gone') push({ ...s, hidden: flip(s.hidden, id, true) });
       if (s.m.finished.has(id)) {
         const finished = new Map(s.m.finished);
         finished.delete(id);
         push({ ...s, m: { ...s.m, finished }, fresh: flip(s.fresh, id, false) });
       }
     }
-    if (!heard) push({ ...s, rows: { ...s.engine }, m: b.hearDownloads(s.m, snap(s, s.engine).map((x) => ({ id: x.id, phase: b.foundPhase(x), addedAt: x.addedAt })), 1000 * 1000) });
+    if (!heard) push({ ...s, rows: told, m: b.hearDownloads(s.m, snap(s, told).map((x) => ({ id: x.id, phase: b.foundPhase(x), addedAt: x.addedAt })), 1000 * 1000) });
     if (s.front !== 0) push({ ...s, m: b.openFound(s.m, mine), owed: s.owed.filter((id) => !(mine(id) && s.m.failed.has(id))) });
     for (const p of [0, 1, 2]) if (p !== s.front) push({ ...s, front: p });
   }
@@ -159,7 +173,31 @@ async function main() {
   check('the button hears of a change, never of a plain tick, and the screen of neither', /useEngineFact\(/.test(button) && !/useEngineTelemetry|useMaglevEngine/.test(button) && !/useFoundCounts|useFoundPercent|useEngineFact/.test(scr));
   check('the percent is read by the line alone, so a new one draws nothing else', (button.match(/useFoundPercent\(pageUrl\)/g) || []).length === 1 && /function ProgressLine\([^\n]*\n(?:(?!\nfunction )[\s\S])*?useFoundPercent\(pageUrl\)/.test(read('components/browser/FilesButton.tsx')));
   check('downloads are watched on a blank tab too, and any way of opening the list counts as opened', /\n      <FoundWatcher pageUrl=\{page\?\.url\} listOpen=\{trayOpen\} \/>/.test(scr) && /if \(listOpen\) foundListOpened\(pageUrl\)/.test(button));
-  check('every way of starting a file of the page notes the page, private tabs too', ['FoundDownload.tsx', 'StreamSheet.tsx', 'startBatch.ts'].every((n) => /if \(res\.ok\) noteStarted\(res\.id, /.test(read('components/browser/' + n))));
+  check('a download hidden while Undo is up is still heard, so Undo does not bring it back as a new one', /sameDownloads\(heard, allDownloads\)/.test(button) && /telemetryValue = useMemo<EngineTelemetryValue>\(\(\) => \(\{ telemetry, downloads, allDownloads, /.test(read('context/EngineContext.tsx')));
+  {
+    // Every call that adds a download, in every screen and component. The next thing done with a good answer is the note.
+    const files = ['app', 'components'].flatMap((dir) => fs.readdirSync(path.join(root, dir), { recursive: true }).map((f) => `${dir}/${f}`)).filter((f) => /\.tsx?$/.test(f));
+    // Not started from a file of the page, or left out on purpose (README of the model).
+    const LEFT_OUT = {
+      'app/add-torrent.tsx': 'a .torrent saved as a file: torrents are not followed',
+      'components/browser/startFound.ts': 'gives the answer to startBatch.ts, which notes it',
+      'components/browser/UnfinishedBatch.tsx': 'startBatch.ts notes it',
+      'app/browser.tsx': 'startBatch.ts notes it',
+    };
+    const START = /await (?:deps\.)?(?:startDownload|startVideoSiteStream|startFound|startBatchFile)\(/g;
+    const NOTE = /if \(res\.ok\) (?:\{\s*)?(?:noteStarted|noteAdded)\(res\.id/g;
+    const seen = files.map((f) => [f, read(f)]).filter(([, src]) => src.search(START) >= 0);
+    // The two arms of one `stream ? … : …` are one start.
+    const starts = (src) => src.replace(/\? await startVideoSiteStream\(/g, '? (').match(START)?.length ?? 0;
+    const silent = seen.filter(([f, src]) => !(f in LEFT_OUT) && (src.match(NOTE) || []).length !== starts(src)).map(([f]) => f);
+    check('every way of starting a file of the page notes the page, private tabs too', silent.length === 0 && Object.keys(LEFT_OUT).every((f) => seen.some(([s]) => s === f)) && seen.length >= 8, silent.join(', ') || String(seen.length));
+    const add = read('app/add-download.tsx');
+    const options = read('app/download-options.tsx');
+    check('a video handed to Add a link or Download options brings the page in front along, from every place that does it',
+      (scr.match(/pathname: '\/add-download', params: \{ url: \w+, foundOn: page\?\.url/g) || []).length === (scr.match(/pathname: '\/add-download'/g) || []).length
+      && (add.match(/pathname: '\/download-options'/g) || []).length === (add.match(/\.\.\.foundOnParam\(handed\.current, input\)/g) || []).length
+      && /onAdded=\{noteAdded\}/.test(add) && /foundOn=\{/.test(options));
+  }
   check('the pages of private downloads are forgotten with the private session', (scr.match(/clearFoundSizes\(\);\s*forgetStartedPages\(\);/g) || []).length === 2);
   check('the text beside the button is gone', !fs.existsSync(path.join(root, 'components/browser/ActiveDownloadChip.tsx')) && !/ActiveDownloadChip/.test(scr));
   check('the tray shows the tag', /foundTray\.inTransfers/.test(tray));

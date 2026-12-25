@@ -35,7 +35,7 @@ import { addressCopy, banners, browserTabs, empty, findCopy, foundTray, historyC
 import { PixelIcon } from '../components/PixelIcon';
 import { Banner, Button, ButtonPair, Dialog, EmptyBlock, IconActionRow, IconButton, ListRow, PressableScale, ProgressBar, Sheet, TextField, type TextFieldRef, Toggle } from '../components/ui';
 import { FoundWatcher } from '../components/browser/FoundWatcher';
-import { forgetStartedPages } from '../components/browser/foundButtonMarks';
+import { forgetStartedPages, visitOf } from '../components/browser/foundButtonMarks';
 import { FoundTray } from '../components/browser/FoundTray';
 import { FilesButton, announceFound, useFoundButtonHeight } from '../components/browser/FilesButton';
 import { PageSlot, TabWebView, type PageSlotName, type TabHandlers } from '../components/browser/TabWebView';
@@ -1191,6 +1191,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         size: e.size,
         mime: e.mime,
         pageUrl: e.referer || d.page?.url || '',
+        foundOn: d.page?.url,
         ...(e.noReferer ? { noReferer: true } : {}),
         // The page's title names the file only when the page is the file itself, not a page that links to it.
         // With "Name found files after the page" on, a file that page's own request started may be named after it; with
@@ -1426,7 +1427,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         page: { url: page?.url, title: page?.title, userAgent: page?.userAgent ?? '' },
         nameFilesAfterPage: getBrowserPrefs().nameFilesAfterPage,
         ...statsOption(browserTag(isPrivate)),
-        ...(isPrivate ? { private: true } : {}),
+        ...(isPrivate ? { private: true, visit: visitOf(true) } : {}),
       };
       const deps = { headersFor: downloadHeaders, probeUrl, startDownload };
       // The ticks were kept while the batch sheet was open; Start ends them.
@@ -1518,7 +1519,8 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     if (item.kind === 'video' && sitePage) {
       const privacy = privateParam();
       const pick = privacy.private ? {} : videoPick({ ...earlyVisit, url: sitePage }, randomUUID);
-      router.push({ pathname: '/add-download', params: { url: sitePage, ...privacy, ...pick } });
+      // The video can belong to another site's page (a player in a blog): `foundOn` lets this page's button follow it.
+      router.push({ pathname: '/add-download', params: { url: sitePage, foundOn: page?.url ?? '', ...privacy, ...pick } });
       return;
     }
     openTarget({
@@ -2119,7 +2121,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
           Share.share({ message: u }).catch(() => {});
         }}
         onShowFound={() => setTrayOpen(true)}
-        onDownloadPage={(u) => router.push({ pathname: '/add-download', params: { url: u, ...privateParam() } })}
+        onDownloadPage={(u) => router.push({ pathname: '/add-download', params: { url: u, foundOn: page?.url ?? '', ...privateParam() } })}
         onLinkOptions={(href) => afterSheetCloses(() => setLinkTarget({ kind: 'link', url: href, imageUrl: null, text: null }))}
       />
       <PopupCard prompt={prompt} onAllowOnce={popupOpen} onBlock={popupBlock} onAlwaysAllow={popupAlways} onDismiss={popupDismiss} />

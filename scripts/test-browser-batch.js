@@ -520,7 +520,7 @@ async function main() {
       const deps = {
         useCallback: (f) => f, page: null, downloadHeaders: null, probeUrl: null, startDownload: null, getBrowserPrefs: () => ({ privateBrowsing: privateOn }), sanitizeFileName: clean,
         ...batchDeps, batchJournal: createBatchJournal(store), say: (n) => { notice = n; }, startBatchFile: async (_d, plan) => { plans.push(plan.private); privateOn = false; return { ok: false, code: 'NETWORK' }; },
-        statsOption: (tag) => ({ stats: tag }), browserTag: (on) => { tags.push(on); return {}; }, haptic() {}, notices: copy.notices, tabData: new Map(), activeId: 't', patch() {}, noteRefused: b.noteRefused,
+        statsOption: (tag) => ({ stats: tag }), browserTag: (on) => { tags.push(on); return {}; }, visitOf: () => 1, haptic() {}, notices: copy.notices, tabData: new Map(), activeId: 't', patch() {}, noteRefused: b.noteRefused,
         allowDeviceText: () => '', ALLOW_DEVICE_LABEL: 'Allow', screenUp: { current: true }, setRetryNames() {}, setRetryAllowed() {}, setBatchItems() {},
       };
       const run = new Function(...Object.keys(deps), transpileModule(body, { compilerOptions: { target: ScriptTarget.ES2022 } }).outputText + '\nreturn runBatchFor;')(...Object.values(deps));

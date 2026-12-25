@@ -9,7 +9,7 @@ function usePageFact<T extends string | number>(pageUrl: string, pick: (mine: En
   const page = foundPageKey(pageUrl);
   return useEngineFact(
     useCallback(
-      ({ downloads }: EngineTelemetryValue) => pick(page ? downloads.filter((d) => isFromPage(d, page)) : []),
+      ({ downloads }: EngineTelemetryValue) => pick(page ? downloads.filter((d) => isFromPage(d.id, page)) : []),
       // `version`: what is remembered changed, so the same downloads can have another answer.
       // eslint-disable-next-line react-hooks/exhaustive-deps
       [page, pick, version],
