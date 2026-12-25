@@ -5,6 +5,7 @@
 CONSTANTS
   OwnPrompt,         \* TRUE: Maglev asks for the fingerprint or screen lock itself before it opens anything
   SessionShows,      \* TRUE: the 5 minutes for filling also open the entry page
+  SessionElsewhere,  \* TRUE: the 5 minutes for filling also fill in on another address than the saved one
   NewKeyAfterLoss    \* TRUE: a save after the key was lost makes a new key
 
 VARIABLES
@@ -15,7 +16,7 @@ VARIABLES
   fresh,     \* the person proved who they are in the last 5 minutes, so Android lets the key work.
              \* Unlocking the phone counts for Android
   session,   \* Maglev's own 5 minutes for filling
-  shown,     \* who last saw the password on the entry page: "nobody", "owner" or "other"
+  shown,     \* who last got to read the password: "nobody", "owner" or "other"
   filled,    \* the last fill: "no", "asked" (after Maglev's prompt) or "unasked"
   deadSave   \* a save went to a key that can't open it any more
 
@@ -97,6 +98,14 @@ Show ==
   /\ shown' = holder
   /\ UNCHANGED <<lock, key, kept, holder, fresh, session, filled, deadSave>>
 
+\* After the question with both addresses. The page there may belong to whoever holds the phone, and a page can read what
+\* is filled in: that is as good as Show.
+FillElsewhere ==
+  /\ kept = "live"
+  /\ IF OwnPrompt THEN holder = "owner" \/ (SessionElsewhere /\ session) ELSE fresh
+  /\ shown' = holder
+  /\ UNCHANGED <<lock, key, kept, holder, fresh, session, filled, deadSave>>
+
 FiveMinutes ==
   /\ fresh \/ session
   /\ fresh' = FALSE
@@ -110,11 +119,11 @@ CloseMaglev ==
 
 Next ==
   \/ SetLock \/ RemoveLock \/ UnlockPhone \/ Save \/ ChangeHands
-  \/ AskToFill \/ Fill \/ Show \/ FiveMinutes \/ CloseMaglev
+  \/ AskToFill \/ Fill \/ FillElsewhere \/ Show \/ FiveMinutes \/ CloseMaglev
 
 Spec == Init /\ [][Next]_vars
 
-\* Nobody but the owner sees, copies, changes, deletes or exports a password.
+\* Nobody but the owner sees, copies, changes, deletes or exports a password, or puts it in a page of another address.
 ShowAsks == shown # "other"
 \* Nothing is filled before Maglev itself asked. Unlocking the phone is not enough.
 FillAsks == filled # "unasked"
