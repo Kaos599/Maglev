@@ -8461,7 +8461,8 @@ class HalfPeers:
                     at = index * self.PIECE + begin
                     self.got += len(data) - 8
                     self.bad += self.body[at:at + len(data) - 8] != data[8:]
-                if open_to_us and not asked and len(have) == self.pieces:
+                # The phone only tells of pieces this peer lacks, so the ones it already has are never heard of.
+                if open_to_us and not asked and have.issuperset(wanted):
                     asked = True
                     for i in wanted:
                         send(6, struct.pack('>III', i, 0, min(16 * KB, len(self.body) - i * self.PIECE)))
@@ -8473,25 +8474,35 @@ class HalfPeers:
 
 @contextlib.contextmanager
 def watched_space(p, size, where='/data'):
-    """Measures free space once a second. The answer's 'peak' is the most that was used at once, in parts of size."""
-    def free():
-        said = p.sh('stat -f -c "%a %S" ' + where).split()
-        return int(said[0]) * int(said[1]) if len(said) == 2 and said[0].isdigit() else None
-    out, done = {'low': None, 'before': free()}, threading.Event()
+    """Measures once a second what Maglev's own folders and everything a person can see on the phone take. The answer's
+    'peak' is the most that was used at once, in parts of size. 'disk' is the same for the whole disk: Android's own
+    updates count there, so it is for the notes."""
+    places = '/data/media/0 /data/user/0/{0} /data/user_de/0/{0}'.format(PKG)
 
     def look():
+        said = p.sh("su 0 sh -c 'du -skc %s 2>/dev/null | tail -1'; stat -f -c \"%%a %%S\" %s" % (places, where)).split()
+        numbers = [int(x) for x in said if x.isdigit()]
+        return (numbers[0] * 1024, numbers[-2] * numbers[-1]) if len(numbers) >= 3 else None
+    first = p.wait(look, 20, 'the size of the folders')
+    out, done = {'used': first[0], 'free': first[1], 'looks': 0}, threading.Event()
+
+    def watch():
         while not done.wait(1):
-            now = free()
-            if now is not None:
-                out['low'] = min(now, out['low'] or now)
-    t = threading.Thread(target=look, daemon=True)
+            now = look()
+            if now:
+                out.update(used=max(out['used'], now[0]), free=min(out['free'], now[1]), looks=out['looks'] + 1)
+    t = threading.Thread(target=watch, daemon=True)
     t.start()
     try:
         yield out
     finally:
         done.set()
         t.join(20)
-        out['peak'] = (out['before'] - (out['low'] or out['before'])) / size
+        out['peak'], out['disk'] = (out['used'] - first[0]) / size, (first[1] - out['free']) / size
+
+
+def space_said(space):
+    return 'peak %.2f copies in %d looks, %.2f on the whole disk with Android\'s own work' % (space['peak'], space['looks'], space['disk'])
 
 
 def one_copy(run):
@@ -8580,7 +8591,7 @@ def one_copy_torrent(run):
         p.ready()
         p.wait_row(torrent_whole, 240, 'whole torrent', name='one-copy.bin')
         time.sleep(10)
-    run.check(space['peak'] < 1.15, 'a torrent takes one copy of space', 'peak %.2f copies' % space['peak'])
+    run.check(space['looks'] > 5 and 0.9 < space['peak'] < 1.15, 'a torrent takes one copy of space', space_said(space))
     run.check(staged_kb(p) <= before + 1024, 'nothing is left in Maglev\'s own folder', '%s KB, before %s KB' % (staged_kb(p), before))
     whole_in(run, OWN, 'one-copy.bin', want, 'the torrent in the picked folder is whole')
     run.check(peers.sent < 1.25 * len(body), 'a kill does not start it over', '%d MB sent for 300 MB' % (peers.sent // MB))
@@ -8597,7 +8608,7 @@ def one_copy_link(run):
         p.add_link(run.server.url(f))
         p.wait_row(lambda d: d['state'] == 'finished', 180, 'finished ' + f.name, name=f.name)
         time.sleep(8)
-    run.check(space['peak'] < 1.15, 'a link takes one copy of space', 'peak %.2f copies' % space['peak'])
+    run.check(space['looks'] > 5 and 0.9 < space['peak'] < 1.15, 'a link takes one copy of space', space_said(space))
     whole_in(run, OWN, f.name, f.sha256(), 'the link in the picked folder is whole')
     run.check(staged_kb(p) <= before + 1024, 'the link left nothing in Maglev\'s own folder')
 
@@ -8644,14 +8655,10 @@ def one_copy_card(run):
         p.ready()
         card_folder(p)
         f, before = run.server.add('one-card.bin', 60 * MB, rate=6 * MB), staged_kb(p)
-        # The virtual card is itself a file on the phone, and grows with what is saved on it.
-        grown = lambda: int(p.sh('su 0 stat -c %b /data/misc/vold/virtual_disk').strip() or 0) * 512
-        card = grown()
         with watched_space(p, f.size) as phone_space:
             p.add_link(run.server.url(f))
             p.wait_row(lambda d: d['state'] == 'finished', 120, 'finished ' + f.name, name=f.name)
-        used = phone_space['peak'] - (grown() - card) / f.size
-        run.check(used < 0.3, 'a download to a card takes no room on the phone', 'peak %.2f copies, %.2f of them without the card\'s own file' % (phone_space['peak'], used))
+        run.check(phone_space['looks'] > 3 and phone_space['peak'] < 0.3, 'a download to a card takes no room on the phone', space_said(phone_space))
         run.check(staged_kb(p) <= before + 1024, 'nothing of it is in Maglev\'s own folder')
         whole_in(run, '/mnt/media_rw/%s/Lane' % uuid, f.name, f.sha256(), 'the file on the card is whole')
 
