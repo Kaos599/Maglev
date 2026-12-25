@@ -20,5 +20,7 @@ pub mod rules;
 pub mod share_link;
 pub mod sidecar;
 pub mod stream;
+#[cfg(test)]
+mod tls_tests;
 
 pub use driver::{AddedDownload, Downloads, ProbeResult};
