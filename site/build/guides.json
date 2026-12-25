@@ -7,7 +7,7 @@
       "title": "YouTube Downloader for Android (No Ads, 4K & MP3) | Maglev",
       "description": "Free, open source YouTube downloader APK for Android. Save videos up to 4K, Shorts, and Audio only (Opus, M4A, MP3) with pause and resume. No ads.",
       "h1": "YouTube downloader for Android",
-      "answer": "Maglev is a free, open source YouTube downloader for Android. Share or paste a YouTube video or Shorts link, and a card opens right away, over the app you were in. Tap Download, or pick from up to 8 qualities, Audio only as Opus, M4A or MP3. It downloads, with pause and resume, into Download/Maglev. No ads, no account needed.",
+      "answer": "Maglev is a free, open source YouTube downloader for Android. Share or paste a video or Shorts link to pick from up to 8 qualities or Audio only (Opus, M4A, MP3). Downloads pause, resume, and save straight to Download/Maglev with no ads and no account needed.",
       "stepsTitle": "How to download a YouTube video on Android",
       "steps": [
         [
@@ -37,7 +37,7 @@
       "limits": [
         "Live streams can't be saved.",
         "Protected video can't be saved. Maglev never gets around DRM.",
-        "Age-restricted and members-only videos need your account: sign in to YouTube in Maglev's browser, and Maglev uses it for that video.",
+        "Videos that require your account need a sign-in: sign in to YouTube in Maglev's browser, and Maglev uses your session for that video.",
         "Maglev is not on Google Play. Install it from GitHub, Obtainium or another source listed on the home page."
       ],
       "faq": [
@@ -201,10 +201,10 @@
     {
       "slug": "torrent-downloader-android",
       "short": "Torrents",
-      "title": "Torrent Downloader for Android (Free, No Ads) | Maglev",
-      "description": "Free, open source Android torrent client for magnet links and .torrent files. Pick files, search 40+ sources, set speed and VPN rules. No ads.",
+      "title": "Free Torrent & Magnet Link Downloader | Maglev",
+      "description": "Free, open source Android torrent & magnet link downloader. Watch videos while downloading, pick files, set Wi-Fi or VPN rules. No ads.",
       "h1": "Torrent downloader for Android",
-      "answer": "Maglev is a free, open source torrent downloader for Android. Open a magnet link or .torrent file, pick only the files you want, and download with pause, resume, speed limits, and Wi-Fi or VPN rules. Maglev also includes 40+ torrent search sources, RSS feeds, and saved search Watches, with no ads and no account.",
+      "answer": "Maglev is a free, open source torrent and magnet link downloader for Android. Open a magnet link or .torrent file, pick files, and watch video torrents while they download. Includes pause, resume, speed limits, Wi-Fi or VPN rules, 40+ search sources, RSS feeds, and Watches, with no ads or account.",
       "stepsTitle": "How to download a torrent on Android",
       "steps": [
         [
@@ -227,7 +227,7 @@
       "extra": {
         "heading": "Play while downloading and optional debrid",
         "body": [
-          "For video torrents, you can stream a file before the download finishes using an installed player on your phone such as VLC.",
+          "Video torrents stream over a local connection on your phone, so you can watch a file before the download finishes using an installed player such as VLC.",
           "If you already pay for TorBox, AllDebrid, Real-Debrid or Offcloud, you can connect your account in Settings so torrents download over a direct link without peer sharing."
         ]
       },
