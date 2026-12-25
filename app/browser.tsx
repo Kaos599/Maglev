@@ -1661,6 +1661,12 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   };
 
   const pageHost = page ? hostOf(page.url) : tab?.url ? hostOf(tab.url) : '';
+  // The page moved to another site while Site settings is open: that load follows the flipped switches, and so does the
+  // next one of the site it left, so the note about the page before says nothing any more.
+  useEffect(() => {
+    const noted = reloadAfterSiteSwitch.current;
+    if (noted?.id === activeId && noted.host !== pageHost) reloadAfterSiteSwitch.current = null;
+  }, [activeId, pageHost]);
   const idleText = page?.url || tab?.url ? pageHost : '';
   const allowedHere = isAllowedHost(prefs.allowAdsHosts, pageHost);
   const cookieSites = (id: string) => crossSiteHosts(id, getBrowserPrefs().privateBrowsing && !signInForTab(id), getBrowserPrefs().crossSiteAllowHosts);
