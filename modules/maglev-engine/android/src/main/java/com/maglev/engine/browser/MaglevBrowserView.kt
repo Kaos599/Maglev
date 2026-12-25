@@ -1,5 +1,6 @@
 package com.maglev.engine.browser
 
+import com.maglev.engine.EngineHost
 import com.maglev.engine.browser.filters.CosmeticBridge
 import com.maglev.engine.browser.filters.CosmeticScripts
 import com.maglev.engine.browser.filters.FilterStore
@@ -12,6 +13,9 @@ import com.maglev.engine.browser.passwords.Passwords
 import com.maglev.engine.browser.passwords.page.PasswordPage
 import com.maglev.engine.browser.passwords.page.PasswordPageLink
 import com.maglev.engine.browser.passwords.page.StorePageDesk
+import com.maglev.engine.browser.passwords.PasswordDesk
+import com.maglev.engine.browser.passwords.Secret
+import com.maglev.engine.passwordReply
 import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.Context
@@ -83,6 +87,10 @@ import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.viewevent.EventDispatcher
 import expo.modules.kotlin.views.ExpoView
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.io.InputStream
@@ -3067,7 +3075,10 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
 
     // region Clients
 
-    private data class PendingAuth(val id: Int, val url: String, val handler: HttpAuthHandler)
+    private class PendingAuth(val id: Int, val url: String, val realm: String?, val handler: HttpAuthHandler) {
+        /** An answer is on its way, perhaps behind Maglev's own unlock. */
+        @Volatile var answering = false
+    }
 
     var httpAuthEnabled = false
     private var authId = 0
@@ -3105,24 +3116,69 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         }
     }
 
+    /** What the person typed in the box, or a null [username] to close it. [save]: keep it once the site let them in. */
+    fun answerHttpAuth(id: Int, username: String?, password: String, save: Boolean, promise: Promise) {
+        if (username == null) {
+            pendingAuth?.takeIf { it.id == id }?.let { refuseAuth(it) }
+            promise.resolve(mapOf("accepted" to false, "saved" to null))
+            return
+        }
+        val keep = save && !privateMode
+        answerAuth(id, promise) { request ->
+            val ticket = if (keep) expectSignIn(request.url, request.realm, username, Secret(password)) else null
+            signInAnswered(ticket, sendAuth(request, username, password))
+        }
+    }
+
+    /** A saved sign-in. Its password goes from the store to the site and never to JavaScript. */
+    fun answerHttpAuthSaved(id: Int, entryId: String, promise: Promise) = answerAuth(id, promise) { request ->
+        val signIn = openForSignIn(entryId, request.url, request.realm)
+        val accepted = sendAuth(request, signIn.username, signIn.password.text())
+        if (accepted) signInWorked(signIn)
+        mapOf("accepted" to accepted)
+    }
+
     // View commands and HttpAuthHandler both run on the UI thread. A late reply must never
     // consume another challenge, even on the same host after switching tabs.
-    fun answerHttpAuth(id: Int, username: String?, password: String, promise: Promise) {
-        val request = pendingAuth?.takeIf { it.id == id }
-        if (request == null) {
-            promise.resolve(false)
+    private fun answerAuth(id: Int, promise: Promise, block: suspend PasswordDesk.(PendingAuth) -> Map<String, Any?>) {
+        val request = pendingAuth?.takeIf { it.id == id && !it.answering }
+        if (request == null || destroyed || !active || !HttpAuthRules.sameAddress(request.url, mainRequestUrl)) {
+            request?.let { refuseAuth(it) }
+            promise.resolve(mapOf("accepted" to false, "saved" to null))
             return
+        }
+        request.answering = true
+        EngineHost.ioScope.launch {
+            // When the unlock was closed nothing went out: the request stays, and so does the box.
+            val reply = passwordReply(context) { block(request) }
+            request.answering = false
+            promise.resolve(reply)
+        }
+    }
+
+    private fun refuseAuth(request: PendingAuth) {
+        pendingAuth = null
+        request.handler.cancel()
+    }
+
+    /**
+     * True once the site let the person in. The unlock took a while, so this looks again whether the request is still
+     * open. Not at [active]: the unlock of Android 10 and older is a screen of its own, and Maglev was away behind it.
+     * A tab change ends the request itself.
+     */
+    private suspend fun sendAuth(request: PendingAuth, username: String, password: String): Boolean = withContext(Dispatchers.Main) {
+        if (destroyed || pendingAuth !== request) return@withContext false
+        if (!HttpAuthRules.sameAddress(request.url, mainRequestUrl)) {
+            refuseAuth(request)
+            return@withContext false
         }
         pendingAuth = null
-        if (username == null || destroyed || !active || !HttpAuthRules.sameAddress(request.url, mainRequestUrl)) {
-            request.handler.cancel()
-            promise.resolve(false)
-            return
-        }
-        // proceed() only submits the credentials. Keep the promise, never the password, until the matching response
-        // arrives. A second challenge must leave any saved entry intact.
-        httpAuth.submit(request.url) { promise.resolve(it && !destroyed) }
+        // proceed() only submits the credentials. A second challenge must leave any saved entry intact, so the answer
+        // waits for the matching response.
+        val accepted = CompletableDeferred<Boolean>()
+        httpAuth.submit(request.url) { accepted.complete(it && !destroyed) }
         request.handler.proceed(username, password)
+        accepted.await()
     }
 
     /** Some redirects commit without another page start. Keep scanner ownership on the visible page. */
@@ -3162,7 +3218,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             // The server answered over https. The clock of the https try would load the http address while the person types.
             endTryIfCommitted(url)
             finishHttpAuth(null, false)
-            val request = PendingAuth(++authId, url, handler)
+            val request = PendingAuth(++authId, url, realm, handler)
             pendingAuth = request
             onHttpAuth(mapOf(
                 "id" to request.id, "origin" to HttpAuthRules.originOf(url), "realm" to realm.orEmpty(),
@@ -3460,9 +3516,11 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 }
                 archiveHandoff.reject(owner, failed)
             }
+            // Before the check below: a script's jump may already have named the next address.
+            if (failed != null) finishHttpAuth(failed, false)
             if (!pageCallbacks.owns(failed) && !pageCallbacks.matchesRedirect(failed, view.url, view.originalUrl, request.isRedirect)) return
             httpAuth.ended(failed, mainRequestUrl)
-            finishHttpAuth(failed, false)
+            if (failed == null) finishHttpAuth(null, false)
             passwordPage.failed()
             val lookup = error.errorCode == WebViewClient.ERROR_HOST_LOOKUP
             val pending = upgrade
@@ -3632,7 +3690,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         }
 
         override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
-            val retry = if (currentView(view)) httpAuth.committed(url, mainRequestUrl, !loadFailed && sslRefusedUrl == null) else null
+            val retry = if (currentView(view)) httpAuth.committed(url, mainRequestUrl, !HttpAuthRules.sameAddress(sslRefusedUrl, url)) else null
             updateVisitedHistory(view, url, isReload)
             // The attachment request may own the navigation slot even though the old document stayed visible.
             if (currentView(view) && !isReload && url != null) offerInterruptedDownload(view, url)

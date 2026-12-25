@@ -15,6 +15,7 @@ import java.security.KeyStoreException
 import java.security.PrivateKey
 import java.security.spec.MGF1ParameterSpec
 import java.security.spec.X509EncodedKeySpec
+import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -39,16 +40,17 @@ internal class KeystoreCrypto(private val context: Context) : PasswordCrypto {
     }
 
     override fun openList(data: ByteArray): ByteArray = listKey {
+        if (data.size <= IV) throw AEADBadTagException()
         val cipher = Cipher.getInstance(LIST_CIPHER)
         cipher.init(Cipher.DECRYPT_MODE, KeystoreKey.obtain(LIST, true) { makeListKey() }, GCMParameterSpec(TAG_BITS, data, 0, IV))
         cipher.doFinal(data, IV, data.size - IV)
     }
 
-    /** A key that is gone can't come back, so that is "can't be read". Anything else may work in a moment. */
+    /** A key that is gone or doesn't fit can't come back, so that is "can't be read". Anything else may work in a moment. */
     private fun listKey(block: () -> ByteArray): ByteArray = try {
         block()
-    } catch (_: Exception) {
-        val gone = try { !keyStore().containsAlias(LIST) } catch (_: Exception) { false }
+    } catch (e: Exception) {
+        val gone = e.has<AEADBadTagException>() || try { !keyStore().containsAlias(LIST) } catch (_: Exception) { false }
         fail(if (gone) PwCode.STORE_UNREADABLE else PwCode.BUSY)
     }
 

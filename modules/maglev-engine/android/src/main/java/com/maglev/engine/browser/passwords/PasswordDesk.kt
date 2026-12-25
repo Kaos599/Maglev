@@ -326,6 +326,9 @@ internal class PasswordDesk(
             if (accepted) reply["saved"] = withContext(io) { vault.put(ticket, sure = true) }.result.wire
         } catch (e: PasswordException) {
             reply["saveCode"] = e.code.wire
+        } catch (_: Exception) {
+            // The site has let the person in, so this must not read as a failed sign-in.
+            reply["saveCode"] = PwCode.BUSY.wire
         } finally {
             vault.drop(ticket)
         }
