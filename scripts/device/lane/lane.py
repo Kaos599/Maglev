@@ -22,6 +22,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 PKG = 'com.maglev.pr'
 MAIN = PKG + '/com.maglev.MainActivity'
 DEBUG_DIR = '/sdcard/Android/data/' + PKG + '/files/debug'
+# The same folder where Android itself keeps it, below the file system that /sdcard is since Android 11.
+DEBUG_BELOW = DEBUG_DIR.replace('/sdcard', '/data/media/0', 1)
 SESSION_DIR = '/data/data/' + PKG + '/files/session'
 SAVE_DIR = '/sdcard/Download/Maglev'
 ASK_DUMP = 'am broadcast -a %s.DEBUG_DUMP -n %s/com.maglev.engine.debug.DebugDumpReceiver' % (PKG, PKG)
@@ -771,9 +773,17 @@ class Phone:
         return action_id, ('am broadcast -a %s.DEBUG_ACTION -n %s/com.maglev.engine.debug.DebugActionReceiver --es action %s --es args %s --es id %s'
                            % (PKG, PKG, name, shlex.quote(json.dumps(args or {})), action_id))
 
+    def debug_file(self, name):
+        """What a file of the debug hooks holds now, or None. An app on Android 11 writes in its own folder past the file
+        system that /sdcard is there. That one goes on giving the shell what it read the first time: an action that was read
+        while it ran never became done, and each one took its whole wait. So Android 11 to 13, built the same way, are read
+        below it. Android 14 and newer give the new text through /sdcard."""
+        below = 30 <= self.api < 34
+        return read_json(self.sh('%scat %s/%s 2>/dev/null' % ('su 0 ' if below else '', DEBUG_BELOW if below else DEBUG_DIR, name)))
+
     def answer(self, action_id):
         """What Maglev has said to an action so far: its status is running, then done. Empty before that."""
-        return read_json(self.sh('cat %s/action-%s.json 2>/dev/null' % (DEBUG_DIR, action_id))) or {}
+        return self.debug_file('action-%s.json' % action_id) or {}
 
     def action(self, name, args=None, must=True, seconds=110):
         action_id, line = self.action_line(name, args)
@@ -787,6 +797,8 @@ class Phone:
         try:
             self.wait(done, seconds, 'answer to the action ' + name, every=0.3)
         except Failed as e:
+            # Told here too: a caller that goes on without the answer would hide where the minutes went.
+            self.step('%s; it said last: %s' % (e, said.get('status') or 'nothing'))
             said = {'ok': False, 'error': str(e)}
         if must and not said.get('ok'):
             raise Failed('action %s: %s' % (name, said.get('error')))
@@ -801,7 +813,7 @@ class Phone:
         """The dump that was asked for just now."""
         end = time.monotonic() + 8
         while time.monotonic() < end:
-            got = read_json(self.sh('cat %s/state.json 2>/dev/null' % DEBUG_DIR))
+            got = self.debug_file('state.json')
             if got and got.get('time') != self.last_time:
                 self.last_time = got.get('time')
                 return got
