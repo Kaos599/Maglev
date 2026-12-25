@@ -24,7 +24,7 @@ The chart shows the design that ships (`StreamJoin.cfg`). "Closed" can happen fr
 stateDiagram-v2
   state "Finishing, waiting for the join" as Waiting
   state "Joining in app storage" as JoinWork
-  state "Joining in the save folder (name.mux.tmp)" as JoinDirect
+  state "Joining in the save folder (a temp file)" as JoinDirect
   state "Copying to name.mux.tmp" as Copying
   state "Renamed to its real name" as Placed
   state "Done, parts deleted" as Done
@@ -95,12 +95,12 @@ stateDiagram-v2
 
 | Action | Code |
 |---|---|
-| `AppClaimsJoin` | `EngineHost.runPendingMuxes`: `muxTracker.claim` hands out the wait once; `StreamMuxer.sweepWork` clears leftover join files once per process, before any join starts. `MuxRunner.run` reports a non-empty file under the real name as joined. `StreamMuxer.mux(context, ...)` picks the route from `isAppStorage` and `roomForWork` (`StatFs`), and deletes this download's work file and `<name>.mux.tmp` before writing. |
+| `AppClaimsJoin` | `EngineHost.runPendingMuxes`: `muxTracker.claim` hands out the wait once; `StreamMuxer.sweepWork` clears leftover join files once per process, before any join starts. `MuxRunner.run` reports a non-empty `.maglev-joined-<id>` as joined when the note `.maglev-joined-<id>.note` is there, which it writes before a join starts. A file at the video's own name is never taken for the join. `StreamMuxer.mux(context, ...)` picks the route from `isAppStorage` and `roomForWork` (`StatFs`), and deletes this download's work file and `<name>.mux.tmp` before writing. |
 | `MaglevGivesUp` | `JoinTries.begin` throws `JoinNotTried`, for `GAVE_UP` or when the mark can't be saved; `MuxRunner.run` sends it to `nativeStopMux` → `stop_mux`, which steps `MuxFailed` and never goes to `keep_as_ts`. |
 | `MuxStarts`, `MuxEnds` | `StreamMuxer.writeJoin` with `Mp4FileWriter`, into the work file (`viaWork`) or into `<name>.mux.tmp` (`mux(video, audio, output)`). |
 | `CopyStarts`, `CopyEnds` | `StreamMuxer.copyDurably`, then `work.delete()` in `viaWork`. |
-| `RenameIntoPlace` | `tmp.renameTo(output)` in `viaWork` and in `mux(video, audio, output)`. Same folder, so one atomic rename. |
-| `EngineHearsDone` | `nativeFinishMux` → `finish_mux` → `finish_files` in `native/maglev-core/src/http_dl/driver.rs`: checks the file is there, then `remove_stream_parts` deletes the parts and `<name>.mux.tmp`. |
+| `RenameIntoPlace` | `tmp.renameTo(output)` in `viaWork` and in `mux(video, audio, output)`. `output` is `.maglev-joined-<id>` in the save folder, claimed as an empty file first. Same folder, so one atomic rename. |
+| `EngineHearsDone` | `nativeFinishMux` → `finish_mux` → `finish_files` in `native/maglev-core/src/http_dl/driver.rs`: chooses a free name, saves it, and renames the file to it without ever replacing one (`choose_joined_name`, `place_joined`; `specs/all-files-access/JoinName.tla` has the steps). Then `remove_stream_parts` deletes the parts and `<name>.mux.tmp`. |
 | `JoinFails` | The `catch` blocks in `viaWork` and `mux` delete the work file and `<name>.mux.tmp`; `MuxRunner.run` reports the failure (`nativeFinishMux(id, false, ...)`). A join or audio copy becomes `MUX_FAILED`; a stream rewrap goes on to `keep_as_ts`. From `claimed` it is the free-space check in `StreamMuxer.direct` (`JoinSpace.forOne`), before anything is written. In `writeJoin` and `writeExtractAudio` it is also `Mp4IndexMemory` refusing a plain MP4 whose index doesn't fit in memory, before Media3 opens it, and memory running out anyway. Media3 reports memory that runs out while samples are read, and a place the storage can't read, as the end of the file; `ReadWatch` remembers them, and the join fails before `finish()`. For a rewrap this also covers `timeJumps` in `writeJoin` and anything the writer throws. |
 | `RemuxRunsOutOfMemory` | `StreamMuxer.NoMemory` in `MuxRunner.run` for a rewrap, also when something else failed after memory ran out (`ReadWatch.reasonFor`): the first time (`JoinTries.firstWithoutMemory`, kept in memory) it goes to `nativeStopMux` → `stop_mux`, as `MaglevGivesUp`. After that it is `JoinFails`. |
 | `NoSoundTrack` | For an audio copy, `writeExtractAudio` finding no sound. For a stream rewrap, `canRewrap` refusing the picture or sound in `writeJoin` before anything is written. |

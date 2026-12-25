@@ -1,7 +1,9 @@
 package com.maglev.engine
 
+import com.maglev.engine.storage.M4aRoute
 import com.maglev.engine.storage.StreamMuxer
 import java.io.File
+import java.io.RandomAccessFile
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
@@ -48,7 +50,11 @@ internal data class AudioConvert(
 
 /**
  * One download that waits for its video+audio parts to be joined, its audio track extracted, or (with [remux]) its one
- * downloaded MPEG-TS stream rewrapped into the mp4 [output]. A failed rewrap is not an error: Rust keeps the `.ts`.
+ * downloaded MPEG-TS stream rewrapped into an mp4. A failed rewrap is not an error: Rust keeps the `.ts`.
+ *
+ * The result goes to [output], a name only this download has. Rust gives it its own name, or the next free one: a join takes
+ * minutes, and another file can come to the video's name meanwhile. [note] is an empty file that says that [output] is
+ * Maglev's. It is there before the join starts, so a process that starts over knows its own result by it.
  */
 internal data class MuxJob(
     val id: String,
@@ -61,7 +67,8 @@ internal data class MuxJob(
     val video: File get() = File(folder, "$name.video.part")
     val audio: File get() = File(folder, "$name.audio.part")
     val source: File get() = File(folder, "$name.part")
-    val output: File get() = File(folder, name)
+    val output: File get() = File(folder, ".maglev-joined-$id")
+    val note: File get() = File(folder, ".maglev-joined-$id.note")
 }
 
 /**
@@ -236,10 +243,10 @@ internal object MuxRunner {
      * returns true when Rust accepted the report). [mux] is [StreamMuxer.mux] in production. Blocking.
      *
      * - A part that is missing fails at once with a plain message, without starting the muxer.
-     * - An output that already exists means an earlier run finished the join (the muxer renames its temp file only
-     *   when it has stopped cleanly) and the app died before Rust was told. The output is reported as joined instead
-     *   of failing with "already exists" on every retry. Rust makes the name unique before the download starts, so
-     *   the file is ours. An empty file is not a join: it is removed and the join runs again.
+     * - An output that already exists beside its note means an earlier run finished the join (the muxer renames its temp
+     *   file only when it has stopped cleanly) and the app died before Rust was told. The output is reported as joined
+     *   instead of joining again. An empty file is not a join: it is removed and the join runs again. Without the note the
+     *   file isn't ours, so it is neither taken nor removed.
      * - If Rust cannot be told, a file this run created is removed so no orphan stays behind. When [convert] answered
      *   true it moved the downloaded part itself into place (an M4A kept as it came, with no room for a copy), so the
      *   output holds the only bytes: it is moved back to the part instead, so the next poll starts over from the
@@ -262,6 +269,21 @@ internal object MuxRunner {
         notTried: (id: String, message: String) -> Boolean = { id, message -> finish(id, false, message) },
     ): MuxOutcome {
         val out = job.output
+        val noted = job.note.isFile
+        // Right before the work, so that whatever comes to [out] from here on is ours.
+        fun claim() {
+            if (out.exists()) {
+                if (!noted) throw JoinNotTried(M4aRoute.NAME_TAKEN)
+                out.delete()
+            }
+            if (noted) return
+            try {
+                job.note.createNewFile()
+                RandomAccessFile(job.note, "rw").use { it.fd.sync() }
+            } catch (_: Exception) {
+                throw JoinNotTried(JoinTries.NOT_SAVED)
+            }
+        }
         var ok = false
         var message: String? = null
         var createdNow = false
@@ -269,14 +291,14 @@ internal object MuxRunner {
         var refused = false
         var later = false
         try {
-            if (out.isFile && out.length() > 0) {
+            if (noted && out.isFile && out.length() > 0) {
                 ok = true
             } else if (job.remux) {
                 if (!job.source.isFile) {
                     message = "A downloaded part is missing"
                 } else {
                     tries?.begin(job.id, stillWanted)
-                    if (out.exists()) out.delete()
+                    claim()
                     remux(job.source, out)
                     ok = true
                     createdNow = true
@@ -285,11 +307,12 @@ internal object MuxRunner {
                 if (!job.source.isFile) {
                     message = "A downloaded part is missing"
                 } else {
-                    if (out.exists()) out.delete()
                     if (job.convert != null) {
+                        claim()
                         moved = convert(job.source, out, job.convert)
                     } else {
                         tries?.begin(job.id, stillWanted)
+                        claim()
                         extract(job.source, out)
                     }
                     ok = true
@@ -299,7 +322,7 @@ internal object MuxRunner {
                 message = "A downloaded part is missing"
             } else {
                 tries?.begin(job.id, stillWanted)
-                if (out.exists()) out.delete()
+                claim()
                 mux(job.video, job.audio, out)
                 ok = true
                 createdNow = true
@@ -319,7 +342,12 @@ internal object MuxRunner {
         val told = if (refused || later) notTried(job.id, message ?: "") else finish(job.id, ok, message ?: "")
         // A refusal the engine didn't take is refused again at the next poll, so its count stays.
         if (told || !refused) tries?.end(job.id)
-        if (told) return if (ok) MuxOutcome.JOINED else MuxOutcome.FAILED_REPORTED
+        // The note goes with the result. After a failure there is none, and a file at its name is somebody else's.
+        fun dropNote() { if (!ok || !out.exists()) job.note.delete() }
+        if (told) {
+            dropNote()
+            return if (ok) MuxOutcome.JOINED else MuxOutcome.FAILED_REPORTED
+        }
         if (ok && createdNow) {
             try {
                 // A rename is one step, so after a process death mid-move the bytes are under one name or the other.
@@ -334,6 +362,7 @@ internal object MuxRunner {
                 // nothing more to do; the next poll joins again over it
             }
         }
+        dropNote()
         return MuxOutcome.NOT_REPORTED
     }
 }

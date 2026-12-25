@@ -204,7 +204,9 @@ fn truncate_keeping_extension(name: &str, max: usize) -> String {
     while cut > 0 && !stem.is_char_boundary(cut) {
         cut -= 1;
     }
-    format!("{}{}", &stem[..cut], ext)
+    // A memory card drops a space or a dot at the end of a name, and the file would not be found under the one on record.
+    let kept = if ext.is_empty() { stem[..cut].trim_end_matches([' ', '.']) } else { &stem[..cut] };
+    format!("{kept}{ext}")
 }
 
 /// Picks the name for a download. `final_url` is the URL after redirects.
@@ -476,6 +478,11 @@ mod tests {
         assert!(s.len() <= MAX_NAME_BYTES, "{}", s.len());
         assert!(s.ends_with(".mkv"));
         assert!(s.starts_with('é'));
+        // Cut right after a space or a dot, which a memory card would drop from the end of the name.
+        for end in [' ', '.'] {
+            let cut = format!("{}{end}{}", "a".repeat(MAX_NAME_BYTES - 1), "b".repeat(40));
+            assert_eq!(sanitize_filename(&cut), "a".repeat(MAX_NAME_BYTES - 1));
+        }
     }
 
     #[test]

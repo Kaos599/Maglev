@@ -95,6 +95,27 @@ class StreamMuxerFinisherTest {
         }
     }
 
+    /** A join takes minutes: the look at the name before it says nothing about the moment of the rename. */
+    @Test fun aFileThatCameToTheNameDuringTheJoinStays() {
+        val whole = StreamMuxer.Finisher { _, to -> to.writeText("tagged"); true }
+        for (finish in listOf(null, whole)) for (throughWork in listOf(false, true)) {
+            val dir = folder()
+            try {
+                val out = File(dir, "v.mp4")
+                val write: (File, Boolean) -> Unit = { dest, _ -> dest.writeText("plain"); out.writeText("theirs") }
+                val e = assertThrows(StreamMuxer.MuxException::class.java) {
+                    if (throughWork) StreamMuxer.viaWork(out, File(dir, "work.mp4"), 5, finish = finish, write = write)
+                    else StreamMuxer.writeDirect(out, finish = finish, write = write)
+                }
+                assertEquals(M4aRoute.NAME_TAKEN, e.message)
+                assertEquals("theirs", out.readText())
+                assertEquals(listOf("v.mp4"), dir.list().orEmpty().toList())
+            } finally {
+                dir.deleteRecursively()
+            }
+        }
+    }
+
     @Test fun withNoStepTheJoinIsAsBefore() {
         val dir = folder()
         try {

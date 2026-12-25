@@ -83,7 +83,7 @@ object SubtitleFiles {
     private fun posixFile(pathOrUri: String): File =
         File(if (pathOrUri.startsWith("file://")) Uri.parse(pathOrUri).path ?: pathOrUri.removePrefix("file://") else pathOrUri)
 
-    private fun savePosix(videoPath: String, fileName: String, data: ByteArray, replace: Boolean): String {
+    internal fun savePosix(videoPath: String, fileName: String, data: ByteArray, replace: Boolean): String {
         val dir = posixFile(videoPath).parentFile
         if (dir == null || !dir.isDirectory) throw SubtitleException("CANT_WRITE", "The video's folder was not found")
         val target = File(dir, fileName)
@@ -92,8 +92,12 @@ object SubtitleFiles {
         val tmp = File(dir, tempName(fileName))
         try {
             writeSynced(tmp, data)
+            // Claimed in one step that fails if anything took the name meanwhile, so the rename below only replaces our own
+            // empty placeholder.
+            if (!replace && !target.createNewFile()) throw SubtitleException("NAME_TAKEN", "A file with this name already exists")
             // rename(2) replaces an existing file atomically, so the old file is never half-written.
             if (!tmp.renameTo(target)) {
+                if (!replace) target.delete()
                 // The old file can't be replaced (another app or an earlier install owns it).
                 if (existed) throw SubtitleException("REPLACE_DENIED", "That file belongs to another app")
                 throw IOException("Could not move the subtitle into place")
@@ -126,6 +130,14 @@ object SubtitleFiles {
         val existing = findChild(context, videoUri, parentId, fileName)
         if (existing != null && !replace) throw SubtitleException("NAME_TAKEN", "A file with this name already exists")
         return if (existing == null) createSaf(context, parentUri, fileName, data) else replaceSaf(context, parentUri, existing, fileName, data)
+    }
+
+    /** The bytes of a file or document that [save] returned, or null when it is gone or can't be read. */
+    fun read(context: Context, pathOrUri: String): ByteArray? = try {
+        if (pathOrUri.startsWith("content://")) context.contentResolver.openInputStream(Uri.parse(pathOrUri))?.use { it.readBytes() }
+        else File(pathOrUri).readBytes()
+    } catch (_: Exception) {
+        null
     }
 
     private fun writeDocument(context: Context, uri: Uri, data: ByteArray) {

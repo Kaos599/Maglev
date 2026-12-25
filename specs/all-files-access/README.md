@@ -145,6 +145,32 @@ The model leaves out: the phone's own storage, which has no stay. An end in the 
 | `Try`, `Rest` in `Turns` | `MoveOnTurns.kt`, used by `moveOnStaged` in `EngineHost.kt`. |
 | `Compare`, `Free`, `Keep` in `Twins` | `freeUnused` in `StorageManager.kt`. |
 
+`JoinName.tla` is a video whose picture and sound are joined, or a sound that is copied out, while another file can come to its name. `SubtitleName.tla` is a fetched subtitle beside its finished video.
+
+| Config | What the design did | Result |
+|---|---|---|
+| `JoinTrusts.cfg` | Took any file at the video's name for the finished join. | `TheirsStays` breaks: the parts are deleted, and Remove deletes the person's file. |
+| `JoinReplaces.cfg` | Looked at the name only before the join, and renamed the join over it minutes later. | `TheirsStays` breaks. |
+| `JoinUnnoted.cfg` | Kept no note that the finished join is Maglev's. | `StillKnown` breaks: a sound whose part was moved is not found again after a stop. |
+| `JoinLate.cfg` | Saved the chosen name only with the finished row. | `StillKnown` breaks: after a stop in between the parts are gone and the row knows no file. |
+| `JoinByName.cfg` | Deleted what has the name when the download was removed. | `TheirsStays` breaks: the video had been moved away and another file had its name. |
+| `JoinName.cfg` | The design. | All rules hold. |
+| `SubtitleReplaces.cfg` | Wrote the subtitle over the one that was there. | `TheirsStays` breaks. |
+| `SubtitleByName.cfg` | Deleted what has the name when the download was removed. | `TheirsStays` breaks: the person had changed it by hand. |
+| `SubtitleUnnoted.cfg` | Noted the subtitle only after it was written. | `OnlyOne` breaks: after a stop a second one is written beside it. |
+| `SubtitleName.cfg` | The design. | All rules hold. |
+
+| Action | Code |
+|---|---|
+| `Look`, `Put` | `MuxRunner.run` in `MuxJobs.kt`. The result is `.maglev-joined-<id>` and its note `.maglev-joined-<id>.note`, an empty file. |
+| `Pick`, `Refused`, `Rename`, `Finds` | `finish_mux` in `http_dl/driver/stream_run.rs`, with `choose_joined_name`, `place_joined` and `joined_in_place` in `files.rs`. `saved_file` in the row holds the name, the size and a sum of the last bytes. |
+| `Save` | `finish_files` in `files.rs` and the next save of the list. |
+| `Remove`, for a video | `delete_or_refuse` and `delete_files` in `files.rs`. |
+| `Note`, `Write`, `Save` | `placeBeside` in `SubtitleStaging.kt`, which writes with `SubtitleFiles.save`. |
+| `Remove`, for a subtitle | `removePlaced` in `SubtitleStaging.kt`. |
+
+The models leave out a sound that gets its words later: its file is written again then, so Remove goes by its name. In a folder that is only open through Android's file picker a subtitle can't be noted before it is written, so a stop in between can leave a second one there.
+
 `MoveFiles.tla` is a Move by the person: one file is renamed, one is copied, one was skipped at the add and is theirs. Another file can turn up at any free name at any moment, and the move can fail at the copy or at the switch. Maglev can end at any step, twice.
 
 | Rule | What it says |

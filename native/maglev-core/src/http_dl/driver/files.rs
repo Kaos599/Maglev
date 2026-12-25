@@ -194,6 +194,63 @@ fn settle_note(rec: &DlRecord, note: &Path) {
     let _ = std::fs::remove_file(note);
 }
 
+/// What a join or a copied sound is called until it gets its final name. Kotlin writes it there (`MuxJob.output`), with a note
+/// beside it that says the file is Maglev's. Never the final name: another file can come to that while the join runs.
+const JOINED: &str = ".maglev-joined-";
+
+fn joined_path(rec: &DlRecord, suffix: &str) -> Option<PathBuf> {
+    safe_id(rec).then(|| Path::new(&rec.folder).join(format!("{JOINED}{}{suffix}", rec.id)))
+}
+
+/// Deletes the finished join and what a cut-off one left. Without the note nothing there is known to be Maglev's.
+fn remove_joined(rec: &DlRecord) {
+    if joined_path(rec, ".note").is_none_or(|note| duplicates::absent(&note)) { return; }
+    for suffix in ["", ".mux.tmp", ".tag.mux.tmp", ".note"] {
+        if let Some(path) = joined_path(rec, suffix) { let _ = std::fs::remove_file(path); }
+    }
+}
+
+/// The file at `path` by its size and its last bytes, which stay the same when a memory card gives it another number.
+pub(super) fn describe(path: &Path, name: &str) -> io::Result<SavedFile> {
+    let file = publication::read_regular(path)?;
+    let size = file.metadata()?.len();
+    let tail = publication::tail(&file, &[(0, size)]);
+    if size > 0 && tail.is_none() {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "The file can't be read"));
+    }
+    Ok(SavedFile { name: name.to_string(), size, tail })
+}
+
+/// Whether the file at `path` is still the one the row saved. None when the row knows nothing but a name.
+fn still_saved(rec: &DlRecord, path: &Path) -> Option<bool> {
+    let saved = rec.saved_file.as_ref()?;
+    Some(describe(path, &saved.name).is_ok_and(|now| now == *saved))
+}
+
+/// Whether the join has its final name already: Android can close Maglev after the rename and before the list is saved.
+pub(super) fn joined_in_place(rec: &DlRecord) -> bool {
+    rec.saved_file.as_ref().is_some_and(|saved| still_saved(rec, &final_path(Path::new(&rec.folder), &saved.name)) == Some(true))
+}
+
+/// Chooses a free name for the finished join. The caller saves the list before `place_joined`.
+pub(super) fn choose_joined_name(rec: &mut DlRecord) -> io::Result<()> {
+    let result = joined_path(rec, "").ok_or(io::ErrorKind::NotFound)?;
+    let folder = Path::new(&rec.folder);
+    let name = unique_name(&rec.name, |n| !duplicates::absent(&final_path(folder, n)));
+    rec.saved_file = Some(describe(&result, &name)?);
+    Ok(())
+}
+
+/// Gives the finished join the name chosen for it. A file that came to that name meanwhile stays: `AlreadyExists`.
+pub(super) fn place_joined(rec: &DlRecord) -> io::Result<()> {
+    if !joined_in_place(rec) {
+        let saved = rec.saved_file.as_ref().ok_or(io::ErrorKind::NotFound)?;
+        take_name(rec, &joined_path(rec, "").ok_or(io::ErrorKind::NotFound)?, &saved.name)?;
+    }
+    remove_joined(rec);
+    Ok(())
+}
+
 fn finish_files_with(
     rec: &mut DlRecord,
     link: impl FnOnce(&Path, &Path) -> io::Result<()>,
@@ -202,8 +259,11 @@ fn finish_files_with(
     let folder = PathBuf::from(&rec.folder);
     settle_name(rec);
     if rec.mux_needed {
-        // Kotlin wrote `<name>` (joined stream parts or extracted audio track). Remove any staging parts and sidecar.
-        let len = std::fs::metadata(final_path(&folder, &rec.name)).map_err(|e| e.to_string())?.len();
+        // Kotlin joined the stream parts or copied the sound out. That file gets its name here, unless `finish_mux` gave it one
+        // already. Then the staging parts and the sidecar go.
+        if !joined_in_place(rec) { choose_joined_name(rec).map_err(|e| e.to_string())?; }
+        place_joined(rec).map_err(|e| e.to_string())?;
+        let saved = rec.saved_file.clone().ok_or("The joined file is missing")?;
         remove_stream_parts(&folder, &rec.name);
         let part = part_path(&folder, &rec.name);
         if let publication::Whose::Own(own) = publication::whose(rec, &part) {
@@ -218,11 +278,14 @@ fn finish_files_with(
         let _ = std::fs::remove_file(sidecar_path(&folder, &rec.name));
         // The file Kotlin wrote has no number of its own on record.
         rec.part_identity = None;
+        // Words that come later are written into a finished song, so its bytes are no proof.
+        if rec.extract_audio { rec.saved_file = None; }
         rec.mux_needed = false;
         rec.mux_progress = None;
         rec.ts_fallback = None;
-        rec.size = Some(len);
-        rec.held = len;
+        rec.name = saved.name;
+        rec.size = Some(saved.size);
+        rec.held = saved.size;
         return Ok(());
     }
     let old = rec.name.clone();
@@ -320,6 +383,8 @@ fn finished_as(rec: &mut DlRecord, old: &str, name: String) -> Result<(), String
     // A stream's size was an estimate until now.
     if rec.stream.is_some() { rec.size = Some(len); }
     if rec.stream.is_none() { rec.tail = publication::tail(&file, &[(0, len)]); }
+    // A stream's file has no number on record, so Remove knows it by this.
+    rec.saved_file = if rec.stream.is_some() { describe(&final_path(Path::new(&rec.folder), &name), &name).ok() } else { None };
     rec.name = name;
     rec.held = rec.size.unwrap_or(rec.held);
     Ok(())
@@ -484,6 +549,7 @@ pub(super) fn delete_partial(rec: &DlRecord) {
     if rec.stream.is_some() {
         let _ = std::fs::remove_file(part);
         remove_stream_parts(&folder, &rec.name);
+        remove_joined(rec);
         let _ = std::fs::remove_file(sidecar_path(&folder, &rec.name));
     } else if let publication::Whose::Own(own) = publication::whose(rec, &part) {
         own.delete();
@@ -515,7 +581,11 @@ pub(super) fn delete_or_refuse(rec: &DlRecord) -> Result<(), EngineError> {
         return Ok(());
     }
     let refused = match publication::whose(rec, &path) {
-        // Rows from older versions, and files Kotlin wrote, have nothing on record but the name.
+        // Another file has the name now, or somebody changed this one: it stays, as below.
+        _ if rec.part_identity.is_none() && still_saved(rec, &path) == Some(false) => {
+            File::open(&path).is_err_and(|e| e.kind() == io::ErrorKind::PermissionDenied)
+        }
+        // Rows from older versions, and sounds Kotlin wrote, have nothing on record but the name.
         _ if rec.part_identity.is_none() => {
             std::fs::remove_file(&path).is_err_and(|e| e.kind() != io::ErrorKind::NotFound) && path.is_file()
         }
@@ -555,11 +625,11 @@ pub(super) fn delete_files(rec: &DlRecord, delete: bool, was_finished: bool) {
     }
     let part = part_path(&folder, &rec.name);
     if delete {
-        // Rows from older versions, and files Kotlin wrote, have nothing on record but the name.
+        // Rows from older versions, and sounds Kotlin wrote, have nothing on record but the name.
         let unknown = if was_finished { rec.part_identity.is_none() } else { rec.stream.is_some() };
         let path = if was_finished { final_path(&folder, &rec.name) } else { part.clone() };
         if unknown {
-            let _ = std::fs::remove_file(path);
+            if !was_finished || still_saved(rec, &path) != Some(false) { let _ = std::fs::remove_file(path); }
         } else if let Some(own) = own(&path) {
             own.delete();
         }
@@ -567,6 +637,8 @@ pub(super) fn delete_files(rec: &DlRecord, delete: bool, was_finished: bool) {
     }
     let kept_part = !was_finished
         && (part.is_file() || [".video.part", ".audio.part"].iter().any(|s| folder.join(format!("{}{s}", rec.name)).is_file()));
+    // A join that is finished but has no name yet is hidden, so it would only take up space.
+    if !was_finished && (delete || kept_part) { remove_joined(rec); }
     // Beside a part that isn't this download's the record stays too.
     if !kept_part || (delete && rec.stream.is_some()) { let _ = std::fs::remove_file(sidecar_path(&folder, &rec.name)); }
     // Last, when what was deleted has made room. Once the row is gone nothing leads to its notes.
@@ -611,8 +683,9 @@ mod tests {
             older.tail = None;
             older.save(&side).unwrap();
             std::fs::write(&part, at_the_name).unwrap();
-            std::fs::write(folder.join(&rec.name), b"sound").unwrap();
+            std::fs::write(folder.join(".maglev-joined-dl_final"), b"sound").unwrap();
             finish_files(&mut rec).unwrap();
+            assert_eq!(std::fs::read(folder.join(&rec.name)).unwrap(), b"sound");
             assert_eq!(part.exists(), stays);
             assert!(!side.exists());
             assert_eq!(rec.size, Some(5));

@@ -30,3 +30,9 @@ native/maglev-core/src/disk_names.rs
 native/maglev-core/src/takeover.rs
 native/maglev-core/vendor/librqbit/src/maglev_names.rs
 native/maglev-core/vendor/librqbit/src/session.rs
+modules/maglev-engine/android/src/main/java/com/maglev/engine/MuxJobs.kt
+modules/maglev-engine/android/src/main/java/com/maglev/engine/storage/StreamMuxer.kt
+modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/SubtitleStaging.kt
+modules/maglev-engine/android/src/main/java/com/maglev/engine/subtitles/SubtitleFiles.kt
+native/maglev-core/src/http_dl/driver/files.rs
+native/maglev-core/src/http_dl/driver/stream_run.rs

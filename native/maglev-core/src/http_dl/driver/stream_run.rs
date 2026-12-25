@@ -492,8 +492,10 @@ impl Downloads {
             .records
             .values()
             .filter(|r| r.id != id && !r.name.is_empty())
-            .map(|r| format!("{}\u{0}{}", r.folder, r.name))
+            .map(|r| format!("{}\u{0}{}", r.folder, r.name.to_ascii_lowercase()))
             .collect();
+        // A phone's storage doesn't tell capitals apart, so two such names would share their parts.
+        let held = |folder: &str, n: &str| taken_by_others.contains(&format!("{folder}\u{0}{}", n.to_ascii_lowercase()));
         if let Some(rec) = inner.records.get_mut(id) {
             rec.size = est;
             rec.validator = None;
@@ -510,10 +512,10 @@ impl Downloads {
                         || part_path(&folder, n).exists()
                         || folder.join(format!("{n}.video.part")).exists()
                         || folder.join(format!("{n}.audio.part")).exists()
-                        || taken_by_others.contains(&format!("{key}\u{0}{n}"))
+                        || held(&key, n)
                 };
                 // A name another transfer of this list holds is never adopted.
-                let found = if taken_by_others.contains(&format!("{key}\u{0}{wanted}")) { Inspect::Fresh } else { found };
+                let found = if held(&key, &wanted) { Inspect::Fresh } else { found };
                 Downloads::apply_inspect(rec, found, &wanted, free);
                 // The held parts are counted in bytes on disk, so progress, the space check and the stats baseline agree
                 // with what a Continue restores.
@@ -557,7 +559,9 @@ impl Downloads {
         stream::probe(&ctx, clean.as_str(), opts.list_stream_qualities).await.map_err(|e| probe_error(probe_fail_of(e, &host)))
     }
 
-    /// Kotlin finished (or failed) joining parts or extracting the audio track into `<name>`.
+    /// Kotlin finished (or failed) joining parts or extracting the audio track. The file waits under a name that only this
+    /// download has. The name it gets is chosen and saved first, and only then is it renamed, without ever replacing a file:
+    /// one that came to the video's name meanwhile stays, and the video takes the next free name.
     pub fn finish_mux(self: &Arc<Self>, id: &str, ok: bool, message: Option<&str>) -> Result<(), EngineError> {
         let (state, needed, extract) = self
             .update(id, |r, _| (r.state, r.mux_needed, r.extract_audio))
@@ -568,7 +572,28 @@ impl Downloads {
                 "This download isn't waiting for its video and audio to be joined",
             ));
         }
+        // The file had its name before Android closed Maglev. The parts can be gone, so Kotlin may say that it failed.
+        if self.update(id, |r, _| super::files::joined_in_place(r)).unwrap_or(false) {
+            self.dispatch(id, Event::HashOk);
+            return Ok(());
+        }
         if ok {
+            for _ in 0..5 {
+                self.update(id, |r, _| super::files::choose_joined_name(r).is_ok());
+                self.save();
+                let mut taken = false;
+                let stepped = self.dispatch_if(id, None, None, |r, _| {
+                    if r.state != State::Verifying || !r.mux_needed {
+                        return None;
+                    }
+                    taken = super::files::place_joined(r).is_err_and(|e| e.kind() == io::ErrorKind::AlreadyExists);
+                    // Any other error comes back when the row finishes, which knows what to do about it.
+                    (!taken).then_some(Event::HashOk)
+                });
+                if !taken {
+                    return stepped.map(|_| ()).ok_or_else(EngineError::not_found);
+                }
+            }
             self.dispatch(id, Event::HashOk);
             return Ok(());
         }
@@ -2041,7 +2066,8 @@ mod tests {
         let m = manager_with(&rt, &d, vec![waiting_record("dl_s", &d)]);
         std::fs::write(d.join("Film 1080p.mp4.video.part"), b"v").unwrap();
         std::fs::write(d.join("Film 1080p.mp4.audio.part"), b"a").unwrap();
-        std::fs::write(d.join("Film 1080p.mp4"), b"joined!").unwrap();
+        std::fs::write(d.join(".maglev-joined-dl_s"), b"joined!").unwrap();
+        std::fs::write(d.join(".maglev-joined-dl_s.note"), b"").unwrap();
         m.finish_mux("dl_s", true, None).unwrap();
         assert_eq!(m.state_of("dl_s"), Some(State::Finished));
         assert!(!d.join("Film 1080p.mp4.video.part").exists());
@@ -2050,6 +2076,81 @@ mod tests {
         let snap = m.snapshots();
         assert_eq!(snap[0]["size"], 7);
         assert_eq!(snap[0]["mux_needed"], false);
+        assert_eq!(std::fs::read_dir(&d).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with(".maglev")).count(), 0);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    // A join takes minutes, and another app or the person can put a file at the video's name meanwhile.
+    #[test]
+    fn a_file_that_came_to_the_videos_name_is_never_the_join_and_stays() {
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+        let d = dir("join-theirs");
+        let theirs = d.join("Film 1080p.mp4");
+        std::fs::write(&theirs, b"theirs").unwrap();
+        let m = manager_with(&rt, &d, vec![waiting_record("dl_s", &d)]);
+        let part = d.join("Film 1080p.mp4.video.part");
+        std::fs::write(&part, b"v").unwrap();
+        // With no join there, their file is not taken for one: the parts stay and the row is not done.
+        m.finish_mux("dl_s", true, None).unwrap();
+        assert_ne!(m.state_of("dl_s"), Some(State::Finished));
+        assert!(part.exists());
+        assert_eq!(std::fs::read(&theirs).unwrap(), b"theirs");
+        drop(m);
+
+        let m = manager_with(&rt, &d, vec![waiting_record("dl_s", &d)]);
+        std::fs::write(d.join(".maglev-joined-dl_s"), b"joined!").unwrap();
+        m.finish_mux("dl_s", true, None).unwrap();
+        assert_eq!(m.state_of("dl_s"), Some(State::Finished));
+        assert_eq!(m.snapshots()[0]["name"], "Film 1080p (1).mp4");
+        assert_eq!(std::fs::read(d.join("Film 1080p (1).mp4")).unwrap(), b"joined!");
+        assert_eq!(std::fs::read(&theirs).unwrap(), b"theirs");
+        assert!(!part.exists());
+        m.remove("dl_s", true).unwrap();
+        assert!(!d.join("Film 1080p (1).mp4").exists());
+        assert_eq!(std::fs::read(&theirs).unwrap(), b"theirs");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn android_closing_maglev_after_the_join_got_its_name_still_finishes_it() {
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+        for (parts, at_the_name) in [(false, "joined!"), (true, "joined!"), (false, "theirs!")] {
+            let d = dir("join-killed");
+            let (hidden, film) = (d.join(".maglev-joined-dl_s"), d.join("Film 1080p.mp4"));
+            std::fs::write(&film, b"joined!").unwrap();
+            let saved = crate::http_dl::driver::files::describe(&film, "Film 1080p.mp4").unwrap();
+            std::fs::write(&film, at_the_name).unwrap();
+            let rec = DlRecord { saved_file: Some(saved), ..waiting_record("dl_s", &d) };
+            let m = manager_with(&rt, &d, vec![rec]);
+            if parts {
+                // The parts were still there, so Kotlin joined once more.
+                std::fs::write(&hidden, b"joined again").unwrap();
+                std::fs::write(d.join(".maglev-joined-dl_s.note"), b"").unwrap();
+                m.finish_mux("dl_s", true, None).unwrap();
+            } else {
+                m.finish_mux("dl_s", false, Some("A downloaded part is missing")).unwrap();
+            }
+            let done = at_the_name == "joined!";
+            assert_eq!(m.state_of("dl_s"), Some(if done { State::Finished } else { State::Error(DlError::MuxFailed) }));
+            assert_eq!(std::fs::read_to_string(&film).unwrap(), at_the_name);
+            assert!(!hidden.exists() && !d.join("Film 1080p (1).mp4").exists());
+            let _ = std::fs::remove_dir_all(&d);
+        }
+    }
+
+    #[test]
+    fn remove_leaves_a_file_that_got_the_finished_videos_name() {
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+        let d = dir("join-swapped");
+        let film = d.join("Film 1080p.mp4");
+        let m = manager_with(&rt, &d, vec![waiting_record("dl_s", &d)]);
+        std::fs::write(d.join(".maglev-joined-dl_s"), b"joined!").unwrap();
+        m.finish_mux("dl_s", true, None).unwrap();
+        std::fs::rename(&film, d.join("moved.mp4")).unwrap();
+        std::fs::write(&film, b"theirs").unwrap();
+        m.remove("dl_s", true).unwrap();
+        assert_eq!(std::fs::read(&film).unwrap(), b"theirs");
+        assert_eq!(std::fs::read(d.join("moved.mp4")).unwrap(), b"joined!");
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -2117,7 +2218,7 @@ mod tests {
         assert_eq!(m.state_of("dl_r"), Some(State::Verifying));
         let snap = m.snapshots();
         assert_eq!((snap[0]["mux_needed"].clone(), snap[0]["remux_to_mp4"].clone()), (true.into(), true.into()));
-        std::fs::write(d.join("Film 1080p.mp4"), b"real mp4").unwrap();
+        std::fs::write(d.join(".maglev-joined-dl_r"), b"real mp4").unwrap();
         m.finish_mux("dl_r", true, None).unwrap();
         assert_eq!(m.state_of("dl_r"), Some(State::Finished));
         let _ = std::fs::remove_dir_all(&d);
@@ -2142,13 +2243,18 @@ mod tests {
         let m = Downloads::build(rt.handle().clone(), None, &d, &d, None, vec![]);
         assert_eq!(m.state_of("dl_r"), Some(State::Verifying));
         assert_eq!(m.snapshots()[0]["mux_needed"], true);
-        std::fs::write(d.join("Film 1080p.mp4"), b"real mp4").unwrap();
+        std::fs::write(d.join(".maglev-joined-dl_r"), b"real mp4").unwrap();
         m.finish_mux("dl_r", true, None).unwrap();
         assert_eq!(m.state_of("dl_r"), Some(State::Finished));
         assert!(!part.exists());
+        assert_eq!(std::fs::read(d.join("Film 1080p.mp4")).unwrap(), b"real mp4");
         let snap = m.snapshots();
         assert_eq!((snap[0]["name"].clone(), snap[0]["size"].clone()), ("Film 1080p.mp4".into(), 8.into()));
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    fn only_saved(m: &Arc<Downloads>, id: &str) -> Option<SavedFile> {
+        m.update(id, |r, _| r.saved_file.clone()).flatten()
     }
 
     #[test]
@@ -2171,6 +2277,7 @@ mod tests {
         assert!(!part.exists());
         assert_eq!(std::fs::read(d.join("Film 1080p (1).ts")).unwrap(), b"transport stream");
         assert_eq!(std::fs::read(d.join("Film 1080p.ts")).unwrap(), b"older");
+        assert_eq!(only_saved(&m, "dl_r").map(|s| (s.name, s.size)), Some(("Film 1080p (1).ts".into(), 16)));
         // A late second report changes nothing, and Retry has no failure to repeat.
         assert_eq!(m.finish_mux("dl_r", false, None).unwrap_err().code, ErrorCode::InvalidState);
         assert_eq!(m.state_of("dl_r"), Some(State::Finished));
@@ -2300,9 +2407,14 @@ mod tests {
         for n in ["Film 1080p.mp4.video.part", "Film 1080p.mp4.audio.part", "Film 1080p.mp4.mux.tmp"] {
             std::fs::write(d.join(n), b"x").unwrap();
         }
+        // Without the note a file there is not known to be Maglev's.
+        let joined = d.join(".maglev-joined-dl_s");
+        std::fs::write(&joined, b"x").unwrap();
         delete_files(&rec, false, false);
-        assert!(d.join("Film 1080p.mp4.video.part").exists());
+        assert!(d.join("Film 1080p.mp4.video.part").exists() && joined.exists());
+        std::fs::write(d.join(".maglev-joined-dl_s.note"), b"").unwrap();
         delete_files(&rec, true, false);
+        assert!(!joined.exists() && !d.join(".maglev-joined-dl_s.note").exists());
         for n in ["Film 1080p.mp4.video.part", "Film 1080p.mp4.audio.part", "Film 1080p.mp4.mux.tmp"] {
             assert!(!d.join(n).exists(), "{n}");
         }
