@@ -61,7 +61,7 @@ function check(name, cond, extra) {
   console.log('\n[full name]');
   const sheet = read('components/search/ResultPreviewSheet.tsx');
   const ui = read('components/ui/Sheet.tsx');
-  check('preview sheet title is the full name', /title=\{result\?\.name/.test(sheet) && !/numberOfLines/.test(ui.slice(ui.indexOf('styles.title'), ui.indexOf('styles.title') + 200)));
+  check('preview sheet title is the full name', /title=\{shown\?\.name/.test(sheet) && !/numberOfLines/.test(ui.slice(ui.indexOf('styles.title'), ui.indexOf('styles.title') + 200)));
 
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);

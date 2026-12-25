@@ -352,7 +352,9 @@ async function main() {
   check('search: switching or reopening a preview invalidates an earlier claim even when the title or hash matches',
     /previewIntent\.current = hash === null \? null : \{ hash \}/.test(search) &&
     /previewIntent\.current !== intent \|\| reqId\.current !== request/.test(search) &&
-    /<ResultPreviewSheet\s+key=\{previewHash\}/.test(search));
+    /if \(previewHash\) previewKey\.current = previewHash;/.test(search) && /<ResultPreviewSheet\s+key=\{previewKey\.current\}/.test(search));
+  check('search: a closing preview keeps its content while it slides out',
+    /if \(result\) kept\.current = \{ result, linkKind \};/.test(previewSheet) && /visible=\{!!result\}[^>]*title=\{shown\?\.name/.test(previewSheet));
   check('search: the preview can retry after a rejected share without clearing a newer attempt',
     /await Share\.share\(\{ message: link \}\);/.test(previewSheet) &&
     /finally \{[\s\S]{0,120}if \(ctl\.current === wait\)[\s\S]{0,85}inFlight\.current = false/.test(previewSheet));

@@ -116,18 +116,22 @@ export function ResultPreviewSheet({ result, onClose, onAdd, onOpenInBrowser, li
     [linkKind, getLink, flashCopied],
   );
 
-  const noun = linkKind === 'file' ? 'link' : 'magnet link';
-  const hint = result ? sharingHint(result.seeders) : null;
-  const lines: [string, string][] = result
+  // What the sheet shows while it slides out: the result it was open for.
+  const kept = useRef({ result, linkKind });
+  if (result) kept.current = { result, linkKind };
+  const { result: shown, linkKind: shownKind } = kept.current;
+  const noun = shownKind === 'file' ? 'link' : 'magnet link';
+  const hint = shown ? sharingHint(shown.seeders) : null;
+  const lines: [string, string][] = shown
     ? [
-        ['Size', result.sizeBytes ? formatBytes(result.sizeBytes) : 'Unknown'],
-        ['People', sharingWords(result.seeders, result.leechers)],
-        ['Source', result.via],
-        ['Added', result.age ? `${result.age} ago` : 'Unknown'],
+        ['Size', shown.sizeBytes ? formatBytes(shown.sizeBytes) : 'Unknown'],
+        ['People', sharingWords(shown.seeders, shown.leechers)],
+        ['Source', shown.via],
+        ['Added', shown.age ? `${shown.age} ago` : 'Unknown'],
       ]
     : [];
   return (
-    <Sheet visible={!!result} onClose={onClose} title={result?.name ?? ''}>
+    <Sheet visible={!!result} onClose={onClose} title={shown?.name ?? ''}>
       <View style={styles.stack}>
         {lines.map(([k, v]) => (
           <View key={k} style={styles.line}>
@@ -136,10 +140,10 @@ export function ResultPreviewSheet({ result, onClose, onAdd, onOpenInBrowser, li
           </View>
         ))}
         {hint ? <Text style={styles.warn}>{hint}</Text> : null}
-        <Button label={result?.added ? 'Already added' : 'Add'} icon="download" fullWidth disabled={result?.added} onPress={onAdd} />
-        {linkKind || result?.detailUrl ? (
+        <Button label={shown?.added ? 'Already added' : 'Add'} icon="download" fullWidth disabled={shown?.added} onPress={onAdd} />
+        {shownKind || shown?.detailUrl ? (
           <View style={styles.row}>
-            {linkKind ? (
+            {shownKind ? (
               <>
                 <View style={styles.cell}>
                   <Button label="Share" icon="share" variant="secondary" fullWidth stacked loading={busy === 'share' && slow} disabled={!!busy && busy !== 'share'} accessibilityLabel={`Share ${noun}`} onPress={() => void run('share')} />
@@ -149,14 +153,14 @@ export function ResultPreviewSheet({ result, onClose, onAdd, onOpenInBrowser, li
                 </View>
               </>
             ) : null}
-            {result?.detailUrl ? (
+            {shown?.detailUrl ? (
               <View style={styles.cell}>
                 <Button label="Open page" icon="network" variant="secondary" fullWidth stacked accessibilityLabel="Open source page in browser" onPress={onOpenInBrowser} />
               </View>
             ) : null}
           </View>
         ) : null}
-        {busy && slow ? <Text style={styles.note}>Getting the {noun}…</Text> : failure && (!linkKind || failure === 'unavailable') ? <Text style={styles.fail}>This result has no public link to share.</Text>
+        {busy && slow ? <Text style={styles.note}>Getting the {noun}…</Text> : failure && (!shownKind || failure === 'unavailable') ? <Text style={styles.fail}>This result has no public link to share.</Text>
           : failure === 'retry' ? <Text style={styles.fail}>Couldn't get the {noun}. Try again.</Text> : null}
       </View>
     </Sheet>
