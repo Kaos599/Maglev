@@ -681,7 +681,7 @@ async fn a_whole_link_takes_the_place_of_one_that_a_restart_cut_when_the_file_ca
         *asks.lock() = Asks::Area("Media");
         let whole = format!("{bare}?id=1&token={given}");
         // Nothing says that this is the same file, and nothing could show later that it isn't.
-        give(&d, &id, &whole, tag).await;
+        assert_eq!(d.refresh_url(&id, &whole, "{}").await.unwrap_err().code, ErrorCode::AddAgain, "{tag}");
         assert_eq!(now(), before, "{tag}");
         knows_its_file(&d, &id);
         // The cut link itself, one without a secret, and another address.
@@ -759,7 +759,7 @@ async fn a_key_that_may_name_another_file_never_swaps_the_file() {
     assert_eq!(link_of(&d, &id), (link("A"), false));
     let d = reopened(d, &dir);
     for key in ["B", "A"] {
-        give(&d, &id, &link(key), "cut").await;
+        assert_eq!(d.refresh_url(&id, &link(key), "{}").await.unwrap_err().code, ErrorCode::AddAgain, "{key}");
         assert!(link_of(&d, &id).1, "{key}: nothing is known about the file");
     }
     // With bytes of the file. The sign-in can tell, so the link is taken, also after a restart.
@@ -990,4 +990,50 @@ async fn no_link_you_gave_ends_the_wait_when_it_leads_to_another_file() {
         assert_eq!(std::fs::read(dir.join("a.bin")).unwrap(), FILE, "{tag}");
         let _ = std::fs::remove_dir_all(&dir);
     }
+}
+
+/// Bytes on disk that the server can go on from, of a file of known size, and no ETag or date.
+fn holds_bytes(d: &Arc<Downloads>, id: &str, size: u64, resumable: bool) {
+    d.update(id, |r, _| {
+        r.name = "a.bin".to_string();
+        r.size = Some(size);
+        r.validator = None;
+        r.held = 5;
+        r.resumable = resumable;
+    });
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cut_link_comes_back_when_the_bytes_on_disk_can_tell_the_file() {
+    let dir = tmpdir("cut-bytes");
+    let (port, _) = site(Duration::ZERO).await;
+    let whole = format!("http://127.0.0.1:{port}/a.bin?token=One");
+    let d = opened(&dir);
+    let id = d.add(&whole, LOSES[0].2).unwrap().id;
+    wait_for(&d, &id, State::NeedsLink).await;
+    let d = reopened(d, &dir);
+    let before = (shown(&d, &id), link_of(&d, &id));
+    assert!(before.1 .1);
+    let refused = |d: Arc<Downloads>, id: String, link: String| async move { d.refresh_url(&id, &link, "{}").await.unwrap_err().code };
+    // Nothing is known, or the server can't go on from the bytes, so they would never be compared. No link helps.
+    for bytes in [false, true] {
+        if bytes {
+            holds_bytes(&d, &id, FILE.len() as u64, false);
+        }
+        assert_eq!(refused(d.clone(), id.clone(), whole.clone()).await, ErrorCode::AddAgain, "{bytes}");
+        assert_eq!((shown(&d, &id), link_of(&d, &id)), before, "{bytes}");
+    }
+    // Another address is only the wrong link.
+    assert_eq!(refused(d.clone(), id.clone(), format!("http://127.0.0.1:{port}/b.bin?token=One")).await, ErrorCode::AuthRequired);
+    // The file is a byte longer than what the site has, so the sign-in finds another one and the bytes stay.
+    holds_bytes(&d, &id, FILE.len() as u64 + 1, true);
+    std::fs::write(part_path(&dir, "a.bin"), &FILE[..5]).unwrap();
+    assert_eq!(refused(d.clone(), id.clone(), whole.clone()).await, ErrorCode::AuthRequired);
+    let taken = ((json!("AUTH_REQUIRED"), json!(401), (Value::Null, true)), (whole.clone(), false));
+    assert_eq!((shown(&d, &id), link_of(&d, &id)), taken);
+    assert_eq!(answer(&d, &id, port, PASSWORD).await.unwrap_err().code, ErrorCode::FileChanged);
+    assert_eq!((shown(&d, &id), link_of(&d, &id)), taken, "it waits on for the right link");
+    assert_eq!(d.update(&id, |r, _| r.held), Some(5));
+    assert_eq!(std::fs::read(part_path(&dir, "a.bin")).unwrap(), &FILE[..5]);
+    let _ = std::fs::remove_dir_all(&dir);
 }

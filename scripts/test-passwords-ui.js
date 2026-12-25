@@ -23,6 +23,8 @@ function check(name, fn) {
 (async () => {
   const { failure, signInLine } = await import('../utils/passwords/errors.ts');
   const { waitsForSignIn } = await import('../utils/downloadCopy.ts');
+  const { relinkOutcome } = await import('../components/transfers/relink.ts');
+  const { RELINK } = await import('../constants/copy.ts');
   const { accountLine, chargeLine, importCount, leftOutLines, searchRows, splitNames, offerAnswer, importFacts } = await import('../utils/passwords/logic.ts');
   const { hostText } = await import('../utils/passwords/logic.ts');
   const { passwordCopy: copy } = await import('../constants/passwordCopy.ts');
@@ -573,6 +575,12 @@ function check(name, fn) {
     // Nobody gave a link here.
     assert.equal(signInLine({ ok: false, code: 'FILE_CHANGED' }), copy.download.otherFile);
     assert(copy.download.otherFile && !/link/i.test(copy.download.otherFile));
+  });
+  check('a refused link says to add it again only when no link can help, and a taken one is never silent', () => {
+    const said = (code) => relinkOutcome({ ok: false, code }, 'needs_link').message;
+    assert.equal(said('AUTH_REQUIRED'), RELINK.failed);
+    assert.equal(said('ADD_AGAIN'), "Couldn't use that link. Remove this download and add the link again.");
+    assert(/if \(linkOpen \|\| ownPage \|\| waitsForSignIn\(d\)\) showNotice\(/.test(read('app/download/[id].tsx')), 'the form on the page empties, so a line has to say why');
   });
   check("the download's page and Add a link show the same rows, and nothing without a name", () => {
     const rows = read('components/passwords/SavedSignIn.tsx');
