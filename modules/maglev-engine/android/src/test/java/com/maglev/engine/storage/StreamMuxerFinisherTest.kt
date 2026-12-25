@@ -2,9 +2,11 @@ package com.maglev.engine.storage
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 
 /**
@@ -18,6 +20,23 @@ class StreamMuxerFinisherTest {
     private val plainJoin: (File, Boolean) -> Unit = { dest, _ -> dest.writeText("plain") }
 
     private fun leftovers(dir: File) = dir.list().orEmpty().filter { it.endsWith(".tmp") }
+
+    /** Thrown as it is, or by Media3 as the cause of its own error. */
+    @Test fun runningOutOfMemoryEndsTheJoinWithAReasonAndLeavesNothing() {
+        for (error in listOf(OutOfMemoryError(), IOException("Exception encountered while parsing input media.", OutOfMemoryError()))) {
+            val dir = folder()
+            try {
+                val out = File(dir, "v.mp4")
+                val write: (File, Boolean) -> Unit = { dest, _ -> dest.writeText("half"); throw error }
+                val direct = assertThrows(StreamMuxer.MuxException::class.java) { StreamMuxer.writeDirect(out, write = write) }
+                val copied = assertThrows(StreamMuxer.MuxException::class.java) { StreamMuxer.viaWork(out, File(dir, "work.mp4"), 4, write = write) }
+                assertEquals(listOf(StreamMuxer.NO_MEMORY, StreamMuxer.NO_MEMORY), listOf(direct.message, copied.message))
+                assertEquals(emptyList<String>(), dir.list().orEmpty().toList())
+            } finally {
+                dir.deleteRecursively()
+            }
+        }
+    }
 
     @Test fun aWholeCopyTakesTheNameStraightInTheSaveFolder() {
         val dir = folder()
