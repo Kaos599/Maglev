@@ -333,36 +333,79 @@ object CosmeticScripts {
      * A blocked beacon returns false, which is what a refused one returns.
      */
     private const val SOCKETS = """
-    try {
-      var NativeSocket = window.WebSocket;
-      if (NativeSocket && typeof b.blockSocket === 'function') {
-        window.WebSocket = new Proxy(NativeSocket, {
-          construct: function (target, args, newTarget) {
-            var asked = null, blocked = false;
-            // A newer WebView also takes http: and relative addresses and opens them as sockets.
-            try { asked = String(new URL(String(args[0]), document.baseURI)).replace(/^http/i, 'ws'); } catch (e) {}
-            if (asked !== null && /^wss?:/i.test(asked)) {
-              try { blocked = b.blockSocket(asked); } catch (e) {}
+    // `window` and `document` are those whose sockets are checked: this frame's own, or a blank frame's below.
+    function checkSockets(window, document) {
+      try {
+        var NativeSocket = window.WebSocket;
+        if (NativeSocket && typeof b.blockSocket === 'function') {
+          window.WebSocket = new Proxy(NativeSocket, {
+            construct: function (target, args, newTarget) {
+              var asked = null, blocked = false;
+              // A newer WebView also takes http: and relative addresses and opens them as sockets.
+              try { asked = String(new URL(String(args[0]), document.baseURI)).replace(/^http/i, 'ws'); } catch (e) {}
+              if (asked !== null && /^wss?:/i.test(asked)) {
+                try { blocked = b.blockSocket(asked); } catch (e) {}
+              }
+              if (!blocked) return Reflect.construct(target, args, newTarget);
+              var dead = Reflect.construct(target, ['ws://127.0.0.1:1/'].concat(args.slice(1)), newTarget);
+              try { Object.defineProperty(dead, 'url', { value: asked, configurable: true }); } catch (e) {}
+              return dead;
             }
-            if (!blocked) return Reflect.construct(target, args, newTarget);
-            var dead = Reflect.construct(target, ['ws://127.0.0.1:1/'].concat(args.slice(1)), newTarget);
-            try { Object.defineProperty(dead, 'url', { value: asked, configurable: true }); } catch (e) {}
-            return dead;
-          }
-        });
-      }
-    } catch (e) {}
+          });
+        }
+      } catch (e) {}
+      try {
+        var nativeBeacon = window.Navigator && window.Navigator.prototype.sendBeacon;
+        if (nativeBeacon && typeof b.blockBeacon === 'function') {
+          window.Navigator.prototype.sendBeacon = new Proxy(nativeBeacon, {
+            apply: function (target, self, args) {
+              var blocked = false;
+              try { blocked = b.blockBeacon(String(new URL(String(args[0]), document.baseURI))); } catch (e) {}
+              return blocked ? false : Reflect.apply(target, self, args);
+            }
+          });
+        }
+      } catch (e) {}
+    }
+    checkSockets(window, document);
+"""
+
+    /**
+     * The same for the blank frames in the page that no start script reaches ([BLANK_FRAMES]). A page that makes one uses it
+     * in the same turn, before any observer could tell, but it has to take hold of the frame's window or document first:
+     * that is when its sockets are wrapped. Frames taken from `window[0]` are not seen.
+     */
+    private const val FRAME_SOCKETS = """
     try {
-      var nativeBeacon = window.Navigator && Navigator.prototype.sendBeacon;
-      if (nativeBeacon && typeof b.blockBeacon === 'function') {
-        Navigator.prototype.sendBeacon = new Proxy(nativeBeacon, {
-          apply: function (target, self, args) {
-            var blocked = false;
-            try { blocked = b.blockBeacon(String(new URL(String(args[0]), document.baseURI))); } catch (e) {}
-            return blocked ? false : Reflect.apply(target, self, args);
-          }
+      var reached = new WeakSet();
+      var reach = function (frame) {
+        try {
+          if (reached.has(frame.WebSocket)) return;
+          // document.open() gives the frame the address of the page that called it. A srcdoc frame has the start script.
+          var address = frame.document.URL;
+          if (address !== document.URL && (address === 'about:srcdoc' || !/^about:/i.test(address))) return;
+          checkSockets(frame, frame.document);
+          watchFrames(frame);
+          reached.add(frame.WebSocket);
+        } catch (e) {}
+      };
+      var watchFrames = function (window) {
+        ['contentWindow', 'contentDocument'].forEach(function (name) {
+          var proto = window.HTMLIFrameElement && window.HTMLIFrameElement.prototype;
+          var own = proto && Object.getOwnPropertyDescriptor(proto, name);
+          if (!own || !own.get || reached.has(own.get)) return;
+          own.get = new Proxy(own.get, {
+            apply: function (target, self, args) {
+              var got = Reflect.apply(target, self, args);
+              if (got) reach(name === 'contentWindow' ? got : got.defaultView);
+              return got;
+            }
+          });
+          reached.add(own.get);
+          Object.defineProperty(proto, name, own);
         });
-      }
+      };
+      watchFrames(window);
     } catch (e) {}
 """
 
@@ -443,6 +486,7 @@ object CosmeticScripts {
         append("    if (r.css && r.css.length) addSheet(rulesOf(r.css));\n")
         append(SCRIPTLETS)
         append(SOCKETS)
+        append(FRAME_SOCKETS)
         append(FRAMES)
         if (withHider) {
             append(HIDER_BODY)
