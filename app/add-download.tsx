@@ -5,6 +5,7 @@ import { DownloadParts, partsDecidedByFile, useLinkDownloadPrefs } from '../util
 import { Image, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useLinkParams } from '../utils/useLinkParams';
+import { useLeaveScreen } from '../utils/useLeaveScreen';
 import * as Clipboard from 'expo-clipboard';
 import { consumeTrustedShare, getLinkHeaders, maglevEngine, infoHashToMagnet, isDownloadLink, isShareOpen, isTorrentSource, nameFromUrl, normalizeIncoming, sanitizeFileName, type SignInMode, type SignInUse, type UrlProbe } from 'maglev-engine';
 import { useTheme } from '../context/ThemeContext';
@@ -184,12 +185,15 @@ export default function AddDownloadScreen() {
     };
   }, [cancelRead]);
 
+  const leave = useLeaveScreen();
   const close = useCallback(() => {
     leftRef.current = true;
     cancelRead();
-    if (router.canGoBack()) router.back();
-    else router.dismissTo('/');
-  }, [router, cancelRead]);
+    leave(() => {
+      if (router.canGoBack()) router.back();
+      else router.dismissTo('/');
+    });
+  }, [router, cancelRead, leave]);
 
   // Back to a blank slate for a new link, so nothing from the last one (an error, a quality list, a picked name) shows through.
   const resetState = useCallback(() => {
@@ -466,7 +470,9 @@ export default function AddDownloadScreen() {
     }
     if (incoming === lastIncoming.current) return;
     lastIncoming.current = incoming;
-    // A new link while this screen is open (an error, the quality list or anything else showing) starts over.
+    // A new link while this screen is open (an error, the quality list or anything else showing) starts over. The
+    // screen may have been about to close for the last one: it stays for this one.
+    leftRef.current = false;
     resetState();
     const shared = isShareOpen({ url: params.url, from: params.from });
     const clean = normalizeIncoming(incoming);
@@ -622,7 +628,7 @@ export default function AddDownloadScreen() {
         if (queued) showNotice(queuedNotice());
         else await settleMorph();
         if (leftRef.current || mine !== token.current) return;
-        router.dismissTo('/');
+        leave(() => router.dismissTo('/'));
         return;
       }
       if (res.code === 'DUPLICATE') {
@@ -651,6 +657,7 @@ export default function AddDownloadScreen() {
   // A video page: add the picked quality. Two files (video and audio) are fetched and joined by the engine.
   const startSite = async (queued = false) => {
     if (!site || !picked || startingRef.current) return;
+    const mine = token.current;
     startingRef.current = true;
     try {
       setQueuedAdd(queued);
@@ -709,12 +716,14 @@ export default function AddDownloadScreen() {
         if (queued) showNotice(queuedNotice());
         else await settleMorph();
         if (leftRef.current) return;
-        router.dismissTo('/');
+        leave(() => router.dismissTo('/'));
         return;
       }
+      // Another link has taken this screen: what is on it now is not this video's to change.
+      if (mine !== token.current) return;
       if (res.code === 'DUPLICATE') {
         showNotice(duplicateNotice(res.id));
-        router.dismissTo('/');
+        leave(() => router.dismissTo('/'));
         return;
       }
       haptic('fail');
@@ -724,7 +733,7 @@ export default function AddDownloadScreen() {
       setAddError(stopped ? engineStoppedBody(res) : startFailureText(res));
       setPhase('ready');
     } finally {
-      startingRef.current = false;
+      if (mine === token.current) startingRef.current = false;
     }
   };
 

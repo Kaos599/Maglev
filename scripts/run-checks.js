@@ -181,6 +181,7 @@ test-textfield|ui|The TextField component keeps its source contract.
 test-link-refused|downloads,engine|A 403 with no sign-in is "site refused this link", with its copy and action.
 test-private-browsing|browser|Private browsing stops history and saved tabs and wipes site cookies on exit.
 test-share-tabs|browser,downloads|Share to Find videos opens the Browser tab; a cold link keeps the tabs.
+test-share-while-adding|downloads,torrents|A link shared while an add screen is finishing the one before it is never lost.
 test-bookmarks|browser|Bookmark logic, persistence, frequent sites, start page and sheet.
 test-bookmarks-screen|browser|The Bookmarks screen: filter, entry points.
 test-bookmark-suggestions|browser|Address bar suggestions: bookmarks first, then history, private mode hides history.

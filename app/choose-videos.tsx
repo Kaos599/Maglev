@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { FlatList, Image, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useLinkParams } from '../utils/useLinkParams';
+import { useLeaveScreen } from '../utils/useLeaveScreen';
 import { maglevEngine, type SignInMode, type VideoQueue } from 'maglev-engine';
 import { useTheme } from '../context/ThemeContext';
 import { ThemeColors, radius, spacing, touch, type } from '../constants/theme';
@@ -38,10 +39,13 @@ const QUALITY_OPTIONS = PLAYLIST_QUALITIES.map((q) => ({ value: q, label: C.qual
 export default function ChooseVideosScreen() {
   const params = useLinkParams<{ url?: string; queue?: string; private?: string }>();
   const router = useRouter();
+  const leave = useLeaveScreen();
   const close = useCallback(() => {
-    if (router.canGoBack()) router.back();
-    else router.dismissTo('/');
-  }, [router]);
+    leave(() => {
+      if (router.canGoBack()) router.back();
+      else router.dismissTo('/');
+    });
+  }, [router, leave]);
   const queueId = typeof params.queue === 'string' ? params.queue : '';
   const url = typeof params.url === 'string' ? params.url.trim() : '';
   if (queueId) return <QueueView id={queueId} onClose={close} />;
@@ -263,6 +267,7 @@ function PickerView({ url, privateOpen, onClose }: { url: string; privateOpen: b
   // The rows slide in as the playlist arrives, like the files of a torrent.
   const arriving = useArrival(entries.length > 0);
   const settleMorph = useMorphSettle();
+  const leave = useLeaveScreen();
   const start = async () => {
     if (startingRef.current || count === 0) return;
     startingRef.current = true;
@@ -307,7 +312,7 @@ function PickerView({ url, privateOpen, onClose }: { url: string; privateOpen: b
     // The button has become the bar: let it finish before the screen changes.
     await settleMorph();
     setStarting(false);
-    router.replace({ pathname: '/choose-videos', params: { queue: res.id } });
+    leave(() => router.replace({ pathname: '/choose-videos', params: { queue: res.id } }));
   };
 
   if (phase === 'reading') {

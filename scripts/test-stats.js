@@ -102,7 +102,7 @@ async function main() {
       await require('vm').runInNewContext(submit + '\nstart()', {
         privateOpen, startingRef: { current: false }, count: 1, entries: [entry], picked: new Set([entry.url]),
         total: 1, title: 'Playlist', url: 'https://example.org/list', chosen: '720p', prefs: {}, C: { addLimit: 10 },
-        accountSite: null, setStarting() {}, setStartError() {}, haptic() {}, settleMorph() {}, router: { replace() {} },
+        accountSite: null, setStarting() {}, setStartError() {}, haptic() {}, settleMorph() {}, router: { replace() {} }, leave: go => go(),
         maglevEngine: { videoQueueStart(spec) { queue = spec; return { ok: true, id: 'q' }; } },
       });
       const mode = privateOpen ? 'private' : 'ordinary';

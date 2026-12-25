@@ -16,6 +16,7 @@ import { sharedDownloadRoute, stripShareMarker } from '../modules/maglev-engine/
 import { stripSignInParams } from '../utils/signIn';
 import { isSafeShareId } from '../utils/linkBatch';
 import { linkFromApp } from '../modules/maglev-engine/src/linkText';
+import { noteLinkArrived } from '../utils/linkArrivals';
 
 const ADD_ROUTE = '/add-torrent';
 
@@ -30,6 +31,8 @@ function isTorrentLocation(url: string): boolean {
 }
 
 export function redirectSystemPath({ path, initial }: { path: string; initial: boolean }): string {
+  // Before the router hears of it, so a screen that is about to close knows a link is on its way.
+  if (!initial) noteLinkArrived();
   try {
     // At start-up a link waiting in the store is routed as if it had come in as the start intent, and it wins over the
     // start URL: a restored task reports the intent it was first started with, which may be long stale. Before onboarding

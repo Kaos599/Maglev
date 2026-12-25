@@ -185,7 +185,7 @@ async function main() {
         setSiteCode: v => { code = v; }, setSiteDetails: v => { details = v; },
         setNoVideo() {}, setNotAFile() {}, setReaderOld() {}, setErrorView() {}, privateOpen: params.private === '1',
         useCallback: f => f, useEffect: f => f(), useRef: current => ({ current }),
-        token: { current: 0 }, urlRef: {}, linkHeadersRef: {}, allowLanRef: {},
+        token: { current: 0 }, leftRef: { current: false }, urlRef: {}, linkHeadersRef: {}, allowLanRef: {},
         setStreamAllowLan() {}, resetState() {}, probeUrl() {}, probeStream() {}, router: {},
         infoHashToMagnet: () => null, consumeTrustedShare: async () => false,
         setText: field => fields.push(field), setPhase: phase => phases.push(phase), setSite: site => options.push(...site.options),
@@ -240,7 +240,7 @@ async function main() {
       check('ineligible browser cannot authorize a lookup', !(await open(pick(video, flags))).reads.length);
     const intent = read('app/+native-intent.tsx');
     const redirect = vm.runInNewContext(compile(intent.slice(intent.indexOf('export function redirectSystemPath')).replace('export ', '')) +
-      '\nredirectSystemPath', { ...u, ...link, ...await import('../utils/signIn.ts'), parsePackedShare: () => null });
+      '\nredirectSystemPath', { ...u, ...link, ...await import('../utils/signIn.ts'), parsePackedShare: () => null, noteLinkArrived() {} });
     const live = pick(video);
     const raw = 'maglev://add-download?url=' + encodeURIComponent(video) + '&from=share&%66rom=' + live.from + '&from=add-torrent';
     const external = Object.fromEntries(new URL(redirect({ path: raw, initial: false }), 'file:').searchParams);
