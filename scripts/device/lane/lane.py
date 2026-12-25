@@ -6662,15 +6662,20 @@ def enter_android(p):
     """The phone's own lock after a restart. Until it is opened no app can read its files."""
     def inside():
         return 'RUNNING_UNLOCKED' in p.sh('dumpsys user | grep State')
-    for _ in range(5):
+    for n in range(8):
         # An older image, whose whole disk is encrypted, has its files open before anybody has typed the PIN.
         if inside() and not re.search(r'\bshowing=true', p.sh('dumpsys window policy')):
             break
         p.sh('input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard')
-        time.sleep(3)
-        p.sh('input text ' + PIN)
+        # A phone that has only just started can lose a digit, and then the next PIN is typed behind what is left of this
+        # one. After five wrong ones Android waits for half a minute.
+        time.sleep(3 + 2 * n if n != 5 else 35)
+        p.sh('input keyevent' + ' KEYCODE_DEL' * 8)
+        for digit in PIN:
+            p.sh('input keyevent KEYCODE_' + digit)
+            time.sleep(0.3)
         p.sh('input keyevent KEYCODE_ENTER')
-        time.sleep(5)
+        time.sleep(5 + 2 * n)
     p.wait(inside, 60, 'unlocked phone after its restart')
     time.sleep(5)
 
