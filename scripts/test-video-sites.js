@@ -427,9 +427,21 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   // A post link says "post" on the card and in the notification too: Kotlin's post hosts are exactly the post sites' hosts in the shared list.
   {
     const hostsKt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoHosts.kt');
-    const hosts = JSON.parse(read('constants/videoHosts.json')).hosts.map((x) => x.host);
+    const hosts = JSON.parse(read('constants/videoHosts.json')).hosts.flatMap((x) => [x.host, ...(x.also ?? [])]);
     const postHosts = hosts.filter((h) => V.isPostLink(`https://${h}/x`));
     check('Kotlin names every post site host', postHosts.length > 0 && postHosts.every((h) => hostsKt.includes(`"${h}"`)), postHosts.join(' '));
+    // Pinterest's country sites are listed one by one: its certificate names them, and an open pattern would take a look-alike.
+    const country = hosts.filter((h) => /^pinterest\.(?!com$)/.test(h));
+    check('Pinterest country sites are Pinterest', country.length >= 40 && ['pinterest.fr', 'pinterest.de', 'pinterest.co.uk', 'pinterest.com.mx', 'pinterest.com.au'].every((h) => country.includes(h))
+      && country.every((h) => V.videoSiteName(`https://www.${h}/pin/123/`) === 'Pinterest' && V.isVideoLink(`https://${h}/pin/123/`)), country.length);
+    check('a look-alike of a Pinterest site is not Pinterest', ['pinterest.evil.com', 'pinterest.com.evil.com', 'evilpinterest.fr', 'pinterest.fr.evil.com', 'pinterest.example', 'pinterest.con']
+      .every((h) => V.videoSiteName(`https://${h}/pin/123/`) === null && !V.isPostLink(`https://${h}/pin/123/`)));
+    check('a pin link with words in it is a pin', ['https://www.pinterest.com/pin/blue-lagoon-nails--2885187256207927/', 'https://pinterest.fr/pin/2885187256207927', 'https://de.pinterest.com/pin/ein-bild-2024--12/?x=1'].every((u) => V.isVideoLink(u))
+      && !V.isVideoLink('https://www.pinterest.com/pin/create/button/') && !V.isVideoLink('https://www.pinterest.com/pin/only-words/'));
+    check('what a link is before the read: a video site, a music site, a post or a page',
+      [['https://youtu.be/dQw4w9WgXcQ', 'video'], ['https://www.facebook.com/reel/123', 'video'], ['https://www.jiosaavn.com/song/a/b', 'song'], ['https://music.youtube.com/watch?v=a', 'song'],
+        ['https://pin.it/abc', 'post'], ['https://www.pinterest.co.uk/pin/1/', 'post'], ['https://x.com/a/status/1', 'post'], ['https://www.instagram.com/p/a/', 'post'], ['https://example.com/a', 'page'], ['nothing', 'page']]
+        .every(([u, kind]) => V.linkKind(u) === kind));
     check('QuickShareText distinguishes failed songs, posts and videos',
       quickText.includes('fun errorTitle(code: String?, source: String? = null, post: Boolean = false, song: Boolean = false)')
         && quickText.includes("Couldn't read this post. Try again.")
@@ -1370,7 +1382,7 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   }
   check('the plugin copies the host list into the APK for Kotlin', read('plugins/withShareIntents.js').includes("'videoHosts.json'"));
   check('vk: one video page, also opened over a feed or wall by ?z=, not a feed, profile or video list; the browser and refresher only take one video there', ['https://vk.com/video-1_2', 'https://vk.com/clip-1_2', 'https://vk.com/video_ext.php?oid=-1&id=2', 'https://vk.com/feed?z=video-1_2%2Fpl_cat', 'https://vk.com/wall-1_2?z=clip-1_2', 'https://vkvideo.ru/video-1_2'].every((u) => V.isVideoLink(u)) && ['https://vk.com/feed', 'https://vk.com/id123', 'https://vk.com/videos-123', 'https://vk.com/video/@club', 'https://vk.com/feed?z=photo1_2'].every((u) => !V.isVideoLink(u) && !V.isReadableSiteUrl(u)) && V.isReadableSiteUrl('https://vk.com/video-1_2') && V.isReadableSiteUrl('https://www.youtube.com/@channel'));
-  check('vk: a video opened over a feed or wall reads as its own page (clip stays a clip), any other link is left alone; kotlin reads the same', V.vkVideoLink('https://vk.com/feed?z=video-22822305_456239018') === 'https://vk.com/video-22822305_456239018' && V.vkVideoLink('https://m.vk.com/feed?w=x&z=video-1_2%2Fabc') === 'https://vk.com/video-1_2' && V.vkVideoLink('https://vk.com/wall-1_5?z=clip-1_2') === 'https://vk.com/clip-1_2' && V.vkVideoLink('https://vk.com/video-1_2_abc') === 'https://vk.com/video-1_2' && V.vkVideoLink('https://vk.com/feed') === 'https://vk.com/feed' && V.vkVideoLink('https://example.com/feed?z=video-1_2') === 'https://example.com/feed?z=video-1_2' && /return VideoHosts\.vkVideoLink\(clean\)/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoSites.kt')));
+  check('vk: a video opened over a feed or wall reads as its own page (clip stays a clip), any other link is left alone; kotlin reads the same', V.vkVideoLink('https://vk.com/feed?z=video-22822305_456239018') === 'https://vk.com/video-22822305_456239018' && V.vkVideoLink('https://m.vk.com/feed?w=x&z=video-1_2%2Fabc') === 'https://vk.com/video-1_2' && V.vkVideoLink('https://vk.com/wall-1_5?z=clip-1_2') === 'https://vk.com/clip-1_2' && V.vkVideoLink('https://vk.com/video-1_2_abc') === 'https://vk.com/video-1_2' && V.vkVideoLink('https://vk.com/feed') === 'https://vk.com/feed' && V.vkVideoLink('https://example.com/feed?z=video-1_2') === 'https://example.com/feed?z=video-1_2' && /VideoHosts\.vkVideoLink\(clean\)/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoSites.kt')));
   check('new hosts: one video page, not a channel', V.isVideoLink('https://clips.twitch.tv/Abc') && !V.isVideoLink('https://www.twitch.tv/somechannel') && V.isVideoLink('https://fb.watch/abc/') && !V.isVideoLink('https://www.linkedin.com/feed/') && V.videoSiteName('https://www.bilibili.com/video/BV1xx411c7mD') === 'Bilibili');
   const gradle = read('modules/maglev-engine/android/build.gradle');
   check('library module only: no ffmpeg, no aria2c', /youtubedl-android:library:\d/.test(gradle) && !/youtubedl-android:(ffmpeg|aria2c)/.test(gradle));

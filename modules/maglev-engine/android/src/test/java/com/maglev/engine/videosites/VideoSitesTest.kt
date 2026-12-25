@@ -318,7 +318,8 @@ class VideoSitesTest {
     @Test fun everyHostPatternReadsInJava() {
         val text = java.io.File("../../../constants/videoHosts.json").readText()
         val list = VideoHosts.parse(text)
-        assertEquals(JSONObject(text).getJSONArray("hosts").length(), list.size)
+        val rows = JSONObject(text).getJSONArray("hosts")
+        assertEquals((0 until rows.length()).sumOf { 1 + (rows.getJSONObject(it).optJSONArray("also")?.length() ?: 0) }, list.size)
         fun page(u: String) = VideoHosts.videoPage(list, u)?.name
         assertEquals("YouTube", page("https://m.youtube.com/watch?v=dQw4w9WgXcQ"))
         assertEquals(null, page("https://www.youtube.com/@channel"))
@@ -673,6 +674,27 @@ class VideoSitesTest {
         assertEquals("$post/photo/4?s=20", VideoHosts.photoLink("$post/photo/1?s=20", 4))
         assertEquals("$post/photo/1", com.maglev.engine.share.QuickVideoFlow.photoPage(post, 1, 2))
         assertEquals("png", VideoSiteInfo.photoExtOf("https://pbs.twimg.com/media/A?format=png&name=orig"))
+    }
+
+    /** A country site and a link with words in it are the same pin; a look-alike host is not Pinterest at all. */
+    @Test fun aPinIsReadAtItsPlainAddress() {
+        val list = VideoHosts.parse(java.io.File("../../../constants/videoHosts.json").readText())
+        val plain = "https://www.pinterest.com/pin/12/"
+        for (u in listOf("https://www.pinterest.fr/pin/12/", "https://pinterest.co.uk/pin/12", "https://de.pinterest.com/pin/ein-bild%C3%A4--12/?x=1", "https://www.pinterest.com/pin/12/sent/?invite_code=a")) {
+            assertEquals(u, plain, VideoHosts.pinterestLink(u))
+            assertEquals(u, "Pinterest", VideoHosts.videoPage(list, u)?.name)
+            assertEquals(u, VideoHosts.Kind.POST, VideoHosts.kind(list, u))
+        }
+        assertEquals(plain + "?img_index=2", VideoHosts.pinterestLink("https://pinterest.de/pin/a--12/?x=1&img_index=2"))
+        assertEquals("https://www.pinterest.com/alice/garden/?a=1", VideoHosts.pinterestLink("https://pinterest.at/alice/garden/?a=1"))
+        for (u in listOf("https://pin.it/abc", "https://pinterest.evil.com/pin/12/", "https://pinterest.fr.evil.com/pin/12/", "https://evilpinterest.fr/pin/12/")) assertEquals(u, VideoHosts.pinterestLink(u))
+        for (u in listOf("https://pinterest.evil.com/pin/12/", "https://pinterest.fr.evil.com/pin/12/", "https://evilpinterest.fr/pin/12/")) {
+            assertFalse(u, VideoHosts.isPinterest(u))
+            assertNull(u, VideoHosts.siteOf(list, u))
+            assertEquals(u, VideoHosts.Kind.PAGE, VideoHosts.kind(list, u))
+        }
+        assertEquals(VideoHosts.Kind.VIDEO, VideoHosts.kind(list, "https://youtu.be/dQw4w9WgXcQ"))
+        assertEquals(VideoHosts.Kind.SONG, VideoHosts.kind(list, "https://www.jiosaavn.com/song/a/b"))
     }
 
     @Test fun aPinterestPhotoPinKeepsItsSizes() {

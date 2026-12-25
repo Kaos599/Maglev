@@ -577,7 +577,8 @@ object VideoSites {
             throw VideoSitesException(LAN_ADDRESS, "Maglev doesn't read video from addresses on your own network.")
         }
         // A VK video opened over a feed (`?z=video-1_2`) is not a page yt-dlp can read: it reads the video's own page.
-        return VideoHosts.vkVideoLink(clean)
+        // A pin on a country site, or with words in its link, is read at its plain address.
+        return VideoHosts.pinterestLink(VideoHosts.vkVideoLink(clean))
     }
 
     /** [resolve]'s answer as the JSON text only, for callers that don't report how your account was used. */

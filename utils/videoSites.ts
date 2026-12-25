@@ -12,11 +12,12 @@ import { snapchatCopy } from '../constants/copy.ts';
  * Hosts whose links can be video pages, not files. A subdomain counts (m.youtube.com, www.instagram.com). The list is
  * constants/videoHosts.json, shared with Kotlin; the longest name is tried first so clips.twitch.tv beats twitch.tv.
  */
-const RULES = [...VIDEO_HOST_RULES].sort((a, b) => b.host.length - a.host.length);
-export const VIDEO_SITE_HOSTS: readonly string[] = VIDEO_HOST_RULES.map((h) => h.host);
-const PAGE_PATHS: Record<string, RegExp> = Object.fromEntries(VIDEO_HOST_RULES.map((h) => [h.host, new RegExp(h.path)]));
-const PAGE_QUERIES: Record<string, RegExp> = Object.fromEntries(VIDEO_HOST_RULES.filter((h) => h.query).map((h) => [h.host, new RegExp(h.query as string)]));
-const LIST_PATHS: Record<string, RegExp> = Object.fromEntries(VIDEO_HOST_RULES.filter((h) => h.list).map((h) => [h.host, new RegExp(h.list as string)]));
+const ALL_HOSTS = VIDEO_HOST_RULES.flatMap((h) => [h, ...(h.also ?? []).map((host) => ({ ...h, host }))]);
+const RULES = [...ALL_HOSTS].sort((a, b) => b.host.length - a.host.length);
+export const VIDEO_SITE_HOSTS: readonly string[] = ALL_HOSTS.map((h) => h.host);
+const PAGE_PATHS: Record<string, RegExp> = Object.fromEntries(ALL_HOSTS.map((h) => [h.host, new RegExp(h.path)]));
+const PAGE_QUERIES: Record<string, RegExp> = Object.fromEntries(ALL_HOSTS.filter((h) => h.query).map((h) => [h.host, new RegExp(h.query as string)]));
+const LIST_PATHS: Record<string, RegExp> = Object.fromEntries(ALL_HOSTS.filter((h) => h.list).map((h) => [h.host, new RegExp(h.list as string)]));
 
 /** Most heights offered. */
 export const MAX_QUALITIES = 8;
@@ -527,6 +528,16 @@ const POST_SITE_NAMES = new Set(['Instagram', 'X', 'Bluesky', 'Pinterest', 'Tumb
 export function isPostLink(url: string): boolean {
   const name = videoSiteName(url);
   return name !== null && POST_SITE_NAMES.has(name);
+}
+
+/** What a link is before anything is read, which decides the words: "video", "song", "post" or, for a page Maglev doesn't know, "media". */
+export type LinkKind = 'video' | 'song' | 'post' | 'page';
+
+/** A post can hold photos or a video and an unknown page anything, so only a video site's link is called a video. Mirrors `VideoHosts.kind`. */
+export function linkKind(url: string): LinkKind {
+  if (isMusicLink(url)) return 'song';
+  if (isPostLink(url)) return 'post';
+  return isVideoSiteUrl(url) ? 'video' : 'page';
 }
 
 const POST_FAILED_MESSAGE = "Couldn't read this post. Try again.";

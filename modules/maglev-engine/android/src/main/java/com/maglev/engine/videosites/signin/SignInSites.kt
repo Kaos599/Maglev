@@ -18,6 +18,7 @@ object SignInSites {
         "redd.it" to "reddit.com",
         "b23.tv" to "bilibili.com",
         "nico.ms" to "nicovideo.jp",
+        "pin.it" to "pinterest.com",
     )
 
     /** Hosting suffixes a video link may use. An account on one would cover every user's site under it. */
@@ -43,6 +44,8 @@ object SignInSites {
         "niconico" to "nicovideo.jp",
         "patreon" to "patreon.com",
         "soundcloud" to "soundcloud.com",
+        "pinterest" to "pinterest.com",
+        "tumblr" to "tumblr.com",
     )
 
     const val YOUTUBE = "youtube.com"

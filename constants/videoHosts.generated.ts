@@ -11,6 +11,8 @@ export interface VideoHostRule {
   list?: string;
   /** A regular expression on the query string (no "?") that also marks one video's page, for a site that opens a video over another page (vk.com/feed?z=video-1_2). */
   query?: string;
+  /** More hosts of the same site, such as its country sites, with the same rules. */
+  also?: readonly string[];
 }
 
 export const VIDEO_HOST_RULES: readonly VideoHostRule[] = [
@@ -41,7 +43,7 @@ export const VIDEO_HOST_RULES: readonly VideoHostRule[] = [
   { host: "audiomack.com", name: "Audiomack", path: "^/(?:(?:song|album)/[^/]+/[^/]+|(?!(?:song|album)/)[^/]+/(?:song|album)/[^/]+)", music: true, list: "^/(?:album/[^/]+/[^/]+|(?!(?:song|album)/)[^/]+/album/[^/]+)" },
   { host: "snapchat.com", name: "Snapchat", path: "^/(?:(?:@[^/]+/)?spotlight/[\\w-]+|t/[\\w-]+|add/[^/]+|@[^/]+)/?$" },
   { host: "story.snapchat.com", name: "Snapchat", path: "^/[^/]+" },
-  { host: "pinterest.com", name: "Pinterest", path: "^/(?:pin/\\d+|(?!(?:pin|search|settings|ideas|today|business|explore|me)/)[A-Za-z0-9_-]+/(?!boards/?$)[A-Za-z0-9][A-Za-z0-9_-]*/?$)" },
+  { host: "pinterest.com", name: "Pinterest", path: "^/(?:pin/(?:[^/]+--)?\\d+(?:/|$)|(?!(?:pin|search|settings|ideas|today|business|explore|me)/)[A-Za-z0-9_-]+/(?!boards/?$)[A-Za-z0-9][A-Za-z0-9_-]*/?$)", also: ["pinterest.at","pinterest.be","pinterest.ca","pinterest.ch","pinterest.cl","pinterest.co","pinterest.co.at","pinterest.co.in","pinterest.co.kr","pinterest.co.nz","pinterest.co.uk","pinterest.com.au","pinterest.com.bo","pinterest.com.ec","pinterest.com.mx","pinterest.com.pe","pinterest.com.py","pinterest.com.uy","pinterest.com.vn","pinterest.de","pinterest.dk","pinterest.ec","pinterest.es","pinterest.fr","pinterest.hu","pinterest.id","pinterest.ie","pinterest.in","pinterest.it","pinterest.jp","pinterest.kr","pinterest.mx","pinterest.nl","pinterest.nz","pinterest.pe","pinterest.ph","pinterest.pt","pinterest.se","pinterest.th","pinterest.tw","pinterest.uk","pinterest.vn"] },
   { host: "pin.it", name: "Pinterest", path: "^/\\w+/?$" },
   { host: "bsky.app", name: "Bluesky", path: "^/profile/[^/]+/post/\\w+" },
   { host: "vk.com", name: "VK", path: "^/(?:(?:video|clip)-?\\d+_\\d+|video_ext\\.php$)", query: "(?:^|&)z=(?:video|clip)-?\\d+_\\d+" },
