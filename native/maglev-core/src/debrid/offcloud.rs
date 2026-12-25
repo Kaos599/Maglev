@@ -213,6 +213,9 @@ pub fn map_error(status: u16, error: Option<&str>, not_available: Option<&str>) 
             DebridCode::SignIn
         } else if e.contains("ip address needs to be registered") {
             DebridCode::Confirm
+        } else if matches!(status, 429 | 503) && e.contains("quota") {
+            // "Slow down", whatever words come with it: the job waits and goes on by itself.
+            DebridCode::Unavailable
         } else if e.contains("quota") {
             DebridCode::Quota
         } else if e.contains("premium") {
@@ -539,6 +542,8 @@ mod tests {
         assert_eq!(e(200, r#"{"error":"Purchase a premium downloading addon to continue with this operation."}"#), DebridCode::Plan);
         assert_eq!(e(200, r#"{"error":"You have exceeded your daily quota for this host"}"#), DebridCode::Quota);
         assert_eq!(e(200, r#"{"error":"IP address needs to be registered. Check your email for further information."}"#), DebridCode::Confirm);
+        assert_eq!(e(429, r#"{"error":"Request quota exceeded, slow down"}"#), DebridCode::Unavailable);
+        assert_eq!(e(503, r#"{"error":"Premium request quota exceeded"}"#), DebridCode::Unavailable);
         assert_eq!(e(503, ""), DebridCode::Unavailable);
         assert_eq!(e(200, r#"{"error":"something new"}"#), DebridCode::Unknown);
     }
