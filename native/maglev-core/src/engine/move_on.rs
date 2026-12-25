@@ -292,12 +292,20 @@ pub struct MoveOnAnswer {
 /// The start of 2020. No torrent of Maglev is older: a phone whose clock was never set says 1970.
 const CLOCK_IS_SET: i64 = 1_577_836_800;
 
+/// So many seconds a copy that was made after the finish can look older than it. The finish is noted by the engine's pass, up
+/// to a second after the copy could begin, both times are cut to whole seconds, and a FAT card keeps even seconds only. A
+/// small torrent is copied within that time.
+const NOTED_LATE: i64 = 3;
+
 /// Whether the files may be taken for a torrent that finished at `finished_at` without a proof that Maglev made them. An
 /// earlier version recorded a file the person already had like one it wrote itself. Its copies were written after the
 /// torrent finished, and a file it found there was older. A time that is unknown, from a clock that was not set or in the
 /// future says nothing.
+///
+/// What `NOTED_LATE` gives away is a file of the person's with the very same bytes, written in those last seconds of the
+/// download. It loses nothing by that: files taken without a proof are only read, and stay when the torrent is removed.
 fn written_after(files: &[SavedFile], finished_at: i64, now: i64) -> bool {
-    finished_at >= CLOCK_IS_SET && files.iter().all(|f| f.look.mtime.0 > finished_at && f.look.mtime.0 <= now)
+    finished_at >= CLOCK_IS_SET && files.iter().all(|f| f.look.mtime.0 + NOTED_LATE >= finished_at && f.look.mtime.0 <= now)
 }
 
 /// The torrent only reads its files and can't share them as they are now: a piece doesn't match any more. It needs the
@@ -1491,7 +1499,7 @@ mod tests {
     fn files_without_proof_older_than_the_finish_are_not_taken() {
         // Seconds since the torrent finished, and since one of the three files was changed.
         for (name, finished, changed) in
-            [("theirs", 100, 200), ("same second", 100, 100), ("no clock", now_secs(), 50), ("unknown", 100, 50), ("future", -1000, 50), ("file from the future", 100, -1000)]
+            [("theirs", 100, 200), ("just before", 100, 104), ("no clock", now_secs(), 50), ("unknown", 100, 50), ("future", -1000, 50), ("file from the future", 100, -1000)]
         {
             let mut f = Fixture::new("move-on-older");
             f.changed("a.bin", 50);
@@ -1509,6 +1517,22 @@ mod tests {
             assert_eq!(f.engine.share_from_saved(&f.id, f.saved.to_str().unwrap(), true).unwrap().result, MoveOnResult::Later, "{name}");
             f.shares_from(&f.staged);
             assert!(Fixture::whole(&f.saved) && !f.noted(), "{name}");
+            f.end();
+        }
+    }
+
+    // The finish is noted a moment after a small torrent was copied already, and a card can round the time down.
+    #[test]
+    fn files_without_proof_copied_as_the_torrent_finished_are_taken() {
+        for late in [0, 1, 2] {
+            let mut f = Fixture::new(&format!("move-on-same-second-{late}"));
+            f.unproven(100);
+            for name in NAMES {
+                f.changed(name, 100 + late);
+            }
+            assert_eq!(f.check(), MoveOnResult::Whole, "{late}");
+            assert_eq!(f.share(), MoveOnResult::Moved, "{late}");
+            assert!(!f.staged.exists() && Fixture::whole(&f.saved), "{late}: one copy is left");
             f.end();
         }
     }
