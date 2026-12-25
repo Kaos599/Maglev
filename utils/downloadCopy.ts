@@ -54,7 +54,7 @@ const LOCAL_BLOCKED_TEXT = 'A redirect tried to send Maglev to a device on your 
 const LAN_ADDRESS_TEXT = 'This address points to a device on your network.';
 const LAN_ADDRESS_BODY = "If it's your own server, allow this device. Only do this for devices you trust.";
 const POLICY_BLOCKED_TEXT = 'Blocked by your Wi-Fi-only or VPN setting.';
-const PERMISSION_TEXT = "Maglev can't write to that folder.";
+export const PERMISSION_TEXT = "Maglev can't write to that folder.";
 /** The card line for it: the full sentence is wider than the row once the amount sits beside it. */
 const PERMISSION_CARD = "Can't write to folder";
 export const WIFI_ANYWAY_NOTE = 'Just this one. Wi-Fi only stays on.';
