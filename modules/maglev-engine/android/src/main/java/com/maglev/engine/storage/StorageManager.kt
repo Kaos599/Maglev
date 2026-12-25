@@ -325,12 +325,24 @@ object StorageManager {
         return lookup(key)
     }
 
-    /** Reserve the name atomically so two recoveries cannot overwrite each other. */
-    fun reservePhoneFile(dir: File, name: String): File {
+    /**
+     * Reserve the name atomically so two recoveries cannot overwrite each other. [record] saves each name before its
+     * empty file exists, so a file left by process death can always be found again.
+     */
+    fun reservePhoneFile(dir: File, name: String, record: (File) -> Boolean = { true }): File {
         require(File(name).name == name && name.isNotBlank())
-        val reserved = FreeName.pick(name) { candidate -> !File(dir, candidate).createNewFile() }
+        val reserved = FreeName.pick(name) { candidate ->
+            val file = File(dir, candidate)
+            file.exists() || run {
+                if (!record(file)) throw java.io.IOException("Couldn't save the name")
+                !file.createNewFile()
+            }
+        }
         return File(dir, reserved)
     }
+
+    /** The hidden file in [dir] that a move writes when Android refuses the rename. */
+    internal fun moveScratch(dir: File?): File = File(dir, ".maglev-${java.util.UUID.randomUUID()}.tmp")
 
     /** Probe again at add time in case access changed while the sheet was open. */
     fun pickedWritable(context: Context, folder: String): Boolean {
@@ -635,7 +647,7 @@ object StorageManager {
 
     private const val MOVE_SCRATCH_PREFIX = "move_scratch:"
 
-    /** Journal both names before either is written. A crash can leave these two files, never a lost source. */
+    /** Journal both names before either file is created. A crash can leave these two files, never a lost source. */
     fun recordPhoneMove(context: Context, id: String, path: String, size: Long, scratch: String): Boolean {
         val saved = prefs(context).edit().putString(MOVED_PREFIX + id, path).putLong(MOVE_SIZE_PREFIX + id, size)
             .putString(MOVE_SCRATCH_PREFIX + id, scratch).commit()
@@ -694,9 +706,9 @@ object StorageManager {
         rename: (File, File) -> Boolean = File::renameTo,
         removeSource: (File) -> Boolean = File::delete,
         cleanupFailed: () -> Unit = {},
+        scratch: File = moveScratch(destination.parentFile),
     ): Boolean {
         var published = false
-        val scratch = File(destination.parentFile, ".maglev-${java.util.UUID.randomUUID()}.tmp")
         try {
             val size = source.length()
             if (size <= 0 || !record(destination.absolutePath, size, scratch.absolutePath)) return false

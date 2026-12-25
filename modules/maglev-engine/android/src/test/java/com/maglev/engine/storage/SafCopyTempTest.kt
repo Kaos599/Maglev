@@ -275,6 +275,26 @@ class SafCopyTempTest {
         }
     }
 
+    /** An empty file whose name was not saved yet would stay in Download/Maglev after a kill. */
+    @Test fun aReservedNameIsSavedBeforeItsFileExists() {
+        val dir = java.nio.file.Files.createTempDirectory("reserve").toFile()
+        try {
+            java.io.File(dir, "phone").writeText("other")
+            val saved = mutableListOf<String>()
+            val dest = StorageManager.reservePhoneFile(dir, "phone") {
+                assertFalse(it.exists())
+                saved += it.name
+                true
+            }
+            assertTrue(dest.isFile)
+            assertEquals(listOf(dest.name), saved)
+            assertTrue(runCatching { StorageManager.reservePhoneFile(dir, "next") { false } }.isFailure)
+            assertEquals(setOf("phone", dest.name), dir.list()?.toSet())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     /** Process death runs no finally block, so the test writes what it leaves: half a scratch file and the empty name. */
     @Test fun aMoveCutOffByProcessDeathLeavesNothingBehind() {
         val dir = java.nio.file.Files.createTempDirectory("cutoff").toFile()

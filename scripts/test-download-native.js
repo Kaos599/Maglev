@@ -115,6 +115,10 @@ check('a phone move killed in the middle is cleared at start, before a new try a
   /settleCutOffMove\(c, key\)[\s\S]*reservePhoneFile\([\s\S]*phoneMoveDone\(c, key\)/.test(phoneMove) &&
   /cutOffMoves\(c\)[\s\S]{0,300}changeFile\([\s\S]{0,120}settleCutOffMove\(c, key\)/.test(
     host.split('private fun startSafTempSweep(')[1].split('\n    }\n')[0]));
+check('a phone move saves the reserved name before the empty file exists',
+  /file\.exists\(\) \|\|[\s\S]{0,200}!record\(file\)[\s\S]{0,200}createNewFile\(\)/.test(
+    storageMgr.split('fun reservePhoneFile(')[1].split('\n    }\n')[0]) &&
+  /reservePhoneFile\(dir, name\) \{ save\([\s\S]*catch[\s\S]{0,60}clearMovedTo\(c, key\)[\s\S]*record = save/.test(phoneMove));
 check('per-row copy destinations reach both lists and torrent telemetry',
   (host.match(/it\["copy_target_path"\]/g) || []).length === 2 &&
   read('modules/maglev-engine/src/snapshotMapping.ts').includes('copyTargetPath: s.copyTargetPath'));

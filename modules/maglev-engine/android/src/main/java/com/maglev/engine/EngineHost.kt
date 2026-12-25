@@ -6848,14 +6848,20 @@ object EngineHost {
             return Json.failure("INVALID_STATE", "This file no longer needs to move.")
         }
         StorageManager.settleCutOffMove(c, key)
-        val dest = try { StorageManager.reservePhoneFile(dir, name) } catch (_: Exception) {
+        val hidden = StorageManager.moveScratch(dir)
+        val save = { path: String, size: Long, scratch: String -> StorageManager.recordPhoneMove(c, key, path, size, scratch) }
+        val dest = try {
+            StorageManager.reservePhoneFile(dir, name) { save(it.absolutePath, src.length(), hidden.absolutePath) }
+        } catch (_: Exception) {
+            StorageManager.clearMovedTo(c, key)
             return Json.failure("INTERNAL", "Couldn't create the file. It's still in Maglev.")
         }
         val moved = try {
             StorageManager.moveRecorded(
                 src, dest,
-                record = { path, size, scratch -> StorageManager.recordPhoneMove(c, key, path, size, scratch) },
+                record = save,
                 cleanupFailed = { Log.w(TAG, "moved file is safe but the staged copy could not be removed") },
+                scratch = hidden,
             )
         } catch (e: Exception) {
             Log.w(TAG, "move to phone storage failed (${e.javaClass.simpleName})")
