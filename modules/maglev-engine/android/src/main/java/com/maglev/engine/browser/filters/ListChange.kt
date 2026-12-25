@@ -12,6 +12,9 @@ internal object ListChange {
     /** Fast-tier hotfix lists may add or remove at least this many rules even when that exceeds [CAP]. */
     const val QUICK_FIX_MIN_DELTA = 40
 
+    /** A held change is taken once the list's own host has served such a change for this long without a break. */
+    const val GRACE_MS = 3 * 24 * 60 * 60 * 1000L
+
     enum class Verdict {
         /** Small enough a change: the text is used. */
         FITS,
@@ -25,6 +28,15 @@ internal object ListChange {
 
     /** The copy in use. [fromApk]: it came with the APK, so it is as old as the build. */
     class Copy(val rules: Int, val fromApk: Boolean, val ageDays: Long)
+
+    /** A change being held: what is wrong with it, and since when the host has served one like it. */
+    class Hold(val verdict: Verdict, val since: Long)
+
+    /** The hold after the host served a change of this [verdict] again. Another kind of change starts its own wait. */
+    fun hold(before: Hold?, verdict: Verdict, now: Long): Hold =
+        if (before != null && before.verdict == verdict) before else Hold(verdict, now)
+
+    fun waitedOut(hold: Hold, now: Long): Boolean = now - hold.since >= GRACE_MS
 
     fun cap(ageDays: Long): Double = CAP + AGE_CAP_PER_DAY * ageDays
 

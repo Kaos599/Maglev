@@ -1,6 +1,7 @@
 package com.maglev.engine.browser.filters
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.util.Log
 import com.maglev.engine.NativeCore
 import com.maglev.engine.browser.BrowserGovernance
@@ -67,8 +68,6 @@ object FilterStore {
     private const val LIST_TRIES = 2
     /** The share of unreadable lines a catalog list's first download may have. */
     private const val FIRST_CATALOG_UNREADABLE = 0.25
-    /** A change over the cap ([ListChange]) is accepted once the list's own host has served such a change for this long. */
-    private const val CAP_GRACE_MS = 3 * 24 * 60 * 60 * 1000L
     private const val DAY_MS = 24 * 60 * 60 * 1000L
 
     /** The longest [deferredUpdate] waits for a first page; with no browser page by then it goes on. */
@@ -1267,11 +1266,16 @@ object FilterStore {
                 val hasIncludes = oldFile != null && oldFile.useLines { lines -> lines.any { it.startsWith(FilterFetch.INCLUDE_MARK) } }
                 val v = if (old != null && !hasIncludes) Validators(old.etag, old.lastModified) else null
                 val f = FilterFetch.fetch(list, v, haveCopy = old != null, user = user)
-                val text = f.text ?: continue // 304: nothing changes
+                val text = f.text
+                if (text == null) {
+                    noLongerHeld(c, list, f) // 304: nothing changes
+                    continue
+                }
                 val target = File(File(staging, "lists"), "$id.txt")
                 target.writeText(text)
                 val sha = target.inputStream().use { sha256(it) }
                 if (old != null && sha == old.sha) {
+                    noLongerHeld(c, list, f)
                     target.delete()
                     continue
                 }
@@ -1411,17 +1415,40 @@ object FilterStore {
             // A copy from jsDelivr's pinned commit is only a fallback for the list's own host, so it never passes the cap
             // alone; for a catalog list it IS the route (pinnedFirst), and waits out the same three days as any other.
             if (mirror && !list.pinnedFirst) return Checked.Held
-            val since = prefs.getLong("capSince.${list.id}", 0L)
-            if (since == 0L) {
-                prefs.edit().putLong("capSince.${list.id}", now).apply()
+            val hold = ListChange.hold(readHold(prefs, list.id), verdict, now)
+            if (!ListChange.waitedOut(hold, now)) {
+                saveHold(prefs, list.id, hold)
                 return Checked.Held
             }
             // The same kind of change, served by the list's own host for three days: a real rewrite, accepted.
-            if (now - since < CAP_GRACE_MS) return Checked.Held
-            Log.i(TAG, "${list.id}: over the change cap for three days from its own host; accepted")
+            Log.i(TAG, "${list.id}: served for three days by its own host; accepted")
         }
-        prefs.edit().remove("capSince.${list.id}").apply()
+        saveHold(prefs, list.id, null)
         return Checked.Ok(rules, bad)
+    }
+
+    private fun readHold(p: SharedPreferences, id: String): ListChange.Hold? {
+        val shrunk = p.getLong("shrinkSince.$id", 0L)
+        if (shrunk != 0L) return ListChange.Hold(ListChange.Verdict.SHRUNK, shrunk)
+        val cap = p.getLong("capSince.$id", 0L)
+        return if (cap != 0L) ListChange.Hold(ListChange.Verdict.OVER_CAP, cap) else null
+    }
+
+    /** Saves the one change being held for [id], or that there is none. */
+    private fun saveHold(p: SharedPreferences, id: String, hold: ListChange.Hold?) {
+        val ed = p.edit().remove("shrinkSince.$id").remove("capSince.$id")
+        if (hold != null) ed.putLong(if (hold.verdict == ListChange.Verdict.SHRUNK) "shrinkSince.$id" else "capSince.$id", hold.since)
+        ed.apply()
+    }
+
+    /**
+     * The list's own route served the copy in use again, so a change it held was not served three days in a row. A
+     * fallback copy says nothing about that host.
+     */
+    private fun noLongerHeld(c: Context, list: FilterList, f: Fetched) {
+        if (f.mirror && !list.pinnedFirst) return
+        val p = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (readHold(p, list.id) != null) saveHold(p, list.id, null)
     }
 
     /** The first 50 rules added and removed, into the debug log, so a report shows what changed. */
