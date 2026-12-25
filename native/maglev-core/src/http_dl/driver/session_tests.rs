@@ -11,6 +11,8 @@ const CHECK: u8 = 0;
 const SIGN_IN: u8 = 1;
 const PAGE: u8 = 2;
 const MARKED_PAGE: u8 = 3;
+/// A 401 that asks for a name and password itself, as many home servers do.
+const PASSWORD: u8 = 4;
 
 struct Site {
     /// The cookie the site is content with now.
@@ -58,6 +60,7 @@ async fn answer(mut sock: TcpStream, st: Arc<Site>) -> std::io::Result<()> {
         let (head, text) = match st.mode.load(SeqCst) {
             CHECK => ("403 Forbidden\r\ncf-mitigated: challenge", "<html>one moment</html>"),
             SIGN_IN => ("401 Unauthorized", "<html>sign in</html>"),
+            PASSWORD => ("401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"Library, main\"", "<html>no entry</html>"),
             MARKED_PAGE => ("200 OK", "<html><script>window._cf_chl_opt={}</script></html>"),
             _ => ("200 OK", "<html>a page</html>"),
         };
@@ -595,6 +598,55 @@ async fn a_signed_link_the_phone_keeps_is_still_kept_after_a_session() {
     assert!(kept());
     d.refresh_url(&id, "", &session("ok")).await.unwrap();
     assert!(kept());
+    wait_state(&d, "finished").await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_site_that_asks_for_a_password_itself_is_offered_no_session() {
+    // The browser answers that prompt on its own and its cookies stay the same, so no session gets this download the file.
+    let stream = found("old").replace(r#""segments":1"#, r#""segments":1,"stream":{"kind":"hls","variant_id":"v"}"#);
+    for (tag, path, opts) in [("password", "a.bin", found("old")), ("password-stream", "a.m3u8", stream)] {
+        let dir = tmpdir(tag);
+        let (port, st) = site(PASSWORD).await;
+        let d = engine(&dir);
+        let id = d.add(&format!("http://127.0.0.1:{port}/{path}"), &opts).unwrap().id;
+        let snap = wait_state(&d, "needs_link").await;
+        // The code and the status stay: they pick the words, and say that a name and password are what is missing.
+        assert_eq!((snap["error"]["code"].as_str(), snap["error"]["http_status"].as_u64()), (Some("AUTH_REQUIRED"), Some(401)), "{tag}");
+        assert_eq!(snap["session_wait"], Value::Null, "{tag}");
+        let hits = st.hits.load(SeqCst);
+        for ask in [session("new"), tapped("one", "new")] {
+            assert_eq!(d.refresh_url(&id, "", &ask).await.unwrap_err().code, ErrorCode::InvalidState, "{tag}");
+        }
+        assert_eq!(st.hits.load(SeqCst), hits, "{tag}: the site isn't asked for nothing");
+        // The saved list says so too.
+        let saved = serde_json::to_value(&d.inner.lock().records[&id]).unwrap();
+        assert_eq!(session::session_wait(&serde_json::from_value(saved).unwrap()), None, "{tag}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_password_prompt_half_way_ends_the_tries_and_a_new_link_starts_over() {
+    let dir = tmpdir("password-later");
+    let (port, st) = site(SIGN_IN).await;
+    let d = engine(&dir);
+    let id = d.add(&format!("http://127.0.0.1:{port}/a.bin"), &found("old")).unwrap().id;
+    assert_eq!(wait_state(&d, "needs_link").await["session_wait"], "open");
+    st.mode.store(PASSWORD, SeqCst);
+    assert_eq!(d.refresh_url(&id, "", &session("a")).await.unwrap_err().code, ErrorCode::AuthRequired);
+    assert_eq!(d.snapshots()[0]["session_wait"], Value::Null);
+    let hits = st.hits.load(SeqCst);
+    assert_eq!(d.refresh_url(&id, "", &session("b")).await.unwrap_err().code, ErrorCode::InvalidState);
+    assert_eq!(st.hits.load(SeqCst), hits);
+    // Your own link runs half way, and there the site wants a sign-in on its page: the browser can help again.
+    st.mode.store(SIGN_IN, SeqCst);
+    *st.cut_then.lock() = Some("later".into());
+    d.refresh_url(&id, &format!("http://127.0.0.1:{port}/b.bin"), &found("ok")).await.unwrap();
+    let snap = wait_state(&d, "needs_link").await;
+    assert_eq!((snap["error"]["code"].as_str(), snap["session_wait"].as_str()), (Some("AUTH_REQUIRED"), Some("open")));
+    d.refresh_url(&id, "", &session("later")).await.unwrap();
     wait_state(&d, "finished").await;
     let _ = std::fs::remove_dir_all(&dir);
 }

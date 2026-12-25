@@ -418,6 +418,12 @@ async function main() {
   check('a passed check goes on', (await m.refreshUrl(b, '', ses('passed=1'))).ok === true && find(b).state !== 'needs_link' && find(b).sessionWait === null);
   const p = await stopped('https://x.test/sitecheck/c.bin', { privateTab: true });
   check('a download from a private tab has no session to try', find(p).sessionWait === null && (await m.refreshUrl(p, '', ses('passed=1'))).code === 'INVALID_STATE');
+  // A 401 that asks for a name and password itself (HTTP Basic or Digest): the browser keeps that password.
+  const h = await stopped('https://x.test/httpauth/d.bin');
+  const asksPassword = find(h);
+  check('a site that asks for a password itself has no session to try', asksPassword.error.code === 'AUTH_REQUIRED' && asksPassword.error.httpStatus === 401 && asksPassword.sessionWait === null && (await m.refreshUrl(h, '', { ...ses('passed=1'), sessionTap: true })).code === 'INVALID_STATE', JSON.stringify(asksPassword));
+  check('so nothing says that signing in on the page makes it go on', !JSON.stringify([word(asksPassword), copy.downloadCaption(asksPassword)]).includes(GOES_ON) && !kinds(asksPassword).includes('openSite') && kinds(asksPassword).includes('newLink'), JSON.stringify([word(asksPassword), kinds(asksPassword)]));
+  check('a sign-in on a page still has one', find(await stopped('https://x.test/auth/e.bin')).sessionWait === 'open');
   check('an empty link without session is still refused', (await m.refreshUrl(b, '', {})).ok === false);
 
   console.log('codes and options reach every layer');
