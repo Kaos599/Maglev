@@ -64,7 +64,7 @@ check('empty, undefined, about: and file: are not sent', ['', undefined, null, '
     const token = 'QwErTyUioPzXcVbNma3Dc.27.PQAZXCV';
     const video = { ...item, url: 'https://cdn.test/' + token };
     deps.probeUrl = async () => ({ ok: true, name: token, contentType: 'video/mp4' });
-    const { preferredFoundFileName } = load('components/browser/defaultName.ts');
+    const { preferredFoundFileName } = load('components/browser/defaultName.ts', { '../../utils/browser/popups.ts': require('../utils/browser/popups.ts') });
     const choose = (probe) => preferredFoundFileName({
       pageTitle: 'Orchard episode 3', pageUrl: '', itemName: token, video: true,
       probeName: probe.name, mime: probe.contentType, titleFirst: true,
