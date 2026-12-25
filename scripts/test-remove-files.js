@@ -91,6 +91,9 @@ async function main() {
 
   check('IO_ERROR copy', m.removeErrorCopy('IO_ERROR', 'x') === "Couldn't delete the files. Check the folder still exists.");
   check('NOT_FOUND copy', m.removeErrorCopy('NOT_FOUND', 'x') === 'This torrent is gone.');
+  const some = 'Maglev deleted some of these files, but needs access to all files for the rest.';
+  check('a whole torrent that was refused says what the engine says', m.refusedRemoval({ ok: false, code: 'ALL_FILES_ACCESS_OFF', message: some }) === some);
+  check('any other failure keeps the usual text', m.refusedRemoval({ ok: false, code: 'IO_ERROR', message: 'x' }) === null && m.refusedRemoval({ ok: true }) === null);
   check('other codes show the native message', m.removeErrorCopy('UNSUPPORTED', 'Native text') === 'Native text');
 
   console.log(`\n${passed} passed, ${failed} failed`);

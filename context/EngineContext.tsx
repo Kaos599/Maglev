@@ -44,6 +44,7 @@ import {
   type PendingMap,
 } from '../utils/optimistic';
 import { sameJob, shareRows } from '../components/transfers/snapshots';
+import { refusedRemoval } from '../components/detail/removeFilesMachine';
 import { router } from 'expo-router';
 import { notices, queueCopy, quickShareCopy, spaceCheckCopy, storageCopy } from '../constants/copy';
 import { OPEN_TORRENT_LABEL, resumableIds, resumeFailedOnFiles, resumeFailureNotice, type QueuedRow } from '../components/transfers/resumeRules';
@@ -189,7 +190,7 @@ interface EngineContextType {
    * call resumeAnyway directly.
    */
   resumeHeldNotice: (forOthers?: boolean, retry?: boolean) => void;
-  deleteTorrent: (id: string, deleteFiles: boolean) => Promise<boolean>;
+  deleteTorrent: (id: string, deleteFiles: boolean, onRefused?: (message: string) => void) => Promise<boolean>;
   /**
    * Remove from the list and keep the files. The rows vanish at once; the engine delete runs after
    * `UNDO_WINDOW_MS` unless `undoRemove` is called, or at once when the app goes to the background.
@@ -1242,14 +1243,18 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   /**
    * Remove now (no undo window), with or without files. The row is hidden at once. The caller
-   * reports a failure (bulk summary on Transfers, the sheet's error on Detail); the row comes back.
+   * reports a failure (bulk summary on Transfers, the sheet's error on Detail); the row comes back. onRefused gets the
+   * reason when Android refused the files.
    */
   const deleteTorrent = useCallback(
-    async (id: string, deleteFiles: boolean) => {
+    async (id: string, deleteFiles: boolean, onRefused?: (message: string) => void) => {
       const group = beginTap([id], 'remove');
       const keys = leavingKeys([id], []);
       void maglevEngine.setLeaving(keys, true);
-      const ok = (await maglevEngine.delete(id, deleteFiles).finally(() => void maglevEngine.setLeaving(keys, false))).ok;
+      const res = await maglevEngine.delete(id, deleteFiles).finally(() => void maglevEngine.setLeaving(keys, false));
+      const ok = res.ok;
+      const refused = refusedRemoval(res);
+      if (refused) onRefused?.(refused);
       if (ok) {
         detailCache.current.delete(id);
         watched.current.delete(id);

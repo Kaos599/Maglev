@@ -97,6 +97,14 @@ export function removeErrorCopy(code: string, message: string): string {
   }
 }
 
+/**
+ * What to say when a whole torrent couldn't be removed because Maglev has no access to its files, or null for the usual
+ * text. The engine's words say whether some files are gone already.
+ */
+export function refusedRemoval(res: { ok: boolean; code?: string; message?: string }): string | null {
+  return !res.ok && res.code === 'ALL_FILES_ACCESS_OFF' && res.message ? res.message : null;
+}
+
 /** One step of the remove-files machine. Returns the next state and the effects to run. */
 export function removeFilesStep(state: RemoveFilesState, event: RemoveFilesEvent): RemoveFilesStep {
   const same: RemoveFilesStep = { state, effects: [] };

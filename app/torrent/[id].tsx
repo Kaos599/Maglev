@@ -791,13 +791,14 @@ export default function TorrentDetailScreen() {
       if (!id) return;
       setDeleteBusy(true);
       setDeleteError(null);
-      const ok = await deleteTorrent(id, withFiles);
+      let refused: string | null = null;
+      const ok = await deleteTorrent(id, withFiles, (message) => { refused = message; });
       setDeleteBusy(false);
       if (ok) {
         setDeleteOpen(false);
         goBack();
       } else {
-        setDeleteError(notices.inline.removeTorrentFailed);
+        setDeleteError(refused ?? notices.inline.removeTorrentFailed);
       }
     },
     [deleteTorrent, goBack, id],

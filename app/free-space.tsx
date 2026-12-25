@@ -70,12 +70,13 @@ export default function FreeSpaceScreen() {
         setSelected(new Set());
         return;
       }
+      let refused: string | null = null;
       const results = await Promise.all(
-        chosen.map((r) => (r.kind === 'torrent' ? deleteTorrent(r.id, true) : removeDownload(r.id, true)).catch(() => false)),
+        chosen.map((r) => (r.kind === 'torrent' ? deleteTorrent(r.id, true, (message) => { refused = message; }) : removeDownload(r.id, true)).catch(() => false)),
       );
       const done = results.filter(Boolean).length;
       setSelected(new Set());
-      showNotice({ message: done === chosen.length ? storageCopy.removed(done) : storageCopy.removeFailed });
+      showNotice({ message: done === chosen.length ? storageCopy.removed(done) : refused ?? storageCopy.removeFailed });
     },
     [rows, deleteTorrent, removeDownload, removeTransfers, showNotice],
   );

@@ -38,6 +38,7 @@ assert(applyKeepRules('').includes('com.maglev.engine'));
   for (const part of [cloud, transfer]) assert(part.includes('path="session/"'), 'data extraction excludes session/ in both sections');
   for (const part of [full, cloud, transfer]) {
     assert(part.includes('<exclude domain="sharedpref" path="SecureStore.xml"/>'), 'keep SecureStore on this device');
+    assert(part.includes('<exclude domain="sharedpref" path="maglev_held_links.xml"/>'), 'links that wait for the access stay on this device');
   }
   // The preference files of the site icons name sites the user opened, so no rule set may let them into a backup. The
   // names come from the Kotlin that writes the files, so a rename there fails here.
