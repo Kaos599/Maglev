@@ -2262,8 +2262,18 @@ fn restore_sends_a_video_site_download_to_needs_link_as_an_expired_link() {
 async fn a_late_flush_cannot_bring_back_a_removed_sidecar() {
     let dir = tmp("flush");
     let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, tags(&["wifi_only"]));
-    put(&d, "dl_a", State::Paused(PauseReason::User), |r| r.name = "a.bin".into());
-    let file = File::create(dir.join("a.bin.part")).unwrap();
+    std::fs::write(dir.join("a.bin.part"), b"downloaded").unwrap();
+    let file = File::open(dir.join("a.bin.part")).unwrap();
+    // The row that made the part: Remove deletes only a file the row can show is its own.
+    let identity = publication::identity(&file).unwrap();
+    let own = |r: &mut DlRecord| {
+        r.name = "a.bin".into();
+        r.size = Some(10);
+        r.validator = Some("\"e\"".into());
+        r.part_identity = Some(identity);
+        r.part_created = true;
+    };
+    put(&d, "dl_a", State::Paused(PauseReason::User), own);
     let side_path = sidecar_path(&dir, "a.bin");
     let mut sc = Sidecar::new("https://x.test/a.bin", "a.bin", Some(10), Some("\"e\"".into()));
     // Present: written.
@@ -2273,8 +2283,9 @@ async fn a_late_flush_cannot_bring_back_a_removed_sidecar() {
     d.remove("dl_a", false).unwrap();
     assert!(side_path.exists());
     // Removed with the file (the sidecar goes with it), then a late flush: nothing comes back.
-    put(&d, "dl_a", State::Paused(PauseReason::User), |r| r.name = "a.bin".into());
+    put(&d, "dl_a", State::Paused(PauseReason::User), own);
     d.remove("dl_a", true).unwrap();
+    assert!(!dir.join("a.bin.part").exists());
     assert!(!side_path.exists());
     d.flush_side("dl_a", &mut sc, &side_path, &file, 7, true);
     assert!(!side_path.exists());
