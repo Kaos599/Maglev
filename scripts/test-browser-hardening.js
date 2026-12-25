@@ -25,7 +25,7 @@ require('node:module').registerHooks({
 });
 const h = require('../utils/browser/hardening.ts');
 const { appendBlockedRedirect, redirectRows } = require('../utils/browser/blockedRedirects.ts');
-const { configuredSiteHosts, cookieSitesOf, hostFromAddress, popupOverride, popupOverridePatch, redirectSiteKey, setRedirectBlock } = require('../utils/browser/siteRules.ts');
+const { configuredSiteHosts, cookieSiteCovers, cookieSitesOf, hostFromAddress, popupOverride, popupOverridePatch, redirectSiteKey, setRedirectBlock } = require('../utils/browser/siteRules.ts');
 
 {
   const rules = { popupAllowHosts: ['video.test'], popupBlockHosts: ['news.test'], redirectBlockHosts: ['news.test', 'shop.test'] };
@@ -36,7 +36,7 @@ const { configuredSiteHosts, cookieSitesOf, hostFromAddress, popupOverride, popu
   check('a site with cookies from other sites allowed is in the same list, under the name its page opens with',
     eq(configuredSiteHosts(cookies), ['news.test', 'player.test', 'shop.test', 'video.test']) &&
     eq(cookieSitesOf(cookies.crossSiteAllowHosts, 'player.test'), ['m.player.test']) && cookieSitesOf(cookies.crossSiteAllowHosts, 'shop.test').length === 0);
-  const { cookieSiteCovers, setCookieSite, toggleCookieSite } = require('../utils/browser/crossSiteCookies.ts');
+  const { setCookieSite, toggleCookieSite } = require('../utils/browser/crossSiteCookies.ts');
   check('cookies from other sites: a site covers its subdomains, a host shared by many people covers only itself',
     cookieSiteCovers('player.test', 'www.player.test') && cookieSiteCovers('player.test', 'm.player.test') && !cookieSiteCovers('player.test', 'notplayer.test') &&
     cookieSiteCovers('tumblr.com', 'www.tumblr.com') && !cookieSiteCovers('tumblr.com', 'someone.tumblr.com') &&
@@ -47,6 +47,9 @@ const { configuredSiteHosts, cookieSitesOf, hostFromAddress, popupOverride, popu
     eq(toggleCookieSite(['player.test'], 'm.player.test'), []) && eq(toggleCookieSite([], 'www.Player.test'), ['player.test']));
   check('the settings page shows a shared host the way the browser treats it',
     eq(cookieSitesOf(['tumblr.com'], 'www.tumblr.com'), ['tumblr.com']) && eq(cookieSitesOf(['tumblr.com'], 'someone.tumblr.com'), []));
+  check('the settings page of a site under an allowed one names the allowed one, as the page menu does',
+    eq(cookieSitesOf(['example.com'], 'forum.example.com'), ['example.com']) && eq(cookieSitesOf(['example.com'], 'notexample.com'), []) &&
+    eq(cookieSitesOf(['forum.example.com'], 'example.com'), []) && eq(cookieSitesOf(['example.com', 'forum.example.com'], 'forum.example.com'), ['example.com', 'forum.example.com']));
   check('a row in Settings turns off that entry only',
     eq(setCookieSite(['example.com', 'm.example.com'], 'm.example.com', false), ['example.com']) &&
     eq(setCookieSite(['example.com'], 'www.tumblr.com', true), ['example.com', 'tumblr.com']) && eq(setCookieSite(['example.com'], 'example.com', true), ['example.com']) &&

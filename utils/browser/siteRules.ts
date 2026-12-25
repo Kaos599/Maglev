@@ -8,8 +8,15 @@ const SHARED_SUFFIXES = new Set([
         'onrender.com', 'fly.dev', 'glitch.me', 'repl.co', 'surge.sh', 'neocities.org', 'bitbucket.io',
 ]);
 
-/** The names under `host` belong to different people, so a choice for `host` says nothing about them. */
-export const isSharedHost = (host: string): boolean => SHARED_SUFFIXES.has(host);
+/**
+ * Whether the entry `site` allows cookies from other sites on `host`: the site itself and everything under it, as in
+ * Allowed sites. A host whose subdomains belong to different people (tumblr.com) covers only itself, since the switch
+ * says it is on for one site. Mirrors SiteCookies.allowed on Android.
+ */
+export function cookieSiteCovers(site: string, host: string): boolean {
+  const h = siteKey(host);
+  return h !== '' && (h === site || (!SHARED_SUFFIXES.has(site) && h.endsWith(`.${site}`)));
+}
 
 export function redirectSiteKey(address: string): string {
   const host = hostFrom(address, true);
@@ -35,9 +42,9 @@ export function configuredSiteHosts(prefs: SiteRules): string[] {
 /** The site whose settings page an "Allow cookies from other sites" entry is on: m.example.com is on example.com's. */
 const cookieSiteKey = (entry: string) => hostFromAddress(entry) || entry;
 
-/** The entries of `list` that belong on the settings page of `host`. */
+/** The entries of `list` that belong on the settings page of `host`: its own, and those that cover it. */
 export function cookieSitesOf(list: readonly string[], host: string): string[] {
-  return list.filter((entry) => cookieSiteKey(entry) === siteKey(host));
+  return list.filter((entry) => cookieSiteKey(entry) === siteKey(host) || cookieSiteCovers(entry, host));
 }
 
 /** What the browser does for this host: any covering entry counts, a block beating an allow, as in the page menu. */

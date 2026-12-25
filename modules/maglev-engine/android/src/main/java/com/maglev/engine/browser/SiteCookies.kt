@@ -99,7 +99,7 @@ internal class SiteCookies(
 
     /**
      * A site covers itself and everything under it, as in Allowed sites. A host whose subdomains belong to different
-     * people (tumblr.com) covers only itself. Mirrors cookieSiteCovers in utils/browser/crossSiteCookies.ts.
+     * people (tumblr.com) covers only itself. Mirrors cookieSiteCovers in utils/browser/siteRules.ts.
      */
     private fun allowed(host: String?): Boolean {
         val name = host?.removePrefix("www.") ?: return false

@@ -97,7 +97,7 @@ import { flushTabs, recordVisit } from '../utils/history';
 import { isEmbeddedVideoPage, isReadableSiteUrl, isVideoPageUrl, videoSiteName } from '../utils/videoSites';
 import { activeGroup, activeTab, backTarget, getGroup, getTab, groupTabs, isBlank, liveTabs, nextGroupColor, swipeStrip, switcherEntries, type GroupMeta } from '../utils/browser/tabs';
 import * as popupsApi from '../utils/browser/popups';
-import { redirectSiteKey, setRedirectBlock } from '../utils/browser/siteRules';
+import { cookieSiteCovers, redirectSiteKey, setRedirectBlock } from '../utils/browser/siteRules';
 import { clearSignedInBack, noteSignedInBack } from '../utils/signIn';
 import { appendBlockedRedirect, type BlockedRedirect } from '../utils/browser/blockedRedirects';
 import { redirectPair } from '../utils/browser/redirects';
@@ -120,7 +120,7 @@ import {
 } from '../utils/browser/tabData';
 import { DOWNLOAD_HELD_ACTION, DOWNLOAD_HELD_LISTED, DOWNLOAD_HELD_NOTICE, FOUND_HINT_MS, foundHintDue, foundHintText, foundNote, opensSaveSheet } from '../utils/browser/hardening';
 import { hostAllowed, type PopupRequest, type PopupsState } from '../utils/browser/popups';
-import { cookieSiteCovers, crossSiteHosts, forgetPrivateTabs, toggleCookieSite, toggleInPrivateTab } from '../utils/browser/crossSiteCookies';
+import { crossSiteHosts, forgetPrivateTabs, toggleCookieSite, toggleInPrivateTab } from '../utils/browser/crossSiteCookies';
 import { hostOf, isAllowedHost, noticeAllowed, siteKey, toBrowserUrl, toggleAllowedHost } from '../utils/browserUrl';
 import { useLinkParams } from '../utils/useLinkParams';
 import { recordPopupBlockStored } from '../utils/browser/popupLog';

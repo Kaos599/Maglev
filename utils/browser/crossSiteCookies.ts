@@ -1,15 +1,5 @@
 import { siteKey } from '../browserUrl.ts';
-import { isSharedHost } from './siteRules.ts';
-
-/**
- * Whether the entry `site` allows cookies from other sites on `host`: the site itself and everything under it, as in
- * Allowed sites. A host whose subdomains belong to different people (tumblr.com) covers only itself, since the switch
- * says it is on for one site. Mirrors SiteCookies.allowed on Android.
- */
-export function cookieSiteCovers(site: string, host: string): boolean {
-  const h = siteKey(host);
-  return h !== '' && (h === site || (!isSharedHost(site) && h.endsWith(`.${site}`)));
-}
+import { cookieSiteCovers } from './siteRules.ts';
 
 /** The page's own switch: off drops every entry that covers `host`, on adds it. */
 export function toggleCookieSite(list: readonly string[], host: string): string[] {

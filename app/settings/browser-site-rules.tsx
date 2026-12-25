@@ -26,7 +26,8 @@ export default function BrowserSiteRules() {
   const key = redirectSiteKey(host);
   const mode = popupOverride(prefs, host);
   const redirectsBlocked = prefs.redirectBlockHosts.includes(key);
-  // An entry under this site (m.example.com on example.com's page) has its own row. With none, the row is for the site.
+  // An entry under this site (m.example.com on example.com's page) or above it (example.com on forum.example.com's page)
+  // has its own row. With none, the row is for the site.
   const cookieSites = cookieSitesOf(prefs.crossSiteAllowHosts, host);
   const destinations = prefs.redirectAllowPairs.filter(([from]) => redirectSiteKey(from) === key);
 
