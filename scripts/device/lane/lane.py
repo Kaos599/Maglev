@@ -5214,16 +5214,22 @@ def put_file(p, path, text):
         raise Failed('adb push: ' + said.strip()[-200:])
 
 
-def trust(run, site):
-    """Makes this emulator take the site's certificate and find its names. Nothing of it survives a restart of Android."""
-    p, there = run.phone, '/data/local/tmp/lane-ca'
+def give_authority(p, paper, names):
+    """Puts the authority of this run into the system store and these names into the hosts file, until Android restarts."""
+    there = '/data/local/tmp/lane-ca'
     p.sh('mkdir -p ' + there)
-    put_file(p, there + '/' + site.paper['file'], site.paper['authority'])
-    put_file(p, there + '/hosts', '127.0.0.1 localhost\n::1 ip6-localhost\n' + ''.join('10.0.2.2 %s\n' % n for n in (SHOP, TWIN, ELSEWHERE)))
-    put_file(p, there + '/trust.sh', TRUST % site.paper)
+    put_file(p, there + '/' + paper['file'], paper['authority'])
+    put_file(p, there + '/hosts', '127.0.0.1 localhost\n::1 ip6-localhost\n' + ''.join('10.0.2.2 %s\n' % n for n in names))
+    put_file(p, there + '/trust.sh', TRUST % paper)
     said = p.sh('su 0 sh %s/trust.sh 2>&1' % there, timeout=120).split('\n')
     p.step('the authority of this run is in the system store: ' + ' | '.join(said[-5:]))
     p.sh('am force-stop ' + PKG)
+
+
+def trust(run, site):
+    """Makes this emulator take the site's certificate and find its names. Nothing of it survives a restart of Android."""
+    p = run.phone
+    give_authority(p, site.paper, (SHOP, TWIN, ELSEWHERE))
     p.ready()
     try:
         look_at(run, site, '/home', seconds=60)
@@ -7153,16 +7159,690 @@ def boost_and_heat(run):
         p.step('battery and thermal status are the emulator\'s own again')
 
 
+# ---- ad blocking on made-up pages, and the filter lists, since 1.8
+
+FIXTURE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'anti-adblock-fixture.js')
+AD_SITE, AD_HOST, AD_FRIEND, AD_PORT = 'shop.test', 'ads.test', 'friend.test', 18893
+FILTERS = '/data/data/' + PKG + '/files/browser/filters'
+# What this lane adds to a copy of the fixture: each page also tells the server what it found, so no page has to be read
+# from the screen, every request is printed, and one page of the other site is a single link to a page with ads.
+FIXTURE_CHANGES = (
+    ("document.getElementById('word').textContent = word;",
+     "document.getElementById('word').textContent = word;\n  new Image().src = '/said?' + encodeURIComponent(JSON.stringify([location.pathname, word, got]));"),
+    ("const note = (req) => {", "const note = (req) => {\n  console.log('LANE ' + JSON.stringify([hostOf(req), req.method, req.url]));"),
+    ("  if (path === '/tag') return", "  if (path === '/start') return [HTML, LANE_START];\n  if (path === '/tag') return"),
+    ("const hostOf = (req)", "const LANE_START = %s;\nconst hostOf = (req)"),
+)
+# Pages whose result needs a script of Maglev that runs apart from the page's, and those that need only its start script.
+APART_PAGES, START_PAGES = ('/frames', '/many', '/strict'), ('/storage', '/sockets', '/requests')
+ASKS_ADS = ('/frames', '/sockets', '/requests')  # with blocking off these reach the ad server
+# From this WebView on a missing start script is Maglev's fault. The first one that has it is older.
+START_SCRIPT = 100
+VISIT_OFF = 'Blocking is off for this visit'
+
+
+def lane_fixture(text):
+    """The fixture with FIXTURE_CHANGES. A place that is gone fails here, not later as a page that never answers."""
+    for old, new in FIXTURE_CHANGES:
+        if text.count(old) != 1:
+            raise Failed('the fixture changed: %d times %r' % (text.count(old), old))
+        if '%s' in new:
+            new = new.replace('%s', json.dumps(one_link('Lane start', 'http://%s:%d/requests' % (AD_SITE, AD_PORT), 'Go on').decode()))
+        text = text.replace(old, new)
+    return text
+
+
+class AdSite:
+    """The pages of anti-adblock-fixture.js, in a node process of their own."""
+
+    def __init__(self, out):
+        self.asks, self.said = [], []  # (time, host, method, address) and (time, page, word, what it found)
+        self.bridge = self.apart = False
+        with open(FIXTURE, encoding='utf-8') as f:
+            text = lane_fixture(f.read())
+        path = os.path.join(out, 'ad-pages.js')
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write(text)
+        self.rules = subprocess.run(['node', path, '--rules'], stdout=subprocess.PIPE, check=True, timeout=30).stdout.decode()
+        self.node = subprocess.Popen(['node', path, str(AD_PORT)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        first = self.node.stdout.readline()
+        if not first.startswith('Open '):
+            self.node.kill()
+            raise Failed('the pages did not start: ' + first.strip())
+        threading.Thread(target=self.read, daemon=True).start()
+
+    def read(self):
+        for line in self.node.stdout:
+            if not line.startswith('LANE '):
+                continue
+            host, method, address = json.loads(line[5:])
+            self.asks.append((time.time(), host, method, address))
+            if host == AD_SITE and address.startswith('/said?'):
+                self.said.append((time.time(), *json.loads(urllib.parse.unquote(address[6:]))))
+
+    def ads(self, since):
+        """What got through to the ad server."""
+        return ['%s %s' % a[2:] for a in list(self.asks) if a[0] >= since and a[1] == AD_HOST]
+
+    def results(self, since, path):
+        return [s for s in list(self.said) if s[0] >= since and s[1] == path]
+
+    def close(self):
+        self.node.kill()
+        self.node.wait(10)
+
+
+def filter_state(p):
+    """The lists switched on and those in the engine, from Maglev's own files. None before the first engine is stored."""
+    saved = p.sh('su 0 cat /data/data/%s/shared_prefs/maglev_filters.xml 2>/dev/null' % PKG)
+    try:
+        on = next(s.text for s in ET.fromstring(saved).findall('string') if s.get('name') == 'enabled')
+        on = set(json.loads(on))
+    except (ET.ParseError, StopIteration, ValueError):
+        on = None  # nothing saved yet: Maglev uses its defaults
+    gen = p.sh('su 0 cat %s/current 2>/dev/null' % FILTERS).strip()
+    stored_as = read_json(p.sh('su 0 cat %s/%s/manifest.json 2>/dev/null' % (FILTERS, gen))) if re.fullmatch(r'gen-\d+', gen) else None
+    if not stored_as:
+        return None
+    return {'on': on, 'engine': set(stored_as['engine']), 'gen': gen, 'texts': set(stored_as['lists'])}
+
+
+def engine_with(p, wanted, seconds, without=()):
+    """Waits until the stored engine holds these lists and none of the others."""
+    def look():
+        s = filter_state(p)
+        return s if s and set(wanted) <= s['engine'] and not set(without) & s['engine'] else None
+    return p.wait(look, seconds, 'engine with %s and without %s' % (sorted(wanted), sorted(without)), every=2)
+
+
+def own_lists(ids):
+    """Without the lists of uBlock Origin's catalog: Maglev can switch the one for the phone's region on by itself."""
+    return {i for i in ids or () if not i.startswith('ubo:')}
+
+
+def visit(run, url):
+    """Opens the address in a new tab. Gives the moment before."""
+    p = run.phone
+    p.ids += 1
+    since = time.time()
+    p.action('open', {'route': '/browse', 'params': {'url': url, 'open': 'ad%d' % p.ids}}, must=False)
+    return since
+
+
+def quiet_start(run):
+    """A new start whose open tab holds a page of no interest, so nothing but the pages of the next part reports."""
+    visit(run, ad_page('/frame', AD_FRIEND))
+    time.sleep(3)
+    clean_start(run.phone)
+
+
+def ad_page(path, host=AD_SITE):
+    return 'http://%s:%d%s' % (host, AD_PORT, path)
+
+
+def finds(run, site, path, since, word, when, seconds=60):
+    """What a page found, held against blocking on or off, and what got to the ad server meanwhile."""
+    p = run.phone
+    p.wait(lambda: site.results(since, path), seconds, 'result of %s, %s' % (path, when), every=0.3)
+    time.sleep(2)  # a page that loads once more at once says so again, and the last one counts
+    _, _, said, got = site.results(since, path)[-1]
+    run.check(said == word, '%s: %s says %s' % (when, path, word), '%s %s' % (said, json.dumps(got)))
+    reached = site.ads(since)
+    if word == 'BLOCKING ON':
+        run.check(not reached, '%s: nothing of %s got to the ad server' % (when, path), reached[:5])
+    elif path in ASKS_ADS:
+        run.check(reached, '%s: %s reaches the ad server' % (when, path), reached[:5])
+    return got
+
+
+def menu(p, item):
+    p.tap('More')
+    p.tap(item)
+
+
+def block_here(run, on):
+    """The switch in Site settings of the page in front. Gives the moment before it was tapped: the page then loads again."""
+    p, label = run.phone, 'Blocking on this site'
+    menu(p, 'Site settings')
+    node = p.wait(lambda: switch_now(p, label), 30, 'switch ' + label)
+    run.check(node.checked != on, 'Site settings: blocking is %s before the tap' % ('off' if on else 'on'))
+    since = time.time()
+    p.sh('input tap %d %d' % node.middle)
+    p.wait(lambda: (lambda n: n and n.checked == on)(switch_now(p, label)), 20, '%s turned %s' % (label, 'on' if on else 'off'))
+    picture(run, 'ab-site-' + ('on' if on else 'off'), 'Site settings with blocking turned %s for the site' % ('on' if on else 'off'))
+    p.sh('input keyevent KEYCODE_BACK')
+    p.wait(lambda: not switch_now(p, label), 20, 'end of Site settings')
+    return since
+
+
+@contextlib.contextmanager
+def ad_site(run):
+    """The fixture's site for this emulator: its names lead to this machine, and its rules are in Maglev's own list, which is
+    never downloaded. The engine is then built from the stored texts, as after any change of a list."""
+    p, site = run.phone, None
+    try:
+        site, first = AdSite(p.out), AdPage(run, '/lane-ab-first.html', 'Lane first page')
+        p.ready()
+        visit(run, first.url)
+        state = p.wait(lambda: filter_state(p), 120, 'first engine', every=2)
+        p.sh('am force-stop ' + PKG)
+        put_file(p, SWITCHES, '_ --host-resolver-rules="MAP *.test 10.0.2.2"\n')
+        p.sh('chmod 644 ' + SWITCHES)
+        put_file(p, '/data/local/tmp/lane-ad-rules', site.rules)
+        folder = FILTERS + '/' + state['gen']
+        p.sh('su 0 sh -c ' + shlex.quote('cat /data/local/tmp/lane-ad-rules >> %s/lists/maglev-fixes.txt; rm %s/engine.bin' % (folder, folder)))
+        p.ready()
+        visit(run, first.url)
+        after = p.wait(lambda: (lambda s: s if s and s['gen'] != state['gen'] else None)(filter_state(p)), 120, 'engine with the rules of the pages', every=2)
+        kept = p.sh('su 0 grep -c -F %s %s/%s/lists/maglev-fixes.txt' % (shlex.quote('||%s^' % AD_HOST), FILTERS, after['gen'])).strip()
+        if not kept.isdigit() or int(kept) < 1:
+            # A build at the start that runs over its ten seconds is given up for the lists of the APK.
+            raise Failed('Maglev went back to the lists of its APK, so the rules of the pages are gone: this emulator was too slow, or the build failed')
+        yield site
+    finally:
+        p.sh('rm ' + SWITCHES + ' 2>/dev/null')
+        p.sh('am force-stop ' + PKG)
+        if site:
+            site.close()
+
+
+def what_it_can(run, site):
+    """Which pages this WebView can be held to."""
+    p, version = run.phone, webview_in_use(run.phone)
+    major = int(version.split('.')[0]) if version else None
+    since = visit(run, ad_page('/requests'))
+    p.wait(lambda: site.results(since, '/requests'), 90, 'result of /requests', every=0.3)
+    site.bridge = site.results(since, '/requests')[-1][3].get('friendOn') != 'no bridge'
+    run.check(site.bridge or major is not None and major < START_SCRIPT, "Maglev's start script is in the page unless WebView is too old for one", 'WebView %s' % version)
+    site.apart = site.bridge and (major is None or major >= SCRIPT_APART)
+    if not site.apart:
+        run.left_out = True
+        run.note('WebView %s: %s not tested, they need %d or newer' % (version, ', '.join(APART_PAGES + (() if site.bridge else START_PAGES[:2])), SCRIPT_APART))
+    return (APART_PAGES if site.apart else ()) + (START_PAGES if site.bridge else ())
+
+
+def held_to(run, site, path, since, word, when):
+    """finds(), and without a start script only what the ad server saw."""
+    if site.bridge:
+        return finds(run, site, path, since, word, when)
+    run.phone.wait(lambda: site.results(since, path), 60, 'result of %s, %s' % (path, when), every=0.3)
+    time.sleep(2)
+    reached = site.ads(since)
+    run.check(bool(reached) == (word == 'BLOCKING OFF'), '%s: the ad server is %s' % (when, 'reached' if word == 'BLOCKING OFF' else 'not reached'), reached[:5])
+
+
+def ad_blocking(run):
+    """Ad blocking on made-up pages: on, off for the site, on again, a new tab, a page that crashed, private tabs"""
+    if not run.phone.build_says(VISIT_OFF):
+        raise Skipped('this build has no Reload without blocking')
+    with ad_site(run) as site:
+        pages = what_it_can(run, site)
+        run.part('ads, on, off and on', on_off_on, site, pages)
+        run.part('ads, a new tab', straight_onto_ads, site)
+        run.part('ads, a page that crashed', crash_keeps_the_visit, site)
+        run.part('ads, private tabs', private_ads, site)
+
+
+def on_off_on(run, site, pages):
+    p = run.phone
+    pages = pages or ('/requests',)  # always the last one: its tab holds the page the switch is tapped on
+    clean_start(p)
+    for path in pages:
+        held_to(run, site, path, visit(run, ad_page(path)), 'BLOCKING ON', 'blocking on')
+        if path == '/frames':
+            picture(run, 'ab-frames', 'the page of frames with blocking on')
+    # The switch loads the page again by itself; the other pages open after it.
+    for on, word, when in ((False, 'BLOCKING OFF', 'off for the site'), (True, 'BLOCKING ON', 'on again')):
+        held_to(run, site, pages[-1], block_here(run, on), word, when + ', loaded again by the switch')
+        for path in pages[:-1] + pages[-1:]:
+            held_to(run, site, path, visit(run, ad_page(path)), word, when)
+
+
+def straight_onto_ads(run, site):
+    quiet_start(run)
+    since = visit(run, ad_page('/requests'))
+    held_to(run, site, '/requests', since, 'BLOCKING ON', 'the first page of a new process, in a new tab')
+    asked = next(a[0] for a in list(site.asks) if a[0] >= since and a[1] == AD_SITE and a[3] == '/requests')
+    run.note('the first page after a start was asked for after %.1f s' % (asked - since))
+
+
+def without_blocking(run, site, path, when):
+    since = time.time()
+    menu(run.phone, 'Reload without blocking')
+    held_to(run, site, path, since, 'BLOCKING OFF', when)
+
+
+def page_processes(p):
+    """The processes WebView runs pages in."""
+    found = [line.split() for line in (p.sh('ps -A') + '\n' + p.sh('ps')).splitlines() if 'sandboxed_process' in line and 'webview' in line]
+    return sorted({f[1] for f in found if len(f) > 2 and f[1].isdigit()})
+
+
+def crash_keeps_the_visit(run, site):
+    p = run.phone
+    quiet_start(run)
+    since = visit(run, ad_page('/start', AD_FRIEND))
+    p.wait(lambda: any(a[0] >= since and a[3] == '/start' for a in list(site.asks)), 60, 'request for the page of the other site')
+    since = time.time()
+    tap_middle(p, lambda: any(a[0] >= since and a[1] == AD_SITE and a[3] == '/requests' for a in list(site.asks)), 'page after the link')
+    held_to(run, site, '/requests', since, 'BLOCKING ON', 'gone on to the site in the same tab')
+    without_blocking(run, site, '/requests', 'Reload without blocking')
+    running = page_processes(p)
+    if not running:
+        raise Skipped("this image's WebView runs pages inside Maglev's own process, so none can be ended alone")
+    app, killed = p.pid(), time.time()
+    p.sh('su 0 kill -9 ' + ' '.join(running))
+    p.see('This page stopped working', 60)
+    picture(run, 'ab-crashed', 'a page whose process was ended')
+    run.check(p.pid() == app, "Maglev itself goes on when a page's process ends", '%s, then %s' % (app, p.pid()))
+    since = time.time()
+    p.tap('Reload')
+    held_to(run, site, '/requests', since, 'BLOCKING OFF', 'Reload after the crash keeps the visit')
+    again = [a for a in list(site.asks) if a[0] >= killed and a[3] == '/start']
+    run.check(not again, 'and opens the page that crashed, not the one the tab began with', again)
+    held_to(run, site, '/requests', visit(run, ad_page('/requests')), 'BLOCKING ON', 'a new tab after that')
+
+
+def private_ads(run, site):
+    p = run.phone
+    private = lambda on: p.action('set_setting', {'key': 'browser.privateBrowsing', 'value': on})
+    quiet_start(run)
+    try:
+        private(True)
+        log_from = os.path.getsize(p.logcat_path)
+        for path in ('/requests', '/storage') if site.bridge else ('/requests',):
+            held_to(run, site, path, visit(run, ad_page(path)), 'BLOCKING ON', 'a private tab')
+        mine = ' %s ' % p.pid()
+        with open(p.logcat_path, 'rb') as f:
+            f.seek(log_from)
+            told = [line for line in f.read().decode('utf-8', 'replace').splitlines() if mine in line and (AD_HOST in line or 'fixture-' in line)]
+        run.check(not told, 'a private tab: the log of Maglev names nothing it blocked', told[:3])
+        held_to(run, site, '/requests', visit(run, ad_page('/requests')), 'BLOCKING ON', 'a second private tab')
+        without_blocking(run, site, '/requests', 'a private tab, Reload without blocking')
+    finally:
+        private(False)
+    held_to(run, site, '/requests', visit(run, ad_page('/requests')), 'BLOCKING ON', 'a normal tab after that')
+
+
+class AdPage:
+    """A page of the test server with scripts at addresses ad lists block, and the times of what the phone asked for."""
+
+    def __init__(self, run, path, title, scripts=AD_PATHS):
+        self.path, self.url, self.asks = path, run.server.base + path, []
+        self.title, self.scripts = title, scripts
+        run.server.routes[path] = self.page
+        run.server.routes[path + '/done'] = self.answer(path + '/done', 'image/gif')
+        for script in scripts:
+            if script.startswith('/'):
+                run.server.routes[script] = self.answer(script, 'text/javascript')
+
+    def page(self, h, query):
+        self.asks.append((time.time(), self.path))
+        n = len(self.asks)
+        scripts = ''.join('<script src="%s?%d"></script>' % (s, n) for s in self.scripts)
+        return 200, [HTML, FRESH], ('<!doctype html><meta name="viewport" content="width=device-width"><title>%s</title><p>%s</p>%s<img src="%s/done?%d">' % (self.title, self.title, scripts, self.path, n)).encode()
+
+    def answer(self, path, kind):
+        def give(h, query):
+            self.asks.append((time.time(), path))
+            return 200, [('Content-Type', kind), FRESH], b'window.lane=1' if 'script' in kind else b'GIF89a\x01\0\x01\0\0\0\0;'
+        return give
+
+    def when(self, path, since):
+        return next((t for t, asked in list(self.asks) if t >= since and asked == path), None)
+
+    def loaded(self, run, since, seconds=90):
+        """Waits for the last picture of the page. Gives the seconds to the page's request and to that picture, and the ad
+        scripts that got through."""
+        run.phone.wait(lambda: self.when(self.path + '/done', since), seconds, 'whole page ' + self.path, every=0.2)
+        time.sleep(3)
+        return self.when(self.path, since) - since, self.when(self.path + '/done', since) - since, {s for s in AD_PATHS if self.when(s, since)}
+
+
+LISTS_PAGE, LISTS_ON = '/settings/browser-blocklists', re.compile(r'^\d+ lists? on\.')
+HAGEZI, HAGEZI_NAME = 'hagezi-pro', 'HaGeZi Pro: trackers and telemetry'
+APK_LISTS = {'easylist', 'ubo-filters', 'easyprivacy', 'ubo-privacy', 'ubo-badware', 'ubo-unbreak', 'ubo-quick-fixes', 'anti-adblock', 'maglev-fixes'}
+# Every list that is on by default and is downloaded, by its name on the page. Maglev fixes only comes with the APK.
+DOWNLOADED = ('EasyList', 'uBlock Origin filters', 'EasyPrivacy', 'uBlock Origin privacy', 'uBlock Origin badware', 'uBlock Origin unbreak', 'uBlock Origin quick fixes', 'Adblock Warning Removal List')
+# No name or path here looks like an ad to the lists of the APK: only the list of this server may block them.
+LIST_HOST, GONE_HOST, AD_ONE, AD_TWO = 'lists.' + SHOP, 'gone.' + SHOP, 'first.' + SHOP, 'second.' + SHOP
+
+
+def swipes(p, count, down):
+    """down: towards the end of the page."""
+    width, height = (int(n) for n in re.search(r'(\d+)x(\d+)', p.sh('wm size')).groups())
+    a, b = (75, 30) if down else (35, 80)
+    p.sh('; '.join(['input swipe %d %d %d %d 200' % (width // 2, height * a // 100, width // 2, height * b // 100)] * count), timeout=90)
+    time.sleep(1)
+
+
+def lists_page(p):
+    """Filter lists, opened anew at its top."""
+    p.action('open', {'route': '/'}, must=False)
+    p.action('open', {'route': LISTS_PAGE}, must=False)
+    if not p.offered(LISTS_ON, 20):
+        swipes(p, 12, down=False)
+        p.see(LISTS_ON, 60)
+
+
+def filter_lists(run):
+    """The filter lists: a fresh install, no network at the first start, one visit without blocking, a list that waits, Update now, failed downloads"""
+    p = run.phone
+    if not p.build_says('Not on your phone yet. Tap Update now to get it.'):
+        raise Skipped('this build has no lists that wait')
+    # The first one needs the fresh install that every scenario starts with.
+    for name, work in (('first page', first_page_after_install), ('no network at first', offline_at_first), ('one visit', one_visit), ('a list that waits', list_waits), ('a list of this server', own_list)):
+        run.part('lists, ' + name, work)
+
+
+def first_page_after_install(run):
+    p = run.phone
+    p.ready()
+    page = AdPage(run, '/lane-ac-first.html', 'Lane first page')
+    asked, whole, through = page.loaded(run, visit(run, page.url))
+    run.check(asked < 60, 'a fresh install: the first page is asked for within a minute', '%.1f s, whole after %.1f s' % (asked, whole))
+    run.note('the first page after the install was asked for after %.1f s and whole after %.1f s' % (asked, whole))
+    _, _, later = page.loaded(run, visit(run, page.url))
+    run.check(len(later) < len(AD_PATHS), 'the lists of the APK block some of the made-up ad addresses', 'through: %s' % sorted(later))
+    run.check(through == later, 'the first page is blocked like every later one', 'through at first %s, later %s' % (sorted(through), sorted(later)))
+    state = filter_state(p)
+    run.check(state and own_lists(state['on']) == APK_LISTS and own_lists(state['engine']) == APK_LISTS, 'a fresh install has the nine lists of the APK on and in use, and HaGeZi Pro off', state)
+    lists_page(p)
+    picture(run, 'ac-lists', 'Filter lists on a fresh install')
+    run.check(not the_switch(p, HAGEZI_NAME).checked, 'the switch of HaGeZi Pro is off')
+    run.check(p.offered('Not on your phone until you turn it on.', 10), 'and its row says it is not on the phone')
+    picture(run, 'ac-hagezi-off', 'HaGeZi Pro on a fresh install')
+
+
+def offline_at_first(run):
+    p = run.phone
+    p.sh('am force-stop ' + PKG)
+    airplane(p, True)
+    try:
+        p.clear()
+        p.ready()
+        # A phone with little memory builds the engine only when the browser opens.
+        p.action('open', {'route': '/browse'}, must=False)
+        state = engine_with(p, APK_LISTS, 120)
+        run.check(APK_LISTS <= state['engine'], 'without a network the first start still builds the engine from the lists of the APK', state)
+        lists_page(p)
+        run.check(not p.find(re.compile("^Couldn't")), 'Filter lists shows no failure without a network')
+        picture(run, 'ac-offline', 'Filter lists after a first start with no network')
+    finally:
+        airplane(p, False)
+    page = AdPage(run, '/lane-ac-online.html', 'Lane page with the network back')
+
+    def opens():
+        since = visit(run, page.url)
+        try:
+            return page.loaded(run, since, 15)
+        except Failed:
+            return None  # the network needs a moment to come back
+    _, _, through = p.wait(opens, 120, 'page with the network back', every=3)
+    run.check(len(through) < len(AD_PATHS), 'the first page with the network back is blocked', 'through: %s' % sorted(through))
+
+
+def one_visit(run):
+    p, page = run.phone, AdPage(run, '/lane-ac-visit.html', 'Lane visit')
+    clean_start(p)
+    _, _, through = page.loaded(run, visit(run, page.url))
+    since = time.time()
+    menu(p, 'Reload without blocking')
+    _, _, now = page.loaded(run, since)
+    run.check(now == set(AD_PATHS) and through < now, 'Reload without blocking lets every ad script through', '%d before, %d now' % (len(through), len(now)))
+    run.check(p.offered(VISIT_OFF, 20), 'the strip on the page says so')
+    picture(run, 'ac-visit-strip', 'the strip on a page that was loaded again without blocking')
+    menu(p, 'Site settings')
+    node = p.wait(lambda: switch_now(p, 'Blocking on this site'), 30, 'switch in Site settings')
+    run.check(not node.checked and p.find(VISIT_OFF), 'Site settings: the switch is off and says it is for this visit')
+    picture(run, 'ac-visit-settings', 'Site settings with "%s"' % VISIT_OFF)
+    since = time.time()
+    p.sh('input tap %d %d' % node.middle)
+    _, _, back = page.loaded(run, since)
+    run.check(back == through, 'the switch ends the visit: the page loads again with blocking', 'through: %s' % sorted(back))
+
+
+def flip(run, name, on):
+    """A list's switch on the page of lists, through the control itself: a list can be far below the edge."""
+    p = run.phone
+    said = p.action('press', {'button': name}).get('result') or {}
+    if said.get('was') != ('off' if on else 'on'):
+        raise Failed('the switch of %s was not %s: %s' % (name, 'off' if on else 'on', said))
+
+
+def list_waits(run):
+    p = run.phone
+    clean_start(p)
+    try:
+        # With VPN only on and no VPN, Maglev downloads nothing, so the list waits and its host is never asked.
+        p.action('set_setting', {'key': 'network.vpnOnly', 'value': True})
+        time.sleep(3)
+        lists_page(p)
+        flip(run, HAGEZI_NAME, True)
+        the_switch(p, HAGEZI_NAME)
+        run.check(p.offered('Not on your phone yet. Tap Update now to get it.', 30), 'a list that may not be downloaded now says it waits')
+        run.check(the_switch(p, HAGEZI_NAME).checked, 'and it stays on')
+        picture(run, 'ac-waiting', 'Filter lists with a list that waits')
+        state = filter_state(p)
+        run.check(HAGEZI in state['on'] and own_lists(state['engine']) == APK_LISTS, 'the other lists stay in use meanwhile', state)
+    finally:
+        p.action('open', {'route': LISTS_PAGE}, must=False)
+        if HAGEZI in ((filter_state(p) or {}).get('on') or ()):
+            flip(run, HAGEZI_NAME, False)
+            time.sleep(2)
+        p.action('set_setting', {'key': 'network.vpnOnly', 'value': False}, must=False)
+
+
+class ListServer:
+    """A filter list on an https address of this run."""
+
+    def __init__(self):
+        self.hosts, self.status = [AD_ONE] + ['nothing%d.%s' % (n, SHOP) for n in range(200)], 200
+        self.asked, self.refused = [], []  # (path, status), and connections that ended before a request
+        self.paper = own_certificate([LIST_HOST, GONE_HOST])
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            timeout = 60
+
+            def log_message(self, *_):
+                pass
+
+            def do_GET(self):
+                body = ('# Lane list\n' + ''.join('0.0.0.0 %s\n' % h for h in outer.hosts)).encode()
+                etag = '"%s"' % hashlib.sha256(body).hexdigest()[:16]
+                status = 404 if self.path != '/lane.txt' else outer.status
+                if status == 200 and self.headers.get('If-None-Match') == etag:
+                    status = 304
+                outer.asked.append((self.path, status))
+                self.send_response(status)
+                self.send_header('Content-Type', 'text/plain')
+                self.send_header('ETag', etag)
+                self.send_header('Content-Length', str(len(body) if status == 200 else 0))
+                self.end_headers()
+                if status == 200:
+                    self.wfile.write(body)
+
+        class Https(ThreadingHTTPServer):
+            daemon_threads = True
+
+            def finish_request(self, request, address):
+                request.settimeout(20)
+                try:
+                    super().finish_request(outer.paper['tls'].wrap_socket(request, server_side=True), address)
+                except OSError as e:
+                    outer.refused.append(str(e))
+
+        self.httpd = Https(('127.0.0.1', 0), Handler)
+        self.port = self.httpd.server_address[1]
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def url(self, host=LIST_HOST, name='lane.txt'):
+        return 'https://%s:%d/%s' % (host, self.port, name)
+
+
+def custom_id(url):
+    """The id Maglev gives an added address (customListId in utils/filters/catalog.ts)."""
+    n = 0x811c9dc5
+    for c in url:
+        n = (n ^ ord(c)) * 0x01000193 & 0xFFFFFFFF
+    return 'custom-%08x' % n
+
+
+def add_list(run, url):
+    p = run.phone
+    p.scroll_to(re.compile('^Add list address$'), PKG)
+    p.tap('Add list address')
+    p.type_into(re.compile('^(Add list address|https://.*)$'), url, clear=len('https://'))
+    p.tap('Add')
+
+
+def update_now(run):
+    """Taps Update now, at the end of the page, and waits until the button can be tapped again."""
+    p, button = run.phone, re.compile('^Update now$')
+    lists_page(p)
+    swipes(p, 10, down=True)
+    p.scroll_to(button, PKG, 120)
+    p.tap(button)
+    time.sleep(1)
+    p.see(button, 120)
+
+
+def own_list(run):
+    p, lists = run.phone, ListServer()
+    try:
+        give_authority(p, lists.paper, (LIST_HOST, GONE_HOST, AD_ONE, AD_TWO))
+        clean_start(p)
+        port = run.server.httpd.server_address[1]
+        scripts = {h: 'http://%s:%d/lane-ac-%s.js' % (h, port, h.split('.')[0]) for h in (AD_ONE, AD_TWO)}
+        page = AdPage(run, '/lane-ac-list.html', 'Lane list', tuple(scripts.values()))
+        asked = []
+        for host in scripts:
+            run.server.routes['/lane-ac-%s.js' % host.split('.')[0]] = lambda h, query, host=host: asked.append((time.time(), host)) or (200, [('Content-Type', 'text/javascript'), FRESH], b'window.lane=1')
+
+        def through():
+            since = visit(run, page.url)
+            page.loaded(run, since)
+            return {host for t, host in list(asked) if t >= since}
+        if through() != {AD_ONE, AD_TWO}:
+            raise Skipped('this image does not find the made-up names, so nothing served here can be told apart')
+        lists_page(p)
+        # Update now asks for every list that is on, so only the one of this server stays: nobody else's is fetched here.
+        for name in DOWNLOADED:
+            flip(run, name, False)
+        engine_with(p, {'maglev-fixes'}, 120, APK_LISTS - {'maglev-fixes'})
+        add_list(run, lists.url())
+        mine = custom_id(lists.url())
+        try:
+            engine_with(p, {mine}, 90)
+        except Failed:
+            if lists.refused and not lists.asked:
+                raise Skipped('this image did not take the authority of the test: %s' % lists.refused[-1])
+            raise
+        run.check(True, 'an added list is downloaded and in use')
+        p.scroll_to(re.compile('^%s$' % re.escape(LIST_HOST)), PKG)
+        picture(run, 'ac-list-on', 'Filter lists with an added list that is on')
+        run.check(through() == {AD_TWO}, 'its rule blocks at the next page, and nothing else is blocked')
+        updates(run, lists, through)
+        missing_list(run, lists)
+    finally:
+        lists.httpd.shutdown()
+        lists.httpd.server_close()
+
+
+def updates(run, lists, through):
+    p = run.phone
+    before = len(lists.asked)
+    update_now(run)
+    run.check(p.offered('Up to date', 20), 'Update now with nothing new says Up to date')
+    run.check(('/lane.txt', 304) in lists.asked[before:], 'and asked the list whether it changed', lists.asked[before:])
+    old = filter_state(p)['gen']
+    lists.hosts.append(AD_TWO)
+    update_now(run)
+    p.wait(lambda: (filter_state(p) or {}).get('gen') not in (None, old), 60, 'engine with the new version', every=2)
+    run.check(through() == set(), 'Update now takes a new version into use')
+    lists.status = 503
+    update_now(run)
+    swipes(p, 12, down=False)  # what failed is told at the top
+    run.check(p.offered("Couldn't update 1 list", 30), 'a list that fails is named by Update now')
+    picture(run, 'ac-update-failed', 'Filter lists after an update that failed')
+    run.check(through() == set(), 'and blocking goes on with the copy on the phone')
+    lists.status = 200
+
+
+def missing_list(run, lists):
+    p, url = run.phone, lists.url(GONE_HOST, 'nothing.txt')
+    lists_page(p)
+    add_list(run, url)
+    p.wait(lambda: ('/nothing.txt', 404) in lists.asked, 60, 'request for the list that is not there')
+    p.scroll_to(re.compile("^Couldn't download this list"), PKG)
+    picture(run, 'ac-list-failed', "Filter lists with a list that couldn't be downloaded")
+    run.check(not the_switch(p, GONE_HOST).checked, 'a new list that is not there goes back off and says why')
+    state = filter_state(p)
+    run.check(custom_id(url) not in state['on'] and custom_id(lists.url()) in state['engine'], 'the lists in use stay as they were', state)
+
+
+def lists_after_update(run):
+    """The filter lists after an update from Maglev 1.7: HaGeZi Pro stays on, and the first page is blocked"""
+    p = run.phone
+    if not p.old_apk:
+        raise Failed('this scenario needs --old-apk, the APK of Maglev 1.7 as ' + PKG)
+    new_apk = p.apk
+    # 1.7 stores the lists that are on only once something in the browser's settings was changed.
+    for name, changed in (('browser settings changed in 1.7', True), ('browser settings never touched', False)):
+        run.part(name, update_the_lists, name, new_apk, changed)
+
+
+def update_the_lists(run, name, new_apk, changed):
+    p = run.phone
+    p.adb('uninstall', PKG)
+    p.apk = p.code = None
+    p.install(p.old_apk)
+    old = package_facts(p)
+    run.check(old['versionName'].startswith('1.7'), name + ': the old build is Maglev 1.7', old)
+    p.ready()
+    if changed:
+        p.action('set_setting', {'key': 'browser.hideSmallFiles', 'value': False})
+    page = AdPage(run, '/lane-ad-%s.html' % ('changed' if changed else 'untouched'), 'Lane update')
+    _, _, before = page.loaded(run, visit(run, page.url))
+    run.check(len(before) < len(AD_PATHS), name + ': 1.7 blocks some of the made-up ad addresses', 'through: %s' % sorted(before))
+    engine_with(p, {HAGEZI}, 120)
+    run.check(True, name + ': HaGeZi Pro is in use in 1.7')
+    p.action('open', {'route': '/'}, must=False)
+    p.sh('input keyevent KEYCODE_HOME')
+    time.sleep(3)
+    p.install(new_apk)
+    p.apk = new_apk
+    updated = time.time()
+    p.launch()
+    asked, whole, first = page.loaded(run, visit(run, page.url), 150)
+    run.check(asked < 60, name + ': the first page after the update is asked for within a minute', '%.1f s, whole after %.1f s' % (asked, whole))
+    run.note('%s: the first page after the update was asked for after %.1f s and whole after %.1f s' % (name, asked, whole))
+    _, _, later = page.loaded(run, visit(run, page.url))
+    run.check(first == later and len(first) < len(AD_PATHS), name + ': the first page is blocked like every later one', 'through at first %s, later %s' % (sorted(first), sorted(later)))
+    try:
+        engine_with(p, APK_LISTS | {HAGEZI}, 300)
+        run.note('%s: HaGeZi Pro was seen in use %d s after the update' % (name, time.time() - updated))
+    except Failed:
+        pass
+    state = filter_state(p)
+    run.check(HAGEZI in (state['on'] or ()), name + ': HaGeZi Pro is still on after the update', state)
+    run.check(HAGEZI in state['engine'], name + ': and in use', state)
+    lists_page(p)
+    the_switch(p, HAGEZI_NAME)
+    picture(run, 'ad-' + ('changed' if changed else 'untouched'), 'HaGeZi Pro after the update, ' + name)
+
+
 SCENARIOS = {'a': first_run, 'b': pause_kill_resume, 'c': start_over_ignoring_ranges, 'd': keep_both, 'e': reboot_in_the_middle,
              'f': open_folder, 'g': sd_card, 'h': large_text, 'i': browser_media, 'j': private_trackers, 'k': pictures,
              'l': tab_names, 'm': files_list, 'n': links_with_a_space, 'o': five_hundred, 'p': video_pages,
              'q': link_hand_offs, 'r': update_from_old, 's': found_button,
              't': pages_and_apps, 'u': cookies_and_sign_ins, 'v': continue_after_a_check, 'w': failed_add, 'x': saving_and_filling, 'y': saved_passwords_page, 'z': nothing_leaks, 'c2': post_pictures,
-             'aa': boost_and_heat}
-# It takes the new build off the phone first, so it runs alone, and only with an old APK.
-ALONE = 'r'
+             'aa': boost_and_heat, 'ab': ad_blocking, 'ac': filter_lists, 'ad': lists_after_update}
+# They take the new build off the phone first, so each runs alone, and only with an old APK.
+ALONE = ('r', 'ad')
 # Minutes a scenario can take beyond the 14 that are left after --minutes. It has to start that much sooner, or first.
-LONGER = {'o': 24, 's': 10, 't': 6, 'u': 12, 'v': 12, 'x': 20, 'y': 20, 'z': 18}
+LONGER = {'ab': 14, 'ac': 12, 'ad': 12, 'o': 24, 's': 10, 't': 8, 'u': 12, 'v': 12, 'x': 20, 'y': 20, 'z': 18}
 
 
 def in_order(ids):
@@ -7300,8 +7980,8 @@ def main():
     sub = ap.add_subparsers(dest='what', required=True)
     r = sub.add_parser('run')
     r.add_argument('--apk')
-    r.add_argument('--old-apk', help='Maglev 1.7 as %s, for scenario %s' % (PKG, ALONE))
-    r.add_argument('--scenarios', default=','.join(k for k in SCENARIOS if k != ALONE))
+    r.add_argument('--old-apk', help='Maglev 1.7 as %s, for the scenarios %s' % (PKG, ' and '.join(ALONE)))
+    r.add_argument('--scenarios', default=','.join(k for k in SCENARIOS if k not in ALONE))
     r.add_argument('--out', default='lane-out')
     r.add_argument('--port', type=int, default=8799)
     r.add_argument('--minutes', type=int, default=36, help='start no scenario after this many minutes')
@@ -7322,8 +8002,8 @@ def main():
     unknown = [i for i in ids if i not in SCENARIOS]
     if unknown or not ids:
         raise SystemExit('Unknown scenarios %s; there are %s' % (unknown, ', '.join(SCENARIOS)))
-    if ALONE in ids and (len(ids) > 1 or not args.old_apk or not args.apk):
-        raise SystemExit('Scenario %s runs alone, with --apk and --old-apk' % ALONE)
+    if set(ALONE) & set(ids) and (len(ids) > 1 or not args.old_apk or not args.apk):
+        raise SystemExit('Scenarios %s run alone, with --apk and --old-apk' % ' and '.join(ALONE))
     os.makedirs(args.out, exist_ok=True)
     server = Server(args.port, '10.0.2.2', os.path.join(args.out, 'server.jsonl'))
     phone = Phone(args.out)
