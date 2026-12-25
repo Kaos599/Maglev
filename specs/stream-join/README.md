@@ -4,6 +4,8 @@ Most video-site downloads come as two files, one with the video and one with the
 
 Writing the join straight into a shared folder such as `Download/Maglev` is slow: a 35 MB join took about 80 seconds. So Maglev now joins in its own storage and copies the finished file over. That adds a file and two steps, and Android can close Maglev between any two of them. The model checks that no order of events leaves a half-written file under the real name, deletes the parts too early, calls a download done without its file, or leaves a download failed while its `.ts` is on disk.
 
+Android also restarts Maglev by itself after it closes in the background, and the waiting join then starts again. When the join is what closed it (a very long video used to run out of memory), Maglev closed at every start, forever. So Maglev counts the tries that never ended and stops after three.
+
 Check it:
 
 ```bash
@@ -33,12 +35,13 @@ stateDiagram-v2
   Waiting --> JoinDirect: Maglev claims it [no room, has sound]
   Waiting --> Failed: no sound track (keeps part)
   Waiting --> Placed: Maglev claims it [the file is already there]
+  Waiting --> Failed: Maglev closed during three tries (keeps the parts)
   JoinWork --> Copying: the muxer stops cleanly
   Copying --> Placed: copy synced, rename
   JoinDirect --> Placed: the muxer stops cleanly, rename
   Placed --> Done: the engine is told
   JoinWork --> Failed: an error
-  JoinDirect --> Failed: an error
+  JoinDirect --> Failed: an error, or no room for the file
   Copying --> Failed: an error
   Failed --> Waiting: you tap Retry
   JoinWork --> KeptTs: a stream that can't be rewrapped (name saved, part renamed)
@@ -63,35 +66,40 @@ stateDiagram-v2
 | `RemuxFailsOnlyWithoutBytes` | A stream rewrap ends failed only when its downloaded file is gone altogether; otherwise it is done as an mp4 or as a `.ts`. |
 | `KeptTsMeansFile` | A download kept as `.ts` has the whole `.ts` file, no mp4 beside it, and no part left. |
 | `TsOnlyForRemux`, `DoneHasNoTs` | Only a stream rewrap ever makes a `.ts`, and a done mp4 has none beside it. |
+| `NoEndlessTries` | A join that closes Maglev is not started again and again: after three tries that Android cut short, the next one waits for your Try again. |
+| `FailedKeepsParts` | A failed join or audio copy always still has its parts, so Try again can work. |
 | `TypeOK` | Every variable holds the kind of value its comment promises. |
 
 ## Designs tried
 
 | Design | What it did | Result |
 |---|---|---|
-| `StreamJoin.cfg` | When the save folder is shared storage and there is room for one more copy, join in app storage, copy to `<name>.mux.tmp` in the save folder, sync, rename. Otherwise join into `<name>.mux.tmp` in the save folder and rename. A stream that can't be rewrapped: save its `.ts` name, rename the part to it, save again. | All rules hold in all 202 reachable states (joins, audio copies and stream rewraps). |
-| `DirectOnly.cfg` | Maglev 1.1: always join into `<name>.mux.tmp` in the save folder and rename. | All rules hold in all 89 reachable states. It was safe, only slow, which is why it stays as the fallback when there is no room. |
+| `StreamJoin.cfg` | When the save folder is shared storage and there is room for one more copy, join in app storage, copy to `<name>.mux.tmp` in the save folder, sync, rename. Otherwise join into `<name>.mux.tmp` in the save folder and rename. A stream that can't be rewrapped: save its `.ts` name, rename the part to it, save again. | All rules hold in all 1,448 reachable states (joins, audio copies and stream rewraps). |
+| `DirectOnly.cfg` | Maglev 1.1: always join into `<name>.mux.tmp` in the save folder and rename. | All rules hold in all 630 reachable states. It was safe, only slow, which is why it stays as the fallback when there is no room. |
 | `MuxIntoFinal.cfg` | Join straight into the file under its real name. | `NoHalfFileVisible` breaks in 2 steps: Maglev claims the join, the muxer starts writing. If Android closes Maglev now, the next start sees a file under the real name and reports it as joined. |
 | `DeletePartsEarly.cfg` | Join in app storage, then delete the parts to free space before the copy. | `NoLostOutput` breaks in 3 steps: Maglev claims the join, the muxer starts, the muxer stops and the parts go. If Android closes Maglev during the copy, the leftover cleanup deletes the only copy. |
 | `TsNameNotKept.cfg` | A stream that can't be rewrapped renames its part to `.ts` without saving the `.ts` name first. | `NeverFailedWithTs` breaks in 9 steps: the rewrap can't be done, the part is renamed to `.ts`, and Android closes Maglev before the list is saved. The next start finds the saved wait, no part and no name to look for, and fails the download while its `.ts` sits in the folder. |
+| `JoinForever.cfg` | Maglev 1.7: every start joins again, however often the join has closed Maglev. | `NoEndlessTries` breaks in 11 steps: Maglev claims the join, Android closes Maglev, Maglev starts, four times over, and nothing would ever stop it. |
 
 ## Actions and the code they stand for
 
 | Action | Code |
 |---|---|
-| `AppClaimsJoin` | `EngineHost.runPendingMuxes`: `muxTracker.claim` hands out the wait once; `StreamMuxer.sweepWork` clears leftover join files once per process, before any join starts. `MuxRunner.run` reports a non-empty file under the real name as joined. `StreamMuxer.mux(context, ...)` picks the route from `isAppStorage` and `roomForWork` (`StatFs`), and deletes this download's work file and `<name>.mux.tmp` before writing. |
-| `MuxStarts`, `MuxEnds` | `StreamMuxer.writeJoin`, into the work file (`viaWork`) or into `<name>.mux.tmp` (`mux(video, audio, output)`). |
+| `AppClaimsJoin` | `EngineHost.runPendingMuxes`: `muxTracker.claim` hands out the wait once; `StreamMuxer.sweepWork` clears leftover join files once per process, before any join starts. `MuxRunner.run` reports a non-empty file under the real name as joined. `StreamMuxer.mux(context, ...)` picks the route from `isAppStorage` and `roomForWork` (`StatFs`), and deletes this download's work file and `<name>.mux.tmp` before writing. `JoinTries.begin` saves the try before any of that. |
+| `AppGivesUp` | `JoinTries.begin` throws `GAVE_UP` at the fourth try; `MuxRunner.run` reports it like any failure. |
+| `AppForgetsTries` | `JoinTries.end` in `MuxRunner.run`, after `finish`. |
+| `MuxStarts`, `MuxEnds` | `StreamMuxer.writeJoin` with `Mp4FileWriter`, into the work file (`viaWork`) or into `<name>.mux.tmp` (`mux(video, audio, output)`). |
 | `CopyStarts`, `CopyEnds` | `StreamMuxer.copyDurably`, then `work.delete()` in `viaWork`. |
 | `RenameIntoPlace` | `tmp.renameTo(output)` in `viaWork` and in `mux(video, audio, output)`. Same folder, so one atomic rename. |
 | `EngineHearsDone` | `nativeFinishMux` → `finish_mux` → `finish_files` in `native/maglev-core/src/http_dl/driver.rs`: checks the file is there, then `remove_stream_parts` deletes the parts and `<name>.mux.tmp`. |
-| `JoinFails` | The `catch` blocks in `viaWork` and `mux` delete the work file and `<name>.mux.tmp`; `MuxRunner.run` reports the failure (`nativeFinishMux(id, false, ...)`). A join or audio copy becomes `MUX_FAILED`; a stream rewrap goes on to `keep_as_ts`. For a rewrap this also covers `timeJumps` in `writeJoin` and anything `Mp4Muxer` throws. |
+| `JoinFails` | The `catch` blocks in `viaWork` and `mux` delete the work file and `<name>.mux.tmp`; `MuxRunner.run` reports the failure (`nativeFinishMux(id, false, ...)`). A join or audio copy becomes `MUX_FAILED`; a stream rewrap goes on to `keep_as_ts`. From `claimed` it is the free-space check in `StreamMuxer.direct`, before anything is written. For a rewrap this also covers `timeJumps` in `writeJoin` and anything the writer throws. |
 | `NoSoundTrack` | For an audio copy, `writeExtractAudio` finding no sound. For a stream rewrap, `canRewrap` refusing the picture or sound in `writeJoin` before anything is written. |
 | `PartMissing` | `MuxRunner.run`: "A downloaded part is missing", reported without starting the muxer. |
 | `EngineSavesTsName` | `keep_as_ts` in `native/maglev-core/src/http_dl/driver/stream_run.rs`: picks a free `.ts` name into `ts_fallback` while the download still waits, then `save()`. A name saved by an earlier try is reused. |
 | `EngineRenamesToTs`, `EngineSavesKeptTs` | `keep_as_ts`: `dispatch_if` clears the wait and steps `HashOk`; `finish_files` renames `<name>.part` to the saved `.ts` name, all under one lock. The list is saved after the lock. |
 | `EngineFindsTs` | `finish_files`: no part, but the file under the saved `.ts` name is there, so the download finishes from it. |
 | `EngineHasNothingToKeep` | `keep_as_ts` returns false (no part, no `.ts`) and `finish_mux` steps `MuxFailed`. |
-| `YouRetry` | Retry on the card: `retryDownload`, which puts the download back into `verifying`. |
+| `YouRetry` | Retry on the card: `retryDownload`, which puts the download back into `verifying` and clears the count of tries. |
 | `AndroidKillsMaglev`, `MaglevStarts` | Android does these. No Maglev code runs; they are what the code has to survive. |
 
 ## Saving sound as MP3
@@ -100,6 +108,8 @@ An MP3 conversion is the "extract audio" wait with a different writer: the downl
 
 ## What the model leaves out
 
+- Why a try never ended. Running out of memory, a phone that restarts and Shut down in the middle of a join all look the same after a start, so all of them count.
+- The count when the engine refuses the report (`NOT_REPORTED`): that try ended, so it is forgotten, and the next poll joins again.
 - Which `.ts` name is free. The engine picks one that no file has (`Film 1080p (1).ts` when `Film 1080p.ts` is taken) and the model treats the name as one file.
 - How a stream comes to wait for a rewrap. The probe sets `remux_to_mp4` only for one MPEG-TS track of an HLS video stream, never for an audio save; a download saved before the field existed loads without it and finishes as `.ts` by the plain rename, outside this model.
 - Several downloads joining at once. Each uses its own work file (named after the download id) and its own `<name>.mux.tmp`, so they never touch each other's files.
