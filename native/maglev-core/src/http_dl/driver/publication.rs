@@ -343,6 +343,8 @@ fn retire_empty_with(path: &Path, after_look: impl FnOnce()) -> bool {
 
 /// A new folder in `parent` that file managers don't show, for a file on its way out.
 fn hidden_dir(parent: &Path) -> Option<std::path::PathBuf> {
+    #[cfg(test)]
+    if crate::moves::refusing::makes_no_folder(parent) { return None; }
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     loop {
         let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

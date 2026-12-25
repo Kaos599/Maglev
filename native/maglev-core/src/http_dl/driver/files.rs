@@ -760,6 +760,65 @@ mod tests {
         std::fs::remove_dir_all(folder).unwrap();
     }
 
+    /// Storage could make no folder at the next try, so the empty file is still at its name and the download has the next one.
+    fn finished_beside_a_name_not_settled(tag: &str) -> (PathBuf, DlRecord) {
+        let (folder, mut rec) = stopped_on_the_final_name(tag, false, true);
+        let _full = crate::moves::refusing::no_new_folder(&folder);
+        recover_final_part(&rec);
+        finish_files(&mut rec).unwrap();
+        assert_eq!(rec.name, "report (1).bin");
+        assert_eq!(std::fs::read(folder.join("report (1).bin")).unwrap(), b"downloaded");
+        assert_eq!(std::fs::metadata(folder.join("report.bin")).unwrap().len(), 0);
+        (folder, rec)
+    }
+
+    #[test]
+    fn a_name_that_could_not_be_settled_is_settled_later() {
+        for case in ["later", "removed", "kept file"] {
+            let tag = format!("stop-final-kept-{}", case.len());
+            let _limits = refusing(&std::env::temp_dir().join(format!("maglev-final-{tag}-{}", std::process::id())));
+            let (folder, rec) = finished_beside_a_name_not_settled(&tag);
+            let left: &[&str] = match case {
+                "later" => { settle_name(&rec); &["report (1).bin"] }
+                "removed" => { delete_files(&rec, true, true); &[] }
+                _ => { delete_files(&rec, false, true); &["report (1).bin"] }
+            };
+            assert_eq!(left_in(&folder), left, "{case}");
+            std::fs::remove_dir_all(folder).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_file_put_at_a_name_that_was_not_settled_yet_stays() {
+        let tag = "stop-final-kept-foreign";
+        let _limits = refusing(&std::env::temp_dir().join(format!("maglev-final-{tag}-{}", std::process::id())));
+        let (folder, rec) = finished_beside_a_name_not_settled(tag);
+        std::fs::write(folder.join("report.bin"), b"theirs").unwrap();
+        settle_name(&rec);
+        assert_eq!(std::fs::read(folder.join("report.bin")).unwrap(), b"theirs");
+        assert_eq!(left_in(&folder), ["report (1).bin", "report.bin"]);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_second_stop_leaves_both_names_to_a_later_try() {
+        let tag = "stop-final-twice";
+        let _limits = refusing(&std::env::temp_dir().join(format!("maglev-final-{tag}-{}", std::process::id())));
+        let (folder, mut rec) = stopped_on_the_final_name(tag, false, true);
+        {
+            let _full = crate::moves::refusing::no_new_folder(&folder);
+            recover_final_part(&rec);
+            let _stop = crate::moves::refusing::stop_after_reserving(&folder.join("report (1).bin"));
+            assert!(finish_files(&mut rec).is_err());
+            assert_eq!(std::fs::metadata(folder.join("report (1).bin")).unwrap().len(), 0);
+        }
+        finish_files(&mut rec).unwrap();
+        assert_eq!(rec.name, "report.bin");
+        assert_eq!(std::fs::read(folder.join("report.bin")).unwrap(), b"downloaded");
+        assert_eq!(left_in(&folder), ["report.bin"]);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
     #[test]
     fn only_the_empty_file_maglev_made_is_taken_away() {
         use std::time::{Duration, SystemTime};
