@@ -1,5 +1,6 @@
 package com.maglev.engine.browser
 
+import java.net.IDN
 import java.security.MessageDigest
 
 /** One file the page loads or links to (`FoundItem`). */
@@ -83,7 +84,10 @@ object FoundClassifier {
      */
     fun normalize(url: String?): String? = address(url?.trim(), navigation = false)
 
-    /** WebView can rewrite the authority. Navigation still needs the exact path and query. */
+    /**
+     * WebView can rewrite the authority. Navigation still needs the exact path and query. A typed address can hold
+     * letters outside ASCII; it is written the way WebView reports it, or the two would never match.
+     */
     internal fun navigationAddress(url: String): String =
         address(url, navigation = true) ?: url.substringBefore('#')
 
@@ -98,8 +102,8 @@ object FoundClassifier {
         if (hostPort.isEmpty()) return null
         val path = m.groupValues[3].ifEmpty { "/" }
         if (navigation) {
-            val host = hostPort.removeSuffix(if (scheme == "https") ":443" else ":80")
-            return "$scheme://$userinfo$host$path${m.groupValues[4]}"
+            val host = asciiHost(hostPort.removeSuffix(if (scheme == "https") ":443" else ":80"))
+            return "$scheme://${escaped(userinfo)}$host${escaped(path)}${escaped(m.groupValues[4])}"
         }
         val query = m.groupValues[4].removePrefix("?")
         val kept = if (query.isEmpty()) emptyList() else query.split('&').filter { part ->
@@ -107,6 +111,21 @@ object FoundClassifier {
         }
         val q = if (kept.isEmpty()) "" else "?" + kept.joinToString("&")
         return "$scheme://$userinfo$hostPort$path$q"
+    }
+
+    private val notAscii = Regex("[^\\x00-\\x7F]+")
+
+    private fun escaped(part: String): String = notAscii.replace(part) { m ->
+        m.value.toByteArray(Charsets.UTF_8).joinToString("") { "%%%02X".format(it) }
+    }
+
+    private fun asciiHost(host: String): String {
+        if (!notAscii.containsMatchIn(host)) return host
+        return try {
+            IDN.toASCII(host, IDN.ALLOW_UNASSIGNED)
+        } catch (_: IllegalArgumentException) {
+            host
+        }
     }
 
     /** A stable id for a normalized URL: the first 16 hex digits of its SHA-256. */

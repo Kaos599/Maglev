@@ -171,6 +171,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     private var blockThirdPartyCookies = true
     // The sites "Allow cookies from other sites" is on for, and when this tab's WebView follows them. Before init too.
     private val siteCookies = SiteCookies(
+        now = { SystemClock.uptimeMillis() },
         later = { ms, run -> mainHandler.postDelayed({ if (!destroyed) run() }, ms) },
         onChange = { allow -> if (!destroyed) WebViewSupport.cookieManager()?.setAcceptThirdPartyCookies(webView, allow) },
     )
@@ -2871,6 +2872,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             val uri = request.url ?: return true
             val scheme = uri.scheme?.lowercase()
             if (scheme == "magnet") {
+                if (request.isForMainFrame && request.isRedirect) siteCookies.refused()
                 if (request.hasGesture()) onMagnet(mapOf("uri" to uri.toString())) else refuse(uri.toString(), "scheme")
                 return true
             }
@@ -2905,6 +2907,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                     stopSiteRedirect(uri.toString(), "app", source, canOpenOnce = false, serverRedirect = request.isRedirect)
                 } else {
                     redirectInFlight = false
+                    if (request.isRedirect) siteCookies.refused()
                     handleAppNavigation(uri.toString(), request.hasGesture(), source)
                 }
                 return true
@@ -2912,6 +2915,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             val reason = mainFrameRefusal(uri, asked = pendingUserNav && !request.isRedirect)
             if (reason != null) {
                 redirectInFlight = false
+                if (request.isRedirect) siteCookies.refused()
                 refuse(uri.toString(), reason)
                 return true
             }

@@ -5,13 +5,16 @@ package com.maglev.engine.browser
  * when nothing is blocked. WebView has one switch per tab and reports a page start only after the page's first requests
  * may have left, so the switch moves when a navigation begins and is taken back when no page comes of it.
  *
- * Main thread only. [onChange] sets the tab's switch, [later] runs a task after a number of milliseconds.
+ * Main thread only. [onChange] sets the tab's switch, [later] runs a task after a number of milliseconds, [now] is the
+ * clock it runs by.
  */
 internal class SiteCookies(
+    private val now: () -> Long,
     private val later: (Long, () -> Unit) -> Unit,
     private val onChange: (Boolean) -> Unit,
 ) {
     private class Going(val address: String?, val host: String?)
+    private class Early(val since: Long)
 
     private var blockAll = true
     private var hosts: List<String> = emptyList()
@@ -21,9 +24,10 @@ internal class SiteCookies(
     private var lastAddress: String? = null
 
     // Leaving a blocked page for an allowed site opens the switch over the blocked page for a moment. That time is
-    // limited, and counted once until another site is shown, so a site that never answers can't be used to keep it open.
-    private var spent = false
-    private var timer: Any? = null
+    // limited, in all until another site is shown, so a site that never answers can't be used to keep it open. Only the
+    // time it is open counts: a file or Stop must not use up what the next link needs.
+    private var left = LIMIT_MS
+    private var early: Early? = null
 
     /** The tab takes cookies from other sites now. */
     var open = false
@@ -42,7 +46,7 @@ internal class SiteCookies(
     /** A navigation Maglev approved is about to start. */
     fun begin(url: String?) {
         lastAddress = url?.let(FoundClassifier::navigationAddress)
-        going = Going(lastAddress, HttpsFirst.hostOf(url))
+        going = Going(lastAddress, HttpsFirst.hostOf(lastAddress))
         update()
     }
 
@@ -69,6 +73,15 @@ internal class SiteCookies(
         if (lastAddress == FoundClassifier.navigationAddress(url)) stopped(visible)
     }
 
+    /**
+     * Maglev refused the address the server sent the tab on to. WebView reports that end under the refused address, which
+     * [ended] doesn't know. No page start came, so the page shown is still the last one [shows] named.
+     */
+    fun refused() {
+        going = null
+        update()
+    }
+
     /** Whatever was on its way isn't any more. */
     fun stopped(visible: String?) {
         going = null
@@ -80,38 +93,50 @@ internal class SiteCookies(
         val host = HttpsFirst.hostOf(url)
         if (host == shown) return
         shown = host
-        spent = false
-        timer = null
+        left = LIMIT_MS
+        early = null
     }
 
-    /** The same hosts as an Allowed site covers: itself and everything under it. */
-    private fun allowed(host: String?) = host != null && hosts.any { host == it || host.endsWith(".$it") }
+    /**
+     * A site covers itself and everything under it, as in Allowed sites. A host whose subdomains belong to different
+     * people (tumblr.com) covers only itself. Mirrors cookieSiteCovers in utils/browser/crossSiteCookies.ts.
+     */
+    private fun allowed(host: String?): Boolean {
+        val name = host?.removePrefix("www.") ?: return false
+        return hosts.any { name == it || (name.endsWith(".$it") && !RegistrableHost.isShared(it)) }
+    }
 
     private fun update() {
         val to = going
+        // On the way from a blocked page to an allowed site.
+        val leaving = blockAll && to != null && allowed(to.host) && shown != null && !allowed(shown)
+        count(leaving)
         val value = when {
             !blockAll -> true
             to == null -> allowed(shown)
-            !allowed(to.host) -> false
-            shown == null || allowed(shown) -> true
-            else -> {
-                if (!spent) limit()
-                !spent
-            }
+            leaving -> left > 0
+            else -> allowed(to.host)
         }
         if (value == open) return
         open = value
         onChange(value)
     }
 
-    private fun limit() {
-        if (timer != null) return
-        val token = Any()
-        timer = token
-        later(LIMIT_MS) {
-            if (timer === token) {
-                spent = true
-                update()
+    /** Runs the clock while the tab is [leaving], and keeps what is left when it isn't. */
+    private fun count(leaving: Boolean) {
+        val running = early
+        if (!leaving) {
+            if (running != null) left = (left - (now() - running.since)).coerceAtLeast(0)
+            early = null
+        } else if (running == null && left > 0) {
+            val start = Early(now())
+            early = start
+            later(left) {
+                if (early === start) {
+                    early = null
+                    left = 0
+                    update()
+                }
             }
         }
     }

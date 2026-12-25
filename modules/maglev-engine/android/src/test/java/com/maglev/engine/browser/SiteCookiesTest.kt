@@ -7,8 +7,17 @@ import org.junit.Test
 
 class SiteCookiesTest {
     private var open = false
+    private var clock = 0L
+    private val waits = mutableListOf<Long>()
     private val timers = mutableListOf<() -> Unit>()
-    private val cookies = SiteCookies(later = { _, run -> timers += run }, onChange = { open = it })
+    private val cookies = SiteCookies(
+        now = { clock },
+        later = { ms, run ->
+            waits += ms
+            timers += run
+        },
+        onChange = { open = it },
+    )
 
     private val player = "https://player.example/watch"
     private val other = "https://other.example/"
@@ -96,6 +105,72 @@ class SiteCookiesTest {
         show(other)
         cookies.begin(player)
         cookies.stopped(visible = other)
+        assertFalse(open)
+    }
+
+    @Test fun aRefusedRedirectLeavesThePageThatStayedItsOwnRule() {
+        cookies.setHosts(listOf("player.example"))
+        show(player)
+        cookies.begin("https://go.example/x")
+        cookies.refused()
+        assertTrue(open)
+        // The end WebView reports afterwards names the refused address.
+        cookies.ended("intent://player", visible = player)
+        assertTrue(open)
+        show(other)
+        cookies.begin(player)
+        cookies.refused()
+        assertFalse(open)
+    }
+
+    @Test fun timeWithNothingOnItsWayDoesNotCount() {
+        cookies.setHosts(listOf("player.example"))
+        show(other)
+        cookies.begin("https://player.example/a.zip")
+        clock += 1_000
+        cookies.downloaded("https://player.example/a.zip", visible = other)
+        assertFalse(open)
+        clock += 60_000
+        timers.forEach { it() }
+        cookies.begin(player)
+        assertTrue(open)
+        assertEquals(listOf(10_000L, 9_000L), waits)
+    }
+
+    @Test fun severalSlowTriesShareTheTenSeconds() {
+        cookies.setHosts(listOf("player.example"))
+        show(other)
+        cookies.begin(player)
+        clock += 6_000
+        cookies.stopped(visible = other)
+        cookies.begin(player)
+        clock += waits.last()
+        timers.last().invoke()
+        assertFalse(open)
+        cookies.stopped(visible = other)
+        cookies.begin(player)
+        assertFalse(open)
+        assertEquals(listOf(10_000L, 4_000L), waits)
+    }
+
+    @Test fun aHostSharedByManyPeopleCoversOnlyItself() {
+        cookies.setHosts(listOf("tumblr.com", "mine.github.io"))
+        for (host in listOf("tumblr.com", "www.tumblr.com", "mine.github.io", "www.mine.github.io")) {
+            show("https://$host/")
+            assertTrue(host, open)
+        }
+        for (host in listOf("someone.tumblr.com", "yours.github.io", "github.io")) {
+            show("https://$host/")
+            assertFalse(host, open)
+        }
+    }
+
+    @Test fun anAddressInAnotherAlphabetIsTheOneWebViewReports() {
+        cookies.setHosts(listOf("xn--bcher-kva.example"))
+        show(other)
+        cookies.begin("https://bücher.example/größe?q=ü")
+        assertTrue(open)
+        cookies.ended("https://xn--bcher-kva.example/gr%C3%B6%C3%9Fe?q=%C3%BC", visible = other)
         assertFalse(open)
     }
 

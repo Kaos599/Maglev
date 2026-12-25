@@ -173,6 +173,15 @@ class FoundClassifierTest {
         assertEquals("https://e.com/live?_HLS_msn=1", FoundClassifier.navigationAddress("https://e.com/live?_HLS_msn=1"))
     }
 
+    @Test fun navigationAddressIsWrittenTheWayWebViewReportsIt() {
+        assertEquals(
+            "https://xn--bcher-kva.example/gr%C3%B6%C3%9Fe?q=%C3%BC",
+            FoundClassifier.navigationAddress("https://Bücher.example:443/größe?q=ü#teil"),
+        )
+        val reported = "https://xn--bcher-kva.example/gr%C3%B6%C3%9Fe?q=%C3%BC"
+        assertEquals(reported, FoundClassifier.navigationAddress(reported))
+    }
+
     @Test fun normalizeKeepsOtherQueryParametersInOrder() =
         assertEquals("https://e.com/a.mp4?b=2&a=1", FoundClassifier.normalize("https://e.com/a.mp4?b=2&a=1"))
 
