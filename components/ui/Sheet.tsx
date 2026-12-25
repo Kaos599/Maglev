@@ -190,7 +190,7 @@ function SheetContent({
   const sheetH = useSharedValue(0);
   const pendingOpen = useRef(true);
   const [lockedH, setLockedH] = useState(0);
-  // The scrollbar stays visible only when rows are hidden below, so a sheet that fits shows none.
+  // Only a sheet with rows hidden below has a scrollbar. It shows on opening and while scrolling, then fades, so it never stays over a button.
   const [viewH, setViewH] = useState(0);
   const [contentH, setContentH] = useState(0);
   const titleRef = useRef<any>(null);
@@ -495,7 +495,6 @@ function SheetContent({
                 bounces={false}
                 // Android flashes the scrollbar when a scroll view lays out with its indicator on.
                 showsVerticalScrollIndicator={contentH > viewH + 1}
-                persistentScrollbar={contentH > viewH + 1}
                 onLayout={(e) => setViewH(e.nativeEvent.layout.height)}
                 onContentSizeChange={(_w, h) => setContentH(h)}
               >
