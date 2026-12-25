@@ -27,6 +27,10 @@ const EXCLUDES = [
   '<exclude domain="sharedpref" path="maglev_debrid.xml"/>',
   // Whole links of downloads whose only secret is their query (links/KeptLinkStore.kt): encrypted the same way.
   '<exclude domain="sharedpref" path="maglev_links.xml"/>',
+  // The sites bookmarked or opened often, and the colour of each site's icon (browser/SiteIcons.kt). The icons
+  // themselves are in `no_backup`.
+  '<exclude domain="sharedpref" path="maglev.siteicons.xml"/>',
+  '<exclude domain="sharedpref" path="maglev.siteicon-tones.xml"/>',
   '<exclude domain="root" path="app_webview/"/>',
 ];
 

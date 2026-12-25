@@ -604,7 +604,7 @@ async fn a_new_link_goes_on_from_the_older_record_when_the_part_file_cannot_be_s
     old.set_single_pos(600);
     old.save(&side).unwrap();
     std::fs::set_permissions(&part, std::fs::Permissions::from_mode(0o444)).unwrap();
-    assert!(sync_part(&part).is_err(), "this user writes to a read-only file (root)");
+    assert!(open_to_sync(&part).is_err(), "this user writes to a read-only file (root)");
     d.refresh_url("dl_a", &format!("http://127.0.0.1:{port}/unsynced-mirror.bin"), "").await.unwrap();
     let sc = Sidecar::load(&side).unwrap();
     assert_eq!((sc.validator.as_deref(), sc.resume_offset()), (Some("\"m1\""), 600));
