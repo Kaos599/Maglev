@@ -158,15 +158,15 @@ function jobFix(j: VideoJob, router: ReturnType<typeof useRouter>): RowButton | 
     case 'open_browser':
       return b(quickShareCopy.video.openInBrowser, () => openBrowser(router, { url: j.url }));
     case 'open':
-      return b(C.openJob, () => router.push({ pathname: '/download-options', params: { url: j.url } }));
+      return b(C.openJob, () => router.push({ pathname: '/download-options', params: { url: j.url, ...(j.private ? { private: '1' } : {}) } }));
     case 'try_again':
-      return b(C.tryAgain, () => router.push({ pathname: '/add-download', params: { url: j.url } }));
+      return b(C.tryAgain, () => router.push({ pathname: '/add-download', params: { url: j.url, ...(j.private ? { private: '1' } : {}) } }));
     case 'free_space':
       return b(workRowCopy.freeSpace, () => router.push('/free-space'));
     case 'update':
       return b(workRowCopy.update, () => router.push('/settings/updates'));
     case 'choose_videos':
-      return b(C.title, () => router.push({ pathname: '/choose-videos', params: { url: j.url } }));
+      return b(C.title, () => router.push({ pathname: '/choose-videos', params: { url: j.url, ...(j.private ? { private: '1' } : {}) } }));
     case 'storage':
       return b(quickShareCopy.video.openStorage, () => router.push('/settings/storage'));
     default:

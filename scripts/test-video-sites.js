@@ -691,15 +691,29 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
       /askFile = reading && host\.asking\(\)/.test(card) && /if \(askFile\) j\.put\("askFile", true\)/.test(jobs) &&
       /private fun addKnownFile\(c: Context, id: String\): Boolean \{\s*askForFile\(c, id\)/.test(jobs) && /QuickShareAdd\.askServer\(url, ASK_MS, mayBePage = false\) as\? QuickShareAdd\.Answer\.File/.test(jobs));
     const named = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/QuickShareAdd.kt').match(/internal fun addNamed\([\s\S]*?return opts\n/)?.[0] ?? '';
-    check('a job keeps from the tap on whether private browsing was open, and its file never gets the normal session then',
-      /val noSession = \(file != null \|\| askFile\) && LinkSignIn\.heldBack\(app\)\s*host\.render\(\)\s*worker\.execute/.test(card) && /askFile = askFile, noSession = noSession,/.test(card) &&
-      /rememberFile\(j, file, askFile, noSession\)/.test(jobs) && /noSession = noSessionOf\(j\) \{ LinkSignIn\.heldBack\(c\) \}/.test(jobs) && !/remove\("noSession"\)/.test(jobs) &&
+    check('every job keeps from the tap on whether private browsing was open, and its file never gets the normal session then',
+      /worker\.execute \{[^\n]*\n(?:\s*\/\/[^\n]*\n)*\s*val noSession = LinkSignIn\.heldBack\(app\)\s*val id = VideoJobs\.create\(/.test(card) && /askFile = askFile, noSession = noSession,/.test(card) &&
+      /rememberTap\(j, file, askFile, noSession\)/.test(jobs) && /rememberTap\(j, null, askFile = false, noSession = LinkSignIn\.heldBack\(c\)\)/.test(jobs) && /noSession = noSessionOf\(j\) \{ LinkSignIn\.heldBack\(c\) \}/.test(jobs) && !/remove\("noSession"\)/.test(jobs) &&
       /if \(noSession\) emptyMap<String, Any\?>\(\) else signIn\(\)/.test(named) && /if \(noSession\) opts\["privateTab"\] = true/.test(named) && !/heldBack|heldMark|signInOptions/.test(named));
     check('a batch keeps the same from its start on, also for a file added after its page was read',
       /LinkSignIn\.headersFor\(c, url, q\.optBoolean\("noSession", false\)\)/.test(batch) && /instead = \{ addProbed\(c, q, e, probe, signIn, iterSnap\) \}/.test(batch) &&
       /private fun addProbed\([\s\S]*?batchExtra\(q, qid, eid\)\)\s*opts\.putAll\(signIn\)/.test(batch));
-    check('More options says that the file it hands on came from private browsing',
-      /val filePrivate = file && LinkSignIn\.heldBack\(app\)/.test(card) && /\(if \(file\) "&file=1" else ""\) \+ \(if \(filePrivate\) "&filePrivate=1" else ""\)/.test(card));
+    check('the card never looks at private browsing on the main thread, because a phone without profiles keeps it in a file',
+      card.split('LinkSignIn.heldBack(app)').slice(0, -1).every((before) => before.lastIndexOf('worker.execute {') > Math.max(before.lastIndexOf('\n    fun '), before.lastIndexOf('\n    private fun '))));
+    check('the card reads without your account while private browsing is open, and so does a read it hands on then',
+      /val how = modeFor\(mode, LinkSignIn\.heldBack\(app\)\)/.test(card) && !/VideoSites\.read(?:Playlist)?\([^\n]*, mode\)/.test(card) &&
+      /if \(noSession\) VideoSites\.leaveAccountOut\(cardHolder\)\s*VideoSites\.handOver\(cardHolder, holderOf\(id\)\)/.test(jobs) &&
+      /if \(held\) VideoSites\.leaveAccountOut\(h\)\s*if \(VideoSites\.handOver\(h, options\)\)/.test(card) &&
+      /if \(read\.mode != SIGN_IN_AUTO \|\| read\.accountOut\) throw e/.test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/VideoSites.kt')));
+    check('every screen the card opens on the link is told that private browsing was open',
+      !/host\.launch\("maglev:\/\/(?:download-options|choose-videos)/.test(card) && (card.match(/launchLink\("(?:download-options|choose-videos)"/g) ?? []).length === 5 &&
+      /val held = LinkSignIn\.heldBack\(app\)\s*ui\.post \{ if \(!host\.gone\(\)\) host\.launch\("maglev:\/\/\$screen\?url=" \+ Uri\.encode\(link\) \+ more\(held\) \+ VideoJobs\.privateParam\(held\), link\) \}/.test(card));
+    check('a video, a sound and a post saved by a private job keep their site out of Stats, and remember a read made with your account',
+      (jobs.match(/noSite = hidden, account = account/g) ?? []).length === 3 && /val hidden = j\.optBoolean\("noSession"\)/.test(jobs) &&
+      /if \(j\.optBoolean\("noSession"\)\) privatePostSpec\(/.test(jobs) && /if \(noSession\) privatePostSpec\(/.test(card));
+    check('a private job that failed opens its link as private again, from its notification and from Transfers',
+      /val hidden = privateParam\(j\.optBoolean\("noSession"\)\)/.test(jobs) && /"choose-videos\?url=" \+ Uri\.encode\(url\) \+ hidden/.test(jobs) && /"download-options\?url=" \+ Uri\.encode\(url\) \+ hidden/.test(jobs) &&
+      (read('components/transfers/WorkRows.tsx').match(/params: \{ url: j\.url, \.\.\.\(j\.private \? \{ private: '1' \} : \{\}\) \}/g) ?? []).length === 3);
     check('an engine that gives no answer is no answer of the server', (act.match(/QuickShareAdd\.noAnswer\(may\)/g) ?? []).length === 1 && !/else \{\s*QuickShareAdd\.Answer\.Failed\s*\}/.test(act));
   }
   check('the host list is generated from constants/videoHosts.json', read('constants/videoHosts.generated.ts') === require('./gen-video-hosts.js').render());

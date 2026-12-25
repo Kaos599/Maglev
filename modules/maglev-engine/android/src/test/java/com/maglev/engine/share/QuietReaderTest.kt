@@ -1,6 +1,7 @@
 package com.maglev.engine.share
 
 import com.maglev.engine.videosites.VideoJobs
+import com.maglev.engine.videosites.VideoSites
 import com.maglev.engine.videosites.WorkStore
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -104,23 +105,31 @@ class QuietReaderTest {
     }
 
     /** What was true at the tap, read back from disk as after a restart, when private browsing has changed since. */
-    @Test fun aJobKeepsWhetherItsFileMayUseTheNormalSession() {
+    @Test fun aJobKeepsWhetherPrivateBrowsingWasOpenAtTheTap() {
         val info = QuickShareAdd.Info("episode", 10L, null, null)
         val dir = disk.newFolder()
-        for ((id, file, ask) in listOf(Triple("job-known", info, false), Triple("job-asks", null, true))) {
+        // A video or a post has no file to end on, and its page read keeps private browsing all the same.
+        for ((id, file, ask) in listOf(Triple("job-known", info, false), Triple("job-asks", null, true), Triple("job-video", null, false))) {
             for (held in listOf(true, false)) {
-                val job = JSONObject().put("id", id).put("kind", "job").put("state", "reading")
-                VideoJobs.rememberFile(job, file, askFile = ask, noSession = held)
+                val job = JSONObject().put("id", id).put("kind", "job").put("state", "reading").put("signIn", VideoSites.SIGN_IN_AUTO)
+                VideoJobs.rememberTap(job, file, askFile = ask, noSession = held)
                 WorkStore().save(dir, job)
                 val restored = checkNotNull(WorkStore().load(dir, id))
                 assertEquals(id, held, VideoJobs.noSessionOf(restored) { !held })
+                assertEquals(id, if (held) VideoSites.SIGN_IN_OFF else VideoSites.SIGN_IN_AUTO, restored.getString("signIn"))
+                assertEquals("Transfers opens the link again as it was: $id", held, VideoJobs.toMap(restored)["private"])
             }
         }
-        // Saved by a version that didn't keep it: what is true now decides.
+        // Saved by a version that didn't keep it: what is true now decides for its file, and its read goes on as it was.
         for (now in listOf(true, false)) assertEquals(now, VideoJobs.noSessionOf(JSONObject().put("askFile", true)) { now })
-        val plain = JSONObject()
-        VideoJobs.rememberFile(plain, null, askFile = false, noSession = true)
-        assertEquals("a job with no file to add keeps nothing about it", 0, plain.length())
+        assertEquals(false, VideoJobs.toMap(JSONObject().put("id", "job-old"))["private"])
+    }
+
+    /** The rule of `privateReadMode` in utils/signIn.ts: only Try again with my account brings the account into a private read. */
+    @Test fun theCardReadsWithoutYourAccountWhilePrivateBrowsingIsOpen() {
+        val (auto, on, off) = Triple(VideoSites.SIGN_IN_AUTO, VideoSites.SIGN_IN_ON, VideoSites.SIGN_IN_OFF)
+        assertEquals(listOf(off, on, off), listOf(auto, on, off).map { QuickVideoFlow.modeFor(it, held = true) })
+        assertEquals(listOf(auto, on, off), listOf(auto, on, off).map { QuickVideoFlow.modeFor(it, held = false) })
     }
 
     @Test fun aFileOfAPrivateJobNeverAsksForTheNormalSession() {
@@ -128,9 +137,11 @@ class QuietReaderTest {
         assertEquals(true, held["privateTab"])
         assertFalse("headers" in held)
         assertEquals(listOf("episode.mp4", true, true), listOf(held["name"], held["paused"], held["queued"]))
+        assertEquals("Stats is told to keep no site", mapOf("via" to "share", "noSite" to true), held["stats"])
         val cookie = mapOf("Cookie" to "a=1")
         val normal = QuickShareAdd.namedOptions("", paused = false, noSession = false) { cookie }
         assertEquals(cookie, normal["headers"])
+        assertEquals(mapOf("via" to "share"), normal["stats"])
         for (key in listOf("privateTab", "name", "paused", "queued")) assertNull(key, normal[key])
         assertFalse("headers" in QuickShareAdd.namedOptions("", paused = false, noSession = false) { emptyMap() })
     }

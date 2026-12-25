@@ -479,6 +479,8 @@ object VideoSites {
         @Volatile var error: VideoSitesException? = null
         @Volatile var finished = false
         @Volatile var killing = false
+        /** An `auto` read that must not go on with your account any more ([leaveAccountOut]). */
+        @Volatile var accountOut = false
         /** Disconnects this read's photo or Spotlight lookup (a Stop must not wait for it). */
         val photoStop = PhotoReader.Stop()
         /** The page yt-dlp is given when it isn't [url]: where a Snapchat short link leads. Null reads [url]. */
@@ -850,7 +852,7 @@ object VideoSites {
             val site = e.site ?: linkSite ?: throw e
             // Whatever the mode, Try again with my account then asks for the site this error named.
             remember(read.url, site)
-            if (read.mode != SIGN_IN_AUTO) throw e
+            if (read.mode != SIGN_IN_AUTO || read.accountOut) throw e
             val need: Need = if (read.queueId != null) Need.Grant(read.queueId) else Need.Listed
             if (!SignInGrants.allows(context, site, need)) throw e
             return account(site, need)
@@ -1255,6 +1257,14 @@ object VideoSites {
             }
         }, "maglev-read-kill").start()
         return true
+    }
+
+    /**
+     * [holder]'s running read ends without your account when the site asks for one: private browsing was opened after it
+     * started, and what it is read for is private now. A read you asked to make with your account ([SIGN_IN_ON]) isn't changed.
+     */
+    fun leaveAccountOut(holder: String) {
+        synchronized(readsLock) { readsByHolder[holder]?.accountOut = true }
     }
 
     /** Moves [from]'s hold on a read to [to] in one step, so the read never has no holder in between. */

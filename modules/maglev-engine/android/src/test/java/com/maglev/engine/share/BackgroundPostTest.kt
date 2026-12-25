@@ -251,6 +251,13 @@ class BackgroundPostTest {
         assertEquals(spec, backgroundPostSpec(spec, emptyList(), queued = false))
     }
 
+    @Test fun aPrivatePostKeepsItsSiteOutOfStatsAndYourAccountOutOfItsReads() {
+        val spec = mapOf("pageUrl" to page, "signIn" to VideoSites.SIGN_IN_AUTO)
+        assertEquals(mapOf("pageUrl" to page, "signIn" to VideoSites.SIGN_IN_OFF, "noSite" to true), privatePostSpec(spec, account = false))
+        // Read with your account because you asked: without it the items can't be read again.
+        assertEquals(spec + ("noSite" to true), privatePostSpec(spec, account = true))
+    }
+
     @Test fun completedSubsetStillWarnsAfterReload() {
         val queue = JSONObject("""{"omittedVideos":1,"entries":[{"result":"added"},{"result":"duplicate"}]}""")
         val counts = QueueText.counts(JSONObject(queue.toString()))

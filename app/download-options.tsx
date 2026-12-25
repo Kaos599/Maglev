@@ -70,10 +70,10 @@ const dotExt = (ext: string) => (ext ? `.${ext}` : '');
  * name, folder). Opened by the Quick card's More options (`?url=&holder=`, which takes over the card's running read) or
  * from a link. The read is killed when the screen is left, and it never waits more than 3 minutes. Choices apply to
  * this download only. With `file=1` the server had already named a file to the card: a read without a video ends on that file.
- * `filePrivate=1`: private browsing was open at that tap, so the file is asked for as one from a private tab.
+ * `private=1`: private browsing was open at the tap, so the link is read and saved as one from a private tab.
  */
 export default function DownloadOptionsScreen() {
-  const params = useLinkParams<{ url?: string; holder?: string; since?: string; signInTicket?: string; from?: string; account?: string; fresh?: string; private?: string; foundOn?: string; file?: string; filePrivate?: string }>();
+  const params = useLinkParams<{ url?: string; holder?: string; since?: string; signInTicket?: string; from?: string; account?: string; fresh?: string; private?: string; foundOn?: string; file?: string }>();
   const router = useRouter();
   const url = typeof params.url === 'string' ? params.url.trim() : '';
   const ticket = typeof params.signInTicket === 'string' ? params.signInTicket.trim() : '';
@@ -109,7 +109,6 @@ export default function DownloadOptionsScreen() {
       holder={holder}
       since={since}
       file={params.file === '1'}
-      filePrivate={params.filePrivate === '1'}
       handoff={handoff}
       ticketSite={ticketSite}
       account={handoff && (params.account === 'on' || params.account === 'off') ? params.account : null}
@@ -134,7 +133,7 @@ function SpotlightNotice({ url, page, sound }: { url: string; page: string; soun
   return saved ? <Banner tone="info" title={notices.addDownload.alreadyDownloaded} body={JSON.parse(saved)} /> : null;
 }
 
-function DownloadOptions({ url, holder, since, file, filePrivate, handoff, ticketSite, account, fresh, privateOpen, foundOn }: { url: string; holder: string | null; since: number | null; file: boolean; filePrivate: boolean; handoff: boolean; ticketSite: { current: string | null }; account: SignInMode | null; fresh: boolean; privateOpen: boolean; foundOn?: string }) {
+function DownloadOptions({ url, holder, since, file, handoff, ticketSite, account, fresh, privateOpen, foundOn }: { url: string; holder: string | null; since: number | null; file: boolean; handoff: boolean; ticketSite: { current: string | null }; account: SignInMode | null; fresh: boolean; privateOpen: boolean; foundOn?: string }) {
   const { colors } = useTheme();
   // Edge-to-edge Android does not resize for the keyboard, so lift the list and the Download button by what it covers.
   const { ref: kbRef, inset: kbInset } = useKeyboardInset();
@@ -344,7 +343,7 @@ function DownloadOptions({ url, holder, since, file, filePrivate, handoff, ticke
       // Add a link asks the server for the file again and shows it. `file=1` there means the page was read already.
       const endOnFile = () => {
         if (!file || quiet) return false;
-        router.replace({ pathname: '/add-download', params: { url, from: 'share', file: '1', ...(privateOpen || filePrivate ? { private: '1' } : {}) } });
+        router.replace({ pathname: '/add-download', params: { url, from: 'share', file: '1', ...(privateOpen ? { private: '1' } : {}) } });
         return true;
       };
       const fail = (code: string, details?: VideoSiteErrorDetails | null) => {
@@ -433,6 +432,8 @@ function DownloadOptions({ url, holder, since, file, filePrivate, handoff, ticke
       }
       const use = res.signIn ?? null;
       setSignInUse(use);
+      // Only the card's own read, handed over after it used your account, did so here: what is saved then reads with it too.
+      if (use?.used && accountModeRef.current === 'off') accountModeRef.current = 'on';
       setAccountOn(accountModeRef.current === 'on' || (accountModeRef.current !== 'off' && !!use?.used));
       // The Your account row shows when the read used your account, the site is listed, or Maglev knows you're signed
       // in. Once shown it stays, so choosing Don't use doesn't take the row away.
@@ -445,7 +446,7 @@ function DownloadOptions({ url, holder, since, file, filePrivate, handoff, ticke
     },
     // Refs carry what changes between renders (the typed name, the subtitle settings); a changed value must not restart a read.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [url, since, file, filePrivate, router, cancelRead, privateOpen],
+    [url, since, file, router, cancelRead, privateOpen],
   );
 
   // Update now: the person asked, so this may use mobile data even with "Update on mobile data" off. Then the same

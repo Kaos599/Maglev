@@ -1,6 +1,7 @@
 package com.maglev.engine.share
 
 import com.maglev.engine.videosites.VideoSiteInfo
+import com.maglev.engine.videosites.VideoSites
 
 /** A longer post opens on the album: swiping through every picture one at a time takes too long. */
 internal const val MOST_ONE_BY_ONE = 10
@@ -77,6 +78,13 @@ fun backgroundPostSpec(
         if (queued) put("paused", true)
     }
 }
+
+/**
+ * [spec] for a post saved while private browsing is open, as a list of links is then: Stats gets no site, and each item is
+ * read without your account. [account]: the post was read with it because you asked, so its items may be too.
+ */
+fun privatePostSpec(spec: Map<String, Any?>, account: Boolean): Map<String, Any?> =
+    spec + ("noSite" to true) + (if (account) emptyMap() else mapOf("signIn" to VideoSites.SIGN_IN_OFF))
 
 /** The original item count determines the page address and name, even when only one was picked. */
 fun postEntries(

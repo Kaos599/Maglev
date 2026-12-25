@@ -2311,6 +2311,8 @@ export interface VideoJob {
   site?: string | null;
   source?: SignInSource | null;
   action: 'choose_videos' | 'open_browser' | 'try_again' | 'free_space' | 'show' | 'update' | 'open' | 'storage' | string;
+  /** Private browsing was open at the tap: its link is opened again as one from a private tab. */
+  private?: boolean;
 }
 
 // region sign-in for video sites
