@@ -30,6 +30,19 @@ export function transferKey(url: string): string | null {
   return parts(url)?.key ?? null;
 }
 
+// The downloads change every second while one runs, the links of the files don't: each link is read once.
+const linkParts = new WeakMap<object, ReturnType<typeof parts>>();
+function partsOf(item: Pick<FoundItem, 'url'>): ReturnType<typeof parts> {
+  let p = linkParts.get(item);
+  if (p === undefined) linkParts.set(item, (p = parts(item.url)));
+  return p;
+}
+
+/** True when both name the same downloads for the same files. */
+export function sameMatches(a: ReadonlyMap<string, string>, b: ReadonlyMap<string, string>): boolean {
+  return a.size === b.size && [...a].every(([id, download]) => b.get(id) === download);
+}
+
 /** found item id to the id of the download that already has its link. Newest download wins. */
 export function matchTransfers(
   items: readonly Pick<FoundItem, 'id' | 'url'>[],
@@ -45,7 +58,7 @@ export function matchTransfers(
     if (!have || d.addedAt >= have.addedAt) byKey.set(key, { id: d.id, addedAt: d.addedAt });
   }
   for (const item of items) {
-    const p = parts(item.url);
+    const p = partsOf(item);
     if (!p || p.hasQuery) continue;
     const hit = byKey.get(p.key);
     if (hit) out.set(item.id, hit.id);

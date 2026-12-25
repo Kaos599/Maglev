@@ -7,7 +7,7 @@ import { useBrowserPrefs } from '../../utils/prefs/browser';
 import { hasSizeFilter } from '../search/sizeRange';
 import { useScreenReader } from '../ui/useScreenReader';
 import { splitSmall } from './foundFilter';
-import { fileTypeOf, keepTicked, listFiles, lookupsLeft, whyLeftOut, type FilesView, type HeldOrder, type Lookup } from './foundList';
+import { fileTypeOf, keepParts, keepTicked, listFiles, lookupsLeft, whyLeftOut, type FileList, type FilesView, type HeldOrder, type Lookup } from './foundList';
 import { foundRowName } from './foundRowText';
 import { lookUpSize, restLeft, sizeSettled, useAskRound, useKnownFiles } from './useFoundSize';
 
@@ -42,8 +42,11 @@ export function useFoundList({ visible, items: live, view, transfers, userAgent,
   const { onMeteredNetwork } = useEngineState();
   const reader = useScreenReader();
   // What the lookups learned counts too: a link that only looks like a video is small once its size or page answer is known.
-  const known = useKnownFiles();
-  // A closed list does no work: files found meanwhile are read when it opens.
+  const learned = useKnownFiles();
+  // A closed list does no work: files found and sizes learned meanwhile are read when it opens.
+  const read = useRef(learned);
+  if (visible) read.current = learned;
+  const known = read.current;
   const last = useRef(live);
   const { filters, showSmall, started, asked, picked } = view;
   const items = useMemo(() => (visible ? keepTicked(last.current, live, picked) : last.current), [visible, live, picked]);
@@ -63,6 +66,8 @@ export function useFoundList({ visible, items: live, view, transfers, userAgent,
   const opening = visible ? asked : null;
   const [opened, setOpened] = useState<typeof opening>(null);
   const [seen, setSeen] = useState(view);
+  // This draw is thrown away for one with the new round.
+  const restarting = opening !== null && opened !== opening;
   if (opened !== opening) {
     setOpened(opening);
     setSeen(view);
@@ -81,15 +86,14 @@ export function useFoundList({ visible, items: live, view, transfers, userAgent,
   }, [undoIds]);
 
   const nameOf = useMemo(() => {
-    const names = new Map<FoundItem, string>();
+    // By item, so new files leave the names of the others alone and those of files that left are not kept.
+    const names = new WeakMap<FoundItem, string>();
     return (item: FoundItem) => {
       let name = names.get(item);
       if (name === undefined) names.set(item, (name = foundRowName(item, nameFilesAfterPage, sanitizeFileName)));
       return name;
     };
-    // New names for new items, so names of files that left are not kept.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [items, nameFilesAfterPage]);
+  }, [nameFilesAfterPage]);
   const inTransfers = useCallback((i: FoundItem) => transfers.has(i.id) || started.has(i.id), [transfers, started]);
   const small = useMemo(() => splitSmall(items, known.sizeOf, known.pageOf), [items, known]);
 
@@ -105,15 +109,20 @@ export function useFoundList({ visible, items: live, view, transfers, userAgent,
   // One of these per sort: it holds the rows placed since.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const settled = useMemo<{ held: HeldOrder | null }>(() => ({ held: null }), [round, filters, sort, hiding]);
+  const lastList = useRef<FileList | null>(null);
   const list = useMemo(() => {
+    if (restarting && lastList.current) return lastList.current;
     const next = listFiles({ items, tiny: small.hidden, filters, sort, hideSmall: hideSmallFiles, showSmall, ctx: { sizeOf: known.sizeOf, nameOf, inTransfers, lookup: lookupOf }, held: settled.held });
     settled.held = next.held;
-    return next;
+    return (lastList.current = keepParts(lastList.current, next));
+    // `restarting` is left out: the draw after it has a new `settled`.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settled, small, known, lookupOf, nameOf, inTransfers, items, filters, sort, hideSmallFiles, showSmall]);
   // Small files that are hidden are not in `base`, so they are not called new.
-  const newIds = useMemo<ReadonlySet<string>>(() => (old ? new Set(list.base.filter((i) => !old.has(i.id)).map((i) => i.id)) : NONE), [old, list]);
+  const newIds = useMemo<ReadonlySet<string>>(() => (old ? new Set(list.base.filter((i) => !old.has(i.id)).map((i) => i.id)) : NONE), [old, list.base]);
   // Still to be shown: neither led to by Show nor sorted in since.
-  const unseen = useMemo<ReadonlySet<string>>(() => new Set([...newIds].filter((id) => !shownNew.has(id) && !list.held.sorted.has(id))), [newIds, shownNew, list]);
+  const { sorted } = list.held;
+  const unseen = useMemo<ReadonlySet<string>>(() => new Set([...newIds].filter((id) => !shownNew.has(id) && !sorted.has(id))), [newIds, shownNew, sorted]);
   const outOfDate = list.held.stale || list.outside.size > 0;
 
   // ---- rows on screen ask for their own size (useFoundSize); this asks for the rest, a few at a time ----

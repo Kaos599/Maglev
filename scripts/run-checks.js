@@ -102,6 +102,7 @@ test-quick-share|downloads|Quick share card: manifest output, setting round trip
 test-watch|watch|Watch for a title: matching, new vs seen, schedule, store, notification text, background cycle.
 test-manifest-permissions|build|The release manifest declares only permissions Maglev uses on purpose.
 test-browser-tray-video-first|browser|Found-files tray shows videos first, with the page title and size sort.
+test-browser-found-open|browser|Opening the Files list with 1000 files stays within a budget of draws and work.
 test-browser-found-lifecycle|browser|Found list resets on navigation, native and TypeScript sides.
 test-browser-transfers|browser,downloads|Found button: sign, progress, what it remembers. In Transfers tag in the browser.
 test-browser-batch|browser,downloads|Batch download from the tray: select, one admission check, cap of 25.

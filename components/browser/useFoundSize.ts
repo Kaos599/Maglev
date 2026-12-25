@@ -34,7 +34,16 @@ function askable(item: FoundItem): boolean {
   return !item.provisional && !(item.size != null && item.size > 0) && isProbeable(item.url) && !isVideoSiteUrl(item.url) && !isEmbeddedVideoPage(item.url);
 }
 
-const missing = (item: FoundItem): boolean => askable(item) && prober.peek(sizeKey(item)) === undefined;
+// Both answers take several looks at the address, and a list of hundreds needs them for every file each time sizes come
+// in. A file that changes is a new object, so they hold for as long as the object does.
+const facts = new WeakMap<FoundItem, { ask: boolean; key: string }>();
+function factsOf(item: FoundItem): { ask: boolean; key: string } {
+  let f = facts.get(item);
+  if (!f) facts.set(item, (f = { ask: askable(item), key: sizeKey(item) }));
+  return f;
+}
+
+const missing = (item: FoundItem): boolean => factsOf(item).ask && prober.peek(factsOf(item).key) === undefined;
 
 /**
  * True when there is nothing to wait for now: the size is known, was asked for without an answer, can't be asked, or its
@@ -65,14 +74,38 @@ export const clearFoundSizes = (): void => {
   rests = createHostRests();
 };
 
+/** A sheet that never says it is open holds the lookups no longer than this. */
+const HOLD_MAX_MS = 600;
+let opening: Promise<void> | null = null;
+
+/**
+ * The Files list is opening: no lookup starts until the returned function is called, so the cookies, the requests and
+ * the rows they draw again don't compete with the list coming on screen.
+ */
+export function holdLookups(): () => void {
+  let end = () => {};
+  const mine = new Promise<void>((resolve) => {
+    end = resolve;
+  });
+  opening = mine;
+  const release = () => {
+    clearTimeout(timer);
+    if (opening === mine) opening = null;
+    end();
+  };
+  const timer = setTimeout(release, HOLD_MAX_MS);
+  return release;
+}
+
 /**
  * Asks for a size once: a HEAD (or ranged GET) for a direct file, or the stream probe for HLS and DASH. Undefined when
  * the server asked for a break: see restLeft. Unknown, without a request, when it only ever refuses.
  */
 export function lookUpSize(item: FoundItem, userAgent: string, probeStream: ProbeStream, wanted: () => boolean): Promise<FoundSize | undefined> {
+  if (opening) return opening.then(() => lookUpSize(item, userAgent, probeStream, wanted));
   const resting = rests;
   return prober.run<FoundSize | undefined>(
-    sizeKey(item),
+    factsOf(item).key,
     async () => {
       if (resting.gaveUp(item.url)) return UNKNOWN;
       const headers = await downloadHeaders({ url: item.url, pageUrl: item.pageUrl, referer: item.referer, noReferer: item.noReferer, isPrivate: item.private === true, session: item.session, userAgent: item.userAgent || userAgent });
@@ -100,8 +133,7 @@ export function lookUpSize(item: FoundItem, userAgent: string, probeStream: Prob
  * says. Unknown stays unknown. `pending` while an answer may still come.
  */
 export function useFoundSize(item: FoundItem, userAgent: string, probeStream: ProbeStream): FoundSize & { pending: boolean } {
-  const ask = askable(item);
-  const key = sizeKey(item);
+  const { ask, key } = factsOf(item);
   const [found, setFound] = useState<FoundSize | null>(() => (ask ? prober.peek<FoundSize>(key) ?? null : null));
   const latest = useRef(item);
   latest.current = item;
@@ -167,13 +199,13 @@ export function useKnownFiles(): KnownFiles {
 /** True once a row's lookup found that the link answers with a web page, not a file. */
 export function knownPageOf(item: FoundItem): boolean {
   if (item.provisional || item.stream) return false;
-  return prober.peek<FoundSize>(sizeKey(item))?.page === true;
+  return prober.peek<FoundSize>(factsOf(item).key)?.page === true;
 }
 
 /** The size to count for a row right now: the engine's own, else an answer a row already probed. Null when unknown. */
 export function knownSizeOf(item: FoundItem): number | null {
   if (item.size != null && item.size > 0) return item.size;
   if (item.provisional) return null;
-  const cached = prober.peek<FoundSize>(sizeKey(item));
+  const cached = prober.peek<FoundSize>(factsOf(item).key);
   return cached?.size != null && cached.size > 0 ? cached.size : null;
 }

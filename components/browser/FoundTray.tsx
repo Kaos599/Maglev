@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { AccessibilityInfo, Keyboard, ScrollView, StyleSheet, Text, View, findNodeHandle, useWindowDimensions } from 'react-native';
 import { cancelAnimation, useSharedValue, withDelay, withTiming } from 'react-native-reanimated';
 import * as Clipboard from 'expo-clipboard';
@@ -23,8 +23,10 @@ import { allSelected, canSelect, toggleSelected } from './foundBatch';
 import { queueFits, reasonsRoom, tooTight } from './foundRoom';
 import { MAX_FOUND } from './foundFilter';
 import { NO_FILTERS, availableFormats, clearHiding, filterCount, isFiltered, keptFormats, leftOut, noMatchText, orderText, passes, selectMore, selectedText, type FileFilters, type FileType } from './foundList';
+import { sameMatches } from './foundTransfers';
 import { NONE_PLAYING } from './nowPlaying';
 import { useFoundList } from './useFoundList';
+import { holdLookups } from './useFoundSize';
 import type { TrayNote } from './useTrayNotes';
 
 /** "Looking for files" gives way to the empty list after this long. */
@@ -109,6 +111,14 @@ export function FoundTray({ visible, tab, items, playingIds = NONE_PLAYING, refu
   const [scanning, setScanning] = useState(false);
   const [said, setSaid] = useState<(TrayNote & { cleared?: boolean }) | null>(null);
   const list = useFoundList({ visible, items, view, transfers, userAgent, undoIds: undo?.ids, quiet: scanning || said !== null });
+  // Size requests wait until the sheet is on screen. Set before the rows' own effects, which ask for them.
+  const startLookups = useRef(() => {});
+  useLayoutEffect(() => {
+    if (!visible) return;
+    startLookups.current = holdLookups();
+    return () => startLookups.current();
+  }, [visible]);
+  const onOpened = useCallback(() => startLookups.current(), []);
   const [filterOpen, setFilterOpen] = useState(false);
   // Pull request builds only: the row's connection test, shown in place of the list.
   const testOn = useMemo(() => debugActionsOn(), []);
@@ -462,11 +472,13 @@ export function FoundTray({ visible, tab, items, playingIds = NONE_PLAYING, refu
   );
 
   const filtersOn = filterCount(filters);
+  const formats = useMemo(() => [...new Set([...availableFormats(list.base, filters.types), ...filters.formats])], [list.base, filters.types, filters.formats]);
   return (
     <>
       <Sheet
         visible={visible}
         onClose={close}
+        onOpened={onOpened}
         onBack={() => {
           if (testing) setTesting(null);
           else if (searching) closeSearch();
@@ -525,6 +537,8 @@ export function FoundTray({ visible, tab, items, playingIds = NONE_PLAYING, refu
         <TransferMatches
           items={list.items}
           onChange={(matches, opened) => {
+            // The opening list was just sorted by these: a second sort would only hold back its first frame.
+            if (sameMatches(matches, transfers)) return;
             setTransfers(matches);
             if (opened) list.sortNow();
           }}
@@ -597,7 +611,7 @@ export function FoundTray({ visible, tab, items, playingIds = NONE_PLAYING, refu
         onSort={(filesSort) => updateBrowserPrefs({ filesSort })}
         filters={filters}
         onFilters={setFilters}
-        formats={[...new Set([...availableFormats(list.base, filters.types), ...filters.formats])]}
+        formats={formats}
         hideSmall={prefs.hideSmallFiles}
         onHideSmall={(hideSmallFiles) => {
           updateBrowserPrefs({ hideSmallFiles });
