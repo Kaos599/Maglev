@@ -162,6 +162,8 @@ row "Share, signed link, raw space" link -a android.intent.action.SEND -t text/p
 row "VIEW, file path with spaces"   link -a android.intent.action.VIEW -d "https://example.com/files/My Great Movie.mkv"
 # Text with a link and the name of its file is a link and words: the card is about the link alone.
 row "Share, link and a file name"   link -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "https://gofile.io/d/AbC123 Show.S01E01.mkv"
+# A site with a port and a mail address after it: the card must name nas.example.org, never corp.example.
+row "Share, port and mail address"  link -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "Server: https://nas.example.org:8443, login admin@corp.example"
 # A page with a raw space in its address is still a page: Maglev's browser opens it.
 ROW_TARGET="$PKG/com.maglev.OpenWebLink" row "Open with, page with a raw space"  app -a android.intent.action.VIEW -d "https://example.com/search?q=two words"
 # A maglev:// route Maglev can't read: the only hand-off allowed to close silently.
