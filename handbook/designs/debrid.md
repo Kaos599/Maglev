@@ -439,6 +439,8 @@ Direct handoff starts a whole torrent. Once a job has children or an additional 
 
 An add is never retried blind. `begin_add` saves `sent` as the create leaves, after every earlier read and any wait for a turn, and only while the job, account and session still match. A lost answer (timeout, Android closing Maglev) leads to "find a copy by hash" before another add ([OneCopy](../../specs/debrid/README.md#rules)). That lookup waits a minute, because the service may still be making the copy. The end of the minute is saved with `sent`, so a restart or a new sign-in doesn't shorten it, and the row says what Maglev is waiting for. A listed row that can't be read never counts as "not there".
 
+With every slot in use TorBox puts an add in its queue, which the account's list doesn't show. Maglev saves that the service has the torrent (`there_answers`) and looks again after 1, 2, 4, 8 and then every 15 minutes, whatever the later creates answer, until the list shows the copy. The row says when it looks. Until then Remove says that a copy may still be on TorBox.
+
 ### How often
 
 | What | When |

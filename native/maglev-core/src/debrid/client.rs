@@ -145,6 +145,7 @@ pub struct Client {
     transport: Arc<dyn Transport>,
     limiters: Mutex<HashMap<Service, Limiter>>,
     adds: Mutex<Limiter>,
+    uncached_adds: Mutex<Limiter>,
     started: Instant,
     /// Real-Debrid access tokens by refresh token, with the time (ms on this client's clock) they stop working. A leaf
     /// lock: never held across a call.
@@ -179,6 +180,7 @@ impl Client {
             transport,
             limiters: Mutex::new(m),
             adds: Mutex::new(Limiter::torbox_adds()),
+            uncached_adds: Mutex::new(Limiter::torbox_uncached_adds()),
             started: Instant::now(),
             rd_access: Mutex::new(HashMap::new()),
             rd_refresh: tokio::sync::Mutex::new(()),
@@ -204,6 +206,12 @@ impl Client {
 
     fn now_ms(&self) -> u64 {
         self.started.elapsed().as_millis() as u64
+    }
+
+    /// Take a turn for a TorBox create that may start an uncached download, or get the ms to wait for one. That can be
+    /// most of an hour, so the caller holds this create only and the other calls to TorBox go on.
+    pub fn uncached_add_turn(&self) -> Result<(), u64> {
+        self.uncached_adds.lock().acquire(self.now_ms())
     }
 
     /// One call through the limiter. A full bucket means Maglev itself is going too fast, not that the service is

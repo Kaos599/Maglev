@@ -785,8 +785,10 @@ known is `Job::there_answers` above 0, set by `DebridJobs::waits_in_queue` and c
 only by `Job::got_copy`. While it is set, a full account, a used allowance or an unknown
 answer means wait. forgetsThere dropped it at the lookup, so the next such answer ended a
 job whose torrent TorBox still fetched. Remove is `Event::Cancel` or `Event::UseMaglev`,
-and warned is `still_on_service`. forgetsThere lost that warning too.
-Without it a full account and a used download allowance are definite answers
+and warned is `still_on_service`. forgetsThere lost that warning too. The model has no
+clock: the code waits 1, 2, 4, 8 and then 15 minutes between those creates
+(`queue_wait_ms`), see a_queued_torrent_is_asked_about_at_a_growing_wait.
+When it is not set, a full account and a used download allowance are definite answers
 (`DebridError::refuses_add`): nothing was added, and the job stops on `limit` at once.
 resendsQuota looked the copy up after a used allowance and sent the create again every
 minute. TryAgain is `Event::TryAgain` on a job that failed with `DEBRID_UNKNOWN`. The service can

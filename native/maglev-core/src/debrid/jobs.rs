@@ -160,6 +160,13 @@ const STALL_MS: i64 = 48 * 3600 * 1000;
 /// How long a create with no answer gets before its torrent is looked up by hash. The service may still be making the
 /// copy, and a lookup that comes too early reads "not there" and leads to a second add.
 const LOST_ADD_WAIT_MS: i64 = 60_000;
+
+/// The wait after the `n`th answer in a row that says the service has the torrent while its list doesn't show it:
+/// 1, 2, 4, 8, then 15 minutes. Each round ends in another create, and TorBox takes 60 of them an hour.
+fn queue_wait_ms(n: u32) -> i64 {
+    (60_000_i64 << n.saturating_sub(1).min(4)).min(900_000)
+}
+
 /// How long a child that waits for a link is left alone after a refresh, or one more try of the same link.
 const LINK_WAIT_MS: i64 = 600_000;
 /// The same after a link that could not be used because of this phone's own network.
@@ -1218,7 +1225,7 @@ impl DebridJobs {
         }
         j.odd_adds.clear();
         j.there_answers = j.there_answers.saturating_add(1);
-        j.retry_at_ms = Some(now_ms + 60_000);
+        j.retry_at_ms = Some(now_ms + queue_wait_ms(j.there_answers));
         true
     }
 
@@ -1629,6 +1636,13 @@ impl DebridJobs {
                 Ok(_) if self.tokens.is_current(svc, &tok) => {}
                 Ok(_) => return,
                 Err(e) => return self.on_error(&job.id, e, now, Some(&tok)),
+            }
+        }
+        // TorBox counts uncached adds by the hour. A full hour holds this create and nothing else on TorBox.
+        if svc == Service::TorBox && !only_if_cached && job.cached != super::machine::Seen::Yes {
+            if let Err(wait_ms) = self.client.uncached_add_turn() {
+                self.with_current(&job.id, Some(&tok), |j, _| j.retry_at_ms = Some(now + wait_ms as i64));
+                return;
             }
         }
         // The client reads the account's list or fetches a token first, and waits for its turn. The user can cancel,
@@ -2470,8 +2484,10 @@ impl DebridJobs {
                 let in_flight = j.sent && self.busy.lock().contains(&j.id);
                 // Its copy can come off only once the service has said whose key this is.
                 let removal_held = j.phase.is_removing() && self.is_checking(j.service);
-                // A create with no answer, waiting for its lookup. Premiumize has none.
-                let check_at = j.settle_at_ms
+                // A create with no answer, or whose torrent is in the service's queue, waiting for its lookup. Premiumize
+                // has none.
+                let queued = j.retry_at_ms.filter(|_| j.sent && j.there_answers > 0);
+                let check_at = j.settle_at_ms.max(queued)
                     .filter(|at| j.phase == Phase::Adding && !in_flight && j.service != Service::Premiumize && *at > now_ms);
                 let files: Vec<Value> = j
                     .files
@@ -6983,7 +6999,8 @@ mod tests {
             let j = only_job(&r);
             assert_eq!((j.phase, j.sent), (Phase::Adding, true), "{:?}", r.net.log.lock());
             assert_eq!(r.net.count("torbox.createtorrent"), 5);
-            ticks(&r, 1).await;
+            // The fifth such answer waits 15 minutes, longer than one tick.
+            ticks(&r, 2).await;
             assert_eq!(only_job(&r).service_id.as_deref(), Some("42"));
         }
 
@@ -6999,6 +7016,50 @@ mod tests {
         ticks(&r, 9).await;
         assert_eq!(only_job(&r).phase, Phase::Adding, "{:?}", r.net.log.lock());
         assert_eq!(r.net.count("realdebrid.add_magnet"), 4);
+    }
+
+    // A slot can take days to free. The creates thin out to one in 15 minutes, the row says when Maglev looks, and the
+    // other torrents on TorBox don't wait.
+    #[tokio::test]
+    async fn a_queued_torrent_is_asked_about_at_a_growing_wait() {
+        let r = rig("queue-wait");
+        r.jobs.set_token(Service::TorBox, KEY);
+        r.jobs.add(MAGNET, Service::TorBox, AddOptions { approved: true, ..AddOptions::default() }, 100).unwrap();
+        r.net.on("torbox.checkcached", TB_NOT_FOUND_LIST);
+        for _ in 0..30 {
+            r.net.on("torbox.mylist", TB_NOT_FOUND_LIST);
+            r.net.on("torbox.createtorrent", r#"{"success":false,"error":"DIFF_ISSUE","detail":"Download already queued.","data":null}"#);
+        }
+        for minute in 1..=60 {
+            r.jobs.tick(minute * 60_000).await;
+        }
+        assert_eq!(r.net.count("torbox.createtorrent"), 7, "{:?}", r.net.log.lock());
+        let j = only_job(&r);
+        assert!(j.sent && j.retry_at_ms >= Some(69 * 60_000), "{:?}", j.retry_at_ms);
+        assert_eq!(r.jobs.snapshots(62 * 60_000)[0]["add_check_at_ms"], json!(j.retry_at_ms));
+        assert!(r.jobs.service_until.lock().is_empty());
+        assert_eq!([1, 2, 3, 4, 5, u32::MAX].map(|n| queue_wait_ms(n) / 60_000), [1, 2, 4, 8, 15, 15]);
+    }
+
+    #[tokio::test]
+    async fn a_full_hour_of_uncached_adds_holds_only_the_next_one() {
+        let r = rig("hourly-adds");
+        let svc = Service::TorBox;
+        r.jobs.restore_account(svc, KEY, "owner").unwrap();
+        r.jobs.note_plan_for(svc, &r.jobs.token(svc).unwrap(), Plan::Paid);
+        let id = r.jobs.add(MAGNET, svc, AddOptions { approved: true, ..AddOptions::default() }, 100).unwrap();
+        r.jobs.with(&id, |j, _| { j.phase = Phase::Adding; j.looked_up = true; });
+        while r.jobs.client.uncached_add_turn().is_ok() {}
+        r.net.on("torbox.createtorrent", TB_CREATED);
+        r.jobs.tick(1_000_000).await;
+        let j = only_job(&r);
+        assert_eq!((r.net.count("torbox.createtorrent"), j.phase, j.sent), (0, Phase::Adding, false));
+        assert!((4_000_000..=4_600_000).contains(&j.retry_at_ms.unwrap()), "{:?}", j.retry_at_ms);
+        assert!(r.jobs.service_until.lock().is_empty());
+        // TorBox doesn't count a torrent it has already.
+        r.jobs.with(&id, |j, _| { j.retry_at_ms = None; j.cached = super::super::machine::Seen::Yes; });
+        r.jobs.tick(1_001_000).await;
+        assert_eq!(r.net.count("torbox.createtorrent"), 1);
     }
 
     // TorBox fetches a torrent from its queue when a slot frees, whatever it answers to a later create.
