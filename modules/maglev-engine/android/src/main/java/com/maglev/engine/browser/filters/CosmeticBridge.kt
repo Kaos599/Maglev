@@ -379,8 +379,8 @@ class CosmeticBridge(
             )
 
         /**
-         * Whether a frame asks while nobody can say if blocking is on for it: the view of a new tab holds no page until the
-         * page's start reaches it. "Off" would be for good, since nobody asks again after that. A socket wrapped too early does
+         * Whether a frame asks while nobody can say if blocking is on for it: the view of a new tab holds no page, and
+         * WebView hasn't said which one it loads. "Off" would be for good, since nobody asks again after that. A socket wrapped too early does
          * no harm, because each one is judged by the page as it is then.
          */
         internal fun tooEarly(asker: BridgePage, top: Boolean, ownHost: String?): Boolean =
@@ -468,7 +468,7 @@ class BridgePage(
     val privatePage: Boolean,
     /** The hosts of the addresses a main-frame load is on its way to, or came from. Asked for only by [topHost]. */
     private val loading: () -> List<String> = { emptyList() },
-    /** The view holds no page yet, or none any more. A page that is `about:blank` itself has no [host] either, but is one. */
+    /** The view holds no page, and none is being loaded that WebView told of. A page that is `about:blank` itself has no [host] either, but is one. */
     val noPage: Boolean = false,
     val blocking: (host: String?) -> Boolean,
 ) {
