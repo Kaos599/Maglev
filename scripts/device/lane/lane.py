@@ -6473,34 +6473,50 @@ def guarded(run, what, name):
     run.check(count <= 2, what + ': a screenshot of it is blank', '%d colours' % count)
 
 
-def on_the_card(data, box, margin):
-    """Where a box of Maglev's page is on its card among the recent apps, or None when no card as wide and as high as a
-    small screen is found. The card is as far as the page's own colour goes in the middle of the picture."""
+def recent_card(data):
+    """The card of Maglev's page among the recent apps: its box, and for each of its lines the first and the last point, as
+    its corners are round. None when no card as wide and as high as a small screen is found. The card is as far as the
+    page's own colour goes in the middle of the picture. A line without that colour goes from edge to edge."""
     width, height, head = raw_size(data)
     point = lambda x, y: data[head + (y * width + x) * 4:head + (y * width + x) * 4 + 3]
     page = point(width // 2, height // 2)
     across = [x for x in range(width) if point(x, height // 2) == page]
     down = [y for y in range(height) if point(width // 2, y) == page]
-    wide, high = (across[-1] - across[0] + 1) / width, (down[-1] - down[0] + 1) / height
+    left, right, top, low = across[0], across[-1], down[0], down[-1]
+    wide, high = (right - left + 1) / width, (low - top + 1) / height
     if not 0.4 < wide < 0.95 or abs(wide - high) > 0.01:
         return None
-    return (across[0] + (box[0] - margin) * wide, down[0] + (box[1] - margin) * high,
-            across[0] + (box[2] + margin) * wide, down[0] + (box[3] + margin) * high)
+    lines = {}
+    for y in range(top, low + 1):
+        first = next((x for x in range(left, right + 1) if point(x, y) == page), left)
+        last = next((x for x in range(right, left - 1, -1) if point(x, y) == page), right)
+        lines[y] = (first, last)
+    return (left, top, right, low), lines
 
 
-def stains(before, after, but=()):
+def on_recent_card(data, card, box, margin):
+    """Where a box of Maglev's page is on its card among the recent apps."""
+    (left, top, right, low), _ = card
+    width, height, _ = raw_size(data)
+    wide, high = (right - left + 1) / width, (low - top + 1) / height
+    return (left + (box[0] - margin) * wide, top + (box[1] - margin) * high, left + (box[2] + margin) * wide, top + (box[3] + margin) * high)
+
+
+def stains(before, after, but=(), card=None):
     """The points in which two pictures differ, and how much of them has one colour in the second one. A blank card is one
-    colour; letters that were not there before are not. but: boxes of the picture that are not looked at."""
+    colour; letters that were not there before are not. but: boxes of the picture that are not looked at. card: only what
+    is on this card counts, as the launcher can draw a frame around it and fade its own buttons."""
     width, height = struct.unpack('<II', before[:8])
     if before[:8] != after[:8] or len(before) != len(after):
         raise Failed('two pictures of different size')
     head, tally = len(before) - width * height * 4, {}
     for y in range(int(height * 0.06), height, 3):
+        first, last = card[1].get(y, (width, 0)) if card else (0, width)
         a, b = before[head + y * width * 4:head + (y + 1) * width * 4], after[head + y * width * 4:head + (y + 1) * width * 4]
         if a == b:
             continue
         for x in range(0, width * 4, 12):
-            if any(left <= x // 4 <= right and top <= y <= low for left, top, right, low in but):
+            if not first <= x // 4 <= last or any(left <= x // 4 <= right and top <= y <= low for left, top, right, low in but):
                 continue
             if any(abs(a[x + i] - b[x + i]) > 24 for i in range(3)):
                 tone = tuple(v // 16 for v in b[x:x + 3])
@@ -6633,14 +6649,16 @@ def not_in_recent_apps(run, site):
             # the ring, and never one that reaches the height of the password.
             more = 6 * dp_of(p)
             clear = [b for b in buttons_at if b[3] + more < hidden[1] or b[1] - more > hidden[3]] if live else []
-            skip = [b for b in (on_the_card(before, b, more) for b in clear) if b]
-            count, one = stains(before, after, skip)
+            # A password can only be on the card. Without a card that is found the whole picture is compared.
+            card = recent_card(before)
+            skip = [on_recent_card(before, card, b, more) for b in clear] if card else []
+            count, one = stains(before, after, skip, card)
             if home and count >= 60 and one <= 0.95:
                 # A slow emulator can still be without the card. The first look stays among the pictures for a person.
                 run.note('the first look at the recent apps, home first, differs in %d points: see the picture z-recent-home' % count)
                 time.sleep(8)
                 picture(run, 'z-recent-home-later', 'the same recent apps a little later', settle=0)
-                count, one = stains(before, raw_screen(p), skip)
+                count, one = stains(before, raw_screen(p), skip, card)
             run.check(count < 60 or one > 0.95, 'the recent apps show no password, ' + name, '%d points differ from the picture with dots, %d percent of them in one colour' % (count, one * 100))
         else:
             seen_from_outside(run, 'z-recent-outside-' + ('home' if home else 'straight'), 'the recent apps as the person sees them, taken outside the phone')
