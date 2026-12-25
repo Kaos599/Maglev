@@ -115,7 +115,7 @@ export function useWorkRows(work: VideoWork): WorkRow[] {
         if (retryRefused[q.id]) extra.push(signInCopy.queueRetryFailed);
         // Only the videos that failed or took too long: the ones the list never reached are not counted as failed.
         // A site that blocks the reader isn't counted: Try again would only meet the same block.
-        failures = failedCount(q.entries);
+        failures = failedCount(q.entries, q.stoppedWhy);
         unreached = unreachedCount(q);
       }
       // Only a finished list runs its failed videos again where it is; a stopped or full one is started over from its screen.

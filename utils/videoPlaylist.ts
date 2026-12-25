@@ -268,9 +268,17 @@ export function notAddedCount(entries: QueueEntryLike[]): number {
   return entries.filter((e) => e.result === 'failed' || e.result === 'timeout').length;
 }
 
-/** The failed entries a second read may fix: what "Try again for N failed" counts. */
-export function failedCount(entries: QueueEntryLike[]): number {
-  return entries.filter((e) => (e.result === 'failed' || e.result === 'timeout') && !blocksRetry(e.code)).length;
+/**
+ * The failed entries a second read may fix: what "Try again for N failed" counts. In a list that stopped for want of an
+ * account ([stoppedWhy]) the ones that ask for it are left to Try these with my account: a plain retry is refused.
+ */
+export function failedCount(entries: QueueEntryLike[], stoppedWhy?: string | null): number {
+  return entries.filter((e) => (e.result === 'failed' || e.result === 'timeout') && !blocksRetry(e.code) && !(stoppedWhy === 'account' && asksForAccount(e))).length;
+}
+
+/** The entries of an ended list that its site stopped before their turn. They say Waiting, so the list stays until the person goes on with it or removes it. */
+export function waitingCount(q: QueueLike & { batch?: boolean }): number {
+  return q.batch ? 0 : q.entries.filter((e) => e.result === 'listStopped').length;
 }
 
 /**
@@ -278,8 +286,7 @@ export function failedCount(entries: QueueEntryLike[]): number {
  * when it stopped for want of an account: Try these with my account goes on with those. Mirrors `BatchRules.restGoesOn`.
  */
 export function unreachedCount(q: QueueLike & { batch?: boolean }): number {
-  if (q.batch || q.state !== 'done' || q.stoppedWhy === 'account') return 0;
-  return q.entries.filter((e) => e.result === 'listStopped').length;
+  return q.state !== 'done' || q.stoppedWhy === 'account' ? 0 : waitingCount(q);
 }
 
 /** A failure a second read can't fix: the site blocks Maglev's reader, so the entry offers no Try again. */
@@ -294,18 +301,24 @@ export interface QueueLike {
   stoppedWhy?: string | null;
 }
 
+function asksForAccount(e: QueueEntryLike): boolean {
+  return e.result === 'failed' && (e.code === 'SITE_NEEDS_LOGIN' || e.code === 'SITE_MAY_NEED_LOGIN' || e.code === 'SIGN_IN_MISSING');
+}
+
 /** Entries that ended asking for an account. They are the ones Try these with my account runs again. */
 export function needAccountCount(q: QueueLike): number {
-  return q.entries.filter((e) => e.result === 'failed' && (e.code === 'SITE_NEEDS_LOGIN' || e.code === 'SITE_MAY_NEED_LOGIN' || e.code === 'SIGN_IN_MISSING')).length;
+  return q.entries.filter(asksForAccount).length;
 }
 
 /**
  * Running the needy entries again at once would fail the same way after a rate limit, private browsing, an unreadable
  * file or a browser that can't share its sign-in, so the button shows only when nothing but a missing account stopped
- * the list (or the list didn't stop itself).
+ * the list (or the list didn't stop itself). A list that stopped for want of an account keeps it for the entries that
+ * wait, whatever has become of the one that asked: no other button goes on with them.
  */
-export function canTryWithAccount(q: QueueLike): boolean {
-  if (q.state === 'running' || needAccountCount(q) === 0) return false;
+export function canTryWithAccount(q: QueueLike & { batch?: boolean }): boolean {
+  const waits = q.state === 'done' && q.stoppedWhy === 'account' && waitingCount(q) > 0;
+  if (q.state === 'running' || (needAccountCount(q) === 0 && !waits)) return false;
   return !q.listStoppedBy || q.stoppedWhy === 'account';
 }
 
