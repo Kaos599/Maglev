@@ -1084,3 +1084,29 @@ async fn a_link_you_gave_starts_the_tries_with_a_session_again() {
     assert_eq!((stopped_by(&d), offers(&d, &id).0), (json!("SITE_CHECK"), json!("open")));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_download_that_waits_for_its_sign_in_offers_no_start_over() {
+    let dir = tmpdir("no-start-over");
+    let (port, _) = site(Duration::ZERO).await;
+    let (d, id) = waiting(port, &dir, r#"{"segments":1,"private_tab":true}"#).await;
+    // Its resume got the whole file with nothing to prove it, and then the site began to ask.
+    d.update(&id, |r, _| {
+        r.held = 5;
+        r.unproven_whole = true;
+        r.asks_password = false;
+        let e = r.error.as_mut().unwrap();
+        e.code = "LINK_EXPIRED".to_string();
+        e.http_status = None;
+    });
+    assert_eq!(d.snapshots()[0]["unproven_whole"], true);
+    give(&d, &id, &format!("http://127.0.0.1:{port}/a.bin"), "same").await;
+    assert_eq!(shown(&d, &id), (json!("AUTH_REQUIRED"), json!(401), (Value::Null, true)));
+    assert_eq!(d.snapshots()[0]["unproven_whole"], false, "Start over would drop the bytes and meet the sign-in");
+    assert_eq!(d.update(&id, |r, _| r.held), Some(5));
+    // The mark was about that link, so another one doesn't take it over.
+    d.update(&id, |r, _| r.url.push_str("?token=One"));
+    d.refresh_url(&id, &format!("http://127.0.0.1:{port}/a.bin?token=Two"), "{}").await.unwrap();
+    assert_eq!(d.update(&id, |r, _| r.unproven_whole), Some(false));
+    let _ = std::fs::remove_dir_all(&dir);
+}
