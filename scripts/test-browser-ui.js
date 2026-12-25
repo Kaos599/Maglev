@@ -601,6 +601,31 @@ async function main() {
   check('cookies from other sites: no site is on the list to start with, and a saved list is cleaned', d.crossSiteAllowHosts.length === 0 && cross.crossSiteAllowHosts.join() === 'player.example' && cross.blockThirdPartyCookies === true);
   check('garbage gives defaults', JSON.stringify(prefs.normalizeBrowserPrefs(null)) === JSON.stringify(d));
 
+  {
+    const { newestUpdate } = await import('../utils/filters/catalog.ts');
+    const row = (id, updatedAt, on = true) => ({ id, on, updatedAt });
+    // The quick fixes are checked every 8 hours, the rest once a day: their time must not make a week-old EasyList look new.
+    check('updated line: the quick fixes never hide that the other lists are old', newestUpdate({ lists: [row('easylist', 100), row('easyprivacy', 200), row('ubo-quick-fixes', 900)] }) === 200);
+    check('updated line: with only the quick fixes on, their time is the time', newestUpdate({ lists: [row('easylist', 100, false), row('ubo-quick-fixes', 900)] }) === 900);
+    check('updated line: nothing known, nothing said', newestUpdate(null) === null && newestUpdate({ lists: [row('easylist', null)] }) === null);
+  }
+
+  console.log('Blocking on this site');
+  {
+    const { siteBlocking } = await import('../utils/browser/siteRules.ts');
+    const is = (allowed, visit, on, tap) => { const b = siteBlocking(allowed, visit); return b.on === on && b.tap === tap; };
+    check('blocking: on, and a tap allows the site', is(false, false, true, 'site'));
+    check('blocking: off for an allowed site, and a tap takes it off the list', is(true, false, false, 'site') && is(true, true, false, 'site'));
+    check('blocking: off for a visit, and a tap ends the visit instead of allowing the site for good', is(false, true, false, 'visit'));
+    const screen = read('app/browser.tsx');
+    check('blocking: the menu tile and Site settings show and do the same', /active: prefs\.adBlock && blockingHere\.on,/.test(screen) && /onPress: blockingHere\.tap === 'visit' \? \(\) => setVisitExempt\(false\) : toggleAdsFromMenu/.test(screen)
+      && /onToggleAds=\{blockingHere\.tap === 'visit' \? endVisitExempt : toggleAds\}/.test(screen) && /value=\{blockingOn\}/.test(read('components/browser/SiteSettingsSheet.tsx')) && /blockingOn=\{blockingHere\.on\}/.test(screen));
+    // One reload for both switches: the site they were flipped on is the one looked up, once the new lists reached the view.
+    const close = (/const closeSiteSettings = [\s\S]*?\n  \};/.exec(screen) || [''])[0];
+    check('blocking: closing Site settings reloads once for a changed ads or cookies switch, of the site it was changed on', /allowAdsHosts, r\.host\) !== r\.wasAllowed/.test(close) && /cookiesAllowedIn\(r\.id, r\.host\) !== r\.cookies/.test(close) && (close.match(/\.reload\(\)/g) || []).length === 1
+      && /id: activeId, host: pageHost,/.test((/const noteSiteSwitch = [\s\S]*?\n  \};/.exec(screen) || [''])[0]));
+  }
+
   console.log('uBlock Origin catalog');
   {
     const ubo = await import('../utils/filters/uboCatalog.ts');
