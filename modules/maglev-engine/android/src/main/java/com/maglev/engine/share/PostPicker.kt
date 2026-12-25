@@ -558,7 +558,8 @@ class PostPicker(
         val name = names[index]
         val inView = if (album.visibility == VISIBLE) album else pages
         var seen: Bitmap? = null
-        eachTile(inView) { if (it.index == index) seen = it.shown }
+        // The album's square is only the middle of the picture. If the whole one didn't come, it would pass for it.
+        if (inView === pages) eachTile(pages) { if (it.index == index) seen = it.shown }
         if (inView === pages) jump(index) else standAt(index, smooth = false)
 
         val sheet = LinearLayout(context)
@@ -619,7 +620,7 @@ class PostPicker(
         }
         sheet.addView(button, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { setMargins(dp(CARD_SIDE), dp(10), dp(CARD_SIDE), dp(CARD_SIDE)) })
 
-        // The card's copy stands in until the sharper one is here, and stays when that one doesn't come.
+        // The carousel's copy stands in until the sharper one is here, and stays when that one doesn't come.
         val screen = resources.displayMetrics
         val cell = tile.whole?.let { link ->
             PreviewCell<Bitmap>(link, PreviewBox(screen.widthPixels, screen.heightPixels, false)) { bitmap ->
