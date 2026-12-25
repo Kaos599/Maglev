@@ -281,7 +281,8 @@ object PlaylistQueue {
         // The links may come from the private tab that is open now: the queue then asks for them without the browser's session,
         // also after a restart or once private browsing is off. On a phone without profiles the marker says so.
         // A video page among them is read without your account, unless you tap Try these with my account.
-        if (LinkSignIn.heldBack(c)) q.put("noSession", true).put("signIn", VideoSites.SIGN_IN_OFF)
+        // `noSite` marks its downloads as private, so a later fresh link is asked for without your account as well.
+        if (LinkSignIn.heldBack(c)) q.put("noSession", true).put("signIn", VideoSites.SIGN_IN_OFF).put("noSite", true)
         if (quality == "audio") q.put("audio", audioSnapshot(c, spec))
         (spec["folder"] as? String)?.takeIf { it.isNotBlank() }?.let { q.put("folder", it) }
         try {

@@ -34,6 +34,9 @@ import androidx.webkit.WebViewFeature
 object PrivateProfiles {
     private const val TAG = "MaglevPrivateProfiles"
 
+    /** How long after the last private view closed its cookies are removed a second time. */
+    private const val COOKIES_AGAIN_MS = 1_000L
+
     /** Every private profile's name starts with this; [sweep] deletes only such names. */
     const val PREFIX = "private-"
 
@@ -95,8 +98,9 @@ object PrivateProfiles {
     /**
      * A private view was destroyed, or left private mode, or never got its profile. [name] is the profile it had, if any.
      * When it was the last private view the session is over: no read gets its jar any more, and its profile is emptied. That
-     * is posted to the main thread, so it runs after the caller's own main-thread work, which includes destroying the WebView:
-     * a page still running could write its cookies again.
+     * is posted to the main thread, so it runs after the caller's own main-thread work, which includes destroying the WebView.
+     * Chromium ends the page in a task of its own, which may still come later: a script on it could write one more cookie.
+     * So the cookies are removed once more a moment after.
      */
     fun viewClosed(name: String? = null) {
         var used: Profile? = null
@@ -108,7 +112,10 @@ object PrivateProfiles {
             }
             open == 0
         }
-        if (last && name != null) onMain { empty(name, used) }
+        if (last && name != null) {
+            onMain { empty(name, used) }
+            Handler(Looper.getMainLooper()).postDelayed({ if (!isLive(name)) usedOrStored(name, used)?.let(::emptyCookies) }, COOKIES_AGAIN_MS)
+        }
     }
 
     /** True when the next [viewClosed] ends the session. */
@@ -145,17 +152,9 @@ object PrivateProfiles {
      */
     private fun empty(name: String, used: Profile?) {
         if (isLive(name)) return
-        val own = try {
-            used ?: ProfileStore.getInstance().getProfile(name)
-        } catch (t: Throwable) {
-            Log.w(TAG, "profile not emptied: ${t.javaClass.simpleName}")
-            null
-        } ?: return
+        val own = usedOrStored(name, used) ?: return
         // Each on its own: one that fails must not keep the others. The cookies first, they are the sign-in.
-        part("cookies") {
-            val jar = own.cookieManager
-            jar.removeAllCookies { jar.flush() }
-        }
+        emptyCookies(own)
         part("location") { own.geolocationPermissions.clearAll() }
         part("storage") {
             if (WebViewFeature.isFeatureSupported(WebViewFeature.DELETE_BROWSING_DATA)) {
@@ -164,6 +163,19 @@ object PrivateProfiles {
                 own.webStorage.deleteAllData()
             }
         }
+    }
+
+    /** Main thread: the profile of a closed session, or null when it can't be reached. */
+    private fun usedOrStored(name: String, used: Profile?): Profile? = try {
+        used ?: ProfileStore.getInstance().getProfile(name)
+    } catch (t: Throwable) {
+        Log.w(TAG, "profile not emptied: ${t.javaClass.simpleName}")
+        null
+    }
+
+    private fun emptyCookies(own: Profile) = part("cookies") {
+        val jar = own.cookieManager
+        jar.removeAllCookies { jar.flush() }
     }
 
     private fun part(what: String, block: () -> Unit) {
