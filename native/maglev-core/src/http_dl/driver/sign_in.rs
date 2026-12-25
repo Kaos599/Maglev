@@ -47,7 +47,7 @@ async fn who_asks(client: &Client, url: &str, hdrs: &LinkHeaders) -> Result<(u16
 pub(super) enum GivenLink {
     /// It already waited for its sign-in and has the new link now: nothing is wrong with that link.
     Taken,
-    /// It can take no link at all (`needs_adding_again`).
+    /// Nothing tells the file, so no new link of its site can be taken (`needs_adding_again`).
     AddAgain,
     /// Anything else: the answer to the link is the site's refusal.
     Refused,

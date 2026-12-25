@@ -759,10 +759,17 @@ fn knows_file(r: &DlRecord) -> bool {
     r.validator.is_some() || (r.held > 0 && r.resumable && r.size.is_some())
 }
 
-/// Will this download take no link at all while its site asks for a sign-in? Its own lost its query, and nothing tells the
-/// file. Only for a link to the same address: any other one is just the wrong link.
+/// Is `url` refused only because nothing tells the file of this download (`given_link`)? Then its site's next link would be
+/// too, and the way on is to add it again. That goes for a link to the same address when the download's own lost its query,
+/// and for one that differs only in a secret or a time that may name the file. Any other one is just the wrong link.
 fn needs_adding_again(r: &DlRecord, url: &str) -> bool {
-    lost_query(r) && !knows_file(r) && safe_url(&r.url) == safe_url(url)
+    if knows_file(r) {
+        return false;
+    }
+    if lost_query(r) {
+        return safe_url(&r.url) == safe_url(url);
+    }
+    holds_secret(url) && same_but_secrets(&r.url, url) && given_link(r, url).is_none()
 }
 
 /// The record as it is written to disk: no query that looks like a secret, and `final_url` cut down to host and path.
