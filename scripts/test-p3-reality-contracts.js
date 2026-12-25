@@ -158,6 +158,37 @@ contract('C-ENG-2', 'P0',
     check('x86_64', false);
   });
 
+contract('C-ENG-TLS', 'P0',
+  'Given a kernel without getrandom (Android 7), When the Rust core opens an https link, Then TLS takes its random bytes from ring, whose wait ends, and every client is built after ring is installed',
+  () => {
+    // aws-lc's random source sleeps on such a kernel until it reports 256 bits of entropy, which may never happen, so
+    // no TLS crate may use it. The piece hash may: hashing asks for no random bytes, and ring's SHA-1 has no assembly.
+    const pkgs = read('native/maglev-core/Cargo.lock').split('[[package]]').slice(1).map((b) => ({
+      name: (b.match(/\nname = "([^"]+)"/) || [])[1],
+      deps: [...((b.match(/\ndependencies = \[([\s\S]*?)\n\]/) || [])[1] || '').matchAll(/"([^" ]+)/g)].map((m) => m[1]),
+    }));
+    const users = (dep) => pkgs.filter((p) => p.deps.includes(dep)).map((p) => p.name);
+    assert(pkgs.some((p) => p.name === 'rustls'), 'Cargo.lock has rustls');
+    assert(users('ring').includes('rustls'), 'rustls is built with ring');
+    const aws = [...users('aws-lc-rs'), ...users('aws-lc-sys')].filter((n) => n !== 'librqbit-sha1-wrapper' && n !== 'aws-lc-rs');
+    assert(aws.length === 0, `only the piece hash uses aws-lc (also: ${aws.join(', ') || 'none'})`);
+
+    // reqwest without a provider of its own panics in build(), so one function installs ring and hands out builders.
+    const home = 'native/maglev-core/vendor/librqbit/src/maglev_tls.rs';
+    const tls = code(home);
+    const builder = (tls.match(/pub fn client_builder\(\)[\s\S]*?\n\}/) || [''])[0];
+    assert(/crypto::ring::default_provider\(\)/.test(tls) && /\.install_default\(\)/.test(tls), 'maglev_tls installs the ring provider');
+    assert(/\binstall\(\);[\s\S]*reqwest::Client::builder\(\)/.test(builder), 'client_builder() installs it before it makes a builder');
+    const direct = /\breqwest::(?:blocking::)?(?:Client(?:Builder)?::(?:new|builder|default)|get)\s*\(|\buse\s+reqwest::(?:blocking::)?(?:\{[^}]*)?\bClient(?:Builder)?\b/;
+    const around = ['native/maglev-core/src', 'native/maglev-core/vendor/librqbit/src']
+      .flatMap((d) => walk(d, ['.rs'])).filter((f) => f !== home && direct.test(code(f)));
+    assert(around.length === 0, `every client comes from maglev_tls::client_builder() (around it: ${around.join(', ') || 'none'})`);
+    // librqbit-upnp makes its own client, so the session's, which installs ring, has to come first.
+    const session = code('native/maglev-core/vendor/librqbit/src/session.rs');
+    const [first, upnp] = ['maglev_tls::client_builder()', 'Self::task_upnp_port_forwarder('].map((s) => session.indexOf(s));
+    assert(first > 0 && upnp > first, 'the session builds its client before it starts port forwarding');
+  });
+
 contract('C-ENG-3', 'P0',
   'Given a release build, When the native engine is missing, Then the bridge surfaces ENGINE_UNAVAILABLE instead of silently using the mock',
   () => {
