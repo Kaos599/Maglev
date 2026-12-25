@@ -3686,11 +3686,17 @@ def found_all_images(run):
 
 def hold_and_drag(p, start, end):
     """Holds a finger still for a second and then moves it. A plain swipe never lifts the button."""
-    if 'motionevent' in p.sh('input 2>&1'):
+    usage = p.sh('input 2>&1')
+    if 'motionevent' in usage:
         points = [(start[0] + (end[0] - start[0]) * n // 4, start[1] + (end[1] - start[1]) * n // 4) for n in range(1, 5)]
         p.sh('input motionevent DOWN %d %d; sleep 1; ' % start + ''.join('input motionevent MOVE %d %d; ' % at for at in points) + 'input motionevent UP %d %d' % end)
-    else:
+    elif 'draganddrop' in usage:
         p.sh('input draganddrop %d %d %d %d 5000' % (start + end))
+    else:
+        # Android 7 has neither. A swipe of 8 dp a second stays within what Android still takes for a finger that holds
+        # still until the button is lifted, and then goes on to the same end.
+        seconds = ((end[0] - start[0]) ** 2 + (end[1] - start[1]) ** 2) ** 0.5 / dp_of(p) / 8
+        p.sh('input swipe %d %d %d %d %d' % (start + end + (round(seconds * 1000),)), timeout=60 + seconds)
     p.step('hold at %s and drag to %s' % (start, end))
     time.sleep(1)
 
@@ -4188,6 +4194,20 @@ def save_to_pdf(p, screen):
     p.tap(button, package=screen)
 
 
+def save_here(p, files):
+    """Taps Save on Android's file screen. A slow phone still has its list of places open then, and a tap beside an open
+    list only closes it, so Save is tapped again while that screen stays in front."""
+    save = re.compile('(?i)^save$')
+    p.tap(save, package=files)
+    for _ in range(3):
+        try:
+            p.wait(lambda: p.front() not in ('', files), 10, 'end of the file screen')
+            return
+        except Failed:
+            if p.find(save, package=files):
+                p.tap(save, package=files)
+
+
 def page_as_pdf(run):
     p = run.phone
     if not p.build_says("Opens Android's print screen."):
@@ -4213,11 +4233,10 @@ def page_as_pdf(run):
     field = p.wait(lambda: next((n for n in p.nodes() or [] if 'EditText' in n.kind and n.text), None), 30, 'field with the file name')
     run.check(field.text == title + '.pdf', 'the file is named after the page', field.text)
     picture(run, 't-place', 'where the PDF goes, with its name')
-    save = re.compile('(?i)^save$')
-    if not p.find(save, package=files):
+    if not p.find(re.compile('(?i)^save$'), package=files):
         p.tap(re.compile('^Show roots$'), package=files)
         p.tap(re.compile('^Downloads$'), package=files)
-    p.tap(save, package=files)
+    save_here(p, files)
     where = p.wait(lambda: p.sh('find /sdcard/ -name %s 2>/dev/null' % shlex.quote(title + '.pdf')).split('\n')[0].strip(), 40, 'saved PDF')
     data = p.wait(lambda: (lambda d: d if b'%%EOF' in d[-2000:] else None)(p.adb('exec-out', 'cat ' + shlex.quote(where))), 30, 'whole PDF')
     pages, drawn = pdf_facts(data)
@@ -4311,7 +4330,17 @@ def video_for_another_app(run):
         p.action('open', {'route': '/download-options', 'params': {'url': base + path}}, must=False)
         p.tap('Read this video', 60)  # the page names the site and reads nothing before this
         button = re.compile('^Open in another app$')
-        found = p.offered(button, 150)
+        old = re.compile('^Video support needs an update$')
+        found = p.offered(re.compile('^(Open in another app|Video support needs an update)$'), 150)
+        if found and found.matches(old):
+            # A phone that had no Wi-Fi yet still reads with the reader inside the app, and Maglev then blames that one.
+            # Its words name a button that gets the new reader and reads the link again.
+            picture(run, 't-video-old-reader', 'a read that failed with the reader that came with the app')
+            update = re.compile('^Update now$')
+            if not run.check(p.offered(update, 5), 'Update now is there where the words name it', labels(p.nodes())[:12]):
+                return
+            p.tap(update)
+            found = p.offered(button, 390)  # 4 minutes for the update, then the read
         picture(run, 't-video-failed', 'a video that could not be read, with Open in another app')
         if not run.check(found, 'a video Maglev could not read can go to another app', labels(p.nodes())[:12]):
             return
