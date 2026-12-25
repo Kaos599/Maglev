@@ -80,6 +80,44 @@ Which key seals a link is a model of its own, `KeptKey.tla`. A Keystore key that
 | `KotlinGivesBack` | `KeptLinkStore.giveBackWaiting` → `EngineHost.giveKeptLink` → `refreshDownloadUrl` with `kept_link`; `driver/actions.rs` `refresh_url` refuses it unless `lost_kept_link` and the saved path, probes it like a pasted link to the same file, and checks both again inside the `dispatch_if` step that takes it (the model's one step). A refresh that fails for now (no network yet, Wi-Fi only on mobile data, a busy server) is given again after that download's backoff (`afterGiveBack`); any other answer settles it; the model's step is the one that succeeds |
 | `Write` | the transfer. The action that gave the link has saved its path; the step that starts the transfer is saved right after the start, or at the end of the rule pass that started it |
 
+### A site that asks for a name and password (`SignIn.tla`)
+
+A site can refuse a download with an HTTP sign-in (401). The download then waits, and a [saved password](../password-store/) can answer it. The person taps the saved name and proves that it is them. Rust sends that password once, and only when the site takes it does the download go on with it.
+
+- **Where it goes.** Only to the scheme, host and port that asked, on https, and only when that server names the same area (realm) again. Each request goes out without the password first and gets it as the answer to the 401. So a redirect to another address, to plain http, or to another area of the same server gets nothing.
+- **How often.** One answer at a time for all connections of a download. The first refusal (401, or 403 before it ever worked) ends the password for that download, and nothing sends it again without a new tap and unlock.
+- **Where it is kept.** In memory, for that download only. It goes when the download finishes, is removed, waits for a link or a sign-in, or takes a new link, and when Maglev is closed. A download that fails for another reason, or is paused, keeps it, so that a retry goes on. After Android closed Maglev the next request meets the 401 and the download waits again.
+- **Edits.** The password is read after the unlock. A later edit or delete doesn't reach a download that already runs with the old one. When the site refuses that one, the next tap opens what is saved then.
+
+| Rule | In plain words |
+|---|---|
+| `OneTryEachUnlock` | Every wrong password that reaches the site had its own tap and unlock. |
+| `Tapped` | No download has a password without an unlock. |
+| `OwnAddress` | It never goes to another address. |
+| `MemoryOnly` | It is never in the saved record. |
+| `DroppedAtEnd` | A download that ended, or waits, holds none. |
+| `SavedNow` | What goes out is what was saved at the unlock. |
+
+| Design | What it did | Result |
+|---|---|---|
+| `SignIn.cfg` | The design above. | All rules hold. |
+| `SignInTriesAgain.cfg` | The usual retries send a refused password again. | `OneTryEachUnlock` breaks: the account can get locked. |
+| `SignInAllAtOnce.cfg` | Every connection sends it without waiting for the first answer. | `OneTryEachUnlock` breaks when the site's password changed. |
+| `SignInReadsAtTap.cfg` | Read the password when the name is tapped. | `SavedNow` breaks: it was edited during the unlock. |
+| `SignInFollowsMoves.cfg` | The password goes along on a redirect. | `OwnAddress` breaks. |
+| `SignInKeptInRecord.cfg` | The saved record keeps it. | `MemoryOnly` breaks. |
+| `SignInAnswersItself.cfg` | A download takes a saved password by itself. | `Tapped` breaks. |
+| `SignInBindsLate.cfg` | The answer is given to the download without looking at it again. | `DroppedAtEnd` breaks: it was removed while the site checked the password. |
+
+| Action | Code |
+|---|---|
+| `Tap`, `Unlock`, `CloseUnlock` | `DownloadSignIn.kt`, `PasswordDesk.openForDownload` |
+| `Answer` | `driver/sign_in.rs` `sign_in`: a probe with the password, then the `dispatch_if` step that gives it to the download |
+| `Fetch` | `http_dl/sign_in.rs` `SignIn::answer`, from `redirect.rs` `follow` |
+| `Pause`, `Resume`, `End` | `driver/actions.rs`; the password goes in `driver/dispatch.rs` |
+| `Close` | Nothing: Android does this. `Live` is never written down. |
+| `SiteChanges`, `EditSaved`, `DeleteSaved` | Nothing in a download. |
+
 ### The part file and its final name (`PartIdentity.tla`, `OlderPart.tla`, `PublishName.tla`)
 
 A download writes to a part file and takes its final name at the end. Two things about a phone's shared storage shape this. The device and inode numbers saved for the part file change when the phone restarts or a memory card is mounted again, though the file is the same. And shared storage has neither hard links nor a rename that refuses to replace, so a name can't be taken in one call.
