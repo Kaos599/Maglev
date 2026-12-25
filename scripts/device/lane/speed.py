@@ -310,11 +310,35 @@ def attempt(p, res, name, work, *args):
         if not isinstance(e, Failed):
             traceback.print_exc()
         (res.note if res.build == OLD else res.fail)('%s could not be measured: %s' % (name, e))
-        p.shot('failed %s %s' % (res.build, name))
+        evidence(p, '%s %s' % (res.build, name))
         p.sh('am force-stop ' + PKG)
 
 
 # ---- driving the app
+
+def evidence(p, name):
+    """A picture, what uiautomator says about the screen and which app is in front, for a failure."""
+    p.shot('failed ' + name)
+    path = '/data/local/tmp/lane-evidence.xml'
+    said = p.sh('rm -f {0}; uiautomator dump {0}; cat {0}; echo; dumpsys activity activities | grep -E "ResumedActivity"; dumpsys window | grep -E "mCurrentFocus|mDreamingLockscreen"'.format(path), timeout=60)
+    with open(os.path.join(p.out, 'failed-%s.txt' % re.sub(r'[^A-Za-z0-9]+', '-', name)), 'w') as f:
+        f.write(said)
+
+
+def animations(p, on):
+    for name in ('window_animation_scale', 'transition_animation_scale', 'animator_duration_scale'):
+        p.sh('settings put global %s %d' % (name, on))
+
+
+def dismiss_settings_hint(p):
+    """The first visit to Settings shows a pill that bobs over the lower rows. Reaching the end of the list once puts it
+    away for good, so it is not timed as part of opening Settings."""
+    p.action('open', {'route': '/settings'}, must=False)
+    time.sleep(3)
+    width, height = size_of(p)
+    for _ in range(5):
+        p.sh('input swipe %d %d %d %d 300' % (width // 2, height * 7 // 10, width // 2, height * 3 // 10))
+        time.sleep(1)
 
 def install(p, apk):
     p.adb('uninstall', PKG)
@@ -324,7 +348,10 @@ def install(p, apk):
     p.sh('rm -f {0}/lane-* {0}/*/lane-*'.format(SAVE_DIR))
 
 
-def set_up_build(p, res, apk):
+def set_up_build(p, res, apk, moving):
+    """moving: the timing of screens has animations on, as a person has them. Setup never does: its first screen has a
+    train that runs for as long as animations are on, and uiautomator can't read a screen that never stands still."""
+    animations(p, 0)
     install(p, apk)
     facts = lane.package_facts(p)
     res.data['builds'][res.build] = dict(facts, sha256=hashlib.sha256(lane.read_file(apk)).hexdigest())
@@ -333,6 +360,10 @@ def set_up_build(p, res, apk):
     p.ready()
     for key in ('tabs.feeds', 'tabs.browse', 'tabs.assistant'):
         p.action('set_setting', {'key': key, 'value': True}, must=False)
+    if moving:
+        dismiss_settings_hint(p)
+        # The app reads the animator scale as it starts, so the restart below is what brings its motion back.
+        animations(p, 1)
     # The very first start after an install does work that no later one does.
     restart(p)
     time.sleep(10)
@@ -757,10 +788,9 @@ def run(args):
     session = ui_session if args.part == 'ui' else downloads_session
     try:
         p.set_up(args.new_apk)
-        # The lane turns animations off; a person has them on, and they are where a stutter shows.
-        for name in ('window_animation_scale', 'transition_animation_scale', 'animator_duration_scale'):
-            p.sh('settings put global %s 1' % name)
         res.data['api'], res.data['image'] = p.api, p.sh('getprop ro.build.fingerprint').strip()
+        # Screens are timed with animations on, where a stutter shows. Downloads are driven with them off, as the lane does.
+        res.data['animations'] = 'on' if args.part == 'ui' else 'off'
         res.data['clock'] = 'timer_list' if 'now at' in p.sh(CLOCK) else 'uptime'
         end_by, longest = time.monotonic() + args.minutes * 60, 0
         for n in range(args.rounds):
@@ -773,10 +803,16 @@ def run(args):
                 print('== round %d, %s' % (n + 1, build), flush=True)
                 log_from = os.path.getsize(p.logcat_path)
                 try:
-                    set_up_build(p, res, apks[build])
-                    session(p, res, server)
+                    set_up_build(p, res, apks[build], args.part == 'ui')
                 except Failed as e:
                     res.fail('the build could not be set up: %s' % e)
+                    evidence(p, '%s setup round %d' % (build, n + 1))
+                else:
+                    try:
+                        session(p, res, server)
+                    except Failed as e:
+                        res.fail('the session stopped: %s' % e)
+                        evidence(p, '%s session round %d' % (build, n + 1))
                 crashes = p.crashes_since(log_from)
                 if crashes:
                     res.fail('crash or hang: ' + ' | '.join(crashes[:3]))
