@@ -91,16 +91,17 @@ check('empty, undefined, about: and file: are not sent', ['', undefined, null, '
   // The batch adds its files in startBatch.ts, also after a restart. The browser gives it the page once, in the plan.
   {
     const { startBatchFile } = load('components/browser/startBatch.ts', { './startFound': { startFound }, './foundBatch': await import('../components/browser/foundBatch.ts'), '../../utils/browser/batchJournal': await import('../utils/browser/batchJournal.ts') });
-    const sent = async (item, page, mark) => {
+    const sent = async (item, page, mark, more) => {
       let options = null;
       const deps = { headersFor: async (t) => ({ Referer: t.pageUrl }), probeUrl: async () => ({ ok: true, name: 'a.pdf' }), startDownload: async (_u, o) => { options = o; return { ok: true, id: 'dl_1' }; } };
-      await startBatchFile(deps, { queued: true, names: {}, to: { sort: false }, page, nameFilesAfterPage: false, mark }, { id: 'a', url: 'https://cdn.test/a.pdf', name: 'a.pdf', kind: 'document', ext: 'pdf', mime: null, stream: null, ...item }, false, (raw) => raw);
+      await startBatchFile(deps, { queued: true, names: {}, to: { sort: false }, page, nameFilesAfterPage: false, mark, ...more }, { id: 'a', url: 'https://cdn.test/a.pdf', name: 'a.pdf', kind: 'document', ext: 'pdf', mime: null, stream: null, ...item }, false, (raw) => raw);
       return options;
     };
     const page = { url: 'https://site.test/list' };
     const own = await sent({ pageUrl: 'https://site.test/own' }, page, 'files:1');
     const none = await sent({ pageUrl: null }, page);
     check('batch sheet goes through startFound with the page: the file\'s own, else the one on screen', own.pageUrl === 'https://site.test/own' && none.pageUrl === 'https://site.test/list' && none.headers.Referer === 'https://site.test/list');
+    check('a private batch sends no page, also once private browsing is off', !('pageUrl' in await sent({ pageUrl: 'https://site.test/own' }, page, undefined, { private: true })));
     check('and with the batch\'s mark, when it has one', own.origin === 'files:1:a' && !('origin' in none));
     check('the browser gives the batch its page', /page: \{ url: page\?\.url, /.test(browser) && /startBatchFile\(deps, plan, item, /.test(browser));
   }

@@ -194,7 +194,7 @@ lean on that refusal.
 | Begin, AddThem | `begin` in utils/browser/batchJournal.ts. For a batch that is taken up again it writes the new note in the place of the old one, in one write |
 | Add | `startBatchFile`, a few at a time through `runBatch`. A server that asks for a break gets its files later, and one that only refuses fails the rest of them |
 | End | A download finishes |
-| WriteDown | `added` in batchJournal.ts, every ten files |
+| WriteDown | `added` in batchJournal.ts, every ten files, and at once for a file that was in Transfers already |
 | Tell | The one message at the end of `runBatchFor` or of UnfinishedBatch, then `end` |
 | Start | UnfinishedBatch reads the notes and leaves out what the engine's list has (`notInEngine`) |
 | Show, Forget | UnfinishedBatch asks once nothing covers the notice, and forgets only after it could be read |

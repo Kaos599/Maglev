@@ -66,16 +66,20 @@ export function createBatchJournal(store: JournalStore) {
   let next = 0;
   // Files a private tab started. A Retry of them stays private, also once private browsing was turned off.
   const secret = new WeakSet<FoundItem>();
+  const wasPrivate = (items: readonly FoundItem[]): boolean => items.some((i) => secret.has(i));
   return {
+    /** Whether a private tab started any of these, so a Retry is started the same way. */
+    wasPrivate,
     /**
-     * Before the first file of a batch is added. `added`: this one is in the engine. `end`: the person was told the result.
+     * Before the first file of a batch is added. `added`: this one is in the engine, `already` when it was there before,
+     * so its mark is not the one of this batch and only the note can tell. `end`: the person was told the result.
      * `plan` gets the mark its files carry in the engine. `resumes` is the id of the earlier batch these files are left
      * from: the new note takes the place of the old one in one write, so no file is ever written down twice.
      */
-    begin(items: readonly FoundItem[], plan: BatchPlan, isPrivate: boolean, resumes?: string): { added: (item: FoundItem) => void; end: () => void } {
+    begin(items: readonly FoundItem[], plan: BatchPlan, isPrivate: boolean, resumes?: string): { added: (item: FoundItem, already?: boolean) => void; end: () => void } {
       const rest = earlier().filter((b) => b.id !== resumes);
       const id = `${Date.now()}-${next++}`;
-      const hidden = isPrivate || items.some((i) => secret.has(i));
+      const hidden = isPrivate || wasPrivate(items);
       if (hidden) items.forEach((i) => secret.add(i));
       else plan.mark ??= `files:${id}`;
       const left = new Map(items.map((i) => [i.id, i]));
@@ -87,9 +91,9 @@ export function createBatchJournal(store: JournalStore) {
       note();
       let since = 0;
       return {
-        added(item) {
+        added(item, already = false) {
           // A private tab's number can't be checked against the engine later, so it is always right.
-          if (left.delete(item.id) && ++since >= (hidden ? 1 : EVERY) && open.has(id)) {
+          if (left.delete(item.id) && ++since >= (hidden || already ? 1 : EVERY) && open.has(id)) {
             since = 0;
             note();
           }

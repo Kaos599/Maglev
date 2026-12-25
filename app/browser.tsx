@@ -1413,7 +1413,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   // failed ones. It goes on when the page or the browser is left, and what a closed app still had to add is written down.
   const runBatchFor = useCallback(
     async (items: FoundItem[], queued: boolean, names: Record<string, string>, to: Pick<DownloadOptions, 'sort' | 'category' | 'folder'>, allowed: readonly string[] = [], accepted?: () => void) => {
-      const isPrivate = getBrowserPrefs().privateBrowsing;
+      const isPrivate = getBrowserPrefs().privateBrowsing || batchJournal.wasPrivate(items);
       // `names` is what the sheet showed. A file it had no full name for is named after its page like a single one.
       // Files of one page share the title, and the engine numbers a name that is already taken, so they stay apart.
       const plan: BatchPlan = {
@@ -1421,6 +1421,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         page: { url: page?.url, title: page?.title, userAgent: page?.userAgent ?? '' },
         nameFilesAfterPage: getBrowserPrefs().nameFilesAfterPage,
         ...statsOption(browserTag(isPrivate)),
+        ...(isPrivate ? { private: true } : {}),
       };
       const deps = { headersFor: downloadHeaders, probeUrl, startDownload };
       // The ticks were kept while the batch sheet was open; Start ends them.
@@ -1431,7 +1432,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       if (queued) say(adding, 0);
       const result = await runAllowingDevice(items, allowed, async (item, allowLan) => {
         const res = await startBatchFile(deps, plan, item, allowLan, sanitizeFileName);
-        if (res.ok || res.code === 'DUPLICATE') journal.added(item);
+        if (res.ok || res.code === 'DUPLICATE') journal.added(item, !res.ok);
         return res;
       });
       endNote(adding);

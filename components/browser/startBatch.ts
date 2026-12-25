@@ -14,6 +14,8 @@ export interface BatchPlan {
   page: { url?: string; title?: string; userAgent?: string };
   nameFilesAfterPage: boolean;
   stats?: DownloadOptions['stats'];
+  /** Started from a private tab: no file carries its page, also once private browsing was turned off. */
+  private?: boolean;
   /** Set by the journal (batchJournal.ts): the engine keeps it with each file. Missing for a private tab. */
   mark?: string;
 }
@@ -22,7 +24,7 @@ export function startBatchFile(deps: StartDeps, plan: BatchPlan, item: FoundItem
   const naming = queueNaming(item, plan.names, plan.page, plan.nameFilesAfterPage, sanitize);
   return startFound(
     deps,
-    { url: item.url, pageUrl: item.pageUrl || plan.page.url || '', userAgent: item.userAgent || plan.page.userAgent || '', referer: item.referer, noReferer: item.noReferer },
+    { url: item.url, pageUrl: item.pageUrl || plan.page.url || '', userAgent: item.userAgent || plan.page.userAgent || '', referer: item.referer, noReferer: item.noReferer, isPrivate: plan.private },
     { ...plan.to, ...(plan.stats ? { stats: plan.stats } : {}), ...(plan.queued ? { paused: true, queued: true } : {}), ...(allowLan ? { allowLan: true } : {}), ...(plan.mark ? { origin: batchMark(plan.mark, item) } : {}) },
     naming.suggest,
     naming.ifSlow,

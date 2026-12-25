@@ -77,6 +77,9 @@ async function main() {
     check('a finished batch leaves nothing', kept.size === 0);
     createBatchJournal(store).begin(files, plan, true);
     check('a private tab leaves only a number', createBatchJournal(store).earlier()[0].left === 60 && ![...kept.values()].join().includes('http'));
+    const shared = createBatchJournal(store).begin(files, plan, false);
+    shared.added(files[0], true);
+    check('a file that was in Transfers already is not offered again after a restart: its mark is not there to know it by', createBatchJournal(store).earlier().at(-1).items.every((i) => i.id !== 'f0'));
     kept.set('browser.batch.v1', '{broken');
     check('a broken note is read as nothing', createBatchJournal(store).earlier().length === 0);
   }
@@ -470,7 +473,7 @@ async function main() {
     const body = src.slice(src.indexOf('  const runBatchFor = useCallback('), src.indexOf('  // Straight from the ticked rows to the queue'));
     const batchDeps = {
       runAllowingDevice: b.runAllowingDevice, foundTray: copy.foundTray, endNote() {}, openTransfers() {}, setTrayOpen() {},
-      batchJournal: { begin: () => ({ added() {}, end() {} }) },
+      batchJournal: { begin: () => ({ added() {}, end() {} }), wasPrivate: () => false },
     };
     const tryBatch = async (code) => {
       const seen = { starts: 0, remembered: 0, sheet: null, names: null, notice: null };
@@ -508,6 +511,24 @@ async function main() {
     };
     check('the page keeps why a file on a device was not added', (await onDevice(false))?.['http://nas.test:8080/a.pdf'] === 'nas.test:8080');
     check('a page opened while the batch ran gets no links of the one before', (await onDevice(true)) === undefined, await onDevice(true));
+    {
+      // Private browsing is turned off while the batch runs, and its failed files are tried again after that.
+      const { createBatchJournal } = await import('../utils/browser/batchJournal.ts');
+      const store = { getItemSync: () => null, setItemSync() {}, removeItemSync() {} };
+      let privateOn = true, notice = null;
+      const plans = [], tags = [];
+      const deps = {
+        useCallback: (f) => f, page: null, downloadHeaders: null, probeUrl: null, startDownload: null, getBrowserPrefs: () => ({ privateBrowsing: privateOn }), sanitizeFileName: clean,
+        ...batchDeps, batchJournal: createBatchJournal(store), say: (n) => { notice = n; }, startBatchFile: async (_d, plan) => { plans.push(plan.private); privateOn = false; return { ok: false, code: 'NETWORK' }; },
+        statsOption: (tag) => ({ stats: tag }), browserTag: (on) => { tags.push(on); return {}; }, haptic() {}, notices: copy.notices, tabData: new Map(), activeId: 't', patch() {}, noteRefused: b.noteRefused,
+        allowDeviceText: () => '', ALLOW_DEVICE_LABEL: 'Allow', screenUp: { current: true }, setRetryNames() {}, setRetryAllowed() {}, setBatchItems() {},
+      };
+      const run = new Function(...Object.keys(deps), transpileModule(body, { compilerOptions: { target: ScriptTarget.ES2022 } }).outputText + '\nreturn runBatchFor;')(...Object.values(deps));
+      await run(many(2), true, {}, {});
+      notice.onAction();
+      await new Promise((r) => setImmediate(r));
+      check('a private batch stays private when private browsing is turned off, and so does its Retry', plans.length === 4 && plans.every((p) => p === true) && tags.join() === 'true,true', JSON.stringify({ plans, tags }));
+    }
     const good = await tryBatch(null);
     check('a folder is remembered once an add was accepted', good.remembered === 1, good);
     const refused = await tryBatch('PERMISSION');

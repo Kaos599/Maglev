@@ -76,7 +76,7 @@ export function UnfinishedBatch() {
     for (const { plan, items, journal } of open) {
       const r = await runAllowingDevice(items, allowed, async (item, allowLan) => {
         const res = await startBatchFile({ headersFor: downloadHeaders, probeUrl, startDownload }, plan, item, allowLan, sanitizeFileName);
-        if (res.ok || res.code === 'DUPLICATE') journal.added(item);
+        if (res.ok || res.code === 'DUPLICATE') journal.added(item, !res.ok);
         return res;
       });
       added += r.added;
