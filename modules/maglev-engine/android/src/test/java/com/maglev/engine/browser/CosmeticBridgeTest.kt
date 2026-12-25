@@ -140,6 +140,19 @@ class CosmeticBridgeTest {
         assertEquals(CosmeticBridge.MAX_ID_CALLS + 1, reads)
     }
 
+    // An empty answer means that no list hides these names. A question past the allowance must not look like one, or the hider
+    // of a frame that came late would take its ads for page content.
+    @Test fun aQuestionPastTheAllowanceIsToBeAskedAgain() {
+        val bridge = CosmeticBridge(page = { BridgePage("shop.example", "https", privatePage = false) { false } })
+        for (fromWorld in listOf(true, false)) {
+            repeat(CosmeticBridge.MAX_ID_CALLS) { assertEquals(CosmeticBridge.EMPTY, bridge.answerIds("[]", "[]", "[]", fromWorld)) }
+            assertTrue(JSONObject(bridge.answerIds("[]", "[]", "[]", fromWorld)).getBoolean("again"))
+        }
+        // One that is too long would be too long the next time too.
+        val long = "x".repeat(CosmeticBridge.MAX_ARG_CHARS + 1)
+        assertEquals(CosmeticBridge.EMPTY, bridge.answerIds(long, "[]", "[]", fromWorld = true))
+    }
+
     private val address = "https://clinic.example/results"
 
     private fun worldGets(given: Boolean, startScript: Boolean = true, notYet: Boolean = false): JSONObject {

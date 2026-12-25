@@ -757,7 +757,7 @@ check('bridge methods are capped per host and ignore a caller-supplied page', ()
   const gate = start.indexOf("typeof r.generichide !== 'boolean') return");
   assert(gate > 0 && gate < start.indexOf('append(SOCKETS)') && gate < start.indexOf('append(FRAMES)'), 'an answer with generichide is what gets sockets and frames wrapped');
   assert(/answerUrl\(m\.optString\("url"\), isMainFrame, LookupBucket\.WORLD\)\s*reply\.postMessage\(worldReply\(a, startScriptActive\)/.test(bridge), 'the isolated world has an allowance no page can spend');
-  // A question the hider gets no answer to is never asked again, so a page that spent this would stay unhidden for the visit.
+  // A page that spent this could hold back the hiding for as long as it likes.
   assert(/fun hiddenIds\([^)]*\): String = answerIds\(classes, ids, exceptions, fromWorld = false\)/.test(bridge) && /"ids" -> \{[\s\S]{0,300}?fromWorld = true/.test(bridge), 'the isolated world\'s class and id questions are not counted with the page\'s');
   // Any frame can say it is the top one and name any site: believed, the answer would tell whether that site is in Allowed sites.
   // Whom to believe is BridgePage.topHost, run by CosmeticBridgeTest.
@@ -886,6 +886,61 @@ check('the hider leaves out a name no list has, so that it cannot push a whole q
   const el = (id, ...names) => ({ nodeType: 1, id, classList: names });
   const log = hidden({ generichide: false }, [el('x'.repeat(70000), 'ad', 'y'.repeat(70000)), el('banner', 'z'.repeat(129))]);
   assert.deepStrictEqual(log.asked, [{ classes: ['ad'], ids: ['banner'], exceptions: [] }]);
+});
+
+// The hider of one frame on a clock, with a Maglev that answers `room()` questions and says "again" to the rest.
+function askingHider(names, { room, late = true }) {
+  const p = { asked: [], sheets: [], timers: [], now: 0 };
+  let notice = null;
+  const root = { nodeType: 1, id: '', classList: names, querySelectorAll: () => [] };
+  const reply = (f) => (late ? p.timers.push({ at: p.now + 1, f }) : f());
+  vm.runInNewContext(`(function () { ${/private const val HIDER_BODY = """([\s\S]*?)"""/.exec(read(`${BROWSER}/filters/CosmeticScripts.kt`))[1]}\nHider(host, r); })()`, {
+    r: { generichide: false },
+    host: {
+      ask: (kind, payload, cb) => { p.asked.push({ at: p.now, classes: [...payload.classes] }); const yes = room(p.now); reply(() => cb(yes ? payload.classes.map((c) => '.' + c) : null)); },
+      sheet: (css) => p.sheets.push(...css),
+    },
+    rulesOf: (list) => list,
+    document: { documentElement: root, readyState: 'complete', querySelectorAll: () => [] },
+    setTimeout: (f, ms) => { const t = { at: p.now + ms, f }; p.timers.push(t); return t; },
+    clearTimeout: (t) => { p.timers = p.timers.filter((x) => x !== t); },
+    MutationObserver: class { constructor(cb) { notice = cb; } observe() {} disconnect() {} },
+  });
+  p.shows = (...classes) => notice([{ type: 'attributes', target: { nodeType: 1, id: '', classList: classes } }]);
+  p.runTo = (end) => {
+    for (;;) {
+      const next = p.timers.filter((t) => t.at <= end).sort((a, b) => a.at - b.at)[0];
+      if (!next) break;
+      p.timers = p.timers.filter((t) => t !== next);
+      p.now = next.at;
+      next.f();
+    }
+    p.now = end;
+  };
+  return p;
+}
+const WINDOW = Number(/WINDOW_MS = ([\d_]+)L/.exec(read(`${BROWSER}/filters/CosmeticBridge.kt`))[1].replace(/_/g, ''));
+
+check('the hider keeps the names Maglev had no room for, and asks for them in a new window', () => {
+  for (const late of [true, false]) {
+    const p = askingHider(['ad', 'pop'], { room: (now) => now > WINDOW, late });
+    p.runTo(WINDOW);
+    assert.deepStrictEqual([p.asked.length, p.sheets.length], [1, 0]);
+    p.shows('ad', 'banner');
+    p.runTo(3 * WINDOW);
+    assert.deepStrictEqual(p.asked.slice(1).map((q) => q.classes), [['ad', 'pop', 'banner']], 'once more, with what came meanwhile');
+    assert(p.asked[1].at - p.asked[0].at > WINDOW, 'the window it was refused in is over by then');
+    assert.deepStrictEqual(p.sheets, ['.ad', '.pop', '.banner']);
+    p.shows('later');
+    p.runTo(p.now + 1000);
+    assert.deepStrictEqual(p.asked[2].classes, ['later'], 'and then it goes on at its usual pace');
+  }
+});
+
+check('a page that makes names without end hears "again" once in a window', () => {
+  const p = askingHider(Array.from({ length: 5000 }, (_, i) => `n${i}`), { room: () => false });
+  for (let i = 0; i < 600; i++) { p.shows(`m${i}`); p.runTo(p.now + 100); }
+  assert(p.asked.length <= Math.ceil(60000 / WINDOW) + 1, `${p.asked.length} questions in a minute`);
 });
 
 check('injected :remove-class() writes nothing once the class is gone', () => {
@@ -1380,6 +1435,28 @@ check('both scripts, put together, work in a sandboxed frame that may not have s
   assert.deepStrictEqual(page.asked, [['https://shop.test/', false]]);
   assert.deepStrictEqual(page.sheets, ['.site-ad{display:none!important}']);
   assert(page.wrapped(), 'its sockets are checked');
+});
+
+check('both worlds tell the hider when Maglev had no room for its question', () => {
+  // On one page: the first question is refused, and the names are hidden all the same.
+  const turns = (script, extra) => {
+    const answers = [{ again: true }, { selectors: ['.ad'] }];
+    const win = frameWindow({ href: 'https://shop.test/', origin: 'https://shop.test' });
+    let asked = 0;
+    const got = runWhole(win, script, (w) => extra(w, () => { asked++; return answers.shift(); }));
+    return [asked, got.sheets];
+  };
+  const hidden = ['.ad{display:none!important}'];
+  assert.deepStrictEqual(turns(assembled('isolated'), (win, next) => {
+    const h = { postMessage(text) {
+      const m = JSON.parse(text);
+      h.onmessage({ data: JSON.stringify(m.t === 'init' ? { t: 'init', generichide: false } : { t: 'ids', n: m.n, ...next() }) });
+    } };
+    win.maglevHider = h;
+  }), [2, hidden]);
+  assert.deepStrictEqual(turns(assembled('start', 'withHider'), (win, next) => {
+    win.MaglevFilters = { forUrl: () => '{"generichide":false}', hiddenIds: () => JSON.stringify(next()) };
+  }), [2, hidden]);
 });
 
 check('a blank frame in a page with a long address is looked up as that page, and by the isolated world on its own allowance', () => {
