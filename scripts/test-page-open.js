@@ -52,12 +52,13 @@ const TRANSFERS = 'app/(tabs)/index.tsx';
  */
 const BEHIND = { [SETTINGS]: 0, [TRANSFERS]: 70 };
 const PAGES = [
-  { name: 'stats', file: 'app/stats.tsx', from: SETTINGS, redraw: 0.6 },
+  { name: 'stats', file: 'app/stats.tsx', from: SETTINGS, redraw: 0.65 },
   { name: 'settings/updates', file: 'app/settings/updates.tsx', from: SETTINGS, redraw: 0 },
   { name: 'settings/speed', file: 'app/settings/speed.tsx', from: SETTINGS, redraw: 0.05 },
+  { name: 'settings/network', file: 'app/settings/network.tsx', from: SETTINGS, redraw: 0.05 },
   { name: 'settings/browser', file: 'app/settings/browser.tsx', from: SETTINGS, redraw: 0 },
   { name: 'download/[id]', file: 'app/download/[id].tsx', from: TRANSFERS, params: { id: 'd1' }, redraw: 0.15 },
-  { name: 'torrent/[id]', file: 'app/torrent/[id].tsx', from: TRANSFERS, params: { id: ID }, redraw: 0.25 },
+  { name: 'torrent/[id]', file: 'app/torrent/[id].tsx', from: TRANSFERS, params: { id: ID }, redraw: 0.05 },
 ];
 const PIECES = ['View', 'Text', 'Pressable', 'ScrollView', 'Svg'];
 
