@@ -82,7 +82,7 @@ With profiles, the folder of a closed private session stays until Maglev starts 
 - A file of a normal tab. It is saved with no private session at all (`openTarget` in `app/browser.tsx` takes both answers from the tab the file came from, not from the tab on screen), and is never given one.
 - The words for a refused file. The browser's file sheet and quality sheet say that no sign-in went along; a batch and Add a link show the usual words.
 
-- What the jar holds. On a phone without profiles there is one jar: private browsing does not empty it at the start, so the private tab itself begins signed in as you, and a download from it sends what the tab sends. When the last private tab closes, the whole jar is emptied.
+- What the jar holds. On a phone without profiles there is one jar: private browsing does not empty it at the start, so the private tab itself begins signed in as you, and a download from it sends what the tab sends. When the last private tab closes, the whole jar is emptied; a private tab opened again before that finished shares what is left in it.
 - That cleanup's own steps, and every read that is not a private download. They stay shut while the marker is set: see [video-sites-cookies](../video-sites-cookies/README.md).
 - Which cookies fit which address. That is a pure choice, made the same way for every download (`DownloadCookies.entries`, `pick_cookie`).
 - An emptying or a delete that fails. **Clear browsing data** and the next start try again, and no later session gets the profile's name.

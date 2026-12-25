@@ -62,7 +62,7 @@ type Phase = 'probing' | 'ready' | 'error' | 'adding';
 /** Plain words for a refused private file whose sign-in could not go along, or null when the usual words fit. */
 export async function privateRefusalText(t: Pick<DownloadTarget, 'isPrivate' | 'session'>, res: { code?: string; httpStatus?: number | null }): Promise<string | null> {
   if (!t.isPrivate) return null;
-  const jar = t.session ? await getDownloadCookies([], undefined, t.session) : { unreadable: true };
+  const jar: { closed?: boolean; unreadable?: boolean } = t.session ? await getDownloadCookies([], undefined, t.session) : { unreadable: true };
   const why = privateRefusal(res, jar.closed ? 'closed' : jar.unreadable ? 'none' : 'open');
   return why ? notices.browser.privateRefusal[why] : null;
 }
