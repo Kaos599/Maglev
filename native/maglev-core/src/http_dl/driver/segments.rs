@@ -1416,7 +1416,15 @@ impl Downloads {
                                 return Outcome::Event(Event::Auth);
                             }
                         }
-                        PartReply::Body | PartReply::Fallback => return Outcome::Fallback,
+                        PartReply::Body => {
+                            // Served: the refusals before it say nothing about the next request.
+                            self.update(id, |_, live| {
+                                live.denied = 0;
+                                live.attempts = 0;
+                            });
+                            return Outcome::Fallback;
+                        }
+                        PartReply::Fallback => return Outcome::Fallback,
                     }
                 }
             }
