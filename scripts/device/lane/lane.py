@@ -15,7 +15,7 @@ action, which calls the same handler, and the step is marked "pressed by action"
 Only com.maglev.pr, only on an emulator: anything else is refused before the first command that changes something.
 Standard library only.
 """
-import argparse, base64, contextlib, hashlib, io, json, os, re, shlex, shutil, socket, sqlite3, ssl, struct, subprocess, sys, tarfile, tempfile, threading, time, traceback, urllib.parse, zipfile, zlib
+import argparse, base64, contextlib, hashlib, io, json, os, re, shlex, shutil, socket, sqlite3, ssl, struct, subprocess, sys, tarfile, tempfile, threading, time, traceback, urllib.parse, urllib.request, zipfile, zlib
 import xml.etree.ElementTree as ET
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -6267,11 +6267,360 @@ def after_a_clear(run, site, works):
     traces(run, 'after the clear', USED)
 
 
+# ---- the pictures of a post on the share card
+
+# A post can't come from this server: the card reads only the sites it knows, over https, and never an address of the
+# local network. So this is one public post of ESA Science with four pictures: a square, two wide ones and a tall one.
+POST = 'https://bsky.app/profile/science.esa.int/post/3n4n7naajck2i'
+POST_SITE = 'https://public.api.bsky.app/xrpc/'
+PREVIEWS_FROM = 'cdn.bsky.app'
+POST_ERROR = re.compile("^(Couldn't read this post|The site took too long|You're offline|This site is taking too long|This site is blocking Maglev|This video isn't available)$")
+
+
+class SiteSilent(Failed):
+    """The public site gave no post. It says nothing about Maglev, and it is no pass."""
+
+
+def ask_site(address):
+    try:
+        with urllib.request.urlopen(urllib.request.Request(address, headers={'User-Agent': 'lane-check'}), timeout=30) as answer:
+            return answer.read()
+    except OSError as e:  # HTTPError and URLError too
+        raise SiteSilent('the site did not answer: %s for %s' % (e, address.partition('?')[0]))
+
+
+def hash_in(cid):
+    """The SHA-256 a Bluesky file's name (its CID) holds: base32 after the first letter, four bytes of kind, the hash."""
+    letters = cid[1:].upper()
+    raw = base64.b32decode(letters + '=' * (-len(letters) % 8))
+    if cid[:1] != 'b' or raw[:4] != b'\x01\x55\x12\x20' or len(raw) != 36:
+        raise SiteSilent('the post has a file name of a new kind: ' + cid)
+    return raw[4:].hex()
+
+
+def files_of_the_post():
+    """For each picture the hashes its file may have: the upload, or the site's own full-size copy when the upload can't be reached."""
+    who, _, key = POST.partition('/profile/')[2].partition('/post/')
+    did = json.loads(ask_site(POST_SITE + 'com.atproto.identity.resolveHandle?handle=' + who))['did']
+    at = urllib.parse.quote('at://%s/app.bsky.feed.post/%s' % (did, key), safe='')
+    posts = json.loads(ask_site(POST_SITE + 'app.bsky.feed.getPosts?uris=' + at))['posts']
+    if not posts:
+        raise SiteSilent('the site did not answer with the post: it may be gone')
+    uploads, shown = posts[0]['record']['embed']['images'], posts[0]['embed']['images']
+    if len(uploads) != 4:
+        raise SiteSilent('the post has %d pictures now, not 4' % len(uploads))
+    return [{hash_in(u['image']['ref']['$link']), hashlib.sha256(ask_site(s['fullsize'])).hexdigest()} for u, s in zip(uploads, shown)]
+
+
+def exactly(text):
+    """As a pattern, so a control of the card that is missing is a failure and not a button pressed inside the app."""
+    return re.compile('^' + re.escape(text) + '$')
+
+
+def picked_line(p, count):
+    return p.see(exactly('%d of 4 picked' % count), 20)
+
+
+def post_card(run):
+    """The share card with the four pictures of the post, all picked."""
+    p = run.phone
+    p.sh('am force-stop ' + PKG)
+    hand_over(p, CARD, '-a', 'android.intent.action.SEND', '-t', 'text/plain', '--es', 'android.intent.extra.TEXT', POST)
+
+    def answer():
+        nodes = p.nodes() or []
+        error = p.find(POST_ERROR, nodes)
+        if error:
+            raise SiteSilent('the site did not answer the card: ' + (error.text or error.desc))
+        return p.find(exactly('4 of 4 picked'), nodes)
+    try:
+        return p.wait(answer, 100, 'pictures of the post')
+    except SiteSilent:
+        p.shot('the site did not answer')
+        raise
+
+
+def post_picture(p, n, seconds=20):
+    """The n-th picture on the card, whether it is picked or not."""
+    return p.see(re.compile(r'^Photo %d of 4, (not )?picked$' % n), seconds)
+
+
+def many_colours(p, box, data=None):
+    """How many colours a grid of points in the middle of this box has. An empty tile has one."""
+    data = data or p.raw_screen()
+    x0, y0, x1, y1 = box
+    return len({p.pixel(x0 + (x1 - x0) * i // 12, y0 + (y1 - y0) * k // 12, data) for i in range(3, 10) for k in range(3, 10)})
+
+
+def wait_for_picture(run, n):
+    p = run.phone
+    got = 0
+
+    def there():
+        nonlocal got
+        got = many_colours(p, post_picture(p, n).box)
+        return got >= 8
+    try:
+        p.wait(there, 40, 'picture %d drawn' % n)
+    except Failed:
+        pass
+    run.check(got >= 8, 'picture %d is drawn' % n, '%d colours' % got)
+
+
+def screen_of(p):
+    """Width and height of the screen as it stands now, and one dp in pixels."""
+    width, height, _ = raw_size(p.raw_screen())
+    return width, height, dp_of(p)
+
+
+def in_the_middle(p, n):
+    width, _, dp = screen_of(p)
+    box = post_picture(p, n).box
+    # The first and the last picture line up with the card's margin, 20 dp off the middle.
+    return abs((box[0] + box[2]) // 2 - width // 2) <= 24 * dp
+
+
+def download_in_reach(run, what):
+    p = run.phone
+    _, height, dp = screen_of(p)
+    node = p.see(exactly('Download'))
+    run.check(node.box[3] <= height and node.box[3] - node.box[1] >= 47 * dp, '%s: Download is whole and on the screen' % what, (node.box, height))
+
+
+def two_of_four(run, files):
+    """Carousel, album, whole screen, the phone turned, then a download of two."""
+    p = run.phone
+    post_card(run)
+    width, _, dp = screen_of(p)
+    wait_for_picture(run, 1)
+    first, second = post_picture(p, 1).box, post_picture(p, 2).box
+    run.check(first[2] - first[0] > width * 0.7 and 0 < second[2] - second[0] < (first[2] - first[0]) / 2, 'carousel: one picture, the next one peeks in', (first, second))
+    data = p.raw_screen()
+    # The first picture is a square and its page is not: uncropped, it leaves the page's own colour above it or beside it.
+    tall, side = first[3] - first[1], first[2] - first[0]
+    if abs(tall - side) < 12 * dp:
+        run.note('the page is a square on this screen, so nothing is left free around a square picture')
+    else:
+        edge = {p.pixel(first[0] + side * i // 10, first[1] + int(4 * dp), data) if tall > side else p.pixel(first[0] + int(4 * dp), first[1] + tall * i // 10, data) for i in range(2, 7)}
+        run.check(len(edge) == 1, 'carousel: the picture is whole, with space left around it', edge)
+    picture(run, 'c2-1-carousel', 'the share card opens four pictures on the carousel, all picked')
+    middle = (first[1] + first[3]) // 2
+    p.sh('input swipe %d %d %d %d 250' % (width * 8 // 10, middle, width * 2 // 10, middle))
+    time.sleep(1.5)
+    run.check(in_the_middle(p, 2), 'a swipe ends on the second picture', post_picture(p, 2).box)
+    p.tap(exactly('Photo 2 of 4'))
+    picked_line(p, 3)
+    run.check(p.find(exactly('Photo 2 of 4, not picked')), 'the second picture says it is not picked')
+    picture(run, 'c2-2-one-unticked', 'the second picture is left out: faint, its tick empty, 3 of 4 picked')
+
+    p.tap(exactly('Show as an album'))
+    p.see(exactly('Show one at a time'))
+    squares = [post_picture(p, n).box for n in (1, 2, 3, 4)]
+    run.check(len({b[1] for b in squares[:3]}) == 1 and squares[3][1] > squares[0][1], 'album: three in a row', squares)
+    run.check(all(abs((b[2] - b[0]) - (b[3] - b[1])) <= 2 for b in squares[:3]), 'album: they are squares', squares[:3])
+    run.check(p.find(exactly('Photo 2 of 4, not picked')), 'album: the second picture is still left out')
+    wait_for_picture(run, 4)
+    picture(run, 'c2-3-album', 'the same post as an album')
+
+    p.tap(exactly('Photo 4 of 4, picked'))
+    p.see(exactly("Don't save this one"))
+    run.check(p.find(exactly('Photo 4 of 4')) and not p.find(exactly('Download')), 'the picture has the whole screen')
+    picture(run, 'c2-4-whole-screen', 'the fourth picture on the whole screen', settle=4)
+    p.tap(exactly("Don't save this one"))
+    p.see(exactly('Pick this one'))
+    p.sh('input keyevent 4')
+    picked_line(p, 2)
+    run.check(p.find(exactly('Show one at a time')), 'Back closes the picture and leaves the card on the album')
+    p.tap(exactly('Show one at a time'))
+    p.see(exactly('Show as an album'))
+    time.sleep(1.5)
+    run.check(in_the_middle(p, 4), 'the carousel is at the picture the album was at', post_picture(p, 4).box)
+
+    p.sh('settings put system accelerometer_rotation 0; settings put system user_rotation 1')
+    try:
+        time.sleep(3)
+        wide, high, _ = screen_of(p)
+        if wide > high:
+            picture(run, 'c2-5-turned', 'the phone turned on its side')
+            download_in_reach(run, 'turned')
+        else:
+            run.note('the card did not turn with the phone')
+    finally:
+        p.sh('settings put system user_rotation 0')
+        time.sleep(3)
+    picked_line(p, 2)
+    run.check(in_the_middle(p, 4), 'turned back: still at the fourth picture', post_picture(p, 4).box)
+
+    before = set(p.saved('*'))
+
+    def new():
+        """The files that came since, each with its hash. Android 7 has no command for that, so they are fetched."""
+        got = {}
+        for path in set(p.saved('*')) - before:
+            here = os.path.join(p.out, 'pulled.bin')
+            p.adb('pull', path, here, timeout=180)
+            if os.path.exists(here):
+                got[path] = hashlib.sha256(read_file(here)).hexdigest()
+                os.remove(here)
+        return got
+
+    def both(got):
+        return all(hashes & set(got.values()) for hashes in (files[0], files[2]))
+    p.tap(exactly('Download'))
+    try:
+        p.wait(lambda: both(new()), 180, 'the two files', every=5)
+    except Failed:
+        pass
+    time.sleep(15)  # a third one would come after them
+    got = new()
+    run.check(len(got) == 2, 'exactly two files were saved', got)
+    run.check(both(got), 'they are the first and the third picture, byte for byte', got)
+    run.check(not any(sha in files[1] | files[3] for sha in got.values()), 'neither picture that was left out was saved', got)
+
+
+def pictures_in_the_light(run):
+    p = run.phone
+    p.ready()
+    p.action('set_setting', {'key': 'appearance.mode', 'value': 'light'})
+    time.sleep(2)
+    line = post_card(run)
+    colour = p.pixel(line.box[2] - 2, line.box[1] - 2)
+    run.check(sum(colour) / 3 > 180, 'the card takes the colours of the light theme', colour)
+    wait_for_picture(run, 1)
+    picture(run, 'c2-6-light', 'the carousel in the light theme')
+    p.sh('input keyevent 4')
+    time.sleep(2)
+    run.check(not p.find(exactly('4 of 4 picked')), 'Back closes the card when no picture is open')
+    p.ready()
+    p.action('set_setting', {'key': 'appearance.mode', 'value': 'oled'})
+
+
+def pictures_on_a_small_screen(run):
+    """320 by 480 dp, then the same with text at 200 percent."""
+    p = run.phone
+    width = int(re.search(r'(\d+)x\d+', p.sh('wm size'))[1])
+    p.sh('wm size %dx%d' % (width, width * 3 // 2))
+    p.sh('wm density %d' % (width // 2))
+    try:
+        for what, scale, name in (('small screen', '1.0', 'c2-7-small'), ('200 percent text', '2.0', 'c2-8-large-text')):
+            p.sh('settings put system font_scale ' + scale)
+            time.sleep(2)
+            post_card(run)
+            download_in_reach(run, what)
+            box = post_picture(p, 1).box
+            _, _, dp = screen_of(p)
+            run.check(box[3] - box[1] >= 48 * dp, what + ': the picture is still to be seen', box)
+            picture(run, name, '320 by 480 dp, text at %s' % scale, settle=5)
+            for _ in range(5):  # below the picture, where the card scrolls
+                if p.find(exactly('Show as an album')):
+                    break
+                p.sh('input swipe %d %d %d %d 400' % (width // 2, width * 3 // 4, width // 2, width // 3))
+                time.sleep(1)
+            p.tap(exactly('Show as an album'))
+            p.see(exactly('Show one at a time'))
+            download_in_reach(run, what + ', album')
+            picture(run, name + '-album', '320 by 480 dp, text at %s, the album' % scale, settle=3)
+    finally:
+        p.sh('settings put system font_scale 1.0')
+        p.sh('wm density reset')
+        p.sh('wm size reset')
+        p.sh('am force-stop ' + PKG)
+
+
+class NoPreviews:
+    """A proxy on this machine that lets everything through but the previews of the post."""
+
+    def __init__(self):
+        self.refused = 0
+        self.listener = socket.create_server(('127.0.0.1', 0))
+        self.port = self.listener.getsockname()[1]
+        threading.Thread(target=self.serve, daemon=True).start()
+
+    def serve(self):
+        while True:
+            try:
+                phone, _ = self.listener.accept()
+            except OSError:
+                return
+            threading.Thread(target=self.one, args=(phone,), daemon=True).start()
+
+    def one(self, phone):
+        site = None
+        try:
+            phone.settimeout(60)
+            asked = b''
+            while b'\r\n\r\n' not in asked and len(asked) < 16 * KB:
+                part = phone.recv(4 * KB)
+                if not part:
+                    return
+                asked += part
+            to = re.match(rb'CONNECT ([^ :]+):(\d+) ', asked)
+            if not to or to[1].decode().endswith(PREVIEWS_FROM):
+                self.refused += bool(to)
+                phone.sendall(b'HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
+                return
+            site = socket.create_connection((to[1].decode(), int(to[2])), 30)
+            phone.sendall(b'HTTP/1.1 200 OK\r\n\r\n')
+            back = threading.Thread(target=self.copy, args=(site, phone), daemon=True)
+            back.start()
+            self.copy(phone, site)
+            back.join(60)
+        except OSError:
+            pass
+        finally:
+            for end in (phone, site):
+                if end:
+                    end.close()
+
+    @staticmethod
+    def copy(source, target):
+        try:
+            for part in iter(lambda: source.recv(64 * KB), b''):
+                target.sendall(part)
+            target.shutdown(socket.SHUT_WR)
+        except OSError:
+            pass
+
+
+def pictures_without_a_preview(run):
+    p, proxy = run.phone, NoPreviews()
+    p.sh('settings put global http_proxy 10.0.2.2:%d' % proxy.port)
+    try:
+        time.sleep(3)
+        post_card(run)
+        said = p.offered(exactly('No preview'), 30)
+        run.check(proxy.refused, 'the previews were asked for and refused', proxy.refused)
+        run.check(said, 'a picture without a preview says so')
+        picture(run, 'c2-9-no-preview', 'the site gives no preview: the picture can still be picked')
+        p.tap(exactly('Photo 1 of 4'))
+        run.check(picked_line(p, 3), 'it can still be left out')
+    finally:
+        p.sh('settings put global http_proxy :0')
+        proxy.listener.close()
+        time.sleep(3)
+
+
+def post_pictures(run):
+    """Pictures of a post on the share card: carousel, album, whole screen, and only the picked ones are saved"""
+    p = run.phone
+    try:
+        files = files_of_the_post()
+        p.ready()
+        post_card(run)
+    except SiteSilent as e:
+        # Not Skipped: that would count as fine on this Android, and nothing was looked at.
+        run.check(False, 'the site did not answer, so nothing about the pictures was tested', e)
+        return
+    for name, work, more in (('two of four', two_of_four, (files,)), ('light theme', pictures_in_the_light, ()),
+                             ('small screen', pictures_on_a_small_screen, ()), ('no preview', pictures_without_a_preview, ())):
+        run.part('post pictures, ' + name, work, *more)
+
+
 SCENARIOS = {'a': first_run, 'b': pause_kill_resume, 'c': start_over_ignoring_ranges, 'd': keep_both, 'e': reboot_in_the_middle,
              'f': open_folder, 'g': sd_card, 'h': large_text, 'i': browser_media, 'j': private_trackers, 'k': pictures,
              'l': tab_names, 'm': files_list, 'n': links_with_a_space, 'o': five_hundred, 'p': video_pages,
              'q': link_hand_offs, 'r': update_from_old, 's': found_button,
-             't': pages_and_apps, 'u': cookies_and_sign_ins, 'v': continue_after_a_check, 'w': failed_add, 'x': saving_and_filling, 'y': saved_passwords_page, 'z': nothing_leaks}
+             't': pages_and_apps, 'u': cookies_and_sign_ins, 'v': continue_after_a_check, 'w': failed_add, 'x': saving_and_filling, 'y': saved_passwords_page, 'z': nothing_leaks, 'c2': post_pictures}
 # It takes the new build off the phone first, so it runs alone, and only with an old APK.
 ALONE = 'r'
 # Minutes a scenario can take beyond the 14 that are left after --minutes. It has to start that much sooner, or first.
