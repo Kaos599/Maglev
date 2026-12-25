@@ -52,4 +52,17 @@ for (const u of urls) {
 }
 
 console.log(`check-app-links: checked ${urls.length} links`);
+
+// The build rewrites the language picker to name each language. A translated page must still show its own
+// language as the chosen one, or the picker reads "English" there and picking English does nothing.
+const locales = fs.readdirSync(distDir).filter((n) => /^[a-z]{2}\.html$/.test(n)).map((n) => n.slice(0, 2));
+for (const lang of locales) {
+  const html = fs.readFileSync(path.join(distDir, `${lang}.html`), 'utf8');
+  const chosen = (html.match(/<option\b[^>]*\sselected\b[^>]*>/g) || []).some((o) => o.includes(`value="/maglev/docs/${lang}"`));
+  if (!chosen) {
+    console.error(`check-app-links: ${lang}.html does not show its own language in the language picker`);
+    failed = true;
+  }
+}
+console.log(`check-app-links: checked the language picker on ${locales.length} translated pages`);
 if (failed) process.exit(1);

@@ -34,4 +34,20 @@ const t = getUiStrings(Astro.locals.starlightRoute?.lang);
     if (document.readyState === 'loading') addEventListener('DOMContentLoaded', openForHash);
     else openForHash();
   })();
+
+  // A table that scrolls sideways is a Tab stop, so arrow keys reach the hidden columns in every browser.
+  // One that fits is not, so Tab does not stop on it.
+  (() => {
+    if (!('ResizeObserver' in window)) return;
+    const observer = new ResizeObserver((entries) => {
+      for (const { target } of entries) {
+        if (target.scrollWidth > target.clientWidth) target.tabIndex = 0;
+        else target.removeAttribute('tabindex');
+      }
+    });
+    const tables = document.querySelectorAll('.sl-markdown-content table');
+    tables.forEach((table) => observer.observe(table));
+    // A late web font can widen the columns without resizing the table: look again once fonts are in.
+    document.fonts?.ready.then(() => tables.forEach((table) => { observer.unobserve(table); observer.observe(table); }));
+  })();
 </script>
