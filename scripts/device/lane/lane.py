@@ -1491,8 +1491,24 @@ def card_folder(p):
     if not p.find(lane, package=picker):
         p.tap(re.compile('^Show roots$'), package=picker)
         p.tap(re.compile(r'(?i)virtual|sd ?card'), package=picker)
-    p.tap(lane, package=picker)
+    if p.api >= 30:
+        up_and_in(p, lane, picker)
+    else:
+        p.tap(lane, package=picker)
     use_folder(p, picker, lane)
+
+
+def up_and_in(p, lane, picker):
+    """Opens the folder lane. Android doesn't let an app have the top of a storage, so there the button that takes a folder
+    is grey. When the picker of Android 11 opens in the folder that was picked last, it shows no such button at all, until
+    one goes up and in again."""
+    use, top = re.compile(r'(?i)^use this folder$'), re.compile(r'^(Alarms|Podcasts|Ringtones)$')
+    inside = lambda: p.find(use, package=picker)
+    if not p.find(top, package=picker) and not inside():
+        up = [p.sh('getprop ro.product.model').strip(), p.sh('settings get global device_name').strip(), 'Internal storage', 'Virtual SD card']
+        press_until(p, re.compile('^(%s)$' % '|'.join(map(re.escape, filter(None, up)))), picker, lambda: p.find(top, package=picker))
+    if not inside():
+        press_until(p, lane, picker, inside)
 
 
 def press_until(p, want, picker, done, tries=4):
@@ -6349,8 +6365,7 @@ def pick_own_folder(p, name):
         p.tap(re.compile('^(%s)$' % '|'.join(map(re.escape, filter(None, own)))), package=picker)
         p.wait(lambda: p.find(lane, package=picker), 30, 'the folder ' + name)
     if p.api >= 30:
-        # Android doesn't let an app have the top of the storage, so the button can be tapped only inside the folder.
-        press_until(p, lane, picker, lambda: p.find(re.compile(r'(?i)^use this folder$'), package=picker))
+        up_and_in(p, lane, picker)
     else:
         p.tap(lane, package=picker)
     use_folder(p, picker, lane)
@@ -8689,6 +8704,9 @@ def moving_on(run):
     size = {'on-one.bin': 120 * MB, 'on-two.bin': 120 * MB, 'on-changed.bin': 40 * MB}
     try:
         p.adb('uninstall', PKG)
+        # Android can leave Maglev's folder on the shared storage behind, and it still belongs to the Maglev that is gone:
+        # the new one, another user to Android, can't write there.
+        p.sh('su 0 find /data/media/0/Android/data/%s -delete' % PKG)
         p.apk = p.code = None
         p.install(p.old_apk, access=False)
         run.note('from %s' % package_facts(p)['versionName'])
