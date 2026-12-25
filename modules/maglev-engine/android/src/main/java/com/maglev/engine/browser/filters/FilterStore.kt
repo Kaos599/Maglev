@@ -175,6 +175,8 @@ object FilterStore {
      */
     private var kept: Map<String, Meta?> = emptyMap()
     private var keptRead = false
+    /** Updates that wait in [awaitTurnLocked]. */
+    private var updatesWaiting = 0
     /** The lists in [kept] that Update now was tapped for and that weren't tried since: they don't wait. */
     private var asked: Set<String> = emptySet()
     /** Lists switched on whose first download is held back by Wi-Fi only, VPN only or "Update lists automatically". */
@@ -271,13 +273,8 @@ object FilterStore {
         val hold = ListsUpdater.holdReason(c)
         if (hold != null && hold != ListsUpdater.LOW_RAM_WAIT) return
         // Freshness is read once nothing else is building or updating: an update that ran meanwhile has moved it.
-        val fresh = synchronized(lock) {
-            val deadline = System.currentTimeMillis() + 3 * BUDGET_MS
-            while (job != "idle") {
-                val left = deadline - System.currentTimeMillis()
-                if (left <= 0) return
-                lock.wait(left)
-            }
+        synchronized(lock) {
+            if (!awaitTurnLocked()) return
             val now = System.currentTimeMillis()
             // Exclude fastRefresh lists so 8-hour quick-fix updates never keep maxOrNull() < DAY_MS and starve daily lists.
             val newest = readCurrent(root(c))?.lists
@@ -285,10 +282,13 @@ object FilterStore {
                 ?.values?.mapNotNull { it.updatedAt }?.maxOrNull()
             // A list's own time stays old after a fallback copy or an answer that changed nothing, so the last run counts too.
             val checked = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong("checkedAt", 0L)
-            listOfNotNull(newest, checked).any { it <= now && now - it < DAY_MS }
+            val fresh = listOfNotNull(newest, checked).any { it <= now && now - it < DAY_MS }
+            if (fresh || metered(c)) {
+                // No update after all: the lists set aside, which let it go first, may go on.
+                startAsideLocked()
+                return
+            }
         }
-        if (fresh) return
-        if (metered(c)) return
         ListsUpdater.markRun(c, true)
         try {
             update(c, background = true)
@@ -1013,7 +1013,7 @@ object FilterStore {
         val c = app ?: return
         val a = active ?: return
         val ids = (kept.keys intersect enabled) - a.have - failedFirst.keys - tried
-        if (job != "idle" || ids.isEmpty()) return
+        if (job != "idle" || updatesWaiting > 0 || ids.isEmpty()) return
         val phone = SetAside.Phone(
             mayStop = false,
             batteryLow = batteryLow(c),
@@ -1167,18 +1167,7 @@ object FilterStore {
         }
         if (!NativeCore.loaded) return mapOf("ok" to false, "code" to "ENGINE_UNAVAILABLE", "message" to "The filter engine isn't available.")
         val (e, todo) = synchronized(lock) {
-            // StartUpdate needs an engine in use and nothing else running; wait a little for a rebuild to end. A list's
-            // first download or an update can wait up to BACKGROUND_BUDGET_MS for a given-up compile and then compile
-            // for as long, so Update now waits that one out (the screen says the lists are updating meanwhile) instead of
-            // saying blocking is busy after 30 s.
-            val since = System.currentTimeMillis()
-            var budget = 3 * BUDGET_MS
-            while (active == null || job != "idle") {
-                if (jobKind == "download" || jobKind == "update" || jobKind == "quickFix") budget = 2 * BACKGROUND_BUDGET_MS + 3 * BUDGET_MS
-                val left = since + budget - System.currentTimeMillis()
-                if (left <= 0) return mapOf("ok" to false, "code" to "INVALID_STATE", "message" to "Blocking is busy. Try again in a moment.")
-                lock.wait(left)
-            }
+            if (!awaitTurnLocked()) return mapOf("ok" to false, "code" to "INVALID_STATE", "message" to "Blocking is busy. Try again in a moment.")
             job = "fetch"
             jobKind = "update"
             retryAsideLocked(byHand = !background)
@@ -1203,6 +1192,30 @@ object FilterStore {
         }
         emit()
         return mapOf("ok" to true, "result" to result)
+    }
+
+    /**
+     * StartUpdate needs an engine in use and nothing else running; waits a little for a rebuild to end. A list's first
+     * download or an update can wait up to BACKGROUND_BUDGET_MS for a given-up compile and then compile for as long, so
+     * an update waits that one out (the screen says the lists are updating meanwhile) instead of saying blocking is busy
+     * after 30 s. Meanwhile no list set aside starts: one that fails after two minutes is followed by the next, and an
+     * update would never get its turn. False when the wait ran out.
+     */
+    private fun awaitTurnLocked(): Boolean {
+        updatesWaiting++
+        try {
+            val since = System.currentTimeMillis()
+            var budget = 3 * BUDGET_MS
+            while (active == null || job != "idle") {
+                if (jobKind == "download" || jobKind == "update" || jobKind == "quickFix") budget = 2 * BACKGROUND_BUDGET_MS + 3 * BUDGET_MS
+                val left = since + budget - System.currentTimeMillis()
+                if (left <= 0) return false
+                lock.wait(left)
+            }
+            return true
+        } finally {
+            updatesWaiting--
+        }
     }
 
     /** When (on the clock that never goes back) the next finished page may look at the quick fixes again. */
