@@ -36,8 +36,9 @@ PAGE_REPEATS = 2  # times a page is opened in a new process in every round, each
 PAGE_SECONDS = 6  # how long pictures are taken after the tap
 PAGE_LINK, PAGE_TORRENT, PAGE_FILE = 'lane-page.bin', 'lane-page-torrent', 'lane-first-file.bin'
 # The rows of Settings and the text to wait for. A page that ends below the screen shows a later text of its list, and the
-# name of the measurement says which one it was.
-SETTINGS_TEXTS = (('Stats', ('Stats stay on this phone.', 'Finished')), ('Updates', ('Check automatically',)),
+# name of the measurement says which one it was. Updates has no switch for the app's own updates in these builds, because
+# they are not signed with the release key, so its text is the switch for the lists.
+SETTINGS_TEXTS = (('Stats', ('Stats stay on this phone.', 'Finished')), ('Updates', ('Update lists automatically',)),
                   ('Browser', ('Import bookmarks',)), ('Speed and sharing', ('Download limit',)))
 CARD_TEXTS = (('a finished link', PAGE_LINK, ('Saved to',)), ('a torrent', PAGE_TORRENT, (PAGE_FILE,)))
 
