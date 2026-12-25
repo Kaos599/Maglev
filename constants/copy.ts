@@ -2231,7 +2231,8 @@ export const PLAYLIST_COPY = {
   qualities: { best: 'Best', '720p': '720p', '480p': '480p', audio: 'Audio only' },
   unavailable: "Can't be downloaded",
   pickAtLeastOne: 'Pick at least one video',
-  download: (n: number) => `Download ${n} ${n === 1 ? 'video' : 'videos'}`,
+  download: 'Download',
+  picked: (n: number) => `${n} ${n === 1 ? 'video' : 'videos'} picked`,
   /** One add takes this many videos (the engine keeps the same cap), so a long playlist goes in several adds. */
   addLimit: 500,
   /** Shown under the picks when more than `addLimit` are picked: the first ones go in, the rest wait for another add. */
@@ -2287,7 +2288,7 @@ const PLAYLIST_SONGS_COPY = {
   reading: 'Reading the list…',
   readFailedTitle: "Couldn't read this list",
   noLink: (n: number) => (n === 1 ? '1 song left out. The site gave no link to it.' : `${n} songs left out. The site gave no links to them.`),
-  pickAtLeastOne: 'Pick at least one song',  download: (n: number) => `Download ${n} ${n === 1 ? 'song' : 'songs'}`,
+  pickAtLeastOne: 'Pick at least one song',  picked: (n: number) => `${n} ${n === 1 ? 'song' : 'songs'} picked`,
   capNote: (limit: number, picked: number) =>
     `Only the first ${limit.toLocaleString('en-US')} of ${picked.toLocaleString('en-US')} songs are added at once. Pick the rest again afterwards.`,
 } as const;

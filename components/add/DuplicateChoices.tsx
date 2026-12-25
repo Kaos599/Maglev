@@ -202,8 +202,8 @@ export function DuplicateChoices({ hit, plan, request, headers, blocked, checkin
             body={step === 'mismatch' ? 'Your saved progress is unchanged.'
               : 'This discards the saved progress and starts the new download from zero.'} />
           <ButtonPair>
-            {available.includes('replace') ? <Button label={step === 'mismatch' ? 'Start over…' : 'Replace and start over'} fullWidth
-              variant={step === 'mismatch' ? 'dangerFilled' : 'dangerFilled'} disabled={blocked || slow} held={checking} onPress={() => void act('replace')} /> : null}
+            {available.includes('replace') ? <Button label={step === 'mismatch' ? 'Start over…' : 'Replace'} fullWidth guardKey={step}
+              variant="dangerFilled" disabled={blocked || slow} held={checking} onPress={() => void act('replace')} /> : null}
             <Button label={step === 'mismatch' ? 'Keep old link' : 'Cancel'} fullWidth variant="secondary" onPress={() => setStep('ask')} />
           </ButtonPair>
         </>

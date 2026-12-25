@@ -15,7 +15,7 @@ import { haptic } from '../constants/haptics';
 import { StreamSheet } from '../components/browser/StreamSheet';
 import { streamKindOfLink } from '../components/browser/streamChoice';
 import type { DownloadOptions, FoundItem, VideoSitePeek } from 'maglev-engine';
-import { Banner, Button, EmptyBlock, MorphButton, PressableScale, ProgressBar, RadioCard, Screen, TextField, useMorphSettle } from '../components/ui';
+import { Banner, Button, ButtonPair, EmptyBlock, FooterExtras, MorphButton, PressableScale, ProgressBar, RadioCard, Screen, TextField, useMorphSettle } from '../components/ui';
 import { openBugReport } from '../utils/update/reportBug';
 import { useDownloadAdmission } from '../utils/useDownloadAdmission';
 import { duplicateNotice } from '../utils/duplicateNotice';
@@ -930,8 +930,35 @@ export default function AddDownloadScreen() {
     const fullPlaylistUrl = extractYouTubePlaylistUrl(urlRef.current);
     const mobileNote = mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, picked.estBytes, picked.sizeExact);
     const siteExt = picked.ext ? `.${picked.ext}` : '';
+    const footer = (
+      <>
+        <NoSpaceBanner admission={space} />
+        {addError ? (
+          addStopped ? (
+            <Banner
+              tone="danger"
+              title={empty.engineStopped.title}
+              body={addError}
+              actionLabel={START_ENGINE_LABEL}
+              onAction={() => void restartEngine().then((ok) => { if (ok) void startSite(queuedAdd); })}
+              actionBeside
+            />
+          ) : (
+            <Banner tone="danger" title={addError} />
+          )
+        ) : null}
+        <FooterExtras>
+          <Text style={styles.picked} accessibilityLiveRegion="polite">{picked.label}</Text>
+          <Button label={queueCopy.addToQueue} variant="secondary" size="lg" fullWidth loading={adding && queuedAdd} disabled={(adding && !queuedAdd) || nameInvalid || save.blocked} onPress={() => void startSite(true)} />
+        </FooterExtras>
+        <ButtonPair>
+          <MorphButton label="Start" morphed={adding && !queuedAdd} disabled={doesntFit || nameInvalid || save.blocked || (adding && queuedAdd)} onPress={() => void startSite()} />
+          <Button label="Cancel" variant="secondary" size="lg" fullWidth disabled={adding} onPress={close} />
+        </ButtonPair>
+      </>
+    );
     return (
-      <Screen title="Add a link" onBack={close} scroll contentStyle={styles.content}>
+      <Screen title="Add a link" onBack={close} scroll contentStyle={styles.content} footer={footer}>
         {already ? <Banner tone="info" title={notices.addDownload.alreadyDownloaded} body={already.name} /> : null}
         <View style={styles.nameField}>
           <TextField
@@ -1002,26 +1029,6 @@ export default function AddDownloadScreen() {
         </View>
         <SaveToCard save={save} disabled={adding} />
         {mobileNote ? <Banner tone="info" title={mobileNote} /> : null}
-        <NoSpaceBanner admission={space} />
-        {addError ? (
-          addStopped ? (
-            <Banner
-              tone="danger"
-              title={empty.engineStopped.title}
-              body={addError}
-              actionLabel={START_ENGINE_LABEL}
-              onAction={() => void restartEngine().then((ok) => { if (ok) void startSite(queuedAdd); })}
-              actionBeside
-            />
-          ) : (
-            <Banner tone="danger" title={addError} />
-          )
-        ) : null}
-        <View style={styles.buttons}>
-          <Button label={queueCopy.addToQueue} variant="secondary" size="lg" fullWidth loading={adding && queuedAdd} disabled={(adding && !queuedAdd) || nameInvalid || save.blocked} onPress={() => void startSite(true)} />
-          <MorphButton label="Start" morphed={adding && !queuedAdd} disabled={doesntFit || nameInvalid || save.blocked || (adding && queuedAdd)} onPress={() => void startSite()} />
-          <Button label="Cancel" variant="ghost" size="lg" fullWidth disabled={adding} onPress={close} />
-        </View>
       </Screen>
     );
   }
@@ -1032,8 +1039,28 @@ export default function AddDownloadScreen() {
     const size = probe.size;
     const mobileNote = mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, size);
     const probeExt = splitName(probe.name).ext;
+    // A stopped downloader or a file that is already there has its own answers in the page, in place of Start.
+    const asking = addStopped || !!duplicate.recovery || !!duplicate.hit;
+    const problems = (
+      <>
+        <NoSpaceBanner admission={space} />
+        {addError && !addStopped ? <Banner tone="danger" title={addError} /> : null}
+      </>
+    );
+    const footer = asking ? null : (
+      <>
+        {problems}
+        <FooterExtras>
+          <Button label={queueCopy.addToQueue} variant="secondary" size="lg" fullWidth loading={adding && queuedAdd} disabled={(adding && !queuedAdd) || nameInvalid || save.blocked || duplicate.slow} held={duplicate.checking} onPress={() => void start(false, true)} />
+        </FooterExtras>
+        <ButtonPair>
+          <MorphButton label="Start" morphed={adding && !queuedAdd} disabled={doesntFit || nameInvalid || save.blocked || (adding && queuedAdd) || duplicate.slow} held={duplicate.checking} onPress={() => void start()} />
+          <Button label="Cancel" variant="secondary" size="lg" fullWidth disabled={adding} onPress={close} />
+        </ButtonPair>
+      </>
+    );
     return (
-      <Screen title="Add a link" onBack={close} scroll contentStyle={styles.content}>
+      <Screen title="Add a link" onBack={close} scroll contentStyle={styles.content} footer={footer}>
         <View style={styles.nameField}>
           <TextField
             value={baseName}
@@ -1059,8 +1086,7 @@ export default function AddDownloadScreen() {
         {subs.node}
         <PartsRow defaultParts={linkPrefs.downloadParts} picked={partsOverride} onPick={setPartsOverride} decided={partsDecidedByFile(probe)} disabled={adding} />
         {mobileNote ?<Banner tone="info" title={mobileNote} /> : null}
-        <NoSpaceBanner admission={space} />
-        {addError && !addStopped ? <Banner tone="danger" title={addError} /> : null}
+        {asking ? problems : null}
         {addStopped ? (
           <StoppedProbe error={{ engineStopped: true }} reason={addError ?? undefined} retry={() => {
             // Transfers may have changed while the downloader was off, so the file is checked again and Start is the user's.
@@ -1076,13 +1102,7 @@ export default function AddDownloadScreen() {
             headers={async () => ({ ...linkHeadersRef.current, allowLan: allowLanRef.current })}
             onStart={decision => void start(false, false, decision)} onCancel={close}
             onView={id => router.replace({ pathname: '/download/[id]', params: { id } })} />
-        ) : (
-        <View style={styles.buttons}>
-          <Button label={queueCopy.addToQueue} variant="secondary" size="lg" fullWidth loading={adding && queuedAdd} disabled={(adding && !queuedAdd) || nameInvalid || save.blocked || duplicate.slow} held={duplicate.checking} onPress={() => void start(false, true)} />
-          <MorphButton label="Start" morphed={adding && !queuedAdd} disabled={doesntFit || nameInvalid || save.blocked || (adding && queuedAdd) || duplicate.slow} held={duplicate.checking} onPress={() => void start()} />
-          <Button label="Cancel" variant="ghost" size="lg" fullWidth disabled={adding} onPress={close} />
-        </View>
-        )}
+        ) : null}
       </Screen>
     );
   }
@@ -1125,7 +1145,6 @@ const makeStyles = (c: ThemeColors) =>
     content: { padding: spacing.lg, gap: spacing.md },
     actions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
     gap: { marginTop: spacing.sm },
-    buttons: { marginTop: spacing.sm, gap: spacing.sm },
     cards: { gap: spacing.sm },
     labelRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
     nameField: { gap: spacing.xs },
@@ -1142,4 +1161,5 @@ const makeStyles = (c: ThemeColors) =>
     ext: { ...type.mono, fontSize: type.size.lg, lineHeight: Math.round(type.size.lg * 1.4), color: c.textMuted },
     extBelow: { ...type.mono, fontSize: type.size.sm, color: c.textMuted },
     meta: { ...type.mono, fontSize: type.size.sm, color: c.textMuted },
+    picked: { ...type.mono, fontSize: type.size.sm, color: c.textMuted, textAlign: 'center' },
   });
