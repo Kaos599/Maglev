@@ -197,7 +197,25 @@ async function filesListRules() {
       if (r.tooTight({ body, top, height, fontScale }, false) && !r.tooTight({ body: body + gained, top, height, fontScale }, true)) flips++;
     }
     check('the layout never flips to and fro', flips === 0, String(flips));
+    // The reasons under "Why?": six of them at 200 percent are far taller than what is left.
+    const open = (o) => r.reasonsRoom(o);
+    check('open reasons leave the list two rows and scroll past that', 500 - 96 - 44 - open({ body: 500, top: 96, fontScale: 1 }) >= 112 && 700 - 96 - 88 - open({ body: 700, top: 96, fontScale: 2 }) >= 224);
+    check('and two of them can always be read', open({ body: 200, top: 96, fontScale: 1 }) === 48 && open({ body: 210, top: 96, fontScale: 2 }) === 96);
     check('a little keyboard, then none: back to normal', !r.tooTight({ body: 331, top: 96, height: 569, fontScale: 1 }, true));
+  }
+
+  console.log('ticked files and a full list');
+  {
+    const full = many(500);
+    const pushed = [...full.slice(2), mk('n1'), mk('n2')];
+    const ticked = new Set(['f0', 'f400']);
+    const kept = l.keepTicked(full, pushed, ticked);
+    check('a ticked file the full page pushed out stays', kept.length === 501 && kept[0].id === 'f0' && !kept.some((i) => i.id === 'f1'));
+    check('also when more files come', l.keepTicked(kept, [...pushed.slice(1), mk('n3')], ticked)[0].id === 'f0');
+    check('and goes once it is not ticked', l.keepTicked(kept, pushed, new Set(['f400'])) === pushed && l.keepTicked(kept, pushed, null) === pushed);
+    check('a list with room keeps nothing the page took back', l.keepTicked(many(3), many(2), new Set(['f2'])).length === 2);
+    const view = { ...l.newFilesView(), picked: new Set() };
+    check('a batch that ends leaves select mode open', l.afterBatch(view, [full[0]], []).picked?.size === 0 && l.afterBatch({ ...view, picked: null }, [full[0]], []).picked === null);
   }
 
   console.log('nothing matches');

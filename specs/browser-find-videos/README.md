@@ -181,12 +181,33 @@ RescanUnticks and RescanUnhides each lose one other promise. A page at its
 limit of 500 files is outside this model: a new file there pushes out the oldest.
 
 BatchAdd follows a big batch into the engine while Android may close the app at
-any step. NothingSilent: in the end every file is in the engine or the person
-was told about it. The journal maps to utils/browser/batchJournal.ts, Tell to the
-one message at the end of runBatchFor and Start to UnfinishedBatch. BatchAddCap
-is the older limit of 25, which dropped the rest without a word.
-BatchAddNoJournal writes nothing down, and BatchAddDropFailed forgets the files
-that had failed. The engine's own queue is not modelled here.
+any step, up to twice, so the files left over can be taken up again. NothingSilent:
+in the end every file is in the engine or the person was told about it.
+CountedOnce: the question after a restart counts no file twice and none that is in
+the engine. AddedOnce: no file is added twice. The engine refuses a second copy of
+a link only while the first is not over (same_link in http_dl/driver.rs), so the
+app looks for the mark each download of a batch carries (batchMark) and does not
+lean on that refusal.
+
+| Action | Code |
+| --- | --- |
+| Begin, AddThem | `begin` in utils/browser/batchJournal.ts. For a batch that is taken up again it writes the new note in the place of the old one, in one write |
+| Add | `startBatchFile`, a few at a time through `runBatch`. A server that asks for a break gets its files later, and one that only refuses fails the rest of them |
+| End | A download finishes |
+| WriteDown | `added` in batchJournal.ts, every ten files |
+| Tell | The one message at the end of `runBatchFor` or of UnfinishedBatch, then `end` |
+| Start | UnfinishedBatch reads the notes and leaves out what the engine's list has (`notInEngine`) |
+| Show, Forget | UnfinishedBatch asks once nothing covers the notice, and forgets only after it could be read |
+
+A Retry of failed files is a batch of its own and starts at Begin. A download the
+person removed from Transfers before the question is offered again. BatchAddCap is
+the older limit of 25, which dropped the rest without a word. BatchAddNoJournal
+writes nothing down and BatchAddDropFailed forgets the files that had failed.
+BatchAddTwoNotes keeps the old note until every file ran, so closing the app again
+counts each file twice. BatchAddNoLookup trusts the note alone, and a file that
+finished before the restart comes in again. BatchAddTimer forgets the files some
+seconds after the question was raised, seen or not. The engine's own queue is not
+modelled here.
 
 RequestReset checks one delayed request crossing a main-frame failure.
 Deliver maps to shouldInterceptRequest after filtering. Both request paths

@@ -356,6 +356,7 @@ export const SETTINGS_STORE_KEY = 'maglev_settings';
  */
 export const NEVER_BACK_UP: Readonly<Record<string, string>> = {
   'assistant.chat.v1': 'past chats',
+  'browser.batch.v1': 'files of a batch this phone had still to add, with their links',
   'maglev.assistant.models.v1': 'cache',
   'maglev.backup.includeStats.v1': 'the Backup screen own tick',
   'maglev.backup.lastAt.v1': 'when this phone last saved a backup',

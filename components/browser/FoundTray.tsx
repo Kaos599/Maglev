@@ -20,7 +20,7 @@ import { FoundChips, FoundLine, type FoundLineProps } from './FoundChips';
 import { FoundFilterSheet } from './FoundFilterSheet';
 import { FoundRows, TransferMatches } from './FoundRows';
 import { allSelected, canSelect, toggleSelected } from './foundBatch';
-import { queueFits, tooTight } from './foundRoom';
+import { queueFits, reasonsRoom, tooTight } from './foundRoom';
 import { MAX_FOUND } from './foundFilter';
 import { NO_FILTERS, availableFormats, clearHiding, filterCount, isFiltered, keptFormats, leftOut, noMatchText, orderText, passes, selectMore, selectedText, type FileFilters, type FileType } from './foundList';
 import { NONE_PLAYING } from './nowPlaying';
@@ -328,23 +328,28 @@ export function FoundTray({ visible, tab, items, playingIds = NONE_PLAYING, refu
     ? list.smallHidden > 0 ? { label: foundTray.showSmall(list.smallHidden), onPress: () => setShowSmall(true) } : null
     // Small files that turned out small while listed leave with a fresh sort; shown ones go back to being hidden.
     : smallShown > 0 ? { label: foundTray.hideShownSmall(smallShown), onPress: () => (list.hiding ? list.sortNow() : setShowSmall(false)) } : null;
-  // One message at a time, Undo first. It is read out once and its time starts when it can be seen.
-  const message = note ?? said;
+  // One message at a time, Undo first. It is read out once and its time starts when it can be seen. Work that is still
+  // going on can take minutes, so it gives way to everything else, what Scan again found too.
+  const message = note && !note.busy ? note : said ?? (scanning ? null : note);
   const endMessage = useCallback((m: TrayNote) => {
     setSaid((s) => (s === m ? null : s));
     onNoteEnd(m);
   }, [onNoteEnd]);
-  const told = useRef<TrayNote | null>(null);
+  const told = useRef(new WeakSet<TrayNote>());
   const inView = visible && !selecting && !undo && !filterOpen && !testing && !keyboardUp ? message : null;
   useEffect(() => {
     if (!inView) return;
-    if (told.current !== inView) AccessibilityInfo.announceForAccessibility([inView.message, inView.actionLabel].filter(Boolean).join(' '));
-    told.current = inView;
+    if (!told.current.has(inView)) AccessibilityInfo.announceForAccessibility([inView.message, inView.actionLabel].filter(Boolean).join(' '));
+    told.current.add(inView);
     if (inView.busy) return;
     const t = setTimeout(() => endMessage(inView), batchUndoWindowMs());
     return () => clearTimeout(t);
   }, [inView, endMessage]);
   const resetFilters = () => updateFilesView(tab, { filters: NO_FILTERS, searching: false });
+  const usualEnd = list.unseen.size > 0 ? { label: foundTray.showNew(list.unseen.size), onPress: showNew }
+    : list.stale ? { label: foundTray.sortAgain, onPress: list.sortNow }
+    : filterCount(filters) > 0 || filters.types.size > 0 ? { label: foundTray.reset, spoken: foundTray.resetFilters, onPress: resetFilters }
+    : smallLink;
   const line: FoundLineProps | null = selecting
     ? {
         start: everything
@@ -362,7 +367,8 @@ export function FoundTray({ visible, tab, items, playingIds = NONE_PLAYING, refu
             text: message.message,
             whole: true,
             end: message === said && found > 0 && said.message !== foundTray.shownCleared ? { label: foundTray.show, onPress: showNew }
-              : message.actionLabel ? { label: message.actionLabel, onPress: () => { endMessage(message); message.onAction?.(); } } : null,
+              : message.actionLabel ? { label: message.actionLabel, onPress: () => { endMessage(message); message.onAction?.(); } }
+              : message.busy && some ? usualEnd : null,
           }
       : some && scanning
         ? { text: foundTray.looking }
@@ -371,10 +377,7 @@ export function FoundTray({ visible, tab, items, playingIds = NONE_PLAYING, refu
             text: orderText(list.sort, filters),
             // One file has nothing to sort: the words only hold the place.
             onText: !many ? undefined : { label: foundTray.sortAndFilter, spoken: `${orderText(list.sort, filters)}. ${foundTray.sortAndFilter}`, onPress: openFilters, nodeRef: lineNode },
-            end: list.unseen.size > 0 ? { label: foundTray.showNew(list.unseen.size), onPress: showNew }
-              : list.stale ? { label: foundTray.sortAgain, onPress: list.sortNow }
-              : filterCount(filters) > 0 || filters.types.size > 0 ? { label: foundTray.reset, spoken: foundTray.resetFilters, onPress: resetFilters }
-              : smallLink,
+            end: usualEnd,
           }
         : null;
 
@@ -411,9 +414,12 @@ export function FoundTray({ visible, tab, items, playingIds = NONE_PLAYING, refu
             <Text style={styles.leftOutText}>{whyOpen ? foundTray.leftOutOpen(left.total) : foundTray.leftOut(left.total)}</Text>
           </PressableScale>
           {whyOpen ? (
-            <View accessibilityLiveRegion="polite" style={styles.reasons}>
-              {left.reasons.map((r) => <Text key={r.why} style={styles.missing}>{foundTray.leftWhy[r.why](r.n)}</Text>)}
-            </View>
+            // With little room everything here scrolls with the rows already.
+            <ScrollView style={[styles.reasonsBox, tight ? null : { maxHeight: reasonsRoom({ ...room.current, fontScale }) }]} scrollEnabled={!tight}>
+              <View accessibilityLiveRegion="polite" style={styles.reasons}>
+                {left.reasons.map((r) => <Text key={r.why} style={styles.missing}>{foundTray.leftWhy[r.why](r.n)}</Text>)}
+              </View>
+            </ScrollView>
           ) : null}
         </View>
       ) : null}
@@ -602,6 +608,7 @@ const makeStyles = (c: ThemeColors) =>
     missing: { ...type.body, fontSize: type.size.md, color: c.textMuted },
     leftOut: { minHeight: touch.min, justifyContent: 'center' },
     leftOutText: { ...type.mono, fontSize: type.size.sm, color: c.accentText },
+    reasonsBox: { flexGrow: 0, flexShrink: 1 },
     reasons: { gap: spacing.xs, paddingBottom: spacing.xs },
     // The sheet's side padding is given back, so the line above the buttons runs from edge to edge.
     footer: { gap: spacing.sm, marginHorizontal: -spacing.xl, marginTop: -spacing.md, paddingHorizontal: spacing.xl, paddingTop: spacing.md, borderTopWidth: 1, borderTopColor: c.border },

@@ -21,8 +21,24 @@ export interface SavedBatch {
 }
 
 const KEY = 'browser.batch.v1';
-/** Written again after this many files. A file added since the last write is offered twice at worst, and the engine says it has it. */
+/** Written again after this many files. One added since the last write is found in the engine's list by its mark. */
 const EVERY = 10;
+
+/** What the engine keeps with a file of a batch and gives back as `origin`, so the file is known again after a restart. */
+export const batchMark = (mark: string, item: Pick<FoundItem, 'id'>): string => `${mark}:${item.id}`;
+
+/**
+ * The notes without the files the engine has. `marks` are the `origin`s of its downloads. The engine itself refuses a
+ * second copy of a link only until the first one is finished, so a finished file would come in again.
+ */
+export function notInEngine(batches: readonly SavedBatch[], marks: ReadonlySet<string>): SavedBatch[] {
+  return batches.flatMap((b) => {
+    const mark = b.plan?.mark;
+    if (!mark || !b.items) return [b];
+    const items = b.items.filter((i) => !marks.has(batchMark(mark, i)));
+    return items.length ? [{ ...b, left: items.length, items }] : [];
+  });
+}
 
 export function createBatchJournal(store: JournalStore) {
   const open = new Map<string, SavedBatch>();
@@ -48,21 +64,32 @@ export function createBatchJournal(store: JournalStore) {
     return before;
   };
   let next = 0;
+  // Files a private tab started. A Retry of them stays private, also once private browsing was turned off.
+  const secret = new WeakSet<FoundItem>();
   return {
-    /** Before the first file of a batch is added. `added`: this one is in the engine. `end`: the person was told the result. */
-    begin(items: readonly FoundItem[], plan: BatchPlan, isPrivate: boolean): { added: (item: FoundItem) => void; end: () => void } {
-      earlier();
+    /**
+     * Before the first file of a batch is added. `added`: this one is in the engine. `end`: the person was told the result.
+     * `plan` gets the mark its files carry in the engine. `resumes` is the id of the earlier batch these files are left
+     * from: the new note takes the place of the old one in one write, so no file is ever written down twice.
+     */
+    begin(items: readonly FoundItem[], plan: BatchPlan, isPrivate: boolean, resumes?: string): { added: (item: FoundItem) => void; end: () => void } {
+      const rest = earlier().filter((b) => b.id !== resumes);
       const id = `${Date.now()}-${next++}`;
+      const hidden = isPrivate || items.some((i) => secret.has(i));
+      if (hidden) items.forEach((i) => secret.add(i));
+      else plan.mark ??= `files:${id}`;
       const left = new Map(items.map((i) => [i.id, i]));
       const note = () => {
-        open.set(id, { id, left: left.size, ...(isPrivate ? {} : { plan, items: [...left.values()] }) });
+        open.set(id, { id, left: left.size, ...(hidden ? {} : { plan, items: [...left.values()] }) });
         write();
       };
+      before = rest;
       note();
       let since = 0;
       return {
         added(item) {
-          if (left.delete(item.id) && ++since >= EVERY && open.has(id)) {
+          // A private tab's number can't be checked against the engine later, so it is always right.
+          if (left.delete(item.id) && ++since >= (hidden ? 1 : EVERY) && open.has(id)) {
             since = 0;
             note();
           }
@@ -74,10 +101,10 @@ export function createBatchJournal(store: JournalStore) {
       };
     },
     earlier,
-    /** The person was told about them. */
-    forgetEarlier() {
+    /** The person was told about them, or the engine has them: only `but` is still to be settled. */
+    forgetEarlier(but: readonly SavedBatch[] = []) {
       earlier();
-      before = [];
+      before = [...but];
       write();
     },
   };
