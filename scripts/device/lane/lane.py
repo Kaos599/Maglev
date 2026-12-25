@@ -1630,7 +1630,9 @@ def serve_media(run):
 
 def link_page(server, path, served):
     links = ''.join('<p><a href="%s">%s</a></p>' % (server.url(f), f.name) for f in served)
-    server.pages[path] = ('text/html', ('<!doctype html><title>Lane files</title>' + links).encode())
+    server.pages[path] = ('text/html', (
+        # Dark, also where WebView does not darken pages: against white the smooth edge of the round button has the grey of its number.
+        '<!doctype html><title>Lane files</title><style>body{background:#000;color:#eee}a{color:#8cf}</style>' + links).encode())
 
 
 def plain_start(p):
