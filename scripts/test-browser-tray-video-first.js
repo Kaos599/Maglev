@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Found-files tray, video first: default filter, page title as the source line, hide small files,
-// size sort for every kind. Needs Node 22.18+ (runs TypeScript source directly).
+// The Files list of the browser: order (video first), filters, search, small files, select mode, row text.
+// Needs Node 22.18+ (runs TypeScript source directly).
 process.removeAllListeners('warning');
 const fs = require('fs');
 const path = require('path');
@@ -137,8 +137,16 @@ async function filesListRules() {
     await prober.run('c', async () => ({ size: 5, page: false }));
     prober.forgetUnknown();
     check('Scan again asks again only where there was no answer', prober.peek('a') === undefined && prober.peek('c').size === 5);
+    let late;
+    const going = prober.run('d', () => new Promise((r) => { late = r; }));
+    await new Promise((r) => setImmediate(r));
     prober.clear();
     check('ending private browsing forgets every address', prober.peek('c') === undefined);
+    late({ size: 7, page: false });
+    await going;
+    check('and an answer that comes after it is not kept', prober.peek('d') === undefined);
+    await prober.run('d', async () => ({ size: 8, page: false }));
+    check('the same address can be asked again', prober.peek('d').size === 8);
   }
 
   console.log('nothing matches');
@@ -146,28 +154,100 @@ async function filesListRules() {
   check('a search says what it looked for', l.noMatchText({ ...l.NO_FILTERS, query: 'cat' }) === 'Nothing here is called "cat".');
 }
 
+/** The same context with one file's size known. */
+const ctxWith = (ctx, id, bytes) => ({ ...ctx, sizeOf: (i) => (i.id === id ? bytes : i.size) });
+
 async function main() {
   const f = await import('../components/browser/foundFilter.ts');
   const prefs = await import('../utils/prefs/browser.ts');
   const copy = await import('../constants/copy.ts');
 
-  console.log('default filter');
-  const withVideo = f.countByKind([mk('a'), mk('b', { kind: 'image' })]);
-  const noVideo = f.countByKind([mk('b', { kind: 'image' })]);
-  check('opens on Video when a video exists', f.defaultFilter(withVideo) === 'video');
-  check('opens on All when there is no video', f.defaultFilter(noVideo) === 'all');
-  const k1 = f.pageKeyOf([mk('a')]);
-  check('a chosen filter is kept on the same page', f.chosenFilter({ key: k1, filter: 'image' }, k1) === 'image');
-  check('a chosen filter resets on a new page', f.chosenFilter({ key: k1, filter: 'image' }, f.pageKeyOf([mk('z', { pageUrl: 'https://site.test/b' })])) === null);
-  check('a #fragment is the same page', f.pageKeyOf([mk('a', { pageUrl: 'https://www.site.test/a#x' })]) === k1);
-  check('no choice returns null', f.chosenFilter(null, k1) === null);
+  console.log('what a page starts with');
+  const l = await import('../components/browser/foundList.ts');
+  const row = await import('../components/browser/foundRowText.ts');
+  const tabs = await import('../utils/browser/tabData.ts');
+  const plain = { sizeOf: (i) => i.size, nameOf: (i) => i.name, inTransfers: () => false };
+  const listOf = (files, over = {}) => l.listFiles({ items: files, tiny: [], filters: l.NO_FILTERS, sort: 'largest', hideSmall: true, showSmall: false, ctx: plain, held: null, ...over });
+  const idsOf = (r) => r.shown.map((i) => i.id).join();
+  {
+    // The list opens on All, so nothing is hidden, and the video is still first, known size or not.
+    const page = [mk('b', { kind: 'image', ext: 'jpg', size: 9 * MB }), mk('a'), mk('c', { kind: 'document', ext: 'pdf' })];
+    check('opens on All, with the video first when there is one', l.newFilesView().filters.types.size === 0 && idsOf(listOf(page)) === 'a,b,c');
+    check('opens on All when there is no video', idsOf(listOf([page[0], page[2]])) === 'b,c');
+    const tab = tabs.getTabData('one');
+    let drawn = 0;
+    let screen = 0;
+    const stop = [tabs.subscribeFilesView(() => drawn++), tabs.subscribeTabData(() => screen++)];
+    tabs.updateFilesView('one', { filters: { ...l.NO_FILTERS, types: new Set(['image']) }, picked: new Set(['b']) });
+    check('a chosen type is kept with the tab, and only the list draws again', tabs.getFilesView('one').filters.types.has('image') && tab.files === tabs.getFilesView('one') && drawn === 1 && screen === 0);
+    check('another tab has its own', tabs.getTabData('two').files.filters.types.size === 0 && tabs.getFilesView('two') !== tabs.getFilesView('one'));
+    tab.files = l.newFilesView();
+    check('a new page starts with no filter, no search and no ticks', tabs.getFilesView('one').filters === l.NO_FILTERS && tabs.getFilesView('one').picked === null && !tabs.getFilesView('one').searching);
+    tabs.tabData.delete('one');
+    tabs.updateFilesView('one', { searching: true });
+    check('a closed tab leaves nothing behind', !tabs.tabData.has('one') && !tabs.getFilesView('one').searching);
+    stop.forEach((s) => s());
+  }
+  check('the order is kept for every page, largest first until it is changed', prefs.defaultBrowserPrefs().filesSort === 'largest' && prefs.normalizeBrowserPrefs({ filesSort: 'name' }).filesSort === 'name' && prefs.normalizeBrowserPrefs({ filesSort: 'smallest' }).filesSort === 'largest' && prefs.normalizeBrowserPrefs({}).filesSort === 'largest');
 
-  console.log('row source line');
-  check('the page title is the source', f.sourceLabel(mk('a')) === 'A film');
-  check('a blank title falls back to the site host', f.sourceLabel(mk('a', { pageTitle: '  ' })) === 'site.test');
-  check('the fallback is never the CDN host', f.sourceLabel(mk('a', { pageTitle: '' })) !== 'cdn.test');
-  check('a two-part country suffix keeps three labels', f.sourceLabel(mk('a', { pageTitle: '', pageUrl: 'https://m.news.example.co.uk/x' })) === 'example.co.uk');
-  check('a subdomain collapses to the registrable host', f.sourceLabel(mk('a', { pageTitle: '', pageUrl: 'https://video.site.test/x' })) === 'site.test');
+  console.log('row text');
+  const said = (item, over = {}) => row.foundRowMeta(item, { size: null, estimate: false, height: null, pending: false, ...over });
+  check('the page title is not on every row: all rows are from one page', said(mk('a')).text === 'Size unknown · MP4', said(mk('a')).text);
+  check('a blank title adds no site host either', !/site\.test/.test(said(mk('a', { pageTitle: '  ' })).text) && !/example/.test(said(mk('a', { pageTitle: '', pageUrl: 'https://m.news.example.co.uk/x' })).text));
+  check('a file never names the CDN host', !/cdn\.test/.test(said(mk('a', { pageTitle: '' })).text));
+  check('a stream of unknown quality still names its host, to tell two apart', /cdn\.test/.test(said(mk('s', { stream: 'hls', ext: 'm3u8' })).text));
+  check('a dash while a size may still come, words once nobody would tell', said(mk('a'), { pending: true }).text === '— · MP4' && said(mk('a')).text.startsWith('Size unknown'));
+  check('an estimate is "~" on screen and "about" aloud', /^~2\.0 MB/.test(said(mk('s', { stream: 'hls', ext: 'm3u8' }), { size: 2 * MB, estimate: true }).text) && /^about 2\.0 MB, /.test(said(mk('s', { stream: 'hls', ext: 'm3u8' }), { size: 2 * MB, estimate: true }).spoken));
+  check('nothing is read for a size still on its way', said(mk('a'), { pending: true }).spoken === 'MP4');
+  check('the size stays in one piece in a right-to-left language', row.foundRowMeta(mk('a'), { size: 3 * MB, estimate: false, height: null, pending: false }, true).text === '\u{2066}3.0 MB\u{2069} · MP4');
+  check('naming after the page can be switched off', row.foundRowName(mk('v', { name: 'videoplayback' }), true, (n) => n).startsWith('A film') && row.foundRowName(mk('v', { name: 'videoplayback' }), false, (n) => n) === 'videoplayback');
+
+  console.log('small and late files');
+  {
+    const big = mk('big', { size: 9 * MB });
+    const late = mk('late');
+    const icon = mk('icon', { kind: 'image', ext: 'png', size: 1024 });
+    const files = [big, late, icon];
+    const first = listOf(files, { tiny: [icon] });
+    check('a small file is hidden and counted for "Show small"', idsOf(first) === 'late,big' && first.smallHidden === 1 && first.base.length === 2 && first.all === 2);
+    const show = listOf(files, { tiny: [icon], showSmall: true });
+    check('"Show small" lists it, marked', idsOf(show) === 'late,big,icon' && [...show.smallListed].join() === 'icon' && show.smallHidden === 0);
+    check('with the setting off no file is called small', listOf(files, { tiny: [icon], hideSmall: false }).smallListed.size === 0);
+    const tiny = { ...ctxWith(plain, 'late', 2048) };
+    const later = listOf(files, { tiny: [icon, late], held: first.held, ctx: tiny });
+    check('a listed file that turns out small stays where it was, marked', idsOf(later) === 'late,big' && [...later.smallListed].join() === 'late');
+    check('and leaves with the next fresh sort', idsOf(listOf(files, { tiny: [icon, late], ctx: tiny })) === 'big');
+    const over1 = { ...l.NO_FILTERS, size: { minBytes: MB } };
+    const limited = listOf(files, { filters: over1 });
+    const lateSmall = listOf(files, { filters: over1, held: limited.held, ctx: tiny });
+    check('a listed file whose size comes and does not fit stays, marked', idsOf(limited) === 'late,big' && idsOf(lateSmall) === 'late,big' && [...lateSmall.outside].join() === 'late');
+    const gone = listOf([big], { held: first.held });
+    check('Undo puts a removed file back in its place', idsOf(gone) === 'big' && idsOf(listOf([big, late], { held: gone.held })) === 'late,big');
+    const cleared = listOf([], { held: first.held });
+    check('after an emptied list the next files are sorted afresh', idsOf(listOf([big, mk('x')], { held: cleared.held })) === 'x,big');
+    const only = listOf(files, { filters: { ...l.NO_FILTERS, types: new Set(['video']) } });
+    check('chip counts ignore the chosen types', only.counts.get('image') === 1 && only.all === 3 && idsOf(only) === 'late,big');
+  }
+
+  console.log('select mode and the line');
+  {
+    const a = mk('a', { size: 3 * MB });
+    const b = mk('b', { size: 5 * MB });
+    const u = mk('u');
+    const size = (i) => i.size;
+    check('says what to do first', l.selectedText([], 0, size) === 'Tap the files you want');
+    check('count and total', l.selectedText([a, b], 0, size) === '2 selected · 8.0 MB', l.selectedText([a, b], 0, size));
+    check('ticked files a filter hides are said', l.selectedText([a, b], 1, size) === '2 selected, 1 not shown · 8.0 MB');
+    check('unknown sizes are not left out in silence', l.selectedText([a, u], 0, size) === '2 selected · 3.0 MB, plus files of unknown size' && l.selectedText([u], 0, size) === '1 selected · Size unknown');
+    check('25 is the most, and the line says so', /^25 selected, the most at once · /.test(l.selectedText(Array.from({ length: 25 }, () => a), 0, size)));
+    check('the order and the filters in one line', l.orderText('largest', l.NO_FILTERS) === 'Largest first' && l.orderText('name', { ...l.NO_FILTERS, size: { minBytes: MB }, formats: new Set(['MP4']), hideInTransfers: true }) === 'By name · over 1 MB · MP4 · not in Transfers', l.orderText('name', { ...l.NO_FILTERS, size: { minBytes: MB }, formats: new Set(['MP4']), hideInTransfers: true }));
+    const view = { ...l.newFilesView(), picked: new Set(['a', 'b', 'u']) };
+    const sent = l.afterBatch(view, [a, b], null);
+    check('Start unticks only what it takes', [...sent.picked].join() === 'u' && sent.started.size === 0);
+    const done = l.afterBatch(sent, [a, b], [b]);
+    check('what was added is remembered for the next Select all, what failed is not', [...done.started].join() === 'a');
+    check('ticks end when nothing is left of them', l.afterBatch({ ...view, picked: new Set(['a']) }, [a], null).picked === null);
+  }
 
   console.log('hide small files');
   const items = [
@@ -203,31 +283,45 @@ async function main() {
   check('hide small is on by default', prefs.defaultBrowserPrefs().hideSmallFiles === true);
   check('hide small can be turned off and survives a parse', prefs.normalizeBrowserPrefs({ hideSmallFiles: false }).hideSmallFiles === false);
   check('a missing value means on', prefs.normalizeBrowserPrefs({}).hideSmallFiles === true);
-  check('copy has the toggle and the count', typeof copy.foundTray.hideSmall === 'string' && copy.foundTray.hidden(3) === '3 hidden');
+  check('copy has the toggle and the count', typeof copy.foundTray.hideSmall === 'string' && copy.foundTray.showSmall(3) === 'Show 3 small' && copy.foundTray.hideShownSmall(3) === 'Hide 3 small');
 
   console.log('size sort for every kind');
   const doc = (id, size, over = {}) => mk(id, { kind: 'document', ext: 'pdf', size, ...over });
-  const sorted = f.sortFound([doc('d1', 10), doc('d2', null), doc('d3', 900), doc('d4', 500)], 'document').map((i) => i.id).join();
+  const sorted = idsOf(listOf([doc('d1', 10), doc('d2', null), doc('d3', 900), doc('d4', 500)], { filters: { ...l.NO_FILTERS, types: new Set(['document']) } }));
   check('documents: largest first, unknown last', sorted === 'd3,d4,d1,d2', sorted);
-  const all = f.sortFound([mk('v1', { size: 1 * MB }), doc('d1', 5 * MB), mk('n', { size: null })], 'all').map((i) => i.id).join();
+  const all = idsOf(listOf([mk('v1', { size: 1 * MB }), doc('d1', 5 * MB), doc('n', null)]));
   check('All: largest first across kinds, unknown last', all === 'd1,v1,n', all);
-  const ties = f.sortFound([doc('o', null), doc('n', null)], 'document').map((i) => i.id).join();
+  const ties = idsOf(listOf([doc('o', null), doc('n', null)]));
   check('ties: newest first', ties === 'n,o', ties);
 
   await filesListRules();
 
   console.log('tray wiring');
-  const tray = read('components/browser/FoundTray.tsx');
-  check('tray uses the default filter', /defaultFilter\(/.test(tray) && /pageKeyOf\(/.test(tray));
-  check('tray shows the source label, not the CDN host', /sourceLabel\(/.test(tray) && !/hostOf\(item\.url\)/.test(tray));
-  check('tray reads and writes the pref', /useBrowserPrefs/.test(tray) && /hideSmallFiles/.test(tray));
-  check('tray applies splitSmall', /splitSmall\(/.test(tray));
-  check('tray hides small files by what the rows looked up (sizes, web pages), not only the size the page gave', /splitSmall\(items, known\.sizeOf, known\.pageOf\)/.test(tray) && /useKnownFiles\(\)/.test(tray));
-  check('tray title gives the same count as the Files button, and says small files still shown', /foundTray\.count\(countRule\)/.test(tray) && /countRule = prefs\.hideSmallFiles \? small\.shown\.length : items\.length/.test(tray) && /foundTray\.countWithSmall\(/.test(tray) && !/foundTray\.count\(items\.length\)/.test(tray));
-  check('an open list keeps its rows: a file that turns out small is marked, and leaves on the next open or Hide small', /const pin = useRef/.test(tray) && /keep\.has\(i\.id\) \|\| !hiddenIds\.has\(i\.id\)/.test(tray) && /foundTray\.smallTag/.test(tray) && /foundTray\.hideNow\(/.test(tray));
-  // A file that arrives after the list opened is held once listed, and TalkBack hears the Small file mark.
-  check('a file that arrives while the list is open is held once listed, and the Small file mark is read aloud', /if \(pin\.current\) for \(const i of listed\) pin\.current\.ids\.add\(i\.id\)/.test(tray) && /accessibilityLabel=\{`\$\{shownName\}, \$\{meta\}\$\{small \? `, \$\{foundTray\.smallTag\}` : ''\}/.test(tray));
-  check('the list draws only rows near the screen, so only those look up sizes', /windowSize=\{5\}/.test(tray) && /initialNumToRender=/.test(tray) && /maxToRenderPerBatch=/.test(tray));
+  const src = (n) => read('components/browser/' + n);
+  const tray = src('FoundTray.tsx');
+  const rows = src('FoundRows.tsx');
+  const rowSrc = src('FoundRow.tsx');
+  const chips = src('FoundChips.tsx');
+  const hook = src('useFoundList.ts');
+  check('the list belongs to a tab, and what it remembers is kept with the tab', /getFilesView\(tab\)/.test(tray) && /tab=\{activeId\}/.test(read('app/browser.tsx')) && !/useState<FileFilters/.test(tray));
+  check('type chips add up, so they are check boxes', /role="checkbox"/.test(chips) && !/radio/.test(chips) && /role === 'radio' \|\| role === 'checkbox' \? \{ checked: selected/.test(read('components/ui/Chip.tsx')));
+  check('a row takes its words from one place, without the CDN host', /foundRowMeta\(/.test(rowSrc) && /foundRowName\(/.test(hook) && !/hostOf\(item\.url\)/.test(rowSrc + hook));
+  check('tray reads and writes the pref', /useBrowserPrefs/.test(tray) && /updateBrowserPrefs\(\{ hideSmallFiles \}\)/.test(tray) && /updateBrowserPrefs\(\{ filesSort \}\)/.test(tray));
+  check('tray hides small files by what the rows looked up (sizes, web pages), not only the size the page gave', /splitSmall\(items, known\.sizeOf, known\.pageOf\)/.test(hook) && /useKnownFiles\(\)/.test(hook));
+  check('tray title gives the same count as the Files button, and says small files still shown', /foundTray\.count\(list\.listed\)/.test(tray) && /listed: hideSmallFiles \? small\.shown\.length : items\.length/.test(hook) && /foundTray\.countWithSmall\(list\.listed, smallShown\)/.test(tray) && !/foundTray\.count\(items\.length\)/.test(tray));
+  check('small and outside marks are shown and read aloud', ['smallTag', 'outsideSize'].every((k) => (rowSrc.match(new RegExp('foundTray\\.' + k, 'g')) ?? []).length === 2) && /accessibilityLabel=\{spoken\}/.test(rowSrc));
+  check('one more sort after opening, never after a touch or with a screen reader on', /waited\.current && !waiting && visible && outOfDate && !touched\.current && !reader/.test(hook) && /onTouchStart=\{onTouch\}/.test(rows) && /onScrollBeginDrag=\{onTouch\}/.test(rows));
+  check('the first tap on a row counts while the keyboard is up', /keyboardShouldPersistTaps="handled"/.test(rows));
+  check('background lookups stop with the sheet and count against the page', /return on;/.test(hook) && /on = false/.test(hook) && /asked\.add\(id\)/.test(hook));
+  {
+    // The sheet moves screen reader focus to its title when the title changes, so a tick must never change it.
+    check('the title says "Select files" for the whole of select mode; the count is in the line under it', /title=\{selecting \? foundTray\.selectTitle : foundTray\.title\}/.test(tray) && /selecting \? selectedText\(/.test(tray));
+    const sheet = read('components/ui/Sheet.tsx');
+    const back = tray.match(/onBack=\{\(\) => \{([\s\S]*?)\n {8}\}\}/)?.[1] ?? '';
+    check('Back closes search, then select mode, then the sheet', /if \(!onBack\?\.\(\)\) onClose\(\);/.test(sheet) && back.indexOf('closeSearch()') > 0 && back.indexOf('closeSearch()') < back.indexOf('stopSelecting()') && /else return false;/.test(back));
+    check('a search field can take the title row, and the title is still a heading', /hideTitle \|\| titleSlot \?/.test(sheet) && /\{titleSlot\}/.test(sheet));
+  }
+  check('the list draws only rows near the screen, so only those look up sizes', /windowSize=\{5\}/.test(rows) && /initialNumToRender=/.test(rows) && /maxToRenderPerBatch=/.test(rows));
   {
     const scr = read('app/browser.tsx');
     check('one count: the screen counts what the list shows by default (Hide small files, looked-up sizes)', /const foundCount = useListedCount\(found, prefs\.hideSmallFiles\)/.test(scr) && !/useKnownFiles\(\)/.test(scr));
@@ -236,8 +330,8 @@ async function main() {
     check('looked-up sizes re-render the list and the count', /useSyncExternalStore\(prober\.subscribe, prober\.version/.test(size) && /export function useKnownFiles/.test(size) && /export function useListedCount/.test(size) && /listedFound\(items, hideSmall, knownSizeOf, knownPageOf\)\.shown\.length/.test(size));
     check('a direct file lookup reports a web page answer', /fetchFileInfo\(/.test(size) && /page: info\.page/.test(size));
   }
-  check('tray labels come from copy', /foundTray\.hideSmall/.test(tray) && /foundTray\.hidden\(/.test(tray));
-  check('hidden control has a 44px target', /minHeight: (?:44|touch\.min)/.test(tray));
+  check('tray labels come from copy', /foundTray\.hideShownSmall\(/.test(tray) && /foundTray\.showSmall\(/.test(tray) && !/label="/.test(tray + chips + src('FoundFilterSheet.tsx')));
+  check('the buttons in the line have a 44px target', /button: \{ minWidth: touch\.min, minHeight: touch\.min/.test(chips));
 
   if (failed) {
     console.error(`\n${failed} failed`);
