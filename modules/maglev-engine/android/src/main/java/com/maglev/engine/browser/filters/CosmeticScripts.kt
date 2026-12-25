@@ -96,15 +96,36 @@ object CosmeticScripts {
     }
     function within(els, sel) {
       var out = [];
-      for (var i = 0; i < els.length; i++) { var f = els[i].querySelectorAll(sel); for (var j = 0; j < f.length; j++) out.push(f[j]); }
+      for (var i = 0; i < els.length; i++) {
+        try {
+          var f = els[i].querySelectorAll(sel);
+          for (var j = 0; j < f.length; j++) out.push(f[j]);
+        } catch (e) {}
+      }
       return out;
     }
     function find(f) {
       var els = null, ops = f.selector || [];
       for (var i = 0; i < ops.length; i++) {
         var t = ops[i].type, a = ops[i].arg;
-        if (t === 'css-selector') els = els === null ? Array.prototype.slice.call(document.querySelectorAll(a)) : within(els, a);
-        else if (els === null) return [];
+        if (typeof a === 'string' && a.length > 1024) return [];
+        if (t === 'css-selector') {
+          try {
+            els = els === null ? Array.prototype.slice.call(document.querySelectorAll(a)) : within(els, a);
+          } catch (e) { return []; }
+        } else if (t === 'xpath') {
+          var roots = els === null ? [document] : els, xs = [];
+          for (var m = 0; m < roots.length; m++) {
+            try {
+              var snap = document.evaluate(a, roots[m], null, 7, null);
+              for (var q = 0; q < snap.snapshotLength; q++) {
+                var node = snap.snapshotItem(q);
+                if (node && node.nodeType === 1) xs.push(node);
+              }
+            } catch (e) {}
+          }
+          els = xs;
+        } else if (els === null) return [];
         else if (t === 'has-text') els = els.filter(function (e) { return textMatch(a, e.textContent || ''); });
         else if (t === 'min-text-length') els = els.filter(function (e) { return (e.textContent || '').length >= +a; });
         else if (t === 'matches-attr') els = els.filter(function (e) { return attrMatch(e, a); });
@@ -116,19 +137,11 @@ object CosmeticScripts {
           var n = /^\d+$/.test(a) ? +a : 0, up = [];
           for (var k = 0; k < els.length; k++) {
             var u = els[k];
-            if (n) { for (var s = 0; s < n && u; s++) u = u.parentElement; } else u = els[k].parentElement && els[k].parentElement.closest(a);
+            if (n) { for (var s = 0; s < n && u; s++) u = u.parentElement; }
+            else { try { u = els[k].parentElement && els[k].parentElement.closest(a); } catch (e) { u = null; } }
             if (u) up.push(u);
           }
           els = up;
-        } else if (t === 'xpath') {
-          var xs = [];
-          for (var m = 0; m < els.length; m++) {
-            try {
-              var snap = document.evaluate(a, els[m], null, 7, null);
-              for (var q = 0; q < snap.snapshotLength; q++) xs.push(snap.snapshotItem(q));
-            } catch (e) {}
-          }
-          els = xs;
         } else return [];
       }
       return els || [];
@@ -145,9 +158,17 @@ object CosmeticScripts {
       }
     }
     // A run that is slow backs off, so a heavy page isn't made heavier by the filters.
-    var pTimer = 0, gap = 250;
+    var pTimer = 0, pIdle = 0, gap = 250;
+    function cancelProcs() {
+      if (pTimer) { clearTimeout(pTimer); pTimer = 0; }
+      if (pIdle) {
+        if (typeof cancelIdleCallback === 'function') cancelIdleCallback(pIdle);
+        pIdle = 0;
+      }
+    }
     function runProcs() {
       pTimer = 0;
+      pIdle = 0;
       var t0 = Date.now();
       for (var i = 0; i < procs.length; i++) {
         try { apply(procs[i], find(procs[i])); } catch (e) {}
@@ -155,7 +176,14 @@ object CosmeticScripts {
       var spent = Date.now() - t0;
       if (spent > 40) gap = Math.min(gap * 2, 4000);
     }
-    function laterProcs() { if (procs.length && !pTimer) pTimer = setTimeout(runProcs, gap); }
+    function laterProcs() {
+      if (!procs.length || pTimer || pIdle) return;
+      pTimer = setTimeout(function () {
+        pTimer = 0;
+        if (typeof requestIdleCallback === 'function') pIdle = requestIdleCallback(runProcs, { timeout: 500 });
+        else runProcs();
+      }, gap);
+    }
 
     function observe() {
       var root = document.documentElement;
@@ -174,7 +202,7 @@ object CosmeticScripts {
     function begin() {
       if (document.documentElement) scan(document.documentElement);
       if (!r.generichide) later();
-      laterProcs();
+      if (procs.length) { cancelProcs(); runProcs(); }
     }
     if (!observe()) {
       var w = new MutationObserver(function () { if (observe()) { w.disconnect(); begin(); } });
@@ -360,6 +388,69 @@ object CosmeticScripts {
     }
 
     /**
+     * Safe, CSP-immune isolated-world dispatch for structured `script_calls` (no `eval`).
+     * Only DOM attribute/class removal and plain storage writes/removals run here; page-world
+     * scriptlets continue through [SCRIPTLETS].
+     */
+    private const val ISOLATED_SCRIPTLETS = """
+  function runIsolatedCalls(calls) {
+    if (!calls || !calls.length) return;
+    var removeTok = String.fromCharCode(36) + 'remove' + String.fromCharCode(36);
+    var domJobs = [];
+    function applyStorage(store, key, val, removeOnly) {
+      if (!store || !key) return;
+      try {
+        if (removeOnly || val === removeTok) { store.removeItem(key); return; }
+        if (val === undefined || val === null) return;
+        if (val === 'emptyArr') store.setItem(key, '[]');
+        else if (val === 'emptyObj') store.setItem(key, '{}');
+        else if (val.charAt(0) !== String.fromCharCode(36)) store.setItem(key, val);
+      } catch (e) {}
+    }
+    function runDom(job) {
+      try {
+        var nodes = document.querySelectorAll(job.sel);
+        for (var i = 0; i < nodes.length; i++) {
+          var el = nodes[i];
+          if (el.nodeType !== 1) continue;
+          for (var j = 0; j < job.tokens.length; j++) {
+            if (job.kind === 'attr') el.removeAttribute(job.tokens[j]);
+            else el.classList.remove(job.tokens[j]);
+          }
+        }
+      } catch (e) {}
+    }
+    for (var i = 0; i < calls.length; i++) {
+      var c = calls[i];
+      if (!c || typeof c.name !== 'string') continue;
+      var a = c.args || [];
+      if (c.name === 'removeAttr' && a[0]) {
+        var attrs = String(a[0]).split(/\s*\|\s*/).filter(Boolean);
+        if (attrs.length) domJobs.push({ kind: 'attr', tokens: attrs, sel: a[1] ? String(a[1]) : attrs.map(function (t) { return '[' + t + ']'; }).join(',') });
+      } else if (c.name === 'removeClass' && a[0]) {
+        var classes = String(a[0]).split(/\s*\|\s*/).filter(Boolean);
+        if (classes.length) domJobs.push({ kind: 'class', tokens: classes, sel: a[1] ? String(a[1]) : classes.map(function (t) { return '.' + t; }).join(',') });
+      } else if (c.name === 'setLocalStorageItem' && a[0]) {
+        applyStorage(window.localStorage, String(a[0]), a[1] !== undefined ? String(a[1]) : undefined, false);
+      } else if (c.name === 'removeLocalStorageItem' && a[0]) {
+        applyStorage(window.localStorage, String(a[0]), undefined, true);
+      } else if (c.name === 'setSessionStorageItem' && a[0]) {
+        applyStorage(window.sessionStorage, String(a[0]), a[1] !== undefined ? String(a[1]) : undefined, false);
+      } else if (c.name === 'removeSessionStorageItem' && a[0]) {
+        applyStorage(window.sessionStorage, String(a[0]), undefined, true);
+      }
+    }
+    if (domJobs.length) {
+      var runAll = function () { for (var k = 0; k < domJobs.length; k++) runDom(domJobs[k]); };
+      runAll();
+      if (document.readyState === 'loading' && document.addEventListener) {
+        document.addEventListener('DOMContentLoaded', runAll, { once: true });
+      }
+    }
+  }
+"""
+
+    /**
      * The isolated world's script. It asks for the frame's data once and builds the hider on the answer. Replies to `ids`
      * carry the request number `n` the question had.
      */
@@ -367,6 +458,7 @@ object CosmeticScripts {
         append("(function(){\n  try {\n    var h = window.$WORLD_OBJECT;\n    if (!h) return;\n")
         append(SHEET)
         append(HIDER_BODY)
+        append(ISOLATED_SCRIPTLETS)
         append(
             """
     var waiting = {}, seq = 0, started = false;
@@ -374,6 +466,7 @@ object CosmeticScripts {
       var m; try { m = JSON.parse(ev.data); } catch (e) { return; }
       if (m.t === 'init' && !started) {
         started = true;
+        if (m.script_calls && m.script_calls.length) runIsolatedCalls(m.script_calls);
         if (m.css && m.css.length) addSheet(rulesOf(m.css));
         if ((m.procedural && m.procedural.length) || m.generichide === false) {
           Hider({

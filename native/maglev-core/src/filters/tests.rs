@@ -1144,3 +1144,59 @@ fn maglev_fixes_hide_the_app_and_sign_in_prompts_on_their_sites_only() {
     }
     assert!(!has(&ie, ".nwspovrl") && !has(&ht, ".ie-read-in-app"));
 }
+
+#[test]
+fn parse_script_calls_extracts_structured_calls_or_falls_back_empty() {
+    let raw = "function safeSelf() {}\nfunction setConstant(a, b) {}\ntry {\nsetConstant(\"foo\", \"a\\\"b,c\")\n} catch ( e ) { }\ntry {\nabortCurrentInlineScript()\n} catch ( e ) { }\n";
+    assert_eq!(
+        parse_script_calls(raw),
+        vec![
+            ScriptCall {
+                name: "setConstant".into(),
+                args: vec!["foo".into(), "a\"b,c".into()],
+            },
+            ScriptCall {
+                name: "abortCurrentInlineScript".into(),
+                args: vec![],
+            },
+        ]
+    );
+    // Non-matching body (raw JS / anonymous IIFE) returns empty so callers fall back to `script`.
+    assert!(parse_script_calls("try {\nwindow.__x = 1;\n} catch ( e ) { }\n").is_empty());
+    assert!(parse_script_calls("window.__plain = 1;").is_empty());
+    assert_eq!(
+        parse_script_calls("try {\nfoo(\"try {\")\n} catch ( e ) { }\n"),
+        vec![ScriptCall {
+            name: "foo".into(),
+            args: vec!["try {".into()],
+        }]
+    );
+    // Mixed valid + raw call returns empty so no rule is dropped.
+    let mixed = "try {\nsetConstant(\"a\", \"1\")\n} catch ( e ) { }\ntry {\nwindow.__x = 1;\n} catch ( e ) { }\n";
+    assert!(parse_script_calls(mixed).is_empty());
+    // Malformed call expression with `)(` never panics.
+    assert!(parse_script_calls("try {\n)(\n} catch ( e ) { }\n").is_empty());
+}
+
+#[test]
+fn cosmetic_with_populates_script_calls_and_omits_when_empty() {
+    let text = "example.com##+js(set-constant, foo, true)\n";
+    let mut e = compile_texts(&[("easylist", text, "standard")]);
+    e.use_resources(ubo_like());
+    let c = cosmetic_with(&e, "https://example.com/");
+    assert!(c.script.contains(r#"setConstant("foo", "true")"#));
+    assert_eq!(
+        c.script_calls,
+        vec![ScriptCall {
+            name: "setConstant".into(),
+            args: vec!["foo".into(), "true".into()],
+        }]
+    );
+    let json = serde_json::to_value(&c).expect("serializes");
+    assert!(json.get("script_calls").is_some());
+
+    let none = cosmetic_with(&e, "https://other.example/");
+    assert!(none.script_calls.is_empty());
+    let none_json = serde_json::to_value(&none).expect("serializes");
+    assert!(none_json.get("script_calls").is_none());
+}

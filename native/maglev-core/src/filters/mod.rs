@@ -410,6 +410,15 @@ pub fn rewrite(url: &str, source: &str) -> Option<String> {
     ACTIVE.load_full().and_then(|e| rewrite_with(&e, url, source))
 }
 
+/// A single parsed scriptlet call from `adblock-rust`'s `injected_script`.
+/// Emitted only when every call block matches `<ident>(<json-string>, ...)` so callers can run
+/// safe isolated-world scriptlets without `eval()` and fall back to `script` otherwise.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct ScriptCall {
+    pub name: String,
+    pub args: Vec<String>,
+}
+
 /// What a frame needs to hide things: the answer to `nativeFiltersCosmetic`.
 #[derive(Debug, Default, Serialize, PartialEq, Eq)]
 pub struct Cosmetic {
@@ -426,6 +435,78 @@ pub struct Cosmetic {
     /// The scriptlets to run in the page's world before its own scripts, as one piece of JavaScript. Empty when none
     /// match or when the resources they need aren't loaded.
     pub script: String,
+    /// Structured scriptlet calls parsed from `injected_script` when every trailing call block matches
+    /// the safe `<ident>(<json-string>, ...)` grammar. Empty (omitted) otherwise; `script` is always kept.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub script_calls: Vec<ScriptCall>,
+}
+
+fn is_ident(s: &str) -> bool {
+    let mut chars = s.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    if !(first.is_ascii_alphabetic() || first == '_' || first == '$') {
+        return false;
+    }
+    chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$')
+}
+
+fn parse_call_expr(expr: &str) -> Option<ScriptCall> {
+    let expr = expr.trim();
+    let expr = expr.strip_suffix(';').unwrap_or(expr).trim();
+    let expr = expr.strip_suffix(')')?;
+    let open = expr.find('(')?;
+    let name = expr[..open].trim();
+    if !is_ident(name) {
+        return None;
+    }
+    let inner = expr[open + 1..].trim();
+    let args: Vec<String> = if inner.is_empty() {
+        Vec::new()
+    } else {
+        serde_json::from_str(&format!("[{inner}]")).ok()?
+    };
+    Some(ScriptCall {
+        name: name.to_string(),
+        args,
+    })
+}
+
+/// Parses trailing `try {\n<ident>(<json-strings>)\n} catch ( e ) { }` blocks from `adblock-rust`'s
+/// `injected_script`. Returns empty if any trailing block doesn't match the strict grammar, so callers
+/// fall back to `script` without dropping a rule.
+pub(crate) fn parse_script_calls(script: &str) -> Vec<ScriptCall> {
+    const CATCH: &str = "} catch ( e ) { }";
+    const TRY: &str = "try {";
+    let mut rest = script.trim_end();
+    let mut calls = Vec::new();
+    while let Some(before_catch) = rest.strip_suffix(CATCH) {
+        let mut pos = before_catch.len();
+        let try_at = loop {
+            let Some(idx) = before_catch[..pos].rfind(TRY) else {
+                return Vec::new();
+            };
+            let start_ok = idx == 0 || before_catch.as_bytes()[idx - 1] == b'\n';
+            let after = idx + TRY.len();
+            let end_ok = before_catch
+                .as_bytes()
+                .get(after)
+                .is_some_and(|&b| b == b'\n' || b == b'\r');
+            if start_ok && end_ok {
+                break idx;
+            }
+            pos = idx;
+        };
+        let body = before_catch[try_at + TRY.len()..].trim();
+        let Some(call) = parse_call_expr(body) else {
+            return Vec::new();
+        };
+        calls.push(call);
+        rest = before_catch[..try_at].trim_end();
+    }
+    calls.reverse();
+    calls
 }
 
 fn sorted(set: HashSet<String>) -> Vec<String> {
@@ -437,6 +518,7 @@ fn sorted(set: HashSet<String>) -> Vec<String> {
 /// The cosmetic resources of one address against an engine.
 pub fn cosmetic_with(engine: &Engine, url: &str) -> Cosmetic {
     let r = engine.url_cosmetic_resources(url);
+    let script_calls = parse_script_calls(&r.injected_script);
     Cosmetic {
         ready: true,
         hide: sorted(r.hide_selectors),
@@ -444,6 +526,7 @@ pub fn cosmetic_with(engine: &Engine, url: &str) -> Cosmetic {
         exceptions: sorted(r.exceptions),
         generichide: r.generichide,
         script: wrap_scriptlets(&r.injected_script),
+        script_calls,
     }
 }
 

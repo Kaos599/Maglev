@@ -120,11 +120,36 @@ class CosmeticBridge(
         if (url == null || url.length > MAX_URL_CHARS) return EMPTY
         val uri = try { Uri.parse(url) } catch (_: Exception) { return EMPTY }
         val scheme = uri.scheme?.lowercase()
-        if (scheme != "http" && scheme != "https") return EMPTY
-        // The top frame is the page; any other frame is judged by the page the WebView shows.
-        val host = if (top) uri.host else pageHost()
+        val host: String?
+        val lookupUrl: String
+        val key: String
+        val budgetHost: String
+        when {
+            scheme == "http" || scheme == "https" -> {
+                // The top frame is the page; any other frame is judged by the page the WebView shows.
+                host = if (top) uri.host else pageHost()
+                lookupUrl = url
+                key = "$scheme://${uri.authority}${uri.path.orEmpty()}"
+                budgetHost = uri.host.orEmpty()
+            }
+            !top && scheme == "about" && uri.schemeSpecificPart?.lowercase().let { it == "blank" || it == "srcdoc" } -> {
+                // Blank and srcdoc subframes inherit the top page's host, lookup URL and cache key
+                // (never cache under "about:blank", which would collide across all sites).
+                val page = pageHost() ?: return EMPTY
+                host = page
+                lookupUrl = "https://$page/"
+                key = lookupUrl
+                budgetHost = page
+            }
+            !top && scheme == "data" -> {
+                // Opaque data: subframes get safety hooks only (no top-page scriptlets, CSS or hider).
+                val page = pageHost() ?: return EMPTY
+                return if (blockingFor(page)) DATA_FRAME_EMPTY else EMPTY
+            }
+            // Top-level about: and data: navigations never inherit the previous page's host.
+            else -> return EMPTY
+        }
         if (host == null || !blockingFor(host)) return EMPTY
-        val key = "$scheme://${uri.authority}${uri.path.orEmpty()}"
         val serial = FilterStore.engineSerial
         synchronized(cache) {
             if (cacheSerial != serial) {
@@ -134,9 +159,9 @@ class CosmeticBridge(
             }
             cache[key]?.let { return it }
         }
-        // Only a lookup is charged, to the host the address names.
-        if (!takeLookup(uri.host.orEmpty())) return EMPTY
-        val raw = FilterStore.cosmetic(url) ?: return EMPTY
+        // Only a lookup is charged, to the host the lookup uses.
+        if (!takeLookup(budgetHost)) return EMPTY
+        val raw = FilterStore.cosmetic(lookupUrl) ?: return EMPTY
         val reply = shape(raw)
         synchronized(cache) {
             // The engine moved while this answer was built: it belongs to the old one, so it isn't kept.
@@ -223,6 +248,12 @@ class CosmeticBridge(
         out.put("generichide", raw.optBoolean("generichide"))
         // A script over its own cap is left out; the CSS and the rest still go.
         raw.optString("script").takeIf { it.isNotEmpty() && it.length <= MAX_SCRIPT_CHARS }?.let { out.put("script", it) }
+        raw.optJSONArray("script_calls")?.takeIf { it.length() in 1..MAX_SCRIPT_CALLS }?.let { calls ->
+            val encoded = calls.toString()
+            if (encoded.length <= MAX_SCRIPT_CHARS && out.toString().length + encoded.length + 20 < MAX_REPLY_CHARS) {
+                out.put("script_calls", calls)
+            }
+        }
         val s = out.toString()
         // Over the size cap: send nothing rather than half a list that hides the wrong things.
         return if (s.length > MAX_REPLY_CHARS) EMPTY else s
@@ -253,6 +284,7 @@ class CosmeticBridge(
     companion object {
         private const val TAG = "CosmeticBridge"
         const val EMPTY = "{}"
+        const val DATA_FRAME_EMPTY = "{\"css\":[],\"procedural\":[],\"exceptions\":[],\"generichide\":true}"
         const val CACHE_SIZE = 64
         /** About 4 MB of UTF-16: a few pages' worth of the largest replies, instead of 64 of them. */
         const val MAX_CACHE_CHARS = 2L * 1024 * 1024
@@ -263,6 +295,7 @@ class CosmeticBridge(
         const val MAX_ARG_CHARS = 64 * 1024
         const val MAX_URL_CHARS = 2048
         const val MAX_SCRIPT_CHARS = 192 * 1024
+        const val MAX_SCRIPT_CALLS = 64
         /** Engine lookups per host per window: a frame asks once per document; a cached answer costs nothing. */
         const val MAX_URL_CALLS = 200
         const val MAX_ID_CALLS = 120

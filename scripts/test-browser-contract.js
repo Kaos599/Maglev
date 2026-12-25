@@ -670,6 +670,96 @@ check('bridge methods are capped per host and ignore a caller-supplied page', ()
   assert(/blockFrame[^\n]*whenSpent = false/.test(bridge), 'spent budget leaves frames alone');
 });
 
+check('opaque frame handling: blank/srcdoc subframes inherit parent URL and cache key; top opaque never inherits; data: subframes get safety hooks only', () => {
+  const bridge = stripKotlinComments(read(`${BROWSER}/filters/CosmeticBridge.kt`));
+  assert(/!top && scheme == "about" && uri\.schemeSpecificPart\?\.lowercase\(\)\.let \{ it == "blank" \|\| it == "srcdoc" \}/.test(bridge), 'about:blank/srcdoc restricted to subframes');
+  assert(/lookupUrl = "https:\/\/\$page\/"\s*key = lookupUrl\s*budgetHost = page/.test(bridge), 'blank/srcdoc subframes inherit parent URL as lookup, cache key and budget host');
+  assert(/!top && scheme == "data" -> \{[\s\S]*?DATA_FRAME_EMPTY/.test(bridge), 'data: subframes return safety-only reply');
+  assert(/DATA_FRAME_EMPTY = "\{\\"css\\":\[\],\\"procedural\\":\[\],\\"exceptions\\":\[\],\\"generichide\\":true\}"/.test(bridge), 'DATA_FRAME_EMPTY has generichide true and no css or script');
+  assert(/FilterStore\.cosmetic\(lookupUrl\)/.test(bridge), 'cosmetic lookup uses lookupUrl, never raw about:blank');
+  assert(/MAX_SCRIPT_CALLS/.test(bridge) && /out\.put\("script_calls", calls\)/.test(bridge), 'structured script_calls are forwarded within caps');
+  assert(/out\.toString\(\)\.length \+ encoded\.length \+ 20 < MAX_REPLY_CHARS/.test(bridge), 'script_calls never push reply past MAX_REPLY_CHARS');
+});
+
+check('adblock-rust metadata: preprocess comment is 0.13.7, script_calls stays optional and lossless, isolatedNames is exported', () => {
+  const pp = read('native/maglev-core/src/filters/preprocess.rs');
+  assert(pp.includes('0.13.7') && !pp.includes('0.13.6'), 'preprocess.rs comment matches pinned adblock 0.13.7');
+  const rs = read('native/maglev-core/src/filters/mod.rs');
+  assert(/pub struct ScriptCall/.test(rs) && /skip_serializing_if = "Vec::is_empty"/.test(rs), 'ScriptCall is optional on Cosmetic');
+  assert(/script: wrap_scriptlets\(&r\.injected_script\)/.test(rs), 'script stays intact for fallback and compat');
+  assert(read('native/maglev-core/src/filters/tests.rs').includes('parse_script_calls_extracts_structured_calls_or_falls_back_empty'), 'Rust tests cover parse_script_calls');
+  const { scriptletResources } = require('./build-filter-resources.js');
+  const out = scriptletResources([
+    { name: 'remove-class.js', aliases: [], dependencies: [], world: 'ISOLATED', requiresTrust: false, code: 'function removeClass() {}' },
+    { name: 'set-constant.js', aliases: [], dependencies: [], world: 'MAIN', requiresTrust: false, code: 'function setConstant() {}' },
+  ]);
+  assert.deepStrictEqual(out.isolatedNames, ['removeClass']);
+});
+
+check('procedural polish and isolated CSP-safe scriptlets in CosmeticScripts.kt', () => {
+  const src = read(`${BROWSER}/filters/CosmeticScripts.kt`);
+  assert(!src.includes('matches-prop'), 'matches-prop must not be added to the isolated world');
+  const hider = /private const val HIDER_BODY = """([\s\S]*?)"""/.exec(src)[1];
+  assert(/if \(procs\.length\) \{ cancelProcs\(\); runProcs\(\); \}/.test(hider), 'begin() cancels pending timer and runs procs once immediately');
+  assert(/requestIdleCallback\(runProcs/.test(hider) && /gap = Math\.min\(gap \* 2, 4000\)/.test(hider), 'laterProcs uses requestIdleCallback after backoff gap');
+  assert(/var roots = els === null \? \[document\] : els/.test(hider) && /node\.nodeType === 1/.test(hider), 'standalone :xpath evaluates on document and keeps element nodes only');
+  assert(/document\.querySelectorAll\(a\)[\s\S]*?catch \(e\) \{ return \[\]; \}/.test(hider), 'old-WebView selector SyntaxError is caught safely');
+
+  // Execute runProcs with standalone :xpath (filtering out non-element text node) and throwing :has() selector.
+  const removed = [];
+  const el = { nodeType: 1, style: { setProperty: () => {} }, remove: () => removed.push('el'), classList: { remove: () => {} }, removeAttribute: () => {} };
+  const textNode = { nodeType: 3 };
+  const fakeDoc = {
+    readyState: 'complete',
+    documentElement: null,
+    querySelectorAll: (s) => { if (s.includes(':has(')) throw new SyntaxError('unsupported'); return []; },
+    evaluate: () => ({ snapshotLength: 2, snapshotItem: (i) => (i === 0 ? textNode : el) }),
+  };
+  const hCtx = vm.createContext({
+    document: fakeDoc,
+    location: { pathname: '/', search: '' },
+    MutationObserver: class { observe() {} disconnect() {} },
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    getComputedStyle: () => ({ getPropertyValue: () => '' }),
+    Date, RegExp, JSON, Array, Math,
+  });
+  vm.runInContext(`${hider}\nHider({ sheet: () => {}, ask: () => {} }, { generichide: true, procedural: [JSON.stringify({ selector: [{ type: 'xpath', arg: '//div' }], action: { type: 'remove' } }), JSON.stringify({ selector: [{ type: 'css-selector', arg: 'div:has(.ad)' }], action: { type: 'remove' } })] });`, hCtx);
+  assert.deepStrictEqual(removed, ['el'], 'standalone :xpath removes element node and ignores non-element node; :has SyntaxError does not throw');
+
+  // Execute ISOLATED_SCRIPTLETS without eval(): DOM attr/class removal and storage ops work, unknown names ignored.
+  const iso = injected('ISOLATED_SCRIPTLETS');
+  const attrs = new Set(['data-ad', 'data-track']);
+  const classes = new Set(['blur', 'keep']);
+  const target = { nodeType: 1, removeAttribute: (k) => attrs.delete(k), classList: { remove: (k) => classes.delete(k) } };
+  const makeStore = (init) => {
+    const m = new Map(Object.entries(init));
+    return { setItem: (k, v) => m.set(k, v), removeItem: (k) => m.delete(k), get: (k) => m.get(k) };
+  };
+  const ls = makeStore({ oldKey: '1', gone: '2' });
+  const ss = makeStore({ s1: 'x' });
+  const iCtx = vm.createContext({
+    window: { localStorage: ls, sessionStorage: ss },
+    document: { readyState: 'complete', querySelectorAll: () => [target] },
+    String, RegExp, Array,
+  });
+  vm.runInContext(`${iso}\nrunIsolatedCalls([
+    { name: 'removeAttr', args: ['data-ad|data-track'] },
+    { name: 'removeClass', args: ['blur'] },
+    { name: 'setLocalStorageItem', args: ['arr', 'emptyArr'] },
+    { name: 'setLocalStorageItem', args: ['obj', 'emptyObj'] },
+    { name: 'setLocalStorageItem', args: ['gone', '$remove$'] },
+    { name: 'removeSessionStorageItem', args: ['s1'] },
+    { name: 'setConstant', args: ['foo', 'bar'] },
+  ]);`, iCtx);
+  assert.strictEqual(attrs.size, 0, 'removeAttr removed pipe-separated attributes');
+  assert(!classes.has('blur') && classes.has('keep'), 'removeClass removed target class only');
+  assert.strictEqual(ls.get('arr'), '[]');
+  assert.strictEqual(ls.get('obj'), '{}');
+  assert.strictEqual(ls.get('gone'), undefined);
+  assert.strictEqual(ss.get('s1'), undefined);
+});
+
 if (failed) {
   console.log(`\n${failed} check(s) failed`);
   process.exit(1);
