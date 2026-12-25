@@ -222,41 +222,76 @@ function heldPictures(M, S) {
   finds('a watermark over a picture held directly: the picture', PIN, (p) => [pic(p), pic(p, 'https://pins.test/watermark.png', FULL, { z: 2, css: through })]);
   for (const what of ['canvas', 'div']) finds('a page-wide ' + what + ' of snow or grain that lets touches through: the picture', PIN, (p) => [pic(p), p.el(what, [0, 0, 400, 800], { z: 9, css: { ...through, 'background-image': 'url("https://pins.test/grain.png")', 'background-repeat': 'repeat' } })]);
   const BLUR = { filter: 'blur(20px)' }, WIDE = [0, 0, 400, 500];
-  finds('a sharp picture that lets touches through, over its blurred copy', PIN, (p) => [pic(p, DOG, WIDE, { css: BLUR }), pic(p, PIN, FULL, { z: 2, css: through }), p.el('div', FULL, { z: 3 })]);
-  finds('the same when the box around the copy is what is blurred, and the copy is held directly', PIN, (p) => [p.el('div', WIDE, { css: BLUR }, pic(p, DOG, WIDE)), pic(p, PIN, FULL, { z: 2, css: through })]);
+  finds('a sharp picture that lets touches through, over its blurred copy: the one that takes the touch', DOG, (p) => [pic(p, DOG, WIDE, { css: BLUR }), pic(p, PIN, FULL, { z: 2, css: through }), p.el('div', FULL, { z: 3 })]);
+  finds('the same when the box around the copy is what is blurred, and the copy is held directly', DOG, (p) => [p.el('div', WIDE, { css: BLUR }, pic(p, DOG, WIDE)), pic(p, PIN, FULL, { z: 2, css: through })]);
   finds('beside the sharp picture the blurred one is held', DOG, (p) => [pic(p, DOG, WIDE, { css: BLUR }), pic(p, PIN, FULL, { z: 2, css: through })], 300, 400);
   finds('two sharp pictures there: no guess, the one that takes the touch', DOG, (p) => [pic(p, DOG, WIDE, { css: BLUR }), pic(p, PIN, FULL, { z: 2, css: through }), pic(p, ADVERT, FULL, { z: 3, css: through })]);
   finds('a hidden or blurred one over a blurred picture is not taken', DOG, (p) => [pic(p, DOG, WIDE, { css: BLUR }), pic(p, PIN, FULL, { z: 2, css: { ...through, opacity: '0' } }), pic(p, ADVERT, FULL, { z: 2, css: { ...through, ...BLUR } })]);
-  // A look that takes too long ends on the first answer.
-  {
-    const slow = start(fakePage((p) => [pic(p, DOG, WIDE, { css: BLUR }), ...Array.from({ length: 200 }, () => pic(p, ADVERT, [300, 700, 60, 60])), pic(p, PIN, FULL, { z: 2, css: through })]));
-    const now = Date.now;
-    let clock = 0;
-    Date.now = () => (clock += 1);
-    const got = hold(slow, 100, 100);
-    Date.now = now;
-    check('looking for a sharp picture has a short limit, and then the first answer stands', got && got.url === DOG && slow.boxes < 100, [got && got.url, slow.boxes]);
+  // Pages leave blur(0px) behind once a picture has loaded, and lay signs over blurred ones.
+  const SIGN = 'https://pins.test/play.png', CENTRE = [58, 118, 64, 64];
+  for (const blur of ['blur(0px)', 'blur(12px)']) {
+    finds('a play sign that lets touches through over a photo with ' + blur + ': the photo', PIN, (p) => [pic(p, PIN, FULL, { css: { filter: blur } }), pic(p, SIGN, CENTRE, { z: 2, css: through })], 90, 150);
+    finds('the same with ' + blur + ' on a box around the photo: the photo', PIN, (p) => [p.el('div', [0, 0, 400, 800], { css: { filter: blur } }, pic(p)), pic(p, SIGN, CENTRE, { z: 2, css: through })], 90, 150);
   }
   finds('a clear box that lets touches through hides nothing', PIN, (p) => [card(p), p.el('div', FULL, { z: 2, css: through })]);
   finds('a hidden notice that lets touches through hides nothing', PIN, (p) => [card(p), p.el('div', FULL, { z: 2, css: { ...through, 'background-color': WHITE, opacity: '0' } })]);
 
-  // ---- a look costs nothing until the finger has rested, and never changes the page
+  // ---- the look is taken when the finger comes down: what a page shows under a resting finger comes too late to hide it
+  // How a hold ends: Maglev's own timer, the browser's long press, or the native side asking.
+  const ENDS = {
+    timer: (page) => { if (page.timer) page.timer(); return page.posts[0] || null; },
+    contextmenu: (page, x, y) => { page.listeners.contextmenu({ target: page.document.constructor.prototype.elementsFromPoint.call(page.document, x, y)[0], clientX: x, clientY: y, preventDefault() {} }); return page.posts[0] || null; },
+    native: (page) => JSON.parse(page.window.__maglevMediaHit() || 'null'),
+  };
+  const rests = (name, want, build, change) => {
+    for (const [how, end] of Object.entries(ENDS)) {
+      const found = {}, page = start(fakePage((p) => build(p, found)));
+      touch(page, 90, 150);
+      change(found);
+      const got = end(page, 90, 150);
+      const wanted = typeof want === 'string' ? want : want[how];
+      check(name + ', ' + how, got && got.src === wanted, got && got.src);
+    }
+  };
+  const HOVER = { 'a shade': { 'background-color': 'rgba(0, 0, 0, 0.5)' }, 'a dark shade': { 'background-color': 'rgba(0, 0, 0, 0.8)' }, words: {} };
+  for (const [what, css] of Object.entries(HOVER)) {
+    const over = (p, found) => (found.over = p.el('div', FULL, { z: 2, css: { ...css, opacity: '0' } }, ...(what === 'words' ? [p.text('View', [50, 140, 80, 20])] : [])));
+    const show = (found) => { found.over._css = { ...css, opacity: '1' }; };
+    rests('the picture, when ' + what + ' come over it in its link while the finger rests', PIN, (p, found) => [link(p, FULL, {}, pic(p), over(p, found))], show);
+    rests('the picture, when ' + what + ' come over it from beside the link while the finger rests', PIN, (p, found) => [card(p), over(p, found)], show);
+  }
+  rests('a carousel that moves on: the browser asks again and gets what is there then, as before', { timer: PIN, native: PIN, contextmenu: DOG },
+    (p, found) => [(found.a = pic(p)), (found.b = pic(p, DOG, [400, 0, 180, 300]))], (found) => { found.a._box = [-180, 0, 180, 300]; found.b._box = FULL; });
+  {
+    // A long press with no finger (a mouse) must not be answered with an earlier picture.
+    const mouse = start(fakePage((p) => [pic(p), p.el('p', [0, 400, 200, 20], {}, p.text('Words', [0, 400, 200, 20]))]));
+    let stopped = 0;
+    for (const y of [100, 405]) mouse.listeners.contextmenu({ target: mouse.document.constructor.prototype.elementsFromPoint.call(mouse.document, 100, y)[0], clientX: 100, clientY: y, preventDefault: () => stopped++ });
+    check('a long press on words after one on a picture: nothing', stopped === 1, stopped);
+  }
+  // On a phone the page may keep such a layer after the first touch, so the next hold starts with it.
+  finds('a shade over the picture in the same link', PIN, (p) => [link(p, FULL, {}, pic(p), p.el('div', FULL, { css: { 'background-color': 'rgba(0, 0, 0, 0.6)' } }))]);
+  finds('words over the picture in the same link', PIN, (p) => [link(p, FULL, {}, pic(p), p.el('div', FULL, {}, p.text('Ten easy dinners', [60, 90, 100, 20])))]);
+  none('a dialog over a picture that is in a link', (p) => [link(p, FULL, {}, pic(p)), p.el('div', [0, 0, 400, 800], { z: 5, css: { 'background-color': 'rgb(255, 255, 255)' } })]);
+  none('a hidden picture in the same link', (p) => [link(p, FULL, {}, pic(p, PIN, FULL, { css: { opacity: '0' } }), p.el('div', FULL, { css: { 'background-color': 'rgba(0, 0, 0, 0.6)' } }))]);
+
+  // ---- a touch that turns out to be a scroll or a tap holds nothing, and a look never changes the page
   const busy = (p) => [pic(p, DOG, WIDE, { css: BLUR }), pic(p, PIN, FULL, { z: 2, css: through }), p.el('div', FULL, { z: 3, css: through })];
   const calm = start(fakePage(busy));
   touch(calm, 100, 100);
   calm.looks = 0; // the test's own, to know what is touched
   calm.listeners.touchmove({ touches: [{ clientX: 100, clientY: 140 }] });
-  check('a scroll that starts on a picture: no look at the page, and nothing held', calm.looks === 0 && calm.boxes === 0 && !calm.timer && calm.window.__maglevMediaHit() === '', [calm.looks, calm.boxes]);
+  check('a scroll that starts on a picture: no further look at the page, and nothing held', calm.looks === 0 && !calm.timer && calm.window.__maglevMediaHit() === '', [calm.looks, calm.boxes]);
   touch(calm, 100, 100);
   calm.looks = 0;
   calm.listeners.touchend({});
-  check('a tap on a picture: no look at the page, and nothing held', calm.looks === 0 && calm.boxes === 0 && !calm.timer && calm.window.__maglevMediaHit() === '', [calm.looks, calm.boxes]);
+  check('a tap on a picture: no further look at the page, and nothing held', calm.looks === 0 && !calm.timer && calm.window.__maglevMediaHit() === '', [calm.looks, calm.boxes]);
   touch(calm, 100, 100);
   const rested = calm.timer;
   rested();
-  check('a finger that rests: looked at once, and told to the app', calm.posts.length === 1 && calm.posts[0].src === PIN, calm.posts);
+  check('a finger that rests: looked at once, and told to the app', calm.posts.length === 1 && calm.posts[0].src === DOG, calm.posts);
   const looked = calm.looks;
-  check('the native side then gets the same answer without a second look', JSON.parse(calm.window.__maglevMediaHit()).src === PIN && calm.looks === looked);
+  check('the native side then gets the same answer without a second look', JSON.parse(calm.window.__maglevMediaHit()).src === DOG && calm.looks === looked);
   let kept = 0;
   calm.listeners.contextmenu({ target: calm.body, clientX: 100, clientY: 100, preventDefault: () => kept++ });
   check('the browser\'s own long press gives it too', kept === 1);
@@ -277,14 +312,22 @@ function heldPictures(M, S) {
     const got = hold(start(old), 100, 100);
     check('a browser without one of the functions used still gives the picture held', got && got.url === PIN, got);
   }
-  // ---- a small sign in the middle of a thumbnail
-  finds('a play sign in the middle of a thumbnail: the thumbnail', PIN, (p) => [pic(p), pic(p, 'https://pins.test/play.png', [58, 118, 64, 64], { z: 2 }), link(p)], 90, 150);
+  {
+    const direct = start(fakePage((p) => [link(p, FULL, {}, pic(p))]));
+    touch(direct, 100, 100);
+    direct.looks -= 1; // the test's own
+    check('a picture held directly needs no look at what lies under the finger', direct.looks === 0 && direct.boxes === 0 && direct.timer, [direct.looks, direct.boxes]);
+  }
+  // ---- a small picture on a larger one: a play sign, a face and a logo look the same from here, so the topmost is given
+  finds('a play sign in the middle of a thumbnail, under a link', 'https://pins.test/play.png', (p) => [pic(p), pic(p, 'https://pins.test/play.png', [58, 118, 64, 64], { z: 2 }), link(p)], 90, 150);
   finds('a play sign with nothing larger under it is itself the picture', 'https://pins.test/play.png', (p) => [pic(p, 'https://pins.test/play.png', [58, 118, 64, 64])], 90, 150);
   const BANNER = [0, 0, 400, 300];
   finds('a face in the middle of a banner is what is held', DOG, (p) => [pic(p, PIN, BANNER), pic(p, DOG, [160, 110, 80, 80], { z: 2 })], 200, 150);
   finds('a small face with a link of its own in the middle of a banner', DOG, (p) => [link(p, BANNER, {}, pic(p, PIN, BANNER)), link(p, [170, 120, 60, 60], { z: 2 }, pic(p, DOG, [170, 120, 60, 60]))], 200, 150);
   finds('a tiny face at the edge of a banner', DOG, (p) => [pic(p, PIN, BANNER), pic(p, DOG, [10, 250, 40, 40], { z: 2 })], 30, 270);
-  finds('a tiny play sign in the middle of a thumbnail: the thumbnail', PIN, (p) => [link(p, FULL, {}, pic(p), pic(p, DOG, [74, 134, 32, 32], { z: 2 }))], 90, 150);
+  finds('a small face in the middle of a banner with no link', DOG, (p) => [pic(p, PIN, BANNER), pic(p, DOG, [172, 122, 56, 56], { z: 2 })], 200, 150);
+  finds('a logo in the middle of a cover, one link around both', DOG, (p) => [link(p, BANNER, {}, pic(p, PIN, BANNER), pic(p, DOG, [168, 118, 64, 64], { z: 2 }))], 200, 150);
+  finds('a tiny play sign held directly', DOG, (p) => [link(p, FULL, {}, pic(p), pic(p, DOG, [74, 134, 32, 32], { z: 2 }))], 90, 150);
   finds('an album cover on its blurred copy', PIN, (p) => [pic(p, DOG, BANNER, { css: BLUR }), pic(p, PIN, [160, 110, 80, 80], { z: 2 })], 200, 150);
   finds('a small picture on the edge of a large one is what is held', DOG, (p) => [pic(p, PIN, [0, 0, 400, 300]), pic(p, DOG, [10, 250, 64, 64], { z: 2 })], 40, 280);
 
