@@ -296,6 +296,26 @@ internal class PasswordDesk(
         return SignIn(opened.entry.username, opened.password, opened.entry, Account(site, realm, "").realm == entry.realm)
     }
 
+    /** The saved names a download can use: the very address and area that asked, without the `www.` a page may leave out. */
+    suspend fun namesForDownload(asking: String?, realm: String?): List<Map<String, Any?>> {
+        val site = PasswordSite.of(asking)
+        if (site == null || inCharge() != InCharge.MAGLEV) return emptyList()
+        return withContext(io) {
+            vault.forSite(site).filter { it.savedExactlyFor(site, realm) && !it.lost }.sortedBy { it.username }
+                .map { mapOf("id" to it.id, "username" to it.username) }
+        }
+    }
+
+    /** [openForSignIn] for a download, which nobody watches being sent: no other area and no `www.` twin. */
+    suspend fun openForDownload(entryId: String, asking: String, realm: String?): SignIn {
+        val site = PasswordSite.of(asking) ?: fail(PwCode.NOT_SECURE)
+        val entry = withContext(io) { vault.entry(entryId) }
+        if (!entry.savedExactlyFor(site, realm)) fail(PwCode.OTHER_ADDRESS, mapOf("savedFor" to entry.origin, "fillOn" to site))
+        return openForSignIn(entryId, asking, realm)
+    }
+
+    private fun Entry.savedExactlyFor(site: String, asked: String?) = origin == site && realm == Account(site, asked, "").realm
+
     /** The site let the person in. Only a yes for the entry's own area ends the wait of its previous passwords. */
     suspend fun signInWorked(signIn: SignIn) {
         quietly { vault.worked(signIn.entry.id, signIn.entry.rev, sure = signIn.sameArea) }

@@ -628,6 +628,8 @@ These are view calls. The event `onHttpAuth` is [above](#browser-filter-lists).
 
 **Downloads** use no JS call of their own here. Kotlin has `PasswordDesk.openForSignIn(entryId, asking, realm)`, the one a small box uses too: `asking` is the address that answered 401. It gives the password only when that address is the saved one, on https. Once the site took it, `signInWorked` says so. The caller sends it to that address only, once, and keeps nothing with the download.
 
+A download uses the stricter `namesForDownload(asking, realm)` and `openForDownload(entryId, asking, realm)`: only an entry saved for that very address and area, not its `www.` twin, another area, or an entry without one.
+
 Rust has two exports for it, both only for a file download that waits with `AUTH_REQUIRED` and `httpStatus` 401 (not a stream or a share link):
 
 | Export | Returns and rules |
