@@ -2403,7 +2403,7 @@ def files_that_come_later(run):
     # Once the message is gone, the same button says how many are new.
     show_and_check(run, re.compile('^Show( 2 new)?$'), re.compile(r'^lane-m-l-late-\d\.png, New'), 'm-later-filter-tint', 'hidden by a filter')
     if p.api >= 29:
-        run.check(p.offered('Filters cleared to show the new file.', 10), 'later: the list says that it cleared the filter')
+        run.check(p.offered('Filters cleared to show the new files.', 10), 'later: the list says that it cleared the filter')
     run.check(p.offered(re.compile(r'\b8 found on this page'), 10), 'later: the filter is off')
 
     p.tap(SCAN_AGAIN)
@@ -2464,13 +2464,15 @@ def five_hundred_files(run):
     reached = asked()
     for f in files:
         f.wait = 0
-    kept = [r['name'] for r in p.records().values() if str(r.get('name')).startswith('lane-m-b-')]
+    # By link: Maglev saves a file as soon as it is added, and its name only once the server has answered.
+    links = {r.get('url') for r in p.records().values()}
+    kept = [f.name for f in files if s.url(f) in links]
     run.check(0 < len(kept) < 500, 'closed app: it was closed in the middle of the batch', '%d files in Transfers, %d looked at' % (len(kept), reached))
 
     p.launch()
     left = add_the_missing(run)
-    # What is left is written down after every tenth file, and three files are on their way at a time.
-    run.check(500 <= left + len(kept) <= 515, 'closed app: the message counts every file that is missing', '%d missing, %d in Transfers' % (left, len(kept)))
+    # Maglev looks every noted file up in its own list before it asks, so the two add up exactly.
+    run.check(left + len(kept) == 500, 'closed app: the message counts every file that is missing', '%d missing, %d in Transfers' % (left, len(kept)))
     if p.offered(re.compile('added to the queue'), 300):
         picture(run, 'm-500-result', 'the message after the missing files were added', settle=0)
     else:
