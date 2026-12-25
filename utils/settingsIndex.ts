@@ -2039,6 +2039,8 @@ const ALL_SETTINGS: SettingEntry[] = [
       "robot",
       "passes",
       "clear site checks",
+      "refuses",
+      "source still refuses maglev",
     ],
     "What sources to show",
   ),

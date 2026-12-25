@@ -6,7 +6,7 @@ import { clearCookies, getCookies, useWebViewAvailable } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
 import { Button, ButtonPair, Sheet } from '../ui';
-import { noWebView } from '../../constants/copy';
+import { noWebView, refusedSourceCopy, sourceCheckCopy } from '../../constants/copy';
 import { clearanceValue, hostOf, isCheckPageTitle, solveVerdict } from '../../utils/search/challenge';
 import { setClearance } from '../../utils/search/clearance';
 
@@ -14,9 +14,11 @@ import { setClearance } from '../../utils/search/clearance';
 const SOLVE_TIMEOUT_MS = 60_000;
 
 // Reports the WebView's own User-Agent. Cloudflare ties cf_clearance to it, so every later request to the host reuses it.
-// It also reports the page title and whether Cloudflare's check box is on screen, so a finished check is told from a running one.
+// It also reports the page title and whether a check is on screen, so a finished check is told from a running one.
+// Cloudflare translates the title, so a check page is also known by the settings it puts in window._cf_chl_opt, in any
+// language. Their cType is the kind of check: a normal page has none, also with Cloudflare's passive script on it.
 const READ_PAGE =
-  'try{window.ReactNativeWebView.postMessage(JSON.stringify({ua:navigator.userAgent,title:document.title||"",box:!!document.querySelector("#challenge-running,#challenge-stage,.cf-turnstile")}))}catch(e){}true;';
+  'try{window.ReactNativeWebView.postMessage(JSON.stringify({ua:navigator.userAgent,title:document.title||"",box:!!(document.querySelector("#challenge-running,#challenge-stage,.cf-turnstile")||window._cf_chl_opt&&window._cf_chl_opt.cType)}))}catch(e){}true;';
 
 const log = (msg: string) => {
   if (__DEV__) console.log(`[check] ${msg}`);
@@ -27,6 +29,8 @@ const log = (msg: string) => {
  * nothing here scripts or clicks it. On every page finish the cookie jar is read for the host. A cf_clearance the jar
  * already held when the sheet opened is the one Cloudflare just refused, so the sheet removes it first and closes only
  * on a different one, once the page is no longer the check page. Then it stores {host, userAgent, at} and calls onSolved.
+ * Some sites ask only Maglev's own request for a check. Their web page has none, so no clearance ever comes: when the
+ * time is up on such a page, the sheet offers the site in the browser.
  */
 export function CloudflareSolverSheet({
   visible,
@@ -34,6 +38,7 @@ export function CloudflareSolverSheet({
   solverUrl,
   onClose,
   onSolved,
+  onOpenSite,
   returnFocusRef,
 }: {
   visible: boolean;
@@ -42,6 +47,8 @@ export function CloudflareSolverSheet({
   onClose: () => void;
   /** Called after the clearance is stored: re-run that provider's search once. */
   onSolved: () => void;
+  /** Close the check and open its page in the browser. */
+  onOpenSite: () => void;
   /**
    * Where TalkBack focus goes once the check is gone, read at that moment: the screen's control for it, or what it falls
    * back to when that control left (a Fix line gone once every source passed). Without it, the control pressed to open it.
@@ -52,6 +59,8 @@ export function CloudflareSolverSheet({
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [timedOut, setTimedOut] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  /** True once the page has loaded and shows no check. */
+  const [noCheck, setNoCheck] = useState(false);
   const ua = useRef<string | null>(null);
   const active = useRef<object | null>(null);
   const lastUrl = useRef(solverUrl);
@@ -68,6 +77,12 @@ export function CloudflareSolverSheet({
     active.current = null;
     onClose();
   }, [onClose, session]);
+
+  const openSite = () => {
+    if (active.current !== session) return;
+    active.current = null;
+    onOpenSite();
+  };
 
   const retry = () => {
     if (active.current !== session) return;
@@ -103,6 +118,7 @@ export function CloudflareSolverSheet({
     onCheckPage.current = null;
     lastUrl.current = solverUrl;
     setTimedOut(false);
+    setNoCheck(false);
     setReady(null);
     let alive = true;
     const current = () => alive && active.current === session;
@@ -142,6 +158,7 @@ export function CloudflareSolverSheet({
         if (typeof m?.ua === 'string' && m.ua) {
           ua.current = m.ua;
           onCheckPage.current = Boolean(m.box) || isCheckPageTitle(String(m.title ?? ''));
+          setNoCheck(!onCheckPage.current);
           void check(lastUrl.current);
         }
       } catch {
@@ -151,6 +168,7 @@ export function CloudflareSolverSheet({
     [check, session],
   );
 
+  const stuck = timedOut && hasWebView;
   return (
     <Sheet
       variant="full"
@@ -162,10 +180,15 @@ export function CloudflareSolverSheet({
       testID="cloudflare-solver-sheet"
       footer={
         <View style={styles.foot}>
-          {timedOut && hasWebView ? <Text style={styles.error}>Didn't finish. Try again or close.</Text> : null}
-          {timedOut && hasWebView ? (
+          {stuck ? <Text style={styles.error}>{noCheck ? sourceCheckCopy.noCheck(providerName) : "Didn't finish. Try again or close."}</Text> : null}
+          {stuck && noCheck ? <Button label="Try again" variant="secondary" fullWidth onPress={retry} /> : null}
+          {stuck ? (
             <ButtonPair>
-              <Button label="Try again" variant="secondary" onPress={retry} />
+              {noCheck ? (
+                <Button label={refusedSourceCopy.open(providerName)} fullWidth onPress={openSite} />
+              ) : (
+                <Button label="Try again" variant="secondary" onPress={retry} />
+              )}
               <Button label="Close" variant="secondary" onPress={close} />
             </ButtonPair>
           ) : (

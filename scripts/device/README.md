@@ -110,10 +110,10 @@ frames".
 
 | Do this | Expect |
 |---|---|
-| Open every page | `BLOCKING ON` on each, and no `REACHED` line |
+| Open every page | `BLOCKING ON` on each, and no `REACHED` line but `/from-blank`, `/from-written` and `/from-query`: nothing checks the sockets of blank frames the start script doesn't reach |
 | Look at `addresses` on **Frames the page writes itself** | One line for each frame that loaded. `data`, `longData` and `blob` may be missing: Maglev refuses such addresses in a frame |
 | On that page, read `boxed` and `nested` | The sandboxed frame hides the ads of every site too, and the frame inside the other site has `friend`, never `site` |
-| On that page, read `written` and `still` | `written` was filled with `document.open()` and `write()`, and has everything `blank` has. Without `generic` the hider still watches the document that is gone. `still` may run no script: `site` and `generic`, both from the isolated world |
+| On that page, read `written` and `still` | `written` was filled with `document.open()` and `write()`, and has everything `blank` has. Without `generic` the hider still watches the document that is gone. `still` may run no script: `site` and `generic`, both from the isolated world of the page around it |
 | Open **Many blank frames** and wait 20 seconds | `BLOCKING ON`. A number at `left` counts the frames whose ad stayed because the tab had used its 120 questions |
 | Open **Storage rules on a plain page** | `BLOCKING ON`. `kept` is `null` when the rule ran a second time, after the page's own script |
 | Open **Scriptlets on a strict page** | `free` is `null`: a list may not write that value |
@@ -125,7 +125,7 @@ frames".
 | Tap **Reload without blocking**, then switch **Private browsing** on. Then the other way round | `BLOCKING ON` both times |
 | Tap **Reload without blocking** on **Service worker** in a private tab, then open that page in a normal tab | `BLOCKING ON` in the normal tab. The same with the two tabs swapped |
 | Open **Service worker** in a normal tab, open a private tab, and close the normal one within 20 seconds | No `REACHED` line: the worker, which asks once a second, is still checked |
-| In a private tab: `adb logcat -c`, open **Scripts, XHR and frames**, then `adb logcat -d --pid=$(adb shell pidof $app) \| grep -E 'fixture-\|ads\.test'` | Nothing. In a normal tab there are `MaglevBlocked` lines with `list=maglev-fixes` |
+| In a private tab: `adb logcat -c`, open **Scripts, XHR and frames**, then `adb logcat -d --pid=$(adb shell pidof $app) \| grep -E 'fixture-\|ads\.test'` | Nothing. In a normal tab there are `MaglevBlocked` lines with `list=maglev-fixes` and one `page error: fixture-console`, and no line has `fixture-secret` or `CONSOLE` |
 
 To time what a blank frame costs, print the rules with `--rules --heavy` in the setup above: 3000 hiding rules and 30
 scriptlets more for `shop.test`. Open `http://shop.test:18893/many?n=30`, attach `chrome://inspect` to the page, set

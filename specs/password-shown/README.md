@@ -63,4 +63,4 @@ stateDiagram-v2
 - Screenshots and the picture Android keeps for the recent apps. `PasswordBoxView.kt` marks the window of a readable password as secure, the dialog's or the main one, in the same step that shows it.
 - Android 10 and older, where the unlock is a screen of the phone: Maglev is in the background then, and `backInFront` waits for that to end too.
 - The two seconds. The model says that a person who never left always makes them. A phone so slow that it doesn't leaves the dots, and the next tap asks again.
-- What was typed. When Maglev goes to the background, the boxes are emptied as well (`HttpAuthDialog.tsx`, `passwords-entry.tsx`).
+- What was typed. When Maglev goes to the background, the boxes are emptied as well (`HttpAuthDialog.tsx`, `passwords-entry.tsx`). When only the window loses the focus, the Edit box loses what is left of the saved password, and a password of its own stays.

@@ -57,6 +57,25 @@ class PageStateTest {
         assertEquals(PageState(privatePage = true), exempt.privateChanged(true).newWebView())
     }
 
+    // A new tab's page asks for its scripts and frames before its start reaches the view.
+    @Test fun untilAPageIsInTheViewTheOneBeingLoadedCounts() {
+        val early = PageState().whileLoading("shop.example", "http://shop.example/a")
+        assertEquals("shop.example", early.host)
+        assertEquals("http://shop.example/a", early.docUrl)
+        assertEquals("http", early.scheme)
+        assertTrue(PageState(privatePage = true).whileLoading("shop.example", "https://shop.example/a").privatePage)
+        // The reload after a crash: the visit goes on, and only on its own site.
+        val blank = exempt.newWebView()
+        assertEquals("shop.example", blank.whileLoading("www.shop.example", "https://www.shop.example/a").exemptSite)
+        assertNull(blank.whileLoading("other.example", "https://other.example/").exemptSite)
+    }
+
+    @Test fun aPageInTheViewCountsUntilTheNextOneStarts() {
+        assertEquals(exempt, exempt.whileLoading("other.example", "https://other.example/"))
+        val opaque = PageState().starts(null, "about:blank", privateTab = false)
+        assertEquals(opaque, opaque.whileLoading("other.example", "https://other.example/"))
+    }
+
     @Test fun aForgottenPageIsNoVisit() {
         assertEquals(PageState(), exempt.forgotten())
         assertEquals(PageState(privatePage = true), exempt.privateChanged(true).forgotten())

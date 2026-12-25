@@ -36,6 +36,8 @@ export function SavedSignIn({ from, onPick, onNames, linksTaken }: {
   const shown = useRef(true);
   const busy = useRef(false);
   const askAgain = useRef(() => {});
+  const askNow = useRef(() => {});
+  const links = useRef(linksTaken);
   const left = useRef(false);
 
   useEffect(() => {
@@ -66,6 +68,7 @@ export function SavedSignIn({ from, onPick, onNames, linksTaken }: {
       else if (missed) void load();
     };
     askAgain.current = change;
+    askNow.current = () => void load();
     setNames([]);
     setLine(null);
     void load();
@@ -87,13 +90,20 @@ export function SavedSignIn({ from, onPick, onNames, linksTaken }: {
     return () => {
       turn = -1;
       askAgain.current = () => {};
+      askNow.current = () => {};
       off();
       front.remove();
       offNetwork();
       offRules();
     };
   }, [from]);
-  useEffect(() => setLine(null), [linksTaken]);
+  useEffect(() => {
+    if (links.current === linksTaken) return;
+    links.current = linksTaken;
+    setLine(null);
+    // The site can answer the new link in another way, with a sign-in that it didn't name before. Names that are here stay.
+    if (!names.length) askNow.current();
+  }, [linksTaken, names.length]);
   // Back from another screen, Settings for one. The first time in front is the question above.
   useFocusEffect(
     useCallback(() => {

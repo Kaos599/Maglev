@@ -87,6 +87,8 @@ export interface SourceStatus {
   count: number;
   ms: number;
   message?: string;
+  /** For a check or a refusal: the page of the source that answered with it. */
+  checkPage?: string;
 }
 
 export interface MergedResult extends SearchResult {
