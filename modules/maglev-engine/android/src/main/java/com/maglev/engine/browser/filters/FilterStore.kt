@@ -65,21 +65,14 @@ object FilterStore {
      * one Android cut off counts too, and a slow phone can't download and compile the same list at every start.
      */
     private const val LIST_TRIES = 2
-    /** A list may add or remove at most this share of its rules in one update (more as its copy ages)... */
-    private const val CHANGE_CAP = 0.05
-    /** Fast-tier hotfix lists may add or remove at least this many rules even when that exceeds [CHANGE_CAP]. */
-    private const val QUICK_FIX_MIN_DELTA = 40
-
     /** The share of unreadable lines a catalog list's first download may have. */
     private const val FIRST_CATALOG_UNREADABLE = 0.25
-    /** ...unless its own host has served such a change for this long. */
+    /** A change over the cap ([ListChange]) is accepted once the list's own host has served such a change for this long. */
     private const val CAP_GRACE_MS = 3 * 24 * 60 * 60 * 1000L
     private const val DAY_MS = 24 * 60 * 60 * 1000L
 
     /** The longest [deferredUpdate] waits for a first page; with no browser page by then it goes on. */
     private const val FIRST_PAGE_WAIT_MS = 60_000L
-    /** The cap grows by this much for every day the copy in use is old. */
-    private const val AGE_CAP_PER_DAY = 0.01
     private const val TAG = "MaglevFilters"
     private const val PREFS = "maglev_filters"
     private const val RESOURCES_ASSET = "filter-resources.json"
@@ -1401,26 +1394,18 @@ object FilterStore {
             Log.w(TAG, "${list.id}: refused, ${"%.1f".format(share * 100)}% unreadable lines")
             return Checked.Refused
         }
-        if (old != null && !list.fastRefresh && rules * 2 < old.rules) {
-            Log.w(TAG, "${list.id}: refused, $rules rules is under half of the ${old.rules} in use")
-            return Checked.Refused
-        }
         val prefs = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val now = System.currentTimeMillis()
-        // A text from the APK is as old as the build, and lists change every day: its first update is whatever the
-        // list became since, so the cap doesn't apply to it. For a downloaded copy the cap grows with its age, a point
-        // a day, so a phone that was off for a month isn't held up by a month of ordinary edits. Fast-tier hotfix lists
-        // are small and churn quickly, so they allow an absolute delta of QUICK_FIX_MIN_DELTA rules on top of the cap.
+        // The cap grows with the copy's age, a point a day, so a phone that was off for a month isn't held up by a month
+        // of ordinary edits.
         val ageDays = old?.updatedAt?.let { ((now - it) / DAY_MS).coerceAtLeast(0) } ?: 0L
-        val cap = CHANGE_CAP + AGE_CAP_PER_DAY * ageDays
-        val delta = added + removed
-        val overCap = if (list.fastRefresh && old != null) {
-            delta > QUICK_FIX_MIN_DELTA && delta.toDouble() / old.rules > cap
-        } else {
-            old != null && delta.toDouble() / old.rules > cap
+        val verdict = ListChange.judge(list.fastRefresh, rules, added, removed, old?.let { ListChange.Copy(it.rules, it.apk, ageDays) })
+        if (verdict == ListChange.Verdict.REFUSED) {
+            Log.w(TAG, "${list.id}: refused, $rules rules is under half of the ${old?.rules} in use")
+            return Checked.Refused
         }
-        if (old != null && !old.apk && old.rules > 0 && overCap) {
-            Log.w(TAG, "${list.id}: ${added} rules added and ${removed} removed, over the change cap of ${"%.0f".format(cap * 100)}%")
+        if (verdict == ListChange.Verdict.OVER_CAP) {
+            Log.w(TAG, "${list.id}: ${added} rules added and ${removed} removed, over the change cap of ${"%.0f".format(ListChange.cap(ageDays) * 100)}%")
             logDiffSample(list.id, file, oldFile)
             // A copy from jsDelivr's pinned commit is only a fallback for the list's own host, so it never passes the cap
             // alone; for a catalog list it IS the route (pinnedFirst), and waits out the same three days as any other.

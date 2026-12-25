@@ -1,0 +1,40 @@
+package com.maglev.engine.browser.filters
+
+/**
+ * What a downloaded text means next to the copy in use, from its rule counts alone. FilterStore's checks ask this after
+ * the text passed its shape checks, so the numbers can be tested without a phone.
+ */
+internal object ListChange {
+    /** A list may add or remove at most this share of its rules in one update (more as its copy ages). */
+    const val CAP = 0.05
+    /** The cap grows by this much for every day the copy in use is old. */
+    const val AGE_CAP_PER_DAY = 0.01
+    /** Fast-tier hotfix lists may add or remove at least this many rules even when that exceeds [CAP]. */
+    const val QUICK_FIX_MIN_DELTA = 40
+
+    enum class Verdict {
+        /** Small enough a change: the text is used. */
+        FITS,
+        /** A bigger change than the copy's age explains: held back. */
+        OVER_CAP,
+        /** Cut short: refused. */
+        REFUSED,
+    }
+
+    /** The copy in use. [fromApk]: it came with the APK, so it is as old as the build. */
+    class Copy(val rules: Int, val fromApk: Boolean, val ageDays: Long)
+
+    fun cap(ageDays: Long): Double = CAP + AGE_CAP_PER_DAY * ageDays
+
+    /** [added] and [removed] compare the new text's [rules] with the copy in use. [fast]: see [FilterList.fastRefresh]. */
+    fun judge(fast: Boolean, rules: Int, added: Int, removed: Int, old: Copy?): Verdict {
+        if (old == null) return Verdict.FITS
+        if (!fast && rules * 2 < old.rules) return Verdict.REFUSED
+        // A text from the APK is as old as the build, and lists change every day: its first update is whatever the
+        // list became since, so the cap doesn't apply to it.
+        if (old.fromApk || old.rules <= 0) return Verdict.FITS
+        val delta = added + removed
+        if (fast && delta <= QUICK_FIX_MIN_DELTA) return Verdict.FITS
+        return if (delta.toDouble() / old.rules > cap(old.ageDays)) Verdict.OVER_CAP else Verdict.FITS
+    }
+}
