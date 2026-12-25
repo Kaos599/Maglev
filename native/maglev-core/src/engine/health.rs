@@ -413,6 +413,9 @@ impl MaglevEngine {
                 "That isn't a known health state",
             ));
         }
+        if tag.is_empty() && self.must_go_back_first(&id) {
+            return Err(EngineError::internal("This torrent is changing. Try again in a moment."));
+        }
         // Recheck removes and replaces the handle under the tick lock. Look it up only
         // after that handoff, and keep the lock through any disk-error restart so a tick
         // cannot restore the old error. Lock order is tick, admission, then metadata.

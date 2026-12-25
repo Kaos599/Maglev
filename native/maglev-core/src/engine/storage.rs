@@ -28,6 +28,10 @@ impl MaglevEngine {
             }
         };
         self.reject_if_moving(&id)?;
+        if super::move_on::has_note(&self.session_dir, &id) {
+            self.settle_move_ons();
+            return Err(EngineError::new(ErrorCode::Unsupported, "This torrent is moving. Wait for the move to finish."));
+        }
         let state = {
             let stats = h.stats();
             let m = self

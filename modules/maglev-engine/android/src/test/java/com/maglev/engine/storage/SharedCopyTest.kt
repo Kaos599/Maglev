@@ -16,6 +16,16 @@ class SharedCopyTest {
     private fun record(id: String, tree: String?, files: String) =
         mapOf("copied_files:$id" to files) + (if (tree == null) emptyMap() else mapOf("copied_files_tree:$id" to tree))
 
+    @Test fun aSavedFolderHoldsEveryFileUnderItsOwnName() {
+        val rels = listOf("a.mkv", "subs/a.srt")
+        assertEquals("Films", StorageManager.savedFolder(rels, mapOf("a.mkv" to "Films/a.mkv", "subs/a.srt" to "Films/subs/a.srt")))
+        assertEquals("", StorageManager.savedFolder(rels, mapOf("a.mkv" to "a.mkv", "subs/a.srt" to "subs/a.srt")))
+        assertEquals("one took a free name", null, StorageManager.savedFolder(rels, mapOf("a.mkv" to "Films/a (1).mkv", "subs/a.srt" to "Films/subs/a.srt")))
+        assertEquals("in two folders", null, StorageManager.savedFolder(rels, mapOf("a.mkv" to "Films/a.mkv", "subs/a.srt" to "Other/subs/a.srt")))
+        assertEquals("one was never recorded", null, StorageManager.savedFolder(rels, mapOf("a.mkv" to "Films/a.mkv")))
+        assertEquals("a longer name is another file", null, StorageManager.savedFolder(listOf("a.mkv"), mapOf("a.mkv" to "Films/ba.mkv")))
+    }
+
     @Test fun findsTheOtherTorrentThatUsesTheFile() {
         val saved = record("first", card, """{"a.mkv":"a.mkv","b.mkv":"b.mkv"}""") + record("second", card, """{"pack/a.mkv":"a.mkv"}""")
         val users = users(saved, card, "a.mkv", "b.mkv")

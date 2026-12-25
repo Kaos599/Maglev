@@ -2,7 +2,7 @@
 
 On Android 11 and later an app can write by path only inside Download and Documents. Any other picked folder is staged: the download goes to Maglev's own folder and is copied at the end, so it needs twice the space. With access to all files, Maglev writes straight into the picked folder.
 
-A torrent staged before the access was given moves on once its saved copy is complete: Maglev is to read every piece of the saved file back, point the torrent at it, and only then free the first copy. That part is not built yet.
+A torrent staged before the access was given moves on once its saved copy is complete: Maglev reads every piece of the saved file back, points the torrent at it, and only then frees the first copy.
 
 The model follows one download from the add on, while the person gives or takes the access, edits or deletes the saved file, a card is pulled out, or Android ends Maglev.
 
@@ -56,9 +56,11 @@ stateDiagram-v2
 | `Start`, for a link | `folder_closed` in `http_dl/driver.rs`, asked before the part file is opened or judged. The link is then paused for storage with `ALL_FILES_ACCESS_OFF`. |
 | `Release` | A torrent: `StorageHealthDriver.recheckMounts`, then `set_health` in `engine/health.rs`, which keeps the hold while the folder is closed. A link: the engine's pass in `http_dl/driver/govern.rs`. |
 | `Eject`, `Insert` | `StorageHealthDriver.onMedia`. |
-| `Read`, `Record`, `MoveOn`, `Free`, `Back`, and `Start` for a note | Not built. A staged torrent keeps its first copy as before, until it stops sharing. |
+| `Read` | `moveOnStaged` in `EngineHost.kt` picks one torrent at a time, `check_saved` in `engine/move_on.rs` reads. |
+| `Record`, `MoveOn`, `Free`, `Back` | `share_from_saved` in `engine/move_on.rs`. What a stop left is finished by `settle_move_ons`. |
+| `Start`, for a note | `recover` in `engine/move_on.rs`, before any file is opened. |
 | `Touch` | A file manager or another app. |
 
 Android ends Maglev when the access goes, so the model has no refusal while a download runs. The code treats one the same way as a start: the download is held (`Event::AccessOff` for a link, `hold_for_access` for a torrent).
 
-The model treats the last look at the saved file and the delete of the first copy as one step. It leaves out free space, the files of a torrent one by one, cloud folders (always staged) and the time a copy takes. A third way of saving, through file handles for people without the access, would be another value of `mode` chosen in `Add`.
+The model treats the last look at the saved file and the delete of the first copy as one step. The code looks at each file right before it deletes that file's first copy, and stops at the first one that changed. It leaves out free space, the files of a torrent one by one, cloud folders (always staged) and the time a copy takes. A third way of saving, through file handles for people without the access, would be another value of `mode` chosen in `Add`.

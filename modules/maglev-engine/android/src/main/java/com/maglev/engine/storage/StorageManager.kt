@@ -419,6 +419,19 @@ object StorageManager {
     /** Capture both the tree and the exact names before removal clears the receipts. */
     data class CopyLocation(val tree: String?, val name: (String) -> String?)
 
+    /**
+     * The folder below the picked one that holds every file of [rels] under the torrent's own names, "" for the picked
+     * folder itself. Null when a file has another name there or none is recorded: a torrent can't be pointed at that.
+     */
+    internal fun savedFolder(rels: List<String>, written: Map<String, String>): String? {
+        val folders = HashSet<String>()
+        for (rel in rels) {
+            val path = written[rel] ?: return null
+            folders += if (path == rel) "" else if (path.endsWith("/$rel")) path.removeSuffix("/$rel") else return null
+        }
+        return folders.singleOrNull()
+    }
+
     fun copyNames(context: Context, id: String, outputFolder: String): CopyLocation {
         val tree = deliveryTree(context, id, outputFolder)
         val written = tree?.let { copiedFilesIn(context, id, it) }
