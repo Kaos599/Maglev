@@ -27,6 +27,9 @@ async function main() {
     ['FILES_MISSING', none, { message: 'Some files are missing.', primary: 'filesMissing' }],
     ['storage_unavailable', { pausedBy: 'storage_unavailable' }, { message: "The SD card isn't there.", primary: 'none', secondary: 'move' }],
     ['storage_full', { pausedBy: 'storage_full' }, { message: 'Storage full.', primary: 'freeSpace', secondary: 'move' }],
+    ['ALL_FILES_ACCESS_OFF', none, { message: 'Maglev needs access to all files', primary: 'allFiles' }],
+    // The engine sends the code beside the pause reason a missing card has too, and there is no card to put back.
+    ['ALL_FILES_ACCESS_OFF', { pausedBy: 'storage_unavailable' }, { message: 'Maglev needs access to all files', primary: 'allFiles' }],
     ['NETWORK', none, { message: "Can't reach anyone right now.", primary: 'retry' }],
     ['TRACKER', none, { message: "Can't reach anyone right now.", primary: 'retry' }],
     ['INTERNAL', none, { message: 'Something went wrong.', primary: 'retry', secondary: 'recheck' }],

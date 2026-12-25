@@ -2,10 +2,10 @@ import type { DebridJob, DownloadSnapshot, TorrentTelemetry } from 'maglev-engin
 import type { SortKey, TransferSort } from '../../utils/prefs/transfers';
 import { formatBytes, formatCompactAmount, formatSpeed } from '../../constants/format.ts';
 import { resolvingLine } from '../detail/fileHealthMachine.ts';
-import { displayHold, reasonFor, wifiOverrideAllowed, type BlockContext } from '../../utils/blocks/reasons.ts';
+import { displayHold, reasonFor, waitsForAccess, wifiOverrideAllowed, type BlockContext } from '../../utils/blocks/reasons.ts';
 import { CARD_FULL_LEAD, COPY_FAILED_LEAD, COPY_TOO_BIG_LEAD, downloadProgress } from '../../utils/downloadCopy.ts';
 import { doneLead } from '../../utils/stats/format.ts';
-import { existingFilesCopy, filesMissingCopy, queueCopy, sortByTypeCopy } from '../../constants/copy.ts';
+import { allFilesAccessCopy, existingFilesCopy, filesMissingCopy, queueCopy, sortByTypeCopy } from '../../constants/copy.ts';
 import { QUIET_MS } from './flowClock.ts';
 import { actionsFor } from '../detail/errorActions.ts';
 import { ERROR_ACTION_KIND, debridActionLabel, debridDetailCopy, debridErrorCopy, debridRowCopy, type DebridRowActionKind } from '../../utils/debridCopy.ts';
@@ -60,6 +60,11 @@ function missingAfterFinish(
  */
 export function seedStopDone(t: { pausedBy?: string | null; finished?: boolean }): boolean {
   return t.pausedBy === 'seed_limit' && t.finished !== false;
+}
+
+/** Waits for Android's access to all files. One that is done, or has no file ticked, waits for nothing. */
+export function heldForAccess(t: Pick<TorrentTelemetry, 'state'> & { error?: { code: string } | null; pausedBy?: string | null; finished?: boolean; allSkipped?: boolean }): boolean {
+  return waitsForAccess(t) && (t.state === 'PAUSED' || t.state === 'ERROR') && !t.allSkipped && !seedStopDone(t);
 }
 
 /** The reason key for a pause: a `seed_limit` stop with files to download again has its own. */
@@ -379,6 +384,8 @@ export function torrentStatus(t: StatusRow, etaLabel: string, ctx: BlockContext 
     return line(lead, 'danger', null, total, 'size');
   }
   if (t.copyPending) return line('Finishing', 'muted', null, total, 'size');
+  // A finished torrent never reads 99%, here too.
+  if (heldForAccess(t)) return isFinished(t) ? line(allFilesAccessCopy.held, 'muted', null, total, 'size') : held(allFilesAccessCopy.held, 'muted');
   switch (t.state) {
     case 'DOWNLOADING': {
       // Torrents never carry `offline`: the engine's block list is how a stalled torrent says why.
@@ -486,7 +493,7 @@ export function resumeAnywayLabel(pausedBy: string | null | undefined): string {
 /** Holds with no Resume: the rule would pause the torrent again at once. */
 const GOVERNANCE_HOLDS: ReadonlySet<string> = new Set(['wifi_only', 'vpn_required', 'network_unvalidated', 'seed_metered']);
 
-export type TorrentCardActionKind = 'pause' | 'resume' | 'keepTrying' | 'open' | 'resumeAnyway' | 'freeSpace' | 'setting' | 'choose' | 'cancelCheck';
+export type TorrentCardActionKind = 'pause' | 'resume' | 'keepTrying' | 'open' | 'resumeAnyway' | 'freeSpace' | 'allFiles' | 'setting' | 'choose' | 'cancelCheck';
 export interface TorrentCardAction {
   icon: 'pause' | 'play' | 'retry' | 'external' | 'speed-limit' | 'trash' | 'settings' | 'folder' | 'close' | 'checkbox-empty';
   label: string;
@@ -517,7 +524,7 @@ export function torrentCardAction(t: CardActionInput, ctx: BlockContext = {}, ha
 }
 
 type CardActionInput = Pick<TorrentTelemetry, 'state' | 'pausedBy'> &
-  Partial<Pick<TorrentTelemetry, 'health' | 'takingOver' | 'allSkipped' | 'missingFiles' | 'finished' | 'downloadedBytes' | 'includedBytes' | 'totalSizeBytes' | 'copyFailed'>>;
+  Partial<Pick<TorrentTelemetry, 'health' | 'error' | 'takingOver' | 'allSkipped' | 'missingFiles' | 'finished' | 'downloadedBytes' | 'includedBytes' | 'totalSizeBytes' | 'copyFailed'>>;
 
 function stateCardAction(t: CardActionInput, ctx: BlockContext): TorrentCardAction | null {
   // Deleted files win over every state that reads as finished: the button opens the page, whose dialog offers to
@@ -525,6 +532,8 @@ function stateCardAction(t: CardActionInput, ctx: BlockContext): TorrentCardActi
   if (missingAfterFinish(t)) {
     return { icon: 'folder', label: filesMissingCopy.action, kind: 'choose' };
   }
+  // Resume would only be refused: the switch is on a page of Android.
+  if (heldForAccess(t)) return { icon: 'settings', label: allFilesAccessCopy.open, kind: 'allFiles' };
   switch (t.state) {
     // Another app's files being taken over: Cancel drops the copy in flight and leaves their files as they were.
     case 'CHECKING':

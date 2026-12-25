@@ -981,6 +981,21 @@ async function main() {
     const e1 = parse(await call(runner, 'explain_error', resolveArgs(runner, 'explain_error', { transfer_id: 't1' })));
     check('explain_error: a healthy download says nothing is wrong', e1.data.cause === 'none', e1);
 
+    // Android's access to all files is off: held beside the pause reason of a missing card, and named for what it is.
+    const wa = transferWorld();
+    const off = { pausedBy: 'storage_unavailable', error: { code: 'ALL_FILES_ACCESS_OFF', message: 'raw /storage/emulated/0' } };
+    wa.torrents = [{ ...wa.torrents[1], ...off, health: 'storage_unavailable' }];
+    wa.downloads = [{ ...wa.downloads[0], ...off, state: 'paused' }];
+    const ra = createToolRunner(wa.deps);
+    const heldRows = parse(await call(ra, 'list_transfers', { filter: 'paused' }));
+    check('access off: both rows wait, name the access and the way out', heldRows.data.count === 2 && heldRows.data.transfers.every((t) => t.status_text === 'Maglev needs access to all files.' && /^Allow access to all files/.test(t.action_hint)), heldRows.data);
+    for (const id of ['t1', 't2']) {
+      const why = parse(await call(ra, 'explain_error', resolveArgs(ra, 'explain_error', { transfer_id: id })));
+      check(`access off: explain_error ${id} never blames an SD card`, why.data.cause === 'ALL_FILES_ACCESS_OFF' && why.data.plain === 'Maglev needs access to all files.' && why.data.fixes.length === 1 && /^Allow access to all files/.test(why.data.fixes[0]), why);
+      const card = await ra.prepareCard(`c${id}`, 'propose_pause_resume', resolveArgs(ra, 'propose_pause_resume', { transfer_id: id, action: 'resume', reason: 'x' }));
+      check(`access off: the resume card ${id} never blames an SD card`, !JSON.stringify(card).includes('SD card') && JSON.stringify(card).includes('access to all files'), card);
+    }
+
     const wl = transferWorld();
     wl.throwList = true;
     const jl = parse(await call(createToolRunner(wl.deps), 'list_transfers', {}));

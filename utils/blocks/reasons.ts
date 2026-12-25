@@ -197,6 +197,14 @@ export function displayHold(pausedBy: string | null | undefined, blocks: readonl
   return list.some((b) => b.tag === 'offline') && !list.some((b) => b.tag === 'wifi_only') ? 'offline' : pausedBy;
 }
 
+/**
+ * Whether a transfer waits for Android's access to all files. The engine sends the pause reason of a missing card with it,
+ * so the error code decides and is asked first. It is a wait, not a failure: the transfer goes on once the access is back.
+ */
+export function waitsForAccess(t: { error?: { code: string } | null }): boolean {
+  return t.error?.code === 'ALL_FILES_ACCESS_OFF';
+}
+
 export interface HeldItem {
   finished: boolean;
   paused: boolean;

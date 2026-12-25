@@ -14,11 +14,12 @@
  * - run() never throws. Failures become `{ok:false,error:{code,message}}` content.
  */
 import { formatBytes, formatSpeed } from '../../constants/format.ts';
-import { keptLinkCopy } from '../../constants/copy.ts';
+import { allFilesAccessCopy, keptLinkCopy } from '../../constants/copy.ts';
 import type {
   Detail, DetailFile, DownloadSnapshot, EngineResult, FilePriorityEntry, FreeSpace, MaglevEngineApi, Metadata,
   MetadataFile, PlaybackSupport, Snapshot,
 } from '../../modules/maglev-engine/src/MaglevEngine.types.ts';
+import { waitsForAccess } from '../blocks/reasons.ts';
 import { ADMISSION_RESERVE_BYTES, admissionFree, admissionSpace, admit, cardOwedOf, pendingNeedOf } from '../admission.ts';
 import type { AdmissionOutcome } from '../admission.ts';
 import { buildMagnet, privateMagnet, infoHashFromMagnet, normalizeInfoHash, withTorrentSource } from '../search/magnet.ts';
@@ -107,6 +108,7 @@ const GONE = 'That download is gone.';
 /** A link download whose kept link a restart couldn't give back: the card's own words (`keptLinkCopy`). */
 const KEPT_LINK_PLAIN = `${keptLinkCopy.lead}.`;
 const KEPT_LINK_FIX = 'Paste the link again';
+const ALL_FILES_FIX = "Allow access to all files for Maglev in Android's settings";
 
 function plainEngineError(code: string): string {
   switch (code) {
@@ -120,6 +122,7 @@ function plainEngineError(code: string): string {
     case 'NOT_FOUND': return GONE;
     case 'DISK_FULL': return 'Storage full.';
     case 'PERMISSION': return "Maglev can't write to this folder.";
+    case 'ALL_FILES_ACCESS_OFF': return `${allFilesAccessCopy.held}.`;
     case 'FILES_MISSING': return 'Some files are missing.';
     case 'NOT_INITIALIZED':
     case 'ENGINE_UNAVAILABLE':
@@ -1339,7 +1342,8 @@ export function createToolRunner(deps: ToolRunnerDeps): ToolRunner {
   function rowsOf(s: Space): Row[] {
     const rows: Row[] = [];
     for (const t of s.torrents) {
-      const bucket: Row['bucket'] = t.state === 'ERROR' || t.error ? 'error'
+      // A torrent held for Android's access to all files carries an error code but only waits.
+      const bucket: Row['bucket'] = t.state === 'ERROR' || (t.error && !waitsForAccess(t)) ? 'error'
         : t.finished || t.state === 'COMPLETED' ? 'finished'
           : t.state === 'PAUSED' ? 'paused' : 'active';
       rows.push({
@@ -1364,6 +1368,7 @@ export function createToolRunner(deps: ToolRunnerDeps): ToolRunner {
     if (r.linkNotKept) return { text: KEPT_LINK_PLAIN, hint: KEPT_LINK_FIX };
     if (r.errorCode) {
       const fixes = r.errorCode === 'DISK_FULL' ? ['Free up space'] : r.errorCode === 'PERMISSION' ? ['Pick the folder again']
+        : r.errorCode === 'ALL_FILES_ACCESS_OFF' ? [ALL_FILES_FIX]
         : r.errorCode === 'FILES_MISSING' ? ['Restore the files, or stop downloading the missing ones'] : ['Retry'];
       return { text: plainEngineError(r.errorCode), hint: fixes[0] };
     }
@@ -1570,6 +1575,7 @@ export function createToolRunner(deps: ToolRunnerDeps): ToolRunner {
       }
       if (d.error) {
         const fixes = d.error.code === 'LINK_EXPIRED' ? ['Paste a fresh link']
+          : d.error.code === 'ALL_FILES_ACCESS_OFF' ? [ALL_FILES_FIX]
           : d.error.code === 'AUTH_REQUIRED' ? ['Sign in on the site, then retry']
           : d.error.code === 'LINK_REFUSED' ? ['Open the page again, then paste a fresh link']
           : d.error.code === 'SITE_CHECK' || d.error.code === 'PAGE_INSTEAD' ? ["Open the download's page in Maglev and do what the site asks", 'Paste a fresh link'] : ['Retry'];
@@ -1590,6 +1596,7 @@ export function createToolRunner(deps: ToolRunnerDeps): ToolRunner {
       const code = snap.error.code;
       const fixes = code === 'DISK_FULL' ? ['Free up space', 'Move the download to another folder']
         : code === 'PERMISSION' ? ['Pick the folder again']
+          : code === 'ALL_FILES_ACCESS_OFF' ? [ALL_FILES_FIX]
           : code === 'FILES_MISSING' ? ['Restore the files, or stop downloading the missing ones']
             : code === 'TRACKER' ? ['Retry'] : ['Retry', 'Recheck the files'];
       return succeed({ id: handle, cause: code, plain: plainEngineError(code), fixes, facts });
@@ -1844,7 +1851,7 @@ export function createToolRunner(deps: ToolRunnerDeps): ToolRunner {
     if (err) return { error: err };
     const name = clean(row.name);
     const facts = [`${pct(row.done, row.total)}% done`];
-    if (!pause && row.pausedBy && row.pausedBy !== 'user') facts.push(`It was stopped by: ${pauseCopy(row.pausedBy).plain}`);
+    if (!pause && row.pausedBy && row.pausedBy !== 'user') facts.push(`It was stopped by: ${row.errorCode === 'ALL_FILES_ACCESS_OFF' ? plainEngineError(row.errorCode) : pauseCopy(row.pausedBy).plain}`);
     return {
       action: { kind: pause ? 'pause' : 'resume', ref },
       title: pause ? 'Pause this download?' : 'Resume this download?',

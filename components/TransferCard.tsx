@@ -15,6 +15,7 @@ import { useBlockContext } from "../utils/blocks/useActiveBlocks";
 import { cardCanPlay } from "./detail/play";
 import { playCopy } from "../constants/copy";
 import { maglevEngine } from "maglev-engine";
+import { openAllFilesSettings } from "../modules/maglev-engine/src/MaglevAllFiles";
 import { useRouter } from "expo-router";
 import { SwipeRow } from "./transfers/SwipeRow";
 import { swipePlan, SELECT_HOLD_MS } from "./transfers/swipe";
@@ -304,6 +305,8 @@ function TransferCardImpl({
                     return onResumeAnyway?.(t.id);
                   case "freeSpace":
                     return router.push("/free-space");
+                  case "allFiles":
+                    return void openAllFilesSettings();
                   case "choose":
                     return router.push({ pathname: "/torrent/[id]", params: { id: t.id } });
                   case "setting":

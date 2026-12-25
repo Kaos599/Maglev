@@ -98,6 +98,8 @@ const row = (o = {}) => ({
   check('FILES_MISSING before the row shows the tag: the engine message and Open', /missing/.test(n.message) && n.openTorrent, JSON.stringify(n));
   n = rules.resumeFailureNotice({ ok: false, code: 'INTERNAL', debugMessage: 'boom' }, row(), 'Season');
   check('another failure keeps the generic text', n.message === "Couldn't resume Season. Try again." && !n.openTorrent);
+  n = rules.resumeFailureNotice({ ok: false, code: 'ALL_FILES_ACCESS_OFF', debugMessage: 'boom' }, row({ pausedBy: 'storage_unavailable', health: 'storage_unavailable' }), 'Season');
+  check('access off: the toast names the access and leads to the page with the button', n.message === 'Maglev needs access to all files.' && n.openTorrent === true, JSON.stringify(n));
   n = rules.resumeFailureNotice(refused, undefined, 'Season');
   check('an unknown torrent keeps the generic text', !n.openTorrent);
 
@@ -117,7 +119,7 @@ const row = (o = {}) => ({
   check('selection mode skips held torrents', /isHeldByFiles\(t\)/.test(read('app/(tabs)/index.tsx')) && /skipTorrent/.test(read('app/(tabs)/index.tsx')));
   const more = read('components/detail/TorrentMoreSheet.tsx');
   check('the ⋮ menu has no Resume row (the header button does it)', !/Resume|onTogglePause/.test(more));
-  check('the detail page hides the header Resume when held', /MOVING' \|\| heldByFiles(?: \|\| snap\.allSkipped)?(?: \|\| doneForGood)? \? null/.test(read('app/torrent/[id].tsx')));
+  check('the detail page hides the header Resume when held', /MOVING' \|\| heldByFiles \|\| heldByAccess(?: \|\| snap\.allSkipped)?(?: \|\| doneForGood)? \? null/.test(read('app/torrent/[id].tsx')));
   const kt = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/EngineHost.kt').replace(/\r\n/g, '\n');
   // Read one block-bodied method and its lock annotation so a neighboring method cannot satisfy a check.
   const method = (name) => kt.match(new RegExp(

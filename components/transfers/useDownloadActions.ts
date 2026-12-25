@@ -14,6 +14,7 @@ import {
   allowDeviceFailureText,
   type DownloadAction,
 } from '../../utils/downloadCopy';
+import { openAllFilesSettings } from '../../modules/maglev-engine/src/MaglevAllFiles';
 import { openWithHelp } from '../../utils/openFile';
 import { openBrowser } from '../../utils/browser/openBrowser';
 import { sessionPage, sessionWhy } from '../../utils/browser/sessionHandOff';
@@ -186,6 +187,9 @@ export function useDownloadActions(): DownloadActions {
             .finally(() => {
               inFlightRef.current.delete(d.id);
             });
+          break;
+        case 'allFilesSettings':
+          void openAllFilesSettings();
           break;
         // 'remove' is the card's own sheet step (it calls onPress); the page has Remove in its menu.
       }

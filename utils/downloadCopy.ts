@@ -6,14 +6,14 @@ import type { DownloadSnapshot } from 'maglev-engine';
 import { formatBytes, formatCompactAmount, formatSpeed } from '../constants/format.ts';
 import { formatEta, smoothRate } from './rates.ts';
 import { doneLead } from './stats/format.ts';
-import { displayHold, reasonFor, wifiOverrideAllowed, type BlockContext } from './blocks/reasons.ts';
+import { displayHold, reasonFor, waitsForAccess, wifiOverrideAllowed, type BlockContext } from './blocks/reasons.ts';
 import { QUIET_MS } from '../components/transfers/flowClock.ts';
 import { offersFreshLink, refreshFailed } from './videoSiteRefresh.ts';
 import { isVideoSiteUrl } from './videoSites.ts';
 import { scrubUrl } from './backup/format.ts';
 import { isApk } from './fileKind.ts';
 import { canInstallApks } from './installFlag.ts';
-import { BROWSER_FILE_REFUSED, BROWSER_LINK_REFUSED, RELINK, audioCopy, existingFile, keptLinkCopy, queueCopy, quickShareCopy, sessionCopy, sortByTypeCopy } from '../constants/copy.ts';
+import { BROWSER_FILE_REFUSED, BROWSER_LINK_REFUSED, RELINK, allFilesAccessCopy, audioCopy, existingFile, keptLinkCopy, queueCopy, quickShareCopy, sessionCopy, sortByTypeCopy } from '../constants/copy.ts';
 import { isExpiredLink } from '../modules/maglev-engine/src/linkText.ts';
 import { sessionOpen, sessionOver, sessionWhy } from './browser/sessionHandOff.ts';
 import { debridRowCopy } from './debridCopy.ts';
@@ -37,6 +37,8 @@ export type DownloadActionKind =
   | 'open'
   | 'pickFolder'
   | 'openNetworkSettings'
+  /** Android's page with the switch for access to all files. */
+  | 'allFilesSettings'
   | 'freeSpace'
   | 'chooseExisting'
   | 'moveToPhone';
@@ -332,6 +334,11 @@ function amountOrSize(d: DownloadSnapshot, shortOpt: boolean | ((fullChars: numb
   return d.downloaded > 0 ? { value: formatBytes(d.downloaded), slot: 'amount' } : { value: '—', slot: 'size' };
 }
 
+/** Waits for Android's access to all files, whichever stopped state the code comes with. */
+function heldForAccess(d: DownloadSnapshot): boolean {
+  return waitsForAccess(d) && (d.state === 'paused' || d.state === 'error');
+}
+
 /** The status under the bar. `etaLabel` is the stable label from `formatEta`. */
 export function downloadStatus(
   d: DownloadSnapshot,
@@ -350,6 +357,7 @@ export function downloadStatus(
 ): DownloadStatus {
   const right = amountOrSize(d, opts.shortAmount);
   const held = (lead: string, tone: DownloadTone, note?: string) => mk(lead, tone, startedPct(d), right.value, right.slot, [right.full, note].filter(Boolean).join('. ') || null);
+  if (heldForAccess(d)) return held(allFilesAccessCopy.held, 'muted');
   switch (d.state) {
     case 'resolving':
       return mk('Getting info', 'muted', null, '—', 'size');
@@ -517,6 +525,8 @@ export function downloadCaption(d: DownloadSnapshot, ctx: BlockContext = {}): st
     const r = reasonFor('offline')!;
     return `${r.title}. ${r.body}`;
   }
+  // The row's words say it all, and the button is under them.
+  if (heldForAccess(d)) return null;
   if (d.state === 'paused' && d.pausedBy === 'storage_unavailable') return FOLDER_GONE_TEXT;
   if (d.state === 'finished' && d.copyFailed) return copyFailedText(d);
   if (d.state === 'finished' && d.fileMissing) return FILE_MISSING_TEXT;
@@ -566,6 +576,7 @@ const A = {
   remove: { kind: 'remove', icon: 'trash', label: 'Remove' },
   pickFolder: { kind: 'pickFolder', icon: 'folder', label: 'Pick folder again' },
   openSettings: { kind: 'openNetworkSettings', icon: 'settings', label: 'Open settings' },
+  allFiles: { kind: 'allFilesSettings', icon: 'settings', label: allFilesAccessCopy.open },
   freeSpace: { kind: 'freeSpace', icon: 'trash', label: 'Free up space' },
   chooseExisting: { kind: 'chooseExisting', icon: 'folder', label: existingFile.choose },
   // A copy too big for the card's format: the file leaves app storage for Download/Maglev, where file managers see it.
@@ -586,6 +597,7 @@ function waitsPaused(d: DownloadSnapshot): boolean {
 export function downloadActions(d: DownloadSnapshot, ctx: BlockContext = {}): DownloadAction[] {
   // A debrid file never takes a pasted link: its job gets a fresh one from the service.
   if (d.debridJobId && needsFreshDebridLink(d)) return [A.debridFresh];
+  if (heldForAccess(d)) return [A.allFiles];
   switch (d.state) {
     case 'downloading':
     case 'queued':

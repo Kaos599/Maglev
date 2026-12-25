@@ -1100,6 +1100,12 @@ export const keptLinkCopy = {
   body: "Maglev couldn't bring this link back after it closed. Paste it again, or a fresh one, to carry on from where it stopped.",
 } as const;
 
+/** A download that waits for Android's access to all files, on its row and its page. */
+export const allFilesAccessCopy = {
+  held: 'Maglev needs access to all files',
+  open: 'Open settings',
+} as const;
+
 /**
  * Settings > Interface > Font. Each description is linted by scripts/test-copy-voice.js like a
  * banner body: at most 16 words, ends with a period. The sample is a made-up file shown in each style.
