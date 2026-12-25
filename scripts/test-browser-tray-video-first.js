@@ -248,7 +248,23 @@ async function main() {
     const gone = listOf([big], { held: first.held });
     check('Undo puts a removed file back in its place', idsOf(gone) === 'big' && idsOf(listOf([big, late], { held: gone.held })) === 'late,big');
     const cleared = listOf([], { held: first.held });
-    check('after an emptied list the next files are sorted afresh', idsOf(listOf([big, mk('x')], { held: cleared.held })) === 'x,big');
+    check('after an emptied list the next files are sorted afresh', idsOf(listOf([mk('y', { size: MB }), mk('x')], { held: cleared.held })) === 'x,y');
+    {
+      const twenty = Array.from({ length: 20 }, (_, i) => mk('d' + i, { size: (20 - i) * MB }));
+      const news = mk('news', { size: 99 * MB });
+      const empty = listOf([], { held: listOf(twenty).held });
+      const one = listOf([news], { held: empty.held });
+      const back = listOf([...twenty, news], { held: one.held });
+      check('Clear all, a new file, then Undo: the old rows are back in place and only the new one is new', one.held.fresh === 0 && back.held.fresh === 1 && idsOf(back) === [...twenty.map((i) => i.id), 'news'].join(), `${back.held.fresh} ${idsOf(back)}`);
+      const twice = listOf([...twenty, news], { held: listOf([], { held: one.held }).held });
+      check('and the same after a second Clear all', idsOf(twice) === [...twenty.map((i) => i.id), 'news'].join() && twice.held.fresh === 1, `${twice.held.fresh} ${idsOf(twice)}`);
+    }
+    {
+      const find = (query, over = {}) => listOf(files, { tiny: [icon], filters: { ...l.NO_FILTERS, query, ...over } });
+      const chip = { types: new Set(['document']) };
+      check('a name hidden by a type chip or as a small file is counted, not called missing', find('big', chip).hiddenNamed === 1 && find('icon').hiddenNamed === 1 && find('nothing').hiddenNamed === 0 && find('big').hiddenNamed === 0);
+      check('and said', l.noMatchText({ ...l.NO_FILTERS, query: 'big' }, 1) === '1 file with "big" in its name is hidden.' && l.noMatchText({ ...l.NO_FILTERS, query: 'i' }, 2) === '2 files with "i" in their names are hidden.' && l.noMatchText({ ...l.NO_FILTERS, query: 'zzz' }, 0) === 'Nothing here is called "zzz".');
+    }
     const only = listOf(files, { filters: { ...l.NO_FILTERS, types: new Set(['video']) } });
     check('chip counts ignore the chosen types', only.counts.get('image') === 1 && only.all === 3 && idsOf(only) === 'late,big');
   }
@@ -321,6 +337,7 @@ async function main() {
   await filesListRules();
 
   console.log('tray wiring');
+  const s0 = await import('../utils/foundSize.ts');
   const src = (n) => read('components/browser/' + n);
   const tray = src('FoundTray.tsx');
   const rows = src('FoundRows.tsx');
@@ -346,6 +363,10 @@ async function main() {
     check('late marks stand in the size line, not in a line of their own that would push the next rows', /<Text style=\{styles\.meta\}>\s*\{alone \? foundTray\.streamAlone : meta\.text\}/.test(rowSrc) && /styles\.mark/.test(rowSrc) && !/\{small \? <Text style=\{styles\.tag\}/.test(rowSrc));
     check('the size slider stays where it is when a limit brings more under it', /\bfixedHeight\b/.test(filterSheet) && /readout: \{[^}]*flex: 1/.test(filterSheet));
   }
+  check('hidden files found by name can be shown with one tap, and the search stays', /list\.hiddenNamed > 0/.test(tray) && /filters: \{ \.\.\.NO_FILTERS, query: filters\.query \}, showSmall: true/.test(tray));
+  check('each opening filters by the downloads there are now, not those of the last opening', /onChange\(matches, !told\.current\)/.test(rows) && /if \(opened\) list\.sortNow\(\)/.test(tray));
+  check('a picture is loaded only from where its size may be asked', /isProbeable\(item\.url\) && !thumbFailed/.test(rowSrc) && s0.isProbeable('https://cdn.test/a.jpg') && !['http://192.168.1.1/a.jpg', 'http://nas.local/a.jpg', 'http://127.0.0.1/a.jpg'].some(s0.isProbeable));
+  check('closing the search gives screen reader focus back to its button', /focusOn\(\(\) => searchNode\.current\)/.test(tray) && /pressableRef=\{searchNode\}/.test(tray));
   check('the first tap on a row counts while the keyboard is up', /keyboardShouldPersistTaps="handled"/.test(rows));
   check('background lookups stop with the sheet and count against the page', /return on;/.test(hook) && /on = false/.test(hook) && /asked\.add\(id\)/.test(hook));
   {

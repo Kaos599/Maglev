@@ -172,8 +172,8 @@ export const FILE_SIZE_STOPS: readonly number[] = [
 ];
 
 /** Why the list is empty, in words. */
-export function noMatchText(f: FileFilters): string {
-  if (f.query.trim()) return foundTray.noName(f.query.trim());
+export function noMatchText(f: FileFilters, hiddenNamed = 0): string {
+  if (f.query.trim()) return hiddenNamed > 0 ? foundTray.hiddenName(hiddenNamed, f.query.trim()) : foundTray.noName(f.query.trim());
   const types = TYPE_ORDER.filter((t) => f.types.has(t)).map((t) => foundTray.typePlural[t]);
   const size = hasSizeFilter(f.size) ? sizeLabel(f.size).replace(/^[OU]/, (c) => c.toLowerCase()) : '';
   return foundTray.noneOf(types.join(' or '), size, [...f.formats].join(' or '));
@@ -216,6 +216,22 @@ export interface HeldOrder {
   stale: boolean;
   /** How many files arrived since the last sort. */
   fresh: number;
+  /** What the list held before it was emptied, so Undo of "Clear all" finds the old places. */
+  emptied?: Pick<HeldOrder, 'order' | 'sorted'>;
+}
+
+/**
+ * The order to hold on to for the files there are now. An emptied list has nothing on screen to keep still, so the next
+ * files are sorted afresh; but when the old ones come back they take their old places, with later files after them.
+ */
+function heldFor(held: HeldOrder | null, ids: ReadonlySet<string>): { before: HeldOrder | null; emptied?: HeldOrder['emptied'] } {
+  if (!held) return { before: null };
+  const old = held.emptied;
+  const joined = old ? { order: [...new Set([...old.order, ...held.order])], sorted: old.sorted } : { order: held.order, sorted: held.sorted };
+  const isBack = (order: readonly string[]) => order.some((id) => ids.has(id));
+  if (!held.view.length) return isBack(joined.order) ? { before: { ...held, ...joined, emptied: undefined } } : { before: null, emptied: joined };
+  if (old && isBack(old.order)) return { before: { ...held, ...joined, emptied: undefined } };
+  return { before: held, emptied: old };
 }
 
 /**
@@ -253,6 +269,8 @@ export interface FileList {
   outside: ReadonlySet<string>;
   /** How many more rows "Show small" would give. */
   smallHidden: number;
+  /** Nothing matches the search, but this many files with that name are hidden by a filter or as small. */
+  hiddenNamed: number;
 }
 
 /**
@@ -270,14 +288,13 @@ export function listFiles(o: {
   held: HeldOrder | null;
 }): FileList {
   const { items, filters, ctx } = o;
-  // An emptied list has nothing on screen to keep still.
-  const before = o.held?.view.length ? o.held : null;
+  const { before, emptied } = heldFor(o.held, new Set(items.map((i) => i.id)));
   const placed = new Set(before?.order);
   const small = new Set(o.tiny.map((i) => i.id));
   const hidden = (i: FoundItem) => o.hideSmall && !o.showSmall && small.has(i.id) && !placed.has(i.id);
   const base = items.filter((i) => !hidden(i));
   const rows = base.filter((i) => placed.has(i.id) || passes(i, filters, ctx));
-  const held = holdOrder(before, sortFiles(rows, o.sort, ctx.sizeOf, ctx.nameOf, ctx.lookup).map((i) => i.id));
+  const held = { ...holdOrder(before, sortFiles(rows, o.sort, ctx.sizeOf, ctx.nameOf, ctx.lookup).map((i) => i.id)), emptied };
   const byId = new Map(rows.map((i) => [i.id, i]));
   const counts = new Map<FileType, number>();
   let all = 0;
@@ -297,6 +314,7 @@ export function listFiles(o: {
     smallListed: new Set(o.hideSmall ? rows.filter((i) => small.has(i.id)).map((i) => i.id) : []),
     outside: new Set(rows.filter((i) => !fitsSize(i, filters, ctx.sizeOf)).map((i) => i.id)),
     smallHidden: items.filter((i) => hidden(i) && passes(i, filters, ctx)).length,
+    hiddenNamed: filters.query.trim() && !rows.length ? items.filter((i) => passes(i, { ...NO_FILTERS, query: filters.query }, ctx)).length : 0,
   };
 }
 

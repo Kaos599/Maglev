@@ -10,13 +10,18 @@ import { NONE_PLAYING, movingIds } from './nowPlaying';
  * Which listed files are in Transfers. The downloads change every second while one runs, so they are read here, apart
  * from the list, and the list hears only when a match comes or goes. Mounted only while the sheet is open.
  */
-export function TransferMatches({ items, onChange }: { items: readonly FoundItem[]; onChange: (matches: ReadonlyMap<string, string>) => void }) {
+export function TransferMatches({ items, onChange }: { items: readonly FoundItem[]; onChange: (matches: ReadonlyMap<string, string>, opened: boolean) => void }) {
   const { downloads } = useEngineTelemetry();
   const matches = useMemo(() => matchTransfers(items, downloads), [items, downloads]);
   const key = [...matches].flat().join(' ');
-  // Before the first paint, so a row never shows without its tag.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useLayoutEffect(() => onChange(matches), [key]);
+  const told = useRef(false);
+  // Before the first paint, so a row never shows without its tag. The first report after opening says so: what the list
+  // was sorted and filtered by until then is from the last time it was open.
+  useLayoutEffect(() => {
+    onChange(matches, !told.current);
+    told.current = true;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
   return null;
 }
 

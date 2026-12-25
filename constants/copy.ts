@@ -720,6 +720,8 @@ export const foundTray = {
   resetFilters: 'Reset filters',
   noMatch: 'No files match',
   noName: (q: string) => `Nothing here is called "${q}".`,
+  hiddenName: (n: number, q: string) => (n === 1 ? `1 file with "${q}" in its name is hidden.` : `${n} files with "${q}" in their names are hidden.`),
+  showHidden: (n: number) => (n === 1 ? 'Show it' : 'Show them'),
   noneOf: (what: string, size: string, formats: string) => ['No', what || 'files', size, formats ? `in ${formats}` : ''].filter(Boolean).join(' '),
   showNew: (n: number) => `Show ${n} new`,
   newFiles: (n: number) => `${n} new ${n === 1 ? 'file' : 'files'}`,
