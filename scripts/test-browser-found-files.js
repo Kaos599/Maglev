@@ -42,7 +42,7 @@ async function main() {
   check('quality and type', f.foundDetail(mk('a', { height: 1080 })) === '1080p' && f.foundDetail(mk('b')) === 'MP4' && f.foundDetail(mk('c', { stream: 'hls', ext: 'm3u8' })) === 'HLS');
   check('no type, no quality: nothing invented', f.foundDetail(mk('d', { ext: null, mime: null, name: 'file' })) === null);
   {
-    const src = read('components/browser/FoundTray.tsx');
+    const src = read('components/browser/foundRowText.ts');
     check('tray shows size through foundSizeLabel, not its own math', /foundSizeLabel\(/.test(src) && !/item\.size != null \? formatBytes/.test(src));
   }
 
@@ -1293,7 +1293,7 @@ async function main() {
   }
 
   {
-    const tray = read('components/browser/FoundTray.tsx');
+    const tray = ['FoundTray.tsx', 'FoundRows.tsx', 'FoundRow.tsx', 'FoundChips.tsx', 'FoundFilterSheet.tsx', 'useFoundList.ts'].map((n) => read('components/browser/' + n)).join('\n');
     const br = read('app/browser.tsx');
     check('tray has a Clear action wired to the screen', /onClear/.test(tray) && /onClear=\{/.test(br));
     check('tray has a per-item remove wired to the screen', /onRemove/.test(tray) && /onRemove=\{/.test(br));
@@ -1481,8 +1481,11 @@ async function main() {
     && found({ ...player, mime: 'video/mp4', probeName: 'Orchard.S02.1080p.webm' }) === 'Orchard.S02.1080p.webm'
     && found({ ...player, mime: 'video/mp4', itemName: 'ConferenceProceedings2026.27.mp4' }) === 'ConferenceProceedings2026.27.mp4'
     && found({ ...player, mime: 'video/mp4', itemName: 'Concert.27.PQAZXCV' }) === 'Concert.27.PQAZXCV');
-  check('the tray names the source once when a page title has filename punctuation',
-    f.sourceLabel(mk('title', { pageTitle: 'Orchard: episode 3' }), 'Orchard_ episode 3.mp4') === 'site.test');
+  const row = await import('../components/browser/foundRowText.ts');
+  const named = mk('title', { name: 'videoplayback', pageTitle: 'Orchard: episode 3' });
+  check('a row named after its page does not say the page again when the title has filename punctuation',
+    row.foundRowName(named, true, (n) => n.replace(':', '_')) === 'Orchard_ episode 3.mp4'
+    && !/Orchard|site\.test/.test(row.foundRowMeta(named, { size: null, estimate: false, height: null, pending: false }).text));
   check('mixed case inside a token is not a chapter label',
     found({ ...player, probeName: 'QwErTyzxPzxcVbNma3Dce.27.PQAZXCV', mime: 'video/mp4' }) === 'Orchard episode 3.mp4');
   check('keep descriptive chapter names even with a long uppercase edition label',
@@ -1655,7 +1658,7 @@ async function main() {
       url, stream: 'hls', ext: 'm3u8', mime: null, name: decodeURIComponent(url.split(/[?#]/)[0].split('/').pop()),
       pageUrl: 'https://films.test/w/1', pageTitle: 'Harbour at dawn - Films', ...over,
     });
-    check('the row shows the saved name as it is', /const shownName = item\.stream\s*\? item\.name\s*:/.test(read('components/browser/FoundTray.tsx')));
+    check('the row shows the saved name as it is', /if \(item\.stream\) return item\.name;/.test(read('components/browser/foundRowText.ts')));
     const rowName = (i) => i.name;
     const savedName = (i) => sanitizeFileName(d.preferredStreamName({ playerTitle: i.playerTitle, itemPageTitle: i.pageTitle, itemPageUrl: i.pageUrl, itemName: i.name }));
     const cases = [

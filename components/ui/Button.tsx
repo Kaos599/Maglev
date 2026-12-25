@@ -7,7 +7,7 @@ import { PressableScale } from './PressableScale';
 import { useReduceMotion } from '../motion';
 import { useDebugButton } from '../../utils/debug/debugControls';
 
-export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'dangerFilled';
+export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'ghostDanger' | 'danger' | 'dangerFilled';
 export type ButtonSize = 'md' | 'lg';
 
 export interface ButtonProps {
@@ -91,7 +91,7 @@ export function Button({
   const fg =
     variant === 'primary' || variant === 'dangerFilled'
       ? colors.onAccent
-      : variant === 'danger'
+      : variant === 'danger' || variant === 'ghostDanger'
         ? colors.danger
         : variant === 'ghost'
           ? colors.accentText
@@ -158,6 +158,8 @@ const makeStyles = (c: ThemeColors) =>
     secondaryPressed: { backgroundColor: c.surfaceRaised, borderColor: c.border },
     ghost: { backgroundColor: 'transparent' },
     ghostPressed: { backgroundColor: c.surfaceRaised },
+    ghostDanger: { backgroundColor: 'transparent' },
+    ghostDangerPressed: { backgroundColor: c.surfaceRaised },
     danger: { backgroundColor: 'transparent', borderColor: c.danger },
     dangerPressed: { backgroundColor: c.surfaceRaised, borderColor: c.danger },
     dangerFilled: { backgroundColor: c.danger, borderColor: c.danger },

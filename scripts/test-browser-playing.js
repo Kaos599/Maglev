@@ -652,7 +652,7 @@ async function main() {
   const tabView = read('components/browser/TabWebView.tsx');
   const tabData = read('utils/browser/tabData.ts');
   const browser = read('app/browser.tsx');
-  const tray = read('components/browser/FoundTray.tsx');
+  const tray = ['FoundTray.tsx', 'FoundRows.tsx', 'FoundRow.tsx', 'FoundChips.tsx', 'FoundFilterSheet.tsx', 'useFoundList.ts'].map((n) => read('components/browser/' + n)).join('\n');
   const doc = read('handbook/engine-boundary.md');
   const copy = read('constants/copy.ts');
   const body = (name) => view.match(new RegExp('^    private fun ' + name + '\\([\\s\\S]*?^    }', 'm'))?.[0] ?? '';

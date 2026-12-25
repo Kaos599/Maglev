@@ -30,6 +30,7 @@ import { useReduceMotion } from '../motion';
 import { MARK_BODY, MARK_LINES, MARK_RAILS, MARK_RATIO, MARK_VIEWBOX } from '../brand/markPaths';
 import { useMarkInk } from '../brand/MaglevMark';
 import { Button } from '../ui/Button';
+import { useScreenReader } from '../ui/useScreenReader';
 
 const TRAIN_H = 20;
 const TRAIN_W = TRAIN_H * MARK_RATIO;
@@ -570,23 +571,6 @@ function useSpeedLine(n: number, phase: SharedValue<number>, k: SharedValue<numb
     const start = Math.max(INSET, end - len);
     return { opacity: LINE_OPACITY[n], width: Math.max(0, end - start), transform: [{ translateX: Math.round(start) }] };
   });
-}
-
-/** Whether a screen reader (TalkBack) is on, kept current while the screen is open. */
-function useScreenReader(): boolean {
-  const [on, setOn] = useState(false);
-  useEffect(() => {
-    let alive = true;
-    AccessibilityInfo.isScreenReaderEnabled()
-      .then((v) => alive && setOn(v))
-      .catch(() => {});
-    const sub = AccessibilityInfo.addEventListener('screenReaderChanged', setOn);
-    return () => {
-      alive = false;
-      sub.remove();
-    };
-  }, []);
-  return on;
 }
 
 function Train({ ink }: { ink: { body: string; lines: string } }) {

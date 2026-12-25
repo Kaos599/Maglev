@@ -28,8 +28,29 @@ export interface SheetProps {
    * on, the sheet's height only ratchets up for the session and resets when it closes.
    */
   stableHeight?: boolean;
+  /**
+   * The sheet takes the greatest height it may have from the start, and keeps it: a list that grows while it is open
+   * fills the room below its rows, where `stableHeight` would still push them up. Not for the `full` variant.
+   */
+  fixedHeight?: boolean;
+  /**
+   * For a subtitle that changes while the sheet is open: the title keeps to one line and the subtitle to two, with room
+   * for both from the start, so new words move nothing under them. Text that needs more room is drawn smaller.
+   */
+  steadyHeader?: boolean;
+  /**
+   * Little room for the content (large text, a low window): a docked sheet may use all the height there is, and with
+   * `steadyHeader` only the title keeps its place. Leave `subtitle` out and let the owner scroll those words with the content.
+   */
+  tight?: boolean;
   /** Hide the title and subtitle. The title stays as the TalkBack heading on the drag handle. */
   hideTitle?: boolean;
+  /** Icon buttons at the end of the title row. */
+  headerActions?: React.ReactNode;
+  /** Takes the place of the title row (a search field). The title stays as the TalkBack heading on the drag handle. */
+  titleSlot?: React.ReactNode;
+  /** Back was pressed. Return true when it closed something inside the sheet; otherwise the sheet closes. */
+  onBack?: () => boolean;
   children?: React.ReactNode;
   testID?: string;
   /**
@@ -61,6 +82,10 @@ export interface SheetProps {
 }
 
 const MAX_NAME = 120;
+/** One line of title, and with it two of subtitle, at the default text size, in the font style with the tallest lines. */
+const STEADY_TITLE_DP = 26;
+const STEADY_TEXT_DP = STEADY_TITLE_DP + 2 * 17;
+const fitLines = (lines: number) => ({ numberOfLines: lines, adjustsFontSizeToFit: true });
 
 /**
  * A file name with a zero-width space after . - _ [ ] ( ) + so a line can end anywhere in it, and cut in the middle
@@ -109,7 +134,13 @@ function SheetContent({
   subtitle,
   subtitleBreakAnywhere,
   stableHeight,
+  fixedHeight = false,
+  steadyHeader,
+  tight = false,
   hideTitle,
+  headerActions,
+  titleSlot,
+  onBack,
   children,
   testID,
   scroll = true,
@@ -122,7 +153,7 @@ function SheetContent({
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const insets = useSafeAreaInsets();
-  const { height } = useWindowDimensions();
+  const { height, fontScale } = useWindowDimensions();
   const m = useMotion();
   const isFloating = variant === 'floating';
   const isFull = variant === 'full';
@@ -341,10 +372,13 @@ function SheetContent({
   }));
 
   const available = height - kb - insets.top - spacing.lg - bottomMargin;
-  const maxSheetH = Math.max(0, Math.min(height * (isFloating ? 0.8 : 0.85), available));
+  const maxSheetH = Math.max(0, Math.min(height * (isFloating ? 0.8 : tight ? 1 : 0.85), available));
   const contentStyle = [
     styles.content,
+    tight && styles.contentTight,
     hideTitle && styles.contentNoTitle,
+    // The footer stays at the bottom.
+    fixedHeight ? styles.contentGrow : null,
     isFull && styles.contentFull,
   ];
   const sheetVariantStyle = isFull ? styles.sheetFull : isFloating ? styles.sheetFloating : styles.sheet;
@@ -354,11 +388,13 @@ function SheetContent({
       ? {
           maxHeight: maxSheetH,
           ...(stableHeight && lockedH > 0 ? { minHeight: Math.min(lockedH, maxSheetH) } : null),
+          ...(fixedHeight ? { height: maxSheetH } : null),
           marginBottom: bottomMargin,
         }
       : {
           maxHeight: maxSheetH,
           ...(stableHeight && lockedH > 0 ? { minHeight: Math.min(lockedH, maxSheetH) } : null),
+          ...(fixedHeight ? { height: maxSheetH } : null),
           paddingBottom: kb > 0 ? spacing.lg : Math.max(insets.bottom, spacing.lg),
         };
   const dragAreaStyle = isFull ? styles.dragAreaFull : isFloating ? styles.dragAreaFloating : styles.dragArea;
@@ -369,26 +405,36 @@ function SheetContent({
   const header = (
     <GestureDetector gesture={pan}>
       <View style={dragAreaStyle}>
-        {hideTitle ? (
-          <View ref={titleRef} accessible accessibilityRole="header" accessibilityLabel={title} style={styles.grabberOnly}>
-            <View style={[styles.grabber, styles.grabberNoMargin]} />
-          </View>
+        {hideTitle || titleSlot ? (
+          <>
+            <View ref={titleRef} accessible accessibilityRole="header" accessibilityLabel={title} style={styles.grabberOnly}>
+              <View style={[styles.grabber, styles.grabberNoMargin]} />
+            </View>
+            {titleSlot}
+          </>
         ) : (
           <>
             <View style={styles.grabber} />
-            <Text ref={titleRef} style={styles.title} accessibilityRole="header">
-              {title}
-            </Text>
-            {subtitle ? (
-              subtitleBreakAnywhere ? (
-                // "simple" fills each line before wrapping; the default balances lines, which leaves them half empty.
-                <Text style={styles.subtitle} numberOfLines={3} ellipsizeMode="middle" textBreakStrategy="simple" accessibilityLabel={subtitle}>
-                  {breakable(subtitle)}
+            <View style={[headerActions ? styles.titleRow : undefined, tight && styles.titleRowTight]}>
+              <View
+                style={[headerActions ? styles.titleText : undefined, tight && styles.titleTextTight, steadyHeader ? { minHeight: Math.ceil((tight ? STEADY_TITLE_DP : STEADY_TEXT_DP) * fontScale) + spacing.xs } : undefined]}
+              >
+                <Text ref={titleRef} style={styles.title} accessibilityRole="header" {...(steadyHeader ? fitLines(1) : null)}>
+                  {title}
                 </Text>
-              ) : (
-                <Text style={styles.subtitle}>{subtitle}</Text>
-              )
-            ) : null}
+                {subtitle ? (
+                  subtitleBreakAnywhere ? (
+                    // "simple" fills each line before wrapping; the default balances lines, which leaves them half empty.
+                    <Text style={styles.subtitle} numberOfLines={3} ellipsizeMode="middle" textBreakStrategy="simple" accessibilityLabel={subtitle}>
+                      {breakable(subtitle)}
+                    </Text>
+                  ) : (
+                    <Text style={styles.subtitle} {...(steadyHeader ? fitLines(2) : null)}>{subtitle}</Text>
+                  )
+                ) : null}
+              </View>
+              {headerActions}
+            </View>
           </>
         )}
       </View>
@@ -401,7 +447,9 @@ function SheetContent({
       visible
       transparent
       animationType="none"
-      onRequestClose={onClose}
+      onRequestClose={() => {
+        if (!onBack?.()) onClose();
+      }}
       onShow={markWindowShown}
       statusBarTranslucent
       navigationBarTranslucent
@@ -500,6 +548,13 @@ const makeStyles = (c: ThemeColors) =>
     title: { ...type.heading, fontSize: type.size.xl, color: c.text },
     subtitle: { ...type.body, fontSize: type.size.md, color: c.textMuted, marginTop: spacing.xs },
     content: { marginTop: spacing.lg, flexShrink: 1 },
+    contentTight: { marginTop: spacing.xs },
+    contentGrow: { flexGrow: 1 },
+    titleRow: { flexDirection: 'row', alignItems: 'flex-start' },
+    titleText: { flex: 1, minWidth: 0 },
+    // The title stands alone beside the icons, so it is centred on them, also when it is drawn smaller to fit.
+    titleRowTight: { alignItems: 'center' },
+    titleTextTight: { justifyContent: 'center' },
     contentNoTitle: { marginTop: spacing.xs },
     contentFull: { marginTop: 0, flex: 1 },
     frameScroll: { flexShrink: 1 },

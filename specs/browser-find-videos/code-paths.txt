@@ -13,6 +13,8 @@ modules/maglev-engine/src/MaglevBrowser.tsx
 components/browser/defaultName.ts
 components/browser/StreamSheet.tsx
 components/browser/FoundTray.tsx
+components/browser/FoundRow.tsx
+components/browser/useFoundList.ts
 modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/LegacyPlaylists.kt
 components/browser/useFoundSize.ts
 components/browser/foundDismiss.ts
