@@ -420,8 +420,9 @@ impl Downloads {
             }
             match publication::whose(rec, &part) {
                 Whose::CannotTell(ev) => return Err(ev),
-                // A copy of an older version's part is not deleted: nothing shows that Maglev made the first one.
-                Whose::Own(own) if rec.part_created => { own.delete(); }
+                // Made by this version, or proven to be an older one's. A file known by its record alone stays: it can be a
+                // copy somebody made.
+                Whose::Own(own) if rec.part_created || own.older => { own.delete(); }
                 _ => {}
             }
             rec.keep_pending = part.symlink_metadata().is_ok() || side.symlink_metadata().is_ok();
@@ -429,6 +430,7 @@ impl Downloads {
         rec.part_identity = None;
         rec.part_created = false;
         rec.part_migrated = false;
+        publication::forget_older(rec);
         rec.tail = None;
         Self::retire_checkpoint(rec);
         if rec.stream.is_none() { rec.keep_started = false; }
@@ -775,7 +777,9 @@ impl Downloads {
                 // A resume trusts the record on disk only when its validator is the link's own (or both have none), so
                 // the bytes the overlap vouched for are recorded under the new validator, split layout and all.
                 let folder = PathBuf::from(&rec.folder);
-                match publication::whose(rec, &part_path(&folder, &rec.name)) {
+                let whose = publication::whose(rec, &part_path(&folder, &rec.name));
+                let proven = matches!(&whose, Whose::Own(part) if part.older);
+                match whose {
                     Whose::CannotTell(ev) => { refusal = Some(storage_error(&ev)); return None; }
                     // A card can have given it another number meanwhile.
                     Whose::Own(part) if rec.part_identity.is_some_and(|id| id != part.id) => {
@@ -813,6 +817,7 @@ impl Downloads {
                     refusal = Some(EngineError::new(ErrorCode::InvalidState, "Couldn't save the new link"));
                     return None;
                 }
+                if !proven { publication::forget_older(rec); }
                 live.stopped = None;
             } else if let Err(ev) = Self::follow_link(rec, live, &bind.record_link(rec)) {
                 refusal = Some(storage_error(&ev));
@@ -976,8 +981,9 @@ impl Downloads {
 
     /// The default network changed from one live network to another. A socket opened on the
     /// old network is dead, but nothing tells the transfer until a read timeout. Every working or probing download
-    /// (streams included) gets its task aborted and started again at once: the transfer resumes from the written
-    /// position (sidecar, Range) on the new network. No state change, no `paused_by`, no attempt counted.
+    /// (streams included) gets its task aborted and started again at once: the transfer saves the written position, as a
+    /// pause does, and resumes from it (sidecar, Range) on the new network. The save runs with the list unlocked, and the
+    /// transfer waits for it, as a resume does. No state change, no `paused_by`, no attempt counted.
     pub fn network_changed(self: &Arc<Self>) {
         let mut guard = self.inner.lock();
         let inner = &mut *guard;
@@ -987,7 +993,11 @@ impl Downloads {
                 State::Resolving => true,
                 _ => continue,
             };
-            self.start_task(inner.live.entry(id.clone()).or_default(), id, resolving);
+            let live = inner.live.entry(id.clone()).or_default();
+            if !resolving {
+                self.note_restart(rec, live, id);
+            }
+            self.start_task(live, id, resolving);
         }
     }
 

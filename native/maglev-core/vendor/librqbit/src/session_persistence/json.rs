@@ -24,6 +24,21 @@ use super::{SerializedTorrent, SessionPersistenceStore};
 #[derive(Serialize, Deserialize, Default)]
 struct SerializedSessionDatabase {
     torrents: HashMap<usize, SerializedTorrent>,
+    // MAGLEV PATCH (hunk 34): the number of this save. A note of a removal counts for one save only.
+    #[serde(default)]
+    saves: u64,
+    // The notes in the folder. The next save leaves their rows out itself, and they go after it.
+    #[serde(skip)]
+    notes: Vec<PathBuf>,
+}
+
+const NOTE_SUFFIX: &str = ".removed"; // MAGLEV PATCH (hunk 34)
+
+// MAGLEV PATCH (hunk 34): no room left, on the storage or in the app's quota.
+fn is_full(err: &anyhow::Error) -> bool {
+    err.chain()
+        .filter_map(|e| e.downcast_ref::<std::io::Error>())
+        .any(|e| matches!(e.kind(), std::io::ErrorKind::StorageFull | std::io::ErrorKind::QuotaExceeded))
 }
 
 pub struct JsonSessionPersistenceStore {
@@ -48,7 +63,7 @@ impl JsonSessionPersistenceStore {
                 format!("couldn't create directory {output_folder:?} for session storage")
             })?;
 
-        let db = match tokio::fs::File::open(&db_filename).await {
+        let mut db: SerializedSessionDatabase = match tokio::fs::File::open(&db_filename).await {
             Ok(f) => {
                 let mut buf = Vec::new();
                 let mut rdr = tokio::io::BufReader::new(f);
@@ -62,12 +77,91 @@ impl JsonSessionPersistenceStore {
             }
         };
 
-        Ok(Self {
+        // MAGLEV PATCH (hunk 34)
+        let mut store = Self {
             db_filename,
             output_folder,
-            db_content: tokio::sync::RwLock::new(db),
+            db_content: Default::default(),
             spawner,
-        })
+        };
+        store
+            .spawner
+            .block_in_place(|| store.apply_notes(&mut db))
+            .context("error reading the notes of removed torrents")?;
+        store.db_content = tokio::sync::RwLock::new(db);
+        Ok(store)
+    }
+
+    // MAGLEV PATCH (hunk 34): leaves out the torrents that were removed while the session couldn't be saved. A note that
+    // names another save is left from before that save, which has the truth.
+    fn apply_notes(&self, db: &mut SerializedSessionDatabase) -> anyhow::Result<()> {
+        for entry in std::fs::read_dir(&self.output_folder)? {
+            let entry = entry?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let Some((hash, save)) = name.strip_suffix(NOTE_SUFFIX).and_then(|n| n.rsplit_once('.')) else {
+                continue;
+            };
+            let Ok(save) = save.parse::<u64>() else { continue };
+            if save != db.saves {
+                let _ = std::fs::remove_file(entry.path());
+                continue;
+            }
+            db.torrents.retain(|_, t| format!("{:?}", t.info_hash) != hash);
+            // Closed before it went: with it, the torrent added again would count pieces that were deleted.
+            let _ = std::fs::remove_file(self.output_folder.join(format!("{hash}.bitv")));
+            db.notes.push(entry.path());
+        }
+        if !db.notes.is_empty()
+            && let Err(e) = self.flush(db)
+        {
+            debug!("the notes of removed torrents stay: {e:#}");
+        }
+        Ok(())
+    }
+
+    // MAGLEV PATCH (hunk 34): notes a removal without the room a save needs. The torrent's own file gets the note's name,
+    // which takes no new block, and is emptied after that. Only a torrent without one needs a new, empty file.
+    fn note_removal(&self, db: &mut SerializedSessionDatabase, info_hash: &Id20) -> bool {
+        let note = self.output_folder.join(format!("{info_hash:?}.{}{NOTE_SUFFIX}", db.saves));
+        let noted = std::fs::rename(self.torrent_bytes_filename(info_hash), &note).is_ok()
+            || std::fs::rename(self.bitv_filename(info_hash), &note).is_ok()
+            || std::fs::File::create(&note).is_ok();
+        if noted {
+            let _ = std::fs::File::create(&note);
+            db.notes.push(note);
+        }
+        noted
+    }
+
+    fn delete_row(&self, db: &mut SerializedSessionDatabase, id: TorrentId, when_full: bool) -> anyhow::Result<()> {
+        let t = db.torrents.remove(&id)
+            .with_context(|| format!("error deleting: didn't find torrent id={id}"))?;
+        // MAGLEV PATCH (hunk 34)
+        let mut noted = false;
+        if let Err(err) = self.flush(db) {
+            noted = when_full && is_full(&err) && self.note_removal(db, &t.info_hash);
+            if !noted {
+                db.torrents.insert(id, t);
+                return Err(err);
+            }
+        }
+        // Finish private cleanup in this poll. The caller can now detach
+        // without a cancellation point after the JSON row was removed.
+        for tf in [
+            self.torrent_bytes_filename(&t.info_hash),
+            self.bitv_filename(&t.info_hash),
+        ] {
+            match std::fs::remove_file(&tf) {
+                Ok(()) => debug!(filename=?tf, "removed"),
+                Err(e) if noted && e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => warn!(error=?e, filename=?tf, "error removing"),
+            }
+        }
+        // Those two can have made the room.
+        if noted && let Err(e) = self.flush(db) {
+            debug!("the session is saved again once there is room: {e:#}");
+        }
+        Ok(())
     }
 
     async fn to_hash(&self, id: TorrentIdOrHash) -> anyhow::Result<Id20> {
@@ -86,11 +180,28 @@ impl JsonSessionPersistenceStore {
 
     // Run under the database lock on a blocking thread. A cancellable file
     // operation could outlive the lock or skip the in-memory rollback.
-    fn flush(&self, db_content: &SerializedSessionDatabase) -> anyhow::Result<()> {
+    fn flush(&self, db_content: &mut SerializedSessionDatabase) -> anyhow::Result<()> {
+        // MAGLEV PATCH (hunk 34): each save gets the next number, and only one that landed keeps it.
+        db_content.saves += 1;
+        if let Err(e) = self.write(db_content) {
+            db_content.saves -= 1;
+            return Err(e);
+        }
+        // Their rows are in no saved list any more. One that can't go names an older save.
+        for note in std::mem::take(&mut db_content.notes) {
+            let _ = std::fs::remove_file(note);
+        }
+        Ok(())
+    }
+
+    fn write(&self, db_content: &SerializedSessionDatabase) -> anyhow::Result<()> {
         let tmp_filename = self.db_filename.with_extension("json.tmp");
         let data = serde_json::to_vec(db_content).context("error serializing")?;
-        std::fs::write(&tmp_filename, data)
-            .with_context(|| format!("error writing {tmp_filename:?}"))?;
+        if let Err(e) = std::fs::write(&tmp_filename, data) {
+            // MAGLEV PATCH (hunk 34): half a file would keep the last free blocks.
+            let _ = std::fs::File::create(&tmp_filename);
+            return Err(e).with_context(|| format!("error writing {tmp_filename:?}"));
+        }
         std::fs::rename(&tmp_filename, &self.db_filename)
             .context("error renaming persistence file")?;
         trace!(?tmp_filename, "wrote persistence");
@@ -195,7 +306,7 @@ impl JsonSessionPersistenceStore {
                 std::fs::rename(&tmp, &filename).context("installing replacement torrent metadata")?;
             }
             let previous = db.torrents.insert(id, st);
-            if let Err(err) = self.flush(&db) {
+            if let Err(err) = self.flush(&mut db) {
                 if let Some(old) = previous {
                     db.torrents.insert(id, old);
                 } else {
@@ -282,27 +393,14 @@ impl SessionPersistenceStore for JsonSessionPersistenceStore {
     async fn delete(&self, id: TorrentId) -> anyhow::Result<()> {
         debug!(?id, "attempting to delete");
         let mut db = self.db_content.write().await;
-        self.spawner.block_in_place(|| {
-            let t = db.torrents.remove(&id)
-                .with_context(|| format!("error deleting: didn't find torrent id={id}"))?;
-            if let Err(err) = self.flush(&db) {
-                db.torrents.insert(id, t);
-                return Err(err);
-            }
-            // Finish private cleanup in this poll. The caller can now detach
-            // without a cancellation point after the JSON row was removed.
-            for tf in [
-                self.torrent_bytes_filename(&t.info_hash),
-                self.bitv_filename(&t.info_hash),
-            ] {
-                if let Err(e) = std::fs::remove_file(&tf) {
-                    warn!(error=?e, filename=?tf, "error removing");
-                } else {
-                    debug!(filename=?tf, "removed");
-                }
-            }
-            Ok(())
-        })
+        self.spawner.block_in_place(|| self.delete_row(&mut db, id, false))
+    }
+
+    // MAGLEV PATCH (hunk 34)
+    async fn delete_when_full(&self, id: TorrentId) -> anyhow::Result<()> {
+        debug!(?id, "attempting to delete, also without room to save");
+        let mut db = self.db_content.write().await;
+        self.spawner.block_in_place(|| self.delete_row(&mut db, id, true))
     }
 
     async fn get(&self, id: TorrentId) -> anyhow::Result<SerializedTorrent> {

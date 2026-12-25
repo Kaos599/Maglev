@@ -1421,11 +1421,12 @@ impl Downloads {
         let Some((ticket, ())) = self.side_ticket(id, |_| ()) else { return PartsEnd::Stop };
         let synced = tokio::task::block_in_place(|| {
             let synced = self.sync_bytes(id, || shared.file.sync_data());
-            // When the sync fails, only what the older record claims is known to be on storage. That record is cut to its
-            // own prefix, not left split: the single connection that follows reads a split record as offset 0.
+            // When the sync fails, or there is none here, only what the older record claims is known to be on storage. That
+            // record is cut to its own prefix, not left split: the single connection that follows reads a split record as
+            // offset 0.
             let pos = match synced {
-                Ok(()) => prefix,
-                Err(_) => Sidecar::load(side_path)
+                Ok(Synced::OnStorage) => prefix,
+                _ => Sidecar::load(side_path)
                     .filter(|old| old.validator == side.validator && old.total == side.total)
                     .map_or(0, |old| old.contiguous_prefix().min(prefix)),
             };
@@ -1455,12 +1456,15 @@ impl Downloads {
             // Snapshot first, then sync: a position only advances after its bytes are written, so every byte the
             // snapshot claims is on disk once sync_data succeeds. Syncing first could record bytes written after it.
             let segments = shared.snapshot();
-            if let Err(ev) = self.sync_bytes(id, || shared.file.sync_data()) {
-                return Some(ev);
+            match self.sync_bytes(id, || shared.file.sync_data()) {
+                Ok(Synced::OnStorage) => {
+                    side.segments = segments;
+                    self.save_side(id, ticket, side, path);
+                    None
+                }
+                Ok(Synced::NoSyncHere) => None,
+                Err(ev) => Some(ev),
             }
-            side.segments = segments;
-            self.save_side(id, ticket, side, path);
-            None
         })
     }
 
@@ -3033,7 +3037,8 @@ mod tests {
         }
     }
 
-    // A device file takes no sync, so it stands for a card that fails one.
+    // A device file takes no sync, so it stands for a file system that has none. Nothing was lost there, so the download
+    // goes on, but nothing says that its bytes are on storage either.
     #[test]
     fn a_split_download_that_cannot_be_synced_claims_only_what_its_older_record_did() {
         let (_rt, dir, d, _file) = super::super::tests::gap_download("split_unsynced");
@@ -3048,7 +3053,8 @@ mod tests {
         d.flush_parts("dl_a", &shared, &mut side, &path);
         assert_eq!(Sidecar::load(&path).unwrap().segments, at(50, 550));
         // One connection goes on from here: from the 50 bytes on storage, not from 400 and not from 0.
-        d.fall_back_once("dl_a", &shared, &mut side, &path);
+        let end = d.fall_back_once("dl_a", &shared, &mut side, &path);
+        assert!(matches!(end, PartsEnd::Fallback), "a file system with no sync stopped the download");
         assert_eq!(Sidecar::load(&path).unwrap().segments, vec![Segment { start: 0, end: 999, pos: 50 }]);
         let _ = std::fs::remove_dir_all(&dir);
     }

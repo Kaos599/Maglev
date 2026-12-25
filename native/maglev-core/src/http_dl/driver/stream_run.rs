@@ -795,8 +795,21 @@ impl Downloads {
     fn flush_stream_side(&self, c: &StreamCtx<'_>, runs: &[TrackRun]) -> Option<Result<io::Result<()>, Event>> {
         let (ticket, origin) = self.side_ticket(c.id, |r| r.video.as_ref().and_then(|v| v.sidecar_origin()))?;
         tokio::task::block_in_place(|| {
+            let mut on_storage = true;
             for r in runs {
-                if let Err(ev) = self.sync_bytes(c.id, || r.file.sync_data()) { return Some(Err(ev)); }
+                match self.sync_bytes(c.id, || r.file.sync_data()) {
+                    Ok(synced) => on_storage &= synced == Synced::OnStorage,
+                    Err(ev) => return Some(Err(ev)),
+                }
+            }
+            let path = sidecar_path(c.folder, c.name);
+            // Where nothing can be synced, no track may claim more than the record in place does. One that starts over
+            // claims less, and that has to be written.
+            if !on_storage {
+                let old = Sidecar::load(&path).and_then(|s| s.stream).map(|s| s.tracks).unwrap_or_default();
+                if runs.iter().enumerate().any(|(i, r)| r.bytes > old.get(i).map_or(0, |t| t.bytes)) {
+                    return Some(Ok(Ok(())));
+                }
             }
             let mut sc = Sidecar::new(c.url, c.name, c.est, None);
             sc.stream = Some(StreamSide {
@@ -807,7 +820,7 @@ impl Downloads {
                     .collect(),
             });
             sc.origin = origin;
-            self.put_side(c.id, ticket, &sc, &sidecar_path(c.folder, c.name)).map(Ok)
+            self.put_side(c.id, ticket, &sc, &path).map(Ok)
         })
     }
 
@@ -1132,7 +1145,7 @@ impl Downloads {
         }
 
         // Every segment of every track is written. The stream is whole only once all of it is on storage.
-        let synced = tokio::task::block_in_place(|| runs.iter().try_for_each(|r| self.sync_bytes(&id, || r.file.sync_all())));
+        let synced = tokio::task::block_in_place(|| runs.iter().try_for_each(|r| self.sync_bytes(&id, || r.file.sync_all()).map(|_| ())));
         if let Err(ev) = synced {
             self.sync_failed(&id, ev);
             return;

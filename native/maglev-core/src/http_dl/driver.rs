@@ -50,7 +50,7 @@ use super::stream::fetch::{host_in_domain, host_lower, pick_cookie};
 use super::stream::{PartsSpec, StreamError, StreamKind, StreamRec, StreamSpec, PART_CHUNK};
 use crate::boost;
 use crate::error::{EngineError, ErrorCode};
-use crate::meta::write_atomic;
+use crate::meta::{ask_sync, write_atomic, Synced};
 use crate::timing::{gained, Timing};
 use crate::types::StatsTag;
 
@@ -249,8 +249,8 @@ struct Live {
     /// snapshot: anything in between has written or deleted the sidecar itself, and an older snapshot landing after
     /// it would undo that. Bumped through `Live::sidecar_changed` only. `specs/sidecar-flush` models this.
     side_epoch: u64,
-    /// Where a pause, a rule, a full disk or the shutdown stopped the transfer, while that place is not in the sidecar
-    /// yet (`Downloads::save_stop`). Whatever else writes or deletes the sidecar meanwhile clears it.
+    /// Where a pause, a rule, a full disk, a change of network or the shutdown stopped the transfer, while that place is
+    /// not in the sidecar yet (`Downloads::save_stop`). Whatever else writes or deletes the sidecar meanwhile clears it.
     stopped: Option<StoppedAt>,
     /// What the storage said when a sync of the part file failed (`Downloads::sync_bytes`), until the transfer has gone
     /// back to the resume record. Held for as long as a sync runs, so the next one starts only once a failure is noted.
@@ -635,7 +635,7 @@ fn error_message(e: DlError, status: Option<u16>) -> String {
         DlError::Permission => "Maglev can't write to that folder.".to_string(),
         DlError::LocalRedirect => LOCAL_REDIRECT_COPY.to_string(),
         DlError::LanAddress => LAN_ADDRESS_COPY.to_string(),
-        DlError::StorageUnavailable => "The folder isn't available. Is the SD card in?".to_string(),
+        DlError::StorageUnavailable => "Maglev couldn't save to this folder. Try again. If it's on an SD card, check that the card is in.".to_string(),
         DlError::FileTooLarge => {
             "This file is bigger than the card's format allows (4 GB). Use phone storage.".to_string()
         }
@@ -957,7 +957,16 @@ fn parse_store(bytes: &[u8]) -> ParsedStore {
     for item in items {
         let id = item.get("id").and_then(Value::as_str).unwrap_or("?").to_string();
         match serde_json::from_value::<DlRecord>(item.clone()) {
-            Ok(r) if !r.id.is_empty() => records.push(r),
+            Ok(mut r) if !r.id.is_empty() => {
+                // Every row this version saves has the field. Judged by the facts the older version saved, before a new
+                // look at the link can change them.
+                if item.get("from_older").is_none() {
+                    r.from_older = Some(now_secs());
+                    let begun = matches!(r.state, State::Downloading | State::Verifying) || r.held > 0 || r.timing.session_bytes > 0;
+                    r.older_held = (begun && !can_resume(r.resumable, r.validator.as_deref(), r.size)).then_some(r.held);
+                }
+                records.push(r);
+            }
             Ok(_) => {
                 warn!("skipped a saved download with no id");
                 skipped += 1;

@@ -217,7 +217,7 @@ fn storage_faults_do_not_become_network_errors() {
 fn new_error_copy_is_plain_english() {
     assert_eq!(
         error_message(DlError::StorageUnavailable, None),
-        "The folder isn't available. Is the SD card in?"
+        "Maglev couldn't save to this folder. Try again. If it's on an SD card, check that the card is in."
     );
     assert_eq!(
         error_message(DlError::FileTooLarge, None),
@@ -2736,6 +2736,42 @@ fn the_start_sweeps_stale_sidecar_temp_files_from_download_folders() {
     assert!(!old_default.exists() && !old_other.exists());
     assert!(young.exists(), "a young temp file may be a write still running");
     assert!(users.exists(), "only staged sidecars are Maglev's to delete");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// The same, when the download was removed before that start: no record names its folder any more. The folders by type,
+// under the names in the settings and the default ones, are swept too, and nothing else in them or beside them.
+#[test]
+fn the_start_sweeps_stale_sidecar_temp_files_from_the_type_folders() {
+    let (rt, dir) = (rt(), tmp("type_sweep"));
+    let d = manager(&rt, &dir, &[]);
+    let mut cfg = crate::config::SortByTypeConfig::default();
+    cfg.folders.videos = "Films".into();
+    d.set_sort_config(cfg);
+    let made = |folder: &str, name: &str, secs: u64| {
+        let p = dir.join(folder).join(name);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, b"{}").unwrap();
+        let f = OpenOptions::new().write(true).open(&p).unwrap();
+        f.set_modified(SystemTime::now() - Duration::from_secs(secs)).unwrap();
+        p
+    };
+    let gone = [
+        made("Other", "a.bin.maglev-dl.json.77.1.tmp", 3600),
+        made("Films", "f.mkv.maglev-dl.json.77.2.tmp", 3600),
+        made("Videos", "g.mkv.maglev-dl.json.77.3.tmp", 3600),
+    ];
+    let kept = [
+        made("Other", "b.bin.maglev-dl.json.77.4.tmp", 10),
+        made("Other", "b.bin.maglev-dl.json", 3600),
+        made("Other", "notes.txt.77.5.tmp", 3600),
+        made("Mine", "c.bin.maglev-dl.json.77.6.tmp", 3600),
+    ];
+    d.sweep_type_folders();
+    assert!(gone.iter().all(|p| !p.exists()), "{gone:?}");
+    for p in kept {
+        assert!(p.exists(), "{p:?}");
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 

@@ -109,7 +109,7 @@ What the user asked for always wins: a sticky restart never brings back transfer
 
 | Entry | What happens |
 |---|---|
-| Phone reboot | With "Resume after restart" on and work left, a headless start. On a `dataSync` build Android 15 forbids starting from boot, so Maglev posts "Tap to continue your downloads" instead. |
+| Phone reboot | Once the phone is unlocked (at once with no lock screen), and never before: a process Android starts earlier has no WorkManager. With "Resume after restart" on and work left, a headless start. On a `dataSync` build Android 15 forbids starting from boot, so Maglev posts "Tap to continue your downloads" instead. |
 | App updated | The same as a reboot. |
 | App opened after a kill | If the heartbeat is more than 2 minutes old, the last state was running and the service isn't, the app says Android stopped it. Settings → Needs attention counts these kills and links to battery settings. |
 | User stopped the app from Android's task manager | Seen on the next open through the process exit reasons (API 30+). Restarts once through the normal path. |

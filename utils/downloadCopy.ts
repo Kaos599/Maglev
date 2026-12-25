@@ -49,6 +49,9 @@ export interface DownloadAction {
 /** The card line: short, so the percent and amount stay readable. */
 const FOLDER_GONE_CARD = 'Folder not available';
 const FOLDER_GONE_TEXT = "The folder isn't available. Is the SD card in?";
+/** A download that stopped because its folder is gone or the storage failed to keep a write, the phone's own too: the engine sends one code for both. */
+const STORAGE_FAILED_CARD = "Couldn't save the file";
+const STORAGE_FAILED_TEXT = "Maglev couldn't save to this folder. Try again. If it's on an SD card, check that the card is in.";
 const TOO_BIG_TEXT = "This file is bigger than the card's format allows (4 GB). Use phone storage.";
 const LOCAL_BLOCKED_TEXT = 'A redirect tried to send Maglev to a device on your network, so it stopped.';
 const LAN_ADDRESS_TEXT = 'This address points to a device on your network.';
@@ -415,7 +418,7 @@ export function downloadStatus(
       );
     case 'error':
       // The folder and write messages are long; the card says them short and the full text stays for screen readers and the sheet.
-      if (errorKind(d.error?.code, d.error?.httpStatus) === 'folderGone') return held(FOLDER_GONE_CARD, 'danger', FOLDER_GONE_TEXT);
+      if (errorKind(d.error?.code, d.error?.httpStatus) === 'folderGone') return held(STORAGE_FAILED_CARD, 'danger', STORAGE_FAILED_TEXT);
       if (errorKind(d.error?.code, d.error?.httpStatus) === 'permission') return held(PERMISSION_CARD, 'danger', PERMISSION_TEXT);
       return held(errorLine(d), 'danger');
     default:
@@ -459,7 +462,7 @@ function errorLine(d: DownloadSnapshot): string {
     case 'permission':
       return PERMISSION_TEXT;
     case 'folderGone':
-      return FOLDER_GONE_TEXT;
+      return STORAGE_FAILED_TEXT;
     case 'tooBig':
       return TOO_BIG_TEXT;
     case 'localBlocked':
@@ -611,8 +614,9 @@ export function downloadActions(d: DownloadSnapshot, ctx: BlockContext = {}): Do
           return [A.allowDevice, A.remove];
         case 'permission':
           return [A.pickFolder, A.retry];
+        // Storage that failed once often works again, and the engine goes on from the last saved position.
         case 'folderGone':
-          return [A.pickFolder];
+          return [A.retry, A.pickFolder];
         // A download keeps the folder it was added with, so Retry would hit the same card: after picking a folder on
         // the phone, Remove and add it again.
         case 'tooBig':

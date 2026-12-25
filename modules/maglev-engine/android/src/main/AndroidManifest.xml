@@ -89,13 +89,13 @@
             </intent-filter>
         </receiver>
 
-        <!-- Restarts downloads after a reboot or an app update. directBootAware only so LOCKED_BOOT_COMPLETED is delivered (and ignored) before unlock. -->
+        <!-- Restarts downloads after a reboot, once the phone is unlocked, or an app update. Never directBootAware: Android
+             would start Maglev before the unlock without androidx.startup's provider, and WorkManager would stay
+             uninitialised in that process. -->
         <receiver
             android:name=".BootReceiver"
-            android:directBootAware="true"
             android:exported="false">
             <intent-filter>
-                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>

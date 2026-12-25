@@ -429,6 +429,7 @@ impl Downloads {
             // The transfer reads its offset from the sidecar, so a stop that isn't in it yet goes there first. The run
             // before this one may have opened its part after `opening` was set above, and said so. It has ended now, and
             // this one has opened nothing yet.
+            // However slow the card is, waiting costs nothing: this transfer's own bytes have to get past the same sync.
             let stop_open = me.update(&id, |_, live| {
                 live.opening = !probe;
                 live.stopped.is_some()
@@ -703,7 +704,11 @@ impl Downloads {
     /// next sync reports nothing though they are gone. So after a failure every later sync here fails too, until
     /// `transfer` has gone back to the resume record, which claims none of those bytes. The error is the event the
     /// download stops with. Blocking, for as long as the card takes, with the list unlocked.
-    pub(super) fn sync_bytes(&self, id: &str, sync: impl FnOnce() -> io::Result<()>) -> Result<(), Event> {
+    ///
+    /// `Synced::NoSyncHere` is no failure: the file system has no sync, so no better answer will ever come, and stopping
+    /// would only mean that no download can finish there. The file is finished, as any other app would, but no position is
+    /// saved, since nothing says those bytes are on storage: a hole in a resumed file is worse than fetching it again.
+    pub(super) fn sync_bytes(&self, id: &str, sync: impl Fn() -> io::Result<()>) -> Result<Synced, Event> {
         let gate = self.update(id, |_, live| live.sync_error.clone()).unwrap_or_default();
         let mut failed = gate.lock();
         if let Some(ev) = *failed {
@@ -712,18 +717,39 @@ impl Downloads {
         #[cfg(test)]
         let sync = || {
             let code = self.sync_fails_test.lock().take();
-            code.map_or_else(sync, |code| Err(io::Error::from_raw_os_error(code)))
+            code.map_or_else(&sync, |code| Err(io::Error::from_raw_os_error(code)))
         };
-        sync().map_err(|e| {
+        ask_sync(sync).map_err(|e| {
             let ev = storage_event(&e);
             *failed = Some(ev);
             ev
         })
     }
 
+    /// Forgets a failed sync, for a transfer that has gone back to the resume record: whatever the sync lost is fetched
+    /// and written again. Waits for a sync that still runs. With a stop open the count hasn't gone back (`claim_part`),
+    /// so the note stays.
+    pub(super) fn trust_syncs(&self, id: &str) {
+        if let Some(gate) = self.update(id, |_, live| live.stopped.is_none().then(|| live.sync_error.clone())).flatten() {
+            *gate.lock() = None;
+        }
+    }
+
     /// `sync_bytes` for a part no transfer has open. False when nothing past the resume record may be claimed.
     pub(super) fn sync_part(&self, id: &str, part: &Path) -> bool {
-        open_to_sync(part).is_ok_and(|file| self.sync_bytes(id, || file.sync_data()).is_ok())
+        open_to_sync(part).is_ok_and(|file| self.sync_bytes(id, || file.sync_data()) == Ok(Synced::OnStorage))
+    }
+
+    /// `note_stop` for a running transfer that is started again at once because the network changed. Called before
+    /// `start_task` in the same lock: the new transfer reads its offset from the sidecar, and the last periodic write can be
+    /// 2 s behind. With no place to note (a stream, a server that can't go on from the middle, a part not opened yet) the
+    /// count stays, so a periodic write on its way still lands.
+    pub(super) fn note_restart(self: &Arc<Self>, rec: &DlRecord, live: &mut Live, id: &str) {
+        if live.stopped.is_some() || stopped_at(rec, live).is_none() {
+            return;
+        }
+        live.sidecar_changed();
+        self.note_stop(rec, live, id);
     }
 
     /// Writes the sidecar of a stopped download: the part file is synced, and only then is the position saved, both with
