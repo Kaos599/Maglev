@@ -573,6 +573,7 @@ A screen keeps such a value in component state only, drops it when it closes or 
   "realm": "Media" | null,                 // the site's own name for the area, for a sign-in from a small box
   "lost": false,                           // the screen lock was turned off since: the address and name are left, the password is not
   "hasPrevious": false,
+  "worked": true,                          // a sign-in with this password seems to have gone through since it was saved. Offer the previous one only while this is false
   "addedBy": "page" | "box" | "hand" | "import",
   "changedAt": 1766620800000, "usedAt": 1766620800000 | null }
 ```
