@@ -26,19 +26,27 @@ pub struct SignedIn {
     pub taken: bool,
 }
 
-/// The status at `url`, after any redirect, and who asks there. One small request without a password.
-async fn who_asks(client: &Client, url: &str, hdrs: &LinkHeaders) -> Result<(u16, Option<Asking>), EngineError> {
+/// The status at `url`, after any redirect, and who asks there. One small request without a password. A check that a person
+/// is there comes back as `ProbeFail::Check`: it can name the area too, and takes no password.
+async fn who_asks(client: &Client, url: &str, hdrs: &LinkHeaders) -> Result<(u16, Option<Asking>), ProbeFail> {
     let first = hdrs.apply(client.get(url).header(ACCEPT_ENCODING, "identity").header(RANGE, "bytes=0-0"), url);
-    let mut resp = send_following(client, first, &hdrs.picker(url)).await.map_err(|_| probe_error(ProbeFail::Net))?;
+    let mut resp = send_following(client, first, &hdrs.picker(url)).await.map_err(|_| ProbeFail::Net)?;
     let status = resp.status().as_u16();
-    // A check that a person is there can name the area too, and takes no password.
-    let asks = status == 401 && !is_check(&mut resp).await;
-    Ok((status, if asks { asking(resp.url(), resp.headers()) } else { None }))
+    if is_check(&mut resp).await {
+        return Err(ProbeFail::Check(status));
+    }
+    Ok((status, if status == 401 { asking(resp.url(), resp.headers()) } else { None }))
+}
+
+/// Did the site stop this download with a 401? A 401 that is a check for a person has another code.
+fn wants_sign_in(r: &DlRecord) -> bool {
+    r.state == State::NeedsLink && r.error.as_ref().is_some_and(|e| e.code == "AUTH_REQUIRED" && e.http_status == Some(401))
 }
 
 impl Downloads {
     /// Which address and area ask for the sign-in. Asked anew each time, so nothing about it is stored. `None` when a
-    /// saved password can't answer: a plain http address, another kind of sign-in, or a site that doesn't ask any more.
+    /// saved password can't answer: a plain http address, another kind of sign-in, a check for a person, or a site that
+    /// doesn't ask any more.
     pub async fn sign_in_asking(&self, id: &str) -> Result<Option<Asking>, EngineError> {
         let end = Instant::now() + FIRST_CHECK;
         while self.state_of(id) == Some(State::Resolving) && Instant::now() < end {
@@ -46,7 +54,13 @@ impl Downloads {
         }
         let (url, hdrs) = self.waits_for_sign_in(id)?;
         let client = self.sign_in_client(id).await?;
-        let (status, asker) = who_asks(&client, &url, &hdrs).await?;
+        let (status, asker) = match who_asks(&client, &url, &hdrs).await {
+            Err(ProbeFail::Check(s)) => {
+                self.now_a_check(id, &url, s);
+                return Ok(None);
+            }
+            said => said.map_err(probe_error)?,
+        };
         if status == 401 {
             // A list from before this was noted can't say that the site asks for a password itself. The page would offer
             // Sign in, which does nothing for such a site, beside the saved name.
@@ -74,7 +88,10 @@ impl Downloads {
         }
         let (client, _) = self.scoped_client(clean.as_str(), opts.allow_lan).await?;
         let hdrs = LinkHeaders::from_options(&opts.headers.unwrap_or_default());
-        Ok(who_asks(&client, clean.as_str(), &hdrs).await?.1)
+        match who_asks(&client, clean.as_str(), &hdrs).await {
+            Err(ProbeFail::Check(_)) => Ok(None),
+            said => Ok(said.map_err(probe_error)?.1),
+        }
     }
 
     /// Tries the password and goes on with the download. `AUTH_REQUIRED` or `LINK_REFUSED`: the site got it and refused
@@ -92,6 +109,9 @@ impl Downloads {
         hdrs.sign_in = Some(sign_in.clone());
         let reply = probe_request(client, &url, None, &hdrs).await;
         let proof = sign_in.proof().await;
+        if let Err(ProbeFail::Check(s)) = &reply {
+            self.now_a_check(id, &url, *s);
+        }
         let reply = reply.map_err(|why| match why {
             // The site asks for something else now, or turns everyone away. Nobody should go and check a good password.
             ProbeFail::Auth(_) | ProbeFail::Refused(_) if proof != Proof::Refused => {
@@ -158,14 +178,32 @@ impl Downloads {
         Ok(SignedIn { private, taken: proof == Proof::Works })
     }
 
+    /// The site put a check that a person is there in front of its sign-in. The download waits on with its bytes, but now for
+    /// that check, as if it had stopped the download itself (`wait_for_you`): the way on is the site's own page.
+    fn now_a_check(&self, id: &str, url: &str, status: u16) {
+        let changed = self.update(id, |r, _| {
+            if !wants_sign_in(r) || r.url != url {
+                return false;
+            }
+            r.asks_password = false;
+            r.error = Some(if r.from_read {
+                needs_link_info(Some(403), false, false, true, false)
+            } else {
+                session::WaitFor::Check.info(Some(status))
+            });
+            true
+        });
+        if changed == Some(true) {
+            self.save();
+        }
+    }
+
     /// The link and headers of a download whose site answered 401. A stream and a share link have a sign-in of their own.
     /// A 401 that is a check for a person takes no password, and a busy server is left alone for as long as it asked.
     fn waits_for_sign_in(&self, id: &str) -> Result<(String, LinkHeaders), EngineError> {
         let found = self
             .update(id, |r, l| {
-                let asked = r.state == State::NeedsLink
-                    && r.error.as_ref().is_some_and(|e| e.code == "AUTH_REQUIRED" && e.http_status == Some(401));
-                if !asked || r.stream.is_some() || r.secret_link || share_link::recognise(&r.url).is_some() {
+                if !wants_sign_in(r) || r.stream.is_some() || r.secret_link || share_link::recognise(&r.url).is_some() {
                     return Err(EngineError::new(ErrorCode::InvalidState, NOT_WAITING));
                 }
                 l.session.left_alone()?;
