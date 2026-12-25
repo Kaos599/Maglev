@@ -28,7 +28,7 @@ The report folder holds the results, a screenshot of each check that did not pas
 why Android asked it or not, and why a process ended. That log has the number of characters of a password, never the password.
 
 A check fails when Maglev's process ended on the way, also when everything else in it went well, and says what Android
-remembers as the reason.
+remembers about that very process. The processes WebView makes for Maglev end with it, and are in the same list.
 
 What the script does about a slow, new emulator, so that a failure is about the app:
 

@@ -262,11 +262,16 @@ async function trustInStore(tls) {
 
 let pid = '';
 const processOf = () => shell(`pidof ${APP}; true`);
-/** Fails when Maglev is no longer the process the check began with. Android 11 and later remember why it ended. */
+/** Why this process of Maglev ended, as Android 11 and later remember it. WebView's helper processes are in the same list. */
+async function exitReason(id) {
+  const record = await until(5, async () => (await shell(`dumpsys activity exit-info ${APP}`)).split('ApplicationExitInfo #').find((r) => r.includes(` pid=${id} `)));
+  return record && [/ (reason=.*?) status=/, / description=(.*?) state=/].map((part) => part.exec(record)?.[1]).filter(Boolean).join(': ');
+}
+/** Fails when Maglev is no longer the process the check began with. */
 async function stillRunning() {
   if (!pid || (await processOf()) === pid) return;
-  const why = api >= 30 ? /reason=[^\n]*/.exec(await shell(`dumpsys activity exit-info ${APP}`))?.[0].trim() : null;
-  throw new Error(`Maglev closed by itself (${why ?? 'the reason is in log.txt, if Android gave one'})`);
+  const why = api >= 30 ? await exitReason(pid) : null;
+  throw new Error(`Maglev closed by itself (${why || 'the reason is in log.txt, if Android gave one'})`);
 }
 
 /** adb drops the line while it starts again as root, and refuses that while the emulator is still coming up. */
