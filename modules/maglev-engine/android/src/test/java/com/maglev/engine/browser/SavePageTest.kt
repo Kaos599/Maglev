@@ -1,6 +1,12 @@
 package com.maglev.engine.browser
 
 import android.app.Activity
+import android.os.Bundle
+import android.os.CancellationSignal
+import android.os.ParcelFileDescriptor
+import android.print.PageRange
+import android.print.PrintAttributes
+import android.print.PrintDocumentAdapter
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -112,6 +118,30 @@ class SavePageTest {
         watch.onActivityResumed(screen)
         assertFalse(save.open)
         assertEquals("a question already under way still gets its page", "asked", answer(save))
+    }
+
+    @Test fun aPageThatThrowsWhileItsPrintScreenClosesStillEndsTheSave() {
+        var told = 0
+        val page = object : PrintDocumentAdapter() {
+            override fun onLayout(
+                oldAttributes: PrintAttributes?, newAttributes: PrintAttributes?, cancellationSignal: CancellationSignal?,
+                callback: PrintDocumentAdapter.LayoutResultCallback?, extras: Bundle?,
+            ) = Unit
+
+            override fun onWrite(
+                pages: Array<out PageRange>?, destination: ParcelFileDescriptor?, cancellationSignal: CancellationSignal?,
+                callback: PrintDocumentAdapter.WriteResultCallback?,
+            ) = Unit
+
+            override fun onFinish() {
+                told++
+                throw IllegalStateException("the page has been closed")
+            }
+        }
+        val save = PageSave()
+        SavePageAdapter(page, save).onFinish()
+        assertEquals(1, told)
+        assertFalse(save.open)
     }
 
     @Test fun aLateWordEndsOnlyItsOwnSave() {
