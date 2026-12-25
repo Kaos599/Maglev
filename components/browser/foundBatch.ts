@@ -5,16 +5,12 @@
  */
 import type { FoundItem } from '../../modules/maglev-engine/src/MaglevBrowser';
 import { fileKind } from '../../utils/fileKind.ts';
-import { createHostRests } from '../../utils/foundSize.ts';
-import { hostOf } from '../../utils/ownNetwork.ts';
 import { KNOWN_EXT } from '../../utils/assistant/releaseName.ts';
 import { foundMediaType, isSameUrl, mediaName, preferredFoundFileName, SCRIPT_EXTS } from './defaultName.ts';
 import { isInstaller, warnsInstaller } from './foundFilter.ts';
 
 /** Files being checked and added at once. The rest of a batch waits, and then waits its turn in the engine's queue. */
 const CONCURRENCY = 3;
-/** The first break a server gets that answers "too many requests". The next one in a row is twice as long. */
-const BUSY_MS = 20_000;
 
 /** True for a plain file: not a stream and not an installer. Only these are picked by Select all. */
 export function isBatchable(item: Pick<FoundItem, 'stream' | 'ext' | 'name'>): boolean {
@@ -69,11 +65,7 @@ export function batchTotals(items: readonly FoundItem[], sizeOf: (item: FoundIte
   return { knownBytes, knownCount, unknownCount };
 }
 
-/** `httpStatus` is what the server answered the check with, when it was that. */
-export type StartOutcome = { ok: true } | { ok: false; code?: string; debugMessage?: string; httpStatus?: number | null };
-
-/** Answers that ask for a break and say nothing about the file, which is tried again later. */
-const isBusy = (httpStatus: number | null | undefined): boolean => httpStatus === 429 || httpStatus === 503;
+export type StartOutcome = { ok: true } | { ok: false; code?: string; debugMessage?: string };
 
 export interface BatchResult {
   added: number;
@@ -85,46 +77,23 @@ export interface BatchResult {
   folderRefused: boolean;
 }
 
-/** How a batch waits for a busy server. Passed in by the checks, which don't wait for real. */
-export interface BatchPace {
-  now?: () => number;
-  sleep?: (ms: number) => Promise<void>;
-}
-
 /**
  * Starts each item through `startOne` (the single-download path), a few at a time. One failing item, or a throw,
- * never stops the others, and every item ends up in the result. A server that asks for a break gets one, while the
- * files of other servers go on; the files of one that only refuses fail without asking it for each. A folder that
- * can't be written ends the batch, because every other file goes to the same one.
+ * never stops the others, and every item ends up in the result.
  */
-export async function runBatch(list: readonly FoundItem[], startOne: (item: FoundItem) => Promise<StartOutcome>, pace: BatchPace = {}): Promise<BatchResult> {
-  const { now, sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms)) } = pace;
-  const rests = createHostRests(now);
-  const outcomes: ('added' | 'duplicate' | 'failed')[] = new Array(list.length).fill('failed');
-  const queue = list.map((_, i) => i);
+export async function runBatch(list: readonly FoundItem[], startOne: (item: FoundItem) => Promise<StartOutcome>): Promise<BatchResult> {
+  const outcomes: ('added' | 'duplicate' | 'failed')[] = new Array(list.length);
+  let next = 0;
   let folderRefused = false;
   const worker = async () => {
-    while (queue.length > 0 && !folderRefused) {
-      const at = queue.findIndex((i) => rests.left(list[i].url) === 0);
-      if (at < 0) {
-        await sleep(Math.min(...queue.map((i) => rests.left(list[i].url))));
-        continue;
-      }
-      const [i] = queue.splice(at, 1);
-      const { url } = list[i];
-      if (rests.gaveUp(url)) continue;
+    while (next < list.length) {
+      const i = next++;
       try {
         const res = await startOne(list[i]);
-        if (!res.ok && isBusy(res.httpStatus)) {
-          rests.rest(url, BUSY_MS);
-          queue.unshift(i);
-          continue;
-        }
-        rests.answered(url);
         outcomes[i] = res.ok ? 'added' : res.code === 'DUPLICATE' ? 'duplicate' : 'failed';
         if (!res.ok && (res.code === 'PERMISSION' || res.code === 'STORAGE_UNAVAILABLE')) folderRefused = true;
       } catch {
-        // Counted as failed. The others go on.
+        outcomes[i] = 'failed';
       }
     }
   };
@@ -265,7 +234,6 @@ export async function runAllowingDevice(
   items: readonly FoundItem[],
   allowed: readonly string[],
   start: (item: FoundItem, allowLan: boolean) => Promise<StartOutcome>,
-  pace?: BatchPace,
 ): Promise<BatchResult & { deviceToAllow: LocalDevice | null; refused: Record<string, string> }> {
   const lan = new Set<string>();
   const result = await runBatch(items, async (item) => {
@@ -273,7 +241,7 @@ export async function runAllowingDevice(
     const res = await start(item, !!device && allowed.includes(device.address));
     if (!res.ok && res.code === 'LAN_ADDRESS') lan.add(item.id);
     return res;
-  }, pace);
+  });
   const refused: Record<string, string> = {};
   const devices: LocalDevice[] = [];
   for (const item of result.failed) {
@@ -371,29 +339,22 @@ export function batchGate<I extends Parameters<typeof typeUnknown>[0] & Pick<Fou
 /**
  * Asks the server about each file of the batch sheet, a few at a time. Each file is answered once, with null when the
  * check failed. Nothing more is requested or answered once `live` turns false (the sheet closed or the batch started).
- * A server that asks for a break is not asked about its other files: Start would only find it busier.
  */
 export async function askServer<H>(
   items: readonly FoundItem[],
   headersFor: (item: FoundItem) => Promise<H>,
-  probe: (url: string, options: { headers: H }) => Promise<{ ok: boolean; name?: string; contentType?: string | null; httpStatus?: number | null }>,
+  probe: (url: string, options: { headers: H }) => Promise<{ ok: boolean; name?: string; contentType?: string | null }>,
   live: () => boolean,
   answer: (id: string, file: ServerFile | null) => void,
 ): Promise<void> {
-  const busy = new Set<string>();
   await runBatch(items, async (item) => {
     let file: ServerFile | null = null;
     try {
       if (!live()) return { ok: true };
-      if (busy.has(hostOf(item.url))) {
-        answer(item.id, null);
-        return { ok: true };
-      }
       const headers = await headersFor(item);
       if (!live()) return { ok: true };
       const res = await probe(item.url, { headers });
       if (res.ok) file = { name: res.name, contentType: res.contentType };
-      else if (isBusy(res.httpStatus)) busy.add(hostOf(item.url));
     } catch {
       // Answered with nothing: the queue checks again and reports what is wrong.
     }

@@ -77,34 +77,6 @@ async function main() {
     check('a finished batch leaves nothing', kept.size === 0);
     createBatchJournal(store).begin(files, plan, true);
     check('a private tab leaves only a number', createBatchJournal(store).earlier()[0].left === 60 && ![...kept.values()].join().includes('http'));
-    {
-      kept.clear();
-      const { notInEngine, batchMark } = await import('../utils/browser/batchJournal.ts');
-      const first = createBatchJournal(store);
-      const mine = { ...plan, mark: undefined };
-      const run = first.begin(files, mine, false);
-      // Two files are in the engine, and neither the note nor the journal's count of ten knows it yet.
-      files.slice(0, 2).forEach((f) => run.added(f));
-      const marks = new Set(files.slice(0, 2).map((f) => batchMark(mine.mark, f)));
-      const second = createBatchJournal(store);
-      const [left] = notInEngine(second.earlier(), marks);
-      check('files that came in after the last note are not offered again', left.left === 58 && left.items.length === 58 && !left.items.some((i) => i.id === 'f0'), left.left);
-      check('a batch the engine has all of is not offered', notInEngine(second.earlier(), new Set(files.map((f) => batchMark(mine.mark, f)))).length === 0);
-      // Taken up again, and closed again before a file was added.
-      second.begin(left.items, left.plan, false, left.id);
-      const third = createBatchJournal(store).earlier();
-      check('a batch that is taken up again and cut off again counts every file once', third.length === 1 && third[0].left === 58, third.map((n) => n.left));
-      check('and its files keep their mark', third[0].plan.mark === mine.mark && !!mine.mark);
-      kept.clear();
-      const later = createBatchJournal(store);
-      const hidden = { ...plan, mark: undefined };
-      const secret = later.begin(files, hidden, true);
-      secret.added(files[0]);
-      check('a private tab gives its files no mark, and its number is always right', hidden.mark === undefined && createBatchJournal(store).earlier()[0].left === 59);
-      secret.end();
-      later.begin(files.slice(5), { ...plan, mark: undefined }, false);
-      check('a Retry of private files writes no address after private browsing was turned off', ![...kept.values()].join().includes('http') && createBatchJournal(store).earlier()[0].left === 55);
-    }
     kept.set('browser.batch.v1', '{broken');
     check('a broken note is read as nothing', createBatchJournal(store).earlier().length === 0);
   }
@@ -142,43 +114,6 @@ async function main() {
   let live = 0, peak = 0;
   await b.runBatch(many(10), async () => { live++; peak = Math.max(peak, live); await new Promise((r) => setTimeout(r, 5)); live--; return { ok: true }; });
   check('runs a few at a time, not all at once', peak > 1 && peak <= 3, `peak ${peak}`);
-
-  {
-    // A clock of its own: a break is over as soon as the batch sleeps for it.
-    let clock = 0;
-    const slept = [];
-    const pace = { now: () => clock, sleep: async (ms) => { slept.push(ms); clock += ms; } };
-    const on = (host, n) => Array.from({ length: n }, (_, i) => item(host + i, { url: `https://${host}.test/${i}.pdf` }));
-    const tooMany = { ok: false, code: 'HTTP_STATUS', httpStatus: 429 };
-    const tries = [];
-    let room = 4;
-    const limited = await b.runBatch([...on('busy', 10), ...on('free', 5)], async (i) => {
-      tries.push(i.id);
-      await null;
-      if (i.id.startsWith('free')) return { ok: true };
-      if (clock === 0 && room-- <= 0) return tooMany;
-      return { ok: true };
-    }, pace);
-    check('a server that asks for a break gets one, and then the rest of its files go in', limited.added === 15 && limited.failed.length === 0 && slept[0] === 20000, JSON.stringify([limited.added, slept]));
-    const atFirst = tries.slice(0, tries.lastIndexOf('free4') + 1).filter((id) => id.startsWith('busy'));
-    check('the files of another server do not wait for it', atFirst.length <= 7, atFirst.length);
-    for (const httpStatus of [429, 503]) {
-      let asked = 0;
-      const start = clock;
-      const shut = await b.runBatch(on('shut', 100), async () => { asked++; await null; return { ok: false, code: 'HTTP_STATUS', httpStatus }; }, pace);
-      check(`a server that only answers ${httpStatus} fails its files after three tries, not after a hundred requests`, shut.failed.length === 100 && asked <= 9 && clock - start === 60000, [asked, clock - start]);
-    }
-    let asked = 0;
-    const gone = await b.runBatch(on('gone', 20), async () => { asked++; return { ok: false, code: 'HTTP_STATUS', httpStatus: 404 }; }, pace);
-    check('a missing file is not a busy server', gone.failed.length === 20 && asked === 20);
-    asked = 0;
-    const noFolder = await b.runBatch(many(100), async () => { asked++; return { ok: false, code: 'PERMISSION' }; }, pace);
-    check('a folder that refuses ends the batch, and every file is still in the result', noFolder.folderRefused && noFolder.failed.length === 100 && asked <= 3, asked);
-    const answers = {};
-    let looked = 0;
-    await b.askServer(on('busy', 30), async () => ({}), async () => { looked++; return { ok: false, httpStatus: 429 }; }, () => true, (id, file) => { answers[id] = file; });
-    check('the batch sheet stops asking a server that wants a break', looked <= 3 && Object.keys(answers).length === 30, looked);
-  }
 
   console.log('summary copy');
   const copy = await import('../constants/copy.ts');

@@ -4,7 +4,8 @@
  * The engine and the header builder are passed in so the function runs without React or native modules.
  */
 import type { DownloadOptions, EngineResult, UrlProbe } from '../../modules/maglev-engine/src/MaglevEngine.types';
-import { mediaName } from './defaultName';import { pageUrlOption } from './pageUrlOption';
+import { mediaName } from './defaultName';
+import { pageUrlOption } from './pageUrlOption';
 
 export interface StartDeps {
   headersFor: (t: { url: string; pageUrl: string; userAgent: string; referer?: string | null; noReferer?: boolean }) => Promise<NonNullable<DownloadOptions['headers']>>;
@@ -23,12 +24,12 @@ export async function startFound(
   suggestName?: (probe: UrlProbe) => string | undefined,
   /** Set for a file whose type is already known: a check that only timed out adds it, under this name or the engine's. */
   ifSlow?: { name?: string },
-): Promise<{ ok: true; id: string } | { ok: false; code?: string; debugMessage?: string; httpStatus?: number | null }> {
+): Promise<{ ok: true; id: string } | { ok: false; code?: string; debugMessage?: string }> {
   const headers = await deps.headersFor(t);
   const probe = await deps.probeUrl(t.url, { headers, ...(extra.allowLan ? { allowLan: true } : {}) });
   // The download waits out a slow server and retries by itself; the check doesn't.
   const slow = !probe.ok && !!ifSlow && probe.code === 'INTERNAL' && probe.debugMessage === CHECK_TIMED_OUT;
-  if (!probe.ok && !slow) return { ok: false, code: probe.code, debugMessage: probe.debugMessage, httpStatus: probe.httpStatus };
+  if (!probe.ok && !slow) return { ok: false, code: probe.code, debugMessage: probe.debugMessage };
   // The browser may have found the URL before the server sent a media type.
   const suggested = extra.name || (probe.ok ? suggestName?.(probe) : ifSlow?.name);
   const original = suggested || (probe.ok ? probe.name : '');
