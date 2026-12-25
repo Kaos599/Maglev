@@ -258,7 +258,7 @@ export default function DownloadScreen() {
    * it. Not over another app: the site can take a minute, and the line is still there when you come back.
    */
   const signInWith = async (entryId: string) => {
-    const line = signInLine(await passwordsApi.passwordSignInDownload(id, entryId));
+    const line = signInLine(await passwordsApi.passwordSignInDownload(id, entryId), d?.linkUnproven === true);
     if (line) {
       void backInFront(AppState).then((here) => {
         if (here && inFront.current) AccessibilityInfo.announceForAccessibility(line);

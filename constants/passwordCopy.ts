@@ -181,6 +181,8 @@ export const passwordCopy = {
     signingIn: 'Signing in',
     refused: 'The site refused that password. Check it in Saved passwords.',
     otherFile: 'The site has a different file there now.',
+    /** The same after you gave the download another link: the download waits on for the right one. */
+    wrongLink: 'That link is a different file. Paste a new link to the same file.',
   },
 
   import: {

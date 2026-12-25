@@ -1139,6 +1139,8 @@ impl Downloads {
                     "keeps_pause": r.state == State::NeedsLink && r.resume_paused,
                     // A restart couldn't give back the whole link of a link whose only secret was its query.
                     "link_not_kept": lost_kept_link(r),
+                    // You gave this link, and the sign-in has yet to show that it leads to the same file.
+                    "link_unproven": r.link_unproven,
                     "file_key": r.file_key,
                     "debrid_subfolder": r.debrid_subfolder,
                     "delivery_tree": r.delivery_tree,

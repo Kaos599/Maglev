@@ -987,6 +987,8 @@ export interface DownloadSnapshot {
    * says "Paste the link again to continue". Absent means false.
    */
   linkNotKept?: boolean;
+  /** You gave this link while the site asked for a sign-in, and only the file can tell whether it is the right one. */
+  linkUnproven?: boolean;
   /**
    * Set only on a `needs_link` download: `open` while its own link may be asked again with the browser's session, after
    * you passed the site's check or signed in there (`refreshDownloadUrl` with `session`), `over` once the site
