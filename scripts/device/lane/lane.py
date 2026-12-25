@@ -4511,18 +4511,38 @@ def private_in_the_light(run):
         p.action('set_setting', {'key': 'appearance.mode', 'value': 'oled'}, must=False)
 
 
-def tap_clear(run, pictures):
-    """Clear data for this site, for the page in front."""
+def tap_clear(run, pictures=None, lead=0.3):
+    """Clear data for this site, for the page in front. Gives what was on the screen right after it."""
     p = run.phone
     p.tap('More')
     p.tap(re.compile('^Site settings'))
     p.scroll_to('Clear data for this site', PKG)  # below the edge of a small screen
-    picture(run, pictures + 'site-settings', 'Site settings')
+    if pictures:
+        picture(run, pictures + 'site-settings', 'Site settings')
     p.tap('Clear data for this site')
     p.see("Clear this site's data?")
     time.sleep(1)  # its button ignores a finger for half a second
-    picture(run, pictures + 'clear', "the question before a site's data is cleared", settle=0)
-    p.tap(re.compile('^Clear$'))
+    if pictures:
+        picture(run, pictures + 'clear', "the question before a site's data is cleared", settle=0)
+    return p.tap_and_read(p.see(re.compile('^Clear$')), lead, 'clear the site')
+
+
+CLEARED = "Cleared this site's data"
+
+
+def told_cleared(run, nodes):
+    """What Maglev says after a clear. The message is gone after three seconds, less than reading the screen can take, so
+    the site is cleared again until one reading has it: the page gets its cookies anew each time."""
+    for lead in (0.6, 0, 0.9, None):
+        said = next((t for t in labels(nodes) if any(s in t for s in (CLEARED, "Couldn't clear this site's data", 'That private session has ended'))), None)
+        if said:
+            run.check(CLEARED in said, "after a clear Maglev says that the site's data is cleared", said)
+            return
+        if lead is not None:
+            time.sleep(3)
+            nodes = tap_clear(run, lead=lead)
+    run.left_out = True
+    run.note('the message after a clear, not tested: it was never on the screen while that was read')
 
 
 def clear_the_site(run):
@@ -4540,21 +4560,38 @@ def clear_the_site(run):
     run.check(kept and kept[0] == 'nothing', 'what the page itself had stored is gone too', kept)
 
 
+def partitions(run, site):
+    """Whether this WebView really has partitioned cookies. One that has them keeps such a cookie beside an ordinary one of
+    the same name and path, and sends both. One that doesn't know the word keeps a single ordinary cookie."""
+    look_at(run, site, '/twin')
+    look_at(run, site, '/twin')
+    if not site.twins[-1]:
+        raise Failed('the page does not get its cookies back')
+    return site.twins[-1] == 2
+
+
 def clear_below_the_top(run):
     """Cookies that a page gets for its own folder only, as a router's sign-in does. Over https, which a partitioned one needs."""
     p, site = run.phone, SignInSite()
     try:
         clean_start(p)
         trust(run, site)
+        apart = partitions(run, site)
         look_at(run, site, '/admin/page')
         look_at(run, site, '/admin/page')
         run.check(site.sent[-1] == ['folder', 'partitioned'], 'before clearing, a page in /admin has the cookies of that folder', site.sent)
         before = len(site.sent)
-        tap_clear(run, 'u-below-')
+        nodes = tap_clear(run, 'u-below-')
         p.wait(lambda: len(site.sent) > before, 30, 'reload after clearing', every=0.3)
         after = site.sent[before]
-        run.check('folder' not in after, 'after clearing, the cookie with Path=/admin is gone', after)
-        run.check('partitioned' not in after, 'after clearing, the partitioned cookie is gone', after)
+        ordinary = {'folder'} if apart else {'folder', 'partitioned'}
+        run.check(not ordinary & set(after), 'after clearing, the cookie with Path=/admin is gone', after)
+        if apart:
+            run.check('partitioned' not in after, 'after clearing, the partitioned cookie is gone', after)
+        else:
+            run.left_out = True
+            run.note("clearing a partitioned cookie, not tested: this image's WebView (%s) keeps it as an ordinary one" % (webview_in_use(p) or 'version unknown'))
+        told_cleared(run, nodes)
     finally:
         p.sh('rm ' + SWITCHES + ' 2>/dev/null')
         p.sh('am force-stop ' + PKG)
@@ -4763,6 +4800,7 @@ class SignInSite:
         self.right = {ADA: WORD['first'], BO: WORD['second'], CY: WORD['private'], DOT: WORD['box']}
         self.docs, self.signs, self.says, self.asked, self.refused = [], [], [], [], []
         self.sent = []  # which cookies came with each request for /admin/page
+        self.twins = []  # how many cookies of one name came with each request for /twin
         self.lock = threading.Lock()
         self.paper = own_certificate([SHOP, TWIN, ELSEWHERE])
         site = self
@@ -4846,6 +4884,12 @@ class SignInSite:
             if not sent:
                 more = [('Set-Cookie', 'lane_folder=1; Path=/admin; HttpOnly'), ('Set-Cookie', 'lane_partitioned=1; Path=/admin; Secure; HttpOnly; Partitioned')]
             page = self.page(host, path, 'Lane admin', '<h1>Lane admin</h1>')
+        elif path == '/twin':
+            # Outside /admin, so the clear that is tested there has nothing to do with these.
+            self.twins.append(len(re.findall(r'\btwin=', h.headers.get('Cookie') or '')))
+            if not self.twins[-1]:
+                more = [('Set-Cookie', 'twin=1; Path=/twin; Secure; HttpOnly'), ('Set-Cookie', 'twin=2; Path=/twin; Secure; HttpOnly; Partitioned')]
+            page = self.page(host, path, 'Lane twin', '<h1>Lane twin</h1>')
         elif path in ('/frame', '/both'):
             inner = '<iframe id="frame" src="%s/one"></iframe>' % self.base(ELSEWHERE if host == SHOP else SHOP)
             page = self.page(host, path, 'Lane frames', (BOXES % '/in' if path == '/both' else '') + inner)
@@ -6225,7 +6269,7 @@ SCENARIOS = {'a': first_run, 'b': pause_kill_resume, 'c': start_over_ignoring_ra
 # It takes the new build off the phone first, so it runs alone, and only with an old APK.
 ALONE = 'r'
 # Minutes a scenario can take beyond the 14 that are left after --minutes. It has to start that much sooner, or first.
-LONGER = {'o': 24, 's': 10, 't': 4, 'u': 9, 'v': 12, 'x': 20, 'y': 20, 'z': 18}
+LONGER = {'o': 24, 's': 10, 't': 4, 'u': 12, 'v': 12, 'x': 20, 'y': 20, 'z': 18}
 
 
 def in_order(ids):
