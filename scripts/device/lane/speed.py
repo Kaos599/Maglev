@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
 """Times Maglev 1.7 against a newer build on one GitHub emulator, the same way for both.
 
-    speed.py run --old-apk 1.7.apk --new-apk new.apk --part ui|downloads --out speed-out
-    speed.py report --out speed-report speed-ui/speed.json speed-downloads/speed.json
+    speed.py run --old-apk 1.7.apk --new-apk new.apk --part ui|pages|downloads --out speed-out
+    speed.py report --out speed-report speed-ui/speed.json speed-pages/speed.json speed-downloads/speed.json
 
 Both builds are com.maglev.pr, so they cannot be installed side by side: every round takes the app off, installs one
-build, measures it, and does the same with the other. The order swaps each round, so a runner that gets slower over
-time does not count against one build. ui is cold start, taps, scrolling and typing; downloads is files and streams
-from a server in this process, with the SHA-256 of every saved file.
+build, compiles it in full, measures it, and does the same with the other. The order swaps each round, so a runner that
+gets slower over time does not count against one build; an even number of rounds puts each build first equally often.
+ui is cold start, taps, scrolling and typing; pages is how long a page takes from the tap to its text; downloads is files
+and streams from a server in this process, with the SHA-256 of every saved file.
 
 A number from an emulator in the cloud says how the two builds compare there. It is not what a phone does.
 """
-import argparse, hashlib, json, os, re, shlex, socket, statistics, sys, threading, time, traceback
+import argparse, collections, hashlib, json, os, re, shlex, socket, statistics, sys, threading, time, traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 # The job starts Python isolated (-I), which leaves the script's own folder off the path.
@@ -29,6 +30,16 @@ TABS = ('Search', 'Browser', 'Feeds', 'Assistant', 'Settings', 'Transfers')
 FILES_ON_PAGE = (300, 1000)
 PAGES = ('Appearance', 'Notifications', 'Adding and finishing', 'Storage')
 FIELD = re.compile('^(Link|Paste a link)$')
+
+# ---- pages, from the tap that opens them to a text on them
+PAGE_REPEATS = 2  # times a page is opened in a new process in every round, each followed by a second opening
+PAGE_SECONDS = 6  # how long pictures are taken after the tap
+PAGE_LINK, PAGE_TORRENT, PAGE_FILE = 'lane-page.bin', 'lane-page-torrent', 'lane-first-file.bin'
+# The rows of Settings and the text to wait for. A page that ends below the screen shows a later text of its list, and the
+# name of the measurement says which one it was.
+SETTINGS_TEXTS = (('Stats', ('Stats stay on this phone.', 'Finished')), ('Updates', ('Check automatically',)),
+                  ('Browser', ('Import bookmarks',)), ('Speed and sharing', ('Download limit',)))
+CARD_TEXTS = (('a finished link', PAGE_LINK, ('Saved to',)), ('a torrent', PAGE_TORRENT, (PAGE_FILE,)))
 
 
 # ---- what Android says about frames and memory
@@ -196,7 +207,8 @@ class Shaped:
     def answer(self, h, head):
         parts = h.path.partition('?')[0].split('/')
         if h.path in self.pages:
-            return self.send(h, 200, [('Content-Type', 'text/html; charset=utf-8')], self.pages[h.path], head)
+            kind, body = self.pages[h.path]
+            return self.send(h, 200, [('Content-Type', kind)], body, head)
         job = self.jobs.get(parts[2]) if len(parts) == 4 and parts[1] == 's' else None
         try:
             if not job:
@@ -547,7 +559,8 @@ def row_of_page(p, name):
     want = re.compile('^%s($|, )' % re.escape(name))
 
     def look():
-        node = p.find(want)
+        # The bar at the bottom has a Browser of its own, which is not the row.
+        node = p.find(want, [n for n in p.nodes() or [] if n.middle[1] < height * 0.9])
         if node and node.middle[1] < height * 0.82 and node.middle[1] > height * 0.15:
             return node
         down = not node or node.middle[1] >= height * 0.5
@@ -586,7 +599,7 @@ def files_page(server, count):
     path = '/files-%d.html' % count
     kinds = ('jpg', 'mp4', 'pdf', 'zip', 'mp3')
     links = ''.join('<p><a href="/f/lane-file-%04d.%s">file %d</a></p>' % (n, kinds[n % len(kinds)], n) for n in range(count))
-    server.pages[path] = ('<!doctype html><title>Lane files</title>' + links).encode()
+    server.pages[path] = ('text/html; charset=utf-8', ('<!doctype html><title>Lane files</title>' + links).encode())
     return server.base + path
 
 
@@ -785,6 +798,177 @@ def ui_session(p, res, server):
     attempt(p, res, 'memory after scrolling and typing', memory, 'after 200 entries and 10 downloads')
 
 
+# ---- pages
+
+class Look:
+    """What a text looks like at its place on the screen, taken from a raw screencap: the points of its letters and some of
+    the ground around them. Reading the screen with uiautomator takes a second or more, so a page is timed by pictures."""
+
+    def __init__(self, raw, box, text):
+        self.width, height, head = lane.raw_size(raw)
+        if head not in (12, 16):
+            raise Failed('the picture for %r is not whole' % text)
+        left, top, right, bottom = max(box[0], 0), max(box[1], 0), min(box[2], self.width), min(box[3], height)
+        self.text = text
+        self.at, self.size = head + top * self.width * 4, (bottom - top) * self.width * 4
+        strip = raw[self.at:self.at + self.size]
+        greys = {}
+        for y in range(bottom - top):
+            for at in range((y * self.width + left) * 4, (y * self.width + right) * 4, 4):
+                greys[at] = grey(strip, at)
+        self.ground = collections.Counter(greys.values()).most_common(1)[0][0] if greys else 0
+        self.letters = [(at, v) for at, v in greys.items() if abs(v - self.ground) >= 60]
+        self.around = [at for at, v in greys.items() if abs(v - self.ground) <= 8][::7]
+        if len(self.letters) < 40 or not self.around:
+            raise Failed('%r can not be told from its background at %s' % (text, box))
+
+    def shown_in(self, strip):
+        """True once the text stands at its place. A text that still slides or fades in is not there yet: 95 in 100 points
+        have to be right, and a letter has to have three quarters of its contrast."""
+        right = sum(abs(grey(strip, at) - v) <= max(20, abs(v - self.ground) // 4) for at, v in self.letters)
+        clear = sum(abs(grey(strip, at) - self.ground) <= 40 for at in self.around)
+        return right >= 0.95 * len(self.letters) and clear >= 0.95 * len(self.around)
+
+
+def grey(strip, at):
+    return (strip[at] + 2 * strip[at + 1] + strip[at + 2]) // 4
+
+
+def text_places(nodes, texts):
+    """The first of texts that is on screen and where, as (text, boxes); a file can have its folder before its name."""
+    for text in texts:
+        boxes = [n.box for n in nodes or [] if n.package == PKG and (n.text == text or n.text.endswith('/' + text))]
+        if boxes:
+            return text, boxes
+    return None
+
+
+def look_at_text(p, texts):
+    """The Look of the first of texts the open page shows. The place has to be the same twice: a page can still move."""
+    last = [None]
+
+    def still():
+        before, last[0] = last[0], text_places(p.nodes(), texts)
+        return last[0] if last[0] and last[0] == before else None
+    text, boxes = p.wait(still, 60, 'text %r at rest' % (texts,))
+    raw = p.raw_screen()
+    # The dump also lists a copy that a row only measures its text with. That one has no letters on the screen.
+    for box in boxes[:-1]:
+        try:
+            return Look(raw, box, text)
+        except Failed:
+            pass
+    return Look(raw, boxes[-1], text)
+
+
+CAPS = '/data/local/tmp/lane-caps'
+# Taps, and takes pictures one after the other until the seconds are over. Only the rows of the text are kept of each. The
+# clock is read right before each picture; it is the same clock for the tap.
+OPENING = '''mkdir -p {dir}; rm -f {dir}/*
+shot() {{ read u x < /proc/uptime; screencap 2>/dev/null | tail -c +{at} | head -c {size} > {dir}/$1; echo "LANE-SHOT $1 $u"; }}
+shot before
+read t x < /proc/uptime; echo "LANE-TAP $t"
+input tap {x} {y} &
+n=0
+while [ $n -lt 200 ]; do
+  shot $n; n=$((n+1)); read e x < /proc/uptime
+  if [ $((${{e%.*}} - ${{t%.*}})) -ge {seconds} ]; then break; fi
+done
+wait'''
+
+
+def time_opening(p, res, what, point, look):
+    """Taps at point and adds the time until look's text stands on the screen, from the tap to the first picture that has
+    it. The picture before that one did not have it, so the true time lies between the two; not_before_ms is that one."""
+    said = p.sh(OPENING.format(dir=CAPS, at=look.at + 1, size=look.size, x=point[0], y=point[1], seconds=PAGE_SECONDS), timeout=120)
+    tap = re.search(r'LANE-TAP ([\d.]+)', said)
+    shots = re.findall(r'LANE-SHOT (\w+) ([\d.]+)', said)
+    if not tap or len(shots) < 3:
+        raise Failed('no pictures after the tap: ' + said.strip()[-200:])
+    data = p.adb('exec-out', 'cat ' + ' '.join('%s/%s' % (CAPS, name) for name, _ in shots), timeout=120)
+    if len(data) != look.size * len(shots):
+        raise Failed('the pictures came with %d bytes, not %d' % (len(data), look.size * len(shots)))
+    seen = [look.shown_in(data[n * look.size:(n + 1) * look.size]) for n in range(len(shots))]
+    value, not_before = first_shown(seen, [round((float(at) - float(tap[1])) * 1000) for _, at in shots], look.text)
+    res.add('%s: tap to "%s"' % (what, look.text), value, 'ms', not_before_ms=not_before, pictures=len(shots) - 1)
+
+
+def first_shown(seen, times, text):
+    """seen: whether each picture has the text; times: its ms after the tap. The first picture is from before the tap."""
+    if seen[0]:
+        raise Failed('%r is on the screen before the tap' % text)
+    if not seen[-1]:
+        raise Failed('%r is not on the screen %d ms after the tap' % (text, times[-1]))
+    first = len(seen) - seen[::-1].index(False)
+    return times[first], times[first - 1] if first > 1 else 0
+
+
+def torrent_of_files():
+    """A private torrent of three files whose tracker never answers: nothing but the page of its files is wanted."""
+    files = [(name, lane.file_bytes(name, 0, 100 * KB)) for name in (PAGE_FILE, 'lane-second-file.bin', 'lane-third-file.bin')]
+    body, piece = b''.join(data for _, data in files), 64 * KB
+    return {'name': PAGE_TORRENT, 'piece length': piece, 'private': 1, 'files': [{'length': len(data), 'path': [name]} for name, data in files],
+            'pieces': b''.join(hashlib.sha1(body[at:at + piece]).digest() for at in range(0, len(body), piece))}
+
+
+def fill_transfers(p, server):
+    """A finished link and a paused torrent. Paused, the page of the torrent stands still and can be read."""
+    p.action('add_link', {'url': server.url(server.add(Job(PAGE_LINK[:-len('.bin')], lane.file_bytes('page', 0, MB))))})
+    p.wait_row(lambda d: d['state'] == 'finished', 60, 'finished ' + PAGE_LINK, name=PAGE_LINK)
+    server.pages['/t/lane-page.torrent'] = ('application/x-bittorrent', lane.bencode({'announce': server.base + '/announce-none', 'info': torrent_of_files()}))
+    p.action('add_torrent', {'source': server.base + '/t/lane-page.torrent', 'anyway': True})
+    row = p.wait_row(lambda d: True, 60, 'torrent in the list', name=PAGE_TORRENT)
+    p.action('transfer', {'id': row['id'], 'op': 'pause'})
+    # A torrent's state is in capitals.
+    p.wait_row(lambda d: d['state'].lower() == 'paused', 30, 'pause of the torrent', id=row['id'])
+
+
+def to_settings(p):
+    p.sh('input tap %d %d' % tab_places(p)['Settings'])
+    time.sleep(3)
+
+
+def card_of(p, name):
+    """The card in Transfers. Its own button also has the name in its label, but not at the start."""
+    card = re.compile('^%s, ' % re.escape(name))
+    return p.wait(lambda: next((n for n in p.nodes() or [] if n.package == PKG and n.clickable and card.search(n.desc)), None), 60, 'card of ' + name)
+
+
+def pages_session(p, res, server):
+    fill_transfers(p, server)
+    pages = [('Settings > ' + name, to_settings, row_of_page, name, texts) for name, texts in SETTINGS_TEXTS]
+    pages += [('card of ' + what, lambda p: None, card_of, name, texts) for what, name, texts in CARD_TEXTS]
+    looks = {}
+
+    def learn(p, res, what, go, place, name, texts):
+        restart(p)
+        go(p)
+        p.sh('input tap %d %d' % place(p, name).middle)
+        looks[what] = look_at_text(p, texts)
+        if res.round == 0:
+            p.shot('%s %s' % (res.build, what))
+
+    def openings(p, res, what, go, place, name, _texts):
+        # A new process, so the first opening is a first one.
+        restart(p)
+        time.sleep(5)
+        go(p)
+        for which in ('first opening', 'second opening'):
+            time_opening(p, res, '%s, %s' % (what, which), place(p, name).middle, looks[what])
+            p.sh('input keyevent KEYCODE_BACK')
+            time.sleep(2)
+    # Where each text stands is read with animations off: some pages never stand still with them on.
+    animations(p, 0)
+    for page in pages:
+        attempt(p, res, 'finding the text of ' + page[0], learn, *page)
+    animations(p, 1)
+    for _ in range(PAGE_REPEATS):
+        for page in pages:
+            if page[0] in looks:
+                attempt(p, res, 'opening ' + page[0], openings, *page)
+    animations(p, 0)
+
+
 # ---- downloads
 
 def download_jobs():
@@ -921,12 +1105,14 @@ def run(args):
     server = Shaped(args.port, '10.0.2.2')
     p = lane.Phone(args.out)
     apks = {OLD: args.old_apk, NEW: args.new_apk}
-    session = ui_session if args.part == 'ui' else downloads_session
+    session = {'ui': ui_session, 'pages': pages_session, 'downloads': downloads_session}[args.part]
+    if lane.read_file(args.old_apk) == lane.read_file(args.new_apk):
+        raise SystemExit('--old-apk and --new-apk are the same file')
     try:
         p.set_up(args.new_apk)
         res.data['api'], res.data['image'] = p.api, p.sh('getprop ro.build.fingerprint').strip()
         # Screens are timed with animations on, where a stutter shows. Downloads are driven with them off, as the lane does.
-        res.data['animations'] = 'on' if args.part == 'ui' else 'off'
+        res.data['animations'] = 'off' if args.part == 'downloads' else 'on'
         res.data['clock'] = 'timer_list' if 'now at' in p.sh(CLOCK) else 'uptime'
         end_by, longest = time.monotonic() + args.minutes * 60, 0
         for n in range(args.rounds):
@@ -1045,7 +1231,7 @@ def main():
     r = sub.add_parser('run')
     r.add_argument('--old-apk', required=True)
     r.add_argument('--new-apk', required=True)
-    r.add_argument('--part', required=True, choices=('ui', 'downloads'))
+    r.add_argument('--part', required=True, choices=('ui', 'pages', 'downloads'))
     r.add_argument('--out', default='speed-out')
     r.add_argument('--port', type=int, default=8798)
     r.add_argument('--rounds', type=int, default=6, help='an even number puts each build first equally often')

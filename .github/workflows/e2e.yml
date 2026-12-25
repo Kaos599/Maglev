@@ -36,9 +36,9 @@ on:
         options: ['scenarios', 'speed']
         default: 'scenarios'
       speed_rounds:
-        description: 'For speed only: rounds, each measuring both builds. Under 5 is for trying the script.'
+        description: 'For speed only: rounds, each measuring both builds. An even number puts each build first equally often; 2 is for trying the script.'
         required: false
-        default: '5'
+        default: '6'
 
 permissions:
   actions: read
@@ -175,7 +175,7 @@ jobs:
         if: always()
         run: python3 -I scripts/device/lane/lane.py verdict --results lane-out/results.json lane-out/second/results.json
 
-  # Both builds on the same emulator, in turn. Two jobs, because one would pass the six hour limit of a job.
+  # Both builds on the same emulator, in turn. Three jobs, because one would pass the six hour limit of a job.
   speed:
     name: Speed, ${{ matrix.part }}
     if: inputs.mode == 'speed'
@@ -184,7 +184,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: ['ui', 'downloads']
+        part: ['ui', 'pages', 'downloads']
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -252,7 +252,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
 
-      - name: Download both parts
+      - name: Download all parts
         uses: actions/download-artifact@v8
         with:
           pattern: speed-part-*
@@ -261,7 +261,7 @@ jobs:
       - name: Make one JSON file and one table
         run: |
           set -o pipefail
-          python3 -I scripts/device/lane/speed.py report --out speed-report parts/speed-part-ui/speed.json parts/speed-part-downloads/speed.json | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 -I scripts/device/lane/speed.py report --out speed-report parts/speed-part-ui/speed.json parts/speed-part-pages/speed.json parts/speed-part-downloads/speed.json | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Upload the report
         if: always()
