@@ -5992,6 +5992,7 @@ def no_screen_lock(run, site, works):
     passwords_page(p)
     p.see('Who saves and fills', 40)
     run.check(not p.find('No screen lock'), 'with a new screen lock that line is gone')
+    run.check(saved_rows(p) == now, 'and what was erased stays marked as erased')
     add_by_hand(run, site.base(ELSEWHERE), EVE, WORD['elsewhere'])
     row = row_of(site, EVE, ELSEWHERE)
     run.check(p.wait(lambda: row in saved_rows(p), 30, 'new row'), 'and a password can be saved again')
