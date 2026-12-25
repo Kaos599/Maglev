@@ -249,7 +249,7 @@ function checkCopyButton() {
   const made = [];
   const timers = [];
   let click;
-  const label = { textContent: 'コピー', lang: '' };
+  const label = { textContent: 'コピー', removeAttribute: (n) => delete label[n] };
   const btn = { dataset: { copy: 'x' }, hidden: true, querySelector: () => label, addEventListener: (_, f) => { click = f; }, parentNode: { appendChild: (e) => made.push(e) } };
   const document = { querySelectorAll: (s) => (s === '[data-copy]' ? [btn] : []), querySelector: () => null, getElementById: (id) => (id === 'x' ? { textContent: 'id' } : null), createElement: () => ({ setAttribute() {}, textContent: '', lang: '' }), addEventListener() {} };
   const now = { then: (ok) => ok() };
@@ -257,7 +257,7 @@ function checkCopyButton() {
   click();
   if (label.lang !== 'en' || made[0]?.lang !== 'en') fail('site.js: the English words after Copy are not marked lang="en"');
   timers.forEach((f) => f());
-  if (label.textContent !== 'コピー' || label.lang) fail(`site.js: after Copy the button reads "${label.textContent}" instead of the page's own label`);
+  if (label.textContent !== 'コピー' || 'lang' in label) fail(`site.js: after Copy the button reads "${label.textContent}" instead of the page's own label`);
 }
 
 function staticChecks() {

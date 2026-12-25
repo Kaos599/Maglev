@@ -33,7 +33,7 @@
     btn.parentNode.appendChild(status);
     btn.addEventListener('click', function () {
       navigator.clipboard.writeText(src.textContent.trim()).then(
-        function () { label.lang = 'en'; label.textContent = 'Copied'; status.textContent = 'Copied to clipboard'; setTimeout(function () { label.lang = ''; label.textContent = own; status.textContent = ''; }, 2000); },
+        function () { label.lang = 'en'; label.textContent = 'Copied'; status.textContent = 'Copied to clipboard'; setTimeout(function () { label.removeAttribute('lang'); label.textContent = own; status.textContent = ''; }, 2000); },
         // Emptied first: a status set to the text it already has is not read out again.
         function () { label.lang = 'en'; label.textContent = 'Select and copy'; status.textContent = ''; setTimeout(function () { status.textContent = 'Could not copy. Select the text and copy it.'; }, 50); },
       );
