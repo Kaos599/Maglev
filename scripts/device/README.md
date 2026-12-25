@@ -90,13 +90,17 @@ node scripts/device/anti-adblock-fixture.js
 Type `http://shop.test:18893/` in the browser and open each page from there. "Hiding after the page spent its allowance"
 uses it up for 10 seconds, so wait that long before the next page. That page needs a WebView with isolated worlds
 (`JS_INJECTION_IN_FRAME_AND_WORLD`); on an older one its styles are missing until it loads again. "Scriptlets on a strict page"
-needs one too, and says `BLOCKING OFF` or `WRONG` without it.
+needs one too, and says `BLOCKING OFF` or `WRONG` without it. So do `still` on "Frames the page writes itself" and "Many blank
+frames".
 
 | Do this | Expect |
 |---|---|
 | Open every page | `BLOCKING ON` on each, and no `REACHED` line |
 | Look at `addresses` on **Frames the page writes itself** | One line for each frame that loaded. `data`, `longData` and `blob` may be missing: Maglev refuses such addresses in a frame |
 | On that page, read `boxed` and `nested` | The sandboxed frame hides the ads of every site too, and the frame inside the other site has `friend`, never `site` |
+| On that page, read `written` and `still` | `written` was filled with `document.open()` and `write()`, and has everything `blank` has. Without `generic` the hider still watches the document that is gone. `still` may run no script: `site` and `generic`, both from the isolated world |
+| Open **Many blank frames** and wait 20 seconds | `BLOCKING ON`. A number at `left` counts the frames whose ad stayed because the tab had used its 120 questions |
+| Open **Storage rules on a plain page** | `BLOCKING ON`. `kept` is `null` when the rule ran a second time, after the page's own script |
 | Open **Scriptlets on a strict page** | `free` is `null`: a list may not write that value |
 | Tap **Reload without blocking** on each | `BLOCKING OFF`. The ad server is reached |
 | After that, open `http://friend.test:18893/frame`, then a page of the site again | `BLOCKING ON`: another site ends the exemption |
@@ -107,6 +111,12 @@ needs one too, and says `BLOCKING OFF` or `WRONG` without it.
 | Tap **Reload without blocking** on **Service worker** in a private tab, then open that page in a normal tab | `BLOCKING ON` in the normal tab. The same with the two tabs swapped |
 | Open **Service worker** in a normal tab, open a private tab, and close the normal one within 20 seconds | No `REACHED` line: the worker, which asks once a second, is still checked |
 | In a private tab: `adb logcat -c`, open **Scripts, XHR and frames**, then `adb logcat -d --pid=$(adb shell pidof $app) \| grep -E 'fixture-\|ads\.test'` | Nothing. In a normal tab there are `MaglevBlocked` lines with `list=maglev-fixes` |
+
+To time what a blank frame costs, print the rules with `--rules --heavy` in the setup above: 3000 hiding rules and 30
+scriptlets more for `shop.test`. Open `http://shop.test:18893/many?n=30`, attach `chrome://inspect` to the page, set
+**Performance → CPU** to 6x slowdown and reload five times. Note the middle `ms`, tap **Reload without blocking** and do the same.
+The difference divided by 30 is the cost of one frame. Compare it with that of the build before, on the same emulator. In a
+recording of the page, the part of the start script is the time in `forUrl` and in the evaluated script.
 
 To see that the pages can fail, switch **Maglev fixes** off in Filter lists: every page then says `BLOCKING OFF`.
 Afterwards, take the flag and the rules off again:

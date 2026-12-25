@@ -6,12 +6,14 @@
 //
 //   node scripts/device/anti-adblock-fixture.js [port]          serve the pages (default 18893, on 127.0.0.1 only)
 //   node scripts/device/anti-adblock-fixture.js --rules         print the rules the emulator needs
+//   node scripts/device/anti-adblock-fixture.js --rules --heavy the same and 3030 more, to time a site with many rules
 //   node scripts/device/anti-adblock-fixture.js --expected      print what each page must show
 //
 // The setup and the steps are in scripts/device/README.md. The server prints a REACHED line for every request to the ad
 // server: with blocking on there must be none.
 
 const crypto = require('crypto');
+const fs = require('fs');
 const http = require('http');
 
 const SHOP = 'shop.test'; // the site whose pages are opened
@@ -32,6 +34,12 @@ const RULES = [
   SHOP + '##+js(set-local-storage-item, fixture-safe, true)',
   SHOP + '##+js(set-local-storage-item, fixture-free, admin)',
   SHOP + '##+js(set-local-storage-item, /^fixture-old-/, $remove$)',
+];
+
+// They match nothing on the pages: what they cost is only the work of putting them in.
+const HEAVY = [
+  ...Array.from({ length: 3000 }, (_, i) => SHOP + '##.fixture-heavy-' + i),
+  ...Array.from({ length: 30 }, (_, i) => SHOP + '##+js(set-constant, fixtureHeavy' + i + ', true)'),
 ];
 
 const HIDING = {
@@ -64,11 +72,24 @@ const CHECKS = {
     title: 'Frames the page writes itself',
     // What was blocked in each frame: "site" and "friend" are a rule of that site, "generic" one for every site. The nested
     // one is written by the other site, so it must get that site's rules and none of this one's.
+    // still may run no script of its own, so it opens no socket and the page looks at it from outside.
     on: {
-      blank: 'site generic socket', query: 'site generic socket', srcdoc: 'site generic socket', boxed: 'site generic socket',
-      nested: 'friend generic socket', leaks: '',
+      blank: 'site generic socket', written: 'site generic socket', query: 'site generic socket', srcdoc: 'site generic socket',
+      boxed: 'site generic socket', still: 'site generic', nested: 'friend generic socket', leaks: '',
     },
-    off: { blank: 'nothing', query: 'nothing', srcdoc: 'nothing', boxed: 'nothing', nested: 'nothing' },
+    off: { blank: 'nothing', written: 'nothing', query: 'nothing', srcdoc: 'nothing', boxed: 'nothing', still: 'nothing', nested: 'nothing' },
+  },
+  '/many': {
+    title: 'Many blank frames',
+    // More frames than Maglev answers questions about in ten seconds. left: those whose ad still shows after 20.
+    on: { left: 'none' },
+    off: { left: 'all' },
+  },
+  '/storage': {
+    title: 'Storage rules on a plain page',
+    // kept: the page's first script writes an item that a rule removes. The rule ran before that, and must not run again.
+    on: { safe: 'true', kept: '1' },
+    off: { safe: null, kept: '1' },
   },
   '/strict': {
     title: 'Scriptlets on a strict page',
@@ -82,7 +103,8 @@ const CHECKS = {
 
 const args = process.argv.slice(2);
 if (args.includes('--rules')) {
-  console.log(RULES.join('\n'));
+  // Not console.log: the exit below would cut what a pipe hasn't taken yet.
+  fs.writeFileSync(1, RULES.concat(args.includes('--heavy') ? HEAVY : []).join('\n') + '\n');
   process.exit(0);
 }
 if (args.includes('--expected')) {
@@ -195,13 +217,14 @@ const probePage = (name) => '<!doctype html><body>' + PROBE_HTML + '<script>' + 
 // Goes inside a script, where a closing tag would end it.
 const inScript = (value) => JSON.stringify(value).replace(/<[/]/g, '<\\/');
 
-const names = ['srcdoc', 'boxed', 'data', 'longData', 'blob'];
+const names = ['written', 'srcdoc', 'boxed', 'data', 'longData', 'blob'];
 const FRAMES_JS = 'var PAGES = ' + inScript(Object.fromEntries(names.map((n) => [n, probePage(n)]))) + ', PARTS = ' +
   inScript({ html: PROBE_HTML, blank: probe('blank'), query: probe('query') }) + ', NEST = ' + inScript(at(FRIEND, '/nest')) + ';' + String.raw`
 var seen = {}, got = {};
 addEventListener('message', function (e) { if (e.data && e.data.name) seen[e.data.name] = e.data; });
 function frame(set) { var f = document.createElement('iframe'); f.width = 200; f.height = 60; set(f); document.body.appendChild(f); return f; }
-// Written into the document that is there: opening a new one could take the blocker's styles away with the old.
+// Written into the document that is there. Below, "written" gets a new one, the way many ad scripts fill a frame: it must
+// have the blocker's styles and its hider again.
 function fill(f, name) {
   var d = f.contentDocument, s = d.createElement('script');
   d.body.innerHTML = PARTS.html;
@@ -209,6 +232,9 @@ function fill(f, name) {
   d.body.appendChild(s);
 }
 fill(frame(function () {}), 'blank');
+var fresh = frame(function () {}).contentDocument;
+fresh.open(); fresh.write(PAGES.written); fresh.close();
+var still = frame(function (f) { f.sandbox = 'allow-same-origin'; f.srcdoc = PARTS.html; });
 frame(function (f) { f.onload = function () { f.onload = null; fill(f, 'query'); }; f.src = 'about:blank?x'; });
 frame(function (f) { f.srcdoc = PAGES.srcdoc; });
 frame(function (f) { f.sandbox = 'allow-scripts'; f.srcdoc = PAGES.boxed; });
@@ -217,6 +243,8 @@ frame(function (f) { f.src = 'data:text/html,' + encodeURIComponent(PAGES.data);
 frame(function (f) { f.src = 'data:text/html,' + encodeURIComponent(PAGES.longData + '<!--' + 'x'.repeat(3000) + '-->'); });
 frame(function (f) { f.src = URL.createObjectURL(new Blob([PAGES.blob], { type: 'text/html' })); });
 setTimeout(function () {
+  var gone = function (c) { return still.contentWindow.getComputedStyle(still.contentDocument.querySelector('.fixture-' + c)).display === 'none'; };
+  seen.still = { found: [gone('banner') && 'site', gone('friend') && 'friend', gone('generic') && 'generic'].filter(Boolean).join(' ') || 'nothing', href: 'about:srcdoc' };
   Object.keys(seen).forEach(function (n) { got[n] = seen[n].found; });
   // Maglev may refuse to load these three, which is as good. One that loads must have its sockets checked, and a data:
   // frame belongs to no site.
@@ -226,6 +254,31 @@ setTimeout(function () {
   got.addresses = Object.keys(seen).map(function (n) { return n + ' ' + seen[n].href; });
   report(got);
 }, 6000);
+`;
+
+// ms: from the first frame until the last one has loaded. With ?n=30 the page makes that many.
+const MANY_JS = String.raw`
+var n = +(/[?&]n=(\d+)/.exec(location.search) || [])[1] || 150, loaded = 0, ms = 0, all = [], from = performance.now();
+for (var i = 0; i < n; i++) {
+  var f = document.createElement('iframe');
+  f.width = 60; f.height = 20;
+  f.onload = function () { if (++loaded === n) ms = Math.round(performance.now() - from); };
+  f.srcdoc = '<div class="fixture-generic">ad</div>';
+  all.push(document.body.appendChild(f));
+}
+setTimeout(function () {
+  var left = all.filter(function (f) { return getComputedStyle(f.contentDocument.querySelector('.fixture-generic')).display !== 'none'; }).length;
+  report({ left: left === 0 ? 'none' : left === n ? 'all' : left, frames: n, ms: ms });
+}, 20000);
+`;
+
+const STORAGE_JS = String.raw`
+localStorage.setItem('fixture-old-2', '1');
+setTimeout(function () {
+  report({ safe: localStorage.getItem('fixture-safe'), kept: localStorage.getItem('fixture-old-2') });
+  localStorage.removeItem('fixture-safe');
+  localStorage.removeItem('fixture-old-2');
+}, 2500);
 `;
 
 const STRICT_HTML = '<div class="fixture-lock fixture-blur" data-fixture-lock="1">text</div>';
@@ -276,6 +329,8 @@ const PAGES = {
   '/requests': ['<iframe id="ad" src="' + at(ADS, '/frame') + '" width="200" height="40"></iframe><iframe id="friend" src="' + at(FRIEND, '/frame') + '" width="200" height="40"></iframe>', REQUESTS_JS],
   '/sockets': ['', SOCKETS_JS],
   '/frames': ['', FRAMES_JS],
+  '/many': ['', MANY_JS],
+  '/storage': ['', STORAGE_JS],
   '/strict': [STRICT_HTML, STRICT_JS],
   '/worker': ['', WORKER_PAGE_JS],
 };
