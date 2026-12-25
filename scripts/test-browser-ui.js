@@ -626,6 +626,18 @@ async function main() {
       && /id: activeId, host: pageHost,/.test((/const noteSiteSwitch = [\s\S]*?\n  \};/.exec(screen) || [''])[0]));
   }
 
+  {
+    // The function itself, on a page that moves on by itself while Site settings is open.
+    const src = (/const noteSiteSwitch = (\(\) => \{[\s\S]*?\n  \});/.exec(read('app/browser.tsx')) || [])[1] || '() => {}';
+    const ref = { current: null };
+    const flip = (activeId, pageHost, cookies) => new Function('reloadAfterSiteSwitch', 'activeId', 'pageHost', 'visitExempt', 'allowedHere', 'cookiesAllowedIn', `(${src})()`)(ref, activeId, pageHost, false, false, () => cookies);
+    flip('t', 'a.test', false);
+    flip('t', 'a.test', true);
+    check('blocking: flipping a switch back is compared with the state before the first flip', ref.current?.host === 'a.test' && ref.current.cookies === false);
+    flip('t', 'b.test', true);
+    check('blocking: a switch flipped on the page that came after is noted for that page, so it reloads', ref.current?.host === 'b.test' && ref.current.cookies === true);
+  }
+
   console.log('uBlock Origin catalog');
   {
     const ubo = await import('../utils/filters/uboCatalog.ts');
