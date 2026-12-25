@@ -60,7 +60,8 @@ const REFUSALS_MAX = 3;
  */
 export function createHostRests(now: () => number = Date.now) {
   const hosts = new Map<string, { until: number; refusals: number }>();
-  const gaveUp = (url: string): boolean => (hosts.get(hostOf(url))?.refusals ?? 0) >= REFUSALS_MAX;
+  // Mostly no server asked for a break, and then no address has to be read.
+  const gaveUp = (url: string): boolean => hosts.size > 0 && (hosts.get(hostOf(url))?.refusals ?? 0) >= REFUSALS_MAX;
   return {
     rest(url: string, ms: number): void {
       const host = hostOf(url);
@@ -78,7 +79,7 @@ export function createHostRests(now: () => number = Date.now) {
     gaveUp,
     /** Milliseconds left of the break, 0 when there is none or the server is not asked again anyway. */
     left(url: string): number {
-      return gaveUp(url) ? 0 : Math.max(0, (hosts.get(hostOf(url))?.until ?? 0) - now());
+      return hosts.size === 0 || gaveUp(url) ? 0 : Math.max(0, (hosts.get(hostOf(url))?.until ?? 0) - now());
     },
     /** Every server may be asked again, after the break it asked for last. */
     forget(): void {
