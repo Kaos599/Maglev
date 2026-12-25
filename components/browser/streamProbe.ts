@@ -18,7 +18,7 @@ type Headers = NonNullable<DownloadOptions['headers']>;
 export type StreamProbeResult = EngineResult<StreamProbe>;
 
 export interface StreamProbeDeps {
-  headersFor: (t: { url: string; pageUrl: string; userAgent: string; referer?: string | null; noReferer?: boolean; isPrivate: boolean }, isStale: () => boolean) => Promise<Headers | null>;
+  headersFor: (t: { url: string; pageUrl: string; userAgent: string; referer?: string | null; noReferer?: boolean; isPrivate: boolean; session?: string | null }, isStale: () => boolean) => Promise<Headers | null>;
   probeStream: (url: string, options?: DownloadOptions) => Promise<StreamProbeResult>;
   resolveFreshStreamLink: (
     frameUrl: string,
@@ -26,7 +26,8 @@ export interface StreamProbeDeps {
     userAgent: string,
     options?: { cookie?: string | null; referer?: string | null },
   ) => Promise<EngineResult<{ url: string; userAgent: string }>>;
-  cookieFor: (url: string) => Promise<string | null | undefined>;
+  /** The cookie for one page. `session`: from the jar of that private session, never the normal one. */
+  cookieFor: (url: string, session?: string) => Promise<string | null | undefined>;
 }
 
 /** The link and UA that were accepted (or the last answer when none was), to use again for the download. */
@@ -54,14 +55,14 @@ export function isRefused(res: StreamProbeResult): boolean {
 
 export async function probeStreamWithAgents(
   deps: StreamProbeDeps,
-  t: { url: string; pageUrl: string; referer?: string | null; noReferer?: boolean; isPrivate: boolean; userAgents: string[]; settingsUa: string; allowLan?: boolean },
+  t: { url: string; pageUrl: string; referer?: string | null; noReferer?: boolean; isPrivate: boolean; session?: string | null; userAgents: string[]; settingsUa: string; allowLan?: boolean },
   /** True once the caller no longer wants the answer: no further request is made. */
   isStale: () => boolean = () => false,
   /** True once another page replaced the one the stream came from: the attempt under way finishes and nothing more is tried. */
   pageLeft: () => boolean = () => false,
 ): Promise<StreamProbeOutcome | null> {
   const agents = t.userAgents.slice(0, MAX_STREAM_UAS);
-  const base = { pageUrl: t.pageUrl, referer: t.referer, isPrivate: t.isPrivate, ...(t.noReferer ? { noReferer: true } : {}) };
+  const base = { pageUrl: t.pageUrl, referer: t.referer, isPrivate: t.isPrivate, ...(t.session ? { session: t.session } : {}), ...(t.noReferer ? { noReferer: true } : {}) };
   const stopped = () => isStale() || pageLeft();
   const probeWith = async (url: string, userAgent: string, stop: () => boolean): Promise<StreamProbeOutcome | null> => {
     if (stop()) return null;
@@ -88,8 +89,8 @@ export async function probeStreamWithAgents(
   const frameUrl = t.referer || t.pageUrl;
   const ua = t.settingsUa || agents[agents.length - 1] || '';
   if (!frameUrl || !ua) return failed;
-  // The app can only read the normal session's cookies, so a private tab's page is read without any.
-  const cookie = t.isPrivate ? null : await deps.cookieFor(frameUrl);
+  // A private page is read with its own session or with none.
+  const cookie = !t.isPrivate ? await deps.cookieFor(frameUrl) : t.session ? await deps.cookieFor(frameUrl, t.session) : null;
   if (isStale()) return null;
   if (pageLeft()) return failed;
   const fresh = await deps.resolveFreshStreamLink(frameUrl, t.url, ua, { cookie: cookie || null, referer: frameUrl === t.pageUrl ? null : t.pageUrl });

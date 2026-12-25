@@ -3,7 +3,10 @@ package com.maglev.engine.browser
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import android.webkit.CookieManager
+import android.webkit.WebView
 import androidx.webkit.ProfileStore
+import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 
 /**
@@ -11,7 +14,10 @@ import androidx.webkit.WebViewFeature
  * profile before anything touches it, so its cookies never enter the Default profile's jar, which is the only jar a read
  * with your account looks at (specs/video-sites-cookies, `SignInFiles.tla`, `DESIGN = "profiles"`).
  *
- * Maglev's own code only names and deletes profiles. `MaglevBrowserView` calls `WebViewCompat.setProfile(view, name)` on
+ * A download from a private tab carries that session's own cookies while it is open ([jarFor], specs/private-download-cookies).
+ *
+ * Maglev's own code only names and deletes profiles, and reads the jar of one through the WebView that uses it: a profile
+ * opened by name through `ProfileStore` can't be deleted any more until Maglev restarts. `MaglevBrowserView` calls `WebViewCompat.setProfile(view, name)` on
  * the main thread, before `loadUrl` or `evaluateJavascript`; if that throws, the view is private through
  * [com.maglev.engine.videosites.signin.PrivateMarker] instead.
  *
@@ -35,6 +41,8 @@ object PrivateProfiles {
     private val lock = Any()
     private var open = 0
     private var session = 0
+    /** The live session's jar, from a WebView in its profile. In memory, and let go before the profile is deleted. */
+    private var jar: CookieManager? = null
 
     /**
      * True when private views can get their own profile. Asks androidx.webkit only once the WebView itself loaded
@@ -69,7 +77,10 @@ object PrivateProfiles {
      * another is open share the session's profile. Pair every call with [viewClosed] (also when `setProfile` throws).
      */
     fun viewOpened(): String = synchronized(lock) {
-        if (open == 0) session++
+        if (open == 0) {
+            session++
+            jar = null
+        }
         open++
         "${ownPrefix()}$session"
     }
@@ -84,6 +95,7 @@ object PrivateProfiles {
     fun viewClosed(name: String? = null) {
         val last = synchronized(lock) {
             if (open > 0) open--
+            if (open == 0) jar = null
             open == 0 && name != null
         }
         if (last && name != null) onMain { deleteIfUnused(name) }
@@ -91,6 +103,20 @@ object PrivateProfiles {
 
     /** True while a private view with its own profile is open: what is copied, shared or pasted now may come from it. */
     fun anyOpen(): Boolean = synchronized(lock) { open > 0 }
+
+    /** Main thread, after `setProfile(w, name)` worked: keeps the session's jar for its own downloads. */
+    fun keepJar(name: String, w: WebView) {
+        val cookies = try {
+            WebViewCompat.getProfile(w).takeIf { it.name == name }?.cookieManager
+        } catch (t: Throwable) {
+            Log.w(TAG, "private jar not kept: ${t.javaClass.simpleName}")
+            null
+        } ?: return
+        synchronized(lock) { if (name == liveName()) jar = cookies }
+    }
+
+    /** The jar of the private session [name], or null once that session closed. Never another session's. Any thread. */
+    fun jarFor(name: String): CookieManager? = synchronized(lock) { if (name == liveName()) jar else null }
 
     /** The profile name the open private views share, or null when none is open. */
     private fun liveName(): String? = synchronized(lock) { if (open > 0) "${ownPrefix()}$session" else null }

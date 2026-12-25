@@ -417,6 +417,7 @@ impl Downloads {
             auth: l.auth.clone(),
             origin_host: host_of(&r.url),
             origin_https: is_https(&r.url),
+            origin_port: fetch::port_of(&r.url),
         })
         .ok_or(ProbeFail::Net)
     }
@@ -549,6 +550,7 @@ impl Downloads {
             auth,
             origin_host: host.clone(),
             origin_https: is_https(clean.as_str()),
+            origin_port: fetch::port_of(clean.as_str()),
         };
         stream::probe(&ctx, clean.as_str(), opts.list_stream_qualities).await.map_err(|e| probe_error(probe_fail_of(e, &host)))
     }
@@ -695,6 +697,7 @@ impl Downloads {
             auth: auth.clone(),
             origin_host: host.clone(),
             origin_https: is_https(clean.as_str()),
+            origin_port: fetch::port_of(clean.as_str()),
         };
         if let Some(p) = opts.parts.as_ref() {
             parse_http_url(&p.audio.url)?;
@@ -1848,6 +1851,7 @@ mod tests {
             auth: None,
             origin_host: "127.0.0.1".into(),
             origin_https: false,
+            origin_port: None,
         };
         // The open request ends without a byte, so only the key says that the server serves the stream.
         let open = tokio::spawn(async {

@@ -140,8 +140,8 @@ check('a stream also asks for the hosts its page really loaded media from; a dir
   await buildDownloadHeaders({ ...t, isPrivate: true }, async () => null, { stream: true, jarFor });
   assert.deepStrictEqual(pages, [t.pageUrl, undefined]);
   const K = 'modules/maglev-engine/android/src/main/java/com/maglev/engine/';
-  assert(/\(urls \+ MediaHosts\.urlsFor\(page\)\)/.test(read(K + 'browser/DownloadCookies.kt')), 'the jar is not asked for the media hosts');
-  assert(/if \(!mainFrame && !loadFailed && !fromPrivate\(\) && MediaHosts\.isMedia\(url, hasRange, c\?\.kind\)\) MediaHosts\.note\(curUrl, url\)/.test(read(K + 'browser/MaglevBrowserView.kt')), 'the view does not note them, or notes them for a private tab');
+  assert(/MediaHosts\.seenOn\(page/.test(read(K + 'browser/DownloadCookies.kt')), 'the jar is not asked for the media hosts');
+  assert(/if \(!mainFrame && !loadFailed && \(session != null \|\| !fromPrivate\(\)\) && MediaHosts\.isMedia\(url, hasRange, c\?\.kind\)\) \{\s*MediaHosts\.note\(curUrl, url, others = !blockThirdPartyCookies, session = session\)/.test(read(K + 'browser/MaglevBrowserView.kt')), 'the view does not note them, or notes them for a private tab outside its session');
 });
 
 check('a WebView that hides the scope: each cookie stays on the host that was asked, and off plain http', async () => {
@@ -161,6 +161,11 @@ check('the phone reads the scope of each cookie, and nothing while private cooki
   assert(/CookieManagerCompat\.getCookieInfo\(/.test(jar) && /SignInCookies\.parseCookieInfo\(/.test(jar));
   assert(/if \(c == null \|\| PrivateMarker\.isDirty\(c\)\) return answer\("", emptyList\(\)\)[\s\S]*if \(!SignInCookies\.browserSupported\(\)\) return null/.test(jar), 'the private marker is asked first');
   assert(/AsyncFunction\("getDownloadCookies"\)/.test(read(K + 'MaglevEngineModule.kt')));
+});
+
+check('a stream\'s password goes to the exact origin of its link', () => {
+  assert(/if self\.at_origin\(url\) \{\s*if let Some\(\(u, p\)\) = &self\.auth/.test(fetchRs), 'the password is added by host alone');
+  assert(/host_lower\(url\) == self\.origin_host\.to_ascii_lowercase\(\) && is_https\(url\) == self\.origin_https && port_of\(url\) == self\.origin_port/.test(fetchRs));
 });
 
 check('Rust picks by scope and scheme in one place, for a request and for every redirect', () => {

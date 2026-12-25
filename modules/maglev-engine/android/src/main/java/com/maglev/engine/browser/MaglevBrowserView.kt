@@ -168,7 +168,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     private var textZoom = 100
     // Third-party cookies are blocked unless the user turns "Block cookies from other sites" off.
     // Declared before init, which builds the first WebView and reads it.
-    private var blockThirdPartyCookies = true
+    @Volatile private var blockThirdPartyCookies = true
     // Global Privacy Control: the Sec-GPC header on main-frame loads and navigator.globalPrivacyControl in pages.
     // Declared before init, like the cookie flag, because the first WebView reads it.
     private var globalPrivacyControl = true
@@ -342,6 +342,10 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     private var legacySniff = false
     // A WebView without profiles can retain its private document when the setting changes.
     @Volatile private var privateDocument = false
+    // The private session this view is in now (its profile's name or the marker's), and the one its page was loaded in. A
+    // download asks for the cookies of the page's session, also when the setting changed after the page was loaded.
+    private var privateSession: String? = null
+    @Volatile private var documentSession: String? = null
     private val sniffers = mutableMapOf<JavaScriptReplyProxy, Boolean>()
     // Retain issued slots until the document changes. Replacing iframes cannot replenish this budget.
     private val inspections = mutableSetOf<JavaScriptReplyProxy>()
@@ -424,6 +428,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                     "handed" to true,
                     "installer" to f.installer,
                     "private" to fromPrivate(),
+                    "session" to pageSession(),
                 ),
             )
         }
@@ -730,6 +735,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             releasePrivacy()
             if (hadProfile) rebuildForPrivacy()
         }
+        if (value) documentSession = privateSession
         webView.settings.cacheMode = if (value) WebSettings.LOAD_NO_CACHE else WebSettings.LOAD_DEFAULT
     }
 
@@ -742,18 +748,22 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         if (kept != null) {
             try {
                 WebViewCompat.setProfile(w, kept)
+                PrivateProfiles.keepJar(kept, w)
                 return
             } catch (t: Throwable) {
                 Log.w(PRIVACY_TAG, "setProfile failed again: ${t.javaClass.simpleName}")
                 // The name goes along so the last view out deletes the profile the failed call may have created.
                 PrivateProfiles.viewClosed(kept)
                 profileName = null
+                privateSession = null
             }
         } else if (PrivateProfiles.supportedAfterBuild()) {
             val name = PrivateProfiles.viewOpened()
             try {
                 WebViewCompat.setProfile(w, name)
                 profileName = name
+                privateSession = name
+                PrivateProfiles.keepJar(name, w)
                 return
             } catch (t: Throwable) {
                 // Not private through a profile: the marker keeps the Default jar's reads honest instead.
@@ -763,7 +773,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         }
         if (!markedFallback) {
             try {
-                PrivateMarker.mark(context)
+                privateSession = PrivateMarker.mark(context)
                 markedFallback = true
                 privateRefused = false
             } catch (t: Throwable) {
@@ -775,6 +785,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
 
     /** This view stops being private: gives back its profile count and its count on the marker (the last one cleans up). */
     private fun releasePrivacy() {
+        val session = privateSession
+        privateSession = null
         val name = profileName
         if (name != null) {
             PrivateProfiles.viewClosed(name)
@@ -792,6 +804,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 Log.w(PRIVACY_TAG, "private cleanup not started: ${t.javaClass.simpleName}")
             }
         }
+        if (session != null && !DownloadCookies.sessionOpen(session)) MediaHosts.forget(session)
     }
 
     /** Builds a new WebView in the profile [privateMode] now calls for and loads the current address in it. */
@@ -1755,9 +1768,12 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
 
     /**
      * What this view reports came from private browsing: the setting is on, or the page was loaded while it was. A download of
-     * it is then asked for without cookies, because the app reads the normal session's jar only.
+     * it is then asked for with the cookies of [pageSession], never with the normal session's.
      */
     private fun fromPrivate(): Boolean = privateMode || privateDocument
+
+    /** The private session the page belongs to, open or closed by now. Null for a normal page. */
+    private fun pageSession(): String? = if (fromPrivate()) documentSession else null
 
     private fun emitPage() {
         // A forgotten page is on its way out: a late event would put its address back on the start page.
@@ -1792,6 +1808,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 "userAgent" to w.settings.userAgentString,
                 "visitExempt" to (exemptSite != null),
                 "private" to fromPrivate(),
+                "session" to pageSession(),
             ),
         )
     }
@@ -1811,7 +1828,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         val items = tracker.drain()
         val removed = tracker.drainRemoved()
         if (items.isNotEmpty() || removed.isNotEmpty()) {
-            onFound(mapOf("items" to items.map { it.toMap() + ("private" to fromPrivate()) }, "removedIds" to removed, "documentId" to documentId))
+            onFound(mapOf("items" to items.map { it.toMap() + mapOf("private" to fromPrivate(), "session" to pageSession()) }, "removedIds" to removed, "documentId" to documentId))
         }
         val p = blockedPage.get()
         val t = blockedTotal.get()
@@ -2382,6 +2399,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
                 "referer" to if (typed) typedReferer else (webView.url ?: curUrl).ifEmpty { null },
                 "noReferer" to noReferer,
                 "private" to fromPrivate(),
+                "session" to pageSession(),
             ),
         )
         // Leave referer null here (pageUrl already covers it) so a later network hit's iframe Referer wins merge.
@@ -3136,6 +3154,7 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             if (url == null || HttpsFirst.historyKey(url) != failedTryKey) failedTryKey = null
             pageCommitted = false
             privateDocument = privateMode
+            documentSession = if (privateMode) privateSession else null
             frameScanners.clear()
             sniffers.clear()
             historyChanged = false
@@ -3452,7 +3471,10 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         val hasRange = range != null
         val asked = requestsSeen.incrementAndGet()
         val c = FoundClassifier.classifyNetwork(url, accept, hasRange, hlsSeen)
-        if (!mainFrame && !loadFailed && !fromPrivate() && MediaHosts.isMedia(url, hasRange, c?.kind)) MediaHosts.note(curUrl, url)
+        val session = pageSession()
+        if (!mainFrame && !loadFailed && (session != null || !fromPrivate()) && MediaHosts.isMedia(url, hasRange, c?.kind)) {
+            MediaHosts.note(curUrl, url, others = !blockThirdPartyCookies, session = session)
+        }
         if (c == null) {
             // Kept for StreamSniff: a playlist behind a fake extension looks like this until its response type is known.
             // Images, styles and documents are never playlists, so they don't push the player's requests out.

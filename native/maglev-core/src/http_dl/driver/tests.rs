@@ -622,12 +622,12 @@ async fn the_download_json_carries_the_page_url() {
     std::fs::create_dir_all(&dir).unwrap();
     let d = Downloads::build(tokio::runtime::Handle::current(), None, &dir, &dir, None, Vec::new());
     // Paused, so nothing reaches the network.
-    let tag = r#""stats":{"via":"video","format":"1080p","duration_sec":212,"batch":"0123456789ab","site":"site.test","no_site":true}"#;
+    let tag = r#""stats":{"via":"video","format":"1080p","duration_sec":212,"batch":"0123456789ab","site":"site.test","no_site":true,"account":true}"#;
     d.add("http://127.0.0.1:9/a.bin", &format!(r#"{{"paused":true,"page_url":"https://site.test/p?token=zz",{tag}}}"#)).unwrap();
     let snap = d.snapshots();
     assert_eq!(snap[0]["page_url"], "https://site.test/p?token=zz");
     // The Stats tag comes back as it went in, and survives a save and a reload.
-    let want = json!({ "via": "video", "format": "1080p", "duration_sec": 212, "batch": "0123456789ab", "site": "site.test", "no_site": true });
+    let want = json!({ "via": "video", "format": "1080p", "duration_sec": 212, "batch": "0123456789ab", "site": "site.test", "no_site": true, "account": true });
     assert_eq!(snap[0]["stats"], want);
     let saved = std::fs::read_to_string(dir.join(STORE_FILE)).unwrap_or_default();
     assert_eq!(parse_store(saved.as_bytes()).records[0].stats.as_ref().map(|t| serde_json::to_value(t).unwrap()), Some(want));

@@ -752,7 +752,7 @@ mod tests {
             }
         });
         let ctx = fetch::ReqCtx {
-            client: crate::http_dl::client::Client::new(), origin_host: "127.0.0.1".into(), origin_https: false,
+            client: crate::http_dl::client::Client::new(), origin_host: "127.0.0.1".into(), origin_https: false, origin_port: None,
             user_agent: None, referer: None, origin: None, cookie: None, auth: None, host_cookies: Vec::new(),
         };
         let result = probe(&ctx, &url, interactive).await;

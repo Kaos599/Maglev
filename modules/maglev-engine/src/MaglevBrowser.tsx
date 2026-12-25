@@ -49,8 +49,10 @@ export type FoundItem = {
   asked?: number | null;
   /** The `id` of the main playlist that names this one as a quality, sound or subtitles. Null: none is known to. */
   partOf?: string | null;
-  /** Found on a page of a private tab. It stays set when private browsing ends: such a file is asked for without cookies. */
+  /** Found on a page of a private tab. It stays set when private browsing ends. */
   private?: boolean;
+  /** The private session that page belongs to, open or closed by now (`getDownloadCookies`). In memory only, never saved. */
+  session?: string | null;
 };
 
 export type BrowserClearOptions = { cookies: boolean; cache: boolean };
@@ -81,6 +83,8 @@ export type BrowserPageEvent = {
   committed?: boolean;
   /** The page was loaded in private browsing. True until a new page replaces it, also once the setting is off. */
   private?: boolean;
+  /** The private session that page belongs to, open or closed by now (`getDownloadCookies`). In memory only, never saved. */
+  session?: string | null;
 };
 
 /**
@@ -118,6 +122,8 @@ export type BrowserDownloadRequestEvent = {
   installer?: boolean;
   /** Asked for by a page of a private tab (see `FoundItem.private`). */
   private?: boolean;
+  /** The private session that page belongs to, open or closed by now (`getDownloadCookies`). In memory only, never saved. */
+  session?: string | null;
 };
 export type BrowserMagnetEvent = { uri: string };
 export type BrowserRefusedEvent = { url: string; reason: BrowserRefusalReason };

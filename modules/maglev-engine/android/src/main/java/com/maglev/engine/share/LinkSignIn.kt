@@ -32,6 +32,12 @@ object LinkSignIn {
         return out
     }
 
+    /**
+     * True while [headersFor] gives nothing because of private browsing: a private view is open, or the one jar may hold its
+     * cookies. A link added now stays without the normal session for good, not only on its first check.
+     */
+    fun heldBack(c: Context?): Boolean = PrivateProfiles.anyOpen() || (c != null && PrivateMarker.isDirty(c))
+
     /** Only https links: the engine's client has no HSTS, so a cookie must never go out in clear text, and a magnet, file or data link has no site to sign in to. */
     internal fun isHttps(url: String): Boolean {
         val scheme = try { Uri.parse(url.trim()).scheme } catch (_: Exception) { null } ?: return false

@@ -27,7 +27,7 @@ export function mergeUserAgents(incoming: readonly string[] | undefined, previou
 
 /** What the quality sheet needs from the page its stream came from. */
 type StreamPage = { url: string; title: string; userAgent: string };
-type LivePage = { documentId?: string; url: string; title?: string; userAgent?: string; private?: boolean };
+type LivePage = { documentId?: string; url: string; title?: string; userAgent?: string; private?: boolean; session?: string | null };
 export type SelectedStream = FoundItem & {
   selectedTab?: string;
   selectedDocument?: string;
@@ -49,6 +49,7 @@ export function selectStream(item: FoundItem, tab: string, page: LivePage | null
     ...item,
     // Kept with the stream: the sheet can outlive the page, and private browsing can end while it is open.
     private: item.private === true || page?.private === true,
+    session: item.session ?? page?.session,
     selectedTab: tab,
     selectedDocument: showing ? page.documentId : undefined,
     diagnosticTab,

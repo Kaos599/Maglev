@@ -49,6 +49,7 @@ export type PausedBy =
 /**
  * The origin of an add. The engine keeps it as given and drops a text longer than 24 characters (`site`: 253) and a
  * `durationSec` outside 1 to 172800. `noSite` asks the Stats screen to store no host.
+ * `account` goes with it when that video page was read with your account because you asked for it.
  */
 export interface StatsTag {
   via?: string;
@@ -57,6 +58,7 @@ export interface StatsTag {
   batch?: string;
   site?: string;
   noSite?: boolean;
+  account?: boolean;
 }
 
 export interface TorrentTelemetry {

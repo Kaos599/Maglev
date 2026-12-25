@@ -6,7 +6,7 @@ import { useFocusEffect, useIsFocused, useNavigation, useRoute, useRouter } from
 import * as Clipboard from 'expo-clipboard';
 import * as DocumentPicker from 'expo-document-picker';
 import { File as FsFile } from 'expo-file-system';
-import { getCookies, maglevEngine, isDownloadLink, infoHashToMagnet, parseSource, type DebridService, type FilePriority, type Metadata, type MetadataFile } from 'maglev-engine';
+import { getCookies, getDownloadCookies, maglevEngine, isDownloadLink, infoHashToMagnet, parseSource, type DebridService, type FilePriority, type Metadata, type MetadataFile } from 'maglev-engine';
 import { useTheme } from '../context/ThemeContext';
 import { useMaglevEngine } from '../context/EngineContext';
 import { ThemeColors, spacing, type } from '../constants/theme';
@@ -250,8 +250,9 @@ export default function AddTorrentScreen() {
       const headers = await buildDownloadHeaders(
         rawSource,
         getCookies,
+        { jarFor: getDownloadCookies },
       );
-      const res = await startDownload(rawSource.url, { headers, ...(rawSource.isPrivate ? { privateTab: true } : {}), ...pageUrlOption(rawSource.pageUrl) });
+      const res = await startDownload(rawSource.url, { headers, ...(rawSource.isPrivate ? { privateTab: true } : pageUrlOption(rawSource.pageUrl)) });
       if (res.ok) {
         haptic('commit');
         showNotice({ message: torrentLinkCopy.saved }, 4000);
