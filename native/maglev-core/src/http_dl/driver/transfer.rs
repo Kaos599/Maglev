@@ -1295,9 +1295,11 @@ impl Downloads {
         }
         let Some((ticket, ())) = self.side_ticket(id, |_| ()) else { return };
         tokio::task::block_in_place(|| {
-            let _ = file.sync_data();
-            side.set_single_pos(pos);
-            self.save_side(id, ticket, side, path);
+            // Bytes that could not be synced are not claimed: the older record stays, and the next flush tries again.
+            if file.sync_data().is_ok() {
+                side.set_single_pos(pos);
+                self.save_side(id, ticket, side, path);
+            }
         });
     }
 

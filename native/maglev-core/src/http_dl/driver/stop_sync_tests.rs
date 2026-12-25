@@ -158,6 +158,22 @@ fn a_part_file_that_cannot_be_synced_leaves_the_older_position() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// The write of a running transfer. A device file takes no sync, so it stands for a card that fails one.
+#[test]
+fn a_periodic_write_that_cannot_sync_leaves_the_older_position() {
+    let (_rt, dir, d) = stopped_download("flush_unsynced", false);
+    let path = sidecar_path(&dir, "a.bin");
+    let mut side = Sidecar::load(&path).unwrap();
+    let bad = File::open("/dev/null").unwrap();
+    assert!(bad.sync_data().is_err(), "this system syncs a device file");
+    d.flush_side("dl_a", &mut side, &path, &bad, 600, true);
+    assert_eq!(saved(&dir), Some(100));
+    let good = OpenOptions::new().write(true).open(part_path(&dir, "a.bin")).unwrap();
+    d.flush_side("dl_a", &mut side, &path, &good, 600, true);
+    assert_eq!(saved(&dir), Some(600));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 // Shut down waits only so long for the card. What comes after that is dropped, since the next start may already be
 // writing the same record.
 #[test]
