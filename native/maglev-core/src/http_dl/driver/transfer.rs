@@ -399,6 +399,10 @@ impl Downloads {
                     }
                     return;
                 }
+                PartsEnd::Check(status) => {
+                    self.wait_for_you(&id, session::WaitFor::Check, Some(status));
+                    return;
+                }
                 PartsEnd::Expired => {
                     // The parts were refused at the file address: read the share link again and split on from the
                     // saved layout. A run that moved bytes first may do this again next time, and does not count
