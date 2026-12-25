@@ -256,8 +256,9 @@ class PostPicker(
             return
         }
         list.stopScroll()
-        val item = if (list === pages) pages.width - dp(PEEK) else dp(SMALL)
-        line.scrollToPositionWithOffset(index, (list.width - item) / 2 - dp(CARD_SIDE))
+        // The lists are as wide as the picture area, which is always laid out. One that was hidden still has an old width or none.
+        val item = if (list === pages) pictures.width - dp(PEEK) else dp(SMALL)
+        line.scrollToPositionWithOffset(index, (pictures.width - item) / 2 - dp(CARD_SIDE))
     }
 
     /** Reduced motion: a swipe ends on the next picture at once, with no settling run. */
