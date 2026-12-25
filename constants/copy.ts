@@ -275,6 +275,21 @@ export const banners = {
 export const SEARCH_TURN_ON_MORE = 'Turn on more sources';
 /** The button on the idle Search screen that opens Settings → Search sources. */
 export const SEARCH_ADD_SOURCES = 'Add sources';
+/** A source that refused a search right after you passed its check, in Search and in Settings → Search sources. */
+export const refusedSourceCopy = {
+  line: (source: string | number): string => `${toName(source)} still refuses Maglev after the check. You can search it in the browser.`,
+  open: (source: string | number): string => `Open ${toName(source)}`,
+  dismiss: (source: string | number): string => `Hide this line about ${toName(source)}`,
+  /** The short reason in the list of sources that did not answer. */
+  reason: 'Refused Maglev after the check',
+};
+/** In Settings → Search sources, after a check was passed. */
+export const sourceCheckCopy = {
+  tap: 'Tap ? to open the site once',
+  asking: 'Asking the source…',
+  answered: (source: string | number): string => `${toName(source)} answered`,
+  noAnswer: "Passed, but it didn't answer. Tap ? to try again.",
+};
 export const offSourcesSentence = (k: number): string => (k === 1 ? '1 more source is off.' : `${k} more sources are off.`);
 
 /** The button on empty.engineStuck, on the waiting screen and over the saved list. */

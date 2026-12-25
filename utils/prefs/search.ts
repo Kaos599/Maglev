@@ -5,6 +5,7 @@ import type { Category } from '../search/types';
 import { PROVIDERS } from '../search/aggregate.ts';
 import { clearAllClearances, hydrateClearances, listClearances, onClearancesChange } from '../search/clearance.ts';
 import type { Clearance } from '../search/clearance.ts';
+import { forgetRefusals } from '../search/siteCheck.ts';
 
 /** One user-added Torznab source. */
 export interface TorznabConfig {
@@ -237,6 +238,8 @@ onClearancesChange(() => {
  */
 export function clearSiteChecks(): Clearance[] {
   const had = clearAllClearances();
+  // The row promises to ask again, so a source that refused Maglev after its check gets a new chance too.
+  forgetRefusals();
   updateSearchPrefs({ clearances: [] });
   return had;
 }

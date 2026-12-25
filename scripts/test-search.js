@@ -479,6 +479,119 @@ async function main() {
   const lateMerged = agg.mergeInto([{ ...goodRow[0], sources: ['knaben'], seeders: 5 }], goodRow, ['knaben', 'cftest']);
   check('late rows: mergeInto joins an existing hash and keeps max seeders', lateMerged.length === 1 && lateMerged[0].sources.join() === 'knaben,cftest' && lateMerged[0].seeders === 5);
 
+  // A check that doesn't help must not be asked for again and again (specs/search-site-checks).
+  {
+    const sc = await import('../utils/search/siteCheck.ts');
+    const json = (rows) => new Response(JSON.stringify(rows), { status: 200, headers: { 'content-type': 'application/json' } });
+    const two = [cfProvider(), cfProvider({ id: 'cftwo', name: 'CF Two', mirrors: ['https://two.test'], cloudflare: { solverUrl: 'https://two.test/' } })];
+    const byId = new Map(two.map((p) => [p.id, p]));
+    const run = (id, opts = {}) => agg.rerunProvider(id, 'ubuntu', 'all', { enabled: two.map((p) => p.id), extraProviders: two, waitSeconds: 2, ...opts });
+    const fresh = () => {
+      clr.clearAllClearances();
+      sc.forgetRefusals();
+      health.resetHealth();
+    };
+    const states = {};
+    const waiting = () => [...byId.keys()].filter((id) => states[id] === 'challenge' && !sc.refusesAfterCheck(id, byId.get(id).mirrors[0]));
+    /** One tap on Fix by someone who passes every check that opens. Stops after 20 so a loop shows as a failure. */
+    const tapFix = async () => {
+      const opened = new Set();
+      const order = [];
+      for (let id = sc.nextToFix(waiting(), opened); id && order.length < 20; ) {
+        order.push(id);
+        const page = sc.checkPage(byId.get(id));
+        clr.setClearance(ch.hostOf(page), WEBVIEW_UA);
+        sc.notePassed(id, sc.searchAddress(byId.get(id)));
+        states[id] = 'searching';
+        const next = sc.nextToFix(waiting(), opened);
+        states[id] = (await run(id)).status.state;
+        id = next ?? sc.nextToFix(waiting(), opened);
+      }
+      return order.join();
+    };
+    const searchBoth = async () => {
+      for (const id of byId.keys()) states[id] = (await run(id)).status.state;
+    };
+
+    fresh();
+    globalThis.fetch = async () => challengeRes();
+    await searchBoth();
+    check('fix: two sources that refuse Maglev open once each, then it ends', (await tapFix()) === 'cftest,cftwo');
+    check('fix: after the refusals there is nothing left to fix', waiting().length === 0 && (await tapFix()) === '');
+    await searchBoth();
+    check('fix: a new search in the same session does not bring Fix back', states.cftest === 'challenge' && waiting().length === 0);
+    check('fix: a source asked at another address starts afresh', sc.refusesAfterCheck('cftest', 'https://cf.test') && !sc.refusesAfterCheck('cftest', 'https://mirror.test'));
+
+    globalThis.fetch = async () => json(goodRow);
+    await searchBoth();
+    check('fix: a source that answers after all is no longer refused', states.cftest === 'done' && !sc.refusesAfterCheck('cftest', 'https://cf.test'));
+
+    fresh();
+    globalThis.fetch = async (url, init) => (init.credentials === 'include' ? json(goodRow) : challengeRes());
+    await searchBoth();
+    check('fix: a site that accepts the pass answers, and nothing is refused', (await tapFix()) === 'cftest,cftwo' && states.cftest === 'done' && states.cftwo === 'done' && !sc.refusesAfterCheck('cftest', 'https://cf.test'));
+    globalThis.fetch = async () => challengeRes();
+    await searchBoth();
+    check('fix: a pass that worked and ran out may be asked for again', waiting().join() === 'cftest,cftwo');
+
+    fresh();
+    globalThis.fetch = async () => new Response('<html><body>No</body></html>', { status: 403, headers: { 'content-type': 'text/html' } });
+    clr.setClearance('cf.test', WEBVIEW_UA);
+    sc.notePassed('cftest', 'https://cf.test');
+    out = await run('cftest');
+    check('fix: a plain 403 right after the check is a refusal too', out.status.state === 'blocked' && sc.refusesAfterCheck('cftest', 'https://cf.test'));
+
+    fresh();
+    globalThis.fetch = async () => { throw new TypeError('Network request failed'); };
+    sc.notePassed('cftest', 'https://cf.test');
+    await run('cftest');
+    check('fix: no connection after the check says nothing about it', !sc.refusesAfterCheck('cftest', 'https://cf.test'));
+    globalThis.fetch = async () => challengeRes();
+    await run('cftest');
+    check('fix: the next answer then decides', sc.refusesAfterCheck('cftest', 'https://cf.test'));
+
+    // A request sent before the check was passed can't say the pass is refused, nor take the new pass away.
+    fresh();
+    clr.setClearance('cf.test', WEBVIEW_UA);
+    let release;
+    globalThis.fetch = () => new Promise((resolve) => { release = () => resolve(challengeRes()); });
+    const early = run('cftest');
+    await new Promise((resolve) => setImmediate(resolve));
+    clr.setClearance('cf.test', WEBVIEW_UA + ' new');
+    sc.notePassed('cftest', 'https://cf.test');
+    release();
+    await early;
+    check('fix: an answer from before the check neither refuses nor drops the new pass', !sc.refusesAfterCheck('cftest', 'https://cf.test') && clr.clearanceFor('https://cf.test/')?.userAgent.endsWith(' new') === true);
+
+    // The check opens on the page the search really asked.
+    fresh();
+    const asked = [];
+    globalThis.fetch = async (url) => {
+      asked.push(String(url));
+      return challengeRes();
+    };
+    const typed = { mirrorOverride: { cftest: 'https://mirror.test' } };
+    check('check page: before any search, the typed address and not the built-in one', sc.checkPage(byId.get('cftest'), 'https://mirror.test') === 'https://mirror.test' && sc.checkPage({ ...byId.get('cftwo'), id: 'notasked' }) === 'https://two.test/');
+    out = await run('cftest', typed);
+    check('check page: the page that answered with the check', out.status.checkPage === asked.at(-1) && asked.at(-1).startsWith('https://mirror.test/') && sc.checkPage(byId.get('cftest'), 'https://mirror.test') === asked.at(-1), out.status.checkPage);
+    check('check page: another address forgets it', sc.checkPage(byId.get('cftest')) === 'https://cf.test/');
+    globalThis.fetch = async (url) => (String(url).startsWith('https://mirror.test') ? new Response(null, { status: 302, headers: { location: 'https://www.moved.test/s?q=ubuntu' } }) : challengeRes());
+    out = await run('cftest', typed);
+    check('check page: after a redirect, the page it led to', out.status.checkPage === 'https://www.moved.test/s?q=ubuntu', out.status.checkPage);
+
+    // Settings asks the source before it takes the mark away.
+    const tested = await agg.testProvider('cftest', { extraProviders: two, waitSeconds: 2 });
+    check('testProvider says which state the source is in', tested.state === 'challenge' && !tested.ok);
+
+    sc.notePassed('cftest', 'https://cf.test');
+    clr.setClearance('cf.test', WEBVIEW_UA);
+    globalThis.fetch = async () => challengeRes();
+    await run('cftest');
+    prefsMod.clearSiteChecks();
+    check('Clear site checks: refusals are forgotten too, so the check is offered again', !sc.refusesAfterCheck('cftest', 'https://cf.test'));
+    fresh();
+  }
+
   // Prefs keep clearances (host, userAgent, at) and ignore junk.
   const pc = prefsMod.normalizeSearchPrefs({ clearances: [{ host: 'CF.test', userAgent: 'UA', at: 5 }, { host: 'x' }, 7] }, []).clearances;
   check('prefs: clearances normalised', pc.length === 1 && pc[0].host === 'cf.test' && pc[0].userAgent === 'UA' && pc[0].at === 5);

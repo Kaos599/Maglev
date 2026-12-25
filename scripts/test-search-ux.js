@@ -81,6 +81,14 @@ function check(name, cond, extra) {
   const nn = ans.nextNeedsCheck(['a', 'b'], [st('a', 'done'), st('b', 'timeout'), st('c', 'challenge')]);
   check('needs-check: answered ids leave, challenged ids join, others stay', nn.join() === 'b,c', nn.join());
 
+  const copy = await import('../constants/copy.ts');
+  check('refused: the line names the source and the way out', copy.refusedSourceCopy.line('Ext') === 'Ext still refuses Maglev after the check. You can search it in the browser.' && copy.refusedSourceCopy.open('Ext') === 'Open Ext');
+  const refusedList = [st('a', 'done'), ans.asRefused(st('b', 'challenge')), st('c', 'challenge')];
+  const rt = ans.tallySources(refusedList);
+  check('refused: counts as a source that did not respond, not as one Fix can help', rt.needsCheck === 1 && rt.failed === 1 && rt.answered === 1);
+  check('refused: the list of silent sources says why', ans.unansweredSources(refusedList, (id) => id).map((s) => s.reason).join('|') === 'Refused Maglev after the check|Needs a quick check');
+  check('refused: a check or a plain refusal, never a timeout', ans.isRefusal(st('a', 'challenge')) && ans.isRefusal(st('a', 'blocked')) && !ans.isRefusal(st('a', 'timeout')) && !ans.isRefusal(st('a', 'error')));
+
   console.log('\n[prefs]');
   const prefs = await import('../utils/prefs/search.ts');
   const d = prefs.normalizeSearchPrefs({}, []);
@@ -109,6 +117,8 @@ function check(name, cond, extra) {
   check('search: source filter lives in the sort sheet', /Source/.test(code) && /sourceFilter/.test(code) && /setSourceFilter/.test(code));
   check('search: fix line copy and actions', /need[s]? a quick check/.test(code) && /They'll add more results\./.test(code) && /Fix/.test(code) && /fixHintDismissedAt/.test(code) && /shouldShowFixHint/.test(code));
   check('search: remembers needsCheck after a search and on solve', /nextNeedsCheck/.test(code) && /needsCheck/.test(code));
+  check('search: one tap on Fix keeps the sources it opened, and never the built-in check page', /nextToFix\(/.test(code) && /fixRun\.current = new Set\(\)/.test(code) && !/solverUrl\b(?!=\{solving\.page\})/.test(code));
+  check('search: a refused source shows its line and a way into the browser', /refusedSourceCopy\.line\(name\)/.test(code) && /refusedSourceCopy\.open\(name\)/.test(code) && /openBrowser\(router, \{ url \}\)/.test(code));
   const ib = read('components/ui/IconButton.tsx');
   check('IconButton: dot prop, badge kept', /dot\?: boolean/.test(ib) && /badge\?: number/.test(ib));
 
@@ -124,8 +134,10 @@ function check(name, cond, extra) {
 
   console.log('\n[settings: search sources]');
   const sp = read('app/settings/search-providers.tsx');
-  check('sources: needs-a-check section on top', /Needs a quick check/.test(sp) && /Tap \? to open the site once/.test(sp) && sp.indexOf('Needs a quick check') < sp.indexOf('What sources to show'));
-  check('sources: opens the solver and clears the flag on solve', /CloudflareSolverSheet/.test(sp) && /needsCheck/.test(sp));
+  check('sources: needs-a-check section on top', /Needs a quick check/.test(sp) && /sourceCheckCopy\.tap/.test(sp) && copy.sourceCheckCopy.tap === 'Tap ? to open the site once' && sp.indexOf('Needs a quick check') < sp.indexOf('What sources to show'));
+  check('sources: opens the solver', /CloudflareSolverSheet/.test(sp) && /solverUrl=\{solving\.page\}/.test(sp));
+  const onSolved = sp.slice(sp.indexOf('onSolved={'), sp.indexOf('/>', sp.indexOf('onSolved={')));
+  check('sources: a passed check asks the source, and only an answer takes the mark away', /askAfterCheck\(/.test(onSolved) && !/needsCheck/.test(onSolved) && /if \(r\.ok\) update\(\(p\) => \(\{ needsCheck:/.test(sp));
   const pr = read('components/search-providers/ProviderRow.tsx');
   check('provider row: a ? button', /onCheck/.test(pr) && /\?/.test(pr));
 
