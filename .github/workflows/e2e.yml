@@ -22,7 +22,8 @@ jobs:
   lane:
     name: API ${{ matrix.api }}
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # The scenarios, and a second emulator when the first went away.
+    timeout-minutes: 85
     strategy:
       fail-fast: false
       matrix:
@@ -65,6 +66,9 @@ jobs:
         run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends ffmpeg
 
       - name: Run the scenarios on the emulator
+        id: first
+        # The verdict step decides, after a second try for scenarios the emulator went away in.
+        continue-on-error: true
         uses: reactivecircus/android-emulator-runner@v2
         # Under the job's 60 minutes, so a slow run still uploads what it has.
         timeout-minutes: 50
@@ -83,9 +87,37 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
           script: python3 -I scripts/device/lane/lane.py run --apk ci-apks/app-x86_64-release.apk --scenarios "$SCENARIOS" --out lane-out
 
+      - name: See whether the emulator went away
+        id: lost
+        if: always()
+        run: echo "ids=$(python3 -I scripts/device/lane/lane.py lost --results lane-out/results.json)" >> "$GITHUB_OUTPUT"
+
+      - name: Run those scenarios once more on a fresh emulator
+        if: steps.lost.outputs.ids != ''
+        continue-on-error: true
+        uses: reactivecircus/android-emulator-runner@v2
+        timeout-minutes: 25
+        env:
+          SCENARIOS: ${{ steps.lost.outputs.ids }}
+        with:
+          api-level: ${{ matrix.api }}
+          arch: x86_64
+          target: ${{ matrix.target }}
+          profile: pixel_6
+          disable-animations: true
+          ram-size: 4096M
+          cores: 4
+          disk-size: 6G
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: python3 -I scripts/device/lane/lane.py run --apk ci-apks/app-x86_64-release.apk --scenarios "$SCENARIOS" --out lane-out/second --minutes 15
+
       - name: Write the job summary
         if: always()
-        run: python3 -I scripts/device/lane/lane.py summary --results lane-out/results.json >> "$GITHUB_STEP_SUMMARY"
+        run: |
+          python3 -I scripts/device/lane/lane.py summary --results lane-out/results.json >> "$GITHUB_STEP_SUMMARY"
+          if [ -f lane-out/second/results.json ]; then
+            { echo; echo 'Second try on a fresh emulator'; echo; python3 -I scripts/device/lane/lane.py summary --results lane-out/second/results.json; } >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Upload screenshots, logs and results
         if: always()
@@ -95,3 +127,7 @@ jobs:
           path: lane-out/
           if-no-files-found: ignore
           retention-days: 5
+
+      - name: Verdict
+        if: always()
+        run: python3 -I scripts/device/lane/lane.py verdict --results lane-out/results.json lane-out/second/results.json
