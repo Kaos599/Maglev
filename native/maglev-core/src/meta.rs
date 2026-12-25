@@ -104,6 +104,10 @@ pub struct TorrentMeta {
     /// Health tag: `files_missing`, `files_foreign`, `files_mismatch`, `files_changed`, `storage_full`,
     /// `storage_unavailable` or `no_peers`. While set the planner keeps the torrent paused.
     pub health: Option<String>,
+    /// With `storage_unavailable`: not a missing card, but Android refusing new files in the folder until the person
+    /// allows access to all files.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub access_off: bool,
     /// Files whose verified data was found gone when the engine started (deleted while it was closed).
     /// librqbit's own count for them is lost once it checks the torrent again, so this keeps them
     /// missing until the user chooses. Only read while `health` is `files_missing`.

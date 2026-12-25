@@ -253,6 +253,13 @@ fn is_disk_full_stop(stats: &TorrentStats) -> bool {
             .map(|e| classify_runtime_error(e).0 == ErrorCode::DiskFull)
             .unwrap_or(false)
 }
+/// True when librqbit stopped the torrent because Android refuses to write in its folder without access to all files.
+fn is_access_stop(stats: &TorrentStats, folder: &Path) -> bool {
+    rq_state(stats) == RqState::Error
+        && stats.error.as_deref().is_some_and(|e| classify_runtime_error(e).0 == ErrorCode::Permission)
+        && crate::folder_access::must_wait_lately(folder)
+}
+
 
 fn nonzero_bps(v: u64) -> Option<NonZeroU32> {
     NonZeroU32::new(v.min(u32::MAX as u64) as u32)
@@ -910,6 +917,26 @@ fn waiting_for_folder(session_dir: &Path, must_wait: impl Fn(&Path) -> bool) -> 
     out
 }
 
+/// Holds a torrent until Android lets Maglev make files in its folder again. A pause of yours and a stop at a seed limit stay.
+fn hold_for_access(m: &mut TorrentMeta) {
+    m.health = Some(HEALTH_STORAGE_UNAVAILABLE.to_string());
+    m.access_off = true;
+    m.last_error = None;
+    if m.paused_by.is_none() {
+        m.paused_by = Some(HEALTH_STORAGE_UNAVAILABLE.to_string());
+    }
+    m.queued = false;
+}
+
+/// Does this torrent wait for the access, and not for a card?
+fn waits_for_access(m: &TorrentMeta) -> bool {
+    m.access_off && m.health.as_deref() == Some(HEALTH_STORAGE_UNAVAILABLE)
+}
+
+fn access_off_error() -> EngineError {
+    EngineError::new(ErrorCode::AllFilesAccessOff, crate::error::ALL_FILES_ACCESS_OFF_MSG)
+}
+
 /// The folder the user picked, as an absolute path.
 fn picked_dir(dir: &str) -> Result<PathBuf, EngineError> {
     let d = dir.trim();
@@ -1085,8 +1112,13 @@ impl MaglevEngine {
             hold.insert(*hash);
             meta.update(id, |m| {
                 // A torrent that already waits for a choice keeps it.
-                if m.health.as_deref().is_none_or(|h| h == HEALTH_FILES_MISSING || h == HEALTH_STORAGE_FULL) {
+                if m.health.as_deref().is_none_or(|h| [HEALTH_FILES_MISSING, HEALTH_STORAGE_FULL, HEALTH_STORAGE_UNAVAILABLE].contains(&h)) {
                     m.health = Some(HEALTH_STORAGE_UNAVAILABLE.to_string());
+                    m.access_off = true;
+                    // A refused write before this start must not keep it stopped once the folder opens.
+                    if m.last_error.as_ref().is_some_and(|e| e.code == ErrorCode::Permission) {
+                        m.last_error = None;
+                    }
                 }
                 if m.paused_by.is_none() {
                     m.paused_by = Some(HEALTH_STORAGE_UNAVAILABLE.to_string());

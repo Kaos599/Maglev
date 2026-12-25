@@ -419,10 +419,19 @@ impl MaglevEngine {
                 return Ok(room);
             }
         }
+        // The card can be back, or the person can have opened the folder, and Android still refuses new files in it: the
+        // torrent goes on waiting, for that.
+        let waited = self.meta.lock().get(&id).is_some_and(|m| m.health.as_deref() == Some(HEALTH_STORAGE_UNAVAILABLE));
+        if tag.is_empty() && waited && h.as_ref().is_some_and(|hh| crate::folder_access::must_wait(hh.output_folder())) {
+            self.meta.lock().update(&id, |m| m.access_off = true);
+            self.save_meta();
+            return Ok(Admitted::GO);
+        }
         let previous: Option<String> = self
             .meta
             .lock()
             .update(&id, |m| {
+                m.access_off = false;
                 let before = m.health.take();
                 m.health = if tag.is_empty() { None } else { Some(tag.to_string()) };
                 // The room is back: whatever error the hold sat on must not keep the planner off the torrent now,
@@ -449,6 +458,9 @@ impl MaglevEngine {
                                 m.health = Some(HEALTH_FILES_MISSING.to_string());
                                 grow_missing(m, &gone);
                             });
+                        } else if previous.as_deref() == Some(HEALTH_STORAGE_UNAVAILABLE) {
+                            // A write that Android refused has stopped it in librqbit too.
+                            self.restart_after_disk_full(&id, hh)?;
                         }
                     }
                 }

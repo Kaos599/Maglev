@@ -3240,3 +3240,50 @@ async fn a_download_that_ends_gives_its_slot_to_the_next_one_at_once() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// Android can take the access to a folder away while a download writes there: files that are there can still be read and
+// written, a new one is refused. The download waits for the access and goes on by itself, it never fails.
+#[test]
+fn a_link_waits_for_the_access_to_its_folder() {
+    let (rt, dir) = (rt(), tmp("access-off"));
+    let folder = dir.join("Films");
+    std::fs::create_dir_all(&folder).unwrap();
+    let shared = crate::folder_access::tests::Shared::new(&folder);
+    let d = manager(&rt, &dir, &["wifi_only"]);
+    let refusals = [
+        ("dl_open", State::Downloading, Event::Eacces),
+        ("dl_gone", State::Downloading, Event::StorageGone),
+        ("dl_join", State::Verifying, Event::MuxFailed),
+    ];
+    for (id, state, _) in refusals {
+        put(&d, id, state, |r| r.folder = folder.to_string_lossy().into_owned());
+    }
+    let code = |id: &str| d.inner.lock().records[id].error.as_ref().map(|e| e.code.clone());
+    if shared.close() {
+        for (id, _, ev) in refusals {
+            d.dispatch(id, ev);
+            assert_eq!(d.state_of(id), Some(State::Paused(PauseReason::Storage)), "{id}");
+            assert_eq!(tag_of(&d, id).as_deref(), Some("storage_unavailable"), "{id}");
+            assert_eq!(code(id).as_deref(), Some("ALL_FILES_ACCESS_OFF"), "{id}");
+        }
+        d.govern();
+        assert_eq!(code("dl_open").as_deref(), Some("ALL_FILES_ACCESS_OFF"), "the folder is still closed");
+        // Your pause wins and is no longer about the folder.
+        d.dispatch("dl_gone", Event::UserPause);
+        assert_eq!(code("dl_gone"), None);
+        shared.open();
+        // Wi-Fi only holds what is let go here, so nothing downloads.
+        d.govern();
+        for id in ["dl_open", "dl_join"] {
+            assert_eq!(d.state_of(id), Some(State::Paused(PauseReason::Network)), "{id}");
+            assert_eq!(code(id), None, "{id}");
+        }
+        assert_eq!(d.state_of("dl_gone"), Some(State::Paused(PauseReason::User)));
+        // The same refusal in an open folder is a failure as before.
+        put(&d, "dl_other", State::Downloading, |r| r.folder = folder.to_string_lossy().into_owned());
+        d.dispatch("dl_other", Event::Eacces);
+        assert_eq!(d.state_of("dl_other"), Some(State::Error(DlError::Permission)));
+    }
+    drop(shared);
+    let _ = std::fs::remove_dir_all(&dir);
+}

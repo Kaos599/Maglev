@@ -18,6 +18,8 @@ pub enum ErrorCode {
     FilesMissing,
     /// The memory card the files are on isn't there.
     StorageUnavailable,
+    /// Android's access to all files is off and the folder needs it. What was stopped goes on once it is back.
+    AllFilesAccessOff,
     Tracker,
     NotInitialized,
     EngineUnavailable,
@@ -91,6 +93,9 @@ pub enum ErrorCode {
     Debrid(crate::debrid::errors::DebridCode),
 }
 
+/// What a download held for the access says, and the answer to a call that needs the folder.
+pub const ALL_FILES_ACCESS_OFF_MSG: &str = "Maglev needs access to your files for this folder. The download goes on once you allow it.";
+
 /// Copy of the stream errors. `scripts/test-stream-contract.js` checks these strings.
 pub const STREAM_PROTECTED_MSG: &str = "This stream is protected. Maglev can't save it.";
 pub const STREAM_LIVE_MSG: &str = "This is a live stream. Maglev can only save videos that have an end.";
@@ -109,6 +114,7 @@ impl ErrorCode {
             ErrorCode::Permission => "PERMISSION",
             ErrorCode::FilesMissing => "FILES_MISSING",
             ErrorCode::StorageUnavailable => "STORAGE_UNAVAILABLE",
+            ErrorCode::AllFilesAccessOff => "ALL_FILES_ACCESS_OFF",
             ErrorCode::Tracker => "TRACKER",
             ErrorCode::NotInitialized => "NOT_INITIALIZED",
             ErrorCode::EngineUnavailable => "ENGINE_UNAVAILABLE",

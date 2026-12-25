@@ -82,6 +82,7 @@ impl Downloads {
             size: Option<u64>,
             held: u64,
             allowed: bool,
+            no_access: bool,
         }
         let facts: Vec<Fact> = {
             let inner = self.inner.lock();
@@ -109,6 +110,7 @@ impl Downloads {
                     size: r.size,
                     held: r.held,
                     allowed: r.allowed_anyway,
+                    no_access: waits_for_access(r),
                 })
                 .collect()
         };
@@ -205,7 +207,9 @@ impl Downloads {
                 let folder = Path::new(&f.folder);
                 let target = self.download_target(f.delivery_tree.as_deref());
                 let others = self.bound_debt(folder, writers.iter(), target.as_ref());
+                let closed = f.no_access && crate::folder_access::must_wait_lately(folder);
                 if self.state_of(&f.id) == Some(State::Paused(PauseReason::Storage))
+                    && !closed
                     && !self.resume_bound(folder, f.size, f.held, others, false, target.as_ref()).held
                 {
                     pass.step(&f.id, None, |_| Some(Event::GovClear(PauseReason::Storage)));
@@ -213,7 +217,7 @@ impl Downloads {
                 } else {
                     // Still held, perhaps for the other reason by now: the card is back but full, or it was taken out.
                     self.update(&f.id, |r, _| {
-                        if r.state == State::Paused(PauseReason::Storage) { r.paused_tag = Some(self.storage_tag(r, None)); }
+                        if r.state == State::Paused(PauseReason::Storage) { self.note_storage_hold(r, None, closed); }
                     });
                 }
             }

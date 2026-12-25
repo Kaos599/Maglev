@@ -4576,3 +4576,49 @@ fn a_waiting_magnet_removed_while_the_list_cant_be_saved_stays_removed() {
         assert!(!note.exists());
     });
 }
+
+// The access to a torrent's folder is taken away and given back, with Maglev running and across a restart. The torrent
+// waits, names the access and goes on by itself. A card that is back with a closed folder is told apart from one that is out.
+#[test]
+fn a_torrent_waits_for_the_access_to_its_folder() {
+    let (engine, base, id, h) = finished_torrent("access-off");
+    let folder = h.output_folder().to_path_buf();
+    let shared = crate::folder_access::tests::Shared::new(&folder);
+    let row = |engine: &Arc<MaglevEngine>| {
+        let list = engine.list().unwrap();
+        list["torrents"].as_array().unwrap().iter().find(|r| r["id"] == id.as_str()).unwrap().clone()
+    };
+    if shared.close() {
+        engine.set_health(&id, HEALTH_STORAGE_UNAVAILABLE).unwrap();
+        assert!(row(&engine)["error"].is_null(), "a card that is out has no error");
+        engine.set_health(&id, "").unwrap();
+        let held = row(&engine);
+        assert_eq!(held["health"], HEALTH_STORAGE_UNAVAILABLE);
+        assert_eq!(held["error"]["code"], "ALL_FILES_ACCESS_OFF");
+        assert_ne!(held["state"], "ERROR");
+        // Resume after a pause of yours gives it back to the wait.
+        engine.pause(&id).unwrap();
+        assert_eq!(engine.resume(&id).unwrap_err().code, ErrorCode::AllFilesAccessOff);
+        assert_eq!(engine.meta.lock().get(&id).unwrap().paused_by.as_deref(), Some(HEALTH_STORAGE_UNAVAILABLE));
+        shared.open();
+        engine.set_health(&id, "").unwrap();
+        assert!(row(&engine)["health"].is_null() && row(&engine)["error"].is_null());
+
+        shared.close();
+        drop(h);
+        engine.shutdown().unwrap();
+        drop(engine);
+        let cfg = r#"{"listen_port":0,"enable_upnp":false,"enable_dht":false,"enable_lsd":false}"#;
+        let engine = MaglevEngine::new(cfg, base.join("session").to_str().unwrap(), base.join("dl").to_str().unwrap()).unwrap();
+        assert_eq!(row(&engine)["error"]["code"], "ALL_FILES_ACCESS_OFF", "held before its files are opened");
+        shared.open();
+        engine.set_health(&id, "").unwrap();
+        assert!(row(&engine)["health"].is_null() && row(&engine)["error"].is_null());
+        assert_eq!(std::fs::read(folder.join("a.bin")).unwrap(), vec![1u8; 16_384]);
+        engine.shutdown().unwrap();
+    } else {
+        engine.shutdown().unwrap();
+    }
+    drop(shared);
+    let _ = std::fs::remove_dir_all(&base);
+}

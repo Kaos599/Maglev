@@ -1035,8 +1035,8 @@ impl Downloads {
             .ok_or(Event::Transient { attempts: MAX_ATTEMPTS })?;
         // Making the folder would answer "no permission" where the card is what's missing. Without access to the folder
         // the part file can look gone, and the download would start over.
-        if folder_is_closed(&folder) {
-            return Err(Event::StorageGone);
+        if let Some(why) = folder_closed(&folder) {
+            return Err(why);
         }
         // A FAT32 card can never hold a file over 4 GB: refused before the part file is made, not when the write stops
         // at 4 GB, so nothing is left on the card.

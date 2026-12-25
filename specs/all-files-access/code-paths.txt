@@ -4,4 +4,6 @@ modules/maglev-engine/android/src/main/java/com/maglev/engine/MaglevEngineModule
 modules/maglev-engine/android/src/main/java/com/maglev/engine/service/StorageHealthDriver.kt
 native/maglev-core/src/folder_access.rs
 native/maglev-core/src/engine.rs
-native/maglev-core/src/http_dl/rules.rs
+native/maglev-core/src/http_dl/driver.rs
+native/maglev-core/src/http_dl/driver/govern.rs
+native/maglev-core/src/engine/health.rs

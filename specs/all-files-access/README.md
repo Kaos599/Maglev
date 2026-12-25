@@ -53,10 +53,12 @@ stateDiagram-v2
 | `Write` | The engine writing to the folder it was given. |
 | `Copy`, `Check` | The copy into the picked folder and its size check (`SafStorageManager.kt`, `EngineHost.kt`). |
 | `Start` | `folder_access.rs`, called by `MaglevEngine::new` before a torrent's files are opened. |
-| `Start`, for a link | `folder_is_closed` in `http_dl/rules.rs`, asked before the part file is opened or judged. |
-| `Release` | `StorageHealthDriver.recheckMounts`, which asks `folderMounted`. A held link is tried again as after a missing card. |
+| `Start`, for a link | `folder_closed` in `http_dl/driver.rs`, asked before the part file is opened or judged. The link is then paused for storage with `ALL_FILES_ACCESS_OFF`. |
+| `Release` | A torrent: `StorageHealthDriver.recheckMounts`, then `set_health` in `engine/health.rs`, which keeps the hold while the folder is closed. A link: the engine's pass in `http_dl/driver/govern.rs`. |
 | `Eject`, `Insert` | `StorageHealthDriver.onMedia`. |
 | `Read`, `Record`, `MoveOn`, `Free`, `Back`, and `Start` for a note | Not built. A staged torrent keeps its first copy as before, until it stops sharing. |
 | `Touch` | A file manager or another app. |
+
+Android ends Maglev when the access goes, so the model has no refusal while a download runs. The code treats one the same way as a start: the download is held (`Event::AccessOff` for a link, `hold_for_access` for a torrent).
 
 The model treats the last look at the saved file and the delete of the first copy as one step. It leaves out free space, the files of a torrent one by one, cloud folders (always staged) and the time a copy takes. A third way of saving, through file handles for people without the access, would be another value of `mode` chosen in `Add`.

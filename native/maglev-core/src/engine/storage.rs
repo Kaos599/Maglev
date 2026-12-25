@@ -85,7 +85,7 @@ impl MaglevEngine {
         }
         probe_writable(&new_folder).map_err(|e| {
             let (code, message) = move_error(&e);
-            EngineError::new(code, message)
+            crate::folder_access::refusal(&new_folder, EngineError::new(code, message))
         })?;
         let total: u64 = moves
             .iter()
