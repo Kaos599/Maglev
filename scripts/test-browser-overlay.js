@@ -77,6 +77,7 @@ check('the sign and its colour come from one table', /<PixelIcon name=\{FOUND_SI
   const tops = ['download', 'pause', 'check', 'warning'].map((n) => (48 - 24) / 2 + top(n));
   check('the number never covers the sign, however tall the text makes it', tops.every((t) => t >= tag[1]) && Math.min(...tops) === 14 && /top: TAG\.bottom - height/.test(fb));
   check('the number is never cut: the button keeps room for it above and beside, with or without one', /showButton && \{ paddingTop: tagHeight - TAG\.bottom, paddingRight: TAG\.side \}/.test(fb));
+  check('the line height of the number is scaled once, by the phone', /lineHeight: TAG\.height/.test(fb) && !/lineHeight: height/.test(fb));
   check('"99+" at the largest size still fits the button and its margin', 3 * 0.66 * 12 * max + 10 <= 48 + tag[2]);
   check('stepped corners are two crossed bars of the accent, so they fit any width', /tagWide: \{ position: 'absolute', left: 0, right: 0, top: TAG\.step, bottom: TAG\.step, backgroundColor: c\.accent \}/.test(fb) && /tagTall: \{ position: 'absolute', left: TAG\.step, right: TAG\.step, top: 0, bottom: 0, backgroundColor: c\.accent \}/.test(fb));
   check('the line shows only a known percent', /if \(percent === null\) return null;/.test(fb) && /sign === 'downloading' \? <ProgressLine/.test(fb));

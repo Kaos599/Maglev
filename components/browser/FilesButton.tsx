@@ -75,7 +75,7 @@ function CountTag({ text, height, styles }: { text: string; height: number; styl
     <View style={[styles.tag, { height, minWidth: height, top: TAG.bottom - height }]}>
       <View style={styles.tagWide} />
       <View style={styles.tagTall} />
-      <Text style={[styles.tagText, { lineHeight: height }]} numberOfLines={1} maxFontSizeMultiplier={TAG_MAX_SCALE}>
+      <Text style={styles.tagText} numberOfLines={1} maxFontSizeMultiplier={TAG_MAX_SCALE}>
         {text}
       </Text>
     </View>
@@ -84,8 +84,8 @@ function CountTag({ text, height, styles }: { text: string; height: number; styl
 
 /**
  * The Found button over a web page: a download arrow, the number of files in its corner, and a sign that follows the
- * downloads started from this page (specs/found-button). It has no words; the spoken label says it all. A tap opens the list. A press held for 400 ms picks it up (a light tick, and it shows
- * lifted); it then follows the finger anywhere in the page area (never over the address bar, the tab bar or the keyboard,
+ * downloads started from this page (specs/found-button). It has no words; the spoken label says it all.
+ * A tap opens the list. A press held for 400 ms picks it up (a light tick, and it shows lifted); it then follows the finger anywhere in the page area (never over the address bar, the tab bar or the keyboard,
  * as the area ends at all three). A quick swipe or scroll over it never moves it: moving before the hold ends cancels the
  * pick-up. On release it settles on the nearer side and
  * the spot is kept for every page. Screen readers get Open and "Move to the other side", and the page menu always has
@@ -340,7 +340,8 @@ const makeStyles = (c: ThemeColors) =>
     tag: { position: 'absolute', right: -TAG.side, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.xs + 1 },
     tagWide: { position: 'absolute', left: 0, right: 0, top: TAG.step, bottom: TAG.step, backgroundColor: c.accent },
     tagTall: { position: 'absolute', left: TAG.step, right: TAG.step, top: 0, bottom: 0, backgroundColor: c.accent },
-    tagText: { ...type.monoBold, fontSize: type.size.sm, color: c.onAccent, includeFontPadding: false, textAlign: 'center' },
+    // The phone scales the line height with the text, so it is the tag's height before scaling.
+    tagText: { ...type.monoBold, fontSize: type.size.sm, lineHeight: TAG.height, color: c.onAccent, includeFontPadding: false, textAlign: 'center' },
     // While held: an accent tint and border over the button, flat and still.
     lifted: { ...StyleSheet.absoluteFill, borderRadius: radius.md, borderWidth: 1, borderColor: alpha(c.accent, 0.7), backgroundColor: alpha(c.accent, 0.18) },
     hint: {
