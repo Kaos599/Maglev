@@ -18,6 +18,7 @@ import { failure } from '../../utils/passwords/errors';
 import { backInFront } from '../../utils/passwords/front';
 import { hostText } from '../../utils/passwords/logic';
 import type { PasswordRow } from '../../utils/passwords/types';
+import { useNewest } from '../../utils/passwords/useNewest';
 import { usePasswordsList } from '../../utils/passwords/usePasswords';
 import { useSecret } from '../../utils/passwords/useSecret';
 
@@ -222,14 +223,12 @@ function EditEntry({ start, row, onRead, onClose }: { start: Edit; row: Password
       else showNotice({ message: c.entry.saved }, 2500);
       return onClose();
     }
-    if (reply.code !== 'PW_EXISTS' && reply.code !== 'PW_EMPTY' && reply.code !== 'PW_TOO_LONG') return tell(reply, {
-      // Not once the box was emptied: this would save without the new password and say it is saved.
-      retry: () => { if (touched.current === wrote) void save(); },
-    });
+    if (reply.code !== 'PW_EXISTS' && reply.code !== 'PW_EMPTY' && reply.code !== 'PW_TOO_LONG') return tell(reply, { retry: again });
     haptic('fail');
     const other = reply.details?.id;
     setWrong({ field: reply.code === 'PW_EXISTS' ? 'name' : 'word', text: failure(reply)?.text ?? c.unknownError, existing: typeof other === 'string' ? other : undefined });
   };
+  const again = useNewest(() => void save());
   return (
     <PasswordPage title={c.entry.editTitle} onBack={onClose} footer={
       <>

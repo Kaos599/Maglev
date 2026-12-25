@@ -11,6 +11,7 @@ import { PasswordPage } from '../../components/passwords/PasswordPage';
 import { useTell } from '../../components/passwords/useTell';
 import { passwordsApi as api } from '../../utils/passwords/bridge';
 import { failure } from '../../utils/passwords/errors';
+import { useNewest } from '../../utils/passwords/useNewest';
 
 /** Which box a refusal belongs to, so the words stand under it. */
 const FIELD: Record<string, 'address' | 'name' | 'word'> = { PW_BAD_ADDRESS: 'address', PW_NOT_SECURE: 'address', PW_EXISTS: 'name', PW_EMPTY: 'word', PW_TOO_LONG: 'word' };
@@ -41,11 +42,12 @@ export default function AddPassword() {
       return router.back();
     }
     const field = FIELD[reply.code];
-    if (!field) return tell(reply, { retry: () => void save() });
+    if (!field) return tell(reply, { retry: again });
     haptic('fail');
     const existing = reply.details?.id;
     setWrong({ field, text: failure(reply)?.text ?? c.unknownError, existing: typeof existing === 'string' ? existing : undefined });
   };
+  const again = useNewest(() => void save());
   const openOther = () => {
     router.replace({ pathname: '/settings/passwords-entry', params: { id: wrong?.existing } } as never);
   };
