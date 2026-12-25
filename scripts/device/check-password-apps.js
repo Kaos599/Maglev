@@ -190,7 +190,9 @@ let marks = 0;
 let from = 0;
 function followLog() {
   const tags = ['TestPasswords:V', 'AndroidRuntime:E', 'chromium:W', 'MaglevDebugAction:I', 'AutofillManager:V', 'AutofillManagerService:V',
-    'AutofillManagerServiceImpl:V', 'AutofillSession:V', 'AutofillUI:V', 'FillUi:V', 'SaveUi:V', 'View.Autofill:V', 'cr_AutofillProvider:V', '*:S'];
+    'AutofillManagerServiceImpl:V', 'AutofillSession:V', 'AutofillUI:V', 'FillUi:V', 'SaveUi:V', 'View.Autofill:V', 'cr_AutofillProvider:V',
+    // Why a process ended: a crash in native code leaves nothing under AndroidRuntime.
+    'libc:F', 'DEBUG:F', 'ActivityManager:I', 'lowmemorykiller:I', '*:S'];
   logcat = spawn('adb', ['logcat', '-v', 'threadtime', ...tags], { stdio: ['ignore', fs.openSync(logFile, 'w'), 'ignore'] });
 }
 const log = () => fs.readFileSync(logFile, 'utf8');
@@ -228,6 +230,15 @@ async function trustInStore(tls) {
   await shell(`mount -t tmpfs tmpfs ${STORE} && cp ${copy}/* ${STORE}/ && chown root:root ${STORE} ${STORE}/* && chmod 755 ${STORE} && chmod 644 ${STORE}/* && chcon u:object_r:system_file:s0 ${STORE} ${STORE}/*`);
 }
 
+let pid = '';
+const processOf = () => shell(`pidof ${APP}; true`);
+/** Fails when Maglev is no longer the process the check began with. Android 11 and later remember why it ended. */
+async function stillRunning() {
+  if (!pid || (await processOf()) === pid) return;
+  const why = api >= 30 ? /reason=[^\n]*/.exec(await shell(`dumpsys activity exit-info ${APP}`))?.[0].trim() : null;
+  throw new Error(`Maglev closed by itself (${why ?? 'the reason is in log.txt, if Android gave one'})`);
+}
+
 /** The answer of an action of the pull request build (DebugActionReceiver), which only the shell can send. */
 async function action(name, params) {
   const id = `apps-${Date.now()}`;
@@ -246,6 +257,9 @@ async function action(name, params) {
  * the same boxes, and the typing would go there. Then who is in charge and the kind of tab.
  */
 async function start(inCharge, privately) {
+  pid = '';
+  // A question to save that nobody answered stays over every app, and takes the taps meant for Maglev.
+  await shell('cmd autofill destroy sessions; true');
   must((await shell(`pm clear ${APP}`)).includes('Success'), 'the data of Maglev PR could not be cleared');
   const permissions = api >= 33 ? ['POST_NOTIFICATIONS'] : api <= 29 ? ['READ_EXTERNAL_STORAGE', 'WRITE_EXTERNAL_STORAGE'] : [];
   for (const permission of permissions) await shell(`pm grant ${APP} android.permission.${permission}`);
@@ -328,11 +342,15 @@ async function check(inCharge, what, steps) {
   const name = `${tabs}: ${what}`;
   try {
     await start(inCharge, privately);
+    pid = await processOf();
     from = await mark();
     await steps();
+    await stillRunning();
     results.push({ name, ok: true });
     console.log(`PASS ${name}`);
-  } catch (e) {
+  } catch (failure) {
+    const closed = await stillRunning().then(() => null, (e) => e);
+    const e = closed && closed.message !== failure.message ? new Error(`${closed.message}; ${failure.message}`) : failure;
     const skipped = e instanceof Skip;
     results.push({ name, ok: skipped, ...(skipped ? { skipped } : {}), why: e.message });
     console.log(`${skipped ? 'SKIP' : 'FAIL'} ${name}: ${e.message}`);
