@@ -6558,7 +6558,10 @@ def two_of_four(run, files):
         run.check(len(edge) == 1, 'carousel: the picture is whole, with space left around it', edge)
     picture(run, 'c2-1-carousel', 'the share card opens four pictures on the carousel, all picked')
     middle = (first[1] + first[3]) // 2
-    p.sh('input swipe %d %d %d %d 250' % (width * 8 // 10, middle, width * 2 // 10, middle))
+    # Android sends the next step of this finger only once the app has drawn the last one, and lets go wherever the finger is
+    # then. On a slow emulator the last step can be 80 ms old: the finger has then stopped, and only how far it came counts.
+    # So it is slow enough and goes far enough to be past half a picture even with a few steps missing at the end.
+    p.sh('input swipe %d %d %d %d 800' % (width * 8 // 10, middle, width // 10, middle))
     time.sleep(1.5)
     run.check(in_the_middle(p, 2), 'a swipe ends on the second picture', post_picture(p, 2).box)
     p.tap(exactly('Photo 2 of 4'))
