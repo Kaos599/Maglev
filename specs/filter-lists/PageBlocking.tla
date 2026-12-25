@@ -34,10 +34,11 @@
    Two sites are enough to see an exemption end when the tab leaves, and a
    tab that has gone on from the site it was opened with.
 
-   One race is left out. The on or off of a frame that isn't the top one is
-   read from the page the view holds, and that moves on the UI thread, so a
-   frame that asks at once can still be judged by the switch of the page
-   before. So can a top page reached by a redirect WebView didn't report: any
+   One race is left out. The on or off of a frame that isn't the top one, and
+   of any request, is read from the page the view holds, and that moves on the
+   UI thread, so a frame that asks at once can still be judged by the switch of
+   the page before. A new tab has no page before: there the page being loaded
+   counts already, and "noPageBlocks" shows what happens without that. So can a top page reached by a redirect WebView didn't report: any
    frame can say it is the top one, so only an address that is known to be
    loading counts. The model reads the switch at once and lets only the view's
    site lag ("shown"), to show that no frame's rules may depend on it. *)
@@ -215,11 +216,12 @@ PageScript(f) ==
 \* A request for an ad from a frame. The network check runs in
 \* shouldInterceptRequest with the top page as the source, and reads the
 \* page's switch, which is on for an opaque top page. Miners are blocked either
-\* way; the model has only ads.
+\* way; the model has only ads. "noPageBlocks" has no switch to read while the
+\* view holds no page, and takes blocking for on.
 AdRequest(f) ==
   /\ nav = "loading"
   /\ doc[f] = "ready"
-  /\ blocked' = (blocked \/ pageOn)
+  /\ blocked' = (blocked \/ pageOn \/ (DESIGN = "noPageBlocks" /\ shown = "none"))
   /\ UNCHANGED <<siteOn, sheetOff, exempt, asked, site, topOpaque, shown, nav, pageOn, doc, rules, filt, pending, ran, early>>
 
 \* You turn "Blocking on this site" on or off in the site sheet. The page
