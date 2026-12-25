@@ -16,8 +16,10 @@ node scripts/check-models.js specs/password-store
 | `GoodKept` | The password the site really takes stays in the row, as the current or a previous one, until the person removes it. A wrong guess can't lose it. |
 | `ImportWhole` | An import adds everything chosen or nothing, also when Android closes Maglev halfway. |
 | `LaterKept` | Undoing an import leaves a row alone that changed after it. |
+| `UndoSoon` | An import can be undone for one day. After that nobody has the file any more and the passwords are in use. |
+| `DeletedGone` | Deleting an entry also takes what the undo of an import kept of it. |
 | `AreasApart` | An account is the site, the name and the area of a small sign-in box together. A sign-in to one area never changes the password of another. |
-| `ShowAsks` | Showing, copying, changing, deleting and exporting ask every time. Nobody but the owner gets through. |
+| `ShowAsks` | Showing, copying, changing, deleting, exporting and filling in on another address than the saved one ask every time. Nobody but the owner gets through. |
 | `FillAsks` | Nothing is filled before Maglev itself asked. Unlocking the phone doesn't count. |
 | `SavedOpens` | A password that was just saved can be opened again, also after an older key was lost. |
 | `KeyAlive` | A row that isn't marked as lost has a working key and a screen lock. |
@@ -35,10 +37,12 @@ node scripts/check-models.js specs/password-store
 | `SiteChanges` | Nothing: the site does this. |
 | `Delete`, `Clear` | `PasswordVault.delete`, `PasswordVault.clear` |
 | `Import`, `UndoImport` | `PasswordVault.importApply`, `PasswordVault.importUndo` |
+| `DayPasses` | `PasswordVault.undoNow`: a day later there is nothing to undo, and the next write drops what was kept. |
 | `Close` | Nothing: Android does this. |
 | `Save` (keys) | `PasswordVault.sealingKey` |
 | `RemoveLock` | Nothing: Android erases the key. `PasswordCrypto.keyState` notices. |
 | `AskToFill`, `Fill`, `FiveMinutes`, `CloseMaglev` | `UnlockSession`, `PasswordDesk.unlockToFill` (inside `fill` and `openForSignIn`), `PasswordDesk.closed` |
+| `FillElsewhere` | `PasswordDesk.fill` for another address: `unlockEach`, never the five minutes |
 | `Show` | `PasswordDesk.unlockEach` |
 
 Each row is one lock (`PasswordVault`) and one write of the whole file: a temporary file, a sync, a rename.
@@ -53,10 +57,13 @@ Each row is one lock (`PasswordVault`) and one write of the whole file: a tempor
 | `Overwrites.cfg` | A new password replaces the old one. | `GoodKept` breaks on the first wrong Update. |
 | `GuessDrops.cfg` | The previous passwords go once the new one seems to have worked. | `GoodKept` breaks: on a page that is a guess. |
 | `UndoBlind.cfg` | Undo puts back every row the import touched. | `LaterKept` breaks: a later edit is lost. |
+| `UndoForever.cfg` | An import can be undone until the next one. | `UndoSoon` breaks: weeks later one tap takes every imported password, and the file is long deleted. |
+| `DeleteKeepsCopy.cfg` | Delete takes the row and leaves the undo as it is. | `DeletedGone` breaks: the old password of the deleted entry stays in the file. |
 | `AreasMixed.cfg` | A row is found by site and name alone. | `AreasApart` breaks: a router's "admin" area gets the password of its "media" area. |
 | `PasswordKeys.cfg` | Maglev asks by itself. Five minutes are for filling only. A lost key is replaced at the next save. | All rules hold. |
 | `TrustsTheKey.cfg` | "The key works" counts as proof. | `FillAsks` breaks: Android accepts a phone that was unlocked a moment ago. |
 | `FiveMinutesShows.cfg` | The five minutes also open the entry page. | `ShowAsks` breaks: hand the phone over and the password can be read. |
+| `FiveMinutesElsewhere.cfg` | The five minutes also fill in on another address, after the question. | `ShowAsks` breaks: whoever has the phone fills any saved password in on a page of their own and reads it there. |
 | `KeepsDeadKey.cfg` | Saving goes on with the public half of a lost key. | `SavedOpens` breaks: the new password can never be read. |
 
 ## How it is kept
@@ -64,7 +71,7 @@ Each row is one lock (`PasswordVault`) and one write of the whole file: a tempor
 - **The file.** `no_backup/passwords/store`: one JSON document with every address, name, sealed password and the never list, encrypted as a whole with AES-GCM. Android never puts this folder in a backup ([Auto Backup](https://developer.android.com/identity/data/autobackup), [getNoBackupFilesDir](https://developer.android.com/reference/android/content/Context#getNoBackupFilesDir())).
 - **The list key** is a Keystore AES key with no unlock. It opens the document, so the list shows at once.
 - **The password key** is a Keystore RSA key that needs the unlock. Its public half seals a fresh AES key for each save, or one for a whole import. So saving asks nothing, and exporting many imported passwords needs one slow Keystore step and not one for each.
-- **Same or changed.** A keyed fingerprint (HMAC-SHA256) of each password sits in the encrypted document, so Maglev can tell "changed" without opening anything. Someone who can already run code as Maglev could try guesses against it.
+- **Same or changed.** A keyed fingerprint (HMAC-SHA256) of each password sits in the encrypted document, so Maglev can tell "changed" without opening anything. Its key opens with the list key, which needs no unlock. So someone who can already run code as Maglev, on a rooted phone, could try weak passwords against it without the unlock. That is the price of telling "changed" without a prompt.
 - **Previous passwords.** At most five, newest first. The page can't say for sure that a sign-in worked, so a page never drops one. A sign-in box can, and does.
 
 ## What Android says
@@ -86,6 +93,8 @@ Each row is one lock (`PasswordVault`) and one write of the whole file: a tempor
 ## What the models leave out
 
 - **More than one save waiting at a time.** Each has its own ticket, and a clear ends them all.
+- **The question before an undo.** The screen asks with the counts and says that the passwords can't be got back. The model starts after the yes.
+- **The clock.** The day is counted by the phone's clock. Set back by a few hours, the undo lasts that much longer; set by more than a day either way, it is over.
 - **The cap of five previous passwords.** A sixth change drops the oldest. A site that rejects five new passwords in a row, each of which looked accepted, could lose the first.
 - **A damaged file.** It is never overwritten or deleted by itself. The person can try again or delete everything.
 - **The keyboard, an accessibility app, a rooted phone.** They see what the person sees.
@@ -101,4 +110,5 @@ No unit test reaches the Keystore or the prompt. On Android 7, 10, 11, 14 and th
 5. Add a fingerprint in Android's settings. The saved passwords still open.
 6. Turn the screen lock off and on. Every entry is there and marked as lost. Type one again: it opens after a restart.
 7. Import a file and close Maglev during it, several times. The list has all of it or none.
-8. Import with "Use the file's", change one of the entries, then undo. The changed one stays.
+8. Import with "Use the file's", change one of the entries, then undo. A question names how many go and how many go back, the prompt says "undo the last import", and the changed one stays.
+9. Import again, set the phone's clock two days ahead and open the Passwords page. "Undo the last import" is gone.

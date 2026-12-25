@@ -53,6 +53,30 @@ Save `reader` on **/one** first. Every page says what its boxes hold: "Boxes: pa
 | **/one**: tap a box, open another tab | The names go away |
 | **/one** in a private tab: tap a box, tap `reader`, unlock | "password filled" |
 
+Then with the five minutes running, so right after a fill on **/one**. Save a sign-in on port 18894 too: All stands only where the site itself has something saved.
+
+| Do this | Expect |
+|---|---|
+| **/one** at `https://localhost:18894/`: tap a box, All, `reader` of port 18893, **Fill in** | The prompt comes although the last one was a moment ago, and says "fill in this password on another address". Cancel: "Boxes: empty" |
+| The same, and unlock. Then All, `reader`, **Fill in** once more | "password filled", and the prompt again the second time |
+
+## What asks, and what goes
+
+Every prompt says what it is for: "Maglev needs this to …". Use an import file with a few made-up sign-ins.
+
+| Do this | Expect |
+|---|---|
+| Sign in on **/one**. In the question: Details, the eye | The password, with no prompt |
+| Sign in on **/one**, press Home, open Maglev again: Details, the eye | A prompt, "show the password you typed". Cancel: dots, and the question is still open. The next tap on the eye asks again |
+| Save `reader` on **/one**. Edit the entry to another password. Sign in on **/one** with the right one, tap Update, unlock, and open the entry | "Use the previous password" is there though this one worked, with "The one saved now is kept too." Tap it and unlock: Show gives the other password |
+| An entry: Show, unlock, press Home, come back | Dots |
+| An entry: Show, unlock and press Home at once | Dots on return |
+| An entry: Edit, unlock, type one letter, press Home, come back | The box shows only dots, the eye shows nothing, and a line says that it was cleared |
+| Import a file, open **Settings > Browser > Passwords**, tap **Undo the last import** | A question with how many passwords go and how many go back. Cancel changes nothing |
+| The same, Undo import | The prompt says "undo the last import". After the unlock the entries are gone |
+| Import, **Undo import** on the last page of the import | The same question |
+| Import, set the phone's clock two days ahead, open the Passwords page | No "Undo the last import" |
+
 ## The line that says which app is in charge
 
 It is shown once in the life of an install, so clear Maglev PR's data before each row and set up what the row needs.

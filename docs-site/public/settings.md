@@ -1,8 +1,8 @@
 # Maglev settings reference
 
-_Complete index of all (Use Settings screens and `node options in Maglev for Android, with plain-English explanations and defaults._
+_Complete index of all 40 Settings screens and 258 options in Maglev for Android, with plain-English explanations and defaults._
 
-Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all `node options across (Use screens.
+Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 258 options across 40 screens.
 
 ## About
 

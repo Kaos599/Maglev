@@ -39,6 +39,7 @@ export type PasswordsStatus = {
   saved: number;
   lost: number;
   never: number;
+  /** What undoing the last import would do now: passwords that go, and entries that get their old one back. */
   undo: { at: number; added: number; replaced: number } | null;
   revision: number;
 };
@@ -115,7 +116,7 @@ export const passwordsClear = () => callNative<{ removed: number }>('passwordsCl
 
 export const passwordOffer = () => callNative<{ offer: PasswordOffer | null }>('passwordOffer');
 export const passwordOfferSeen = (offerId: string) => callNative('passwordOfferSeen', offerId);
-/** Answers with what the person typed into the page a moment ago. */
+/** Answers with what the person typed into the page. Asks for the unlock unless that was a moment ago. */
 export const passwordOfferShow = (offerId: string) => callNative<{ password: string }>('passwordOfferShow', offerId);
 export const passwordOfferAnswer = (offerId: string, a: PasswordOfferAnswer) =>
   callNative<{ id?: string; result?: 'saved' | 'updated' | 'same' }>('passwordOfferAnswer', offerId, a.answer, a.username ?? null, a.entryId ?? null);

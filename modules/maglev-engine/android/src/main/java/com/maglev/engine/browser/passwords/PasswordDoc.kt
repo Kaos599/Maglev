@@ -45,7 +45,10 @@ internal class Account(val origin: String, realm: String?, val username: String)
 
 /** A row an import wrote as [rev]. [before] is null when it was new. */
 internal data class UndoRow(val id: String, val rev: Long, val before: Row?)
-internal data class ImportUndo(val at: Long, val rows: List<UndoRow>)
+internal data class ImportUndo(val at: Long, val rows: List<UndoRow>) {
+    /** Null when nothing is left. */
+    fun without(id: String): ImportUndo? = rows.filterNot { it.id == id }.ifEmpty { null }?.let { ImportUndo(at, it) }
+}
 
 /** What lies on the disk: a version, the document's own key sealed with the list key, and the document sealed with that. */
 internal object Envelope {

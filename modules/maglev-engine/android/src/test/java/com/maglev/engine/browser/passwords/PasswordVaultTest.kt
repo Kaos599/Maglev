@@ -2,6 +2,7 @@ package com.maglev.engine.browser.passwords
 
 import com.maglev.engine.browser.passwords.file.FileLogin
 import com.maglev.engine.browser.passwords.file.PasswordFile
+import com.maglev.engine.browser.passwords.file.PasswordFileReader
 import com.maglev.engine.browser.passwords.file.Saved
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -311,6 +312,15 @@ class PasswordVaultTest {
         assertEquals(1, vault.list().size)
     }
 
+    @Test fun anAreaWithSpacesInTheFileIsTheSameAccountAndUndoTakesItAway() {
+        val file = "url,username,password,httpRealm\n$shop,anna,one,Media\n$shop,anna,two, Media \n"
+        val (rev, preview) = vault.preview(PasswordFileReader.read(file.toByteArray()) as PasswordFile.Read)
+        assertEquals(1, vault.importApply(rev, preview, true)!!.added)
+        assertEquals("two", word(vault.list().single().id))
+        assertEquals(1, vault.importUndo().removed)
+        assertTrue(vault.list().isEmpty())
+    }
+
     @Test fun keepingLeavesTheSavedPasswordAlone() {
         val id = save("one").id
         val done = import(false, login("two"), login("one", realm = "Media"))!!
@@ -359,8 +369,50 @@ class PasswordVaultTest {
         val id = save("one").id
         import(true, login("two"))
         vault.delete(id)
-        assertEquals(1, vault.importUndo().kept)
+        assertEquals("nothing is left to undo", PwCode.UNDO_GONE, codeOf { vault.importUndo() })
         assertTrue(vault.list().isEmpty())
+    }
+
+    @Test fun aDeletedEntryLeavesNothingOfItselfForTheUndo() {
+        val id = save("one").id
+        import(true, login("two"), login("x", "ben"))
+        assertEquals(2, Envelope.open(crypto, file.bytes!!).undo!!.rows.size)
+        vault.delete(id)
+        assertEquals(listOf("ben"), Envelope.open(crypto, file.bytes!!).let { d -> d.undo!!.rows.map { u -> d.rows.single { it.id == u.id }.username } })
+        val undone = vault.importUndo()
+        assertEquals(listOf(1, 0, 0), listOf(undone.removed, undone.restored, undone.kept))
+    }
+
+    @Test fun anImportCanBeUndoneForOneDay() {
+        import(true, login("one"))
+        clock += PasswordVault.UNDO_MS - 1
+        assertNotNull(vault.summary().undo)
+        clock += 1
+        assertNull(vault.summary().undo)
+        assertEquals(PwCode.UNDO_GONE, codeOf { vault.importUndo() })
+        assertEquals(1, vault.list().size)
+        save("x", Account(shop, null, "ben"))
+        assertNull("the next write takes it out of the file", Envelope.open(crypto, file.bytes!!).undo)
+        clock -= 2 * PasswordVault.UNDO_MS
+        assertNull("setting the clock back brings nothing back", vault.summary().undo)
+    }
+
+    @Test fun theOfferToUndoCountsWhatWouldHappenNow() {
+        save("one")
+        val lost = save("l1", Account(shop, null, "lea")).id
+        crypto.removeScreenLock()
+        crypto.screenLock = true
+        save("one")
+        import(true, login("two"), login("x", "ben"), login("y", "dora"), login("l2", "lea"))
+        fun counts() = vault.summary().undo?.let { listOf(it.removed, it.restored, it.kept) }
+        assertEquals("an erased one gets no password back", listOf(3, 1, 0), counts())
+        vault.edit(vault.list().single { it.username == "dora" }.id, "dora", Secret("mine"))
+        assertEquals(listOf(2, 1, 1), counts())
+        vault.delete(vault.list().single { it.username == "ben" }.id)
+        assertEquals(listOf(1, 1, 1), counts())
+        vault.edit(vault.list().single { it.username == "anna" }.id, "anna", Secret("three"))
+        vault.edit(lost, "lea", Secret("l3"))
+        assertNull("everything changed since, so there is nothing to offer", counts())
     }
 
     @Test fun anExportGoesOnAfterAnotherUnlock() {

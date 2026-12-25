@@ -8,7 +8,8 @@ CONSTANTS
   FormBackEnds,   \* TRUE: a sign-in form that comes back, or a page that fails, ends the wait
   ClockStops,     \* TRUE: the two minutes count only while Maglev is on screen
   KeepsAddress,   \* TRUE: a password is saved for the address it was typed on
-  ChoiceEnds      \* TRUE: choosing another app to be in charge closes the question
+  ChoiceEnds,     \* TRUE: choosing another app to be in charge closes the question
+  LateShowAsks    \* TRUE: Show in the bar asks for the unlock once the form was sent a while ago
 
 VARIABLES
   private, https, never,   \* the tab is private, the page is secure, the site is on the never list
@@ -21,14 +22,16 @@ VARIABLES
   from,        \* the address the password was typed on
   refused,     \* the person was asked although the site had said no
   misplaced,   \* a password was saved for another address than its own
+  late,        \* Maglev left the front since the form was sent, or two minutes of real time went by
+  peeked,      \* Show gave out the typed password that late without an unlock
   missed       \* a new password was given up without a question, or the time ran out in another app
 
-vars == <<private, https, never, typed, kind, charge, front, stage, at, from, refused, misplaced, missed>>
+vars == <<private, https, never, typed, kind, charge, front, stage, at, from, refused, misplaced, late, peeked, missed>>
 
 Addresses == {"site", "other"}
 
 TypeOK ==
-  /\ {private, https, never, typed, front, refused, misplaced, missed} \subseteq BOOLEAN
+  /\ {private, https, never, typed, front, refused, misplaced, late, peeked, missed} \subseteq BOOLEAN
   /\ kind \in {"login", "new"}
   /\ charge \in {"maglev", "phone"}
   /\ stage \in {"idle", "named", "waiting", "asked"}
@@ -48,6 +51,8 @@ Init ==
   /\ from = "none"
   /\ refused = FALSE
   /\ misplaced = FALSE
+  /\ late = FALSE
+  /\ peeked = FALSE
   /\ missed = FALSE
 
 Allowed == ~private /\ https /\ ~never /\ typed /\ charge = "maglev"
@@ -58,7 +63,7 @@ TypeName ==
   /\ stage = "idle"
   /\ stage' = "named"
   /\ from' = at
-  /\ UNCHANGED <<private, https, never, typed, kind, charge, front, at, refused, misplaced, missed>>
+  /\ UNCHANGED <<private, https, never, typed, kind, charge, front, at, refused, misplaced, late, peeked, missed>>
 
 Send ==
   /\ front
@@ -66,7 +71,8 @@ Send ==
   /\ from' = at
   /\ stage' = IF Checks /\ ~Allowed THEN "idle"
               ELSE IF kind = "new" /\ AsksWhenSent THEN "asked" ELSE "waiting"
-  /\ UNCHANGED <<private, https, never, typed, kind, charge, front, at, refused, misplaced, missed>>
+  /\ late' = FALSE
+  /\ UNCHANGED <<private, https, never, typed, kind, charge, front, at, refused, misplaced, peeked, missed>>
 
 \* Another page. A kept name belongs to its own address. An open question stays for a page (MovedOn ends it).
 Go(a) ==
@@ -75,14 +81,14 @@ Go(a) ==
   /\ stage # "waiting"
   /\ at' = a
   /\ stage' = IF stage = "named" THEN "idle" ELSE stage
-  /\ UNCHANGED <<private, https, never, typed, kind, charge, front, from, refused, misplaced, missed>>
+  /\ UNCHANGED <<private, https, never, typed, kind, charge, front, from, refused, misplaced, late, peeked, missed>>
 
 \* It looks as if the site let the person in. The next page may be at another address.
 LetIn(a) ==
   /\ stage = "waiting"
   /\ at' = a
   /\ stage' = "asked"
-  /\ UNCHANGED <<private, https, never, typed, kind, charge, front, from, refused, misplaced, missed>>
+  /\ UNCHANGED <<private, https, never, typed, kind, charge, front, from, refused, misplaced, late, peeked, missed>>
 
 \* The form came back, or the page failed.
 Refuse ==
@@ -90,7 +96,7 @@ Refuse ==
   /\ kind = "login"
   /\ stage' = IF FormBackEnds THEN "idle" ELSE "asked"
   /\ refused' = (refused \/ ~FormBackEnds)
-  /\ UNCHANGED <<private, https, never, typed, kind, charge, front, at, from, misplaced, missed>>
+  /\ UNCHANGED <<private, https, never, typed, kind, charge, front, at, from, misplaced, late, peeked, missed>>
 
 \* "Password changed", with the form still on the page. It says nothing about failure.
 FormStays ==
@@ -98,68 +104,82 @@ FormStays ==
   /\ kind = "new"
   /\ stage' = "idle"
   /\ missed' = TRUE
-  /\ UNCHANGED <<private, https, never, typed, kind, charge, front, at, from, refused, misplaced>>
+  /\ UNCHANGED <<private, https, never, typed, kind, charge, front, at, from, refused, misplaced, late, peeked>>
 
 Leave ==
   /\ front
   /\ front' = FALSE
-  /\ UNCHANGED <<private, https, never, typed, kind, charge, stage, at, from, refused, misplaced, missed>>
+  /\ late' = (late \/ stage \in {"waiting", "asked"})
+  /\ UNCHANGED <<private, https, never, typed, kind, charge, stage, at, from, refused, misplaced, peeked, missed>>
 
 Return ==
   /\ ~front
   /\ front' = TRUE
-  /\ UNCHANGED <<private, https, never, typed, kind, charge, stage, at, from, refused, misplaced, missed>>
+  /\ UNCHANGED <<private, https, never, typed, kind, charge, stage, at, from, refused, misplaced, late, peeked, missed>>
 
 TwoMinutes ==
   /\ stage \in {"waiting", "asked"}
   /\ front \/ ~ClockStops
   /\ stage' = "idle"
   /\ missed' = (missed \/ ~front)
-  /\ UNCHANGED <<private, https, never, typed, kind, charge, front, at, from, refused, misplaced>>
+  /\ UNCHANGED <<private, https, never, typed, kind, charge, front, at, from, refused, misplaced, late, peeked>>
+
+\* Two minutes of real time. A tap on the bar gives the question its time back, but not this.
+GetsLate ==
+  /\ stage \in {"waiting", "asked"}
+  /\ late' = TRUE
+  /\ UNCHANGED <<private, https, never, typed, kind, charge, front, stage, at, from, refused, misplaced, peeked, missed>>
+
+\* Show in the bar. Nothing here for the unlock itself: with it, only the owner gets to see the password.
+ShowTyped ==
+  /\ stage = "asked"
+  /\ front
+  /\ peeked' = (peeked \/ (late /\ ~LateShowAsks))
+  /\ UNCHANGED <<private, https, never, typed, kind, charge, front, stage, at, from, refused, misplaced, late, missed>>
 
 \* Android closes Maglev, or saved passwords are cleared: everything that waits is dropped.
 Drop ==
   /\ stage # "idle"
   /\ stage' = "idle"
-  /\ UNCHANGED <<private, https, never, typed, kind, charge, front, at, from, refused, misplaced, missed>>
+  /\ UNCHANGED <<private, https, never, typed, kind, charge, front, at, from, refused, misplaced, late, peeked, missed>>
 
 Save ==
   /\ stage = "asked"
   /\ front
   /\ stage' = "idle"
   /\ misplaced' = (misplaced \/ (~KeepsAddress /\ at # from))
-  /\ UNCHANGED <<private, https, never, typed, kind, charge, front, at, from, refused, missed>>
+  /\ UNCHANGED <<private, https, never, typed, kind, charge, front, at, from, refused, late, peeked, missed>>
 
 \* Not now, or the second page change after the bar was seen.
 MovedOn ==
   /\ stage = "asked"
   /\ front
   /\ stage' = "idle"
-  /\ UNCHANGED <<private, https, never, typed, kind, charge, front, at, from, refused, misplaced, missed>>
+  /\ UNCHANGED <<private, https, never, typed, kind, charge, front, at, from, refused, misplaced, late, peeked, missed>>
 
 Never ==
   /\ stage = "asked"
   /\ front
   /\ stage' = "idle"
   /\ never' = TRUE
-  /\ UNCHANGED <<private, https, typed, kind, charge, front, at, from, refused, misplaced, missed>>
+  /\ UNCHANGED <<private, https, typed, kind, charge, front, at, from, refused, misplaced, late, peeked, missed>>
 
 \* Undo of "Never for this site".
 UndoNever ==
   /\ stage = "idle"
   /\ never
   /\ never' = FALSE
-  /\ UNCHANGED <<private, https, typed, kind, charge, front, stage, at, from, refused, misplaced, missed>>
+  /\ UNCHANGED <<private, https, typed, kind, charge, front, stage, at, from, refused, misplaced, late, peeked, missed>>
 
 Choose ==
   /\ charge' = IF charge = "maglev" THEN "phone" ELSE "maglev"
   /\ stage' = IF ChoiceEnds THEN "idle" ELSE stage
-  /\ UNCHANGED <<private, https, never, typed, kind, front, at, from, refused, misplaced, missed>>
+  /\ UNCHANGED <<private, https, never, typed, kind, front, at, from, refused, misplaced, late, peeked, missed>>
 
 Next ==
   \/ TypeName \/ Send
   \/ \E a \in Addresses : Go(a) \/ LetIn(a)
-  \/ Refuse \/ FormStays \/ Leave \/ Return \/ TwoMinutes \/ Drop
+  \/ Refuse \/ FormStays \/ Leave \/ Return \/ TwoMinutes \/ GetsLate \/ ShowTyped \/ Drop
   \/ Save \/ MovedOn \/ Never \/ UndoNever \/ Choose
 
 Spec == Init /\ [][Next]_vars
@@ -174,4 +194,6 @@ OnlyWhereAllowed == stage = "asked" => (~private /\ https /\ ~never /\ typed)
 OneAsks == stage = "asked" => charge = "maglev"
 \* A new password is never given up without a question, and time in another app doesn't count.
 NothingMissed == ~missed
+\* Whoever picks up the phone later doesn't get to read what the owner typed.
+TypedStaysHidden == ~peeked
 =============================================================================

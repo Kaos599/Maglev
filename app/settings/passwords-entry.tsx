@@ -15,6 +15,7 @@ import { PasswordPage } from '../../components/passwords/PasswordPage';
 import { useTell } from '../../components/passwords/useTell';
 import { passwordsApi as api } from '../../utils/passwords/bridge';
 import { failure } from '../../utils/passwords/errors';
+import { backInFront } from '../../utils/passwords/front';
 import { hostText } from '../../utils/passwords/logic';
 import type { PasswordRow } from '../../utils/passwords/types';
 import { usePasswordsList } from '../../utils/passwords/usePasswords';
@@ -54,8 +55,9 @@ export default function PasswordEntry() {
     hide();
     const reply = await api.passwordEditBegin(id);
     if (!reply.ok) return tell(reply, { retry: () => void edit() });
+    const here = await backInFront(AppState);
     if (!alive.current) return void api.passwordEditDrop(reply.ticket);
-    setEditing({ ticket: reply.ticket, username: reply.username, password: reply.password });
+    setEditing({ ticket: reply.ticket, username: reply.username, password: here ? reply.password : null });
   };
   const alive = useRef(true);
   useEffect(() => {
@@ -81,7 +83,7 @@ export default function PasswordEntry() {
     router.back();
   };
 
-  if (editing && row) return <EditEntry start={editing} row={row} onClose={() => setEditing(null)} />;
+  if (editing && row) return <EditEntry start={editing} row={row} onRead={() => setEditing((e) => e && { ...e, password: null })} onClose={() => setEditing(null)} />;
   const title = row ? hostText(row.origin) : c.title;
   return (
     <PasswordPage title={title} footer={row ? (
@@ -122,7 +124,7 @@ export default function PasswordEntry() {
           </PasswordBox>
           {row.realm ? <Text style={styles.note} numberOfLines={3}>{c.area(row.realm)}</Text> : null}
           <Text style={styles.note}>{c.entry.usedOn(row.origin)}</Text>
-          {row.hasPrevious && !row.worked ? <Card><ListRow icon="undo" title={c.entry.restore} subtitle={c.entry.restoreLine} onPress={() => void restore()} /></Card> : null}
+          {row.hasPrevious ? <Card><ListRow icon="undo" title={c.entry.restore} subtitle={c.entry.restoreLine(row.worked)} onPress={() => void restore()} /></Card> : null}
         </>
       ) : null}
       <Dialog visible={asking} title={c.entry.deleteTitle} onClose={() => { if (!busy) setAsking(false); }} actions={
@@ -137,8 +139,11 @@ export default function PasswordEntry() {
   );
 }
 
-/** The saved password goes from the box when Maglev leaves the front; words the person typed stay, as dots. */
-function EditEntry({ start, row, onClose }: { start: Edit; row: PasswordRow; onClose(): void }) {
+/**
+ * The password goes from the box when Maglev leaves the front, whatever was typed: its text started as the saved one, and
+ * the eye would show it to whoever comes back. `onRead`: the box has it, so the page drops its own copy.
+ */
+function EditEntry({ start, row, onRead, onClose }: { start: Edit; row: PasswordRow; onRead(): void; onClose(): void }) {
   const router = useRouter();
   const { colors } = useTheme();
   const { showNotice } = useEngineActions();
@@ -147,13 +152,25 @@ function EditEntry({ start, row, onClose }: { start: Edit; row: PasswordRow; onC
   // Null: the saved one, not read into the box any more.
   const [typed, setTyped] = useState<string | null>(start.password);
   const touched = useRef(false);
+  /** Something typed was dropped. Said under the box, or Save would seem to take it. */
+  const [cleared, setCleared] = useState(false);
+  /** The unlock for a late save covers Maglev on older phones. That is no leave. */
+  const saving = useRef(false);
   const [readable, setReadable] = useState(false);
   const [busy, setBusy] = useState(false);
   const [wrong, setWrong] = useState<{ field: 'name' | 'word'; text: string; existing?: string } | null>(null);
   useEffect(() => () => void api.passwordEditDrop(start.ticket), [start.ticket]);
+  // Once, right after the box took it.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => onRead(), []);
+  const empty = () => {
+    if (touched.current) setCleared(true);
+    touched.current = false;
+    setTyped(null);
+  };
   useEffect(() => {
     const sub = AppState.addEventListener('change', (s) => {
-      if (s !== 'active' && !touched.current) setTyped(null);
+      if (s !== 'active' && !saving.current) empty();
     });
     return () => sub.remove();
   }, []);
@@ -174,14 +191,21 @@ function EditEntry({ start, row, onClose }: { start: Edit; row: PasswordRow; onC
   const save = async () => {
     if (busy) return;
     setBusy(true);
-    const reply = await api.passwordEditSave(start.ticket, { username, password: touched.current ? (typed || (row.lost ? '' : null)) : null });
+    const wrote = touched.current;
+    saving.current = true;
+    const reply = await api.passwordEditSave(start.ticket, { username, password: wrote ? typed : null });
+    saving.current = false;
     setBusy(false);
+    if (!reply.ok && !(await backInFront(AppState))) empty();
     if (reply.ok) {
       haptic('done');
       showNotice({ message: c.entry.saved }, 2500);
       return onClose();
     }
-    if (reply.code !== 'PW_EXISTS' && reply.code !== 'PW_EMPTY' && reply.code !== 'PW_TOO_LONG') return tell(reply, { retry: () => void save() });
+    if (reply.code !== 'PW_EXISTS' && reply.code !== 'PW_EMPTY' && reply.code !== 'PW_TOO_LONG') return tell(reply, {
+      // Not once the box was emptied: this would save without the new password and say it is saved.
+      retry: () => { if (touched.current === wrote) void save(); },
+    });
     haptic('fail');
     const other = reply.details?.id;
     setWrong({ field: reply.code === 'PW_EXISTS' ? 'name' : 'word', text: failure(reply)?.text ?? c.unknownError, existing: typeof other === 'string' ? other : undefined });
@@ -200,8 +224,8 @@ function EditEntry({ start, row, onClose }: { start: Edit; row: PasswordRow; onC
       <PasswordBox secure={readable} style={{ gap: spacing.lg }}>
         <Text selectable style={{ ...type.body, fontSize: type.size.md, color: colors.text }}>{hostText(row.origin)}</Text>
         <NameField value={username} onChangeText={(t) => { setUsername(t); setWrong(null); }} error={wrong?.field === 'name' ? wrong.text : undefined} />
-        <PasswordField value={typed ?? ''} placeholder={typed === null && !row.lost ? c.dots : undefined} help={row.lost ? c.entry.lost : c.entry.unchanged} error={wrong?.field === 'word' ? wrong.text : undefined} onReadable={setReadable}
-          onChangeText={(t) => { touched.current = true; setTyped(t); setWrong(null); }} />
+        <PasswordField value={typed ?? ''} placeholder={typed === null && !row.lost ? c.dots : undefined} help={row.lost ? c.entry.lost : cleared ? c.entry.cleared : c.entry.unchanged} error={wrong?.field === 'word' ? wrong.text : undefined} onReadable={setReadable}
+          onChangeText={(t) => { touched.current = t !== ''; setTyped(t); setCleared(false); setWrong(null); }} />
       </PasswordBox>
       <Text style={{ ...type.body, fontSize: type.size.sm, color: colors.textMuted }}>{c.entry.editLine}</Text>
     </PasswordPage>

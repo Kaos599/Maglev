@@ -20,7 +20,7 @@ internal class PhoneUnlock(private val activity: () -> Activity?) : Unlock {
     @Volatile private var waiting: CompletableDeferred<PwCode?>? = null
 
     /** [PasswordDesk] never asks twice at a time. */
-    override suspend fun ask() {
+    override suspend fun ask(why: UnlockFor) {
         val problem = withContext(Dispatchers.Main) {
             val a = activity()?.takeIf { !it.isFinishing && !it.isDestroyed }
             val answer = CompletableDeferred<PwCode?>()
@@ -28,8 +28,8 @@ internal class PhoneUnlock(private val activity: () -> Activity?) : Unlock {
             try {
                 when {
                     a == null -> answer.complete(PwCode.UNLOCK_FAILED)
-                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> prompt(a, answer)
-                    else -> confirm(a, answer)
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> prompt(a, why.text, answer)
+                    else -> confirm(a, why.text, answer)
                 }
             } catch (_: RuntimeException) {
                 answer.complete(PwCode.UNLOCK_FAILED)
@@ -52,10 +52,10 @@ internal class PhoneUnlock(private val activity: () -> Activity?) : Unlock {
     }
 
     @RequiresApi(Build.VERSION_CODES.R)
-    private fun prompt(a: Activity, answer: CompletableDeferred<PwCode?>) {
+    private fun prompt(a: Activity, why: String, answer: CompletableDeferred<PwCode?>) {
         val kinds = BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL
         // No cancel button: Android refuses one next to the screen lock, and Back does the same.
-        val prompt = BiometricPrompt.Builder(a).setTitle(TITLE).setDescription(WHY).setAllowedAuthenticators(kinds).build()
+        val prompt = BiometricPrompt.Builder(a).setTitle(TITLE).setDescription(why).setAllowedAuthenticators(kinds).build()
         prompt.authenticate(CancellationSignal(), a.mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
             override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                 answer.complete(null)
@@ -74,8 +74,8 @@ internal class PhoneUnlock(private val activity: () -> Activity?) : Unlock {
     }
 
     @Suppress("DEPRECATION")
-    private fun confirm(a: Activity, answer: CompletableDeferred<PwCode?>) {
-        val intent = a.getSystemService(KeyguardManager::class.java)?.createConfirmDeviceCredentialIntent(TITLE, WHY)
+    private fun confirm(a: Activity, why: String, answer: CompletableDeferred<PwCode?>) {
+        val intent = a.getSystemService(KeyguardManager::class.java)?.createConfirmDeviceCredentialIntent(TITLE, why)
         // Null means there is no screen lock.
         if (intent == null) answer.complete(PwCode.NO_SCREEN_LOCK) else a.startActivityForResult(intent, REQUEST)
     }
@@ -83,6 +83,5 @@ internal class PhoneUnlock(private val activity: () -> Activity?) : Unlock {
     companion object {
         private const val REQUEST = 7422
         private const val TITLE = "Confirm it's you"
-        private const val WHY = "Maglev needs this to use your saved passwords."
     }
 }
