@@ -343,7 +343,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   // "Blocking on this site" takes effect with one reload when Site settings closes, so several switches can be changed
   // in one visit to the sheet. By then the new Allowed sites have reached the view, so the reload runs with the new
   // switch. It also ends a "Reload without blocking" visit: the switch now says what you want.
-  const reloadAfterSiteSwitch = useRef<{ id: string; exempt: boolean; wasAllowed: boolean } | null>(null);
+  const reloadAfterSiteSwitch = useRef<{ id: string; host: string; exempt: boolean; wasAllowed: boolean } | null>(null);
 
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
@@ -1659,7 +1659,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     const key = siteKey(pageHost);
     const nowAllowed = !allowedHere;
     // Keep the state from before the first flip, so flipping back needs no reload.
-    reloadAfterSiteSwitch.current ??= { id: activeIdRef.current, exempt: visitExempt, wasAllowed: allowedHere };
+    reloadAfterSiteSwitch.current ??= { id: activeIdRef.current, host: pageHost, exempt: visitExempt, wasAllowed: allowedHere };
     beforeSiteChoice(pageHost, prefs.privateBrowsing);
     updateBrowserPrefs((p) => ({ allowAdsHosts: toggleAllowedHost(p.allowAdsHosts, pageHost) }));
     haptic('select');
@@ -1681,9 +1681,15 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     reloadAfterSiteSwitch.current = null;
     if (!r || !applyReload) return;
     afterSheetCloses(() => {
-      if (isAllowedHost(getBrowserPrefs().allowAdsHosts, pageHost) === r.wasAllowed) return;
-      if (r.exempt) view(r.id)?.setVisitExempt(false);
-      else view(r.id)?.reload();
+      if (isAllowedHost(getBrowserPrefs().allowAdsHosts, r.host) === r.wasAllowed) return;
+      // Wait two frames so the updated allowAdsHosts prop crosses the RN bridge before reload() hits native.
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          if (isAllowedHost(getBrowserPrefs().allowAdsHosts, r.host) === r.wasAllowed) return;
+          if (r.exempt) view(r.id)?.setVisitExempt(false);
+          else view(r.id)?.reload();
+        });
+      });
     });
   };
 
@@ -2292,8 +2298,14 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         onAllowRedirect={prefs.privateBrowsing ? undefined : (attempt) => openRedirect(attempt, true)}
         adBlockOn={prefs.adBlock}
         adsAllowed={allowedHere}
+        visitExempt={visitExempt}
         adsBlockedCount={blocked}
         onToggleAds={toggleAds}
+        onEndVisitExempt={() => {
+          reloadAfterSiteSwitch.current = null;
+          setSiteOpen(false);
+          afterSheetCloses(() => setVisitExempt(false));
+        }}
         popupMode={popupSiteMode}
         onPopupMode={setPopupSite}
         popupsBlockedCount={popupsBlockedHere}

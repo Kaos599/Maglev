@@ -67,6 +67,8 @@ object FilterStore {
     private const val LIST_TRIES = 2
     /** A list may add or remove at most this share of its rules in one update (more as its copy ages)... */
     private const val CHANGE_CAP = 0.05
+    /** Fast-tier hotfix lists may add or remove at least this many rules even when that exceeds [CHANGE_CAP]. */
+    private const val QUICK_FIX_MIN_DELTA = 40
 
     /** The share of unreadable lines a catalog list's first download may have. */
     private const val FIRST_CATALOG_UNREADABLE = 0.25
@@ -149,6 +151,8 @@ object FilterStore {
     private var jobKind = ""
     /** The running compile is of the APK's texts alone, which CI proved build (the model's FloorCompile). */
     private var jobFloor = false
+    /** True when the pending floor compile is a startup crash fallback, so missing non-bundled lists aren't re-fetched at once. */
+    private var floorFallback = false
     /** The APK's texts themselves failed to compile (only a broken build can do that): pages show "Blocking couldn't start". */
     private var floorFailed = false
     /**
@@ -266,7 +270,10 @@ object FilterStore {
                 lock.wait(left)
             }
             val now = System.currentTimeMillis()
-            val newest = readCurrent(root(c))?.lists?.values?.mapNotNull { it.updatedAt }?.maxOrNull()
+            // Exclude fastRefresh lists so 8-hour quick-fix updates never keep maxOrNull() < DAY_MS and starve daily lists.
+            val newest = readCurrent(root(c))?.lists
+                ?.filterKeys { id -> FilterCatalog.builtIn(id)?.fastRefresh != true }
+                ?.values?.mapNotNull { it.updatedAt }?.maxOrNull()
             newest != null && newest <= now && now - newest < DAY_MS
         }
         if (fresh) return
@@ -318,6 +325,7 @@ object FilterStore {
                     // First launch has only the APK's texts; after two starts that never finished compiling, the stored
                     // texts are left alone and the APK's are used.
                     if (gen == null) writeTries(c, minOf(tries + 1, MAX_TRIES))
+                    floorFallback = gen != null
                     startCompileLocked("start", floor = true)
                 } else {
                     writeTries(c, tries + 1)
@@ -418,6 +426,7 @@ object FilterStore {
                 }
                 // PageTimeOut at start: the APK's texts, and one more budget.
                 giveUpLocked()
+                floorFallback = true
                 startCompileLocked("start", floor = true)
                 deadline = System.currentTimeMillis() + BUDGET_MS
             }
@@ -745,7 +754,7 @@ object FilterStore {
         // at start, beside at most the given-up compile at start. The wait is not part of a compile's limit. A switch
         // or a page that gave this job up meanwhile ends it.
         val floorOnly = floor && staged.isEmpty()
-        val queued = staged.isNotEmpty() && (kind == "download" || kind == "update")
+        val queued = staged.isNotEmpty() && (kind == "download" || kind == "update" || kind == "quickFix")
         val gate = synchronized(lock) {
             val until = System.currentTimeMillis() + if (queued) BACKGROUND_BUDGET_MS else BUDGET_MS
             var logged = false
@@ -805,6 +814,7 @@ object FilterStore {
         val limit = when {
             floor && staged.isEmpty() -> null
             kind == "download" || kind == "update" -> BACKGROUND_BUDGET_MS
+            kind == "quickFix" -> BACKGROUND_BUDGET_MS
             else -> BUDGET_MS
         }
         val answer = try {
@@ -916,7 +926,9 @@ object FilterStore {
                     // Switched during the first compile: that engine is live, now build the switches.
                     startCompileLocked("rebuild", floor = false, base = promoted)
                 } else {
-                    afterLiveLocked()
+                    val skipDownloads = floorFallback
+                    floorFallback = false
+                    afterLiveLocked(skipMissingDownloads = skipDownloads)
                 }
                 lock.notifyAll()
             }
@@ -942,15 +954,23 @@ object FilterStore {
             idleLocked()
             floorFailed = true
         } else {
+            floorFallback = true
             startCompileLocked("start", floor = true)
         }
     }
 
     /** After an engine went live: rebuild if the switches moved ahead of it, fetch any missing lists, else go idle. */
-    private fun afterLiveLocked() {
+    private fun afterLiveLocked(skipMissingDownloads: Boolean = false) {
         val a = active ?: return
         if (a.engine != (enabled intersect a.have)) {
             startCompileLocked("rebuild", floor = false, base = a)
+            return
+        }
+        if (skipMissingDownloads) {
+            // Startup crash fallback to APK lists: don't immediately re-download missing non-bundled lists and
+            // risk another compile crash loop. Manual toggles and scheduled updates can still fetch them later.
+            Log.i(TAG, "skipping automatic downloads after startup fallback to APK lists")
+            idleLocked()
             return
         }
         // A list that already failed to download waits for the daily update instead of being fetched at every start.
@@ -998,6 +1018,7 @@ object FilterStore {
                 a == null -> {
                     // At start: the APK's texts, which CI compiled with this adblock-rust.
                     if (!overBudget) giveUpLocked()
+                    floorFallback = true
                     startCompileLocked("start", floor = true)
                 }
                 canary && hadStaged -> {
@@ -1011,7 +1032,7 @@ object FilterStore {
                     // switches. When the engine refused them, their rows say they couldn't be loaded, so none is
                     // dropped without a word. Out of time or a file error is no verdict on the list: it is tried again
                     // at a later start, and after LIST_TRIES such compiles once a day.
-                    if (hadStaged && (jobKind == "download" || jobKind == "update")) {
+                    if (hadStaged && (jobKind == "download" || jobKind == "update" || jobKind == "quickFix")) {
                         val notLoaded = (jobStagedIds ?: emptySet()) - (a?.have ?: emptySet())
                         if (notLoaded.isNotEmpty() && listAtFault) {
                             Log.w(TAG, "couldn't load $notLoaded on this phone")
@@ -1079,7 +1100,7 @@ object FilterStore {
             val since = System.currentTimeMillis()
             var budget = 3 * BUDGET_MS
             while (active == null || job != "idle") {
-                if (jobKind == "download" || jobKind == "update") budget = 2 * BACKGROUND_BUDGET_MS + 3 * BUDGET_MS
+                if (jobKind == "download" || jobKind == "update" || jobKind == "quickFix") budget = 2 * BACKGROUND_BUDGET_MS + 3 * BUDGET_MS
                 val left = since + budget - System.currentTimeMillis()
                 if (left <= 0) return mapOf("ok" to false, "code" to "INVALID_STATE", "message" to "Blocking is busy. Try again in a moment.")
                 lock.wait(left)
@@ -1100,6 +1121,54 @@ object FilterStore {
         synchronized(lock) { if (!outcome.stale) lastUpdate = result }
         emit()
         return mapOf("ok" to true, "result" to result)
+    }
+
+    /**
+     * Fast-tier refresh for lists marked [FilterList.fastRefresh] (e.g. `ubo-quick-fixes` on its 8-hour schedule).
+     * Runs only while the store is idle with an engine already loaded, respects governance and auto-update settings,
+     * never runs aggressively on low-memory devices, and uses `jobKind = "quickFix"` so it never overwrites
+     * [lastUpdate] or disables Update now in Settings.
+     */
+    fun updateQuickFixes(context: Context): Map<String, Any?> {
+        val c = context.applicationContext
+        if (!com.maglev.engine.browser.WebViewSupport.available(c)) {
+            return mapOf("ok" to false, "code" to "NO_WEBVIEW", "message" to "The browser can't open on this phone.")
+        }
+        if (com.maglev.engine.browser.WebViewSupport.lowMemory(c)) {
+            return mapOf("ok" to false, "code" to "WAITS_FOR_BROWSER", "message" to "The lists load when the browser opens.")
+        }
+        if (com.maglev.engine.browser.WebViewSupport.unprobedLegacy()) {
+            return mapOf("ok" to false, "code" to "WAITS_FOR_BROWSER", "message" to "The lists load when the browser opens.")
+        }
+        if (!ListsUpdater.autoOn(c)) {
+            return mapOf("ok" to false, "code" to "BLOCKED", "message" to "Automatic list updates are off.")
+        }
+        prepare(context, load = false, deferred = false)
+        BrowserGovernance.blockedReason(context)?.let { return mapOf("ok" to false, "code" to "BLOCKED", "message" to it) }
+        if (!NativeCore.loaded) return mapOf("ok" to false, "code" to "ENGINE_UNAVAILABLE", "message" to "The filter engine isn't available.")
+        val (e, todo) = synchronized(lock) {
+            if (!loadStarted || active == null) {
+                return mapOf("ok" to false, "code" to "WAITS_FOR_BROWSER", "message" to "The lists load when the browser opens.")
+            }
+            if (job != "idle") {
+                return mapOf("ok" to false, "code" to "INVALID_STATE", "message" to "Blocking is busy. Try again in a moment.")
+            }
+            val fast = enabled.filter { id -> FilterCatalog.builtIn(id)?.fastRefresh == true }.toSet()
+            if (fast.isEmpty()) return mapOf("ok" to true, "result" to resultOf(FetchOutcome()))
+            job = "fetch"
+            jobKind = "quickFix"
+            epoch to fast
+        }
+        emit()
+        val outcome = try {
+            runFetch(e, todo, "quickFix")
+        } catch (t: Throwable) {
+            abortFetch(e, t)
+            emit()
+            return mapOf("ok" to false, "code" to "OTHER", "message" to "The update stopped unexpectedly. Try again.")
+        }
+        emit()
+        return mapOf("ok" to true, "result" to resultOf(outcome))
     }
 
     private fun resultOf(o: FetchOutcome): Map<String, Any?> = when {
@@ -1332,7 +1401,7 @@ object FilterStore {
             Log.w(TAG, "${list.id}: refused, ${"%.1f".format(share * 100)}% unreadable lines")
             return Checked.Refused
         }
-        if (old != null && rules * 2 < old.rules) {
+        if (old != null && !list.fastRefresh && rules * 2 < old.rules) {
             Log.w(TAG, "${list.id}: refused, $rules rules is under half of the ${old.rules} in use")
             return Checked.Refused
         }
@@ -1340,10 +1409,17 @@ object FilterStore {
         val now = System.currentTimeMillis()
         // A text from the APK is as old as the build, and lists change every day: its first update is whatever the
         // list became since, so the cap doesn't apply to it. For a downloaded copy the cap grows with its age, a point
-        // a day, so a phone that was off for a month isn't held up by a month of ordinary edits.
+        // a day, so a phone that was off for a month isn't held up by a month of ordinary edits. Fast-tier hotfix lists
+        // are small and churn quickly, so they allow an absolute delta of QUICK_FIX_MIN_DELTA rules on top of the cap.
         val ageDays = old?.updatedAt?.let { ((now - it) / DAY_MS).coerceAtLeast(0) } ?: 0L
         val cap = CHANGE_CAP + AGE_CAP_PER_DAY * ageDays
-        if (old != null && !old.apk && old.rules > 0 && (added + removed).toDouble() / old.rules > cap) {
+        val delta = added + removed
+        val overCap = if (list.fastRefresh && old != null) {
+            delta > QUICK_FIX_MIN_DELTA && delta.toDouble() / old.rules > cap
+        } else {
+            old != null && delta.toDouble() / old.rules > cap
+        }
+        if (old != null && !old.apk && old.rules > 0 && overCap) {
             Log.w(TAG, "${list.id}: ${added} rules added and ${removed} removed, over the change cap of ${"%.0f".format(cap * 100)}%")
             logDiffSample(list.id, file, oldFile)
             // A copy from jsDelivr's pinned commit is only a fallback for the list's own host, so it never passes the cap
@@ -1428,8 +1504,9 @@ object FilterStore {
             a == null -> "starting"
             job == "idle" -> "ready"
             jobKind == "update" -> "updating"
-            // A first download keeps the engine in use: a page opens on it and doesn't wait for the download or its compile.
-            jobKind == "download" -> "ready"
+            // A first download or fast-tier quick-fix refresh keeps the engine in use: a page opens on it and
+            // doesn't wait for the download or its compile (or disable Update now in Settings).
+            jobKind == "download" || jobKind == "quickFix" -> "ready"
             else -> "applying"
         }
         val ids = FilterCatalog.builtIn.map { it.id } + custom.keys + catalog.keys
@@ -1454,6 +1531,7 @@ object FilterStore {
         return mapOf(
             "ok" to true,
             "state" to state,
+            "jobKind" to jobKind,
             "lists" to lists,
             "reverted" to reverted,
             "revertCount" to revertCount,

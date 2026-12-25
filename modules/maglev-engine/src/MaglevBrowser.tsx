@@ -602,6 +602,8 @@ export type FilterUpdateResult = { kind: 'upToDate' | 'updated' | 'failed' | 're
 
 export type FilterStatus = {
   state: 'starting' | 'ready' | 'applying' | 'updating';
+  /** Current job kind (e.g. `update`, `download`, `quickFix`), empty while idle. */
+  jobKind?: string;
   lists: FilterListState[];
   /** A rebuild failed or ran out of time: these switches went back. `revertCount` tells one revert from the next. */
   reverted: string[] | null;

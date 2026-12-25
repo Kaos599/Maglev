@@ -19,6 +19,8 @@ object TabStates {
         val typedUrl: String?,
         val typedHost: String?,
         val history: HistoryFlags.Snapshot,
+        /** Registrable site exempted for this visit only ("Reload without blocking"), kept nullable for older callers. */
+        val exemptSite: String? = null,
     )
 
     /** One entry per tab and no more than the tab cap (utils/browser/tabs.ts MAX_TABS); the least recently used goes first. */

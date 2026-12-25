@@ -358,11 +358,21 @@ check('filter lists: functions, https only, atomic generations, 10 MB cap, 30 s 
   assert(/failed === 'load'/.test(read('app/settings/browser-blocklists.tsx')) && /l\.failed === 'load' && autoThisRun\.has/.test(read('utils/filters/index.ts')), 'the row shows it and Maglev does not switch it on again at every start');
 });
 
-check('the APK carries the ten filter lists, nine fetched at build time, one copied from the repo', () => {
+check('the APK carries the nine filter lists, eight fetched at build time, one copied from the repo', () => {
   const script = read('scripts/build-filter-lists.js');
-  for (const id of ['easylist', 'easyprivacy', 'ubo-filters', 'ubo-privacy', 'ubo-badware', 'ubo-unbreak', 'ubo-quick-fixes', 'anti-adblock', 'hagezi-pro', 'maglev-fixes']) {
+  for (const id of ['easylist', 'easyprivacy', 'ubo-filters', 'ubo-privacy', 'ubo-badware', 'ubo-unbreak', 'ubo-quick-fixes', 'anti-adblock', 'maglev-fixes']) {
     assert(script.includes(`id: '${id}'`), `${id} not fetched`);
   }
+  assert(!script.includes("id: 'hagezi-pro'"), 'hagezi-pro is optional and not bundled in the APK');
+  const catalog = read(`${ENGINE}/android/src/main/java/com/maglev/engine/browser/filters/FilterCatalog.kt`);
+  assert(/FilterList\("hagezi-pro"[^\n]*,\s*false,/.test(catalog), 'hagezi-pro has bundled = false in FilterCatalog.kt');
+  assert(/reasonOrder[^=]*=\s*listOf\([^\n]*"hagezi-pro"/.test(catalog), 'hagezi-pro stays in reasonOrder for existing installs');
+  assert(/FilterList\("ubo-quick-fixes"[^\n]*fastRefresh = true/.test(catalog), 'ubo-quick-fixes uses fastRefresh');
+  const store = read(`${ENGINE}/android/src/main/java/com/maglev/engine/browser/filters/FilterStore.kt`);
+  assert(/filterKeys \{ id -> FilterCatalog\.builtIn\(id\)\?\.fastRefresh != true \}/.test(store), 'deferredUpdate excludes fastRefresh lists');
+  assert(/jobKind = "quickFix"/.test(store) && /skipMissingDownloads/.test(store), 'quickFix jobKind and floorFallback download skip exist');
+  const worker = read(`${ENGINE}/android/src/main/java/com/maglev/engine/lists/ListsUpdateWorker.kt`);
+  assert(/killedQuickFixRuns/.test(worker) && /UNIQUE_QUICK_FIX/.test(worker), 'quick-fix worker uses a separate kill counter and unique name');
   assert(read('.gitignore').includes('modules/maglev-engine/android/src/main/assets/filters/'), 'the fetched lists are not committed');
   assert(read('.github/workflows/ci.yml').includes('node scripts/build-filter-lists.js'), 'CI fetches them');
 });
