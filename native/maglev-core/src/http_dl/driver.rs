@@ -1687,6 +1687,9 @@ pub struct Downloads {
     /// Runs once between a periodic sidecar write's flush and its rename, so a test can step an event in that gap.
     #[cfg(test)]
     side_gap_test: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// How often the whole list was written.
+    #[cfg(test)]
+    list_writes_test: AtomicU32,
     /// Held by every resume admission (torrents and link downloads) from reading free space and what the other
     /// writers still need until the outcome is written, so two resumes, or a resume and a storage clear, can't both
     /// pass against the same reading and together write past the reserve. Taken after the engine's tick lock and

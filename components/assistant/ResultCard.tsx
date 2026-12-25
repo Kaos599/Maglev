@@ -12,8 +12,9 @@ export interface ResultCardProps {
   view: ResultCardView;
   /** Whether a magnet or .torrent URL is known for this result. */
   canChoose: boolean;
-  onChooseFiles: () => void;
-  onAskAbout: () => void;
+  /** Both get the card's own handle, so one function serves every card. */
+  onChooseFiles: (handle: string) => void;
+  onAskAbout: (handle: string) => void;
   onChip: (key: TokenKey) => void;
 }
 
@@ -101,8 +102,8 @@ export const ResultCard = memo(function ResultCard({ view, canChoose, onChooseFi
 
       <View style={styles.actions}>
         {/* R1-8: a red result can't be added, from a card or from here. */}
-        <Button label="Choose files" variant="secondary" disabled={!canChoose || !!view.expired || view.safety?.level === 'red'} onPress={onChooseFiles} />
-        <Button label="Ask about this" variant="ghost" disabled={!!view.expired} onPress={onAskAbout} />
+        <Button label="Choose files" variant="secondary" disabled={!canChoose || !!view.expired || view.safety?.level === 'red'} onPress={() => onChooseFiles(view.handle)} />
+        <Button label="Ask about this" variant="ghost" disabled={!!view.expired} onPress={() => onAskAbout(view.handle)} />
       </View>
     </View>
   );

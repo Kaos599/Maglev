@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState, useCallback, useRef, useMemo, useSyncExternalStore } from 'react';
+import React, { createContext, use, useContext, useEffect, useState, useCallback, useRef, useMemo, useSyncExternalStore } from 'react';
 import { AccessibilityInfo, AppState, BackHandler, Platform } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import {
@@ -97,6 +97,10 @@ export interface EngineNotice {
    * without its action; one that waited less keeps only what is left. A notice without it gets its whole time.
    */
   expiresAt?: number;
+  /** Says the downloader is stopped: an add that works (`added`) replaces it at once. */
+  stopped?: boolean;
+  /** Says an add worked. */
+  added?: boolean;
 }
 
 /** A notice waiting in line, its time on screen, and when it was raised. */
@@ -373,6 +377,48 @@ const EMPTY_AGGREGATE: TransferAggregate = {
   torrents: [],
 };
 
+/**
+ * The newest rows outside React state, for screens that need one fact about them ("which torrents are listed?") and not
+ * a render every second.
+ */
+const telemetryStore = (() => {
+  let value: EngineTelemetryValue = { telemetry: EMPTY_AGGREGATE, downloads: [], debridJobs: NO_JOBS, listsLive: false };
+  const listeners = new Set<() => void>();
+  return {
+    subscribe(fn: () => void) {
+      listeners.add(fn);
+      // A hidden tab is not subscribed (React Activity), and React does not compare again when it comes back: without
+      // this it would show what was true when it was left until the next change.
+      fn();
+      return () => {
+        listeners.delete(fn);
+      };
+    },
+    get: () => value,
+    publish(next: EngineTelemetryValue) {
+      value = next;
+      listeners.forEach((fn) => fn());
+    },
+  };
+})();
+
+/**
+ * One answer worked out from the rows. The caller re-renders when the answer changes, never on a plain tick. `pick`
+ * keeps its identity between renders and returns a string, number or boolean: a new array would differ every time.
+ */
+export function useEngineFact<T extends string | number | boolean>(pick: (rows: EngineTelemetryValue) => T): T {
+  const get = useCallback(() => pick(telemetryStore.get()), [pick]);
+  return useSyncExternalStore(telemetryStore.subscribe, get, get);
+}
+
+const torrentIdsKey = (rows: EngineTelemetryValue) => rows.telemetry.torrents.map((t) => t.id.toLowerCase()).join(',');
+
+/** Lowercase ids of the torrents in Transfers. The same set until one is added or removed. */
+export function useTorrentIds(): ReadonlySet<string> {
+  const key = useEngineFact(torrentIdsKey);
+  return useMemo(() => new Set(key ? key.split(',') : []), [key]);
+}
+
 /** The saved list as an aggregate with unknown speeds, or null when none was ever saved. Read once, before the engine answers. */
 function cachedAggregate(): TransferAggregate | null {
   const cached = readTransferCache();
@@ -569,6 +615,7 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const now = Date.now();
     const cur = noticeShown.current;
     const left = cur ? cur.ms - (now - cur.at) : 0;
+    if (next.added && cur?.next.stopped) return putNotice(next, autoDismissMs);
     // Holds on screen: a kept notice (a swipe's Undo) and an error still in its time. A plain timed notice waits in
     // line behind them, and behind anything already waiting, so a stream of toasts cannot starve the line or push an
     // error off before it is read. An error, a kept notice and a removal's Undo (no timeout, it clears itself by id)
@@ -581,10 +628,13 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     // A kept notice (a swipe's "Message hidden.") never replaces a notice whose own action is live (a removal's Undo,
     // a batch's "Added … Undo"): it waits at the front of the line, taking the place of an earlier swipe's toast still
     // waiting, and shows when that notice ends, or goes unseen if it waited past its own time (nextWaiting).
-    if (next.keep && autoDismissMs != null && noticeAction.current != null) {
+    // Nor does a plain confirmation replace a live Undo (a removal's has no timeout, a batch's has a deadline): it
+    // waits the same way, and is still said however long that takes.
+    const undoUp = !next.error && (!cur || cur.next.expiresAt != null);
+    if ((next.keep || undoUp) && autoDismissMs != null && noticeAction.current != null) {
       const q = noticeQueue.current;
-      for (let i = q.length - 1; i >= 0; i--) if (q[i].next.keep) q.splice(i, 1);
-      enqueueNotice(q, { next, ms: autoDismissMs, at: now }, true);
+      if (next.keep) for (let i = q.length - 1; i >= 0; i--) if (q[i].next.keep) q.splice(i, 1);
+      enqueueNotice(q, { next, ms: autoDismissMs, at: now }, !!next.keep);
       return;
     }
     // What goes at once never drops an error: one it replaces goes back to the front of the line for the rest of its
@@ -1526,6 +1576,7 @@ export const EngineProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   );
   const status = useMemo<EngineStatusValue>(() => ({ engineStatus, hasCachedList }), [engineStatus, hasCachedList]);
   const telemetryValue = useMemo<EngineTelemetryValue>(() => ({ telemetry, downloads, debridJobs, listsLive }), [telemetry, downloads, debridJobs, listsLive]);
+  useEffect(() => telemetryStore.publish(telemetryValue), [telemetryValue]);
   const noticeValue = useMemo<EngineNoticeValue>(() => ({ notice }), [notice]);
   const completedValue = useMemo<EngineCompletedValue>(() => ({ lastCompleted }), [lastCompleted]);
   const stateValue = useMemo<EngineStateValue>(
@@ -1570,6 +1621,18 @@ export function useEngineStatus(): EngineStatusValue {
 /** Rows, link downloads and listsLive. Re-renders on every telemetry change. */
 export function useEngineTelemetry(): EngineTelemetryValue {
   return useRequired(EngineTelemetryContext, 'useEngineTelemetry');
+}
+
+/**
+ * As useEngineTelemetry while `active`. While it is off, the rows last read: new ones do not re-render the caller, because
+ * a context that a render did not read (`use`, unlike `useContext`, may be skipped) does not wake it. Turning `active`
+ * on is a render of its own, so the caller has the newest rows on that same frame.
+ */
+export function useEngineTelemetryWhile(active: boolean): EngineTelemetryValue {
+  const held = useRef<EngineTelemetryValue | null>(null);
+  if (active || !held.current) held.current = use(EngineTelemetryContext);
+  if (!held.current) throw new Error('useEngineTelemetryWhile must be used within an EngineProvider');
+  return held.current;
 }
 
 /** Network, storage, permissions, clipboard and the like. */

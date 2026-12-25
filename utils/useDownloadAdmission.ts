@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { useFocusEffect, useIsFocused } from 'expo-router';
 import { maglevEngine, type FreeSpace } from 'maglev-engine';
-import { useEngineTelemetry } from '../context/EngineContext';
+import { useEngineTelemetryWhile } from '../context/EngineContext';
 import { admissionFree, admit, biggestPending, pendingNeedOf, pendingOnDrive, usableEstimate, type AdmissionOutcome, type PendingHolder } from './admission';
 import { noSpaceBody } from './admissionCopy';
 
@@ -82,7 +82,8 @@ export interface DownloadAdmission {
  * again every few seconds, so the Start button turns on as soon as there is room.
  */
 export function useDownloadAdmission(size: number | null | undefined, active: boolean, opts?: { estimate?: boolean; folder?: string }): DownloadAdmission {
-  const { telemetry, downloads } = useEngineTelemetry();
+  // The browser keeps its sheets mounted while they are closed: a closed one must not redraw on every tick.
+  const { telemetry, downloads } = useEngineTelemetryWhile(active);
   const { free, recheck } = useFreeSpace(active, opts?.folder);
   const freeBytes = free ? admissionFree(free) : null;
   const pending = useMemo(() => pendingOnDrive(free?.path, telemetry.torrents, downloads, free), [free, telemetry.torrents, downloads]);

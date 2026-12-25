@@ -70,6 +70,42 @@ async function rejects(fn, kind, status) {
   check('a download is text with a format', (() => { const p = H.toPayload(u8(raw('gestdown', 'download_head.srt')), 'en'); return p.kind === 'text' && p.format === 'srt'; })());
   check('movies are skipped', (await BATCH_1.find((p) => p.id === 'gestdown').search(q(), { signal: new AbortController().signal, baseUrl: 'https://x.test' })).length === 0);
 
+  {
+    // Two shows of the same name and five languages. The answers come in backwards, so an order that follows them shows.
+    const realFetch = globalThis.fetch;
+    const got = [];
+    let open = 0;
+    let most = 0;
+    let broken = null;
+    const sub = (id, language) => ({ subtitleId: id, completed: true, language, version: 'x' });
+    globalThis.fetch = async (url) => {
+      const u = String(url);
+      if (u.includes('/shows/search/')) return new Response(JSON.stringify({ shows: [{ id: 'one', name: 'Show' }, { id: 'two', name: 'Show' }] }), { headers: { 'content-type': 'application/json' } });
+      const [show, , , language] = u.split('/subtitles/get/')[1].split('/').map(decodeURIComponent);
+      const turn = got.push(`${show} ${language}`);
+      open++;
+      most = Math.max(most, open);
+      await new Promise((r) => setTimeout(r, 60 - turn * 5));
+      open--;
+      if (language === broken) return new Response('x', { status: 500 });
+      if (language === 'French') return new Response('', { status: 404 });
+      if (language === 'German') return new Response('', { status: 423 });
+      return new Response(JSON.stringify({ matchingSubtitles: [sub(`${show}${language}`, language), sub(`both${language}`, language)] }), { headers: { 'content-type': 'application/json' } });
+    };
+    try {
+      const search = () => gd.gestdown.search(q({ title: 'Show', season: 1, episode: 2, episodeConfidence: 'sure', languages: ['en', 'fr', 'es', 'de', 'it'] }), { signal: new AbortController().signal, baseUrl: 'https://x.test' });
+      const found = await search();
+      check('every show and language is asked once', got.length === 10 && new Set(got).size === 10, got.join());
+      check('they are asked side by side, not one after another', most === 10, `at most ${most} at once`);
+      check('results keep the order of shows and languages, a language with nothing yet is skipped and a repeat is dropped',
+        found.map((c) => c.id).join() === 'oneEnglish,bothEnglish,oneSpanish,bothSpanish,oneItalian,bothItalian,twoEnglish,twoSpanish,twoItalian', found.map((c) => c.id).join());
+      broken = 'Spanish';
+      check('a server error still fails the source', await rejects(search, 'http', 500));
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  }
+
   console.log('subtis');
   const sc = st.parseFind(txt('subtis', 'find_name.json'), 'name');
   check('find parses', sc && sc.id === '25826' && sc.language === 'es' && sc.format === 'srt' && sc.matchedBy === 'release' && sc.downloads === 73, JSON.stringify(sc));

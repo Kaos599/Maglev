@@ -6,15 +6,18 @@ import { useEngineActions, useEngineState } from '../../context/EngineContext';
 import { useSettings } from '../../context/SettingsContext';
 import { ThemeColors, spacing, touch, type } from '../../constants/theme';
 import { formatBytes } from '../../constants/format';
-import { banners, foundTray, mobileDataLine, queueCopy, sortByTypeCopy } from '../../constants/copy';
+import { banners, foundTray, mobileDataLine, queueCopy, saveToCard } from '../../constants/copy';
+import { noticeLine } from '../../utils/addErrorNotice';
+import { saveOptions } from '../../utils/saveChoice';
+import { SaveToCard, blockedFolderName } from '../add/SaveToCard';
+import { useSaveTo } from '../add/useSaveTo';
 import { useDownloadAdmission } from '../../utils/useDownloadAdmission';
 import { useBrowserPrefs } from '../../utils/prefs/browser';
 import { NoSpaceBanner } from '../add/NoSpaceBanner';
-import { friendlySavePath, rootFolderLeaf } from '../../utils/sortDestination';
 import { PixelIcon } from '../PixelIcon';
 import { Banner, Button, ButtonPair, PressableScale, TextField } from '../ui';
 import { FloatingSheet, NoteRow, afterSheetCloses } from './FloatingSheet';
-import { CHECK_LIMIT_MS, askServer, batchGate, batchTotals, namesToSend, savedBatchName, typeUnknown, type ServerFile } from './foundBatch';
+import { CHECK_LIMIT_MS, askServer, batchGate, batchTotals, namesToSend, pinnedReason, savedBatchName, typeUnknown, type ServerFile } from './foundBatch';
 import { downloadHeaders } from './FoundDownload';
 import { isInstaller, warnsInstaller } from './foundFilter';
 import { knownSizeOf } from './useFoundSize';
@@ -28,18 +31,25 @@ export function BatchSheet({
   page,
   onClose,
   onStart,
+  names,
 }: {
   items: FoundItem[] | null;
   page?: { url?: string; title?: string; userAgent?: string } | null;
   onClose: () => void;
-  onStart: (items: FoundItem[], queued: boolean, names: Record<string, string>) => void;
+  /** `accepted` remembers the chosen folder: call it once an add worked. */
+  onStart: (items: FoundItem[], queued: boolean, names: Record<string, string>, to: ReturnType<typeof saveOptions>, accepted: () => void) => void;
+  /** Names typed before, when the sheet opens again for a Retry. */
+  names?: Record<string, string>;
 }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const { onMeteredNetwork, defaultStoragePath, storageStatus } = useEngineState();
+  const { onMeteredNetwork } = useEngineState();
   const { settings } = useSettings();
   const [browserPrefs] = useBrowserPrefs();
-  const rootLeaf = rootFolderLeaf(friendlySavePath(settings.downloadFolder?.displayName ?? storageStatus?.path ?? defaultStoragePath));
+  // Where the whole batch goes. A pick is for this batch only.
+  const save = useSaveTo({ batch: true });
+  const saveRef = useRef(save);
+  saveRef.current = save;
   const last = useRef<FoundItem[]>([]);
   if (items) last.current = items;
   const list = items ?? last.current;
@@ -55,7 +65,8 @@ export function BatchSheet({
     setEditingId(null);
     if (!items) return;
     startedRef.current = false;
-    setCustomNames({});
+    saveRef.current.select(null);
+    setCustomNames(names ?? {});
     setServer({});
     setWaitedMs(0);
     const limit = setTimeout(() => setWaitedMs(CHECK_LIMIT_MS), CHECK_LIMIT_MS);
@@ -87,7 +98,7 @@ export function BatchSheet({
     // Each row is sent as it reads on screen.
     const finalNames = namesToSend(list, customNames, (item) => shown(item));
     try {
-      onStart(list, queued, finalNames);
+      onStart(list, queued, finalNames, saveOptions(save.target), save.remember);
       onClose();
     } catch (e) {
       // A throw from the caller must not leave the buttons dead.
@@ -96,7 +107,12 @@ export function BatchSheet({
     }
   };
   const totals = useMemo(() => batchTotals(list, knownSizeOf), [list]);
-  const space = useDownloadAdmission(totals.knownBytes, items != null);
+  // The FAT32 card limit is per file: the biggest known one, not the batch's total.
+  const largestFile = useMemo(() => list.reduce<number | null>((m, i) => {
+    const s = knownSizeOf(i);
+    return typeof s === 'number' && (m === null || s > m) ? s : m;
+  }, null), [list]);
+  const space = useDownloadAdmission(totals.knownBytes, items != null, { largestFile, folder: save.target.folder });
   const { doesntFit } = space;
   // Only the server may know that a file of unknown type is an installer, so Start waits a short while for those.
   // A typed name doesn't say what the file is, so the row's own name is judged.
@@ -109,12 +125,24 @@ export function BatchSheet({
   const installers = list.some((i) => warnsInstaller(isInstaller(i) || isInstaller({ ext: null, name: '', mime: server[i.id]?.contentType }), [server[i.id]?.name, shown(i)]));
   const mobileNote = mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, totals.unknownCount > 0 ? null : totals.knownBytes);
 
+  const pinned = pinnedReason({ blocked: save.blocked, doesntFit, held: gate.held, installers, unchecked: gate.unchecked, mobile: !!mobileNote });
+  // The banners with buttons (Pick again, Free up space) stay in the list; here they are named in one line.
+  const pinnedText =
+    pinned === 'folder' ? saveToCard.missingTitle(blockedFolderName(save))
+    : pinned === 'space' ? banners.addDownload.notEnoughSpace.title
+    : pinned === 'checking' ? foundTray.checking
+    : pinned === 'installer' ? noticeLine(banners.browser.installer.title, banners.browser.installer.body)
+    : pinned === 'unchecked' ? foundTray.unchecked(gate.unchecked)
+    : pinned === 'mobile' ? mobileNote
+    : null;
+
   const actions = (
     <View style={styles.actions}>
+      {pinnedText ? <NoteRow warn={pinned === 'folder' || pinned === 'space' || pinned === 'installer'} text={pinnedText} /> : null}
       {/* Its own row: three buttons side by side would not fit at large text sizes. It downloads nothing, so a full phone still allows it. */}
-      <Button label={queueCopy.addToQueue} variant="secondary" fullWidth disabled={list.length === 0 || gate.held} onPress={() => start(true)} />
+      <Button label={queueCopy.addToQueue} variant="secondary" fullWidth disabled={list.length === 0 || gate.held || save.blocked} onPress={() => start(true)} />
       <ButtonPair>
-        <Button label="Start" fullWidth disabled={doesntFit || list.length === 0 || gate.held} onPress={() => start(false)} />
+        <Button label="Start" fullWidth disabled={doesntFit || list.length === 0 || gate.held || save.blocked} onPress={() => start(false)} />
         <Button label="Cancel" variant="ghost" fullWidth onPress={onClose} />
       </ButtonPair>
     </View>
@@ -124,7 +152,7 @@ export function BatchSheet({
     <FloatingSheet visible={items != null} onClose={onClose} title={foundTray.batchTitle(list.length)} footer={actions}>
       <View style={styles.body}>
         <Text style={styles.meta}>{totals.knownCount > 0 ? foundTray.batchKnown(formatBytes(totals.knownBytes)) : 'Size unknown'}</Text>
-        {installers ? <Banner tone="warning" title={banners.browser.installer.title} body={banners.browser.installer.body} /> : null}
+        {installers && pinned !== 'installer' ? <Banner tone="warning" title={banners.browser.installer.title} body={banners.browser.installer.body} /> : null}
         {list.length > 0 ? (
           <View style={styles.list}>
             {list.map((item, idx) => {
@@ -181,11 +209,11 @@ export function BatchSheet({
             })}
           </View>
         ) : null}
-        {settings.storage.sortByType.enabled ? <NoteRow text={sortByTypeCopy.preview.batchSaveTo(rootLeaf)} /> : null}
+        <SaveToCard save={save} />
         {totals.unknownCount > 0 && totals.knownCount > 0 ? <NoteRow text={foundTray.unknownSizes(totals.unknownCount)} /> : null}
-        {mobileNote ? <NoteRow text={mobileNote} /> : null}
-        {gate.held ? <NoteRow text={foundTray.checking} /> : null}
-        {gate.unchecked > 0 ? <NoteRow text={foundTray.unchecked(gate.unchecked)} /> : null}
+        {mobileNote && pinned !== 'mobile' ? <NoteRow text={mobileNote} /> : null}
+        {gate.held && pinned !== 'checking' ? <NoteRow text={foundTray.checking} /> : null}
+        {gate.unchecked > 0 && pinned !== 'unchecked' ? <NoteRow text={foundTray.unchecked(gate.unchecked)} /> : null}
         <NoSpaceBanner admission={space} leave={(go) => { onClose(); afterSheetCloses(go); }} />
       </View>
     </FloatingSheet>

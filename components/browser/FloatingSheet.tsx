@@ -4,6 +4,7 @@ import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
 import { PixelIcon } from '../PixelIcon';
 import { Sheet } from '../ui/Sheet';
+import { overlayComing } from '../../utils/lastPressed';
 
 export interface FloatingSheetProps {
   visible: boolean;
@@ -54,13 +55,13 @@ export function FloatingSheet({
 }
 
 /** A quiet line for information that is not a problem: a small icon and muted text, no tinted fill. */
-export function NoteRow({ text }: { text: string }) {
+export function NoteRow({ text, warn = false }: { text: string; warn?: boolean }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   return (
     <View style={styles.note} accessible accessibilityLiveRegion="polite">
-      <PixelIcon name="about" size={16} color={colors.textMuted} />
-      <Text style={styles.noteText}>{text}</Text>
+      <PixelIcon name={warn ? 'warning' : 'about'} size={16} color={warn ? colors.warning : colors.textMuted} />
+      <Text style={[styles.noteText, warn && { color: colors.text }]}>{text}</Text>
     </View>
   );
 }
@@ -79,5 +80,7 @@ const AFTER_CLOSE_MS = 360;
  * Android, so a notice raised while it is still up sits under it and can expire unseen.
  */
 export function afterSheetCloses(fn: () => void): void {
+  // `fn` may open another sheet. The closing one hands TalkBack focus back before that, so ask it to wait.
+  overlayComing(AFTER_CLOSE_MS + 150);
   setTimeout(fn, AFTER_CLOSE_MS);
 }

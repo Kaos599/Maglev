@@ -229,15 +229,7 @@ impl Downloads {
         by_you: Event,
         tag: Option<&str>,
     ) -> (State, Vec<Effect>) {
-        self.dispatch_if(id, tag, None, |rec, _| {
-            if rec.start_paused {
-                rec.start_paused = false;
-                Some(by_you)
-            } else {
-                Some(ev)
-            }
-        })
-        .unwrap_or((State::Gone, vec![]))
+        self.dispatch_if(id, tag, None, |rec, _| Some(block_event(rec, ev, by_you))).unwrap_or((State::Gone, vec![]))
     }
 
     pub(super) fn dispatch_inner(self: &Arc<Self>, id: &str, ev: Event, tag: Option<&str>, err_msg: Option<&str>) -> (State, Vec<Effect>) {
@@ -254,6 +246,23 @@ impl Downloads {
         err_msg: Option<&str>,
         prepare: impl FnOnce(&mut DlRecord, &mut Live) -> Option<Event>,
     ) -> Option<(State, Vec<Effect>)> {
+        let (state, effects, changed) = self.step_unsaved(id, tag, err_msg, prepare)?;
+        if changed {
+            self.save();
+        }
+        Some((state, effects))
+    }
+
+    /// `dispatch_if` without its save, and whether the list has one owed. Only for a rule pass, which moves many
+    /// downloads and saves once at its end (`govern.rs`): what it decides, the next start decides again. Anything else
+    /// has to be on disk before it goes on, or before it answers.
+    pub(super) fn step_unsaved(
+        self: &Arc<Self>,
+        id: &str,
+        tag: Option<&str>,
+        err_msg: Option<&str>,
+        prepare: impl FnOnce(&mut DlRecord, &mut Live) -> Option<Event>,
+    ) -> Option<(State, Vec<Effect>, bool)> {
         let mut guard = self.inner.lock();
         let inner = &mut *guard;
         let rec = inner.records.get_mut(id)?;
@@ -382,11 +391,8 @@ impl Downloads {
             inner.records.remove(id);
             inner.live.remove(id);
         }
-        drop(guard);
-        if before != next || !effects.is_empty() {
-            self.save();
-        }
-        Some((final_state, effects))
+        let changed = before != next || !effects.is_empty();
+        Some((final_state, effects, changed))
     }
 
     pub(super) fn update<R>(&self, id: &str, f: impl FnOnce(&mut DlRecord, &mut Live) -> R) -> Option<R> {
@@ -440,6 +446,11 @@ impl Downloads {
         let current = guard.records.contains_key(id) && guard.live.get(id).map_or(0, |l| l.side_epoch) == ticket;
         current && staged.commit().is_ok()
     }
+}
+
+/// The event for a rule that stops `rec`, taking the wait of one added to wait for you (`Downloads::dispatch_blocked`).
+pub(super) fn block_event(rec: &mut DlRecord, ev: Event, by_you: Event) -> Event {
+    if std::mem::take(&mut rec.start_paused) { by_you } else { ev }
 }
 
 /// HTTP statuses worth another try: the auto-retry (Kotlin `AutoRetry.RETRY_STATUSES`) tries a download that failed

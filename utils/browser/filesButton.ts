@@ -35,6 +35,24 @@ export function otherSide(side: FilesButtonSide): FilesButtonSide {
   return side === 'left' ? 'right' : 'left';
 }
 
+/** The places Settings offers, for people who cannot hold and drag. The sides are the ones seen on screen. */
+export const FILES_BUTTON_PLACES = ['top-left', 'top-right', 'middle-left', 'middle-right', 'bottom-left', 'bottom-right'] as const;
+export type FilesButtonPlace = (typeof FILES_BUTTON_PLACES)[number];
+
+/** The spot to store for a place. `rtl`: the stored side is mirrored in a right-to-left layout. */
+export function spotForPlace(place: FilesButtonPlace, rtl: boolean): FilesButtonSpot {
+  const [row, seen] = place.split('-') as ['top' | 'middle' | 'bottom', FilesButtonSide];
+  return { side: rtl ? otherSide(seen) : seen, y: row === 'top' ? 0 : row === 'middle' ? 0.5 : 1 };
+}
+
+/** The place a stored spot is, or null when it was dragged to a height between them. */
+export function placeOfSpot(spot: FilesButtonSpot, rtl: boolean): FilesButtonPlace | null {
+  return FILES_BUTTON_PLACES.find((p) => {
+    const s = spotForPlace(p, rtl);
+    return s.side === spot.side && s.y === spot.y;
+  }) ?? null;
+}
+
 /**
  * The range the button's top-left corner can take along one axis: `edge` px in from both ends when it fits. When the page
  * area is too small for that (landscape with the keyboard open, very large text) the margin shrinks so the button stays

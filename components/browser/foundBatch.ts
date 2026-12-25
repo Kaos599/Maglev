@@ -79,6 +79,8 @@ export interface BatchResult {
   duplicate: number;
   /** In list order, for Retry. */
   failed: FoundItem[];
+  /** The chosen folder can't be written: trying again into it would fail the same way. */
+  folderRefused: boolean;
 }
 
 /**
@@ -89,12 +91,14 @@ export async function runBatch(items: readonly FoundItem[], startOne: (item: Fou
   const list = items.slice(0, BATCH_CAP);
   const outcomes: ('added' | 'duplicate' | 'failed')[] = new Array(list.length);
   let next = 0;
+  let folderRefused = false;
   const worker = async () => {
     while (next < list.length) {
       const i = next++;
       try {
         const res = await startOne(list[i]);
         outcomes[i] = res.ok ? 'added' : res.code === 'DUPLICATE' ? 'duplicate' : 'failed';
+        if (!res.ok && (res.code === 'PERMISSION' || res.code === 'STORAGE_UNAVAILABLE')) folderRefused = true;
       } catch {
         outcomes[i] = 'failed';
       }
@@ -105,6 +109,7 @@ export async function runBatch(items: readonly FoundItem[], startOne: (item: Fou
     added: outcomes.filter((o) => o === 'added').length,
     duplicate: outcomes.filter((o) => o === 'duplicate').length,
     failed: list.filter((_, i) => outcomes[i] === 'failed'),
+    folderRefused,
   };
 }
 
@@ -269,6 +274,21 @@ export function noteRefused(
   const next = { ...before };
   for (const item of items) delete next[item.url];
   return { ...next, ...refused };
+}
+
+export type PinnedReason = 'folder' | 'space' | 'checking' | 'installer' | 'unchecked' | 'mobile';
+
+/**
+ * The one thing the batch sheet says next to Start, where it can't scroll away: what blocks it first, then what the
+ * person should know before tapping it. The rest stays in the scrolling list, so the list keeps its room.
+ */
+export function pinnedReason(s: { blocked: boolean; doesntFit: boolean; held: boolean; installers: boolean; unchecked: number; mobile: boolean }): PinnedReason | null {
+  if (s.blocked) return 'folder';
+  if (s.doesntFit) return 'space';
+  if (s.held) return 'checking';
+  if (s.installers) return 'installer';
+  if (s.unchecked > 0) return 'unchecked';
+  return s.mobile ? 'mobile' : null;
 }
 
 /** The longest the whole sheet holds Start for the server's answers, counted from opening. */

@@ -291,6 +291,10 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('the quality setting still caps the pick when 2160p is listed', defaultVideoOption(yt.options, '1080').height === 1080 && defaultVideoOption(yt.options, '2160').height === 2160);
   check('a picture only joins with AAC: a video with only Opus sound lists no joined rows', V.buildVideoSiteInfo({ formats: [opusOnly, ytf('a', 'avc1.640028', 1080, 3000)] }).options.every((o) => !o.audio));
   const subs = V.buildVideoSiteInfo({ ...dubbed, subtitles: { en: ['vtt'], fr: ['vtt'] }, automatic_captions: { es: ['vtt'] } });
+  // The folder of a removed download is gone, which is not a failed fetch: no notice comes back for a deleted video.
+  check('subtitles: a download removed while its files are placed says nothing',
+    /synchronized\(lock\) \{\s*val waiting = dir\(context, id\)[\s\S]{0,400}if \(!waiting\.isDirectory\) return\s*waiting\.deleteRecursively\(\)\s*if \(!wrote\) trouble\(d, TROUBLE_NOTE\) else if \(partial\) trouble\(d, PARTIAL_NOTE\)\s*\}/
+      .test(read('modules/maglev-engine/android/src/main/java/com/maglev/engine/videosites/SubtitleStaging.kt')));
   check('subtitles: own tracks first, automatic ones never picked by default', subs.subtitles.map((s) => `${s.language}:${s.auto}`).join() === 'en:false,fr:false,es:true' && V.defaultSubtitlePicks(subs, ['es', 'fr']).join() === 'en,fr');
   check('a post with several videos says how many', V.buildVideoSiteInfo({ playlist_count: 3, formats: [] }).postVideos === 3);
 
@@ -1952,6 +1956,8 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   check('queue retry: the queue list sends quality, signIn and folder', /"quality" to q\.optString\("quality"/.test(read(`${ktDir}videosites/PlaylistQueue.kt`)) && /"folder" to/.test(read(`${ktDir}videosites/PlaylistQueue.kt`)));
   check('queue screen: a failed read is asked again before the list is called gone', /if \(!res\.ok\) \{[\s\S]*?READ_RETRIES[\s\S]*?setTimeout/.test(queueView));
   check('launch: /choose-videos waits for the engine like the other launch targets', /ENGINE_FIRST_ROUTE = [^\n]*choose-videos/.test(read('app/_layout.tsx')));
+  check('queue screen: with large text on a narrow phone, Try again sits under the video instead of squeezing its title', /canRetryOne && !narrow && styles\.resultRowInline/.test(queueView) && /narrow \? undefined : styles\.resultText/.test(queueView));
+  check('picker: a screen reader hears a video\'s length, or that it is unavailable, on its checkbox', /accessibilityLabel=\{[^\n]*item\.unavailable \? C\.unavailable : dur/.test(chooseScreen));
 
   // ---- the sound ladder: sources, rungs, formats, what each pick saves
   {

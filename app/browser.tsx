@@ -1,10 +1,14 @@
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { AppState, BackHandler, Keyboard, Share, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
+import { AppState, BackHandler, Keyboard, Share, StyleSheet, Text, View, type LayoutChangeEvent, type StyleProp, type ViewStyle } from 'react-native';
 import { useSharedValue } from 'react-native-reanimated';
 import { useFocusEffect, useIsFocused, useLocalSearchParams, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Pressable as GesturePressable } from 'react-native-gesture-handler';
 import { withDebugPress } from '../components/ui/DebugPressable';
+import { useFocusRing } from '../components/ui/useFocusRing';
+import { useMotion } from '../components/ui/useMotion';
+import { PRESS_SINK } from '../components/motion';
+import { notePressed } from '../utils/lastPressed';
 import * as Clipboard from 'expo-clipboard';
 import {
   clearCookies,
@@ -20,6 +24,7 @@ import {
   maglevEngine,
   type MaglevBrowserRef,
   useWebViewAvailable,
+  type DownloadOptions,
 } from 'maglev-engine';
 import { useTheme } from '../context/ThemeContext';
 import { useEngineActions } from '../context/EngineContext';
@@ -40,6 +45,7 @@ import { GroupStrip } from '../components/browser/GroupStrip';
 import { GroupSheet } from '../components/browser/GroupSheet';
 import { useGroupActions } from '../components/browser/useGroupActions';
 import { AddressSwipe } from '../components/browser/AddressSwipe';
+import { IdleAddress } from '../components/browser/IdleAddress';
 import { FindBar, type FindResult } from '../components/browser/FindBar';
 import { SiteSettingsSheet } from '../components/browser/SiteSettingsSheet';
 import { BlockedPage } from '../components/browser/BlockedPage';
@@ -112,19 +118,42 @@ import { browserSettingsCopy } from '../constants/browserSettingsCopy';
  * A gesture-handler press that a screen reader can make too: its double tap sends no touch, and inside the bar's own
  * gestures the press then never fires. The activate action runs the same onPress.
  */
-function BarPressable({ onPress, disabled, ...rest }: Omit<React.ComponentProps<typeof GesturePressable>, 'onPress'> & { onPress: () => void }) {
+function BarPressable({
+  onPress,
+  disabled,
+  style,
+  onFocus,
+  onBlur,
+  ...rest
+}: Omit<React.ComponentProps<typeof GesturePressable>, 'onPress' | 'style'> & { onPress: () => void; style?: StyleProp<ViewStyle> }) {
+  const reduce = useMotion().disabled;
+  const ownRef = useRef<any>(null);
+  // Inside the button: the address field is as tall as its buttons and would cut the top and bottom of an outer ring off.
+  const ring = useFocusRing({ disabled, onFocus: onFocus ?? undefined, onBlur: onBlur ?? undefined, offset: -2 });
+  // The sheet this press opens hands screen reader focus back here when it closes.
+  const press = () => {
+    notePressed(ownRef);
+    onPress();
+  };
   return (
     <GesturePressable
       {...rest}
+      ref={ownRef}
       disabled={disabled}
-      onPress={onPress}
+      onFocus={ring.onFocus}
+      onBlur={ring.onBlur}
+      style={({ pressed }) => [style, ring.focusStyle, pressed && !reduce && { transform: [{ translateY: PRESS_SINK }] }]}
+      onPress={press}
       accessibilityActions={[{ name: 'activate' }]}
       onAccessibilityAction={(e) => {
-        if (e.nativeEvent.actionName === 'activate' && !disabled) onPress();
+        if (e.nativeEvent.actionName === 'activate' && !disabled) press();
       }}
     />
   );
 }
+
+/** Hides a layer from screen readers while something drawn over it covers it. Spread on a view that is not collapsable. */
+const hiddenWhen = (covered: boolean) => (covered ? ({ accessibilityElementsHidden: true, importantForAccessibility: 'no-hide-descendants' } as const) : null);
 
 /** The top bar's bare pressables report to the debug actions in pull request builds; elsewhere this is the plain BarPressable. */
 const Pressable = withDebugPress(BarPressable);
@@ -418,6 +447,15 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   const [clearSiteOpen, setClearSiteOpen] = useState(false);
   const [target, setTarget] = useState<DownloadTarget | null>(null);
   const [batchItems, setBatchItems] = useState<FoundItem[] | null>(null);
+  // The names of a batch whose sheet opens again to choose another folder.
+  const [retryNames, setRetryNames] = useState<Record<string, string>>();
+  const screenUp = useRef(true);
+  useEffect(() => {
+    screenUp.current = true;
+    return () => {
+      screenUp.current = false;
+    };
+  }, []);
   const [streamItem, setStreamItem] = useState<SelectedStream | null>(null);
   // A one-line "Maglev found N files" note, once per page, until the tray opens or a few seconds pass. With the
   // Files button on screen, which shows the count, screen readers hear the sentence and nothing is drawn.
@@ -1330,7 +1368,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
 
   // Each file goes through the single-download path. One failure never stops the rest; Retry runs the failed ones.
   const runBatchFor = useCallback(
-    async (items: FoundItem[], queued: boolean, names: Record<string, string>, allowed: readonly string[] = []) => {
+    async (items: FoundItem[], queued: boolean, names: Record<string, string>, to: Pick<DownloadOptions, 'sort' | 'category' | 'folder'>, allowed: readonly string[] = [], accepted?: () => void) => {
       // `names` is what the sheet showed. A file it had no full name for is named after its page like a single one.
       // Files of one page share the title, and the engine numbers a name that is already taken, so they stay apart.
       const batchPage = { url: page?.url, title: page?.title };
@@ -1341,11 +1379,12 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         return startFound(
           deps,
           { url: item.url, pageUrl: item.pageUrl || page?.url || '', userAgent: item.userAgent || userAgent, referer: item.referer, noReferer: item.noReferer },
-          { ...statsOption(browserTag(getBrowserPrefs().privateBrowsing)), ...(queued ? { paused: true, queued: true } : {}), ...(allowLan ? { allowLan: true } : {}) },
+          { ...to, ...statsOption(browserTag(getBrowserPrefs().privateBrowsing)), ...(queued ? { paused: true, queued: true } : {}), ...(allowLan ? { allowLan: true } : {}) },
           naming.suggest,
           naming.ifSlow,
         );
       });
+      if (result.added > 0 && !result.folderRefused) accepted?.();
       haptic(result.failed.length === 0 ? 'commit' : 'fail');
       const done = notices.browser.batchDone(result.added, result.duplicate, result.failed.length, queued);
       // The notice goes away by itself: the Files list keeps saying why these files were not added.
@@ -1353,17 +1392,24 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       // Devices on the network are asked about one at a time, as for a single file. A tap allows that one for the rest
       // of this batch and tries every failed file again.
       const ask = result.deviceToAllow;
+      const retry = () => {
+        // A refused folder would refuse again: the sheet opens to choose another.
+        if (result.folderRefused && screenUp.current) {
+          setRetryNames(names);
+          setBatchItems(result.failed);
+        } else void runBatchFor(result.failed, queued, names, to, allowed, accepted);
+      };
       const question = ask ? [done, allowDeviceText(ask.name)].join(' ') : done;
       showNotice(
         ask
           ? {
               message: question,
               actionLabel: ALLOW_DEVICE_LABEL,
-              onAction: () => void runBatchFor(result.failed, queued, names, [...allowed, ask.address]),
+              onAction: () => void runBatchFor(result.failed, queued, names, to, [...allowed, ask.address], accepted),
             }
           : {
               message: done,
-              ...(result.failed.length > 0 ? { actionLabel: 'Retry', onAction: () => void runBatchFor(result.failed, queued, names, allowed) } : {}),
+              ...(result.failed.length > 0 ? { actionLabel: 'Retry', onAction: retry } : {}),
             },
         ask ? 12000 : result.failed.length > 0 ? 8000 : 5000,
       );
@@ -1602,7 +1648,9 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
 
   // The tab list is drawn over the browser, not in a modal, so a screen reader would still reach the address bar and
   // the pages behind it. Hiding them while it is open keeps focus inside the list.
-  const behindSwitcher = switcherOpen ? ({ accessibilityElementsHidden: true, importantForAccessibility: 'no-hide-descendants' } as const) : null;
+  const behindSwitcher = hiddenWhen(switcherOpen);
+  // These notices cover the whole page. The Files button is drawn over them, so it stays.
+  const pageCovered = !!data.crashed || (hasPage && (!!blockedPage || !!loadError));
 
   return (
     <SafeAreaView style={styles.root} edges={inTab ? ['top', 'left', 'right'] : ['top', 'left', 'right', 'bottom']}>
@@ -1757,26 +1805,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
               {hasBlockedRedirect ? <Text style={styles.redirectLabel}>{siteSheetCopy.redirectBlocked}</Text> : null}
             </Pressable>
           ) : null}
-          {/* Idle, the address is a plain label that can never take focus. AddressSwipe's tap calls startEditing; a screen
-              reader's double tap has no touch to hand it, so the activate action calls it too. The label carries the
-              address: TalkBack does not read a value on a button, so a bare "Address" label would hide it. box-none, not none: exploring by touch finds only what a
-              touch can reach. */}
-          <View pointerEvents="box-none" style={styles.addressInput}>
-            <Text
-              style={[styles.idleLabel, !idleText && styles.idlePlaceholder]}
-              numberOfLines={1}
-              accessible
-              accessibilityRole="button"
-              accessibilityLabel={idleText ? `Address, ${idleText}` : 'Address, search or type an address'}
-              accessibilityHint="Double tap to type an address"
-              accessibilityActions={[{ name: 'activate' }]}
-              onAccessibilityAction={(e) => {
-                if (e.nativeEvent.actionName === 'activate' && ready) startEditing();
-              }}
-            >
-              {idleText || 'Search or type an address'}
-            </Text>
-          </View>
+          <IdleAddress text={idleText} ready={ready} onEdit={startEditing} />
         </View>
         </AddressSwipe>
       )}
@@ -1800,6 +1829,9 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
         </View>
       ) : null}
       <View style={styles.body} {...behindSwitcher} onLayout={(e: LayoutChangeEvent) => (pageWidth.value = e.nativeEvent.layout.width)}>
+        {/* Everything the address suggestions cover, then the pages alone, which a notice can cover. */}
+        <View style={styles.layer} pointerEvents="box-none" collapsable={false} {...hiddenWhen(editing)}>
+        <View style={styles.layer} pointerEvents="box-none" collapsable={false} {...hiddenWhen(pageCovered)}>
         {tabsState && isOwner
           ? liveTabs(tabsState)
               .filter((t) => !isBlank(t))
@@ -1865,17 +1897,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
             />
           ) : null}
         </PageSlot>
-        {data.refused ? (
-          <View style={styles.floating}>
-            <Banner
-              tone="warning"
-              title={data.refused === 'ssl' ? banners.browser.sslRefused.title : banners.browser.localRefused.title}
-              body={data.refused === 'ssl' ? banners.browser.sslRefused.body : banners.browser.localRefused.body}
-              onDismiss={() => patch(activeId, (d) => void (d.refused = null))}
-              floating
-            />
-          </View>
-        ) : null}
+        </View>
         {blockedPage && hasPage ? (
           <BlockedPage
             url={blockedPage.url}
@@ -1926,6 +1948,19 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
             />
           </View>
         ) : null}
+        {/* After the Files button, which can sit in the same corner, so Dismiss is always on top. */}
+        {data.refused && !pageCovered ? (
+          <View style={styles.floating}>
+            <Banner
+              tone="warning"
+              title={data.refused === 'ssl' ? banners.browser.sslRefused.title : banners.browser.localRefused.title}
+              body={data.refused === 'ssl' ? banners.browser.sslRefused.body : banners.browser.localRefused.body}
+              onDismiss={() => patch(activeId, (d) => void (d.refused = null))}
+              floating
+            />
+          </View>
+        ) : null}
+        </View>
         {editing ? (
           <HistorySuggestions
             text={draft}
@@ -1965,8 +2000,8 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       {isOwner && activeSignInSite ? <SignInBar privateOn={prefs.privateBrowsing} busy={signInBusy} onDone={() => void finishSignIn(activeSignInSite)} /> : null}
       </View>
 
-      <FoundTray key={page?.documentId ?? activeId} visible={trayOpen} items={found} refused={data.refusedDevices} playingIds={playing} userAgent={page?.userAgent ?? ''} onRemove={removeOne} onClear={clearAll} onOpenTransfer={openTransfer} onScanAgain={scanAgain} onDownloadSelected={(items) => { setTrayOpen(false); setBatchItems(items); }} undo={undo} onUndo={undoDismiss} onClose={() => setTrayOpen(false)} onPick={pickFile} onPickStream={(item) => { setTrayOpen(false); pickTrayStream(item); }} />
-      <BatchSheet items={batchItems} page={page ? { url: page.url, title: page.title, userAgent: page.userAgent } : null} onClose={() => setBatchItems(null)} onStart={(items, queued, names) => void runBatchFor(items, queued, names)} />
+      <FoundTray key={page?.documentId ?? activeId} visible={trayOpen} items={found} refused={data.refusedDevices} playingIds={playing} userAgent={page?.userAgent ?? ''} onRemove={removeOne} onClear={clearAll} onOpenTransfer={openTransfer} onScanAgain={scanAgain} onDownloadSelected={(items) => { setTrayOpen(false); setRetryNames(undefined); setBatchItems(items); }} undo={undo} onUndo={undoDismiss} onClose={() => setTrayOpen(false)} onPick={pickFile} onPickStream={(item) => { setTrayOpen(false); pickTrayStream(item); }} />
+      <BatchSheet items={batchItems} page={page ? { url: page.url, title: page.title, userAgent: page.userAgent } : null} onClose={() => setBatchItems(null)} names={retryNames} onStart={(items, queued, names, to, accepted) => void runBatchFor(items, queued, names, to, [], accepted)} />
       <FoundDownloadSheet target={target} onClose={() => setTarget(null)} onStream={(t, kind, allowLan) => { setTarget(null); openStreamFor(t.url, kind, { pageUrl: t.pageUrl, pageTitle: t.pageTitle ?? '', referer: t.referer, noReferer: t.noReferer, userAgent: t.userAgent, allowLan }); }} onView={openTransfer} relink={relink.target} onRelinkDone={relink.end} />
 
       <StreamSheet
@@ -2273,8 +2308,6 @@ const makeStyles = (c: ThemeColors) =>
     editBar: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: spacing.xs, paddingRight: spacing.md, minHeight: 56 },
     clearButton: { width: touch.min, height: touch.min, marginRight: -spacing.md, alignItems: 'center', justifyContent: 'center' },
     input: { fontSize: type.size.md, paddingVertical: 0 },
-    idleLabel: { ...type.mono, flex: 1, minWidth: 0, color: c.text, fontSize: type.size.md, paddingVertical: 0 },
-    idlePlaceholder: { color: c.textFaint },
     tabButton: { width: touch.min, height: touch.min, alignItems: 'center', justifyContent: 'center' },
     tabBox: {
       paddingHorizontal: 6, // design-exception: count pill inside the 44 px tab glyph
@@ -2290,6 +2323,7 @@ const makeStyles = (c: ThemeColors) =>
     dialogBody: { ...type.body, color: c.textMuted },
     body: { flex: 1 },
     web: { flex: 1 },
+    layer: { ...StyleSheet.absoluteFill },
     floating: { position: 'absolute', left: spacing.md, right: spacing.md, top: spacing.md },
     // "Blocking is off for this visit": above the Files button, which sits at the bottom right.
     visitNote: { position: 'absolute', left: spacing.md, right: spacing.md, bottom: spacing.md + touch.min + spacing.sm },

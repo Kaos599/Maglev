@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { useMaglevEngine } from '../../context/EngineContext';
+import { useEngineActions, useEngineState, useTorrentIds } from '../../context/EngineContext';
 import { useSettings } from '../../context/SettingsContext';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
@@ -11,7 +11,7 @@ import { NewFeedSheet } from '../../components/feeds/NewFeedSheet';
 import { MobileDataSheet } from '../../components/search/MobileDataSheet';
 import { oneTapAddNote } from '../../utils/addChecks';
 import { SkeletonRows } from '../../components/search/SkeletonRows';
-import { NoticeBanner, addErrorNotice, useNotice } from '../../components/search/Notice';
+import { addErrorNotice, addErrorSnackbar } from '../../utils/addErrorNotice';
 import {
   Feed,
   FeedItem,
@@ -28,7 +28,7 @@ import {
   setFeedsNewCount,
 } from '../../utils/feeds';
 import { syncFeedAutomationToNative } from '../../utils/prefs/feedAutomation';
-import { banners, empty } from '../../constants/copy';
+import { banners, empty, notices } from '../../constants/copy';
 import { RefreshTrain, renderRefreshScroll } from '../../components/transfers/RefreshTrain';
 import { DEBRID_SERVICES, useDebridAccounts, usableServices } from '../../utils/debridAccounts';
 import { peerReadAllowed, unusableDefault } from '../../utils/debridAdd';
@@ -47,7 +47,8 @@ export default function FeedsScreen() {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const router = useRouter();
-  const { startTorrent, restartEngine, telemetry, onMeteredNetwork } = useMaglevEngine();
+  const { startTorrent, restartEngine, showNotice, dismissNotice } = useEngineActions();
+  const { onMeteredNetwork } = useEngineState();
   const { settings } = useSettings();
   // A one-tap add reaches peers at once. With a debrid default it goes through Add torrent, where the choice is made.
   const { accounts: debridAccounts, loaded: debridLoaded, failed: debridFailed, reload: reloadDebrid } = useDebridAccounts();
@@ -73,11 +74,16 @@ export default function FeedsScreen() {
   const [removing, setRemoving] = useState<Feed | null>(null);
   const [mobileAsk, setMobileAsk] = useState<{ item: FeedItem; note: string } | null>(null);
   const lastRefresh = useRef(0);
-  const { notice, show, dismiss } = useNotice();
 
   // Ids that were unseen when this visit began; keeps "new" stable while the screen is open.
   const seenRef = useRef(seen);
-  seenRef.current = seen;
+  // The one way to change them. The ref moves first: two feeds can answer before the screen renders again, and the
+  // second must build on the first one's list instead of writing over it.
+  const updateSeen = useCallback((next: Record<string, string[]>) => {
+    seenRef.current = next;
+    setSeen(next);
+    saveSeen(next);
+  }, []);
   const statesRef = useRef(states);
   statesRef.current = states;
 
@@ -90,9 +96,9 @@ export default function FeedsScreen() {
       setStates((p) => ({ ...p, [feed.id]: { status: 'ok', items } }));
       // First successful load of a feed seeds "seen" so a new feed does not report everything as new.
       if (!seenRef.current[feed.id]) {
-        const next = { ...seenRef.current, [feed.id]: items.map((i) => i.id) };
-        setSeen(next);
-        saveSeen(next);
+        const ids = items.map((i) => i.id);
+        saveFeedItemIds({ ...loadFeedItemIds(), [feed.id]: ids });
+        updateSeen({ ...seenRef.current, [feed.id]: ids });
       }
     } catch (e) {
       setStates((p) => ({
@@ -100,7 +106,7 @@ export default function FeedsScreen() {
         [feed.id]: { status: 'error', items: p[feed.id]?.items ?? [], error: e instanceof Error ? e.message : 'Could not load this feed.' },
       }));
     }
-  }, []);
+  }, [updateSeen]);
 
   const refreshAll = useCallback(
     async (list: Feed[]) => {
@@ -140,10 +146,8 @@ export default function FeedsScreen() {
       const list = next[feedId] ?? [];
       if (!list.includes(id)) next[feedId] = [...list, id];
     }
-    seenRef.current = next;
-    setSeen(next);
-    saveSeen(next);
-  }, []);
+    updateSeen(next);
+  }, [updateSeen]);
 
   const onRefresh = useCallback(async () => {
     lastRefresh.current = Date.now();
@@ -168,9 +172,9 @@ export default function FeedsScreen() {
         saveFeeds(nextFeeds);
         void syncFeedAutomationToNative();
         setStates((p) => ({ ...p, [feed.id]: { status: 'ok', items } }));
-        const nextSeen = { ...seenRef.current, [feed.id]: items.map((i) => i.id) };
-        setSeen(nextSeen);
-        saveSeen(nextSeen);
+        const ids = items.map((i) => i.id);
+        saveFeedItemIds({ ...loadFeedItemIds(), [feed.id]: ids });
+        updateSeen({ ...seenRef.current, [feed.id]: ids });
         setSelected(feed.id);
         setSheetOpen(false);
         return null;
@@ -178,7 +182,7 @@ export default function FeedsScreen() {
         return e instanceof Error ? e.message : 'Could not load this feed.';
       }
     },
-    [feeds],
+    [feeds, updateSeen],
   );
 
   const removeFeed = useCallback(
@@ -193,18 +197,15 @@ export default function FeedsScreen() {
       });
       const nextSeen = { ...seenRef.current };
       delete nextSeen[feed.id];
-      setSeen(nextSeen);
-      saveSeen(nextSeen);
+      updateSeen(nextSeen);
       setSelected(ALL);
       setRemoving(null);
     },
-    [feeds],
+    [feeds, updateSeen],
   );
 
   const feedById = useMemo(() => new Map(feeds.map((f) => [f.id, f])), [feeds]);
-  // Keyed by the ids, not the array: telemetry ticks every second, and a new Set would re-render every row.
-  const inListKey = useMemo(() => telemetry.torrents.map((t) => t.id.toLowerCase()).join(','), [telemetry.torrents]);
-  const inList = useMemo(() => new Set(inListKey ? inListKey.split(',') : []), [inListKey]);
+  const inList = useTorrentIds();
 
   const newCount = useMemo(() => {
     let n = 0;
@@ -264,20 +265,27 @@ export default function FeedsScreen() {
         await startTorrent(item.source);
         setSessionAdded((p) => new Set(p).add(key));
         markSeen([item]);
-        show({ tone: 'success', title: 'Added to Transfers', body: note ?? undefined, actionLabel: 'View', onAction: () => router.push('/' as never) });
+        showNotice({ message: [notices.browser.addedToTransfers, note].filter(Boolean).join(' '), added: true, actionLabel: 'View', onAction: () => router.push('/' as never) });
       } catch (e) {
+        let tapped = false;
         const { duplicate, notice: n } = addErrorNotice(e, () => {
+          // One tap, one restart: the notice goes at once, and comes back only if the downloader still won't start.
+          if (tapped) return;
+          tapped = true;
+          dismissNotice();
           void restartEngine().then((ok) => {
-            if (ok) void handleAdd(item, true);
+            if (ok) return void handleAdd(item, true);
+            tapped = false;
+            showNotice(...addErrorSnackbar(n));
           });
         });
         if (duplicate) setSessionAdded((p) => new Set(p).add(key));
-        show(n);
+        showNotice(...addErrorSnackbar(n));
       } finally {
         setBusyId(null);
       }
     },
-    [show, startTorrent, restartEngine, onMeteredNetwork, settings.network.wifiOnly, markSeen, router, peersFirst],
+    [showNotice, dismissNotice, startTorrent, restartEngine, onMeteredNetwork, settings.network.wifiOnly, markSeen, router, peersFirst],
   );
 
   const renderItem = useCallback(
@@ -339,7 +347,6 @@ export default function FeedsScreen() {
 
   const header = (
     <View>
-      {notice ? <NoticeBanner notice={notice} onDismiss={dismiss} /> : null}
       {errored.map((f) => (
         <View key={f.id} style={styles.errorWrap}>
           <Banner

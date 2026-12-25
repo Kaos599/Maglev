@@ -282,6 +282,32 @@ export function selectPreset(prefs: AssistantPrefs, presetId: PresetId): Assista
   return { ...prefs, presetId, baseUrl: p.baseUrl, model: p.defaultModel, modelName: null, keyRef: null };
 }
 
+/**
+ * What a restore does to the prefs on this phone. A key never travels in a backup, and the one saved here belongs to the
+ * provider and address it was saved for: it stays only when both are the same, or the next message would carry it to
+ * wherever the file points. A file that names no address for the same provider leaves this phone's in place.
+ */
+export function restoreAssistantPrefs(cur: AssistantPrefs, saved: unknown): { change: Partial<AssistantPrefs>; keyRemoved: boolean } {
+  const n = normalizeAssistantPrefs(saved);
+  const sameProvider = cur.presetId === n.presetId;
+  const baseUrl = sameProvider && !n.baseUrl ? cur.baseUrl : n.baseUrl;
+  const bare = (url: string) => url.replace(/\/+$/, '');
+  const keepKey = sameProvider && bare(baseUrl) === bare(cur.baseUrl);
+  return {
+    change: {
+      presetId: n.presetId,
+      baseUrl,
+      model: n.model,
+      modelName: n.modelName,
+      enabled: n.enabled,
+      warningAcceptedAt: n.warningAcceptedAt,
+      capabilitiesSeenAt: n.capabilitiesSeenAt,
+      keyRef: keepKey ? cur.keyRef : null,
+    },
+    keyRemoved: !keepKey && cur.keyRef !== null,
+  };
+}
+
 export function addTokensUsed(prefs: AssistantPrefs, usage: { input?: number; output?: number }): AssistantPrefs {
   return {
     ...prefs,
@@ -305,6 +331,12 @@ export interface SecretStore {
   remove(name: string): Promise<void>;
 }
 
+/** The provider, its address and its key, as they were saved together. */
+export interface AssistantPair {
+  prefs: AssistantPrefs;
+  key: string | null;
+}
+
 export interface AssistantPrefsStore {
   get(): AssistantPrefs;
   update(change: Partial<AssistantPrefs> | ((p: AssistantPrefs) => Partial<AssistantPrefs>)): AssistantPrefs;
@@ -324,7 +356,10 @@ export interface AssistantPrefsStore {
     settings?: { baseUrl: string; model: string; modelName?: string | null },
     stillWanted?: () => boolean,
   ): Promise<string | null>;
+  /** The stored key of `presetId`. Null while the prefs name no key: one left over was saved for an address no longer in use. */
   readKey(presetId: PresetId): Promise<string | null>;
+  /** The prefs and the key saved with them, for a request. Waits for a save or a removal, which change the two one after the other. */
+  readPair(): Promise<AssistantPair>;
   /** Removes every provider's key (`assistant.<preset>`) and clears keyRef. */
   removeKey(): Promise<void>;
 }
@@ -380,6 +415,15 @@ export function createAssistantPrefsStore(kv: KeyValueStore, secrets: SecretStor
     }
   }
 
+  async function readKey(presetId: PresetId): Promise<string | null> {
+    if (load().keyRef === null) return null;
+    try {
+      return await secrets.get(keyNameFor(presetId));
+    } catch {
+      return null;
+    }
+  }
+
   return {
     get: load,
     update(change) {
@@ -415,12 +459,16 @@ export function createAssistantPrefsStore(kv: KeyValueStore, secrets: SecretStor
         return name;
       });
     },
-    async readKey(presetId) {
-      try {
-        return await secrets.get(keyNameFor(presetId));
-      } catch {
-        return null;
-      }
+    readKey,
+    readPair() {
+      return exclusive(async () => {
+        const before = load();
+        const key = await readKey(before.presetId);
+        // A restore changes the prefs without waiting its turn: the key just read is not for the new address.
+        const prefs = load();
+        const same = prefs.keyRef === before.keyRef && prefs.presetId === before.presetId && prefs.baseUrl === before.baseUrl;
+        return { prefs, key: same ? key : null };
+      });
     },
     removeKey() {
       return exclusive(async () => {

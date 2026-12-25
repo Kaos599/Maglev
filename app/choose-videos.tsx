@@ -7,7 +7,7 @@ import { ThemeColors, radius, spacing, touch, type } from '../constants/theme';
 import { haptic } from '../constants/haptics';
 import { PLAYLIST_COPY as C, playlistCopy, linkBatchCopy as BC, signInCopy, videoReadErrorTitle } from '../constants/copy';
 import { ArrivalSlide, useArrival } from '../components/ui/ArrivalSlide';
-import { Button, EmptyBlock, ListRow, MorphButton, PressableScale, ProgressBar, Screen, Sheet, TextField, Toggle, useMorphSettle } from '../components/ui';
+import { Button, EmptyBlock, ListRow, MorphButton, PressableScale, ProgressBar, Screen, Sheet, TextField, Toggle, useMorphSettle, useNarrowText } from '../components/ui';
 import { SignInErrorBlock } from '../components/videoSites/SignInBlock';
 import { isSignInCode } from '../utils/signIn';
 import { ChipGroup } from '../components/settings/SettingsParts';
@@ -396,7 +396,7 @@ function PickerView({ url, onClose }: { url: string; onClose: () => void }) {
           return (
             <ArrivalSlide index={arriving ? index : undefined}>
             <View style={styles.row}>
-              <Checkbox checked={on} disabled={item.unavailable} onChange={(next) => toggle(item, next)} accessibilityLabel={`${index + 1}. ${item.title}`} />
+              <Checkbox checked={on} disabled={item.unavailable} onChange={(next) => toggle(item, next)} accessibilityLabel={[`${index + 1}. ${item.title}`, item.unavailable ? C.unavailable : dur].filter(Boolean).join(', ')} />
               <PressableScale
                 style={styles.rowPress}
                 onPress={() => toggle(item, !on)}
@@ -472,6 +472,7 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState(false);
   const reload = useRef<() => void>(() => {});
+  const narrow = useNarrowText();
 
   // A batch is also live while it waits for Wi-Fi and while it removes what Undo took back.
   const running = queue?.state === 'running' || queue?.state === 'waitingNetwork' || queue?.state === 'undoing';
@@ -668,8 +669,8 @@ function QueueView({ id, onClose }: { id: string; onClose: () => void }) {
           // One failed video can run again by itself once the list has ended.
           const canRetryOne = !reopen && !isBatch && settled && queue.state === 'done' && (failed || item.result === 'timeout') && !blocksRetry(item.code);
           return (
-            <View style={[styles.resultRow, canRetryOne && styles.resultRowInline]}>
-              <View style={styles.resultText}>
+            <View style={[styles.resultRow, canRetryOne && !narrow && styles.resultRowInline]}>
+              <View style={narrow ? undefined : styles.resultText}>
               <Text style={styles.rowTitle} numberOfLines={2}>{`${index + 1}. ${item.title}`}</Text>
               <Text style={[styles.rowMeta, failed && styles.failed]}>{isBatch && failed ? batchFailureLabel(item.code) ?? entryResultLabel(item, BC.results, BC.failedByKind) : entryResultLabel(item, isBatch ? BC.results : C.results)}</Text>
               </View>
@@ -718,13 +719,14 @@ const makeStyles = (c: ThemeColors) =>
       marginHorizontal: spacing.lg,
       marginBottom: spacing.sm,
       padding: spacing.md,
+      gap: spacing.md,
       backgroundColor: c.surface,
       borderWidth: 1,
       borderColor: c.border,
       borderRadius: radius.md,
     },
-    // A failed video's Try again sits beside its title and result.
-    resultRowInline: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+    // A failed video's Try again sits beside its title and result; under them with large text on a narrow phone.
+    resultRowInline: { flexDirection: 'row', alignItems: 'center' },
     resultText: { flex: 1 },
     moreWrap: { padding: spacing.lg, gap: spacing.sm },
     bottom: { padding: spacing.lg, gap: spacing.sm, borderTopWidth: 1, borderTopColor: c.border },

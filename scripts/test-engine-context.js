@@ -45,6 +45,24 @@ for (const h of ['useMaglevEngine', 'useEngineActions', 'useEngineStatus', 'useE
   check(`${h} exported`, new RegExp(`export function ${h}\\b`).test(ctx));
 }
 
+// ---- screens that need one fact about the rows do not redraw on every tick
+const search = read('app/(tabs)/search.tsx');
+const feeds = read('app/(tabs)/feeds.tsx');
+for (const [name, src] of [['Search', search], ['Feeds', feeds]]) {
+  check(`${name} does not read the live rows itself`, !/useMaglevEngine|useEngineTelemetry\b/.test(src));
+  check(`${name} marks added rows from the torrent ids`, /const inList = useTorrentIds\(\)/.test(src));
+}
+check('Search asks the network rule as one yes or no', /useEngineFact\(\s*useCallback\([\s\S]{0,120}prefetchAllowed\(/.test(search));
+// A hidden Feeds tab is unsubscribed (React Activity) and React does not compare again when it subscribes on return.
+check('a returning subscriber is told to look at once', /listeners\.add\(fn\);\s*(?:\/\/[^\n]*\s*)*fn\(\);/.test(ctx));
+check('the fact store follows the same value the context gives', /telemetryStore\.publish\(telemetryValue\), \[telemetryValue\]/.test(ctx));
+
+// ---- a caller that is not showing the rows is not redrawn by them
+const whileHook = /export function useEngineTelemetryWhile\(active: boolean\)[\s\S]*?\n\}/.exec(ctx)?.[0] ?? '';
+check('rows are read from the context only while asked for', /if \(active \|\| !held\.current\) held\.current = use\(EngineTelemetryContext\)/.test(whileHook) && !/useContext|useRequired/.test(whileHook));
+const transfers = read('app/(tabs)/index.tsx');
+check('Transfers behind another tab or screen does not redraw on a tick', /useEngineTelemetryWhile\(focused\)/.test(transfers) && !/useEngineTelemetry\(\)|useMaglevEngine/.test(transfers));
+
 // ---- actions context holds only stable functions: no state in its useMemo deps
 const am = /const actions\s*=\s*useMemo(?:<[^>]*>)?\(\s*\(\)\s*=>\s*\(\{[\s\S]*?\}\),\s*\[([\s\S]*?)\]\s*\)/.exec(ctx);
 check('actions value is a useMemo', !!am);

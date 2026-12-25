@@ -147,9 +147,23 @@ export function isSecretField(name: string, value: unknown): boolean {
   return isSecretName(name) && typeof value !== 'boolean' && typeof value !== 'number' && value != null;
 }
 
+const URL_PARTS = /^([a-z][a-z0-9+.-]*:\/\/)([^/?#]*)([^?#]*)(\?[^#]*)?(#.*)?$/i;
+/** Everyday words that only happen to end in "key". */
+const NOT_A_KEY = /(^|[-_])(monkey|donkey|turkey|hockey|jockey|whiske?y)$/i;
+const isSecretPair = (pair: string): boolean => {
+  const name = decodeSafe(pair.split('=')[0]);
+  return SECRET_PARAM.test(name) && !NOT_A_KEY.test(name);
+};
+
+/** True for a URL that carries something scrubUrl removes. */
+export function hasUrlSecret(url: unknown): boolean {
+  const m = typeof url === 'string' ? URL_PARTS.exec(url.trim()) : null;
+  return !!m && (m[2].includes('@') || (m[4] ?? '').slice(1).split('&').some(isSecretPair));
+}
+
 /** Removes a user name, a password and secret-looking query parameters from a URL. Not a URL: returned as is. */
 export function scrubUrl(url: string): string {
-  const m = /^([a-z][a-z0-9+.-]*:\/\/)([^/?#]*)([^?#]*)(\?[^#]*)?(#.*)?$/i.exec(url.trim());
+  const m = URL_PARTS.exec(url.trim());
   if (!m) return url;
   const host = m[2].includes('@') ? m[2].slice(m[2].lastIndexOf('@') + 1) : m[2];
   let query = '';
@@ -157,7 +171,7 @@ export function scrubUrl(url: string): string {
     const kept = m[4]
       .slice(1)
       .split('&')
-      .filter((pair) => pair && !SECRET_PARAM.test(decodeSafe(pair.split('=')[0])));
+      .filter((pair) => pair && !isSecretPair(pair));
     query = kept.length ? `?${kept.join('&')}` : '';
   }
   return `${m[1]}${host}${m[3]}${query}${m[5] ?? ''}`;
@@ -189,6 +203,16 @@ export function scrubSecrets<T>(value: T, key = ''): T {
   return value;
 }
 
+/**
+ * One pref without its secrets. A feed whose link lost its private key is marked `needsLink`, so a restore can say that
+ * the link is needed again.
+ */
+export function scrubPref(key: PrefKey, value: unknown): unknown {
+  const clean = scrubSecrets(value);
+  if (key !== PREF_KEYS.feeds || !Array.isArray(value)) return clean;
+  return (clean as unknown[]).map((f, i) => (isPlainObject(f) && hasUrlSecret(value[i].url) ? { ...f, needsLink: true } : f));
+}
+
 // ---- Device-bound settings -----------------------------------------------------------------
 
 /**
@@ -212,6 +236,14 @@ export function stripDeviceBound(settings: MaglevSettings): MaglevSettings {
   return s;
 }
 
+/** True when this phone has a proxy login and the backup names another proxy: the login must not be sent there. */
+export function proxyLoginMoves(imported: MaglevSettings, current: MaglevSettings): boolean {
+  const from = current.network.proxy;
+  const to = imported.network.proxy;
+  if (!from?.username && !from?.password) return false;
+  return from.host.trim().toLowerCase() !== to.host.trim().toLowerCase() || from.port !== to.port;
+}
+
 /** The imported settings with the current phone's device-bound values put back. */
 export function mergeDeviceBound(imported: MaglevSettings, current: MaglevSettings): MaglevSettings {
   const out = JSON.parse(JSON.stringify(imported)) as MaglevSettings;
@@ -228,8 +260,11 @@ export function mergeDeviceBound(imported: MaglevSettings, current: MaglevSettin
   }
   const proxy = o.network.proxy as Record<string, unknown>;
   const curProxy = (c.network.proxy ?? {}) as Record<string, unknown>;
+  const loginMoves = proxyLoginMoves(imported, current);
   for (const k of ['username', 'password']) {
-    if (curProxy[k] === undefined) delete proxy[k];
+    // Emptied, not left out: the settings store keeps the old value of a field that is missing.
+    if (loginMoves) proxy[k] = '';
+    else if (curProxy[k] === undefined) delete proxy[k];
     else proxy[k] = curProxy[k];
   }
   for (const k of ['isCharging', 'batteryPercentage']) o.power[k] = c.power[k];

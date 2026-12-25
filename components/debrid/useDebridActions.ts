@@ -66,7 +66,13 @@ export function useDebridActions(): DebridActions {
   const openFiles = useCallback(
     async (row: DebridRow, share: boolean) => {
       const done = row.children.filter((d) => d.state === 'finished' && !d.fileMissing);
-      if (done.length === 0) return false;
+      if (done.length === 0) {
+        // The files were deleted outside Maglev: a file's own page says so and offers Download again.
+        const gone = row.children.find((d) => d.state === 'finished' && d.fileMissing);
+        if (!gone) return false;
+        router.push({ pathname: '/download/[id]', params: { id: gone.id } });
+        return true;
+      }
       // One file opens or shares itself; several open their folder.
       if (done.length === 1 && !share) {
         const id = done[0].id;
@@ -78,7 +84,7 @@ export function useDebridActions(): DebridActions {
       }
       return res.ok;
     },
-    [showNotice],
+    [showNotice, router],
   );
 
   const run = useCallback(

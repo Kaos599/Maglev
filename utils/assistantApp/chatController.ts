@@ -369,7 +369,7 @@ export function createChatController(deps: ChatDeps): ChatController {
       retry: retryLast,
       askAbout,
       answer,
-      sourceFor: (handle) => runner.sourceFor(handle),
+      sourceFor,
     };
   }
 
@@ -1014,6 +1014,11 @@ export function createChatController(deps: ChatDeps): ChatController {
     const p = getPrefs();
     dispatch({ type: 'Retry', enabled: p.enabled, warningAccepted: p.warningAcceptedAt !== null, hasKey: hasKey() });
   }
+  /** One function for the life of the chat, like the others here: a handler made per snapshot would redraw every card. */
+  function sourceFor(handle: string): string | undefined {
+    return runner.sourceFor(handle);
+  }
+
   /** The model is asked about the handle. The bubble shows the result's title, never "r3". */
   function askAbout(handle: string): void {
     if (!HANDLE_RE.test(handle)) return;

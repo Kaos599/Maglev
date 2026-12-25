@@ -79,6 +79,15 @@ async function main() {
   check('garbage falls back', r({ screen: 'nope' }).pathname === '/');
   check('question label', v.questionLabel('Which?', 'A') === 'Which? You chose A.' && v.questionLabel('Which?').includes('Choose one'));
 
+  // Text streams in every 50 ms. The rows above it are memoized, which only helps while their props stay the same.
+  const view = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'components', 'assistant', 'AssistantChatView.tsx'), 'utf8');
+  const row = /const renderItem = useCallback\([\s\S]*?\n  \);/.exec(view)?.[0] ?? '';
+  check('chat rows do not depend on the whole chat', row !== '' && !/\bchat\b/.test(row));
+  check('cards and questions get handlers that stay the same', /onConfirm=\{confirm\}/.test(row) && /onDismiss=\{dismiss\}/.test(row) && /onAskAbout=\{askAbout\}/.test(row) && /onChooseFiles=\{chooseFiles\}/.test(row) && /onAnswer=\{answer\}/.test(row));
+  const chatHook = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'utils', 'assistantApp', 'useAssistantChat.ts'), 'utf8');
+  check('the chat follows which downloads exist, not every tick of their speed', /useEngineFact\(transferIds\)/.test(chatHook) && !/useMaglevEngine/.test(chatHook));
+  check('a new card is checked against the list at once', /\[liveIds, chat\.items, controller, runner\]/.test(chatHook));
+
   if (failed) {
     console.error(`\n${failed} check(s) failed`);
     process.exit(1);
