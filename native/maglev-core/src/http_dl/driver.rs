@@ -752,9 +752,9 @@ fn lost_query(r: &DlRecord) -> bool {
     r.link_cut && r.needs_login && safe_url(&r.url) == r.url
 }
 
-/// Can another file be told from the one of this download, before a byte of it is written? Its ETag or date is compared with
-/// the link's. Without one the size is, and a resume compares slices of the bytes on disk (`recheck_bare`), which needs a
-/// server that sends them. The size alone proves nothing.
+/// Can another file be told from the one of this download, before the link to it is taken? Its ETag or date is compared with
+/// the link's. Without one the size is, and slices of the bytes on disk are (`bytes_prove`), which needs a server that sends
+/// them. The size alone proves nothing.
 fn knows_file(r: &DlRecord) -> bool {
     r.validator.is_some() || (r.held > 0 && r.resumable && r.size.is_some())
 }
@@ -1476,6 +1476,33 @@ enum Recheck {
     Page,
 }
 
+/// Do these slices of `url` equal the bytes on disk, in a file of the saved size? `Err`: the link gave no slice to compare.
+async fn slices_equal(
+    client: &Client,
+    url: &str,
+    auth: Option<&(String, String)>,
+    hdrs: &LinkHeaders,
+    part: &Path,
+    total: Option<u64>,
+    slices: &[(u64, u64)],
+) -> Result<bool, SliceErr> {
+    for &(off, len) in slices {
+        let (remote, got_total) = match fetch_slice_checked(client, url, auth, hdrs, off, len).await {
+            Ok(got) => got,
+            Err(SliceErr::Wrong) => return Ok(false),
+            Err(e) => return Err(e),
+        };
+        if total.is_none() || got_total != total {
+            return Ok(false);
+        }
+        match tokio::task::block_in_place(|| read_local(part, off, len)) {
+            Ok(local) if local == remote => {}
+            _ => return Ok(false),
+        }
+    }
+    Ok(true)
+}
+
 impl Downloads {
     /// A record with no ETag or date can't ask "still the same file?" with `If-Range`, so before every resume or
     /// reconnect the link is asked itself: up to six 64 KiB slices spread over the bytes on disk (`ranges`, see
@@ -1502,33 +1529,48 @@ impl Downloads {
             return Recheck::Same;
         };
         let slices = overlap_slices(ranges);
-        let all = async {
-            for &(off, len) in &slices {
-                match fetch_slice_checked(client, &url, auth.as_ref(), &hdrs, off, len).await {
-                    Err(SliceErr::Net) => return Recheck::Unreachable,
-                    Err(SliceErr::Status(s)) => {
-                        return match (strict, s) {
-                            (false, _) => Recheck::Same,
-                            (true, 401 | 403 | 404 | 410) => Recheck::Refused(s),
-                            (true, _) => Recheck::Unreachable,
-                        };
-                    }
-                    Err(SliceErr::Wrong) => return Recheck::Differs,
-                    Err(SliceErr::Page) => return Recheck::Page,
-                    Ok((remote, got_total)) => {
-                        if total.is_none() || got_total != total {
-                            return Recheck::Differs;
-                        }
-                        match tokio::task::block_in_place(|| read_local(&part, off, len)) {
-                            Ok(local) if local == remote => {}
-                            _ => return Recheck::Differs,
-                        }
-                    }
-                }
-            }
-            Recheck::Same
+        let look = slices_equal(client, &url, auth.as_ref(), &hdrs, &part, total, &slices);
+        match tokio::time::timeout(OVERLAP_TIMEOUT, look).await.unwrap_or(Err(SliceErr::Net)) {
+            Ok(true) => Recheck::Same,
+            Ok(false) | Err(SliceErr::Wrong) => Recheck::Differs,
+            Err(SliceErr::Net) => Recheck::Unreachable,
+            Err(SliceErr::Page) => Recheck::Page,
+            Err(SliceErr::Status(s)) => match (strict, s) {
+                (false, _) => Recheck::Same,
+                (true, 401 | 403 | 404 | 410) => Recheck::Refused(s),
+                (true, _) => Recheck::Unreachable,
+            },
+        }
+    }
+
+    /// May the download take the link it has, or one you give it now, by the bytes on disk? Only asked of a link that may lead
+    /// to another file (`link_unproven`) when no ETag or date can tell; any other is `true` with nothing sent. The bytes are
+    /// compared before the link is taken, because later a server that sends the file whole would start the download over with
+    /// whatever it has. Without bytes, or from such a server, nothing shows whose the file is: `false`, as for another file.
+    async fn bytes_prove(
+        &self,
+        id: &str,
+        client: &Client,
+        url: &str,
+        auth: Option<&(String, String)>,
+        hdrs: &LinkHeaders,
+        info: &ProbeInfo,
+    ) -> Result<bool, ProbeFail> {
+        let wanted = self.update(id, |r, l| {
+            (r.link_unproven && r.validator.is_none()).then(|| OverlapPlan::for_link(r, l, info, true))
+        });
+        let plan = match wanted.flatten() {
+            None => return Ok(true),
+            Some(None) => return Ok(false),
+            Some(Some(plan)) => plan,
         };
-        tokio::time::timeout(OVERLAP_TIMEOUT, all).await.unwrap_or(Recheck::Unreachable)
+        let look = slices_equal(client, url, auth, hdrs, &plan.part, plan.size, &plan.slices);
+        match tokio::time::timeout(OVERLAP_TIMEOUT, look).await.unwrap_or(Err(SliceErr::Net)) {
+            Ok(same) => Ok(same),
+            Err(SliceErr::Status(200)) => Ok(false),
+            Err(SliceErr::Status(s @ (408 | 429 | 500..=599))) => Err(ProbeFail::Status(s, None)),
+            Err(_) => Err(ProbeFail::Net),
+        }
     }
 }
 
