@@ -3657,6 +3657,8 @@ object EngineHost {
     private val movingOn = java.util.concurrent.atomic.AtomicBoolean(false)
     /** When a torrent is looked at again, in [SystemClock.elapsedRealtime]. */
     private val moveOnWait = ConcurrentHashMap<String, Long>()
+    /** No torrent is looked at before this: the storage rests between two long reads. */
+    @Volatile private var moveOnRest = 0L
     private const val MOVE_ON_AGAIN_MS = 60_000L
     private const val MOVE_ON_REFUSED_MS = 600_000L
 
@@ -3666,12 +3668,15 @@ object EngineHost {
      */
     private fun moveOnStaged(torrents: List<Map<String, Any?>>, copyPoll: Any) {
         val c = ctx ?: return
-        if (movingOn.get()) return
+        if (movingOn.get() || moveOnRest > SystemClock.elapsedRealtime()) return
+        val held = pausedByAll()
         for (t in torrents) {
             if (!isFinished(t) || t["error"] is Map<*, *> || !(t["health"] as? String).isNullOrEmpty()) continue
             // A torrent stopped at its seed limit is freed by [freeStagedAtSeedLimit], and moving it would let it share again.
             if ((t["paused_by"] as? String ?: "user") != "user" || t["state"] == "MOVING") continue
             val id = t["id"] as? String ?: continue
+            // Pause all means no work now. A torrent paused on its own still gets its space back.
+            if (DownloadNoticeModel.keyOfTorrent(id) in held) continue
             val folder = t["output_folder"] as? String ?: continue
             if (!StorageManager.isStagingPath(c, folder) || (moveOnWait[id] ?: 0L) > SystemClock.elapsedRealtime()) continue
             val tree = StorageManager.deliveryTree(c, id, folder) ?: continue
@@ -3682,6 +3687,7 @@ object EngineHost {
                 try {
                     moveOn(c, id, folder, tree)
                 } finally {
+                    moveOnRest = SystemClock.elapsedRealtime() + MOVE_ON_AGAIN_MS
                     movingOn.set(false)
                 }
             }
