@@ -2,7 +2,8 @@
 //!
 //! The client's own policy never follows a redirect (`driver::build_client`): it refuses a hop onto the local network
 //! and otherwise hands the 3xx answer back. `send_following` follows it here, so each hop carries the `Cookie` picked
-//! for that hop's own host and the old host's cookie, and its sign-in details, never go along. `User-Agent`,
+//! for that hop's own host and the old host's cookie, and its sign-in details, never go along. Another scheme on the
+//! same host and port counts as another place too. `User-Agent`,
 //! `Referer` and `Range` stay as they were. `Origin` stays only while the hop keeps the same origin (scheme, host
 //! and port): a browser's own media or file request carries no `Origin`, and a server behind a redirect to another
 //! host may refuse a request that has one, so it never goes to a new origin. At most `MAX_HOPS` hops, and https to
@@ -112,18 +113,22 @@ fn is_redirect(status: StatusCode) -> bool {
 }
 
 /// The headers of the next hop: everything the last request had, except that the old host's cookie never goes along
-/// (the new host's own cookie is picked), sign-in details stay on the host they were given for, and `Origin` stays
-/// on the origin it was sent to (same scheme, host and port).
+/// (the new host's own cookie is picked, and none on a hop from https to http), and sign-in details and `Origin` stay
+/// on the origin they were sent to (same scheme, host and port).
 pub fn hop_headers(prev: &HeaderMap, from: &Url, to: &Url, picker: &CookiePicker) -> HeaderMap {
     let mut h = prev.clone();
     h.remove(COOKIE);
-    let same_origin = from.host_str() == to.host_str() && from.port_or_known_default() == to.port_or_known_default();
+    let same_origin = from.scheme() == to.scheme()
+        && from.host_str() == to.host_str()
+        && from.port_or_known_default() == to.port_or_known_default();
     if !same_origin {
         h.remove(AUTHORIZATION);
         h.remove(PROXY_AUTHORIZATION);
-    }
-    if !(same_origin && from.scheme() == to.scheme()) {
         h.remove(ORIGIN);
+    }
+    // `next_request` refuses this hop, but what it would carry must not depend on that.
+    if from.scheme() == "https" && to.scheme() != "https" {
+        return h;
     }
     if let Some(c) = picker.for_host(&to.host_str().unwrap_or("").to_ascii_lowercase()) {
         h.insert(COOKIE, c);
@@ -362,6 +367,26 @@ mod tests {
         assert_eq!(next.url().as_str(), "https://page.test/other");
         assert!(next.headers().get(AUTHORIZATION).is_some());
         assert_eq!(cookie(&next).as_deref(), Some("sid=1"));
+    }
+
+    #[test]
+    fn a_hop_to_another_scheme_on_the_same_port_drops_the_sign_in() {
+        let to = |from: &str, to: &str| {
+            let first = get(from);
+            hop_headers(first.headers(), first.url(), &Url::parse(to).unwrap(), &picker())
+        };
+        // Host and port are the same, only the encryption is gone: neither the sign-in nor any cookie may be readable on
+        // the way.
+        let down = to("https://page.test:8443/v/1", "http://page.test:8443/v/1");
+        assert!(down.get(AUTHORIZATION).is_none());
+        assert!(down.get(COOKIE).is_none());
+        assert!(down.get(ORIGIN).is_none());
+        // The other way is a new origin as well: the sign-in goes, the host's own cookie is safe over https.
+        let up = to("http://page.test:8443/v/1", "https://page.test:8443/v/1");
+        assert!(up.get(AUTHORIZATION).is_none());
+        assert_eq!(up.get(COOKIE).unwrap(), "sid=1");
+        // The same origin, its port written out or not, keeps it.
+        assert!(to("https://page.test/v/1", "https://page.test:443/x").get(AUTHORIZATION).is_some());
     }
 
     #[test]
