@@ -636,6 +636,19 @@ async function main() {
     check('blocking: flipping a switch back is compared with the state before the first flip', ref.current?.host === 'a.test' && ref.current.cookies === false);
     flip('t', 'b.test', true);
     check('blocking: a switch flipped on the page that came after is noted for that page, so it reloads', ref.current?.host === 'b.test' && ref.current.cookies === true);
+    // The page can also come back: it was loaded with the flipped switch then, so the state before the flip is no measure.
+    const moved = (/useEffect\((\(\) => \{\n    const noted = reloadAfterSiteSwitch\.current;[\s\S]*?\n  \}), \[activeId, pageHost\]\);/.exec(read('app/browser.tsx')) || [])[1] || '() => {}';
+    const show = (activeId, pageHost) => new Function('reloadAfterSiteSwitch', 'activeId', 'pageHost', `(${moved})()`)(ref, activeId, pageHost);
+    ref.current = null;
+    flip('t', 'a.test', false);
+    show('t', 'a.test');
+    const stays = ref.current?.host === 'a.test';
+    show('u', 'c.test');
+    const otherTab = ref.current?.host === 'a.test';
+    show('t', 'b.test');
+    show('t', 'a.test');
+    flip('t', 'a.test', true);
+    check('blocking: a page that left the site and came back is compared with what it was loaded with', stays && otherTab && ref.current?.host === 'a.test' && ref.current.cookies === true);
   }
 
   console.log('uBlock Origin catalog');
