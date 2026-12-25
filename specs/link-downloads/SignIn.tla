@@ -11,7 +11,8 @@
    to answer, the person can edit or delete the saved one, the download can be
    paused or removed, its link can run out, and Android can close Maglev. The person
    can also give the download a link again: its own, another one, or its own without
-   the secret (PasteAgain, PasteOther, PasteCut).
+   the secret (PasteAgain, PasteOther, PasteCut). A site can also refuse a link with a 401 that asks for no name and
+   password: that is only its no to the link.
 
    A server may send the download on to another address (Fetch with elsewhere).
    Several connections of one download ask the site at the same time. *)
@@ -23,13 +24,14 @@ CONSTANTS
           \* "readsAtTap", "followsMoves", "keptInRecord", "answersItself", "bindsLate",
           \* "yesIsProof", "blamesPassword", "answersCheck", "keepsSaying", "marksAll", "forgetsBusy",
           \* "checkEndsRun", "pasteForgets", "restartForgets", "lossForgets", "cutForgets", "asksCut", "takesOther",
-          \* "takesCut", "keepsOld"
+          \* "takesCut", "keepsOld", "takesRefused", "bytesForget", "sizeIsProof", "trustsFresh"
 
 VARIABLES
   dl,       \* the download: "waiting" (for a sign-in: the site asked with a 401), "check" (for you, on the site's page; also after a
             \* plain refusal, which may be a check that Maglev doesn't know, and after a web page in place of the file),
             \* "unsure" (it says that it wants a sign-in, but no 401 says so: a restart lost what its link needs, or a link with
-            \* a user name of its own was refused), "running", "paused", "done", "removed"
+            \* a user name of its own was refused), "running", "paused", "done", "removed",
+            \* "changed" (it ended because the link leads to another file; its bytes are untouched)
   ui,       \* the tap: "none", "opening" (the saved password is being opened, maybe behind the prompt), "sending"
   early,    \* what was read from the store at the tap ("readsAtTap" only)
   opened,   \* the password that was opened, until the site has answered
@@ -38,7 +40,8 @@ VARIABLES
   saved,    \* the saved password: "old", "new" (edited), "gone" (deleted)
   site,     \* the password the site takes
   asks,     \* who asks for this file: "here" (the address and area it is saved for), "other", "nobody", "check" (a check
-            \* that a person is there, also one that names the area of the sign-in), "busy" (the site answers nobody)
+            \* that a person is there, also one that names the area of the sign-in), "busy" (the site answers nobody), "token" (a
+            \* 401 without a prompt: how a site says that the token in a link is wrong or ran out)
   session,  \* the five minutes after an unlock are running
   unlocked, \* the person proved that it is them since Maglev was started
   taps,     \* how often the person tapped a name
@@ -59,24 +62,26 @@ VARIABLES
   cut,      \* the link this download has now lost its secret to a restart
   barred,   \* a download lost its sign-in to a check or a restart, though it waited for it or ran with a password, or didn't take
             \* it back when its own link, given again, met the sign-in
-  known,    \* the download knows its file's ETag or date, so the file that a link leads to can be told from it
+  known,    \* what tells the file that a link leads to from the download's own: "tag" (its ETag or date), "bytes" (none of these,
+            \* but bytes on disk that the server can go on from, and the size of the whole file), "no"
   link,     \* the link this download has: "own", "old" (its own, but the token in it ran out), "other" (one you gave that leads
             \* to another file)
   moved,    \* the download took another link while a password was on its way to the site
-  behind    \* you gave a download that waits for its sign-in its own link with a fresh token, and it kept the one it had
+  behind,   \* you gave a download that waits for its sign-in its own link with a fresh token, and it kept the one it had
+  fooled    \* a link that the site refused without a prompt was taken, as if it had worked
 
-given == <<known, link, moved, behind>>
+given == <<known, link, moved, behind, fooled>>
 met == <<alone, hurried, toCheck, unsaid, way, loses, cut, barred, given>>
 vars == <<dl, ui, early, opened, held, disk, saved, site, asks, session, unlocked, taps, wrong, away, stale, guessed, blamed, met>>
 
 Passwords == {"none", "old", "new"}
 MaxTaps == 3
-Askers == {"here", "other", "nobody", "check", "busy"}
+Askers == {"here", "other", "nobody", "check", "busy", "token"}
 (* A cut link gets no session either: it is no longer the link the site knows. *)
 Opens == way = "page" /\ ~cut
 
 TypeOK ==
-  /\ dl \in {"waiting", "check", "unsure", "running", "paused", "done", "removed"}
+  /\ dl \in {"waiting", "check", "unsure", "running", "paused", "done", "removed", "changed"}
   /\ ui \in {"none", "opening", "sending"}
   /\ early \in Passwords /\ opened \in Passwords /\ held \in Passwords /\ disk \in Passwords
   /\ saved \in {"old", "new", "gone"}
@@ -89,7 +94,8 @@ TypeOK ==
   /\ alone \in BOOLEAN /\ hurried \in BOOLEAN /\ toCheck \in BOOLEAN /\ unsaid \in BOOLEAN
   /\ way \in {"page", "tab", "name"} /\ loses \in {"nothing", "session", "link"}
   /\ cut \in BOOLEAN /\ barred \in BOOLEAN
-  /\ known \in BOOLEAN /\ link \in {"own", "old", "other"} /\ moved \in BOOLEAN /\ behind \in BOOLEAN
+  /\ known \in {"no", "bytes", "tag"} /\ link \in {"own", "old", "other"} /\ moved \in BOOLEAN /\ behind \in BOOLEAN
+  /\ fooled \in BOOLEAN
 
 (* An unlock for filling in a page may have started the five minutes already. *)
 Init ==
@@ -103,8 +109,8 @@ Init ==
   /\ way \in {"page", "tab", "name"} /\ loses \in {"nothing", "session", "link"}
   /\ (way = "name" => loses # "nothing")
   /\ cut = FALSE /\ barred = FALSE
-  /\ known \in BOOLEAN /\ (known => loses = "link") \* it matters for no other link
-  /\ link = "own" /\ moved = FALSE /\ behind = FALSE
+  /\ known \in {"no", "bytes", "tag"} /\ (known # "no" => loses = "link") \* it matters for no other link
+  /\ link = "own" /\ moved = FALSE /\ behind = FALSE /\ fooled = FALSE
 
 (* A busy site is asked nothing before its time is over, also when the person taps. *)
 MayAsk == ~alone \/ DESIGN = "forgetsBusy"
@@ -168,9 +174,17 @@ SessionEnds ==
    that asks nobody any more gives the file without a look at the password. A link that ran out gets no file. The answer is
    given to the download only while that one still waits with the link that was asked, and only when the file is its own as
    far as Maglev can tell. A link to another file changes nothing then: the download waits on with its bytes, and you can
-   give it the right one. *)
-Answer ==
-  LET fits == ~moved /\ (link = "own" \/ (link = "other" /\ ~known))
+   give it the right one. That goes for every link you gave, also for one that differs only in what looks like a fresh token.
+   Without an ETag or a date the size is compared first, and then the bytes on disk, before one is written. When only those
+   bytes show another file, the download ends and says so, with its bytes as they were. *)
+Answer(sameSize) ==
+  LET shows == asks = "nobody" \/ (asks = "here" /\ opened = site)
+      fits == /\ ~moved
+              /\ \/ link = "own"
+                 \/ link = "other" /\ (known = "no" \/ (DESIGN = "sizeIsProof" /\ known = "bytes" /\ sameSize))
+      ends == /\ ~moved /\ shows /\ link = "other" /\ ~fits
+              /\ \/ known = "bytes" /\ sameSize
+                 \/ known = "tag" /\ DESIGN = "trustsFresh"
       took == asks = "here" /\ opened = site /\ fits
       refused == asks = "here" /\ opened # site
       goesOn == took \/ (asks = "nobody" /\ fits)
@@ -187,10 +201,12 @@ Answer ==
           /\ UNCHANGED <<alone, hurried, unsaid, barred>>
      ELSE IF moved
      THEN UNCHANGED <<dl, held, way, alone, hurried, unsaid, barred>>
+     ELSE IF ends /\ dl = "waiting"
+     THEN dl' = "changed" /\ UNCHANGED <<held, way, alone, hurried, unsaid, barred>>
      ELSE Learns /\ way' = way /\ held' = IF goesOn /\ DESIGN = "bindsLate" THEN opened ELSE held
   /\ toCheck' = (toCheck \/ (asks = "check" /\ DESIGN = "answersCheck"))
   /\ moved' = FALSE
-  /\ UNCHANGED <<early, disk, saved, site, asks, session, unlocked, taps, away, stale, loses, cut, known, link, behind>>
+  /\ UNCHANGED <<early, disk, saved, site, asks, session, unlocked, taps, away, stale, loses, cut, known, link, behind, fooled>>
 
 (* The next request of a running download, its first one too. When the site asks here, it gets the password this download
    holds, if any. A busy site is asked again later, and a check stops the download. One that ran with a password and that
@@ -210,7 +226,7 @@ Fetch(elsewhere) ==
              THEN dl' = "running" /\ held' = saved
              ELSE dl' = "waiting" /\ held' = "none"
           /\ UNCHANGED <<wrong, away>>
-     ELSE IF asks = "other"
+     ELSE IF asks \in {"other", "token"}
      THEN /\ dl' = "waiting" /\ held' = "none"
           /\ away' = (away \/ DESIGN = "followsMoves")
           /\ wrong' = wrong
@@ -230,7 +246,7 @@ Fetch(elsewhere) ==
 (* You do the check on the site's page, and the download asks once more with what the site gave you (PassedCheck.tla). The
    site may want its sign-in after that. A link that ran out, or that leads to another file, leaves it waiting. *)
 PassCheck ==
-  /\ dl \in {"check", "unsure"} /\ Opens /\ asks \in {"here", "other", "nobody"} /\ MayAsk
+  /\ dl \in {"check", "unsure"} /\ Opens /\ asks \in {"here", "other", "token", "nobody"} /\ MayAsk
   /\ dl' = IF asks # "nobody" THEN "waiting" ELSE IF link = "own" THEN "running" ELSE dl
   /\ hurried' = (hurried \/ alone)
   /\ UNCHANGED <<ui, early, opened, held, disk, saved, site, asks, session, unlocked, taps, wrong, away, stale, guessed, blamed, alone, toCheck, unsaid, way, loses, cut, barred, given>>
@@ -239,16 +255,17 @@ PassCheck ==
 LinkRunsOut ==
   /\ dl = "waiting" /\ loses = "link" /\ link = "own"
   /\ link' = "old"
-  /\ UNCHANGED <<dl, ui, early, opened, held, disk, saved, site, asks, session, unlocked, taps, wrong, away, stale, guessed, blamed, alone, hurried, toCheck, unsaid, way, loses, cut, barred, known, moved, behind>>
+  /\ UNCHANGED <<dl, ui, early, opened, held, disk, saved, site, asks, session, unlocked, taps, wrong, away, stale, guessed, blamed, alone, hurried, toCheck, unsaid, way, loses, cut, barred, known, moved, behind, fooled>>
 
 (* Where that page is no way on, or no 401 says yet that the site wants a sign-in, you give the download its own link again,
    once the check is gone. You also do while it waits for the sign-in, when the token in its link ran out. It is asked at
    once and without a saved password, like any link you give: the time of a busy site is for the questions about a saved
    name. While the check or a busy site answers, nothing changes.
    A 401 shows no file. As long as the download has its whole link, that link says whether the one you gave is the same: only
-   its token, its signature or its time may be another. Once the link is cut, nothing in the list says what the secret was,
-   so the link you gave is taken only when the download knows its file, because the sign-in can then still tell. For any other
-   one the way on is to remove it and add the link again.
+   its token, its signature or the time it runs out may be another. Once the link is cut, nothing in the list says what the
+   secret was, so the link you gave is taken only when the download knows its file, because the sign-in, or the bytes on disk,
+   can then still tell. For any other one the way on is to remove it and add the link again.
+   A 401 without a prompt is no sign-in that a name and password could answer. The site refused that link: nothing changes.
    The link you gave takes the place of the one the download had, in the same step: the questions that follow, and the
    password, go to the link the download has. *)
 PasteAgain ==
@@ -256,30 +273,37 @@ PasteAgain ==
                  /\ \/ DESIGN = "pasteForgets"
                     \/ DESIGN = "lossForgets" /\ dl = "unsure"
                     \/ DESIGN = "cutForgets" /\ cut
-      takes == asks = "nobody" \/ (~forgets /\ (~cut \/ known))
+      tells == known = "tag" \/ (known = "bytes" /\ DESIGN # "bytesForget")
+      takes == \/ asks = "nobody"
+               \/ asks = "token" /\ DESIGN = "takesRefused"
+               \/ asks \in {"here", "other"} /\ ~forgets /\ (~cut \/ tells)
   IN
   /\ dl \in {"unsure", "waiting"} \/ (dl = "check" /\ ~Opens)
-  /\ asks \in {"here", "other", "nobody"}
+  /\ asks \in {"here", "other", "token", "nobody"}
   /\ dl' = IF asks = "nobody" THEN "running" ELSE IF takes THEN "waiting" ELSE dl
   /\ cut' = (cut /\ (~takes \/ (DESIGN = "asksCut" /\ dl' = "waiting")))
   /\ link' = IF takes /\ ~(DESIGN = "keepsOld" /\ dl' = dl) THEN "own" ELSE link
   /\ moved' = (moved \/ (ui = "sending" /\ link' # link))
-  /\ behind' = (behind \/ (dl = "waiting" /\ link' # "own"))
-  /\ barred' = (barred \/ (dl # "waiting" /\ dl' = dl /\ (~cut \/ known)))
+  /\ behind' = (behind \/ (asks # "token" /\ dl = "waiting" /\ link' # "own"))
+  /\ barred' = (barred \/ (asks # "token" /\ dl # "waiting" /\ dl' = dl /\ (~cut \/ known # "no")))
+  /\ fooled' = (fooled \/ (asks = "token" /\ takes))
   /\ UNCHANGED <<ui, early, opened, held, disk, saved, site, asks, session, unlocked, taps, wrong, away, stale, guessed, blamed, alone, hurried, toCheck, unsaid, way, loses, known>>
 
 (* The same with a link to another file where the link alone doesn't say so: the download's own is cut, or they differ only in
-   a `key`, which can be a secret on one site and the number of the file on another. Its 401 doesn't say so either. Only a
+   a `key` or a time, which can be a secret on one site and name the file on another. Its 401 doesn't say so either. Only a
    download that knows its file takes it, because the sign-in then finds out. Any other one keeps what it has, and a link that
-   is plainly another one, as with another `id`, changes nothing. A link that brings a file at once is LinkRefresh.tla. *)
+   is plainly another one, as with another `id`, changes nothing. A link that brings a file at once is LinkRefresh.tla.
+   Not in the model: a site whose `token` itself names the file. Such a link looks like the download's own with a fresh token,
+   and with nothing known about the file it is taken for that. *)
 PasteOther ==
-  LET takes == \/ DESIGN = "takesOther"
-               \/ known /\ (dl # "check" \/ ~Opens)
+  LET takes == \/ DESIGN = "takesOther" /\ asks # "token"
+               \/ known # "no" /\ (dl # "check" \/ ~Opens) /\ (asks # "token" \/ DESIGN = "takesRefused")
   IN
-  /\ dl \in {"check", "unsure", "waiting"} /\ asks \in {"here", "other"}
+  /\ dl \in {"check", "unsure", "waiting"} /\ asks \in {"here", "other", "token"}
   /\ dl' = IF takes THEN "waiting" ELSE dl
   /\ cut' = (cut /\ ~takes)
   /\ link' = IF takes THEN "other" ELSE link
+  /\ fooled' = (fooled \/ (asks = "token" /\ takes))
   /\ moved' = (moved \/ (ui = "sending" /\ link' # link))
   /\ UNCHANGED <<ui, early, opened, held, disk, saved, site, asks, session, unlocked, taps, wrong, away, stale, guessed, blamed, alone, hurried, toCheck, unsaid, way, loses, barred, known, behind>>
 
@@ -304,7 +328,7 @@ Resume ==
 
 End(how) ==
   /\ \/ how = "done" /\ dl = "running" /\ (asks = "nobody" \/ (asks = "here" /\ held = site))
-     \/ how = "removed" /\ dl \in {"waiting", "check", "unsure", "running", "paused"}
+     \/ how = "removed" /\ dl \in {"waiting", "check", "unsure", "running", "paused", "changed"}
   /\ dl' = how /\ held' = "none" /\ disk' = "none"
   /\ UNCHANGED <<ui, early, opened, saved, site, asks, session, unlocked, taps, wrong, away, stale, guessed, blamed, met>>
 
@@ -339,10 +363,11 @@ Close ==
   /\ barred' = (barred \/ (dl = "waiting" /\ dl' = "unsure" /\ loses = "session"))
   /\ ui' = "none" /\ early' = "none" /\ opened' = "none" /\ held' = disk
   /\ session' = FALSE /\ unlocked' = FALSE /\ alone' = FALSE /\ moved' = FALSE
-  /\ UNCHANGED <<disk, saved, site, asks, taps, wrong, away, stale, guessed, blamed, hurried, toCheck, unsaid, way, loses, known, link, behind>>
+  /\ UNCHANGED <<disk, saved, site, asks, taps, wrong, away, stale, guessed, blamed, hurried, toCheck, unsaid, way, loses, known, link, behind, fooled>>
 
 Next ==
-  \/ Look \/ Tap \/ Unlock \/ StillOpen \/ CloseUnlock \/ SessionEnds \/ Answer
+  \/ Look \/ Tap \/ Unlock \/ StillOpen \/ CloseUnlock \/ SessionEnds
+  \/ \E s \in BOOLEAN : Answer(s)
   \/ \E e \in BOOLEAN : Fetch(e)
   \/ PassCheck \/ LinkRunsOut \/ PasteAgain \/ PasteOther \/ PasteCut \/ TimePasses
   \/ Pause \/ Resume \/ End("done") \/ End("removed")
@@ -361,7 +386,7 @@ OwnAddress == ~away
 (* It is never in the saved record. *)
 MemoryOnly == disk = "none"
 (* A download that ended, or waits for a sign-in, holds none. *)
-DroppedAtEnd == dl \in {"waiting", "check", "unsure", "done", "removed"} => held = "none"
+DroppedAtEnd == dl \in {"waiting", "check", "unsure", "done", "removed", "changed"} => held = "none"
 (* What goes out is what was saved when it was opened. *)
 SavedNow == ~stale
 (* Only a password the site has taken counts as one that works. The store then erases the one saved before it. *)
@@ -384,6 +409,11 @@ WholeLink == dl \in {"waiting", "running", "paused"} => ~cut
 OwnLink == dl \in {"running", "paused", "done"} => link # "other"
 (* A download that waits for its sign-in takes its own link with a fresh token. It never keeps one that ran out. *)
 FreshLink == ~behind
+(* A link that the site refuses without asking for a name and password is never taken as one that worked. *)
+RefusedIsNoSuccess == ~fooled
+(* A download that knows its file's ETag or date waits on after a link to another file, whatever told the two links apart, so
+   the right link still fits. *)
+WaitsOn == dl = "changed" => known # "tag"
 (* A busy site is not asked again before its time is over. *)
 BusyLeftAlone == ~hurried
 =============================================================================

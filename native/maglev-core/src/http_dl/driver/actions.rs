@@ -1,5 +1,6 @@
 //! What the app asks for: add, pause, resume, retry, remove, limits, a new link, the list.
 
+use super::sign_in::{wants_sign_in, GivenLink};
 use super::*;
 
 impl Downloads {
@@ -669,12 +670,12 @@ impl Downloads {
             Ok(found) => found,
             Err(f) => {
                 // Only a link you gave: one that Kotlin gives back by itself settles nothing about the sign-in.
-                if matches!(f, ProbeFail::Auth(401))
-                    && !opts.session
-                    && !opts.kept_link
-                    && self.now_a_sign_in(id, clean.as_str(), h.asked_password.get(), opts.private_tab)
-                {
-                    return Ok(());
+                if matches!(f, ProbeFail::Auth(401)) && !opts.session && !opts.kept_link {
+                    match self.now_a_sign_in(id, clean.as_str(), h.asked_password.get(), opts.private_tab) {
+                        GivenLink::Taken => return Ok(()),
+                        GivenLink::AddAgain => return Err(EngineError::new(ErrorCode::AddAgain, ADD_AGAIN_MSG)),
+                        GivenLink::Refused => {}
+                    }
                 }
                 return Err(session::answer_error(f, opts.session));
             }
@@ -1138,6 +1139,8 @@ impl Downloads {
                     "keeps_pause": r.state == State::NeedsLink && r.resume_paused,
                     // A restart couldn't give back the whole link of a link whose only secret was its query.
                     "link_not_kept": lost_kept_link(r),
+                    // You gave this link, and the sign-in has yet to show that it leads to the same file.
+                    "link_unproven": r.link_unproven,
                     "file_key": r.file_key,
                     "debrid_subfolder": r.debrid_subfolder,
                     "delivery_tree": r.delivery_tree,
@@ -1229,13 +1232,14 @@ pub(super) fn storage_error(ev: &Event) -> EngineError {
 /// Only when that link sent the file whole with nothing to prove it (`unproven_whole`): it answers, so the probe that
 /// follows the dropped bytes can work. Never for a link the record may hold only in part or that may have run out: a
 /// stream (its segments are proven one by one), a sign-in, cookie or secret query (`needs_login`: after a restart the
-/// saved link has lost them), a debrid link (`secret_link`) or a video-site read's link (`from_read`, signed for the
+/// saved link has lost them; or the site asks for one now), a debrid link (`secret_link`) or a video-site read's link (`from_read`, signed for the
 /// read). Those keep their bytes and wait for a new link. The snapshot's `unproven_whole` is this, so the app offers
 /// Start over exactly when the engine takes it.
 pub(super) fn starts_over_in_place(r: &DlRecord) -> bool {
     r.state == State::NeedsLink
         && r.held > 0
         && r.unproven_whole
+        && !wants_sign_in(r)
         && r.stream.is_none()
         && !r.needs_login
         && !r.secret_link

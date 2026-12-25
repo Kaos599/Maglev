@@ -77,6 +77,7 @@ export function relinkOutcome(res: { ok: boolean; code?: string }, state: Downlo
     return { kind: 'error', message: RELINK.differentFile };
   }
   if (res.code === 'BLOCKED') return { kind: 'error', message: RELINK.blocked };
+  if (res.code === 'ADD_AGAIN') return { kind: 'error', message: RELINK.addAgain };
   return { kind: 'error', message: RELINK.failed };
 }
 
