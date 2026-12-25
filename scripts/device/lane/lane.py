@@ -8525,16 +8525,127 @@ def source_checks(run):
             site.close()
 
 
+# ---- "media" until Maglev knows what a link is, since 1.8
+
+# What the card, Add a link and the notification said of a link before Maglev knew what it was.
+OLD_MEDIA_WORDS = re.compile(r'Reading the video|Looking for a video|Read this video|A link to a video page|No video Maglev can read|'
+                             r"Couldn't read this video|No video in this post|No video here|Find videos|Video page")
+MEDIA_PAGES = (('photo', '<img src="%s" width="200">', 'lane-mw.png', 'image/png'),
+               ('video', '<video src="%s" controls width="300"></video>', 'lane-mw.mp4', 'video/mp4'),
+               ('audio', '<audio src="%s" controls></audio>', 'lane-mw.mp3', 'audio/mpeg'))
+
+
+def say(run, want, what, seconds=60):
+    """The words come up on the screen."""
+    pattern = want if hasattr(want, 'search') else re.compile('^%s$' % re.escape(want))
+    found = run.phone.offered(pattern, seconds)
+    run.check(found, what, '' if found else labels(run.phone.nodes())[:20])
+    return found
+
+
+def no_old_words(run, what):
+    old = [t for t in labels(run.phone.nodes()) if OLD_MEDIA_WORDS.search(t)]
+    run.check(not old, what + ': no word says video before Maglev knows', old)
+
+
+def slow_page(server, path, html, seconds=7):
+    """Every answer waits, so the words of a read stay on screen long enough to be seen and pictured."""
+    def answer(h, query):
+        time.sleep(seconds)
+        return 200, [('Content-Type', 'text/html; charset=utf-8')], html.encode()
+    server.routes[path] = answer
+
+
+def media_page(run, base, kind, tag, name, mime, theme):
+    p, s = run.phone, run.server
+    served = s.add(name, 100 * KB, folder='mw/', kind=mime)
+    path = '/mw/%s-%s.html' % (kind, theme)
+    slow_page(s, path, '<!doctype html><title>Lane %s</title>%s' % (kind, tag % (base + '/f/' + served.path)))
+    link = base + path
+
+    p.sh('am force-stop ' + PKG)
+    hand_over(p, CARD, '-a', 'android.intent.action.SEND', '-t', 'text/plain', '--es', 'android.intent.extra.TEXT', link)
+    what = 'share card, %s page' % kind
+    say(run, 'Looking for media on this page…', what + ': it reads media')
+    no_old_words(run, what + ' while reading')
+    picture(run, 'mw-%s-%s-card-reading' % (kind, theme), 'the share card reading a page with a %s, %s' % (kind, theme), 0)
+    say(run, 'No media Maglev can save here', what + ': the title of a page with nothing to save over https', 90)
+    say(run, "Open it in Maglev's browser to look there.", what + ': the line under it', 5)
+    no_old_words(run, what + ' after the read')
+    picture(run, 'mw-%s-%s-card-failed' % (kind, theme), 'the share card after that read, %s' % theme)
+    p.sh('input keyevent KEYCODE_BACK')
+
+    plain_start(p)
+    type_in_add_a_link(p, link + '?screen=1')
+    what = 'Add a link, %s page' % kind
+    say(run, 'Looking for media on this page…', what + ': it reads media', 90)
+    no_old_words(run, what + ' while reading')
+    picture(run, 'mw-%s-%s-add-reading' % (kind, theme), 'Add a link reading that page, %s' % theme, 0)
+    p.wait(lambda: not p.find(re.compile('^Looking for media')), 60, what + ': the read ends')
+    time.sleep(2)
+    no_old_words(run, what + ' after the read')
+    picture(run, 'mw-%s-%s-add-after' % (kind, theme), 'Add a link after that read, %s' % theme)
+
+
+def media_words_without_a_read(run, theme):
+    """A link to a post site from a web page is not read before a tap, so these words show with no request to the site."""
+    p, s = run.phone, run.server
+    pin = 'https://www.pinterest.com/pin/1/'
+    p.sh('am force-stop ' + PKG)
+    hand_over(p, CARD, '-a', 'android.intent.action.VIEW', '-c', 'android.intent.category.BROWSABLE', '-d', pin)
+    say(run, 'A page that may have media', 'post link from a web page: the title')
+    say(run, 'Look for media', 'post link from a web page: the button', 5)
+    say(run, re.compile(r'^Media\b'), 'post link from a web page: the switch says Media', 5)
+    no_old_words(run, 'post link from a web page')
+    picture(run, 'mw-post-%s-card-waiting' % theme, 'the share card for a pin before a tap, %s' % theme)
+    p.sh('input keyevent KEYCODE_BACK')
+
+    busy = '/mw/busy-%s' % theme
+    s.routes[busy] = lambda h, q: (503, [('Content-Type', 'text/plain')], b'busy')
+    p.sh('am force-stop ' + PKG)
+    hand_over(p, CARD, '-a', 'android.intent.action.SEND', '-t', 'text/plain', '--es', 'android.intent.extra.TEXT', s.base + busy)
+    say(run, 'Find media on this page', 'share card, a server that is busy: the button', 90)
+    picture(run, 'mw-busy-%s-card' % theme, 'the share card when the server is busy, %s' % theme)
+    p.sh('input keyevent KEYCODE_BACK')
+
+    plain_start(p)
+    p.action('open', {'route': '/add-download'})
+    # Typed and not sent: the line under the field comes from the address alone.
+    p.type_into(re.compile('^Link$'), pin)
+    say(run, re.compile('Pinterest post'), 'Add a link names a pin a post', 10)
+    no_old_words(run, 'Add a link with a pin typed')
+    picture(run, 'mw-post-%s-add-typed' % theme, 'Add a link with a pin typed, %s' % theme)
+    p.sh('input keyevent KEYCODE_BACK')
+
+
+def media_words(run):
+    """Media words: the share card and Add a link say media until Maglev knows what a link is"""
+    p = run.phone
+    with server_from_outside(run) as base:
+        for theme in ('oled', 'light'):
+            p.ready()
+            p.action('set_setting', {'key': 'appearance.mode', 'value': theme})
+            time.sleep(2)
+            run.check(p.offered(re.compile('Find media on a page'), 30), 'empty Transfers offers media on a page, ' + theme)
+            picture(run, 'mw-empty-%s' % theme, 'Transfers with nothing in it, %s' % theme)
+            run.part('words before a read, ' + theme, media_words_without_a_read, theme)
+            for kind, tag, name, mime in MEDIA_PAGES:
+                run.part('%s page, %s' % (kind, theme), media_page, base, kind, tag, name, mime, theme)
+    p.ready()
+    p.action('set_setting', {'key': 'appearance.mode', 'value': 'oled'})
+
+
 SCENARIOS = {'a': first_run, 'b': pause_kill_resume, 'c': start_over_ignoring_ranges, 'd': keep_both, 'e': reboot_in_the_middle,
              'f': open_folder, 'g': sd_card, 'h': large_text, 'i': browser_media, 'j': private_trackers, 'k': pictures,
              'l': tab_names, 'm': files_list, 'n': links_with_a_space, 'o': five_hundred, 'p': video_pages,
              'q': link_hand_offs, 'r': update_from_old, 's': found_button,
              't': pages_and_apps, 'u': cookies_and_sign_ins, 'v': continue_after_a_check, 'w': failed_add, 'x': saving_and_filling, 'y': saved_passwords_page, 'z': nothing_leaks, 'c2': post_pictures,
-             'aa': boost_and_heat, 'ab': ad_blocking, 'ac': filter_lists, 'ad': lists_after_update, 'ae': links_while_adding, 'af': source_checks}
+             'aa': boost_and_heat, 'ab': ad_blocking, 'ac': filter_lists, 'ad': lists_after_update, 'ae': links_while_adding, 'af': source_checks,
+             'mw': media_words}
 # They take the new build off the phone first, so each runs alone, and only with an old APK.
 ALONE = ('r', 'ad')
 # Minutes a scenario can take beyond the 14 that are left after --minutes. It has to start that much sooner, or first.
-LONGER = {'ab': 14, 'ac': 12, 'ad': 12, 'ae': 10, 'af': 8, 'o': 24, 's': 16, 't': 8, 'u': 12, 'v': 12, 'x': 20, 'y': 20, 'z': 18}
+LONGER = {'ab': 14, 'ac': 12, 'ad': 12, 'ae': 10, 'af': 8, 'mw': 8, 'o': 24, 's': 16, 't': 8, 'u': 12, 'v': 12, 'x': 20, 'y': 20, 'z': 18}
 
 
 def in_order(ids):
