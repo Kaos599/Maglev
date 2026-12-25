@@ -10,7 +10,6 @@ import { PixelIcon } from '../PixelIcon';
 import { Banner, Button, ButtonPair, ListRow, PressableScale, Sheet } from '../ui';
 import { clearHistoryRange } from '../../utils/history';
 import { clearSiteChecks } from '../../utils/prefs/search';
-import { savedSignIns } from '../../utils/browser/savedSignIns';
 import { forgetSiteIcons } from '../../utils/browser/siteIcons';
 
 export type ClearRange = 'hour' | 'today' | 'week' | 'all';
@@ -64,10 +63,7 @@ export function ClearHistorySheet({ visible, mode, onClose }: { visible: boolean
           const res = await clearBrowserData({ cookies: data.cookies, cache: data.cache });
           if (!res.ok) throw new Error('clearBrowserData');
           // The Cloudflare checks live in the same cookies, so Search forgets them too.
-          if (data.cookies) {
-            clearSiteChecks();
-            await savedSignIns.clearAll();
-          }
+          if (data.cookies) clearSiteChecks();
         }
         if (data.history) {
           await clearHistoryRange('all');

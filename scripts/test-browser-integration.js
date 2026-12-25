@@ -60,8 +60,7 @@ check('settings index: Dark pages with keywords', /"browser-dark-pages",\s*"Dark
 check('backup restores the pref through normalizeBrowserPrefs', /normalizeBrowserPrefs\(value\)/.test(read('utils/backup/io.ts')));
 
 // ---- clear this site's data ----
-check('the site clear uses the current tab privacy mode and forgets sign-ins before reloading',
-  /await savedSignIns\.clearSite\(url, getBrowserPrefs\(\)\.privateBrowsing && !signInForTab\(id\)\)[\s\S]*?dataClearFailed[\s\S]*?return;[\s\S]*?clearCookies\(targets\)/.test(scr));
+check('the site clear keeps saved sign-ins and says so', !/savedSignIns/.test(scr) && /clearSiteSignIns/.test(scr));
 check('Kotlin: clearSiteStorage clears local and session storage and is a view command', /localStorage\.clear\(\);sessionStorage\.clear\(\)/.test(kt) && /AsyncFunction\("clearSiteStorage"/.test(mod));
 check('TS: clearSiteStorage is on the ref', /clearSiteStorage\(\): Promise<void>;/.test(wrap) && /clearSiteStorage: \(\) => nativeRef\.current\?\.clearSiteStorage\(\)/.test(wrap));
 check('screen: cookies of the host and parents, minus Search hosts, then storage, then reload, then the notice', /hostsToWipe\(\[url\], keepHosts\(\)\)[\s\S]*?clearCookies\(targets\)[\s\S]*?clearSiteStorage\(\)[\s\S]*?\.reload\(\)[\s\S]*?clearSiteDone/.test(scr) && /export function keepHosts/.test(read('utils/browser/privateSession.ts')));

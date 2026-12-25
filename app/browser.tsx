@@ -90,7 +90,6 @@ import { playingIds } from '../components/browser/nowPlaying';
 import { getBrowserPrefs, updateBrowserPrefs, useBrowserPrefs } from '../utils/prefs/browser';
 import { tabStore } from '../utils/browser/tabStore';
 import { beforeSiteChoice, endPrivateSiteChoices, keepHosts, privateSession } from '../utils/browser/privateSession';
-import { savedSignIns } from '../utils/browser/savedSignIns';
 import { hostsToWipe } from '../utils/browser/privateHosts';
 import { buildMediaMenu, hasMenu, parseMediaHit, type MediaHit } from '../utils/browser/mediaHit';
 import { flushTabs, recordVisit } from '../utils/history';
@@ -1396,13 +1395,6 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     const id = activeIdRef.current;
     const url = getData(id).page?.url ?? '';
     const targets = hostsToWipe([url], keepHosts()).map((h) => `https://${h}/`);
-    try {
-      await savedSignIns.clearSite(url, getBrowserPrefs().privateBrowsing && !signInForTab(id));
-    } catch {
-      haptic('fail');
-      showNotice({ message: notices.browser.dataClearFailed }, 3000);
-      return;
-    }
     try {
       if (targets.length > 0) await clearCookies(targets);
     } catch {

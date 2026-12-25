@@ -15,18 +15,13 @@ export function canRemember(site: Challenge) {
 /** Keep the index encrypted too. Serialize edits from different tabs so one save cannot drop another. */
 export function httpAuthStore(store: Store) {
   let pending = Promise.resolve();
-  // A lookup or page acceptance can finish after a clear. Invalidate just the affected attempts.
-  const attempts = new Set<{ origin: string }>();
+  // A lookup or page acceptance can finish after everything was removed. It must not bring a sign-in back.
+  let removals = 0;
 
-  async function unlessCleared<T, R>(origin: string, result: Promise<T>, apply: (value: T) => R) {
-    const attempt = { origin };
-    attempts.add(attempt);
-    try {
-      const value = await result;
-      if (attempts.has(attempt)) return apply(value);
-    } finally {
-      attempts.delete(attempt);
-    }
+  async function unlessRemoved<T, R>(result: Promise<T>, apply: (value: T) => R) {
+    const before = removals;
+    const value = await result;
+    if (before === removals) return apply(value);
   }
 
   async function read(): Promise<Login[]> {
@@ -64,26 +59,17 @@ export function httpAuthStore(store: Store) {
     list: () => pending.then(read),
     async lookup(site: Challenge) {
       if (!canRemember(site) || !site.reuse) return undefined;
-      return unlessCleared(site.origin, pending.then(read), (rows) => rows.find((r) => matches(r, site)));
+      return unlessRemoved(pending.then(read), (rows) => rows.find((r) => matches(r, site)));
     },
     save,
     async saveIfAccepted(login: Login, accepted: Promise<boolean>) {
-      await unlessCleared(login.origin, accepted, (ok) => ok ? save(login) : undefined);
+      await unlessRemoved(accepted, (ok) => ok ? save(login) : undefined);
     },
     remove: (site: Site) => change((row) => matches(row, site)),
-    clearAll() {
-      attempts.clear();
+    removeAll() {
+      removals++;
       // A corrupt or unreadable item must still be erasable.
       return enqueue(() => store.deleteItemAsync(key));
-    },
-    async clearSite(url: string, privateMode: boolean) {
-      if (privateMode || !url) return;
-      const { origin, protocol } = new URL(url);
-      if (protocol !== 'https:') return;
-      for (const attempt of attempts) {
-        if (attempt.origin === origin) attempts.delete(attempt);
-      }
-      await change((row) => row.origin === origin);
     },
   };
 }

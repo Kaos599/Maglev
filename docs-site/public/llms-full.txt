@@ -3176,7 +3176,7 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 
 | Option | Section | Notes |
 |---|---|---|
-| Clear browsing data | Cookies and site data | Clears history, cookies, site data and cached pages, each with its own checkbox. Clearing cookies and site data also removes all saved browser sign-ins. Use it when you want to sign out of sites or free space. |
+| Clear browsing data | Cookies and site data | Clears history, cookies, site data and cached pages, each with its own checkbox. Saved sign-ins stay. Use it when you want to sign out of sites or free space. |
 | Private browsing | History | Keeps no history or open tabs and clears cookies and cached pages when you leave the browser. Default: Off. Turn it on for browsing you don't want saved. |
 | Keep pop-up and ad choices from private tabs | History | Keeps the pop-up and ad choices you make in private tabs after private browsing ends. Default: Off. Turn it on if you want those choices to stick. |
 | Save history | History | Keeps the pages you open on this phone. Default: On. |

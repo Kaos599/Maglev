@@ -148,6 +148,9 @@ export function SavedSignIns({ onClose }: { onClose(): void }) {
   const [rows, setRows] = useState<Login[]>();
   const [editing, setEditing] = useState<Login>();
   const [failed, setFailed] = useState(false);
+  const [ask, setAsk] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(false);
   useEffect(() => {
     logins.list().then(setRows).catch(() => setFailed(true));
   }, []);
@@ -155,14 +158,46 @@ export function SavedSignIns({ onClose }: { onClose(): void }) {
     setRows(await logins.list());
     setEditing(undefined);
   };
+  const removeAll = async () => {
+    setBusy(true);
+    setError(false);
+    try {
+      await logins.removeAll();
+      setRows([]);
+      setFailed(false);
+      setAsk(false);
+    } catch {
+      setError(true);
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (ask) return (
+    <Dialog visible title="Remove all sign-ins?" onClose={() => { if (!busy) setAsk(false); }} actions={
+      <ButtonPair>
+        <Button fullWidth label="Remove all" variant="danger" loading={busy} disabled={busy} onPress={removeAll} />
+        <Button fullWidth label="Cancel" variant="secondary" disabled={busy} onPress={() => setAsk(false)} />
+      </ButtonPair>
+    }>
+      <Note>Maglev will forget every username and password saved for sites. You can save them again when a site asks.</Note>
+      {error ? <Note alert>Couldn’t remove them. Try again.</Note> : null}
+    </Dialog>
+  );
   if (editing) return (
     <LoginForm site={editing} initial={editing} onClose={() => setEditing(undefined)}
       submit={async (login) => { await logins.save(login); await reload(); }}
       remove={async () => { await logins.remove(editing); await reload(); }} />
   );
   return (
-    <Dialog visible title="Saved sign-ins" onClose={onClose} actions={<Button fullWidth label="Close" variant="secondary" onPress={onClose} />}>
-      {failed ? <Note>Couldn’t read sign-ins. Close and try again.</Note> : !rows ? <Note>Loading…</Note> : !rows.length ?
+    <Dialog visible title="Saved sign-ins" onClose={onClose} actions={
+      failed ? (
+        <ButtonPair>
+          <Button fullWidth label="Remove all sign-ins" variant="danger" onPress={() => setAsk(true)} />
+          <Button fullWidth label="Close" variant="secondary" onPress={onClose} />
+        </ButtonPair>
+      ) : <Button fullWidth label="Close" variant="secondary" onPress={onClose} />
+    }>
+      {failed ? <Note>Couldn’t read sign-ins. Close and try again. If it keeps failing, remove them all and save them again.</Note> : !rows ? <Note>Loading…</Note> : !rows.length ?
         <Note>No saved sign-ins. When a secure site asks for a username and password, turn on Save sign-in.</Note> :
         rows.map((login) => (
           <ListRow key={JSON.stringify([login.origin, login.realm])} title={login.origin}

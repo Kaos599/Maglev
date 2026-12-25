@@ -64,55 +64,40 @@ async function checkHttpAuth() {
   await assert.rejects(store.save(login));
   assert.equal(value, 'unreadable');
   const beforeClear = reads;
-  await store.clearAll();
+  await store.removeAll();
   assert.equal(reads, beforeClear);
   assert.equal(value, null);
   await store.save(login);
   assert.deepEqual(await store.list(), [login]);
-  check('an unreadable item can still be cleared and a fresh sign-in saved', true);
-
-  const port = { ...login, origin: 'https://files.example:444' };
-  const subdomain = { ...login, origin: 'https://sub.files.example' };
-  await Promise.all([store.save(other), store.save(port), store.save(subdomain)]);
-  const beforePrivate = reads;
-  await store.clearSite(login.origin, true);
-  await store.clearSite('http://files.example/', false);
-  assert.equal(reads, beforePrivate);
-  const site = Promise.withResolvers();
-  const sameSite = store.saveIfAccepted(login, site.promise);
-  const differentSite = store.saveIfAccepted({ ...port, username: 'updated' }, site.promise);
-  await store.clearSite('https://FILES.example:443/books', false);
-  site.resolve(true);
-  await Promise.all([sameSite, differentSite]);
-  assert.deepEqual(await store.list(), [subdomain, { ...port, username: 'updated' }]);
-  check('clearing an HTTPS origin forgets all its realms and pending saves, preserving other ports and hosts', true);
+  check('an unreadable item can still be removed and a fresh sign-in saved', true);
 
   const accepted = Promise.withResolvers();
   const late = store.saveIfAccepted(login, accepted.promise);
   const queued = store.save(other);
-  const lookup = store.lookup({ ...challenge, origin: subdomain.origin });
-  await Promise.all([queued, store.clearAll()]);
+  const lookup = store.lookup(challenge);
+  await Promise.all([queued, store.removeAll()]);
   accepted.resolve(true);
   await late;
   assert.equal(await lookup, undefined);
   assert.equal(value, null);
   assert.equal(await store.lookup(challenge), undefined);
   assert.deepEqual(await store.list(), []);
-  check('clearing cookies invalidates pending lookups and saves and deletes the whole item after queued edits', true);
+  check('removing all invalidates pending lookups and saves and deletes the whole item after queued edits', true);
 
   await store.saveIfAccepted(login, Promise.resolve(false));
   assert.equal(value, null);
   await store.saveIfAccepted(login, Promise.resolve(true));
   failDelete = true;
-  await assert.rejects(store.clearAll(), /delete failed/);
+  await assert.rejects(store.removeAll(), /delete failed/);
   assert.deepEqual(await store.list(), [login]);
   failDelete = false;
-  await store.clearAll();
+  await store.removeAll();
   assert.equal(value, null);
-  check('a delete failure reaches the caller and the next clear can retry', true);
+  check('a delete failure reaches the caller and the next try can remove it', true);
 }
 
 function checkHttpAuthScreens() {
+  const assert = require('node:assert/strict');
   const dialog = read('components/browser/HttpAuthDialog.tsx');
   const tab = read('components/browser/TabWebView.tsx');
   const copy = read('constants/copy.ts');
@@ -122,6 +107,22 @@ function checkHttpAuthScreens() {
     /accessibilityRole=\{alert \? 'alert' : undefined\}[\s\S]*accessibilityLiveRegion=\{alert \? 'assertive' : 'none'\}/.test(dialog));
   check('a site cannot fill the dialog with its realm', /<Note lines=\{2\}>Area: \{realm\}<\/Note>/.test(dialog) && /numberOfLines=\{lines\}/.test(dialog));
   check('the site clear says that a sign-in may last until a restart', /clearSiteSignIns: '[^']*until you restart Maglev\.'/.test(copy));
+  // Clearing cookies can't delete a saved sign-in, or stop on a store it can't read, when it never opens the store.
+  const users = [];
+  const walk = (dir) => {
+    for (const e of fs.readdirSync(path.join(root, dir), { withFileTypes: true })) {
+      const rel = path.join(dir, e.name);
+      if (e.isDirectory()) walk(rel);
+      else if (/\.tsx?$/.test(e.name) && /savedSignIns['"]/.test(read(rel))) users.push(rel);
+    }
+  };
+  for (const dir of ['app', 'components', 'context', 'utils']) walk(dir);
+  assert.deepEqual(users, ['components/browser/HttpAuthDialog.tsx']);
+  check('only the prompt and the Saved sign-ins page open the store, so no clear can', true);
+  check('both clears say that saved sign-ins stay', /dataSubtitle: '[^']*Saved sign-ins stay\.'/.test(copy) && /clearSiteSignIns: ' Saved sign-ins stay\./.test(copy));
+  const page = dialog.slice(dialog.indexOf('export function SavedSignIns'));
+  check('an unreadable store has a way out on its own page, and it asks first',
+    /failed[\s\S]*label="Remove all sign-ins" variant="danger"[^>]*onPress=\{\(\) => setAsk\(true\)\}/.test(page) && /label="Remove all" variant="danger"[^>]*onPress=\{removeAll\}/.test(page) && /await logins\.removeAll\(\)/.test(page));
 }
 
 async function main() {
