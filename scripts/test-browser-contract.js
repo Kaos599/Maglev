@@ -777,6 +777,15 @@ check('a password box tells about the focus of its own window, since a dialog ha
   assert(/window\.decorView === root[\s\S]*root\.layoutParams as\? WindowManager\.LayoutParams[\s\S]*updateViewLayout\(root, params\)/.test(box), 'screenshots of a dialog');
 });
 
+check('the keyboard is asked to learn nothing from a name or password box', () => {
+  const box = stripKotlinComments(read(`${BROWSER}/passwords/PasswordBoxView.kt`));
+  // Android tells the parents of a box about its focus before it tells the keyboard about the box.
+  assert(/override fun requestChildFocus\(child: View\?, focused: View\?\) \{[\s\S]*?IME_FLAG_NO_PERSONALIZED_LEARNING[\s\S]*?super\.requestChildFocus\(child, focused\)/.test(box));
+  // React Native's visible-password drops the text class of a box, and with the eye closed again the dots could stay away.
+  const field = read('components/passwords/PasswordField.tsx');
+  assert(!/keyboardType/.test(field) && (field.match(/autoCorrect=\{false\}/g) ?? []).length === 2);
+});
+
 check('Maglev is no password app itself: the test one stays in scripts/device', () => {
   const app = [`${ENGINE}/android`, 'plugins', 'app.json'].flatMap(function files(p) {
     const at = path.join(ROOT, p);
