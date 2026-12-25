@@ -85,9 +85,12 @@ class CosmeticBridge(
     /** Forgets every address private pages asked for. Call when a private page or its WebView goes. */
     fun dropPrivate() = caches.dropPrivate()
 
-    /** The CSS selectors, procedural filters and generic-hide state for [url]. `{}` when nothing applies. */
+    /**
+     * The CSS selectors, procedural filters and generic-hide state for [url]. `{}` when nothing applies, [CHECKS_ONLY] when
+     * blocking is on but nothing could be looked up.
+     */
     @JavascriptInterface
-    fun forUrl(url: String?, top: Boolean): String = answerUrl(url, top, LookupBucket.URL).json
+    fun forUrl(url: String?, top: Boolean): String = startReply(answerUrl(url, top, LookupBucket.URL))
 
     /** The generic selectors for the classes and ids a page has. `{}` when nothing applies. */
     @JavascriptInterface
@@ -254,6 +257,8 @@ class CosmeticBridge(
     companion object {
         private const val TAG = "CosmeticBridge"
         const val EMPTY = "{}"
+        /** An answer with nothing to hide. On `{}` the start script stops before it wraps sockets, beacons and frames. */
+        const val CHECKS_ONLY = """{"css":[],"procedural":[],"exceptions":[],"generichide":true}"""
         const val CACHE_SIZE = 64
         /** About 4 MB of UTF-16: a few pages' worth of the largest replies, instead of 64 of them. */
         const val MAX_CACHE_CHARS = 2L * 1024 * 1024
@@ -278,6 +283,12 @@ class CosmeticBridge(
          */
         internal fun spentFallback(page: String, host: String, whenSpent: Boolean): Boolean =
             whenSpent && !(LocalHost.isLanHost(page) && LocalHost.isLanHost(host))
+
+        /**
+         * What the start script gets for [a]. A page can spend the allowance itself and then open an address of its own that
+         * was never looked up: its sockets must still be asked about there.
+         */
+        internal fun startReply(a: UrlAnswer): String = if (a.notYet) CHECKS_ONLY else a.json
 
         /**
          * What the isolated world is sent for [a]. Without the scriptlets, which only work in the page's own world. The styles

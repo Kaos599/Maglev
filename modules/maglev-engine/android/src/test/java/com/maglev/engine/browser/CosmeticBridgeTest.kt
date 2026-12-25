@@ -122,6 +122,16 @@ class CosmeticBridgeTest {
         assertFalse(CosmeticBridge.worldReply(UrlAnswer.NONE, startScript = true).has("again"))
     }
 
+    // The start script wraps sockets, beacons and frames only for an answer that says whether generic hiding is off.
+    @Test fun aPageThatSpentItsAllowanceStillHasItsSocketsChecked() {
+        val spent = JSONObject(CosmeticBridge.startReply(UrlAnswer(CosmeticBridge.EMPTY, stylesGiven = false, notYet = true)))
+        assertTrue(spent.getBoolean("generichide"))
+        assertEquals(0, spent.getJSONArray("css").length())
+        assertFalse(spent.has("script"))
+        // Blocking off for the page: nothing of it is touched.
+        assertEquals(CosmeticBridge.EMPTY, CosmeticBridge.startReply(UrlAnswer.NONE))
+    }
+
     @Test fun stylesCountAsGivenOnlyFromTheSameEngine() {
         val given = GivenStyles(max = 4)
         assertFalse(given.has(1L, address))

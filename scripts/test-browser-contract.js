@@ -740,6 +740,10 @@ check('bridge methods are capped per host and ignore a caller-supplied page', ()
   assert(/private val caches = ReplyCaches\(\)/.test(bridge) && /val cache = caches\.of\(asker\.privatePage\)/.test(bridge), 'each tab has its own cache, and its private pages another one');
   // When the isolated world gets the styles is GivenStyles and worldReply, run by CosmeticBridgeTest. What it does with an
   // answer is run below.
+  assert(/fun forUrl\(url: String\?, top: Boolean\): String = startReply\(answerUrl\(url, top, LookupBucket\.URL\)\)/.test(bridge), 'a page that spent its allowance keeps its socket checks');
+  const start = read(`${BROWSER}/filters/CosmeticScripts.kt`).split('fun start(')[1].split('fun isolated()')[0];
+  const gate = start.indexOf("typeof r.generichide !== 'boolean') return");
+  assert(gate > 0 && gate < start.indexOf('append(SOCKETS)') && gate < start.indexOf('append(FRAMES)'), 'an answer with generichide is what gets sockets and frames wrapped');
   assert(/answerUrl\(m\.optString\("url"\), isMainFrame, LookupBucket\.WORLD\)\s*reply\.postMessage\(worldReply\(a, startScriptActive\)/.test(bridge), 'the isolated world has an allowance no page can spend');
   assert(/if \(bucket == LookupBucket\.URL\) cache\.given\.note\(/.test(bridge), 'every answer to a start script is noted, an empty one too');
   const scripts = read(`${BROWSER}/filters/CosmeticScripts.kt`);
