@@ -26,12 +26,14 @@ function check(name, fn) {
   const { accountLine, chargeLine, importCount, leftOutLines, searchRows, splitNames, offerAnswer, importFacts } = await import('../utils/passwords/logic.ts');
   const { hostText } = await import('../utils/passwords/logic.ts');
   const { passwordCopy: copy } = await import('../constants/passwordCopy.ts');
-  const { backInFront } = await import('../utils/passwords/front.ts').catch(() => ({}));
+  const { backInFront, onLeave } = await import('../utils/passwords/front.ts').catch(() => ({}));
 
-  // A phone that leaves and comes back, for the answers that arrive meanwhile.
+  // A phone that leaves and comes back, for the answers that arrive meanwhile. lookAway: only the window loses the focus,
+  // as in the recent apps of Android 14, where Maglev goes on running in its card.
   const phone = (state) => {
     const heard = new Set();
-    return { currentState: state, addEventListener: (_t, fn) => (heard.add(fn), { remove: () => heard.delete(fn) }), go(to) { this.currentState = to; [...heard].forEach((fn) => fn(to)); }, heard };
+    const tell = (type, ...said) => [...heard].forEach((ear) => ear.type === type && ear.fn(...said));
+    return { currentState: state, addEventListener: (type, fn) => { const ear = { type, fn }; heard.add(ear); return { remove: () => heard.delete(ear) }; }, go(to) { this.currentState = to; tell('change', to); }, lookAway: () => tell('blur'), heard };
   };
   const front = {};
   if (backInFront) {
@@ -67,7 +69,7 @@ function check(name, fn) {
       passwordCopy: { passwordCopy: copy }, haptics: { haptic() {} }, theme: { radius: {}, spacing: {}, touch: {}, type: { body: {}, size: {} } },
       ThemeContext: { useTheme: () => ({ colors: {} }) }, EngineContext: { useEngineActions: () => ({ showNotice: (n) => notices.push(n.message) }) },
       ui: names, SettingsParts: names, PasswordField: names, PasswordPage: names, useTell: { useTell: () => (reply, actions) => failures.push(actions) },
-      bridge: { passwordsApi: api, onPasswordEvent: (_name, fn) => hear('passwords')(fn) }, errors: { failure }, front: { backInFront }, logic: { hostText, accountLine, splitNames, offerAnswer },
+      bridge: { passwordsApi: api, onPasswordEvent: (_name, fn) => hear('passwords')(fn) }, errors: { failure }, front: { backInFront, onLeave }, logic: { hostText, accountLine, splitNames, offerAnswer },
       usePasswords: { usePasswordsList: () => list, usePasswordsStatus: () => ({ data: null }), useChargeLine: () => null },
       useSecret: { useSecret: () => ({ secret: null, ask() {}, hide() {} }) }, useNewest: { file: 'utils/passwords/useNewest.ts' }, ...modules,
     } });
@@ -195,6 +197,36 @@ function check(name, fn) {
     assert.deepEqual([word(), p.one('Dialog').visible], ['typed-2', true], 'the unlock screen of an older phone');
     p.app.go('background');
     assert.equal(word(), '', 'and the next leave counts again');
+  });
+
+  await later('a shown password goes with the focus of the window, as in the recent apps, but the unlock is no leave', async () => {
+    let reply;
+    const p = open('app/settings/passwords-entry.tsx', { passwordShow: () => new Promise((done) => { reply = done; }) }, { modules: { useSecret: { file: 'utils/passwords/useSecret.ts' } } });
+    const secure = () => p.one('PasswordBox').secure;
+    p.one('IconButton', { accessibilityLabel: copy.showLabel }).onPress();
+    p.app.lookAway();
+    reply({ ok: true, password: 'saved-1' });
+    await settle();
+    assert.equal(secure(), true, 'the window of the unlock takes the focus too');
+    assert(p.all('Text').some((t) => t.props.children?.includes('saved-1')));
+    p.app.lookAway();
+    assert.equal(p.app.currentState, 'active');
+    assert.equal(secure(), false);
+    assert(!p.all('Text').some((t) => t.props.children?.includes('saved-1')));
+    p.one('IconButton', { accessibilityLabel: copy.showLabel }).onPress();
+    reply({ ok: true, password: 'saved-1' });
+    await settle();
+    assert.equal(secure(), true);
+    p.app.go('background');
+    assert.equal(secure(), false, 'and as before when another app comes in front');
+  });
+  await later('a box with the eye open turns to dots when the window loses the focus, and keeps what was typed', async () => {
+    const readable = [], typed = [];
+    const p = open('components/passwords/PasswordField.tsx', {}, { name: 'PasswordField', props: { value: 'typed-1', onReadable: (on) => readable.push(on), onChangeText: (t) => typed.push(t) } });
+    p.one('IconButton').onPress();
+    assert.equal(p.one('TextField').secureTextEntry, false);
+    p.app.lookAway();
+    assert.deepEqual([p.one('TextField').secureTextEntry, readable, typed], [true, [true, false], []]);
   });
 
   await later('a tap on the one that is in charge only by default stores it, and one that is stored is left alone', async () => {
