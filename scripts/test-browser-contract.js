@@ -373,9 +373,10 @@ check('filter lists: functions, https only, atomic generations, 10 MB cap, 30 s 
   // The load marks outlive the process and a switch of another list; only switching that list on again clears one.
   assert(/putString\("loadFailed"/.test(store) && /getString\("loadFailed"/.test(store) && /if \(why == "load"\) id !in switchedOn else id in next/.test(store), 'load marks are saved and cleared only by switching that list on');
   // A list's compile that didn't finish is counted when it starts, saved at once (Android may close Maglev during it),
-  // and after LIST_TRIES its download waits a day, so the every-start loop can't come back.
+  // and after two of them its download waits, longer each time, so the every-start loop can't come back.
   assert(/count = staged\.keys - \(base\?\.have/.test(store) && /countTriesLocked\(count\)\s+rustCompiles\+\+/.test(store) && /saveMarksLocked\(now = true\)/.test(store) && /if \(now\) ed\.commit\(\)/.test(store), 'a download compile is counted as it starts');
-  assert(/\(retry\[it\]\?\.after \?: 0L\) > now/.test(store) && /Retry\(t, if \(t >= LIST_TRIES\) now \+ DAY_MS else 0L\)/.test(store), 'after its tries a list waits a day');
+  const aside = stripKotlinComments(read(`${BROWSER}/filters/SetAside.kt`));
+  assert(/!SetAside\.due\(retry\[it\], now\)/.test(store) && /associateWith \{ [^\n]*SetAside\.counted\(retry\[it\], now\)/.test(store) && /if \(n < TRIES\) 0L else now \+ waitMs\(n\)/.test(aside) && /const val TRIES = 2\b/.test(aside) && /LONGEST_WAIT_DAYS = 30L/.test(aside), 'after its tries a list waits a day, then longer');
   // At most two compiles run in Rust at once, given-up ones included (each holds every list's rules): a run of switches
   // can't pile them up. A rebuild waits the page's budget for a slot, a download or update first waits (capped) for
   // every given-up one, and the count starts and ends around the native call. The model is specs/filter-lists
@@ -466,8 +467,13 @@ check('the APK carries the nine filter lists, eight fetched at build time, one c
   assert(/private var kept: Map<String, Meta\?>/.test(bare) && /o\.isNull\(id\) \|\| !File\(keptDir\(c\), "\$id\.txt"\)\.isFile\) null/.test(bare), 'a list whose text was lost is still known as one that was in use');
   assert(/loadKeptLocked\(c\)/.test(fn('startUp')) && /loadKeptLocked\(c\)/.test(fn('keepTextsLocked')), 'the lists set aside earlier are read before new ones are added');
   const failedCompile = fn('compileFailed');
-  assert(/val aside = notLoaded intersect kept\.keys/.test(failedCompile) && /failedFirst \+ \(notLoaded - aside\)\.associateWith \{ "load" \}/.test(failedCompile) && /aside\.associateWith \{ Retry\(LIST_TRIES, System\.currentTimeMillis\(\) \+ DAY_MS\) \}/.test(failedCompile), 'one the engine refuses waits a day and stays on');
-  assert(/aside\.forEach \{ loseTextLocked\(it\) \}/.test(failedCompile) && /bad\.forEach \{ loseTextLocked\(it\) \}/.test(fetched), 'the text it refused is not tried again: the next try downloads a new one');
+  assert(/val aside = notLoaded intersect kept\.keys/.test(failedCompile) && /failedFirst \+ \(notLoaded - aside\)\.associateWith \{ "load" \}/.test(failedCompile) && /asideRefusedLocked\(aside\)/.test(failedCompile) && /ids\.associateWith \{ SetAside\.refused\(retry\[it\], now\) \}/.test(fn('asideRefusedLocked')), 'one the engine refuses waits a day and stays on');
+  assert(/ids\.singleOrNull\(\)\?\.let \{ loseTextLocked\(it\) \}/.test(fn('asideRefusedLocked')) && /asideRefusedLocked\(aside\)/.test(fetched) && (bare.match(/loseTextLocked\(it\)/g) || []).length === 1, 'the text it refused is not tried again, and no other list set aside loses its text for it');
+  // One list too big for the phone fails every compile it is part of, so which ones go together, and when, is one pure
+  // function (SetAsideTest runs it); here only that nothing starts them without it.
+  const tryAside = fn('startAsideLocked');
+  assert(/val next = SetAside\.next\(/.test(tryAside) && /startFetchLocked\("download", next,/.test(tryAside) && (bare.match(/SetAside\.next\(/g) || []).length === 1 && /batteryLow = batteryLow\(c\)/.test(tryAside) && /mayDownload = mayDownloadAside\(asked = false\)/.test(tryAside) && /isActiveNetworkMetered/.test(fn('metered')) && /metered\(c\)/.test(fn('mayDownloadAside')), 'the lists set aside are chosen in one place, with the battery and the link');
+  assert(/- failedFirst\.keys - tried/.test(tryAside) && /startAsideLocked\(tried \+ ids\)/.test(start), 'when one fails the next gets its turn, and none is tried twice in a row');
   assert(/kind == "download" && ended == "canary" && e == epoch/.test(fetched), 'a compile that ran out of time or space is no verdict on the file');
   // Its row shows rules only while it is in the engine or on its way into it. A rebuild for a switch cancels its compile, so
   // when that rebuild fails, or a page stops waiting for it, the compile starts again.
@@ -487,7 +493,7 @@ check('the APK carries the nine filter lists, eight fetched at build time, one c
   // generation before, which at start is not the one in use.
   assert(/listFiles\(\)\?\.forEach \{ if \(it\.name !in named\) it\.delete\(\) \}/.test(fn('loadKeptLocked')) && /dropKeptLocked\(gen\.have\)\s+afterLiveLocked\(\)/.test(fn('startUp')) && /it\.name\.startsWith\("gen-"\) && it != promoted\.dir\) it\.deleteRecursively\(\)/.test(swapped), 'left-over texts are deleted');
   // Staying on, it would fail the daily update every day if it were compiled together with it.
-  assert(/epoch to \(enabled - kept\.keys\)/.test(bare) && /failedFirst = failedFirst - kept\.keys\s+startAsideLocked\(again = !background\)/.test(bare) && /val others = missing - kept\.keys/.test(live) && /startAsideLocked\(\)/.test(start), 'an update leaves it out, and it is tried on its own afterwards');
+  assert(/epoch to \(enabled - kept\.keys\)/.test(bare) && /failedFirst = failedFirst - kept\.keys\s+if \(byHand\) asked = kept\.keys/.test(fn('retryAsideLocked')) && (fn('update').match(/retryAsideLocked\(byHand = !background\)/g) || []).length === 1 && /startAsideLocked\(\)/.test(fn('update')) && /val others = missing - kept\.keys/.test(live), 'an update leaves it out, and it is tried on its own afterwards');
   // Three days in a row: both ways a host says the copy in use is current end the wait of a held change, so one short
   // answer now and another next week is not three days of the same answer.
   const fetchJob = (/private fun runFetch\([\s\S]*?\n    \}\n/.exec(store) || [''])[0];
