@@ -2,7 +2,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, spacing, type } from '../../constants/theme';
-import { Button, ButtonPair, Chip, ListRow, RangeSlider, SectionHeader, Sheet, Toggle } from '../ui';
+import { Button, Chip, ListRow, RangeSlider, SectionHeader, Sheet, Toggle } from '../ui';
 import { customSizeCopy } from '../../constants/copy';
 import { CustomSizeSheet } from './CustomSizeSheet';
 import { SIZE_STOPS, hasSizeFilter, sizeLabel, stopLabel, stopsFor, toFilter, type SizeFilter } from './sizeRange';
@@ -128,10 +128,8 @@ export function SortFilterSheet({
 
         <View style={styles.footer}>
           <Text style={styles.count} accessibilityLiveRegion="polite">{`Showing ${shownCount} of ${totalCount} results`}</Text>
-          <ButtonPair>
-            <Button label="Done" variant="primary" fullWidth onPress={onClose} />
-            {dirty ? <Button label="Reset" variant="secondary" fullWidth onPress={onReset} /> : null}
-          </ButtonPair>
+          {dirty ? <Button label="Reset" variant="secondary" fullWidth onPress={onReset} /> : null}
+          <Button label="Done" variant="primary" fullWidth onPress={onClose} />
         </View>
       </Sheet>
       <CustomSizeSheet
