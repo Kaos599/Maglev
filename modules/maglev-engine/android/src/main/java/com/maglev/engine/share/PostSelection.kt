@@ -38,8 +38,11 @@ internal fun tileNames(tiles: List<PostTile>): List<String> {
     }
 }
 
-/** The chooser only displays preview. Identity binds the original to its queue entry. */
-data class PostTile(val position: Int, val photo: Boolean, val preview: String?, val identity: String? = null) {
+/**
+ * The chooser displays [preview] in the album's squares and the small row, and [whole], a larger size that is not cropped, in
+ * the carousel and on the whole screen. [identity] binds the original to its queue entry.
+ */
+data class PostTile(val position: Int, val photo: Boolean, val preview: String?, val identity: String? = null, val whole: String? = preview) {
     val selectable: Boolean get() = photo || !identity.isNullOrBlank()
 }
 

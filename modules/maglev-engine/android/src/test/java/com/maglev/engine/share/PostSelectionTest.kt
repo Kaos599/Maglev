@@ -305,6 +305,8 @@ class PostSelectionTest {
         val photos = VideoSiteInfo.build(raw).photos
         assertEquals(originals, photos.map { it.url })
         assertEquals(thumbs, photos.map { photoPreview(it.url, it.preview) })
+        // The site's thumbnail is the whole picture, 1000 pixels long, so the carousel needs no other size.
+        assertEquals(thumbs, photos.map { photoPreview(it.url, it.whole) })
         assertEquals(thumbs.first(), raw.getString("thumbnail"))
         for (bad in listOf(thumbs.first() + "@other", thumbs.first() + "?size=full", originals.first())) {
             assertNull(VideoSiteInfo.providerPreview("Bluesky", originals.last(), bad))
@@ -445,6 +447,7 @@ class PostSelectionTest {
         val small = "https://pbs.twimg.com/media/Photo?format=png&name=small"
         assertEquals(small, answer.getJSONArray("images").getJSONObject(0).getString("preview"))
         assertEquals(small, photoPreview(photo.url, photo.preview))
+        assertEquals("https://pbs.twimg.com/media/Photo?format=png&name=medium", photoPreview(photo.url, photo.whole))
     }
 
     @Test fun originalIsNeverAThumbnail() {

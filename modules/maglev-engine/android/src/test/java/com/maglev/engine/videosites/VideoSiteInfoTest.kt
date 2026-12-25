@@ -85,6 +85,40 @@ class VideoSiteInfoTest {
         assertEquals("Post.jpg", VideoSiteInfo.withExt("Post", "jpg"))
     }
 
+    /** The size a picture is shown whole at: its own shape, about 1080 pixels long, and never the file that is saved. */
+    @Test fun theWholePictureIsALargerSizeOfTheSameShape() {
+        fun photo(site: String, vararg sizes: Pair<Int, Int>): VideoSiteInfo.Photo {
+            val candidates = org.json.JSONArray(sizes.map { (w, h) ->
+                JSONObject().put("url", "https://scontent.cdninstagram.com/v/$w-$h.jpg").apply {
+                    if (w > 0) put("width", w)
+                    if (h > 0) put("height", h)
+                }
+            })
+            val image = JSONObject().put("position", 1).put("candidates", candidates)
+            return VideoSiteInfo.photosOf(JSONObject().put("extractor_key", site).put("images", org.json.JSONArray().put(image))).single()
+        }
+        fun check(whole: String, preview: String, site: String, vararg sizes: Pair<Int, Int>) {
+            for (order in listOf(sizes.toList(), sizes.reversed())) {
+                val p = photo(site, *order.toTypedArray())
+                assertEquals("https://scontent.cdninstagram.com/v/$whole.jpg", p.whole)
+                assertEquals("https://scontent.cdninstagram.com/v/$preview.jpg", p.preview)
+                assertFalse(p.whole == p.url)
+            }
+        }
+        // Instagram cuts squares out of a tall photo and lists them with its real sizes.
+        check("640-800", "150-150", "Instagram", 150 to 150, 640 to 800, 1080 to 1350)
+        check("1080-1350", "150-150", "Instagram", 150 to 150, 640 to 640, 1080 to 1080, 640 to 800, 1080 to 1350, 1440 to 1800)
+        // Reddit's sizes are rounded to whole pixels. The first one long enough is taken, not the largest.
+        check("1080-607", "216-121", "Reddit", 108 to 60, 216 to 121, 320 to 180, 640 to 360, 960 to 540, 1080 to 607, 4000 to 2250)
+        check("640-1138", "216-384", "Reddit", 216 to 384, 640 to 1138, 960 to 1707, 1080 to 1920, 2160 to 3840)
+        check("1024-683", "240-160", "Pinterest", 240 to 160, 1024 to 683, 1600 to 1067, 3000 to 2000)
+        // With no size of that shape, or none that says its shape, the small one is all there is.
+        check("640-640", "640-640", "Instagram", 640 to 640, 1080 to 1350)
+        check("640-0", "640-0", "Instagram", 640 to 0, 1080 to 1350)
+        check("240-300", "240-300", "Instagram", 240 to 300, 1600 to 0)
+        assertEquals(null, photo("Instagram", 1080 to 1350).whole)
+    }
+
     /** Later fresh reads may use your account only for a private save that already did, so every add of a queue has to say so. */
     @Test fun aPrivateSaveRemembersThatYourAccountReadIt() {
         val info = VideoSiteInfo.build(fixture("youtube"))

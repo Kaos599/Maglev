@@ -1112,8 +1112,16 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     check('kotlin card: only the views a list has on screen ask for a preview, and tapping a picture shows it whole', read(`${KT}share/QuickShareCard.kt`).includes('PostPicker(') &&
       picker.includes('previewsNear(whole, near(') && /fun near\(list: RecyclerView\)[\s\S]*?eachTile\(list\)/.test(picker) && /private fun eachTile[^\n]*\n\s*for \(i in 0 until list\.childCount\)/.test(picker) &&
       picker.includes('else showWhole(index)') && picker.includes('setImageBitmap(bitmap)'));
-    check('kotlin card: a preview is scaled to its box and the whole-screen view fetches the preview, never the original',
-      flow.includes('pictureSize(bounds.outWidth, bounds.outHeight, box)') && /private fun showWhole[\s\S]*?tile\.preview\?\.let \{ link ->\s*PreviewCell<Bitmap>\(link/.test(picker) && !picker.includes('identity'));
+    const tilesOf = flow.slice(flow.indexOf('private fun postTiles('), flow.indexOf('fun itemsSpec('));
+    check('kotlin card: a picture is scaled to its box, and the carousel and the whole screen ask for the larger size, never the original',
+      flow.includes('pictureSize(bounds.outWidth, bounds.outHeight, box)') && /private fun showWhole[\s\S]*?tile\.whole\?\.let \{ link ->\s*PreviewCell<Bitmap>\(link/.test(picker) && !picker.includes('identity') &&
+      /if \(shape == Shape\.PAGE\) tile\.whole else tile\.preview/.test(picker) && tilesOf.includes('photoPreview(it.url, it.preview)') && tilesOf.includes('photoPreview(it.url, it.whole)'));
+    {
+      const bytes = (name) => (new RegExp('const val ' + name + ' = ([\\d *]+)').exec(flow)?.[1] ?? '0').split('*').reduce((n, part) => n * Number(part), 1);
+      // The largest rendition asked for is X's, 1200 by 1200, and a PNG of a photo can come close to its bare pixels.
+      check('kotlin card: a picture of 1200 by 1200 fits the size limit in any format, and what was fetched can be kept',
+        bytes('MAX_PICTURE') >= 1200 * 1200 * 3 && bytes('MAX_PICTURE') < 5e6 && bytes('PREVIEW_BYTES') > bytes('MAX_PICTURE'));
+    }
     check('kotlin card: Photo and All go to the queue, All with the videos and each photo marked', /if \(photo \|\| all\) \{ downloadItems\(all\); return \}/.test(flow) && /if \(withVideos\) e \+ \("kind" to \(if \(isPhoto\) "photo" else "video"\)\)/.test(read(`${KT}share/PostSelection.kt`)) && /PlaylistQueue\.start\(app, granted\)/.test(flow));
     const qt = read(`${KT}share/QuickShareText.kt`);
     const C = (await import('../constants/copy.ts')).photoCopy;

@@ -64,7 +64,7 @@ class PostPreviews<T : Any>(private val load: (PreviewCell<T>, (T?) -> Unit) -> 
 
     private fun pump() {
         while (running.size < 2) {
-            // A picture and its small copy share an address: the second waits for the first and then reuses what it fetched.
+            // Two views can show the same address, a page and the whole screen for one: the second waits for the first and reuses what it fetched.
             val cell = visible.firstOrNull { c -> c !in running && c !in settled && running.none { it.link == c.link } } ?: return
             running.add(cell)
             load(cell) { result ->

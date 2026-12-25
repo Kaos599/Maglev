@@ -126,7 +126,7 @@ class QuickVideoFlow(
     /** The view and the place of the post's pictures. A new read starts them over, with the selection. */
     private var place = PostPlace()
     private val postPreviews = PostPreviews<Bitmap>(::loadPreview)
-    /** The files of the last previews, so a picture's small copy, its other view and its return to the screen fetch nothing again. */
+    /** The files of the last pictures, so a picture's other view, the whole screen and its return to the screen fetch nothing again. */
     private val previewBytes = object : LruCache<String, ByteArray>(PREVIEW_BYTES) {
         override fun sizeOf(key: String, value: ByteArray) = value.size
     }
@@ -729,7 +729,7 @@ class QuickVideoFlow(
         }
     }
 
-    /** The thumbnail, fetched off the main thread: https only, never a local address, at most 2 MB. */
+    /** The thumbnail, fetched off the main thread: https only, never a local address, at most [MAX_PICTURE] bytes. */
     private fun fetchPicture(link: String) {
         if (!link.startsWith("https://", ignoreCase = true) || pictureFrom == link) return
         pictureFrom = link
@@ -1094,8 +1094,13 @@ class QuickVideoFlow(
         const val HARD_MS = 3 * 60_000L
         /** How long a read of an unlisted page, guessed from the server check, may take before the card gives up. */
         const val PAGE_MS = 20_000L
-        private const val MAX_PICTURE = 2 * 1024 * 1024
-        private const val PREVIEW_BYTES = 4 * 1024 * 1024
+        /**
+         * The most bytes one picture may have, 4.3 MB: the bare pixels of 1200 by 1200, the largest size the carousel asks a
+         * site for. A JPEG of that size has a tenth of it, but X and Reddit send a PNG as a PNG, and a photo in one passes 2 MB.
+         */
+        private const val MAX_PICTURE = 1200 * 1200 * 3
+        /** Room for more than one picture of [MAX_PICTURE]. A cache keeps nothing that is larger than itself. */
+        private const val PREVIEW_BYTES = 10 * 1024 * 1024
         /** The card's one big picture of a video or a single photo. */
         private val CARD_PICTURE = PreviewBox(768, 768, false)
         private const val PLAYLIST = "PLAYLIST"
@@ -1151,7 +1156,7 @@ class QuickVideoFlow(
             if (count > 1 || position > 1) VideoHosts.photoLink(url, position) else VideoHosts.postLink(url)
 
         private fun postTiles(info: VideoSiteInfo.Info, withVideos: Boolean): List<PostTile> {
-            val photos = info.photos.map { PostTile(it.position, true, photoPreview(it.url, it.preview), it.identity) }
+            val photos = info.photos.map { PostTile(it.position, true, photoPreview(it.url, it.preview), it.identity, photoPreview(it.url, it.whole)) }
             val videos = if (withVideos) info.videoItems.map { PostTile(it.position, false, it.thumbnail, it.mediaId) } else emptyList()
             return (photos + videos).sortedBy { it.position }
         }

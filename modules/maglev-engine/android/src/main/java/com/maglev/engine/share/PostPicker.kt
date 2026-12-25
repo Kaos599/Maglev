@@ -444,7 +444,8 @@ class PostPicker(
         fun bind(at: Int) {
             free()
             index = at
-            preview = post.tiles[at].preview?.let { PreviewCell(it, box(shape), ::put) }
+            val tile = post.tiles[at]
+            preview = (if (shape == Shape.PAGE) tile.whole else tile.preview)?.let { PreviewCell(it, box(shape), ::put) }
             paint()
         }
 
@@ -549,7 +550,7 @@ class PostPicker(
 
     // region the whole screen
 
-    /** One picture on the whole screen, in a window of its own: Back closes it first and the card stays. It shows the preview, never the original. */
+    /** One picture on the whole screen, in a window of its own: Back closes it first and the card stays. It shows [PostTile.whole], never the original. */
     private fun showWhole(index: Int) {
         if (!ready || dialog != null) return
         val tile = post.tiles[index]
@@ -619,7 +620,7 @@ class PostPicker(
 
         // The card's copy stands in until the sharper one is here, and stays when that one doesn't come.
         val screen = resources.displayMetrics
-        val cell = tile.preview?.let { link ->
+        val cell = tile.whole?.let { link ->
             PreviewCell<Bitmap>(link, PreviewBox(screen.widthPixels, screen.heightPixels, false)) { bitmap ->
                 if (bitmap != null) image.setImageBitmap(bitmap)
                 note.show(null, missing = bitmap == null && image.drawable == null)
