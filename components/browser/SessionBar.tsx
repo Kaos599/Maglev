@@ -56,7 +56,8 @@ export function SessionStrip({ page, privateOn, onTryAgain }: { page: SessionPag
           icon="retry"
           variant="secondary"
           fullWidth
-          loading={page.tap === 'asking'}
+          // Greyed until the answer, with nothing that moves.
+          disabled={page.tap === 'asking'}
           onPress={() => {
             haptic('tap');
             onTryAgain();
