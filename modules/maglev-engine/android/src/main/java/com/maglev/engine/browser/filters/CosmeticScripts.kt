@@ -133,45 +133,17 @@ object CosmeticScripts {
       }
       return els || [];
     }
+    // The browser's own parser works out what a filter's text changes, on an element that is in no page: a plain value
+    // doesn't undo an !important one, and a style that is there already comes back as it was, so it isn't written again
+    // on every pass, however the list spells it.
+    var probe = null;
     function applyStyle(el, cssText) {
-      if (!cssText) return;
-      var i = 0, start = 0, len = cssText.length, quote = '', depth = 0, parts = [];
-      for (; i <= len; i++) {
-        var ch = i < len ? cssText.charAt(i) : ';';
-        if (quote) {
-          if (ch === '\\') { i++; continue; }
-          if (ch === quote) quote = '';
-          continue;
-        }
-        if (ch === '"' || ch === "'") { quote = ch; continue; }
-        if (ch === '(') { depth++; continue; }
-        if (ch === ')' && depth > 0) { depth--; continue; }
-        if (ch === ';' && depth === 0) {
-          var part = cssText.slice(start, i).trim();
-          if (part) parts.push(part);
-          start = i + 1;
-        }
-      }
-      for (var k = 0; k < parts.length; k++) {
-        var d = parts[k], col = d.indexOf(':');
-        if (col <= 0) continue;
-        var prop = d.slice(0, col).trim();
-        var val = d.slice(col + 1).trim();
-        if (!prop || !val) continue;
-        if (prop.indexOf('--') !== 0) prop = prop.toLowerCase();
-        var prio = '';
-        var m = /\s*!\s*important\s*$/i.exec(val);
-        if (m) {
-          prio = 'important';
-          val = val.slice(0, m.index).trim();
-        }
-        if (!val) continue;
-        try {
-          if (el.style.getPropertyValue(prop) !== val || el.style.getPropertyPriority(prop) !== prio) {
-            el.style.setProperty(prop, val, prio);
-          }
-        } catch (err) {}
-      }
+      if (!cssText || !el.style) return;
+      if (!probe) probe = document.createElementNS('http://www.w3.org/1999/xhtml', 'div');
+      var was = el.style.cssText;
+      probe.style.cssText = was + ';' + cssText;
+      var now = probe.style.cssText;
+      if (now !== was) el.style.cssText = now;
     }
     function apply(f, els) {
       var act = f.action;

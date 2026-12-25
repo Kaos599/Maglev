@@ -740,7 +740,6 @@ check('bridge methods are capped per host and ignore a caller-supplied page', ()
   assert(!isolated.includes('addSheet(rulesOf(m.css))'), 'isolated() does not re-inject start() CSS');
   assert(isolated.includes('sheet: addSheet'), 'isolated() keeps addSheet for generic id callbacks');
   assert(!scripts.includes("e.style.cssText += ';' + act.arg"), 'procedural :style() does not append infinitely');
-  assert(scripts.includes('function applyStyle(el, cssText)'), 'procedural :style() parses declarations safely');
 });
 
 check('page state snapshot, profile-scoped SW, and private-mode diagnostic guards', () => {
@@ -771,29 +770,64 @@ check('page state snapshot, profile-scoped SW, and private-mode diagnostic guard
   assert(/blockLists\.of\(ruleHost, \{ FilterStore\.engineSerial \}, FilterStore::listFor\)/.test(view), 'the list with a rule is asked for by host');
 });
 
-check('injected :style() helper is idempotent and respects quotes, parens, colons, !important, and custom properties', () => {
+// An element's style the way a browser keeps it: names in lower case, a length of 0 with its unit, one value per name, and
+// a plain value never over an !important one of the same text. `writes` counts what the page's own observers would see.
+function fakeStyle(text = '') {
+  let props = new Map();
+  let writes = 0;
+  const tidy = (k, v) => (/^(margin|padding|top|left|width|height)$/.test(k) ? v.split(/\s+/).map((x) => (x === '0' ? '0px' : x)).filter((x, i, all) => i === 0 || x !== all[0]).join(' ') : v);
+  const parse = (css) => {
+    const out = new Map();
+    for (const part of css.match(/(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:"[^"]*"|'[^']*'|[^)"'])*\)|[^;"'(])+/g) || []) {
+      const m = /^\s*([\w-]+)\s*:\s*([\s\S]*?)\s*(!\s*important)?\s*$/i.exec(part);
+      if (!m || !m[2]) continue;
+      const k = m[1].startsWith('--') ? m[1] : m[1].toLowerCase();
+      if (out.get(k)?.p && !m[3]) continue;
+      out.delete(k);
+      out.set(k, { v: tidy(k, m[2]), p: m[3] ? 'important' : '' });
+    }
+    return out;
+  };
+  props = parse(text);
+  return {
+    get cssText() { return [...props].map(([k, { v, p }]) => `${k}: ${v}${p ? ' !important' : ''};`).join(' '); },
+    set cssText(css) { writes++; props = parse(css); },
+    getPropertyValue: (k) => props.get(k)?.v ?? '',
+    getPropertyPriority: (k) => props.get(k)?.p ?? '',
+    setProperty: (k, v, p) => { writes++; props.set(k, { v: tidy(k, v), p: p || '' }); },
+    writes: () => writes,
+  };
+}
+
+function styled(before, filter, passes = 3) {
   const src = read(`${BROWSER}/filters/CosmeticScripts.kt`);
   const hider = /private const val HIDER_BODY = """([\s\S]*?)"""/.exec(src);
   assert(hider, 'HIDER_BODY missing');
-  const fnMatch = /function applyStyle\(el, cssText\) \{[\s\S]*?\n    \}/.exec(hider[1]);
-  assert(fnMatch, 'applyStyle missing');
-  const props = new Map();
-  const el = {
-    style: {
-      getPropertyValue: (k) => (props.has(k) ? props.get(k).v : ''),
-      getPropertyPriority: (k) => (props.has(k) ? props.get(k).p : ''),
-      setProperty: (k, v, p) => { props.set(k, { v, p: p || '' }); },
-    },
-  };
-  const ctx = vm.createContext({});
-  const applyStyle = vm.runInContext(`(${fnMatch[0]})`, ctx);
-  for (let i = 0; i < 10; i++) {
-    applyStyle(el, `Opacity: 0 !IMPORTANT; --myVar: "a;b:c"; background: url("data:text/plain;charset=utf-8,1:2") ! important;`);
-  }
-  assert.strictEqual(props.size, 3);
-  assert.deepStrictEqual(props.get('opacity'), { v: '0', p: 'important' });
-  assert.deepStrictEqual(props.get('--myVar'), { v: '"a;b:c"', p: '' });
-  assert.deepStrictEqual(props.get('background'), { v: 'url("data:text/plain;charset=utf-8,1:2")', p: 'important' });
+  const fn = /(?:    var probe = null;\n)?    function applyStyle\(el, cssText\) \{[\s\S]*?\n    \}/.exec(hider[1]);
+  assert(fn, 'applyStyle missing');
+  const document = { createElementNS: () => ({ style: fakeStyle() }) };
+  const applyStyle = vm.runInContext(`(function () { ${fn[0]}\nreturn applyStyle; })()`, vm.createContext({ document }));
+  const el = { style: fakeStyle(before) };
+  for (let i = 0; i < passes; i++) applyStyle(el, filter);
+  // Something in the page that has no style of its own, such as an element of an unknown XML.
+  applyStyle({}, filter);
+  return { text: el.style.cssText, writes: el.style.writes() };
+}
+
+check('injected :style() reads quotes, brackets, colons, !important and custom properties as the browser does', () => {
+  const s = styled('', 'Opacity: 0 !IMPORTANT; --myVar: "a;b:c"; background: url("data:text/plain;charset=utf-8,1:2") ! important;');
+  assert.strictEqual(s.text, 'opacity: 0 !important; --myVar: "a;b:c"; background: url("data:text/plain;charset=utf-8,1:2") !important;');
+});
+
+check('injected :style() never undoes an !important value with a plain one', () => {
+  assert.strictEqual(styled('', 'display: none !important; display: block').text, 'display: none !important;');
+  assert.strictEqual(styled('display: none !important', 'display: block').text, 'display: none !important;');
+  assert.strictEqual(styled('display: block', 'display: none !important').text, 'display: none !important;');
+});
+
+check('injected :style() writes a style once, also when the browser spells the value its own way', () => {
+  assert.deepStrictEqual(styled('color: red', 'margin: 0 0; padding: 0', 10), { text: 'color: red; margin: 0px; padding: 0px;', writes: 1 });
+  assert.strictEqual(styled('margin: 0px', 'margin: 0').writes, 0, 'nothing to change, nothing written');
 });
 
 check('HTTP sign-in belongs to the active browser tab and consumes a matching challenge once', () => {
