@@ -1,8 +1,7 @@
 package com.maglev.engine.browser.passwords
 
 /**
- * Maglev's own fingerprint or screen-lock prompt. Returns after a yes and throws [PasswordException] otherwise,
- * [UnlockClosed] when the person closed it.
+ * Maglev's own fingerprint or screen-lock prompt. Returns after a yes and throws [PasswordException] otherwise.
  *
  * Android would also let a key work for a phone that was unlocked a moment ago, so "the key works" is never taken as proof
  * that the person is there: whoever picked up the phone could read everything.

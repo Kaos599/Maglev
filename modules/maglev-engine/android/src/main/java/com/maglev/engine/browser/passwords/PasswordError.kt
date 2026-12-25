@@ -43,14 +43,11 @@ internal enum class PwCode(val text: String) {
 }
 
 /** Never carries a cause: another library's message could quote what it was working on. */
-internal open class PasswordException(val code: PwCode, val details: Map<String, Any?>? = null, private val text: String = code.text) :
+internal class PasswordException(val code: PwCode, val details: Map<String, Any?>? = null, private val text: String = code.text) :
     Exception(code.wire) {
     fun toMap(): Map<String, Any?> = linkedMapOf<String, Any?>("ok" to false, "code" to code.wire, "message" to text)
         .also { if (details != null) it["details"] = details }
 }
-
-/** The person closed the unlock. When Android took it away, that is a plain [PwCode.UNLOCK_CANCELLED]. */
-internal class UnlockClosed : PasswordException(PwCode.UNLOCK_CANCELLED)
 
 internal fun fail(code: PwCode, details: Map<String, Any?>? = null): Nothing = throw PasswordException(code, details)
 

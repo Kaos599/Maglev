@@ -108,7 +108,7 @@ internal class PasswordVault(
      * Every password that opens, how many are erased, and how many others have a key that didn't open them while another key
      * worked: on some phones such a key never answers, and it must not hold back the rest. [keys] keeps what was unwrapped so
      * far, so that a call after another unlock goes on where this one stopped: the Keystore can take a second for each.
-     * [unlocked]: the last unlock brought nothing new, or the person closed it, so a key that still asks for one is left out too.
+     * [unlocked]: the last unlock brought nothing new, so a key that still asks for one is left out too.
      */
     fun openAll(keys: MutableMap<String, ByteArray>, unlocked: Boolean = false): Triple<List<ExportLogin>, Int, Int> {
         val (d, rows) = read { d, lost -> d to d.rows.filterNot { lost(it.current) } }
@@ -303,9 +303,11 @@ internal class PasswordVault(
             val made = change(d, sealer, lost, account, before, Secret(login.password), BY_IMPORT, login.earlier.map { Secret(it) })
             rows[account.key] = made
             // The same password with a new key is no change to undo, and the old one may not open any more.
-            if (look(d, before, lost, Secret(login.password)) != Saved.SAME) undo += UndoRow(made.id, made.rev, before)
+            val same = look(d, before, lost, Secret(login.password)) == Saved.SAME
+            if (!same) undo += UndoRow(made.id, made.rev, before)
             // The entry's own previous passwords come first, and there may be no room for all of the file's.
-            else if (login.earlier.isNotEmpty()) keepFile = true
+            val own = if (before == null) 0 else 1 + before.older.size
+            if (login.earlier.isNotEmpty() && (same || own + login.earlier.size > MAX_OLDER)) keepFile = true
         }
         val next = d.with(rows = rows.values.toList(), undo = undo.ifEmpty { null }?.let { ImportUndo(now(), it) }).sealedBy(sealer)
         write(next)

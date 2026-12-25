@@ -404,7 +404,6 @@ internal class PasswordDesk(
     suspend fun export(folderUri: String): Map<String, Any?> {
         val keys = HashMap<String, ByteArray>()
         var unlocked = false
-        var stuck = PwCode.USE_PIN
         unlockEach(UnlockFor.EXPORT)
         while (true) {
             val before = keys.size
@@ -414,14 +413,10 @@ internal class PasswordDesk(
                 // Many keys can take longer than one unlock lasts. No progress at all means the unlock wasn't good enough, or
                 // that only a key is left which no unlock opens. The others have opened then, so once more without it.
                 when {
-                    keys.size > before -> try {
-                        unlockEach(UnlockFor.EXPORT)
-                    } catch (e: UnlockClosed) {
-                        // Closed by the person: go on with what is open, and count the rest as missing.
-                        unlocked = true
-                        stuck = e.code
-                    }
-                    keys.isEmpty() || unlocked -> fail(stuck)
+                    // Closed, it ends the export: Home and a screen that goes off look the same, and then nobody would see
+                    // that the file isn't whole.
+                    keys.size > before -> unlockEach(UnlockFor.EXPORT)
+                    keys.isEmpty() || unlocked -> fail(PwCode.USE_PIN)
                     else -> unlocked = true
                 }
                 continue

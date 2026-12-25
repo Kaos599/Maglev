@@ -517,6 +517,16 @@ class PasswordVaultTest {
         assertEquals("old", word(id))
     }
 
+    /** Five previous ones are kept. The page offers to delete the file next, and it may have the only copy of a sixth. */
+    @Test fun anImportWithMorePreviousPasswordsThanFitSaysToKeepTheFile() {
+        val file = { name: String, words: Int -> Array(words) { login("$name$it", name, line = it + 1) } }
+        assertFalse("all of them fit", import(false, *file("ben", 6))!!.keepFileFirst)
+        assertTrue(import(false, *file("cleo", 7))!!.keepFileFirst)
+        for (n in 1..5) save("mine$n")
+        assertFalse("nothing but the new one in the file", import(true, login("six"))!!.keepFileFirst)
+        assertTrue("the entry's own come first", import(true, login("seven", line = 1), login("eight", line = 2))!!.keepFileFirst)
+    }
+
     @Test fun aFileBringsBackALostPassword() {
         val id = save("one").id
         crypto.removeScreenLock()
