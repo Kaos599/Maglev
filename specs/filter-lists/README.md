@@ -8,6 +8,7 @@ These models check the parts that move between states:
 
 - **The lists and the engine** (`FilterLists.tla`): the lists that ship in the APK, the daily update, the 8-hour check of the quick fixes list, the compile, the canaries, the swap, a compile that fails or runs out of budget, a compile that takes the process down, Android closing Maglev at any step, an app update that changes the engine's file format, the list switches in Settings, and jobs given up halfway that still finish.
 - **The lists set aside** (`SetAside.tla`): which of the lists the APK's texts pushed out at start is compiled again next, and when.
+- **The stop of the quick-fix check** (`QuickFixStop.tla`): which of its compiles count, and when Maglev stops making it.
 - **One tab** (`PageBlocking.tla`): when the network check, the element-hiding CSS and the scriptlets reach each frame, what the per-site switch does, and what "Reload without blocking" does for one visit.
 - **A page and its blank frames** (`FrameWorlds.tla`): which of Maglev's two scripts puts the styles, the socket checks and the storage rules into a frame, so that each arrives and none runs twice. The styles of a blank frame that neither script reaches come from the isolated world of the page around it (`tendBlankFrames`). It gets no socket checks.
 - **The hider's questions** (`HiderQuestions.tla`): how the page and its frames use their two allowances for looking up class and id names.
@@ -119,6 +120,15 @@ stateDiagram-v2
 
 `FitsComesBack` is checked under `LiveSpec`: every compile ends, hours and days pass, the phone is charged and on Wi-Fi now and then, and a list that may be compiled again and again is compiled at some point. Trouble that isn't the lists' (Android closing Maglev, a slow moment) is bounded to one for a compile without the list that doesn't fit, as Android's kills are in `FilterLists.cfg`. A compile with that list in it may fail or be cut off every time.
 
+`QuickFixStop.tla`:
+
+| Rule | In plain words |
+|---|---|
+| `StopsAfterTwo` | Two compiles of the quick-fix check in a row that didn't end in time, or that took Maglev down, stop the check. |
+| `NoneForgotten` | Each of them is in the saved count, from the moment it starts and for as long as its work in Rust may go on. |
+| `NothingElseCounts` | A check whose compile never started can't stop the next one. |
+| `TypeOK` | As above. |
+
 `PageBlocking.tla`:
 
 | Rule | In plain words |
@@ -160,6 +170,7 @@ Decisions in the rules:
 - **A job that was given up still finishes, and is refused.** A compile in Rust can't be stopped. Each job carries the epoch it started in; the rename of `current` and the pointer swap happen under one lock and only when the epoch matches.
 - **Pages wait for the engine, at most one compile budget.** A compile of all seven lists should take well under a second on a phone (to be measured in phase 1). After a budget, the change is given up and the page opens on the engine in use, or, at start, Maglev drops to the APK's texts and after a second budget shows "Blocking couldn't start". A page never opens without blocking.
 - **Quick fixes are checked while you browse, not by a timer.** With Maglev closed no engine is loaded, and loading one to check a small list would cost more than the check. So a page that finishes loading starts the check when the copy is over 8 hours old. It rebuilds nothing when the list's rules are the ones in use, and it doesn't start on a low battery, on a metered link or on a 2 GB phone.
+- **Two quick-fix compiles in a row without an answer in time stop the check**, until Update now is tapped or Maglev is updated. Refused texts and failed canaries are answers. A compile that ran out of time stays counted when Rust ends it later: it would take as long the next time. A compile that never started leaves the count as it was, and so does the daily update, also a good one. That update brings the quick fixes too, so the list still gets newer. A tap on Update now lets off a compile that runs at that moment.
 - **A failed rebuild after a switch puts the switches back** to the lists the engine in use was built from, and says "Couldn't apply that change".
 - **A fall back to the APK's texts loses no list.** The texts of switched-on lists the APK doesn't carry are set aside in `kept/` as the APK's texts go live, and are then compiled again beside that engine with a download's limit, with no request and no page waiting. The files are moved, not copied, so it needs no space, and each is checked against its checksum before it is used. A list whose text is lost all the same stays on and is downloaded. Giving the compile at start that longer limit instead would hold pages: one that asks while it runs would wait for it, where today the APK's texts are already compiling or in use.
 - **A list set aside stays on until it is live again.** It was in use before, so a compile that fails says nothing about your choice. Its row says it is waiting whenever nothing is bringing it. An update never takes it along: it is compiled after the update, on its own.
@@ -197,6 +208,10 @@ Decisions in the rules:
 | `AsideDaily.cfg` | The same code: after two failures, once a day for ever. | `WaitGrows` breaks in 8 steps: a list fails its third compile, and Maglev tries it again after one day, not two. |
 | `AsideAnyPhone.cfg` | The same code: no look at the battery or the link. | `SparesPhone` breaks in 2 steps: the battery is low, and the compile starts. |
 | `AsideThrowsAll.cfg` | The same code: a refused compile drops every text in it. | `GoodTextStays` breaks in 2 steps: two lists are compiled together, one is refused, and both have to be downloaded again. |
+| `QuickFixStop.cfg` | A compile of the quick-fix check is counted as it starts in Rust. Only an answer within its time, Update now or an app update clears the count. | All rules hold in all 24 reachable states. |
+| `ClearedOnReturn.cfg` | The earlier code: the count is cleared whenever the job returns, also when its time ran out and Rust still compiles. | `StopsAfterTwo` breaks in 10 steps: three checks in a row run out of time, and nothing stops the next one. `NoneForgotten` breaks after the first: Maglev may close while Rust still compiles, and the next start knows nothing of it. |
+| `LateIsFine.cfg` | A compile whose time had run out clears the count when it ends after all. | `StopsAfterTwo` breaks in 10 steps: a phone that needs a little too long does it every 8 hours. |
+| `DailyClears.cfg` | The earlier code: the daily update Maglev makes by itself while it is open clears the count like a tap on Update now. | `StopsAfterTwo` breaks in 11 steps: two checks run out of time, the daily update comes, and a third one follows. |
 | `PageBlocking.cfg` | A document-start script in every frame asks Maglev synchronously and puts the CSS and scriptlets in before it returns. A blank frame goes by its parent's address. The answer follows the top page's switch and this visit's exemption. Flipping either reloads the page. A tab that turns private or stops being private ends the exemption, a crash doesn't, and Reload then opens the page that crashed. | All rules and the property hold in all 20,260 reachable states. |
 | `OnPageStarted.cfg` | Today: one fixed stylesheet through `evaluateJavascript` from `onPageStarted`, top frame only. | `ScriptletsFirst` breaks in 3 steps: a page opens, its document is created, and its first script runs before `onPageStarted` gets to inject. The ad iframe never gets anything. |
 | `AsyncReply.cfg` | The start script asks through `addWebMessageListener`, and the answer arrives by message. | `ScriptletsFirst` breaks in 3 steps: a page opens, the start script posts its question, and the page's first script runs before the answer is back. |
@@ -266,6 +281,20 @@ An earlier draft model for the same feature (`specs/adblock-lists/` on the `spec
 | `Refused` | `asideRefusedLocked`, for an engine that refuses the texts (`compileFailed`) and a failed canary (`runFetch`). |
 | `CutOff` | `leftScreen`, when Maglev leaves the screen and no download keeps it running: `SetAside.cutOff`. |
 | `Hour`, `Day`, `PhoneBecomes` | No code: time, the battery and the link. |
+
+`QuickFixStop.tla`:
+
+| Action | Code |
+|---|---|
+| `count` | `ListsUpdater` in `KT/lists/ListsUpdateWorker.kt` (`killedQuickFixRuns`), saved with `commit`. |
+| `Check` | `checkQuickFixes`, which asks `quickFixHoldReason`, and `runFetch` when a changed text was staged. |
+| `Starts` | `compileRound`: `markQuickFixRun(true)` right before `nativeFiltersCompile`, on the same thread. |
+| `NeverStarts` | `compileRound` when `gate` isn't `go`. |
+| `Answers` | `compileRound`: `future.get` answers or throws what Rust threw, then `markQuickFixRun(false)`. A switch tapped meanwhile only makes `swap` refuse the engine. `behind` is the next round in `runCompile`. |
+| `TimeOut` | The `TimeoutException` in `compileRound`. |
+| `EndsLate` | The thread that waits for the given-up compile and calls `nativeFiltersDrop`. |
+| `UpdateNow`, `DailyUpdate` | `filtersUpdateNow` in `KT/FilterModulePart.kt`: `clearKilled` unless `background` is true. The daily job (`ListsUpdateWorker`) has a count of its own. |
+| `Dies`, `Opens` | Android ends the process. An app update clears the counts (`resetKilledOnAppUpdate`). |
 
 `PageBlocking.tla`:
 
@@ -339,4 +368,5 @@ The design page lists every test for phase 1 on a real phone. These are the ones
 9. **Killed at start** (`NoTries`). A debug build with a 5 s artificial compile: delete `engine.bin`, start, `am kill` during the compile, twice. The third start uses the APK's texts, and pages block.
 10. **Reload after a crash** (`CrashForgets`, `ReloadsFirst`). Open a site, follow a link to another one, "Reload without blocking", and end the page's process (`scripts/device/README.md` has the command). Reload opens the second site, still without blocking.
 11. **A list set aside** (`RevertsAll`, `RowFromText`). With HaGeZi Pro on, a debug build with a tiny budget for the compile at start and for a download: delete `engine.bin` and start. HaGeZi Pro stays on and its row says it is waiting; after a restart with the normal budgets a day later, or Update now, it shows its rules again. With a second list outside the APK on as well (StevenBlack) and a budget that only HaGeZi Pro runs over, StevenBlack comes back and HaGeZi Pro waits (`AsideTogether`).
-12. **Switch during an update** (`NoEpoch`). The same debug build: Update now, then switch EasyList off while it compiles. After both end, an EasyList ad loads, and the generation on disk has EasyList off.
+12. **A phone too slow for the quick fixes** (`ClearedOnReturn`). A debug build with a tiny budget for the compile of a quick-fix check and no 8 hours to wait: let two checks run out of time, then open more pages. The log says "quick fixes wait: two quick-fix compiles in a row didn't end in time", also after a restart, until Update now is tapped.
+13. **Switch during an update** (`NoEpoch`). The same debug build: Update now, then switch EasyList off while it compiles. After both end, an EasyList ad loads, and the generation on disk has EasyList off.

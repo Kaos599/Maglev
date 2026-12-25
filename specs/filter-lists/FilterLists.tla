@@ -389,7 +389,8 @@ StartAside ==
 \* update of that list alone. "ads" stands for it, as for every bundled list.
 \* A list outside the APK is never part of it, so this only shortens an update
 \* whose other answers were all "same": it reaches no state StartUpdate
-\* doesn't. Nothing starts it with Maglev closed.
+\* doesn't. Nothing starts it with Maglev closed. When it stops after compiles
+\* that didn't end in time is QuickFixStop.tla.
 StartQuickFix ==
   /\ proc = "up"
   /\ job = "idle"

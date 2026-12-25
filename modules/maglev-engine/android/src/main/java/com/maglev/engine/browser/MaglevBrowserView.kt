@@ -3846,15 +3846,14 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         // Pull request builds only: a page's own script errors go to logcat under the file tag, so a download button whose
         // script throws before it makes a link shows up as that error instead of as silence. Never from a private page.
         override fun onConsoleMessage(m: ConsoleMessage): Boolean {
-            // Handled: on false WebView writes the message to the log by itself, in every build and with the page's address.
-            // "Export debug log" reads that log.
-            if (fromPrivate()) return true
-            if (prBuild && m.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
+            if (prBuild && !fromPrivate() && m.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
                 val msg = m.message().orEmpty()
                 val tag = if (ConsoleText.isPolicy(msg)) FILTERS_TAG else FILE_TAG
                 Log.i(tag, "page error: ${ConsoleText.withoutQueries(msg)} (line ${m.lineNumber()})")
             }
-            return false
+            // Always handled: on false WebView writes the message to the log by itself, in every build, with the page's
+            // address and its query. "Export debug log" reads that log.
+            return true
         }
 
         override fun onProgressChanged(view: WebView, newProgress: Int) {

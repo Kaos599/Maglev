@@ -460,7 +460,19 @@ check('the APK carries the nine filter lists, eight fetched at build time, one c
   assert(/fastRefresh == true/.test(fn('quickFixesDueLocked')) && /QuickFixes\.due\(/.test(fn('quickFixesDueLocked')) && /quickFixesDueLocked\(c\)/.test(quick), 'only the fast lists, and only when they are due');
   const fetched = fn('runFetch');
   assert(/if \(kind == "quickFix" && !checked\.changed\) \{\s+target\.delete\(\)\s+continue/.test(fetched), 'the same rules under a new date rebuild nothing');
-  assert(/if \(kind == "quickFix"\) ListsUpdater\.markQuickFixRun\(c, true\)/.test(fetched) && /finally \{\s+if \(kind == "quickFix"\) ListsUpdater\.markQuickFixRun\(c, false\)/.test(fetched) && !/markRun\(/.test(fetched + quick), 'its killed compiles are counted, and never against the daily job');
+  // The stop rule (specs/filter-lists/QuickFixStop.tla): a compile is counted as it starts in Rust and cleared only by an
+  // answer within its time. Cleared when the job returned, a phone too slow for it never reached the two, and a process
+  // that died while Rust still compiled was forgotten.
+  const round = fn('compileRound');
+  const [starts, ends] = ['true', 'false'].map((on) => `if (kind == "quickFix") ListsUpdater.markQuickFixRun(c, ${on})`);
+  assert.strictEqual((bare.match(/markQuickFixRun\(/g) || []).length, 3, 'the count moves in three places only');
+  assert(/pool\.submit<String> \{\s+try \{\s+if \(kind == "quickFix"\) ListsUpdater\.markQuickFixRun\(c, true\)\s+NativeCore\.nativeFiltersCompile\(/.test(round) && round.split(starts).length === 2, 'a compile is counted right before Rust begins, not while it waits for a slot');
+  const late = (/catch \(_: TimeoutException\) \{[\s\S]*?\n        \} catch \(t: Throwable\) \{/.exec(round) || [''])[0];
+  assert(/future\.get\(\)/.test(late) && /return "failed"/.test(late) && !late.includes('markQuickFixRun'), 'one whose time ran out stays counted, also when Rust ends later');
+  const after = round.slice(round.indexOf(late) + late.length);
+  assert(late && after.startsWith(`\n            ${ends}\n`) && after.split(ends).length === 3 && after.lastIndexOf(ends) < after.indexOf('JSONObject(answer)'), 'an answer in time clears the count, whatever it says');
+  assert(!/markRun\(/.test(fetched + quick + round), 'and none of it counts against the daily job');
+  assert(/if \(background != true\) ListsUpdater\.clearKilled\(c\)/.test(read(`${ENGINE}/android/src/main/java/com/maglev/engine/FilterModulePart.kt`)), 'only a tap on Update now begins the counts anew, not the daily update Maglev makes by itself');
   // A daily run that failed leaves "Couldn't update" on the row. It goes once the host has answered the 8-hour check, and
   // that check, which says nothing in Settings, never puts it there.
   assert(/if \(!fallback\) \{\s+noteAnswered\(c, list\)\s+o\.answered\.add\(id\)/.test(fetched) && /if \(kind == "quickFix"\) failedUpdate = failedUpdate - \(o\.answered - o\.refused - staged\.keys\)/.test(fetched), 'an answered check of the quick fixes ends "Couldn\'t update"');
@@ -912,8 +924,11 @@ check('page state snapshot, profile-scoped SW, and private-mode diagnostic guard
   assert(/crashedUrl = null/.test(body('setUrl')) && /crashedUrl = null/.test(body('onPageStarted')), 'until the tab gets another page');
   assert(/pageState = pageState\.starts\(pageHost, url, privateMode\)/.test(body('onPageStarted')), 'a page start takes the tab\'s private setting');
   assert(/pageState = pageState\.shows\(/.test(body('acceptDocument')) && /prevState\.shows\(/.test(body('updateVisitedHistory')), 'a commit and a history change end the exemption on another site');
-  // false makes WebView write the message and the page's address to the log by itself, in every build.
-  assert(/if \(fromPrivate\(\)\) return true\s*if \(prBuild && m\.messageLevel\(\) == ConsoleMessage\.MessageLevel\.ERROR\)[\s\S]*?return false/.test(body('onConsoleMessage')), 'no console message of a private page reaches the log, not even through WebView');
+  // Anything but true makes WebView write the message and the page's address, query and all, to the log by itself, in
+  // every build and for every kind of tab.
+  const said = stripKotlinComments(body('onConsoleMessage'));
+  assert.deepStrictEqual([...said.matchAll(/\breturn\b([^\n]*)/g)].map((m) => m[1].trim()), ['true'], 'WebView itself writes no console message to the log');
+  assert(/\{\s*if \(prBuild && !fromPrivate\(\) && m\.messageLevel\(\) == ConsoleMessage\.MessageLevel\.ERROR\) \{/.test(said) && (said.match(/Log\./g) || []).length === 1, 'Maglev writes only the errors, in pull request builds, and never of a private page');
   // What is cut from a message is ConsoleTextTest's.
   assert(/page error: \$\{ConsoleText\.withoutQueries\(msg\)\}/.test(body('onConsoleMessage')) && !/m\.sourceId\(/.test(view), 'an address in a message loses its query');
   assert(/if \(prBuild && !fromPrivate\(\)\) Log\.i\(FILE_TAG, line\)/.test(view) && /if \(!prBuild \|\| fromPrivate\(\)\) return/.test(body('traceFileHook')), 'nor does what is noted about its files');
