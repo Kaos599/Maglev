@@ -268,12 +268,15 @@ object SignInCookies {
 
     /**
      * The `Set-Cookie` value that removes [ck]. The jar replaces a cookie only by one of the same form: host-only or
-     * `Domain=`, path, and partitioned or not.
+     * `Domain=`, path, and partitioned or not. It also refuses a cookie whose name starts with `__Http-` or `__Host-Http-`
+     * unless it says HttpOnly, one that is to go included.
+     * https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie#cookie_prefixes
      */
     internal fun expiry(ck: Cookie): String {
         val sb = StringBuilder(ck.name).append("=; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=").append(ck.path)
         if (ck.domain.startsWith(".")) sb.append("; Domain=").append(ck.domain)
         if (ck.secure) sb.append("; Secure")
+        if (ck.httpOnly) sb.append("; HttpOnly")
         if (ck.partitioned) sb.append("; Partitioned")
         return sb.toString()
     }
