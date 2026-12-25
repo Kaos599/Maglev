@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { StyleSheet, Text, View, useWindowDimensions } from 'react-native';
-import { useLocalSearchParams, useRouter } from 'expo-router';
+import { AccessibilityInfo, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 import { isDownloadLink, maglevEngine, normalizeIncoming, type DownloadOptions, type DownloadSnapshot } from 'maglev-engine';
 import { useTheme } from '../../context/ThemeContext';
@@ -115,6 +115,15 @@ export default function DownloadScreen() {
   const [removeOpen, setRemoveOpen] = useState(false);
   /** A saved name that can answer the site is on the page. */
   const [nameOffered, setNameOffered] = useState(false);
+  const inFront = useRef(true);
+  useFocusEffect(
+    useCallback(() => {
+      inFront.current = true;
+      return () => {
+        inFront.current = false;
+      };
+    }, []),
+  );
   const [limitOpen, setLimitOpen] = useState(false);
   // The Speed row folds open a chart; each telemetry sample appends one bar (the same rule as the torrent page's).
   const [speedOpen, setSpeedOpen] = useState(false);
@@ -229,6 +238,13 @@ export default function DownloadScreen() {
     setLinkError(null);
     setChoice(null);
   }, []);
+
+  /** A tap on a saved name. A check takes the names off the page, and their own line with them, so the page says what came of it. */
+  const signInWith = async (entryId: string) => {
+    const line = signInLine(await passwordsApi.passwordSignInDownload(id, entryId));
+    if (line && inFront.current) AccessibilityInfo.announceForAccessibility(line);
+    return line;
+  };
 
   const applyLink = useCallback(
     async (raw: string) => {
@@ -576,7 +592,7 @@ export default function DownloadScreen() {
             </View>
           </View>
           {waitsForSignIn(d) ? (
-            <SavedSignIn from={d.id} onNames={setNameOffered} onPick={async (entryId) => signInLine(await passwordsApi.passwordSignInDownload(d.id, entryId))} />
+            <SavedSignIn from={d.id} onNames={setNameOffered} onPick={signInWith} />
           ) : null}
           {openSite ? null : (
             <View style={styles.linkBox}>

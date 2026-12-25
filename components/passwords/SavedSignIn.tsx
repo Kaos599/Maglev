@@ -21,7 +21,7 @@ const NETWORK_RULES = ['offline', 'network_unvalidated', 'vpn_required', 'wifi_o
 export function SavedSignIn({ from, onPick, onNames }: {
   /** The id of a waiting download, or a link. */
   from: string | SignInLink;
-  /** Signs in with a saved entry. The line to show when that failed, or null. */
+  /** Signs in with a saved entry. The line to show when that failed, or null. The screen says it aloud: it can take the names away. */
   onPick(entryId: string): Promise<string | null>;
   /** Whether a name is on screen. Always the same function. */
   onNames?(shown: boolean): void;
@@ -136,7 +136,7 @@ export function SavedSignIn({ from, onPick, onNames }: {
           />
         ))}
       </View>
-      {line ? <Text style={styles.line} accessibilityRole="alert" accessibilityLiveRegion="assertive">{line}</Text> : null}
+      {line ? <Text style={styles.line}>{line}</Text> : null}
     </View>
   );
 }

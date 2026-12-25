@@ -75,6 +75,8 @@ export function signInLine(reply: Reply): string | null {
     case 'AUTH_REQUIRED':
     case 'LINK_REFUSED':
       return c.download.refused;
+    case 'SITE_CHECK':
+      return sessionCopy.check.title;
     case 'BLOCKED':
       return RELINK.blocked;
     case 'FILE_CHANGED':
