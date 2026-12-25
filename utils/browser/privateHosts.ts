@@ -18,12 +18,12 @@
  *   request for, and cookies set on a deeper path than the page the app saw. The setting's copy says so.
  */
 
-/** A lower-case host (`www.` kept), or '' when `urlOrHost` has none. */
+/** A lower-case host (`www.` kept, an IPv6 address in its brackets), or '' when `urlOrHost` has none. */
 export function hostOf(urlOrHost: string): string {
   const s = (urlOrHost ?? '').trim().toLowerCase();
   if (!s) return '';
-  const m = /^[a-z][a-z0-9+.-]*:\/\/(?:[^/?#@]*@)?([^/?#:]+)/.exec(s);
-  const h = m ? m[1] : /^[a-z0-9.-]+$/.test(s) ? s : '';
+  const m = /^[a-z][a-z0-9+.-]*:\/\/(?:[^/?#@]*@)?(\[[0-9a-f:.]+\]|[^/?#:[\]]+)/.exec(s);
+  const h = m ? m[1] : /^(?:[a-z0-9.-]+|\[[0-9a-f:.]+\])$/.test(s) ? s : '';
   return h.replace(/\.$/, '');
 }
 
@@ -49,7 +49,7 @@ export function hostsToWipe(visited: Iterable<string>, keep: Iterable<string>): 
   const out = new Set<string>();
   for (const v of visited) {
     const h = hostOf(v);
-    if (!h || /^[\d.]+$/.test(h) || !h.includes('.')) continue; // IPs and single labels have no parents worth expiring
+    if (!h || h.startsWith('[') || /^[\d.]+$/.test(h) || !h.includes('.')) continue; // IPs and single labels have no parents worth expiring
     const labels = h.split('.');
     const min = minLabels(labels);
     for (let i = 0; i <= labels.length - min; i++) {
@@ -73,9 +73,46 @@ export function hostsToClear(url: string, keep: string[]): string[] {
 }
 
 /**
+ * The page `url` as the cookie jar is asked for it: https, so Secure cookies answer too, with the path, because a cookie set
+ * for `/admin` is not one of `/`. Cookies know no port. '' when there is no host.
+ */
+function pageAddress(url: string): string {
+  const host = hostOf(url);
+  return host ? `https://${host}${/^\s*[^/?#]+\/\/[^/?#]*(\/[^?#\s]*)?/.exec(url)?.[1] ?? '/'}` : '';
+}
+
+/** What to clear for the page `url`: each host of `hostsToClear`, and the page's own path. Empty when Search keeps its host. */
+function addressesToClear(url: string, keep: string[]): string[] {
+  const hosts = hostsToClear(url, keep);
+  return [...new Set([...hosts.map((h) => `https://${h}/`), ...(hosts.includes(hostOf(url)) ? [pageAddress(url)] : [])])];
+}
+
+/**
+ * "Clear this site's data" for a page of a normal tab. `kept` when a cookie the page sends is still there afterwards, or
+ * when Search uses the host and its cookies were left alone: the site may still know you, so it isn't called cleared.
+ */
+export async function clearNormalSite(
+  url: string,
+  deps: {
+    clearCookies(urls: string[]): Promise<unknown>;
+    keepHosts(): string[];
+    cookiesLeft(url: string): Promise<boolean>;
+  },
+): Promise<'cleared' | 'kept'> {
+  const urls = addressesToClear(url, deps.keepHosts());
+  if (urls.length === 0) return 'kept';
+  try {
+    await deps.clearCookies(urls);
+    return (await deps.cookiesLeft(pageAddress(url))) ? 'kept' : 'cleared';
+  } catch {
+    return 'kept';
+  }
+}
+
+/**
  * "Clear this site's data" for a page of a private tab: expires the site's cookies in the jar of the page's own private
  * `session`. `closed` when that session is over, `failed` when its jar can't be reached: nothing was cleared then, and the
- * normal jar is never cleared in its place.
+ * normal jar is never cleared in its place. `kept` as in `clearNormalSite`.
  */
 export async function clearPrivateSite(
   url: string,
@@ -83,15 +120,18 @@ export async function clearPrivateSite(
   deps: {
     clearCookies(urls: string[], session: string): Promise<{ closed?: boolean; unreadable?: boolean }>;
     keepHosts(): string[];
+    cookiesLeft(url: string, session: string): Promise<boolean>;
   },
-): Promise<'cleared' | 'closed' | 'failed'> {
+): Promise<'cleared' | 'kept' | 'closed' | 'failed'> {
   if (!session) return 'failed';
   // A profile has a jar of its own, with nothing of Search's in it. Any other session uses the one jar of the phone.
   const ownJar = session.startsWith('private-');
-  const hosts = hostsToClear(url, ownJar ? [] : deps.keepHosts());
+  const urls = addressesToClear(url, ownJar ? [] : deps.keepHosts());
   try {
-    const res = await deps.clearCookies(hosts.map((h) => `https://${h}/`), session);
-    return res.closed ? 'closed' : res.unreadable ? 'failed' : 'cleared';
+    const res = await deps.clearCookies(urls, session);
+    if (res.closed) return 'closed';
+    if (res.unreadable) return 'failed';
+    return urls.length === 0 || (await deps.cookiesLeft(pageAddress(url), session)) ? 'kept' : 'cleared';
   } catch {
     return 'failed';
   }

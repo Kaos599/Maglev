@@ -77,7 +77,7 @@ stateDiagram-v2
 | `Sent` | The headers go to the engine, which keeps them in memory (`http_dl/driver.rs`) and never in a saved record. |
 | `AndroidClosesMaglev` | Android does this. No Maglev code runs. |
 | `YouClear` (`ClearSite`) | `clearSiteData` in `app/browser.tsx`, with the `private` and `session` of the page on screen. |
-| `FindJar`, `ClearCookies` (`ClearSite`) | `clearPrivateSite` in `utils/browser/privateHosts.ts`, `clearPrivateCookies` in `MaglevCookies.ts`, `DownloadCookies.clearPrivate`. The cookies go through `SignInCookies.expireIn`. A normal tab goes through `clearCookies` and `SignInCookies.expire`, which also drops the "signed in here" record. |
+| `FindJar`, `ClearCookies` (`ClearSite`) | `clearPrivateSite` in `utils/browser/privateHosts.ts`, `clearPrivateCookies` in `MaglevCookies.ts`, `DownloadCookies.clearPrivate`. The cookies go through `SignInCookies.expireIn`. A normal tab goes through `clearNormalSite`, `clearCookies` and `SignInCookies.expire`, which also drops the "signed in here" record. Both then ask `cookiesLeft`, and say cleared only when the jar has nothing left for the page. |
 | `ClearStorage` (`ClearSite`) | `MaglevBrowserView.clearSiteStorage`, which `clearSiteData` calls only while the tab's page is still in that session. |
 
 ## What stays on disk until the next start
@@ -100,6 +100,8 @@ With profiles, the folder of a closed private session stays until Maglev starts 
 - Which cookies fit which address. That is a pure choice, made the same way for every download (`DownloadCookies.entries`, `pick_cookie`).
 - The one jar of a phone without profiles under `OpenJarStays`. The cleanup at start can still empty it just after you opened a private tab: that tab loses its first cookies, and nothing leaks. The rule is about phones with profiles.
 - A jar that can't be reached while a site is cleared. Nothing is cleared then, and the notice says so.
+- A cookie that stays after the clearing, because the jar did not let go of it or Search uses the site. The rest goes, and the notice says that the site couldn't be cleared.
+- A cookie set for a path the page on screen is not under. The jar tells of a cookie only when it is asked for an address it is sent to, so nobody knows of that one.
 - Clearing a site on a phone without profiles. The private tab uses the one jar, so clearing works on that jar while the private session is open, and your normal sign-in at the site goes with it.
 - What clearing leaves on purpose: a sign-in the site asked for before showing the page ([browser-http-auth](../browser-http-auth/README.md)), and in the normal jar the cookies of the sites Search uses.
 - An emptying or a delete that fails. **Clear browsing data** and the next start try again, and no later session gets the profile's name.
