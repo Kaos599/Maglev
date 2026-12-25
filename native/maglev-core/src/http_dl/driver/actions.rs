@@ -698,8 +698,12 @@ impl Downloads {
             // As it always was: the old comparison, the record's facts untouched. After a link that may lead to another file,
             // the bytes on disk have to agree too when nothing else can tell.
             let slice_auth = if found.is_some() { None } else { bind.auth.as_ref() };
-            let proven = self.bytes_prove(id, &client, &slice_url, slice_auth, &slice_hdrs, &reply.info).await;
-            let same = proven.map_err(|f| session::answer_error(f, opts.session))? && link_matches(size, validator.as_deref(), &reply.info);
+            let bytes = self.bytes_prove(id, &client, &slice_url, slice_auth, &slice_hdrs, &reply.info).await;
+            let bytes = bytes.map_err(|f| session::answer_error(f, opts.session))?;
+            if matches!(bytes, Compared::Unknown) {
+                return Err(EngineError::new(ErrorCode::AddAgain, ADD_AGAIN_MSG));
+            }
+            let same = matches!(bytes, Compared::Same) && link_matches(size, validator.as_deref(), &reply.info);
             if opts.session && !same {
                 // You gave it no other link: the download's own answered with something else, perhaps a page of a sign-in
                 // that isn't done. It goes on waiting with its bytes.

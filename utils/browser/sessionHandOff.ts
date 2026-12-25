@@ -90,7 +90,7 @@ export interface SessionStep {
 
 /** The answers the engine counts as the site's no (`is_a_no` in driver/session.rs), without the plain statuses. */
 export const SITE_SAID_NO: ReadonlySet<string> = new Set([
-  'SITE_CHECK', 'AUTH_REQUIRED', 'LINK_REFUSED', 'NOT_A_FILE', 'PAGE_INSTEAD', 'FILE_CHANGED', 'IS_STREAM',
+  'SITE_CHECK', 'AUTH_REQUIRED', 'LINK_REFUSED', 'NOT_A_FILE', 'PAGE_INSTEAD', 'FILE_CHANGED', 'ADD_AGAIN', 'IS_STREAM',
   'STREAM_PROTECTED', 'STREAM_LIVE', 'STREAM_UNSUPPORTED',
   'SHARE_PRIVATE', 'SHARE_NOT_A_FILE', 'SHARE_FOLDER', 'SHARE_GONE', 'SHARE_CHANGED',
 ]);

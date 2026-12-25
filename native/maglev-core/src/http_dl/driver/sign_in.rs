@@ -140,7 +140,7 @@ impl Downloads {
         // Where the download stopped may still be on its way to the disk. Everything below goes by that record.
         let (me, of) = (self.clone(), id.to_string());
         let _ = tokio::task::spawn_blocking(move || me.save_stop(&of)).await;
-        let proven = self.bytes_prove(id, client, &url, None, &hdrs, &reply.info).await.map_err(|why| self.note_busy(id, &url, why))?;
+        let bytes = self.bytes_prove(id, client, &url, None, &hdrs, &reply.info).await.map_err(|why| self.note_busy(id, &url, why))?;
 
         // The password and the step in one lock, and only while the download still waits with this link: it can have been
         // removed, or given another link, while the site checked the password.
@@ -152,7 +152,7 @@ impl Downloads {
             }
             // A link found in a private tab marks a download that was added outside one, too.
             private = rec.private_tab || rec.stats.as_ref().is_some_and(|s| s.no_site);
-            same = proven && link_matches(rec.size, rec.validator.as_deref(), &reply.info);
+            same = matches!(bytes, Compared::Same) && link_matches(rec.size, rec.validator.as_deref(), &reply.info);
             if !same && rec.link_unproven {
                 // You gave it a link to another file, or to one that nothing shows to be its own. It waits on for the right one.
                 waited = true;
@@ -194,6 +194,9 @@ impl Downloads {
             } else {
                 EngineError::new(ErrorCode::InvalidState, CHANGED_MEANWHILE_MSG)
             });
+        }
+        if matches!(bytes, Compared::Unknown) {
+            return Err(EngineError::new(ErrorCode::AddAgain, ADD_AGAIN_MSG));
         }
         if !same {
             return Err(EngineError::new(ErrorCode::FileChanged, FILE_CHANGED_MSG));

@@ -1357,7 +1357,8 @@ enum SliceErr {
     Net,
     /// The server answered, but not with a 206 (a refusal, a busy host, a redirect to a page, no ranges): its status.
     Status(u16),
-    /// A 206 that is not the range asked for, or whose body is not that long.
+    /// A 206 that is not the range asked for, or whose body is not that long. Also when a slice has nothing to be compared
+    /// with: the answer names no total, or the part file can't be read.
     Wrong,
     /// A 206 that is a web page, or text, JSON or XML that is not the range asked for: the link leads to a page now.
     Page,
@@ -1483,7 +1484,17 @@ enum Recheck {
     Page,
 }
 
-/// Do these slices of `url` equal the bytes on disk, in a file of the saved size? `Err`: the link gave no slice to compare.
+/// What the bytes on disk say about a link (`bytes_prove`).
+enum Compared {
+    /// They are its file's, or something else tells the file.
+    Same,
+    /// It leads to a file of another size, or with other bytes.
+    Differs,
+    /// They can't be compared: the server sends no ranges, or the part file is gone. That doesn't make it another file.
+    Unknown,
+}
+
+/// Do these slices of `url` equal the bytes on disk, in a file of the saved size? `Err`: there was nothing to compare.
 async fn slices_equal(
     client: &Client,
     url: &str,
@@ -1494,17 +1505,15 @@ async fn slices_equal(
     slices: &[(u64, u64)],
 ) -> Result<bool, SliceErr> {
     for &(off, len) in slices {
-        let (remote, got_total) = match fetch_slice_checked(client, url, auth, hdrs, off, len).await {
-            Ok(got) => got,
-            Err(SliceErr::Wrong) => return Ok(false),
-            Err(e) => return Err(e),
-        };
-        if total.is_none() || got_total != total {
-            return Ok(false);
+        let (remote, got_total) = fetch_slice_checked(client, url, auth, hdrs, off, len).await?;
+        match (total, got_total) {
+            (Some(saved), Some(now)) if saved == now => {}
+            (Some(_), Some(_)) => return Ok(false),
+            _ => return Err(SliceErr::Wrong),
         }
-        match tokio::task::block_in_place(|| read_local(part, off, len)) {
-            Ok(local) if local == remote => {}
-            _ => return Ok(false),
+        let local = tokio::task::block_in_place(|| read_local(part, off, len)).map_err(|_| SliceErr::Wrong)?;
+        if local != remote {
+            return Ok(false);
         }
     }
     Ok(true)
@@ -1551,9 +1560,9 @@ impl Downloads {
     }
 
     /// May the download take the link it has, or one you give it now, by the bytes on disk? Only asked of a link that may lead
-    /// to another file (`link_unproven`) when no ETag or date can tell; any other is `true` with nothing sent. The bytes are
+    /// to another file (`link_unproven`) when no ETag or date can tell; any other is `Same` with nothing sent. The bytes are
     /// compared before the link is taken, because later a server that sends the file whole would start the download over with
-    /// whatever it has. Without bytes, or from such a server, nothing shows whose the file is: `false`, as for another file.
+    /// whatever it has. Without bytes, or from such a server, nothing shows whose the file is, and the link is not taken.
     async fn bytes_prove(
         &self,
         id: &str,
@@ -1562,19 +1571,27 @@ impl Downloads {
         auth: Option<&(String, String)>,
         hdrs: &LinkHeaders,
         info: &ProbeInfo,
-    ) -> Result<bool, ProbeFail> {
+    ) -> Result<Compared, ProbeFail> {
         let wanted = self.update(id, |r, l| {
-            (r.link_unproven && r.validator.is_none()).then(|| OverlapPlan::for_link(r, l, info, true))
+            if !r.link_unproven || r.validator.is_some() {
+                return Err(Compared::Same);
+            }
+            if matches!((r.size, info.size), (Some(saved), Some(now)) if saved != now) {
+                return Err(Compared::Differs);
+            }
+            OverlapPlan::for_link(r, l, info, true).ok_or(Compared::Unknown)
         });
-        let plan = match wanted.flatten() {
-            None => return Ok(true),
-            Some(None) => return Ok(false),
-            Some(Some(plan)) => plan,
+        let plan = match wanted {
+            Some(Ok(plan)) => plan,
+            Some(Err(said)) => return Ok(said),
+            // Removed meanwhile. The step that takes the link says so.
+            None => return Ok(Compared::Same),
         };
         let look = slices_equal(client, url, auth, hdrs, &plan.part, plan.size, &plan.slices);
         match tokio::time::timeout(OVERLAP_TIMEOUT, look).await.unwrap_or(Err(SliceErr::Net)) {
-            Ok(same) => Ok(same),
-            Err(SliceErr::Status(200)) => Ok(false),
+            Ok(true) => Ok(Compared::Same),
+            Ok(false) => Ok(Compared::Differs),
+            Err(SliceErr::Wrong | SliceErr::Status(200..=299 | 416)) => Ok(Compared::Unknown),
             Err(SliceErr::Status(s @ (408 | 429 | 500..=599))) => Err(ProbeFail::Status(s, None)),
             Err(_) => Err(ProbeFail::Net),
         }
