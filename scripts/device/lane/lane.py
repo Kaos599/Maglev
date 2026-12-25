@@ -5322,7 +5322,8 @@ def trust(run, site, pages=True):
         picture(run, 'no-webview', 'the browser on an Android without a WebView')
         if pages:
             raise Skipped('this image has no WebView that Android can load, so no page opens')
-        run.note('this image has no WebView that Android can load, so nothing that needs a page was tested')
+        run.left_out = True
+        run.note('this image has no WebView that Android can load, so the sign-ins in web pages were not tested. Copied passwords are read back in a box of Maglev instead')
         return
     give_authority(p, site.paper, (SHOP, TWIN, ELSEWHERE))
     p.ready()
@@ -5964,14 +5965,32 @@ def small_box(run, site):
 
 # -- the pages under Settings, Browser, Passwords
 
+def paste_in_maglev(run):
+    """What Paste puts into a box of Maglev itself: the name on Add password, the one box there that shows what it holds and
+    takes any text. Cancel leaves the page, so nothing is saved."""
+    p, box = run.phone, re.compile('^Username$')
+    passwords_page(p, 'passwords-add')
+    p.focus(box)
+    p.delete(len(p.held(box) or ''))
+    # An empty box can read as its hint, so what it reads as now is what a pasted text has to differ from.
+    empty = p.wait(lambda: [text for text in [p.held(box)] if text is not None], 45, 'empty box to paste into')[0]
+    p.sh('input keyevent 279')  # Paste
+    got = p.wait(lambda: next((text for text in [p.held(box)] if text not in (None, empty)), None), 20, 'pasted text in a box of Maglev')
+    hide_keyboard(p)
+    p.tap('Cancel')
+    return got
+
+
 def saved_word(run, site, row, why='copy this password'):
     """The password Maglev has for a row, by the way a person would take it: Copy, the unlock, and Paste into the
-    password box of a page, which tells the server."""
+    password box of a page, which tells the server. Without a WebView it is pasted into a box of Maglev."""
     p = run.phone
     open_entry(p, row)
     p.tap('Copy password')
     unlock(run, why)
     time.sleep(1)
+    if not site.pages:
+        return paste_in_maglev(run)
     doc = look_at(run, site, '/one')
     tap_in_page(run, site, doc, 'word')
     p.sh('input keyevent 279')  # Paste
@@ -6242,9 +6261,8 @@ def pick_own_folder(p, name):
 def export_them(run, site):
     p, folder = run.phone, 'LaneExport'
     p.sh('mkdir -p /sdcard/' + folder)
-    # Two at most where the parts before could not end, without web pages.
     kept = len(saved_rows(p))
-    run.check(kept == 1 or not site.pages and kept, 'the passwords left by the parts before are in the list', kept)
+    run.check(kept == 1, 'the one password left by the parts before is in the list', kept)
     passwords_page(p)
     p.scroll_to(re.compile('^Export passwords'), PKG)
     p.tap(re.compile('^Export passwords'))
