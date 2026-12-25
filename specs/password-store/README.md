@@ -16,6 +16,7 @@ node scripts/check-models.js specs/password-store
 | `GoodKept` | The password the site really takes stays in the row, as the current or a previous one, until the person removes it. A wrong guess can't lose it. |
 | `ImportWhole` | An import adds everything chosen or nothing, also when Android closes Maglev halfway. |
 | `LaterKept` | Undoing an import leaves a row alone that changed after it. |
+| `AreasApart` | An account is the site, the name and the area of a small sign-in box together. A sign-in to one area never changes the password of another. |
 | `ShowAsks` | Showing, copying, changing, deleting and exporting ask every time. Nobody but the owner gets through. |
 | `FillAsks` | Nothing is filled before Maglev itself asked. Unlocking the phone doesn't count. |
 | `SavedOpens` | A password that was just saved can be opened again, also after an older key was lost. |
@@ -52,6 +53,7 @@ Each row is one lock (`PasswordVault`) and one write of the whole file: a tempor
 | `Overwrites.cfg` | A new password replaces the old one. | `GoodKept` breaks on the first wrong Update. |
 | `GuessDrops.cfg` | The previous passwords go once the new one seems to have worked. | `GoodKept` breaks: on a page that is a guess. |
 | `UndoBlind.cfg` | Undo puts back every row the import touched. | `LaterKept` breaks: a later edit is lost. |
+| `AreasMixed.cfg` | A row is found by site and name alone. | `AreasApart` breaks: a router's "admin" area gets the password of its "media" area. |
 | `PasswordKeys.cfg` | Maglev asks by itself. Five minutes are for filling only. A lost key is replaced at the next save. | All rules hold. |
 | `TrustsTheKey.cfg` | "The key works" counts as proof. | `FillAsks` breaks: Android accepts a phone that was unlocked a moment ago. |
 | `FiveMinutesShows.cfg` | The five minutes also open the entry page. | `ShowAsks` breaks: hand the phone over and the password can be read. |
