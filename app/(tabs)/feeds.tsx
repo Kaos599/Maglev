@@ -265,7 +265,7 @@ export default function FeedsScreen() {
         await startTorrent(item.source);
         setSessionAdded((p) => new Set(p).add(key));
         markSeen([item]);
-        showNotice({ message: [notices.browser.addedToTransfers, note].filter(Boolean).join(' '), added: true, actionLabel: 'View', onAction: () => router.push('/' as never) });
+        showNotice({ message: [notices.browser.addedToTransfers, note].filter(Boolean).join(' '), added: true, brief: !note, actionLabel: 'View', onAction: () => router.push('/' as never) });
       } catch (e) {
         let tapped = false;
         const { duplicate, notice: n } = addErrorNotice(e, () => {

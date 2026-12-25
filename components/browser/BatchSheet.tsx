@@ -114,9 +114,9 @@ export function BatchSheet({
   const gate = batchGate(list, (i) => shown(i, {}), server, waitedMs);
   const wasHeld = useRef(false);
   useEffect(() => {
-    if (items && wasHeld.current && !gate.held && !doesntFit) AccessibilityInfo.announceForAccessibility(foundTray.startReady);
+    if (items && wasHeld.current && !gate.held && !doesntFit && !save.blocked) AccessibilityInfo.announceForAccessibility(foundTray.startReady);
     wasHeld.current = !!items && gate.held;
-  }, [items, gate.held, doesntFit]);
+  }, [items, gate.held, doesntFit, save.blocked]);
   const installers = list.some((i) => warnsInstaller(isInstaller(i) || isInstaller({ ext: null, name: '', mime: server[i.id]?.contentType }), [server[i.id]?.name, shown(i)]));
   const mobileNote = mobileDataLine(onMeteredNetwork, settings.network.wifiOnly, totals.unknownCount > 0 ? null : totals.knownBytes);
 

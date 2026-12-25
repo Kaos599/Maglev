@@ -402,7 +402,7 @@ async function main() {
 
   console.log('TalkBack hears Start come free');
   const sh5 = read('components/browser/BatchSheet.tsx');
-  check('announced when the hold ends', /wasHeld\.current && !gate\.held && !doesntFit\) AccessibilityInfo\.announceForAccessibility\(foundTray\.startReady\)/.test(sh5));
+  check('announced when the hold ends, and only when Start works', /wasHeld\.current && !gate\.held && !doesntFit && !save\.blocked\) AccessibilityInfo\.announceForAccessibility\(foundTray\.startReady\)/.test(sh5));
   check('with its own words', copy.foundTray.startReady === 'Start is ready.');
 
   console.log('what stays next to Start');
@@ -437,10 +437,10 @@ async function main() {
         runAllowingDevice: b.runAllowingDevice, queueNaming: () => ({}), startFound: async () => { seen.starts++; return code ? { ok: false, code } : { ok: true }; },
         statsOption: () => ({}), browserTag: () => '', haptic() {}, notices: copy.notices, tabData: new Map(), activeId: 't', patch() {}, noteRefused: b.noteRefused,
         allowDeviceText: () => '', ALLOW_DEVICE_LABEL: 'Allow', showNotice: (n) => { seen.notice = n; },
-        screenUp: { current: true }, setRetryNames: (n) => { seen.names = n; }, setBatchItems: (i) => { seen.sheet = i; },
+        screenUp: { current: true }, setRetryNames: (n) => { seen.names = n; }, setRetryAllowed: (a) => { seen.allowed = a; }, setBatchItems: (i) => { seen.sheet = i; },
       };
       const run = new Function(...Object.keys(deps), transpileModule(body, { compilerOptions: { target: ScriptTarget.ES2022 } }).outputText + '\nreturn runBatchFor;')(...Object.values(deps));
-      await run(many(2), false, { f0: 'mine.pdf' }, { folder: '/x' }, [], () => { seen.remembered++; });
+      await run(many(2), false, { f0: 'mine.pdf' }, { folder: '/x' }, ['nas.test:8080'], () => { seen.remembered++; });
       seen.notice.onAction?.();
       await new Promise((r) => setImmediate(r));
       return seen;
@@ -450,6 +450,7 @@ async function main() {
     const refused = await tryBatch('PERMISSION');
     check('a refused folder is not remembered', refused.remembered === 0, refused.remembered);
     check('its Retry opens the sheet again to choose, with the names kept', refused.starts === 2 && refused.sheet?.length === 2 && refused.names?.f0 === 'mine.pdf', refused);
+    check('and the devices already allowed', JSON.stringify(refused.allowed) === '["nas.test:8080"]' && /setRetryNames\(undefined\); setRetryAllowed\(NO_DEVICES\); setBatchItems\(items\)/.test(src) && /runBatchFor\(items, queued, names, to, retryAllowed, accepted\)/.test(src), refused.allowed);
     const offline = await tryBatch('NETWORK');
     check('another failure is not remembered and Retry runs again', offline.remembered === 0 && offline.starts === 4 && offline.sheet === null, offline);
   }
@@ -526,7 +527,8 @@ async function main() {
   const scr8 = read('app/browser.tsx');
   check('one notice: the summary, the reason and the button', /\[done, allowDeviceText\(ask\.name\)\]/.test(scr8) && /message: question,/.test(scr8) && /actionLabel: ALLOW_DEVICE_LABEL/.test(scr8));
   check('the tap adds that device to the ones allowed for the batch', /runBatchFor\(result\.failed, queued, names, to, \[\.\.\.allowed, ask\.address\], accepted\)/.test(scr8));
-  check('a new batch starts with nothing allowed', /onStart=\{\(items, queued, names, to, accepted\) => void runBatchFor\(items, queued, names, to, \[\], accepted\)\}/.test(scr8) && /allowed: readonly string\[\] = \[\]/.test(scr8));
+  // The Files list clears what was allowed before it opens the sheet; only a Retry of the same batch hands it on.
+  check('a new batch starts with nothing allowed', /onDownloadSelected=\{\(items\) => \{ setTrayOpen\(false\); setRetryNames\(undefined\); setRetryAllowed\(NO_DEVICES\); setBatchItems\(items\); \}\}/.test(scr8) && (scr8.match(/setBatchItems\((?!null)/g) ?? []).length === 2 && /const NO_DEVICES: readonly string\[\] = \[\];/.test(scr8) && /allowed: readonly string\[\] = \[\]/.test(scr8));
 
   console.log('the reason once the question is gone');
   check('each refused file comes back with its device', first.refused[nas[0].url] === 'nas.test:8080' && first.refused[other.url] === 'box.test' && !(web.url in first.refused) && !(down.url in first.refused), JSON.stringify(first.refused));
@@ -548,13 +550,14 @@ async function main() {
   check('the batch sheet checks space once for the summed size', /useDownloadAdmission\(/.test(sheet) && /batchTotals\(/.test(sheet));
   check('the batch sheet says when sizes are unknown', /foundTray\.unknownSizes|batch\.unknown/.test(sheet));
   check('the batch sheet warns about installers', /banners\.browser\.installer/.test(sheet) && /warnsInstaller\(/.test(sheet));
+  check('the installer warning in the sheet comes before the list, where Start can\'t hide it', sheet.indexOf("installers && pinned !== 'installer'") > 0 && sheet.indexOf("installers && pinned !== 'installer'") < sheet.indexOf('list.map((item, idx)'));
   check('each item goes through probeUrl then addDownload', /startFound\(/.test(scr) && /probeUrl/.test(read('components/browser/startFound.ts')) && /startDownload/.test(read('components/browser/startFound.ts')));
   check('the summary notice offers Retry for failures', /batchDone\(/.test(scr) && /actionLabel:\s*['"]Retry['"]/.test(scr));
   check('the batch sheet has a pencil rename button and inline TextField', /name="pencil"/.test(sheet) && /<TextField\b/.test(sheet) && /name="check"/.test(sheet));
   check('the sheet is the only scroller: no list scrolls inside it', !/ScrollView|FlatList/.test(sheet));
   check('the card hands its pinned part to the sheet', /footer=\{footer\}/.test(read('components/browser/FloatingSheet.tsx')));
   check('the batch sheet asks the server for names and sends what it shows', /askServer\(/.test(sheet) && /probeUrl,/.test(sheet) && /savedBatchName\(/.test(sheet) && /onStart\(list,\s*queued,\s*finalNames,\s*saveOptions\(save\.target\),\s*save\.remember\)/.test(sheet));
-  check('browser forwards page and custom names into runBatchFor', /<BatchSheet\b[^>]*page=/.test(scr) && /onStart=\{\(items,\s*queued,\s*names,\s*to,\s*accepted\)\s*=>\s*void runBatchFor\(items,\s*queued,\s*names,\s*to,\s*\[\],\s*accepted\)\}/.test(scr));
+  check('browser forwards page and custom names into runBatchFor', /<BatchSheet\b[^>]*page=/.test(scr) && /onStart=\{\(items,\s*queued,\s*names,\s*to,\s*accepted\)\s*=>\s*void runBatchFor\(items,\s*queued,\s*names,\s*to,\s*retryAllowed,\s*accepted\)\}/.test(scr));
   check('the batch sheet shows the one Save to card', /useSaveTo\(\{ batch: true \}\)/.test(sheet) && /<SaveToCard save=\{save\}/.test(sheet));
   check('a pick is for one batch only', /saveRef\.current\.select\(null\)/.test(sheet));
   check('a folder that can\'t be written holds Start and Add to queue', (sheet.match(/disabled=\{[^}]*save\.blocked/g) ?? []).length === 2);
