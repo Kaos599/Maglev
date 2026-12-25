@@ -292,6 +292,11 @@ impl ManagedTorrent {
         self.shared.not_ours.leave(files)
     }
 
+    /// MAGLEV PATCH (hunk 36): how many files were opened and records written for the calls below.
+    pub fn maglev_not_ours_work(&self) -> u64 {
+        self.shared.not_ours.work()
+    }
+
     /// MAGLEV PATCH (hunk 36): makes files that aren't Maglev's yet, so that `maglev_take_files` is short. Returns the ones
     /// that are there already.
     pub fn maglev_make_files(&self, files: &std::collections::BTreeSet<usize>) -> anyhow::Result<std::collections::BTreeSet<usize>> {
