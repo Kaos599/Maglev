@@ -460,7 +460,19 @@ check('the APK carries the nine filter lists, eight fetched at build time, one c
   assert(/fastRefresh == true/.test(fn('quickFixesDueLocked')) && /QuickFixes\.due\(/.test(fn('quickFixesDueLocked')) && /quickFixesDueLocked\(c\)/.test(quick), 'only the fast lists, and only when they are due');
   const fetched = fn('runFetch');
   assert(/if \(kind == "quickFix" && !checked\.changed\) \{\s+target\.delete\(\)\s+continue/.test(fetched), 'the same rules under a new date rebuild nothing');
-  assert(/if \(kind == "quickFix"\) ListsUpdater\.markQuickFixRun\(c, true\)/.test(fetched) && /finally \{\s+if \(kind == "quickFix"\) ListsUpdater\.markQuickFixRun\(c, false\)/.test(fetched) && !/markRun\(/.test(fetched + quick), 'its killed compiles are counted, and never against the daily job');
+  // The stop rule (specs/filter-lists/QuickFixStop.tla): a compile is counted as it starts in Rust and cleared only by an
+  // answer within its time. Cleared when the job returned, a phone too slow for it never reached the two, and a process
+  // that died while Rust still compiled was forgotten.
+  const round = fn('compileRound');
+  const [starts, ends] = ['true', 'false'].map((on) => `if (kind == "quickFix") ListsUpdater.markQuickFixRun(c, ${on})`);
+  assert.strictEqual((bare.match(/markQuickFixRun\(/g) || []).length, 3, 'the count moves in three places only');
+  assert(/pool\.submit<String> \{\s+try \{\s+if \(kind == "quickFix"\) ListsUpdater\.markQuickFixRun\(c, true\)\s+NativeCore\.nativeFiltersCompile\(/.test(round) && round.split(starts).length === 2, 'a compile is counted right before Rust begins, not while it waits for a slot');
+  const late = (/catch \(_: TimeoutException\) \{[\s\S]*?\n        \} catch \(t: Throwable\) \{/.exec(round) || [''])[0];
+  assert(/future\.get\(\)/.test(late) && /return "failed"/.test(late) && !late.includes('markQuickFixRun'), 'one whose time ran out stays counted, also when Rust ends later');
+  const after = round.slice(round.indexOf(late) + late.length);
+  assert(late && after.startsWith(`\n            ${ends}\n`) && after.split(ends).length === 3 && after.lastIndexOf(ends) < after.indexOf('JSONObject(answer)'), 'an answer in time clears the count, whatever it says');
+  assert(!/markRun\(/.test(fetched + quick + round), 'and none of it counts against the daily job');
+  assert(/if \(background != true\) ListsUpdater\.clearKilled\(c\)/.test(read(`${ENGINE}/android/src/main/java/com/maglev/engine/FilterModulePart.kt`)), 'only a tap on Update now begins the counts anew, not the daily update Maglev makes by itself');
   // A daily run that failed leaves "Couldn't update" on the row. It goes once the host has answered the 8-hour check, and
   // that check, which says nothing in Settings, never puts it there.
   assert(/if \(!fallback\) \{\s+noteAnswered\(c, list\)\s+o\.answered\.add\(id\)/.test(fetched) && /if \(kind == "quickFix"\) failedUpdate = failedUpdate - \(o\.answered - o\.refused - staged\.keys\)/.test(fetched), 'an answered check of the quick fixes ends "Couldn\'t update"');
