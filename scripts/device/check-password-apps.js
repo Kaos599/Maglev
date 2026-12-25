@@ -164,23 +164,53 @@ async function readScreen() {
 const press = (node) => tap(...middle(node));
 
 /**
- * Where Android draws its suggestion, once it stands still. It is a window of Android's own (uid 1000) that a dump of the
- * screen leaves out, and it comes a moment after the password app was asked: a tap sent then lands on the page behind it.
- * Android 8 gives the window a popup's name.
+ * A window of Android's own (uid 1000) that a dump of the screen leaves out, once it stands still and takes taps. Android
+ * makes a window before it draws it, and a tap sent in between lands on the page behind it.
  */
-async function suggestion() {
+async function windowOfAndroid(match, seconds) {
   let before = '';
-  const at = await until(15, async () => {
+  let seen = false;
+  const at = await until(seconds, async () => {
     const windows = (await shell('dumpsys window windows')).split(/^\s*Window #\d+ /m);
-    const mine = windows.find((w) => /^Window\{\S+ \S+ (?:Autofill UI|PopupWindow:\S+)\}/.test(w) && /\bmOwnerUid=1000\b/.test(w) && /\bmHasSurface=true\b/.test(w));
+    const mine = windows.find((w) => match(w) && /\bmOwnerUid=1000\b/.test(w) && /\bmHasSurface=true\b/.test(w));
     const frame = /(?:\bmFrame|\sframe)=\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]/.exec(mine ?? '');
     const still = frame && frame[0] === before;
     before = frame?.[0] ?? '';
+    seen ||= !!frame;
     const [left, top, right, bottom] = (frame ?? []).slice(1).map(Number);
-    return still && right > left && bottom > top ? { left, top, right, bottom } : null;
+    return still && right > left && bottom > top && await takesTaps(/^Window\{(\S+) /.exec(mine)[1]) ? { left, top, right, bottom } : null;
   });
-  must(at, 'the phone\'s app was asked, but Android showed no suggestion');
+  return { at, seen };
+}
+/** Whether the part of Android that hands out the taps knows the window, and as one that is on screen. */
+async function takesTaps(id) {
+  const lines = (await shell('dumpsys input')).split('\n');
+  return lines.some((l) => /\bname=/.test(l) && l.includes(id) && /\b(?:inputConfig|visible)=/.test(l) && !/\bNOT_VISIBLE\b|\bvisible=(?:false|0)\b/.test(l));
+}
+
+/** Where Android draws its suggestion. It comes a moment after the password app was asked. Android 8 gives it a popup's name. */
+async function suggestion() {
+  const { at, seen } = await windowOfAndroid((w) => /^Window\{\S+ \S+ (?:Autofill UI|PopupWindow:\S+)\}/.test(w), 15);
+  must(at, `the phone's app was asked, but Android ${seen ? 'made a suggestion that never took taps' : 'showed no suggestion'}`);
   return at;
+}
+
+/**
+ * Android's question whether to save. On Android 8 a dump of the screen leaves it out. There it is the only window of
+ * Android's own that lies over apps (type 2038) and is no popup:
+ * https://android.googlesource.com/platform/frameworks/base/+/refs/heads/oreo-release/services/autofill/java/com/android/server/autofill/ui/SaveUi.java
+ */
+const saveQuestion = (seconds) => windowOfAndroid((w) => /\bty=(?:2038|APPLICATION_OVERLAY)\b/.test(w) && !/^Window\{\S+ \S+ PopupWindow:/.test(w), seconds);
+async function pressSave() {
+  if (api >= 28) return press(await wait('the offer to save', offersToSave, 15));
+  const { at } = await saveQuestion(15);
+  must(at, 'the offer to save did not show');
+  // Its Save button is the last one in the corner. Only the save that has to reach the test app says it was hit.
+  const dp = Number(/(\d+)\s*$/.exec(await shell('wm density'))[1]) / 160;
+  await tap(at.right - 50 * dp, at.bottom - 40 * dp);
+}
+async function asksToSave() {
+  return api >= 28 ? (await readScreen()).some(offersToSave) : (await saveQuestion(3)).seen;
 }
 
 // Followed from the start and never cleared: clearing fails now and then on Android 8.
@@ -373,7 +403,7 @@ async function phoneInCharge() {
   await check('phone', "the phone's app offers to save", async () => {
     const visit = await openForm();
     await signIn(visit, () => asked(true));
-    await press(await wait('the offer to save', offersToSave, 15));
+    await pressSave();
     const line = await until(10, () => aboutPasswords('save').at(-1));
     must(line?.includes('filled=2'), `the save did not reach the phone's app with both boxes (${line ?? told('save').at(-1) ?? 'it heard of no save'})`);
   });
@@ -402,7 +432,7 @@ async function maglevInCharge() {
     await signIn(visit, async () => { await sleep(5000); await silent(); });
     await wait('the next page', says(/^Signed in$/));
     await sleep(3000);
-    must(!(await readScreen()).some(offersToSave), 'the phone\'s app offers to save');
+    must(!(await asksToSave()), 'the phone\'s app offers to save');
     await silent();
   });
   await check('maglev', "with Maglev in charge, the phone's app hears nothing about the small box", async () => {
