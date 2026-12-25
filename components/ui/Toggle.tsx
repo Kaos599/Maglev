@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef } from 'react';
-import { Animated, Pressable, StyleSheet } from 'react-native';
+import { Animated, Pressable, StyleSheet, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
 import { ThemeColors, motion } from '../../constants/theme';
 import { perTheme } from '../../constants/perTheme';
@@ -23,17 +23,42 @@ const H = 26;
 const KNOB = 18;
 const PAD = 4;
 
-export function Toggle({ value, onValueChange, accessibilityLabel, disabled = false, silent = false, testID }: ToggleProps) {
+/** The square in the track. It slides when the value changes, and is in its place at once with reduce motion on. */
+function Knob({ value }: { value: boolean }) {
   const { colors } = useTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const reduce = useReduceMotion();
   const x = useRef(new Animated.Value(value ? 1 : 0)).current;
-  const { focusStyle, onFocus, onBlur } = useFocusRing({ disabled, borderRadius: 6 });
-  useDebugSwitch(accessibilityLabel, value, onValueChange, disabled);
-
   useEffect(() => {
     animateTo(x, value ? 1 : 0, motion.duration.fast, reduce);
   }, [value, x, reduce]);
+  return (
+    <Animated.View
+      style={[
+        styles.knob,
+        { backgroundColor: value ? colors.onAccent : colors.textMuted },
+        { transform: [{ translateX: x.interpolate({ inputRange: [0, 1], outputRange: [0, W - KNOB - PAD * 2 - 2] }) }] },
+      ]}
+    />
+  );
+}
+
+/** A switch to look at, for a picture of a screen: no role, no press. Hide the picture around it from screen readers. */
+export function TogglePicture({ value }: { value: boolean }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
+  return (
+    <View style={[styles.track, value ? styles.on : styles.off]}>
+      <Knob value={value} />
+    </View>
+  );
+}
+
+export function Toggle({ value, onValueChange, accessibilityLabel, disabled = false, silent = false, testID }: ToggleProps) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
+  const { focusStyle, onFocus, onBlur } = useFocusRing({ disabled, borderRadius: 6 });
+  useDebugSwitch(accessibilityLabel, value, onValueChange, disabled);
 
   return (
     <Pressable
@@ -52,13 +77,7 @@ export function Toggle({ value, onValueChange, accessibilityLabel, disabled = fa
       accessibilityState={{ checked: value, disabled }}
       style={[styles.track, value ? styles.on : styles.off, disabled && styles.disabled, focusStyle]}
     >
-      <Animated.View
-        style={[
-          styles.knob,
-          { backgroundColor: value ? colors.onAccent : colors.textMuted },
-          { transform: [{ translateX: x.interpolate({ inputRange: [0, 1], outputRange: [0, W - KNOB - PAD * 2 - 2] }) }] },
-        ]}
-      />
+      <Knob value={value} />
     </Pressable>
   );
 }

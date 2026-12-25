@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { BackHandler, StyleSheet, Text, View } from 'react-native';
 import { Button } from '../ui/Button';
 import { Screen } from '../ui/Screen';
-import { IconTile } from './IconTile';
+import { AllFilesPicture } from './AllFilesPicture';
 import { StepLayout } from './StepLayout';
 import { useEngineActions } from '../../context/EngineContext';
 import { useTheme } from '../../context/ThemeContext';
@@ -43,7 +43,7 @@ export function AllFilesPage() {
   return (
     <View style={styles.fill} testID="all-files">
       <StepLayout
-        hero={<IconTile name="storage" />}
+        hero={<AllFilesPicture onPress={open} />}
         title={copy.title}
         body={copy.body}
         extra={notOpened || stillOff ? <Text accessibilityLiveRegion="polite" style={styles.note}>{notOpened ? copy.notOpened : copy.stillOff}</Text> : undefined}
@@ -87,5 +87,5 @@ export function AllFilesGate() {
 const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({
     fill: { flex: 1 },
-    note: { ...type.body, fontSize: type.size.base, lineHeight: 20, color: c.text, textAlign: 'center', marginTop: spacing.xl },
+    note: { ...type.bodyStrong, fontSize: type.size.base, lineHeight: 20, color: c.text, textAlign: 'center', marginTop: spacing.xl },
   });

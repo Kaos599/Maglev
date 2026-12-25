@@ -26,6 +26,7 @@ const files = [
   'components/onboarding/ProgressSquares.tsx',
   'components/onboarding/StepSlide.tsx',
   'components/onboarding/BrandMark.tsx',
+  'components/onboarding/AllFilesPicture.tsx',
 ];
 const srcs = Object.fromEntries(files.filter(exists).map((f) => [f, strip(read(f))]));
 const code = Object.values(srcs).join('\n');
@@ -165,6 +166,81 @@ for (const direction of [1, -1]) {
   const r = restsAfterReduceMotion('components/onboarding/StepLayout.tsx', chunk, { hero: null, title: '', body: '', actions: null });
   check('its parts end at their own height too', r.first.translateY === 8 && r.last.translateY === 0 && r.last.opacity === 1, say(r));
 }
+
+/** The picture of Android's switch, run with just enough of React to see when it is on. */
+function allFilesPicture(reduceAt) {
+  const ts = require('typescript');
+  const code = ts.transpileModule(read('components/onboarding/AllFilesPicture.tsx'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
+  }).outputText;
+  let reduce = reduceAt === 'start';
+  const slots = [];
+  let at = 0;
+  let effects = [];
+  const timers = new Map();
+  let nextTimer = 1;
+  const same = (a, b) => a && b && a.every((v, i) => Object.is(v, b[i]));
+  const react = {
+    useMemo: (fn) => fn(),
+    useState: (v) => {
+      const s = (slots[at++] ??= { v });
+      return [s.v, (next) => { s.v = next; }];
+    },
+    useEffect: (fn, deps) => {
+      const s = (slots[at++] ??= {});
+      if (same(s.deps, deps)) return;
+      effects.push(() => { s.cleanup?.(); s.cleanup = fn(); });
+      s.deps = deps;
+    },
+  };
+  const element = (type, p) => ({ type, props: p });
+  const modules = {
+    react: { __esModule: true, default: react, ...react },
+    'react/jsx-runtime': { jsx: element, jsxs: element },
+    'react-native': { StyleSheet: { create: (s) => s }, Text: 'Text', View: 'View' },
+    '../brand/AppIcon': { AppIcon: 'AppIcon' },
+    '../motion/useReduceMotion': { useReduceMotion: () => reduce },
+    '../ui/PressableScale': { PressableScale: 'PressableScale' },
+    '../ui/Toggle': { TogglePicture: 'TogglePicture' },
+    '../../context/ThemeContext': { useTheme: () => ({ colors: {} }) },
+    '../../constants/theme': { spacing: {}, radius: {}, type: { size: {} } },
+    '../../constants/copy': { onboarding: { allFiles: {} } },
+  };
+  const mod = { exports: {} };
+  const later = (fn, ms) => { timers.set(nextTimer, { fn, ms }); return nextTimer++; };
+  new Function('require', 'module', 'exports', 'setTimeout', 'clearTimeout', code)((name) => modules[name], mod, mod.exports, later, (id) => timers.delete(id));
+  const find = (el, type) => (el?.type === type ? el : [el?.props?.children].flat(5).filter(Boolean).map((c) => find(c, type)).find(Boolean));
+  const press = () => {};
+  const draw = () => {
+    at = 0;
+    const el = mod.exports.AllFilesPicture({ onPress: press });
+    const run = effects;
+    effects = [];
+    run.forEach((fn) => fn());
+    return el;
+  };
+  const on = () => find(draw(), 'TogglePicture').props.value;
+  return { on, timers, setReduce: (v) => { reduce = v; }, card: draw(), press };
+}
+if (exists('components/onboarding/AllFilesPicture.tsx')) {
+  const p = allFilesPicture();
+  const [wait] = [...p.timers.values()];
+  check('the picture of the switch starts off and waits about 0.9 s', p.on() === false && p.timers.size === 1 && wait.ms === 900, String(wait?.ms));
+  p.timers.clear();
+  wait.fn();
+  check('then it is on and rests there', p.on() === true && p.on() === true && p.timers.size === 0);
+  const still = allFilesPicture('start');
+  check('with reduce motion it is on from the start', still.on() === true && still.timers.size === 0);
+  const late = allFilesPicture();
+  late.setReduce(true);
+  check('it is on at once when reduce motion is known only after the first frame', late.on() === true && late.timers.size === 0);
+  late.setReduce(false);
+  check('and does not go back when reduce motion is turned off', late.on() === true && late.on() === true && late.timers.size === 0);
+  const c = p.card.props;
+  check('a tap on the picture does what the button does', p.card.type === 'PressableScale' && c.onPress === p.press);
+  check('TalkBack and the keyboard pass the picture by, and nothing in it is a switch', c.importantForAccessibility === 'no-hide-descendants' && c.accessibilityElementsHidden === true && c.accessible === false && c.focusable === false && !/accessibilityRole|accessibilityLabel/.test(of('components/onboarding/AllFilesPicture.tsx')));
+} else check('AllFilesPicture exists (the picture of the switch to turn on)', false);
+check('the page about all files shows the picture, and the picture and the button share one handler', /hero=\{<AllFilesPicture onPress=\{open\} \/>\}/.test(read('components/onboarding/AllFilesPage.tsx')) && /<Button label=\{copy\.open\}[^>]*onPress=\{open\}/.test(read('components/onboarding/AllFilesPage.tsx')));
 
 if (failed) {
   console.error(`\n${failed} onboarding motion check(s) failed`);
