@@ -445,6 +445,27 @@ async function main() {
       await new Promise((r) => setImmediate(r));
       return seen;
     };
+    // A file on a device, and a page that may be left while the batch still runs.
+    const onDevice = async (leave) => {
+      const { newFilesView, afterBatch } = await import('../components/browser/foundList.ts');
+      const nas = item('nas', { url: 'http://nas.test:8080/a.pdf' });
+      const tab = { files: newFilesView() };
+      const deps = {
+        useCallback: (f) => f, page: null, downloadHeaders: null, probeUrl: null, startDownload: null, getBrowserPrefs: () => ({}), sanitizeFileName: clean,
+        runAllowingDevice: b.runAllowingDevice, queueNaming: () => ({}), statsOption: () => ({}), browserTag: () => '', haptic() {}, notices: copy.notices,
+        startFound: async () => {
+          // What the screen does when a tab shows another page.
+          if (leave) Object.assign(tab, { files: newFilesView(), refusedDevices: undefined });
+          return { ok: false, code: 'LAN_ADDRESS' };
+        },
+        tabData: new Map([['t', tab]]), activeId: 't', patch: (_, change) => change(tab), updateFilesView: (_, files) => { tab.files = files; },
+        noteRefused: b.noteRefused, afterBatch, allowDeviceText: () => '', ALLOW_DEVICE_LABEL: 'Allow', showNotice() {},
+      };
+      await new Function(...Object.keys(deps), transpileModule(body, { compilerOptions: { target: ScriptTarget.ES2022 } }).outputText + '\nreturn runBatchFor;')(...Object.values(deps))([nas], false, {}, {});
+      return tab.refusedDevices;
+    };
+    check('the page keeps why a file on a device was not added', (await onDevice(false))?.['http://nas.test:8080/a.pdf'] === 'nas.test:8080');
+    check('a page opened while the batch ran gets no links of the one before', (await onDevice(true)) === undefined, await onDevice(true));
     const good = await tryBatch(null);
     check('a folder is remembered once an add was accepted', good.remembered === 1, good);
     const refused = await tryBatch('PERMISSION');

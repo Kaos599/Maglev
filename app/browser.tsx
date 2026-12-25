@@ -1415,9 +1415,10 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       const done = notices.browser.batchDone(result.added, result.duplicate, result.failed.length, queued);
       // The notice goes away by itself: the Files list keeps saying why these files were not added.
       if (tabData.has(activeId)) patch(activeId, (d) => {
-        d.refusedDevices = noteRefused(d.refusedDevices, items, result.refused);
         // Not once the tab shows another page: these files belong to the one that was left.
-        if (d.files.asked === filesNow?.asked) d.files = afterBatch(d.files, items, result.failed);
+        if (d.files.asked !== filesNow?.asked) return;
+        d.refusedDevices = noteRefused(d.refusedDevices, items, result.refused);
+        d.files = afterBatch(d.files, items, result.failed);
       });
       // Devices on the network are asked about one at a time, as for a single file. A tap allows that one for the rest
       // of this batch and tries every failed file again.
