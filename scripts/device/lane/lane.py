@@ -3754,7 +3754,8 @@ class CheckSite:
         self.asked = []         # every request for the file while the site is shut: time, status, whether it had a good session
         self.waiting = self.most_waiting = 0
         self.lock = threading.Lock()
-        self.f = run.server.add('lane-v-%s.bin' % name, 40 * MB, rate=400 * KB)
+        # Found lists links by their ending (FoundClassifier), and .bin is not one of those.
+        self.f = run.server.add('lane-v-%s.zip' % name, 40 * MB, rate=400 * KB, kind='application/zip')
         self.f.gate = self.gate
         self.path = '/lane-v/%s.html' % name
         self.url = run.server.base + self.path
