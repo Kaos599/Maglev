@@ -63,22 +63,67 @@ object StreamLinkRefresh {
         return Json.failure("NOT_FOUND", "The page doesn't hold a new link for this stream.")
     }
 
-    private val iframeRe = Regex("""<iframe[^>]+?src\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
-
     /**
      * Absolute http(s) addresses of the iframes in [html] whose site is one of [sites] (default: [base]'s), ordered
      * by [sites] so the player's own site comes first.
      */
-    fun iframeSources(html: String, base: String, sites: List<String> = emptyList()): List<String> {
+    fun iframeSources(html: CharSequence, base: String, sites: List<String> = emptyList()): List<String> {
         val baseUrl = try { URL(base) } catch (_: Exception) { return emptyList() }
         val wanted = sites.ifEmpty { listOf(baseUrl.host) }
-        return iframeRe.findAll(html).mapNotNull { m ->
+        return srcValues(html).mapNotNull { src ->
             try {
-                val u = URL(baseUrl, unescape(m.groupValues[1]).trim())
+                val u = URL(baseUrl, unescape(src).trim())
                 val rank = wanted.indexOfFirst { RegistrableHost.same(u.host, it) }
                 if ((u.protocol == "http" || u.protocol == "https") && rank >= 0) rank to u.toString() else null
             } catch (_: Exception) { null }
-        }.toList().sortedBy { it.first }.map { it.second }.distinct()
+        }.sortedBy { it.first }.map { it.second }.distinct()
+    }
+
+    /**
+     * The `src` values of the iframes written in [html], as `<iframe[^>]+?src\s*=\s*["']([^"']+)["']` finds them. Read by
+     * hand: that regex searches on from every `<iframe`, so a page full of unfinished ones is read over and over.
+     */
+    private fun srcValues(html: CharSequence): List<String> {
+        val out = ArrayList<String>()
+        var from = 0
+        while (true) {
+            val start = html.indexOf("<iframe", from, ignoreCase = true)
+            if (start < 0) break
+            // At least one character stands between the tag name and `src`, and none of them is `>`.
+            var at = start + "<iframe".length + 1
+            var value: IntRange? = null
+            while (at < html.length && html[at - 1] != '>') {
+                value = srcAt(html, at)
+                if (value != null) break
+                at++
+            }
+            // Where nothing was found, a tag starting before [at] would only try the same places again.
+            if (value == null) {
+                from = at
+            } else {
+                out.add(html.substring(value.first, value.last + 1))
+                from = value.last + 2
+            }
+        }
+        return out
+    }
+
+    /** Where the value stands when `src = "value"`, in either kind of quote, starts at [at]; else null. */
+    private fun srcAt(s: CharSequence, at: Int): IntRange? {
+        if (!s.startsWith("src", at, ignoreCase = true)) return null
+        var i = at + "src".length
+        fun skipSpaces() {
+            while (i < s.length && s[i].isWhitespace()) i++
+        }
+        fun isQuote(c: Char) = c == '"' || c == '\''
+        skipSpaces()
+        if (i >= s.length || s[i] != '=') return null
+        i++
+        skipSpaces()
+        if (i >= s.length || !isQuote(s[i])) return null
+        val start = ++i
+        while (i < s.length && !isQuote(s[i])) i++
+        return if (i > start && i < s.length) start until i else null
     }
 
     /** True for an address with no path beyond "/" and no query, such as a Referer cut down to its origin. */
