@@ -426,7 +426,7 @@ The browser tab handles a WebView HTTP sign-in with these view calls. Other embe
 |---|---|---|
 | Prop | `httpAuthEnabled` | Set only by TabWebView. |
 | Event | `onHttpAuth` | `{id, origin, realm, privateMode, reuse}` for a challenge on the active tab. `origin` is the address being loaded. A challenge that arrives while a page of another origin still runs in the tab is refused, and the address is loaded once more when the site's 401 page has replaced it, with or without a body. A form is never sent twice, so it gets no prompt. A cancellation sends `{id, cancelled: true}`. No credentials in events. |
-| Call | `answerHttpAuth(id, username, password)` | Null username cancels. The view consumes its pending Android handler once, on the UI thread. Resolves true only after the matching page commits or becomes a download. A redirect on the same origin keeps it waiting. Maglev may be behind another app by then. Rejection, cancellation, navigation away and stale answers resolve false. Only the browser UI accesses saved sign-ins in SecureStore, and only the Saved sign-ins page deletes them: `clearBrowserData` with cookies ends the sign-ins WebView holds in memory and leaves the saved ones. |
+| Call | `answerHttpAuth(id, username, password, save)` | Null username cancels. The view consumes its pending Android handler once, on the UI thread. Resolves true only after the matching page commits or becomes a download. A redirect on the same origin keeps it waiting. Maglev may be behind another app by then. Rejection, cancellation, navigation away and stale answers resolve false. `clearBrowserData` with cookies ends the sign-ins WebView holds in memory and leaves the saved ones. Saving, and answering with a saved sign-in, are in [Saved passwords](#saved-passwords-browserpasswords). |
 
 The view `MaglevBrowserView` has these for blocking:
 
@@ -482,6 +482,146 @@ Caps: a reply holds at most 4000 selectors and 2000 procedural filters and 256 K
 A page's switch decides: the main switch, Allowed sites and "Reload without blocking" all go through the same `blockingOn` the network check uses. `$generichide` is honoured by the engine (`generichide`). adblock-rust 0.13.6 doesn't parse `$elemhide` or `$specifichide` (the options aren't in `NetworkFilterOption`), so those rules count as bad lines and do nothing.
 
 Removed in 1.4: `updateBlocklist`, `getBlocklistInfo` and `resetBlocklist` (the StevenBlack-only list). The signed `sources.json` field `blocklistUrls` is still accepted by the schema but no longer read.
+
+### Saved passwords (`browser/passwords/`)
+
+Maglev's own store for browser passwords. Everything in it is Kotlin: the encrypted file, the unlock, matching an address, filling and answering a sign-in box. States: [specs/password-store](../specs/password-store/) and [specs/password-capture](../specs/password-capture/). TS is `modules/maglev-engine/src/MaglevPasswords.ts`, and the view calls and events are in `MaglevBrowser.tsx`. Every call resolves an envelope and never rejects. A failure's text is one of the fixed lines [below](#saved-passwords-errors); it never holds an exception's message, an address or a name.
+
+**What is allowed into JavaScript.** A JavaScript string can't be wiped and can end up in a crash report, so a password crosses only where a person types it or has just asked to see it:
+
+| Direction | Call | Why |
+|---|---|---|
+| Kotlin to JS | `passwordShow(id)` | One saved password, after an unlock, to draw it on the entry page. |
+| Kotlin to JS | `passwordEditBegin(id)` | One saved password, after an unlock, as the starting text of the edit box. |
+| Kotlin to JS | `passwordOfferShow(offerId)` | The password the person typed into the page a moment ago, when they tap Show before saving. It is not a saved one. |
+| JS to Kotlin | `passwordAdd`, `passwordEditSave`, `answerHttpAuth` | Typed in a Maglev text box. |
+| JS to Kotlin | `passwordsMoveOld(raw)` | Once, for test builds: the text #1043 kept in SecureStore, handed over unread. |
+
+A screen keeps such a value in component state only, drops it when it closes or Maglev goes to the background, and never logs it or puts it in a route, a store or an error. **Everything else has no password in it:** the list, both events, the names above the keyboard, a fill, a saved answer to a sign-in box, copy, import, export and every failure. A field named `password` in any other reply is a bug.
+
+**Who is in charge**
+
+| Function | Returns and rules |
+|---|---|
+| `passwordsStatus()` | `PasswordsStatus` (below). Opens no password and shows no prompt. |
+| `passwordsSetCharge(who)` | `who` is `phone` or `maglev`. Saves the person's own choice. Closes every offer and open fill. A page that is already open follows after its next load. Resolves `PasswordsStatus`. |
+| `passwordsSetAsking(on)` | The switch "Ask to save passwords", for every site. Off closes open offers. Filling still works. |
+| `passwordsLineShown()` | The one line that says which app is in charge was on screen. `firstLine` is false from now on. |
+| Event `onPasswordsChanged` | `{revision}`. The list, the never list, the choice or the undo changed. Read again. |
+
+```jsonc
+// PasswordsStatus
+{ "ok": true,
+  "inCharge": "phone" | "maglev",
+  "chosen": "phone" | "maglev" | null,   // null: nobody chose, so a phone with a password app set stays with it and any other phone gets Maglev. Read again on every call and every page load, never stored as if it were a choice
+  "phoneApp": { "set": true, "name": "Bitwarden" | null },   // name: null below Android 9, which doesn't say which app it is. Android 7 has no password apps: set is false
+  "canSave": true,
+  "whyNot": "PW_NO_SCREEN_LOCK" | "PW_OLD_WEBVIEW" | "PW_STORE_UNREADABLE" | "PW_BUSY" | null,   // PW_OLD_WEBVIEW: this phone's WebView has no isolated world, so no saving or filling in pages. The list, adding by hand, copy and import still work
+  "asking": true,
+  "firstLine": true,       // the line that names who is in charge was never shown
+  "saved": 5, "lost": 0, "never": 1,
+  "undo": { "at": 1766620800000, "added": 112, "replaced": 4 } | null,   // the last import, while it can be undone
+  "revision": 42 }
+```
+
+**The list**
+
+| Function | Unlock | Returns and rules |
+|---|---|---|
+| `passwordsList()` | No | `{entries: PasswordRow[], never: string[]}`, sorted by host, then name. Search runs in JS over these rows. |
+| `passwordAdd({address, username, password})` | No | `{id}`. An address with no scheme is taken as https. An empty name is allowed. `PW_EXISTS` carries `details.id`. |
+| `passwordShow(id)` | Every time | `{password}` |
+| `passwordCopy(id)` | Every time | `{}`. Kotlin writes the clipboard with the "sensitive" mark. No promise that it is cleared later. |
+| `passwordEditBegin(id)` | Every time | `{ticket, username, password}`. `password` is null for a lost one. The ticket is good for this entry, one save and 5 minutes. |
+| `passwordEditSave(ticket, {username, password})` | No, the ticket is the unlock | `{}`. `password` null keeps the saved one. The old password becomes the previous one. The address can't be changed: that would send a password to another site. `PW_EXISTS` when another entry of the site has that name; the ticket stays good. |
+| `passwordEditDrop(ticket)` | No | `{}`. The edit page closed. |
+| `passwordRestorePrevious(id)` | Every time | `{}`. Puts the previous password back; the current one is kept as a previous one, so a second tap goes on to the next and none is lost. |
+| `passwordDelete(id)` | Every time | `{}`. The entry and its previous passwords. |
+| `passwordsNeverRemove(origin)` | No | `{}`. Also the Undo of "Never for this site". |
+| `passwordsClear()` | Yes | `{removed}`. Every entry, the never list and the undo, then the Keystore key itself. Works on a store that can't be read. Open offers, fills, edits and imports end, and a save that finishes later is dropped. Clear browsing data calls it only when its own **Passwords** choice is on. Clearing cookies, history or one site's data never touches this store. |
+
+"Unlock" is Maglev's own fingerprint or screen-lock prompt. Android would also accept a phone that was unlocked a moment ago, so Maglev never takes "the key works" as proof that the person is there. On a phone with no screen lock there is nothing to ask: the passwords are already lost, and only `passwordDelete` and `passwordsClear` go on without a prompt.
+
+```jsonc
+// PasswordRow
+{ "id": "p_9f2c…",
+  "origin": "https://shop.example.org",   // scheme, host and port
+  "host": "shop.example.org",
+  "username": "anna@example.org",          // may be empty
+  "realm": "Media" | null,                 // the site's own name for the area, for a sign-in from a small box
+  "lost": false,                           // the screen lock was turned off since: the address and name are left, the password is not
+  "hasPrevious": false,
+  "addedBy": "page" | "box" | "hand" | "import",
+  "changedAt": 1766620800000, "usedAt": 1766620800000 | null }
+```
+
+**Asking to save**
+
+| Kind | Name | Notes |
+|---|---|---|
+| Event | `onPasswordOffer` | `{offer: PasswordOffer \| null}`. There is something to ask, or the open question ended. At most one offer is open; the next one waits. |
+| Call | `passwordOffer()` | `{offer}`: the open one, for a screen that has just mounted. |
+| Call | `passwordOfferSeen(offerId)` | `{}`. The bar is on screen. From here on the second page change in that tab ends the offer. An offer nobody saw waits longer. |
+| Call | `passwordOfferShow(offerId)` | `{password}`, see above. |
+| Call | `passwordOfferAnswer(offerId, {answer, username?, entryId?})` | `answer` is `save`, `notNow` or `never`. `save` resolves `{id, result: "saved" \| "updated" \| "same"}`. The name in the bar can be corrected, and the corrected name decides whether this is a new entry or a change. Changing a saved password asks for the unlock. Cancelling it leaves the offer open. |
+
+```jsonc
+// PasswordOffer
+{ "offerId": "o_17",
+  "kind": "save" | "update" | "new",   // new: a sign-up or change-password form, asked when it was sent ("Save new password?"). save and update: asked after the sign-in seems to have worked
+  "origin": "https://shop.example.org",
+  "username": "anna@example.org",       // may be empty
+  "accounts": [ { "id": "p_9f2c…", "username": "anna@example.org" } ] }   // the site's saved sign-ins when the form had no name box: the person picks one (entryId) or types a name. Empty otherwise
+```
+
+An offer lives in Kotlin's memory only. It ends when it is answered, after the second page change once it was seen, after 2 minutes with Maglev on screen (time in the mail app for a code doesn't count), when passwords are cleared, when the choice of who is in charge changes, and when Android closes Maglev. Closing its tab does not end it. There is never one from a private tab, an http page, a frame, a page with a certificate error, a site on the never list, or for a password that is already saved.
+
+**Filling in**
+
+| Kind | Name | Notes |
+|---|---|---|
+| View event | `onPasswordFill` | `{fillId, origin, names: FillName[]}` when a sign-in box of the page itself has the focus and this site has something saved. `{fillId: null}` when the box lost the focus or the page went away. Names only. Nothing is sent when there is nothing to fill. |
+| Call | `passwordFill(fillId, entryId, otherAddress?)` | `{}` once the page has it. An entry saved for another address answers `PW_OTHER_ADDRESS` with `details: {savedFor, fillOn}`; ask the person with both addresses, then call again with `otherAddress` true. |
+
+`FillName` is `{id, username, origin, realm, lost}`. A `fillId` stands for one tab, one document and one box. The unlock takes time, and if the document, the tab, its address or the box is another one by then, nothing is filled (`PW_PAGE_CHANGED`). The prompt itself doesn't count as leaving the page. Same site means https, the same port and the same host, where `www.example.org` and `example.org` count as one. Nothing goes to an http page, a page with a certificate error or a frame of another address, with or without a question. Maglev never sends the form.
+
+One unlock is good for filling for 5 minutes, or until Maglev is closed. Filling, a saved answer to a small box and a download's sign-in share it. Nothing else uses it.
+
+**Sites that ask in a small box (HTTP sign-in)**
+
+These are view calls. The event `onHttpAuth` is [above](#browser-filter-lists).
+
+| Call | Notes |
+|---|---|
+| `passwordsForSite(origin)` (module) | `{names: FillName[], canSave, inCharge}` for the box. Empty with `canSave` false while the phone's app is in charge or on an http address. The entry with the same `realm` comes first; other sign-ins of the same address follow. |
+| `answerHttpAuthSaved(id, entryId)` | The unlock, then Kotlin answers the site. `{accepted}`. The password never reaches JS. If the unlock is cancelled the box stays open (`PW_UNLOCK_CANCELLED`). `accepted: false` never changes what is saved. |
+| `answerHttpAuth(id, username, password, save)` | `{accepted, saved}`. `username` null cancels. `save` true: Kotlin keeps the answer in memory and saves it only after the site let the person in, also when Maglev is behind another app by then. `saved` is `saved`, `updated`, `same` or null. When the site already has another password for that name, the unlock comes first and nothing is sent if it is cancelled. Accepted but not saved: `saved` is null and `saveCode` says why. |
+
+**Downloads** use no JS call of their own here. Kotlin has `PasswordDesk.openForDownload(entryId, asking, realm)`: `asking` is the address that answered 401. It gives the password only when that address is the saved one, on https. The caller sends it to that address only, once, and keeps nothing with the download.
+
+**Import and export**
+
+| Function | Unlock | Returns and rules |
+|---|---|---|
+| `passwordsImportOpen(uri)` | No | `ImportPreview`. Kotlin reads the file straight from its address, without a copy. The rows wait in Kotlin's memory. |
+| `passwordsImportApply(importId, differs)` | Only with `replace` | `{added, replaced, kept, same}`. `differs` is `keep` or `replace`. One write: all of it or nothing. `PW_IMPORT_CHANGED` carries a new preview in `details` when the store changed in between. A replaced password becomes the previous one. |
+| `passwordsImportDrop(importId)` | No | `{}`. The page closed: the rows are forgotten. |
+| `passwordsImportUndo()` | Yes | `{removed, restored, kept}`. One write. An entry changed after the import stays as it is and counts as `kept`. Works after a restart, until the next import or a clear. |
+| `passwordsExport(folderUri)` | Every time | `{name, count, lost}`. Kotlin writes a CSV file (`name,url,username,password,httpRealm`) into the picked folder. `lost` entries are left out. A file that couldn't be finished is deleted. |
+
+```jsonc
+// ImportPreview
+{ "ok": true, "importId": "i_3",
+  "new": 112, "same": 9,
+  "differs": [ { "origin": "https://shop.example.org", "username": "anna@example.org" } ],   // in Maglev with another password
+  "leftOut": [ { "line": 14, "why": "app" | "http" | "noAddress" | "noPassword" | "tooLong" | "unreadable", "origin": "http://192.168.1.1" | null } ] }
+```
+
+Two rows in one file for the same address and name with different passwords become one entry: the last row is the password, the earlier ones are its previous passwords.
+
+| Function | Notes |
+|---|---|
+| `passwordsMoveOld(raw)` | `{moved, kept}`. Takes over the sign-ins a test build with #1043 saved. JS reads SecureStore's `browser.httpAuth`, passes the text on without parsing it, and deletes the item only after `ok`. Running it twice changes nothing, and an entry already in the store wins. |
 
 ### Subtitles
 
@@ -1151,6 +1291,39 @@ No filter error is ever a dead end: blocking always keeps the engine and texts i
 | A first download is held by Wi-Fi only, VPN only or "Update lists automatically" off | On its row: "Not on your phone yet. It comes with the next update." The switch stays on. | Update now |
 | A first download of a list failed | On its row: "Couldn't download it. Turn it on to try again." The switch moves back when you tapped it. A list that came with the migration stays on and says "Maglev tries again with the next update." A file that failed a check says "Couldn't use the file it sent." instead. | The switch |
 | The first engine didn't come (`onBlockedPage` `couldntStart`) | "Blocking couldn't start" in place of the page. | Try again, Go back |
+
+### Saved passwords: errors
+
+The codes come from Kotlin (`browser/passwords/PasswordError.kt`).
+| Code | What the person reads | Action |
+|---|---|---|
+| `PW_NO_SCREEN_LOCK` | "Your phone has no screen lock, so Maglev can't keep passwords safe. Set one first." | Open settings |
+| `PW_KEY_LOST` | "This password was erased when the screen lock was turned off. Type it again." | Edit |
+| `PW_UNLOCK_CANCELLED` | Nothing. The person closed the prompt. | |
+| `PW_UNLOCK_FAILED` | "Couldn't check that it's you." | Try again |
+| `PW_UNLOCK_LOCKED` | "Too many tries. Lock your phone, unlock it, and try again." | Try again |
+| `PW_USE_PIN` | "Use your PIN, pattern or password this time." The unlock worked, but not in a way Android's key store accepts (some face unlocks on Android 10). | Try again |
+| `PW_BUSY` | "Your phone didn't open the passwords. Try again." The key store failed for a moment. Nothing is lost. | Try again |
+| `PW_STORE_UNREADABLE` | "Maglev can't read your saved passwords." The file is damaged or its key is gone. It is never deleted without a tap. | Try again, Delete all |
+| `PW_WRITE_FAILED` | "Couldn't save. Your phone may be full. Nothing was changed." | Try again |
+| `PW_GONE` | "This password isn't saved any more." | |
+| `PW_EXISTS` | "That name is already saved for this site." | Open it |
+| `PW_BAD_ADDRESS` | "Type a website address, like example.com." | |
+| `PW_NOT_SECURE` | "This address isn't secure, so Maglev won't save or fill a password for it." | |
+| `PW_EMPTY` | "Type a password." | |
+| `PW_TOO_LONG` | "That's too long to save." Over 1,000 characters for a name or 4,000 for a password. | |
+| `PW_PICK_ACCOUNT` | "Choose which account this is for." | |
+| `PW_OTHER_ADDRESS` | The question with both addresses: "Saved for a.example. Fill it in on b.example?" | Fill in, Cancel |
+| `PW_PAGE_CHANGED` | "The page changed, so nothing was filled in. Tap the box again." | |
+| `PW_OFFER_GONE` | "There is nothing left to save." The offer ended before the tap. | |
+| `PW_NOT_IN_CHARGE` | Nothing. The phone's app was chosen meanwhile. Read the status again. | |
+| `PW_OLD_WEBVIEW` | "Update Android System WebView to save and fill in passwords here." | |
+| `PW_IMPORT_CHANGED` | "Your saved passwords changed. Check this again." With the new preview. | Import |
+| `PW_IMPORT_GONE` | "Pick the file again." The preview was closed, or Android closed Maglev. | Pick a file |
+| `PW_FILE_UNREADABLE`, `PW_FILE_EMPTY`, `PW_FILE_TOO_BIG`, `PW_FILE_LOCKED`, `PW_FILE_NOT_PASSWORDS` | "Maglev couldn't read that file.", "There are no passwords in that file.", "That file is too big.", "That file is locked with a password. Export it again without one.", "That file has no address, name and password columns." Nothing was added. | Pick another file |
+| `PW_UNDO_GONE` | "This import can't be undone any more." | |
+| `PW_EXPORT_FAILED` | "Couldn't write the file. Pick another folder." | Pick folder |
+| `PW_NOT_AVAILABLE` | "Saved passwords need the Android app." Web and the dev simulator. | |
 
 ### Video-site reads (`utils/videoSites.ts`)
 
