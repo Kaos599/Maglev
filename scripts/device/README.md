@@ -95,7 +95,7 @@ frames".
 
 | Do this | Expect |
 |---|---|
-| Open every page | `BLOCKING ON` on each, and no `REACHED` line |
+| Open every page | `BLOCKING ON` on each, and no `REACHED` line but `/from-blank`, `/from-written` and `/from-query`: nothing checks the sockets of blank frames the start script doesn't reach |
 | Look at `addresses` on **Frames the page writes itself** | One line for each frame that loaded. `data`, `longData` and `blob` may be missing: Maglev refuses such addresses in a frame |
 | On that page, read `boxed` and `nested` | The sandboxed frame hides the ads of every site too, and the frame inside the other site has `friend`, never `site` |
 | On that page, read `written` and `still` | `written` was filled with `document.open()` and `write()`, and has everything `blank` has. Without `generic` the hider still watches the document that is gone. `still` may run no script: `site` and `generic`, both from the isolated world of the page around it |

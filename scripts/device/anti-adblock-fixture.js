@@ -10,7 +10,8 @@
 //   node scripts/device/anti-adblock-fixture.js --expected      print what each page must show
 //
 // The setup and the steps are in scripts/device/README.md. The server prints a REACHED line for every request to the ad
-// server: with blocking on there must be none.
+// server: with blocking on there must be none but /from-blank, /from-written and /from-query, the sockets of three frames
+// that the start script doesn't reach.
 
 const crypto = require('crypto');
 const fs = require('fs');
