@@ -131,7 +131,8 @@ function BarPressable({
 }: Omit<React.ComponentProps<typeof GesturePressable>, 'onPress' | 'style'> & { onPress: () => void; style?: StyleProp<ViewStyle> }) {
   const reduce = useMotion().disabled;
   const ownRef = useRef<any>(null);
-  const ring = useFocusRing({ disabled, onFocus: onFocus ?? undefined, onBlur: onBlur ?? undefined });
+  // Inside the button: the address field is as tall as its buttons and would cut the top and bottom of an outer ring off.
+  const ring = useFocusRing({ disabled, onFocus: onFocus ?? undefined, onBlur: onBlur ?? undefined, offset: -2 });
   // The sheet this press opens hands screen reader focus back here when it closes.
   const press = () => {
     notePressed(ownRef);
