@@ -336,6 +336,22 @@ class PasswordVaultTest {
         assertEquals("one new key is enough", setOf(key, made), crypto.states.keys.toSet())
     }
 
+    /** "Already saved" would be wrong when nothing opens the saved one any more. */
+    @Test fun afterAnUpdateToAndroid12TheSamePasswordIsSavedAgain() {
+        val id = save("one").id
+        val ben = save("two", Account(shop, null, "ben")).id
+        val key = crypto.states.keys.single()
+        crypto.fromOldAndroid += key
+        assertEquals(SaveResult.UPDATED, save("one").result)
+        vault.edit(ben, "ben", Secret("two"))
+        assertEquals("nothing needs the old key any more", 1, crypto.states.size)
+        assertFalse(key in crypto.states)
+        assertEquals("one", word(id))
+        assertEquals("two", word(ben))
+        assertFalse(vault.entry(id).hasPrevious)
+        assertEquals(SaveResult.SAME, save("one").result)
+    }
+
     @Test fun afterAnUpdateToAndroid12ANewKeyThatDoesNotAnswerSealsNothing() {
         save("one")
         val key = crypto.states.keys.single()

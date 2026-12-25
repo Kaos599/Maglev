@@ -122,7 +122,7 @@ internal class PasswordVault(
         val d = load()
         val lost = lost(d)
         val row = row(d, account)
-        if (row != null && look(d, row, lost, ticket.password) == Saved.SAME) {
+        if (row != null && isSaved(d, row, lost, ticket.password)) {
             mark(d, row, worked, sure)
             return Written(row.id, SaveResult.SAME)
         }
@@ -154,7 +154,7 @@ internal class PasswordVault(
         row(d, account)?.let { if (it.id != id) fail(PwCode.EXISTS, mapOf("id" to it.id)) }
         val lost = lost(d)
         val renamed = if (username == row.username) row else row.copy(username = username, rev = d.rev + 1, changedAt = now())
-        if (password == null || look(d, row, lost, password) == Saved.SAME) {
+        if (password == null || isSaved(d, row, lost, password)) {
             if (renamed != row) write(replaced(d, renamed))
         } else {
             val sealer = Sealer(d)
@@ -364,6 +364,10 @@ internal class PasswordVault(
         row.current.print == Aead.print(d.printKey, row.id, password) -> Saved.SAME
         else -> Saved.OTHER_PASSWORD
     }
+
+    /** Not when its key can be dead: then the same password is saved again, with a key that surely works. */
+    private fun isSaved(d: Doc, row: Row, lost: (Sealed) -> Boolean, password: Secret) =
+        look(d, row, lost, password) == Saved.SAME && !crypto.mayBeDead(d.wraps.getValue(row.current.wrap).keyId)
 
     private fun ended(ticket: Ticket, account: Account) =
         ticket.epoch < endedAt.get() || ticket.epoch < (removedAt[account.key] ?: 0L)
