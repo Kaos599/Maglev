@@ -28,6 +28,7 @@ function check(name, fn) {
 }
 
 const view = stripKotlinComments(read(`${BROWSER}/MaglevBrowserView.kt`));
+const turn = stripKotlinComments(read(`${BROWSER}/HttpAuthTurn.kt`));
 const mod = stripKotlinComments(read(`${ENGINE}/android/src/main/java/com/maglev/engine/MaglevEngineModule.kt`));
 const ts = read(`${ENGINE}/src/MaglevBrowser.tsx`);
 const scan = read(`${BROWSER}/PageScan.kt`);
@@ -689,6 +690,81 @@ check('bridge methods are capped per host and ignore a caller-supplied page', ()
   assert(/takeLookup\(uri\.host\.orEmpty\(\)\)\) return whenSpent/.test(bridge), 'the per-host budget applies');
   assert(/blockSocket[^\n]*whenSpent = true/.test(bridge) && /blockBeacon[^\n]*whenSpent = true/.test(bridge), 'spent budget blocks sockets and beacons');
   assert(/blockFrame[^\n]*whenSpent = false/.test(bridge), 'spent budget leaves frames alone');
+});
+
+check('HTTP sign-in belongs to the active browser tab and consumes a matching challenge once', () => {
+  assert(mod.includes('"onHttpAuth"') && mod.includes('AsyncFunction("answerHttpAuth")'));
+  assert(ts.includes('httpAuthEnabled={!!onHttpAuth}'));
+  const challenge = view.slice(view.indexOf('override fun onReceivedHttpAuthRequest'), view.indexOf('override fun shouldInterceptRequest'));
+  assert(challenge.includes('!currentView(view)') && challenge.includes('!active') && challenge.includes('view !== webView'));
+  assert(challenge.includes('site.equals(host, ignoreCase = true)') && challenge.includes('handler.useHttpAuthUsernamePassword()'));
+  const answer = view.slice(view.indexOf('fun answerHttpAuth'), view.indexOf('private fun browserClient'));
+  assert(/it.id == id[\s\S]*pendingAuth = null[\s\S]*handler.proceed/.test(answer));
+  assert(/httpAuth\.submit\(request\.url\)[\s\S]*handler.proceed/.test(answer));
+  // Maglev may be behind another app when the page commits. A tab change has already reported false by then.
+  assert(/httpAuth\.submit\(request\.url\) \{ promise\.resolve\(it && !destroyed\) \}/.test(answer), 'a sign-in accepted in the background is saved');
+  assert(!answer.includes('promise.resolve(true)'), 'submitting is not acceptance');
+  assert(challenge.includes('finishHttpAuth(null, false)'), 'a retry rejects the previous attempt');
+  const httpErrors = view.match(/override fun onReceivedHttpError\([\s\S]*?\n        \}/g) || [];
+  assert.strictEqual(httpErrors.length, 1, 'one HTTP error callback handles both paths');
+  assert(/if \(!request\.isForMainFrame\) return\s+if \(!currentView\(view\)\) return\s+finishHttpAuth\(request.url.toString\(\), false\)\s+archiveHandoff.reject/.test(httpErrors[0]));
+  // The commit needs no drawn frame: a page that jumps at once, or one behind another app, is accepted too.
+  assert(/override fun onPageStarted\([^\n]*\n\s*if \(!currentView\(view\)\) return\s+httpAuth\.started\(url\)/.test(view));
+  assert(/onPageCommitVisible\(view:[\s\S]{0,250}httpAuth\.shown\(url, mainRequestUrl, !loadFailed && sslRefusedUrl == null\)/.test(view));
+  assert(/fun tearDown[^{]+\{\s*cancelHttpAuth\(\)/.test(view));
+  assert(/active = value\s+if \(!value && AppUpdater\.inForeground\) cancelHttpAuth\(\)/.test(view));
+});
+
+check('an https sign-in ends the https try, so its clock cannot swap the prompt for a plain http one', () => {
+  const challenge = view.slice(view.indexOf('override fun onReceivedHttpAuthRequest'), view.indexOf('override fun shouldInterceptRequest'));
+  const ends = challenge.indexOf('endTryIfCommitted(url)');
+  assert(ends > 0 && ends < challenge.indexOf('onHttpAuth(mapOf('), 'the try ends before the prompt shows');
+  assert(/up\.owns\(url\)\) cancelUpgrade\(\)/.test(view) && /startsWith\("https:\/\/", ignoreCase = true\)/.test(view), 'only an https address ends it');
+});
+
+// The decisions are in HttpAuthTurn.kt, and HttpAuthTurnTest.kt drives them. These two check that the view feeds it.
+check('a sign-in is answered only when no other site is still running in the tab', () => {
+  const challenge = view.slice(view.indexOf('override fun onReceivedHttpAuthRequest'), view.indexOf('override fun shouldInterceptRequest'));
+  const gate = challenge.indexOf('!httpAuth.ask(url, ');
+  assert(gate > 0 && gate < challenge.indexOf('pendingAuth = request'), 'checked before the challenge is kept');
+  assert(/!httpAuth\.ask\(url, [^\n]*\)\) \{\s*handler\.cancel\(\)\s*return\s*\}/.test(challenge), 'refused otherwise');
+  assert(/if \(mainRequestGet\) HttpAuthTurn\.Retry\(url, typedLoad, pendingUserNav\) else null/.test(challenge), 'a form is never sent twice');
+  assert(/private fun adoptWebView\(fresh: WebView\) \{\s*webView = fresh\s*httpAuth\.newView\(\)/.test(view));
+  const link = view.slice(view.indexOf('override fun shouldOverrideUrlLoading'), view.indexOf('override fun onReceivedError'));
+  assert(!link.includes('httpAuth.requested()'), 'a jump that is refused later must not count as a navigation');
+});
+
+check('a refused sign-in is asked again once, whichever of finish and commit comes last', () => {
+  const http = view.match(/override fun onReceivedHttpError\([\s\S]*?\n        \}/)[0];
+  assert(/statusCode == 401 && httpAuth\.answered401\(request\.url\.toString\(\)\)\) endTryIfCommitted\(/.test(http));
+  const again = view.slice(view.indexOf('private fun askAgain'), view.indexOf('fun answerHttpAuth'));
+  assert(/generation != pageCallbacks\.generation\) return@post/.test(again), 'a newer navigation wins');
+  assert(/loadMain\(retry\.url, typed = retry\.typed\)\s*httpAuth\.requested\(\)/.test(again), 'the page on screen is the old one from here on');
+  const finished = view.split('override fun onPageFinished(')[1].split('override fun doUpdateVisitedHistory(')[0];
+  assert(/val retry = httpAuth\.finished\(url, mainRequestUrl\)[\s\S]*askAgain\(retry\)\s*\}\s*$/.test(finished));
+  const committed = view.split('override fun doUpdateVisitedHistory(')[1].split('private fun updateVisitedHistory(')[0];
+  assert(/val retry = if \(currentView\(view\)\) httpAuth\.committed\(url, mainRequestUrl, !loadFailed && sslRefusedUrl == null\) else null[\s\S]*askAgain\(retry\)/.test(committed));
+  // The 401 page can show after the second load began.
+  const shown = view.split('override fun onPageCommitVisible(')[1].split('override fun onPageFinished(')[0];
+  assert(!/httpAuth\.(ended|committed|finished)\(/.test(shown), 'the late callback ends nothing');
+});
+
+check('a redirect on the same origin keeps the save waiting, and addresses compare without their fragment', () => {
+  const link = view.slice(view.indexOf('override fun shouldOverrideUrlLoading'), view.indexOf('override fun onReceivedError'));
+  assert(/if \(!request\.isRedirect \|\| !httpAuth\.carry\(uri\.toString\(\)\)\) cancelHttpAuth\(jump = !request\.isRedirect\)/.test(link));
+  const cancel = view.slice(view.indexOf('private fun cancelHttpAuth('), view.indexOf('private fun askAgain'));
+  assert(/val giveUp = httpAuth\.jumped\(\)\s+mainHandler\.post \{ giveUp\(\) \}/.test(cancel), 'a jump can overtake the commit of its own page');
+  assert(/\} else \{\s*finishHttpAuth\(null, false\)/.test(cancel), 'everything else gives the save up at once');
+  const carry = turn.slice(turn.indexOf('fun carry('), turn.indexOf('fun shown('));
+  assert(carry.includes('!HttpAuthRules.sameOrigin(from.url, target)) return false'));
+  assert(!/url [!=]= mainRequestUrl/.test(view), 'mainRequestUrl is compared through sameAddress');
+  const settle = turn.slice(turn.indexOf('fun settle('), turn.indexOf('fun carry('));
+  assert(settle.includes('!HttpAuthRules.sameAddress(target.url, url)') && settle.includes('HttpAuthRules.sameAddress(target.url, main)'));
+});
+
+check('clearing cookies also empties the sign-ins WebView holds in memory', () => {
+  const data = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/browser/BrowserData.kt');
+  assert(/removeAllCookies \{[\s\S]*isFeatureSupported\(WebViewFeature\.DELETE_BROWSING_DATA\)[\s\S]*WebStorageCompat\.deleteBrowsingData\(WebStorage\.getInstance\(\)\)/.test(data));
 });
 
 if (failed) {

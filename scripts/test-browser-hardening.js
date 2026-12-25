@@ -246,9 +246,9 @@ check('kotlin: $removeparam cleans every top-level load the view starts, before 
     /val clean = FilterStore\.rewriteUrl\(url, url\)/.test(view);
 })());
 check('kotlin: the fallback runs before the SSL refusal and only for the upgrade', (() => {
-  const i = view.indexOf('override fun onReceivedSslError');
-  const body = view.slice(i, i + 700);
-  return body.indexOf('fallBackToHttp(') > 0 && body.indexOf('fallBackToHttp(') < body.indexOf('refuse(failed');
+  const body = view.match(/^([ \t]*)override fun onReceivedSslError\(view: WebView, handler: SslErrorHandler, error: SslError\) \{[\s\S]*?^\1\}/m)?.[0] ?? '';
+  return /if \(upgrade\?\.owns\(error\.url\) == true\) \{\s*fallBackToHttp\(error\.url\)\s*return/.test(body) &&
+    body.indexOf('fallBackToHttp(') < body.indexOf('refuse(failed');
 })());
 // Match the closing brace at the callback's indentation so nested blocks and adjacent callbacks stay distinct.
 const receivedError = view.match(/^([ \t]*)override fun onReceivedError\(view: WebView, request: WebResourceRequest, error: WebResourceError\) \{[\s\S]*?^\1\}/m)?.[0] ?? '';

@@ -3177,6 +3177,14 @@ const ALL_SETTINGS: SettingEntry[] = [
     "Cookies and site data", { lead: ["cookies"] },
   ),
   e(
+    "browser-sign-ins",
+    "Saved sign-ins",
+    "browser-privacy",
+    "Browser · Privacy and site data",
+    ["username", "password", "credentials", "http authentication", "basic auth", "login", "site"],
+    "Cookies and site data",
+  ),
+  e(
     "browser-gpc",
     "Ask sites not to sell or share my data",
     "browser-privacy",

@@ -1,8 +1,8 @@
 # Maglev settings reference
 
-_Complete index of all 39 Settings screens and 251 options in Maglev for Android, with plain-English explanations and defaults._
+_Complete index of all 39 Settings screens and 252 options in Maglev for Android, with plain-English explanations and defaults._
 
-Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 251 options across 39 screens.
+Use the search box at the top of the **Settings** tab in Maglev to jump directly to any option and highlight it. This page lists all 252 options across 39 screens.
 
 ## About
 
@@ -202,7 +202,7 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 
 | Option | Section | Notes |
 |---|---|---|
-| Clear browsing data | Cookies and site data | Clears history, cookies, site data and cached pages, each with its own checkbox. Use it when you want to sign out of sites or free space. |
+| Clear browsing data | Cookies and site data | Clears history, cookies, site data and cached pages, each with its own checkbox. Saved sign-ins stay. Use it when you want to sign out of sites or free space. |
 | Private browsing | History | Keeps no history or open tabs and clears cookies and cached pages when you leave the browser. Default: Off. Turn it on for browsing you don't want saved. |
 | Keep pop-up and ad choices from private tabs | History | Keeps the pop-up and ad choices you make in private tabs after private browsing ends. Default: Off. Turn it on if you want those choices to stick. |
 | Save history | History | Keeps the pages you open on this phone. Default: On. |
@@ -210,6 +210,7 @@ Use the search box at the top of the **Settings** tab in Maglev to jump directly
 | Clear history when Maglev closes | History | Clears history when Maglev closes and again when it next starts. Default: Off. |
 | Clear history | History | Removes saved history for a range you choose, from the last hour to all time. |
 | Block cookies from other sites | Cookies and site data | Refuses cookies set by sites other than the one in the address bar. Default: On. |
+| Saved sign-ins | Cookies and site data | Edit or remove a username and password saved for a site. Private tabs and pages using plain HTTP cannot save or reuse these sign-ins. |
 | Ask sites not to sell or share my data | Cookies and site data | Sends the Global Privacy Control signal that asks sites not to sell or share your data. Default: On. |
 
 ## Browser · Sites with their own setting

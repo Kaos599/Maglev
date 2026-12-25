@@ -301,7 +301,8 @@ class MaglevEngineModule : Module() {
         filterFunctions { context }
         siteCheckFunctions()
         subtitleFunctions()
-        browserFunctions()
+        browserDataFunctions()
+        browserViewFunctions()
         updateFunctions()
         boostFunctions()
         governanceFunctions()
@@ -945,8 +946,8 @@ class MaglevEngineModule : Module() {
         }
     }
 
-    /** Browser: data, history wipe, tab states and the browser view. */
-    private fun ModuleDefinitionBuilder.browserFunctions() {
+    /** Browser: data, history wipe and tab states. */
+    private fun ModuleDefinitionBuilder.browserDataFunctions() {
         // Checks a signed list file against the key embedded in the app. Never throws.
         AsyncFunction("verifyListSignature") { body: String, sigB64: String, promise: Promise ->
             promise.resolve(com.maglev.engine.lists.ListSignature.verify(body, sigB64))
@@ -1014,12 +1015,16 @@ class MaglevEngineModule : Module() {
             TabStates.clear()
             promise.resolve(null)
         }
+    }
 
+    /** The browser view. */
+    private fun ModuleDefinitionBuilder.browserViewFunctions() {
         View(MaglevBrowserView::class) {
-            Events("onPage", "onFound", "onPlayingMedia", "onBlockedCount", "onDownloadRequest", "onMagnet", "onRefused", "onCrashed", "onPageNote",
+            Events("onPage", "onFound", "onPlayingMedia", "onBlockedCount", "onHttpAuth", "onDownloadRequest", "onMagnet", "onRefused", "onCrashed", "onPageNote",
                 "onNewWindow", "onPopupRequest", "onPopupBlocked", "onLongPress", "onFindResult", "onMediaHit",
                 "onReloadState", "onBlockedPage", "onLoadError", "onNoWebView")
 
+            Prop("httpAuthEnabled") { view: MaglevBrowserView, enabled: Boolean -> view.httpAuthEnabled = enabled }
             Prop("url") { view: MaglevBrowserView, url: String -> view.setUrl(url) }
             Prop("urlSource") { view: MaglevBrowserView, source: String -> view.setUrlSource(source) }
             Prop("referrer") { view: MaglevBrowserView, value: String? -> view.setReferrer(value) }
@@ -1048,6 +1053,9 @@ class MaglevEngineModule : Module() {
             Prop("darkPages") { view: MaglevBrowserView, value: Boolean -> view.setDarkPages(value) }
             Prop("mediaHitScript") { view: MaglevBrowserView, value: String -> view.setMediaHitScript(value) }
 
+            AsyncFunction("answerHttpAuth") { view: MaglevBrowserView, id: Int, username: String?, password: String, promise: Promise ->
+                view.answerHttpAuth(id, username, password, promise)
+            }
             AsyncFunction("goBack") { view: MaglevBrowserView -> view.goBack() }
             AsyncFunction("goForward") { view: MaglevBrowserView -> view.goForward() }
             AsyncFunction("reload") { view: MaglevBrowserView -> view.reload() }

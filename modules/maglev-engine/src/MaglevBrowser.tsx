@@ -160,7 +160,12 @@ export type BrowserFindResultEvent = { active: number; total: number; done: bool
 export type SavePageAnswer = 'opened' | 'noPage' | 'loading' | 'busy' | 'noPrint' | 'failed';
 export type OpenAppResult = { opened: boolean; fallbackUrl: string | null; fallbackBlocked?: boolean };
 
+export type BrowserHttpAuthEvent =
+  | { id: number; cancelled: true }
+  | { id: number; cancelled?: false; origin: string; realm: string; privateMode: boolean; reuse: boolean };
+
 export type MaglevBrowserProps = {
+  onHttpAuth?: (e: BrowserHttpAuthEvent) => void;
   url?: string;
   /**
    * Where `url` came from. 'typed': the address bar, loaded as typed (blocked and LAN hosts allowed).
@@ -238,6 +243,7 @@ export type MaglevBrowserProps = {
 };
 
 export type MaglevBrowserRef = {
+  answerHttpAuth(id: number, username: string | null, password: string): Promise<boolean>;
   goBack(): void;
   goForward(): void;
   reload(): void;
@@ -277,6 +283,8 @@ export type MaglevBrowserRef = {
 
 type NativeEvent<T> = { nativeEvent: T };
 type NativeProps = {
+  httpAuthEnabled?: boolean;
+  onHttpAuth?: (e: NativeEvent<BrowserHttpAuthEvent>) => void;
   url?: string;
   urlSource?: 'typed' | 'link';
   referrer?: string;
@@ -489,13 +497,14 @@ export async function openWebViewSettings(): Promise<boolean> {
 }
 
 export const MaglevBrowser = React.forwardRef<MaglevBrowserRef, MaglevBrowserProps>(function MaglevBrowser(
-  { onPage, onFound, onPlayingMedia, onBlockedCount, onDownloadRequest, onMagnet, onRefused, onCrashed, onPageNote, onNewWindow, onPopupRequest, onPopupBlocked, onLongPress, onFindResult, onMediaHit, onReloadState, onBlockedPage, onLoadError, ...rest },
+  { onHttpAuth, onPage, onFound, onPlayingMedia, onBlockedCount, onDownloadRequest, onMagnet, onRefused, onCrashed, onPageNote, onNewWindow, onPopupRequest, onPopupBlocked, onLongPress, onFindResult, onMediaHit, onReloadState, onBlockedPage, onLoadError, ...rest },
   ref,
 ) {
   const nativeRef = React.useRef<MaglevBrowserRef | null>(null);
   React.useImperativeHandle(
     ref,
     () => ({
+      answerHttpAuth: (id, username, password) => nativeRef.current?.answerHttpAuth(id, username, password) ?? Promise.resolve(false),
       goBack: () => nativeRef.current?.goBack(),
       goForward: () => nativeRef.current?.goForward(),
       reload: () => nativeRef.current?.reload(),
@@ -546,6 +555,8 @@ export const MaglevBrowser = React.forwardRef<MaglevBrowserRef, MaglevBrowserPro
     <NativeBrowser
       {...rest}
       ref={nativeRef}
+      httpAuthEnabled={!!onHttpAuth}
+      onHttpAuth={onHttpAuth ? (e) => onHttpAuth(e.nativeEvent) : undefined}
       onPage={onPage ? (e) => onPage(e.nativeEvent) : undefined}
       onFound={onFound ? (e) => onFound(e.nativeEvent) : undefined}
       onPlayingMedia={onPlayingMedia ? (e) => onPlayingMedia(e.nativeEvent) : undefined}

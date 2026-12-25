@@ -420,6 +420,14 @@ The browser's ad blocker: Brave's adblock-rust in Rust, the lists and the update
 
 `UpdateResult`: `{kind, lists, hosts}`. `kind` is `upToDate` (every list answered 304), `updated` (at least one list went live; the new `updatedAt` times are the answer), `failed` (a host didn't answer: `hosts` names them, `lists` the lists) or `refused` (a list failed a check or a canary: `lists` names them; a change held by the change cap is not reported). A run that both refused and failed reports `failed`.
 
+The browser tab handles a WebView HTTP sign-in with these view calls. Other embedded views leave it disabled.
+
+| Kind | Name | Notes |
+|---|---|---|
+| Prop | `httpAuthEnabled` | Set only by TabWebView. |
+| Event | `onHttpAuth` | `{id, origin, realm, privateMode, reuse}` for a challenge on the active tab. `origin` is the address being loaded. A challenge that arrives while a page of another origin still runs in the tab is refused, and the address is loaded once more when the site's 401 page has replaced it, with or without a body. A form is never sent twice, so it gets no prompt. A cancellation sends `{id, cancelled: true}`. No credentials in events. |
+| Call | `answerHttpAuth(id, username, password)` | Null username cancels. The view consumes its pending Android handler once, on the UI thread. Resolves true only after the matching page commits or becomes a download. A redirect on the same origin keeps it waiting. Maglev may be behind another app by then. Rejection, cancellation, navigation away and stale answers resolve false. Only the browser UI accesses saved sign-ins in SecureStore, and only the Saved sign-ins page deletes them: `clearBrowserData` with cookies ends the sign-ins WebView holds in memory and leaves the saved ones. |
+
 The view `MaglevBrowserView` has these for blocking:
 
 | Kind | Name | Notes |

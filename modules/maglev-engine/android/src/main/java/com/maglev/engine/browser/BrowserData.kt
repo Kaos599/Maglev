@@ -6,6 +6,8 @@ import android.os.Looper
 import android.webkit.CookieManager
 import android.webkit.WebStorage
 import android.webkit.WebView
+import androidx.webkit.WebStorageCompat
+import androidx.webkit.WebViewFeature
 import com.maglev.engine.EngineHost
 import com.maglev.engine.videosites.signin.SignInStore
 import kotlinx.coroutines.launch
@@ -71,8 +73,7 @@ object BrowserData {
                     // Private profiles nothing uses any more (a delete that failed earlier) go with the rest.
                     PrivateProfiles.deleteUnused()
                     val cm = CookieManager.getInstance()
-                    cm.removeAllCookies {
-                        cm.flush()
+                    fun dropRecords() {
                         // The records are a file write under the sign-in lock: off the main thread, and before [done], so a
                         // screen that asks for the status right after sees them gone.
                         EngineHost.ioScope.launch {
@@ -82,6 +83,22 @@ object BrowserData {
                                 // A record that stays is dropped by the next refused read; the clear itself worked.
                             }
                             finish()
+                        }
+                    }
+                    cm.removeAllCookies {
+                        cm.flush()
+                        // WebView keeps an accepted HTTP sign-in in memory until the app's process ends, and no cookie call
+                        // reaches it. This one does; it empties the page cache too. An older WebView keeps the sign-in.
+                        // https://developer.android.com/reference/androidx/webkit/WebStorageCompat
+                        try {
+                            if (WebViewFeature.isFeatureSupported(WebViewFeature.DELETE_BROWSING_DATA)) {
+                                WebStorageCompat.deleteBrowsingData(WebStorage.getInstance()) { dropRecords() }
+                            } else {
+                                dropRecords()
+                            }
+                        } catch (t: Throwable) {
+                            WebViewSupport.noteBroken(t)
+                            dropRecords()
                         }
                     }
                 } else {
