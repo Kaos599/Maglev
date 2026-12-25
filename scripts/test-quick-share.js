@@ -597,8 +597,8 @@ async function main() {
       check('coming back to Maglev reads the accounts again', asked === 1);
       for (let i = 0; i < 100 && timers.size; i++) { for (const fn of [...timers.values()]) fn(); await settle(); }
       check('and only for a short while', timers.size === 0 && asked > 1 && asked < 20);
-      for (const fn of listeners) fn('active');
       stored = [{ ...checkingAccount, state: 'ok' }];
+      for (const fn of listeners) fn('active');
       await settle();
       draw();
       check('an account whose check ended is left alone', timers.size === 0 && listeners.size === 0);
