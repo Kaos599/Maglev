@@ -28,6 +28,11 @@ export interface SheetProps {
    * on, the sheet's height only ratchets up for the session and resets when it closes.
    */
   stableHeight?: boolean;
+  /**
+   * The sheet takes the greatest height it may have from the start, and keeps it: a list that grows while it is open
+   * fills the room below its rows, where `stableHeight` would still push them up. Not for the `full` variant.
+   */
+  fixedHeight?: boolean;
   /** Hide the title and subtitle. The title stays as the TalkBack heading on the drag handle. */
   hideTitle?: boolean;
   /** Icon buttons at the end of the title row. */
@@ -115,6 +120,7 @@ function SheetContent({
   subtitle,
   subtitleBreakAnywhere,
   stableHeight,
+  fixedHeight = false,
   hideTitle,
   headerActions,
   titleSlot,
@@ -162,6 +168,8 @@ function SheetContent({
   const sheetH = useSharedValue(0);
   const pendingOpen = useRef(true);
   const [lockedH, setLockedH] = useState(0);
+  // In a sheet of fixed height a subtitle that wraps and unwraps must not move what is under it either.
+  const [titleH, setTitleH] = useState(0);
   // The scrollbar stays visible only when rows are hidden below, so a sheet that fits shows none.
   const [viewH, setViewH] = useState(0);
   const [contentH, setContentH] = useState(0);
@@ -242,6 +250,7 @@ function SheetContent({
   const unmount = useCallback(() => {
     pendingOpen.current = true;
     setLockedH(0);
+    setTitleH(0);
     windowShown.current = false;
     slideDone.current = false;
     openedSent.current = false;
@@ -354,8 +363,8 @@ function SheetContent({
   const contentStyle = [
     styles.content,
     hideTitle && styles.contentNoTitle,
-    // The footer stays at the bottom of a sheet that keeps its height.
-    stableHeight && footer ? styles.contentGrow : null,
+    // The footer stays at the bottom.
+    fixedHeight ? styles.contentGrow : null,
     isFull && styles.contentFull,
   ];
   const sheetVariantStyle = isFull ? styles.sheetFull : isFloating ? styles.sheetFloating : styles.sheet;
@@ -365,11 +374,13 @@ function SheetContent({
       ? {
           maxHeight: maxSheetH,
           ...(stableHeight && lockedH > 0 ? { minHeight: Math.min(lockedH, maxSheetH) } : null),
+          ...(fixedHeight ? { height: maxSheetH } : null),
           marginBottom: bottomMargin,
         }
       : {
           maxHeight: maxSheetH,
           ...(stableHeight && lockedH > 0 ? { minHeight: Math.min(lockedH, maxSheetH) } : null),
+          ...(fixedHeight ? { height: maxSheetH } : null),
           paddingBottom: kb > 0 ? spacing.lg : Math.max(insets.bottom, spacing.lg),
         };
   const dragAreaStyle = isFull ? styles.dragAreaFull : isFloating ? styles.dragAreaFloating : styles.dragArea;
@@ -391,7 +402,17 @@ function SheetContent({
           <>
             <View style={styles.grabber} />
             <View style={headerActions ? styles.titleRow : undefined}>
-              <View style={headerActions ? styles.titleText : undefined}>
+              <View
+                style={[headerActions ? styles.titleText : undefined, fixedHeight && { minHeight: titleH }]}
+                onLayout={
+                  fixedHeight
+                    ? (e) => {
+                        const h = Math.ceil(e.nativeEvent.layout.height);
+                        setTitleH((last) => (h > last ? h : last));
+                      }
+                    : undefined
+                }
+              >
                 <Text ref={titleRef} style={styles.title} accessibilityRole="header">
                   {title}
                 </Text>

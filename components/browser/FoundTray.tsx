@@ -105,6 +105,7 @@ export function FoundTray({ visible, tab, items, playingIds = NONE_PLAYING, refu
   const closeSearch = () => {
     updateFilesView(tab, { searching: false });
     if (filters.query) setFilters({ query: '' });
+    focusOn(() => searchNode.current);
   };
   // Only a tap on Search raises the keyboard. A search kept from before just shows its field.
   const typeAtOnce = useRef(false);
@@ -139,6 +140,7 @@ export function FoundTray({ visible, tab, items, playingIds = NONE_PLAYING, refu
   const undoNode = useRef<any>(null);
   const lineNode = useRef<any>(null);
   const selectNode = useRef<any>(null);
+  const searchNode = useRef<any>(null);
   const onNode = useCallback((id: string, node: unknown) => {
     if (node) rowNodes.current.set(id, node);
     else rowNodes.current.delete(id);
@@ -245,10 +247,11 @@ export function FoundTray({ visible, tab, items, playingIds = NONE_PLAYING, refu
       }
     : undo
       ? { text: undo.message, live: true, end: { label: foundTray.undo, onPress: undoNow, nodeRef: undoNode } }
-      : many
+      : some
         ? {
             text: orderText(list.sort, filters),
-            onText: { label: foundTray.sortAndFilter, spoken: `${orderText(list.sort, filters)}. ${foundTray.sortAndFilter}`, onPress: () => setFilterOpen(true), nodeRef: lineNode },
+            // One file has nothing to sort: the words only hold the place.
+            onText: !many ? undefined : { label: foundTray.sortAndFilter, spoken: `${orderText(list.sort, filters)}. ${foundTray.sortAndFilter}`, onPress: () => setFilterOpen(true), nodeRef: lineNode },
             end: list.stale ? { label: list.fresh > 0 ? foundTray.showNew(list.fresh) : foundTray.sortAgain, onPress: list.sortNow }
               : filterCount(filters) > 0 || filters.types.size > 0 ? { label: foundTray.reset, spoken: foundTray.resetFilters, onPress: resetFilters }
               : smallLink,
@@ -258,7 +261,7 @@ export function FoundTray({ visible, tab, items, playingIds = NONE_PLAYING, refu
   const compact = height * 0.85 < (CHROME_DP + THREE_ROWS_DP) * Math.max(1, fontScale);
   const top = (
     <View style={styles.top}>
-      {many && (list.types.length > 1 || filters.types.size > 0) ? <FoundChips types={list.types} counts={list.counts} all={list.all} chosen={filters.types} onChange={setTypes} /> : null}
+      {some ? <FoundChips types={list.types} counts={list.counts} all={list.all} chosen={filters.types} onChange={setTypes} /> : null}
       {line && !keyboardUp ? <FoundLine {...line} /> : null}
     </View>
   );
@@ -302,7 +305,7 @@ export function FoundTray({ visible, tab, items, playingIds = NONE_PLAYING, refu
         title={selecting ? foundTray.selectTitle : foundTray.title}
         subtitle={subtitle}
         scroll={false}
-        stableHeight
+        fixedHeight
         footer={footer}
         titleSlot={
           searching && !testing ? (
@@ -331,7 +334,7 @@ export function FoundTray({ visible, tab, items, playingIds = NONE_PLAYING, refu
           <View style={styles.actions}>
             {many && !testing ? (
               <>
-                <IconButton icon="search" accessibilityLabel={foundTray.searchButton} onPress={openSearch} />
+                <IconButton icon="search" accessibilityLabel={foundTray.searchButton} pressableRef={searchNode} onPress={openSearch} />
                 <IconButton icon="filter" accessibilityLabel={foundTray.filtersOn(filtersOn)} badge={filtersOn} selected={filtersOn > 0} onPress={() => setFilterOpen(true)} />
               </>
             ) : null}
@@ -339,7 +342,13 @@ export function FoundTray({ visible, tab, items, playingIds = NONE_PLAYING, refu
           </View>
         }
       >
-        <TransferMatches items={list.items} onChange={setTransfers} />
+        <TransferMatches
+          items={list.items}
+          onChange={(matches, opened) => {
+            setTransfers(matches);
+            if (opened) list.sortNow();
+          }}
+        />
         {testing ? (
           <ConnectionTestPanel item={testing} userAgent={userAgent} onBack={() => setTesting(null)} />
         ) : !some ? (
@@ -381,7 +390,14 @@ export function FoundTray({ visible, tab, items, playingIds = NONE_PLAYING, refu
             ) : (
               <ScrollView style={styles.none} keyboardShouldPersistTaps="handled">
                 {compact ? top : null}
-                {filtered ? (
+                {list.hiddenNamed > 0 ? (
+                  <EmptyBlock
+                    icon="file"
+                    title={foundTray.noMatch}
+                    body={noMatchText(filters, list.hiddenNamed)}
+                    primary={{ label: foundTray.showHidden(list.hiddenNamed), onPress: () => updateFilesView(tab, { filters: { ...NO_FILTERS, query: filters.query }, showSmall: true }) }}
+                  />
+                ) : filtered ? (
                   <EmptyBlock icon="file" title={foundTray.noMatch} body={noMatchText(filters)} primary={{ label: foundTray.resetFilters, onPress: resetFilters }} />
                 ) : (
                   <EmptyBlock icon="file" title={foundTray.noMatch} body={foundTray.onlySmall(list.smallHidden)} primary={{ label: foundTray.showSmall(list.smallHidden), onPress: () => setShowSmall(true) }} />

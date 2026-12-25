@@ -53,6 +53,20 @@ async function filesListRules() {
   check('by the shown name', ids(l.sortFiles([mk('b', { name: 'b10' }), mk('a', { name: 'B9' }), mk('c', { name: 'a' })], 'name', sizeOf, nameOf)) === 'c,a,b');
   check('0, 1 and 500 files sort', l.sortFiles([], 'largest', sizeOf, nameOf).length === 0 && l.sortFiles([mk('a')], 'largest', sizeOf, nameOf).length === 1 && l.sortFiles(many(500), 'largest', sizeOf, nameOf).length === 500);
 
+  {
+    // 30 videos, three lookups at a time: half of them have answered when the list settles.
+    const clips = many(30);
+    const got = new Map(clips.slice(0, 15).map((i, n) => [i.id, (n + 1) * MB]));
+    const half = l.sortFiles(clips, 'largest', (i) => got.get(i.id), nameOf, (i) => (got.has(i.id) ? 'done' : 'asking')).map((i) => i.id);
+    check('not measured yet is not unknown: measured files lead, largest first', half[0] === 'f14' && half.slice(0, 15).every((id) => got.has(id)), half.join());
+    check('files still waiting keep page order below them', half.slice(15).join() === clips.slice(15).map((i) => i.id).join(), half.slice(15).join());
+    const state = { photo: 'done', unknownImg: 'later', clip: 'later', film: 'done', live: 'asking', doc: 'asking' };
+    const mixed = ids(l.sortFiles(files, 'largest', sizeOf, nameOf, (i) => state[i.id]));
+    check('a stream leads at once; files nobody asked about come last, videos first', mixed === 'live,film,photo,doc,clip,unknownImg', mixed);
+    check('only an answer without a size puts a video on top', ids(l.sortFiles(files, 'largest', sizeOf, nameOf, (i) => (i.id === 'clip' ? 'done' : state[i.id]))) === 'live,clip,film,photo,doc,unknownImg');
+    check('before any answer the list is in page order', ids(l.sortFiles(clips, 'largest', () => null, nameOf, () => 'asking')) === ids(clips));
+  }
+
   console.log('filters and search');
   const ctx = { sizeOf, nameOf: (i) => i.shown ?? i.name, inTransfers: (i) => i.id === 'film' };
   const run = (f) => ids(files.filter((i) => l.passes(i, { ...l.NO_FILTERS, ...f }, ctx)));
@@ -120,6 +134,11 @@ async function filesListRules() {
     check('the cap counts what was already asked', l.lookupPlan(list, { ...base, asked: 58 }).length === 2);
     check('video before archives', l.lookupPlan([mk('z', { kind: 'other', ext: 'zip' }), mk('v')], base).map((i) => i.id).join() === 'v,z');
     check('mobile data or another sort: nothing in the background', l.lookupPlan(list, { ...base, metered: true }).length === 0 && l.lookupPlan(list, { ...base, sort: 'name' }).length === 0);
+    const asked = new Set(['v0', 'v1']);
+    const left = l.lookupsLeft(list, (i) => i.id === 'v0', asked, base);
+    check('a size that was forgotten is asked for again, over the cap or not', left[0].id === 'v1' && left.length === 59 && l.lookupsLeft(list, () => false, new Set(list.map((i) => i.id)), { ...base, sizeLimited: true }).length === list.length);
+    check('nothing is asked twice while its size is known', l.lookupsLeft(list, () => true, asked, base).length === 0);
+    check('with a size limit too, the likely largest are asked first', l.lookupPlan([mk('i', { kind: 'image', ext: 'jpg' }), mk('z', { kind: 'other', ext: 'zip' }), mk('v')], { ...base, sizeLimited: true }).map((i) => i.id).join() === 'v,z,i');
     check('a size limit looks up every chosen file, images too', l.lookupPlan(list, { ...base, sizeLimited: true, metered: true, types: new Set(['image']) }).length === 100);
   }
   {
@@ -137,6 +156,11 @@ async function filesListRules() {
     await prober.run('c', async () => ({ size: 5, page: false }));
     prober.forgetUnknown();
     check('Scan again asks again only where there was no answer', prober.peek('a') === undefined && prober.peek('c').size === 5);
+    const small = s.createSizeProber({ limit: 3 });
+    for (const k of ['a', 'b', 'c']) await small.run(k, async () => ({ size: 1, page: false }));
+    small.peek('a');
+    await small.run('d', async () => ({ size: 1, page: false }));
+    check('a full memory forgets the size nobody looked at longest, never one in use', small.peek('a') !== undefined && small.peek('b') === undefined && small.peek('d') !== undefined);
     let late;
     const going = prober.run('d', () => new Promise((r) => { late = r; }));
     await new Promise((r) => setImmediate(r));
@@ -224,7 +248,23 @@ async function main() {
     const gone = listOf([big], { held: first.held });
     check('Undo puts a removed file back in its place', idsOf(gone) === 'big' && idsOf(listOf([big, late], { held: gone.held })) === 'late,big');
     const cleared = listOf([], { held: first.held });
-    check('after an emptied list the next files are sorted afresh', idsOf(listOf([big, mk('x')], { held: cleared.held })) === 'x,big');
+    check('after an emptied list the next files are sorted afresh', idsOf(listOf([mk('y', { size: MB }), mk('x')], { held: cleared.held })) === 'x,y');
+    {
+      const twenty = Array.from({ length: 20 }, (_, i) => mk('d' + i, { size: (20 - i) * MB }));
+      const news = mk('news', { size: 99 * MB });
+      const empty = listOf([], { held: listOf(twenty).held });
+      const one = listOf([news], { held: empty.held });
+      const back = listOf([...twenty, news], { held: one.held });
+      check('Clear all, a new file, then Undo: the old rows are back in place and only the new one is new', one.held.fresh === 0 && back.held.fresh === 1 && idsOf(back) === [...twenty.map((i) => i.id), 'news'].join(), `${back.held.fresh} ${idsOf(back)}`);
+      const twice = listOf([...twenty, news], { held: listOf([], { held: one.held }).held });
+      check('and the same after a second Clear all', idsOf(twice) === [...twenty.map((i) => i.id), 'news'].join() && twice.held.fresh === 1, `${twice.held.fresh} ${idsOf(twice)}`);
+    }
+    {
+      const find = (query, over = {}) => listOf(files, { tiny: [icon], filters: { ...l.NO_FILTERS, query, ...over } });
+      const chip = { types: new Set(['document']) };
+      check('a name hidden by a type chip or as a small file is counted, not called missing', find('big', chip).hiddenNamed === 1 && find('icon').hiddenNamed === 1 && find('nothing').hiddenNamed === 0 && find('big').hiddenNamed === 0);
+      check('and said', l.noMatchText({ ...l.NO_FILTERS, query: 'big' }, 1) === '1 file with "big" in its name is hidden.' && l.noMatchText({ ...l.NO_FILTERS, query: 'i' }, 2) === '2 files with "i" in their names are hidden.' && l.noMatchText({ ...l.NO_FILTERS, query: 'zzz' }, 0) === 'Nothing here is called "zzz".');
+    }
     const only = listOf(files, { filters: { ...l.NO_FILTERS, types: new Set(['video']) } });
     check('chip counts ignore the chosen types', only.counts.get('image') === 1 && only.all === 3 && idsOf(only) === 'late,big');
   }
@@ -297,6 +337,7 @@ async function main() {
   await filesListRules();
 
   console.log('tray wiring');
+  const s0 = await import('../utils/foundSize.ts');
   const src = (n) => read('components/browser/' + n);
   const tray = src('FoundTray.tsx');
   const rows = src('FoundRows.tsx');
@@ -310,7 +351,22 @@ async function main() {
   check('tray hides small files by what the rows looked up (sizes, web pages), not only the size the page gave', /splitSmall\(items, known\.sizeOf, known\.pageOf\)/.test(hook) && /useKnownFiles\(\)/.test(hook));
   check('tray title gives the same count as the Files button, and says small files still shown', /foundTray\.count\(list\.listed\)/.test(tray) && /listed: hideSmallFiles \? small\.shown\.length : items\.length/.test(hook) && /foundTray\.countWithSmall\(list\.listed, smallShown\)/.test(tray) && !/foundTray\.count\(items\.length\)/.test(tray));
   check('small and outside marks are shown and read aloud', ['smallTag', 'outsideSize'].every((k) => (rowSrc.match(new RegExp('foundTray\\.' + k, 'g')) ?? []).length === 2) && /accessibilityLabel=\{spoken\}/.test(rowSrc));
-  check('one more sort after opening, never after a touch or with a screen reader on', /waited\.current && !waiting && visible && outOfDate && !touched\.current && !reader/.test(hook) && /onTouchStart=\{onTouch\}/.test(rows) && /onScrollBeginDrag=\{onTouch\}/.test(rows));
+  check('one more sort after opening, never after a touch or with a screen reader on', /settling !== before && settling !== 'first' && visible && outOfDate && !touched && !reader/.test(hook) && /onTouchStart=\{onTouch\}/.test(rows) && /onScrollBeginDrag=\{onTouch\}/.test(rows));
+  check('a list the person has touched, scrolled or focused is not sorted again by itself', ['onTouchStart', 'onScrollBeginDrag', 'onFocus'].every((k) => rows.includes(k + '={onTouch}')));
+  check('the sort knows a size that is still being asked for from one nobody would tell', /lookup: lookupOf/.test(hook) && /sizeSettled\(i\) \? 'done' : planned\.has\(i\.id\) \? 'asking' : 'later'/.test(hook));
+  {
+    const sheet = read('components/ui/Sheet.tsx');
+    const filterSheet = src('FoundFilterSheet.tsx');
+    check('the Files sheet has one height while open, so a new file never moves the rows above it', /\bfixedHeight\b/.test(tray) && !/stableHeight/.test(tray) && (sheet.match(/fixedHeight \? \{ height: maxSheetH \}/g) ?? []).length === 2);
+    check('the count under the title can wrap and unwrap without moving the rows', /setTitleH\(\(last\) => \(h > last \? h : last\)\)/.test(sheet));
+    check('chips and the line are there from the first file, so a second file or type pushes nothing down', /\{some \? <FoundChips /.test(tray) && !/list\.types\.length > 1/.test(tray) && /: some\s*\? \{\s*text: orderText/.test(tray));
+    check('late marks stand in the size line, not in a line of their own that would push the next rows', /<Text style=\{styles\.meta\}>\s*\{alone \? foundTray\.streamAlone : meta\.text\}/.test(rowSrc) && /styles\.mark/.test(rowSrc) && !/\{small \? <Text style=\{styles\.tag\}/.test(rowSrc));
+    check('the size slider stays where it is when a limit brings more under it', /\bfixedHeight\b/.test(filterSheet) && /readout: \{[^}]*flex: 1/.test(filterSheet));
+  }
+  check('hidden files found by name can be shown with one tap, and the search stays', /list\.hiddenNamed > 0/.test(tray) && /filters: \{ \.\.\.NO_FILTERS, query: filters\.query \}, showSmall: true/.test(tray));
+  check('each opening filters by the downloads there are now, not those of the last opening', /onChange\(matches, !told\.current\)/.test(rows) && /if \(opened\) list\.sortNow\(\)/.test(tray));
+  check('a picture is loaded only from where its size may be asked', /isProbeable\(item\.url\) && !thumbFailed/.test(rowSrc) && s0.isProbeable('https://cdn.test/a.jpg') && !['http://192.168.1.1/a.jpg', 'http://nas.local/a.jpg', 'http://127.0.0.1/a.jpg'].some(s0.isProbeable));
+  check('closing the search gives screen reader focus back to its button', /focusOn\(\(\) => searchNode\.current\)/.test(tray) && /pressableRef=\{searchNode\}/.test(tray));
   check('the first tap on a row counts while the keyboard is up', /keyboardShouldPersistTaps="handled"/.test(rows));
   check('background lookups stop with the sheet and count against the page', /return on;/.test(hook) && /on = false/.test(hook) && /asked\.add\(id\)/.test(hook));
   {

@@ -7,7 +7,7 @@ import { useBrowserPrefs } from '../../utils/prefs/browser';
 import { hasSizeFilter } from '../search/sizeRange';
 import { useScreenReader } from '../ui/useScreenReader';
 import { splitSmall } from './foundFilter';
-import { fileTypeOf, listFiles, lookupPlan, notForSelectAll, type FilesView, type HeldOrder } from './foundList';
+import { fileTypeOf, listFiles, lookupsLeft, notForSelectAll, type FilesView, type HeldOrder, type Lookup } from './foundList';
 import { foundRowName } from './foundRowText';
 import { lookUpSize, sizeSettled, useKnownFiles } from './useFoundSize';
 
@@ -46,16 +46,19 @@ export function useFoundList({ visible, items: live, view, transfers, userAgent 
   const { filesSort: sort, hideSmallFiles, nameFilesAfterPage } = prefs;
   const hiding = hideSmallFiles && !showSmall;
 
-  // Each opening, new page and Scan again sorts afresh, and once more when the first sizes are in.
+  // Each opening, new page and Scan again sorts afresh, once more when the first sizes are in or SETTLE_MS is over
+  // ('rest'), and a last time when all planned sizes are in ('done').
   const [round, setRound] = useState(0);
-  const [waiting, setWaiting] = useState(false);
+  const [settling, setSettling] = useState<'first' | 'rest' | 'done'>('done');
+  const [touched, setTouched] = useState(false);
   const opening = visible ? asked : null;
   const [opened, setOpened] = useState<typeof opening>(null);
   if (opened !== opening) {
     setOpened(opening);
     if (opening) {
       setRound((r) => r + 1);
-      setWaiting(true);
+      setSettling('first');
+      setTouched(false);
     }
   }
 
@@ -72,23 +75,30 @@ export function useFoundList({ visible, items: live, view, transfers, userAgent 
   const inTransfers = useCallback((i: FoundItem) => transfers.has(i.id) || started.has(i.id), [transfers, started]);
   const small = useMemo(() => splitSmall(items, known.sizeOf, known.pageOf), [items, known]);
 
+  // ---- the sizes to ask for, the likely largest first ----
+  const sizeLimited = hasSizeFilter(filters.size);
+  const plan = useMemo(() => ({ sort, sizeLimited, types: filters.types, metered: onMeteredNetwork }), [sort, sizeLimited, filters.types, onMeteredNetwork]);
+  // Read again with each batch of answers (`known`), so an answer and the end of its wait are seen together.
+  const { planned, lookupOf } = useMemo(() => {
+    const planned = new Set(known && lookupsLeft(items, sizeSettled, asked, plan).map((i) => i.id));
+    return { planned, lookupOf: (i: FoundItem): Lookup => (sizeSettled(i) ? 'done' : planned.has(i.id) ? 'asking' : 'later') };
+  }, [items, known, asked, plan]);
+
   // One of these per sort: it holds the rows placed since.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const settled = useMemo<{ held: HeldOrder | null }>(() => ({ held: null }), [round, filters, sort, hiding]);
   const list = useMemo(() => {
-    const next = listFiles({ items, tiny: small.hidden, filters, sort, hideSmall: hideSmallFiles, showSmall, ctx: { sizeOf: known.sizeOf, nameOf, inTransfers }, held: settled.held });
+    const next = listFiles({ items, tiny: small.hidden, filters, sort, hideSmall: hideSmallFiles, showSmall, ctx: { sizeOf: known.sizeOf, nameOf, inTransfers, lookup: lookupOf }, held: settled.held });
     settled.held = next.held;
     return next;
-  }, [settled, small, known, nameOf, inTransfers, items, filters, sort, hideSmallFiles, showSmall]);
+  }, [settled, small, known, lookupOf, nameOf, inTransfers, items, filters, sort, hideSmallFiles, showSmall]);
   const outOfDate = list.held.stale || list.outside.size > 0;
 
-  // ---- sizes: rows on screen ask for their own (useFoundSize); this asks for the rest, a few at a time ----
-  const sizeLimited = hasSizeFilter(filters.size);
-  const plan = useMemo(() => ({ sort, sizeLimited, types: filters.types, metered: onMeteredNetwork }), [sort, sizeLimited, filters.types, onMeteredNetwork]);
+  // ---- rows on screen ask for their own size (useFoundSize); this asks for the rest, a few at a time ----
   useEffect(() => {
     if (!visible) return;
     let on = true;
-    const queue = lookupPlan(items.filter((i) => !sizeSettled(i) && !asked.has(i.id)), { ...plan, asked: asked.size });
+    const queue = lookupsLeft(items, sizeSettled, asked, plan);
     const work = async () => {
       for (let item = queue.shift(); on && item; item = queue.shift()) {
         const { id } = item;
@@ -106,31 +116,28 @@ export function useFoundList({ visible, items: live, view, transfers, userAgent 
   // Sizes a limit still waits for.
   const checking = visible && sizeLimited && items.some((i) => (!filters.types.size || filters.types.has(fileTypeOf(i))) && !sizeSettled(i));
 
-  // ---- one more sort shortly after opening, unless the person has already touched the list ----
-  const touched = useRef(false);
-  const noteTouch = useCallback(() => {
-    touched.current = true;
-  }, []);
+  // ---- sorts by itself: only while nobody has touched, scrolled or focused the list ----
+  const noteTouch = useCallback(() => setTouched(true), []);
   useEffect(() => {
-    touched.current = false;
     if (!opening) return;
-    const t = setTimeout(() => setWaiting(false), SETTLE_MS);
+    const t = setTimeout(() => setSettling((now) => (now === 'first' ? 'rest' : now)), SETTLE_MS);
     return () => clearTimeout(t);
   }, [opening]);
-  const sizesIn = waiting && items.length > 0 && list.shown.slice(0, FIRST_SCREEN).every(sizeSettled) &&
-    lookupPlan(items.filter((i) => !sizeSettled(i)), { ...plan, asked: 0 }).length === 0;
+  const sizesIn = settling !== 'done' && items.length > 0 && planned.size === 0 && list.shown.slice(0, FIRST_SCREEN).every((i) => lookupOf(i) === 'done');
   useEffect(() => {
-    if (sizesIn) setWaiting(false);
+    if (sizesIn) setSettling('done');
   }, [sizesIn]);
-  const waited = useRef(false);
+  const settledTo = useRef(settling);
   useEffect(() => {
+    const before = settledTo.current;
+    settledTo.current = settling;
     // With a screen reader on, moving rows would lose its place: "Sort again" is offered instead.
-    if (waited.current && !waiting && visible && outOfDate && !touched.current && !reader) setRound((r) => r + 1);
-    waited.current = waiting;
-    // Only the end of the wait sorts; everything else is read at that moment.
+    if (settling !== before && settling !== 'first' && visible && outOfDate && !touched && !reader) setRound((r) => r + 1);
+    // Only the end of a wait sorts; everything else is read at that moment.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [waiting]);
-  const stale = outOfDate && !waiting;
+  }, [settling]);
+  // Until the last of those sorts a late size needs no button, unless that sort will not come. New files always do.
+  const stale = outOfDate && (settling === 'done' || touched || reader || (settling === 'rest' && list.held.fresh > 0));
 
   // ---- read aloud: the count after the person changed something, and new files once ----
   const count = useRef({ shown: 0, total: 0 });

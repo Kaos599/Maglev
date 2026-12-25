@@ -1,7 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useTheme } from '../../context/ThemeContext';
-import { ThemeColors, spacing, type } from '../../constants/theme';
+import { ThemeColors, spacing, touch, type } from '../../constants/theme';
 import { customSizeCopy, foundTray } from '../../constants/copy';
 import { CustomSizeSheet } from '../search/CustomSizeSheet';
 import { hasSizeFilter, sizeLabel, stopLabel, stopsFor, toFilter } from '../search/sizeRange';
@@ -49,6 +49,9 @@ export function FoundFilterSheet({ visible, onClose, sort, onSort, filters, onFi
         onClose={onClose}
         title={foundTray.sortAndFilter}
         scroll={false}
+        // A size limit brings the switch for unknown sizes, and any change brings Reset. With one height for the sheet
+        // both take room below, and the slider stays under the finger that drags it.
+        fixedHeight
         footer={
           <View style={styles.footer}>
             <Text style={styles.count} accessibilityLiveRegion="polite">{foundTray.showing(shownCount, totalCount)}</Text>
@@ -135,12 +138,13 @@ export function FoundFilterSheet({ visible, onClose, sort, onSort, filters, onFi
 
 const makeStyles = (c: ThemeColors) =>
   StyleSheet.create({
-    scroll: { flexGrow: 0, flexShrink: 1 },
+    // Rows and section titles bring their own side padding: without this they stand in from the sheet's title.
+    scroll: { flexGrow: 0, flexShrink: 1, marginHorizontal: -spacing.lg },
     section: { marginTop: spacing.md },
     chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, paddingHorizontal: spacing.lg },
-    sizeRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', paddingLeft: spacing.lg },
-    readout: { ...type.mono, fontSize: type.size.base, color: c.text },
+    sizeRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: touch.min, paddingLeft: spacing.lg },
+    readout: { ...type.mono, flex: 1, minWidth: 0, fontSize: type.size.base, color: c.text },
     slider: { paddingHorizontal: spacing.md, direction: 'ltr' },
     footer: { gap: spacing.sm },
-    count: { ...type.body, fontSize: type.size.sm, color: c.textMuted, paddingHorizontal: spacing.lg },
+    count: { ...type.body, fontSize: type.size.sm, color: c.textMuted },
   });
