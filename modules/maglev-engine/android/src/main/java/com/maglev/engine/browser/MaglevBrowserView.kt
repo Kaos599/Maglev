@@ -2386,9 +2386,10 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
     }
 
     private fun takeBack(ids: Set<String>) {
-        scripted.keys.removeAll(ids)
         synchronized(sniffed) { sniffed.removeAll { it.id in ids } }
         if (tracker.takeBack(ids)) scheduleFlush()
+        // A file the page names itself stays in the list. It can be saved, so it goes on holding back the note.
+        scripted.keys.removeAll { it in ids && it !in tracker }
     }
 
     private fun onScanReport(json: String) {

@@ -1016,6 +1016,8 @@ class FoundClassifierTest {
         assertTrue(t.takeBack(listOf(film("s1").id, film("own").id)))
         assertEquals(listOf(film("s1").id), t.drainRemoved())
         assertEquals(listOf(film("own").id), t.snapshot().map { it.id })
+        assertTrue("the page's own file can still be saved", film("own").id in t)
+        assertFalse(film("s1").id in t)
         assertFalse(t.takeBack(listOf(film("s1").id)))
     }
 

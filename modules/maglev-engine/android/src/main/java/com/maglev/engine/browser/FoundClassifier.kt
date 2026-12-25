@@ -565,6 +565,10 @@ class FoundTracker(
         return gone.isNotEmpty()
     }
 
+    /** Whether the file with this [id] is still in the list. */
+    @Synchronized
+    operator fun contains(id: String): Boolean = id in items
+
     /** A video or audio element loaded this address by itself, so it is a whole file. True when a row returns. */
     @Synchronized
     fun loadedAlone(url: String): Boolean {
