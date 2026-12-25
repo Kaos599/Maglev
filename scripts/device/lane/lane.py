@@ -41,6 +41,11 @@ class Lost(Exception):
     """The emulator itself went away: nothing after that says anything about Maglev."""
 
 
+def most_memory(log):
+    """The tag of these lines is the name of the app, cut to its last 15 characters by some Android versions."""
+    return max((int(n) for n in re.findall(r' I \S*com\.maglev\.pr\s*: .*GC freed.* free, (\d+)MB/', log)), default=0)
+
+
 # ---- the file server
 
 def file_bytes(seed, offset, length):
@@ -409,6 +414,17 @@ class Phone:
         with open(self.logcat_path, 'ab') as f:
             self.logcat = subprocess.Popen([self.adb_path, 'logcat', '-v', 'threadtime', '-b', 'main', '-b', 'system', '-b', 'crash'],
                                            stdout=f, stderr=subprocess.DEVNULL)
+
+    def log_since(self, offset, words):
+        with open(self.logcat_path, 'rb') as f:
+            f.seek(offset)
+            return words.encode() in f.read()
+
+    def most_memory_since(self, offset):
+        """The most Java memory Maglev still used after a collection, in MB. Phones allow an app 128 MB and up."""
+        with open(self.logcat_path, 'rb') as f:
+            f.seek(offset)
+            return most_memory(f.read().decode('utf-8', 'replace'))
 
     def crashes_since(self, offset):
         """Lines that say Maglev itself crashed or hung. A process this script killed logs none of them."""
@@ -3298,6 +3314,15 @@ def run_all(phone, server, ids, out, end_by, apk):
             gone = str(e)
             run.note(gone)
         crashes = phone.crashes_since(log_from)
+        if phone.log_since(log_from, 'growth limit 16777216'):
+            # Now and then Android 10 starts its apps' parent process before the emulator hands over the memory setting.
+            # Every app then gets 16 MB, less than on any phone, and crashes for that alone: run it on a fresh emulator.
+            gone = 'this emulator started without its memory setting, so every app got 16 MB only'
+            run.note('%s; it says nothing about Maglev. Failed on it: %s; crashes: %d' % (gone, [c for c in run.checks if not c['ok']], len(crashes)))
+            run.checks, crashes = [], []
+        used = phone.most_memory_since(log_from)
+        if used:
+            run.note('at most %d MB of Java memory in use' % used)
         run.check(not crashes, 'no crash and no hang', ' | '.join(crashes[:3]))
         if not gone and any('ANR in' in line for line in crashes):
             run.note('%d files of Android\'s record of the hang are in anr-%s' % (phone.save_hang(key), key))
