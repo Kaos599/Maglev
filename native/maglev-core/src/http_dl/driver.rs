@@ -746,10 +746,10 @@ fn given_link(r: &DlRecord, url: &str) -> Option<bool> {
     (may_be && knows_file(r)).then_some(false)
 }
 
-/// Did a restart take the query of this download's link? An older list doesn't say so, but what it cut it marked with
-/// `needs_login`, so any other link is whole.
+/// Did a restart take the query of this download's link? An older list doesn't say so. What it cut it marked with
+/// `needs_login`, as it did a download with a cookie, and nothing after the path was left, so any other link is whole.
 fn lost_query(r: &DlRecord) -> bool {
-    r.link_cut && r.needs_login
+    r.link_cut && r.needs_login && safe_url(&r.url) == r.url
 }
 
 /// Can another file be told from the one of this download, before a byte of it is written? Its ETag or date is compared with
