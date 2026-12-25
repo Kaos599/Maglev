@@ -26,8 +26,11 @@ import java.nio.channels.WritableByteChannel
  * and Android closes the app. Here the index goes to unnamed temp files as it grows, and is copied behind the media
  * at the end.
  *
- * The file is the one `Mp4Muxer` writes, byte for byte (Mp4FileWriterTest compares them). It still describes the formats:
- * the first sample of each track goes through it in memory, and only the parts that count samples are written here.
+ * The file holds what `Mp4Muxer` would write: the same samples, times and formats in the same order. Only where a track has
+ * more than 4 MB in a second (about 34 Mbps) is that second written in several pieces instead of one, so it never has to be
+ * in memory whole; below that the two files are the same bytes (Mp4FileWriterTest compares them). `Mp4Muxer` still
+ * describes the formats: the first sample of each track goes through it in memory, and only the parts that count samples
+ * are written here.
  * Times are 64-bit where a video is too long for the 32-bit field, which `Mp4Muxer` lets wrap around.
  *
  * Not for several threads. [finish] writes the index; without it the file is not a video. [close] frees everything.
