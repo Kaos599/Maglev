@@ -474,6 +474,8 @@ impl Downloads {
             r.part_identity = Some(part_identity);
             r.part_created = true;
             r.held = stamp.size;
+            // Continue is a start by hand (`started_by_hand`), saved here with the file it now has.
+            r.queued = false;
         });
         self.save();
         self.release_hold(id);

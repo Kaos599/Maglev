@@ -4615,12 +4615,16 @@ object EngineHost {
             "folder" to folder,
             "pickAt" to com.maglev.engine.storage.Takeover.pickAt(java.io.File(StorageManager.activeTarget(c).path), folder),
         )
+        // Continue is a start by hand: the mark goes first and on disk, as in [clearedFirst], and comes back when it
+        // fails. The copy reads the network, so nothing holds the marks' lock meanwhile.
+        val key = DownloadNoticeModel.keyOfDownload(id)
+        val hadMark = NotStarted.clearNow(c, key)
         val res = admitting {
             copying.startRows(transferTargets(id, download = true) + copyTargets(folder, tree.toString())) {
                 call { NativeCore.nativeTakeOverDownload(id, com.maglev.engine.storage.Takeover.Io(c, tree)) }
             } ?: cleanupBusy()
         }
-        if (isOk(res)) NotStarted.clear(c, DownloadNoticeModel.keyOfDownload(id))
+        if (hadMark && !isOk(res)) NotStarted.restore(c, key)
         pollNow()
         return if (res["ok"] == true) mapOf("ok" to true, "needsFolder" to false) else res
     }
@@ -5742,11 +5746,10 @@ object EngineHost {
 
     /** The answer for a download that waits on a file already in its folder: keep, again, continue or start_over. */
     fun resolveExistingDownload(id: String, action: String) = admitting {
-        withDownloadStart(id) { call { NativeCore.nativeResolveExistingDownload(id, action) } }
-    }.also {
-        if (isOk(it)) ctx?.let { c -> NotStarted.clear(c, DownloadNoticeModel.keyOfDownload(id)) }
-        pollNow()
-    }
+        withDownloadStart(id) {
+            clearedFirst(DownloadNoticeModel.keyOfDownload(id)) { call { NativeCore.nativeResolveExistingDownload(id, action) } }
+        }
+    }.also { pollNow() }
 
     fun setDownloadLimits(id: String, limits: Map<String, Any?>) =
         call { NativeCore.nativeSetDownloadLimits(id, Json.toJson(Json.snakeify(limits))) }

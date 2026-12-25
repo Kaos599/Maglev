@@ -19,8 +19,10 @@ CONSTANTS
   Links,     \* link downloads: each has a first link check, and never gets its id back after a removal
   Torrents,  \* torrents: added paused at once, and come back under the same id (the info hash)
   FIXES,     \* which of the code changes in AllFixes are in; {} is the code as it is
-  WORLD,     \* "changes": rules and free space come and go. "still": they don't, which keeps two items small enough
-  DESIGN     \* "marked" (shipped), or a rejected one: "zeroBytes", "storagePause", "resumeAllTakesAll", "noAddsGuard", "dropMissingAtOnce", "startAllGoesOn"
+  WORLD,     \* "changes": rules and free space come and go. "still": they don't, which keeps two items small enough.
+             \* "fileThere": as "changes", and a link's first check may find another app's file at its name
+  DESIGN     \* "marked" (shipped), or a rejected one: "zeroBytes", "storagePause", "resumeAllTakesAll", "noAddsGuard", "dropMissingAtOnce", "startAllGoesOn",
+             \* "continueKeepsOwed", "continueMarkAfter"
 
 Items == Links \cup Torrents
 
@@ -43,7 +45,8 @@ VARIABLES
   \* Rust. The state is saved with every change to it.
   st,          \* "none", "checking", "queued", "running", "pausedYou", "pausedRule", "pausedStorage", "error", "gone",
                \* "needsLink" (a restart lost its signed link; it waits for the link to be added again),
-               \* "needsLinkMarked" (the same, and you had paused it before that restart: resume_paused, saved)
+               \* "needsLinkMarked" (the same, and you had paused it before that restart: resume_paused, saved),
+               \* "asks" (paused by you, and a file already in the folder needs your answer first: existing)
   hold,        \* start_paused: the first link check must end paused
   holdDisk,    \* start_paused in the saved list
   owed,        \* queued: added with Add to queue and not started since. Links only, and only with markRepaired
@@ -58,7 +61,8 @@ VARIABLES
   marks,       \* items marked Not started, in memory
   marksDisk,   \* the same in SharedPreferences; apply() writes it a moment later
   adding,      \* an add between Rust's part and the mark: "no", "queued" or "plain"; or the link of a waiting download
-               \* added again (giveWaitingLink), with steps left: "relinkRust", "relinkClear", "relinkClearQ", "relinkPause"
+               \* added again (giveWaitingLink), with steps left: "relinkRust", "relinkClear", "relinkClearQ", "relinkPause"; or a
+               \* Continue at work: "continueRust", "continueMarked" (it had a mark to put back), "continueClear"
   removing,    \* what a removal has left to do: "no" (nothing), "mark" (Rust is done) or "rust" (the mark is done)
   ctl,         \* the call running on the maglev-control thread, which runs one at a time
   poll,        \* the poll between reading the list and settling the marks
@@ -88,18 +92,19 @@ NoPoll == [on |-> FALSE, ran |-> {}, stale |-> FALSE]
 
 Working == {"checking", "queued", "running"}
 Relinking == {"relinkRust", "relinkClear", "relinkClearQ", "relinkPause"}
+Continuing == {"continueRust", "continueMarked", "continueClear"}
 Waiting == {"needsLink", "needsLinkMarked"}
 Held == {"pausedRule", "pausedStorage"}
 
 TypeOK ==
-  /\ st \in [Items -> {"none", "gone", "error", "pausedYou", "needsLink", "needsLinkMarked", "stuck"} \cup Working \cup Held]
+  /\ st \in [Items -> {"none", "gone", "error", "pausedYou", "needsLink", "needsLinkMarked", "stuck", "asks"} \cup Working \cup Held]
   /\ hold \in [Items -> BOOLEAN] /\ holdDisk \in [Items -> BOOLEAN]
   /\ owed \in [Items -> BOOLEAN] /\ owedDisk \in [Items -> BOOLEAN]
   /\ moved \in [Items -> BOOLEAN] /\ movedDisk \in [Items -> BOOLEAN]
   /\ check \in [Items -> {"no", "found", "holdOff"}]
   /\ rule \in BOOLEAN /\ room \in BOOLEAN /\ loaded \in BOOLEAN
   /\ marks \subseteq Items /\ marksDisk \subseteq Items
-  /\ adding \in [Items -> {"no", "queued", "plain"} \cup Relinking]
+  /\ adding \in [Items -> {"no", "queued", "plain"} \cup Relinking \cup Continuing]
   /\ removing \in [Items -> {"no", "mark", "rust"}]
   /\ ctl \in [op : {"idle", "clear", "start", "retryClear", "retry", "retryResume", "pause", "resumeAll"},
               todo : SUBSET Items, half : BOOLEAN]
@@ -108,7 +113,7 @@ TypeOK ==
   /\ queued \in [Items -> BOOLEAN] /\ ran \in [Items -> BOOLEAN] /\ lost \in [Items -> BOOLEAN]
   /\ by \in [Items -> {"nobody", "hand", "all"}]
   /\ tookMarked \in BOOLEAN /\ wentOn \in BOOLEAN /\ startedHidden \in BOOLEAN /\ relinkRan \in BOOLEAN
-  /\ FIXES \subseteq AllFixes /\ WORLD \in {"changes", "still"}
+  /\ FIXES \subseteq AllFixes /\ WORLD \in {"changes", "still", "fileThere"}
 
 Init ==
   /\ st = [i \in Items |-> "none"]
@@ -266,6 +271,17 @@ CheckPauses(i) ==
   /\ Saves(i)
   /\ UNCHANGED <<world, kotlin, story>>
 
+\* The check found another app's file at the download's name (is_held): it waits for your answer, held or not. Only the
+\* first check is drawn: a download that meets the file later was started by then.
+CheckFindsFile(i) ==
+  /\ WORLD = "fileThere" /\ i \in Links
+  /\ st[i] = "checking" /\ check[i] = "no"
+  /\ st' = [st EXCEPT ![i] = "asks"]
+  /\ hold' = [hold EXCEPT ![i] = FALSE]
+  /\ UNCHANGED <<owed, moved, check>>
+  /\ Saves(i)
+  /\ UNCHANGED <<world, kotlin, story>>
+
 \* The server didn't answer, or answered with an error.
 CheckFails(i) ==
   /\ st[i] = "checking" /\ check[i] = "no"
@@ -276,8 +292,8 @@ CheckFails(i) ==
 
 \* ---- Rust on its own: rules, room, the queue ----
 
-RuleChanges == WORLD = "changes" /\ rule' = ~rule /\ UNCHANGED <<rust, room, loaded, kotlin, story>>
-RoomChanges == WORLD = "changes" /\ room' = ~room /\ UNCHANGED <<rust, rule, loaded, kotlin, story>>
+RuleChanges == WORLD # "still" /\ rule' = ~rule /\ UNCHANGED <<rust, room, loaded, kotlin, story>>
+RoomChanges == WORLD # "still" /\ room' = ~room /\ UNCHANGED <<rust, rule, loaded, kotlin, story>>
 
 \* A pause Rust lifts by itself (GovBlock, UserRetryBlocked). With the fix a held item is paused by you instead.
 PauseFor(i, why) ==
@@ -338,6 +354,7 @@ StartedBy(i, who) == by' = [by EXCEPT ![i] = IF ~queued[i] \/ @ = "hand" THEN @ 
 \* Rust's resume. During a link check it only takes the hold away, in memory. Else it queues the item, or holds it for
 \* room, which ends by itself.
 \* A wait for its link with a pause kept for it (`resume_paused`) only loses that mark, saved: nothing runs before its link.
+\* One that asks about a file stays as it is: only an answer starts it.
 ResumeNative(i, who) ==
   /\ check[i] = "no"
   /\ IF InList(i) /\ st[i] = "needsLinkMarked"
@@ -345,7 +362,7 @@ ResumeNative(i, who) ==
             /\ OwedEnds(i)
             /\ UNCHANGED <<hold, moved, by>>
             /\ Saves(i)
-     ELSE IF ~InList(i) \/ st[i] \in {"error", "running"} \cup Waiting
+     ELSE IF ~InList(i) \/ st[i] \in {"error", "running", "asks"} \cup Waiting
        THEN OwedEnds(i) /\ UNCHANGED <<st, hold, holdDisk, owedDisk, moved, movedDisk, by>>
        ELSE /\ StartedBy(i, who)
             /\ OwedEnds(i)
@@ -372,7 +389,7 @@ StartByHand(i) ==
 
 \* Resume on the row, the page or the notification.
 YouStart(i) ==
-  /\ st[i] \in {"checking", "pausedYou"} \cup Held
+  /\ st[i] \in {"checking", "pausedYou", "asks"} \cup Held
   /\ StartByHand(i)
   /\ UNCHANGED <<startAll, wentOn, startedHidden, relinkRan>>
 
@@ -518,6 +535,44 @@ RelinkGoesOn(i) ==
         /\ UNCHANGED <<marks, marksDisk>>
   /\ UNCHANGED <<moved, check, world, removing, ctl, poll, startAll, story>>
 
+\* ---- Continue from the file already there (takeOverDownload, resolveExistingDownload) ----
+
+\* Rust's part: the file becomes the download's, and it goes in the queue, saved as started. The queue or a rule may keep it
+\* waiting long after that. A download the list has lost, or that no longer asks, is left alone.
+ContinueNative(i) ==
+  /\ st' = [st EXCEPT ![i] = "queued"]
+  /\ UNCHANGED <<hold, moved>>
+  /\ IF DESIGN = "continueKeepsOwed" THEN UNCHANGED owed ELSE OwedEnds(i)
+  /\ Saves(i)
+
+\* Your start by hand: the mark goes first and on disk, then Rust. It reads the network, so it runs off the Not started
+\* lock. "continueMarkAfter" asked Rust first and cleared the mark afterwards, with apply().
+YouContinue(i) ==
+  /\ st[i] = "asks" /\ adding[i] = "no" /\ removing[i] = "no"
+  /\ StartedBy(i, "hand")
+  /\ IF DESIGN = "continueMarkAfter"
+       THEN /\ ContinueNative(i)
+            /\ adding' = [adding EXCEPT ![i] = "continueClear"]
+            /\ UNCHANGED <<marks, marksDisk>>
+       ELSE /\ ClearMarkNow(i)
+            /\ adding' = [adding EXCEPT ![i] = IF i \in marks THEN "continueMarked" ELSE "continueRust"]
+            /\ UNCHANGED <<st, hold, holdDisk, owed, owedDisk, moved, movedDisk>>
+  /\ UNCHANGED <<check, world, removing, ctl, poll, startAll, queued, ran, lost, tookMarked, wentOn, startedHidden, relinkRan>>
+
+\* It goes on, or it can't (no access, the file changed) and the mark comes back.
+ContinueGoesOn(i) ==
+  /\ \/ /\ adding[i] \in {"continueRust", "continueMarked"}
+        /\ IF st[i] = "asks" THEN ContinueNative(i) ELSE UNCHANGED <<st, hold, holdDisk, owed, owedDisk, moved, movedDisk>>
+        /\ UNCHANGED <<marks, marksDisk>>
+     \/ /\ adding[i] \in {"continueRust", "continueMarked"}
+        /\ marks' = IF adding[i] = "continueMarked" THEN marks \cup {i} ELSE marks
+        /\ UNCHANGED <<marksDisk, st, hold, holdDisk, owed, owedDisk, moved, movedDisk>>
+     \/ /\ adding[i] = "continueClear"
+        /\ ClearMark(i)
+        /\ UNCHANGED <<st, hold, holdDisk, owed, owedDisk, moved, movedDisk>>
+  /\ adding' = [adding EXCEPT ![i] = "no"]
+  /\ UNCHANGED <<check, world, removing, ctl, poll, startAll, story>>
+
 \* AutoRetryWorker -> autoRetryDownload: one call, and nobody tapped anything. It waits while a rule is on.
 AutoRetry(i) ==
   /\ ctl = Idle /\ st[i] = "error" /\ ~rule
@@ -636,6 +691,7 @@ Next ==
        \/ AddNative(i, TRUE) \/ AddNative(i, FALSE) \/ AddMark(i)
        \/ YouRemove(i) \/ RemoveGoesOn(i)
        \/ CheckEnds(i) \/ CheckWantsLink(i) \/ CheckDropsHold(i) \/ CheckPauses(i) \/ CheckFails(i)
+       \/ CheckFindsFile(i) \/ YouContinue(i) \/ ContinueGoesOn(i)
        \/ RuleBlocks(i) \/ RuleClears(i) \/ StorageClears(i)
        \/ QueueStarts(i) \/ BytesArrive(i) \/ ListSaved(i)
        \/ YouStart(i) \/ StartGoesOn(i) \/ YouRetry(i) \/ RetryGoesOn(i) \/ AutoRetry(i)
@@ -666,6 +722,10 @@ ResumeAllSkipsMarked == ~tookMarked
 \* Maglev: between Rust's add and the mark, or before the mark is on disk.
 QueuedLinkKeepsMark ==
   \A i \in Links : (There(i) /\ queued[i] /\ by[i] = "nobody" /\ adding[i] = "no" /\ removing[i] = "no") => i \in marks
+
+\* A link download you started is not marked Not started again while it waits its turn, wherever Android closes Maglev.
+StartedIsNotMarked ==
+  \A i \in Links : (i \in marks /\ adding[i] = "no") => st[i] \notin {"queued", "running"} \cup Held
 
 \* What the list shows as Not started was added with Add to queue and has moved no bytes since. While an add is still
 \* between its two writes, a mark left from an earlier item may show; the second write drops it.

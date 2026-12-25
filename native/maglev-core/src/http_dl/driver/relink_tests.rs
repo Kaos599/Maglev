@@ -1106,6 +1106,18 @@ fn held_for_theirs(dir: &Path, port: u16) -> Arc<Downloads> {
     d
 }
 
+/// Gives the held download an id of its own: a claim is one per process, and the tests beside this one hold theirs.
+fn held_as(id: &str, dir: &Path, port: u16) -> Arc<Downloads> {
+    let d = held_for_theirs(dir, port);
+    let mut inner = d.inner.lock();
+    let mut r = inner.records.remove("dl_a").unwrap();
+    r.id = id.into();
+    inner.records.insert(id.into(), r);
+    inner.live.insert(id.into(), Live::default());
+    drop(inner);
+    d
+}
+
 // Two Continues for one file at once: the second is refused while the first runs, so neither deletes what the other
 // still needs, and the file's bytes end in Maglev's part.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1141,6 +1153,35 @@ async fn two_continues_of_one_file_never_lose_it() {
     first.unwrap();
     assert_eq!(std::fs::read(part_path(&dir, "same.bin")).unwrap(), vec![7u8; 1000], "the bytes are in Maglev's part");
     assert!(!dir.join("same.bin").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// Added with Add to queue, then started with Continue while its turn is still to come. Android closing Maglev right then
+// must not bring it back as one that was never started: Resume all would leave it out.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_queued_download_you_continue_is_saved_as_started() {
+    let (dir, port) = (tmp("take-queued"), serve().await);
+    let d = held_as("dl_queued", &dir, port);
+    d.update("dl_queued", |r, _| r.queued = true);
+    let d2 = d.clone();
+    tokio::task::spawn_blocking(move || d2.take_over_part("dl_queued", &mut PathIo)).await.unwrap().unwrap();
+    assert_eq!(d.update("dl_queued", |r, _| r.queued), Some(false));
+    drop(d);
+    let d = build(&dir, &["wifi_only"]);
+    assert_eq!(d.update("dl_queued", |r, _| r.queued), Some(false), "the saved list says so too");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// A Continue that couldn't be done started nothing, so the download still waits for its first start.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_queued_download_whose_continue_fails_still_waits() {
+    let (dir, port) = (tmp("take-queued-fails"), serve().await);
+    let d = held_as("dl_queued_fails", &dir, port);
+    d.update("dl_queued_fails", |r, _| r.queued = true);
+    std::fs::write(part_path(&dir, "same.bin"), b"someone's").unwrap();
+    let d2 = d.clone();
+    assert!(tokio::task::spawn_blocking(move || d2.take_over_part("dl_queued_fails", &mut PathIo)).await.unwrap().is_err());
+    assert_eq!(d.update("dl_queued_fails", |r, _| r.queued), Some(true));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -2867,15 +2908,7 @@ async fn a_paused_download_without_its_saved_record_starts_again_beside_the_old_
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_continue_cut_short_on_a_reserved_name_can_be_tried_again() {
     let (dir, port) = (tmp("take-reserved"), serve().await);
-    let d = held_for_theirs(&dir, port);
-    // An id of its own: the tests beside this one hold the claim on theirs.
-    {
-        let mut inner = d.inner.lock();
-        let mut r = inner.records.remove("dl_a").unwrap();
-        r.id = "dl_reserved".into();
-        inner.records.insert(r.id.clone(), r);
-        inner.live.insert("dl_reserved".into(), Live::default());
-    }
+    let d = held_as("dl_reserved", &dir, port);
     std::fs::write(part_path(&dir, "same.bin"), b"").unwrap();
     let mut sc = Sidecar::new(&format!("http://127.0.0.1:{port}/same.bin"), "same.bin", Some(LEN as u64), Some("\"v1\"".into()));
     sc.set_single_pos(1000);
