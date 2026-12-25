@@ -569,6 +569,12 @@ object SafStorageManager {
         }
     }
 
+    /** The path of a document on the phone's own storage or a card, or null. */
+    internal fun documentToPosixPath(document: Uri, primary: String): String? {
+        if (document.authority != EXTERNAL_STORAGE_AUTHORITY) return null
+        return try { pathForDocumentId(DocumentsContract.getDocumentId(document), primary) } catch (_: Exception) { null }
+    }
+
     /** The Documents shortcut and primary volume both belong to the current Android user. */
     internal fun pathForDocumentId(id: String, primary: String): String? {
         val volume = id.substringBefore(':', "")

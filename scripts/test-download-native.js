@@ -96,7 +96,7 @@ check('a copy ended by a failed file call is noted by both workers, so it waits,
   && /fun copyThrew\([\s\S]*?isFileFailure\(e\)\) throw e[\s\S]*?copyFailures\.note\([\s\S]*?announceCopyFailed\(/.test(host));
 
 check('removing a download with its files asks about a moved file while the row is still there, and says when the file stays',
-  /AllFilesAccess\.closed\(moved\)[\s\S]*?ALL_FILES_ACCESS_OFF[\s\S]*?nativeRemoveDownload\(id, deleteFiles\)[\s\S]*?if \(fileStays\)[\s\S]{0,160}"PERMISSION"/.test(host));
+  /AllFilesAccess\.closed\(moved\)[\s\S]*?ALL_FILES_ACCESS_OFF[\s\S]*?nativeRemoveDownload\(id, deleteFiles, savedElsewhere\(id\)\)[\s\S]*?if \(fileStays\)[\s\S]{0,160}"PERMISSION"/.test(host));
 
 check('the engine hears about the access to all files before it starts',
   /allFilesOff\(\)[\s\S]{0,900}NativeCore\.nativeInit\(configJson/.test(host));

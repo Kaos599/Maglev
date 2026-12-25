@@ -6,8 +6,14 @@ use super::*;
 impl MaglevEngine {
     // ---- move storage ---------------------------------------------------------------------------------
 
-    /// `nativeMoveStorage`: checks the request, then moves the files on a background thread and returns at once.
+    #[cfg(test)]
     pub fn move_storage(self: &Arc<Self>, id: &str, dest_dir: &str) -> Result<(), EngineError> {
+        self.move_unshared(id, dest_dir, &SavedElsewhere::new())
+    }
+
+    /// `nativeMoveStorage`: checks the request, then moves the files on a background thread and returns at once. When another
+    /// download needs one of them, all are copied instead. `saved`: see `SavedElsewhere`.
+    pub fn move_unshared(self: &Arc<Self>, id: &str, dest_dir: &str, saved: &SavedElsewhere) -> Result<(), EngineError> {
         let (id, hash) = Self::parse_id(id)?;
         let h = match self.find(hash) {
             Some(h) => h,
@@ -122,6 +128,8 @@ impl MaglevEngine {
             }
             mv.insert(id.clone(), entry);
         }
+        let read_only = h.maglev_read_only();
+        let copy = read_only || !self.files_to_keep(&id, &h, None, saved).is_empty();
         // A failed earlier move leaves an error on the torrent; a new attempt starts clean.
         self.meta.lock().update(&id, |m| m.last_error = None);
 
@@ -135,6 +143,8 @@ impl MaglevEngine {
             own_folder,
             rels,
             moves,
+            copy,
+            read_only,
             progress,
         };
         let me = self.clone();
@@ -206,8 +216,9 @@ impl MaglevEngine {
             }
         }
         let only_files = job.only_files.clone();
-        // Files that may be the person's stay where they are, and the torrent goes on with copies of its own.
-        let stay = self.find(job.hash).is_some_and(|h| h.maglev_read_only());
+        // Files that may be the person's, or that another download needs, stay where they are, and the torrent goes on with
+        // copies of its own.
+        let stay = job.copy;
         let undo = |done: &[crate::relocate::FileMove]| {
             if stay {
                 remove_copies(done);
@@ -255,7 +266,7 @@ impl MaglevEngine {
             {
                 let _tick = self.tick_lock.lock().await;
                 if let Err(back) = self
-                    .readd_at(&job.id, job.torrent_bytes.clone(), only_files, old, None, stay)
+                    .readd_at(&job.id, job.torrent_bytes.clone(), only_files, old, None, job.read_only)
                     .await
                 {
                     warn!("could not add the torrent back after a failed move: {back}");

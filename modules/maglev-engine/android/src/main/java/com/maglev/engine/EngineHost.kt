@@ -3422,7 +3422,7 @@ object EngineHost {
                             ?: return@clearedFirst cleanupBusy()
                         preservePublication(c, id, id)
                     }
-                    val removed = call { NativeCore.nativeDelete(id, deleteFiles) }
+                    val removed = call { NativeCore.nativeDelete(id, deleteFiles, savedElsewhere(id)) }
                     if (!isOk(removed)) cleanup?.let(copying::cancelCleanup)
                     if (isOk(removed)) copying.retire(id, deleteFiles) {
                         rowRetired = true
@@ -3437,7 +3437,7 @@ object EngineHost {
                                 val shared = keepSharedCopies(c, id, owed)
                                 copies = copies - shared.mapNotNull { it.second.proof }.toSet()
                                 owed = owed - shared.toSet()
-                                saved = saved?.let { (tree, paths) -> tree to paths - copyUsers(c, id, tree, paths).keys }
+                                saved = saved?.let { (tree, paths) -> tree to paths - neededElsewhere(c, id, tree, paths) }
                                 // The torrent's receipts go with it, so the files still to delete are recorded first. A
                                 // delete that fails, or that the process doesn't live to make, can then be tried again.
                                 if (!changeOwedCopyDeletes(c) { (it + owed).distinct() }) Log.w(TAG, "could not record the copies to delete")
@@ -3500,15 +3500,17 @@ object EngineHost {
     /**
      * Two torrents with the same file at the same path share one saved copy: the second finds the bytes there and saves
      * nothing. Removing the first must leave that copy, and the right to delete it moves to the torrent that still uses
-     * it. Returns the entries of [owed] that stay. Runs under the cleanup reservation, so no copy into the folder is running.
+     * it. A file that another torrent or a link download uses in place stays too; the engine deletes that one with its
+     * owner. Returns the entries of [owed] that stay. Runs under the cleanup reservation, so no copy into the folder is running.
      */
     private fun keepSharedCopies(
         c: Context, id: String, owed: List<Pair<TorrentPublicationKey, TorrentPublicationReceipt>>,
     ): List<Pair<TorrentPublicationKey, TorrentPublicationReceipt>> {
         val tree = owed.firstOrNull()?.first?.tree ?: return emptyList()
         val users = copyUsers(c, id, tree, owed.map { it.second.path })
+        val inPlace = usedInPlace(id, tree, owed.map { it.second.path })
         return owed.filter { (_, receipt) ->
-            val use = users[receipt.path]?.first() ?: return@filter false
+            val use = users[receipt.path]?.first() ?: return@filter receipt.path in inPlace
             val theirs = torrentCopyProofs(c, use.id)
             val key = TorrentPublicationKey(use.tree, use.rel)
             if (theirs[key]?.proof == null && theirs[key]?.attempt == null &&
@@ -3525,6 +3527,27 @@ object EngineHost {
             .filterTo(HashSet()) { call { NativeCore.nativeGetDetail(it) }["code"] == "NOT_FOUND" }
         return users.mapValues { (_, list) -> list.filter { it.id !in gone } }.filterValues { it.isNotEmpty() }
     }
+
+    /** The paths in [tree] that a download of the engine other than [id] uses where they are. All of them when it can't say. */
+    private fun usedInPlace(id: String, tree: String, paths: Collection<String>): Set<String> {
+        val root = SafStorageManager.treeToPosixPath(Uri.parse(tree))?.trimEnd('/') ?: return emptySet()
+        val used = filesInUse(id, paths.map { "$root/$it" }, "{}")
+        return paths.filterTo(HashSet()) { "$root/$it" in used }
+    }
+
+    /** Which of these files another download than [id] needs. All of them when the engine can't say: a file is then left. */
+    private fun filesInUse(id: String, files: List<String>, saved: String): Set<String> {
+        if (files.isEmpty()) return emptySet()
+        val answer = call { NativeCore.nativeFilesInUse(id, Json.toJson(files), saved) }
+        if (!isOk(answer)) return files.toSet()
+        return (answer["in_use"] as? List<*>).orEmpty().filterIsInstance<String>().toSet()
+    }
+
+    private fun neededElsewhere(c: Context, id: String, tree: String, paths: Collection<String>): Set<String> =
+        copyUsers(c, id, tree, paths).keys + usedInPlace(id, tree, paths)
+
+    /** What the other downloads have saved in picked folders. The engine asks before it deletes or moves a file by its path. */
+    private fun savedElsewhere(id: String): String = ctx?.let { StorageManager.savedElsewhere(it, id, DL_PREFIX) } ?: "{}"
 
     /** Tells the app how many files a removal left in the picked folder, and which folder that is. */
     private fun reportFilesLeft(c: Context, tree: String, paths: List<String>) {
@@ -3816,7 +3839,7 @@ object EngineHost {
                 synchronized(selectionLock) {
                     val before = call { NativeCore.nativeGetDetail(id) }
                     if (!isOk(before)) return@admitting before to before
-                    val result = call { NativeCore.nativeRemoveFiles(id, Json.toJson(indices)) }
+                    val result = call { NativeCore.nativeRemoveFiles(id, Json.toJson(indices), savedElsewhere(id)) }
                     if (isOk(result)) {
                         selectionVersion.remove(id)
                         dropFinishedNotice(DownloadNoticeModel.keyOfTorrent(id), id)
@@ -3854,7 +3877,7 @@ object EngineHost {
                 val selected = SafStorageManager.torrentProofsInTree(receipts, tree, tree)
                     .filterKeys { it.relativePath in rels } - shared
                 val paths = StorageManager.copiedFilesIn(c, id, tree).orEmpty().filterKeys { it in rels }.values
-                    .let { it - copyUsers(c, id, tree, it).keys }
+                    .let { it - neededElsewhere(c, id, tree, it) }
                 val treeUri = Uri.parse(tree)
                 for (proof in selected.values) SafStorageManager.deleteProvenTorrentDocument(c, treeUri, proof)
                 // A file that is still there keeps its proof, so removing the torrent with its files can still delete it.
@@ -4494,7 +4517,7 @@ object EngineHost {
             }
         }
         val res = admitting {
-            copying.startRows(transferTargets(id) + copyTargets(dest)) { call { NativeCore.nativeMoveStorage(id, dest) } }
+            copying.startRows(transferTargets(id) + copyTargets(dest)) { call { NativeCore.nativeMoveStorage(id, dest, savedElsewhere(id)) } }
                 ?: cleanupBusy()
         }
         // Out of app storage, a copy into the picked folder that failed is no longer owed: the row stops saying so.
@@ -5754,7 +5777,7 @@ object EngineHost {
      * [onlyUnfinished]: Cancel from a download's own notification, which may still show a moment after the download
      * finished. The engine then refuses, under the same lock the finish takes, and the finished file stays.
      */
-    private fun removeDownload(id: String, deleteFiles: Boolean, onlyUnfinished: Boolean): Map<String, Any?> = changeFile(id) {
+    private fun removeDownload(id: String, withFiles: Boolean, onlyUnfinished: Boolean): Map<String, Any?> = changeFile(id) {
         val c = ctx
         val key = DL_PREFIX + id
         val markKey = DownloadNoticeModel.keyOfDownload(id)
@@ -5764,6 +5787,8 @@ object EngineHost {
         var cleanupRequired = false
         var reservation: CopyOwners.Cleanup? = null
         var retired = false
+        // False too when another download needs the saved file. Removing this one then leaves it.
+        var deleteFiles = withFiles
         try {
             // A poll with the old row must reserve its copy before removal checks for a worker.
             val res = synchronized(pollLock) {
@@ -5780,6 +5805,12 @@ object EngineHost {
                     }
                     reservation = copying.reserveCleanup(null, paths, awaitWork = key)
                         ?: return@changeRows cleanupBusy()
+                    if (withFiles && !onlyUnfinished && c != null) {
+                        val saved = listOfNotNull(StorageManager.movedTo(c, key), StorageManager.copiedUri(c, key)?.let {
+                            SafStorageManager.documentToPosixPath(Uri.parse(it), android.os.Environment.getExternalStorageDirectory().absolutePath)
+                        })
+                        deleteFiles = filesInUse(id, saved, savedElsewhere(id)).isEmpty()
+                    }
                     if (deleteFiles && !onlyUnfinished && c != null) {
                         // Asked while the download is still in the list, as the engine does for a file of its own.
                         val moved = StorageManager.movedTo(c, key)?.let { File(it) }?.takeIf { it.isFile }?.parent
@@ -5795,7 +5826,7 @@ object EngineHost {
                     val removed = clearedFirst(markKey) {
                         if (!onlyUnfinished && c != null) preservePublication(c, id, key)
                         val result = if (onlyUnfinished) call { NativeCore.nativeCancelDownload(id) }
-                            else call { NativeCore.nativeRemoveDownload(id, deleteFiles) }
+                            else call { NativeCore.nativeRemoveDownload(id, deleteFiles, savedElsewhere(id)) }
                         if (isOk(result)) copying.retire(key, deleteFiles) {
                             retired = true
                             synchronized(downloadReceiptLock) {

@@ -634,7 +634,8 @@ impl MaglevEngine {
     ) -> Result<(), EngineError> {
         self.reject_if_moving(id)?;
         // Its first copy is still there. A check that finds the saved copy changed would download over it.
-        if folder.is_none() && super::move_on::has_note(&self.session_dir, id) {
+        // Another folder would leave that copy with nobody.
+        if super::move_on::has_note(&self.session_dir, id) {
             return Err(membership_busy());
         }
         let bytes = h
@@ -800,7 +801,13 @@ impl MaglevEngine {
         Ok(removal)
     }
 
+    #[cfg(test)]
     pub fn delete(&self, id: &str, delete_files: bool) -> Result<(), EngineError> {
+        self.delete_unshared(id, delete_files, &SavedElsewhere::new())
+    }
+
+    /// Removes a torrent. A file another download needs stays, also with `delete_files`. `saved`: see `SavedElsewhere`.
+    pub fn delete_unshared(&self, id: &str, delete_files: bool, saved: &SavedElsewhere) -> Result<(), EngineError> {
         let (id, hash) = Self::parse_id(id)?;
         let deferred = self.session.is_restore_deferred(&id);
         let _runtime = if deferred {
@@ -822,15 +829,20 @@ impl MaglevEngine {
                 .map_err(|_| EngineError::internal("Couldn’t remove this torrent. Try again."))?;
         }
         let had_handle = !deferred && self.find(hash).is_some();
+        let mut shared = None;
         if delete_files {
             if let Some(h) = self.find(hash) {
-                delete_from_closed_folder(&h, None)?;
+                let keep = if h.maglev_read_only() { HashSet::new() } else { self.files_to_keep(&id, &h, None, saved) };
+                let count = h.with_metadata(|m| m.file_infos.len()).unwrap_or(0);
+                let ours: HashSet<usize> = (0..count).filter(|i| !keep.contains(i)).collect();
+                delete_from_closed_folder(&h, Some(&ours))?;
+                shared = (!keep.is_empty()).then_some((h, keep));
             }
         }
         if had_handle {
             self.run(DELETE_TIMEOUT, async {
                 self.session
-                    .remove_for_good(TorrentIdOrHash::Hash(hash), delete_files)
+                    .remove_for_good(TorrentIdOrHash::Hash(hash), delete_files && shared.is_none())
                     .await
                     .map_err(|e| {
                         let raw = format!("{e:#}");
@@ -846,6 +858,7 @@ impl MaglevEngine {
                     })
             })??;
         }
+        let deleted = shared.map_or(Ok(()), |(h, keep)| super::shared_files::delete_but(&h, &keep));
         self.forget_move_on(&id, delete_files);
         let in_meta = self.meta.lock().remove(&id).is_some();
         let _ = std::fs::remove_file(held_torrent_path(&self.session_dir, &id));
@@ -860,7 +873,7 @@ impl MaglevEngine {
         if !deferred && !had_handle && !in_meta {
             return Err(EngineError::not_found());
         }
-        Ok(())
+        deleted
     }
 
     pub fn set_included_files(self: &Arc<Self>, id: &str, indices_json: &str) -> Result<(), EngineError> {
@@ -1013,7 +1026,7 @@ impl MaglevEngine {
     /// `nativeRemoveFiles`: the files stop downloading, their data is deleted
     /// from disk and the pieces that overlap them lose their have bits. Returns the verified bytes freed.
     ///
-    /// Remove files, for files that are only read: they are skipped and stay on the phone. Their pieces are kept too, since
+    /// Remove files, for files that are only read or that another download needs: they are skipped and stay on the phone. Their pieces are kept too, since
     /// one they share with a file that goes on being shared could not be written again.
     fn untick_only(
         &self, id: &str, h: &Handle20, remove: &HashSet<usize>, valid: &[usize],
@@ -1040,8 +1053,18 @@ impl MaglevEngine {
     /// trip, as in `reannounce`, so the governance pass never sees the torrent paused. `paused_by`, `queued`
     /// and `added_at` are not touched. A torrent that is checking or in error is refused with `UNSUPPORTED`.
     pub fn remove_files(&self, id: &str, indices_json: &str) -> Result<serde_json::Value, EngineError> {
+        self.remove_unshared_files(id, indices_json, &SavedElsewhere::new())
+    }
+
+    /// `remove_files`, where a file another download needs is only skipped. `saved`: see `SavedElsewhere`.
+    pub fn remove_unshared_files(
+        &self, id: &str, indices_json: &str, saved: &SavedElsewhere,
+    ) -> Result<serde_json::Value, EngineError> {
         let (id, hash) = Self::parse_id(id)?;
         self.reject_if_moving(&id)?;
+        if super::move_on::has_note(&self.session_dir, &id) {
+            return Err(membership_busy());
+        }
         let h = self.find(hash).ok_or_else(EngineError::not_found)?;
         let indices: Vec<u32> = serde_json::from_str(indices_json)
             .map_err(|_| EngineError::new(ErrorCode::InvalidSource, "The file choices couldn't be read"))?;
@@ -1062,6 +1085,14 @@ impl MaglevEngine {
         let remove = plan_removal(&indices, &valid)?;
         if h.maglev_read_only() {
             return self.untick_only(&id, &h, &remove, &valid);
+        }
+        let keep = self.files_to_keep(&id, &h, Some(&remove), saved);
+        let remove: HashSet<usize> = remove.iter().copied().filter(|i| !keep.contains(i)).collect();
+        if !keep.is_empty() {
+            let skipped = self.untick_only(&id, &h, &keep, &valid)?;
+            if remove.is_empty() {
+                return Ok(skipped);
+            }
         }
         // What the files take on disk now. A skipped file can hold preallocated bytes that no verified
         // piece accounts for, and "Freed" should count them.
