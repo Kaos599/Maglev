@@ -1765,7 +1765,10 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
   };
 
   const noteSiteSwitch = () => {
-    reloadAfterSiteSwitch.current ??= { id: activeId, host: pageHost, exempt: visitExempt, wasAllowed: allowedHere, cookies: cookiesAllowedIn(activeId) };
+    // The page can move to another site by itself while Site settings is open: that site's switches start a new note.
+    const noted = reloadAfterSiteSwitch.current;
+    if (noted?.id === activeId && noted.host === pageHost) return;
+    reloadAfterSiteSwitch.current = { id: activeId, host: pageHost, exempt: visitExempt, wasAllowed: allowedHere, cookies: cookiesAllowedIn(activeId) };
   };
 
   // "Allow cookies from other sites" for the page's site.
