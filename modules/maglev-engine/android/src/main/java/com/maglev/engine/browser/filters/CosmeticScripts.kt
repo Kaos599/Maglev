@@ -24,10 +24,13 @@ object CosmeticScripts {
     /**
      * The hider. `host` is `{ask(kind, payload, cb), sheet(cssText)}`; `r` is the answer for the frame:
      * `{css, procedural, exceptions, generichide}`. `ask("ids", {classes, ids, exceptions}, cb)` calls `cb(selectors)`, or `cb(null)`
-     * when the allowance for such questions is used up (model: specs/filter-lists/HiderQuestions.tla).
+     * when the allowance for such questions is used up (model: specs/filter-lists/HiderQuestions.tla). `blankFrame` is the
+     * document to work on when it isn't this script's own ([BLANK_FRAMES]).
      */
     private const val HIDER_BODY = """
-  function Hider(host, r) {
+  var ownDocument = document;
+  function Hider(host, r, blankFrame) {
+    var document = blankFrame || ownDocument;
     var exceptions = r.exceptions || [];
     var seenC = {}, seenI = {}, newC = [], newI = [], gTimer = 0;
     // The longest name in the lists is half as long. A page could use one to push a whole batch over the cap on a question.
@@ -272,12 +275,15 @@ object CosmeticScripts {
   }
 """
 
-    /** Adds CSS to the document: a constructed stylesheet, or a `<style>` element where those aren't available. */
+    /** Adds CSS to the document, or to that of a blank frame in it: a constructed stylesheet, or a `<style>` element where those aren't available. */
     private const val SHEET = """
-  function addSheet(css) {
+  var pageDocument = document;
+  function addSheet(css, blankFrame) {
     if (!css) return;
+    var document = blankFrame || pageDocument;
     try {
-      var s = new CSSStyleSheet();
+      // A document takes only sheets made in its own window.
+      var s = blankFrame ? new blankFrame.defaultView.CSSStyleSheet() : new CSSStyleSheet();
       s.replaceSync(css);
       document.adoptedStyleSheets = document.adoptedStyleSheets.concat([s]);
       return;
@@ -455,6 +461,62 @@ object CosmeticScripts {
     }
 
     /**
+     * The blank frames in the page that neither of Maglev's scripts reaches. WebView sends the scripts to a new frame by a
+     * message, and the empty document a frame begins with is there before that message; `document.open()` keeps it. In a
+     * sandbox without scripts the isolated world runs, but WebView binds no message object there. So the isolated world of
+     * the page around puts the styles in and runs the hider on their documents. `rules(cb)` gives the page's own rules,
+     * which are a blank frame's too, and `ask` is the hider's question.
+     *
+     * A frame on its way to a web address is left alone, and so is one the page may not read.
+     */
+    private const val BLANK_FRAMES = """
+  function tendBlankFrames(rules, ask) {
+    var watched = new WeakSet(), dressed = new WeakSet();
+    function dress(doc) {
+      var root = doc.documentElement;
+      if (!root || dressed.has(root)) return;
+      dressed.add(root);
+      rules(function (m) {
+        if (m.css && m.css.length) addSheet(rulesOf(m.css), doc);
+        if ((m.procedural && m.procedural.length) || m.generichide === false) {
+          Hider({ sheet: function (css) { addSheet(css, doc); }, ask: ask }, m, doc);
+        }
+      });
+    }
+    // mute: a frame around this one may run no script, so this one may not either.
+    function look(frame, mute) {
+      var doc = null;
+      try { doc = frame.contentDocument; } catch (e) {}
+      if (!doc || watched.has(doc)) return;
+      if (frame.hasAttribute('sandbox') && !frame.sandbox.contains('allow-scripts')) mute = true;
+      if (frame.hasAttribute('srcdoc') && !mute) return;
+      // document.open() gives the frame the address of the page that called it.
+      if (/^about:/i.test(doc.URL) || doc.URL === document.URL) watch(doc, mute);
+    }
+    function watch(doc, mute) {
+      watched.add(doc);
+      function sweep(node) {
+        if (node.nodeType !== 1) return;
+        var all = node.querySelectorAll ? Array.prototype.slice.call(node.querySelectorAll('iframe')) : [];
+        if (node.localName === 'iframe') all.push(node);
+        for (var i = 0; i < all.length; i++) {
+          var src = all[i].getAttribute('src');
+          if (!src || /^(about|javascript):/i.test(src)) look(all[i], mute);
+        }
+      }
+      new MutationObserver(function (list) {
+        if (doc !== document) dress(doc);
+        for (var i = 0; i < list.length; i++) for (var j = 0; j < list[i].addedNodes.length; j++) sweep(list[i].addedNodes[j]);
+      }).observe(doc, { childList: true, subtree: true });
+      doc.addEventListener('load', function (e) { if (e.target && e.target.localName === 'iframe') look(e.target, mute); }, true);
+      if (doc !== document) dress(doc);
+      if (doc.documentElement) sweep(doc.documentElement);
+    }
+    watch(document, false);
+  }
+"""
+
+    /**
      * What the isolated world runs of `script_calls`, without `eval`, so a page whose Content-Security-Policy forbids the
      * scriptlets gets these four all the same. Each does what uBO's own does for a list that isn't trusted:
      *
@@ -577,6 +639,7 @@ object CosmeticScripts {
         append(FRAME_ADDRESS)
         append(SHEET)
         append(HIDER_BODY)
+        append(BLANK_FRAMES)
         append(ISOLATED_SCRIPTLETS)
         append(
             """
@@ -584,22 +647,35 @@ object CosmeticScripts {
     // borrowed: a blank frame's address is that of the page that wrote it, so what Maglev noted of it says nothing of this frame.
     var page = frameAddress(), borrowed = page !== location.href, waits = [1000, 4000, 11000];
     function init() { h.postMessage(JSON.stringify({ t: 'init', url: page, borrowed: borrowed })); }
+    var askIds = function (kind, payload, cb) {
+      var n = ++seq; waiting[n] = cb;
+      payload.t = 'ids'; payload.n = n;
+      h.postMessage(JSON.stringify(payload));
+    };
+    // The rules for the blank frames in this page, asked for once, when the first one is found. "borrowed" has Maglev send
+    // the styles as well: what it gave this page's start script never got into those frames.
+    var frameRules = null, inLine = [], frameWaits = waits.slice();
+    function askFrameRules() { h.postMessage(JSON.stringify({ t: 'init', url: page, borrowed: true })); }
+    var rulesForFrames = function (cb) {
+      if (frameRules) { cb(frameRules); return; }
+      if (inLine.push(cb) === 1) askFrameRules();
+    };
     h.onmessage = function (ev) {
       var m; try { m = JSON.parse(ev.data); } catch (e) { return; }
-      if (m.t === 'init' && !started) {
+      if (m.t === 'init' && started) {
+        if (frameRules) return;
+        if (m.again && frameWaits.length) { setTimeout(askFrameRules, frameWaits.shift()); return; }
+        frameRules = m;
+        inLine.splice(0).forEach(function (cb) { cb(m); });
+      } else if (m.t === 'init') {
         if (m.again && waits.length) { setTimeout(init, waits.shift()); return; }
         started = true;
         if (m.css && m.css.length) addSheet(rulesOf(m.css));
         if ((m.procedural && m.procedural.length) || m.generichide === false) {
-          Hider({
-            sheet: addSheet,
-            ask: function (kind, payload, cb) {
-              var n = ++seq; waiting[n] = cb;
-              payload.t = 'ids'; payload.n = n;
-              h.postMessage(JSON.stringify(payload));
-            }
-          }, m);
+          Hider({ sheet: addSheet, ask: askIds }, m);
         }
+        // An answer without this one means that blocking is off here.
+        if (typeof m.generichide === 'boolean') tendBlankFrames(rulesForFrames, askIds);
         // Last, and on its own: whatever a page does to these, its ads are hidden.
         if (m.script_calls) { try { runIsolatedCalls(m.script_calls); } catch (e) {} }
       } else if (m.t === 'ids' && waiting[m.n]) {

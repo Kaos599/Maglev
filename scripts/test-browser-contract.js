@@ -1099,7 +1099,7 @@ function isolatedWorld(answers, { callsThrow = false, address = 'https://shop.te
   vm.runInContext(`(function () { ${body[1]} })()`, vm.createContext({
     h, JSON, frameAddress: () => address, location: { href },
     setTimeout: (f, ms) => { log.waits.push(ms); f(); },
-    addSheet: (css) => log.sheets.push(css), rulesOf: (list) => list.join(','),
+    addSheet: (css) => log.sheets.push(css), rulesOf: (list) => list.join(','), tendBlankFrames: () => {},
     Hider: (host, r) => { log.hiders.push(r); log.order.push('hider'); },
     runIsolatedCalls: (calls) => { log.order.push('calls'); if (callsThrow) throw new Error('storage'); log.calls.push(JSON.parse(JSON.stringify(calls))); },
   }));
