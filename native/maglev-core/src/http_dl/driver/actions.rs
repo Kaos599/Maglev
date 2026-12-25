@@ -630,6 +630,14 @@ impl Downloads {
         {
             return Err(EngineError::new(ErrorCode::InvalidState, "This download doesn't wait for that link"));
         }
+        // The step that takes the link needs the card, and until then the link is given back again and again. So the card is
+        // looked at before the link is sent: one that is good for a few requests only would be used up without it.
+        if opts.kept_link {
+            let folder = self.update(id, |r, _| (!r.name.is_empty()).then(|| r.folder.clone())).flatten();
+            if folder.is_some_and(|folder| card_is_out(Path::new(&folder))) {
+                return Err(storage_error(&Event::StorageGone));
+            }
+        }
         if opts.restart && is_stream {
             // A stream's segments are proven one by one, so it never starts over; it takes a fresh link, as `retry`.
             return Err(EngineError::new(ErrorCode::InvalidState, "A video stream takes a new link; it doesn't start over"));
@@ -700,8 +708,10 @@ impl Downloads {
             let slice_auth = if found.is_some() { None } else { bind.auth.as_ref() };
             let bytes = self.bytes_prove(id, &client, &slice_url, slice_auth, &slice_hdrs, &reply.info).await;
             let bytes = bytes.map_err(|f| session::answer_error(f, opts.session))?;
-            if matches!(bytes, Compared::Unknown) {
-                return Err(EngineError::new(ErrorCode::AddAgain, ADD_AGAIN_MSG));
+            match &bytes {
+                Compared::Unreadable(why) => return Err(storage_error(why)),
+                Compared::Unknown => return Err(EngineError::new(ErrorCode::AddAgain, ADD_AGAIN_MSG)),
+                Compared::Same | Compared::Differs => {}
             }
             let same = matches!(bytes, Compared::Same) && link_matches(size, validator.as_deref(), &reply.info);
             if opts.session && !same {

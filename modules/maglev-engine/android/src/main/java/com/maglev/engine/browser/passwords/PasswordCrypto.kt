@@ -7,8 +7,16 @@ import javax.crypto.Mac
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
-/** LOST: Android erased the key for good. UNKNOWN: the Keystore gave no clear answer, so nothing may be decided from it. */
-internal enum class KeyState { ALIVE, LOST, UNKNOWN }
+/**
+ * LOST: Android erased the key for good, and nothing else gives this answer. SEEMS_LOST: nothing opens the key now and it
+ * looks erased, but a failure that passes could look like it, so this is shown and never written down. UNKNOWN: the Keystore
+ * gave no clear answer, so nothing may be decided from it.
+ */
+internal enum class KeyState {
+    ALIVE, LOST, SEEMS_LOST, UNKNOWN;
+
+    val erased get() = this == LOST || this == SEEMS_LOST
+}
 
 /**
  * The phone's part of the encryption. Everything else in this package that touches a password runs without Android.
@@ -26,6 +34,9 @@ internal interface PasswordCrypto {
     /** Makes a key pair whose private half needs the unlock, and returns its name. */
     fun newKey(): String
     fun keyState(id: String): KeyState
+
+    /** ALIVE proves nothing for this key, so nothing new may be sealed with it. */
+    fun mayBeDead(id: String): Boolean
 
     /** With the public half: no unlock. */
     fun wrap(id: String, key: ByteArray): ByteArray

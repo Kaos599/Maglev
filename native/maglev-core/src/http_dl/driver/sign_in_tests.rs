@@ -23,8 +23,15 @@ const ELSEWHERE: &str = "1700003600";
 const NO_RANGES: &str = "NoRanges";
 const FIRST_BYTE: &str = "FirstByte";
 /// The same, and what such a server says to any later range: it lets a link through once, or it is busy by then.
-const SLICE_SAYS: [(&str, &str); 3] =
-    [("OnceRefused", "403 Forbidden"), ("OnceGone", "410 Gone"), ("OnceBusy", "429 Too Many Requests\r\nRetry-After: 300")];
+const SLICE_SAYS: [(&str, &str); 7] = [
+    ("OnceRefused", "403 Forbidden"),
+    ("OnceAsked", "401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"Media\""),
+    ("OnceChecked", "403 Forbidden\r\ncf-mitigated: challenge"),
+    ("OnceCheckAsks", "401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"Media\"\r\ncf-mitigated: challenge"),
+    ("OnceGone", "410 Gone"),
+    ("OnceBusy", "429 Too Many Requests\r\nRetry-After: 300"),
+    ("OncePage", "200 OK\r\nContent-Type: text/html"),
+];
 const SLICE: usize = crate::http_dl::rules::OVERLAP_SLICE as usize;
 /// What is on disk of a file behind such a link: more than one slice is compared.
 const HELD: usize = 3 * SLICE;
@@ -58,6 +65,10 @@ enum Asks {
     Busy,
     /// 401 for "Media", and too busy once the password is there.
     BusyAfter,
+    /// 401 for "Media" only past the first byte. It takes [`GOOD`] once and asks again after that.
+    TakesOnce,
+    /// The same, but it takes [`GOOD`] every time.
+    TakesLater,
 }
 
 /// One file behind a Basic sign-in for "Media". Logs the `Authorization` of each request, and takes `wait` to check one.
@@ -93,7 +104,11 @@ async fn changing_site(wait: Duration) -> (u16, Seen, Arc<Mutex<Asks>>) {
                     })
                 };
                 let auth = field("authorization");
-                log.lock().push(auth.clone());
+                let signed = {
+                    let mut log = log.lock();
+                    log.push(auth.clone());
+                    log.iter().filter(|a| a.as_deref() == Some(GOOD)).count()
+                };
                 if auth.is_some() {
                     tokio::time::sleep(wait).await;
                 }
@@ -124,6 +139,9 @@ async fn changing_site(wait: Duration) -> (u16, Seen, Arc<Mutex<Asks>>) {
                     Asks::Check => Some("401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"Media\"\r\ncf-mitigated: challenge".to_string()),
                     Asks::MarkedCheck => Some("401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"Media\"\r\nContent-Type: text/html".to_string()),
                     Asks::ClosedCheck => Some("403 Forbidden\r\ncf-mitigated: challenge".to_string()),
+                    Asks::TakesOnce if !span.is_some_and(|(_, b)| b > 0) || (auth.as_deref() == Some(GOOD) && signed == 1) => None,
+                    Asks::TakesLater if !span.is_some_and(|(_, b)| b > 0) || auth.as_deref() == Some(GOOD) => None,
+                    Asks::TakesOnce | Asks::TakesLater => Some("401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"Media\"".to_string()),
                     Asks::Busy | Asks::BusyAfter => Some("503 Service Unavailable\r\nRetry-After: 60".to_string()),
                 };
                 let later = SLICE_SAYS.iter().find(|(mark, _)| line.contains(mark) && span.is_some_and(|(_, b)| b > 0));
@@ -1113,11 +1131,14 @@ async fn given_a_bare_link(dir: &Path, given: &str) -> (u16, Arc<Mutex<Asks>>, A
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn what_the_site_says_while_the_bytes_are_compared_is_no_network_fault() {
-    // The password is good: the site took it a moment before. So its 403 is no no to the password.
+    // The password is good: the site took it a moment before. So its 401 or 403 is no no to the password.
     for (mark, by_name, by_link, status, wait) in [
-        ("OnceRefused", ErrorCode::InvalidState, ErrorCode::LinkRefused, 403, None),
-        ("OnceGone", ErrorCode::HttpStatus, ErrorCode::HttpStatus, 410, None),
-        ("OnceBusy", ErrorCode::HttpStatus, ErrorCode::HttpStatus, 429, Some(300)),
+        ("OnceRefused", ErrorCode::InvalidState, ErrorCode::LinkRefused, Some(403), None),
+        ("OnceAsked", ErrorCode::InvalidState, ErrorCode::AuthRequired, Some(401), None),
+        ("OnceGone", ErrorCode::HttpStatus, ErrorCode::HttpStatus, Some(410), None),
+        ("OnceBusy", ErrorCode::HttpStatus, ErrorCode::HttpStatus, Some(429), Some(300)),
+        // Not `AddAgain`: another try can get the file, and nobody should remove good bytes for a page.
+        ("OncePage", ErrorCode::NotAFile, ErrorCode::NotAFile, None, None),
     ] {
         let dir = tmpdir(mark);
         let (port, asks, d, id) = given_a_bare_link(&dir, &format!("ts=1700000000&token={mark}")).await;
@@ -1126,11 +1147,59 @@ async fn what_the_site_says_while_the_bytes_are_compared_is_no_network_fault() {
         assert_eq!((e.code, e.retry_after_secs), (by_name, wait), "{mark}");
         *asks.lock() = Asks::Nobody;
         let e = d.refresh_url(&id, &before.1 .0, "{}").await.unwrap_err();
-        assert_eq!((e.code, e.http_status), (by_link, Some(status)), "{mark}");
+        assert_eq!((e.code, e.http_status), (by_link, status), "{mark}");
         assert_eq!((shown(&d, &id), link_of(&d, &id)), before, "{mark}");
         assert_eq!(d.snapshots()[0]["link_unproven"], true, "{mark}");
         let _ = std::fs::remove_dir_all(&dir);
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_check_for_a_person_while_the_bytes_are_compared_is_told_as_one() {
+    for (mark, status) in [("OnceChecked", 403), ("OnceCheckAsks", 401)] {
+        for by_link in [false, true] {
+            let tag = &format!("{mark}-{by_link}");
+            let dir = tmpdir(tag);
+            let (port, asks, d, id) = given_a_bare_link(&dir, &format!("ts=1700000000&token={mark}")).await;
+            let before = (shown(&d, &id), link_of(&d, &id));
+            let e = if by_link {
+                *asks.lock() = Asks::Nobody;
+                d.refresh_url(&id, &before.1 .0, "{}").await.unwrap_err()
+            } else {
+                answer(&d, &id, port, PASSWORD).await.unwrap_err()
+            };
+            assert_eq!((e.code, e.http_status), (ErrorCode::SiteCheck, Some(status)), "{tag}");
+            // As after a check met by the first request: the tap on a name leaves the page of the site as the way on.
+            let now = if by_link { before.0 } else { (json!("SITE_CHECK"), json!(status), (json!("open"), false)) };
+            assert_eq!((shown(&d, &id), link_of(&d, &id)), (now, before.1), "{tag}");
+            assert_eq!((d.update(&id, |r, _| r.held), &d.snapshots()[0]["link_unproven"]), (Some(HELD as u64), &json!(true)), "{tag}");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_password_that_the_site_took_for_one_slice_is_not_called_refused_at_the_next() {
+    let dir = tmpdir("takes-once");
+    let (port, asks, d, id) = given_a_bare_link(&dir, "ts=1700000000&token=Two").await;
+    let before = (shown(&d, &id), link_of(&d, &id));
+    *asks.lock() = Asks::TakesOnce;
+    assert_eq!(answer(&d, &id, port, PASSWORD).await.unwrap_err().code, ErrorCode::InvalidState);
+    assert_eq!((shown(&d, &id), link_of(&d, &id)), before);
+    assert!(!holds_one(&d, &id));
+    // A wrong one that is asked for only then is still told as refused.
+    assert_eq!(answer(&d, &id, port, "wrong").await.unwrap_err().code, ErrorCode::AuthRequired);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_password_that_the_site_takes_only_for_a_slice_is_told_as_taken() {
+    let dir = tmpdir("takes-later");
+    let (port, asks, d, id) = given_a_bare_link(&dir, "ts=1700000000&token=Two").await;
+    *asks.lock() = Asks::TakesLater;
+    assert_eq!(answer(&d, &id, port, PASSWORD).await.unwrap(), json!({ "private": false, "taken": true }));
+    wait_for(&d, &id, State::Paused(PauseReason::User)).await;
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1197,6 +1266,57 @@ async fn a_link_that_only_the_bytes_can_prove_is_compared_before_it_is_taken() {
             assert_eq!(d.update(&id, |r, _| r.held), Some(HELD as u64), "{tag}");
             if part_is_there {
                 assert_eq!(std::fs::read(&part).unwrap(), &long(false)[..HELD], "{tag}");
+            }
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_part_file_that_cannot_be_read_is_no_reason_to_add_the_download_again() {
+    /// Asks for the bytes with a saved password, or with the link once more after the site has stopped asking.
+    async fn said(d: &Arc<Downloads>, id: &str, port: u16, by_link: bool) -> Result<(), EngineError> {
+        if by_link {
+            let link = link_of(d, id).0;
+            return d.refresh_url(id, &link, "{}").await;
+        }
+        answer(d, id, port, PASSWORD).await.map(|_| ())
+    }
+    for by_link in [false, true] {
+        for (tag, token) in [("unread", "Two"), ("unread-whole", NO_RANGES)] {
+            let tag = &format!("{tag}-{by_link}");
+            let dir = tmpdir(tag);
+            let (port, asks, d, id) = given_a_bare_link(&dir, &format!("ts=1700000000&token={token}")).await;
+            if by_link {
+                *asks.lock() = Asks::Nobody;
+            }
+            let before = (shown(&d, &id), link_of(&d, &id));
+            let home = d.update(&id, |r, _| r.folder.clone()).unwrap();
+            // The card is out: nothing on it can be seen, and all of it is back with the card.
+            d.update(&id, |r, _| r.folder = "/storage/0A1B-2C3D/Download/Maglev".into());
+            let e = said(&d, &id, port, by_link).await.unwrap_err();
+            assert_eq!((e.code, e.message), (ErrorCode::StorageUnavailable, error_message(DlError::StorageUnavailable, None)), "{tag}");
+            d.update(&id, |r, _| r.folder = home.clone());
+            // Something is there and can't be read.
+            let part = part_path(&dir, "a.bin");
+            std::fs::remove_file(&part).unwrap();
+            std::fs::create_dir(&part).unwrap();
+            if token != NO_RANGES {
+                assert_eq!(said(&d, &id, port, by_link).await.unwrap_err().code, ErrorCode::StorageUnavailable, "{tag}");
+            }
+            std::fs::remove_dir(&part).unwrap();
+            // It is cut short, so the bytes that the download counts on are gone.
+            std::fs::write(&part, b"").unwrap();
+            assert_eq!(said(&d, &id, port, by_link).await.unwrap_err().code, ErrorCode::AddAgain, "{tag}");
+            assert_eq!((shown(&d, &id), link_of(&d, &id)), before, "{tag}: it waits on");
+            assert_eq!((d.update(&id, |r, _| r.held), &d.snapshots()[0]["link_unproven"]), (Some(HELD as u64), &json!(true)), "{tag}");
+            std::fs::write(&part, &long(false)[..HELD]).unwrap();
+            let last = said(&d, &id, port, by_link).await.map_err(|e| e.code);
+            if token == NO_RANGES {
+                assert_eq!(last, Err(ErrorCode::AddAgain), "{tag}");
+            } else {
+                assert_eq!(last, Ok(()), "{tag}: the card is back");
+                wait_for(&d, &id, State::Paused(PauseReason::User)).await;
             }
             let _ = std::fs::remove_dir_all(&dir);
         }

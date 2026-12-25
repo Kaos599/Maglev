@@ -126,15 +126,17 @@ impl Downloads {
         hdrs.sign_in = Some(sign_in.clone());
         let reply = probe_request(client, &url, None, &hdrs).await;
         let proof = sign_in.proof().await;
-        if let Err(ProbeFail::Check(s)) = &reply {
-            self.now_a_check(id, &url, *s);
-        }
         let told = |why: ProbeFail, proof: Proof| match why {
             // The site asks for something else now, or turns everyone away. Nobody should go and check a good password.
             ProbeFail::Auth(_) | ProbeFail::Refused(_) if proof != Proof::Refused => {
                 EngineError::new(ErrorCode::InvalidState, NOT_REFUSED)
             }
-            why => self.note_busy(id, &url, why),
+            why => {
+                if let ProbeFail::Check(s) = &why {
+                    self.now_a_check(id, &url, *s);
+                }
+                self.note_busy(id, &url, why)
+            }
         };
         let reply = reply.map_err(|why| told(why, proof))?;
 
@@ -142,8 +144,13 @@ impl Downloads {
         let (me, of) = (self.clone(), id.to_string());
         let _ = tokio::task::spawn_blocking(move || me.save_stop(&of)).await;
         let bytes = match self.bytes_prove(id, client, &url, None, &hdrs, &reply.info).await {
+            Ok(Compared::Unreadable(why)) => return Err(storage_error(&why)),
             Ok(said) => said,
-            Err(why) => return Err(told(why, sign_in.proof().await)),
+            // What the site took once in this call was a good password, whatever it says to a later request.
+            Err(why) => {
+                let proof = if sign_in.has_worked() { Proof::Works } else { sign_in.proof().await };
+                return Err(told(why, proof));
+            }
         };
 
         // The password and the step in one lock, and only while the download still waits with this link: it can have been
@@ -208,7 +215,8 @@ impl Downloads {
         self.hold_after_link(id, held);
         drop(_start);
         self.pump();
-        Ok(SignedIn { private, taken: proof == Proof::Works })
+        // A site can ask only past the first byte, so the first request alone doesn't say that it took the password.
+        Ok(SignedIn { private, taken: sign_in.has_worked() })
     }
 
     /// The site put a check that a person is there in front of its sign-in. The download waits on with its bytes, but now for

@@ -4,6 +4,7 @@ import com.maglev.engine.browser.passwords.file.FileLogin
 import com.maglev.engine.browser.passwords.file.PasswordFile
 import com.maglev.engine.browser.passwords.file.PasswordFileReader
 import com.maglev.engine.browser.passwords.file.Saved
+import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -264,6 +265,164 @@ class PasswordVaultTest {
         assertEquals("one", word(id))
     }
 
+    /** Only a key that nothing names any more is deleted. */
+    @Test fun aKeyThatOnlySeemedLostStillOpensWhatItSealed() {
+        val old = save("one").id
+        val key = crypto.states.keys.single()
+        crypto.states[key] = KeyState.SEEMS_LOST
+        assertTrue(vault.entry(old).lost)
+        restart()
+        val later = save("two", Account(shop, null, "ben")).id
+        assertEquals(PwCode.KEY_LOST, codeOf { vault.open(old) })
+        assertEquals(2, crypto.states.size)
+        crypto.states[key] = KeyState.ALIVE
+        assertEquals("one", word(old))
+        assertEquals("two", word(later))
+    }
+
+    // ErasedStays, NeverCosts, SavesAgain
+
+    /** Android 8.1 is plain about a dead key only until the next screen lock is set. */
+    @Test fun whatAndroidOnceCalledGoneStaysErased() {
+        val id = save("one").id
+        val key = crypto.states.keys.single()
+        crypto.removeScreenLock()
+        assertTrue(vault.entry(id).lost)
+        crypto.screenLock = true
+        for (answer in listOf(KeyState.UNKNOWN, KeyState.ALIVE)) {
+            crypto.states[key] = answer
+            restart()
+            assertTrue("the Keystore says $answer", vault.entry(id).lost)
+            assertEquals(1, vault.summary().lost)
+            assertEquals(PwCode.KEY_LOST, codeOf { vault.open(id) })
+        }
+        val ben = vault.add(Account(shop, null, "ben"), Secret("two"))
+        restart()
+        assertEquals("two", word(ben))
+        assertTrue(vault.entry(id).lost)
+        assertEquals(id, save("three").id)
+        assertEquals("three", word(id))
+    }
+
+    /** The old key may only be out of reach for a moment, so it stays and what it sealed is not marked. */
+    @Test fun aNewPasswordIsSavedAlsoWhenTheOldKeyGivesNoAnswer() {
+        val id = save("one").id
+        val key = crypto.states.keys.single()
+        crypto.states[key] = KeyState.UNKNOWN
+        val ben = vault.add(Account(shop, null, "ben"), Secret("two"))
+        assertEquals("two", word(ben))
+        assertFalse(vault.entry(id).lost)
+        crypto.states[key] = KeyState.ALIVE
+        restart()
+        assertEquals("one", word(id))
+        assertEquals("two", word(ben))
+    }
+
+    /** On Android 12 and later a key from before that asks for the unlock also when no unlock can ever open it. */
+    @Test fun afterAnUpdateToAndroid12NothingNewIsSealedWithTheOldKey() {
+        val id = save("one").id
+        val key = crypto.states.keys.single()
+        crypto.fromOldAndroid += key
+        restart()
+        val ben = vault.add(Account(shop, null, "ben"), Secret("two"))
+        val made = (crypto.states.keys - key).single()
+        val saved = Envelope.open(crypto, file.bytes!!)
+        fun keyOf(row: String) = saved.wraps.getValue(saved.rows.single { it.id == row }.current.wrap).keyId
+        assertEquals("the new password", made, keyOf(ben))
+        assertEquals("the old one stays with its key", key, keyOf(id))
+        assertEquals("one", word(id))
+        assertEquals("two", word(ben))
+        vault.add(Account(shop, null, "cleo"), Secret("three"))
+        assertEquals("one new key is enough", setOf(key, made), crypto.states.keys.toSet())
+    }
+
+    /** "Already saved" would be wrong when nothing opens the saved one any more. */
+    @Test fun afterAnUpdateToAndroid12TheSamePasswordIsSavedAgain() {
+        val id = save("one").id
+        val ben = save("two", Account(shop, null, "ben")).id
+        val key = crypto.states.keys.single()
+        crypto.fromOldAndroid += key
+        assertEquals(SaveResult.UPDATED, save("one").result)
+        vault.edit(ben, "ben", Secret("two"))
+        assertEquals("nothing needs the old key any more", 1, crypto.states.size)
+        assertFalse(key in crypto.states)
+        assertEquals("one", word(id))
+        assertEquals("two", word(ben))
+        assertFalse(vault.entry(id).hasPrevious)
+        assertEquals(SaveResult.SAME, save("one").result)
+    }
+
+    @Test fun afterAnUpdateToAndroid12ANewKeyThatDoesNotAnswerSealsNothing() {
+        save("one")
+        val key = crypto.states.keys.single()
+        val before = file.bytes
+        crypto.fromOldAndroid += key
+        crypto.ofNewKeys = KeyState.UNKNOWN
+        assertEquals(PwCode.BUSY, codeOf { save("two") })
+        assertArrayEquals(before, file.bytes)
+        assertEquals(setOf(key), crypto.states.keys.toSet())
+    }
+
+    @Test fun nothingIsSealedWithANewKeyThatGivesNoAnswerEither() {
+        val id = save("one").id
+        val key = crypto.states.keys.single()
+        val before = file.bytes
+        crypto.states[key] = KeyState.UNKNOWN
+        crypto.ofNewKeys = KeyState.UNKNOWN
+        assertEquals(PwCode.BUSY, codeOf { save("two") })
+        assertArrayEquals(before, file.bytes)
+        assertEquals("the useless new key is not left behind", setOf(key), crypto.states.keys.toSet())
+        crypto.states[key] = KeyState.ALIVE
+        assertEquals("one", word(id))
+    }
+
+    @Test fun aSaveSaysNoScreenLockWhenTheLockGoesDuringIt() {
+        save("one")
+        crypto.states[crypto.states.keys.single()] = KeyState.UNKNOWN
+        crypto.afterNewKey = { crypto.removeScreenLock() }
+        assertEquals(PwCode.NO_SCREEN_LOCK, codeOf { save("two") })
+    }
+
+    @Test fun aLossThatCannotBeWrittenIsStillShownAndWrittenLater() {
+        val id = save("one").id
+        val key = crypto.states.keys.single()
+        crypto.removeScreenLock()
+        file.full = true
+        assertTrue(vault.entry(id).lost)
+        file.full = false
+        assertTrue(vault.entry(id).lost)
+        val writes = file.writes
+        assertTrue(vault.entry(id).lost)
+        assertEquals("written once", writes, file.writes)
+        crypto.states[key] = KeyState.UNKNOWN
+        restart()
+        assertTrue(vault.entry(id).lost)
+    }
+
+    @Test fun theNoteOfAnErasedKeyGoesWithTheLastPasswordItSealed() {
+        val id = save("one").id
+        val key = crypto.states.keys.single()
+        crypto.removeScreenLock()
+        assertTrue(vault.entry(id).lost)
+        fun noted() = Envelope.open(crypto, file.bytes!!).lostKeys
+        assertEquals(setOf(key), noted())
+        crypto.screenLock = true
+        val ben = save("two", Account(shop, null, "ben")).id
+        assertEquals("anna's password is still sealed with it", setOf(key), noted())
+        vault.delete(id)
+        assertEquals(emptySet<String>(), noted())
+        assertEquals("two", word(ben))
+    }
+
+    @Test fun aFileFromBeforeErasedKeysWereNotedStillOpens() {
+        save("one")
+        val old = JSONObject(String(Envelope.open(crypto, file.bytes!!).encode(), Charsets.UTF_8))
+        assertNotNull(old.remove("lostKeys"))
+        val read = Doc.decode(old.toString().toByteArray(Charsets.UTF_8))
+        assertEquals("anna", read.rows.single().username)
+        assertEquals(emptySet<String>(), read.lostKeys)
+    }
+
     @Test fun aKeystoreThatGivesNoAnswerLosesNothing() {
         val id = save("one").id
         crypto.busy = true
@@ -280,6 +439,26 @@ class PasswordVaultTest {
         vault.delete(id)
         save("two")
         assertEquals(1, crypto.states.size)
+    }
+
+    @Test fun aKeyThatTheOldFileNeedsStaysWhileAPowerCutCanBringThatFileBack() {
+        val id = save("one").id
+        crypto.states[crypto.states.keys.single()] = KeyState.UNKNOWN
+        val before = file.bytes
+        file.lasts = false
+        save("two", sure = true)
+        crypto.states.keys.forEach { crypto.states[it] = KeyState.ALIVE }
+        val after = file.bytes
+        file.bytes = before
+        restart()
+        assertEquals("one", word(id))
+        file.bytes = after
+        file.lasts = true
+        restart()
+        crypto.states[crypto.states.keys.last()] = KeyState.UNKNOWN
+        save("three", sure = true)
+        assertEquals("the next change of keys takes the unused ones", 1, crypto.states.size)
+        assertEquals("three", word(id))
     }
 
     // ImportWhole, LaterKept
@@ -428,6 +607,38 @@ class PasswordVaultTest {
         crypto.fresh = true
         assertEquals(4, vault.openAll(keys).first.size)
         assertEquals(4, crypto.unwraps)
+    }
+
+    @Test fun anExportGoesOnWithoutAKeyThatDoesNotAnswerAndCountsWhatIsMissing() {
+        save("one")
+        save("two", Account(shop, null, "ben"))
+        val key = crypto.states.keys.single()
+        crypto.states[key] = KeyState.UNKNOWN
+        save("three", Account(shop, null, "cleo"))
+        crypto.fresh = true
+        val (logins, lost, unopened) = vault.openAll(HashMap())
+        assertEquals(listOf("three"), logins.map { it.password })
+        assertEquals(listOf(0, 2), listOf(lost, unopened))
+        crypto.states[key] = KeyState.ALIVE
+        assertEquals("nothing is given up", 3, vault.openAll(HashMap()).first.size)
+    }
+
+    @Test fun anExportFailsWhenNoKeyAnswersOrOneStopsThatWorked() {
+        for (n in 1..4) save("p$n", Account(shop, null, "n$n"))
+        val key = crypto.states.keys.single()
+        crypto.fresh = true
+        crypto.states[key] = KeyState.UNKNOWN
+        assertEquals(PwCode.BUSY, codeOf { vault.openAll(HashMap()) })
+        crypto.states[key] = KeyState.ALIVE
+        crypto.tiresAfter = 2
+        val keys = HashMap<String, ByteArray>()
+        try {
+            vault.openAll(keys)
+            failed("went on without an unlock")
+        } catch (_: NeedsUnlock) {
+        }
+        crypto.states[key] = KeyState.UNKNOWN
+        assertEquals("two are open, and the others can be in a moment", PwCode.BUSY, codeOf { vault.openAll(keys, unlocked = true) })
     }
 
     @Test fun neverIsForTheSiteAndCanBeTakenBack() {

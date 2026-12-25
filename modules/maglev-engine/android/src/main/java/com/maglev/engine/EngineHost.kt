@@ -3200,8 +3200,9 @@ object EngineHost {
         return Json.failure("UNSUPPORTED", "Maglev is preparing this torrent's files. Try again in a moment.")
     }
 
+    /** The folder is taken by a removal, by a copy, or by a start, which can be checking a link: the words fit all three. */
     private fun cleanupBusy() =
-        Json.failure("INVALID_STATE", "Maglev is cleaning up files in this folder. Try again in a moment.")
+        Json.failure("INVALID_STATE", "Maglev is busy in this folder. Try again in a moment.")
 
     private fun cleanupFileTarget(file: File): String {
         val c = ctx

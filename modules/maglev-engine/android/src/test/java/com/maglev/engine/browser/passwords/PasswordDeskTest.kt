@@ -535,6 +535,19 @@ class PasswordDeskTest {
         assertEquals(PwCode.EXPORT_FAILED, code { desk.export("folder") })
     }
 
+    @Test fun anExportGoesOnWithoutAKeyThatAsksForEver() = run {
+        saved("one")
+        crypto.alwaysAsks += crypto.states.keys.single()
+        assertEquals("nothing else to export", PwCode.USE_PIN, code { desk.export("folder") })
+        crypto.fromOldAndroid += crypto.alwaysAsks
+        for (n in 1..3) saved("p$n", "n$n")
+        asks = 0
+        val reply = desk.export("folder")
+        assertEquals(listOf(3, 0, 1), listOf(reply["count"], reply["lost"], reply["unopened"]))
+        assertEquals(setOf("p1", "p2", "p3"), files.written.map { it.password }.toSet())
+        assertEquals("once more for the key that still asks, and no more after that", 2, asks)
+    }
+
     @Test fun oneEditTicketIsOneSave() = run {
         val id = saved()
         val ticket = desk.editBegin(id)["ticket"] as String

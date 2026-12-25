@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { useFocusEffect } from 'expo-router';
-import { backInFront, onLeave } from './front';
+import { backInFront, onLeave, watchFocus } from './front';
+import { onWindowFocus } from './windowFocus';
 
 /**
  * One password a person asked to see, in this component's state and nowhere else. It goes when the component closes,
@@ -18,12 +19,17 @@ export function useSecret(key: string, onDrop?: () => void) {
     setSecret(null);
     dropRef.current?.();
   }, []);
-  /** Asks for it. The unlock screen of older phones covers Maglev for a moment, so a leave counts once the answer is there. */
+  /** Asks for it. The unlock takes the focus, and on older phones it covers Maglev, so a leave counts once the answer is there. */
   const ask = useCallback(async (read: () => Promise<string | null>) => {
     const mine = ++turn.current;
-    const value = await read();
-    if (value !== null && !(await backInFront(AppState))) return;
-    if (mine === turn.current) setSecret(value);
+    const watch = watchFocus(onWindowFocus);
+    try {
+      const value = await read();
+      if (value !== null && !(await backInFront(AppState, Date.now, watch))) return;
+      if (mine === turn.current) setSecret(value);
+    } finally {
+      watch.stop();
+    }
   }, []);
   const asking = useRef(false);
   const guarded = useCallback(async (read: () => Promise<string | null>) => {
@@ -38,7 +44,7 @@ export function useSecret(key: string, onDrop?: () => void) {
   useEffect(() => {
     const stop = onLeave(AppState, () => {
       if (!asking.current) drop();
-    });
+    }, onWindowFocus);
     return () => {
       turn.current++;
       stop();

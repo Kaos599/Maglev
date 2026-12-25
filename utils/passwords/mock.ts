@@ -167,6 +167,6 @@ export const mockPasswords: PasswordsApi & { addListener<K extends keyof Passwor
     return ok({ removed: 112, restored: 0, kept: 0 });
   },
   passwordsImportDeleteFile: async () => ok({ result: 'deleted' as const }),
-  passwordsExport: async () => ok({ name: 'maglev-passwords-2026-01-01.csv', count: rows.length, lost: 1 }),
+  passwordsExport: async () => ok({ name: 'maglev-passwords-2026-01-01.csv', count: rows.length, lost: 1, unopened: 0 }),
   passwordsMoveOld: async () => ok({ moved: 0, kept: 0 }),
 };

@@ -1,5 +1,6 @@
 import { RELINK, sessionCopy } from '../../constants/copy.ts';
 import { passwordCopy as c } from '../../constants/passwordCopy.ts';
+import { PERMISSION_TEXT } from '../downloadCopy.ts';
 import type { PasswordFailure, Reply } from './types.ts';
 
 /** What the button next to the text does. The screen that shows it decides how. */
@@ -85,6 +86,11 @@ export function signInLine(reply: Reply, gaveLink = false): string | null {
     // Nothing could be compared, so nobody knows whether that link is another file.
     case 'ADD_AGAIN':
       return RELINK.addAgain;
+    // The bytes on disk may all still be there, so nobody should remove the download.
+    case 'STORAGE_UNAVAILABLE':
+      return RELINK.storageFailed;
+    case 'PERMISSION':
+      return PERMISSION_TEXT;
     default:
       return failure(reply)?.text ?? null;
   }

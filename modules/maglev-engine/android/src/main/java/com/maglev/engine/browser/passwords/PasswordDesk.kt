@@ -396,19 +396,22 @@ internal class PasswordDesk(
 
     suspend fun export(folderUri: String): Map<String, Any?> {
         val keys = HashMap<String, ByteArray>()
+        var unlocked = false
         unlockEach(UnlockFor.EXPORT)
         while (true) {
             val before = keys.size
-            val (logins, lost) = try {
-                withContext(io) { vault.openAll(keys) }
+            val (logins, lost, unopened) = try {
+                withContext(io) { vault.openAll(keys, unlocked) }
             } catch (_: NeedsUnlock) {
-                // Many keys can take longer than one unlock lasts. No progress at all means the unlock wasn't good enough.
-                if (keys.size == before) fail(PwCode.USE_PIN)
-                unlockEach(UnlockFor.EXPORT)
+                // Many keys can take longer than one unlock lasts. No progress at all means the unlock wasn't good enough, or
+                // that only a key is left which no unlock opens. The others have opened then, so once more without it.
+                if (keys.size > before) unlockEach(UnlockFor.EXPORT)
+                else if (keys.isEmpty() || unlocked) fail(PwCode.USE_PIN)
+                else unlocked = true
                 continue
             }
             return when (val made = withContext(io) { files.export(folderUri, logins) }) {
-                is FileExport.Done -> mapOf("name" to made.name, "count" to logins.size, "lost" to lost)
+                is FileExport.Done -> mapOf("name" to made.name, "count" to logins.size, "lost" to lost, "unopened" to unopened)
                 is FileExport.Failed -> failExport(made.leftBehind)
             }
         }
