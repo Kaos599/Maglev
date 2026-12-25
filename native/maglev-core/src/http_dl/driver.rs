@@ -120,7 +120,7 @@ pub use self::record::{DlErrInfo, DlRecord};
 // Code moved out of this file names `super::stream` and `super::content_disposition`; these keep both
 // paths pointing at the http_dl modules they meant before the move.
 use super::{content_disposition, stream};
-use self::files::{delete_files, delete_partial, finish_files, sniff_part, stage_name, ts_name};
+use self::files::{delete_files, delete_partial, finish_files, sniff_part, stage_name, ts_name, CutFinish};
 
 fn clip_text(s: Option<&str>, max: usize) -> String {
     s.map(str::trim).unwrap_or("").chars().filter(|c| !c.is_control()).take(max).collect()

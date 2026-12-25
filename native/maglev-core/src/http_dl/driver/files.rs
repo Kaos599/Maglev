@@ -11,24 +11,38 @@ pub(super) fn finish_files(rec: &mut DlRecord) -> Result<(), String> {
     finish_files_with(rec, hard_link, |_, _| {})
 }
 
+/// What is left of a finish that stopped after the part was moved into the folder made for that.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum CutFinish {
+    /// Nothing: the part is back at its own name, or it never left.
+    Settled,
+    /// This download's part, which can't go back because another file has its name.
+    NameTaken,
+    /// A file that nothing shows to be this download's.
+    Unknown,
+    /// Storage can't be seen or refuses the move.
+    Refused,
+}
+
 /// Restore an interrupted rename-only publication before looking up the unfinished row's checkpoint. Run at start-up and
-/// before a transfer goes on: with the card out, the move back fails too and only the next try can make it. False while
-/// the folder still holds a file: the row must not start over then, since a new part drops the identity the folder is
-/// named after and the finished file in it would never be found again.
-pub(super) fn recover_final_part(rec: &DlRecord) -> bool {
-    let Some((dir, identity)) = final_recovery_dir(rec) else { return true };
+/// before a transfer goes on: with the card out, the move back fails too and only the next try can make it. Until this
+/// answers `Settled` the row must not start over: a new part drops the identity the folder is named after, and the file in
+/// it would never be found again.
+pub(super) fn recover_final_part(rec: &DlRecord) -> CutFinish {
+    let Some((dir, identity)) = final_recovery_dir(rec) else { return CutFinish::Settled };
     match dir.symlink_metadata() {
         Ok(meta) if meta.is_dir() => {}
-        Ok(_) => return true,
+        Ok(_) => return CutFinish::Settled,
         // On a card that is out nothing can be seen, which says nothing about the folder.
-        Err(e) => return e.kind() == io::ErrorKind::NotFound && !card_is_out(Path::new(&rec.folder)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound && !card_is_out(Path::new(&rec.folder)) => return CutFinish::Settled,
+        Err(_) => return CutFinish::Refused,
     }
     let pinned = dir.join("part");
     let part = part_path(Path::new(&rec.folder), &rec.name);
     // Stopped before the part moved here: only the name was reserved, and an empty file would block the next finish.
     if publication::drop_empty(&pinned) || duplicates::absent(&pinned) {
         let _ = std::fs::remove_dir(dir);
-        return true;
+        return CutFinish::Settled;
     }
     // The drive can have another number since the identity was saved, and a memory card new inode numbers too. The folder is
     // named after this row and that identity, so the inode or the saved record is enough to know the part again.
@@ -36,16 +50,40 @@ pub(super) fn recover_final_part(rec: &DlRecord) -> bool {
         publication::identity(&file).is_ok_and(|now| now.1 == identity.1) || publication::matches_checkpoint(rec, &file)
     });
     if !ours {
-        return false;
+        return CutFinish::Unknown;
     }
     // Stopped on the way back: the part's own name is only reserved.
     publication::drop_empty(&part);
     // An occupied name leaves both files alone. A repeated restore can try again after it is freed.
-    let back = rename_no_replace(&pinned, &part).is_ok();
-    if back {
-        let _ = std::fs::remove_dir(dir);
+    match rename_no_replace(&pinned, &part) {
+        Ok(()) => {
+            let _ = std::fs::remove_dir(dir);
+            CutFinish::Settled
+        }
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => CutFinish::NameTaken,
+        Err(_) => CutFinish::Refused,
     }
-    back
+}
+
+/// Moves the file a cut-off finish left in its hidden folder to a free name beside it, where a file manager shows it.
+/// Nothing is written over. False when storage refuses.
+pub(super) fn set_aside_final_part(rec: &DlRecord) -> bool {
+    let Some((dir, _)) = final_recovery_dir(rec) else { return true };
+    let folder = Path::new(&rec.folder);
+    let taken = |n: &str| {
+        [final_path(folder, n), part_path(folder, n), sidecar_path(folder, n)].iter().any(|path| !duplicates::absent(path))
+    };
+    for _ in 0..5 {
+        match rename_no_replace(&dir.join("part"), &final_path(folder, &unique_name(&rec.name, taken))) {
+            Ok(()) => {
+                let _ = std::fs::remove_dir(dir);
+                return true;
+            }
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(_) => return false,
+        }
+    }
+    false
 }
 
 pub(super) fn final_recovery_dir(rec: &DlRecord) -> Option<(PathBuf, publication::Identity)> {
@@ -308,6 +346,20 @@ pub(super) fn delete_files(rec: &DlRecord, delete: bool, was_finished: bool) {
         return;
     }
     let folder = PathBuf::from(&rec.folder);
+    // Once the row is gone nothing leads to the folder of a finish that was cut off. Its file goes back to the part's name
+    // and is handled as any part below. One that can't go back is deleted only when it is this download's.
+    let cut = if was_finished { CutFinish::Settled } else { recover_final_part(rec) };
+    match (cut, final_recovery_dir(rec)) {
+        (CutFinish::NameTaken, Some((dir, _))) if delete => {
+            let _ = std::fs::remove_file(dir.join("part"));
+            let _ = std::fs::remove_dir(dir);
+        }
+        (CutFinish::NameTaken | CutFinish::Unknown, _) => {
+            set_aside_final_part(rec);
+        }
+        _ => {}
+    }
+    let theirs = matches!(cut, CutFinish::NameTaken | CutFinish::Unknown) && !publication::is_at_home(rec);
     let kept_part = !delete
         && !was_finished
         && (part_path(&folder, &rec.name).is_file()
@@ -321,7 +373,7 @@ pub(super) fn delete_files(rec: &DlRecord, delete: bool, was_finished: bool) {
     if delete {
         if was_finished {
             let _ = std::fs::remove_file(final_path(&folder, &rec.name));
-        } else {
+        } else if !theirs {
             let _ = std::fs::remove_file(part_path(&folder, &rec.name));
         }
     }

@@ -298,9 +298,9 @@ impl Downloads {
             if self.update(id, |r, _| card_is_out(Path::new(&r.folder))) == Some(true) {
                 return Err(EngineError::new(ErrorCode::StorageUnavailable, error_message(DlError::StorageUnavailable, None)));
             }
-            // A finish that was cut off left the whole file in a folder of its own: it goes on from there or waits.
-            if self.update(id, |r, _| files::recover_final_part(r)) == Some(false) {
-                return Err(EngineError::new(ErrorCode::Permission, error_message(DlError::Permission, None)));
+            // A finish that was cut off left the whole file in a folder of its own.
+            if let Err(ev) = self.settle_cut_finish(id) {
+                return Err(cut_finish_error(&ev));
             }
             // Before the room is asked for: a part that is gone holds nothing.
             self.update(id, |r, live| Self::restart_if_kept_files_gone(r, live));
@@ -360,6 +360,9 @@ impl Downloads {
             self.dispatch(id, Event::RetryMux);
             return Ok(Admitted::GO);
         }
+        // Before the link is checked again: a new address or ETag it finds would no longer match the saved record, which can
+        // be all that shows whose file a cut-off finish left behind. Where nothing is dropped the transfer tries this again.
+        let settled = self.settle_cut_finish(id);
         if matches!(e, DlError::FileChanged | DlError::ChangedWhileDownloading | DlError::ChecksumMismatch) {
             let reset = self.update_side(id, |rec, live| {
                 if !Self::may_start_over(rec) { return false; }
@@ -378,6 +381,7 @@ impl Downloads {
                 true
             });
             if reset != Some(true) {
+                settled.map_err(|ev| cut_finish_error(&ev))?;
                 return Err(EngineError::new(ErrorCode::InvalidState, "The saved download files changed"));
             }
         }
@@ -415,13 +419,15 @@ impl Downloads {
 
     /// Not while a finish that was cut off still holds the whole file, nor over files that may be something else's.
     fn may_start_over(rec: &DlRecord) -> bool {
-        files::recover_final_part(rec) && (Self::kept_resume_safe(rec) || Self::kept_files_gone(rec))
+        files::recover_final_part(rec) == CutFinish::Settled && (Self::kept_resume_safe(rec) || Self::kept_files_gone(rec))
     }
 
     /// A new file can reuse a row and filename, never its old checkpoints.
     pub(super) fn reset_partial(rec: &mut DlRecord) {
         // A finish that was cut off left the bytes in a folder that only the identity dropped below can name.
-        files::recover_final_part(rec);
+        if files::recover_final_part(rec) != CutFinish::Settled {
+            files::set_aside_final_part(rec);
+        }
         if rec.stream.is_some() {
             delete_partial(rec);
         } else if !rec.keep_pending && !rec.name.is_empty() {
@@ -848,6 +854,8 @@ impl Downloads {
             Some(t) => Event::UserStartOverBlocked(reason_for_tag(t)),
             None => Event::UserStartOver,
         };
+        // The step below drops the identity that leads to a cut-off finish.
+        self.settle_cut_finish(id).map_err(|ev| cut_finish_error(&ev))?;
         let mut moved_on = false;
         let in_place = link.is_none();
         let queued = link.is_some_and(|(bind, _)| bind.opts.paused);
@@ -1089,6 +1097,16 @@ impl Downloads {
         }
         self.save();
     }
+}
+
+/// What a tap says while storage keeps a cut-off finish where it is.
+fn cut_finish_error(ev: &Event) -> EngineError {
+    let (code, e) = if *ev == Event::StorageGone {
+        (ErrorCode::StorageUnavailable, DlError::StorageUnavailable)
+    } else {
+        (ErrorCode::Permission, DlError::Permission)
+    };
+    EngineError::new(code, error_message(e, None))
 }
 
 /// Start over on the link a download waiting for a new link already has (Retry, the app's Start over on Link expired).

@@ -108,6 +108,12 @@ pub(super) fn matches_checkpoint(r: &super::DlRecord, file: &File) -> bool {
     legacy_identity(r, file, false)
 }
 
+/// Whether the saved record describes the file at the part's own name. Its number is no proof here: the row's part was
+/// elsewhere, and storage gives a freed number to the next new file.
+pub(super) fn is_at_home(r: &super::DlRecord) -> bool {
+    read_regular(&super::part_path(Path::new(&r.folder), &r.name)).is_ok_and(|file| matches_checkpoint(r, &file))
+}
+
 /// Removes an empty file, which is all a reserved name holds. True when there was one and it is gone.
 pub(super) fn drop_empty(path: &Path) -> bool {
     path.symlink_metadata().is_ok_and(|m| m.is_file() && m.len() == 0) && std::fs::remove_file(path).is_ok()

@@ -3019,27 +3019,128 @@ async fn a_finish_the_card_cut_off_is_finished_and_not_downloaded_again() {
     }
 }
 
+// Storage doesn't let the finished file out of its folder yet. Nothing starts over meanwhile.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_finish_that_cannot_be_taken_up_yet_never_starts_over() {
+    use std::os::unix::fs::PermissionsExt;
     for kept in [false, true] {
         let (dir, port) = (tmp("finish-blocked"), serve().await);
         let d = build(&dir, &[]);
         let (slot, identity) = cut_off_in_its_finish(&d, &dir, port, kept, State::Error(DlError::Permission));
-        let part = part_path(&dir, "a.bin");
-        std::fs::write(&part, b"theirs").unwrap();
+        std::fs::set_permissions(&slot, std::fs::Permissions::from_mode(0o555)).unwrap();
         for _ in 0..2 {
             d.retry("dl_a").unwrap();
             let r = ended(&d).await;
             assert_eq!((r.state, r.part_identity), (State::Error(DlError::Permission), Some(identity)), "kept={kept}");
             assert_eq!(std::fs::read(slot.join("part")).unwrap().len(), LEN);
-            assert_eq!(std::fs::read(&part).unwrap(), b"theirs");
         }
-        std::fs::remove_file(&part).unwrap();
+        std::fs::set_permissions(&slot, std::fs::Permissions::from_mode(0o755)).unwrap();
         d.retry("dl_a").unwrap();
         let r = ended(&d).await;
-        assert_eq!(r.state, State::Finished, "kept={kept} {:?}", r.error);
+        assert_eq!((r.state, r.name.as_str()), (State::Finished, "a.bin"), "kept={kept} {:?}", r.error);
         assert_eq!(publication::identity(&File::open(dir.join(&r.name)).unwrap()).unwrap(), identity);
         let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+// Another file took the part's name meanwhile and may stay there for good. The finished file gets a free name.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cut_off_finish_whose_part_name_is_taken_finishes_under_a_free_name() {
+    for kept in [false, true] {
+        for state in [State::Error(DlError::Permission), State::Paused(PauseReason::User)] {
+            let what = format!("kept={kept} {state:?}");
+            let (dir, port) = (tmp("finish-taken"), serve().await);
+            let d = build(&dir, &[]);
+            let (slot, identity) = cut_off_in_its_finish(&d, &dir, port, kept, state);
+            let part = part_path(&dir, "a.bin");
+            std::fs::write(&part, b"theirs").unwrap();
+            if matches!(state, State::Error(_)) { d.retry("dl_a").unwrap(); } else { d.resume("dl_a").unwrap(); }
+            let r = ended(&d).await;
+            assert_eq!((r.state, r.name.as_str()), (State::Finished, "a (1).bin"), "{what} {:?}", r.error);
+            let file = File::open(dir.join(&r.name)).unwrap();
+            assert_eq!(publication::identity(&file).unwrap(), identity, "{what}: not downloaded again");
+            assert_eq!(std::fs::read(&part).unwrap(), b"theirs", "{what}");
+            assert!(!slot.exists() && !sidecar_path(&dir, "a.bin").exists(), "{what}");
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+}
+
+/// FAT and exFAT give a file another number when the card is put back.
+fn put_back_in(slot: &Path) -> publication::Identity {
+    let (pinned, copy) = (slot.join("part"), slot.join("copy"));
+    std::fs::copy(&pinned, &copy).unwrap();
+    std::fs::rename(&copy, &pinned).unwrap();
+    publication::identity(&File::open(&pinned).unwrap()).unwrap()
+}
+
+// The card gave the finished file another number, and nothing else says whose it is: a server without ranges leaves no
+// record, and a link that was checked again can have another address or ETag than the record. The file stays, where the
+// person can see it, and the download still comes to an end.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cut_off_finish_nobody_can_recognise_is_shown_and_downloaded_again() {
+    for kept in [false, true] {
+        for why in ["no ranges", "new address", "new ETag"] {
+            for state in [State::Error(DlError::Permission), State::Error(DlError::FileChanged), State::Paused(PauseReason::User)] {
+                let what = format!("kept={kept} {why} {state:?}");
+                let (dir, port) = (tmp("finish-unknown"), serve().await);
+                let d = build(&dir, &[]);
+                let (slot, _) = cut_off_in_its_finish(&d, &dir, port, kept, state);
+                let now = put_back_in(&slot);
+                d.update("dl_a", |r, _| match why {
+                    "no ranges" => { r.url = format!("http://127.0.0.1:{port}/stuck.bin"); r.resumable = false; }
+                    "new address" => { r.url = format!("http://127.0.0.1:{port}/moved.bin"); }
+                    _ => r.validator = Some("\"v2\"".into()),
+                });
+                if why == "no ranges" { std::fs::remove_file(sidecar_path(&dir, "a.bin")).unwrap(); }
+                if matches!(state, State::Error(_)) { d.retry("dl_a").unwrap(); } else { d.resume("dl_a").unwrap(); }
+                let mut r = ended(&d).await;
+                // The ETag the row had is not the server's: that is a changed file, with its own Start over.
+                if r.state == State::Error(DlError::FileChanged) {
+                    d.retry("dl_a").unwrap();
+                    r = ended(&d).await;
+                }
+                assert_eq!(r.state, State::Finished, "{what} {:?}", r.error);
+                assert!(std::fs::read(dir.join(&r.name)).unwrap() == vec![7; LEN], "{what}");
+                assert!(!slot.exists(), "{what}");
+                let left = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap())
+                    .find(|e| File::open(e.path()).and_then(|f| publication::identity(&f)).ok() == Some(now))
+                    .unwrap_or_else(|| panic!("{what}: the file is gone"));
+                let name = left.file_name().into_string().unwrap();
+                assert!(name.starts_with('a') && name.ends_with(".bin") && name != r.name, "{what}: {name}");
+                assert_eq!(std::fs::metadata(left.path()).unwrap().len(), LEN as u64, "{what}");
+                let _ = std::fs::remove_dir_all(dir);
+            }
+        }
+    }
+}
+
+// Remove is the last moment anything leads to the hidden folder.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_removed_download_leaves_nothing_in_a_hidden_folder() {
+    for known in [true, false] {
+        for taken in [false, true] {
+            for delete in [false, true] {
+                let what = format!("known={known} taken={taken} delete={delete}");
+                let dir = tmp("finish-removed");
+                let d = build(&dir, &["wifi_only"]);
+                let (slot, _) = cut_off_in_its_finish(&d, &dir, 1234, false, State::Error(DlError::Permission));
+                let part = part_path(&dir, "a.bin");
+                if !known {
+                    put_back_in(&slot);
+                    std::fs::remove_file(sidecar_path(&dir, "a.bin")).unwrap();
+                }
+                if taken { std::fs::write(&part, b"theirs").unwrap(); }
+                d.remove("dl_a", delete).unwrap();
+                assert!(!slot.exists(), "{what}");
+                let whole = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap())
+                    .filter(|e| e.metadata().unwrap().len() == LEN as u64 && e.file_name().to_string_lossy().starts_with('a'))
+                    .count();
+                assert_eq!(whole, usize::from(!known || !delete), "{what}: deleted only when it is provably this download's");
+                if taken { assert_eq!(std::fs::read(&part).unwrap(), b"theirs", "{what}"); }
+                let _ = std::fs::remove_dir_all(dir);
+            }
+        }
     }
 }
 

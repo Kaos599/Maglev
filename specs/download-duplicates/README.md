@@ -226,11 +226,24 @@ the recorded row, directory and file identities must agree before the engine
 can restore a missing part or accept its migrated copy. FinalRecovery covers
 a stop during the rename-only handoff. The engine restores the captured part
 to an empty name before loading progress. A card that drops out during the handoff (CardOut)
-leaves the whole file captured with Maglev still running, so TryAgain restores it the same way:
-`take_back_final_part` before a transfer goes on, and `resume` and `retry_as` before they decide
-that a part is gone. While the folder still holds the file, no row starts over
-(`restart_if_kept_files_gone`). The folder is named after the part's saved identity, which a new
-part replaces: FinalRecoveryStartOver downloads everything again and breaks NeverTwice.
-TryAgainFinishes assumes that the card comes back and the part's name is free in the end. For a stream without a recorded
-identity it rechecks the opened part before a direct exclusive rename. A
+leaves the whole file captured with Maglev still running, so TryAgain settles it the same way
+(`settle_cut_finish`): in `resume`, in `retry_as` before the link is checked again, and before a
+transfer goes on. A file it recognises goes back to the part's name, or to a free name when another file
+has that one, and is finished without a second download. The folder is named after the part's saved
+identity, which a new part replaces, so no row starts over while the folder is in use:
+FinalRecoveryStartOver downloads everything again and breaks NeverTwice.
+
+A card that is put back can give the file another inode, and a server without ranges leaves no record.
+`known` turns false then: nothing shows whose file it is. It is never deleted or written over. It
+moves to a visible free name (`set_aside_final_part`), and the download starts again under another one.
+Leaving it where it is, FinalRecoveryStuck, makes every Try again fail and breaks TryAgainEnds. Remove
+deletes only a file it recognises and shows any other; forgetting the folder, FinalRecoveryHidden,
+breaks NothingHidden. All of this assumes that storage answers: with the card out nothing moves,
+and Remove can't reach the folder.
+
+TryAgain is one step in the model and several in the code. `resume` takes the list's lock once to settle
+the finish, once to start over if the files are gone, and once for the safety check. A file can change
+between them. Each looks at the disk again, and the transfer repeats all three before it opens a part.
+
+For a stream without a recorded identity it rechecks the opened part before a direct exclusive rename. A
 substitution between that check and rename remains possible on that path.

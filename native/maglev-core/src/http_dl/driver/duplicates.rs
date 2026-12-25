@@ -168,6 +168,12 @@ impl Downloads {
         Ok(Some(sc))
     }
 
+    /// The saved record, when it is this row's.
+    pub(super) fn own_record(r: &DlRecord) -> Option<Sidecar> {
+        if r.keep_started { return Self::owned_checkpoint(r).ok().flatten(); }
+        publication::has_record(r).then(|| Sidecar::load(&sidecar_path(Path::new(&r.folder), &r.name))).flatten()
+    }
+
     /// A verified link refresh may recreate missing metadata from the overlap proof.
     pub(super) fn sidecar_matches(r: &DlRecord) -> bool {
         match Self::owned_checkpoint(r) {
@@ -193,7 +199,7 @@ impl Downloads {
 
     /// Starts such a download over. True when it did.
     pub(super) fn restart_if_kept_files_gone(r: &mut DlRecord, live: &mut Live) -> bool {
-        if !Self::kept_files_gone(r) || !files::recover_final_part(r) || !Self::kept_files_gone(r) { return false; }
+        if !Self::kept_files_gone(r) || files::recover_final_part(r) != CutFinish::Settled || !Self::kept_files_gone(r) { return false; }
         live.sidecar_changed();
         live.acct = Some(0);
         Self::reset_partial(r);

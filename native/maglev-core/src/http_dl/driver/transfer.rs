@@ -241,19 +241,68 @@ impl Downloads {
         true
     }
 
-    /// The part of a finish that was cut off goes back to its name before anything looks for it there. An error, with
-    /// everything left as it is, while it can't.
-    fn take_back_final_part(&self, id: &str) -> Result<(), Event> {
-        self.update(id, |r, _| {
-            if files::recover_final_part(r) {
-                Ok(())
-            } else if card_is_out(Path::new(&r.folder)) {
-                Err(Event::StorageGone)
-            } else {
-                Err(Event::Eacces)
+    /// Settles a finish that was cut off, before anything looks for the part at its own name. A part that is this
+    /// download's goes back there, or to a free name when another file has taken it. A file that nothing shows to be this
+    /// download's stays, under a name the person can see, and the download starts again beside it. An error, with
+    /// everything left as it is, only while storage refuses.
+    pub(super) fn settle_cut_finish(&self, id: &str) -> Result<(), Event> {
+        for _ in 0..5 {
+            let look = self.update(id, |r, _| {
+                let found = files::recover_final_part(r);
+                let refused = found == CutFinish::Refused || (found == CutFinish::Unknown && !files::set_aside_final_part(r));
+                // With the part still at its own name too, the download goes on in that.
+                let restart = found == CutFinish::Unknown && !refused && !publication::is_at_home(r);
+                if restart {
+                    r.part_identity = None;
+                    r.part_created = false;
+                    r.part_migrated = false;
+                }
+                (r.clone(), found, refused, restart)
+            });
+            let Some((row, found, refused, restart)) = look else { return Ok(()) };
+            if refused {
+                return Err(if card_is_out(Path::new(&row.folder)) { Event::StorageGone } else { Event::Eacces });
             }
-        })
-        .unwrap_or(Ok(()))
+            if restart {
+                let record = Self::own_record(&row);
+                self.reserve_unidentified_restart(id, &row.name)?;
+                // It describes nothing that is left, and no row leads to it.
+                if record.is_some() {
+                    let _ = std::fs::remove_file(sidecar_path(Path::new(&row.folder), &row.name));
+                }
+                return Ok(());
+            }
+            if found != CutFinish::NameTaken {
+                return Ok(());
+            }
+            self.rename_cut_finish(id, &row)?;
+        }
+        Err(Event::Eacces)
+    }
+
+    /// Gives the row a free name, so its finished part can leave the folder it is in while another file has its own name.
+    /// The saved record is copied to the new name first and the old one goes last: a stop in between leaves the row, under
+    /// either name, with its record.
+    fn rename_cut_finish(&self, id: &str, old: &DlRecord) -> Result<(), Event> {
+        let folder = Path::new(&old.folder);
+        let record = Self::own_record(old);
+        {
+            let mut inner = self.inner.lock();
+            let name = self.keep_name(&inner, folder, &old.name, Some(id)).filter(|name| *name != old.name).ok_or(Event::Eacces)?;
+            let Some(r) = inner.records.get_mut(id).filter(|r| r.name == old.name) else { return Err(Event::Eacces) };
+            if let Some(mut sc) = record.clone() {
+                sc.name = name.clone();
+                sc.save(&sidecar_path(folder, &name)).map_err(|e| io_event(&e, 0))?;
+            }
+            r.name = name;
+        }
+        if !self.save() {
+            return Err(Event::StorageGone);
+        }
+        if record.is_some() {
+            let _ = std::fs::remove_file(sidecar_path(folder, &old.name));
+        }
+        Ok(())
     }
 
     /// The transfer task of one download: prepare the part file, then request, judge, write, retry.
@@ -349,7 +398,7 @@ impl Downloads {
                     DirectRead::Stop => return,
                 }
             }
-            if let Err(ev) = tokio::task::block_in_place(|| self.take_back_final_part(&id)) {
+            if let Err(ev) = tokio::task::block_in_place(|| self.settle_cut_finish(&id)) {
                 self.dispatch(&id, ev);
                 return;
             }
