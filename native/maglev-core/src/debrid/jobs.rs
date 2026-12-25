@@ -64,6 +64,8 @@ pub trait Host: Send + Sync {
         &'a self, download_id: &'a str, url: &'a str, current: &'a (dyn Fn() -> bool + Sync),
     ) -> BoxFut<'a, Result<(), EngineError>>;
     fn child_state(&self, download_id: &str) -> ChildState;
+    /// True while Wi-Fi only or VPN only holds the downloads, so a waiting child can't take a fresh link.
+    fn network_blocked(&self) -> bool;
     /// Run a child that stopped on a network or stall error again, on the same link.
     fn retry_child(&self, download_id: &str);
     /// A child that ended on a bad status waits for a fresh link, bytes kept. False when it cannot (not in that state).
@@ -158,6 +160,10 @@ const STALL_MS: i64 = 48 * 3600 * 1000;
 /// How long a create with no answer gets before its torrent is looked up by hash. The service may still be making the
 /// copy, and a lookup that comes too early reads "not there" and leads to a second add.
 const LOST_ADD_WAIT_MS: i64 = 60_000;
+/// How long a child that waits for a link is left alone after a refresh, or one more try of the same link.
+const LINK_WAIT_MS: i64 = 600_000;
+/// The same after a link that could not be used because of this phone's own network.
+const LOCAL_LINK_WAIT_MS: i64 = 60_000;
 /// The error a Real-Debrid copy the user added waits with: its files are theirs to pick on the service.
 const CHOOSE_ON_SERVICE: &str = "DEBRID_CHOOSE_ON_SERVICE";
 
@@ -1251,7 +1257,7 @@ impl DebridJobs {
     // ---- the poller --------------------------------------------------------------------------------------------
 
     /// One round: advance every job one step. Network rules (Wi-Fi only, VPN only) hold the file downloads, not these
-    /// small service calls. The services run side by side, so one that hangs does not hold up the others.
+    /// small service calls, except the call for a fresh link a held file could not use. The services run side by side, so one that hangs does not hold up the others.
     pub async fn tick(&self, now_ms: i64) {
         let _ = self.first_tick_ms.compare_exchange(0, now_ms, Ordering::SeqCst, Ordering::SeqCst);
         let [t, a, r, o, p]: [Vec<String>; 5] = {
@@ -1941,6 +1947,10 @@ impl DebridJobs {
         if !distinct_paths(&job) || (job.service == Service::Premiumize && duplicate_keys(&job)) {
             return self.on_error(&job.id, DebridError::unreadable(job.service, None), now, Some(&tok));
         }
+        // A link asked for now could not be used, and the service would be asked again at every tick.
+        if self.host.network_blocked() && job.children.iter().any(|c| self.host.child_state(&c.download_id) == ChildState::NeedsLink) {
+            return;
+        }
         if job.needs_choice() || !self.can_use_copy(&job, &tok, now).await {
             return;
         }
@@ -1951,7 +1961,7 @@ impl DebridJobs {
                 Some(ChildState::Running) | Some(ChildState::Finished) => continue,
                 Some(ChildState::NeedsLink) => {
                     let did = child.map(|c| c.download_id.clone()).unwrap_or_default();
-                    if self.last_refresh.lock().get(&did).map(|t| now - *t < 600_000).unwrap_or(false) {
+                    if self.last_refresh.lock().get(&did).map(|t| now - *t < LINK_WAIT_MS).unwrap_or(false) {
                         continue;
                     }
                     self.get_link(&job, f, Some(did), &tok, &copy_id, now).await;
@@ -1960,7 +1970,7 @@ impl DebridJobs {
                 // A network or stall error: the same link gets one more try, no more than every ten minutes.
                 Some(ChildState::Retryable) => {
                     let did = child.map(|c| c.download_id.clone()).unwrap_or_default();
-                    if self.last_refresh.lock().get(&did).map(|t| now - *t < 600_000).unwrap_or(false) {
+                    if self.last_refresh.lock().get(&did).map(|t| now - *t < LINK_WAIT_MS).unwrap_or(false) {
                         continue;
                     }
                     // The job was read before this step began; a cancel or disconnect may have landed since.
@@ -2021,7 +2031,8 @@ impl DebridJobs {
                 }
             }
         }
-        self.apply_current(&job.id, &tok, Event::LinkGot);
+        // A child inside its wait still has no link, so the job stays where it is.
+        self.finish_links(&job.id, &tok);
     }
 
     /// After one link was got: when every chosen file now runs or is finished, the job moves on at once.
@@ -2161,7 +2172,7 @@ impl DebridJobs {
                         // Local blocks and transport errors do not count as server refusals.
                         Err(e) if matches!(e.code, ErrorCode::Blocked | ErrorCode::Network)
                             || (e.http_status.is_none() && !matches!(e.code, ErrorCode::AuthRequired | ErrorCode::LinkRefused)) => {
-                            self.last_refresh.lock().remove(&did);
+                            self.last_refresh.lock().insert(did, now - LINK_WAIT_MS + LOCAL_LINK_WAIT_MS);
                             return;
                         }
                         Err(_) => Self::record_refusal(j, pol),
@@ -2589,6 +2600,8 @@ mod tests {
         expired: Mutex<Vec<String>>,
         orphans: Mutex<Vec<(String, String, String)>>,
         refresh_error: Mutex<Option<ErrorCode>>,
+        /// Wi-Fi only or VPN only holds the downloads.
+        blocked: AtomicBool,
         on_refresh_reply: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
         start_error: Mutex<Option<ErrorCode>>,
         /// Job ids of downloads, as the downloads list holds them: `release_children` clears the ones it rejects.
@@ -2653,6 +2666,9 @@ mod tests {
                     None => Ok(()),
                 }
             })
+        }
+        fn network_blocked(&self) -> bool {
+            self.blocked.load(Ordering::SeqCst)
         }
         fn child_state(&self, id: &str) -> ChildState {
             let before = self.children.lock().get(id).copied().unwrap_or(ChildState::Gone);
@@ -7094,6 +7110,55 @@ mod tests {
         }
         ticks(&r, 3).await;
         assert_eq!(only_job(&r).phase, Phase::Failed);
+    }
+
+    // Wi-Fi only on mobile data: a file that waits for a link leaves the service alone, and takes one once Wi-Fi is back.
+    #[tokio::test]
+    async fn a_held_file_asks_for_no_link_until_the_rule_lifts() {
+        let (r, _) = torbox_job_waiting_for_a_fresh_link("held-link");
+        r.host.blocked.store(true, Ordering::SeqCst);
+        for i in 0..5 {
+            r.jobs.tick(2_000_000 + i * 5_000).await;
+        }
+        assert!(r.net.log.lock().is_empty(), "{:?}", r.net.log.lock());
+        assert_eq!(only_job(&r).phase, Phase::Ready);
+        r.host.blocked.store(false, Ordering::SeqCst);
+        r.jobs.tick(2_030_000).await;
+        assert_eq!(r.host.refreshed.lock().as_slice(), ["dl_9"]);
+        assert_eq!(only_job(&r).phase, Phase::Downloading);
+    }
+
+    // Premiumize checks the account before each link. A held file skips that call too.
+    #[tokio::test]
+    async fn premiumize_a_held_file_asks_for_nothing() {
+        let r = pm_owned("pm-held-link", Phase::Ready).await;
+        r.jobs.with(&only_job(&r).id, |j, _| {
+            j.files = vec![file("x")];
+            j.children.push(Child { file_key: "x".into(), download_id: "dl_1".into() });
+        });
+        r.host.children.lock().insert("dl_1".into(), ChildState::NeedsLink);
+        r.host.blocked.store(true, Ordering::SeqCst);
+        let before = r.net.log.lock().len();
+        r.jobs.tick(3_100_000).await;
+        assert_eq!(r.net.log.lock().len(), before, "{:?}", r.net.log.lock());
+    }
+
+    // The rule came back between the link and its use, or the file server can't be reached: one link a minute.
+    #[tokio::test]
+    async fn a_link_that_cannot_be_used_is_not_asked_for_again_at_once() {
+        for code in [ErrorCode::Blocked, ErrorCode::Network] {
+            let (r, _) = torbox_job_waiting_for_a_fresh_link("unused-link");
+            r.net.on("torbox.requestdl", TB_LINK);
+            *r.host.refresh_error.lock() = Some(code);
+            for i in 0..12 {
+                r.jobs.tick(2_000_000 + i * 5_000).await;
+                assert_eq!(only_job(&r).phase, Phase::Ready);
+            }
+            assert_eq!(r.net.count("torbox.requestdl"), 1);
+            r.jobs.tick(2_061_000).await;
+            assert_eq!(r.net.count("torbox.requestdl"), 2);
+            assert_eq!(only_job(&r).link_refusals, 0);
+        }
     }
 
     #[tokio::test]
