@@ -67,6 +67,8 @@ enum Asks {
     BusyAfter,
     /// 401 for "Media" only past the first byte. It takes [`GOOD`] once and asks again after that.
     TakesOnce,
+    /// The same, but it takes [`GOOD`] every time.
+    TakesLater,
 }
 
 /// One file behind a Basic sign-in for "Media". Logs the `Authorization` of each request, and takes `wait` to check one.
@@ -138,7 +140,8 @@ async fn changing_site(wait: Duration) -> (u16, Seen, Arc<Mutex<Asks>>) {
                     Asks::MarkedCheck => Some("401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"Media\"\r\nContent-Type: text/html".to_string()),
                     Asks::ClosedCheck => Some("403 Forbidden\r\ncf-mitigated: challenge".to_string()),
                     Asks::TakesOnce if !span.is_some_and(|(_, b)| b > 0) || (auth.as_deref() == Some(GOOD) && signed == 1) => None,
-                    Asks::TakesOnce => Some("401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"Media\"".to_string()),
+                    Asks::TakesLater if !span.is_some_and(|(_, b)| b > 0) || auth.as_deref() == Some(GOOD) => None,
+                    Asks::TakesOnce | Asks::TakesLater => Some("401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"Media\"".to_string()),
                     Asks::Busy | Asks::BusyAfter => Some("503 Service Unavailable\r\nRetry-After: 60".to_string()),
                 };
                 let later = SLICE_SAYS.iter().find(|(mark, _)| line.contains(mark) && span.is_some_and(|(_, b)| b > 0));
@@ -1186,6 +1189,16 @@ async fn a_password_that_the_site_took_for_one_slice_is_not_called_refused_at_th
     assert!(!holds_one(&d, &id));
     // A wrong one that is asked for only then is still told as refused.
     assert_eq!(answer(&d, &id, port, "wrong").await.unwrap_err().code, ErrorCode::AuthRequired);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_password_that_the_site_takes_only_for_a_slice_is_told_as_taken() {
+    let dir = tmpdir("takes-later");
+    let (port, asks, d, id) = given_a_bare_link(&dir, "ts=1700000000&token=Two").await;
+    *asks.lock() = Asks::TakesLater;
+    assert_eq!(answer(&d, &id, port, PASSWORD).await.unwrap(), json!({ "private": false, "taken": true }));
+    wait_for(&d, &id, State::Paused(PauseReason::User)).await;
     let _ = std::fs::remove_dir_all(&dir);
 }
 

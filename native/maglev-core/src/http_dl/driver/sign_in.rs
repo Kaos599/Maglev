@@ -215,7 +215,8 @@ impl Downloads {
         self.hold_after_link(id, held);
         drop(_start);
         self.pump();
-        Ok(SignedIn { private, taken: proof == Proof::Works })
+        // A site can ask only past the first byte, so the first request alone doesn't say that it took the password.
+        Ok(SignedIn { private, taken: sign_in.has_worked() })
     }
 
     /// The site put a check that a person is there in front of its sign-in. The download waits on with its bytes, but now for
