@@ -7703,6 +7703,10 @@ class ListServer:
     def url(self, host=LIST_HOST, name='lane.txt'):
         return 'https://%s:%d/%s' % (host, self.port, name)
 
+    def shown(self, host):
+        """What Filter lists calls an added list: the host of its address, with the port."""
+        return '%s:%d' % (host, self.port)
+
 
 def custom_id(url):
     """The id Maglev gives an added address (customListId in utils/filters/catalog.ts)."""
@@ -7763,7 +7767,7 @@ def own_list(run):
                 raise Skipped('this image did not take the authority of the test: %s' % lists.refused[-1])
             raise
         run.check(True, 'an added list is downloaded and in use')
-        p.scroll_to(re.compile('^%s$' % re.escape(LIST_HOST)), PKG)
+        p.scroll_to(re.compile('^%s$' % re.escape(lists.shown(LIST_HOST))), PKG)
         picture(run, 'ac-list-on', 'Filter lists with an added list that is on')
         run.check(through() == {AD_TWO}, 'its rule blocks at the next page, and nothing else is blocked')
         updates(run, lists, through)
@@ -7800,7 +7804,7 @@ def missing_list(run, lists):
     p.wait(lambda: ('/nothing.txt', 404) in lists.asked, 60, 'request for the list that is not there')
     p.scroll_to(re.compile("^Couldn't download this list"), PKG)
     picture(run, 'ac-list-failed', "Filter lists with a list that couldn't be downloaded")
-    run.check(not the_switch(p, GONE_HOST).checked, 'a new list that is not there goes back off and says why')
+    run.check(not the_switch(p, lists.shown(GONE_HOST)).checked, 'a new list that is not there goes back off and says why')
     state = filter_state(p)
     run.check(custom_id(url) not in state['on'] and custom_id(lists.url()) in state['engine'], 'the lists in use stay as they were', state)
 
