@@ -3,7 +3,7 @@
 
 use std::sync::mpsc::{channel, Receiver, Sender};
 
-use super::tests::{gap_download, temp_files};
+use super::tests::{gap_download, stop_saved, temp_files};
 use super::*;
 
 const LONG: Duration = Duration::from_secs(5);
@@ -158,19 +158,72 @@ fn a_part_file_that_cannot_be_synced_leaves_the_older_position() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// The write of a running transfer. A device file takes no sync, so it stands for a card that fails one.
+/// A device file takes no sync, so it stands for a card that fails one.
+fn failing_card() -> File {
+    let bad = File::open("/dev/null").unwrap();
+    assert!(bad.sync_data().is_err() && bad.sync_all().is_err(), "this system syncs a device file");
+    bad
+}
+
+/// The file was not finished: it still has its part name, and its record claims what it did before.
+fn assert_unfinished(dir: &Path) {
+    assert!(part_path(dir, "a.bin").exists() && !final_path(dir, "a.bin").exists(), "the file got its final name");
+    assert_eq!(saved(dir), Some(100));
+}
+
+// The write of a running transfer. Android reports a failed sync once and drops the bytes it was for, so the next sync,
+// which reports nothing, proves nothing: neither the next write nor a pause may save the position. The transfer that
+// starts next goes back to the older record, and from then on a sync counts again.
 #[test]
-fn a_periodic_write_that_cannot_sync_leaves_the_older_position() {
+fn after_a_failed_sync_no_position_is_saved_until_the_transfer_goes_back_to_the_record() {
     let (_rt, dir, d) = stopped_download("flush_unsynced", false);
     let path = sidecar_path(&dir, "a.bin");
     let mut side = Sidecar::load(&path).unwrap();
-    let bad = File::open("/dev/null").unwrap();
-    assert!(bad.sync_data().is_err(), "this system syncs a device file");
-    d.flush_side("dl_a", &mut side, &path, &bad, 600, true);
+    d.flush_side("dl_a", &mut side, &path, &failing_card(), 600, true);
     assert_eq!(saved(&dir), Some(100));
     let good = OpenOptions::new().write(true).open(part_path(&dir, "a.bin")).unwrap();
     d.flush_side("dl_a", &mut side, &path, &good, 600, true);
-    assert_eq!(saved(&dir), Some(600));
+    assert_eq!(saved(&dir), Some(100), "the next write believed a sync that came after a failed one");
+    d.pause("dl_a").unwrap();
+    stop_saved(&d, "dl_a");
+    assert_eq!(saved(&dir), Some(100), "the pause believed a sync that came after a failed one");
+    d.dispatch("dl_a", Event::UserResume);
+    d.dispatch("dl_a", Event::SlotFree { gov_allows: true });
+    let t0 = Instant::now();
+    while d.snapshots()[0]["downloaded"] != 100 {
+        assert!(t0.elapsed() < LONG, "the transfer never went back to the record");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // The transfer steps the download while it asks for the link, which drops a write that was on its way.
+    while saved(&dir) != Some(300) {
+        assert!(t0.elapsed() < LONG * 2, "a sync still doesn't count: {:?}", saved(&dir));
+        d.flush_side("dl_a", &mut side, &path, &good, 300, true);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// The last sync fails: the file may not be on storage to its last byte, so it is not finished and the older record stays.
+#[test]
+fn a_file_whose_last_sync_fails_is_not_finished() {
+    let (_rt, dir, d) = stopped_download("finish_unsynced", false);
+    d.update("dl_a", |rec, _| rec.held = 1000);
+    d.finish("dl_a", &failing_card());
+    assert_eq!(d.state_of("dl_a"), Some(State::Error(DlError::StorageUnavailable)));
+    assert_unfinished(&dir);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// The last look at a link with no ETag syncs the file before it asks the server. A failure there is the only report of
+// it: the finish's own sync would report nothing.
+#[test]
+fn a_failed_sync_before_the_last_look_is_not_dropped() {
+    let (rt, dir, d) = stopped_download("look_unsynced", false);
+    d.update("dl_a", |rec, _| (rec.held, rec.validator) = (1000, None));
+    let (client, bad) = (d.client_for_id("dl_a").unwrap(), failing_card());
+    let looked = rt.block_on(async { tokio::time::timeout(LONG, d.finish_checked("dl_a", &client, &bad, true)).await });
+    assert!(looked.is_ok(), "it went on to ask the server");
+    assert_eq!(d.state_of("dl_a"), Some(State::Error(DlError::StorageUnavailable)));
+    assert_unfinished(&dir);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
