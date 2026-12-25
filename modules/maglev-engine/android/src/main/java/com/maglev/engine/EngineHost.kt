@@ -1566,13 +1566,15 @@ object EngineHost {
         }
         val published by lazy { c?.let { StorageManager.publishedPaths(it) }.orEmpty() }
         fun targetPath(tree: String?) = tree?.let { SafStorageManager.treeToPosixPath(android.net.Uri.parse(it)) }
+        // Read once for all rows: a big debrid job would otherwise go through the whole list again for each of its files.
+        val priorRoots by lazy { c?.let { priorBatchRoots(it, downloads) }.orEmpty() }
         val out = LinkedHashMap(res)
         if (res["downloads"] != null) {
             out["downloads"] = downloads.map { d ->
                 val id = d["id"] as? String
                 val progress = id?.let { copyProgress[DL_PREFIX + it] }
                 val stagingTree = progress?.tree ?: if (c != null && id != null) (d["folder"] as? String)?.takeIf { staged(it) }?.let {
-                    stagedDownloadTree(c, d, id, it, downloads)
+                    stagedDownloadTree(c, d, id, it, downloads) { batch -> priorRoots[batch] }
                 } else null
                 val missing = d["state"] == "finished" && id != null && missingDownloads.contains(id)
                 val fallback = hasFb && id != null && c != null && StorageManager.hasSortFallback(c, DL_PREFIX + id)
@@ -6304,13 +6306,14 @@ object EngineHost {
      */
     private fun stagedDownloadTree(
         c: Context, d: Map<String, Any?>, id: String, folder: String, downloads: List<Map<String, Any?>> = listOf(d),
+        prior: (String) -> Pair<String, String>? = { batch -> priorBatchRoots(c, downloads.filter { debridBatchId(it) == batch })[batch] },
     ): String? {
         val key = DL_PREFIX + id
         val batch = debridBatchId(d)
         if (d["delivery_tree"] == null && batch != null) {
             StorageManager.publishedTree(c, key, folder)?.let { return it }
             val saved = StorageManager.batchBinding(c, batch)
-            val previous = if (saved == null) priorBatchRoots(c, downloads.filter { debridBatchId(it) == batch })[batch] else null
+            val previous = if (saved == null) prior(batch) else null
             val fallback = DebridDestination.tree(saved, StorageManager.customUri(c), previous?.first)
             return StorageManager.debridTree(c, folder, fallback)?.takeIf { it.isNotEmpty() }
         }

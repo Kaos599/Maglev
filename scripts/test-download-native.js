@@ -145,7 +145,8 @@ check('staged links preserve receipts and one-off picks, and never fall back fro
   publication.includes('stagedDownloadTree(c, d, id, it, downloads)') &&
   downloadCopies.includes('stagedDownloadTree(c, d, id, folder, downloads) ?: continue'));
 check('a debrid file goes to the folder its job was given, or beside the files its job already saved',
-  /if \(d\["delivery_tree"\] == null && batch != null\) \{\s+StorageManager\.publishedTree\(c, key, folder\)\?\.let \{ return it \}\s+val saved = StorageManager\.batchBinding\(c, batch\)\s+val previous = if \(saved == null\) priorBatchRoots\([^\n]+\)\[batch\] else null\s+val fallback = DebridDestination\.tree\(saved, StorageManager\.customUri\(c\), previous\?\.first\)\s+return StorageManager\.debridTree\(c, folder, fallback\)/.test(downloadTree) &&
+  /if \(d\["delivery_tree"\] == null && batch != null\) \{\s+StorageManager\.publishedTree\(c, key, folder\)\?\.let \{ return it \}\s+val saved = StorageManager\.batchBinding\(c, batch\)\s+val previous = if \(saved == null\) prior\(batch\) else null\s+val fallback = DebridDestination\.tree\(saved, StorageManager\.customUri\(c\), previous\?\.first\)\s+return StorageManager\.debridTree\(c, folder, fallback\)/.test(downloadTree) &&
+  /prior: [^\n]+ = \{ batch -> priorBatchRoots\([^\n]+\)\[batch\] \}/.test(downloadTree) && /val priorRoots by lazy \{ c\?\.let \{ priorBatchRoots\(it, downloads\) \}/.test(host) &&
   downloadTree.indexOf('batch != null') < downloadTree.indexOf('StorageManager.deliveryTree('));
 const openDownload = host.split('fun openDownloadFolder(')[1]?.split('\n    }')[0] ?? '';
 const debridFolder = host.split('private fun debridFolder(')[1]?.split('\n    }')[0] ?? '';
