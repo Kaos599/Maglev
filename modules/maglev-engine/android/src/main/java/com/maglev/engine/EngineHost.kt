@@ -76,6 +76,7 @@ import com.maglev.engine.storage.StreamMuxer
 import com.maglev.engine.util.Json
 import com.maglev.engine.util.OwnNetwork
 import com.maglev.engine.util.TorrentFetcher
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExecutorCoroutineDispatcher
@@ -200,9 +201,22 @@ object EngineHost {
     private val pollExecutor = Executors.newSingleThreadExecutor { Thread(it, "maglev-poll") }
     private val pollDispatcher: ExecutorCoroutineDispatcher = pollExecutor.asCoroutineDispatcher()
 
-    val scope = CoroutineScope(SupervisorJob() + control)
-    private val pollScope = CoroutineScope(SupervisorJob() + pollDispatcher)
-    val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    /**
+     * A folder can close between a check and the call, on any of these threads. A failed file call that nobody caught is
+     * written down and ends only its own work. Anything else is a bug and still shows as one.
+     */
+    private val fileFailures = CoroutineExceptionHandler { _, e ->
+        if (com.maglev.engine.storage.AllFilesAccess.isFileFailure(e)) {
+            Log.w(TAG, "a file call failed: ${e.javaClass.simpleName}", e)
+        } else {
+            val thread = Thread.currentThread()
+            thread.uncaughtExceptionHandler?.uncaughtException(thread, e)
+        }
+    }
+
+    val scope = CoroutineScope(SupervisorJob() + control + fileFailures)
+    private val pollScope = CoroutineScope(SupervisorJob() + pollDispatcher + fileFailures)
+    val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + fileFailures)
 
     @Volatile private var initialized = false
     /**

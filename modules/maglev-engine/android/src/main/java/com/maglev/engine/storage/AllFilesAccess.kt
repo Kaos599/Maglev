@@ -66,6 +66,10 @@ object AllFilesAccess {
 
     internal fun isRefusal(errno: Int): Boolean = errno == EPERM || errno == EACCES
 
+    /** A file call that failed, by path or through a folder's app. */
+    internal fun isFileFailure(e: Throwable): Boolean = generateSequence(e) { it.cause }.take(5)
+        .any { it is SecurityException || it is java.io.IOException || it is ErrnoException }
+
     private const val EPERM = 1
     private const val EACCES = 13
 
