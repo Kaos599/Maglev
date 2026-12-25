@@ -13,7 +13,7 @@ EXTENDS Naturals
 CONSTANTS
   Sheets,  \* the downloads added from an app sheet; the others come from the share card or a background add
   DESIGN   \* "today"; "ignoresLinks" (the check leaves out what other downloads need); "oneLock" (not built: the
-           \* engine checks again as it adds, both numbers read in that one step)
+           \* engine checks again under its lock, both numbers read in that one step)
 
 Items == {"a", "b"}
 Total == 6       \* free space at the start, in units
