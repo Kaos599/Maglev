@@ -958,8 +958,8 @@ async function main() {
   check('video card: a height the phone can\'t play is not a chip while another plays, and the card says when one was skipped',
     /\.filter \{ !\(plays && it\.value\.wontPlay\) \}/.test(flow) && /QuickShareText\.WONT_PLAY else if \(skipped\) lines \+= QuickShareText\.TALLER_WONT_PLAY/.test(flow) && /\(want == null \|\| it\.height <= want\)/.test(flow));
   check('a known card size limit offers More options without a free-space or queue override',
-    /val row = if \(tooBig\) \{\s*listOf\(VButton\(CardAction.MORE_OPTIONS, QuickShareText.MORE_OPTIONS, primary = true, enabled = !leaving\)\)\s*\} else if \(low != null\)/.test(flow) &&
-    /if \(tooBig\) emptyList\(\) else if \(low != null\)/.test(flow));
+    /val main = if \(tooBig\) more else if \(low != null\) VButton\(CardAction\.FREE_UP_SPACE/.test(flow) &&
+    /val above: List<VButton> = if \(tooBig\) emptyList\(\) else if \(low != null\)/.test(flow));
   check('a stale card tap cannot bypass the selected audio or video file limit',
     /if \(phase == Phase.VIDEO && selectedSpace\(\)\?\.tooBigForCard == true\) return false/.test(flow) &&
     /if \(!asks\) return if \(audio\) v.lowAudio else v.lowVideo/.test(flow) &&
@@ -973,6 +973,29 @@ async function main() {
       && /val low = QuickShareAdd.lowSpace\(need, output\)\s*if \(low != null && \(low.tooBigForCard \|\| checkRoom\)\)/.test(jobs));
   check('video card: a JioSaavn album or list is a playlist on the card and in its job (Choose videos, not the first song)',
     /isPlaylistLink get\(\) = VideoHosts\.isPlaylist\(app, url\)/.test(flow) && /if \(VideoHosts\.isPlaylist\(c, url\)\) \{ playlist\(c, id\)/.test(jobs));
+  // The last row of both cards: Close, then the main button. Everything else is above it, outlined.
+  const cardKt = read(ENGINE_KT + 'share/QuickShareCard.kt');
+  const footer = cardKt.split('    private fun buttons(')[1]?.split('\n    }')[0] ?? '';
+  check('card: the last row is Close, then the one filled button, and the rest is above it',
+    /above\.forEachIndexed \{ i, b -> gap\(button\(b, primary = false/.test(footer) &&
+    /if \(main\.action != CardAction\.CLOSE\) row\.addView\(button\([\s\S]*?CardAction\.CLOSE[\s\S]*?primary = false[\s\S]*?row\.addView\(last\)/.test(footer) &&
+    (cardKt.match(/primary = true/g) || []).length === 1 && (cardKt.match(/ buttons\(/g) || []).length === 3);
+  check('card: the last row stays on screen while the rest scrolls, and stacks only when a label does not fit',
+    /card\.addView\(scroll,[^\n]*1f\)\)\s*card\.addView\(footer/.test(cardKt) && /stackActions = childCount > 1 && [^\n]*measuredWidth > half/.test(cardKt));
+  check('card: no X at the top, since every state has Close at the bottom', !/val CLOSE = listOf/.test(cardKt) && !/close\.contentDescription/.test(cardKt));
+  check('card: a button in the place of another ignores a finger that comes down in the first half second, never a click without a touch',
+    /GUARD_MS = 500L/.test(cardKt) && /ACTION_DOWN\) early = tooSoon\(e\.eventTime, since\) && !touchReader\(\)/.test(cardKt) &&
+    /setOnClickListener \{ if \(it\.isEnabled\) onAction\(b\.action\) \}/.test(cardKt));
+  check('card: targets are 48 dp and the sides follow the reading direction',
+    !/minHeight = dp\(44\)|dp\(44\), 1f/.test(cardKt) && !/leftMargin|rightMargin|setPadding\(dp\(8\), 0, 0, 0\)/.test(cardKt));
+  check('card: on a nearly full phone Free up space is the main button and Download anyway is above it',
+    /val free = CardButton\(CardAction\.FREE_UP_SPACE[\s\S]*?primary = if \(low\.tooBigForCard\) anyway else free,\s*secondary = if \(low\.tooBigForCard\) free else anyway/.test(act) &&
+    /queueButton\(\) \+ more \+ VButton\(CardAction\.DOWNLOAD_ANYWAY/.test(flow));
+  check('video card: Change, Add to queue, then More options sit above Close and Download',
+    (flow.match(/changeButton\(\) \+ queueButton\(\) \+ more/g) || []).length === 2);
+  check('video card: the account question is a switch that starts off and can be turned off again',
+    /private var accountOn = false/.test(flow) && /if \(on\) SignInStore\.addSite\(app, site\) else SignInStore\.removeSite\(app, site\)/.test(flow) &&
+    /onAction\(if \(knob\.on\) CardAction\.ASK_YES else CardAction\.ASK_NO\)/.test(cardKt) && /"android\.widget\.Switch"/.test(cardKt));
   const qtext = read(ENGINE_KT + 'share/QuickShareText.kt');
   check('video card: Snapchat errors have their own title and body and end on Close',
     /"SITE_SNAPCHAT_DOWN" -> "Try Snapchat again later"/.test(qtext) && /"SITE_SNAPCHAT_STORY" -> "Snapchat stories and profiles can't be saved\."/.test(qtext)
