@@ -125,6 +125,7 @@ object DownloadNoticeText {
         "charging_only" -> "charging"
         "storage_full" -> "free space"
         "storage_unavailable" -> "the SD card"
+        StorageHealth.ACCESS_OFF -> "access to your files"
         "network_unvalidated" -> "internet"
         "vpn_required" -> "VPN"
         else -> "Wi-Fi"

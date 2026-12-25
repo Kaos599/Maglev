@@ -32,6 +32,7 @@ data class TileModel(val state: TileUiState, val subtitle: String, val tapAction
                     "network_unvalidated" -> "Waiting for internet"
                     "vpn_required" -> "Waiting for VPN"
                     "seed_metered" -> "Seeding waits for Wi-Fi"
+                    StorageHealth.ACCESS_OFF -> "Needs access to files"
                     else -> "Waiting for Wi-Fi"
                 }
                 s.pausedByUser == 0 && s.pausedBySchedule > 0 -> "Scheduled pause"

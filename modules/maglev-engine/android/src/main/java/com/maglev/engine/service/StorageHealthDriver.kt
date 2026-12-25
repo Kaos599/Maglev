@@ -138,7 +138,7 @@ object StorageHealthDriver {
      */
     private fun syncNotifications(c: Context, torrents: List<HealthTorrent>) {
         val full = StorageHealth.countPaused(torrents, StorageHealth.FULL)
-        val gone = StorageHealth.countPaused(torrents, StorageHealth.UNAVAILABLE)
+        val gone = StorageHealth.countGone(torrents)
         if (full != shownFull) {
             shownFull = full
             if (full > 0) Notifications.notifyStorage(c, Notifications.ID_STORAGE_FULL, StorageHealth.fullTitle(full))
@@ -171,6 +171,20 @@ object StorageHealthDriver {
         }
     }
 
+    /** The access to all files was just given: held torrents are looked at on the next poll. */
+    fun accessGiven() = synchronized(lock) { lastMountCheckAt = 0L }
+
+    /**
+     * True when Android takes new files in [folder] again. The folder itself may be gone: letting the torrent go then ends
+     * in the engine's own answer about missing files, and holding it would never end.
+     */
+    private fun accessBack(folder: String): Boolean = try {
+        Environment.getExternalStorageState(File(folder)) in setOf(Environment.MEDIA_MOUNTED, Environment.MEDIA_MOUNTED_READ_ONLY) &&
+            !com.maglev.engine.storage.AllFilesAccess.closed(folder)
+    } catch (_: Exception) {
+        false
+    }
+
     /** At most every 10 s while any torrent is storage_unavailable: clear the tag where the card is back. */
     private fun recheckMounts(torrents: List<HealthTorrent>) {
         if (torrents.none { it.health == StorageHealth.UNAVAILABLE }) return
@@ -180,13 +194,13 @@ object StorageHealthDriver {
             lastMountCheckAt = now
         }
         EngineHost.ioScope.launch {
-            val ids = StorageHealth.remountTargets(torrents, ::folderMounted)
+            val ids = StorageHealth.remountTargets(torrents, ::accessBack, ::folderMounted)
             if (ids.isNotEmpty()) EngineHost.scope.launch { ids.forEach { EngineHost.setHealth(it, "") } }
         }
     }
 
     /**
-     * True when the volume that holds [folder] is mounted, the folder is there and Android lets Maglev write in it. A removed card's path belongs
+     * True when the volume that holds [folder] is mounted and the folder is there. A removed card's path belongs
      * to no volume, so Android reports it as unknown; an unknown volume counts only when the folder exists.
      */
     fun folderMounted(folder: String): Boolean = try {
@@ -195,7 +209,7 @@ object StorageHealthDriver {
             Environment.MEDIA_MOUNTED, Environment.MEDIA_MOUNTED_READ_ONLY -> f.isDirectory
             Environment.MEDIA_UNKNOWN -> f.isDirectory
             else -> false
-        } && com.maglev.engine.storage.AllFilesAccess.reachable(folder)
+        }
     } catch (_: Exception) {
         false
     }

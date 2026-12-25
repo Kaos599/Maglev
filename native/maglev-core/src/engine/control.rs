@@ -217,6 +217,16 @@ impl MaglevEngine {
                     "Some files here are different. Choose what to do with them first.",
                 ))
             }
+            Some(HEALTH_STORAGE_UNAVAILABLE) if self.meta.lock().get(&id).is_some_and(waits_for_access) => {
+                // You asked for it, so it goes on by itself once the folder opens.
+                self.meta.lock().update(&id, |m| {
+                    if m.paused_by.as_deref() == Some(PAUSED_BY_USER) {
+                        m.paused_by = Some(HEALTH_STORAGE_UNAVAILABLE.to_string());
+                    }
+                });
+                self.save_meta();
+                return Err(access_off_error());
+            }
             Some(HEALTH_STORAGE_UNAVAILABLE) => {
                 return Err(EngineError::new(
                     ErrorCode::Unsupported,

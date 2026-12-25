@@ -123,6 +123,19 @@ impl Downloads {
         storage_pause_tag(tag, None)
     }
 
+    /// The tag and the reason of a storage pause. `closed`: Android refuses new files in its folder.
+    pub(super) fn note_storage_hold(&self, r: &mut DlRecord, tag: Option<&str>, closed: bool) {
+        if closed {
+            r.paused_tag = Some(crate::scheduler::HEALTH_STORAGE_UNAVAILABLE.to_string());
+            r.error = Some(access_off_info());
+            return;
+        }
+        if waits_for_access(r) {
+            r.error = None;
+        }
+        r.paused_tag = Some(self.storage_tag(r, tag));
+    }
+
     /// Picked roots override the default, including when Settings changes during a pause.
     pub(crate) fn target_bytes(&self, folder: &Path) -> Option<u64> {
         match self.target_figure(folder)? {
@@ -532,9 +545,18 @@ impl Downloads {
         let rec = inner.records.get_mut(id)?;
         let live = inner.live.entry(id.to_string()).or_default();
         let ev = prepare(rec, live)?;
+        // The access can go at any moment: a refused open, rename or write then holds the download and doesn't fail it.
+        let ev = if matches!(ev, Event::Eacces | Event::StorageGone | Event::MuxFailed) && crate::folder_access::must_wait(Path::new(&rec.folder)) {
+            Event::AccessOff
+        } else {
+            ev
+        };
         live.sidecar_changed();
         let before = rec.state;
         let (next, effects) = step(before, ev);
+        if waits_for_access(rec) && next != before {
+            rec.error = None;
+        }
         rec.state = next;
         // Audio-extraction downloads always hold in Verifying with mux_needed = true until Kotlin finishes or removes them.
         if rec.extract_audio && next == State::Verifying {
@@ -550,7 +572,8 @@ impl Downloads {
         match next {
             State::Paused(PauseReason::User) => rec.paused_tag = Some("user".to_string()),
             State::Paused(PauseReason::Storage) => {
-                rec.paused_tag = Some(self.storage_tag(rec, tag));
+                let closed = ev == Event::AccessOff || crate::folder_access::must_wait(Path::new(&rec.folder));
+                self.note_storage_hold(rec, tag, closed);
             }
             State::Paused(_) => {
                 if before != next || tag.is_some() {
@@ -645,6 +668,11 @@ impl Downloads {
                 Effect::RenamePart => {
                     if let Err(msg) = finish_files(rec) {
                         warn!("could not finish the download: {msg}");
+                        if crate::folder_access::must_wait(Path::new(&rec.folder)) {
+                            rec.state = State::Paused(PauseReason::Storage);
+                            self.note_storage_hold(rec, None, true);
+                            continue;
+                        }
                         rec.state = State::Error(DlError::Permission);
                         rec.error = Some(DlErrInfo {
                             code: DlError::Permission.as_str().to_string(),

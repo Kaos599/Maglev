@@ -6,20 +6,34 @@
 
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
-/// True for a folder in Android's shared storage where new files need access to all files.
-pub fn needs_access(folder: &Path) -> bool {
-    let Some(path) = folder.to_str() else { return false };
+use parking_lot::Mutex;
+
+use crate::error::{EngineError, ErrorCode, ALL_FILES_ACCESS_OFF_MSG};
+
+/// The root of the drive, for a folder in Android's shared storage where new files need access to all files.
+fn closed_root(folder: &Path) -> Option<PathBuf> {
+    #[cfg(test)]
+    if let Some(root) = tests::shared_root(folder) {
+        return Some(root);
+    }
+    let path = folder.to_str()?;
     let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
     if parts.first() != Some(&"storage") || parts.len() < 2 {
-        return false;
+        return None;
     }
     // /storage/emulated/<user>/... and /storage/self/primary/... name the phone, /storage/<card>/... a card.
     let top = if matches!(parts[1], "emulated" | "self") { 3 } else { 2 };
-    match parts.get(top) {
-        Some(name) => !["download", "documents", "android"].contains(&name.to_ascii_lowercase().as_str()),
-        None => true,
+    if parts.get(top).is_some_and(|name| ["download", "documents", "android"].contains(&name.to_ascii_lowercase().as_str())) {
+        return None;
     }
+    Some(PathBuf::from(format!("/{}", parts[..top.min(parts.len())].join("/"))))
+}
+
+/// True for a folder in Android's shared storage where new files need access to all files.
+pub fn needs_access(folder: &Path) -> bool {
+    closed_root(folder).is_some()
 }
 
 /// The folder, or its nearest parent that is there.
@@ -35,14 +49,108 @@ pub fn write_refused(folder: &Path) -> bool {
     })
 }
 
-/// A folder that must wait. Only folders that need the access are tried, so others cost nothing at start.
+/// A folder that must wait for the access. Only folders that need it are tried, so others cost nothing. With the card out
+/// there is no folder to try, and that is a missing card.
 pub fn must_wait(folder: &Path) -> bool {
-    needs_access(folder) && write_refused(folder)
+    closed_root(folder).is_some_and(|root| root.is_dir()) && write_refused(folder)
+}
+
+/// How long `must_wait_lately` keeps an answer. Each try is a file that Android's media library sees.
+const KEPT: Duration = if cfg!(test) { Duration::ZERO } else { Duration::from_secs(5) };
+
+/// `must_wait` for a pass that comes by every second.
+pub fn must_wait_lately(folder: &Path) -> bool {
+    static ANSWERS: Mutex<Vec<(PathBuf, Instant, bool)>> = Mutex::new(Vec::new());
+    if !needs_access(folder) {
+        return false;
+    }
+    let mut answers = ANSWERS.lock();
+    answers.retain(|(_, at, _)| at.elapsed() < KEPT);
+    if let Some((_, _, waits)) = answers.iter().find(|(f, ..)| f == folder) {
+        return *waits;
+    }
+    let waits = must_wait(folder);
+    answers.push((folder.to_path_buf(), Instant::now(), waits));
+    waits
+}
+
+/// The answer to a call that can't write in `folder`: the access, when that is the reason, else `other`.
+pub fn refusal(folder: &Path, other: EngineError) -> EngineError {
+    if must_wait(folder) {
+        EngineError::new(ErrorCode::AllFilesAccessOff, ALL_FILES_ACCESS_OFF_MSG)
+    } else {
+        other
+    }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    static SHARED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+    pub(super) fn shared_root(folder: &Path) -> Option<PathBuf> {
+        SHARED.lock().iter().find(|root| folder.starts_with(root)).cloned()
+    }
+
+    /// A folder that stands for the phone's shared storage. Closed, files that are there can still be read and written
+    /// and a new one is refused, which is what Android does when the access is taken away.
+    pub(crate) struct Shared(PathBuf);
+
+    impl Shared {
+        pub(crate) fn new(dir: &Path) -> Self {
+            SHARED.lock().push(dir.to_path_buf());
+            Shared(dir.to_path_buf())
+        }
+
+        fn mode(dir: &Path, mode: u32) {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode)).unwrap();
+        }
+
+        /// False as root, who may write anywhere: there is nothing to test then.
+        pub(crate) fn close(&self) -> bool {
+            Self::mode(&self.0, 0o555);
+            must_wait(&self.0)
+        }
+
+        pub(crate) fn open(&self) {
+            Self::mode(&self.0, 0o755);
+        }
+    }
+
+    impl Drop for Shared {
+        fn drop(&mut self) {
+            SHARED.lock().retain(|root| *root != self.0);
+            if self.0.is_dir() { Self::mode(&self.0, 0o755); }
+        }
+    }
+
+    #[test]
+    fn a_card_that_is_out_does_not_wait_for_the_access() {
+        assert!(needs_access(Path::new("/storage/0A1B-2C3D/Films")));
+        assert!(!must_wait(Path::new("/storage/0A1B-2C3D/Films/A")));
+    }
+
+    #[test]
+    fn a_closed_folder_keeps_its_files_writable_and_refuses_new_ones() {
+        let dir = std::env::temp_dir().join(format!("maglev-shared-closed-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("old"), b"1").unwrap();
+        let shared = Shared::new(&dir);
+        assert!(!must_wait_lately(&dir.join("A")));
+        if shared.close() {
+            assert!(must_wait_lately(&dir.join("A")));
+            std::fs::write(dir.join("old"), b"2").unwrap();
+            assert!(std::fs::write(dir.join("new"), b"2").is_err());
+            let other = || EngineError::new(ErrorCode::Permission, "x");
+            assert_eq!(refusal(&dir, other()).code, ErrorCode::AllFilesAccessOff);
+            shared.open();
+            assert_eq!(refusal(&dir, other()).code, ErrorCode::Permission);
+        }
+        drop(shared);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn only_folders_android_closes_need_the_access() {

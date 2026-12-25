@@ -31,14 +31,14 @@ pub(super) enum CutFinish {
 pub(super) fn recover_final_part(rec: &DlRecord) -> CutFinish {
     settle_name(rec);
     let Some((dir, _)) = final_recovery_dir(rec) else { return CutFinish::Settled };
-    let gone = |e: &io::Error| CutFinish::Refused(if folder_is_closed(Path::new(&rec.folder)) { Event::StorageGone } else {
+    let gone = |e: &io::Error| CutFinish::Refused(folder_closed(Path::new(&rec.folder)).unwrap_or_else(|| {
         match io_event(e, 0) { Event::Transient { .. } => Event::Eacces, ev => ev }
-    });
+    }));
     match dir.symlink_metadata() {
         Ok(meta) if meta.is_dir() => {}
         Ok(_) => return CutFinish::Settled,
         // On a card that is out nothing can be seen, which says nothing about the folder.
-        Err(e) if e.kind() == io::ErrorKind::NotFound && !folder_is_closed(Path::new(&rec.folder)) => return CutFinish::Settled,
+        Err(e) if e.kind() == io::ErrorKind::NotFound && folder_closed(Path::new(&rec.folder)).is_none() => return CutFinish::Settled,
         Err(e) => return gone(&e),
     }
     let pinned = dir.join("part");

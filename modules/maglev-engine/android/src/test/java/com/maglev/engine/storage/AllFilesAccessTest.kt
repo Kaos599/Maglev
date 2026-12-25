@@ -24,13 +24,18 @@ class AllFilesAccessTest {
         for ((path, needs) in cases) assertEquals(path, needs, AllFilesAccess.needs(path))
     }
 
-    @Test fun aHeldDownloadGoesOnOnlyWhenItsFolderCanBeWritten() {
+    @Test fun aFolderIsClosedOnlyWhenAndroidRefusesNewFilesForWantOfTheAccess() {
         val torrents = "/storage/emulated/0/Torrents/A"
-        assertFalse(AllFilesAccess.reachable(torrents, 34, false) { false })
-        assertTrue(AllFilesAccess.reachable(torrents, 34, true) { error("no need to try") })
-        assertTrue("a folder that works without the access is never held", AllFilesAccess.reachable(torrents, 34, false) { true })
-        assertTrue(AllFilesAccess.reachable("/storage/emulated/0/Download/A", 34, false) { error("no need to try") })
-        assertTrue("Android 10 has no such access", AllFilesAccess.reachable(torrents, 29, false) { error("no need to try") })
+        assertTrue(AllFilesAccess.closed(torrents, 34, false) { true })
+        assertFalse(AllFilesAccess.closed(torrents, 34, true) { error("no need to try") })
+        assertFalse("a folder that works without the access is never held", AllFilesAccess.closed(torrents, 34, false) { false })
+        assertFalse(AllFilesAccess.closed("/storage/emulated/0/Download/A", 34, false) { error("no need to try") })
+        assertFalse("Android 10 has no such access", AllFilesAccess.closed(torrents, 29, false) { error("no need to try") })
+    }
+
+    @Test fun aReadOnlyOrFullCardIsNotAClosedFolder() {
+        assertTrue(AllFilesAccess.isRefusal(1) && AllFilesAccess.isRefusal(13))
+        for (errno in listOf(30, 28, 5, 2)) assertFalse("errno $errno", AllFilesAccess.isRefusal(errno))
     }
 
     @Test fun aPickedFolderIsWrittenDirectlyOnlyWithAPathTheAccessAndAWorkingFile() {

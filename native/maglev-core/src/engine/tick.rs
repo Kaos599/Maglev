@@ -210,6 +210,8 @@ impl MaglevEngine {
                         // A full disk is a health state, not an error.
                         m.health = Some(HEALTH_STORAGE_FULL.to_string());
                         m.paused_by = Some(HEALTH_STORAGE_FULL.to_string());
+                    } else if code == ErrorCode::Permission && crate::folder_access::must_wait(h.output_folder()) {
+                        hold_for_access(m);
                     } else {
                         m.last_error = Some(ErrorInfo { code, message });
                     }
@@ -471,8 +473,12 @@ impl MaglevEngine {
                     m.paused_by = Some(HEALTH_STORAGE_FULL.to_string());
                     m.queued = false;
                 }
+                // The same for a folder that Android closed while the torrent ran.
+                if m.health.is_none() && is_access_stop(&stats, h.output_folder()) {
+                    hold_for_access(m);
+                }
                 let errored = m.last_error.is_some()
-                    || (rq == RqState::Error && m.health.as_deref() != Some(HEALTH_STORAGE_FULL));
+                    || (rq == RqState::Error && m.health.as_deref() != Some(HEALTH_STORAGE_FULL) && !waits_for_access(m));
                 // Kept in step with the settings every pass, so librqbit refuses upload the moment it finishes.
                 h.set_maglev_no_seed(stops_when_done(m.stop_when_done, cfg.stop_when_done));
                 if matches!(rq, RqState::Live | RqState::Paused) {

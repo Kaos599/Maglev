@@ -10,7 +10,7 @@ impl MaglevEngine {
         let rq = rq_state(stats);
         let error = if let Some(e) = &m.last_error {
             Some(e.clone())
-        } else if rq == RqState::Error && m.health.as_deref() != Some(HEALTH_STORAGE_FULL) {
+        } else if rq == RqState::Error && m.health.as_deref() != Some(HEALTH_STORAGE_FULL) && !waits_for_access(m) {
             // A full disk is a health state, not an error.
             let (code, message) = classify_runtime_error(stats.error.as_deref().unwrap_or(""));
             Some(ErrorInfo { code, message })
@@ -25,6 +25,13 @@ impl MaglevEngine {
             has_error: error.is_some(),
             resolving: false,
         });
+        // It waits, and is no failed torrent, so this comes after the state.
+        let error = if waits_for_access(m) {
+            let e = access_off_error();
+            Some(ErrorInfo { code: e.code, message: e.message })
+        } else {
+            error
+        };
         // Every file skipped: a plain pause that no Resume button can undo, so never Queued or Seeding.
         let all_skipped = nothing_selected(h);
         let state = if error.is_none() && all_skipped { TorrentState::Paused } else { state };

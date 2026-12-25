@@ -1687,6 +1687,7 @@ class MaglevEngineModule : Module() {
     private fun allFilesMayHaveChanged(c: Context, now: String?) {
         if (now == null || lastAllFiles.getAndSet(now) == now) return
         if (now != com.maglev.engine.storage.AllFilesAccess.ON) return
+        com.maglev.engine.service.StorageHealthDriver.accessGiven()
         EngineHost.scope.launch {
             if (StorageManager.adoptAllFilesAccess(c)) {
                 com.maglev.engine.storage.GalleryHide.apply(c)

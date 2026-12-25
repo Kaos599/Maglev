@@ -297,7 +297,10 @@ export type EngineErrorCode =
   | 'STALLED'
   /** The folder or drive a download writes to is gone. */
   | 'STORAGE_UNAVAILABLE'
-  /** Android's access to all files is off and the folder needs it. A held download carries it beside `storage_unavailable`. */
+  /**
+   * Android refuses new files in the folder until the person allows access to all files. The download waits and goes on by
+   * itself; the code comes beside `storage_unavailable`.
+   */
   | 'ALL_FILES_ACCESS_OFF'
   /** The file is bigger than the folder's file system allows. */
   | 'FILE_TOO_LARGE'
@@ -532,7 +535,7 @@ export interface Metadata {
 }
 
 export interface SnapshotError {
-  code: 'DISK_FULL' | 'PERMISSION' | 'FILES_MISSING' | 'TRACKER' | 'ALL_FILES_ACCESS_OFF' | 'INTERNAL';
+  code: 'DISK_FULL' | 'PERMISSION' | 'FILES_MISSING' | 'TRACKER' | 'INTERNAL' | 'ALL_FILES_ACCESS_OFF';
   message: string;
 }
 

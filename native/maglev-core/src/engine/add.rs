@@ -1469,7 +1469,10 @@ impl MaglevEngine {
                         return Err(foreign_folder_error());
                     }
                     probe_writable(&target).map_err(|_| {
-                        EngineError::new(ErrorCode::Permission, "Maglev can't write to that folder. Pick another one.")
+                        crate::folder_access::refusal(
+                            &target,
+                            EngineError::new(ErrorCode::Permission, "Maglev can't write to that folder. Pick another one."),
+                        )
                     })?;
                     // Same as Move without copying: add the torrent back at the new folder and check it, so
                     // pieces already there are kept. The old files stay where they are.
@@ -1641,7 +1644,10 @@ impl MaglevEngine {
             return Err(longer_folder_error());
         }
         probe_writable(&target)
-            .map_err(|_| EngineError::new(ErrorCode::Permission, "Maglev can't write to that folder. Pick another one."))?;
+            .map_err(|_| {
+                let e = EngineError::new(ErrorCode::Permission, "Maglev can't write to that folder. Pick another one.");
+                crate::folder_access::refusal(&target, e)
+            })?;
         let source = pending.source.clone();
         let mut next = pending;
         next.output_folder = Some(target.to_string_lossy().into_owned());
