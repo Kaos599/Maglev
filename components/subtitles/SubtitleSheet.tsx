@@ -461,12 +461,13 @@ export function SubtitleSheet({ target, onClose, initial = 'results' }: Props) {
           <Text style={styles.mono} numberOfLines={2} ellipsizeMode="middle">
             {state.takenName}
           </Text>
-          <ButtonPair>
-            <Button label={NAME_TAKEN_ACTIONS.replace} fullWidth onPress={() => send({ type: 'CHOOSE', choice: 'replace' })} />
-            {state.copiesFull ? null : <Button label={NAME_TAKEN_ACTIONS.keepBoth} variant="secondary" fullWidth onPress={() => send({ type: 'CHOOSE', choice: 'keep-both' })} />}
-          </ButtonPair>
           {state.copiesFull ? null : <Text style={styles.hint}>{`Keep both saves a second file. ${KEEP_BOTH_NOTE}`}</Text>}
-          <Button label={NAME_TAKEN_ACTIONS.cancel} variant="ghost" fullWidth onPress={() => send({ type: 'CHOOSE', choice: 'cancel' })} />
+          {state.copiesFull ? null : <Button label={NAME_TAKEN_ACTIONS.keepBoth} variant="secondary" fullWidth onPress={() => send({ type: 'CHOOSE', choice: 'keep-both' })} />}
+          <ButtonPair>
+            {/* It shows up where Download just was, so a second tap of that press must not replace the file. */}
+            <Button label={NAME_TAKEN_ACTIONS.replace} variant="dangerFilled" guardKey="subtitle-replace" fullWidth onPress={() => send({ type: 'CHOOSE', choice: 'replace' })} />
+            <Button label={NAME_TAKEN_ACTIONS.cancel} variant="secondary" fullWidth onPress={() => send({ type: 'CHOOSE', choice: 'cancel' })} />
+          </ButtonPair>
         </View>
       );
     }
@@ -496,7 +497,7 @@ export function SubtitleSheet({ target, onClose, initial = 'results' }: Props) {
               />
             ))}
           </ScrollView>
-          <Button label="Back" variant="ghost" fullWidth onPress={() => setPicker(false)} />
+          <Button label="Back" variant="secondary" fullWidth onPress={() => setPicker(false)} />
         </View>
       );
     }
@@ -506,7 +507,6 @@ export function SubtitleSheet({ target, onClose, initial = 'results' }: Props) {
         <View style={[styles.stack, styles.shrink]}>
           <View style={styles.editHead}>
             <Text style={[styles.hint, draftBad && styles.hintDanger]}>{draftBad ? TYPE_A_TITLE : SEARCH_FOR_LABEL}</Text>
-            <Button label={CANCEL_EDIT_BUTTON} variant="ghost" onPress={() => send({ type: 'CANCEL_EDIT' })} />
           </View>
           <TextField
             onSurface
@@ -527,7 +527,10 @@ export function SubtitleSheet({ target, onClose, initial = 'results' }: Props) {
             <Button label={USE_FILE_NAME} variant="ghost" onPress={() => send({ type: 'USE_FILE_NAME' })} />
           </View>
           {chips}
-          <Button label={SEARCH_BUTTON} fullWidth disabled={!draftOk} onPress={submitName} />
+          <ButtonPair>
+            <Button label={SEARCH_BUTTON} fullWidth disabled={!draftOk} onPress={submitName} />
+            <Button label={CANCEL_EDIT_BUTTON} variant="secondary" fullWidth onPress={() => send({ type: 'CANCEL_EDIT' })} />
+          </ButtonPair>
         </View>
       );
     }
@@ -650,13 +653,16 @@ export function SubtitleSheet({ target, onClose, initial = 'results' }: Props) {
 
         {/* The Download bar, in the same place throughout: greyed until a row is chosen, gone when nothing was found. */}
         {showsDownload(state) ? (
-          <Button
-            label={canDownload(state) || busy ? downloadButton(languageName(state.language)) : state.searchDone ? DOWNLOAD_PICK : DOWNLOAD_WAIT}
-            fullWidth
-            loading={busy}
-            disabled={!canDownload(state) && !busy}
-            onPress={() => send({ type: 'DOWNLOAD' })}
-          />
+          <ButtonPair>
+            <Button
+              label={canDownload(state) || busy ? downloadButton(languageName(state.language)) : state.searchDone ? DOWNLOAD_PICK : DOWNLOAD_WAIT}
+              fullWidth
+              loading={busy}
+              disabled={!canDownload(state) && !busy}
+              onPress={() => send({ type: 'DOWNLOAD' })}
+            />
+            <Button label="Cancel" variant="secondary" fullWidth onPress={requestClose} />
+          </ButtonPair>
         ) : null}
       </View>
     );
