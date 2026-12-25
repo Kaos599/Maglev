@@ -307,8 +307,9 @@ function check(name, fn) {
     assert.deepEqual(p.spoken, [['active', copy.download.signingIn]]);
     done(copy.download.refused);
     await settle();
-    assert.deepEqual(p.one('Text').children, [copy.download.refused]);
-    assert.equal(p.spoken.length, 1, 'the refusal is an alert of its own');
+    const line = p.one('Text');
+    assert.deepEqual(line.children, [copy.download.refused]);
+    assert(p.spoken.length === 1 && !line.accessibilityLiveRegion && !line.accessibilityRole, 'the page says the refusal, once');
     p.one('ListRow').onPress();
     assert.equal(p.spoken.length, 2);
   });
@@ -319,15 +320,17 @@ function check(name, fn) {
     copy: await import('../constants/copy.ts'), downloadCopy: await import('../utils/downloadCopy.ts'),
     sessionHandOff: await import('../utils/browser/sessionHandOff.ts'), reasons: await import('../utils/blocks/reasons.ts'),
   };
-  const downloadPage = (more = {}) => {
+  const downloadPage = (more = {}, api = {}) => {
     const d = { id: 'd1', urlDisplay: 'https://nas.example/a.bin', name: 'a.bin', state: 'needs_link', pausedBy: null, size: 100, downloaded: 10, downBps: 0, eta: -1,
       segmentsActive: 0, resumable: true, folder: '/d', addedAt: 1, sessionWait: null, error: { code: 'AUTH_REQUIRED', message: 'raw', httpStatus: 401 }, ...more };
     const style = new Proxy({}, { get: (_, k) => (k === Symbol.toPrimitive ? () => 0 : style) });
     const engine = { downloads: [d], debridJobs: [] }, actions = {}, settings = { appearance: {}, notifications: {} };
     const none = () => null;
+    const spoken = [];
+    let blur;
     const given = {
-      'react-native': { StyleSheet: { create: (x) => x }, Text: 'Text', View: 'View', useWindowDimensions: () => ({ fontScale: 1 }) },
-      'expo-router': { useLocalSearchParams: () => ({ id: 'd1' }), useRouter: () => actions }, 'expo-clipboard': {},
+      'react-native': { StyleSheet: { create: (x) => x }, Text: 'Text', View: 'View', useWindowDimensions: () => ({ fontScale: 1 }), AccessibilityInfo: { announceForAccessibility: (t) => spoken.push(t) } },
+      'expo-router': { useLocalSearchParams: () => ({ id: 'd1' }), useRouter: () => actions, useFocusEffect: (fn) => { blur ??= fn(); } }, 'expo-clipboard': {}, bridge: { passwordsApi: api }, errors: { signInLine },
       ThemeContext: { useTheme: () => ({ colors: style }) }, theme: { spacing: style, type: style }, format: { formatSpeed: String },
       EngineContext: { useEngineActions: () => actions, useEngineTelemetry: () => engine }, SettingsContext: { useSettings: () => ({ settings }) },
       sortDestination: { friendlySavePath: String, rootFolderLeaf: String }, SettingsParts: { friendlyPath: String, formatLimit: String },
@@ -341,7 +344,7 @@ function check(name, fn) {
       ...p.all('Text').flatMap((n) => n.props.children), ...p.all('ProgressBadge').map((n) => n.props.label),
       ...['ProgressCard', 'LongName'].flatMap((x) => p.all(x).map((n) => n.props.accessibilityLabel)),
     ].filter((t) => typeof t === 'string');
-    return { ...p, lines };
+    return { ...p, lines, spoken, leave: () => blur() };
   };
   await later('while a saved name is on the page of a download, no line on it asks for a new link', async () => {
     const p = downloadPage();
@@ -353,6 +356,22 @@ function check(name, fn) {
     assert(p.lines().includes('Why it stopped') && p.all('LinkFields').length === 1, 'the title and the field stay');
     p.one('SavedSignIn').onNames(false);
     assert(asks().length > 0, 'the last name is gone');
+  });
+
+  // The page says it and not the names, because a check takes those off the page before or just after the answer.
+  await later('what came of a tap is shown, and TalkBack hears it once, but not on another screen', async () => {
+    const tap = async (reply, left) => {
+      const p = downloadPage({}, { passwordSignInDownload: async () => reply });
+      const line = p.one('SavedSignIn').onPick('p1');
+      if (left) p.leave();
+      return [await line, p.spoken];
+    };
+    const check = { ok: false, code: 'SITE_CHECK' }, busy = { ok: false, code: 'HTTP_STATUS', retryAfterSecs: 540 };
+    assert.deepEqual(await tap(check), [sessionCopy.check.title, [sessionCopy.check.title]]);
+    assert.deepEqual(await tap(check, true), [sessionCopy.check.title, []], 'it is there when you come back');
+    assert.deepEqual(await tap(busy), [sessionCopy.stripWait(540), [sessionCopy.stripWait(540)]]);
+    assert.deepEqual(await tap({ ok: false, code: 'AUTH_REQUIRED' }), [copy.download.refused, [copy.download.refused]]);
+    assert.deepEqual(await tap({ ok: true }), [null, []]);
   });
 
   console.log('errors');
@@ -500,6 +519,9 @@ function check(name, fn) {
       assert(line && !/raw/.test(line), code);
       assert.notEqual(line, copy.download.refused, code + ' says nothing about the password');
     }
+    // The site asked to be left alone, or something in between answered for it.
+    for (const code of ['HTTP_STATUS', 'LOCAL_REDIRECT']) assert.equal(signInLine({ ok: false, code, retryAfterSecs: 24 }), sessionCopy.stripWait(24));
+    assert.equal(signInLine({ ok: false, code: 'SITE_CHECK' }), sessionCopy.check.title);
     // Nobody gave a link here.
     assert.equal(signInLine({ ok: false, code: 'FILE_CHANGED' }), copy.download.otherFile);
     assert(copy.download.otherFile && !/link/i.test(copy.download.otherFile));
