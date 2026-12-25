@@ -57,6 +57,12 @@ async function main() {
   check('a print screen that did not open leaves nothing held', (save.match(/watch\.stop\(\)\s*save\.ended\(\)\s*SavePage\.FAILED/g) || []).length === 2 && /catch \(e: RuntimeException\)/.test(save));
   check('a page that goes away stops answering', /saving\?\.pageGone\(\)\s*saving = null/.test(between(view, 'private fun tearDown(', '\n    }\n')));
   check('a page the site moves on to is never saved under the last one\'s name', /saving\?\.pageGone\(\)/.test(between(view, 'override fun onPageStarted(', '\n        }\n')) && /saving\?\.pageGone\(\)/.test(between(view, 'override fun onReceivedError(', '\n        }\n')));
+  const look = between(view, 'private fun applyLook(', '\n    }\n');
+  check('a page on its way to paper is white behind and never darkened, whatever the theme and the Dark pages setting', /val paper = saving\?\.open == true/.test(look) && /val darkens = appDark && darkPages && !paper && Build\.VERSION\.SDK_INT >= Build\.VERSION_CODES\.Q && supportsDarkPages\(\)\s*w\.setBackgroundColor\(if \(darkens\) Color\.BLACK else Color\.WHITE\)/.test(look) && /setAlgorithmicDarkeningAllowed\(w\.settings, darkPages && !paper\)/.test(look));
+  check('black goes behind a page only where WebView darkens it, or its black text could not be read', !/Color\.BLACK/.test(look.replace(/if \(darkens\) Color\.BLACK/, '')) && /darkens = appDark && darkPages && /.test(look));
+  check('nothing else sets that look, so a setting changed under the print screen keeps the page light', (view.match(/WebSettingsCompat\.setAlgorithmicDarkeningAllowed\(/g) || []).length === 1 && (view.match(/setBackgroundColor\(if /g) || []).length === 1 && /applyLook\(webView\)/.test(between(view, 'fun setDarkPages(', '\n    }\n')));
+  check('the page is light before the print screen opens', /saving = save\b[\s\S]*applyLook\(webView\)[\s\S]*prints\.print\(/.test(save));
+  check('the page looks as before once its save has ended, however it ended', /val save = PageSave \{ if \(!destroyed\) applyLook\(webView\) \}/.test(save) && /open = false\s*onEnd\(\)/.test(between(kt, 'fun ended()', '\n    }\n')));
   for (const fn of ['onLayout', 'onWrite']) {
     const body = between(kt, 'override fun ' + fn + '(', '\n    }\n');
     check(fn + ' answers "failed" for a page that has gone, and for what WebView throws', new RegExp('save\\.ask\\(\\{ callback\\.' + fn + 'Failed\\(null\\) \\}\\) \\{\\s*page\\.' + fn + '\\(').test(body));

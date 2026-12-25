@@ -107,15 +107,17 @@ internal object SavePage {
  * already pending" when it is asked again while it still writes:
  * https://chromium.googlesource.com/chromium/src/+/refs/heads/main/android_webview/java/src/org/chromium/android_webview/AwPdfExporter.java
  */
-internal class PageSave {
-    /** Save as PDF is refused for this page while its print screen is open. */
+internal class PageSave(private val onEnd: () -> Unit = {}) {
+    /** Save as PDF is refused for this page while its print screen is open, and the page is drawn for paper. */
     var open = true
         private set
     private var gone = false
 
     /** The print screen has closed: Android said so, or Maglev's screen is in front again. */
     fun ended() {
+        if (!open) return
         open = false
+        onEnd()
     }
 
     /** The tab closes or shows another page: the print screen gets nothing more from it. */
