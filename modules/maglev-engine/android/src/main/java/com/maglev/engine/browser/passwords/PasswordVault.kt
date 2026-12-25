@@ -404,7 +404,7 @@ internal class PasswordVault(
         val id = crypto.newKey()
         if (crypto.keyState(id) == KeyState.ALIVE) return id
         crypto.dropKeys(d.keyIds())
-        fail(PwCode.BUSY)
+        fail(if (crypto.hasScreenLock()) PwCode.BUSY else PwCode.NO_SCREEN_LOCK)
     }
 
     /** One content key, wrapped once, for everything one write seals. */

@@ -15,6 +15,8 @@ internal class FakeCrypto : PasswordCrypto {
     var unwraps = 0
     /** What the Keystore says about a key it has just made. */
     var ofNewKeys = KeyState.ALIVE
+    /** What happens on the phone right after a key was made. */
+    var afterNewKey = {}
     /** After this many unwraps the phone wants the unlock again. */
     var tiresAfter = Int.MAX_VALUE
 
@@ -45,6 +47,7 @@ internal class FakeCrypto : PasswordCrypto {
         val id = "k${++made}"
         keys[id] = Aead.newKey()
         states[id] = ofNewKeys
+        afterNewKey()
         return id
     }
 

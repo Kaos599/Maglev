@@ -331,6 +331,13 @@ class PasswordVaultTest {
         assertEquals("one", word(id))
     }
 
+    @Test fun aSaveSaysNoScreenLockWhenTheLockGoesDuringIt() {
+        save("one")
+        crypto.states[crypto.states.keys.single()] = KeyState.UNKNOWN
+        crypto.afterNewKey = { crypto.removeScreenLock() }
+        assertEquals(PwCode.NO_SCREEN_LOCK, codeOf { save("two") })
+    }
+
     @Test fun aLossThatCannotBeWrittenIsStillShownAndWrittenLater() {
         val id = save("one").id
         val key = crypto.states.keys.single()
