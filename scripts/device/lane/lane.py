@@ -742,6 +742,7 @@ class Run:
     def __init__(self, phone, server):
         self.phone, self.server = phone, server
         self.checks, self.notes = [], []
+        self.left_out = False  # a part of it can't be done on this Android
 
     def check(self, ok, rule, detail=''):
         self.checks.append({'rule': rule, 'ok': bool(ok), 'detail': str(detail)})
@@ -753,10 +754,14 @@ class Run:
         print('   note', text, flush=True)
 
     def part(self, name, work, *args):
-        """One part of a scenario. When it breaks, the failure is kept and the next part starts from a fresh app."""
+        """One part of a scenario. When it breaks, the failure is kept and the next part starts from a fresh app. A part
+        this Android can't do leaves out only itself, and the scenario says so."""
         try:
             work(self, *args)
-        except (Skipped, Lost):
+        except Skipped as e:
+            self.left_out = True
+            self.note('%s, not tested: %s' % (name, e))
+        except Lost:
             raise
         except Exception as e:
             self.broke(name, e)
@@ -1381,7 +1386,7 @@ def on_a_video_page(run, work, clip):
     except Failed:
         with open(p.logcat_path, 'rb') as f:
             f.seek(log_from)
-            died = b'Renderer process crash detected' in f.read()
+            died = re.search(rb'Renderer process \(\d+\) crash detected', f.read())  # with the process id in the middle
         if p.api > 27 or not died:
             raise
         version = re.findall(r'versionName=(\S+)', p.sh('dumpsys package com.android.webview')) or ['?']
@@ -1457,7 +1462,7 @@ def pictures(run):
     for count in (0, 4, 30):
         link_page(s, '/files-%d.html' % count, many[:count])
         run.part('Files with %d' % count, picture_of_files, count)
-    run.part('playing', playing_picture, clip)
+    run.part('playing', on_a_video_page, playing_picture, clip)
     run.part('notice', notice_picture, many[0])
 
 
@@ -2335,12 +2340,17 @@ def run_all(phone, server, ids, out, end_by, apk):
         crashes = phone.crashes_since(log_from)
         run.check(not crashes, 'no crash and no hang', ' | '.join(crashes[:3]))
         entry['lost'] = bool(gone)
-        entry.update(status='fail' if not all(c['ok'] for c in run.checks) else 'emulator lost' if gone else 'skipped' if skipped else 'pass', seconds=round(time.monotonic() - t0),
+        entry.update(status='fail' if not all(c['ok'] for c in run.checks) else 'emulator lost' if gone else 'skipped' if skipped else 'part skipped' if run.left_out else 'pass', seconds=round(time.monotonic() - t0),
                      checks=run.checks, notes=run.notes, steps=phone.steps)
         print('==', key, entry['status'], '%d s' % entry['seconds'], flush=True)
         save()
     # A scenario that ran out of time, or whose emulator went away, is no pass; one this Android can't do is.
-    return all(e['status'] == 'pass' or (e['status'] == 'skipped' and e['checks']) for e in results['scenarios'])
+    return all(map(good, results['scenarios']))
+
+
+def good(entry):
+    """It passed, or what is missing can't be done on this Android. One that was never started has no checks."""
+    return entry['status'] in ('pass', 'part skipped') or (entry['status'] == 'skipped' and bool(entry['checks']))
 
 
 def lost_ids(path):
@@ -2364,7 +2374,7 @@ def verdict(paths):
             continue
         failed = failed or any(e['status'] == 'fail' for e in r['scenarios'])
         last.update({e['id']: e for e in r['scenarios']})
-    return bool(last) and not failed and all(e['status'] == 'pass' or (e['status'] == 'skipped' and e['checks']) for e in last.values())
+    return bool(last) and not failed and all(map(good, last.values()))
 
 
 def summary(path):
