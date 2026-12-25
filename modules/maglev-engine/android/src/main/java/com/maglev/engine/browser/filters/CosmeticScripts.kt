@@ -463,6 +463,10 @@ object CosmeticScripts {
      *    `quitAfter`. `remove-class` watches until the page has loaded, or for good with `stay`. One thing differs: a plain
      *    `remove-attr` runs a second time when the page is parsed, because the answer comes here at no fixed moment.
      *  - A storage rule with an option (`reload`) is left to the page's world.
+     *
+     * Adapted from uBlock Origin 1.77.4 (https://github.com/gorhill/uBlock), Copyright (C) 2019-present Raymond Hill,
+     * GPL-3.0-or-later. The values, the pattern rule and the timing are uBO's, from attribute.js, cookie.js, localstorage.js
+     * and safe-self.js in src/js/resources; the code around them is Maglev's.
      */
     private const val ISOLATED_SCRIPTLETS = """
   function runIsolatedCalls(calls) {
