@@ -36,6 +36,15 @@ internal object ListChange {
     fun wholeAgain(rules: Int, added: Int, removed: Int, apkRules: Int): Boolean =
         judge(fast = true, rules = rules, added = added, removed = removed, old = Copy(apkRules, fromApk = false, ageDays = 0)) == Verdict.FITS
 
+    /**
+     * The most a fallback copy's text can lag behind the list's own host: it is read at the commit the repository had a
+     * day ago, and that commit is looked up once a day.
+     */
+    const val FALLBACK_AGE_MS = 2 * 24 * 60 * 60 * 1000L
+
+    /** Whether a fallback copy can't be older than the copy in use, by the time that one went live ([updatedAt]). */
+    fun fallbackFits(now: Long, updatedAt: Long?): Boolean = updatedAt == null || updatedAt > now || now - updatedAt >= FALLBACK_AGE_MS
+
     /** A change being held: what is wrong with it, and since when the host has served one like it. */
     class Hold(val verdict: Verdict, val since: Long)
 

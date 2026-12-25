@@ -122,8 +122,8 @@ object FilterStore {
         object Held : Checked()
     }
 
-    /** A list text that passed its checks, waiting in a staging folder. */
-    private class Staged(val meta: Meta)
+    /** A list text that passed its checks, waiting in a staging folder. [at]: its "Updated" time, when not the moment it goes live. */
+    private class Staged(val meta: Meta, val at: Long? = null)
 
     // java.lang.Object, not Any: pages wait on it (wait/notifyAll) for the engine they need.
     private val lock = java.lang.Object()
@@ -878,7 +878,7 @@ object FilterStore {
                     return "behind"
                 }
                 val now = System.currentTimeMillis()
-                val finalMetas = metas.mapValues { (id, m) -> if (id in staged) m.copy(updatedAt = now) else m }
+                val finalMetas = metas.mapValues { (id, m) -> staged[id]?.let { m.copy(updatedAt = it.at ?: now) } ?: m }
                 val promoted = promote(c, staging, finalMetas, built)
                 if (promoted == null) {
                     outcome = "failed"
@@ -1295,8 +1295,15 @@ object FilterStore {
             try {
                 val hasIncludes = oldFile != null && oldFile.useLines { lines -> lines.any { it.startsWith(FilterFetch.INCLUDE_MARK) } }
                 val v = if (old != null && !hasIncludes) Validators(old.etag, old.lastModified) else null
-                val f = FilterFetch.fetch(list, v, haveCopy = old != null, user = user)
-                noteAnswered(c, list)
+                val f = FilterFetch.fetch(list, v, haveCopy = old != null, user = user, fallback = kind != "quickFix")
+                val now = System.currentTimeMillis()
+                // The copy from jsDelivr that stands in for the list's own host, not a list whose route it is.
+                val fallback = f.mirror && !list.pinnedFirst
+                if (!fallback) {
+                    noteAnswered(c, list)
+                }
+                // It is one to two days old, so what went live since then is newer.
+                if (fallback && !ListChange.fallbackFits(now, old?.updatedAt)) continue
                 if (f.text == null) noLongerHeld(c, list, f) // 304: the copy in use is what the host serves
                 val text = f.text ?: continue
                 val target = File(File(staging, "lists"), "$id.txt")
@@ -1318,7 +1325,10 @@ object FilterStore {
                     target.delete()
                     continue
                 }
-                staged[id] = Staged(Meta(null, f.validators?.etag, f.validators?.lastModified, checked.rules, checked.bad, sha))
+                staged[id] = Staged(
+                    Meta(null, f.validators?.etag, f.validators?.lastModified, checked.rules, checked.bad, sha),
+                    at = if (fallback) now - ListChange.FALLBACK_AGE_MS else null,
+                )
             } catch (x: FetchException) {
                 Log.w(TAG, "$id: ${x.code} ${x.message}")
                 if (x.code == "NETWORK" || x.code == "HTTP_STATUS") {
