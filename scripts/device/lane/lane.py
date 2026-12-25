@@ -4460,6 +4460,7 @@ def other_sites_cookies(run):
 
 def private_cookies(run):
     p, jar = run.phone, Jar(run)
+    log_from = os.path.getsize(p.logcat_path)
     clean_start(p)
     p.action('set_setting', {'key': 'browser.privateBrowsing', 'value': False})
     jar.visit()
@@ -4471,6 +4472,8 @@ def private_cookies(run):
         first = jar.visit()
         # A WebView without profiles has one store of cookies for all tabs; Maglev can only empty it afterwards.
         apart = first != normal
+        # Maglev then treats the tab like one of a WebView without stores of its own, which the cookies alone don't show.
+        run.check(not p.log_since(log_from, 'setProfile failed'), 'WebView never refused a private tab its own store')
         if not apart:
             run.note("this image's WebView has one store of cookies, so a private tab starts with the normal ones and closing it signs you out everywhere")
         private = jar.visit()
