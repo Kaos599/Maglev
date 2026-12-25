@@ -8,6 +8,7 @@ import com.maglev.engine.browser.filters.HostBudget
 import com.maglev.engine.browser.filters.LookupBucket
 import com.maglev.engine.browser.filters.ReplyCaches
 import com.maglev.engine.browser.filters.UrlAnswer
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -130,6 +131,33 @@ class CosmeticBridgeTest {
         assertFalse(spent.has("script"))
         // Blocking off for the page: nothing of it is touched.
         assertEquals(CosmeticBridge.EMPTY, CosmeticBridge.startReply(UrlAnswer.NONE))
+    }
+
+    private fun calls(vararg names: String) =
+        JSONArray(names.map { JSONObject().put("name", it).put("args", JSONArray(listOf("a", "b"))) })
+
+    // The isolated world has a copy of four scriptlets. The others are only for the page's own world, and a site can have more
+    // of those than the cap lets through.
+    @Test fun onlyTheCallsTheIsolatedWorldKnowsAreForwarded() {
+        val asker = BridgePage("shop.example", "https", privatePage = false) { true }
+        val bridge = CosmeticBridge(page = { asker })
+        val many = Array(CosmeticBridge.MAX_SCRIPT_CALLS + 6) { "setConstant" }
+        val sent = JSONObject(bridge.shape(JSONObject().put("script_calls", calls(*many, "removeAttr", "trustedSetLocalStorageItem")), asker))
+        assertEquals(1, sent.getJSONArray("script_calls").length())
+        assertEquals("removeAttr", sent.getJSONArray("script_calls").getJSONObject(0).getString("name"))
+        assertFalse(JSONObject(bridge.shape(JSONObject().put("script_calls", calls(*many)), asker)).has("script_calls"))
+        val flood = Array(CosmeticBridge.MAX_SCRIPT_CALLS + 6) { "removeClass" }
+        val cut = JSONObject(bridge.shape(JSONObject().put("script_calls", calls(*flood)), asker))
+        assertEquals(CosmeticBridge.MAX_SCRIPT_CALLS, cut.getJSONArray("script_calls").length())
+    }
+
+    @Test fun theCallsGoToTheIsolatedWorldOnly() {
+        val json = JSONObject().put("css", JSONArray()).put("generichide", true).put("script", "run()").put("script_calls", calls("removeAttr")).toString()
+        val a = UrlAnswer(json, stylesGiven = true, notYet = false)
+        val page = JSONObject(CosmeticBridge.startReply(a))
+        assertFalse(page.has("script_calls"))
+        assertEquals("run()", page.getString("script"))
+        assertTrue(CosmeticBridge.worldReply(a, startScript = true).has("script_calls"))
     }
 
     // The top frame is the page. Any other frame goes by the page around it, so an ad on a site that is switched off is left

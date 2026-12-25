@@ -843,11 +843,11 @@ check('injected :style() writes a style once, also when the browser spells the v
 });
 
 // The isolated world's script, put together from its strings and run against a Maglev that gives the answers in turn.
-function isolatedWorld(answers) {
+function isolatedWorld(answers, { callsThrow = false } = {}) {
   const src = read(`${BROWSER}/filters/CosmeticScripts.kt`);
   const body = /fun isolated\(\)[\s\S]*?append\(\s*"""([\s\S]*?)"""/.exec(src);
   assert(body && !body[1].includes('$'), 'isolated() missing, or a $ that Kotlin would read as a template');
-  const log = { asked: [], sheets: [], hiders: [], waits: [] };
+  const log = { asked: [], sheets: [], hiders: [], waits: [], calls: [], order: [] };
   const h = {
     postMessage(text) {
       log.asked.push(JSON.parse(text));
@@ -858,7 +858,8 @@ function isolatedWorld(answers) {
     h, JSON, frameAddress: () => 'https://shop.test/a',
     setTimeout: (f, ms) => { log.waits.push(ms); f(); },
     addSheet: (css) => log.sheets.push(css), rulesOf: (list) => list.join(','),
-    Hider: (host, r) => log.hiders.push(r),
+    Hider: (host, r) => { log.hiders.push(r); log.order.push('hider'); },
+    runIsolatedCalls: (calls) => { log.order.push('calls'); if (callsThrow) throw new Error('storage'); log.calls.push(JSON.parse(JSON.stringify(calls))); },
   }));
   return log;
 }
@@ -868,7 +869,7 @@ check('the isolated world puts in the styles it is sent, and only those', () => 
   assert.deepStrictEqual(late.sheets, ['.ad,.pop'], 'the start script got none');
   assert.deepStrictEqual(isolatedWorld([{ generichide: false }]).sheets, [], 'the page has them already');
   assert.strictEqual(isolatedWorld([{ generichide: false }]).hiders.length, 1, 'the hider starts either way');
-  assert.deepStrictEqual(isolatedWorld([{}]), { asked: [{ t: 'init', url: 'https://shop.test/a' }], sheets: [], hiders: [], waits: [] }, 'blocking off: asked once, nothing done');
+  assert.deepStrictEqual(isolatedWorld([{}]), { asked: [{ t: 'init', url: 'https://shop.test/a' }], sheets: [], hiders: [], waits: [], calls: [], order: [] }, 'blocking off: asked once, nothing done');
 });
 
 check('the isolated world asks again when Maglev has no answer yet, past the allowance\'s window, and then stops', () => {
@@ -1057,38 +1058,152 @@ check('procedural polish and isolated CSP-safe scriptlets in CosmeticScripts.kt'
   });
   vm.runInContext(`${hider}\nHider({ sheet: () => {}, ask: () => {} }, { generichide: true, procedural: [JSON.stringify({ selector: [{ type: 'xpath', arg: '//div' }], action: { type: 'remove' } }), JSON.stringify({ selector: [{ type: 'css-selector', arg: 'div:has(.ad)' }], action: { type: 'remove' } })] });`, hCtx);
   assert.deepStrictEqual(removed, ['el'], 'standalone :xpath removes element node and ignores non-element node; :has SyntaxError does not throw');
+});
 
-  // Execute ISOLATED_SCRIPTLETS without eval(): DOM attr/class removal and storage ops work, unknown names ignored.
-  const iso = injected('ISOLATED_SCRIPTLETS');
-  const attrs = new Set(['data-ad', 'data-track']);
-  const classes = new Set(['blur', 'keep']);
-  const target = { nodeType: 1, removeAttribute: (k) => attrs.delete(k), classList: { remove: (k) => classes.delete(k) } };
-  const makeStore = (init) => {
+// What the isolated world does with `script_calls`, in a page of its own: `page.goes(state)` is the document getting on,
+// `page.changes()` is a change its observers hear about, and timers run when `page.wait(ms)` has passed them.
+function isolatedCalls(calls, { state = 'loading', local = {}, session = {}, denied = false, nodes = {} } = {}) {
+  const store = (init) => {
     const m = new Map(Object.entries(init));
-    return { setItem: (k, v) => m.set(k, v), removeItem: (k) => m.delete(k), get: (k) => m.get(k) };
+    return {
+      get length() { return m.size; },
+      key: (i) => [...m.keys()][i] ?? null,
+      getItem: (k) => (m.has(k) ? m.get(k) : null),
+      setItem: (k, v) => { m.set(k, String(v)); },
+      removeItem: (k) => { m.delete(k); },
+      all: () => Object.fromEntries(m),
+    };
   };
-  const ls = makeStore({ oldKey: '1', gone: '2' });
-  const ss = makeStore({ s1: 'x' });
-  const iCtx = vm.createContext({
-    window: { localStorage: ls, sessionStorage: ss },
-    document: { readyState: 'complete', querySelectorAll: () => [target] },
-    String, RegExp, Array,
+  const ls = store(local);
+  const ss = store(session);
+  let now = 0;
+  const timers = [];
+  const ready = new Set();
+  const observers = new Set();
+  const asked = [];
+  const window = {};
+  for (const [name, s] of [['localStorage', ls], ['sessionStorage', ss]]) {
+    Object.defineProperty(window, name, { get() { if (denied) throw new Error('SecurityError'); return s; } });
+  }
+  const document = {
+    readyState: state,
+    querySelectorAll: (sel) => { asked.push(sel); if (sel.includes('!!')) throw new SyntaxError(sel); return nodes[sel] || []; },
+    addEventListener: (t, f) => { assert.strictEqual(t, 'readystatechange'); ready.add(f); },
+    removeEventListener: (t, f) => { ready.delete(f); },
+  };
+  const page = {
+    asked, local: ls.all, session: ss.all, watching: () => observers.size,
+    goes: (to) => { document.readyState = to; for (const f of [...ready]) f(); },
+    changes: () => { for (const o of [...observers]) o.cb([]); },
+    wait: (ms) => { now += ms; for (const t of timers.splice(0)) if (t.at <= now) t.f(); else timers.push(t); },
+  };
+  const ctx = vm.createContext({
+    window, document, CSS: { escape: (x) => x },
+    setTimeout: (f, ms) => timers.push({ f, at: now + (ms || 0) }),
+    MutationObserver: class { constructor(cb) { this.cb = cb; } observe() { observers.add(this); } disconnect() { observers.delete(this); } },
   });
-  vm.runInContext(`${iso}\nrunIsolatedCalls([
-    { name: 'removeAttr', args: ['data-ad|data-track'] },
-    { name: 'removeClass', args: ['blur'] },
-    { name: 'setLocalStorageItem', args: ['arr', 'emptyArr'] },
-    { name: 'setLocalStorageItem', args: ['obj', 'emptyObj'] },
-    { name: 'setLocalStorageItem', args: ['gone', '$remove$'] },
-    { name: 'removeSessionStorageItem', args: ['s1'] },
-    { name: 'setConstant', args: ['foo', 'bar'] },
-  ]);`, iCtx);
-  assert.strictEqual(attrs.size, 0, 'removeAttr removed pipe-separated attributes');
-  assert(!classes.has('blur') && classes.has('keep'), 'removeClass removed target class only');
-  assert.strictEqual(ls.get('arr'), '[]');
-  assert.strictEqual(ls.get('obj'), '{}');
-  assert.strictEqual(ls.get('gone'), undefined);
-  assert.strictEqual(ss.get('s1'), undefined);
+  vm.runInContext(`${injected('ISOLATED_SCRIPTLETS')}\nrunIsolatedCalls(${JSON.stringify(calls)});`, ctx);
+  return page;
+}
+const call = (name, ...args) => ({ name, args });
+const node = (attrs, classes = []) => {
+  const a = new Set(attrs);
+  const c = new Set(classes);
+  return { a, c, removeAttribute: (k) => a.delete(k), classList: { remove: (k) => c.delete(k) } };
+};
+
+check('isolated storage calls: a list can only write the values uBO lets an untrusted one write', () => {
+  const set = (value, before = {}) => isolatedCalls([call('setLocalStorageItem', 'k', value)], { local: before }).local();
+  for (const v of ['true', 'False', 'yes', 'accepted', 'dismissed', 'null', 'undefined', '{}', '[]', '""', '', '"true"', '0', '-1', '32767', '-32767', '"12"']) {
+    assert.deepStrictEqual(set(v), { k: v }, `${JSON.stringify(v)} is one of them`);
+  }
+  assert.deepStrictEqual(set('emptyArr'), { k: '[]' });
+  assert.deepStrictEqual(set('emptyObj'), { k: '{}' });
+  for (const v of ['{"role":"admin"}', 'admin', '32768', '-32768', '9999999999999', '1.5', '1e3', '--1', '-', ' true', 'eyJhbGciOiJIUzI1NiJ9', '$now$', '$REMOVE$', '"admin"', '"']) {
+    assert.deepStrictEqual(set(v, { k: 'own' }), { k: 'own' }, `${JSON.stringify(v)} must be refused`);
+  }
+  assert.deepStrictEqual(isolatedCalls([call('setSessionStorageItem', 'k', '1'), call('setSessionStorageItem', 'l', 'admin')]).session(), { k: '1' });
+  // The copies stand for the scriptlets that need no trust. The trusted ones may write anything, so they are not copied.
+  assert.deepStrictEqual(isolatedCalls([call('trustedSetLocalStorageItem', 'k', 'true'), call('setConstant', 'k', 'true')]).local(), {});
+  // A reload is the page's own scriptlet's: setting the item without it would be half the rule.
+  assert.deepStrictEqual(isolatedCalls([call('setLocalStorageItem', 'k', 'true', 'reload', '1')]).local(), {});
+});
+
+check('isolated storage calls: $remove$ takes a pattern, and a broken one removes nothing', () => {
+  const left = (key, local) => Object.keys(isolatedCalls([call('setLocalStorageItem', key, '$remove$')], { local }).local());
+  const all = { ta_1: 'x', ta_2: 'x', beta_1: 'x', '/^ta_/': 'x', Ta_3: 'x' };
+  assert.deepStrictEqual(left('/^ta_/', all), ['beta_1', '/^ta_/', 'Ta_3']);
+  assert.deepStrictEqual(left('/^ta_/gi', all), ['beta_1', '/^ta_/'], 'a flag that keeps its place between tests skips no key');
+  assert.deepStrictEqual(left('ta_1', all), ['ta_2', 'beta_1', '/^ta_/', 'Ta_3'], 'a plain key is the whole key');
+  assert.deepStrictEqual(left('/(/', all), Object.keys(all));
+});
+
+check('isolated storage calls: a frame that may not have storage loses nothing else', () => {
+  const box = node(['data-lock']);
+  isolatedCalls([call('setLocalStorageItem', 'k', 'true'), call('setSessionStorageItem', 'k', '$remove$'), call('removeAttr', 'data-lock')], { denied: true, nodes: { '[data-lock]': [box] } });
+  assert.strictEqual(box.a.size, 0);
+});
+
+check('isolated remove-attr and remove-class: as the rule says when, and for how long', () => {
+  const nodes = { 'div.x[data-lock],div.x[data-ad]': [], 'body.blur': [], '[a]': [], '!!.c': [] };
+  const late = (sel, attrs, classes) => { const n = node(attrs, classes); nodes[sel] = [n]; return n; };
+  // The page is still empty when the answer comes, so what it holds once it is parsed counts too.
+  let n;
+  let p = isolatedCalls([call('removeAttr', 'data-lock | data-ad', 'div.x')], { nodes });
+  n = late('div.x[data-lock],div.x[data-ad]', ['data-lock', 'data-ad', 'id']);
+  p.goes('interactive');
+  assert.deepStrictEqual([...n.a], ['id']);
+  assert.strictEqual(p.watching(), 0, 'and then it is done');
+
+  p = isolatedCalls([call('removeAttr', 'a', '', 'complete')], { nodes });
+  n = late('[a]', ['a']);
+  p.goes('interactive');
+  p.changes();
+  p.wait(1000);
+  assert.strictEqual(n.a.size, 1, 'complete: not a moment before the page has loaded');
+  p.goes('complete');
+  assert.strictEqual(n.a.size, 0);
+
+  p = isolatedCalls([call('removeAttr', 'a', '', 'stay')], { nodes, state: 'complete' });
+  n = late('[a]', ['a']);
+  p.changes();
+  p.wait(1000);
+  assert.strictEqual(n.a.size, 0, 'stay: also what comes later');
+  assert.strictEqual(p.watching(), 1);
+
+  p = isolatedCalls([call('removeAttr', 'a', '', 'asap', 'quitAfter', '10')], { nodes });
+  n = late('[a]', ['a']);
+  p.changes();
+  p.wait(1000);
+  assert.strictEqual(n.a.size, 0, 'quitAfter: until the seconds are over');
+  p.wait(10000);
+  assert.strictEqual(p.watching(), 0);
+
+  p = isolatedCalls([call('removeClass', 'blur', 'body')], { nodes });
+  n = late('body.blur', [], ['blur', 'keep']);
+  p.changes();
+  p.wait(1000);
+  assert.deepStrictEqual([...n.c], ['keep'], 'a class is watched while the page loads');
+  p.goes('complete');
+  assert.strictEqual(p.watching(), 0);
+  isolatedCalls([call('removeClass', 'c', '!!')], { nodes });
+});
+
+check('isolated remove-attr: one element that fails does not stop the ones after it', () => {
+  const form = { removeAttribute: { name: 'removeAttribute' }, classList: {} };
+  const after = node(['a']);
+  isolatedCalls([call('removeAttr', 'a')], { nodes: { '[a]': [form, after] } });
+  assert.strictEqual(after.a.size, 0);
+});
+
+check('the isolated world starts the hider first, and nothing in script_calls can stop it', () => {
+  const answer = { css: ['.ad'], generichide: false, script_calls: [call('removeAttr', 'a')] };
+  const done = isolatedWorld([answer]);
+  assert.deepStrictEqual([done.sheets.length, done.order], [1, ['hider', 'calls']]);
+  assert.deepStrictEqual(done.calls, [answer.script_calls]);
+  const broken = isolatedWorld([answer], { callsThrow: true });
+  assert.deepStrictEqual([broken.sheets.length, broken.hiders.length], [1, 1]);
+  assert.deepStrictEqual(isolatedWorld([{ generichide: true, script_calls: [call('removeAttr', 'a')] }]).order, ['calls'], 'also on a page with nothing to hide');
 });
 
 if (failed) {
