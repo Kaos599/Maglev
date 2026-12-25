@@ -112,13 +112,13 @@
     {
       "id": "photos",
       "title": "Save the photos of a post",
-      "text": "Share or paste a post from Instagram, X, Bluesky, Pinterest, Tumblr or Flickr that has photos and Download options shows a Photo choice next to Video and Audio. Photos are saved at full size, one file each, numbered by their place in the post. A post with photos and videos opens on All, so one tap saves everything, or tick just the items you want.",
+      "text": "Share or paste a post from Instagram, Bluesky, Pinterest, Tumblr or Flickr that has photos and Download options shows a Photo choice next to Video and Audio. Photos are saved at full size, one file each, numbered by their place in the post. A post with photos and videos opens on All, so one tap saves everything, or tick just the items you want.",
       "specs": [
         "Pick all or clear all, and see how many photos and videos you will get before you tap Download",
         "In a post with photos and videos, All saves photos as photos and videos as video, at the quality from your Video sites settings, one after another",
         "A Reel or any single video is only Video or Audio",
         "No sign-in or key is needed, except where Instagram asks for an account: then sign in to Instagram in Maglev's browser and try again",
-        "Pinterest idea and carousel pins give only their cover, Flickr gives its largest public size, and not every Tumblr post can be read"
+        "A Pinterest pin with several pictures saves all of them, Flickr gives its largest public size, and not every Tumblr post can be read. X no longer lets the app read the photos of a post without a video"
       ],
       "screen": "photos"
     },
@@ -321,7 +321,7 @@
     ],
     [
       "Can Maglev save photos?",
-      "Yes, from Instagram, X, Bluesky, Pinterest, Flickr and Tumblr posts. Share or paste the post link and pick Photo to save the pictures at full size, one file each. A carousel lets you tick the photos you want, and a post with photos and videos opens on All, which saves every photo and video. Pinterest idea and carousel pins give only their cover, Flickr gives its largest public size, and Tumblr gives its largest size but not every post can be read. If Instagram asks for an account, sign in to Instagram in Maglev's browser and try again."
+      "Yes, from Instagram, Bluesky, Pinterest, Flickr and Tumblr posts. Share or paste the post link and pick Photo to save the pictures at full size, one file each. A carousel lets you tick the photos you want, and a post with photos and videos opens on All, which saves every photo and video. A Pinterest pin with several pictures saves all of them, and a pin that mixes a video and pictures gives the video. A Pinterest carousel gives the largest size Pinterest lists, Flickr gives its largest public size, and Tumblr gives its largest size but not every post can be read. X no longer lets Maglev read the photos of a post without a video: Maglev says so and offers its browser. If Instagram asks for an account, sign in to Instagram in Maglev's browser and try again."
     ],
     [
       "Can Maglev download Instagram Reels?",

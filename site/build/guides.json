@@ -137,7 +137,7 @@
       "slug": "twitter-video-downloader",
       "short": "X (Twitter)",
       "title": "X (Twitter) Video Downloader APK for Android (No Ads)",
-      "description": "Free, open source X (Twitter) video and photo downloader for Android. Works with x.com and twitter.com links, no ads, no tracking, no account.",
+      "description": "Free, open source X (Twitter) video downloader for Android. Works with x.com and twitter.com links, no ads, no tracking, no account.",
       "h1": "X (Twitter) video downloader for Android",
       "answer": "Maglev is a free, open source X (Twitter) video downloader for Android. Share or paste the link of a post with a video, and Maglev reads it with yt-dlp on your phone and shows up to 8 qualities. Pick one and it downloads into Download/Maglev. For videos that need your account, sign in to X in Maglev's browser.",
       "stepsTitle": "How to download a Twitter video on Android",
@@ -168,7 +168,7 @@
       "limits": [
         "A video that needs your account downloads after you sign in to X in Maglev's browser.",
         "Live streams and protected video can't be saved. Maglev never gets around DRM.",
-        "Photos save at full size with the Photo choice. A post with photos and videos opens on All; a post with only a video is Video or Audio. The post's public data can lack some posts, such as deleted or age-restricted ones.",
+        "X no longer lets the app read the photos of a post without a video: it says so and offers its browser. The post's public data can lack some posts, such as deleted or age-restricted ones.",
         "Results vary by post and by video."
       ],
       "faq": [
@@ -194,7 +194,7 @@
         ],
         [
           "Can Maglev save photos from X?",
-          "Yes. Paste the post link and pick Photo to save each picture at full size, with no sign-in. A post with photos and videos opens on All, which saves every photo and video."
+          "Not from the post link. X no longer lets the app read the photos of a post without a video, so it says so and offers its browser. Videos on X still work."
         ]
       ]
     },
