@@ -21,8 +21,14 @@ ANDROID_SERIAL=emulator-5554 node scripts/device/check-password-apps.js --apk <a
 ANDROID_SERIAL=emulator-5554 node scripts/device/check-password-apps.js --apk <app-x86_64-release.apk> --private
 ```
 
-It refuses anything that isn't an emulator. It sets the emulator's password app, installs over `com.maglev.pr` and changes
-that app's own choice of who is in charge. A failed check leaves a screenshot in the report folder.
+It refuses anything that isn't an emulator. It sets the emulator's password app and installs over `com.maglev.pr`. **It clears
+that app's data before every check**, so nothing of one check is left for the next, and sets its choice of who is in charge.
+
+The report folder holds the results, a screenshot of each check that did not pass, and `log.txt`: what the test app was told
+and why Android asked it or not. That log has the number of characters of a password, never the password.
+
+SKIP means that this image can't do it, and says why. Android 8 comes with WebView 58, and a WebView tells password apps about
+a page only from 61 on. The check still runs there, and counts as soon as the test app is asked.
 
 | Who is in charge | Check | Passes when |
 |---|---|---|
@@ -34,7 +40,8 @@ that app's own choice of who is in charge. A failed check leaves a screenshot in
 
 The page is served over https from this machine with a certificate made for the run. WebView is told to accept that one key
 through its [switches file](https://chromium.googlesource.com/chromium/src/+/main/android_webview/docs/commandline-flags.md),
-which works on emulators only.
+which works on emulators only. The WebView of Android 8 is older than that switch, so there the certificate lies in Android's
+own store until the run ends.
 
 ## By hand, too
 
