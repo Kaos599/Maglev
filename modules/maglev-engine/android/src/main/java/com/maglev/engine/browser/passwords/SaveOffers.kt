@@ -3,6 +3,10 @@ package com.maglev.engine.browser.passwords
 /** A sign-in or sign-up form that was sent. In memory only. */
 internal class Sent(val tab: Int, val isNew: Boolean, val ticket: Ticket) {
     val account get() = ticket.account
+
+    /** When it was sent, and how often Maglev had left the front by then. [SaveOffers] keeps both. */
+    internal var at = 0L
+    internal var leaves = 0
     override fun toString() = "Sent"
 }
 
@@ -37,6 +41,7 @@ internal class SaveOffers(private val clock: () -> Long, private val changed: (O
 
     private var frontSince: Long? = clock()
     private var frontBefore = 0L
+    private var leaves = 0
 
     /** The name on a page that asks for the password on the next one. */
     fun named(tab: Int, origin: String, username: String): Unit = step {
@@ -56,6 +61,9 @@ internal class SaveOffers(private val clock: () -> Long, private val changed: (O
     fun sent(sent: Sent): Boolean = step {
         names.remove(sent.tab)
         waiting.remove(sent.tab)?.sent?.password?.wipe()
+        sent.at = clock()
+        // Sent while Maglev was being left counts as before the leave.
+        sent.leaves = if (frontSince == null) leaves - 1 else leaves
         if (sent.isNew) judging.add(sent) else waiting[sent.tab] = Waiting(sent, frontTime())
         sent.isNew
     }
@@ -102,6 +110,7 @@ internal class SaveOffers(private val clock: () -> Long, private val changed: (O
         if (!on && since != null) {
             frontBefore += clock() - since
             frontSince = null
+            leaves++
         }
     }
 
@@ -109,6 +118,12 @@ internal class SaveOffers(private val clock: () -> Long, private val changed: (O
     fun take(offerId: String): Offer? = step {
         queue.firstOrNull()?.takeIf { it.id == offerId }?.also { openedAt = frontTime() }
     }
+
+    /**
+     * The person who typed it is surely still the one looking: Maglev stayed in front since the form was sent, and that was
+     * less than two minutes ago. Real time, so a tap on the bar doesn't make it longer.
+     */
+    fun justTyped(offer: Offer): Boolean = synchronized(lock) { offer.sent.leaves == leaves && clock() - offer.sent.at < LENGTH_MS }
 
     /** Answered. */
     fun close(offerId: String): Unit = step {

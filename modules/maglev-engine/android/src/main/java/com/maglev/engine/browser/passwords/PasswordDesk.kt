@@ -45,8 +45,8 @@ internal class SignIn(val username: String, val password: Secret, val entry: Ent
 
 /**
  * The one door to saved passwords for the module, the browser view and downloads. Every failure is a [PasswordException],
- * whose text is fixed. What the unlock guards is decided here: filling and answering a site share five minutes, everything
- * else asks each time.
+ * whose text is fixed. What the unlock guards is decided here: filling in at the saved address and answering a site share
+ * five minutes, everything else asks each time. Each prompt says what it is for ([UnlockFor]).
  */
 internal class PasswordDesk(
     private val vault: PasswordVault,
@@ -104,13 +104,13 @@ internal class PasswordDesk(
         mapOf("id" to vault.add(Account(PasswordSite.typed(address), null, username), password))
     }
 
-    suspend fun show(id: String): Map<String, Any?> = mapOf("password" to openEach(id).password.text())
+    suspend fun show(id: String): Map<String, Any?> = mapOf("password" to openEach(id, UnlockFor.SHOW).password.text())
 
-    suspend fun copy(id: String, clip: suspend (Secret) -> Unit) = clip(openEach(id).password)
+    suspend fun copy(id: String, clip: suspend (Secret) -> Unit) = clip(openEach(id, UnlockFor.COPY).password)
 
     suspend fun editBegin(id: String): Map<String, Any?> {
         val entry = withContext(io) { vault.entry(id) }
-        val password = if (entry.lost) { unlockEach(); null } else openEach(id).password.text()
+        val password = if (entry.lost) { unlockEach(UnlockFor.EDIT); null } else openEach(id, UnlockFor.EDIT).password.text()
         val e = synchronized(this) { Editing("e_${++tickets}", id, clock() + UnlockSession.LENGTH_MS) }.also { editing = it }
         return mapOf("ticket" to e.ticket, "username" to entry.username, "password" to password)
     }
@@ -118,7 +118,7 @@ internal class PasswordDesk(
     /** The ticket stands for the unlock. After five minutes the person is asked once more. */
     suspend fun editSave(ticket: String, username: String, password: Secret?) {
         val e = editing?.takeIf { it.ticket == ticket } ?: fail(PwCode.UNLOCK_FAILED)
-        if (clock() >= e.until) unlockEach()
+        if (clock() >= e.until) unlockEach(UnlockFor.EDIT)
         withContext(io) { vault.edit(e.entryId, username, password) }
         editDrop(ticket)
     }
@@ -128,20 +128,20 @@ internal class PasswordDesk(
     }
 
     suspend fun restorePrevious(id: String) {
-        unlockEach()
+        unlockEach(UnlockFor.RESTORE)
         withContext(io) { vault.restorePrevious(id) }
     }
 
     /** With no screen lock there is nobody to ask and nothing left to protect. */
     suspend fun delete(id: String) {
-        if (hasScreenLock()) unlockEach()
+        if (hasScreenLock()) unlockEach(UnlockFor.DELETE)
         withContext(io) { vault.delete(id) }
     }
 
     suspend fun neverRemove(origin: String) = withContext(io) { vault.neverRemove(origin) }
 
     suspend fun clear(): Map<String, Any?> {
-        if (hasScreenLock()) unlockEach()
+        if (hasScreenLock()) unlockEach(UnlockFor.DELETE_ALL)
         val removed = withContext(io) { vault.clear() }
         endOpen()
         editing = null
@@ -211,9 +211,19 @@ internal class PasswordDesk(
     fun offer(): Map<String, Any?>? = offers.current()?.let { map(it) }
     fun offerSeen(offerId: String) = offers.seen(offerId)
 
-    /** What the person typed a moment ago, not a saved password. */
-    fun offerShow(offerId: String): Map<String, Any?> =
-        mapOf("password" to (offers.take(offerId) ?: fail(PwCode.OFFER_GONE)).sent.ticket.password.text())
+    /**
+     * What the person typed, not a saved password. Without an unlock only while it was just typed: the question can stay
+     * open for hours behind another app, and by then somebody else may have the phone.
+     */
+    suspend fun offerShow(offerId: String): Map<String, Any?> {
+        val offer = offers.take(offerId) ?: fail(PwCode.OFFER_GONE)
+        if (!offers.justTyped(offer)) {
+            unlockEach(UnlockFor.SHOW_TYPED)
+            // It can have ended during the unlock.
+            offers.take(offerId) ?: fail(PwCode.OFFER_GONE)
+        }
+        return mapOf("password" to offer.sent.ticket.password.text())
+    }
 
     suspend fun offerAnswer(offerId: String, answer: String, username: String?, entryId: String?): Map<String, Any?> {
         val offer = offers.take(offerId) ?: fail(PwCode.OFFER_GONE)
@@ -231,7 +241,7 @@ internal class PasswordDesk(
             username == null && name.isEmpty() && offer.accounts.isNotEmpty() -> fail(PwCode.PICK_ACCOUNT)
             else -> Account(origin, null, name)
         }
-        if (withContext(io) { vault.look(account, ticket.password) } == Saved.OTHER_PASSWORD) unlockEach()
+        if (withContext(io) { vault.look(account, ticket.password) } == Saved.OTHER_PASSWORD) unlockEach(UnlockFor.CHANGE)
         // It can have ended during the unlock.
         offers.take(offerId) ?: fail(PwCode.OFFER_GONE)
         val written = withContext(io) { vault.put(ticket, account, worked = !offer.sent.isNew) }
@@ -263,10 +273,10 @@ internal class PasswordDesk(
         val spot = fills.spot(fillId) ?: fail(PwCode.PAGE_CHANGED)
         val entry = withContext(io) { vault.entry(entryId) }
         if (entry.lost) fail(PwCode.KEY_LOST)
-        if (!otherAddress && !PasswordSite.same(entry.origin, spot.origin)) {
-            fail(PwCode.OTHER_ADDRESS, mapOf("savedFor" to entry.origin, "fillOn" to spot.origin))
-        }
-        val opened = unlockToFill { vault.open(entryId) }
+        val elsewhere = !PasswordSite.same(entry.origin, spot.origin)
+        if (elsewhere && !otherAddress) fail(PwCode.OTHER_ADDRESS, mapOf("savedFor" to entry.origin, "fillOn" to spot.origin))
+        // The page there may belong to whoever holds the phone, and a page can read what is filled in: as good as Show.
+        val opened = if (elsewhere) openEach(entryId, UnlockFor.FILL_ELSEWHERE) else unlockToFill(UnlockFor.FILL) { vault.open(entryId) }
         try {
             val now = fills.spot(fillId) ?: fail(PwCode.PAGE_CHANGED)
             if (!now.fill(opened.entry.username, opened.password)) fail(PwCode.PAGE_CHANGED)
@@ -289,7 +299,7 @@ internal class PasswordDesk(
         val site = PasswordSite.of(asking) ?: fail(PwCode.NOT_SECURE)
         val entry = withContext(io) { vault.entry(entryId) }
         if (!PasswordSite.same(entry.origin, site)) fail(PwCode.OTHER_ADDRESS, mapOf("savedFor" to entry.origin, "fillOn" to site))
-        val opened = unlockToFill { vault.open(entryId) }
+        val opened = unlockToFill(UnlockFor.SIGN_IN) { vault.open(entryId) }
         return SignIn(opened.entry.username, opened.password, opened.entry, Account(site, realm, "").realm == entry.realm)
     }
 
@@ -312,7 +322,7 @@ internal class PasswordDesk(
             // Signing in must work with a broken store too. The save says later what is wrong.
             Saved.NOTHING
         }
-        if (saved == Saved.OTHER_PASSWORD) unlockEach()
+        if (saved == Saved.OTHER_PASSWORD) unlockEach(UnlockFor.CHANGE)
         return ticket
     }
 
@@ -338,22 +348,23 @@ internal class PasswordDesk(
     suspend fun importOpen(uri: String): Map<String, Any?> = withContext(io) { imports.open(uri) }
 
     suspend fun importApply(importId: String, replace: Boolean): Map<String, Any?> {
-        if (replace && imports.changesSaved(importId)) unlockEach()
+        if (replace && imports.changesSaved(importId)) unlockEach(UnlockFor.REPLACE)
         return withContext(io) { imports.apply(importId, replace) }
     }
 
     suspend fun importDeleteFile(importId: String): Map<String, Any?> = withContext(io) { imports.deleteFile(importId) }
     fun importDrop(importId: String) = imports.drop(importId)
 
+    /** Asks nothing but the unlock: the screen has asked with the counts of [status] before. */
     suspend fun importUndo(): Map<String, Any?> {
-        unlockEach()
+        unlockEach(UnlockFor.UNDO_IMPORT)
         val undone = withContext(io) { vault.importUndo() }
         return mapOf("removed" to undone.removed, "restored" to undone.restored, "kept" to undone.kept)
     }
 
     suspend fun export(folderUri: String): Map<String, Any?> {
         val keys = HashMap<String, ByteArray>()
-        unlockEach()
+        unlockEach(UnlockFor.EXPORT)
         while (true) {
             val before = keys.size
             val (logins, lost) = try {
@@ -361,7 +372,7 @@ internal class PasswordDesk(
             } catch (_: NeedsUnlock) {
                 // Many keys can take longer than one unlock lasts. No progress at all means the unlock wasn't good enough.
                 if (keys.size == before) fail(PwCode.USE_PIN)
-                unlockEach()
+                unlockEach(UnlockFor.EXPORT)
                 continue
             }
             return when (val made = withContext(io) { files.export(folderUri, logins) }) {
@@ -438,23 +449,23 @@ internal class PasswordDesk(
     }
 
     /** One prompt at a time. A second one would sit on top of the first and nobody could tell what it is for. */
-    private suspend fun askPerson() {
+    private suspend fun askPerson(why: UnlockFor) {
         if (!prompt.tryLock()) fail(PwCode.UNLOCK_CANCELLED)
         try {
-            unlock.ask()
+            unlock.ask(why)
         } finally {
             prompt.unlock()
         }
     }
 
-    private suspend fun unlockEach() {
+    private suspend fun unlockEach(why: UnlockFor) {
         if (!hasScreenLock()) fail(PwCode.NO_SCREEN_LOCK)
-        askPerson()
+        askPerson(why)
     }
 
-    private suspend fun openEach(id: String): Opened {
+    private suspend fun openEach(id: String, why: UnlockFor): Opened {
         if (withContext(io) { vault.entry(id) }.lost) fail(PwCode.KEY_LOST)
-        unlockEach()
+        unlockEach(why)
         return opening { vault.open(id) }
     }
 
@@ -465,7 +476,7 @@ internal class PasswordDesk(
         fail(PwCode.USE_PIN)
     }
 
-    private suspend fun <T> unlockToFill(block: () -> T): T {
+    private suspend fun <T> unlockToFill(why: UnlockFor, block: () -> T): T {
         if (session.open()) {
             try {
                 return withContext(io) { block() }
@@ -473,7 +484,7 @@ internal class PasswordDesk(
                 session.end()
             }
         }
-        unlockEach()
+        unlockEach(why)
         val opened = opening(block)
         session.start()
         return opened
