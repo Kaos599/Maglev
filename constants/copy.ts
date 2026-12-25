@@ -609,6 +609,9 @@ export const browserTabs = {
     clearSiteSignIns: ' Saved passwords stay.',
     clearSiteAction: 'Clear',
     clearSiteDone: "Cleared this site's data",
+    /** In a private tab whose session closed before its data was cleared. Your normal sign-in was not touched. */
+    clearSiteEnded: 'That private session has ended. Nothing else was cleared.',
+    clearSiteFailed: "Couldn't clear this site's data.",
   },
   settings: {
     section: 'Pop-ups and redirects',

@@ -4,7 +4,9 @@ You sign in to a site inside a private tab and tap a file there. The download ha
 
 One rule for every phone: a download carries what the tab it was tapped in would have sent, and nothing from any other session. A download that is running when private browsing closes keeps its cookies in memory until it ends.
 
-Check it:
+The second model, `ClearSite.tla`, is about **Clear this site's data** in such a tab: it signs that private session out of the site and leaves your normal sign-in and every other session alone, and its notice is true also when private browsing closes meanwhile.
+
+Check both:
 
 ```bash
 node scripts/check-models.js specs/private-download-cookies
@@ -38,6 +40,9 @@ stateDiagram-v2
 | `NothingSaved` | No cookie of a private session is written to disk with a download. |
 | `OpenJarStays` | The cookies of the session that is open are never emptied under it. |
 | `ClosedIsEmptied` | Once a private session is over its cookies leave the disk, also when Maglev is never closed. |
+| `OnlyThatSession` (`ClearSite`) | Clearing a site takes nothing from any session but the one whose page you saw. |
+| `NoticeTrue` (`ClearSite`) | After "Cleared this site's data" that session has no sign-in left at the site. |
+| `EndedIsEnded` (`ClearSite`) | You are told that the private session ended only when it did. |
 | `TypeOK` | Every variable holds the kind of value its comment promises. |
 
 ## Designs tried
@@ -53,6 +58,11 @@ stateDiagram-v2
 | `EpochPerView.cfg` | On a phone without profiles the session is known by the marker's number now, which grows with every private tab. | `WorksWhileOpen` breaks: you open a second private tab, and a file on the first one goes out without its sign-in. |
 | `DeleteOnly.cfg` | Closing the last private tab only asks for its profile to be deleted. | `ClosedIsEmptied` breaks: the WebView refuses to delete a profile it used since Maglev started, so the sign-in stays on disk for as long as Maglev runs. |
 | `KeptOnDisk.cfg` | The cookies are saved with the download. | `NothingSaved` breaks. |
+| `ClearSite.cfg` | The page names its session. Only that session's jar is cleared, and the page's storage only while the tab is still in it. | Expected to pass. |
+| `ClearNormalJar.cfg` | The cookies always go from the normal jar (up to this rule). | `OnlyThatSession` breaks: you clear the site in a private tab, your normal tab is signed out and the private one stays signed in. |
+| `ClearFallsBack.cfg` | With the private session over, the normal jar is cleared in its place. | `OnlyThatSession` breaks: private browsing closes after your tap, and your normal sign-in goes. |
+| `ClearAnyPage.cfg` | The storage goes from whatever page the tab shows by then. | `OnlyThatSession` breaks: private browsing closes between the cookies and the storage, and the site's normal storage goes. |
+| `ClearAlwaysSaysSo.cfg` | The notice always says cleared. | `NoticeTrue` breaks: the session was over, so nothing was cleared. |
 
 ## Actions and the code they stand for
 
@@ -66,6 +76,9 @@ stateDiagram-v2
 | `ReadStarts`, `ReadEnds` | `DownloadCookies.readPrivate`: `jarOf` before, `sessionOpen` after. Both ask under the lock; the cookies are read outside it. |
 | `Sent` | The headers go to the engine, which keeps them in memory (`http_dl/driver.rs`) and never in a saved record. |
 | `AndroidClosesMaglev` | Android does this. No Maglev code runs. |
+| `YouClear` (`ClearSite`) | `clearSiteData` in `app/browser.tsx`, with the `private` and `session` of the page on screen. |
+| `FindJar`, `ClearCookies` (`ClearSite`) | `clearPrivateSite` in `utils/browser/privateHosts.ts`, `clearPrivateCookies` in `MaglevCookies.ts`, `DownloadCookies.clearPrivate`. The cookies go through `SignInCookies.expireIn`. A normal tab goes through `clearCookies` and `SignInCookies.expire`, which also drops the "signed in here" record. |
+| `ClearStorage` (`ClearSite`) | `MaglevBrowserView.clearSiteStorage`, which `clearSiteData` calls only while the tab's page is still in that session. |
 
 ## What stays on disk until the next start
 
@@ -86,4 +99,7 @@ With profiles, the folder of a closed private session stays until Maglev starts 
 - That cleanup's own steps, and every read that is not a private download. They stay shut while the marker is set: see [video-sites-cookies](../video-sites-cookies/README.md).
 - Which cookies fit which address. That is a pure choice, made the same way for every download (`DownloadCookies.entries`, `pick_cookie`).
 - The one jar of a phone without profiles under `OpenJarStays`. The cleanup at start can still empty it just after you opened a private tab: that tab loses its first cookies, and nothing leaks. The rule is about phones with profiles.
+- A jar that can't be reached while a site is cleared. Nothing is cleared then, and the notice says so.
+- Clearing a site on a phone without profiles. The private tab uses the one jar, so clearing works on that jar while the private session is open, and your normal sign-in at the site goes with it.
+- What clearing leaves on purpose: a sign-in the site asked for before showing the page ([browser-http-auth](../browser-http-auth/README.md)), and in the normal jar the cookies of the sites Search uses.
 - An emptying or a delete that fails. **Clear browsing data** and the next start try again, and no later session gets the profile's name.

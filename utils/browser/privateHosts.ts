@@ -61,6 +61,31 @@ export function hostsToWipe(visited: Iterable<string>, keep: Iterable<string>): 
   return [...out];
 }
 
+/**
+ * "Clear this site's data" for a page of a private tab: expires the site's cookies in the jar of the page's own private
+ * `session`. `closed` when that session is over, `failed` when its jar can't be reached: nothing was cleared then, and the
+ * normal jar is never cleared in its place.
+ */
+export async function clearPrivateSite(
+  url: string,
+  session: string | null | undefined,
+  deps: {
+    clearCookies(urls: string[], session: string): Promise<{ closed?: boolean; unreadable?: boolean }>;
+    keepHosts(): string[];
+  },
+): Promise<'cleared' | 'closed' | 'failed'> {
+  if (!session) return 'failed';
+  // A profile has a jar of its own, with nothing of Search's in it. Any other session uses the one jar of the phone.
+  const ownJar = session.startsWith('private-');
+  const hosts = ownJar ? new Set([hostOf(url), ...hostsToWipe([url], [])].filter(Boolean)) : hostsToWipe([url], deps.keepHosts());
+  try {
+    const res = await deps.clearCookies([...hosts].map((h) => `https://${h}/`), session);
+    return res.closed ? 'closed' : res.unreadable ? 'failed' : 'cleared';
+  } catch {
+    return 'failed';
+  }
+}
+
 /** The hosts Search relies on: enabled sources (with mirrors), custom mirrors, Torznab servers and passed checks. */
 export function searchKeepHosts(input: {
   enabledProviders: Array<{ homepage: string; mirrors: string[] }>;
