@@ -1188,7 +1188,7 @@ impl DebridJobs {
             return;
         }
         self.with_current(id, used, |j, pol| {
-            if Self::waits_in_queue(j, e.code, now_ms) {
+            if self.waits_in_queue(j, &e, now_ms) {
                 return;
             }
             match e.code {
@@ -1216,16 +1216,21 @@ impl DebridJobs {
 
     /// The service said that it has the torrent, but its list doesn't show it: TorBox holds it back until a slot frees.
     /// From then on a full account, a used allowance or an answer Maglev doesn't know says nothing new, so the job waits
-    /// and looks again. `sent` stays, so the list is read before the next create. False when `code` is no such answer.
-    fn waits_in_queue(j: &mut Job, code: DebridCode, now_ms: i64) -> bool {
+    /// and looks again. `sent` stays, so the list is read before the next create. A longer `Retry-After` replaces the
+    /// wait, and with "already there" it holds the service's other jobs too. False when `e` is no such answer.
+    fn waits_in_queue(&self, j: &mut Job, e: &DebridError, now_ms: i64) -> bool {
         let known = j.there_answers > 0 && j.phase == Phase::Adding && j.service_id.is_none()
-            && matches!(code, DebridCode::Limit | DebridCode::Quota | DebridCode::Unknown);
-        if code != DebridCode::AlreadyOnService && !known {
+            && matches!(e.code, DebridCode::Limit | DebridCode::Quota | DebridCode::Unknown);
+        if e.code != DebridCode::AlreadyOnService && !known {
             return false;
         }
         j.odd_adds.clear();
         j.there_answers = j.there_answers.saturating_add(1);
-        j.retry_at_ms = Some(now_ms + queue_wait_ms(j.there_answers));
+        let asked = e.retry_after.map_or(0, |d| d.as_millis() as i64);
+        j.retry_at_ms = Some(now_ms + queue_wait_ms(j.there_answers).max(asked));
+        if asked > 0 && e.code == DebridCode::AlreadyOnService {
+            self.pause_service(e.service, now_ms + asked);
+        }
         true
     }
 
@@ -1233,7 +1238,7 @@ impl DebridJobs {
     /// reply that could not be read, or no reply, leaves it, and the next step looks the copy up by hash.
     fn on_add_error(&self, id: &str, e: DebridError, now_ms: i64, tok: &Token) {
         let waits = self.with_current(id, Some(tok), |j, _| {
-            if Self::waits_in_queue(j, e.code, now_ms) {
+            if self.waits_in_queue(j, &e, now_ms) {
                 return true;
             }
             // A refusal says nothing was added. Real-Debrid's add can also refuse after its copy was made (picking the
@@ -1269,10 +1274,15 @@ impl DebridJobs {
             j.error = Some(job_error(e));
         }
         if until > 0 {
-            let mut m = self.service_until.lock();
-            let slot = m.entry(e.service).or_insert(0);
-            *slot = (*slot).max(until);
+            self.pause_service(e.service, until);
         }
+    }
+
+    /// No job calls the service before `until`. A longer pause already set stays.
+    fn pause_service(&self, svc: Service, until: i64) {
+        let mut m = self.service_until.lock();
+        let slot = m.entry(svc).or_insert(0);
+        *slot = (*slot).max(until);
     }
 
     fn ok_call(&self, id: &str, tok: &Token) {
@@ -7047,6 +7057,35 @@ mod tests {
         assert_eq!(r.jobs.snapshots(62 * 60_000)[0]["add_check_at_ms"], json!(j.retry_at_ms));
         assert!(r.jobs.service_until.lock().is_empty());
         assert_eq!([1, 2, 3, 4, 5, u32::MAX].map(|n| queue_wait_ms(n) / 60_000), [1, 2, 4, 8, 15, 15]);
+    }
+
+    // "Already queued" is no reason to skip a `Retry-After`, whether the create or the list read after it carries one.
+    #[tokio::test]
+    async fn a_queued_torrent_keeps_the_wait_the_service_asked_for() {
+        let queued = r#"{"success":false,"error":"DIFF_ISSUE","detail":"Download already queued.","data":null}"#;
+        let busy = r#"{"success":false,"error":"RATE_LIMIT_EXCEEDED","detail":"x","data":null}"#;
+        for (create_wait, list_status, list_body, list_wait) in [(None, 429, busy, Some(300)), (Some(300), 200, TB_NOT_FOUND_LIST, None)] {
+            let r = rig("queued-retry-after");
+            let reply = |endpoint: &'static str, status: u16, body: &str, wait: Option<u64>| {
+                let answer = super::super::http::HttpReply { status, retry_after: wait.map(Duration::from_secs), body: body.to_string() };
+                r.net.script.lock().entry(endpoint).or_default().push_back(Ok(answer));
+            };
+            r.jobs.set_token(Service::TorBox, KEY);
+            r.jobs.add(MAGNET, Service::TorBox, AddOptions { approved: true, ..AddOptions::default() }, 100).unwrap();
+            r.net.on("torbox.checkcached", TB_NOT_FOUND_LIST);
+            r.net.on("torbox.mylist", TB_NOT_FOUND_LIST);
+            reply("torbox.createtorrent", 400, queued, create_wait);
+            reply("torbox.mylist", list_status, list_body, list_wait);
+            for n in 1..=3 {
+                r.jobs.tick(n * 1_000).await;
+            }
+            let j = only_job(&r);
+            assert_eq!((r.net.count("torbox.createtorrent"), j.there_answers, j.sent), (1, 1, true), "{:?}", r.net.log.lock());
+            // Five minutes, not the first minute of the queue wait. The other torrents on TorBox wait as long.
+            assert!((303_000..360_000).contains(&j.retry_at_ms.unwrap()), "{:?}", j.retry_at_ms);
+            let paused = r.jobs.service_until.lock().get(&Service::TorBox).copied();
+            assert!(paused.is_some_and(|t| (303_000..360_000).contains(&t)), "{paused:?}");
+        }
     }
 
     #[tokio::test]

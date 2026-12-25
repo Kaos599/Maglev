@@ -165,7 +165,8 @@ pub fn envelope(reply: &HttpReply) -> Result<Value, DebridError> {
     // not in `mylist`.
     let detail = v.get("detail").and_then(Value::as_str).unwrap_or("").to_ascii_lowercase();
     if err == Some("DIFF_ISSUE") && detail.contains("already queued") {
-        return Err(DebridError::new(S, DebridCode::AlreadyOnService, Some(reply.status), err.map(str::to_string)));
+        return Err(DebridError::new(S, DebridCode::AlreadyOnService, Some(reply.status), err.map(str::to_string))
+            .with_retry_after(reply.retry_after));
     }
     Err(map_error(reply.status, err).with_retry_after(reply.retry_after))
 }

@@ -666,7 +666,12 @@ impl Client {
         match self.find_copy(svc, key, hash).await {
             Ok(Some(c)) => Ok(AddOutcome::Existing(c)),
             Err(e) if e.code == DebridCode::SignIn => Err(e),
-            Ok(None) | Err(_) => Err(said),
+            Ok(None) => Err(said),
+            // The torrent is there all the same, but the service may have said how long to stay away.
+            Err(e) => {
+                let wait = said.retry_after.max(e.retry_after);
+                Err(said.with_retry_after(wait))
+            }
         }
     }
 
