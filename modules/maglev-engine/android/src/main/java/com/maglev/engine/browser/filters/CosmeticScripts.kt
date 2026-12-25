@@ -576,8 +576,9 @@ object CosmeticScripts {
         append(
             """
     var waiting = {}, seq = 0, started = false;
-    var page = frameAddress(), waits = [1000, 4000, 11000];
-    function init() { h.postMessage(JSON.stringify({ t: 'init', url: page })); }
+    // borrowed: a blank frame's address is that of the page that wrote it, so what Maglev noted of it says nothing of this frame.
+    var page = frameAddress(), borrowed = page !== location.href, waits = [1000, 4000, 11000];
+    function init() { h.postMessage(JSON.stringify({ t: 'init', url: page, borrowed: borrowed })); }
     h.onmessage = function (ev) {
       var m; try { m = JSON.parse(ev.data); } catch (e) { return; }
       if (m.t === 'init' && !started) {

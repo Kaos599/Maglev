@@ -41,7 +41,7 @@ import org.json.JSONObject
  * network then ([spentFallback]).
  *
  * The start script and the isolated world ask for the same address one after the other. The styles go to the start script,
- * and to the isolated world only when the start script got none ([GivenStyles]).
+ * and to the isolated world only when the start script got none ([GivenStyles]), or in a blank frame, where it may not have run.
  */
 class CosmeticBridge(
     private val page: () -> BridgePage,
@@ -228,7 +228,7 @@ class CosmeticBridge(
         return JSONObject().put("selectors", out).toString()
     }
 
-    /** The isolated world's questions: `{t:"init", url}` and `{t:"ids", n, classes, ids, exceptions}`. */
+    /** The isolated world's questions: `{t:"init", url, borrowed}` and `{t:"ids", n, classes, ids, exceptions}`. */
     private fun onWorldMessage(
         view: WebView,
         message: WebMessageCompat,
@@ -243,7 +243,7 @@ class CosmeticBridge(
             "init" -> {
                 // isMainFrame comes from the WebView, not from the page.
                 val a = answerUrl(m.optString("url"), isMainFrame, LookupBucket.WORLD)
-                reply.postMessage(worldReply(a, startScriptActive).toString())
+                reply.postMessage(worldReply(a, startScriptActive, m.optBoolean("borrowed")).toString())
             }
             "ids" -> {
                 val a = JSONObject(
@@ -385,13 +385,17 @@ class CosmeticBridge(
          * are left out when the page has them already: [startScript] runs first in every document and asks for the same
          * address. The storage calls are left out when the page's own scriptlets ran, which did the same. `again` asks the
          * world to come back, since nothing could be looked up yet (model: specs/filter-lists/FrameWorlds.tla).
+         *
+         * [borrowed]: the address is that of the page around a blank frame. With a sandbox no start script ran in such a frame,
+         * and what is noted of the address is about its page. So it always gets the styles: twice does no harm. It never gets
+         * the storage calls, because its storage is the page's.
          */
-        internal fun worldReply(a: UrlAnswer, startScript: Boolean): JSONObject {
+        internal fun worldReply(a: UrlAnswer, startScript: Boolean, borrowed: Boolean = false): JSONObject {
             val out = JSONObject(a.json)
             val given = startScript && a.stylesGiven
-            if (given && out.has("script") && !a.scriptsRefused) dropStorageCalls(out)
+            if (borrowed || (given && out.has("script") && !a.scriptsRefused)) dropStorageCalls(out)
             out.remove("script")
-            if (given) out.remove("css")
+            if (given && !borrowed) out.remove("css")
             if (a.notYet) out.put("again", true)
             return out.put("t", "init")
         }

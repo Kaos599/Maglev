@@ -238,6 +238,20 @@ class CosmeticBridgeTest {
         assertFalse(CosmeticBridge.worldReply(UrlAnswer(only.toString(), stylesGiven = true, notYet = false), startScript = true).has("script_calls"))
     }
 
+    // A blank frame sends its page's address. Whether it got anything itself isn't known: with a sandbox no start script ran in
+    // it. It shares the page's storage, so the storage rules have nothing to do there.
+    @Test fun aBlankFrameGetsTheStylesOfItsPageAndNoStorageCalls() {
+        val json = JSONObject().put("css", JSONArray(listOf(".ad"))).put("generichide", true).put("script", "run()")
+            .put("script_calls", calls("setLocalStorageItem", "removeAttr")).toString()
+        for (refused in listOf(false, true)) {
+            val a = CosmeticBridge.worldReply(UrlAnswer(json, stylesGiven = true, notYet = false, scriptsRefused = refused), startScript = true, borrowed = true)
+            assertEquals(".ad", a.getJSONArray("css").getString(0))
+            assertEquals(1, a.getJSONArray("script_calls").length())
+            assertEquals("removeAttr", a.getJSONArray("script_calls").getJSONObject(0).getString("name"))
+            assertFalse(a.has("script"))
+        }
+    }
+
     // Two frames with one address: the second one's question can come between the first one's refusal and its isolated world.
     @Test fun aRefusalIsNotedUntilTheEngineChanges() {
         val given = GivenStyles(max = 4)

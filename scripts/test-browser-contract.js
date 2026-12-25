@@ -756,7 +756,7 @@ check('bridge methods are capped per host and ignore a caller-supplied page', ()
   const start = read(`${BROWSER}/filters/CosmeticScripts.kt`).split('fun start(')[1].split('fun isolated()')[0];
   const gate = start.indexOf("typeof r.generichide !== 'boolean') return");
   assert(gate > 0 && gate < start.indexOf('append(SOCKETS)') && gate < start.indexOf('append(FRAMES)'), 'an answer with generichide is what gets sockets and frames wrapped');
-  assert(/answerUrl\(m\.optString\("url"\), isMainFrame, LookupBucket\.WORLD\)\s*reply\.postMessage\(worldReply\(a, startScriptActive\)/.test(bridge), 'the isolated world has an allowance no page can spend');
+  assert(/answerUrl\(m\.optString\("url"\), isMainFrame, LookupBucket\.WORLD\)\s*reply\.postMessage\(worldReply\(a, startScriptActive, m\.optBoolean\("borrowed"\)\)/.test(bridge), 'the isolated world has an allowance no page can spend');
   // A page that spent this could hold back the hiding for as long as it likes.
   assert(/fun hiddenIds\([^)]*\): String = answerIds\(classes, ids, exceptions, fromWorld = false\)/.test(bridge) && /"ids" -> \{[\s\S]{0,300}?fromWorld = true/.test(bridge), 'the isolated world\'s class and id questions are not counted with the page\'s');
   // Any frame can say it is the top one and name any site: believed, the answer would tell whether that site is in Allowed sites.
@@ -955,7 +955,7 @@ check('injected :remove-class() writes nothing once the class is gone', () => {
 });
 
 // The isolated world's script, put together from its strings and run against a Maglev that gives the answers in turn.
-function isolatedWorld(answers, { callsThrow = false, address = 'https://shop.test/a' } = {}) {
+function isolatedWorld(answers, { callsThrow = false, address = 'https://shop.test/a', href = address } = {}) {
   const src = read(`${BROWSER}/filters/CosmeticScripts.kt`);
   const body = /fun isolated\(\)[\s\S]*?append\(\s*"""([\s\S]*?)"""/.exec(src);
   assert(body && !body[1].includes('$'), 'isolated() missing, or a $ that Kotlin would read as a template');
@@ -967,7 +967,7 @@ function isolatedWorld(answers, { callsThrow = false, address = 'https://shop.te
     },
   };
   vm.runInContext(`(function () { ${body[1]} })()`, vm.createContext({
-    h, JSON, frameAddress: () => address,
+    h, JSON, frameAddress: () => address, location: { href },
     setTimeout: (f, ms) => { log.waits.push(ms); f(); },
     addSheet: (css) => log.sheets.push(css), rulesOf: (list) => list.join(','),
     Hider: (host, r) => { log.hiders.push(r); log.order.push('hider'); },
@@ -981,7 +981,7 @@ check('the isolated world puts in the styles it is sent, and only those', () => 
   assert.deepStrictEqual(late.sheets, ['.ad,.pop'], 'the start script got none');
   assert.deepStrictEqual(isolatedWorld([{ generichide: false }]).sheets, [], 'the page has them already');
   assert.strictEqual(isolatedWorld([{ generichide: false }]).hiders.length, 1, 'the hider starts either way');
-  assert.deepStrictEqual(isolatedWorld([{}]), { asked: [{ t: 'init', url: 'https://shop.test/a' }], sheets: [], hiders: [], waits: [], calls: [], order: [] }, 'blocking off: asked once, nothing done');
+  assert.deepStrictEqual(isolatedWorld([{}]), { asked: [{ t: 'init', url: 'https://shop.test/a', borrowed: false }], sheets: [], hiders: [], waits: [], calls: [], order: [] }, 'blocking off: asked once, nothing done');
 });
 
 check('the isolated world sends no more of its address than Maglev reads', () => {
@@ -989,6 +989,13 @@ check('the isolated world sends no more of its address than Maglev reads', () =>
   const long = 'https://shop.test/a?next=' + 'x'.repeat(300000);
   const [sent] = isolatedWorld([{}], { address: long }).asked;
   assert(long.startsWith(sent.url) && sent.url.length > limit && sent.url.length < 10000, 'still longer than the limit, so that both worlds are looked up by the same address');
+  assert.strictEqual(sent.borrowed, false, 'cut, and still its own');
+});
+
+check('the isolated world says when the address it sends is another document\'s', () => {
+  // No start script runs in a frame whose sandbox forbids scripts, so the note about its page's address says nothing of it.
+  const [sent] = isolatedWorld([{ css: ['.ad'], generichide: true }], { href: 'about:srcdoc' }).asked;
+  assert.deepStrictEqual(sent, { t: 'init', url: 'https://shop.test/a', borrowed: true });
 });
 
 check('the isolated world asks again when Maglev has no answer yet, past the allowance\'s window, and then stops', () => {
