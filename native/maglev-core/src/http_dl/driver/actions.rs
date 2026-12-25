@@ -671,7 +671,7 @@ impl Downloads {
             Err(f) => {
                 // Only a link you gave: one that Kotlin gives back by itself settles nothing about the sign-in.
                 if matches!(f, ProbeFail::Auth(401)) && !opts.session && !opts.kept_link {
-                    match self.now_a_sign_in(id, clean.as_str(), h.asked_password.get(), opts.private_tab) {
+                    match self.now_a_sign_in(id, clean.as_str(), h.asked_password.get(), opts.private_tab, auth.is_some()) {
                         GivenLink::Taken => return Ok(()),
                         GivenLink::AddAgain => return Err(EngineError::new(ErrorCode::AddAgain, ADD_AGAIN_MSG)),
                         GivenLink::Refused => {}

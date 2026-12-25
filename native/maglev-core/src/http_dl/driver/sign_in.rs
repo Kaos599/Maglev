@@ -45,7 +45,7 @@ async fn who_asks(client: &Client, url: &str, hdrs: &LinkHeaders) -> Result<(u16
 /// What a link you gave, whose site asks for a sign-in, did to the download.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum GivenLink {
-    /// It already waited for its sign-in and has the new link now: nothing is wrong with that link.
+    /// It already waited for its sign-in and has that link, from now on or since before: nothing is wrong with the link.
     Taken,
     /// Nothing tells the file, so no new link of its site can be taken (`needs_adding_again`).
     AddAgain,
@@ -232,7 +232,8 @@ impl Downloads {
     /// one that waits after a check, after a refusal that may have been one or after a web page, and that no session of the
     /// browser can go with: the sign-in is its only way on. A video-site read and a debrid job get a fresh link by
     /// themselves and stay as they are.
-    pub(super) fn now_a_sign_in(&self, id: &str, url: &str, asks_password: bool, private_tab: bool) -> GivenLink {
+    /// `own_name`: the link came with a user name of its own, which the site has just refused.
+    pub(super) fn now_a_sign_in(&self, id: &str, url: &str, asks_password: bool, private_tab: bool, own_name: bool) -> GivenLink {
         // Many sites answer a wrong or old token with a plain 401. That is a no to this link, and no name and password helps.
         if !asks_password {
             return GivenLink::Refused;
@@ -242,8 +243,15 @@ impl Downloads {
             let Some(e) = r.error.as_ref().filter(|_| r.state == State::NeedsLink && !r.from_read && !r.secret_link) else {
                 return false;
             };
+            if wants_sign_in(r) && r.url == url {
+                if own_name {
+                    return false;
+                }
+                said = GivenLink::Taken;
+                return !std::mem::replace(&mut r.asks_password, true);
+            }
             let moves = match e.code.as_str() {
-                "AUTH_REQUIRED" => e.http_status != Some(401) || r.url != url,
+                "AUTH_REQUIRED" => true,
                 "SITE_CHECK" | "LINK_REFUSED" | "LINK_EXPIRED" | "PAGE_INSTEAD" => !session::takes_session(r),
                 _ => false,
             };
