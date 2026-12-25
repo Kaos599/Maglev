@@ -4297,7 +4297,6 @@ class Jar:
         run.server.routes['/lane-u/me'] = self.me
         run.server.routes['/lane-u/kept'] = lambda h, query: (204, [FRESH], b'')
         run.server.routes['/lane-u/third.png'] = self.third
-        run.server.routes['/lane-u/frame'] = lambda h, query: (200, [HTML, FRESH], ('<!doctype html><title>Lane frame</title><h1>Lane frame</h1><img src="%s/lane-u/third.png?%s" width=50 height=50>' % (self.other, query)).encode())
         self.third_sent = []
 
     def me(self, h, query):
@@ -4310,6 +4309,13 @@ class Jar:
             extra = [('Set-Cookie', 'lane_me=n%d; Path=/; Max-Age=86400' % self.given)]
         script = "<script>new Image().src='/lane-u/kept?'+(localStorage.lane||'nothing');localStorage.lane='kept'</script>"
         return 200, [HTML, FRESH] + extra, ('<!doctype html><title>Lane me</title><h1>Lane me</h1>%s' % script).encode()
+
+    def page_with_another_site(self, mark):
+        """The path of a page with a picture of another site, which is asked for with this mark. No query in the path: the
+        state dump leaves those out."""
+        path = '/lane-u/frame-%s.html' % mark
+        self.run.server.pages[path] = ('text/html', ('<!doctype html><title>Lane frame</title><h1>Lane frame</h1><img src="%s/lane-u/third.png?%s" width=50 height=50>' % (self.other, mark)).encode())
+        return path
 
     def third(self, h, query):
         """A picture of another site. An old browser drops a cookie with SameSite=None and a new one needs it, so it gives one of each."""
@@ -4359,7 +4365,7 @@ def other_sites_cookies(run):
     def load(base, mark):
         """Loads the page twice, since the first answer only gives the cookie. Tells what the other site got the second time."""
         for n in (1, 2):
-            p.open_page('%s/lane-u/frame?%s%d' % (base, mark, n), 0)
+            p.open_page(base + jar.page_with_another_site(mark + str(n)), 0)
             p.wait(lambda: any(q == mark + str(n) for q, _ in jar.third_sent), 30, 'request for the picture of the other site')
             time.sleep(1)
         return [had for q, had in jar.third_sent if q == mark + '2'][-1]
