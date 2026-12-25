@@ -32,8 +32,9 @@ const ref = {
  * `main` is the tab Maglev opened; a `child` is a pop-up window it opened on a tap, which keeps the bar.
  * `download` marks the page of a download the site stopped (useSessionHandOff.ts): the same kind of tab, with a strip
  * over the page in place of the sign-in bar and no cookie note.
+ * `asSet` keeps your own ad, pop-up and cookie settings in it (`isOpenedUp`).
  */
-type SignInTab = { site: string; child: boolean; download?: string };
+type SignInTab = { site: string; child: boolean; download?: string; asSet?: boolean };
 const signInTabs = new Map<string, SignInTab>();
 const signInListeners = new Set<() => void>();
 let signInVersion = 0;
@@ -51,6 +52,15 @@ function subscribeSignIn(fn: () => void): () => void {
 /** The site a tab signs in to, or null for an ordinary tab. Stable and callable from any handler. */
 export function signInForTab(id: string): string | null {
   return signInTabs.get(id)?.site ?? null;
+}
+
+/**
+ * True where a check or a sign-in runs: it can need cookies of other sites, frames an ad list blocks and a window it opens
+ * on a tap, so those are let through. Not on the page of a download the site only refused: your own settings stay there.
+ */
+export function isOpenedUp(id: string): boolean {
+  const t = signInTabs.get(id);
+  return !!t && !t.asSet;
 }
 
 /** The download whose page this tab shows ("Open page"), or null. True for its pop-up windows too. */
@@ -107,18 +117,21 @@ function openSignIn(site: string, url: string): { id: string | null; reused: boo
 
 /**
  * Opens the page of a download the site stopped, in the kind of tab a sign-in gets: normal whatever private browsing
- * says, cookies of other sites on, ads not blocked, never saved. One per download; an open one is used again.
+ * says and never saved. For a check or a sign-in (`openUp`) also with cookies of other sites on and ads not blocked. One
+ * per download; an open one is used again.
  */
-function openSession(download: string, site: string, url: string): { id: string | null; reused: boolean; result: 'ok' | 'cap' } {
+function openSession(download: string, site: string, url: string, openUp: boolean): { id: string | null; reused: boolean; result: 'ok' | 'cap' } {
   const existing = sessionTabOf(download);
   if (existing && tabStore.getState()?.tabs.some((x) => x.id === existing)) {
+    signInTabs.set(existing, { site, child: false, download, asSet: !openUp });
+    signInChanged();
     tabStore.update(existing, { url });
     tabStore.select(existing);
     return { id: existing, reused: true, result: 'ok' };
   }
   const r = tabStore.open({ url, private: false });
   if (r.id) {
-    signInTabs.set(r.id, { site, child: false, download });
+    signInTabs.set(r.id, { site, child: false, download, asSet: !openUp });
     tabStore.resave();
     signInChanged();
   }

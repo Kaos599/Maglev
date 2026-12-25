@@ -2553,6 +2553,10 @@ export const sessionCopy = {
     signin: 'Sign in on this page. Your download then goes on.',
     page: 'Do what the site asks on this page. Your download then goes on.',
   },
+  /** Under it: a sign-in Maglev can't see changes nothing by itself, and both of these help then. */
+  stuck: 'Nothing happens? Open the page again from the download, or tap the file here.',
+  /** The same strip after the last no. */
+  stripOver: 'The site still says no. Tap the file on this page, or paste a new link.',
   taken: (name: string) => `${name} is downloading again.`,
   /** You paused it, or a rule holds it: the link works, and nothing runs by itself. */
   takenPaused: (name: string) => `The link works again. ${name} is still paused.`,

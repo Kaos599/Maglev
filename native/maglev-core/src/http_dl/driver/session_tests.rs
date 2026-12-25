@@ -329,6 +329,43 @@ async fn a_busy_server_is_left_alone_for_as_long_as_it_asks() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_busy_server_that_names_no_time_is_left_alone_too() {
+    let dir = tmpdir("busy-no-time");
+    let (port, st) = site(CHECK).await;
+    let d = engine(&dir);
+    let id = d.add(&format!("http://127.0.0.1:{port}/a.bin"), &found("old")).unwrap().id;
+    wait_state(&d, "needs_link").await;
+    // An empty Retry-After names nothing.
+    *st.busy.lock() = Some("");
+    assert_eq!(d.refresh_url(&id, "", &session("ok")).await.unwrap_err().code, ErrorCode::HttpStatus);
+    *st.busy.lock() = None;
+    let hits = st.hits.load(SeqCst);
+    // A page that loads again and again, the same session or another, and the page opened again.
+    for ask in [session("ok"), session("ok"), session("other"), session_from("two", "ok")] {
+        assert_eq!(d.refresh_url(&id, "", &ask).await.unwrap_err().code, ErrorCode::HttpStatus);
+    }
+    assert_eq!(st.hits.load(SeqCst), hits, "asked again at once");
+    // Nothing was counted.
+    assert_eq!(d.snapshots()[0]["session_wait"], "open");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn only_an_answer_about_the_link_is_a_no() {
+    let e = |code| EngineError::new(code, "");
+    for code in [ErrorCode::SiteCheck, ErrorCode::LocalRedirect, ErrorCode::SharePrivate, ErrorCode::ShareGone, ErrorCode::StreamLive] {
+        assert!(session::is_a_no(&e(code)), "{code:?}");
+    }
+    for code in [ErrorCode::Network, ErrorCode::Blocked, ErrorCode::ShareQuota, ErrorCode::InvalidState] {
+        assert!(!session::is_a_no(&e(code)), "{code:?}");
+    }
+    assert!(session::is_a_no(&EngineError::http_status(404, "")));
+    for status in [408, 429, 500, 503] {
+        assert!(!session::is_a_no(&EngineError::http_status(status, "")), "{status}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_cookie_the_links_site_never_gets_is_no_new_session() {
     let dir = tmpdir("others");
     let (port, st) = site(SIGN_IN).await;

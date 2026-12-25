@@ -14,7 +14,7 @@ import type { SessionPage } from './useSessionHandOff';
 
 function stripText(p: SessionPage): string {
   if (p.phase === 'taken') return p.paused ? sessionCopy.takenPaused(p.name) : sessionCopy.taken(p.name);
-  if (p.phase === 'over') return sessionCopy.over;
+  if (p.phase === 'over') return sessionCopy.stripOver;
   return p.phase === 'stopped' ? sessionCopy.stopped : sessionCopy.strip[p.why];
 }
 
@@ -32,6 +32,7 @@ export function SessionStrip({ page, privateOn }: { page: SessionPage; privateOn
       <PixelIcon name={good ? 'check' : bad ? 'warning' : 'download'} size={20} color={good ? colors.success : bad ? colors.danger : colors.textMuted} />
       <View style={styles.stripText}>
         <Text style={styles.line}>{stripText(page)}</Text>
+        {page.phase === 'waiting' ? <Text style={styles.quiet}>{sessionCopy.stuck}</Text> : null}
         {privateOn && page.phase === 'waiting' ? <Text style={styles.quiet}>{signInCopy.tabNotPrivate}</Text> : null}
       </View>
     </View>

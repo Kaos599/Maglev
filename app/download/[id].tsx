@@ -58,7 +58,7 @@ import { reasonsForItem } from '../../utils/blocks/reasons';
 import { afterSheetCloses } from '../../components/browser/FloatingSheet';
 import { dismissClip } from '../../utils/prefs/clipboard';
 import { openBrowser } from '../../utils/browser/openBrowser';
-import { sessionOpen, sessionOver, sessionPage, sessionWhy } from '../../utils/browser/sessionHandOff';
+import { findPage, sessionOpen, sessionOver, sessionPage } from '../../utils/browser/sessionHandOff';
 import { RELINK, advanceSlow, canOpenPageForLink, canUpdateLink, changeHeldReason, relinkOutcome, SLOW_MS } from '../../components/transfers/relink';
 import { ChangeLinkSheet } from '../../components/transfers/ChangeLinkSheet';
 import { ExistingDownloadSheet } from '../../components/detail/ExistingFilesSheet';
@@ -322,9 +322,10 @@ export default function DownloadScreen() {
   // After the site's last no it also lets the download try once more with the session you have there now.
   const linkFromPage = useCallback(() => {
     if (!d) return;
-    const url = d.pageUrl || (sessionOver(d) ? sessionPage(d) : null);
+    const at = sessionOver(d) ? findPage(d) : null;
+    const url = at?.url ?? d.pageUrl;
     if (!url) return;
-    openBrowser(router, { url, newTab: true, relink: d.id, relinkResume: resumeAfter, ...(sessionOver(d) ? { session: sessionWhy(d) } : {}) });
+    openBrowser(router, { url, newTab: true, relink: d.id, relinkResume: resumeAfter, ...(at ? { session: at.why } : {}) });
     // The browser runs it again after, so this page does not.
     setResumeAfter(false);
     setLinkOpen(false);

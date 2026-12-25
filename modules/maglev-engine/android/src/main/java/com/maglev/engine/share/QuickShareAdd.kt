@@ -299,6 +299,10 @@ object QuickShareAdd {
         return LowSpace((shortfall + mib - 1) / mib * mib, pending > 0)
     }
 
+    /** A link shared while private browsing holds the sign-in back never gets the normal session later either. */
+    private fun heldMark(c: Context): Map<String, Any?> =
+        if (LinkSignIn.heldBack(c)) mapOf("privateTab" to true) else emptyMap()
+
     /**
      * Adds the source. Starts the engine and the foreground service first (the card is on screen, so Android allows it).
      * A refused service start is reported, not hidden: the add still happens.
@@ -342,7 +346,7 @@ object QuickShareAdd {
                 restorePauseEpoch = restorePauseEpoch,
             )
         } else if (cls.kind == ShareKind.FILE_LINK) {
-            EngineHost.addDownload(url, login + mapOf(
+            EngineHost.addDownload(url, login + heldMark(c) + mapOf(
                 "stats" to mapOf("via" to "share"), "duplicateAction" to "check",
                 "name" to file?.name, "duplicateMime" to file?.mime, "duplicatePlan" to file?.plan,
             ) + hold)

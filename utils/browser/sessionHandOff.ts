@@ -40,6 +40,16 @@ export function sessionPage(d: Pick<DownloadSnapshot, 'pageUrl' | 'urlDisplay' |
 }
 
 /**
+ * What "Find it on the page" opens after the site's last no: the page that has the file, and what it is opened for. A check
+ * is not on the page of another site, so that one is opened to find the file only. Null when there is no web address.
+ */
+export function findPage(d: Pick<DownloadSnapshot, 'pageUrl' | 'urlDisplay' | 'error'>): { url: string; why: SessionWhy } | null {
+  const own = sessionPage(d);
+  const url = d.pageUrl && /^https?:\/\//i.test(d.pageUrl) ? d.pageUrl : own;
+  return url ? { url, why: url === own ? sessionWhy(d) : 'page' } : null;
+}
+
+/**
  * What makes two sessions the same: the cookies with their scope and the user agent, never the referer or the origin.
  * Compared as a set, because the browser may hand the same cookies over in another order. It only saves a call: which of
  * these cookies the link's site really gets, and so whether it is asked, the engine decides.
@@ -64,8 +74,20 @@ export interface SessionStep {
   more?: boolean;
 }
 
+/** The answers the engine counts as the site's no (`is_a_no` in driver/session.rs), without the plain statuses. */
+export const SITE_SAID_NO: ReadonlySet<string> = new Set([
+  'SITE_CHECK', 'AUTH_REQUIRED', 'LINK_REFUSED', 'NOT_A_FILE', 'PAGE_INSTEAD', 'FILE_CHANGED', 'IS_STREAM',
+  'STREAM_PROTECTED', 'STREAM_LIVE', 'STREAM_UNSUPPORTED', 'LOCAL_REDIRECT',
+  'SHARE_PRIVATE', 'SHARE_NOT_A_FILE', 'SHARE_FOLDER', 'SHARE_GONE', 'SHARE_CHANGED',
+]);
+
+type Answer = { ok: boolean; code?: string; httpStatus?: number | null };
+
 /** The site's own no to a session. After anything else (no network, a busy server) the same one can be tried again. */
-const SITE_SAID_NO = new Set(['SITE_CHECK', 'AUTH_REQUIRED', 'LINK_REFUSED', 'PAGE_INSTEAD', 'FILE_CHANGED', 'IS_STREAM']);
+export function saidNo({ code, httpStatus: n }: Pick<Answer, 'code' | 'httpStatus'>): boolean {
+  if (code === 'HTTP_STATUS') return n != null && n !== 408 && n !== 429 && !(n >= 500 && n <= 599);
+  return SITE_SAID_NO.has(code ?? '');
+}
 
 /**
  * What to do about the session: `ask` the engine once, `wait` for the next page load, look again `later` (when the
@@ -92,7 +114,7 @@ export interface SessionHandOffDeps {
   /** The headers for the download's own link, from this tab. Null when they can't be read. */
   readHeaders: () => Promise<HeaderMap | null>;
   /** One try. The engine counts it and answers `INVALID_STATE` when it asked nothing. */
-  ask: (headers: HeaderMap) => Promise<{ ok: boolean; code?: string }>;
+  ask: (headers: HeaderMap) => Promise<Answer>;
   /** The engine took the session and the download goes on. */
   onTaken: () => void;
   /** The site said no to a session. */
@@ -100,16 +122,18 @@ export interface SessionHandOffDeps {
 }
 
 /**
- * One open page of one download. `looked()` after each finished load in its tab: a session that differs from the last one
+ * One open page of one download. `looked()` after each finished load in its tab, with the page's own id: a page that says
+ * so again, because its title changed, gets no second look. A session that differs from the last one
  * sent is sent once. Never two at a time: loads during a try are one more look when it ends. When the site never answered,
  * the same session is sent again at the next load. It never starts by itself.
  */
-export function createSessionHandOff(deps: SessionHandOffDeps): { looked: () => void; known: () => void; close: () => void } {
+export function createSessionHandOff(deps: SessionHandOffDeps): { looked: (page?: string) => void; known: () => void; close: () => void } {
   let busy = false;
   let again = false;
   let closed = false;
   let early = false;
   let lastSent: string | null = null;
+  let lastPage: string | undefined;
 
   const step = (key: string | null, running: boolean) => {
     const v = deps.view();
@@ -132,9 +156,9 @@ export function createSessionHandOff(deps: SessionHandOffDeps): { looked: () => 
         if (next === 'stop') return;
         if (next === 'wait') continue;
         lastSent = key;
-        const res: { ok: boolean; code?: string } = await deps.ask(headers).catch(() => ({ ok: false }));
+        const res: Answer = await deps.ask(headers).catch(() => ({ ok: false }));
         if (closed) return;
-        answered = SITE_SAID_NO.has(res.code ?? '');
+        answered = saidNo(res);
         if (res.ok) {
           closed = true;
           deps.onTaken();
@@ -148,8 +172,9 @@ export function createSessionHandOff(deps: SessionHandOffDeps): { looked: () => 
     }
   };
 
-  const looked = () => {
-    if (closed) return;
+  const looked = (page?: string) => {
+    if (closed || (page && page === lastPage)) return;
+    if (page) lastPage = page;
     if (!deps.view()) {
       early = true;
       return;

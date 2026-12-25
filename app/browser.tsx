@@ -53,7 +53,7 @@ import { BlockedPage } from '../components/browser/BlockedPage';
 import { LoadErrorPage } from '../components/browser/LoadErrorPage';
 import { LinkMenu } from '../components/browser/LinkMenu';
 import { PopupCard } from '../components/browser/PopupCard';
-import { isMainSignInTab, sessionDownloadOf, signInForTab, useTabs } from '../components/browser/useTabs';
+import { isMainSignInTab, isOpenedUp, sessionDownloadOf, signInForTab, useTabs } from '../components/browser/useTabs';
 import { useSessionHandOff } from '../components/browser/useSessionHandOff';
 import { SessionStrip, SessionTray } from '../components/browser/SessionBar';
 import { SignInBar } from '../components/browser/SignInBar';
@@ -774,7 +774,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     if (t.kind === 'magnet') return toAddTorrent(t.uri);
     if (t.kind === 'empty') return;
     if (sessionId && t.kind === 'url') {
-      const r = tabs.openSession(sessionId, hostOf(t.url), t.url);
+      const r = tabs.openSession(sessionId, hostOf(t.url), t.url, params.why === 'check' || params.why === 'signin');
       if (r.result === 'cap') showNotice({ message: browserTabs.capNotice }, 4000);
       if (!r.id) endSession();
       else if (r.reused) view(r.id)?.loadUrl(t.url);
@@ -802,7 +802,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       const r = openTabChecked({ url: t.url });
       if (fromLink && r.id) linkTabs.current.add(r.id);
     }
-  }, [ready, params.url, params.open, params.source, params.newTab, params.signInFor, params.signInRead, sessionId, endSession, prefs.searchEngine, prefs.customEngines, prefs.httpsFirst, open, openTabChecked, toAddTorrent, tabs.ref, showNotice, view]);
+  }, [ready, params.url, params.open, params.source, params.newTab, params.signInFor, params.signInRead, params.why, sessionId, endSession, prefs.searchEngine, prefs.customEngines, prefs.httpsFirst, open, openTabChecked, toAddTorrent, tabs.ref, showNotice, view]);
 
   // "Get a new link from the page": the download waiting for a link from this page, in memory only.
   const relink = useRelinkHandOff({
@@ -1154,7 +1154,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
       // Private browsing: remember the host so its cookies are wiped when the browser is left (privateHosts.ts).
       if (getBrowserPrefs().privateBrowsing && !signInForTab(id)) privateSession.note(e.url);
       if (e.loading === false && e.url && pendingBegin.current.delete(id)) beginSignInNote(id);
-      if (e.loading === false && e.url && !e.loadFailed) session.looked(id);
+      if (e.loading === false && e.url && !e.loadFailed) session.looked(id, e.documentId);
       // A sign-in tab's pages (a login form, a consent screen) are not browsing history.
       if (signInForTab(id)) skipRecord = true;
       // Only a finished load is recorded. The store skips non-web addresses, repeats and the off setting.
@@ -1293,7 +1293,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     onNewWindow: (id, e) => {
       // A window a sign-in tab opened on a tap ("Continue with Google") keeps the sign-in bar. Without a tap it is an
       // ordinary tab, as before.
-      if (e.gesture && signInForTab(id)) {
+      if (e.gesture && isOpenedUp(id)) {
         const r = tabs.openFromTab(id, e.url);
         rememberReferrer(r.id, id, e.url);
         if (r.result === 'cap') say({ message: browserTabs.capNotice }, 4000);
@@ -1303,7 +1303,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
     },
     onPopupRequest: (id, e) => {
       // A tapped pop-up from a sign-in tab opens as a child tab with the bar, with no prompt, whatever the pop-up policy.
-      if (e.kind === 'window' && e.gesture && signInForTab(id)) {
+      if (e.kind === 'window' && e.gesture && isOpenedUp(id)) {
         const r = tabs.openFromTab(id, e.url);
         rememberReferrer(r.id, id, e.url, e.sourceUrl);
         if (r.result === 'cap') say({ message: browserTabs.capNotice }, 4000);
@@ -1986,7 +1986,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
                     pageWidth={pageWidth}
                     // A sign-in tab keeps third-party cookies on and ad block off: a site's checkpoint or captcha runs in
                     // cross-site frames, and a blocked frame would send the page round the sign-in loop again.
-                    adBlock={prefs.adBlock && !signInForTab(t.id)}
+                    adBlock={prefs.adBlock && !isOpenedUp(t.id)}
                     allowAdsHosts={prefs.allowAdsHosts}
                     desktopMode={desktop}
                     textZoom={prefs.browserTextZoom}
@@ -1997,7 +1997,7 @@ function BrowserScreen({ inTab = false }: { inTab?: boolean }) {
                     popupBlockHosts={prefs.popupBlockHosts}
                     redirectBlockHosts={prefs.redirectBlockHosts}
                     redirectAllowPairs={prefs.redirectAllowPairs}
-                    blockThirdPartyCookies={prefs.blockThirdPartyCookies && !signInForTab(t.id)}
+                    blockThirdPartyCookies={prefs.blockThirdPartyCookies && !isOpenedUp(t.id)}
                     httpsFirst={prefs.httpsFirst}
                     globalPrivacyControl={prefs.globalPrivacyControl}
                     pullToRefresh

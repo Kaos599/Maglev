@@ -31,6 +31,8 @@ impl WaitFor {
 
 pub(super) const CHECK_COPY: &str = "This site wants to check that you're a person.";
 pub(super) const PAGE_COPY: &str = "The site sent a web page instead of the file.";
+/// How long a server is left alone that was too busy to answer and named no time. Every page you load would ask it again.
+const BUSY_WAIT: Duration = Duration::from_secs(30);
 const NOT_NOW: &str = "This download can't be asked again with that session";
 
 /// Marks an answer whose page is a known check. Only an answer that is a web page is read, and none of it is kept: a
@@ -86,8 +88,8 @@ fn sent_to(r: &DlRecord, cookie: Option<&str>, jar: &[HostCookie]) -> Vec<String
 }
 
 /// Did the site itself say no to the session? Without its answer, or with one that says only that it is busy, nothing was
-/// learned about the session.
-fn is_a_no(e: &EngineError) -> bool {
+/// learned about the session. The browser's strip has the same list (`saidNo` in utils/browser/sessionHandOff.ts).
+pub(super) fn is_a_no(e: &EngineError) -> bool {
     match e.code {
         ErrorCode::SiteCheck
         | ErrorCode::AuthRequired
@@ -98,7 +100,13 @@ fn is_a_no(e: &EngineError) -> bool {
         | ErrorCode::IsStream
         | ErrorCode::StreamProtected
         | ErrorCode::StreamLive
-        | ErrorCode::StreamUnsupported => true,
+        | ErrorCode::StreamUnsupported
+        | ErrorCode::LocalRedirect
+        | ErrorCode::SharePrivate
+        | ErrorCode::ShareNotAFile
+        | ErrorCode::ShareFolder
+        | ErrorCode::ShareGone
+        | ErrorCode::ShareChanged => true,
         ErrorCode::HttpStatus => !matches!(e.http_status, None | Some(408 | 429 | 500..=599)),
         _ => false,
     }
@@ -124,7 +132,7 @@ pub(super) struct SessionAsks {
     open: Option<String>,
     /// You opened the page again, which allows one more ask that isn't counted.
     more: bool,
-    /// A busy server named this moment.
+    /// A busy server is left alone until then.
     not_before: Option<Instant>,
 }
 
@@ -265,17 +273,23 @@ impl Downloads {
     /// counted and changes what the download says; anything else leaves this session free to be tried again.
     fn session_refused(&self, id: &str, asked: &Asked, e: EngineError) -> EngineError {
         let mut out = e;
-        let wait = out.retry_after_secs.take();
         let (no, status) = (is_a_no(&out), out.http_status);
+        let named = out.retry_after_secs.take().map(Duration::from_secs);
+        // Too busy to say anything about the session. With no network, or one you ruled out, the server wasn't troubled.
+        let busy = !no && matches!(out.code, ErrorCode::HttpStatus | ErrorCode::ShareQuota);
+        let wait = if busy { Some(named.unwrap_or(BUSY_WAIT)) } else { None };
         if out.code == ErrorCode::NotAFile {
             out = EngineError::new(ErrorCode::PageInstead, PAGE_COPY);
         }
         let counted = self.update(id, |r, l| {
-            if let Some(secs) = wait {
-                l.session.not_before = Some(Instant::now() + Duration::from_secs(secs));
-            }
             // A link you gave meanwhile has its own wait.
-            if !no || r.state != State::NeedsLink || r.url != asked.url {
+            if r.state != State::NeedsLink || r.url != asked.url {
+                return false;
+            }
+            if let Some(wait) = wait {
+                l.session.not_before = Some(Instant::now() + wait);
+            }
+            if !no {
                 return false;
             }
             let more = std::mem::take(&mut l.session.more);

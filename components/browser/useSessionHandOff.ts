@@ -60,8 +60,8 @@ export function useSessionHandOff(args: {
   refreshDownloadUrl: (id: string, url: string, options?: DownloadOptions) => Promise<EngineResult>;
 }): {
   page: SessionPage | null;
-  /** A page finished loading in this tab, or a download started in it. */
-  looked: (tab: string) => void;
+  /** A page finished loading in this tab (`doc` is its id, looked at once), or a download started in it. */
+  looked: (tab: string, doc?: string) => void;
   end: () => void;
   downloadRef: MutableRefObject<DownloadSnapshot | null>;
   onDownload: (download: DownloadSnapshot | null) => void;
@@ -188,10 +188,10 @@ export function useSessionHandOff(args: {
   }, [focused, end]);
   useEffect(() => () => end(), [end]);
 
-  const looked = useCallback((tab: string) => {
+  const looked = useCallback((tab: string, doc?: string) => {
     const h = now.current;
     if (!h || sessionDownloadOf(tab) !== h.id || sessionTabOf(h.id) !== tab) return;
-    h.ask.looked();
+    h.ask.looked(doc);
     // Refused again with the same words, the list has no change to tell: the next page load does.
     const d = downloadRef.current;
     if (h.taken && d?.id === h.id) onDownload(d);
