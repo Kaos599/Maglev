@@ -745,6 +745,8 @@ check('bridge methods are capped per host and ignore a caller-supplied page', ()
   const gate = start.indexOf("typeof r.generichide !== 'boolean') return");
   assert(gate > 0 && gate < start.indexOf('append(SOCKETS)') && gate < start.indexOf('append(FRAMES)'), 'an answer with generichide is what gets sockets and frames wrapped');
   assert(/answerUrl\(m\.optString\("url"\), isMainFrame, LookupBucket\.WORLD\)\s*reply\.postMessage\(worldReply\(a, startScriptActive\)/.test(bridge), 'the isolated world has an allowance no page can spend');
+  // A question the hider gets no answer to is never asked again, so a page that spent this would stay unhidden for the visit.
+  assert(/fun hiddenIds\([^)]*\): String = answerIds\(classes, ids, exceptions, fromWorld = false\)/.test(bridge) && /"ids" -> \{[\s\S]{0,300}?fromWorld = true/.test(bridge), 'the isolated world\'s class and id questions are not counted with the page\'s');
   assert(/if \(bucket == LookupBucket\.URL\) cache\.given\.note\(/.test(bridge), 'every answer to a start script is noted, an empty one too');
   const scripts = read(`${BROWSER}/filters/CosmeticScripts.kt`);
   assert(!scripts.includes("e.style.cssText += ';' + act.arg"), 'procedural :style() does not append infinitely');

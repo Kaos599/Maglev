@@ -94,6 +94,19 @@ class CosmeticBridgeTest {
         assertTrue(budget.take(LookupBucket.WORLD, "shop.example"))
     }
 
+    // The page is read only for a question that is within its allowance, so the reads count those.
+    @Test fun aPageCannotSpendTheIsolatedWorldsClassAndIdQuestions() {
+        var reads = 0
+        val bridge = CosmeticBridge(page = {
+            reads++
+            BridgePage("shop.example", "https", privatePage = false) { false }
+        })
+        repeat(CosmeticBridge.MAX_ID_CALLS + 5) { bridge.hiddenIds("[]", "[]", "[]") }
+        assertEquals(CosmeticBridge.MAX_ID_CALLS, reads)
+        bridge.answerIds("[]", "[]", "[]", fromWorld = true)
+        assertEquals(CosmeticBridge.MAX_ID_CALLS + 1, reads)
+    }
+
     private val address = "https://clinic.example/results"
 
     private fun worldGets(given: Boolean, startScript: Boolean = true, notYet: Boolean = false): JSONObject {
