@@ -323,8 +323,9 @@ browser-say-files-found:
 browser-site-cookies:
   summary: Lets other sites use cookies on this site's pages, for a player or sign-in
     that comes from another site. When you go there from another page, that page can
-    use them too for a moment, ten seconds at most. The same switch is in the page's
-    ⋮ menu.
+    use them too for a moment, ten seconds at most. When you send a form from there to
+    another site, the page that opens can use them until it starts to show. The same
+    switch is in the page's ⋮ menu.
   default: Off
   when: Turn it on for a site whose player or sign-in doesn't work.
 browser-site-list:
