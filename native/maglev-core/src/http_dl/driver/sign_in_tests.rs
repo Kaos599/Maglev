@@ -12,10 +12,12 @@ const PASSWORD: &str = "Vq7RuneMothKiln";
 /// "ann:" and [`PASSWORD`], as the site gets it.
 const GOOD: &str = "Basic YW5uOlZxN1J1bmVNb3RoS2lsbg==";
 const FILE: &[u8] = b"the whole file";
-/// What the site gives for `key=B`: as long as [`FILE`], with an ETag of its own.
+/// What the site gives for `key=B`, and for any link with [`ELSEWHERE`]: as long as [`FILE`], with an ETag of its own.
 const OTHER: &[u8] = b"some other one";
 /// A token that ran out: the site looks at the password first and then gives no file.
 const STALE: &str = "StaleToken";
+/// A token or a time that leads to [`OTHER`].
+const ELSEWHERE: &str = "1700003600";
 const CHECK_PAGE: &[u8] = b"<html><script>window._cf_chl_opt={}</script></html>";
 
 type Seen = Arc<Mutex<Vec<Option<String>>>>;
@@ -81,7 +83,7 @@ async fn changing_site(wait: Duration) -> (u16, Seen, Arc<Mutex<Asks>>) {
                     tokio::time::sleep(wait).await;
                 }
                 let line = head.lines().next().unwrap_or_default();
-                let (tag, file) = if line.contains("key=B") { ("v2", OTHER) } else { ("v1", FILE) };
+                let (tag, file) = if line.contains("key=B") || line.contains(ELSEWHERE) { ("v2", OTHER) } else { ("v1", FILE) };
                 let kind = format!("Content-Type: application/octet-stream\r\nAccept-Ranges: bytes\r\nETag: \"{tag}\"\r\nConnection: close");
                 let asks = *now.lock();
                 let refusal = match asks {
@@ -958,6 +960,34 @@ async fn a_link_that_a_site_refuses_without_a_prompt_changes_nothing() {
         let _ = d.refresh_url(&id, &link("Two"), "{}").await;
         assert_eq!((shown(&d, &id), link_of(&d, &id)), ((json!("AUTH_REQUIRED"), json!(401), (Value::Null, true)), (link("Two"), false)), "{tag}");
         assert_eq!(sent(&seen), 0, "{tag}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn no_link_you_gave_ends_the_wait_when_it_leads_to_another_file() {
+    // A time that names the recording, and a token that does.
+    for (tag, own, other, alone) in [("other-time", "ts=1700000000&token=S", "ts=1700003600&token=S", false), ("other-token", "token=1700000000", "token=1700003600", true)] {
+        let dir = tmpdir(tag);
+        let (port, _) = site(Duration::ZERO).await;
+        let link = |query: &str| format!("http://127.0.0.1:{port}/a.bin?cam=1&{query}");
+        let d = opened(&dir);
+        let id = d.add(&link(own), r#"{"segments":1}"#).unwrap().id;
+        wait_for(&d, &id, State::NeedsLink).await;
+        if !alone {
+            // Nothing is known about the file, so nothing could show later that this is another one.
+            give(&d, &id, &link(other), tag).await;
+            assert_eq!(link_of(&d, &id), (link(own), false), "{tag}");
+        }
+        knows_its_file(&d, &id);
+        d.refresh_url(&id, &link(other), "{}").await.unwrap();
+        assert_eq!(link_of(&d, &id), (link(other), false), "{tag}");
+        assert_eq!(answer(&d, &id, port, PASSWORD).await.unwrap_err().code, ErrorCode::FileChanged, "{tag}");
+        assert_eq!(shown(&d, &id), (json!("AUTH_REQUIRED"), json!(401), (Value::Null, true)), "{tag}: it waits on");
+        d.refresh_url(&id, &link(own), "{}").await.unwrap();
+        answer(&d, &id, port, PASSWORD).await.unwrap();
+        wait_for(&d, &id, State::Finished).await;
+        assert_eq!(std::fs::read(dir.join("a.bin")).unwrap(), FILE, "{tag}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -2160,8 +2160,8 @@ mod tests {
         for (a, b) in [
             ("id=1&token=a", "id=1&token=b"),
             ("access_token=a&expires=1", "access_token=b&expires=2"),
-            ("ex=65&is=64&hm=abc", "ex=75&is=74&hm=def"),
-            ("sp=r&st=1&se=2&sig=a", "sp=r&st=3&se=4&sig=b"),
+            ("expires=1&hm=abc", "expires=2&hm=def"),
+            ("sp=r&sig=a", "sp=r&sig=b"),
             ("X-Amz-Date=1&X-Amz-Expires=60&X-Amz-Signature=a", "X-Amz-Date=2&X-Amz-Expires=60&X-Amz-Signature=b"),
         ] {
             assert!(same_but_fresh(&format!("https://x.test/f?{a}"), &format!("https://x.test/f?{b}")), "{b}");
@@ -2172,6 +2172,15 @@ mod tests {
             ("session=a", "session=b"),
             ("sign=a", "sign=b"),
             ("token_id=1", "token_id=2"),
+            // The start of a recording, an episode of a season, and a token that names its file.
+            ("cam=1&ts=1&token=a", "cam=1&ts=2&token=a"),
+            ("timestamp=1&token=a", "timestamp=2&token=a"),
+            ("se=1&token=a", "se=2&token=a"),
+            ("st=1&sig=a", "st=2&sig=b"),
+            ("ex=1&hm=a", "ex=2&hm=b"),
+            ("is=1&hm=a", "is=2&hm=b"),
+            ("policy=1&sig=a", "policy=2&sig=b"),
+            ("filetoken=a", "filetoken=b"),
             ("token=a", "token="),
             ("token=a", "token=b&part=2"),
             ("a=1&token=a", "token=a"),
@@ -2180,6 +2189,14 @@ mod tests {
         }
         assert!(!same_but_fresh("https://x.test/f?token=a", "https://x.test/g?token=a"));
         assert!(!same_but_fresh("https://x.test/f?token=a", "http://x.test/f?token=a"));
+    }
+
+    #[test]
+    fn a_value_that_may_name_the_file_is_left_to_the_file() {
+        for (a, b) in [("ts=1&token=a", "ts=2&token=b"), ("ex=1&is=1&hm=a", "ex=2&is=2&hm=b"), ("st=1&se=1&sig=a", "st=2&se=2&sig=b"), ("policy=1&sig=a", "policy=2&sig=b"), ("filetoken=a", "filetoken=b"), ("key=a", "key=b")] {
+            assert!(same_but_secrets(&format!("https://x.test/f?{a}"), &format!("https://x.test/f?{b}")), "{b}");
+        }
+        assert!(!same_but_secrets("https://x.test/f?id=1&token=a", "https://x.test/f?id=2&token=a"));
     }
 
     #[test]
