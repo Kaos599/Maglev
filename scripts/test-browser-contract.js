@@ -456,6 +456,17 @@ check('the APK carries the nine filter lists, eight fetched at build time, one c
   assert(/if \(old == null && kind == "download"\) synchronized\(lock\) \{ kept\[id\] \}/.test(fetched) && fetched.indexOf('kept[id]') < fetched.indexOf('FilterFetch.fetch(') && /Staged\(aside, at = aside\.updatedAt\)/.test(fetched), 'it is taken before any request, with its own time');
   assert(/kept = readKept\(c\)/.test(fn('startUp')) && /dropKeptLocked\(before - next\)/.test(fn('applySwitches')), 'it outlives the process, and goes with its switch');
   assert(/a\?\.lists\?\.get\(id\) \?: kept\[id\]/.test(fn('statusLocked')), 'its row does not say it is missing');
+  // Such a list was in use before, so nobody just switched it on: a compile that is too slow or finds no space must not
+  // switch it off, whoever gives the change up. Every way to give one up goes through revertLocked, and it leaves the
+  // kept lists on by name, also when the text itself was lost.
+  assert(/enabled = a\.engine \+ \(enabled - \(a\.have \+ \(want - kept\.keys\)\)\)/.test(fn('revertLocked')), 'a list set aside at start is never switched off by Maglev');
+  assert(/private var kept: Map<String, Meta\?>/.test(bare) && /o\.isNull\(id\) \|\| !File\(keptDir\(c\), "\$id\.txt"\)\.isFile\) null/.test(bare), 'a list whose text was lost is still known as one that was in use');
+  assert(/loadKeptLocked\(c\)/.test(fn('startUp')) && /loadKeptLocked\(c\)/.test(fn('keepTextsLocked')), 'the lists set aside earlier are read before new ones are added');
+  const failedCompile = fn('compileFailed');
+  assert(/val aside = notLoaded intersect kept\.keys/.test(failedCompile) && /failedFirst \+ \(notLoaded - aside\)\.associateWith \{ "load" \}/.test(failedCompile) && /aside\.associateWith \{ Retry\(LIST_TRIES, System\.currentTimeMillis\(\) \+ DAY_MS\) \}/.test(failedCompile), 'one the engine refuses waits a day and stays on');
+  assert(/kind == "download" && ended == "canary" && e == epoch/.test(fetched), 'a compile that ran out of time or space is no verdict on the file');
+  // Staying on, it would fail the daily update every day if it were compiled together with it.
+  assert(/epoch to \(enabled - kept\.keys\)/.test(bare) && /startAsideLocked\(again = !background\)/.test(bare) && /missing - aside/.test(live) && /startAsideLocked\(\)/.test(start), 'an update leaves it out, and it is tried on its own afterwards');
   // Three days in a row: both ways a host says the copy in use is current end the wait of a held change, so one short
   // answer now and another next week is not three days of the same answer.
   const fetchJob = (/private fun runFetch\([\s\S]*?\n    \}\n/.exec(store) || [''])[0];
