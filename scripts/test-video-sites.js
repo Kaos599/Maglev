@@ -330,6 +330,25 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
   // A site that keeps programs out with a check page (Bandcamp's "Client Challenge") answers a second read the same way:
   // the card ends on Close with the browser second, never a Try again that can only fail again, and it's never blamed on an old reader.
   check('a site blocking the reader ends on Close with the browser second, never Try again', V.videoSiteErrorAction('SITE_BLOCKS_READER').primary === 'close' && V.videoSiteErrorAction('SITE_BLOCKS_READER').secondary === 'browser' && /isn't letting Maglev read this page/.test(M.SITE_BLOCKS_READER) && !/video|try again/i.test(M.SITE_BLOCKS_READER));
+  {
+    // Open in another app (#741): only beside Try again on a read that failed, never where Maglev knows why.
+    check('Open in another app shows only where a failed read also offers Try again and the browser',
+      ['SITE_FAILED', 'READ_TIMEOUT', undefined, '???'].every((c) => V.offersOtherApps(c)) &&
+        ['SITE_PROTECTED', 'SITE_NEEDS_LOGIN', 'SITE_UNAVAILABLE', 'SITE_BLOCKS_READER', 'STREAM_LIVE', 'NETWORK', 'LAN_ADDRESS'].every((c) => !V.offersOtherApps(c)));
+    const failed = read('components/videoSites/VideoReadFailed.tsx');
+    const order = ['{C.openElsewhere}', `{"Open in Maglev's browser"}`, '{C.tryAgain}'].map((label) => failed.indexOf(`label=${label}`));
+    check('Open in another app sits above the browser, Try again stays the main button at the bottom',
+      order.every((at, i) => at > 0 && (i === 0 || at > order[i - 1])) && (failed.match(/variant="secondary"/g) || []).length === 2, order.join());
+    check('Download options and Add a link both show it for a failed read',
+      ['app/download-options.tsx', 'app/add-download.tsx'].every((p) => /offersOtherApps\([\s\S]{0,400}<VideoReadFailed/.test(read(p))));
+    const apps = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/share/LinkToApps.kt');
+    check('the share sheet gets the link and nothing else',
+      (apps.match(/putExtra\(/g) || []).length === 2 && /putExtra\(Intent\.EXTRA_TEXT, link\)/.test(apps) && !/cookie|referer|user-?agent/i.test(apps.replace(/\/\*[\s\S]*?\*\//g, '')));
+    check('Maglev is left out of the choices, and no other app gives an answer instead of an empty sheet',
+      /putExtra\(Intent\.EXTRA_EXCLUDE_COMPONENTS, own/.test(apps) && /it\.packageName == context\.packageName/.test(apps) && /if \(others\.isEmpty\(\)\) return NO_APP/.test(apps));
+    check('Android lets Maglev see which apps take a shared link',
+      /<queries>[\s\S]*android\.intent\.action\.SEND"[\s\S]*?text\/plain[\s\S]*<\/queries>/.test(read('modules/maglev-engine/android/src/main/AndroidManifest.xml')));
+  }
   check('no jargon in any message', Object.values(M).every((m) => !/yt-dlp|python|codec|format|extractor|ffmpeg/i.test(m)));
 
   // ---- wiring (source checks)

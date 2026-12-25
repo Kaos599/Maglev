@@ -2096,6 +2096,10 @@ export const pageMenuCopy = {
   share: 'Share',
   desktopSite: 'Desktop site',
   savePdf: 'Save as PDF',
+  /** One site's exception to "Block cookies from other sites". The page menu and Site settings show the same row. */
+  siteCookies: 'Allow cookies from other sites',
+  siteCookiesOff: "Off. Turn on if a player or sign-in here doesn't work.",
+  siteCookiesOn: (site: string) => `On for ${site} only.`,
   siteSettings: 'Site settings',
   browserSettings: 'Browser settings',
   closeBrowser: 'Close browser',
@@ -2121,6 +2125,7 @@ export const siteSheetCopy = {
   adsSection: 'Ads and trackers',
   adsToggle: 'Blocking on this site',
   adsOff: 'Off. Ads and trackers load here.',
+  cookiesSection: 'Cookies',
   popupsSection: 'Pop-ups and redirects',
   blockedOnPage: (n: number | string) => `${n} blocked on this page`,
   ask: 'Ask',

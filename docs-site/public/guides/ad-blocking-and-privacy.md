@@ -34,6 +34,9 @@ In **Settings → Browser → Privacy and site data**:
 - **Save history**, **Suggest from history** and **Clear history when Maglev closes** control what is kept.
 - **Keep pop-up and ad choices from private tabs** decides whether the choices you make in a private tab survive it.
 - **Clear browsing data** clears cookies, cache and history at once.
+- **Block cookies from other sites** stops other sites from following you across pages.
+
+Some video players and sign-ins sit inside a page but come from another site, and they need those cookies. Open the page, tap **⋮** and turn on **Allow cookies from other sites**. It is for that site only, and the page reloads. When you go there from another page, that page can use those cookies too for a moment, ten seconds at most. Turn it off again there, in **Site settings**, or in **Settings → Browser → Ads and pop-ups → Sites with their own setting**. In a private tab it lasts until you close the tab.
 
 Private browsing never sends your signed-in account cookies, so video downloads that need an account are refused there. Use a normal tab or **Sites that use your account**.
 

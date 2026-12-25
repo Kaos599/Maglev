@@ -35,6 +35,7 @@ import { findFinishedDownload, findFinishedSpotlight, spotlightPage } from '../u
 import { extractYouTubePlaylistUrl, isPlaylistUrl } from '../utils/videoPlaylist';
 import { openBrowser } from '../utils/browser/openBrowser';
 import { NextTimeQuestion, SignInErrorBlock, useNextTimeQuestion } from '../components/videoSites/SignInBlock';
+import { VideoReadFailed } from '../components/videoSites/VideoReadFailed';
 import { isSignInCode, startFailureText } from '../utils/signIn';
 import { fileKind } from '../utils/fileKind';
 import { SubtitlesAutoRow, useSubtitlesAuto } from '../components/search/SubtitlesAutoRow';
@@ -43,7 +44,7 @@ import { buildAsk } from '../utils/addedTray';
 import { takeVideoPick } from '../utils/browser/earlyRead';
 import { readerStartHelp, videoSitesCopy } from '../constants/selfUpdateCopy';
 import {
-  applySoundQuality, baseNameProblem, buildVideoSiteInfo, defaultSoundQuality, defaultVideoOption, engineHeaders, errorEndsHere, errorOffersBrowser,
+  applySoundQuality, baseNameProblem, buildVideoSiteInfo, defaultSoundQuality, defaultVideoOption, engineHeaders, errorEndsHere, errorOffersBrowser, offersOtherApps,
   isMusicLink, isNoVideoError, videoSiteErrorAction, isPostLink, isVideoLink, offersReaderUpdate, partsOption, suggestedBaseName, videoSiteErrorMessage,
   type SoundQuality, type VideoSiteErrorDetails, type VideoSiteInfo,
 } from '../utils/videoSites';
@@ -900,6 +901,19 @@ export default function AddDownloadScreen() {
       </Screen>
     );
   }
+  if (phase === 'error' && siteCode && offersOtherApps(siteCode)) {
+    return (
+      <Screen title="Add a link" onBack={close}>
+        <VideoReadFailed
+          title={errorView?.title ?? empty.addDownload.badLink.title}
+          body={errorView?.body}
+          url={urlRef.current}
+          onTryAgain={() => void submit(urlRef.current, false, true)}
+          onBrowser={() => openBrowser(router, { url: urlRef.current }, 'replace')}
+        />
+      </Screen>
+    );
+  }
   if (phase === 'error') {
     return (
       <Screen title="Add a link" onBack={close} scroll contentStyle={styles.content}>
@@ -922,9 +936,7 @@ export default function AddDownloadScreen() {
           secondary={
             notAFile
               ? { label: 'Paste another link', onPress: () => { setText(''); void handlePaste(); } }
-              : siteCode && videoSiteErrorAction(siteCode).secondary === 'browser'
-                ? { label: "Open in Maglev's browser", onPress: () => openBrowser(router, { url: urlRef.current }, 'replace') }
-                : { label: 'Back', onPress: backToInput }
+              : { label: 'Back', onPress: backToInput }
           }
         />
       </Screen>

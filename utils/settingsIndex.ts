@@ -1134,6 +1134,13 @@ const ALL_SETTINGS: SettingEntry[] = [
     ["pop-up exception", "allow popups", "block popups"],
   ),
   e(
+    "browser-site-cookies",
+    "Allow cookies from other sites",
+    "browser-site-list",
+    "Browser · Sites with their own setting",
+    ["third-party cookies", "third party", "cross-site", "embedded player", "player does not work", "sign-in does not work", "cookie exception", "this site", "per site"],
+  ),
+  e(
     "browser-redirect-add-site",
     "Add site",
     "browser-site-list",

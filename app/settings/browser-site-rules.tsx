@@ -1,12 +1,13 @@
 import React, { useState } from 'react';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { browserSettingsCopy } from '../../constants/browserSettingsCopy';
-import { siteSheetCopy } from '../../constants/copy';
+import { pageMenuCopy, siteSheetCopy } from '../../constants/copy';
 import { Card, ChipGroup, InputSheet, Section, SettingsPage } from '../../components/settings/SettingsParts';
 import { FocusAnchor, rowKey } from '../../components/settings/settingsFocus';
 import { Button, ListRow, Toggle } from '../../components/ui';
-import { hostFromAddress, popupOverride, popupOverridePatch, redirectSiteKey, setRedirectBlock, type PopupOverride } from '../../utils/browser/siteRules';
+import { cookieSitesOf, hostFromAddress, popupOverride, popupOverridePatch, redirectSiteKey, setRedirectBlock, type PopupOverride } from '../../utils/browser/siteRules';
 import { asciiAddress, redirectPair, sameRedirectPair } from '../../utils/browser/redirects';
+import { setCookieSite } from '../../utils/browser/crossSiteCookies';
 import { useBrowserPrefs } from '../../utils/prefs/browser';
 
 const copy = browserSettingsCopy.siteRules;
@@ -25,6 +26,8 @@ export default function BrowserSiteRules() {
   const key = redirectSiteKey(host);
   const mode = popupOverride(prefs, host);
   const redirectsBlocked = prefs.redirectBlockHosts.includes(key);
+  // An entry under this site (m.example.com on example.com's page) has its own row. With none, the row is for the site.
+  const cookieSites = cookieSitesOf(prefs.crossSiteAllowHosts, host);
   const destinations = prefs.redirectAllowPairs.filter(([from]) => redirectSiteKey(from) === key);
 
   return (
@@ -41,6 +44,16 @@ export default function BrowserSiteRules() {
               accessory={<Toggle value={redirectsBlocked} accessibilityLabel={siteSheetCopy.redirectToggle}
                 onValueChange={(blocked) => setPrefs((p) => ({ redirectBlockHosts: setRedirectBlock(p.redirectBlockHosts, key, blocked) }))} />} />
           </Card>
+          {prefs.blockThirdPartyCookies || cookieSites.length > 0 ? (
+            <Card>
+              {(cookieSites.length > 0 ? cookieSites : [host]).map((site) => (
+                <ListRow key={site} title={pageMenuCopy.siteCookies}
+                  subtitle={cookieSites.length > 0 ? pageMenuCopy.siteCookiesOn(site) : pageMenuCopy.siteCookiesOff}
+                  accessory={<Toggle value={cookieSites.length > 0} accessibilityLabel={pageMenuCopy.siteCookies}
+                    onValueChange={(on) => setPrefs((p) => ({ crossSiteAllowHosts: setCookieSite(p.crossSiteAllowHosts, site, on) }))} />} />
+              ))}
+            </Card>
+          ) : null}
           {redirectsBlocked ? (
             <Section title={copy.destinations}>
               <Card>
@@ -57,9 +70,10 @@ export default function BrowserSiteRules() {
               </Card>
             </Section>
           ) : null}
-          {mode !== 'default' || redirectsBlocked ? (
+          {mode !== 'default' || redirectsBlocked || cookieSites.length > 0 ? (
             <Button label={copy.reset} variant="secondary" onPress={() => {
-              setPrefs((p) => ({ ...popupOverridePatch(p, host, 'default'), redirectBlockHosts: setRedirectBlock(p.redirectBlockHosts, key, false) }));
+              setPrefs((p) => ({ ...popupOverridePatch(p, host, 'default'), redirectBlockHosts: setRedirectBlock(p.redirectBlockHosts, key, false),
+                crossSiteAllowHosts: p.crossSiteAllowHosts.filter((site) => !cookieSites.includes(site)) }));
               router.back();
             }} />
           ) : null}

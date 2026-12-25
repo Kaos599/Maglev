@@ -201,6 +201,8 @@ export type MaglevBrowserProps = {
   pullToRefresh?: boolean;
   /** Refuse third-party cookies ("Block cookies from other sites"). Default true. */
   blockThirdPartyCookies?: boolean;
+  /** Sites whose pages may use third-party cookies all the same, matched on the page host by suffix. */
+  crossSiteAllowHosts?: string[];
   /** Try the https:// twin of an http:// address first ("Try https first"). Default true. */
   httpsFirst?: boolean;
   /** Send Global Privacy Control (the Sec-GPC header and navigator.globalPrivacyControl). Default true. */
@@ -295,6 +297,7 @@ type NativeProps = {
   mediaInspection?: boolean;
   pullToRefresh?: boolean;
   blockThirdPartyCookies?: boolean;
+  crossSiteAllowHosts?: string[];
   httpsFirst?: boolean;
   /** Send Global Privacy Control (the Sec-GPC header and navigator.globalPrivacyControl). Default true. */
   globalPrivacyControl?: boolean;

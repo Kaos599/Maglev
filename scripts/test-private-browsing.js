@@ -181,6 +181,26 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   const kt2 = read('modules/maglev-engine/android/src/main/java/com/maglev/engine/MaglevEngineModule.kt');
   check('native clearCookies expires host-only and Domain forms with Max-Age=0 and path variants', /Max-Age=0; Path=\$path; Secure/.test(kt2) && /Domain=\.\$host; Max-Age=0; Path=\$path/.test(kt2));
 
+  // "Allow cookies from other sites" in a private tab belongs to that tab and is written nowhere.
+  {
+    const c = require(path.join(root, 'utils/browser/crossSiteCookies.ts'));
+    const saved = ['shop.test'];
+    check('a normal tab uses the saved list, a private tab does not', c.crossSiteHosts('n1', false, saved) === saved && c.crossSiteHosts('p1', true, saved).length === 0);
+    c.toggleInPrivateTab('p1', 'www.player.test');
+    check('a private tab allows a site for itself only', c.crossSiteHosts('p1', true, saved).join() === 'player.test' && c.crossSiteHosts('p2', true, saved).length === 0 && saved.join() === 'shop.test');
+    check('the list keeps its identity between renders', c.crossSiteHosts('p1', true, saved) === c.crossSiteHosts('p1', true, saved) && c.crossSiteHosts('p2', true, saved) === c.crossSiteHosts('p3', true, saved));
+    c.forgetPrivateTabs((id) => id !== 'p1');
+    check('closing the tab ends it', c.crossSiteHosts('p1', true, saved).length === 0);
+    c.toggleInPrivateTab('p2', 'player.test');
+    c.toggleInPrivateTab('p2', 'm.player.test');
+    check('switching it off again', c.crossSiteHosts('p2', true, saved).length === 0);
+    const src = fs.readFileSync(path.join(root, 'utils/browser/crossSiteCookies.ts'), 'utf8');
+    check('nothing about a private tab is stored', !/updateBrowserPrefs|kvStore|kv-store|setItem|storage/i.test(src));
+    const screen = fs.readFileSync(path.join(root, 'app/browser.tsx'), 'utf8');
+    const toggle = /const toggleSiteCookies = \(\) => \{[\s\S]*?\n  \};/.exec(screen)?.[0] ?? '';
+    check('the switch writes the saved list only in a normal tab', /if \(privateTab\) \{?\s*toggleInPrivateTab\([\s\S]*else updateBrowserPrefs\(/.test(toggle));
+  }
+
   // Site choices made in a private tab go back as they were when the session ends, unless the owner keeps them.
   {
     const sc = require(path.join(root, 'utils/browser/privateSiteChoices.ts'));
