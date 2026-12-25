@@ -4352,3 +4352,125 @@ fn resume_gives_a_pending_magnet_a_fresh_clock_and_retries_a_failed_one() {
     let _ = engine.shutdown();
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// Every save of the session ends like on a phone without a free byte. The rest of the folder can be written.
+#[cfg(target_os = "linux")]
+fn fill_up(session_dir: &Path) -> PathBuf {
+    let blocked = session_dir.join("session.json.tmp");
+    std::os::unix::fs::symlink("/dev/full", &blocked).unwrap();
+    blocked
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_torrent_is_removed_with_its_files_on_a_full_phone_and_stays_removed() {
+    // What is left of the torrent's own files: none for a torrent that never got its metadata saved.
+    for left in ["torrent", "bitfield", "nothing"] {
+        admission_fixture(&format!("full-remove-{left}"), |engine, resolved| {
+            let id = &resolved.info_hash;
+            let (_, hash) = MaglevEngine::parse_id(id).unwrap();
+            engine.add_torrent(&local_pending(engine).source, r#"{"paused":true}"#).unwrap();
+            let h = engine.find(hash).unwrap();
+            engine.run(OP_TIMEOUT, h.wait_until_initialized()).unwrap().unwrap();
+            let other = engine.run(OP_TIMEOUT, engine.session.add_torrent(
+                AddTorrent::from_bytes(single_file_torrent(&[9; 16_384])),
+                Some(AddTorrentOptions { paused: true, overwrite: true, ..Default::default() }),
+            )).unwrap().unwrap().into_handle().unwrap().info_hash();
+            let file = h.output_folder().join("a.bin");
+            std::fs::write(&file, vec![9; 16_384]).unwrap();
+            let (sess, dl) = (engine.session_dir.clone(), h.output_folder().to_path_buf());
+            drop(h);
+            let bitfield = sess.join(format!("{id}.bitv"));
+            if left != "torrent" { std::fs::remove_file(sess.join(format!("{id}.torrent"))).unwrap(); }
+            if left == "bitfield" { std::fs::write(&bitfield, [0u8]).unwrap(); } else { let _ = std::fs::remove_file(&bitfield); }
+
+            let blocked = fill_up(&sess);
+            engine.delete(id, true).unwrap();
+            assert!(!file.exists(), "{left}");
+            assert!(engine.find(hash).is_none() && engine.find(other).is_some(), "{left}");
+            assert!(session_row_saved(engine, id), "{left}: the session couldn't be saved again");
+
+            let start = || {
+                let options = SessionOptions {
+                    dht: None, disable_local_service_discovery: true,
+                    persistence: Some(SessionPersistenceConfig::Json { folder: Some(sess.clone()) }),
+                    ..Default::default()
+                };
+                engine.run(OP_TIMEOUT, Session::new_with_opts(dl.clone(), options)).unwrap().unwrap()
+            };
+            let notes = || std::fs::read_dir(&sess).unwrap().filter(|e| {
+                e.as_ref().unwrap().file_name().to_string_lossy().ends_with(".removed")
+            }).count();
+            // Closed right after, twice, with the phone still full.
+            for _ in 0..2 {
+                let again = start();
+                assert!(again.get(TorrentIdOrHash::Hash(hash)).is_none(), "{left}: a removed torrent came back");
+                assert!(!again.is_restore_deferred(id), "{left}");
+                // Without room it waits for a retry, as any torrent does at such a start.
+                assert!(again.get(TorrentIdOrHash::Hash(other)).is_some() || again.is_restore_deferred(&other.as_string()),
+                    "{left}: another torrent is lost");
+                assert_eq!(notes(), 1, "{left}");
+                engine.run(OP_TIMEOUT, again.stop()).unwrap();
+            }
+            // With room again the start saves the session without it.
+            std::fs::remove_file(blocked).unwrap();
+            let again = start();
+            assert!(again.get(TorrentIdOrHash::Hash(hash)).is_none(), "{left}");
+            assert!(again.get(TorrentIdOrHash::Hash(other)).is_some(), "{left}");
+            assert!(!session_row_saved(engine, id), "{left}");
+            assert_eq!(notes(), 0, "{left}");
+            engine.run(OP_TIMEOUT, again.stop()).unwrap();
+        });
+    }
+}
+
+// Added again, and Android closes Maglev after the save and before the note of the earlier removal is deleted.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_note_of_an_earlier_removal_never_takes_the_torrent_added_again() {
+    admission_fixture("full-remove-again", |engine, resolved| {
+        let id = &resolved.info_hash;
+        let (_, hash) = MaglevEngine::parse_id(id).unwrap();
+        let source = local_pending(engine).source;
+        let add = || {
+            engine.add_torrent(&source, r#"{"paused":true}"#).unwrap();
+            let h = engine.find(hash).unwrap();
+            engine.run(OP_TIMEOUT, h.wait_until_initialized()).unwrap().unwrap();
+        };
+        add();
+        let sess = engine.session_dir.clone();
+        let blocked = fill_up(&sess);
+        engine.delete(id, true).unwrap();
+        std::fs::remove_file(blocked).unwrap();
+        let note = std::fs::read_dir(&sess).unwrap().map(|e| e.unwrap().path())
+            .find(|p| p.to_string_lossy().ends_with(".removed")).unwrap();
+        add();
+        assert!(!note.exists());
+        std::fs::write(&note, b"").unwrap();
+        let options = SessionOptions {
+            dht: None, disable_local_service_discovery: true,
+            persistence: Some(SessionPersistenceConfig::Json { folder: Some(sess.clone()) }),
+            ..Default::default()
+        };
+        let again = engine.run(OP_TIMEOUT, Session::new_with_opts(sess.clone(), options)).unwrap().unwrap();
+        assert!(again.get(TorrentIdOrHash::Hash(hash)).is_some());
+        assert!(!note.exists());
+        engine.run(OP_TIMEOUT, again.stop()).unwrap();
+    });
+}
+
+// A move takes the torrent out of the session and puts it back: with nothing saved it must stay as it was.
+#[cfg(target_os = "linux")]
+#[test]
+fn only_remove_goes_on_without_a_saved_session() {
+    admission_fixture("full-detach", |engine, resolved| {
+        let id = &resolved.info_hash;
+        let (_, hash) = MaglevEngine::parse_id(id).unwrap();
+        engine.add_torrent(&local_pending(engine).source, r#"{"paused":true}"#).unwrap();
+        let blocked = fill_up(&engine.session_dir);
+        assert!(engine.run(OP_TIMEOUT, engine.session.delete(TorrentIdOrHash::Hash(hash), false)).unwrap().is_err());
+        assert!(engine.find(hash).is_some());
+        assert!(engine.session_dir.join(format!("{id}.torrent")).exists());
+        std::fs::remove_file(blocked).unwrap();
+    });
+}
