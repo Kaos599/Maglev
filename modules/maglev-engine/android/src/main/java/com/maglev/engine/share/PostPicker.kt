@@ -446,8 +446,15 @@ class PostPicker(
             free()
             index = at
             val tile = post.tiles[at]
-            preview = (if (shape == Shape.PAGE) tile.whole else tile.preview)?.let { PreviewCell(it, box(shape), ::put) }
+            preview = (if (shape == Shape.PAGE) tile.whole else tile.preview)?.let(::cellOf)
             paint()
+        }
+
+        /** A load can end after this view took another item, before [loadNear] says so. Its picture is then dropped. */
+        private fun cellOf(link: String): PreviewCell<Bitmap> {
+            lateinit var cell: PreviewCell<Bitmap>
+            cell = PreviewCell(link, box(shape)) { if (preview === cell) put(it) }
+            return cell
         }
 
         fun free() {
