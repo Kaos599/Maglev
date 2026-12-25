@@ -2253,6 +2253,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    fn only_saved(m: &Arc<Downloads>, id: &str) -> Option<SavedFile> {
+        m.update(id, |r, _| r.saved_file.clone()).flatten()
+    }
+
     #[test]
     fn a_failed_rewrap_finishes_as_the_ts_and_never_fails() {
         let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
@@ -2273,6 +2277,7 @@ mod tests {
         assert!(!part.exists());
         assert_eq!(std::fs::read(d.join("Film 1080p (1).ts")).unwrap(), b"transport stream");
         assert_eq!(std::fs::read(d.join("Film 1080p.ts")).unwrap(), b"older");
+        assert_eq!(only_saved(&m, "dl_r").map(|s| (s.name, s.size)), Some(("Film 1080p (1).ts".into(), 16)));
         // A late second report changes nothing, and Retry has no failure to repeat.
         assert_eq!(m.finish_mux("dl_r", false, None).unwrap_err().code, ErrorCode::InvalidState);
         assert_eq!(m.state_of("dl_r"), Some(State::Finished));

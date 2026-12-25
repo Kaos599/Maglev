@@ -383,6 +383,8 @@ fn finished_as(rec: &mut DlRecord, old: &str, name: String) -> Result<(), String
     // A stream's size was an estimate until now.
     if rec.stream.is_some() { rec.size = Some(len); }
     if rec.stream.is_none() { rec.tail = publication::tail(&file, &[(0, len)]); }
+    // A stream's file has no number on record, so Remove knows it by this.
+    rec.saved_file = if rec.stream.is_some() { describe(&final_path(Path::new(&rec.folder), &name), &name).ok() } else { None };
     rec.name = name;
     rec.held = rec.size.unwrap_or(rec.held);
     Ok(())

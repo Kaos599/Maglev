@@ -55,8 +55,8 @@ pub struct DlRecord {
     /// A sum of the finished file's last bytes, for when a card gives it another number.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tail: Option<String>,
-    /// The finished file of a row that has no number for it: a video Kotlin joined, or a file that was there before and was
-    /// kept. For a join it is saved before the file takes its name, so that a restart knows whose it is.
+    /// The finished file of a row that has no number for it: a video from a stream or a join, or a file that was there before
+    /// and was kept. For a join it is saved before the file takes its name, so that a restart knows whose it is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub saved_file: Option<SavedFile>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
