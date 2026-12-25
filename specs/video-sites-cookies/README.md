@@ -282,7 +282,7 @@ Frames 10 to 13.
   | **Turn off private browsing to use it** | the fallback marker is set and the file doesn't cover the site | warning, with the warning icon |
 
   Visit cookies never make a row say signed in (decision 16). On a phone where private browsing blocks it, every row the file doesn't cover says so.
-- **Tapping a site** opens a short sheet (`components/settings/SignInSiteSheet.tsx`): its status, **Sign in to {site}** (hidden without `GET_COOKIE_INFO`) and **Stop using my account**.
+- **Tapping a site** opens a short sheet (`components/settings/SignInSiteSheet.tsx`): its status, **Stop using my account**, then **Close** and **Sign in** (hidden without `GET_COOKIE_INFO`; the sheet's title names the site, and TalkBack reads "Sign in to {site}").
 - **Stop using my account** asks (frame 12): "Stop using your account on {site}?" with **Stay signed in** and **Sign out too** side by side, then **Cancel** under them. Under the pair: for `youtube.com` "Also signs you out of YouTube and Google (Gmail too) in Maglev's browser.", for other sites "Also signs you out of {site} in Maglev's browser." Stay signed in removes the site from the list; Maglev's browser stays signed in. Sign out also expires the site's cookies (and its auth domains) in Maglev's browser.
 - **Add a site** opens a sheet with one field, **Site** ("youtube.com", or a link: Kotlin keeps the site part), and **Add**, which calls `signInAddSite`. A bad entry shows its error under the field. Adding a site that is already listed opens its sheet instead of making a second entry.
 - **Other ways to sign in** opens in place (frame 11): "If a site won't let you sign in in Maglev's browser, you can bring your sign-in from a computer as a cookies file.", three numbered steps ("On a computer, sign in to the site in Chrome or Firefox." / "Use a browser add-on that saves a "cookies.txt" file." / "Send the file to your phone and tap Import here."), then **Import a cookies file** with the caption "Maglev keeps it encrypted on this phone and never backs it up."
@@ -305,6 +305,7 @@ All TS copy lives in `constants/copy.ts` under `signInCopy`; the card's and noti
 | `needsTitleShort` | Needs your account |
 | `needsBody` | {site} only shows this video to people who are signed in. |
 | `signInTo` | Sign in to {site} |
+| `signIn` | Sign in (the site's sheet) |
 | `signInToCaption` | Opens Maglev's browser. Come back here when you're done. |
 | `tryWithAccount` | Try again with my account |
 | `signedInTo` | Signed in to {site} |
@@ -866,6 +867,7 @@ On Android 16, with a release-signed build unless said. **Owner** marks a check 
 36. From a web page in Maglev's browser, tap a link to `maglev://download-options?url=<an age-restricted video>&signInSite=youtube.com&signInTicket=abc`: Download options opens with no sign-in tab. From the card, **Sign in to youtube.com** opens the tab once; going back to Download options, rotating the phone, or the read after Back to the video never opens it again. With the Browse tab on, Back to the video still lands on Download options.
 37. A public YouTube playlist with an age-restricted entry, Maglev's browser signed in to YouTube and `youtube.com` not listed: Choose videos shows no account switch; the entry ends "Needs your account"; **Try these with my account** runs it with your account and it is added.
 38. Start a long playlist with "Use my account for these N videos" on (`youtube.com` not listed). While it runs, its card shows **Stop using my account**; tap it: the next entries that need the account end "Needs your account", and `run-as com.maglev cat no_backup/signin/grants.json` has no entry for the queue. Run another such queue to the end: its grant is gone when it is done.
+39. While such a queue runs, share another age-restricted YouTube video and tap **Try again with my account**. On the card, turn the account switch on, then off. Expected: Settings lists no site, `grants.json` still has the queue, and its next entries read with your account.
 
 ## Sources
 

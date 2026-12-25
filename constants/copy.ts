@@ -2308,6 +2308,8 @@ export const signInCopy = {
   needsTitleShort: 'Needs your account',
   needsBody: (site: string) => `${site} only shows this video to people who are signed in.`,
   signInTo: (site: string) => `Sign in to ${site}`,
+  /** Half of a button pair; the sheet's title already names the site. */
+  signIn: 'Sign in',
   signInToCaption: "Opens Maglev's browser. Come back here when you're done.",
   tryWithAccount: 'Try again with my account',
   signedInTo: (site: string) => `Signed in to ${site}`,

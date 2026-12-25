@@ -893,6 +893,10 @@ function judgeFooterList(allow, found) {
   footers.forEach((s, i) => { if (/Banner/.test(s)) problems.push(`page ${i + 1} pins a warning above its buttons`); });
   pages.forEach((s, i) => { if (!/<NoSpaceBanner /.test(s)) problems.push(`page ${i + 1} has no warning in the part that scrolls`); });
   check('Add a link keeps its warnings in the page, so the pinned buttons stay on screen above the keyboard', problems);
+
+  const signIn = button(src('components/settings/SignInSiteSheet.tsx'), 'onPress={signIn}');
+  check('the signed-in site sheet says Sign in, short enough to sit beside Close, and TalkBack still hears the site',
+    /\slabel=\{signInCopy\.signIn\}/.test(signIn) && /accessibilityLabel=\{signInCopy\.signInTo\(shown\)\}/.test(signIn) && /\n  signIn: 'Sign in',/.test(src('constants/copy.ts').split('export const signInCopy = {')[1] || '') ? [] : ['components/settings/SignInSiteSheet.tsx']);
 }
 
 console.log(failed === 0 ? '\ndesign-system: all checks passed' : `\ndesign-system: ${failed} check(s) failed`);

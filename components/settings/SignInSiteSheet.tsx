@@ -99,7 +99,7 @@ export function SignInSiteSheet({ site, status, onClose, onChanged }: Props) {
           <Button label={signInCopy.stopUsing} variant="secondary" fullWidth onPress={() => setStep('stop')} />
           {fresh?.canSignIn ? (
             <ButtonPair>
-              <Button label={signInCopy.signInTo(shown)} icon="lock" variant="primary" fullWidth onPress={signIn} />
+              <Button label={signInCopy.signIn} accessibilityLabel={signInCopy.signInTo(shown)} icon="lock" variant="primary" fullWidth onPress={signIn} />
               <Button label={signInCopy.close} variant="secondary" fullWidth onPress={close} />
             </ButtonPair>
           ) : (
