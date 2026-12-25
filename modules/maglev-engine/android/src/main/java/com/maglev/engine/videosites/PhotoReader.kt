@@ -62,6 +62,9 @@ object PhotoReader {
          */
         @Volatile var refused = false
             internal set
+        /** The refusal was "too many requests": the same post can be read later. */
+        @Volatile var limited = false
+            internal set
         private val active = java.util.concurrent.ConcurrentHashMap.newKeySet<HttpURLConnection>()
 
         fun stop() {
@@ -71,6 +74,7 @@ object PhotoReader {
 
         internal fun begin() {
             refused = false
+            limited = false
             deadline = System.nanoTime() + limitMs * 1_000_000
         }
 
@@ -228,6 +232,7 @@ object PhotoReader {
                     continue
                 }
                 if (code in REFUSALS) stop?.refused = true
+                if (code == 429) stop?.limited = true
                 if (code != 200) return null
                 val text = body(conn, stop)
                 if (text != null && isCheckPage(text)) {

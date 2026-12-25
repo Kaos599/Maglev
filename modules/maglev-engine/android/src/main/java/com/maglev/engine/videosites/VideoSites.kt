@@ -1091,6 +1091,7 @@ object VideoSites {
         if (site == "Reddit" && VideoHosts.pathOf(read.url).startsWith("/gallery/")) {
             val photos = PhotoReader.read(read.url, read.photoStop)
             if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
+            if (photos == null && read.photoStop.limited) throw tooMany(photoHost(site))
             if (photos == null && read.photoStop.refused) throw VideoSitesException(BLOCKS_READER, BLOCKS_READER_MESSAGE)
             val text = photos?.toString() ?: throw VideoSitesException(NO_VIDEO, "Couldn't read this gallery.")
             store(context, read.url, text)
@@ -1104,6 +1105,7 @@ object VideoSites {
             val photos = PhotoReader.read(VideoHosts.postLink(read.url), read.photoStop)
             // The lookup is its own request, which a Stop or the time limit can't break: check after it, even when it found nothing.
             if (read.killing) throw VideoSitesException(CANCELLED, "Stopped.")
+            if (photos == null && read.photoStop.limited) throw tooMany(photoHost(site))
             if (photos == null) throw if (read.photoStop.refused) refusedPhotos(site, e, signedIn) else e
             val text = photos.toString()
             store(context, read.url, text)
@@ -1466,6 +1468,8 @@ object VideoSites {
             DRM_HINTS.any { m.contains(it) } -> failed(PROTECTED, "The site locks this video, so Maglev can't save it.")
             m.contains("rate-limited by youtube") ->
                 VideoSitesException(RATE_LIMITED, "YouTube is limiting this connection or account for up to an hour.", SignInSites.YOUTUBE, null, stale)
+            // The site is limiting this phone or account, which signing in doesn't change. A site nobody can name stays a failed read.
+            TOO_MANY in m && errorSite != null -> tooMany(errorSite, stale)
             m.contains("--cookies") -> signIn { it.contains("--cookies") }
             UNAVAILABLE_HINTS.any { m.contains(it) } -> failed(VIDEO_UNAVAILABLE, "It may be private, removed or blocked where you are.")
             UPCOMING_HINTS.any { m.contains(it) } -> failed(UPCOMING, "Try again once it's out.")
@@ -1524,8 +1528,21 @@ object VideoSites {
     private const val MAY_NEED_LOGIN_MESSAGE = "This site didn't show this post. It may need an account, or it was removed."
 
     /** The post sites that answer with a bare refusal, and the refusals that can mean "sign in". Pinterest says "not found" for a pin it hides from signed-out people. */
-    private val REFUSED = Regex("http error (?:401|403|429)\\b")
-    private val PIN_HIDDEN = Regex("http error (?:401|403|404|429)\\b|'nonetype' object")
+    private val REFUSED = Regex("http error (?:401|403)\\b")
+    private val PIN_HIDDEN = Regex("http error (?:401|403|404)\\b|'nonetype' object")
+
+    private const val TOO_MANY = "http error 429"
+
+    /** [RATE_LIMITED] for [site], in yt-dlp's read or a photo lookup. A list stops on it rather than asking for every entry. */
+    private fun tooMany(site: String, stale: Boolean = false) = VideoSitesException(
+        RATE_LIMITED,
+        if (site == SignInSites.YOUTUBE) "YouTube is limiting your account or connection for up to an hour. Try again later."
+        else "$site is limiting your account or connection for now. Try again later.",
+        site, null, stale,
+    )
+
+    /** The site a photo lookup asked, by the name [PhotoReader.siteOf] gives it. */
+    private fun photoHost(name: String) = if (name == "Bluesky") "bsky.app" else "${name.lowercase()}.com"
 
     private fun mayNeedAccount(m: String, site: String?): Boolean = when (site) {
         "pinterest.com" -> PIN_HIDDEN.containsMatchIn(m)

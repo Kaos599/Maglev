@@ -744,7 +744,6 @@ class VideoSitesTest {
         assertEquals(VideoSites.MAY_NEED_LOGIN, VideoSites.classify("ERROR: [Tumblr] 5: Unable to download webpage: HTTP Error 403: Forbidden").code)
         assertEquals(VideoSites.NEEDS_LOGIN, VideoSites.classify("ERROR: [Tumblr] 5: Cannot get data for dashboard-only post without access token").code)
         assertEquals(VideoSites.NEEDS_LOGIN, VideoSites.classify("ERROR: [Reddit] a: Account authentication is required. Use --cookies, --cookies-from-browser").code)
-        assertEquals(VideoSites.MAY_NEED_LOGIN, VideoSites.classify("ERROR: [Reddit] a: HTTP Error 429: Too Many Requests").code)
         assertEquals(VideoSites.BLOCKS_READER, VideoSites.classify("ERROR: [Reddit] a: Your IP address is unable to access the Reddit API").code)
         // A missing page elsewhere, or a broken answer, stays a failed read.
         assertEquals(VideoSites.FAILED, VideoSites.classify("ERROR: [Tumblr] 5: Unable to download webpage: HTTP Error 404: Not Found").code)
@@ -762,6 +761,19 @@ class VideoSitesTest {
         assertTrue(PhotoReader.isCheckPage("<html><title>Checking your browser...</title></html>"))
         assertTrue(PhotoReader.isCheckPage("<title>Reddit</title><script>e.elements.namedItem(\"solution\").value=n,e.requestSubmit()</script>"))
         assertFalse(PhotoReader.isCheckPage("<title>A post about a solution</title><p>checking your browser</p>"))
+    }
+
+    /** 429 is the site limiting this phone or account: never a sign-in matter, and it stops a list. */
+    @Test fun tooManyRequestsIsNeverAnAccountMatter() {
+        for ((tag, site) in listOf("Pinterest" to "pinterest.com", "Reddit" to "reddit.com", "Tumblr" to "tumblr.com")) {
+            val line = "ERROR: [$tag] 1: Unable to download webpage: HTTP Error 429: Too Many Requests"
+            val withAccount = VideoSites.AccountUse(site, SignInSource.BROWSER, emptyList())
+            for (use in listOf(null, withAccount)) {
+                val e = VideoSites.classify(line, use, site)
+                assertEquals(VideoSites.RATE_LIMITED, e.code)
+                assertEquals(site, e.site)
+            }
+        }
     }
 
     @Test fun aPinterestPhotoPinKeepsItsSizes() {
