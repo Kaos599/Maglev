@@ -759,6 +759,8 @@ check('page state snapshot, profile-scoped SW, and private-mode diagnostic guard
   assert(/liveViews\.filter \{ !it\.destroyed && it\.swProfileName == profile \}/.test(view), 'ServiceWorkerClient isolates profiles');
   // false makes WebView write the message and the page's address to the log by itself, in every build.
   assert(/if \(fromPrivate\(\)\) return true\s*if \(prBuild && m\.messageLevel\(\) == ConsoleMessage\.MessageLevel\.ERROR\)[\s\S]*?return false/.test(body('onConsoleMessage')), 'no console message of a private page reaches the log, not even through WebView');
+  // What is cut from a message is ConsoleTextTest's.
+  assert(/page error: \$\{ConsoleText\.withoutQueries\(msg\)\}/.test(body('onConsoleMessage')) && !/m\.sourceId\(/.test(view), 'an address in a message loses its query');
   assert(/if \(prBuild && !fromPrivate\(\)\) Log\.i\(FILE_TAG, line\)/.test(view) && /if \(!prBuild \|\| fromPrivate\(\)\) return/.test(body('traceFileHook')), 'nor does what is noted about its files');
   assert(/blockingOn\(page, snap\.exemptSite\), frame, privateTab = snap\.privatePage\)/.test(view), 'a request\'s switch, exemption and private state come from one page');
   assert(/cosmetic\.dropPrivate\(\)/.test(body('tearDown')), 'what private pages asked for goes with their WebView');

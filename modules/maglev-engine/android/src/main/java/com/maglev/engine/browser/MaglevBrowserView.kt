@@ -3675,8 +3675,8 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
             if (fromPrivate()) return true
             if (prBuild && m.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
                 val msg = m.message().orEmpty()
-                val tag = if (isCspMessage(msg)) FILTERS_TAG else FILE_TAG
-                Log.i(tag, "page error: ${sanitizeConsoleMessage(msg)} (line ${m.lineNumber()})")
+                val tag = if (ConsoleText.isPolicy(msg)) FILTERS_TAG else FILE_TAG
+                Log.i(tag, "page error: ${ConsoleText.withoutQueries(msg)} (line ${m.lineNumber()})")
             }
             return false
         }
@@ -3934,17 +3934,6 @@ class MaglevBrowserView(context: Context, appContext: AppContext) : ExpoView(con
         // Defined on the prototype with an ES6 object-literal getter so `.name` is `get globalPrivacyControl`
         // and the getter is non-constructible without patching `Function.prototype.toString`.
         private const val GPC_SCRIPT = "try{Object.defineProperty(Navigator.prototype,'globalPrivacyControl',{get:Object.getOwnPropertyDescriptor({get globalPrivacyControl(){return true}},'globalPrivacyControl').get,configurable:true,enumerable:true})}catch(e){}"
-
-        private val URL_IN_MSG = Regex("""https?://[^\s"'()<>]+|wss?://[^\s"'()<>]+""", RegexOption.IGNORE_CASE)
-
-        internal fun isCspMessage(msg: String): Boolean =
-            msg.contains("Content Security Policy", ignoreCase = true) ||
-                msg.contains("Content-Security-Policy", ignoreCase = true)
-
-        internal fun sanitizeConsoleMessage(msg: String): String =
-            URL_IN_MSG.replace(msg) { match ->
-                match.value.substringBefore('#').substringBefore('?')
-            }
 
         /** Never handed to another app by openApp; web pages and about: are not "apps" either. */
         private val DANGEROUS_SCHEMES = setOf("file", "content", "javascript", "data", "blob")
