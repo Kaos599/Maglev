@@ -158,6 +158,14 @@ object ShareHandoff {
         if (!writeGuard.canTake()) return
         val prefs = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
         val link = prefs.getString(KEY_LINK, null) ?: return
+        // One that ran out of time while the access was on, in an earlier version too, has not become newer by the access going.
+        val entry = HandoffEntry(link, prefs.getLong(KEY_AT, 0L), null, MAX_AGE_MS)
+        if (!entry.copy(kept = hold.covers(entry)).isFresh(System.currentTimeMillis())) {
+            hold.forget()
+            writeGuard.invalidate { clearPending(prefs) }
+            waiting = false
+            return
+        }
         val items = readQueue(context)
         if (items.none { it.link == link } && !writeQueue(context, items + AccessHold.Item(link, prefs.getString(KEY_TRUSTED, null)))) return
         writeGuard.forgetPendingTake()
@@ -186,9 +194,15 @@ object ShareHandoff {
             return try {
                 val slot = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString(KEY_LINK, null)
                 if (slot != null && writeGuard.canTake()) return null
-                val (head, rest) = AccessHold.pop(readQueue(context))
+                val waits = readQueue(context)
+                val (head, rest) = AccessHold.pop(waits)
                 if (head == null) return null
-                writeQueue(context, rest)
+                // Opened without being taken off the disk, it would open once more after the next start. It stays first in
+                // line, also in memory, which a failed save has already changed.
+                if (!writeQueue(context, rest)) {
+                    writeQueue(context, waits)
+                    return null
+                }
                 head.trusted?.let { TrustedShare.record(it) }
                 head.link
             } catch (_: Exception) {
@@ -292,7 +306,7 @@ object ShareHandoff {
     }
 
     /**
-     * Copies a local .torrent (content:// or file://) into Maglev's own cache while the caller still holds the read
+     * Copies a local .torrent (content:// or file://) into Maglev's own files while the caller still holds the read
      * grant, and returns a file:// URI for the copy. Only a .torrent of at most 10 MB is kept: its name ends in .torrent
      * or its type is a torrent type ([hintType] is the type the sender declared), and it starts with a bencoded
      * dictionary ('d'). It is named by a hash of its content, so the same file is kept once, and an existing copy is
@@ -304,7 +318,8 @@ object ShareHandoff {
         val named = (QuickShareAdd.fileName(context, source) ?: uri.lastPathSegment ?: "").endsWith(".torrent", ignoreCase = true)
         val torrentType = type != null && type.lowercase() in TORRENT_TYPES
         if (!named && !torrentType) return null
-        val dir = File(context.cacheDir, COPY_DIR)
+        // Not in the cache, which Android may empty while the file still waits for the access to all files.
+        val dir = File(context.noBackupFilesDir, COPY_DIR)
         val tmp = File(dir, "tmp-${System.nanoTime()}")
         return try {
             dir.mkdirs()
@@ -344,7 +359,8 @@ object ShareHandoff {
     private fun sweepCopies(context: Context, held: List<String>) {
         try {
             val cutoff = System.currentTimeMillis() - COPY_MAX_AGE_MS
-            File(context.cacheDir, COPY_DIR).listFiles()?.forEach {
+            // Earlier versions kept them in the cache.
+            for (root in listOf(context.noBackupFilesDir, context.cacheDir)) File(root, COPY_DIR).listFiles()?.forEach {
                 if (it.lastModified() < cutoff && held.none { link -> link.contains(it.name) }) it.delete()
             }
         } catch (e: Exception) {

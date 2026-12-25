@@ -102,9 +102,10 @@ async function main() {
     let access = 'off';
     let onboarded = true;
     let room = true;
+    let stored = 'https://x.test/waiting.zip';
     const held = [];
     const { redirectSystemPath } = load('app/+native-intent.tsx', {
-      '../utils/shareHandoff': { isRepickHandoff: () => false, takeStartLink: () => 'https://x.test/waiting.zip', holdLink: (...args) => { held.push(args); return true; } },
+      '../utils/shareHandoff': { isRepickHandoff: () => false, takeStartLink: () => stored, holdLink: (...args) => { held.push(args); return true; } },
       '../modules/maglev-engine/src/MaglevAllFiles': { allFilesState: () => access },
       '../modules/maglev-engine/src/MaglevSettingsStore': { settingsStore: { getSettings: () => ({ onboarded }) } },
       '../components/tabs/tabPrefs': { visibleTabs: () => [] },
@@ -116,6 +117,9 @@ async function main() {
     check('a link that arrives while the question is up waits in the store', go('maglev://add-torrent?source=abc', false) === null && JSON.stringify(held.pop()) === '["maglev://add-torrent?source=abc"]');
     const hours = (n) => Date.now() - n * 3600_000;
     check('the link of an update notice is not followed again later', go(`maglev://settings/updates?at=${hours(1)}`, true) === '/' && go(`maglev://settings/updates?at=${Date.now()}`, true).startsWith('/settings/updates') && held.length === 0);
+    [access, stored] = ['on', null];
+    check('nor once the access is there', go(`maglev://settings/updates?at=${hours(1)}`, true) === '/' && go(`maglev://settings/updates?at=${Date.now()}`, true).startsWith('/settings/updates'));
+    [access, stored] = ['off', 'https://x.test/waiting.zip'];
     check('the page of updates still opens', go('maglev://settings/updates', false) === '/settings/updates' && go('maglev://settings/updates', true) === '/settings/updates' && held.length === 0);
     onboarded = false;
     check('a link that started setup waits for its end', go('maglev://add-torrent?source=abc', true) === '/' && JSON.stringify(held.pop()) === '["maglev://add-torrent?source=abc"]');

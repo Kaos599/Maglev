@@ -34,6 +34,14 @@ function isTorrentLocation(url: string): boolean {
   return /\.torrent$/i.test(pathPart);
 }
 
+/** An update notice's tap starts Maglev on its link, and Android repeats a start link whenever it rebuilds the task. */
+function longAgo(link: string): boolean {
+  const page = plainRoute(link);
+  if (!page || !opensWithoutAccess(page)) return false;
+  const at = Number(/[?&]at=(\d+)/.exec(page)?.[1] ?? NaN);
+  return Date.now() - at > UPDATE_LINK_MS;
+}
+
 /**
  * Without Android's access to all files the app shows only the question, so a link waits in the native queue and
  * Transfers opens it once the access is there (components/ShareHandoff.tsx `nextHeldRoute`), even in a new process. The start link of an app that is
@@ -43,11 +51,7 @@ function isTorrentLocation(url: string): boolean {
 function waitForAccess(link: string, initial: boolean): string | null | undefined {
   const page = plainRoute(link);
   if (/^(maglev:)?\/*$/i.test(link)) return undefined;
-  if (page && opensWithoutAccess(page)) {
-    // An update notice's tap starts Maglev on this link, and Android repeats a start link when it rebuilds the task.
-    const at = Number(/[?&]at=(\d+)/.exec(page)?.[1] ?? NaN);
-    return initial && Date.now() - at > UPDATE_LINK_MS ? '/' : undefined;
-  }
+  if (page && opensWithoutAccess(page)) return undefined;
   if (initial && settingsStore.getSettings().onboarded) return undefined;
   if (!holdLink(link)) return undefined;
   return initial ? '/' : null;
@@ -71,6 +75,7 @@ export function redirectSystemPath({ path, initial }: { path: string; initial: b
       if (shared) return isRepickHandoff(shared) ? shared : redirectSystemPath({ path: shared, initial: false });
     }
     const given = (path ?? '').trim();
+    if (initial && longAgo(given)) return '/';
     // A web link handed over as a link is one link, raw spaces and all ("...; filename=App.apk").
     const raw = /\s/.test(given) ? linkFromApp(given) ?? given : given;
     if (/^magnet:/i.test(raw)) return addRoute(raw);
