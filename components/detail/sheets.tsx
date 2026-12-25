@@ -77,7 +77,7 @@ export function SavedTorrentSheet({ saved, onClose }: SavedTorrentSheetProps) {
       <Text style={styles.hint}>The file keeps this torrent's current trackers.</Text>
       <View style={styles.stack}>
         <ButtonPair>
-          <Button label="Share" icon="share" variant="secondary" fullWidth onPress={share} />
+          <Button label="Share" icon="share" fullWidth onPress={share} />
           <Button label="Done" variant="secondary" fullWidth onPress={onClose} />
         </ButtonPair>
       </View>
