@@ -55,6 +55,13 @@ pub struct DlRecord {
     /// An exclusively created copy of a legacy part, retained on reset.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub part_migrated: bool,
+    /// When this version first read the row, in Unix seconds, for a row that a version up to 1.7 saved. It marks every row
+    /// of its own with nothing here (`parse_store`). Gone once the row starts over under names of its own.
+    pub from_older: Option<i64>,
+    /// That version had begun the transfer, on a server that can't go on from the middle: it made the part and kept no
+    /// record of it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub older_unrecorded: bool,
     pub folder: String,
     pub state: State,
     pub paused_tag: Option<String>,
@@ -217,6 +224,8 @@ impl Default for DlRecord {
             legacy_recovery: None,
             part_created: false,
             part_migrated: false,
+            from_older: None,
+            older_unrecorded: false,
             folder: String::new(),
             state: State::Resolving,
             paused_tag: None,

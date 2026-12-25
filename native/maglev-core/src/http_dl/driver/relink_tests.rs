@@ -3578,3 +3578,141 @@ async fn start_over_on_a_server_without_ranges_leaves_nothing_of_the_old_file() 
         }
     }
 }
+
+/// The saved list as version 1.7 wrote it, without the mark this version puts on every row, read again by this version.
+fn read_as_older(d: Arc<Downloads>, dir: &Path) -> Arc<Downloads> {
+    assert!(d.save());
+    drop(d);
+    let path = dir.join(STORE_FILE);
+    let mut list: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    for row in list["downloads"].as_array_mut().unwrap() {
+        row.as_object_mut().unwrap().remove("from_older");
+    }
+    std::fs::write(&path, list.to_string()).unwrap();
+    build(dir, &["wifi_only"])
+}
+
+fn hidden_folders(dir: &Path) -> usize {
+    std::fs::read_dir(dir).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().starts_with(".maglev-")).count()
+}
+
+fn write_later(path: &Path) {
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(3600);
+    OpenOptions::new().write(true).open(path).unwrap().set_modified(later).unwrap();
+}
+
+// Up to 1.7 a server without ranges left a part of the full size and no record beside it.
+#[tokio::test]
+async fn an_older_part_without_a_record_starts_over_in_place_only_when_it_is_proven() {
+    for case in ["ours", "opened, then closed", "another size", "written after the update", "older than the row",
+        "bytes up to its end", "unreadable record", "never begun", "not an older row"] {
+        for remove in [false, true] {
+            let what = format!("{case} remove={remove}");
+            let dir = tmp("older-unrecorded");
+            let d = build(&dir, &["wifi_only"]);
+            put(&d, &dir, 1234, State::Downloading);
+            let part = part_path(&dir, "a.bin");
+            let mut bytes = vec![7u8; 1000];
+            bytes.resize(if case == "another size" { LEN - 1 } else { LEN }, 0);
+            if case == "bytes up to its end" { bytes.fill(7); }
+            std::fs::write(&part, &bytes).unwrap();
+            if case == "written after the update" { write_later(&part); }
+            if case == "unreadable record" { std::fs::write(sidecar_path(&dir, "a.bin"), b"{").unwrap(); }
+            d.update("dl_a", |r, _| {
+                r.resumable = false;
+                r.validator = None;
+                if case == "older than the row" { r.added_at = now_secs() + 3600; }
+                if case == "never begun" { (r.state, r.held) = (State::Queued, 0); }
+            });
+            let mut d = if case == "not an older row" { d } else { read_as_older(d, &dir) };
+            let before = publication::identity(&File::open(&part).unwrap()).unwrap();
+            if case == "opened, then closed" {
+                drop(d.open_download_part("dl_a", &part, true).unwrap());
+                drop(d);
+                d = build(&dir, &["wifi_only"]);
+            }
+            let ours = matches!(case, "ours" | "opened, then closed");
+            if remove {
+                d.remove("dl_a", true).unwrap();
+                assert_eq!(part.exists(), !ours, "{what}");
+            } else {
+                d.update("dl_a", |r, _| r.state = State::Downloading);
+                assert_eq!(d.claim_part("dl_a"), Ok(false), "{what}");
+                let (file, held) = d.prepare_part("dl_a").unwrap();
+                assert_eq!((held, rec(&d).name == "a.bin"), (0, ours), "{what}");
+                assert_eq!(publication::identity(&file).unwrap() == before, ours, "{what}");
+            }
+            if !ours { assert_eq!(std::fs::read(&part).unwrap(), bytes, "{what}"); }
+            assert_eq!(hidden_folders(&dir), 0, "{what}");
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+}
+
+// Killed near the end of a range, or with every byte in and only the last rename missing: no second copy, no second room.
+#[tokio::test]
+async fn an_older_part_with_a_fitting_record_goes_on_in_place_whatever_is_past_its_positions() {
+    for (pos, later) in [(0, false), (1000, false), (LEN, false), (1000, true)] {
+        let what = format!("pos={pos} later={later}");
+        let dir = tmp("older-recorded");
+        let d = build(&dir, &["wifi_only"]);
+        put(&d, &dir, 1234, State::Downloading);
+        let part = part_path(&dir, "a.bin");
+        std::fs::write(&part, vec![7u8; LEN]).unwrap();
+        if later { write_later(&part); }
+        d.update("dl_a", |r, _| r.held = pos as u64);
+        let r = rec(&d);
+        let mut side = Sidecar::new(&r.url, &r.name, r.size, r.validator.clone());
+        side.set_single_pos(pos as u64);
+        side.save(&sidecar_path(&dir, "a.bin")).unwrap();
+        let d = read_as_older(d, &dir);
+        d.update("dl_a", |r, _| r.state = State::Downloading);
+        let before = publication::identity(&File::open(&part).unwrap()).unwrap();
+        assert_eq!(d.claim_part("dl_a"), Ok(pos == LEN), "{what}");
+        let file = d.open_download_part("dl_a", &part, pos == 0).unwrap();
+        assert_eq!(rec(&d).name, "a.bin", "{what}");
+        assert_eq!(publication::identity(&file).unwrap() == before, !later, "{what}");
+        assert_eq!(hidden_folders(&dir), usize::from(later), "{what}: the first file of a copy is never dropped here");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+// An earlier try copied the part and kept the first one in a hidden folder.
+#[tokio::test]
+async fn a_copied_older_part_goes_with_the_finish_or_the_removal_only_when_it_is_proven() {
+    for case in ["ours", "other bytes", "another size", "written after the update", "still being copied"] {
+        for end in ["finish", "remove", "remove, keep the files"] {
+            let what = format!("{case} {end}");
+            let dir = tmp("older-copied");
+            let d = build(&dir, &["wifi_only"]);
+            put(&d, &dir, 1234, State::Paused(PauseReason::User));
+            let part = part_path(&dir, "a.bin");
+            std::fs::write(&part, vec![7u8; LEN]).unwrap();
+            let own = publication::identity(&File::open(&part).unwrap()).unwrap();
+            d.update("dl_a", |r, _| {
+                r.held = LEN as u64;
+                r.part_identity = Some(own);
+                r.part_migrated = true;
+            });
+            checkpoint(&d, &dir);
+            let hidden = dir.join(".maglev-legacy-12-0");
+            std::fs::create_dir(&hidden).unwrap();
+            let original = hidden.join("original");
+            let len = if case == "another size" { LEN - 1 } else { LEN };
+            std::fs::write(&original, vec![if case == "other bytes" { 9u8 } else { 7 }; len]).unwrap();
+            if case == "written after the update" { write_later(&original); }
+            if case == "still being copied" { std::fs::write(hidden.join("copy"), b"7").unwrap(); }
+            let d = read_as_older(d, &dir);
+            if end == "finish" {
+                finish_files(&mut rec(&d)).unwrap();
+                assert!(dir.join("a.bin").exists(), "{what}");
+            } else {
+                d.remove("dl_a", end == "remove").unwrap();
+                assert_eq!(part.exists(), end != "remove", "{what}");
+            }
+            assert_eq!(hidden.exists(), case != "ours", "{what}");
+            assert_eq!(original.exists(), case != "ours", "{what}");
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+}
