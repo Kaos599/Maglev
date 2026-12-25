@@ -1,5 +1,6 @@
 //! What the app asks for: add, pause, resume, retry, remove, limits, a new link, the list.
 
+use super::sign_in::GivenLink;
 use super::*;
 
 impl Downloads {
@@ -669,12 +670,12 @@ impl Downloads {
             Ok(found) => found,
             Err(f) => {
                 // Only a link you gave: one that Kotlin gives back by itself settles nothing about the sign-in.
-                if matches!(f, ProbeFail::Auth(401))
-                    && !opts.session
-                    && !opts.kept_link
-                    && self.now_a_sign_in(id, clean.as_str(), h.asked_password.get(), opts.private_tab)
-                {
-                    return Ok(());
+                if matches!(f, ProbeFail::Auth(401)) && !opts.session && !opts.kept_link {
+                    match self.now_a_sign_in(id, clean.as_str(), h.asked_password.get(), opts.private_tab) {
+                        GivenLink::Taken => return Ok(()),
+                        GivenLink::AddAgain => return Err(EngineError::new(ErrorCode::AddAgain, ADD_AGAIN_MSG)),
+                        GivenLink::Refused => {}
+                    }
                 }
                 return Err(session::answer_error(f, opts.session));
             }

@@ -42,6 +42,17 @@ async fn who_asks(client: &Client, url: &str, hdrs: &LinkHeaders) -> Result<(u16
     Ok((status, if status == 401 { asking(resp.url(), resp.headers()) } else { None }))
 }
 
+/// What a link you gave, whose site asks for a sign-in, did to the download.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum GivenLink {
+    /// It already waited for its sign-in and has the new link now: nothing is wrong with that link.
+    Taken,
+    /// It can take no link at all (`needs_adding_again`).
+    AddAgain,
+    /// Anything else: the answer to the link is the site's refusal.
+    Refused,
+}
+
 /// Did the site stop this download with a 401? A 401 that is a check for a person has another code.
 fn wants_sign_in(r: &DlRecord) -> bool {
     r.state == State::NeedsLink && r.error.as_ref().is_some_and(|e| e.code == "AUTH_REQUIRED" && e.http_status == Some(401))
@@ -219,14 +230,13 @@ impl Downloads {
     /// without a 401 (a restart lost what its link needs, or a link with a user name of its own was refused). It also goes for
     /// one that waits after a check, after a refusal that may have been one or after a web page, and that no session of the
     /// browser can go with: the sign-in is its only way on. A video-site read and a debrid job get a fresh link by
-    /// themselves and stay as they are. True when it already waited for its sign-in and has the new link now: nothing is
-    /// wrong with that link then.
-    pub(super) fn now_a_sign_in(&self, id: &str, url: &str, asks_password: bool, private_tab: bool) -> bool {
+    /// themselves and stay as they are.
+    pub(super) fn now_a_sign_in(&self, id: &str, url: &str, asks_password: bool, private_tab: bool) -> GivenLink {
         // Many sites answer a wrong or old token with a plain 401. That is a no to this link, and no name and password helps.
         if !asks_password {
-            return false;
+            return GivenLink::Refused;
         }
-        let mut fresh = false;
+        let mut said = GivenLink::Refused;
         let changed = self.update(id, |r, _| {
             let Some(e) = r.error.as_ref().filter(|_| r.state == State::NeedsLink && !r.from_read && !r.secret_link) else {
                 return false;
@@ -237,16 +247,21 @@ impl Downloads {
                 _ => false,
             };
             let Some(proven) = given_link(r, url).filter(|_| moves) else {
+                if needs_adding_again(r, url) {
+                    said = GivenLink::AddAgain;
+                }
                 return false;
             };
-            fresh = wants_sign_in(r);
+            if wants_sign_in(r) {
+                said = GivenLink::Taken;
+            }
             if r.url != url {
                 // The link you gave takes the place of the old one in the same step. The questions about the sign-in, and the
                 // password, go to the link the download has, and without its secret that is another address.
                 r.url = url.to_string();
                 r.private_tab |= private_tab;
                 // What looks like a fresh token can lead to another file, too. When the sign-in can tell, it does.
-                r.link_unproven |= !proven || r.validator.is_some();
+                r.link_unproven |= !proven || knows_file(r);
             }
             r.link_cut = false;
             r.wait_for = None;
@@ -257,7 +272,7 @@ impl Downloads {
         if changed == Some(true) {
             self.save();
         }
-        fresh
+        said
     }
 
     /// The link and headers of a download whose site answered 401. A stream and a share link have a sign-in of their own.

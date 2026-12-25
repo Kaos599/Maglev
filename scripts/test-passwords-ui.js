@@ -23,8 +23,6 @@ function check(name, fn) {
 (async () => {
   const { failure, signInLine } = await import('../utils/passwords/errors.ts');
   const { waitsForSignIn } = await import('../utils/downloadCopy.ts');
-  const { relinkOutcome } = await import('../components/transfers/relink.ts');
-  const { RELINK } = await import('../constants/copy.ts');
   const { accountLine, chargeLine, importCount, leftOutLines, searchRows, splitNames, offerAnswer, importFacts } = await import('../utils/passwords/logic.ts');
   const { hostText } = await import('../utils/passwords/logic.ts');
   const { passwordCopy: copy } = await import('../constants/passwordCopy.ts');
@@ -362,6 +360,17 @@ function check(name, fn) {
     assert(asks().length > 0, 'the last name is gone');
   });
 
+  await later('a refused link says to add it again only when no link can help', async () => {
+    const asked = { error: { code: 'AUTH_REQUIRED', message: 'raw', httpStatus: null } };
+    for (const [code, line] of [['AUTH_REQUIRED', "Couldn't use that link."], ['ADD_AGAIN', "Couldn't use that link. Remove this download and add the link again."]]) {
+      const p = downloadPage(asked, {}, { newLink: async () => ({ ok: false, code }) });
+      p.one('LinkFields').onChangeText('https://nas.example/a.bin?token=SECRET');
+      p.one('LinkFields').onUse();
+      await settle();
+      assert.equal(p.one('LinkFields').error, line);
+    }
+  });
+
   await later('the same link that brings a saved name back leaves no error and no link behind, on the page and in Change link', async () => {
     const lost = { code: 'AUTH_REQUIRED', message: 'raw', httpStatus: null }, asked = { sessionWait: null, error: { ...lost, httpStatus: 401 } };
     const link = 'https://nas.example/a.bin?token=SECRET';
@@ -576,10 +585,7 @@ function check(name, fn) {
     assert.equal(signInLine({ ok: false, code: 'FILE_CHANGED' }), copy.download.otherFile);
     assert(copy.download.otherFile && !/link/i.test(copy.download.otherFile));
   });
-  check('a refused link says to add it again only when no link can help, and a taken one is never silent', () => {
-    const said = (code) => relinkOutcome({ ok: false, code }, 'needs_link').message;
-    assert.equal(said('AUTH_REQUIRED'), RELINK.failed);
-    assert.equal(said('ADD_AGAIN'), "Couldn't use that link. Remove this download and add the link again.");
+  check('a link that was taken while the site still asks is never silent', () => {
     assert(/if \(linkOpen \|\| ownPage \|\| waitsForSignIn\(d\)\) showNotice\(/.test(read('app/download/[id].tsx')), 'the form on the page empties, so a line has to say why');
   });
   check("the download's page and Add a link show the same rows, and nothing without a name", () => {

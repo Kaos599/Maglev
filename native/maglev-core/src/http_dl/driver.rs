@@ -736,15 +736,33 @@ fn same_link(r: &DlRecord, url: &str, folder: &str) -> bool {
 /// A cut link says nothing about what it lost, and neither does the list: whether a secret names the file isn't known, and
 /// even a checksum gives a short one away.
 fn given_link(r: &DlRecord, url: &str) -> Option<bool> {
-    // An older list doesn't say whether it cut the link. What it cut it marked with `needs_login`, so any other one is whole.
     // A link that may lead to another file says as little about the download's own as a cut one.
-    let unknown = r.link_unproven || (r.link_cut && r.needs_login);
+    let unknown = r.link_unproven || lost_query(r);
     if !unknown && (r.url == url || (holds_secret(url) && same_but_fresh(&r.url, url))) {
         return Some(true);
     }
     // The password goes to this link, so one that lost its secret is never taken.
     let may_be = holds_secret(url) && if unknown { safe_url(&r.url) == safe_url(url) } else { same_but_secrets(&r.url, url) };
-    (may_be && r.validator.is_some()).then_some(false)
+    (may_be && knows_file(r)).then_some(false)
+}
+
+/// Did a restart take the query of this download's link? An older list doesn't say so, but what it cut it marked with
+/// `needs_login`, so any other link is whole.
+fn lost_query(r: &DlRecord) -> bool {
+    r.link_cut && r.needs_login
+}
+
+/// Can another file be told from the one of this download, before a byte of it is written? Its ETag or date is compared with
+/// the link's. Without one the size is, and a resume compares slices of the bytes on disk (`recheck_bare`), which needs a
+/// server that sends them. The size alone proves nothing.
+fn knows_file(r: &DlRecord) -> bool {
+    r.validator.is_some() || (r.held > 0 && r.resumable && r.size.is_some())
+}
+
+/// Will this download take no link at all while its site asks for a sign-in? Its own lost its query, and nothing tells the
+/// file. Only for a link to the same address: any other one is just the wrong link.
+fn needs_adding_again(r: &DlRecord, url: &str) -> bool {
+    lost_query(r) && !knows_file(r) && safe_url(&r.url) == safe_url(url)
 }
 
 /// The record as it is written to disk: no query that looks like a secret, and `final_url` cut down to host and path.
@@ -1131,6 +1149,7 @@ fn chunk_span(url: &str) -> Option<u64> {
     Some(PART_CHUNK)
 }
 
+const ADD_AGAIN_MSG: &str = "Remove this download and add the link again";
 const FILE_CHANGED_MSG: &str = "That link points to a different file";
 const CANT_CONTINUE_MSG: &str = "That link can't continue from where this download stopped";
 const CHANGED_MEANWHILE_MSG: &str = "The download changed while the link was checked";

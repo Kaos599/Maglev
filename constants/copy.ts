@@ -2552,6 +2552,8 @@ export const RELINK = {
   choiceBody: 'Keep the old link, or start over from 0 with this one. Starting over deletes what this download has so far.',
   differentFile: 'That link is a different file.',
   failed: "Couldn't use that link.",
+  /** The download lost its own link when Maglev closed, and nothing it has could tell the file: any link ends here. */
+  addAgain: "Couldn't use that link. Remove this download and add the link again.",
   blocked: "Maglev can't check a link while your Wi-Fi-only or VPN setting blocks downloads. Try again on Wi-Fi, or change it in Settings.",
 } as const;
 

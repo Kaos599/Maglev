@@ -315,7 +315,8 @@ export default function DownloadScreen() {
         if (resumeAfter) void resumeDownload(d.id);
         setResumeAfter(false);
       }
-      if (linkOpen || ownPage) showNotice({ message: ownPage ? RELINK.refusedReadPage : RELINK.updated }, ownPage ? 4000 : 2500);
+      // A download that waits for its sign-in can take the link and wait on, and then only the field would change.
+      if (linkOpen || ownPage || waitsForSignIn(d)) showNotice({ message: ownPage ? RELINK.refusedReadPage : RELINK.updated }, ownPage ? 4000 : 2500);
     },
     [d, choice, actions, linkOpen, resumeAfter, resumeDownload, showNotice],
   );
