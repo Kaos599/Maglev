@@ -24,8 +24,20 @@ ANDROID_SERIAL=emulator-5554 node scripts/device/check-password-apps.js --apk <a
 It refuses anything that isn't an emulator. It sets the emulator's password app and installs over `com.maglev.pr`. **It clears
 that app's data before every check**, so nothing of one check is left for the next, and sets its choice of who is in charge.
 
-The report folder holds the results, a screenshot of each check that did not pass, and `log.txt`: what the test app was told
-and why Android asked it or not. That log has the number of characters of a password, never the password.
+The report folder holds the results, a screenshot of each check that did not pass, and `log.txt`: what the test app was told,
+why Android asked it or not, and why a process ended. That log has the number of characters of a password, never the password.
+
+A check fails when Maglev's process ended on the way, also when everything else in it went well, and says what Android
+remembers as the reason.
+
+What the script does about a slow, new emulator, so that a failure is about the app:
+
+- It taps a suggestion only once Android hands taps to it. Android makes the window before it draws it, and a tap in between
+  lands on the page. A person can't tap what isn't there yet.
+- It types letter by letter. `input text` sends a word as key presses at once, and some get lost.
+- It stops Google's settings from being fetched during the run (Android 12 and later). Android ends every open suggestion when they arrive.
+- On Android 8 a dump of the screen leaves out the "save" question, so the script finds its window and taps where the Save
+  button is. The save has to reach the test app either way.
 
 SKIP means that this image can't do it, and says why. Android 8 comes with WebView 58, and a WebView tells password apps about
 a page only from 61 on. The check still runs there, and counts as soon as the test app is asked.
