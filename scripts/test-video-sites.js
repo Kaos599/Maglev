@@ -1116,11 +1116,16 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     check('kotlin card: a picture is scaled to its box, and the carousel and the whole screen ask for the larger size, never the original',
       flow.includes('pictureSize(bounds.outWidth, bounds.outHeight, box)') && /private fun showWhole[\s\S]*?tile\.whole\?\.let \{ link ->\s*PreviewCell<Bitmap>\(link/.test(picker) && !picker.includes('identity') &&
       /if \(shape == Shape\.PAGE\) tile\.whole else tile\.preview/.test(picker) && tilesOf.includes('photoPreview(it.url, it.preview)') && tilesOf.includes('photoPreview(it.url, it.whole)'));
+    check('kotlin: with no size of the original\'s shape, the longest of the nearest shape is shown, not the list thumbnail',
+      /val near = known\.minByOrNull[^\n]*\?: return null\s*if \(!sameShape\(near, best\)\) return known\.filter \{ sameShape\(it, near\) \}\.maxByOrNull \{ it\.side \}\?\.url/.test(read(`${KT}videosites/VideoSiteInfo.kt`)));
+    check('kotlin card: the row of small pictures does not wait for the large ones beside the page in the middle',
+      /listOfNotNull\(whole\) \+ pages\.take\(1\) \+ outwards\(small, at\) \+ pages\.drop\(1\)/.test(read(`${KT}share/PostPreviews.kt`)));
     {
       const bytes = (name) => (new RegExp('const val ' + name + ' = ([\\d *]+)').exec(flow)?.[1] ?? '0').split('*').reduce((n, part) => n * Number(part), 1);
       // The largest rendition asked for is X's, 1200 by 1200, and a PNG of a photo can come close to its bare pixels.
-      check('kotlin card: a picture of 1200 by 1200 fits the size limit in any format, and what was fetched can be kept',
-        bytes('MAX_PICTURE') >= 1200 * 1200 * 3 && bytes('MAX_PICTURE') < 5e6 && bytes('PREVIEW_BYTES') > bytes('MAX_PICTURE'));
+      check('kotlin card: a picture of 1200 by 1200 fits the size limit in any format, and three of them are kept where an eighth of the app\'s memory allows it',
+        bytes('MAX_PICTURE') >= 1200 * 1200 * 3 && bytes('MAX_PICTURE') < 5e6 &&
+        /const val PREVIEW_BYTES = 3 \* MAX_PICTURE\n/.test(flow) && flow.includes('LruCache<String, ByteArray>(minOf(PREVIEW_BYTES.toLong(), Runtime.getRuntime().maxMemory() / 8).toInt())'));
     }
     check('kotlin card: the small row is centred by a width that is known before the row is shown',
       /private fun centre\([\s\S]*?scrollToPositionWithOffset\(index, \(pictures\.width - item\) \/ 2/.test(picker) && !picker.includes('list.width'));
@@ -1129,8 +1134,11 @@ const fixture = (n) => JSON.parse(read(`scripts/fixtures/video-sites/${n}.json`)
     check('kotlin card: the one big picture is neither fetched nor drawn while the picker shows the pictures',
       /private fun fetchCardPicture\(\) \{[^}]*if \(picture != null \|\| choosing\(\)\) return/.test(flow) && /picture = b\s*if \(!choosing\(\)\) host\.render\(\)/.test(flow) &&
       /setKind\(next\)\s*fetchCardPicture\(\)\s*host\.render\(\)/.test(flow));
+    check('kotlin card: a larger size that doesn\'t come leaves the small one, under the same address rules, before "No preview"',
+      flow.includes('listOfNotNull(cell.link, cell.spare).distinct().filter(::mayFetch)') && /private fun mayFetch\([\s\S]*?startsWith\("https:\/\/", ignoreCase = true\)[\s\S]*?!LocalHost\.isLanHost/.test(flow) &&
+      flow.includes('links.firstNotNullOfOrNull { pictureAt(it, cell.box) }') && picker.includes('?.let { cellOf(it, tile.preview) }') && picker.includes('spare = if (seen == null) tile.preview else null'));
     check('kotlin card: a picture that lands after its view took another item is dropped',
-      /cell = PreviewCell\(link, box\(shape\)\) \{ if \(preview === cell\) put\(it\) \}/.test(picker) && !picker.includes('::put'));
+      /cell = PreviewCell\(link, box\(shape\), spare\) \{ if \(preview === cell\) put\(it\) \}/.test(picker) && !picker.includes('::put'));
     check('kotlin card: Photo and All go to the queue, All with the videos and each photo marked', /if \(photo \|\| all\) \{ downloadItems\(all\); return \}/.test(flow) && /if \(withVideos\) e \+ \("kind" to \(if \(isPhoto\) "photo" else "video"\)\)/.test(read(`${KT}share/PostSelection.kt`)) && /PlaylistQueue\.start\(app, granted\)/.test(flow));
     const qt = read(`${KT}share/QuickShareText.kt`);
     const C = (await import('../constants/copy.ts')).photoCopy;

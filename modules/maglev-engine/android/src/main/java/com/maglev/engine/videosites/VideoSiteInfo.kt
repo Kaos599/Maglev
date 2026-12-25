@@ -122,7 +122,7 @@ object VideoSiteInfo {
     /**
      * One photo of a post: the largest picture the read gave ([url], its size when known, the extension from the link) and
      * its place in the post ([position], 1-based, counting the videos too). [preview] is a small size for a list row, and a
-     * site may have cut it to a square. [whole] shows the picture large and uncut. Only the share card uses it, so the
+     * site may have cut it to a square. [whole] shows the picture large, and uncut where the site has such a size. Only the share card uses it, so the
      * TypeScript builder has no such field.
      */
     data class Photo(
@@ -164,11 +164,23 @@ object VideoSiteInfo {
 
     /**
      * The size to show [best] whole with: the smallest of [smaller] that is long enough, else the longest. A size with another
-     * shape is a cut-out, such as Instagram's squares, and one with a side missing could be, so neither counts.
+     * shape is a cut-out, such as Instagram's squares, and only counts when there is nothing else: Reddit cuts every size of a
+     * picture taller than twice its width. Then the longest of the nearest shape is taken, since a tall picture is shown as
+     * wide as the screen and the width is what a long side says least about. A size with a side missing never counts.
      */
     private fun wholeOf(best: PhotoSize, smaller: List<PhotoSize>): String? {
-        val uncut = smaller.filter { sameShape(it, best) }.sortedBy { it.side }
+        val known = smaller.filter { it.w > 0 && it.h > 0 && best.w > 0 && best.h > 0 }
+        val near = known.minByOrNull { stretch(it, best) } ?: return null
+        if (!sameShape(near, best)) return known.filter { sameShape(it, near) }.maxByOrNull { it.side }?.url
+        val uncut = known.filter { sameShape(it, best) }.sortedBy { it.side }
         return (uncut.firstOrNull { it.side >= WHOLE_SIDE } ?: uncut.lastOrNull())?.url
+    }
+
+    /** How far apart two shapes are: 1 for the same one. Every side is known. */
+    private fun stretch(a: PhotoSize, b: PhotoSize): Double {
+        val x = a.w.toDouble() * b.h
+        val y = a.h.toDouble() * b.w
+        return maxOf(x, y) / minOf(x, y)
     }
 
     /** Within 2%, as sizes are rounded to whole pixels. False when a side is unknown. */

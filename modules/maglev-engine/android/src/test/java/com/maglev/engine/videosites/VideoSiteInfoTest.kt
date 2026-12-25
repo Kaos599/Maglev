@@ -112,7 +112,12 @@ class VideoSiteInfoTest {
         check("1080-607", "216-121", "Reddit", 108 to 60, 216 to 121, 320 to 180, 640 to 360, 960 to 540, 1080 to 607, 4000 to 2250)
         check("640-1138", "216-384", "Reddit", 216 to 384, 640 to 1138, 960 to 1707, 1080 to 1920, 2160 to 3840)
         check("1024-683", "240-160", "Pinterest", 240 to 160, 1024 to 683, 1600 to 1067, 3000 to 2000)
-        // With no size of that shape, or none that says its shape, the small one is all there is.
+        // Reddit cuts a tall picture at twice its width in every size, so a phone's screenshot has none of its own shape.
+        check("960-1920", "216-432", "Reddit", 108 to 216, 216 to 432, 320 to 640, 640 to 1280, 960 to 1920, 1080 to 2340)
+        // Only squares, or squares and something further off.
+        check("1080-1080", "150-150", "Instagram", 150 to 150, 1080 to 1080, 1080 to 1350)
+        check("640-640", "150-150", "Instagram", 150 to 150, 640 to 640, 800 to 200, 1080 to 1350)
+        // With one size, or none that says its shape, the small one is all there is.
         check("640-640", "640-640", "Instagram", 640 to 640, 1080 to 1350)
         check("640-0", "640-0", "Instagram", 640 to 0, 1080 to 1350)
         check("240-300", "240-300", "Instagram", 240 to 300, 1600 to 0)

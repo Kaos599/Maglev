@@ -127,7 +127,7 @@ class QuickVideoFlow(
     private var place = PostPlace()
     private val postPreviews = PostPreviews<Bitmap>(::loadPreview)
     /** The files of the last pictures, so a picture's other view, the whole screen and its return to the screen fetch nothing again. */
-    private val previewBytes = object : LruCache<String, ByteArray>(PREVIEW_BYTES) {
+    private val previewBytes = object : LruCache<String, ByteArray>(minOf(PREVIEW_BYTES.toLong(), Runtime.getRuntime().maxMemory() / 8).toInt()) {
         override fun sizeOf(key: String, value: ByteArray) = value.size
     }
     private var video: Result.Video? = null
@@ -754,18 +754,24 @@ class QuickVideoFlow(
 
     /** The picker asks only for previews on screen. No account headers, redirects or original fallback. */
     private fun loadPreview(cell: PreviewCell<Bitmap>, done: (Bitmap?) -> Unit) {
-        val link = cell.link
-        if (host.gone() || !link.startsWith("https://", ignoreCase = true)) return done(null)
-        val h = Uri.parse(link).host ?: return done(null)
-        if (LocalHost.isLanHost(h)) return done(null)
+        val links = listOfNotNull(cell.link, cell.spare).distinct().filter(::mayFetch)
+        if (host.gone() || links.isEmpty()) return done(null)
         worker.execute {
-            val b = try {
-                (previewBytes.get(link) ?: fetchPreview(link)?.also { previewBytes.put(link, it) })?.let { scaled(it, cell.box) }
-            } catch (t: Throwable) {
-                null
-            }
+            val b = links.firstNotNullOfOrNull { pictureAt(it, cell.box) }
             ui.post { done(if (host.gone()) null else b) }
         }
+    }
+
+    private fun mayFetch(link: String): Boolean {
+        if (!link.startsWith("https://", ignoreCase = true)) return false
+        val h = Uri.parse(link).host ?: return false
+        return !LocalHost.isLanHost(h)
+    }
+
+    private fun pictureAt(link: String, box: PreviewBox): Bitmap? = try {
+        (previewBytes.get(link) ?: fetchPreview(link)?.also { previewBytes.put(link, it) })?.let { scaled(it, box) }
+    } catch (t: Throwable) {
+        null
     }
 
     private fun fetchPreview(link: String): ByteArray? {
@@ -1113,8 +1119,8 @@ class QuickVideoFlow(
          * A JPEG of that size has about a tenth of it, but a PNG stays a PNG on X and Reddit, and a photo in one can pass 2 MB.
          */
         private const val MAX_PICTURE = 1200 * 1200 * 3
-        /** Room for more than one picture of [MAX_PICTURE]. A cache keeps nothing that is larger than itself. */
-        private const val PREVIEW_BYTES = 10 * 1024 * 1024
+        /** The page in the middle and both neighbours at their largest, 13 MB. A phone that gives an app under 104 MB keeps less. */
+        private const val PREVIEW_BYTES = 3 * MAX_PICTURE
         /** The card's one big picture of a video or a single photo. */
         private val CARD_PICTURE = PreviewBox(768, 768, false)
         private const val PLAYLIST = "PLAYLIST"
