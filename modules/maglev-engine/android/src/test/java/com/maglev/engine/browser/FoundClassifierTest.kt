@@ -911,6 +911,8 @@ class FoundClassifierTest {
         assertEquals("a PDF by its type", listOf("document", "pdf", "application/pdf"), listOf(pdf.kind, pdf.ext, pdf.mime))
         val app = rows("""{"u":"https://cdn.test/setup.exe","t":"pdf"}""").single()
         assertTrue("an app called a PDF keeps its warning", app.installer && app.mime == null)
+        val icon = rows("""{"u":"https://cdn.test/icon.png","t":"more-image","w":64,"h":64}""").single()
+        assertEquals("a small picture is marked, so the screen can leave it out", listOf("image", "page-more"), listOf(icon.kind, icon.source))
         assertEquals("pdf", StreamSniff.parse("""{"n":"A","t":"d","u":"https://cdn.test/view?id=5"}""", "A")!!.media)
         assertNull(StreamSniff.parse("""{"n":"A","t":"d","u":"blob:https://cdn.test/9"}""", "A"))
         assertTrue("a link takes no type from the page", rows("""{"u":"https://cdn.test/9921","t":"link","m":"application/dash+xml"}""").isEmpty())
