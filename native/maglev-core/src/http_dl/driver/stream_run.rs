@@ -409,6 +409,7 @@ impl Downloads {
         let client = self.client_for_id(id).map_err(|_| ProbeFail::Net)?;
         self.update(id, |r, l| ReqCtx {
             client,
+            asked_password: l.asked_password.clone(),
             user_agent: l.user_agent.clone(),
             referer: l.referer.clone(),
             origin: l.origin.clone(),
@@ -542,6 +543,7 @@ impl Downloads {
         let host = host_of(clean.as_str());
         let ctx = ReqCtx {
             client,
+            asked_password: h.asked_password,
             user_agent: h.user_agent,
             referer: h.referer,
             origin: h.origin,
@@ -689,6 +691,7 @@ impl Downloads {
         let host = host_of(clean.as_str());
         let ctx = ReqCtx {
             client,
+            asked_password: h.asked_password.clone(),
             user_agent: h.user_agent.clone(),
             referer: h.referer.clone(),
             origin: h.origin.clone(),
@@ -1843,6 +1846,7 @@ mod tests {
         let Ok((client, _)) = m.scoped_client(&url, false).await else { panic!("no client") };
         let ctx = ReqCtx {
             client,
+            asked_password: Default::default(),
             user_agent: None,
             referer: None,
             origin: None,

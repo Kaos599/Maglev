@@ -22,6 +22,7 @@ use std::fmt;
 use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION, COOKIE, LOCATION, ORIGIN, PROXY_AUTHORIZATION};
 use reqwest::{Method, Request, StatusCode, Url};
 
+use super::asked_password::AskedPassword;
 use super::client::Client;
 use super::cookies::{pick_cookie, HostCookie};
 use super::stream::fetch::host_lower;
@@ -67,6 +68,8 @@ impl std::error::Error for SendError {
 /// when the host is the host of the link the user gave (`cookies::pick_cookie`).
 #[derive(Debug, Clone, Default)]
 pub struct CookiePicker {
+    /// Noted from the final answer, for whoever judges the refusal.
+    pub asked_password: AskedPassword,
     pub host_cookies: Vec<HostCookie>,
     pub link_cookie: Option<String>,
     pub link_host: String,
@@ -92,6 +95,7 @@ impl CookiePicker {
     /// A picker for a link: `link_host` and `link_https` come from its URL.
     pub fn for_link(link_url: &str, link_cookie: Option<&str>, host_cookies: &[HostCookie]) -> Self {
         Self {
+            asked_password: AskedPassword::default(),
             host_cookies: host_cookies.to_vec(),
             link_cookie: link_cookie.map(str::to_string),
             link_host: host_lower(link_url),
@@ -241,7 +245,10 @@ async fn follow(
                 req = next;
                 hops += 1;
             }
-            None => return Ok(resp),
+            None => {
+                picker.asked_password.note(resp.status().as_u16(), resp.headers());
+                return Ok(resp);
+            }
         }
     }
 }

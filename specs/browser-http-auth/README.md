@@ -75,6 +75,7 @@ So the page that runs, and the end of a navigation, are taken from doUpdateVisit
 - A page of the same origin can hold a frame from another site, and that frame can still ask on the same host while the tab loads another page of the origin. The check does not see frames.
 - A form that another site posts to a protected address is never sent twice, so the person gets the site's 401 page and no prompt. Opening the address again, by typing or tapping it, asks.
 - Loading the same address twice within a moment can end on the 401 page with no prompt. WebView also sends onPageFinished for the load it dropped, and that finish can end the second one. Opening the address again asks.
+- Signing in here doesn't sign in a download: the download engine never gets the password. So a download that such a site refused doesn't offer **Sign in**, also where the site would take a cookie as well (`sessionWait` is null, [link downloads](../link-downloads/README.md#a-site-that-stops-the-download-for-you-passedchecktla)), and a file tapped on a page behind this sign-in is refused too.
 - `CallbackOrder.tla` lets the 401 page change its own history only after it was drawn. If it does so earlier, while the site checks the answer, its late onPageCommitVisible can still count as the page behind the sign-in.
 - `CallbackOrder.tla` leaves out Stop, Back and a new address. Each of them drops the retry (`cancelHttpAuth`) and changes the page generation the posted load checks.
 

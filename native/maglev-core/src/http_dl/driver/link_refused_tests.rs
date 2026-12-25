@@ -8,6 +8,7 @@ fn pairs(v: &[(&str, &str)]) -> Vec<HostCookie> {
 
 fn hdrs() -> LinkHeaders {
     LinkHeaders {
+        asked_password: AskedPassword::default(),
         user_agent: Some("PageUA/1".into()),
         referer: Some("https://page.test/v".into()),
         retry_origin: Some("https://page.test".into()),

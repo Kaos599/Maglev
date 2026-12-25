@@ -14,7 +14,7 @@ import { displayUrl, nameFromUrl, parseDownloadUrl, sanitizeFileName } from './d
  * codes as the Rust engine; only the bytes are invented. Never used in a release build (see MaglevNativeBridge).
  *
  * Words in a link steer the simulation, so every download state can be reached by hand:
- * `404` HTTP_STATUS, `auth` AUTH_REQUIRED (401), `refused` LINK_REFUSED (403), `sitecheck` SITE_CHECK, `pageinstead` PAGE_INSTEAD, `.html` NOT_A_FILE, `offline` NETWORK, `expire` link expires half way
+ * `404` HTTP_STATUS, `auth` AUTH_REQUIRED (401), `httpauth` the same from a site that asks for a name and password itself, `refused` LINK_REFUSED (403), `sitecheck` SITE_CHECK, `pageinstead` PAGE_INSTEAD, `.html` NOT_A_FILE, `offline` NETWORK, `expire` link expires half way
  * (needs_link), `changed` FILE_CHANGED half way, `noresume` a server without resume.
  */
 
@@ -55,7 +55,8 @@ interface Item extends Omit<DownloadSnapshot, 'downLimitBps'> {
   origin?: string | null;
   /** Ticks left in `resolving` before the probe answers. */
   resolveTicks: number;
-  probeFail: { code: EngineErrorCode; message: string; httpStatus?: number } | null;
+  /** `asksPassword`: a 401 with an HTTP sign-in (Basic or Digest). */
+  probeFail: { code: EngineErrorCode; message: string; httpStatus?: number; asksPassword?: boolean } | null;
   sawExpire: boolean;
   sawChanged: boolean;
   needsRestart: boolean;
@@ -98,6 +99,8 @@ const SESSION_TRIES = 3;
 
 /** The snapshot's `sessionWait`: whether the browser's session may still be tried on a stopped link. */
 function sessionWaitOf(i: Item): DownloadSnapshot['sessionWait'] {
+  // The browser keeps the password of an HTTP sign-in, so no session of it gets the file.
+  if (i.error?.code === 'AUTH_REQUIRED' && i.probeFail?.asksPassword) return null;
   if (i.state !== 'needs_link' || !SITE_STOPS.has(i.error?.code ?? '') || i.privateTab || i.fromRead || i.debridJobId) return null;
   return (i.sessionTries ?? 0) < SESSION_TRIES ? 'open' : 'over';
 }
@@ -110,6 +113,7 @@ export function mockSizeFor(url: string): number {
 function probeFailure(url: string): Item['probeFail'] {
   const u = url.toLowerCase();
   if (u.includes('offline')) return { code: 'NETWORK', message: "Couldn't reach that link. Check your connection and the address." };
+  if (u.includes('httpauth')) return { code: 'AUTH_REQUIRED', message: 'This site wants you to sign in.', httpStatus: 401, asksPassword: true };
   if (u.includes('auth')) return { code: 'AUTH_REQUIRED', message: 'This site wants you to sign in.', httpStatus: 401 };
   if (u.includes('sitecheck')) return { code: 'SITE_CHECK', message: 'This site wants to check that a person is there.', httpStatus: 403 };
   if (u.includes('pageinstead')) return { code: 'PAGE_INSTEAD', message: 'The site sent a web page instead of the file.' };

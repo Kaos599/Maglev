@@ -141,6 +141,7 @@ What stays, and what the model leaves out:
 - A site that is busy a second time, at the one look after the wait, is not looked at again by itself.
 - The link is asked with the cookies for its own address, for the page it came from and for the page the tab shows now. A sign-in kept on any other host doesn't reach it, and cookies a redirect sets on the way are not sent on. A tap doesn't help there; the file tapped on the page does.
 - A session kept only in page storage never reaches the download, with a tap or without.
+- A site that asks for a name and password itself (HTTP Basic or Digest, as many home servers do) has no session to give: the browser answers its prompt and the password never reaches the download. Such a download doesn't offer **Sign in** and waits for a new link, as one no session can help. When the site only asks so on a later try, the tries end there. The model has no such site: each stop there is one a session can end. A file tapped on such a site's page is refused the same way.
 - After a restart Maglev has forgotten that the page was opened before, unless a no was counted, and also a busy server's time.
 - A busy server's time belongs to one download. Another download on the same host has its own.
 - Which ads, pop-ups and cookies the page's tab lets through is not in the model.

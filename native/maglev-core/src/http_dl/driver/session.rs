@@ -169,6 +169,8 @@ struct Asked {
     tap: bool,
     /// You let this download reach a device on your network.
     own: bool,
+    /// What the site asked for when it said no to this try.
+    asked_password: AskedPassword,
 }
 
 /// Frees the one try when the call ends, also when it is dropped half way.
@@ -189,12 +191,16 @@ fn tries(r: &DlRecord) -> u8 {
 }
 
 /// The snapshot's `session_wait`: "open" while the browser's session may be tried, "over" after
-/// the last no, when only opening the page again allows one more.
+/// the last no, when only opening the page again allows one more. None where no session helps, also when the site asks for
+/// a name and password itself: the browser keeps that password, so signing in there would never start the download.
 pub(super) fn session_wait(r: &DlRecord) -> Option<&'static str> {
     let stopped = r
         .error
         .as_ref()
-        .is_some_and(|e| matches!(e.code.as_str(), "SITE_CHECK" | "PAGE_INSTEAD" | "AUTH_REQUIRED" | "LINK_REFUSED"));
+        .is_some_and(|e| match e.code.as_str() {
+            "AUTH_REQUIRED" => !r.asks_password,
+            code => matches!(code, "SITE_CHECK" | "PAGE_INSTEAD" | "LINK_REFUSED"),
+        });
     if r.state != State::NeedsLink || !stopped || !takes_session(r) || r.unproven_whole {
         return None;
     }
@@ -287,7 +293,15 @@ impl Downloads {
                 return Err(EngineError { retry_after_secs: Some(secs), ..EngineError::http_status(503, BUSY_PROBE_COPY) });
             }
             l.session.asking = true;
-            Ok(Asked { url: r.url.clone(), cookie: h.cookie.clone(), host_cookies: jar, user_agent: h.user_agent.clone(), tap, own: r.allow_lan })
+            Ok(Asked {
+                url: r.url.clone(),
+                cookie: h.cookie.clone(),
+                host_cookies: jar,
+                user_agent: h.user_agent.clone(),
+                tap,
+                own: r.allow_lan,
+                asked_password: h.asked_password.clone(),
+            })
         })
         .unwrap_or_else(|| Err(EngineError::not_found()))
     }
@@ -324,6 +338,7 @@ impl Downloads {
                 ErrorCode::SiteCheck => r.error = Some(WaitFor::Check.info(status)),
                 ErrorCode::PageInstead => r.error = Some(WaitFor::Page.info(None)),
                 ErrorCode::AuthRequired | ErrorCode::LinkRefused => {
+                    r.asks_password = status == Some(401) && asked.asked_password.get();
                     r.error = Some(needs_link_info(status, r.needs_login, r.link_login, false, false));
                 }
                 _ => {}

@@ -209,6 +209,11 @@ pub struct DlRecord {
     /// What the site sent when it stopped the download for you; cleared when it leaves the wait.
     #[serde(default)]
     pub wait_for: Option<session::WaitFor>,
+    /// The site asks for a name and password itself (HTTP Basic or Digest), which no session of the browser answers. Saved,
+    /// or a restart would offer one again; cleared when it leaves the wait. A list from before this was noted says false:
+    /// the first try then finds it out.
+    #[serde(default)]
+    pub asks_password: bool,
     /// The site's noes to a session of the browser, and how much was saved at the last one (more since starts the count
     /// again).
     #[serde(default)]
@@ -312,6 +317,7 @@ impl Default for DlRecord {
             page_on_resume: false,
             unproven_whole: false,
             wait_for: None,
+            asks_password: false,
             session_tries: 0,
             session_held: 0,
             private_tab: false,

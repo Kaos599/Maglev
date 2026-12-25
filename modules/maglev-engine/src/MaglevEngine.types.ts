@@ -989,7 +989,7 @@ export interface DownloadSnapshot {
    * Set only on a `needs_link` download: `open` while its own link may be asked again with the browser's session, after
    * you passed the site's check or signed in there (`refreshDownloadUrl` with `session`), `over` once the site
    * has said no three times, when only opening its page again (`sessionOpen`) or a tap (`sessionTap`) allows one more. Null or absent when no session can help (a video-site read, a debrid link, a download from a private
-   * tab, a link the restart lost).
+   * tab, a link the restart lost, a site that asks for a name and password itself with an HTTP sign-in).
    */
   sessionWait?: 'open' | 'over' | null;
   /** Boost did not use mobile data for this download (the site refused it, or it is skipped: debrid, signed-in, YouTube). Absent means false. */

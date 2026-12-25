@@ -36,6 +36,7 @@ use tokio::runtime::Handle;
 use tokio::task::JoinHandle;
 use tracing::warn;
 
+use super::asked_password::AskedPassword;
 use super::content_disposition::{choose_name, has_extension, sanitize_filename, sniff_extension, unique_name, with_type_extension};
 use super::machine::{step, DlError, Effect, Event, Notice, PauseReason, State, MAX_ATTEMPTS, MAX_STALL_ATTEMPTS};
 use super::rules::{
@@ -208,6 +209,8 @@ fn parse_options(json: &str) -> Result<DownloadOptions, EngineError> {
 /// Runtime only: credentials, request headers, the task and the speed meter.
 #[derive(Default)]
 struct Live {
+    /// What the last 401 to this download asked for. The record keeps it once the download waits (`asks_password`).
+    asked_password: AskedPassword,
     auth: Option<(String, String)>,
     cookie: Option<String>,
     referer: Option<String>,
@@ -1971,6 +1974,8 @@ fn with_link_login(f: ProbeFail, link_login: bool) -> ProbeFail {
 /// the player's script fetches, see `stream::fetch`.)
 #[derive(Debug, Clone, Default)]
 struct LinkHeaders {
+    /// No header: what the site asked for in its last 401 (`CookiePicker::asked_password`).
+    asked_password: AskedPassword,
     user_agent: Option<String>,
     referer: Option<String>,
     /// Not sent on the first try; `redirect::send_following` adds it once when the server answers 400, 401 or 403.
@@ -1984,6 +1989,7 @@ struct LinkHeaders {
 impl LinkHeaders {
     fn from_options(h: &HeaderOptions) -> Self {
         Self {
+            asked_password: h.asked_password.clone(),
             user_agent: h.user_agent.clone(),
             referer: h.referer.clone(),
             retry_origin: h.retry_origin.clone().or_else(|| h.origin.clone()),
@@ -1994,6 +2000,7 @@ impl LinkHeaders {
 
     fn from_live(l: &Live) -> Self {
         let h = Self {
+            asked_password: l.asked_password.clone(),
             user_agent: l.user_agent.clone(),
             referer: l.referer.clone(),
             retry_origin: l.retry_origin.clone().or_else(|| l.origin.clone()),
@@ -2022,7 +2029,10 @@ impl LinkHeaders {
     /// The cookie for each host a request for `link_url` may be redirected to: the old host's cookie never goes
     /// along, each hop gets the one picked for its own host (`redirect::send_following`).
     fn picker(&self, link_url: &str) -> CookiePicker {
-        CookiePicker::for_link(link_url, self.cookie.as_deref(), &self.host_cookies).with_origin(self.retry_origin.as_deref())
+        let mut p = CookiePicker::for_link(link_url, self.cookie.as_deref(), &self.host_cookies)
+            .with_origin(self.retry_origin.as_deref());
+        p.asked_password = self.asked_password.clone();
+        p
     }
 
     /// The cookie for a request to `url` (the link itself).

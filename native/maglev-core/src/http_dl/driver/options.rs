@@ -7,6 +7,9 @@ use super::*;
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct HeaderOptions {
+    /// Not an option: what the site asked for when these headers went out (`asked_password`).
+    #[serde(skip)]
+    pub asked_password: AskedPassword,
     #[serde(rename = "Cookie", alias = "cookie")]
     pub cookie: Option<String>,
     #[serde(rename = "Referer", alias = "referer")]
