@@ -466,8 +466,8 @@ object CosmeticScripts {
      *  - A storage rule with an option (`reload`) is left to the page's world.
      *
      * Adapted from uBlock Origin 1.77.4 (https://github.com/gorhill/uBlock), Copyright (C) 2019-present Raymond Hill,
-     * GPL-3.0-or-later. The values, the pattern rule and the timing are uBO's, from attribute.js, cookie.js, localstorage.js
-     * and safe-self.js in src/js/resources; the code around them is Maglev's.
+     * GPL-3.0-or-later. Changed for Maglev on 2026-12-25. The values, the pattern rule and the timing are uBO's, from
+     * attribute.js, cookie.js, localstorage.js and safe-self.js in src/js/resources; the code around them is Maglev's.
      */
     private const val ISOLATED_SCRIPTLETS = """
   function runIsolatedCalls(calls) {

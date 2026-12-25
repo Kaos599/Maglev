@@ -1151,8 +1151,8 @@ check('script_calls stays optional and lossless, and names only the scriptlets t
   const forwarded = /ISOLATED_CALLS = setOf\(([^)]*)\)/.exec(read(`${BROWSER}/filters/CosmeticBridge.kt`))[1].match(/\w+/g);
   const copied = [...injected('ISOLATED_SCRIPTLETS').matchAll(/case '(\w+)':/g)].map((m) => m[1]);
   assert.deepStrictEqual(forwarded, copied);
-  // GPL-3.0 asks for the notice with the code. It names the version the copies were made from, which the hashes below hold.
-  const notice = /Adapted from uBlock Origin ([\d.]+) \(https:\/\/github\.com\/gorhill\/uBlock\), Copyright \(C\) 2019-present Raymond Hill,\s+\*\s+GPL-3\.0-or-later\.[\s\S]*?\*\/\s+private const val ISOLATED_SCRIPTLETS/.exec(read(`${BROWSER}/filters/CosmeticScripts.kt`));
+  // GPL-3.0 asks for the notice with the code, and for the date it was changed. It names the version the copies were made from, which the hashes below hold.
+  const notice = /Adapted from uBlock Origin ([\d.]+) \(https:\/\/github\.com\/gorhill\/uBlock\), Copyright \(C\) 2019-present Raymond Hill,\s+\*\s+GPL-3\.0-or-later\. Changed for Maglev on \d{4}-\d\d-\d\d\.[\s\S]*?\*\/\s+private const val ISOLATED_SCRIPTLETS/.exec(read(`${BROWSER}/filters/CosmeticScripts.kt`));
   assert.strictEqual(notice?.[1], JSON.parse(read('scripts/filter-resources.lock.json')).ubo.tag);
   // The copies were written from these files. When uBO's pin moves and one changes, read it again and change the copy with it.
   const files = JSON.parse(read('scripts/filter-resources.lock.json')).ubo.scriptlets;
