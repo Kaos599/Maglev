@@ -105,6 +105,12 @@ async function finder() {
   check('a service picked on the paste screen goes with the list', /const via = pickedRef\.current \|\| effChoice !== 'maglev' \? effChoice : undefined/.test(addTorrent) && /params\.via/.test(links));
   check('the review never shows a raw info hash and holds magnets back when a service is saved', !/slice\(0, 12\)/.test(links) && /serviceOn && magnet/.test(links) && /TORRENT_KINDS[^\n]*'torrent_file'/.test(links) && /extractLinks\(clip\)\.length >= 2/.test(addTorrent));
   const two = extractLinks('https://a.example/x\nhttps://a.example/x?utm_source=q');
+  // A signed link's path is often a number: the row takes the kind and the name from what the link says it answers with.
+  const signed = extractLinks('https://x.test/get/1?rscd=attachment; filename=My App.apk&sig=a%2Bb https://x.test/get/2?rscd=attachment; filename=a.torrent');
+  check('a signed link shows its file name, and its address is kept', signed.length === 2 && signed[0].kind === 'file' && signed[0].name === 'My App.apk' && signed[0].url === 'https://x.test/get/1?rscd=attachment;%20filename=My%20App.apk&sig=a%2Bb' && signed[1].kind === 'torrent_file' && signed[1].name === 'a', JSON.stringify(signed));
+  const wordy = 'https://x.test/get?d=attachment; filename=a b c d\n'.repeat(40000);
+  const tw = Date.now();
+  check('2 MB of links with spaces is read in under two seconds', extractLinks(wordy).length === 1 && Date.now() - tw < 2000, String(Date.now() - tw));
   check('a repeated link shows once with a count', two.length === 1 && two[0].times === 2);
   check('a bare hash starts unticked, a magnet ticked', extractLinks('0123456789abcdef0123456789abcdef01234567')[0].ticked === false && extractLinks('magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567')[0].ticked === true);
   const f = extractLinks('magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567\nhttps://example.com/a.zip\nhttps://example.com/b.zip');

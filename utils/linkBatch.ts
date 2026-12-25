@@ -2,6 +2,7 @@
 // The Kotlin twin is android/.../share/LinkFinder.kt. Both are tested against linkBatch.fixture.json: same
 // pattern, same trimming, same keys, same order. Keep the two in step.
 import { parseDownloadUrl } from '../modules/maglev-engine/src/downloadLink.ts';
+import { joinLinks, linkAttachment } from '../modules/maglev-engine/src/linkText.ts';
 import { isPlaylistUrl } from './videoPlaylist.ts';
 import { isVideoLink } from './videoSites.ts';
 import { findFinishedDownload } from './alreadyDownloaded.ts';
@@ -183,15 +184,20 @@ function describe(raw: string): Omit<FoundLink, 'times'> | null {
   if (isPlaylistUrl(url)) return { url, key, kind: 'playlist', name: null, ticked: false };
   if (isOwnNetworkHost(hostOf(url))) return { url, key, kind: 'own_network', name: null, ticked: false };
   // A private search result's file link says so itself, whatever its address looks like.
+  // A signed link names its file in its query; its path is often only a number.
+  const attached = linkAttachment(url);
+  if (attached?.name && /\.torrent$/i.test(attached.name)) return { url, key, kind: 'torrent_file', name: attached.name.replace(/\.torrent$/i, '') || null, ticked: true };
   if (/\.torrent$/i.test(path) || privateFileHash(url)) return { url, key, kind: 'torrent_file', name: file.replace(/\.torrent$/i, '') || null, ticked: true };
   if (isVideoLink(url)) return { url, key, kind: 'video', name: null, ticked: true };
   if (/\.(?:m3u8|mpd)$/i.test(path)) return { url, key, kind: 'stream', name: file || null, ticked: true };
   if (/\.[a-z0-9]{1,6}$/i.test(file)) return { url, key, kind: 'file', name: file, ticked: true };
+  if (attached) return { url, key, kind: 'file', name: attached.name, ticked: true };
   return { url, key, kind: 'link', name: null, ticked: true };
 }
 
 /**
- * Every link in `text`, in the order it appears, the same link once (with `times`). A bare info hash counts only when
+ * Every link in `text`, in the order it appears, the same link once (with `times`). Raw spaces and a line break inside a
+ * link are part of it (`joinLinks`). A bare info hash counts only when
  * it is alone on its line. Plain node runs this in a few milliseconds for 500 links.
  */
 export function extractLinks(text: string): FoundLink[] {
@@ -209,7 +215,7 @@ export function extractLinks(text: string): FoundLink[] {
     at.set(d.key, out.length);
     out.push({ ...d, times: 1 });
   };
-  for (const line of (text ?? '').split(/\r\n|\r|\n/)) {
+  for (const line of joinLinks(text ?? '').split(/\r\n|\r|\n/)) {
     const bare = hashOf(line.trim(), true);
     if (bare) {
       add({ url: line.trim(), key: `btih:${bare}`, kind: 'hash', name: null, ticked: false });
