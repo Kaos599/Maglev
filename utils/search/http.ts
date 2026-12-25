@@ -5,7 +5,7 @@
 // site gets neither.
 
 import { isCloudflareChallenge } from './challenge.ts';
-import { clearanceForSite, dropClearance, type Clearance } from './clearance.ts';
+import { clearanceForSite, type Clearance } from './clearance.ts';
 import { decodeWindows1251, isWindows1251 } from './charset.ts';
 import { guardedFetch, readCapped, stoppable } from '../guardedFetch.ts';
 
@@ -101,9 +101,7 @@ export async function httpText(url: string, opts: HttpOptions): Promise<string> 
     throw new ProviderError('network', e instanceof Error ? e.message : 'Network error');
   }
   if (isCloudflareChallenge(res.status, res.headers, text)) {
-    // A cleared host that is challenged again has lost its clearance: the chip must come back.
-    // Only the one this request used: the user may have passed a newer check while it was out.
-    if (last.cleared) dropClearance(last.cleared);
+    // The pass this request used stays: a site may guard this page and not its search. Only a search drops it (runProvider).
     throw new ProviderError('challenge', 'Needs a quick check', res.status, last.url, last.cleared);
   }
   const isHtml = /html/i.test(type) || /^\s*<(!doctype|html)/i.test(text);

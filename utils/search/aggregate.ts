@@ -5,6 +5,7 @@
 import { PROVIDERS } from './providers/index.ts';
 import { createTorznabProvider } from './providers/torznab.ts';
 import { ProviderError } from './http.ts';
+import { dropClearance } from './clearance.ts';
 import { newPass, noteCheckPage, searchAddress, settleCheck } from './siteCheck.ts';
 import { normalizeInfoHash, privateFileSource, withTorrentSource } from './magnet.ts';
 import { pausedFor, recordFailure, recordSuccess } from './health.ts';
@@ -574,6 +575,9 @@ async function runProvider(a: RunArgs): Promise<RunOutcome> {
       if (e.kind === 'cancelled') return finish('error', [], 'Canceled');
       // A check page is not a failure of the source: no health penalty. Without a solver URL it stays 'blocked'.
       if (e.kind === 'challenge') {
+        // The site no longer takes the pass this search used, so the check is needed again. Never a newer pass: the user
+        // may have got one while this was out.
+        if (e.cleared) dropClearance(e.cleared);
         return p.cloudflare ? finish('challenge', [], 'Needs a quick check', e) : finish('blocked', [], 'Blocked by a bot check', e);
       }
       recordFailure(p.id);
@@ -679,7 +683,7 @@ export interface RerunOptions extends ProviderPrefs {
 
 /**
  * Re-runs one provider after the user solved its Cloudflare check. Exactly one attempt: if the host answers
- * with a challenge again it stays 'challenge' (the HTTP layer drops the clearance), and siteCheck.ts remembers that the
+ * with a challenge again it stays 'challenge' (and the pass it used is dropped), and siteCheck.ts remembers that the
  * check doesn't help, so the screens stop offering it.
  */
 export async function rerunProvider(

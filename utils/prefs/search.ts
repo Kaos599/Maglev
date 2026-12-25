@@ -227,7 +227,7 @@ function load(): SearchPrefs {
   return cache;
 }
 
-// The HTTP layer drops a clearance when the host challenges again, and the solver adds one: mirror both into prefs.
+// A search drops a clearance when the host challenges again, and the solver adds one: mirror both into prefs.
 onClearancesChange(() => {
   if (cache) updateSearchPrefs({ clearances: listClearances() });
 });

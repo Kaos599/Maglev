@@ -353,14 +353,15 @@ export default function SearchScreen() {
         leftAt.current = Date.now();
         router.push({ pathname: '/add-torrent', params: { source } });
       } catch (e) {
-        showNotice(...addErrorSnackbar(addErrorNotice(e).notice));
+        const { detailUrl, providerId } = r;
+        showNotice(...addErrorSnackbar(addErrorNotice(e, undefined, detailUrl ? { source: providers.get(providerId)?.name ?? providerId, open: () => openBrowser(router, { url: detailUrl }) } : undefined).notice));
       } finally {
         clearTimeout(timer);
         setBusy(busyKey, false);
         opening.current.delete(busyKey);
       }
     },
-    [remember, showNotice, category, setBusy, trimmed, router, currentResult],
+    [remember, showNotice, category, setBusy, trimmed, router, currentResult, providers],
   );
 
   // Tapping Add on a warned row asks first; with the warning off it goes straight to Add torrent.

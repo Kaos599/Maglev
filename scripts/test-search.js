@@ -594,6 +594,31 @@ async function main() {
     await early;
     check('fix: an answer from before the check neither refuses nor drops the new pass', !sc.refusesAfterCheck('cftest', 'https://cf.test') && clr.clearanceFor('https://cf.test/')?.userAgent.endsWith(' new') === true);
 
+    // Some sources show the magnet only on the result's own page, and a site may guard that page and not its search.
+    fresh();
+    const deep = cfProvider({ async resolveMagnet(r, signal) { return JSON.parse(await httpMod.httpText(r.detailUrl, { signal, accept: 'text/html' })); } });
+    const deepRow = { ...goodRow[0], magnet: '', detailUrl: 'https://cf.test/torrent/1/', sources: ['cftest'] };
+    clr.setClearance('cf.test', WEBVIEW_UA);
+    sc.notePassed('cftest', 'https://cf.test');
+    globalThis.fetch = async (url, init) => (init.credentials === 'include' && !String(url).includes('/torrent/') ? json(goodRow) : challengeRes());
+    const turns = [];
+    for (let i = 0; i < 2; i++) {
+      turns.push((await run('cftest')).status.state);
+      turns.push(await agg.resolveResult(deepRow, new AbortController().signal, [deep]).then(() => 'added', (e) => e.kind));
+    }
+    turns.push((await run('cftest')).status.state);
+    check('add: a check on the page of a result keeps the pass that works for the search', turns.join() === 'done,challenge,done,challenge,done' && !sc.refusesAfterCheck('cftest', 'https://cf.test'), turns.join());
+    globalThis.fetch = async () => challengeRes();
+    out = await run('cftest');
+    check('add: a search that is asked for a check still drops the pass it used', out.status.state === 'challenge' && !clr.clearanceFor('https://cf.test/'));
+    const { addErrorNotice } = await import('../utils/addErrorNotice.ts');
+    let went = 0;
+    const page = { source: 'CF Test', open: () => went++ };
+    const pageCheck = addErrorNotice(new httpMod.ProviderError('challenge', 'Needs a quick check', 403), undefined, page).notice;
+    pageCheck.onAction?.();
+    check('add: a check on the page of a result offers that page in the browser', pageCheck.title === "CF Test asks for a check on this result's page. Open it in the browser." && !pageCheck.body && pageCheck.actionLabel === 'Open CF Test' && went === 1, JSON.stringify(pageCheck));
+    check('add: another failure offers no page', !addErrorNotice(new Error('No connection'), undefined, page).notice.actionLabel);
+
     // The check opens on the page the search really asked.
     fresh();
     const asked = [];
