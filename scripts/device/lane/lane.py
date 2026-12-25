@@ -375,6 +375,10 @@ class Node:
 
 
 # "Files, 3 found" up to Maglev 1.7, "Found, 3 files, 1 downloading" after it.
+# Since 1.8 Android 11 and newer ask for all files access, and Maglev does not go on without it.
+ALL_FILES = 'Allow access to all files'
+ALL_FILES_ID = 'all-files'  # the testID of that page
+ALL_FILES_OFF = 'Access is still off. Turn it on for Maglev to go on.'
 FILES_BUTTON = re.compile(r'^(?:Files, (\d+) found|Found, (?:no|(\d+)) files?\b)')
 
 
@@ -443,13 +447,42 @@ class Phone:
             self.install(apk)
         if 'package:' + PKG not in self.sh('pm list packages ' + PKG).split():
             raise Failed(PKG + ' is not installed')
+        self.all_files()
         self.apk = apk
 
-    def install(self, apk):
-        """Installs this APK, over the installed Maglev if there is one: its data stays."""
+    def install(self, apk, access=True):
+        """Installs this APK, over the installed Maglev if there is one: its data stays. access: see all_files."""
         said = self.adb('install', '-r', apk, timeout=300).decode('utf-8', 'replace')
         if 'Success' not in said:
             raise Failed('adb install: ' + said.strip()[-300:])
+        self.all_files(access)
+
+    def all_files(self, give=True):
+        """Gives or takes all files access, as the switch on Android's own page does. Android 10 and older have no such
+        access, and a build that does not declare it takes no notice. Clearing data or installing anew takes it away, so
+        it is given after both. Taking it away ends the running app."""
+        if self.api < 30:
+            return
+        # The switch on Android's page sets the mode of the app's user id, which outranks the one of the package.
+        for whose in ('', '--uid '):
+            self.sh('appops set %s%s MANAGE_EXTERNAL_STORAGE %s' % (whose, PKG, 'allow' if give else 'default'))
+
+    def pass_all_files(self):
+        """Gives the access while the page that asks for it is up. Maglev looks again when it comes to the front."""
+        self.shot('all files access asked')
+        self.all_files()
+        self.sh('input keyevent KEYCODE_HOME')
+        self.launch()
+
+    def past_all_files(self, then):
+        """Waits for the text of the next screen, and answers the page about all files if it is in the way. True when
+        it was."""
+        first = self.see(re.compile('^(%s|%s)$' % (re.escape(ALL_FILES), re.escape(then))), 120)
+        if not first.matches(ALL_FILES):
+            return False
+        self.pass_all_files()
+        self.see(then, 60)
+        return True
 
     def build_says(self, text):
         """True when the installed build has this text in its code. A control a build should have and does not show is a
@@ -710,8 +743,8 @@ class Phone:
         self.sh('rm -f {0}/lane-* {0}/*/lane-*'.format(SAVE_DIR))
         self.clear()
 
-    def clear(self):
-        """Takes Maglev's data away. Android's media store hears of that later: after a second, or most of a minute when the
+    def clear(self, access=True):
+        """Takes Maglev's data away, and gives all files access again unless access is False. Android's media store hears of that later: after a second, or most of a minute when the
         phone has just started. It then takes every file Maglev has made up to that moment from it, also the part of a
         download begun since, and Maglev may not open it any more. So nothing begins before that. From Android 14 on the
         media store writes a line when it is done; before that there is none to wait for."""
@@ -719,6 +752,7 @@ class Phone:
         said = self.sh('pm clear ' + PKG)
         if 'Success' not in said:
             raise Failed('pm clear: ' + said.strip()[-200:])
+        self.all_files(access)
         if self.api < 34:
             return
 
@@ -865,15 +899,19 @@ class Phone:
         """Maglev open on Transfers with first-run setup done, whatever ran before."""
         if not self.pid() or 'MainActivity' not in self.sh('dumpsys activity activities | grep -E "mResumedActivity|topResumedActivity"'):
             self.launch()
-        at_start = re.compile('^(Get started|Add a link or torrent|Transfers)$')
-        if self.see(at_start, 120).matches('Get started'):
+        at_start = re.compile('^(Get started|Add a link or torrent|Transfers|%s)$' % ALL_FILES)
+        first = self.see(at_start, 120)
+        if first.matches(ALL_FILES):
+            self.pass_all_files()
+            first = self.see(at_start, 60)
+        if first.matches('Get started'):
             if self.api <= 29:
                 for p in ('READ', 'WRITE'):
                     self.sh('pm grant %s android.permission.%s_EXTERNAL_STORAGE' % (PKG, p))
             if self.api >= 33:
                 self.sh('pm grant %s android.permission.POST_NOTIFICATIONS' % PKG)
             self.tap('Skip setup')
-            self.see('Transfers', 40)
+            self.past_all_files('Transfers')
 
     def add_link(self, url):
         """Hands the link over as a share does and presses Start on the Add a link screen."""
@@ -1130,9 +1168,16 @@ def walk_setup(run, remind):
     p.see('Download almost any link')
     p.tap('Get started')
     if p.api >= 33:
-        p.see('Know when it is done')
+        p.past_all_files('Know when it is done')
         p.tap('Allow')
         p.allow()
+    p.past_all_files('Download folder')
+    setup_from_folder(run, remind)
+
+
+def setup_from_folder(run, remind):
+    """The pages of setup from the folder step on."""
+    p = run.phone
     p.see('Download folder')
     p.tap('Use this folder')
     if p.api <= 29:
